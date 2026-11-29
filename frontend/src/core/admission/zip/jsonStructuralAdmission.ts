@@ -6,6 +6,9 @@ import type { WriterProjectJsonSourcePath } from './writerProjectJsonSourcePolic
 export const JSON_STRUCTURAL_ADMISSION_LIMITS = Object.freeze({
   maxDepth: 64,
   maxNodes: 200_000,
+  // 45+ page scanned OCR textbooks regularly emit 300k–2M fine-grained word/line/bbox
+  // JSON values while staying well within the 67 MB `ocr/result.json` byte ceiling.
+  maxOcrResultNodes: 5_000_000,
   maxObjectProperties: 10_000,
   maxArrayElements: 100_000,
   maxKeyCodeUnits: 256,
@@ -124,10 +127,13 @@ export function scanJsonStructure(
   }
 
   /** Called at the first character of every value (object/array/string/number/bool/null). */
+  const effectiveMaxNodes =
+    path === 'ocr/result.json' ? limits.maxOcrResultNodes : limits.maxNodes;
+
   function enterValue(): boolean {
     totalNodes += 1;
-    if (totalNodes > limits.maxNodes) {
-      reject('REJECTED_NODE_COUNT', 'nodeCount', totalNodes, limits.maxNodes);
+    if (totalNodes > effectiveMaxNodes) {
+      reject('REJECTED_NODE_COUNT', 'nodeCount', totalNodes, effectiveMaxNodes);
     }
 
     const parent = stack[stack.length - 1];

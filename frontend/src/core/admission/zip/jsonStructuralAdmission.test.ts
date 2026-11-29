@@ -82,6 +82,19 @@ describe('scanJsonStructure', () => {
     expect(() => scanJsonStructure(text)).toThrow(JsonStructuralAdmissionError);
   });
 
+  it('allows multi-page ocr/result.json archives exceeding default 200k node cap up to maxOcrResultNodes', () => {
+    const chunkCount = 210_000;
+    const text = JSON.stringify({
+      pages: Array.from({ length: 45 }, (_, pageIdx) => ({
+        pageIndex: pageIdx,
+        words: Array.from({ length: Math.ceil(chunkCount / 45) }, (__, idx) => idx),
+      })),
+    });
+    const record = scanJsonStructure(text, 'ocr/result.json');
+    expect(record.measuredNodes).toBeGreaterThan(JSON_STRUCTURAL_ADMISSION_LIMITS.maxNodes);
+    expect(record.measuredNodes).toBeLessThanOrEqual(JSON_STRUCTURAL_ADMISSION_LIMITS.maxOcrResultNodes);
+  });
+
   it('honors an already-aborted operation signal', () => {
     const controller = new AbortController();
     controller.abort();

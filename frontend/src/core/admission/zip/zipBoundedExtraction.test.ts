@@ -403,6 +403,57 @@ describe('sequential bounded ZIP extraction', () => {
     releaseBoundedZipMemberSet(first.memberSet);
     releaseBoundedZipMemberSet(second.memberSet);
   });
+
+  it('paces DEFLATE input strides for highly compressible OCR/JSON payloads so inflated chunks stay within limit', async () => {
+    const sampleJson = JSON.stringify({
+      pages: Array.from({ length: 45 }, (_, pageIndex) => ({
+        pageIndex,
+        words: Array.from({ length: 180 }, (__, idx) => ({
+          id: `w-${pageIndex}-${idx}`,
+          text: 'gravitation',
+          bbox: { x: 40, y: 120, width: 80, height: 14 },
+        })),
+      })),
+    });
+    const actual = new TextEncoder().encode(sampleJson);
+    const compressed = deflateSync(actual);
+    const fixture = buildRawZipFixture([
+      {
+        name: 'ocr/result.json',
+        method: 8,
+        data: compressed,
+        uncompressedSize: actual.byteLength,
+        crc32: computeZipCrc32(actual),
+      },
+    ]);
+    const inventory = admittedInventory(fixture.bytes);
+    const policy = testPolicy({
+      MAX_SOURCE_ARCHIVE_BYTES: 8_388_608,
+      MAX_ENTRY_COMPRESSED_BYTES: 8_388_608,
+      MAX_ENTRY_DECLARED_UNCOMPRESSED_BYTES: 16_777_216,
+      MAX_TOTAL_DECLARED_UNCOMPRESSED_BYTES: 16_777_216,
+      MAX_ACTUAL_EXPANDED_MEMBER_BYTES: 16_777_216,
+      MAX_ACTUAL_EXPANDED_ARCHIVE_BYTES: 16_777_216,
+      MAX_ACTIVE_EXTRACTION_BYTES: 16_777_216,
+      MAX_INFLATE_OUTPUT_CHUNK_BYTES: 1_048_576,
+      COMPRESSED_INPUT_CHUNK_BYTES: 262_144,
+    });
+
+    const result = await extractZipMembersBounded(
+      fixture.bytes,
+      inventory,
+      admitDeclaredZipResources(inventory, fixture.bytes.byteLength, policy),
+      currentOperation(),
+      { policy },
+    );
+
+    expect(result.evidence.archiveOutcome).toBe('ADMITTED');
+    expect(result.evidence.memberEvidence[0]?.outcome).toBe('EXTRACTED');
+    expect(result.evidence.largestOutputChunkBytes).toBeLessThanOrEqual(
+      policy.limits.MAX_INFLATE_OUTPUT_CHUNK_BYTES,
+    );
+    releaseBoundedZipMemberSet(result.memberSet);
+  });
 });
 
 function admittedInventory(bytes: Uint8Array) {
