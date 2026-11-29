@@ -125,6 +125,44 @@ describe('ocrHydrationBridge', () => {
     expect(normalized.regions[0].documentFingerprint).toBe('normalized-doc');
     expect(normalized.writerInsertionQueue.candidates[0].element.documentFingerprint).toBe('normalized-doc');
   });
+
+  it('marks restored project results lacking coverage metadata as legacy-predates-coverage unverified', async () => {
+    const payload = await makePayload('doc-legacy-restore');
+    if (payload.result) {
+      delete payload.result.coverage;
+    }
+
+    const hydrated = hydrateOcrStoreFromProjectPayload({
+      payload,
+      expectedDocumentFingerprint: 'doc-legacy-restore',
+    });
+
+    expect(hydrated.restored).toBe(true);
+    const cov = useOcrStore.getState().result?.coverage;
+    expect(cov?.verified).toBe(false);
+    expect(cov?.verificationReason).toBe('legacy-predates-coverage');
+  });
+
+  it('reports sourceFingerprintMatched false and marks store mismatch when expected document differs', async () => {
+    const payload = await makePayload('source-a');
+    if (payload.result) {
+      payload.result.pages[0]!.geometryProvenance = 'pdf-user-space-v2';
+    }
+
+    const mismatch = hydrateOcrStoreFromProjectPayload({
+      payload,
+      expectedDocumentFingerprint: 'source-b',
+    });
+    expect(mismatch.sourceFingerprintMatched).toBe(false);
+    expect(useOcrStore.getState().sourceFingerprintMismatch).toBe(true);
+
+    const matched = hydrateOcrStoreFromProjectPayload({
+      payload,
+      expectedDocumentFingerprint: 'source-a',
+    });
+    expect(matched.sourceFingerprintMatched).toBe(true);
+    expect(useOcrStore.getState().sourceFingerprintMismatch).toBe(false);
+  });
 });
 
 async function makePayload(documentFingerprint: string) {

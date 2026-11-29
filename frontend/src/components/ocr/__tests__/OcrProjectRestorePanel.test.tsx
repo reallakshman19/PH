@@ -110,6 +110,23 @@ describe('OcrProjectRestorePanel', () => {
     expect(restoredQueue).not.toBeNull();
     expect((restoredQueue as OcrWriterInsertionQueueState | null)?.candidates).toHaveLength(1);
   });
+
+  it('marks fingerprint mismatch in OCR store so restored legacy layout is never recovered from the wrong PDF', async () => {
+    const { useOcrStore } = await import('@/core/ocr/ocrStore');
+    useOcrStore.getState().clearOcr();
+
+    const payload = await makePayload('doc-wrong-source');
+    render(
+      <OcrProjectRestorePanel
+        payload={payload}
+        expectedDocumentFingerprint="doc-current-open"
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('ocr-project-restore-button'));
+
+    expect(useOcrStore.getState().sourceFingerprintMismatch).toBe(true);
+  });
 });
 
 async function makePayload(documentFingerprint: string) {

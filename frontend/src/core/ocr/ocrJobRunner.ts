@@ -1,8 +1,10 @@
 import type {
+  OcrAffineTransform,
   OcrDocumentResult,
   OcrPageResult,
   OcrDiagnostic,
 } from './types';
+import { cloneOcrAffineTransform } from './ocrViewportGeometry';
 import type {
   OcrEngine,
   OcrEnginePageInput,
@@ -160,6 +162,7 @@ export async function runOcrJob(
             profileId: decision.profile.id,
             diagnostics: decision.diagnostics,
             nativePageResult: targetPage?.nativePageResult,
+            isBlank: targetPage?.isBlank,
           });
         }),
       diagnostics: [
@@ -251,13 +254,32 @@ export async function runOcrJob(
     const profile = decision?.profile ?? getOcrProfile(input.requestedProfileId ?? 'clean-scan');
 
     try {
-      const pageResult = await recognizeSinglePage({
-        engine,
-        documentFingerprint: input.documentFingerprint,
-        page,
-        profileId: profile.id,
-        signal: input.signal,
-      });
+      const pageResult =
+        page.isBlank && !input.forceOcr
+          ? createKnownBlankPageResult({
+              pageIndex,
+              width: page.width,
+              height: page.height,
+              viewportTransform: page.viewportTransform,
+            })
+          : page.nativePageResult && !input.forceOcr
+            ? createSkippedPageResult({
+                pageIndex,
+                width: page.width,
+                height: page.height,
+                profileId: profile.id,
+                diagnostics: decision?.diagnostics ?? [],
+                nativePageResult: page.nativePageResult,
+                isBlank: page.isBlank,
+                viewportTransform: page.viewportTransform,
+              })
+            : await recognizeSinglePage({
+                engine,
+                documentFingerprint: input.documentFingerprint,
+                page,
+                profileId: profile.id,
+                signal: input.signal,
+              });
       throwIfCancelled(input.signal);
 
       completedPages.push(pageResult);
@@ -298,6 +320,7 @@ export async function runOcrJob(
           pageIndex,
           width: page.width,
           height: page.height,
+          viewportTransform: page.viewportTransform,
           message: error instanceof Error
             ? error.message
             : 'Unknown OCR page recognition failure.',
@@ -346,6 +369,8 @@ export async function runOcrJob(
             profileId: decision.profile.id,
             diagnostics: decision.diagnostics,
             nativePageResult: targetPage?.nativePageResult,
+            isBlank: targetPage?.isBlank,
+            viewportTransform: targetPage?.viewportTransform,
           });
         }),
     ]),
@@ -387,6 +412,18 @@ async function recognizeSinglePage(input: {
     throw new Error(`OCR engine returned no page result for pageIndex ${input.page.pageIndex}.`);
   }
 
+  const inputViewport = cloneOcrAffineTransform(input.page.viewportTransform);
+  if (
+    !pageResult.viewportTransform
+    && inputViewport
+    && pageResult.geometryProvenance === 'pdf-user-space-v2'
+  ) {
+    return {
+      ...pageResult,
+      viewportTransform: inputViewport,
+    };
+  }
+
   return pageResult;
 }
 
@@ -406,6 +443,38 @@ function createEmptyOcrDocumentResult(input: {
   };
 }
 
+function createKnownBlankPageResult(input: {
+  pageIndex: number;
+  width: number;
+  height: number;
+  viewportTransform?: OcrAffineTransform;
+}): OcrPageResult {
+  const viewportTransform = cloneOcrAffineTransform(input.viewportTransform);
+  return {
+    pageIndex: input.pageIndex,
+    pageNumber: input.pageIndex + 1,
+    status: 'complete',
+    ...(viewportTransform ? { viewportTransform } : {}),
+    pageType: 'bornDigital',
+    orientationDeg: 0,
+    languageHints: ['eng'],
+    width: input.width,
+    height: input.height,
+    isBlankPage: true,
+    words: [],
+    lines: [],
+    blocks: [],
+    diagnostics: [
+      {
+        level: 'info',
+        code: 'PAGE_KNOWN_BLANK',
+        pageIndex: input.pageIndex,
+        message: 'PDF page has no visible text, vector, or image content.',
+      },
+    ],
+  };
+}
+
 function createSkippedPageResult(input: {
   pageIndex: number;
   width: number;
@@ -413,10 +482,25 @@ function createSkippedPageResult(input: {
   profileId: string;
   diagnostics: OcrDiagnostic[];
   nativePageResult?: OcrPageResult;
+  isBlank?: boolean;
+  viewportTransform?: OcrAffineTransform;
 }): OcrPageResult {
+  if (input.isBlank) {
+    return createKnownBlankPageResult({
+      pageIndex: input.pageIndex,
+      width: input.width,
+      height: input.height,
+      viewportTransform: input.viewportTransform,
+    });
+  }
+
   if (input.nativePageResult && Array.isArray(input.nativePageResult.words) && input.nativePageResult.words.length > 0) {
+    const viewportTransform = cloneOcrAffineTransform(
+      input.nativePageResult.viewportTransform ?? input.viewportTransform,
+    );
     return {
       ...input.nativePageResult,
+      ...(viewportTransform ? { viewportTransform } : {}),
       pageIndex: input.pageIndex,
       pageNumber: input.pageIndex + 1,
       diagnostics: [
@@ -426,10 +510,12 @@ function createSkippedPageResult(input: {
     };
   }
 
+  const viewportTransform = cloneOcrAffineTransform(input.viewportTransform);
   return {
     pageIndex: input.pageIndex,
     pageNumber: input.pageIndex + 1,
     status: 'skipped',
+    ...(viewportTransform ? { viewportTransform } : {}),
     pageType: 'bornDigital',
     orientationDeg: 0,
     languageHints: ['eng'],
@@ -447,11 +533,14 @@ function createFailedPageResult(input: {
   width: number;
   height: number;
   message: string;
+  viewportTransform?: OcrAffineTransform;
 }): OcrPageResult {
+  const viewportTransform = cloneOcrAffineTransform(input.viewportTransform);
   return {
     pageIndex: input.pageIndex,
     pageNumber: input.pageIndex + 1,
     status: 'failed',
+    ...(viewportTransform ? { viewportTransform } : {}),
     pageType: 'unknown',
     orientationDeg: 0,
     languageHints: [],

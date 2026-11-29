@@ -11,6 +11,8 @@ import {
   summarizeOcrProjectPayload,
   type OcrHydrationResult,
 } from '@/core/ocr/ocrHydrationBridge';
+import { recoverStoreOcrViewportsFromMatchingPdf } from '@/core/ocr/ocrViewportRecovery';
+import { useSessionStore } from '@/core/session/store';
 
 export interface OcrProjectRestorePanelProps {
   payload: OcrProjectPayloadV1 | null;
@@ -35,6 +37,21 @@ export const OcrProjectRestorePanel: React.FC<OcrProjectRestorePanelProps> = ({
     });
 
     onRestored?.(result);
+
+    if (result.restored && result.sourceFingerprintMatched && result.documentFingerprint) {
+      const sessionState = useSessionStore.getState();
+      const sessionPdfBytes = sessionState.originalBytes ?? sessionState.workingBytes;
+      const matchesActiveSession =
+        !sessionState.documentKey || sessionState.documentKey === result.documentFingerprint;
+      if (sessionPdfBytes && sessionPdfBytes.byteLength > 0 && matchesActiveSession) {
+        void recoverStoreOcrViewportsFromMatchingPdf({
+          expectedDocumentFingerprint: result.documentFingerprint,
+          pdfBytes: sessionPdfBytes,
+          sourceFingerprintMismatch: !result.sourceFingerprintMatched,
+          expectedPageCount: sessionState.pageCount > 0 ? sessionState.pageCount : undefined,
+        });
+      }
+    }
 
     if (result.writerInsertionQueue.candidates.length > 0) {
       onWriterInsertionQueueRestored?.(result.writerInsertionQueue);

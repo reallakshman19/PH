@@ -34,7 +34,7 @@ describe('ocrPipelineBatchPlanner', () => {
     expect(filtered.map((page) => page.pageIndex)).toEqual([1, 2]);
   });
 
-  it('creates plan using explicit pages', async () => {
+  it('creates lightweight explicit-page batch plan without eager raster payloads', async () => {
     const plan = await createOcrPipelineBatchPlan({
       mode: 'worker-raster-worker-ocr',
       capabilities: {
@@ -50,14 +50,15 @@ describe('ocrPipelineBatchPlanner', () => {
     });
 
     expect(plan.rasterPlanKind).toBe('explicit-pages');
-    expect(plan.pageInputs).toHaveLength(3);
+    expect(plan.pageInputs).toHaveLength(0);
     expect(plan.batchTasks).toHaveLength(2);
     expect(plan.batchTasks[0].pageIndexes).toEqual([0, 1]);
+    expect(plan.batchTasks[0].input).toEqual({ pageIndexes: [0, 1] });
     expect(plan.batchTasks[1].pageIndexes).toEqual([2]);
     expect(plan.diagnostics.some((item) => item.code === 'OCR_PIPELINE_EXPLICIT_PAGES_USED')).toBe(true);
   });
 
-  it('creates placeholder plan when pdfBytes are absent', async () => {
+  it('creates lightweight placeholder plan without eager raster payloads when pdfBytes are absent', async () => {
     const plan = await createOcrPipelineBatchPlan({
       mode: 'main',
       pageIndexes: [0, 1],
@@ -67,7 +68,7 @@ describe('ocrPipelineBatchPlanner', () => {
     });
 
     expect(plan.rasterPlanKind).toBe('placeholder-pages');
-    expect(plan.pageInputs).toHaveLength(2);
+    expect(plan.pageInputs).toHaveLength(0);
     expect(plan.batchTasks).toHaveLength(2);
     expect(plan.diagnostics.some((item) => item.code === 'OCR_PIPELINE_PLACEHOLDER_PAGES_USED')).toBe(true);
   });
@@ -114,9 +115,11 @@ describe('ocrPipelineBatchPlanner', () => {
     expect(pageInputs.pageInputs.map((page) => page.pageIndex)).toEqual([0, 1]);
   });
 
-  it('creates full worker-raster batch plan using worker raster client', async () => {
+  it('plans zero raster calls and rasterizes lazily via resolvePipelinePageInputsForBatchPlan', async () => {
+    let rasterCalls = 0;
     const rasterClient = {
       async rasterizePages(payload, options) {
+        rasterCalls += 1;
         options?.onProgress?.({
           status: 'running',
           completedPages: 0,
@@ -151,12 +154,32 @@ describe('ocrPipelineBatchPlanner', () => {
       },
     });
 
+    expect(rasterCalls).toBe(0);
     expect(plan.resolvedMode.effectiveMode).toBe('worker-raster-worker-ocr');
     expect(plan.rasterPlanKind).toBe('worker-raster');
-    expect(plan.pageInputs).toHaveLength(4);
+    expect(plan.pageInputs).toHaveLength(0);
     expect(plan.batchTasks).toHaveLength(2);
-    expect(progress).toEqual(['Worker raster started.']);
+    expect(progress).toEqual([]);
     expect(plan.diagnostics.some((item) => item.code === 'OCR_PIPELINE_WORKER_RASTER_USED')).toBe(true);
+
+    const batch1Inputs = await resolvePipelinePageInputsForBatchPlan({
+      mode: 'worker-raster-worker-ocr',
+      effectiveMode: 'worker-raster-worker-ocr',
+      pdfBytes: new Uint8Array([1, 2, 3]),
+      pageIndexes: plan.batchTasks[0].pageIndexes,
+      batchSize: 2,
+      rasterScale: 2,
+      maxCanvasPixels: 16_000_000,
+      workerTimeoutMs: 120_000,
+      rasterWorkerClient: rasterClient,
+      onRasterProgress: (item) => {
+        progress.push(item.message ?? '');
+      },
+    });
+
+    expect(rasterCalls).toBe(1);
+    expect(batch1Inputs.pageInputs.map((page) => page.pageIndex)).toEqual([0, 1]);
+    expect(progress).toEqual(['Worker raster started.']);
   });
 
   it('falls back to non-worker raster kind when worker capability is unavailable', async () => {

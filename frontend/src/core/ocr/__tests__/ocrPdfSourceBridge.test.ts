@@ -209,4 +209,24 @@ describe('ocrPdfSourceBridge', () => {
     expect(pageResult.words?.[0]?.confidence).toBe(1.0);
     expect(pageResult.words?.some((w) => w.text === '₹24,322.54')).toBe(true);
   });
+
+  it('orders rotated CropBox native text visually using viewportTransform while keeping PDF bounds intact', () => {
+    const pageResult = convertTextContentToOcrPageResult({
+      pageIndex: 0,
+      width: 620,
+      height: 470,
+      viewportTransform: [0, 1, 1, 0, -100, -70],
+      geometryProvenance: 'pdf-user-space-v2',
+      items: [
+        { str: 'BottomLine', transform: [0, 12, -12, 0, 220, 150], width: 80, height: 12 },
+        { str: 'TopLine', transform: [0, 12, -12, 0, 100, 150], width: 60, height: 12 },
+      ],
+    });
+
+    expect(pageResult.viewportTransform).toEqual([0, 1, 1, 0, -100, -70]);
+    expect(pageResult.geometryProvenance).toBe('pdf-user-space-v2');
+    expect(pageResult.lines?.map((l) => l.text)).toEqual(['TopLine', 'BottomLine']);
+    expect(pageResult.lines?.[0]?.bbox.x).toBe(100);
+    expect(pageResult.lines?.[1]?.bbox.x).toBe(220);
+  });
 });

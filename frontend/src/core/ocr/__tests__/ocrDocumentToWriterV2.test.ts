@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { convertOcrDocumentToWriterElements } from '../ocrDocumentToWriterV2';
+import { applyOcrCorrectionsToDocument, createOcrCorrection } from '../ocrCorrections';
 import type { OcrDocumentResult, OcrTableBlock } from '../types';
 
 describe('ocrDocumentToWriterV2', () => {
@@ -140,5 +141,81 @@ describe('ocrDocumentToWriterV2', () => {
     expect(onlyTables.tableCount).toBe(1);
     expect(onlyTables.elements).toHaveLength(1);
     expect(onlyTables.elements[0].type).toBe('tableBox');
+  });
+
+  it('orders rotated PDF-space OCR blocks cleanly via viewportTransform without moving Writer PDF coordinates', () => {
+    const rotatedResult: Parameters<typeof convertOcrDocumentToWriterElements>[0] = {
+      documentFingerprint: 'doc-rotated-writer',
+      createdAt: '2026-11-28T00:00:00.000Z',
+      engineId: 'tesseract-js',
+      profileId: 'balanced',
+      diagnostics: [],
+      pages: [
+        {
+          status: 'complete',
+          pageIndex: 0,
+          pageNumber: 1,
+          width: 620,
+          height: 470,
+          orientationDeg: 90,
+          geometryProvenance: 'pdf-user-space-v2',
+          viewportTransform: [0, 1, 1, 0, -100, -70],
+          blocks: [
+            {
+              id: 'b-second',
+              type: 'paragraph',
+              text: 'Second visual block',
+              rect: { x: 240, y: 140, width: 40, height: 180 },
+            },
+            {
+              id: 'b-first',
+              type: 'heading',
+              text: 'First visual block',
+              rect: { x: 100, y: 140, width: 40, height: 180 },
+            },
+          ],
+        },
+      ],
+    };
+
+    const conversion = convertOcrDocumentToWriterElements(rotatedResult);
+    expect(conversion.elements.map((e) => e.plainText)).toEqual([
+      'First visual block',
+      'Second visual block',
+    ]);
+    // PDF bounds stay in the exact original PDF coordinate space
+    expect(conversion.elements[0]!.rect).toEqual({ x: 100, y: 140, width: 40, height: 180 });
+    expect(conversion.elements[1]!.rect).toEqual({ x: 240, y: 140, width: 40, height: 180 });
+  });
+
+  it('inserts corrected OCR text without losing PDF rects or table cell updates', () => {
+    const corrected = applyOcrCorrectionsToDocument(sampleResult, [
+      createOcrCorrection({
+        id: 'corr-writer-block',
+        documentFingerprint: sampleResult.documentFingerprint,
+        pageIndex: 0,
+        targetId: 'b2',
+        targetType: 'block',
+        originalText: 'All quantities verified by engineer.',
+        correctedText: 'All quantities confirmed by chief engineer.',
+        bbox: { x: 50, y: 90, width: 400, height: 40 },
+      }),
+      createOcrCorrection({
+        id: 'corr-writer-cell',
+        documentFingerprint: sampleResult.documentFingerprint,
+        pageIndex: 0,
+        targetId: 'c2_1',
+        targetType: 'tableCell',
+        originalText: 'Steel Beam',
+        correctedText: 'Galvanized Steel Beam',
+        bbox: { x: 50, y: 200, width: 150, height: 50 },
+      }),
+    ]);
+
+    const res = convertOcrDocumentToWriterElements(corrected);
+    expect(res.elements.some((e) => e.plainText?.includes('confirmed by chief engineer'))).toBe(true);
+    const tbl = res.elements.find((e) => e.type === 'tableBox');
+    expect(tbl?.tableData?.rows[1]?.cells[0]?.text).toBe('Galvanized Steel Beam');
+    expect(tbl?.rect).toEqual({ x: 50, y: 150, width: 300, height: 100 });
   });
 });

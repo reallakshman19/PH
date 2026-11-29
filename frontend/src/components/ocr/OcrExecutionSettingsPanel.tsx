@@ -11,6 +11,7 @@ import {
   type OcrExecutionPolicy,
   type OcrExecutionScalePreset,
 } from '@/core/ocr/ocrExecutionPolicy';
+import type { OcrPreprocessingMode } from '@/core/ocr/preprocessing/ocrImagePreprocessor';
 import { OcrLanguageSelector } from './languages/OcrLanguageSelector';
 
 export interface OcrExecutionSettingsPanelProps {
@@ -131,12 +132,13 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
             data-testid="ocr-execution-preprocessing"
             disabled={running}
             onChange={(event) => {
-              const mode = event.currentTarget.value as 'none' | 'contrast' | 'sauvola';
+              const mode = event.currentTarget.value as OcrPreprocessingMode;
               updatePolicy({
                 preprocessing: { mode },
               });
             }}
           >
+            <option value="unsharp-sauvola">Unsharp + Sauvola (Crisp Book Scans)</option>
             <option value="sauvola">Sauvola Adaptive Binarization (CAD / Blueprints)</option>
             <option value="contrast">Contrast Stretch & Sharpen (Standard Documents)</option>
             <option value="none">None (Raw Raster)</option>
@@ -169,21 +171,10 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
             value={policy.rasterScale}
             min={0.5}
             max={5}
-            step={0.25}
+            step="any"
             disabled={running}
             testId="ocr-execution-scale"
             onChange={(value) => updatePolicy({ rasterScale: value })}
-          />
-
-          <NumberField
-            label="Max pages"
-            value={policy.maxPagesPerJob}
-            min={1}
-            max={200}
-            step={1}
-            disabled={running}
-            testId="ocr-execution-max-pages"
-            onChange={(value) => updatePolicy({ maxPagesPerJob: value })}
           />
 
           <NumberField
@@ -198,7 +189,7 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
           />
 
           <NumberField
-            label="Timeout ms"
+            label="Per-batch timeout ms"
             value={policy.timeoutMs}
             min={5_000}
             max={600_000}
@@ -237,21 +228,6 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
             }
           />
           Preserve interword spaces
-        </label>
-
-        <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-          <input
-            type="checkbox"
-            checked={policy.allowLargeJobs}
-            disabled={running}
-            data-testid="ocr-execution-allow-large"
-            onChange={(event) =>
-              updatePolicy({
-                allowLargeJobs: event.currentTarget.checked,
-              })
-            }
-          />
-          Allow large OCR jobs
         </label>
 
         <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -302,7 +278,7 @@ function NumberField({
   value: number;
   min: number;
   max: number;
-  step: number;
+  step: number | 'any';
   disabled?: boolean;
   testId: string;
   onChange: (value: number) => void;

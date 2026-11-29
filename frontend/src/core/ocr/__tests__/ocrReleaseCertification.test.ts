@@ -79,10 +79,11 @@ describe('ocrReleaseCertification', () => {
     ).toBe('worker-ocr');
   });
 
-  it('certifies pre-batch worker raster planning', async () => {
+  it('certifies zero-raster batch planning and lazy batch worker raster resolution', async () => {
+    let rasterCalls = 0;
     const rasterClient = {
       async rasterizePages(payload) {
-        expect(payload.pageIndexes).toEqual([0, 1, 2]);
+        rasterCalls += 1;
         return createPlaceholderOcrPageInputs(payload.pageIndexes);
       },
       dispose() {
@@ -105,6 +106,7 @@ describe('ocrReleaseCertification', () => {
       rasterWorkerClient: rasterClient as unknown as OcrRasterWorkerClient,
     });
 
+    expect(rasterCalls).toBe(0);
     expect(plan.resolvedMode.effectiveMode).toBe('worker-raster-worker-ocr');
     expect(plan.rasterPlanKind).toBe('worker-raster');
     expect(plan.batchTasks).toHaveLength(2);

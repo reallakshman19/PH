@@ -160,4 +160,19 @@ describe('useOcrRunWorkflow', () => {
     expect(screen.getByTestId('workflow-error').textContent).toBe('');
     expect(screen.getByTestId('workflow-can-cancel').textContent).toBe('false');
   });
+
+  it('keeps explicit selected scope empty instead of silently scheduling all pages when no pages are selected', () => {
+    render(
+      <WorkflowProbe
+        documentFingerprint="workflow-empty-selected"
+        pageScope="selected"
+        selectedPageIndexes={[]}
+        pageCount={4}
+        pages={[pageInput(0), pageInput(1)]}
+      />,
+    );
+
+    expect(screen.getByTestId('workflow-requested-pages').textContent).toBe('');
+    expect(screen.getByTestId('workflow-can-run').textContent).toBe('false');
+  });
 });

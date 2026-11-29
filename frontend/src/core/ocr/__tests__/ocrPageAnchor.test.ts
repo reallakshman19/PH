@@ -343,4 +343,111 @@ describe('OCR PageId anchors', () => {
       height: 50,
     });
   });
+
+  it('remaps surviving PageId coverage on reorder and marks unverified when page set changes', () => {
+    const before = graph(['p1', 'p2', 'p3']);
+    const initial: OcrPageAnchoredState = {
+      ...state(1),
+      result: {
+        documentFingerprint: 'doc',
+        createdAt: '2026-09-18T00:00:00.000Z',
+        engineId: 'test',
+        profileId: 'clean-scan',
+        pages: [state(0).result!.pages[0], state(1).result!.pages[0]],
+        diagnostics: [],
+        coverage: {
+          schemaVersion: 1,
+          documentFingerprint: 'doc',
+          scope: 'all',
+          requestedPageIndexes: [0, 1, 2],
+          requestedPageIds: ['p1', 'p2', 'p3'],
+          verified: true,
+          outcomes: [
+            { pageId: 'p1', pageIndex: 0, pageNumber: 1, status: 'completed', sourceKind: 'ocr', usableOutput: true },
+            { pageId: 'p2', pageIndex: 1, pageNumber: 2, status: 'completed', sourceKind: 'ocr', usableOutput: true },
+            { pageId: 'p3', pageIndex: 2, pageNumber: 3, status: 'completed', sourceKind: 'ocr', usableOutput: true },
+          ],
+          counts: {
+            requested: 3,
+            completed: 3,
+            blank: 0,
+            failed: 0,
+            timedOut: 0,
+            cancelled: 0,
+            pending: 0,
+            incomplete: 0,
+            usable: 3,
+          },
+          terminalState: 'completed',
+        },
+      },
+    };
+
+    const reordered = graph(['p3', 'p1', 'p2']);
+    const afterReorder = reanchorOcrPageStateAfterPageGraphChange(
+      initial,
+      before,
+      reordered,
+    );
+    expect(afterReorder.result?.coverage?.outcomes.map((o) => [o.pageId, o.pageIndex])).toEqual([
+      ['p3', 0],
+      ['p1', 1],
+      ['p2', 2],
+    ]);
+
+    const truncated = removePagesFromGraph(before, ['p2']);
+    const afterRemove = reanchorOcrPageStateAfterPageGraphChange(
+      initial,
+      before,
+      truncated,
+    );
+    expect(afterRemove.result?.coverage?.verified).toBe(false);
+    expect(afterRemove.result?.coverage?.verificationReason).toBe('page-set-changed');
+  });
+
+  it('preserves viewportTransform on PageGraph reorder and updates it on clockwise rotation', () => {
+    const initialGraph = graph(['p1', 'p2']);
+    const initialState: OcrPageAnchoredState = {
+      ...state(0),
+      result: {
+        documentFingerprint: 'doc',
+        createdAt: '2026-09-18T00:00:00.000Z',
+        engineId: 'tesseract-js',
+        profileId: 'balanced',
+        pages: [
+          {
+            ...state(0).result!.pages[0]!,
+            width: 600,
+            height: 800,
+            geometryProvenance: 'pdf-user-space-v2',
+            viewportTransform: [1, 0, 0, -1, -70, 900],
+          },
+        ],
+        diagnostics: [],
+      },
+    };
+
+    const reordered = graph(['p2', 'p1']);
+    const afterReorder = reanchorOcrPageStateAfterPageGraphChange(
+      initialState,
+      initialGraph,
+      reordered,
+    );
+    expect(afterReorder.result?.pages[0]?.viewportTransform).toEqual([1, 0, 0, -1, -70, 900]);
+
+    const rotatedGraph = rotatePagesInGraph(reordered, ['p1'], 90);
+    const afterRotate = reanchorOcrPageStateAfterPageGraphChange(
+      afterReorder,
+      reordered,
+      rotatedGraph,
+    );
+    expect(afterRotate.result?.pages[0]?.viewportTransform).toEqual([0, 1, 1, 0, -100, -70]);
+    // Native PDF word coordinates remain invariant under PageGraph view rotation
+    expect(afterRotate.result?.pages[0]?.words?.[0]?.bbox).toEqual({
+      x: 100,
+      y: 200,
+      width: 50,
+      height: 20,
+    });
+  });
 });

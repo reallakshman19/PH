@@ -206,6 +206,128 @@ describe('ocrProjectCodec', () => {
     expect(validation.valid).toBe(false);
     expect(validation.diagnostics.some((item) => item.code === 'INVALID_OCR_PROJECT_SCHEMA')).toBe(true);
   });
+
+  it('round-trips additive coverage metadata through project ZIP without persisting raster bytes', async () => {
+    const result = await createMockOcrResult('doc-cov-zip');
+    result.coverage = {
+      schemaVersion: 1,
+      documentFingerprint: 'doc-cov-zip',
+      scope: 'selected',
+      requestedPageIndexes: [0],
+      verified: true,
+      outcomes: [
+        { pageIndex: 0, pageNumber: 1, status: 'completed', sourceKind: 'ocr', usableOutput: true },
+      ],
+      counts: {
+        requested: 1,
+        completed: 1,
+        blank: 0,
+        failed: 0,
+        timedOut: 0,
+        cancelled: 0,
+        pending: 0,
+        incomplete: 0,
+        usable: 1,
+      },
+      terminalState: 'completed',
+    };
+
+    const payload = createOcrProjectPayload({
+      documentFingerprint: 'doc-cov-zip',
+      result,
+      corrections: [],
+      regions: [],
+      writerInsertionQueue: createOcrWriterInsertionQueue([]),
+    });
+
+    const zip = new JSZip();
+    await writeOcrProjectPayloadToZip(zip, payload);
+    const restored = await readOcrProjectPayloadFromZip(zip);
+
+    expect(restored?.result?.coverage?.scope).toBe('selected');
+    expect(restored?.result?.coverage?.verified).toBe(true);
+    const serialized = JSON.stringify(restored);
+    expect(serialized).not.toContain('imageBytes');
+  });
+
+  it('round-trips scale-1 viewportTransform cleanly through ZIP save and restore', async () => {
+    const baseResult = await createMockOcrResult('doc-ocr-vp');
+    const payload = createOcrProjectPayload({
+      documentFingerprint: 'doc-ocr-vp',
+      result: {
+        ...baseResult,
+        pages: baseResult.pages.map((page) => ({
+          ...page,
+          geometryProvenance: 'pdf-user-space-v2',
+          viewportTransform: [0, 1, 1, 0, -100, -70],
+        })),
+      },
+      corrections: [],
+      regions: [],
+      writerInsertionQueue: createOcrWriterInsertionQueue([]),
+    });
+
+    const zip = new JSZip();
+    await writeOcrProjectPayloadToZip(zip, payload);
+    const restored = await readOcrProjectPayloadFromZip(zip);
+
+    expect(restored?.result?.pages[0]?.viewportTransform).toEqual([0, 1, 1, 0, -100, -70]);
+    expect(restored?.result?.pages[0]?.geometryProvenance).toBe('pdf-user-space-v2');
+  });
+
+  it('round-trips Phase 5 exportMark, confirmed LaTeX state, PageId, and PDF geometry through project ZIP', async () => {
+    const result = await createMockOcrResult('doc-ocr-p5-zip');
+    const markedEquation = createOcrRegion({
+      id: 'reg-eq-zip',
+      geometryProvenance: 'pdf-user-space-v2',
+      documentFingerprint: 'doc-ocr-p5-zip',
+      pageId: 'pg-stable-1',
+      pageIndex: 0,
+      mode: 'review',
+      exportMark: 'equation',
+      reviewedLatex: 'G=6.67\\times10^{-11}\\ \\mathrm{N\\,m^2/kg^2}',
+      latexConfirmed: true,
+      latexConfirmedAt: '2026-11-28T10:00:00.000Z',
+      bbox: { x: 84, y: 412, width: 260, height: 48 },
+      now: '2026-11-28T09:59:00.000Z',
+    });
+    const markedFigure = createOcrRegion({
+      id: 'reg-fig-zip',
+      geometryProvenance: 'pdf-user-space-v2',
+      documentFingerprint: 'doc-ocr-p5-zip',
+      pageId: 'pg-stable-1',
+      pageIndex: 0,
+      mode: 'review',
+      exportMark: 'figure',
+      bbox: { x: 50, y: 200, width: 180, height: 150 },
+      now: '2026-11-28T09:59:00.000Z',
+    });
+
+    const payload = createOcrProjectPayload({
+      documentFingerprint: 'doc-ocr-p5-zip',
+      result,
+      corrections: [],
+      regions: [markedEquation, markedFigure],
+      writerInsertionQueue: createOcrWriterInsertionQueue([]),
+    });
+
+    const zip = new JSZip();
+    await writeOcrProjectPayloadToZip(zip, payload);
+    const restored = await readOcrProjectPayloadFromZip(zip);
+
+    expect(restored?.regions).toHaveLength(2);
+    const restoredEq = restored?.regions.find((r) => r.id === 'reg-eq-zip');
+    const restoredFig = restored?.regions.find((r) => r.id === 'reg-fig-zip');
+    expect(restoredEq?.exportMark).toBe('equation');
+    expect(restoredEq?.reviewedLatex).toBe('G=6.67\\times10^{-11}\\ \\mathrm{N\\,m^2/kg^2}');
+    expect(restoredEq?.latexConfirmed).toBe(true);
+    expect(restoredEq?.latexConfirmedAt).toBe('2026-11-28T10:00:00.000Z');
+    expect(restoredEq?.pageId).toBe('pg-stable-1');
+    expect(restoredEq?.geometryProvenance).toBe('pdf-user-space-v2');
+    expect(restoredEq?.bbox).toEqual({ x: 84, y: 412, width: 260, height: 48 });
+    expect(restoredFig?.exportMark).toBe('figure');
+    expect(restoredFig?.latexConfirmed).toBeUndefined();
+  });
 });
 
 async function createMockOcrResult(documentFingerprint = 'doc-ocr-project') {

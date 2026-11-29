@@ -70,6 +70,14 @@ describe('OcrExecutionSettingsPanel', () => {
     });
 
     expect(policy.preprocessing).toEqual({ mode: 'sauvola' });
+
+    fireEvent.change(screen.getByTestId('ocr-execution-preprocessing'), {
+      target: {
+        value: 'unsharp-sauvola',
+      },
+    });
+
+    expect(policy.preprocessing).toEqual({ mode: 'unsharp-sauvola' });
   });
 
   it('updates numeric policy fields', () => {
@@ -92,30 +100,27 @@ describe('OcrExecutionSettingsPanel', () => {
 
     expect(policy.rasterScale).toBe(3);
 
-    fireEvent.change(screen.getByTestId('ocr-execution-max-pages'), {
+    fireEvent.change(screen.getByTestId('ocr-execution-timeout'), {
       target: {
-        value: '5',
+        value: '45000',
       },
     });
 
-    expect(policy.maxPagesPerJob).toBe(5);
+    expect(policy.timeoutMs).toBe(45_000);
   });
 
-  it('updates allow large jobs', () => {
-    let policy: OcrExecutionPolicy = createOcrExecutionPolicy();
+  it('omits page-count truncation and allow-large override controls', () => {
+    const policy: OcrExecutionPolicy = createOcrExecutionPolicy();
 
     render(
       <OcrExecutionSettingsPanel
         policy={policy}
-        onChange={(next) => {
-          policy = next;
-        }}
+        onChange={() => undefined}
       />,
     );
 
-    fireEvent.click(screen.getByTestId('ocr-execution-allow-large'));
-
-    expect(policy.allowLargeJobs).toBe(true);
+    expect(screen.queryByTestId('ocr-execution-max-pages')).toBeNull();
+    expect(screen.queryByTestId('ocr-execution-allow-large')).toBeNull();
   });
 
   it('shows cancel button while running', () => {

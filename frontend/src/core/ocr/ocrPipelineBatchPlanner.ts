@@ -10,7 +10,7 @@ import {
   rasterizeForOcrWithOptionalWorker,
 } from './ocrWorkerRasterBridge';
 import {
-  createOcrBatchTasksFromPages,
+  createOcrBatchTasksFromPageIndexes,
   type OcrBatchTask,
 } from './ocrBatchScheduler';
 import type { OcrRasterWorkerClient } from './workers/ocrRasterWorkerClient';
@@ -22,6 +22,10 @@ export type OcrPipelineRasterPlanKind =
   | 'placeholder-pages'
   | 'main-thread-raster'
   | 'worker-raster';
+
+export interface OcrPipelineBatchTaskInput {
+  pageIndexes: number[];
+}
 
 export interface OcrPipelineBatchPlannerInput {
   mode: OcrPipelineMode;
@@ -45,8 +49,10 @@ export interface OcrPipelineBatchPlannerInput {
 export interface OcrPipelineBatchPlan {
   resolvedMode: ResolvedOcrPipelineMode;
   rasterPlanKind: OcrPipelineRasterPlanKind;
+  pageIndexes: number[];
+  /** Empty by design: planning must not retain pre-rasterized image buffers. */
   pageInputs: OcrEnginePageInput[];
-  batchTasks: OcrBatchTask<OcrEnginePageInput[]>[];
+  batchTasks: OcrBatchTask<OcrPipelineBatchTaskInput>[];
   diagnostics: OcrPipelineBatchPlannerDiagnostic[];
 }
 
@@ -93,52 +99,54 @@ export async function createOcrPipelineBatchPlan(
     return {
       resolvedMode,
       rasterPlanKind: 'placeholder-pages',
+      pageIndexes: [],
       pageInputs: [],
       batchTasks: [],
       diagnostics,
     };
   }
 
-  const { rasterPlanKind, pageInputs } = await resolvePipelinePageInputsForBatchPlan({
-    ...input,
-    pageIndexes,
-    effectiveMode: resolvedMode.effectiveMode,
-  });
+  const rasterPlanKind: OcrPipelineRasterPlanKind =
+    input.explicitPages && input.explicitPages.length > 0
+      ? 'explicit-pages'
+      : !input.pdfBytes
+        ? 'placeholder-pages'
+        : resolvedMode.effectiveMode === 'worker-raster-worker-ocr'
+          ? 'worker-raster'
+          : 'main-thread-raster';
 
   if (rasterPlanKind === 'explicit-pages') {
+    const usableCount = filterExplicitPagesByPageIndexes(
+      input.explicitPages ?? [],
+      pageIndexes,
+    ).length;
     diagnostics.push({
       level: 'info',
       code: 'OCR_PIPELINE_EXPLICIT_PAGES_USED',
-      message: `${pageInputs.length} explicit OCR page input(s) used.`,
+      message: `${usableCount} explicit OCR page input(s) planned.`,
     });
-  }
-
-  if (rasterPlanKind === 'placeholder-pages') {
+  } else if (rasterPlanKind === 'placeholder-pages') {
     diagnostics.push({
       level: 'warning',
       code: 'OCR_PIPELINE_PLACEHOLDER_PAGES_USED',
-      message: `${pageInputs.length} placeholder OCR page input(s) used because PDF bytes were unavailable.`,
+      message: `${pageIndexes.length} placeholder OCR page input(s) planned because PDF bytes were unavailable.`,
     });
-  }
-
-  if (rasterPlanKind === 'main-thread-raster') {
+  } else if (rasterPlanKind === 'main-thread-raster') {
     diagnostics.push({
       level: 'info',
       code: 'OCR_PIPELINE_MAIN_RASTER_USED',
-      message: `${pageInputs.length} OCR page input(s) rasterized on main thread.`,
+      message: `${pageIndexes.length} OCR page(s) planned for main-thread batch rasterization.`,
     });
-  }
-
-  if (rasterPlanKind === 'worker-raster') {
+  } else {
     diagnostics.push({
       level: 'info',
       code: 'OCR_PIPELINE_WORKER_RASTER_USED',
-      message: `${pageInputs.length} OCR page input(s) rasterized through worker path.`,
+      message: `${pageIndexes.length} OCR page(s) planned for worker batch rasterization.`,
     });
   }
 
-  const batchTasks = createOcrBatchTasksFromPages({
-    pages: pageInputs,
+  const batchTasks = createOcrBatchTasksFromPageIndexes({
+    pageIndexes,
     batchSize,
     idPrefix: `ocr-pipeline-batch-${Date.now()}`,
   });
@@ -152,7 +160,8 @@ export async function createOcrPipelineBatchPlan(
   return {
     resolvedMode,
     rasterPlanKind,
-    pageInputs,
+    pageIndexes,
+    pageInputs: [],
     batchTasks,
     diagnostics,
   };
@@ -162,6 +171,8 @@ export async function resolvePipelinePageInputsForBatchPlan(
   input: OcrPipelineBatchPlannerInput & {
     pageIndexes: number[];
     effectiveMode: OcrPipelineMode;
+    disposeWorkerClientAfterRun?: boolean;
+    workerTimeoutMs?: number;
   },
 ): Promise<{
   rasterPlanKind: OcrPipelineRasterPlanKind;
@@ -194,7 +205,8 @@ export async function resolvePipelinePageInputsForBatchPlan(
     preprocessing: input.preprocessing,
     useWorker: useWorkerRaster,
     workerClient: input.rasterWorkerClient,
-    disposeClientAfterRun: false,
+    disposeClientAfterRun: input.disposeWorkerClientAfterRun ?? !input.rasterWorkerClient,
+    requestTimeoutMs: input.workerTimeoutMs,
     signal: input.signal,
     onProgress: input.onRasterProgress,
   });

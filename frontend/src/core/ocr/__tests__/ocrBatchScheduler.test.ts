@@ -267,6 +267,34 @@ describe('ocrBatchScheduler', () => {
     expect(result.snapshot.diagnostics.some((d) => d.code === 'OCR_BATCH_CHECKPOINT_FAILED')).toBe(true);
     expect(result.snapshot.diagnostics.some((d) => d.code === 'OCR_BATCH_WORKER_RECYCLE_FAILED')).toBe(true);
   });
+
+  it('marks only the timed-out batch failed and continues later batches', async () => {
+    const { OcrBatchTimeoutError } = await import('../ocrExecutionPolicy');
+    const tasks = createOcrBatchTasksFromPages({
+      pages: makePages(6),
+      batchSize: 2,
+      idPrefix: 'timeout-recovery',
+    });
+
+    const result = await runOcrBatchScheduler({
+      tasks,
+      concurrency: 1,
+      runTask: async (task) => {
+        if (task.index === 1) {
+          throw new OcrBatchTimeoutError(5_000, task.pageIndexes);
+        }
+        return task.pageIndexes;
+      },
+    });
+
+    expect(result.snapshot.status).toBe('failed');
+    expect(result.snapshot.completedCount).toBe(2);
+    expect(result.snapshot.failedCount).toBe(1);
+    expect(result.snapshot.cancelledCount).toBe(0);
+    expect(result.snapshot.tasks[0].status).toBe('completed');
+    expect(result.snapshot.tasks[1].status).toBe('failed');
+    expect(result.snapshot.tasks[2].status).toBe('completed');
+  });
 });
 
 function makePages(count: number): OcrEnginePageInput[] {

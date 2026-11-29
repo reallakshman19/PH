@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
+import { cloneOcrAffineTransform } from './ocrViewportGeometry';
 import type { OcrCorrection } from './ocrCorrections';
 import type { OcrRegion } from './ocrRegionModel';
 import type { OcrWriterInsertionQueueState } from './ocrWriterInsertion';
@@ -380,16 +381,33 @@ async function readOcrJsonFile<T>(
   }
 }
 
-function normalizeOcrDocumentResultFingerprint(
+export function normalizeOcrDocumentResultFingerprint(
   result: OcrDocumentResult,
   documentFingerprint: string,
 ): OcrDocumentResult {
   return {
     ...result,
     documentFingerprint,
-    pages: result.pages.map((page) => ({
-      ...page,
-      words: page.words?.map((word) => ({
+    ...(result.coverage
+      ? {
+          coverage: {
+            ...result.coverage,
+            documentFingerprint,
+            requestedPageIndexes: [...result.coverage.requestedPageIndexes],
+            requestedPageIds: result.coverage.requestedPageIds
+              ? [...result.coverage.requestedPageIds]
+              : undefined,
+            outcomes: result.coverage.outcomes.map((outcome) => ({ ...outcome })),
+            counts: { ...result.coverage.counts },
+          },
+        }
+      : {}),
+    pages: result.pages.map((page) => {
+      const viewportTransform = cloneOcrAffineTransform(page.viewportTransform);
+      return {
+        ...page,
+        ...(viewportTransform ? { viewportTransform } : {}),
+        words: page.words?.map((word) => ({
         ...word,
         bbox: { ...word.bbox },
       })),
@@ -427,7 +445,8 @@ function normalizeOcrDocumentResultFingerprint(
       diagnostics: page.diagnostics?.map((diagnostic) => ({
         ...diagnostic,
       })),
-    })),
+    };
+    }),
     diagnostics: result.diagnostics.map((diagnostic) => ({
       ...diagnostic,
     })),
