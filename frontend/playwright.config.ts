@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
 // Private owner-PDF runs may generate failure diagnostics containing document
@@ -11,7 +12,9 @@ if (privateOwnerRun && !privateOutputDir) {
 
 export default defineConfig({
   testDir: './e2e',
-  ...(privateOwnerRun ? { outputDir: privateOutputDir } : {}),
+  ...(privateOwnerRun && privateOutputDir
+    ? { outputDir: path.join(privateOutputDir, '.playwright-results') }
+    : {}),
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
