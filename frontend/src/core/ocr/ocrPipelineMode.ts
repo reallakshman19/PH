@@ -104,6 +104,9 @@ export interface RunOcrPipelineInput {
   signal?: AbortSignal;
   workerClient?: Pick<OcrWorkerClient, 'recognizePages' | 'dispose'>;
   rasterWorkerClient?: Pick<OcrRasterWorkerClient, 'rasterizePages' | 'dispose'>;
+  workerTimeoutMs?: number;
+  disposeWorkerClientAfterRun?: boolean;
+  disposeRasterWorkerClientAfterRun?: boolean;
 
   onProgress?: (snapshot: OcrJobRunnerSnapshot) => void;
   onRasterProgress?: (message: string) => void;
@@ -230,7 +233,8 @@ export async function resolveOcrPipelinePageInputs(
     preprocessing: input.preprocessing,
     useWorker: effectiveMode === 'worker-raster-worker-ocr',
     workerClient: input.rasterWorkerClient,
-    disposeClientAfterRun: false,
+    disposeClientAfterRun: input.disposeRasterWorkerClientAfterRun ?? false,
+    requestTimeoutMs: input.workerTimeoutMs,
     signal: input.signal,
     onProgress: (progress) => {
       input.onRasterProgress?.(rasterWorkerProgressToMessage(progress));
@@ -253,7 +257,8 @@ export async function runOcrPipelineRecognition(
       pages: input.pageInputs,
       signal: input.signal,
       workerClient: input.workerClient,
-      disposeClientAfterRun: false,
+      disposeClientAfterRun: input.disposeWorkerClientAfterRun ?? false,
+      requestTimeoutMs: input.workerTimeoutMs,
       onProgress: input.onProgress,
     });
 

@@ -1,4 +1,5 @@
-import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
+import type { OcrDocumentResult } from './types';
+import { createLegacyUnverifiedCoverage } from './ocrCoverage';
 import type { OcrCorrection } from './ocrCorrections';
 import type { OcrRegion } from './ocrRegionModel';
 import type {
@@ -13,6 +14,7 @@ import type {
 } from './ocrProjectCodec';
 import {
   createOcrProjectPayload,
+  normalizeOcrDocumentResultFingerprint,
   validateOcrProjectPayload,
 } from './ocrProjectCodec';
 import type { OcrStoreState } from './ocrStore';
@@ -35,6 +37,7 @@ export interface OcrHydrationDiagnostics {
 export interface OcrHydrationResult {
   restored: boolean;
   documentFingerprint: string | null;
+  sourceFingerprintMatched: boolean;
   result: OcrDocumentResult | null;
   corrections: OcrCorrection[];
   regions: OcrRegion[];
@@ -107,6 +110,7 @@ export function hydrateOcrStoreFromProjectPayload(
     return {
       restored: false,
       documentFingerprint: null,
+      sourceFingerprintMatched: false,
       result: null,
       corrections: [],
       regions: [],
@@ -127,6 +131,7 @@ export function hydrateOcrStoreFromProjectPayload(
     return {
       restored: false,
       documentFingerprint: input.payload.manifest.documentFingerprint,
+      sourceFingerprintMatched: false,
       result: null,
       corrections: [],
       regions: [],
@@ -146,10 +151,13 @@ export function hydrateOcrStoreFromProjectPayload(
 
   const diagnostics: OcrHydrationDiagnostics[] = [];
 
-  if (
+  const hasFingerprintMismatch = Boolean(
     expectedDocumentFingerprint
-    && expectedDocumentFingerprint !== payloadDocumentFingerprint
-  ) {
+    && expectedDocumentFingerprint !== payloadDocumentFingerprint,
+  );
+  const sourceFingerprintMatched = !hasFingerprintMismatch;
+
+  if (hasFingerprintMismatch) {
     diagnostics.push({
       level: 'warning',
       code: 'DOCUMENT_FINGERPRINT_MISMATCH',
@@ -157,19 +165,30 @@ export function hydrateOcrStoreFromProjectPayload(
     });
   }
 
+  const targetFingerprint = expectedDocumentFingerprint ?? payloadDocumentFingerprint;
+  const restoredResult = normalizeResultFingerprint(
+    input.payload.result,
+    targetFingerprint,
+  );
+  const resultWithCoverage =
+    restoredResult && !restoredResult.coverage
+      ? {
+          ...restoredResult,
+          coverage: createLegacyUnverifiedCoverage(restoredResult),
+        }
+      : restoredResult;
+
   store.hydrateOcrSession({
-    documentFingerprint: expectedDocumentFingerprint ?? payloadDocumentFingerprint,
-    result: normalizeResultFingerprint(
-      input.payload.result,
-      expectedDocumentFingerprint ?? payloadDocumentFingerprint,
-    ),
+    documentFingerprint: targetFingerprint,
+    sourceFingerprintMismatch: hasFingerprintMismatch,
+    result: resultWithCoverage,
     corrections: normalizeCorrectionsFingerprint(
       input.payload.corrections,
-      expectedDocumentFingerprint ?? payloadDocumentFingerprint,
+      targetFingerprint,
     ),
     regions: normalizeRegionsFingerprint(
       input.payload.regions,
-      expectedDocumentFingerprint ?? payloadDocumentFingerprint,
+      targetFingerprint,
     ),
     updatedAt: input.updatedAt ?? input.payload.manifest.updatedAt,
   });
@@ -179,6 +198,14 @@ export function hydrateOcrStoreFromProjectPayload(
     code: 'OCR_PROJECT_RESTORED',
     message: 'OCR project payload restored into OCR store.',
   });
+
+  if (resultWithCoverage?.coverage && !resultWithCoverage.coverage.verified) {
+    diagnostics.push({
+      level: 'warning',
+      code: 'OCR_PROJECT_RESTORED',
+      message: 'Restored OCR project predates coverage metadata or has unverified coverage.',
+    });
+  }
 
   if (input.payload.writerInsertionQueue.candidates.length > 0) {
     diagnostics.push({
@@ -190,22 +217,20 @@ export function hydrateOcrStoreFromProjectPayload(
 
   return {
     restored: true,
-    documentFingerprint: expectedDocumentFingerprint ?? payloadDocumentFingerprint,
-    result: normalizeResultFingerprint(
-      input.payload.result,
-      expectedDocumentFingerprint ?? payloadDocumentFingerprint,
-    ),
+    documentFingerprint: targetFingerprint,
+    sourceFingerprintMatched,
+    result: resultWithCoverage,
     corrections: normalizeCorrectionsFingerprint(
       input.payload.corrections,
-      expectedDocumentFingerprint ?? payloadDocumentFingerprint,
+      targetFingerprint,
     ),
     regions: normalizeRegionsFingerprint(
       input.payload.regions,
-      expectedDocumentFingerprint ?? payloadDocumentFingerprint,
+      targetFingerprint,
     ),
     writerInsertionQueue: normalizeWriterInsertionQueueFingerprint(
       input.payload.writerInsertionQueue,
-      expectedDocumentFingerprint ?? payloadDocumentFingerprint,
+      targetFingerprint,
     ),
     diagnostics,
   };
@@ -286,58 +311,9 @@ function normalizeResultFingerprint(
   result: OcrDocumentResult | null,
   documentFingerprint: string,
 ): OcrDocumentResult | null {
-  if (!result) {
-    return null;
-  }
-
-  return {
-    ...result,
-    documentFingerprint,
-    pages: result.pages.map((page) => ({
-      ...page,
-      words: page.words?.map((word) => ({
-        ...word,
-        bbox: { ...word.bbox },
-      })),
-      lines: page.lines?.map((line) => ({
-        ...line,
-        bbox: { ...line.bbox },
-        wordIds: [...line.wordIds],
-      })),
-      blocks: page.blocks.map((block) => {
-        if (block.type === 'table') {
-          const tableBlock = block as OcrTableBlock;
-          return {
-            ...tableBlock,
-            bbox: tableBlock.bbox ? { ...tableBlock.bbox } : undefined,
-            lineIds: tableBlock.lineIds ? [...tableBlock.lineIds] : undefined,
-            wordIds: tableBlock.wordIds ? [...tableBlock.wordIds] : undefined,
-            rows: tableBlock.rows.map((row) => ({
-              ...row,
-              cells: row.cells.map((cell) => ({
-                ...cell,
-                bbox: { ...cell.bbox },
-              })),
-            })),
-          } as OcrTableBlock;
-        }
-
-        const standardBlock = block as OcrBlock;
-        return {
-          ...standardBlock,
-          bbox: standardBlock.bbox ? { ...standardBlock.bbox } : undefined,
-          lineIds: standardBlock.lineIds ? [...standardBlock.lineIds] : undefined,
-          wordIds: standardBlock.wordIds ? [...standardBlock.wordIds] : undefined,
-        } as OcrBlock;
-      }),
-      diagnostics: page.diagnostics?.map((diagnostic) => ({
-        ...diagnostic,
-      })),
-    })),
-    diagnostics: result.diagnostics.map((diagnostic) => ({
-      ...diagnostic,
-    })),
-  };
+  return result
+    ? normalizeOcrDocumentResultFingerprint(result, documentFingerprint)
+    : null;
 }
 
 function normalizeCorrectionsFingerprint(

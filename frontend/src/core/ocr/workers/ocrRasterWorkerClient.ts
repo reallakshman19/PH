@@ -34,6 +34,7 @@ export interface OcrRasterWorkerClientOptions {
 export interface OcrRasterWorkerRequestOptions {
   signal?: AbortSignal;
   onProgress?: (progress: OcrRasterWorkerProgressPayload) => void;
+  requestTimeoutMs?: number;
 }
 
 interface PendingRequest<T> {
@@ -81,7 +82,7 @@ export class OcrRasterWorkerClient {
     this.worker.addEventListener('error', this.handleError);
   }
 
-  ping(options: { signal?: AbortSignal } = {}): Promise<{
+  ping(options: { signal?: AbortSignal; requestTimeoutMs?: number } = {}): Promise<{
     ok: true;
     workerVersion: string;
   }> {
@@ -93,6 +94,7 @@ export class OcrRasterWorkerClient {
         type: 'PING',
       },
       signal: options.signal,
+      requestTimeoutMs: options.requestTimeoutMs,
     });
   }
 
@@ -110,6 +112,7 @@ export class OcrRasterWorkerClient {
       },
       signal: options.signal,
       onProgress: options.onProgress,
+      requestTimeoutMs: options.requestTimeoutMs,
     });
   }
 
@@ -127,6 +130,7 @@ export class OcrRasterWorkerClient {
       },
       signal: options.signal,
       onProgress: options.onProgress,
+      requestTimeoutMs: options.requestTimeoutMs,
     });
   }
 
@@ -164,6 +168,7 @@ export class OcrRasterWorkerClient {
     request: OcrRasterWorkerRequest;
     signal?: AbortSignal;
     onProgress?: (progress: OcrRasterWorkerProgressPayload) => void;
+    requestTimeoutMs?: number;
   }): Promise<T> {
     if (this.disposed) {
       return Promise.reject(new Error('OCR raster worker client is disposed.'));
@@ -172,6 +177,8 @@ export class OcrRasterWorkerClient {
     if (input.signal?.aborted) {
       return Promise.reject(new Error('OCR raster worker request aborted before start.'));
     }
+
+    const effectiveTimeoutMs = Math.max(1, input.requestTimeoutMs ?? this.requestTimeoutMs);
 
     return new Promise<T>((resolve, reject) => {
       const requestId = input.request.requestId;
@@ -189,7 +196,7 @@ export class OcrRasterWorkerClient {
         this.removeAbortListener(pending);
         this.cancelRequest(requestId);
         reject(new Error(`OCR raster worker request timed out: ${requestId}`));
-      }, this.requestTimeoutMs);
+      }, effectiveTimeoutMs);
 
       if (input.signal) {
         pending.abortListener = () => {

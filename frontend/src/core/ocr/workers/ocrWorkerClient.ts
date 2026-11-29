@@ -34,6 +34,7 @@ export interface OcrWorkerClientOptions {
 export interface OcrWorkerRecognizeOptions {
   signal?: AbortSignal;
   onProgress?: (progress: OcrWorkerProgressPayload) => void;
+  requestTimeoutMs?: number;
 }
 
 interface PendingRequest<T> {
@@ -43,6 +44,7 @@ interface PendingRequest<T> {
   onProgress?: (progress: OcrWorkerProgressPayload) => void;
   timeoutId?: number;
   abortListener?: () => void;
+  signal?: AbortSignal;
 }
 
 export class OcrWorkerClient {
@@ -82,6 +84,7 @@ export class OcrWorkerClient {
 
   ping(options: {
     signal?: AbortSignal;
+    requestTimeoutMs?: number;
   } = {}): Promise<{
     ok: true;
     workerVersion: string;
@@ -94,6 +97,7 @@ export class OcrWorkerClient {
         type: 'PING',
       },
       signal: options.signal,
+      requestTimeoutMs: options.requestTimeoutMs,
       resolveResponse: (response) => {
         if (response.type !== 'PONG') {
           throw new Error(`Unexpected OCR worker response: ${response.type}`);
@@ -118,6 +122,7 @@ export class OcrWorkerClient {
       },
       signal: options.signal,
       onProgress: options.onProgress,
+      requestTimeoutMs: options.requestTimeoutMs,
       resolveResponse: (response) => {
         if (response.type !== 'RECOGNIZE_RESULT') {
           throw new Error(`Unexpected OCR worker response: ${response.type}`);
@@ -164,6 +169,7 @@ export class OcrWorkerClient {
     request: OcrWorkerRequest;
     signal?: AbortSignal;
     onProgress?: (progress: OcrWorkerProgressPayload) => void;
+    requestTimeoutMs?: number;
     resolveResponse: (response: OcrWorkerResponse) => T;
   }): Promise<T> {
     if (this.disposed) {
@@ -174,6 +180,8 @@ export class OcrWorkerClient {
       return Promise.reject(new Error('OCR worker request aborted before start.'));
     }
 
+    const effectiveTimeoutMs = Math.max(1, input.requestTimeoutMs ?? this.requestTimeoutMs);
+
     return new Promise<T>((resolve, reject) => {
       const requestId = input.request.requestId;
 
@@ -182,14 +190,15 @@ export class OcrWorkerClient {
         resolve,
         reject,
         onProgress: input.onProgress,
+        signal: input.signal,
       };
 
       pending.timeoutId = window.setTimeout(() => {
         this.pending.delete(requestId);
-        this.removeAbortListener(input.signal, pending);
+        this.removeAbortListener(pending.signal, pending);
         this.cancelRequest(requestId);
         reject(new Error(`OCR worker request timed out: ${requestId}`));
-      }, this.requestTimeoutMs);
+      }, effectiveTimeoutMs);
 
       if (input.signal) {
         pending.abortListener = () => {
@@ -211,7 +220,7 @@ export class OcrWorkerClient {
       } catch (error) {
         this.pending.delete(requestId);
         this.clearPendingTimeout(pending);
-        this.removeAbortListener(input.signal, pending);
+        this.removeAbortListener(pending.signal, pending);
         reject(
           error instanceof Error
             ? error
@@ -243,7 +252,7 @@ export class OcrWorkerClient {
 
     this.pending.delete(response.requestId);
     this.clearPendingTimeout(pending);
-    this.removeAbortListener(undefined, pending);
+    this.removeAbortListener(pending.signal, pending);
 
     if (responseType === 'ERROR') {
       pending.reject(

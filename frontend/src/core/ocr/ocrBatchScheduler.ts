@@ -94,6 +94,36 @@ export class OcrBatchSchedulerCancelledError extends Error {
   }
 }
 
+export interface CreateOcrBatchTasksFromIndexesInput {
+  pageIndexes: readonly number[];
+  batchSize: number;
+  idPrefix?: string;
+}
+
+export function createOcrBatchTasksFromPageIndexes(
+  input: CreateOcrBatchTasksFromIndexesInput,
+): OcrBatchTask<{ pageIndexes: number[] }>[] {
+  const batchSize = Math.max(1, Math.floor(input.batchSize));
+  const idPrefix = input.idPrefix ?? 'ocr-batch';
+
+  const batches: OcrBatchTask<{ pageIndexes: number[] }>[] = [];
+
+  for (let start = 0; start < input.pageIndexes.length; start += batchSize) {
+    const chunk = [...input.pageIndexes.slice(start, start + batchSize)];
+    const index = batches.length;
+
+    batches.push({
+      id: `${idPrefix}-${index + 1}`,
+      index,
+      pageIndexes: chunk,
+      input: { pageIndexes: chunk },
+      status: 'queued',
+    });
+  }
+
+  return batches;
+}
+
 export function createOcrBatchTasksFromPages(
   input: CreateOcrBatchTasksInput,
 ): OcrBatchTask<OcrEnginePageInput[]>[] {
@@ -315,7 +345,11 @@ export async function runOcrBatchScheduler<TInput, TOutput>(
           }
         }
       } catch (error) {
-        if (isAbortLikeError(error) || controller.signal.aborted) {
+        const schedulerCancelled =
+          error instanceof OcrBatchSchedulerCancelledError
+          || controller.signal.aborted;
+
+        if (schedulerCancelled) {
           task.status = 'cancelled';
           task.finishedAt = now();
           task.errorMessage = 'OCR batch cancelled.';

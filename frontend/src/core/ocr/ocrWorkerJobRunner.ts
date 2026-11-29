@@ -30,6 +30,7 @@ export interface RunWorkerOcrJobInput {
   signal?: AbortSignal;
   workerClient?: Pick<OcrWorkerClient, 'recognizePages' | 'dispose'>;
   disposeClientAfterRun?: boolean;
+  requestTimeoutMs?: number;
   onProgress?: (snapshot: OcrJobRunnerSnapshot) => void;
 }
 
@@ -53,7 +54,9 @@ export async function runWorkerOcrJob(
     throw new OcrWorkerJobRunnerError('Worker OCR job requires at least one page input.');
   }
 
-  const client = input.workerClient ?? createDefaultOcrWorkerClient();
+  const client = input.workerClient ?? createDefaultOcrWorkerClient({
+    requestTimeoutMs: input.requestTimeoutMs,
+  });
   const shouldDispose = input.disposeClientAfterRun ?? !input.workerClient;
   const snapshots: OcrJobRunnerSnapshot[] = [];
 
@@ -84,6 +87,7 @@ export async function runWorkerOcrJob(
       },
       {
         signal: input.signal,
+        requestTimeoutMs: input.requestTimeoutMs,
         onProgress: (progress) => {
           emit(
             workerProgressToOcrJobSnapshot({

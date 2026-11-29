@@ -11,7 +11,7 @@ import type {
 } from '@/core/ocr/ocrBatchScheduler';
 
 export interface OcrBatchQueuePanelProps {
-  snapshot: OcrBatchSchedulerSnapshot | null;
+  snapshot: OcrBatchSchedulerSnapshot<unknown> | null;
   onCancel?: () => void;
   onRetryFailed?: () => void;
 }
@@ -149,7 +149,7 @@ function Counter({
 function TaskRow({
   task,
 }: {
-  task: OcrBatchTask;
+  task: OcrBatchTask<unknown>;
 }) {
   return (
     <div

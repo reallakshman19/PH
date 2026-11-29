@@ -13,6 +13,7 @@ import {
   formatBytes,
   isLowMemoryDevice,
   normalizeRequestedPageIndexes,
+  OCR_EXECUTION_PRESETS,
   runWithOcrTimeout,
 } from '../ocrExecutionPolicy';
 
@@ -50,39 +51,25 @@ describe('ocrExecutionPolicy', () => {
     ).toEqual([1, 2, 3]);
   });
 
-  it('creates execution plan with page limit applied', () => {
+  it('schedules all requested pages without page-count truncation or large-job override', () => {
+    const requested = Array.from({ length: 45 }, (_, index) => index);
     const policy = createOcrExecutionPolicy({
+      preset: 'balanced',
       maxPagesPerJob: 2,
       allowLargeJobs: false,
     });
 
     const plan = createOcrExecutionPlan({
-      requestedPageIndexes: [0, 1, 2, 3],
-      totalPages: 5,
+      requestedPageIndexes: requested,
+      totalPages: 45,
       policy,
     });
 
-    expect(plan.allowedPageIndexes).toEqual([0, 1]);
-    expect(plan.skippedPageIndexes).toEqual([2, 3]);
-    expect(plan.diagnostics.some((diagnostic) => diagnostic.code === 'OCR_PAGE_LIMIT_APPLIED')).toBe(true);
-    expect(plan.diagnostics.some((diagnostic) => diagnostic.code === 'OCR_EXECUTION_READY')).toBe(true);
-  });
-
-  it('allows large jobs when override is enabled', () => {
-    const policy = createOcrExecutionPolicy({
-      maxPagesPerJob: 2,
-      allowLargeJobs: true,
-    });
-
-    const plan = createOcrExecutionPlan({
-      requestedPageIndexes: [0, 1, 2, 3],
-      totalPages: 5,
-      policy,
-    });
-
-    expect(plan.allowedPageIndexes).toEqual([0, 1, 2, 3]);
+    expect(plan.allowedPageIndexes).toEqual(requested);
     expect(plan.skippedPageIndexes).toEqual([]);
-    expect(plan.diagnostics.some((diagnostic) => diagnostic.code === 'OCR_LARGE_JOB_BLOCKED')).toBe(true);
+    expect(plan.diagnostics.some((diagnostic) => diagnostic.code === 'OCR_PAGE_LIMIT_APPLIED')).toBe(false);
+    expect(plan.diagnostics.some((diagnostic) => diagnostic.code === 'OCR_LARGE_JOB_BLOCKED')).toBe(false);
+    expect(plan.diagnostics.some((diagnostic) => diagnostic.code === 'OCR_EXECUTION_READY')).toBe(true);
   });
 
   it('returns error plan when no valid pages are selected', () => {
@@ -199,5 +186,16 @@ describe('ocrExecutionPolicy', () => {
         configurable: true,
       });
     }
+  });
+
+  it('retains existing execution presets cleanly when no challenger clears the held-out gate', () => {
+    expect(Object.keys(OCR_EXECUTION_PRESETS)).toEqual([
+      'fast',
+      'balanced',
+      'accurate',
+      'high',
+      'ten-page-batch',
+    ]);
+    expect(OCR_EXECUTION_PRESETS).not.toHaveProperty('book-scan');
   });
 });

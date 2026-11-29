@@ -776,4 +776,43 @@ describe('tesseractJsEngine', () => {
     expect(tableBlocks[0]!.rows[1]!.cells[0]!.text).toBe('VAL1');
     expect(tableBlocks[0]!.rows[1]!.cells[1]!.text).toBe('VAL2');
   });
+
+  it('carries viewportTransform into recognized and failed Tesseract page results without altering PDF coordinates', async () => {
+    const vpTransform = [0, 1, 1, 0, -100, -70] as const;
+    const engine = createTesseractJsEngine({
+      recognizer: {
+        async recognize() {
+          return {
+            text: 'ROTATED',
+            confidence: 94,
+            words: [
+              { text: 'ROTATED', confidence: 94, bbox: { x0: 20, y0: 10, x1: 60, y1: 30 } },
+            ],
+            blocks: [
+              { text: 'ROTATED', bbox: { x0: 20, y0: 10, x1: 60, y1: 30 } },
+            ],
+          };
+        },
+      },
+    });
+
+    const result = await engine.recognize({
+      documentFingerprint: 'doc-vp-carry',
+      profile: getOcrProfile('clean-scan'),
+      pages: [
+        {
+          pageIndex: 0,
+          imageBytes: new Uint8Array([1, 2, 3]),
+          width: 80,
+          height: 40,
+          pixelToPdfTransform: [0, 0.5, 0.5, 0, 70, 100],
+          viewportTransform: vpTransform,
+        },
+      ],
+    });
+
+    expect(result.pages[0]?.viewportTransform).toEqual(vpTransform);
+    expect(result.pages[0]?.geometryProvenance).toBe('pdf-user-space-v2');
+    expect(result.pages[0]?.words?.[0]?.bbox).toEqual({ x: 75, y: 110, width: 10, height: 20 });
+  });
 });

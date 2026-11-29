@@ -4,6 +4,11 @@ import type {
 } from '@/core/ocr/ocrJobRunner';
 import { useShallow } from 'zustand/react/shallow';
 import { useOcrStore } from '@/core/ocr/ocrStore';
+import {
+  doesOcrResultNeedViewportRecovery,
+  recoverStoreOcrViewportsFromMatchingPdf,
+} from '@/core/ocr/ocrViewportRecovery';
+import { useSessionStore } from '@/core/session/store';
 import { listOcrProfiles } from '@/core/ocr/ocrProfiles';
 import { defaultOcrEngineRegistry } from '@/core/ocr/engines/ocrEngineRegistry';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
@@ -97,6 +102,7 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
     profileId: state.profileId,
     lowConfidenceWords: state.lowConfidenceWords,
     regions: state.regions,
+    sourceFingerprintMismatch: state.sourceFingerprintMismatch,
     setForceOcr: state.setForceOcr,
     setOcrEngineId: state.setOcrEngineId,
     setOcrProfileId: state.setOcrProfileId,
@@ -104,6 +110,11 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
   const [pageScope, setPageScope] = React.useState<OcrPageScope>(
     initialPageScope ?? (selectedPageIndexes.length > 0 ? 'selected' : 'all'),
   );
+  const selectedPageCountRef = React.useRef(selectedPageIndexes.length);
+
+  React.useEffect(() => {
+    selectedPageCountRef.current = selectedPageIndexes.length;
+  }, [selectedPageIndexes.length]);
 
   React.useEffect(() => {
     // When running in a real browser session, prefer local OCR (tesseract-js) over mock test fixtures
@@ -114,9 +125,8 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- document changes reset the user-facing page scope to the active selection.
-    setPageScope(initialPageScope ?? (selectedPageIndexes.length > 0 ? 'selected' : 'all'));
-  }, [documentFingerprint, initialPageScope, selectedPageIndexes.length]);
+    setPageScope(initialPageScope ?? (selectedPageCountRef.current > 0 ? 'selected' : 'all'));
+  }, [documentFingerprint, initialPageScope]);
 
   const scopedPageIndexes = React.useMemo(() => {
     const maxPageCount = Math.max(1, pageCount);
@@ -126,7 +136,7 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
       return [current];
     }
 
-    if (pageScope === 'selected' && selectedPageIndexes.length > 0) {
+    if (pageScope === 'selected') {
       return [...new Set(selectedPageIndexes)]
         .filter((pageIndex) => pageIndex >= 0 && pageIndex < maxPageCount)
         .sort((a, b) => a - b);
@@ -142,11 +152,52 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
 
   const runWorkflow = useOcrRunWorkflow({
     documentFingerprint,
+    pageScope,
     selectedPageIndexes: scopedPageIndexes,
     pageCount,
     pages,
     pdfBytes,
   });
+
+  React.useEffect(() => {
+    if (runWorkflow.isRunning || store.sourceFingerprintMismatch) {
+      return;
+    }
+    const fingerprint = runWorkflow.effectiveDocumentFingerprint;
+    if (!fingerprint || store.correctedResult?.documentFingerprint !== fingerprint) {
+      return;
+    }
+    if (!doesOcrResultNeedViewportRecovery(store.correctedResult)) {
+      return;
+    }
+    const sessionState = useSessionStore.getState();
+    const sessionPdfBytes =
+      pdfBytes
+      ?? (sessionState.documentKey === fingerprint
+        ? (sessionState.originalBytes ?? sessionState.workingBytes)
+        : null);
+    if (!sessionPdfBytes || sessionPdfBytes.byteLength === 0) {
+      return;
+    }
+    const abortController = new AbortController();
+    void recoverStoreOcrViewportsFromMatchingPdf({
+      expectedDocumentFingerprint: fingerprint,
+      pdfBytes: sessionPdfBytes,
+      sourceFingerprintMismatch: store.sourceFingerprintMismatch,
+      expectedPageCount: pageCount > 0 ? pageCount : undefined,
+      signal: abortController.signal,
+    });
+    return () => {
+      abortController.abort('OCR panel viewport recovery effect superseded.');
+    };
+  }, [
+    pageCount,
+    pdfBytes,
+    runWorkflow.effectiveDocumentFingerprint,
+    runWorkflow.isRunning,
+    store.correctedResult,
+    store.sourceFingerprintMismatch,
+  ]);
 
   const [writerInsertionQueue, setWriterInsertionQueue] = React.useState<OcrWriterInsertionQueueState>(() =>
     createOcrWriterInsertionQueue(),
@@ -197,11 +248,51 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
     />
   );
 
+  const sessionSnapshot = useSessionStore(useShallow((state) => ({
+    documentKey: state.documentKey,
+    fileName: state.fileName,
+    pageGraph: state.pageGraph,
+    originalBytes: state.originalBytes,
+    workingBytes: state.workingBytes,
+  })));
+
+  const resolvedExportPdfBytes = React.useMemo(() => {
+    if (store.sourceFingerprintMismatch) {
+      return null;
+    }
+    if (pdfBytes && pdfBytes.byteLength > 0) {
+      return pdfBytes;
+    }
+    if (
+      runWorkflow.effectiveDocumentFingerprint
+      && sessionSnapshot.documentKey === runWorkflow.effectiveDocumentFingerprint
+    ) {
+      return sessionSnapshot.originalBytes ?? sessionSnapshot.workingBytes ?? null;
+    }
+    return null;
+  }, [
+    pdfBytes,
+    runWorkflow.effectiveDocumentFingerprint,
+    sessionSnapshot.documentKey,
+    sessionSnapshot.originalBytes,
+    sessionSnapshot.workingBytes,
+    store.sourceFingerprintMismatch,
+  ]);
+
+  const currentDocumentRegions = React.useMemo(
+    () =>
+      store.regions.filter(
+        (region) =>
+          !runWorkflow.effectiveDocumentFingerprint
+          || region.documentFingerprint === runWorkflow.effectiveDocumentFingerprint,
+      ),
+    [runWorkflow.effectiveDocumentFingerprint, store.regions],
+  );
+
   const hasCurrentResult =
     store.correctedResult?.documentFingerprint === runWorkflow.effectiveDocumentFingerprint;
-  const hasCurrentRegions = store.regions.some(
-    (region) => region.documentFingerprint === runWorkflow.effectiveDocumentFingerprint,
-  );
+  const hasCurrentRegions = currentDocumentRegions.length > 0;
+  const hasMarkedExportRegions = currentDocumentRegions.some((region) => Boolean(region.exportMark));
   const hasReviewWorkspace =
     hasCurrentResult
     || hasCurrentRegions
@@ -210,9 +301,14 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
         candidate.element.documentFingerprint === runWorkflow.effectiveDocumentFingerprint,
     );
 
+  const completedCount =
+    runWorkflow.coverageSummary.counts.completed + runWorkflow.coverageSummary.counts.blank;
+  const requestedTotal =
+    runWorkflow.coverageSummary.counts.requested || runWorkflow.requestedPageIndexes.length;
+
   const runStatusMessage =
     runWorkflow.state === 'running'
-      ? `Recognizing ${runWorkflow.requestedPageIndexes.length} page${runWorkflow.requestedPageIndexes.length === 1 ? '' : 's'}…`
+      ? `Recognizing ${completedCount}/${requestedTotal} page${requestedTotal === 1 ? '' : 's'}…`
       : runWorkflow.state === 'complete'
         ? `OCR complete. ${store.lowConfidenceWords.length} item${store.lowConfidenceWords.length === 1 ? '' : 's'} need review.`
         : null;
@@ -221,6 +317,8 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
     <div
       className="space-y-3"
       data-testid="ocr-panel"
+      data-peak-live-raster-pages={runWorkflow.telemetry?.peakSimultaneousRasterPages ?? undefined}
+      data-peak-live-raster-bytes={runWorkflow.telemetry?.peakSimultaneousRasterBytes ?? undefined}
     >
       <OcrRunSection
         engineLabel={activeEngineLabel}
@@ -298,24 +396,35 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
         />
       ) : null}
 
-      {hasCurrentResult ? (
+      {hasCurrentResult || runWorkflow.isRunning || hasMarkedExportRegions ? (
         <OcrExportSection
           structuredExport={
             <OcrStructuredExportPanel
-              ocrResult={store.correctedResult}
-              documentFingerprint={documentFingerprint ?? undefined}
+              ocrResult={hasCurrentResult ? store.correctedResult : null}
+              documentFingerprint={runWorkflow.effectiveDocumentFingerprint ?? documentFingerprint ?? undefined}
+              corrections={store.corrections}
+              regions={currentDocumentRegions}
+              pageGraph={sessionSnapshot.pageGraph}
+              pdfBytes={resolvedExportPdfBytes}
+              sourceFingerprintMismatch={store.sourceFingerprintMismatch}
+              documentFileName={sessionSnapshot.fileName}
+              isRunning={runWorkflow.isRunning}
+              coverageSummary={runWorkflow.coverageSummary}
+              onRetryIncomplete={runWorkflow.retryIncompletePages}
               onInsertWriterElements={onInsertWriterElements}
             />
           }
           searchablePdfExport={
-            <OcrSearchablePdfExportPanel
-              pdfBytes={pdfBytes}
-              ocrResult={store.correctedResult}
-              corrections={store.corrections}
-              onExported={(result) => {
-                onSearchablePdfExported?.(result.bytes);
-              }}
-            />
+            hasCurrentResult ? (
+              <OcrSearchablePdfExportPanel
+                pdfBytes={resolvedExportPdfBytes}
+                ocrResult={store.correctedResult}
+                corrections={store.corrections}
+                onExported={(result) => {
+                  onSearchablePdfExported?.(result.bytes);
+                }}
+              />
+            ) : undefined
           }
         />
       ) : null}

@@ -1,37 +1,75 @@
+import type { PageId } from '../pages/types';
 import type { OcrEnginePageInput } from './engines/ocrEngineContract';
 import type { OcrProfileId } from './ocrProfiles';
+import {
+  applyOutcomesToOcrDocumentCoverage,
+  classifyOcrPageCoverageOutcome,
+  createInitialOcrDocumentCoverage,
+  isKnownBlankOcrPage,
+  mergeOcrPageResultsByIdentity,
+} from './ocrCoverage';
 import type {
   OcrDiagnostic,
+  OcrDocumentCoverage,
   OcrDocumentResult,
+  OcrPageCoverageEntry,
   OcrPageResult,
+  OcrRunScope,
 } from './types';
 import {
   createOcrExecutionPlan,
+  OcrBatchTimeoutError,
   type OcrExecutionPolicy,
 } from './ocrExecutionPolicy';
 import {
   createOcrPipelineBatchPlan,
+  resolvePipelinePageInputsForBatchPlan,
   type OcrPipelineBatchPlan,
+  type OcrPipelineBatchTaskInput,
 } from './ocrPipelineBatchPlanner';
 import {
-  runOcrPipeline,
+  runOcrPipelineRecognition,
   type OcrPipelineCapabilities,
   type OcrPipelineMode,
 } from './ocrPipelineMode';
 import {
+  OcrBatchSchedulerCancelledError,
   runOcrBatchScheduler,
   type OcrBatchSchedulerSnapshot,
+  type OcrBatchTask,
 } from './ocrBatchScheduler';
 import type { OcrWorkerClient } from './workers/ocrWorkerClient';
 import type { OcrRasterWorkerClient } from './workers/ocrRasterWorkerClient';
 import type { OcrJobRunnerSnapshot } from './ocrJobRunner';
 
+export interface OcrBatchBoundaryMeasurement {
+  batchIndex: number;
+  pageIndexes: number[];
+  liveRasterPages: number;
+  liveRasterBytes: number;
+  cleanedBeforeNextBatch: boolean;
+}
+
+export interface OcrRasterBoundaryTelemetry {
+  peakSimultaneousRasterPages: number;
+  peakSimultaneousRasterBytes: number;
+  currentLiveRasterPages: number;
+  currentLiveRasterBytes: number;
+  batchesMeasured: OcrBatchBoundaryMeasurement[];
+}
+
 export interface RunFinalOcrIntegrationJobInput {
   id: string;
   documentFingerprint: string;
+  revisionId?: string | null;
   engineId: string;
   requestedProfileId: OcrProfileId;
   forceOcr?: boolean;
+  scope?: OcrRunScope;
+  pageIdsByIndex?:
+    | ReadonlyMap<number, PageId>
+    | ReadonlyArray<PageId | null | undefined>;
+  existingResult?: OcrDocumentResult | null;
 
   mode: OcrPipelineMode;
   capabilities?: Partial<OcrPipelineCapabilities>;
@@ -52,9 +90,10 @@ export interface RunFinalOcrIntegrationJobInput {
   signal?: AbortSignal;
 
   onProgress?: (snapshot: OcrJobRunnerSnapshot) => void;
-  onBatchSnapshot?: (snapshot: OcrBatchSchedulerSnapshot<OcrEnginePageInput[]>) => void;
+  onIncrementalResult?: (result: OcrDocumentResult) => void;
+  onBatchSnapshot?: (snapshot: OcrBatchSchedulerSnapshot<OcrPipelineBatchTaskInput>) => void;
   onBatchCheckpoint?: (
-    task: import('./ocrBatchScheduler').OcrBatchTask<OcrEnginePageInput[]>,
+    task: OcrBatchTask<OcrPipelineBatchTaskInput>,
     output: OcrDocumentResult,
     batchIndex: number,
   ) => Promise<void> | void;
@@ -70,7 +109,9 @@ export interface RunFinalOcrIntegrationJobResult {
   batchPlan: OcrPipelineBatchPlan;
   result: OcrDocumentResult;
   diagnostics: OcrFinalIntegrationDiagnostic[];
-  batchSnapshot: OcrBatchSchedulerSnapshot<OcrEnginePageInput[]>;
+  batchSnapshot: OcrBatchSchedulerSnapshot<OcrPipelineBatchTaskInput>;
+  telemetry: OcrRasterBoundaryTelemetry;
+  cancelled: boolean;
 }
 
 export interface OcrFinalIntegrationDiagnostic {
@@ -87,10 +128,50 @@ export interface OcrFinalIntegrationDiagnostic {
   message: string;
 }
 
+function raceWithBatchAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  createAbortError: () => Error,
+): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return Promise.reject(createAbortError());
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      cleanup();
+      promise.catch(() => undefined);
+      reject(createAbortError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (error) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
+}
+
 export async function runFinalOcrIntegrationJob(
   input: RunFinalOcrIntegrationJobInput,
 ): Promise<RunFinalOcrIntegrationJobResult> {
   const diagnostics: OcrFinalIntegrationDiagnostic[] = [];
+  const telemetry: OcrRasterBoundaryTelemetry = {
+    peakSimultaneousRasterPages: 0,
+    peakSimultaneousRasterBytes: 0,
+    currentLiveRasterPages: 0,
+    currentLiveRasterBytes: 0,
+    batchesMeasured: [],
+  };
 
   const emitDiagnostic = (diagnostic: OcrFinalIntegrationDiagnostic) => {
     diagnostics.push(diagnostic);
@@ -123,29 +204,21 @@ export async function runFinalOcrIntegrationJob(
     message: `${executionPlan.allowedPageIndexes.length} page(s) accepted by OCR execution policy.`,
   });
 
+  const batchSize =
+    input.batchSize
+    ?? input.policy.batchChunkSize
+    ?? (input.policy.preset === 'ten-page-batch' ? 10 : 5);
+
   const batchPlan = await createOcrPipelineBatchPlan({
     mode: input.mode,
     capabilities: input.capabilities,
     pdfBytes: input.pdfBytes,
     explicitPages: input.explicitPages,
     pageIndexes: executionPlan.allowedPageIndexes,
-    batchSize: input.batchSize ?? input.policy.batchChunkSize ?? (
-      input.policy.preset === 'ten-page-batch'
-        ? 10
-        : Math.max(1, Math.min(5, input.policy.maxPagesPerJob))
-    ),
+    batchSize,
     rasterScale: input.policy.rasterScale,
     maxCanvasPixels: input.policy.maxCanvasPixels,
     preprocessing: input.policy.preprocessing,
-    rasterWorkerClient: input.rasterWorkerClient,
-    signal: input.signal,
-    onRasterProgress: (progress) => {
-      emitDiagnostic({
-        level: 'info',
-        code: 'OCR_FINAL_BATCH_PLAN_READY',
-        message: progress.message ?? `Rasterized ${progress.completedPages}/${progress.totalPages} page(s).`,
-      });
-    },
   });
 
   if (batchPlan.batchTasks.length === 0) {
@@ -164,83 +237,492 @@ export async function runFinalOcrIntegrationJob(
     message: `${batchPlan.batchTasks.length} OCR batch task(s) prepared using ${batchPlan.rasterPlanKind}.`,
   });
 
+  const requestedPageIds = executionPlan.allowedPageIndexes.map((idx) =>
+    resolvePageIdForIndex(input.pageIdsByIndex, idx),
+  );
+
+  let coverage: OcrDocumentCoverage =
+    input.existingResult?.coverage &&
+    input.existingResult.coverage.documentFingerprint === input.documentFingerprint
+      ? {
+          ...input.existingResult.coverage,
+          revisionId: input.revisionId ?? input.existingResult.coverage.revisionId,
+          terminalState: 'running',
+        }
+      : createInitialOcrDocumentCoverage({
+          documentFingerprint: input.documentFingerprint,
+          revisionId: input.revisionId ?? null,
+          scope: input.scope ?? 'all',
+          requestedPageIndexes: executionPlan.allowedPageIndexes,
+          requestedPageIds,
+        });
+
+  let cumulativePages: OcrPageResult[] = input.existingResult?.pages
+    ? [...input.existingResult.pages]
+    : [];
+  const cumulativeDiagnostics: OcrDiagnostic[] = [
+    ...(input.existingResult?.diagnostics ?? []),
+    ...mapFinalDiagnosticsToOcrDiagnostics(diagnostics),
+    ...batchPlan.resolvedMode.diagnostics.map((diagnostic) => ({
+      level: diagnostic.level,
+      code: diagnostic.code,
+      message: diagnostic.message,
+    } satisfies OcrDiagnostic)),
+    ...batchPlan.diagnostics.map((diagnostic) => ({
+      level: diagnostic.level,
+      code: diagnostic.code,
+      message: diagnostic.message,
+    } satisfies OcrDiagnostic)),
+  ];
+
+  // If already aborted before batch execution starts, perform zero raster/recognition work.
+  if (input.signal?.aborted) {
+    emitDiagnostic({
+      level: 'warning',
+      code: 'OCR_FINAL_CANCELLED',
+      message: 'OCR final integration job was cancelled before execution.',
+    });
+    const finalCoverage = applyOutcomesToOcrDocumentCoverage(coverage, [], {
+      terminal: true,
+      runCancelled: true,
+    });
+    const cancelledResult = buildMergedDocument({
+      documentFingerprint: input.documentFingerprint,
+      engineId: input.engineId,
+      profileId: input.requestedProfileId,
+      pages: cumulativePages,
+      diagnostics: [
+        ...cumulativeDiagnostics,
+        ...mapFinalDiagnosticsToOcrDiagnostics(diagnostics),
+      ],
+      coverage: finalCoverage,
+    });
+    const cancelledSnapshot = await runOcrBatchScheduler<OcrPipelineBatchTaskInput, OcrDocumentResult>({
+      tasks: batchPlan.batchTasks,
+      concurrency: 1,
+      signal: input.signal,
+      runTask: async () => cancelledResult,
+      onSnapshot: input.onBatchSnapshot,
+    });
+    return {
+      id: input.id,
+      documentFingerprint: input.documentFingerprint,
+      mode: batchPlan.resolvedMode.effectiveMode,
+      batchPlan,
+      result: cancelledResult,
+      diagnostics,
+      batchSnapshot: cancelledSnapshot.snapshot,
+      telemetry,
+      cancelled: true,
+    };
+  }
+
   emitDiagnostic({
     level: 'info',
     code: 'OCR_FINAL_BATCH_RUN_STARTED',
     message: 'OCR batch execution started.',
   });
 
-  const batchRun = await runOcrBatchScheduler<OcrEnginePageInput[], OcrDocumentResult>({
-    tasks: batchPlan.batchTasks,
-    concurrency: input.batchConcurrency ?? 1,
-    signal: input.signal,
-    recycleAfterBatch: input.recycleAfterBatch ?? (input.policy.preset === 'ten-page-batch' || batchPlan.batchTasks.length > 1),
-    onBatchCheckpoint: input.onBatchCheckpoint,
-    onRecycleWorker: input.onRecycleWorker ?? (input.workerClient?.dispose ? async () => { input.workerClient?.dispose?.(); } : undefined),
-    runTask: async (task, signal) => {
-      const pipelineResult = await runOcrPipeline({
-        id: task.id,
-        documentFingerprint: input.documentFingerprint,
-        engineId: input.engineId,
-        requestedProfileId: input.requestedProfileId,
-        forceOcr: input.forceOcr,
-        mode: batchPlan.resolvedMode.effectiveMode,
-        explicitPages: task.input,
-        pageIndexes: task.pageIndexes,
-        rasterScale: input.policy.rasterScale,
-        maxCanvasPixels: input.policy.maxCanvasPixels,
-        preprocessing: input.policy.preprocessing,
-        workerClient: input.workerClient,
-        rasterWorkerClient: input.rasterWorkerClient,
-        signal,
-        onProgress: input.onProgress,
-      });
+  const workerTimeoutMs = Math.max(input.policy.timeoutMs + 15_000, input.policy.timeoutMs * 2);
+  const ownsWorkerClient = !input.workerClient;
+  const ownsRasterClient = !input.rasterWorkerClient;
 
-      return pipelineResult.result;
+  const batchRun = await runOcrBatchScheduler<OcrPipelineBatchTaskInput, OcrDocumentResult>({
+    tasks: batchPlan.batchTasks,
+    concurrency: 1,
+    signal: input.signal,
+    recycleAfterBatch: input.recycleAfterBatch ?? Boolean(input.onRecycleWorker),
+    onBatchCheckpoint: async (task, batchResult, batchIndex) => {
+      if (input.onBatchCheckpoint) {
+        await input.onBatchCheckpoint(task, stripRasterReferencesFromDoc(batchResult), batchIndex);
+      }
     },
-    onSnapshot: input.onBatchSnapshot,
+    onRecycleWorker: input.onRecycleWorker,
+    runTask: async (task, schedulerSignal) => {
+      const batchAbort = new AbortController();
+      let timedOut = false;
+
+      const onSchedulerAbort = () => {
+        batchAbort.abort();
+      };
+
+      if (schedulerSignal.aborted) {
+        batchAbort.abort();
+        throw new OcrBatchSchedulerCancelledError();
+      }
+      schedulerSignal.addEventListener('abort', onSchedulerAbort, { once: true });
+
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        batchAbort.abort();
+      }, input.policy.timeoutMs);
+
+      let pageInputs: OcrEnginePageInput[] = [];
+      const measurement: OcrBatchBoundaryMeasurement = {
+        batchIndex: task.index,
+        pageIndexes: [...task.pageIndexes],
+        liveRasterPages: 0,
+        liveRasterBytes: 0,
+        cleanedBeforeNextBatch: false,
+      };
+
+      const createStopError = () =>
+        schedulerSignal.aborted || input.signal?.aborted
+          ? new OcrBatchSchedulerCancelledError()
+          : new OcrBatchTimeoutError(input.policy.timeoutMs, task.pageIndexes);
+
+      const throwIfBatchStopped = () => {
+        if (schedulerSignal.aborted || input.signal?.aborted) {
+          throw new OcrBatchSchedulerCancelledError();
+        }
+        if (timedOut || batchAbort.signal.aborted) {
+          throw new OcrBatchTimeoutError(input.policy.timeoutMs, task.pageIndexes);
+        }
+      };
+
+      try {
+        // Step 1: Rasterize ONLY this batch's page indexes (never pre-rasterize all batches)
+        const resolvedInputs = await raceWithBatchAbort(
+          resolvePipelinePageInputsForBatchPlan({
+            mode: batchPlan.resolvedMode.effectiveMode,
+            effectiveMode: batchPlan.resolvedMode.effectiveMode,
+            capabilities: input.capabilities,
+            pdfBytes: input.pdfBytes,
+            explicitPages: input.explicitPages,
+            pageIndexes: task.pageIndexes,
+            batchSize,
+            rasterScale: input.policy.rasterScale,
+            maxCanvasPixels: input.policy.maxCanvasPixels,
+            preprocessing: input.policy.preprocessing,
+            rasterWorkerClient: input.rasterWorkerClient,
+            disposeWorkerClientAfterRun: ownsRasterClient,
+            workerTimeoutMs,
+            signal: batchAbort.signal,
+            onRasterProgress: (progress) => {
+              if (!schedulerSignal.aborted) {
+                emitDiagnostic({
+                  level: 'info',
+                  code: 'OCR_FINAL_BATCH_PLAN_READY',
+                  message: progress.message ?? `Rasterized ${progress.completedPages}/${progress.totalPages} page(s).`,
+                });
+              }
+            },
+          }),
+          batchAbort.signal,
+          createStopError,
+        );
+
+        pageInputs = resolvedInputs.pageInputs;
+        throwIfBatchStopped();
+        const blankPageIndexes = new Set(
+          pageInputs.filter((p) => p.isBlank).map((p) => p.pageIndex),
+        );
+
+        // Instrument simultaneous live raster pages & bytes at raster/recognition boundary
+        const liveBytes = pageInputs.reduce(
+          (sum, p) => sum + (p.imageBytes?.byteLength ?? 0),
+          0,
+        );
+        measurement.liveRasterPages = pageInputs.length;
+        measurement.liveRasterBytes = liveBytes;
+        telemetry.currentLiveRasterPages = pageInputs.length;
+        telemetry.currentLiveRasterBytes = liveBytes;
+        telemetry.peakSimultaneousRasterPages = Math.max(
+          telemetry.peakSimultaneousRasterPages,
+          pageInputs.length,
+        );
+        telemetry.peakSimultaneousRasterBytes = Math.max(
+          telemetry.peakSimultaneousRasterBytes,
+          liveBytes,
+        );
+
+        // Step 2: Recognize this batch (disposing ONLY task-owned worker clients)
+        const batchDocResult = await raceWithBatchAbort(
+          runOcrPipelineRecognition({
+            id: task.id,
+            documentFingerprint: input.documentFingerprint,
+            engineId: input.engineId,
+            requestedProfileId: input.requestedProfileId,
+            forceOcr: input.forceOcr,
+            mode: batchPlan.resolvedMode.effectiveMode,
+            explicitPages: pageInputs,
+            pageIndexes: task.pageIndexes,
+            rasterScale: input.policy.rasterScale,
+            maxCanvasPixels: input.policy.maxCanvasPixels,
+            preprocessing: input.policy.preprocessing,
+            workerClient: input.workerClient,
+            disposeWorkerClientAfterRun: ownsWorkerClient,
+            workerTimeoutMs,
+            signal: batchAbort.signal,
+            pageInputs,
+            onProgress: (snapshot) => {
+              if (schedulerSignal.aborted || input.signal?.aborted || batchAbort.signal.aborted) {
+                return;
+              }
+              const settledBeforeBatch =
+                coverage.counts.completed + coverage.counts.blank;
+              const liveMergedPages = mergeOcrPageResultsByIdentity({
+                existingPages: cumulativePages,
+                incomingPages: attachPageIdsToPages(
+                  snapshot.partialResult.pages,
+                  input.pageIdsByIndex,
+                ),
+              });
+              const totalRequested = coverage.counts.requested || executionPlan.allowedPageIndexes.length;
+              const currentCompleted = Math.min(
+                totalRequested,
+                settledBeforeBatch + (snapshot.job.progress?.completedPages ?? 0),
+              );
+              input.onProgress?.({
+                ...snapshot,
+                job: {
+                  ...snapshot.job,
+                  id: input.id,
+                  pageIndexes: [...executionPlan.allowedPageIndexes],
+                  progress: {
+                    totalPages: totalRequested,
+                    completedPages: currentCompleted,
+                    failedPages: coverage.counts.failed + coverage.counts.timedOut,
+                    currentPageIndex: snapshot.job.progress?.currentPageIndex,
+                    stage: snapshot.job.progress?.stage ?? 'recognizing',
+                    batchIndex: task.index,
+                    totalBatches: batchPlan.batchTasks.length,
+                  },
+                },
+                partialResult: {
+                  ...snapshot.partialResult,
+                  pages: liveMergedPages,
+                  coverage,
+                },
+              });
+            },
+          }),
+          batchAbort.signal,
+          createStopError,
+        );
+
+        throwIfBatchStopped();
+
+        // Release batch raster buffers cleanly BEFORE merging/checkpointing/advancing
+        releasePageInputRasters(pageInputs);
+        telemetry.currentLiveRasterPages = 0;
+        telemetry.currentLiveRasterBytes = 0;
+        measurement.cleanedBeforeNextBatch = true;
+        telemetry.batchesMeasured.push(measurement);
+
+        // Step 3: Result merge & coverage update
+        const anchoredBatchPages = attachPageIdsToPages(
+          batchDocResult.pages,
+          input.pageIdsByIndex,
+        );
+        const batchOutcomeEntries: OcrPageCoverageEntry[] = task.pageIndexes.map((pageIndex) => {
+          const page = anchoredBatchPages.find(
+            (p) => (p.pageIndex ?? (p.pageNumber - 1)) === pageIndex,
+          );
+          const pageId = page?.pageId ?? resolvePageIdForIndex(input.pageIdsByIndex, pageIndex);
+          const prevAttempts = coverage.outcomes.find((o) => o.pageIndex === pageIndex)?.attempts;
+          return classifyOcrPageCoverageOutcome({
+            pageIndex,
+            pageId,
+            page,
+            knownBlank: blankPageIndexes.has(pageIndex) || isKnownBlankOcrPage(page),
+            previousAttempts: prevAttempts,
+          });
+        });
+
+        cumulativePages = mergeOcrPageResultsByIdentity({
+          existingPages: cumulativePages,
+          incomingPages: anchoredBatchPages,
+        });
+        cumulativeDiagnostics.push(...batchDocResult.diagnostics);
+        coverage = applyOutcomesToOcrDocumentCoverage(coverage, batchOutcomeEntries, {
+          terminal: false,
+        });
+
+        const cleanBatchDoc: OcrDocumentResult = {
+          ...batchDocResult,
+          pages: anchoredBatchPages,
+        };
+        const incrementalMergedDoc = buildMergedDocument({
+          documentFingerprint: input.documentFingerprint,
+          engineId: input.engineId,
+          profileId: input.requestedProfileId,
+          pages: cumulativePages,
+          diagnostics: cumulativeDiagnostics,
+          coverage,
+        });
+
+        if (!schedulerSignal.aborted && !input.signal?.aborted) {
+          input.onIncrementalResult?.(incrementalMergedDoc);
+          input.onProgress?.({
+            job: {
+              id: input.id,
+              documentFingerprint: input.documentFingerprint,
+              documentKey: input.documentFingerprint,
+              engineId: input.engineId,
+              profileId: input.requestedProfileId,
+              pageIndexes: [...executionPlan.allowedPageIndexes],
+              pageNumbers: executionPlan.allowedPageIndexes.map((i) => i + 1),
+              results: cumulativePages,
+              queuedAt: Date.now(),
+              cancelled: false,
+              status: 'running',
+              progress: {
+                totalPages: coverage.counts.requested,
+                completedPages: coverage.counts.completed + coverage.counts.blank,
+                failedPages: coverage.counts.failed + coverage.counts.timedOut,
+                batchIndex: task.index,
+                totalBatches: batchPlan.batchTasks.length,
+                stage: 'finalizing',
+              },
+            },
+            partialResult: incrementalMergedDoc,
+            preflight: {
+              documentFingerprint: input.documentFingerprint,
+              pageDecisions: [],
+              queuedPageIndexes: [...executionPlan.allowedPageIndexes],
+              skippedPageIndexes: [],
+              diagnostics: [],
+            },
+            message: `Completed batch ${task.index + 1}/${batchPlan.batchTasks.length}.`,
+          });
+        }
+
+        return cleanBatchDoc;
+      } catch (error) {
+        releasePageInputRasters(pageInputs);
+        telemetry.currentLiveRasterPages = 0;
+        telemetry.currentLiveRasterBytes = 0;
+        measurement.cleanedBeforeNextBatch = true;
+        telemetry.batchesMeasured.push(measurement);
+
+        if (schedulerSignal.aborted || input.signal?.aborted) {
+          const cancelEntries: OcrPageCoverageEntry[] = task.pageIndexes.map((pageIndex) =>
+            classifyOcrPageCoverageOutcome({
+              pageIndex,
+              pageId: resolvePageIdForIndex(input.pageIdsByIndex, pageIndex),
+              cancelled: true,
+              previousAttempts: coverage.outcomes.find((o) => o.pageIndex === pageIndex)?.attempts,
+            }),
+          );
+          coverage = applyOutcomesToOcrDocumentCoverage(coverage, cancelEntries, {
+            terminal: false,
+          });
+          throw new OcrBatchSchedulerCancelledError();
+        }
+
+        if (timedOut) {
+          const timeoutErr = new OcrBatchTimeoutError(input.policy.timeoutMs, task.pageIndexes);
+          const timeoutEntries: OcrPageCoverageEntry[] = task.pageIndexes.map((pageIndex) =>
+            classifyOcrPageCoverageOutcome({
+              pageIndex,
+              pageId: resolvePageIdForIndex(input.pageIdsByIndex, pageIndex),
+              timedOut: true,
+              failedMessage: timeoutErr.message,
+              previousAttempts: coverage.outcomes.find((o) => o.pageIndex === pageIndex)?.attempts,
+            }),
+          );
+          cumulativeDiagnostics.push({
+            level: 'error',
+            code: 'OCR_BATCH_TIMED_OUT',
+            message: timeoutErr.message,
+            pageIndex: task.pageIndexes[0],
+          });
+          coverage = applyOutcomesToOcrDocumentCoverage(coverage, timeoutEntries, {
+            terminal: false,
+          });
+          input.onIncrementalResult?.(
+            buildMergedDocument({
+              documentFingerprint: input.documentFingerprint,
+              engineId: input.engineId,
+              profileId: input.requestedProfileId,
+              pages: cumulativePages,
+              diagnostics: cumulativeDiagnostics,
+              coverage,
+            }),
+          );
+          throw timeoutErr;
+        }
+
+        const errorMessage =
+          error instanceof Error ? error.message : 'OCR batch failed.';
+        const failedEntries: OcrPageCoverageEntry[] = task.pageIndexes.map((pageIndex) =>
+          classifyOcrPageCoverageOutcome({
+            pageIndex,
+            pageId: resolvePageIdForIndex(input.pageIdsByIndex, pageIndex),
+            failedMessage: errorMessage,
+            previousAttempts: coverage.outcomes.find((o) => o.pageIndex === pageIndex)?.attempts,
+          }),
+        );
+        cumulativeDiagnostics.push({
+          level: 'error',
+          code: 'OCR_ENGINE_FAILED',
+          message: errorMessage,
+          pageIndex: task.pageIndexes[0],
+        });
+        coverage = applyOutcomesToOcrDocumentCoverage(coverage, failedEntries, {
+          terminal: false,
+        });
+        input.onIncrementalResult?.(
+          buildMergedDocument({
+            documentFingerprint: input.documentFingerprint,
+            engineId: input.engineId,
+            profileId: input.requestedProfileId,
+            pages: cumulativePages,
+            diagnostics: cumulativeDiagnostics,
+            coverage,
+          }),
+        );
+        throw error;
+      } finally {
+        clearTimeout(timeoutId);
+        schedulerSignal.removeEventListener('abort', onSchedulerAbort);
+      }
+    },
+    onSnapshot: (snapshot) => {
+      if (!input.signal?.aborted) {
+        input.onBatchSnapshot?.(snapshot);
+      }
+    },
   });
 
-  if (input.signal?.aborted) {
+  const cancelled = Boolean(input.signal?.aborted || batchRun.snapshot.status === 'cancelled');
+
+  if (cancelled) {
     emitDiagnostic({
       level: 'warning',
       code: 'OCR_FINAL_CANCELLED',
-      message: 'OCR final integration job was cancelled.',
+      message: 'OCR final integration job was cancelled; keeping already-settled results.',
     });
-
-    throw new Error('OCR final integration job was cancelled.');
+  } else {
+    emitDiagnostic({
+      level: 'info',
+      code: 'OCR_FINAL_BATCH_RUN_COMPLETED',
+      message: `OCR batch execution finished with status ${batchRun.snapshot.status}.`,
+    });
   }
 
-  emitDiagnostic({
-    level: 'info',
-    code: 'OCR_FINAL_BATCH_RUN_COMPLETED',
-    message: `OCR batch execution finished with status ${batchRun.snapshot.status}.`,
-  });
-
-  const merged = mergeOcrDocumentResults({
-    documentFingerprint: input.documentFingerprint,
-    engineId: input.engineId,
-    profileId: input.requestedProfileId,
-    results: batchRun.results.map((item) => item.output),
-    diagnostics: [
-      ...mapFinalDiagnosticsToOcrDiagnostics(diagnostics),
-      ...batchPlan.resolvedMode.diagnostics.map((diagnostic) => ({
-        level: diagnostic.level,
-        code: diagnostic.code,
-        message: diagnostic.message,
-      } satisfies OcrDiagnostic)),
-      ...batchPlan.diagnostics.map((diagnostic) => ({
-        level: diagnostic.level,
-        code: diagnostic.code,
-        message: diagnostic.message,
-      } satisfies OcrDiagnostic)),
-    ],
+  coverage = applyOutcomesToOcrDocumentCoverage(coverage, [], {
+    terminal: true,
+    runCancelled: cancelled,
   });
 
   emitDiagnostic({
     level: 'info',
     code: 'OCR_FINAL_RESULT_MERGED',
-    message: `${merged.pages.length} OCR page result(s) merged.`,
+    message: `${cumulativePages.length} OCR page result(s) merged (${coverage.counts.completed + coverage.counts.blank}/${coverage.counts.requested} covered).`,
+  });
+
+  const merged = buildMergedDocument({
+    documentFingerprint: input.documentFingerprint,
+    engineId: input.engineId,
+    profileId: input.requestedProfileId,
+    pages: cumulativePages,
+    diagnostics: [
+      ...cumulativeDiagnostics,
+      ...mapFinalDiagnosticsToOcrDiagnostics(diagnostics),
+    ],
+    coverage,
   });
 
   return {
@@ -248,15 +730,11 @@ export async function runFinalOcrIntegrationJob(
     documentFingerprint: input.documentFingerprint,
     mode: batchPlan.resolvedMode.effectiveMode,
     batchPlan,
-    result: {
-      ...merged,
-      diagnostics: [
-        ...merged.diagnostics,
-        ...mapFinalDiagnosticsToOcrDiagnostics(diagnostics),
-      ],
-    },
+    result: merged,
     diagnostics,
     batchSnapshot: batchRun.snapshot,
+    telemetry,
+    cancelled,
   };
 }
 
@@ -267,21 +745,16 @@ export function mergeOcrDocumentResults(input: {
   results: OcrDocumentResult[];
   diagnostics?: OcrDiagnostic[];
 }): OcrDocumentResult {
-  const pagesByIndex = new Map<number, OcrPageResult>();
+  let pages: OcrPageResult[] = [];
   const diagnostics: OcrDiagnostic[] = [...(input.diagnostics ?? [])];
 
   for (const result of input.results) {
-    for (const page of result.pages) {
-      const pageIdx = page.pageIndex ?? (page.pageNumber - 1);
-      pagesByIndex.set(pageIdx, page);
-    }
-
+    pages = mergeOcrPageResultsByIdentity({
+      existingPages: pages,
+      incomingPages: result.pages,
+    });
     diagnostics.push(...result.diagnostics);
   }
-
-  const pages = [...pagesByIndex.values()].sort(
-    (a, b) => (a.pageIndex ?? (a.pageNumber - 1)) - (b.pageIndex ?? (b.pageNumber - 1)),
-  );
 
   return {
     documentFingerprint: input.documentFingerprint,
@@ -301,4 +774,77 @@ export function mapFinalDiagnosticsToOcrDiagnostics(
     code: diagnostic.code,
     message: diagnostic.message,
   }));
+}
+
+function resolvePageIdForIndex(
+  pageIdsByIndex:
+    | ReadonlyMap<number, PageId>
+    | ReadonlyArray<PageId | null | undefined>
+    | undefined,
+  pageIndex: number,
+): PageId | undefined {
+  if (!pageIdsByIndex) {
+    return undefined;
+  }
+  if (pageIdsByIndex instanceof Map) {
+    return pageIdsByIndex.get(pageIndex);
+  }
+  if (Array.isArray(pageIdsByIndex)) {
+    return pageIdsByIndex[pageIndex] ?? undefined;
+  }
+  return undefined;
+}
+
+function attachPageIdsToPages(
+  pages: readonly OcrPageResult[],
+  pageIdsByIndex?:
+    | ReadonlyMap<number, PageId>
+    | ReadonlyArray<PageId | null | undefined>,
+): OcrPageResult[] {
+  return pages.map((page) => {
+    const pageIndex = page.pageIndex ?? (page.pageNumber - 1);
+    const pageId = page.pageId ?? resolvePageIdForIndex(pageIdsByIndex, pageIndex);
+    return {
+      ...page,
+      pageIndex,
+      pageNumber: pageIndex + 1,
+      ...(pageId ? { pageId } : {}),
+    };
+  });
+}
+
+function buildMergedDocument(input: {
+  documentFingerprint: string;
+  engineId: string;
+  profileId: OcrProfileId;
+  pages: readonly OcrPageResult[];
+  diagnostics: readonly OcrDiagnostic[];
+  coverage: OcrDocumentCoverage;
+}): OcrDocumentResult {
+  return {
+    documentFingerprint: input.documentFingerprint,
+    createdAt: new Date().toISOString(),
+    engineId: input.engineId,
+    profileId: input.profileId,
+    pages: [...input.pages].sort(
+      (a, b) => (a.pageIndex ?? (a.pageNumber - 1)) - (b.pageIndex ?? (b.pageNumber - 1)),
+    ),
+    diagnostics: [...input.diagnostics],
+    coverage: input.coverage,
+  };
+}
+
+function releasePageInputRasters(pageInputs: OcrEnginePageInput[]): void {
+  for (const page of pageInputs) {
+    page.imageBytes = new Uint8Array(0);
+  }
+  pageInputs.splice(0, pageInputs.length);
+}
+
+function stripRasterReferencesFromDoc(doc: OcrDocumentResult): OcrDocumentResult {
+  return {
+    ...doc,
+    pages: [...doc.pages],
+    diagnostics: [...doc.diagnostics],
+  };
 }

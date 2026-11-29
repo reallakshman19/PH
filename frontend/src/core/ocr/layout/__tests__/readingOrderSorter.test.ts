@@ -3,7 +3,7 @@ import {
   sortOcrBlocksInReadingOrder,
   sortPageBlocksInReadingOrder,
 } from '../readingOrderSorter';
-import type { OcrBlock, OcrPageResult } from '../../types';
+import type { OcrAffineTransform, OcrBlock, OcrPageResult, OcrTableBlock } from '../../types';
 
 function createBlock(id: string, x: number, y: number, width: number, height: number, text?: string): OcrBlock {
   return {
@@ -95,5 +95,208 @@ describe('readingOrderSorter', () => {
 
     const sortedPage = sortPageBlocksInReadingOrder(page);
     expect(sortedPage.blocks?.map((b) => b.id)).toEqual(['b_left', 'b_right']);
+  });
+
+  it('orders multi-column spanning layouts correctly across 0, 90, 180, and 270 degree rotations with displaced CropBox while preserving PDF bounds, cells, words, lines, and IDs', () => {
+    // Displaced CropBox [70, 100, 540, 720] => unrotated width 470, height 620.
+    // Display point (dx, dy) in rotated space maps from scale=1 PDF point (x, y) via viewportTransform.
+    const cropLeft = 70;
+    const cropBottom = 100;
+    const cropWidth = 470;
+    const cropHeight = 620;
+
+    const toPdfRect = (
+      rotation: 0 | 90 | 180 | 270,
+      dx: number,
+      dy: number,
+      dw: number,
+      dh: number,
+    ) => {
+      const corners: Array<[number, number]> = [
+        [dx, dy],
+        [dx + dw, dy],
+        [dx, dy + dh],
+        [dx + dw, dy + dh],
+      ];
+      const pdfCorners = corners.map(([cx, cy]) => {
+        if (rotation === 0) {
+          return [cropLeft + cx, cropBottom + (cropHeight - cy)] as const;
+        }
+        if (rotation === 90) {
+          return [cropLeft + cy, cropBottom + cx] as const;
+        }
+        if (rotation === 180) {
+          return [cropLeft + (cropWidth - cx), cropBottom + cy] as const;
+        }
+        return [cropLeft + (cropWidth - cy), cropBottom + (cropHeight - cx)] as const;
+      });
+      const xs = pdfCorners.map((p) => p[0]);
+      const ys = pdfCorners.map((p) => p[1]);
+      return {
+        x: Math.min(...xs),
+        y: Math.min(...ys),
+        width: Math.max(...xs) - Math.min(...xs),
+        height: Math.max(...ys) - Math.min(...ys),
+      };
+    };
+
+    const transforms: Record<0 | 90 | 180 | 270, OcrAffineTransform> = {
+      0: [1, 0, 0, -1, -cropLeft, cropBottom + cropHeight],
+      90: [0, 1, 1, 0, -cropBottom, -cropLeft],
+      180: [-1, 0, 0, 1, cropLeft + cropWidth, -cropBottom],
+      270: [0, -1, -1, 0, cropBottom + cropHeight, cropLeft + cropWidth],
+    };
+
+    const displaySize: Record<0 | 90 | 180 | 270, { width: number; height: number }> = {
+      0: { width: cropWidth, height: cropHeight },
+      90: { width: cropHeight, height: cropWidth },
+      180: { width: cropWidth, height: cropHeight },
+      270: { width: cropHeight, height: cropWidth },
+    };
+
+    for (const rotation of [0, 90, 180, 270] as const) {
+      const headingRect = toPdfRect(rotation, 40, 20, 390, 40);
+      const col1TopRect = toPdfRect(rotation, 40, 80, 180, 110);
+      const tableRect = toPdfRect(rotation, 40, 210, 180, 90);
+      const col2TopRect = toPdfRect(rotation, 250, 80, 180, 110);
+      const col2BottomRect = toPdfRect(rotation, 250, 210, 180, 90);
+      const footerRect = toPdfRect(rotation, 40, 330, 390, 30);
+
+      const tableBlock: OcrTableBlock = {
+        id: `tbl-${rotation}`,
+        type: 'table',
+        rect: tableRect,
+        rows: [
+          {
+            id: 'r0',
+            cells: [
+              { id: 'c0', text: 'ColA', confidence: 0.99, bbox: { ...tableRect, width: tableRect.width / 2 } },
+              { id: 'c1', text: 'ColB', confidence: 0.99, bbox: { ...tableRect, x: tableRect.x + tableRect.width / 2, width: tableRect.width / 2 } },
+            ],
+          },
+        ],
+      };
+
+      const makePara = (id: string, text: string, rect: typeof headingRect, blockType: OcrBlock['type'] = 'paragraph'): OcrBlock => ({
+        id,
+        type: blockType,
+        text,
+        rect,
+        bbox: rect,
+        wordIds: [`${id}-w1`],
+        lineIds: [`${id}-l1`],
+      });
+
+      const canonicalBlocks: OcrBlock[] = [
+        makePara(`heading-${rotation}`, 'Spanning Heading', headingRect, 'heading'),
+        makePara(`col1-top-${rotation}`, 'Left Column Top', col1TopRect),
+        tableBlock,
+        makePara(`col2-top-${rotation}`, 'Right Column Top', col2TopRect),
+        makePara(`col2-bottom-${rotation}`, 'Right Column Bottom', col2BottomRect),
+        makePara(`footer-${rotation}`, 'Spanning Footer', footerRect, 'paragraph'),
+      ];
+
+      const scrambled = [
+        canonicalBlocks[5]!,
+        canonicalBlocks[3]!,
+        canonicalBlocks[2]!,
+        canonicalBlocks[0]!,
+        canonicalBlocks[4]!,
+        canonicalBlocks[1]!,
+      ];
+
+      const snapshotBefore = new Map(
+        canonicalBlocks.map((b) => [b.id, JSON.stringify(b)]),
+      );
+
+      const page: OcrPageResult = {
+        status: 'complete',
+        pageIndex: 0,
+        pageNumber: 1,
+        width: displaySize[rotation].width,
+        height: displaySize[rotation].height,
+        orientationDeg: rotation,
+        geometryProvenance: 'pdf-user-space-v2',
+        viewportTransform: transforms[rotation],
+        blocks: scrambled,
+      };
+
+      const sortedPage = sortPageBlocksInReadingOrder(page);
+      expect(sortedPage.blocks.map((b) => b.id)).toEqual([
+        `heading-${rotation}`,
+        `col1-top-${rotation}`,
+        `tbl-${rotation}`,
+        `col2-top-${rotation}`,
+        `col2-bottom-${rotation}`,
+        `footer-${rotation}`,
+      ]);
+
+      for (const sortedBlock of sortedPage.blocks) {
+        expect(JSON.stringify(sortedBlock)).toBe(snapshotBefore.get(sortedBlock.id));
+      }
+    }
+  });
+
+  it('uses the full-page viewportTransform cleanly for cropped PDF-space blocks and preserves recorded order when legacy PDF transform is missing', () => {
+    const fullPageTransform: OcrAffineTransform = [1, 0, 0, -1, -70, 720];
+    // Cropped region in PDF coords: top paragraph at higher PDF y (580), bottom paragraph at lower PDF y (430)
+    const cropTop = createBlock('crop-top', 120, 580, 180, 40, 'Top cropped block');
+    const cropBottom = createBlock('crop-bottom', 120, 430, 180, 40, 'Bottom cropped block');
+
+    const sortedCropped = sortOcrBlocksInReadingOrder([cropBottom, cropTop], {
+      geometryProvenance: 'pdf-user-space-v2',
+      viewportTransform: fullPageTransform,
+    });
+    expect(sortedCropped.map((b) => b.id)).toEqual(['crop-top', 'crop-bottom']);
+    expect(sortedCropped[0]!.rect).toEqual({ x: 120, y: 580, width: 180, height: 40 });
+
+    // Legacy pdf-user-space-v2 without viewportTransform: preserve recorded order instead of upside-down sorting
+    const legacyFirst = createBlock('legacy-first', 120, 580, 180, 40, 'First recorded');
+    legacyFirst.type = 'paragraph';
+    const legacySecond = createBlock('legacy-second', 120, 430, 180, 40, 'Second recorded');
+    legacySecond.type = 'paragraph';
+    const legacyPage: OcrPageResult = {
+      status: 'complete',
+      pageIndex: 0,
+      pageNumber: 1,
+      width: 470,
+      height: 620,
+      geometryProvenance: 'pdf-user-space-v2',
+      blocks: [legacyFirst, legacySecond],
+    };
+    const sortedLegacy = sortPageBlocksInReadingOrder(legacyPage);
+    expect(sortedLegacy.blocks.map((b) => b.id)).toEqual(['legacy-first', 'legacy-second']);
+
+    // Nonzero orientationDeg without viewportTransform is also ambiguous: preserve recorded order
+    const rotatedAmbiguous: OcrPageResult = {
+      status: 'complete',
+      pageIndex: 0,
+      pageNumber: 1,
+      width: 620,
+      height: 470,
+      orientationDeg: 90,
+      blocks: [legacyFirst, legacySecond],
+    };
+    expect(sortPageBlocksInReadingOrder(rotatedAmbiguous).blocks.map((b) => b.id)).toEqual([
+      'legacy-first',
+      'legacy-second',
+    ]);
+  });
+
+  it('produces identical permutation-invariant reading order even when vertically equal blocks have sub-0.001pt ULP noise', () => {
+    const blocks: OcrBlock[] = [
+      createBlock('blk-wide', 54.0, 288.40000000002453, 314, 39.59999999999775, 'Wide block'),
+      createBlock('blk-narrow', 54.8, 302.8000000000237, 167.2, 25.199999999998568, 'Narrow block'),
+      createBlock('blk-below', 54.0, 240.0, 280, 20.0, 'Below block'),
+    ];
+    const opts = {
+      geometryProvenance: 'pdf-user-space-v2' as const,
+      viewportTransform: [1, 0, 0, -1, 0, 720] as const,
+    };
+
+    const forwardOrder = sortOcrBlocksInReadingOrder(blocks, opts).map((b) => b.id);
+    const reverseOrder = sortOcrBlocksInReadingOrder([...blocks].reverse(), opts).map((b) => b.id);
+    expect(reverseOrder).toEqual(forwardOrder);
+    expect(forwardOrder).toEqual(['blk-wide', 'blk-narrow', 'blk-below']);
   });
 });

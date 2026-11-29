@@ -284,15 +284,27 @@ export function applyOcrCorrectionsToDocument(
   const correctionsByTarget = createCorrectionLookup(corrections);
 
   const pages = document.pages.map((page) => {
-    const words = (page.words ?? []).map((word) => {
-      const correction = correctionsByTarget.get(targetKey({
-        documentFingerprint: document.documentFingerprint,
-        pageIndex: page.pageIndex ?? 0,
-        targetId: word.id,
-      }));
+    const pageIndex = page.pageIndex ?? 0;
+    const rawWords = page.words ?? [];
+    const rawLines = page.lines ?? [];
+    const rawBlocks = page.blocks ?? [];
+
+    const correctedWordOriginals = new Map<string, string>();
+    const correctedWordsById = new Map<string, string>();
+
+    const words = rawWords.map((word) => {
+      const correction = getMatchingTargetCorrection(
+        correctionsByTarget,
+        document.documentFingerprint,
+        pageIndex,
+        word.id,
+        'word',
+      );
 
       if (!correction) return word;
 
+      correctedWordOriginals.set(word.id, word.text);
+      correctedWordsById.set(word.id, correction.correctedText);
       return {
         ...word,
         text: correction.correctedText,
@@ -300,27 +312,82 @@ export function applyOcrCorrectionsToDocument(
       };
     });
 
-    const lines = (page.lines ?? []).map((line) => {
-      const correction = correctionsByTarget.get(targetKey({
-        documentFingerprint: document.documentFingerprint,
-        pageIndex: page.pageIndex ?? 0,
-        targetId: line.id,
-      }));
+    const updatedWordById = new Map(words.map((word) => [word.id, word]));
+    const rawWordById = new Map(rawWords.map((word) => [word.id, word]));
+    const explicitLineCorrections = new Map<string, OcrCorrection>();
+    const correctedLineOriginals = new Map<string, string>();
+    const correctedLinesById = new Map<string, string>();
 
-      if (!correction) return line;
+    const lines = rawLines.map((line, lineIdx) => {
+      const explicitLineCorrection = getMatchingTargetCorrection(
+        correctionsByTarget,
+        document.documentFingerprint,
+        pageIndex,
+        line.id,
+        'line',
+      );
+      if (explicitLineCorrection) {
+        explicitLineCorrections.set(line.id, explicitLineCorrection);
+        correctedLineOriginals.set(line.id, line.text);
+        correctedLinesById.set(line.id, explicitLineCorrection.correctedText);
+        return {
+          ...line,
+          text: explicitLineCorrection.correctedText,
+        };
+      }
 
-      return {
-        ...line,
-        text: correction.correctedText,
-      };
+      const lineWordIds = line.wordIds ?? [];
+      const childCorrectedWordIds = lineWordIds.filter((wid) => correctedWordsById.has(wid));
+      if (childCorrectedWordIds.length === 0) {
+        return line;
+      }
+
+      const rawWordTexts = lineWordIds
+        .map((wid) => rawWordById.get(wid)?.text)
+        .filter((t): t is string => typeof t === 'string');
+      const updatedWordTexts = lineWordIds
+        .map((wid) => updatedWordById.get(wid)?.text)
+        .filter((t): t is string => typeof t === 'string');
+
+      let nextLineText = rawLines[lineIdx]?.text ?? line.text;
+      if (
+        rawWordTexts.length > 0
+        && updatedWordTexts.length === rawWordTexts.length
+        && normalizeInlineWs(rawWordTexts.join(' ')) === normalizeInlineWs(line.text)
+      ) {
+        nextLineText = updatedWordTexts.join(' ');
+      } else {
+        for (const wid of childCorrectedWordIds) {
+          const orig = correctedWordOriginals.get(wid);
+          const next = correctedWordsById.get(wid);
+          if (orig && next !== undefined) {
+            nextLineText = replaceTokenOnce(nextLineText, orig, next);
+          }
+        }
+      }
+
+      if (nextLineText !== line.text) {
+        correctedLineOriginals.set(line.id, line.text);
+        correctedLinesById.set(line.id, nextLineText);
+        return {
+          ...line,
+          text: nextLineText,
+        };
+      }
+      return line;
     });
 
-    const blocks = page.blocks.map((block) => {
-      const correction = correctionsByTarget.get(targetKey({
-        documentFingerprint: document.documentFingerprint,
-        pageIndex: page.pageIndex ?? 0,
-        targetId: block.id,
-      }));
+    const rawLineById = new Map(rawLines.map((line) => [line.id, line]));
+    const updatedLineById = new Map(lines.map((line) => [line.id, line]));
+
+    const blocks = rawBlocks.map((block) => {
+      const correction = getMatchingTargetCorrection(
+        correctionsByTarget,
+        document.documentFingerprint,
+        pageIndex,
+        block.id,
+        'block',
+      );
 
       if (block.type === 'table') {
         return {
@@ -329,11 +396,13 @@ export function applyOcrCorrectionsToDocument(
           rows: (block.rows ?? []).map((row) => ({
             ...row,
             cells: (row.cells ?? []).map((cell) => {
-              const cellCorrection = correctionsByTarget.get(targetKey({
-                documentFingerprint: document.documentFingerprint,
-                pageIndex: page.pageIndex ?? 0,
-                targetId: cell.id,
-              }));
+              const cellCorrection = getMatchingTargetCorrection(
+                correctionsByTarget,
+                document.documentFingerprint,
+                pageIndex,
+                cell.id,
+                'tableCell',
+              );
 
               if (!cellCorrection) return cell;
 
@@ -346,24 +415,77 @@ export function applyOcrCorrectionsToDocument(
         };
       }
 
-      if (!correction) return block;
+      // Explicit block correction always takes precedence over reconstructed lines or words
+      if (correction) {
+        return {
+          ...block,
+          text: correction.correctedText,
+        };
+      }
+
+      const blockLineIds = block.lineIds ?? [];
+      const blockWordIds = block.wordIds ?? [];
+      const hasLineUpdates = blockLineIds.some((lid) => correctedLinesById.has(lid));
+      const hasWordUpdates = blockWordIds.some((wid) => correctedWordsById.has(wid));
+
+      if (!hasLineUpdates && !hasWordUpdates) {
+        return block;
+      }
+
+      let nextBlockText = block.text ?? '';
+      const rawJoinedLines = blockLineIds
+        .map((lid) => rawLineById.get(lid)?.text)
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
+      const updatedJoinedLines = blockLineIds
+        .map((lid) => updatedLineById.get(lid)?.text)
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
+
+      if (
+        rawJoinedLines.length > 0
+        && updatedJoinedLines.length === rawJoinedLines.length
+        && normalizeInlineWs(rawJoinedLines.join(' ')) === normalizeInlineWs(nextBlockText)
+      ) {
+        const separator = /\r?\n/.test(nextBlockText) ? '\n' : ' ';
+        nextBlockText = updatedJoinedLines.join(separator);
+      } else {
+        for (const lid of blockLineIds) {
+          const orig = correctedLineOriginals.get(lid);
+          const next = correctedLinesById.get(lid);
+          if (orig && next !== undefined) {
+            nextBlockText = replaceTokenOnce(nextBlockText, orig, next);
+          }
+        }
+        for (const wid of blockWordIds) {
+          const orig = correctedWordOriginals.get(wid);
+          const next = correctedWordsById.get(wid);
+          if (orig && next !== undefined) {
+            nextBlockText = replaceTokenOnce(nextBlockText, orig, next);
+          }
+        }
+      }
+
+      if (nextBlockText === block.text) {
+        return block;
+      }
 
       return {
         ...block,
-        text: correction.correctedText,
+        text: nextBlockText,
       };
     });
 
     const appliedDiagnostics: OcrDiagnostic[] = corrections
       .filter((correction) =>
         correction.documentFingerprint === document.documentFingerprint
-        && correction.pageIndex === page.pageIndex,
+        && correction.pageIndex === pageIndex,
       )
       .map((correction) => ({
         level: 'info',
         code: 'CORRECTION_APPLIED',
         pageIndex: correction.pageIndex,
         targetId: correction.targetId,
+        correctionId: correction.id,
+        correctionTargetType: correction.targetType,
         message: 'OCR correction was applied to derived OCR result.',
       }));
 
@@ -389,10 +511,41 @@ export function applyOcrCorrectionsToDocument(
         code: 'CORRECTION_APPLIED' as const,
         pageIndex: correction.pageIndex,
         targetId: correction.targetId,
+        correctionId: correction.id,
+        correctionTargetType: correction.targetType,
         message: 'OCR correction was applied to document result.',
       })),
     ],
   };
+}
+
+function getMatchingTargetCorrection(
+  correctionsByTarget: Map<string, OcrCorrection>,
+  documentFingerprint: string,
+  pageIndex: number,
+  targetId: string,
+  expectedTargetType: OcrCorrectionTargetType,
+): OcrCorrection | undefined {
+  const correction = correctionsByTarget.get(
+    targetKey({
+      documentFingerprint,
+      pageIndex,
+      targetId,
+    }),
+  );
+  if (!correction) return undefined;
+  return correction.targetType === expectedTargetType ? correction : undefined;
+}
+
+function normalizeInlineWs(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function replaceTokenOnce(haystack: string, needle: string, replacement: string): string {
+  if (!needle) return haystack;
+  const idx = haystack.indexOf(needle);
+  if (idx === -1) return haystack;
+  return `${haystack.slice(0, idx)}${replacement}${haystack.slice(idx + needle.length)}`;
 }
 
 function createCorrectionLookup(

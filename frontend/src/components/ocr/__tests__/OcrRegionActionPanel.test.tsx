@@ -272,6 +272,67 @@ describe('OcrRegionActionPanel', () => {
     expect(screen.getByTestId('ocr-region-input-diagnostics')).toBeTruthy();
     expect(screen.getByText(/Synthetic async region rasterization completed/)).toBeTruthy();
   });
+
+  it('previews MathJax SVG, requires Save and confirm for equations, and clears confirmation on edit', async () => {
+    const eqRegion = createOcrRegion({
+      id: 'region-eq-panel',
+      geometryProvenance: 'pdf-user-space-v2',
+      documentFingerprint: 'doc-region-action',
+      pageId: 'page-1',
+      pageIndex: 0,
+      mode: 'review',
+      exportMark: 'equation',
+      reviewedLatex: 'F=Gm_1m_2/r^2',
+      latexConfirmed: false,
+      bbox: { x: 60, y: 500, width: 240, height: 44 },
+      now: '2026-11-28T00:00:00.000Z',
+    });
+    registerRegion(eqRegion);
+
+    const LiveHarness = () => {
+      const liveRegion = useOcrStore((s) => s.regions.find((r) => r.id === 'region-eq-panel') ?? null);
+      return (
+        <OcrRegionActionPanel
+          region={liveRegion}
+          pageInput={null}
+        />
+      );
+    };
+
+    render(<LiveHarness />);
+
+    const previewBox = screen.getByTestId('ocr-region-equation-svg');
+    await waitFor(() => {
+      expect(previewBox.querySelector('svg')).not.toBeNull();
+    });
+    expect(previewBox.querySelector('img')).toBeNull();
+    expect(screen.getByTestId('ocr-region-equation-status')).toHaveTextContent('Unresolved (exports crop)');
+
+    fireEvent.click(screen.getByTestId('ocr-region-save-confirm-latex'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-region-equation-status')).toHaveTextContent('Confirmed LaTeX');
+    });
+    const confirmedRegion = useOcrStore.getState().regions.find((r) => r.id === 'region-eq-panel');
+    expect(confirmedRegion?.latexConfirmed).toBe(true);
+    expect(confirmedRegion?.reviewedLatex).toBe('F=Gm_1m_2/r^2');
+
+    // Editing a confirmed expression clears confirmation until saved again
+    const editor = screen.getByTestId('ocr-region-equation-editor') as HTMLTextAreaElement;
+    fireEvent.change(editor, {
+      target: {
+        value: 'G=6.67\\times10^{-11}\\ \\mathrm{N\\,m^2/kg^2}',
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-region-equation-status')).toHaveTextContent('Unresolved (exports crop)');
+      expect(previewBox.querySelector('svg')).not.toBeNull();
+    });
+    const editedRegion = useOcrStore.getState().regions.find((r) => r.id === 'region-eq-panel');
+    expect(editedRegion?.latexConfirmed).toBe(false);
+    expect(previewBox.querySelector('img')).toBeNull();
+  });
 });
 
 function registerRegion(region: OcrRegion): OcrRegion {

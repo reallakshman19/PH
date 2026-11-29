@@ -88,11 +88,142 @@ export function detectOcrTables(input: DetectOcrTablesInput): OcrTableBlock[] {
     });
 
     if (tableBlock && tableBlock.rows.length >= minRows) {
-      detectedTables.push(tableBlock);
+      const validation = validateRectangularOcrTable(tableBlock);
+      if (validation.valid) {
+        detectedTables.push(tableBlock);
+      }
     }
   }
 
   return detectedTables;
+}
+
+export interface RectangularOcrTableValidation {
+  valid: boolean;
+  reason?: string;
+  isOneRowOrMixedContent: boolean;
+}
+
+/**
+ * Validates whether an OcrTableBlock represents a genuine rectangular text table
+ * versus a one-row region, speculative prose split, or mixed-content layout.
+ */
+export function validateRectangularOcrTable(
+  table: OcrTableBlock,
+): RectangularOcrTableValidation {
+  const rows = table.rows ?? [];
+  if (rows.length === 0) {
+    return { valid: false, reason: 'empty-rows', isOneRowOrMixedContent: false };
+  }
+
+  const nonEmptyRows = rows.filter((row) =>
+    (row.cells ?? []).some((cell) => (cell.text ?? '').trim().length > 0),
+  );
+  if (nonEmptyRows.length < 2) {
+    return {
+      valid: false,
+      reason: 'single-row-or-empty',
+      isOneRowOrMixedContent: nonEmptyRows.length === 1,
+    };
+  }
+
+  const colCounts = nonEmptyRows.map((row) => (row.cells ?? []).length);
+  const maxCols = Math.max(...colCounts, 0);
+  const minCols = colCounts.length > 0 ? Math.min(...colCounts) : 0;
+  if (maxCols < 2) {
+    return {
+      valid: false,
+      reason: 'single-column',
+      isOneRowOrMixedContent: false,
+    };
+  }
+
+  if (minCols < 2 && minCols !== maxCols) {
+    return {
+      valid: false,
+      reason: 'ragged-mixed-rows',
+      isOneRowOrMixedContent: true,
+    };
+  }
+
+  let totalCells = 0;
+  let nonEmptyCellCount = 0;
+  let rowsWithTwoPlusCells = 0;
+  let maxCellChars = 0;
+  let sentenceProseCells = 0;
+
+  for (const row of nonEmptyRows) {
+    const cells = row.cells ?? [];
+    totalCells += maxCols;
+    let populatedInRow = 0;
+    for (const cell of cells) {
+      const text = (cell.text ?? '').trim();
+      if (!text) continue;
+      nonEmptyCellCount += 1;
+      populatedInRow += 1;
+      maxCellChars = Math.max(maxCellChars, text.length);
+      if (text.length > 160 && /[.?!]\s+[A-Z]/.test(text)) {
+        sentenceProseCells += 1;
+      }
+    }
+    if (populatedInRow >= 2) {
+      rowsWithTwoPlusCells += 1;
+    }
+  }
+
+  if (rowsWithTwoPlusCells < 2) {
+    return {
+      valid: false,
+      reason: 'insufficient-multi-column-rows',
+      isOneRowOrMixedContent: true,
+    };
+  }
+
+  const density = nonEmptyCellCount / Math.max(1, totalCells);
+  if (density < 0.45) {
+    return {
+      valid: false,
+      reason: 'sparse-fragmented-grid',
+      isOneRowOrMixedContent: true,
+    };
+  }
+
+  if (sentenceProseCells > 0 || maxCellChars > 220) {
+    return {
+      valid: false,
+      reason: 'multi-sentence-prose-cell',
+      isOneRowOrMixedContent: false,
+    };
+  }
+
+  // Reject speculative 2-column splits of continuous wrapped prose paragraphs
+  if (nonEmptyRows.length <= 3 && maxCols === 2) {
+    const rowWords = nonEmptyRows.map((r) =>
+      (r.cells ?? []).map((c) => (c.text ?? '').trim().split(/\s+/).filter(Boolean)),
+    );
+    const hasCompactHeaderRow = rowWords[0]!.every((w) => w.length <= 3)
+      && !rowWords[0]!.some((w) => w.some((tok) => /[,;]$/.test(tok)));
+    const allCellsLongProse = rowWords.every((rw) =>
+      rw.every((w) => w.length >= 4 && !/^\d+(?:\.\d+)?%?$/.test(w.join(''))),
+    );
+    const wrappedAcrossCols = rowWords.some((rw) => {
+      const left = rw[0]?.join(' ') ?? '';
+      const right = rw[1]?.join(' ') ?? '';
+      return /^[a-z]/.test(right) && !/[.?!:]$/.test(left);
+    });
+    if (!hasCompactHeaderRow && allCellsLongProse && wrappedAcrossCols) {
+      return {
+        valid: false,
+        reason: 'speculative-wrapped-prose-split',
+        isOneRowOrMixedContent: false,
+      };
+    }
+  }
+
+  return {
+    valid: true,
+    isOneRowOrMixedContent: false,
+  };
 }
 
 /**

@@ -1,4 +1,6 @@
+import pdfWorkerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
+  configurePdfPageRasterizerWorker,
   rasterizePdfPageForOcr,
   rasterizePdfPagesForOcr,
   rasterizedPdfPageToOcrEnginePageInput,
@@ -32,6 +34,14 @@ export function installOcrRasterWorkerEntrypoint(
   scope: OcrRasterWorkerScopeLike = self as unknown as OcrRasterWorkerScopeLike,
   options: Omit<CreateOcrRasterWorkerMessageHandlerInput, 'postMessage'> = {},
 ): OcrRasterWorkerRuntimeState {
+  if (typeof window === 'undefined' && 'WorkerGlobalScope' in globalThis) {
+    const resolvedWorkerSrc =
+      typeof globalThis.location?.href === 'string'
+        ? new URL(pdfWorkerSrc, globalThis.location.href).href
+        : pdfWorkerSrc;
+    configurePdfPageRasterizerWorker({ workerSrc: resolvedWorkerSrc });
+  }
+
   const state: OcrRasterWorkerRuntimeState = {
     activeRequests: new Map(),
   };
@@ -161,6 +171,7 @@ async function handleRasterizePagesRequest(input: {
       mimeType: request.payload.mimeType,
       quality: request.payload.quality,
       preprocessing: request.payload.preprocessing,
+      signal: controller.signal,
     });
 
     throwIfAborted(controller.signal);
@@ -221,6 +232,7 @@ async function handleRasterizeRegionRequest(input: {
       mimeType: request.payload.mimeType,
       quality: request.payload.quality,
       preprocessing: request.payload.preprocessing,
+      signal: controller.signal,
     });
 
     throwIfAborted(controller.signal);

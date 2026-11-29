@@ -1,10 +1,12 @@
 import type { PdfRect } from '../writer-v2/types';
 import type {
+  OcrAffineTransform,
   OcrAnyBlock,
   OcrLine,
   OcrPageResult,
   OcrWord,
 } from './types';
+import { cloneOcrAffineTransform } from './ocrViewportGeometry';
 import { normalizeOcrText } from './types';
 
 export interface OcrPdfSessionLike {
@@ -298,17 +300,40 @@ export function convertTextContentToOcrPageResult(input: {
   pageIndex: number;
   width: number;
   height: number;
+  viewportTransform?: OcrAffineTransform;
+  geometryProvenance?: 'pdf-user-space-v2';
   items: PdfNativeTextItem[];
 }): OcrPageResult {
+  const viewportTransform = cloneOcrAffineTransform(input.viewportTransform);
+  const geometryProvenance =
+    input.geometryProvenance ?? (viewportTransform ? 'pdf-user-space-v2' : undefined);
   const words: OcrWord[] = [];
   const lines: OcrLine[] = [];
   const blocks: OcrAnyBlock[] = [];
   let wordIdx = 0;
   let lineIdx = 0;
 
+  const projectPoint = (px: number, py: number): { dx: number; dy: number } => {
+    if (!viewportTransform) {
+      return { dx: px, dy: -py };
+    }
+    const [a, b, c, d, e, f] = viewportTransform;
+    return {
+      dx: a * px + c * py + e,
+      dy: b * px + d * py + f,
+    };
+  };
+
   const lineGroups: Array<{
-    y: number;
-    items: Array<{ str: string; x: number; y: number; width: number; height: number }>;
+    displayY: number;
+    items: Array<{
+      str: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      displayX: number;
+    }>;
   }> = [];
 
   for (const item of input.items) {
@@ -323,19 +348,20 @@ export function convertTextContentToOcrPageResult(input: {
       ? Math.abs(item.transform[0])
       : (Number.isFinite(item.height) && (item.height ?? 0) > 0 ? item.height! : 12);
 
-    const existingGroup = lineGroups.find((g) => Math.abs(g.y - y) <= 4);
+    const { dx, dy } = projectPoint(x, y);
+    const existingGroup = lineGroups.find((g) => Math.abs(g.displayY - dy) <= 4);
     if (existingGroup) {
-      existingGroup.items.push({ str, x, y, width, height });
+      existingGroup.items.push({ str, x, y, width, height, displayX: dx });
     } else {
-      lineGroups.push({ y, items: [{ str, x, y, width, height }] });
+      lineGroups.push({ displayY: dy, items: [{ str, x, y, width, height, displayX: dx }] });
     }
   }
 
-  // Highest Y is at top in PDF user space coordinates
-  lineGroups.sort((a, b) => b.y - a.y);
+  // Sort visual lines top-to-bottom in projected display coordinates (or -Y fallback).
+  lineGroups.sort((a, b) => a.displayY - b.displayY);
 
   for (const group of lineGroups) {
-    group.items.sort((a, b) => a.x - b.x);
+    group.items.sort((a, b) => a.displayX - b.displayX);
 
     const lineWordIds: string[] = [];
     const lineWords: OcrWord[] = [];
@@ -413,6 +439,8 @@ export function convertTextContentToOcrPageResult(input: {
     pageIndex: input.pageIndex,
     pageNumber: input.pageIndex + 1,
     status: words.length > 0 ? 'success' : 'skipped',
+    ...(geometryProvenance ? { geometryProvenance } : {}),
+    ...(viewportTransform ? { viewportTransform } : {}),
     pageType: 'bornDigital',
     orientationDeg: 0,
     languageHints: ['eng'],

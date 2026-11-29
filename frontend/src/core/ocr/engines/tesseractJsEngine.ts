@@ -11,6 +11,7 @@ import {
   normalizeOcrText,
   validateOcrDocumentResult,
 } from '../types';
+import { cloneOcrAffineTransform } from '../ocrViewportGeometry';
 import {
   isOperationCancelledError,
   raceWithAbort,
@@ -300,6 +301,7 @@ export function tesseractDataToOcrPageResult(input: {
     ...filteredBlocks,
     ...detectedTables,
   ];
+  const viewportTransform = cloneOcrAffineTransform(input.page.viewportTransform);
 
   return {
     pageIndex: input.page.pageIndex,
@@ -310,6 +312,7 @@ export function tesseractDataToOcrPageResult(input: {
     ...(input.page.pixelToPdfTransform
       ? { geometryProvenance: 'pdf-user-space-v2' as const }
       : {}),
+    ...(viewportTransform ? { viewportTransform } : {}),
     orientationDeg: 0,
     languageHints: [input.language],
     width: input.page.width,
@@ -903,10 +906,13 @@ function createFailedTesseractPageResult(input: {
   language: string;
   message: string;
 }): OcrPageResult {
+  const viewportTransform = cloneOcrAffineTransform(input.page.viewportTransform);
+
   return {
     pageIndex: input.page.pageIndex,
     status: 'failed',
     pageType: 'unknown',
+    ...(viewportTransform ? { viewportTransform } : {}),
     orientationDeg: 0,
     languageHints: [input.language],
     width: input.page.width,

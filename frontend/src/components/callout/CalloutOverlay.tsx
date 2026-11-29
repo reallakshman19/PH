@@ -6,7 +6,7 @@ import { CalloutSnapGuides } from './CalloutSnapGuides';
 import type { SnapGuide } from '../../core/callout/geometry';
 import { useToastStore } from '../../core/toast/store';
 import { useOcrStore } from '@/core/ocr/ocrStore';
-import type { OcrRegionMode } from '@/core/ocr/ocrRegionModel';
+import type { OcrRegionExportMark, OcrRegionMode } from '@/core/ocr/ocrRegionModel';
 import {
   pdfRectToViewportSelection,
   viewportSelectionToPdfRect,
@@ -236,7 +236,7 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
     [isPlacing, isOcr, pageDimensions, scale, activeTool, elements.length, pageNumber, addElement, setActiveTool, setSelectedId],
   );
 
-  const commitOcrRegion = (mode: OcrRegionMode) => {
+  const commitOcrRegion = (mode: OcrRegionMode, exportMark?: OcrRegionExportMark) => {
     if (!pendingOcrRect) return;
 
     const fingerprint = documentKey ?? ocrDocumentFingerprint;
@@ -256,6 +256,8 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
       pageIndex: pageNumber - 1,
       bbox: pendingOcrRect,
       mode,
+      ...(exportMark ? { exportMark } : {}),
+      ...(exportMark === 'equation' ? { latexConfirmed: false } : {}),
       geometryProvenance: 'pdf-user-space-v2',
     });
 
@@ -268,20 +270,21 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
       return;
     }
 
+    const markLabel = exportMark ?? mode;
     focusOcrTarget({
       documentFingerprint: fingerprint,
       pageIndex: region.pageIndex,
       bbox: region.bbox,
       targetId: region.id,
       source: 'region',
-      label: `OCR ${mode} area`,
+      label: `OCR ${markLabel} area`,
     });
     setSidebarTab('ocr');
     setPendingOcrRegion(null);
     addToast({
       type: 'success',
       title: 'OCR Area Added',
-      message: `Added page ${pageNumber} as a ${mode} OCR area.`,
+      message: `Added page ${pageNumber} as a ${markLabel} OCR area.`,
     });
   };
 
@@ -366,7 +369,7 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
             data-testid="ocr-document-region-pending"
           />
           <div
-            className="absolute z-20 flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+            className="absolute z-20 flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
             style={{
               left: Math.max(4, pendingOcrViewportRect.x),
               top: Math.max(4, pendingOcrViewportRect.y - 38),
@@ -382,6 +385,21 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
                 onClick={() => commitOcrRegion(mode)}
               >
                 {mode}
+              </button>
+            ))}
+            {([
+              { exportMark: 'equation', mode: 'review', label: 'Equation' },
+              { exportMark: 'figure', mode: 'review', label: 'Figure' },
+              { exportMark: 'complex-table', mode: 'table', label: 'Complex table' },
+            ] as const).map((mark) => (
+              <button
+                key={mark.exportMark}
+                type="button"
+                className="rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200"
+                data-testid={`ocr-document-region-mark-${mark.exportMark}`}
+                onClick={() => commitOcrRegion(mark.mode, mark.exportMark)}
+              >
+                {mark.label}
               </button>
             ))}
             <button

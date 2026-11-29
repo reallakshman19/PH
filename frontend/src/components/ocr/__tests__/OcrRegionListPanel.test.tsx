@@ -68,6 +68,28 @@ describe('OcrRegionListPanel', () => {
 
     expect(deletedId).toBe('region-2');
   });
+
+  it('displays Phase 5 export mark badges and equation confirmation status', () => {
+    const regions = makeRegions();
+    regions[0] = {
+      ...regions[0]!,
+      exportMark: 'equation',
+      reviewedLatex: 'F=Gm_1m_2/r^2',
+      latexConfirmed: false,
+    };
+    regions[1] = {
+      ...regions[1]!,
+      exportMark: 'equation',
+      reviewedLatex: 'T^2 \\propto r^3',
+      latexConfirmed: true,
+    };
+
+    render(<OcrRegionListPanel regions={regions} />);
+    const badges = screen.getAllByTestId('ocr-region-export-mark-badge');
+    expect(badges).toHaveLength(2);
+    expect(badges[0]).toHaveTextContent('equation · crop');
+    expect(badges[1]).toHaveTextContent('equation · confirmed');
+  });
 });
 
 function makeRegions(): OcrRegion[] {

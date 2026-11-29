@@ -18,6 +18,7 @@ import {
 } from './ocrCorrections';
 import type {
   OcrRegion,
+  OcrRegionExportMark,
   OcrRegionMode,
 } from './ocrRegionModel';
 import {
@@ -59,6 +60,7 @@ export interface OcrStoreDerivedState {
 
 export interface OcrStoreState extends OcrStoreDerivedState {
   documentFingerprint: string | null;
+  sourceFingerprintMismatch: boolean;
   engineId: string;
   profileId: OcrProfileId;
   forceOcr: boolean;
@@ -77,6 +79,7 @@ export interface OcrStoreState extends OcrStoreDerivedState {
 
   hydrateOcrSession: (input: {
     documentFingerprint: string;
+    sourceFingerprintMismatch?: boolean;
     result?: OcrDocumentResult | null;
     corrections?: OcrCorrection[];
     regions?: OcrRegion[];
@@ -110,6 +113,10 @@ export interface OcrStoreState extends OcrStoreDerivedState {
     pageIndex: number;
     bbox: PdfRect;
     mode: OcrRegionMode;
+    exportMark?: OcrRegionExportMark;
+    reviewedLatex?: string;
+    latexConfirmed?: boolean;
+    latexConfirmedAt?: string;
     geometryProvenance?: 'pdf-user-space-v2';
     now?: string;
   }) => OcrRegion | null;
@@ -136,6 +143,7 @@ export const useOcrStore = create<OcrStoreState>((set, get) => ({
       ...get(),
       ...getInitialOcrDataState(),
       documentFingerprint: input.documentFingerprint,
+      sourceFingerprintMismatch: Boolean(input.sourceFingerprintMismatch),
       engineId: input.engineId ?? defaultEngine,
       profileId: input.profileId ?? 'clean-scan',
       forceOcr: input.forceOcr ?? false,
@@ -198,6 +206,7 @@ export const useOcrStore = create<OcrStoreState>((set, get) => ({
     const nextState: OcrStoreState = {
       ...previous,
       documentFingerprint: snapshot.job.documentFingerprint ?? previous.documentFingerprint,
+      sourceFingerprintMismatch: false,
       activeJobId: snapshot.job.id,
       jobs,
       result: snapshot.partialResult,
@@ -223,6 +232,7 @@ export const useOcrStore = create<OcrStoreState>((set, get) => ({
     const nextState: OcrStoreState = {
       ...previous,
       documentFingerprint: result?.documentFingerprint ?? previous.documentFingerprint,
+      sourceFingerprintMismatch: false,
       result,
       lastUpdatedAt: new Date().toISOString(),
       dirty: true,
@@ -332,6 +342,10 @@ export const useOcrStore = create<OcrStoreState>((set, get) => ({
       pageIndex: input.pageIndex,
       bbox: input.bbox,
       mode: input.mode,
+      exportMark: input.exportMark,
+      reviewedLatex: input.reviewedLatex,
+      latexConfirmed: input.latexConfirmed,
+      latexConfirmedAt: input.latexConfirmedAt,
       geometryProvenance: input.geometryProvenance,
       now: input.now,
     });
@@ -448,6 +462,7 @@ export function getInitialOcrDataState() {
     confidenceSummary: null,
     lowConfidenceWords: [],
 
+    sourceFingerprintMismatch: false,
     lastUpdatedAt: null,
     dirty: false,
   };

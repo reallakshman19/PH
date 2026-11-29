@@ -278,7 +278,7 @@ function assertPipelineReady() {
 
   assertContains(
     'src/core/ocr/ocrPipelineBatchPlanner.ts',
-    ['createOcrPipelineBatchPlan', 'worker-raster', 'main-thread-raster', 'createOcrBatchTasksFromPages'],
+    ['createOcrPipelineBatchPlan', 'worker-raster', 'main-thread-raster', 'createOcrBatchTasksFromPageIndexes'],
     'PIPELINE_BATCH_PLANNER_READY',
   );
 
@@ -461,7 +461,7 @@ function assertOcrSectionsReady() {
 function assertRunWorkflowReady() {
   assertContains(
     'src/components/ocr/workflow/useOcrRunWorkflow.ts',
-    ['runFinalOcrIntegrationJob', 'runOcrPipeline', 'createOcrExecutionPlan', 'runOcrBatchScheduler', 'createOcrAbortControllerWithTimeout'],
+    ['runFinalOcrIntegrationJob', 'createOcrExecutionPlan', 'retryIncompletePages', 'resolveEffectiveOcrCoverage'],
     'OCR_RUN_WORKFLOW_USES_FINAL_INTEGRATION',
   );
 }

@@ -1,11 +1,13 @@
 import type { OcrEngine, OcrEngineInput } from './ocrEngineContract';
 import type {
+  OcrAffineTransform,
   OcrAnyBlock,
   OcrDocumentResult,
   OcrLine,
   OcrPageResult,
   OcrWord,
 } from '../types';
+import { cloneOcrAffineTransform } from '../ocrViewportGeometry';
 import {
   clampOcrConfidence,
   normalizeOcrText,
@@ -26,6 +28,7 @@ export const mockOcrEngine: OcrEngine = {
         width: page.width,
         height: page.height,
         detectTables: input.profile.detectTables,
+        viewportTransform: cloneOcrAffineTransform(page.viewportTransform),
       }),
     );
 
@@ -61,6 +64,7 @@ function createMockPageResult(input: {
   width: number;
   height: number;
   detectTables: boolean;
+  viewportTransform?: OcrAffineTransform;
 }): OcrPageResult {
   const headingWords = createWords({
     pageIndex: input.pageIndex,
@@ -232,6 +236,12 @@ function createMockPageResult(input: {
   return {
     pageIndex: input.pageIndex,
     status: 'success',
+    ...(input.viewportTransform
+      ? {
+          geometryProvenance: 'pdf-user-space-v2' as const,
+          viewportTransform: input.viewportTransform,
+        }
+      : {}),
     pageType: input.detectTables ? 'tableHeavy' : 'scanned',
     orientationDeg: 0,
     languageHints: ['eng'],

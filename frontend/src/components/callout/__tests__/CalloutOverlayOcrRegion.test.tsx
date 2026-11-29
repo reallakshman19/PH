@@ -127,4 +127,28 @@ describe('CalloutOverlay OCR area selection', () => {
     expect(useOcrStore.getState().regions).toHaveLength(0);
     expect(screen.queryByTestId('ocr-document-region-pending')).toBeNull();
   });
+
+  it('commits Equation, Figure, and Complex table Phase 5 marks from the document region picker', () => {
+    render(
+      <CalloutOverlay
+        pageNumber={1}
+        scale={1}
+        pageDimensions={{ width: 300, height: 400 }}
+        ocrViewport={viewport}
+      />,
+    );
+
+    const capture = screen.getByTestId('writer-overlay-capture');
+    fireEvent.pointerDown(capture, { pointerId: 3, clientX: 20, clientY: 30 });
+    fireEvent.pointerMove(capture, { pointerId: 3, clientX: 160, clientY: 90 });
+    fireEvent.pointerUp(capture, { pointerId: 3, clientX: 160, clientY: 90 });
+
+    fireEvent.click(screen.getByTestId('ocr-document-region-mark-equation'));
+
+    const regions = useOcrStore.getState().regions;
+    expect(regions).toHaveLength(1);
+    expect(regions[0]?.exportMark).toBe('equation');
+    expect(regions[0]?.latexConfirmed).toBe(false);
+    expect(regions[0]?.geometryProvenance).toBe('pdf-user-space-v2');
+  });
 });

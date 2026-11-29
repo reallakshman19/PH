@@ -2,6 +2,7 @@ import type { PdfRect } from '../writer-v2/types';
 export type { PdfRect };
 import type { PageId } from '../pages/types';
 import type { OcrJob } from './ocrJobTypes';
+import type { OcrCorrectionTargetType } from './ocrCorrections';
 
 export type { OcrJob };
 
@@ -56,6 +57,9 @@ export type OcrDiagnosticCode =
   | 'INVALID_OCR_RESULT'
   | 'MOCK_ENGINE_USED'
   | 'OCR_REGION_RASTERIZED'
+  | 'PAGE_KNOWN_BLANK'
+  | 'OCR_BATCH_TIMED_OUT'
+  | 'OCR_COVERAGE_UNVERIFIED'
   // Final integration codes
   | 'OCR_FINAL_EXECUTION_PLAN_READY'
   | 'OCR_FINAL_EXECUTION_PLAN_FAILED'
@@ -86,6 +90,8 @@ export interface OcrDiagnostic {
   message: string;
   pageIndex?: number;
   targetId?: string;
+  correctionId?: string;
+  correctionTargetType?: OcrCorrectionTargetType;
 }
 
 export interface OcrWord {
@@ -128,6 +134,8 @@ export interface OcrBaseBlock {
   // Compatibility fields:
   rect: PdfRect;
   latex?: string;
+  latexVerified?: boolean;
+  verificationStatus?: 'unverified' | 'draft' | 'confirmed';
   source?: string;
 }
 
@@ -156,10 +164,21 @@ export interface OcrTableCell {
 
 export type OcrAnyBlock = OcrBlock | OcrTableBlock;
 
+export type OcrAffineTransform = readonly [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
 export interface OcrPageResult {
   status: OcrPageStatus;
   /** Bounding boxes are in fixed unrotated source PDF user space. */
   geometryProvenance?: 'pdf-user-space-v2';
+  /** Full page's scale-one PDF.js viewport transform `[a, b, c, d, e, f]` mapping PDF user space to top-origin display space. */
+  viewportTransform?: OcrAffineTransform;
   /** Canonical PDF page identity; optional for legacy/engine output. */
   pageId?: PageId;
   /** Zero-based execution/render coordinate derived from PageGraph. */
@@ -169,6 +188,7 @@ export interface OcrPageResult {
   languageHints?: string[];
   width?: number;
   height?: number;
+  isBlankPage?: boolean;
   words?: OcrWord[];
   lines?: OcrLine[];
   blocks: OcrAnyBlock[];
@@ -192,6 +212,64 @@ export interface OcrReviewFocus {
   requestedAt: number;
 }
 
+export type OcrRunScope = 'all' | 'current' | 'selected';
+
+export type OcrCoverageOutcomeStatus =
+  | 'completed'
+  | 'blank'
+  | 'failed'
+  | 'timed-out'
+  | 'cancelled'
+  | 'pending';
+
+export type OcrCoverageSourceKind =
+  | 'ocr'
+  | 'native-text'
+  | 'blank-page'
+  | 'none';
+
+export type OcrCoverageVerificationReason =
+  | 'verified'
+  | 'page-set-changed'
+  | 'legacy-predates-coverage';
+
+export interface OcrPageCoverageEntry {
+  pageId?: PageId;
+  pageIndex: number;
+  pageNumber: number;
+  status: OcrCoverageOutcomeStatus;
+  sourceKind: OcrCoverageSourceKind;
+  usableOutput: boolean;
+  errorMessage?: string;
+  attempts?: number;
+}
+
+export interface OcrDocumentCoverageCounts {
+  requested: number;
+  completed: number;
+  blank: number;
+  failed: number;
+  timedOut: number;
+  cancelled: number;
+  pending: number;
+  incomplete: number;
+  usable: number;
+}
+
+export interface OcrDocumentCoverage {
+  schemaVersion: 1;
+  documentFingerprint: string;
+  revisionId?: string | null;
+  scope: OcrRunScope;
+  requestedPageIndexes: number[];
+  requestedPageIds?: Array<PageId | null>;
+  verified: boolean;
+  verificationReason?: OcrCoverageVerificationReason;
+  outcomes: OcrPageCoverageEntry[];
+  counts: OcrDocumentCoverageCounts;
+  terminalState: 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+}
+
 export interface OcrDocumentResult {
   documentFingerprint: string;
   createdAt: string;
@@ -199,6 +277,7 @@ export interface OcrDocumentResult {
   profileId: string;
   pages: OcrPageResult[];
   diagnostics: OcrDiagnostic[];
+  coverage?: OcrDocumentCoverage;
 }
 
 export interface OcrValidationResult {

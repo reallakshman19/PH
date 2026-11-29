@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OcrWord } from '../../types';
-import { detectOcrTables } from '../ocrTableDetector';
+import { detectOcrTables, validateRectangularOcrTable } from '../ocrTableDetector';
 
 function makeWord(text: string, x: number, y: number, width: number, height: number, confidence = 95): OcrWord {
   return {
@@ -196,5 +196,54 @@ describe('ocrTableDetector', () => {
     expect(table.rows[1].cells[1].text).toBe('INLET');
     expect(table.rows[2].cells[0].text).toBe('V2');
     expect(table.rows[2].cells[1].text).toBe('OUTLET');
+  });
+
+  it('rejects one-row and speculative 2-column wrapped prose tables in validation and detection', () => {
+    const oneRowResult = validateRectangularOcrTable({
+      id: 't-one-row',
+      type: 'table',
+      rect: { x: 20, y: 20, width: 300, height: 25 },
+      rows: [
+        {
+          id: 'r1',
+          cells: [
+            { id: 'c1', text: 'Kepler', confidence: 0.9, bbox: { x: 20, y: 20, width: 100, height: 25 } },
+            { id: 'c2', text: 'T^2 ∝ r^3', confidence: 0.9, bbox: { x: 180, y: 20, width: 100, height: 25 } },
+          ],
+        },
+      ],
+    });
+    expect(oneRowResult.valid).toBe(false);
+    expect(oneRowResult.isOneRowOrMixedContent).toBe(true);
+
+    // Wrapped two-column prose words accidentally aligned by a horizontal gap
+    const speculativeProseWords: OcrWord[] = [
+      makeWord('Consider', 40, 100, 45, 12),
+      makeWord('a', 90, 100, 8, 12),
+      makeWord('uniform', 102, 100, 40, 12),
+      makeWord('spherical', 146, 100, 45, 12),
+      makeWord('shell', 230, 100, 25, 12),
+      makeWord('of', 260, 100, 12, 12),
+      makeWord('constant', 276, 100, 45, 12),
+      makeWord('surface', 325, 100, 40, 12),
+
+      makeWord('density', 40, 120, 40, 12),
+      makeWord('attracting', 85, 120, 50, 12),
+      makeWord('an', 140, 120, 15, 12),
+      makeWord('external', 160, 120, 40, 12),
+      makeWord('particle', 230, 120, 45, 12),
+      makeWord('outside', 280, 120, 40, 12),
+      makeWord('its', 325, 120, 15, 12),
+      makeWord('boundary.', 345, 120, 45, 12),
+    ];
+
+    const rejected = detectOcrTables({
+      words: speculativeProseWords,
+      lines: [],
+      pageWidth: 500,
+      pageHeight: 700,
+      coordinateOrigin: 'top-left',
+    });
+    expect(rejected).toHaveLength(0);
   });
 });

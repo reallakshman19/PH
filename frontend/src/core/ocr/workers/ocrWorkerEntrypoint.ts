@@ -262,7 +262,7 @@ export async function recognizePagesWithProgress(input: {
       message: `Recognizing page ${page.pageIndex + 1}.`,
     });
 
-    const pageResult = page.nativePageResult && !input.payload.forceOcr
+    const pageResult = (page.nativePageResult || page.isBlank) && !input.payload.forceOcr
       ? (await runOcrJob({
           id: `worker-page-${page.pageIndex}`,
           documentFingerprint: input.payload.documentFingerprint,

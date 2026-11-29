@@ -459,10 +459,25 @@ async function extractRegularMember(
           `after empty DEFLATE input for ZIP member ${entry.ordinal}`,
         );
       } else {
+        const estimatedCompressionRatio = Math.max(
+          1,
+          entry.uncompressedSize / Math.max(1, entry.compressedSize),
+        );
+        const safeInflateInputStride = Math.max(
+          1,
+          Math.floor(
+            policy.limits.MAX_INFLATE_OUTPUT_CHUNK_BYTES
+              / Math.max(4, Math.ceil(estimatedCompressionRatio * 4)),
+          ),
+        );
+        const deflateInputChunkBytes = Math.max(
+          1,
+          Math.min(policy.limits.COMPRESSED_INPUT_CHUNK_BYTES, safeInflateInputStride),
+        );
         for (
           let offset = 0;
           offset < compressed.byteLength;
-          offset += policy.limits.COMPRESSED_INPUT_CHUNK_BYTES
+          offset += deflateInputChunkBytes
         ) {
           assertOperationCurrent(
             operation,
@@ -470,7 +485,7 @@ async function extractRegularMember(
           );
           const end = Math.min(
             compressed.byteLength,
-            offset + policy.limits.COMPRESSED_INPUT_CHUNK_BYTES,
+            offset + deflateInputChunkBytes,
           );
           progress.inputChunkCount += 1;
           inflater.push(

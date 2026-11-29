@@ -1,11 +1,18 @@
 import type { PageGraph, PageId, PageNode, PageRotation } from '../pages/types';
 import type { PdfRect } from '../writer-v2/types';
+import { finalizeCoverageSnapshot } from './ocrCoverage';
+import {
+  cloneOcrAffineTransform,
+  rotateViewportTransformClockwise,
+} from './ocrViewportGeometry';
 import type { OcrCorrection } from './ocrCorrections';
 import type { OcrRegion } from './ocrRegionModel';
 import type {
   OcrAnyBlock,
   OcrDiagnostic,
+  OcrDocumentCoverage,
   OcrDocumentResult,
+  OcrPageCoverageEntry,
   OcrPageResult,
   OcrReviewFocus,
 } from './types';
@@ -119,12 +126,17 @@ export function normalizeOcrDocumentResultPageAnchors(
     })];
   });
 
+  const coverage = document.coverage
+    ? normalizeOcrDocumentCoverageAnchors(document.coverage, graph)
+    : undefined;
+
   return {
     ...document,
     pages,
     diagnostics: document.diagnostics.map((diagnostic) =>
       normalizeDiagnosticAnchor(diagnostic, graph),
     ),
+    ...(coverage ? { coverage } : {}),
   };
 }
 
@@ -187,6 +199,16 @@ export function reanchorOcrPageStateAfterPageGraphChange(
             ? []
             : [{ ...diagnostic, pageIndex: nextIndex }];
         }),
+        ...(before.result.coverage
+          ? {
+              coverage: reanchorOcrCoverageAfterPageGraphChange(
+                before.result.coverage,
+                beforeGraph,
+                afterGraph,
+                dropped,
+              ),
+            }
+          : {}),
       }
     : null;
 
@@ -275,6 +297,14 @@ export function rekeyOcrPageAnchoredState(
       ? {
           ...state.result,
           documentFingerprint: nextDocumentFingerprint ?? documentFingerprint,
+          ...(state.result.coverage
+            ? {
+                coverage: {
+                  ...state.result.coverage,
+                  documentFingerprint: nextDocumentFingerprint ?? documentFingerprint,
+                },
+              }
+            : {}),
         }
       : null,
     corrections: state.corrections.map((correction) => ({
@@ -390,6 +420,20 @@ function transformOcrPageResult(
       : transformRectForRotation(rect, width, height, rotationDelta);
   const swapsDimensions =
     !nativePdfSpace && (rotationDelta === 90 || rotationDelta === 270);
+  const existingViewport = cloneOcrAffineTransform(page.viewportTransform);
+  const beforeVpW = fallbackWidth > 0 ? fallbackWidth : width;
+  const beforeVpH = fallbackHeight > 0 ? fallbackHeight : height;
+  const viewportTransform =
+    existingViewport
+      ? (nativePdfSpace && rotationDelta !== 0
+          ? rotateViewportTransformClockwise(
+              existingViewport,
+              beforeVpW,
+              beforeVpH,
+              rotationDelta,
+            )
+          : existingViewport)
+      : undefined;
 
   const words = page.words?.map((word) => ({
     ...word,
@@ -441,6 +485,7 @@ function transformOcrPageResult(
     pageNumber: pageIndex + 1,
     width: swapsDimensions ? height : width,
     height: swapsDimensions ? width : height,
+    ...(viewportTransform ? { viewportTransform } : {}),
     orientationDeg: page.orientationDeg,
     words,
     lines,
@@ -484,8 +529,10 @@ function cloneOcrDocumentResult(document: OcrDocumentResult): OcrDocumentResult 
         );
       }
 
+      const viewportTransform = cloneOcrAffineTransform(page.viewportTransform);
       return {
         ...page,
+        ...(viewportTransform ? { viewportTransform } : {}),
         words: page.words?.map((word) => ({
           ...word,
           bbox: { ...word.bbox },
@@ -514,7 +561,132 @@ function cloneOcrDocumentResult(document: OcrDocumentResult): OcrDocumentResult 
       };
     }),
     diagnostics: document.diagnostics.map((diagnostic) => ({ ...diagnostic })),
+    ...(document.coverage ? { coverage: cloneOcrCoverage(document.coverage) } : {}),
   };
+}
+
+function cloneOcrCoverage(coverage: OcrDocumentCoverage): OcrDocumentCoverage {
+  return {
+    ...coverage,
+    requestedPageIndexes: [...coverage.requestedPageIndexes],
+    requestedPageIds: coverage.requestedPageIds ? [...coverage.requestedPageIds] : undefined,
+    outcomes: coverage.outcomes.map((outcome) => ({ ...outcome })),
+    counts: { ...coverage.counts },
+  };
+}
+
+function normalizeOcrDocumentCoverageAnchors(
+  coverage: OcrDocumentCoverage,
+  graph: PageGraph<PageNode>,
+): OcrDocumentCoverage {
+  const survivingOutcomes: OcrPageCoverageEntry[] = [];
+  let droppedAny = false;
+
+  for (const entry of coverage.outcomes) {
+    const anchored = normalizePageIndexAnchor(entry.pageId, entry.pageIndex, graph);
+    if (!anchored) {
+      droppedAny = true;
+      continue;
+    }
+    survivingOutcomes.push({
+      ...entry,
+      pageId: anchored.pageId,
+      pageIndex: anchored.pageIndex,
+      pageNumber: anchored.pageIndex + 1,
+    });
+  }
+
+  const normalizedReqPairs = coverage.requestedPageIndexes.flatMap((idx, pos) => {
+    const recordedId = coverage.requestedPageIds?.[pos] ?? undefined;
+    const anchored = normalizePageIndexAnchor(recordedId, idx, graph);
+    if (!anchored) {
+      droppedAny = true;
+      return [];
+    }
+    return [anchored];
+  }).sort((a, b) => a.pageIndex - b.pageIndex);
+
+  const pageSetChanged =
+    droppedAny
+    || (coverage.scope === 'all' && normalizedReqPairs.length !== graph.pages.length);
+
+  const verified = pageSetChanged ? false : coverage.verified;
+  const verificationReason = pageSetChanged
+    ? 'page-set-changed'
+    : coverage.verificationReason;
+
+  return finalizeCoverageSnapshot(
+    {
+      ...coverage,
+      requestedPageIndexes: normalizedReqPairs.map((pair) => pair.pageIndex),
+      requestedPageIds: normalizedReqPairs.map((pair) => pair.pageId),
+      verified,
+      verificationReason,
+      outcomes: survivingOutcomes,
+    },
+    { terminal: coverage.terminalState !== 'running' },
+  );
+}
+
+function reanchorOcrCoverageAfterPageGraphChange(
+  coverage: OcrDocumentCoverage,
+  beforeGraph: PageGraph<PageNode>,
+  afterGraph: PageGraph<PageNode>,
+  dropped: ReadonlySet<PageId>,
+): OcrDocumentCoverage {
+  const beforeGraphIds = new Set(beforeGraph.pages.map((page) => page.pageId));
+  const afterGraphIds = new Set(afterGraph.pages.map((page) => page.pageId));
+
+  const pageSetChanged =
+    dropped.size > 0
+    || beforeGraphIds.size !== afterGraphIds.size
+    || [...beforeGraphIds].some((id) => !afterGraphIds.has(id))
+    || [...afterGraphIds].some((id) => !beforeGraphIds.has(id));
+
+  const survivingOutcomes: OcrPageCoverageEntry[] = [];
+  for (const outcome of coverage.outcomes) {
+    if (!outcome.pageId || dropped.has(outcome.pageId) || !afterGraphIds.has(outcome.pageId)) {
+      continue;
+    }
+    const nextIndex = pageIndexForOcrPageId(afterGraph, outcome.pageId);
+    if (nextIndex === undefined) {
+      continue;
+    }
+    survivingOutcomes.push({
+      ...outcome,
+      pageIndex: nextIndex,
+      pageNumber: nextIndex + 1,
+    });
+  }
+
+  const reqPairs = coverage.requestedPageIndexes.flatMap((idx, pos) => {
+    const reqId = coverage.requestedPageIds?.[pos] ?? pageIdForOcrPageIndex(beforeGraph, idx);
+    if (!reqId || dropped.has(reqId) || !afterGraphIds.has(reqId)) {
+      return [];
+    }
+    const nextIndex = pageIndexForOcrPageId(afterGraph, reqId);
+    if (nextIndex === undefined) {
+      return [];
+    }
+    return [{ pageId: reqId, pageIndex: nextIndex }];
+  }).sort((a, b) => a.pageIndex - b.pageIndex);
+
+  const verified = pageSetChanged ? false : coverage.verified;
+  const verificationReason = pageSetChanged
+    ? 'page-set-changed'
+    : coverage.verificationReason;
+
+  return finalizeCoverageSnapshot(
+    {
+      ...coverage,
+      requestedPageIndexes: reqPairs.map((pair) => pair.pageIndex),
+      requestedPageIds: reqPairs.map((pair) => pair.pageId),
+      verified,
+      verificationReason,
+      outcomes: survivingOutcomes,
+    },
+    { terminal: coverage.terminalState !== 'running' },
+  );
 }
 
 function normalizeDiagnosticAnchor(

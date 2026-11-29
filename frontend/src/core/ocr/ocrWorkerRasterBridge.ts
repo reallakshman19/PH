@@ -30,6 +30,7 @@ export interface RasterizeForOcrWithOptionalWorkerInput {
   signal?: AbortSignal;
   workerClient?: Pick<OcrRasterWorkerClient, 'rasterizePages' | 'dispose'>;
   disposeClientAfterRun?: boolean;
+  requestTimeoutMs?: number;
   onProgress?: (progress: OcrRasterWorkerProgressPayload) => void;
 }
 
@@ -53,7 +54,9 @@ export async function rasterizeForOcrWithOptionalWorker(
   input: RasterizeForOcrWithOptionalWorkerInput,
 ): Promise<OcrEnginePageInput[]> {
   if (input.useWorker) {
-    const client = input.workerClient ?? createDefaultOcrRasterWorkerClient();
+    const client = input.workerClient ?? createDefaultOcrRasterWorkerClient({
+      requestTimeoutMs: input.requestTimeoutMs,
+    });
     const shouldDispose = input.disposeClientAfterRun ?? !input.workerClient;
 
     try {
@@ -69,6 +72,7 @@ export async function rasterizeForOcrWithOptionalWorker(
         },
         {
           signal: input.signal,
+          requestTimeoutMs: input.requestTimeoutMs,
           onProgress: input.onProgress,
         },
       );

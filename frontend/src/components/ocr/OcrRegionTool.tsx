@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import type { PdfRect } from '@/core/writer-v2/types';
-import type { OcrRegion, OcrRegionMode } from '@/core/ocr/ocrRegionModel';
+import type { OcrRegion, OcrRegionExportMark, OcrRegionMode } from '@/core/ocr/ocrRegionModel';
 import {
   createOcrRegion,
   validateOcrRegion,
@@ -32,6 +32,7 @@ export interface OcrRegionToolProps {
 
 export interface OcrRegionDraft {
   mode: OcrRegionMode;
+  exportMark?: OcrRegionExportMark;
   bbox: PdfRect;
 }
 
@@ -119,6 +120,7 @@ export const OcrRegionTool: React.FC<OcrRegionToolProps> = ({
       documentFingerprint,
       pageIndex,
       mode: draft.mode,
+      exportMark: draft.exportMark,
       bbox: draft.bbox,
       // The legacy dimension-ratio helper is not rotation/CropBox aware.
       // Only a real viewport inverse authorizes verified PDF provenance.
@@ -296,6 +298,27 @@ export const OcrRegionTool: React.FC<OcrRegionToolProps> = ({
                   {mode.label}
                 </option>
               ))}
+            </select>
+          </label>
+
+          <label className="text-xs text-slate-600 dark:text-slate-300">
+            Export mark
+            <select
+              className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+              value={draft.exportMark ?? ''}
+              data-testid="ocr-region-export-mark-select"
+              onChange={(event) => {
+                const raw = event.currentTarget.value;
+                setDraft((current) => ({
+                  ...current,
+                  exportMark: (raw || undefined) as OcrRegionExportMark | undefined,
+                }));
+              }}
+            >
+              <option value="">Default OCR</option>
+              <option value="equation">Equation</option>
+              <option value="figure">Figure</option>
+              <option value="complex-table">Complex table</option>
             </select>
           </label>
 

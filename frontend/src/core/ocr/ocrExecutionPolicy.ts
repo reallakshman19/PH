@@ -7,12 +7,26 @@ export type OcrExecutionScalePreset =
   | 'high'
   | 'ten-page-batch';
 
+export class OcrBatchTimeoutError extends Error {
+  readonly timeoutMs: number;
+  readonly pageIndexes: number[];
+
+  constructor(timeoutMs: number, pageIndexes: readonly number[] = []) {
+    super(`OCR batch timed out after ${Math.round(timeoutMs / 1000)} seconds.`);
+    this.name = 'OcrBatchTimeoutError';
+    this.timeoutMs = timeoutMs;
+    this.pageIndexes = [...pageIndexes];
+  }
+}
+
 export interface OcrExecutionPolicy {
   preset: OcrExecutionScalePreset;
   rasterScale: number;
+  /** @deprecated Truncation is removed from normal workflows; kept only for legacy schema compatibility. */
   maxPagesPerJob: number;
   maxCanvasPixels: number;
   timeoutMs: number;
+  /** @deprecated Large-job override is removed from normal workflows; kept only for legacy schema compatibility. */
   allowLargeJobs: boolean;
   batchChunkSize?: number;
   preprocessing?: OcrPreprocessingOptions;
@@ -226,29 +240,19 @@ export function createOcrExecutionPlan(
     };
   }
 
-  const overLimit = requestedPageIndexes.length > input.policy.maxPagesPerJob;
-  const allowedPageIndexes = input.policy.allowLargeJobs
-    ? requestedPageIndexes
-    : requestedPageIndexes.slice(0, input.policy.maxPagesPerJob);
-  const skippedPageIndexes = requestedPageIndexes.filter(
-    (pageIndex) => !allowedPageIndexes.includes(pageIndex),
+  const allowedPageIndexes = requestedPageIndexes;
+  const skippedPageIndexes: number[] = [];
+  const batchSize = normalizeBatchChunkSize(
+    input.policy.batchChunkSize ?? (input.policy.preset === 'ten-page-batch' ? 10 : 5),
   );
 
-  if (overLimit && !input.policy.allowLargeJobs) {
-    diagnostics.push({
-      level: 'warning',
-      code: 'OCR_PAGE_LIMIT_APPLIED',
-      message: `OCR job limited to ${input.policy.maxPagesPerJob} page(s). ${skippedPageIndexes.length} page(s) skipped.`,
-    });
-  }
-
-  if (overLimit && input.policy.allowLargeJobs) {
+  if (requestedPageIndexes.length > batchSize) {
     diagnostics.push({
       level: 'info',
-      code: 'OCR_LARGE_JOB_BLOCKED',
+      code: 'OCR_EXECUTION_READY',
       message: input.policy.preset === 'ten-page-batch'
-        ? `10-page batch mode active: processing ${allowedPageIndexes.length} page(s) in batches of up to ${input.policy.batchChunkSize ?? 10}.`
-        : 'Large OCR job override is enabled. Browser OCR may be slow or memory-heavy.',
+        ? `10-page batch mode active: processing ${allowedPageIndexes.length} page(s) in batches of up to ${batchSize}.`
+        : `Batch OCR active: processing ${allowedPageIndexes.length} page(s) sequentially in batches of up to ${batchSize}.`,
     });
   }
 
@@ -417,4 +421,11 @@ function clampNumber(
   }
 
   return Math.max(min, Math.min(value, max));
+}
+
+function normalizeBatchChunkSize(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 5;
+  }
+  return Math.max(1, Math.floor(value));
 }

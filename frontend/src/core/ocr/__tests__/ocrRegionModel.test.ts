@@ -3,9 +3,13 @@ import { getOcrProfile } from '../ocrProfiles';
 import { mockOcrEngine } from '../engines/mockOcrEngine';
 import {
   clampOcrRegionToPage,
+  confirmOcrRegionLatex,
   createOcrRegion,
   createOcrRegionResult,
   filterOcrBlocksInsideRegion,
+  isOcrRegionResolvedEquation,
+  updateOcrRegionExportMark,
+  updateOcrRegionLatexDraft,
   validateOcrRegion,
 } from '../ocrRegionModel';
 
@@ -149,5 +153,58 @@ describe('ocrRegionModel', () => {
 
     expect(result.text).toContain('Writer OCR Demo');
     expect(result.confidence).toBeGreaterThan(0);
+  });
+
+  it('tracks Phase 5 equation confirmation lifecycle and clears confirmation on draft edit', () => {
+    const eqRegion = createOcrRegion({
+      id: 'region-eq-1',
+      geometryProvenance: 'pdf-user-space-v2',
+      documentFingerprint: 'doc-phase5',
+      pageId: 'page-1',
+      pageIndex: 0,
+      mode: 'review',
+      exportMark: 'equation',
+      bbox: { x: 80, y: 500, width: 240, height: 42 },
+      now: '2026-11-28T00:00:00.000Z',
+    });
+
+    expect(isOcrRegionResolvedEquation(eqRegion)).toBe(false);
+
+    const drafted = updateOcrRegionLatexDraft(
+      eqRegion,
+      'F=Gm_1m_2/r^2',
+      '2026-11-28T00:01:00.000Z',
+    );
+    expect(drafted.latexConfirmed).toBe(false);
+    expect(isOcrRegionResolvedEquation(drafted)).toBe(false);
+
+    const confirmed = confirmOcrRegionLatex(
+      drafted,
+      'G=6.67\\times10^{-11}\\ \\mathrm{N\\,m^2/kg^2}',
+      '2026-11-28T00:02:00.000Z',
+    );
+    expect(confirmed.latexConfirmed).toBe(true);
+    expect(confirmed.latexConfirmedAt).toBe('2026-11-28T00:02:00.000Z');
+    expect(isOcrRegionResolvedEquation(confirmed)).toBe(true);
+
+    // Editing a confirmed expression clears confirmation until saved again
+    const reEdited = updateOcrRegionLatexDraft(
+      confirmed,
+      'G=6.67\\times10^{-10}',
+      '2026-11-28T00:03:00.000Z',
+    );
+    expect(reEdited.latexConfirmed).toBe(false);
+    expect(reEdited.latexConfirmedAt).toBeUndefined();
+    expect(isOcrRegionResolvedEquation(reEdited)).toBe(false);
+
+    // Changing export mark away from equation also clears resolution
+    const unmarkedAsFigure = updateOcrRegionExportMark(
+      confirmed,
+      'figure',
+      '2026-11-28T00:04:00.000Z',
+    );
+    expect(unmarkedAsFigure.exportMark).toBe('figure');
+    expect(unmarkedAsFigure.latexConfirmed).toBeUndefined();
+    expect(isOcrRegionResolvedEquation(unmarkedAsFigure)).toBe(false);
   });
 });

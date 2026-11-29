@@ -13,6 +13,11 @@ export type OcrRegionMode =
   | 'review'
   | 'metadata';
 
+export type OcrRegionExportMark =
+  | 'equation'
+  | 'figure'
+  | 'complex-table';
+
 export interface OcrRegion {
   id: string;
   /**
@@ -26,6 +31,10 @@ export interface OcrRegion {
   pageIndex: number;
   bbox: PdfRect;
   mode: OcrRegionMode;
+  exportMark?: OcrRegionExportMark;
+  reviewedLatex?: string;
+  latexConfirmed?: boolean;
+  latexConfirmedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -38,6 +47,10 @@ export interface CreateOcrRegionInput {
   pageIndex: number;
   bbox: PdfRect;
   mode: OcrRegionMode;
+  exportMark?: OcrRegionExportMark;
+  reviewedLatex?: string;
+  latexConfirmed?: boolean;
+  latexConfirmedAt?: string;
   now?: string;
 }
 
@@ -59,6 +72,11 @@ export function createOcrRegion(
   input: CreateOcrRegionInput,
 ): OcrRegion {
   const now = input.now ?? new Date().toISOString();
+  const hasExplicitConfirmedLatex = Boolean(
+    input.exportMark === 'equation'
+    && input.latexConfirmed === true
+    && input.reviewedLatex?.trim(),
+  );
 
   return {
     id: input.id,
@@ -68,9 +86,92 @@ export function createOcrRegion(
     pageIndex: input.pageIndex,
     bbox: normalizeRect(input.bbox),
     mode: input.mode,
+    ...(input.exportMark ? { exportMark: input.exportMark } : {}),
+    ...(input.reviewedLatex !== undefined ? { reviewedLatex: input.reviewedLatex } : {}),
+    ...(input.exportMark === 'equation' || input.latexConfirmed !== undefined
+      ? { latexConfirmed: hasExplicitConfirmedLatex }
+      : {}),
+    ...(hasExplicitConfirmedLatex
+      ? { latexConfirmedAt: input.latexConfirmedAt ?? now }
+      : {}),
     createdAt: now,
     updatedAt: now,
   };
+}
+
+export function updateOcrRegionExportMark(
+  region: OcrRegion,
+  exportMark: OcrRegionExportMark | undefined,
+  now = new Date().toISOString(),
+): OcrRegion {
+  const nextMode: OcrRegionMode =
+    exportMark === 'complex-table'
+      ? 'table'
+      : exportMark
+        ? 'review'
+        : region.mode;
+  const next: OcrRegion = {
+    ...region,
+    mode: nextMode,
+    updatedAt: now,
+  };
+  if (exportMark) {
+    next.exportMark = exportMark;
+    if (exportMark !== 'equation') {
+      delete next.latexConfirmed;
+      delete next.latexConfirmedAt;
+    } else if (next.latexConfirmed === undefined) {
+      next.latexConfirmed = false;
+    }
+  } else {
+    delete next.exportMark;
+    delete next.latexConfirmed;
+    delete next.latexConfirmedAt;
+  }
+  return next;
+}
+
+export function updateOcrRegionLatexDraft(
+  region: OcrRegion,
+  reviewedLatex: string,
+  now = new Date().toISOString(),
+): OcrRegion {
+  const next: OcrRegion = {
+    ...region,
+    exportMark: region.exportMark ?? 'equation',
+    reviewedLatex,
+    latexConfirmed: false,
+    updatedAt: now,
+  };
+  delete next.latexConfirmedAt;
+  return next;
+}
+
+export function confirmOcrRegionLatex(
+  region: OcrRegion,
+  reviewedLatex: string,
+  now = new Date().toISOString(),
+): OcrRegion {
+  const trimmed = reviewedLatex.trim();
+  if (!trimmed) {
+    return updateOcrRegionLatexDraft(region, reviewedLatex, now);
+  }
+  return {
+    ...region,
+    exportMark: 'equation',
+    reviewedLatex: trimmed,
+    latexConfirmed: true,
+    latexConfirmedAt: now,
+    updatedAt: now,
+  };
+}
+
+export function isOcrRegionResolvedEquation(region: OcrRegion): boolean {
+  return (
+    region.exportMark === 'equation'
+    && region.latexConfirmed === true
+    && Boolean(region.reviewedLatex?.trim())
+  );
 }
 
 export function validateOcrRegion(
