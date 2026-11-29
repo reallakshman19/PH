@@ -57,6 +57,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
     correctedResult: state.correctedResult,
     lowConfidenceWords: state.lowConfidenceWords,
     regions: state.regions,
+    reviewFocus: state.reviewFocus,
     searchIndex: state.searchIndex,
   })));
   const [selectedLowConfidenceWordId, setSelectedLowConfidenceWordId] = React.useState<string | null>(null);
@@ -70,6 +71,17 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
     setLastRegionTableBlock(null);
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [documentFingerprint]);
+
+  React.useEffect(() => {
+    if (
+      store.reviewFocus?.source === 'region'
+      && store.reviewFocus.documentFingerprint === documentFingerprint
+      && store.reviewFocus.targetId
+    ) {
+      /* eslint-disable-next-line react-hooks/set-state-in-effect -- focus target from canvas OCR Area drag immediately selects that region for mark/equation review. */
+      setSelectedRegionId(store.reviewFocus.targetId);
+    }
+  }, [documentFingerprint, store.reviewFocus]);
 
   const currentResult = store.correctedResult?.documentFingerprint === documentFingerprint
     ? store.correctedResult

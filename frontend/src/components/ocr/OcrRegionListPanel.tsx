@@ -75,8 +75,19 @@ export const OcrRegionListPanel: React.FC<OcrRegionListPanelProps> = ({
                   data-testid="ocr-region-select"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-slate-800 dark:text-slate-100">
-                      {region.mode}
+                    <span className="flex flex-wrap items-center gap-1.5 font-medium text-slate-800 dark:text-slate-100">
+                      <span>{region.mode}</span>
+                      {region.exportMark ? (
+                        <span
+                          className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-medium text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                          data-testid="ocr-region-export-mark-badge"
+                        >
+                          {region.exportMark}
+                          {region.exportMark === 'equation'
+                            ? (region.latexConfirmed ? ' · confirmed' : ' · crop')
+                            : ' · crop'}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="text-[11px] text-slate-500">
                       Page {region.pageIndex + 1}

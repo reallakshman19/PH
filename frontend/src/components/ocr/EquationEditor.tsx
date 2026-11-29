@@ -14,27 +14,51 @@ import type { JSX } from 'react';
 
 export interface EquationEditorProps {
   initialValue: string;
+  value?: string;
+  ariaLabel?: string;
+  placeholder?: string;
+  testId?: string;
   onChange?: (latex: string) => void;
 }
 
 export default function EquationEditor({
   initialValue,
+  value: controlledValue,
+  ariaLabel = 'LaTeX expression',
+  placeholder,
+  testId = 'equation-editor-textarea',
   onChange,
 }: EquationEditorProps): JSX.Element {
-  const [value, setValue] = useState(initialValue);
+  const [uncontrolledEdit, setUncontrolledEdit] = useState<{
+    baseInitial: string;
+    value: string;
+  } | null>(null);
+
+  const effectiveValue =
+    controlledValue
+    ?? (uncontrolledEdit?.baseInitial === initialValue ? uncontrolledEdit.value : initialValue);
+
   const handleChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
     const newValue = e.target.value;
-    setValue(newValue);
+    if (controlledValue === undefined) {
+      setUncontrolledEdit({
+        baseInitial: initialValue,
+        value: newValue,
+      });
+    }
     if (onChange) onChange(newValue);
   };
   return (
     <div className="doccraft-equation-editor">
       <textarea
-        value={value}
+        value={effectiveValue}
         onChange={handleChange}
-        rows={4}
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        data-testid={testId}
+        rows={3}
         cols={40}
-        style={{ width: '100%' }}
+        className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
       />
     </div>
   );

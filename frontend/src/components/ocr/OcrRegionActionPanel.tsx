@@ -9,14 +9,21 @@ import { Button } from '@/components/ui/Button';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import type { OcrDiagnostic } from '@/core/ocr/types';
 import type { OcrEnginePageInput } from '@/core/ocr/engines/ocrEngineContract';
-import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
-import type { OcrRegionResult } from '@/core/ocr/ocrRegionModel';
+import type { OcrRegion, OcrRegionExportMark, OcrRegionResult } from '@/core/ocr/ocrRegionModel';
+import {
+  confirmOcrRegionLatex,
+  isOcrRegionResolvedEquation,
+  updateOcrRegionExportMark,
+  updateOcrRegionLatexDraft,
+} from '@/core/ocr/ocrRegionModel';
 import type { OcrRegionToWriterOptions } from '@/core/ocr/ocrRegionToWriter';
 import {
   inferWriterOutputModeFromRegion,
   runOcrRegion,
 } from '@/core/ocr/ocrRegionRunner';
 import { ocrRegionResultToWriterElement } from '@/core/ocr/ocrRegionToWriter';
+import { renderToSvg } from '@/adapters/equation/MathJaxAdapter';
+import EquationEditor from './EquationEditor';
 import { useShallow } from 'zustand/react/shallow';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { useSessionStore } from '@/core/session/store';
@@ -38,6 +45,7 @@ export interface OcrRegionActionPanelProps {
   }>;
 
   onRegionResult?: (result: OcrRegionResult) => void;
+  onUpdateRegion?: (region: OcrRegion) => void;
   onWriterElementCreated?: (element: WriterElementV2) => void;
 }
 
@@ -46,47 +54,93 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
   pageInput,
   resolvePageInput,
   onRegionResult,
+  onUpdateRegion,
   onWriterElementCreated,
 }) => {
   const store = useOcrStore(useShallow((state) => ({
     engineId: state.engineId,
     profileId: state.profileId,
     documentFingerprint: state.documentFingerprint,
+    upsertOcrRegion: state.upsertOcrRegion,
   })));
   const sessionDocumentKey = useSessionStore((state) => state.documentKey);
   const runGeneration = React.useRef(0);
   const activeController = React.useRef<AbortController | null>(null);
+  const latestRegionRef = React.useRef(region);
+  React.useEffect(() => {
+    latestRegionRef.current = region;
+  }, [region]);
 
   const [isRunning, setIsRunning] = React.useState(false);
   const [regionResult, setRegionResult] = React.useState<OcrRegionResult | null>(null);
   const [message, setMessage] = React.useState<string | null>(null);
   const [inputDiagnostics, setInputDiagnostics] = React.useState<OcrDiagnostic[]>([]);
   const [outputMode, setOutputMode] = React.useState<OcrRegionToWriterOptions['outputMode']>('richTextBox');
+  const [latexDraft, setLatexDraft] = React.useState<string>('');
+  const [equationSvgHtml, setEquationSvgHtml] = React.useState<string>('');
+
+  const persistRegion = React.useCallback((nextRegion: OcrRegion) => {
+    if (onUpdateRegion) {
+      onUpdateRegion(nextRegion);
+    } else {
+      store.upsertOcrRegion(nextRegion);
+    }
+  }, [onUpdateRegion, store]);
 
   React.useEffect(() => {
-    // Invalidate pending raster/recognition before resetting selection.
+    // Invalidate pending raster/recognition only when selected region ID or document changes.
     runGeneration.current += 1;
     activeController.current?.abort('OCR region/document changed');
     activeController.current = null;
     setIsRunning(false);
-    if (!region) {
+    const active = latestRegionRef.current;
+    if (!active) {
       setOutputMode('richTextBox');
       setRegionResult(null);
       setMessage(null);
       setInputDiagnostics([]);
+      setLatexDraft('');
+      setEquationSvgHtml('');
       return;
     }
 
-    setOutputMode(inferWriterOutputModeFromRegion(region));
+    setOutputMode(inferWriterOutputModeFromRegion(active));
     setRegionResult(null);
     setMessage(null);
     setInputDiagnostics([]);
+    setLatexDraft(active.reviewedLatex ?? '');
     return () => {
       runGeneration.current += 1;
       activeController.current?.abort('OCR region action panel unmounted');
       activeController.current = null;
     };
-  }, [region, store.documentFingerprint, sessionDocumentKey]);
+  }, [region?.id, store.documentFingerprint, sessionDocumentKey]);
+
+  const activeRegionId = region?.id;
+  const activeRegionExportMark = region?.exportMark;
+
+  React.useEffect(() => {
+    if (!activeRegionId || activeRegionExportMark !== 'equation') {
+      setEquationSvgHtml('');
+      return;
+    }
+    const sourceLatex = latexDraft.trim();
+    if (!sourceLatex) {
+      setEquationSvgHtml('');
+      return;
+    }
+    let cancelled = false;
+    void renderToSvg(sourceLatex)
+      .then((svg) => {
+        if (!cancelled) setEquationSvgHtml(svg);
+      })
+      .catch(() => {
+        if (!cancelled) setEquationSvgHtml('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRegionExportMark, activeRegionId, latexDraft]);
 
   if (!region) {
     return (
@@ -251,6 +305,115 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
               {diagnostic.code}: {diagnostic.message}
             </div>
           ))}
+        </div>
+      ) : null}
+
+      <label className="mb-2 block text-xs text-slate-600 dark:text-slate-300">
+        Export mark
+        <select
+          className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+          value={region.exportMark ?? ''}
+          data-testid="ocr-region-export-mark"
+          onChange={(event) => {
+            const rawValue = event.currentTarget.value;
+            const nextMark = (rawValue || undefined) as OcrRegionExportMark | undefined;
+            const updated = updateOcrRegionExportMark(region, nextMark);
+            persistRegion(updated);
+            if (nextMark !== 'equation') {
+              setEquationSvgHtml('');
+            }
+          }}
+        >
+          <option value="">OCR only (no crop mark)</option>
+          <option value="equation">Equation</option>
+          <option value="figure">Figure</option>
+          <option value="complex-table">Complex table</option>
+        </select>
+      </label>
+
+      {region.exportMark === 'equation' ? (
+        <div
+          className="mb-2 space-y-2 rounded border border-indigo-200 bg-indigo-50/40 p-2 dark:border-indigo-900 dark:bg-indigo-950/20"
+          data-testid="ocr-region-equation-review"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-indigo-900 dark:text-indigo-100">
+              Equation LaTeX Review
+            </span>
+            <span
+              className={[
+                'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                isOcrRegionResolvedEquation(region)
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200',
+              ].join(' ')}
+              data-testid="ocr-region-equation-status"
+            >
+              {isOcrRegionResolvedEquation(region)
+                ? 'Confirmed LaTeX'
+                : 'Unresolved (exports crop)'}
+            </span>
+          </div>
+
+          <EquationEditor
+            initialValue={region.reviewedLatex ?? ''}
+            value={latexDraft}
+            ariaLabel="Equation LaTeX"
+            placeholder="Enter verified LaTeX (e.g. F = G m_1 m_2 / r^2)"
+            testId="ocr-region-equation-editor"
+            onChange={(nextLatex) => {
+              setLatexDraft(nextLatex);
+              if (region.latexConfirmed || nextLatex !== (region.reviewedLatex ?? '')) {
+                persistRegion(updateOcrRegionLatexDraft(region, nextLatex));
+              }
+            }}
+          />
+
+          <div
+            className="flex min-h-[44px] items-center justify-center overflow-x-auto rounded border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-950"
+            data-testid="ocr-region-equation-svg"
+          >
+            {equationSvgHtml ? (
+              <div dangerouslySetInnerHTML={{ __html: equationSvgHtml }} />
+            ) : (
+              <span className="text-[11px] text-slate-400">
+                Enter LaTeX to preview math SVG.
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={!latexDraft.trim()}
+              onClick={() => {
+                const confirmed = confirmOcrRegionLatex(region, latexDraft);
+                persistRegion(confirmed);
+                setLatexDraft(confirmed.reviewedLatex ?? '');
+                setMessage('Equation LaTeX saved and confirmed.');
+              }}
+              data-testid="ocr-region-save-confirm-latex"
+            >
+              Save and confirm
+            </Button>
+
+            {regionResult?.text ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  const seed = regionResult.text.trim();
+                  setLatexDraft(seed);
+                  persistRegion(updateOcrRegionLatexDraft(region, seed));
+                }}
+                data-testid="ocr-region-use-ocr-latex"
+              >
+                Use OCR text
+              </Button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 

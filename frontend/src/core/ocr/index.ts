@@ -1,4 +1,5 @@
 export * from './types';
+export * from './ocrCoverage';
 export * from './ocrDiagnostics';
 export * from './ocrJobTypes';
 export * from './ocrProfiles';
@@ -22,6 +23,8 @@ export * from './ocrWriterBridge';
 export * from './ocrProjectCodec';
 export * from './ocrHydrationBridge';
 export * from './ocrSearchablePdfExport';
+export * from './ocrViewportGeometry';
+export * from './ocrViewportRecovery';
 export * from './pdfPageRasterizer';
 export * from './ocrRegionRasterBridge';
 export * from './ocrExecutionPolicy';
@@ -41,6 +44,9 @@ export * from './engines/mockOcrEngine';
 export * from './engines/tesseractJsEngine';
 export * from './engines/ocrEngineRegistry';
 export * from './tables/ocrTableDetector';
+export * from './export/ocrMarkdownProjection';
+export * from './export/ocrMarkdownZipExport';
+export * from './export/ocrStructuredDocumentExporter';
 export * from './export/searchablePdfGenerator';
 
 export * from './forms/formTypes';

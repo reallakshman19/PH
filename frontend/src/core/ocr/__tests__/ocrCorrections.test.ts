@@ -296,4 +296,53 @@ describe('ocrCorrections', () => {
     expect(matches.length).toBeGreaterThan(0);
     expect(matches.some((match) => match.item.text === 'Pipe')).toBe(true);
   });
+
+  it('propagates word corrections into lines/blocks unless an explicit block correction overrides them, preserving correction IDs', async () => {
+    const document = await mockOcrEngine.recognize({
+      documentFingerprint: 'doc-prec',
+      profile: getOcrProfile('clean-scan'),
+      pages: [
+        {
+          pageIndex: 0,
+          imageBytes: new Uint8Array([1, 2, 3]),
+          width: 595,
+          height: 842,
+        },
+      ],
+    });
+
+    const targetWord = document.pages[0]!.words!.find((w) => w.text === 'P1pe')!;
+    const blockWordCorrection = createOcrCorrection({
+      id: 'corr-word-1',
+      documentFingerprint: document.documentFingerprint,
+      pageIndex: 0,
+      targetId: targetWord.id,
+      targetType: 'word',
+      originalText: 'P1pe',
+      correctedText: 'Pipe',
+      bbox: targetWord.bbox,
+    });
+
+    const wordOnlyCorrected = applyOcrCorrectionsToDocument(document, [blockWordCorrection]);
+    expect(wordOnlyCorrected.pages[0]!.lines!.find((l) => l.id === targetWord.lineId)?.text).toBe('Pipe Support');
+    expect(wordOnlyCorrected.pages[0]!.blocks.find((b) => b.id === targetWord.blockId)?.text).toBe('Pipe Support');
+    expect(wordOnlyCorrected.pages[0]!.diagnostics?.find((d) => d.targetId === targetWord.id)?.correctionId).toBe('corr-word-1');
+    expect(wordOnlyCorrected.pages[0]!.diagnostics?.find((d) => d.targetId === targetWord.id)?.correctionTargetType).toBe('word');
+
+    const blockCorrection = createOcrCorrection({
+      id: 'corr-block-1',
+      documentFingerprint: document.documentFingerprint,
+      pageIndex: 0,
+      targetId: targetWord.blockId!,
+      targetType: 'block',
+      originalText: 'P1pe Support',
+      correctedText: 'Custom Block Summary',
+      bbox: { x: 70, y: 650, width: 120, height: 20 },
+    });
+
+    const withBoth = applyOcrCorrectionsToDocument(document, [blockWordCorrection, blockCorrection]);
+    expect(withBoth.pages[0]!.words!.find((w) => w.id === targetWord.id)?.text).toBe('Pipe');
+    expect(withBoth.pages[0]!.blocks.find((b) => b.id === targetWord.blockId)?.text).toBe('Custom Block Summary');
+    expect(withBoth.diagnostics.some((d) => d.correctionId === 'corr-block-1' && d.correctionTargetType === 'block')).toBe(true);
+  });
 });

@@ -1,7 +1,40 @@
-import type { OcrDocumentResult, OcrTableBlock } from '../types';
+import type { OcrCorrection } from '../ocrCorrections';
+import type { OcrRegion } from '../ocrRegionModel';
+import type {
+  OcrDocumentResult,
+  OcrTableBlock,
+} from '../types';
 import { sortPageBlocksInReadingOrder } from '../layout/readingOrderSorter';
+import {
+  buildPhysicalExportEntries,
+  formatCoverageMarker,
+  projectOcrToMarkdownDocument,
+  serializeTableBlockToMarkdown,
+  type MarkdownExportAssetMode,
+  type OcrMarkdownProjectionOptions,
+  type ProjectedMarkdownBlock,
+  type ProjectedMarkdownBlockKind,
+  type ProjectedMarkdownCropCandidate,
+  type ProjectedMarkdownDocument,
+  type ProjectedMarkdownPage,
+  type ProjectedMarkdownPageStats,
+  type ProjectedZipCropRequest,
+} from './ocrMarkdownProjection';
 
-export interface OcrMarkdownExportOptions {
+export {
+  projectOcrToMarkdownDocument,
+  type MarkdownExportAssetMode,
+  type OcrMarkdownProjectionOptions,
+  type ProjectedMarkdownBlock,
+  type ProjectedMarkdownBlockKind,
+  type ProjectedMarkdownCropCandidate,
+  type ProjectedMarkdownDocument,
+  type ProjectedMarkdownPage,
+  type ProjectedMarkdownPageStats,
+  type ProjectedZipCropRequest,
+};
+
+export interface OcrMarkdownExportOptions extends OcrMarkdownProjectionOptions {
   /**
    * Whether to include page divider comments/headers (e.g. "## Page 1").
    * Defaults to true if document has more than 1 page.
@@ -17,6 +50,19 @@ export interface OcrMarkdownExportOptions {
    * Defaults to true.
    */
   normalizeGlyphs?: boolean;
+  /**
+   * Whether to include review markers for unverified equations and crop candidates.
+   * Defaults to true.
+   */
+  includeReviewMarkers?: boolean;
+  /**
+   * Optional explicit corrections array for traceability and precedence.
+   */
+  corrections?: OcrCorrection[];
+  /**
+   * Optional document regions for Phase 5 crop/confirmation hooks.
+   */
+  regions?: OcrRegion[];
 }
 
 export interface OcrJsonExportOptions {
@@ -30,6 +76,10 @@ export interface OcrJsonExportOptions {
    * Defaults to true.
    */
   sortReadingOrder?: boolean;
+  /**
+   * Optional explicit corrections list to record correction IDs in exported AST metadata.
+   */
+  corrections?: OcrCorrection[];
 }
 
 export interface OcrTextExportOptions {
@@ -54,98 +104,14 @@ export function exportOcrToMarkdown(
   result: OcrDocumentResult,
   options: OcrMarkdownExportOptions = {},
 ): string {
-  if (!result || !result.pages || result.pages.length === 0) {
-    return '';
-  }
-
-  const includePageHeaders = options.includePageHeaders ?? result.pages.length > 1;
-  const includeTables = options.includeTables ?? true;
-  const mdParts: string[] = [];
-
-  for (let pIdx = 0; pIdx < result.pages.length; pIdx++) {
-    const rawPage = result.pages[pIdx];
-    const page = sortPageBlocksInReadingOrder(rawPage);
-
-    if (includePageHeaders) {
-      mdParts.push(`## Page ${pIdx + 1}\n`);
-    }
-
-    const blocks = page.blocks ?? [];
-    for (const block of blocks) {
-      if (block.type === 'table') {
-        if (includeTables) {
-          const tableMd = formatTableBlockToMarkdown(block as OcrTableBlock);
-          if (tableMd) {
-            mdParts.push(tableMd);
-          }
-        }
-      } else if (block.type === 'heading') {
-        const text = block.text?.trim() ?? '';
-        if (text) {
-          mdParts.push(`### ${text}\n`);
-        }
-      } else if (block.type === 'equation') {
-        const latex = block.latex ?? block.text?.trim() ?? '';
-        if (latex) {
-          mdParts.push(`$$\n${latex}\n$$\n`);
-        }
-      } else {
-        const text = block.text?.trim() ?? '';
-        if (text) {
-          mdParts.push(`${text}\n`);
-        }
-      }
-    }
-
-    if (pIdx < result.pages.length - 1 && includePageHeaders) {
-      mdParts.push('---\n');
-    }
-  }
-
-  return mdParts.join('\n').trim();
+  return projectOcrToMarkdownDocument(result, options).markdown;
 }
 
 /**
  * Formats a detected OCR table block into a GitHub Flavored Markdown (GFM) table.
  */
 export function formatTableBlockToMarkdown(table: OcrTableBlock): string {
-  if (!table.rows || table.rows.length === 0) {
-    return '';
-  }
-
-  const matrix = table.rows.map((row) =>
-    (row.cells ?? []).map((cell) => (cell.text ?? '').replace(/\|/g, '\\|').trim()),
-  );
-
-  if (matrix.length === 0 || matrix.every((r) => r.length === 0)) {
-    return '';
-  }
-
-  const colCount = Math.max(...matrix.map((r) => r.length));
-  if (colCount === 0) return '';
-
-  const normalizedRows = matrix.map((r) => {
-    const row = [...r];
-    while (row.length < colCount) {
-      row.push('');
-    }
-    return row;
-  });
-
-  const headerRow = normalizedRows[0];
-  const separatorRow = Array.from({ length: colCount }, () => ':---');
-  const dataRows = normalizedRows.slice(1);
-
-  const lines: string[] = [
-    `| ${headerRow.join(' | ')} |`,
-    `| ${separatorRow.join(' | ')} |`,
-  ];
-
-  for (const row of dataRows) {
-    lines.push(`| ${row.join(' | ')} |`);
-  }
-
-  return `${lines.join('\n')}\n`;
+  return serializeTableBlockToMarkdown(table);
 }
 
 /**
@@ -159,19 +125,55 @@ export function exportOcrToJson(
 
   const sortOrder = options.sortReadingOrder ?? true;
   const pretty = options.pretty ?? true;
+  const entries = buildPhysicalExportEntries(result);
 
-  const exportPages = (result.pages ?? []).map((rawPage, index) => {
-    const page = sortOrder ? sortPageBlocksInReadingOrder(rawPage) : rawPage;
+  const documentDiagnosticCorrectionIds = Array.from(
+    new Set(
+      [
+        ...(result.diagnostics ?? [])
+          .filter((d) => d.code === 'CORRECTION_APPLIED' && d.correctionId)
+          .map((d) => d.correctionId!),
+        ...(options.corrections ?? []).map((c) => c.id),
+      ].filter(Boolean),
+    ),
+  );
+
+  const exportPages = entries.map((entry) => {
+    const rawPage = entry.page;
+    const page = rawPage
+      ? (sortOrder ? sortPageBlocksInReadingOrder(rawPage) : rawPage)
+      : null;
+    const pageCorrectionIds = Array.from(
+      new Set(
+        [
+          ...(page?.diagnostics ?? [])
+            .filter((d) => d.code === 'CORRECTION_APPLIED' && d.correctionId)
+            .map((d) => d.correctionId!),
+          ...(options.corrections ?? [])
+            .filter((c) => c.pageIndex === entry.sourcePageIndex)
+            .map((c) => c.id),
+        ].filter(Boolean),
+      ),
+    );
+
     return {
-      pageIndex: page.pageIndex ?? index,
-      pageNumber: index + 1,
-      width: page.width ?? 0,
-      height: page.height ?? 0,
-      status: page.status,
-      blocks: (page.blocks ?? []).map((b, bIdx) => {
+      pageIndex: entry.sourcePageIndex,
+      pageNumber: entry.pageNumber,
+      pageId: page?.pageId ?? entry.outcome?.pageId,
+      width: page?.width ?? 0,
+      height: page?.height ?? 0,
+      ...(page?.geometryProvenance ? { geometryProvenance: page.geometryProvenance } : {}),
+      ...(page?.viewportTransform ? { viewportTransform: [...page.viewportTransform] } : {}),
+      status:
+        page?.status
+        ?? (entry.outcome?.status === 'blank' ? 'complete' : 'failed'),
+      ...(entry.outcome ? { coverageStatus: entry.outcome.status } : {}),
+      ...(entry.outcome?.errorMessage ? { coverageReason: entry.outcome.errorMessage } : {}),
+      ...(pageCorrectionIds.length > 0 ? { correctionIds: pageCorrectionIds } : {}),
+      blocks: (page?.blocks ?? []).map((b, bIdx) => {
         const rect = b.rect ?? b.bbox ?? { x: 0, y: 0, width: 0, height: 0 };
         const base = {
-          id: b.id ?? `block-${index}-${bIdx}`,
+          id: b.id ?? `block-${entry.sourcePageIndex}-${bIdx}`,
           readingOrderIndex: bIdx,
           type: b.type,
           text: b.text ?? '',
@@ -211,8 +213,12 @@ export function exportOcrToJson(
   const ast = {
     schemaVersion: 'pdfhub-ocr-ast-v1',
     documentFingerprint: result.documentFingerprint,
-    pageCount: result.pages?.length ?? 0,
+    pageCount: exportPages.length,
     confidenceSummary: (result as { confidenceSummary?: unknown }).confidenceSummary,
+    ...(result.coverage ? { coverage: result.coverage } : {}),
+    ...(documentDiagnosticCorrectionIds.length > 0
+      ? { correctionIds: documentDiagnosticCorrectionIds }
+      : {}),
     exportedAt: new Date().toISOString(),
     pages: exportPages,
   };
@@ -227,38 +233,54 @@ export function exportOcrToPlainText(
   result: OcrDocumentResult,
   options: OcrTextExportOptions = {},
 ): string {
-  if (!result || !result.pages || result.pages.length === 0) {
+  const entries = buildPhysicalExportEntries(result);
+  if (entries.length === 0) {
     return '';
   }
 
-  const includeBanners = options.includePageBanners ?? result.pages.length > 1;
+  const hasNonFirstOrIncomplete = entries.some(
+    (entry) => entry.sourcePageIndex > 0 || Boolean(formatCoverageMarker(entry)),
+  );
+  const includeBanners =
+    options.includePageBanners ?? (entries.length > 1 || hasNonFirstOrIncomplete);
+  const isContiguousFromStart = entries.every((entry, idx) => entry.sourcePageIndex === idx);
   const alignColumns = options.alignTableColumns ?? true;
   const parts: string[] = [];
 
-  for (let pIdx = 0; pIdx < result.pages.length; pIdx++) {
-    const rawPage = result.pages[pIdx];
-    const page = sortPageBlocksInReadingOrder(rawPage);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const marker = formatCoverageMarker(entry);
 
     if (includeBanners) {
-      parts.push(`=== Page ${pIdx + 1} of ${result.pages.length} ===\n`);
+      const banner = isContiguousFromStart
+        ? `=== Page ${entry.pageNumber} of ${entries.length} ===\n`
+        : `=== Page ${entry.pageNumber} (${i + 1} of ${entries.length}) ===\n`;
+      parts.push(banner);
     }
 
-    const blocks = page.blocks ?? [];
-    for (const block of blocks) {
-      if (block.type === 'table') {
-        const textTable = formatTableBlockToPlainText(block as OcrTableBlock, alignColumns);
-        if (textTable) {
-          parts.push(textTable);
-        }
-      } else {
-        const text = block.text?.trim() ?? '';
-        if (text) {
-          parts.push(`${text}\n`);
+    if (marker) {
+      parts.push(`${marker.replace(/^> /, '')}`);
+    }
+
+    if (entry.page) {
+      const page = sortPageBlocksInReadingOrder(entry.page);
+      const blocks = page.blocks ?? [];
+      for (const block of blocks) {
+        if (block.type === 'table') {
+          const textTable = formatTableBlockToPlainText(block as OcrTableBlock, alignColumns);
+          if (textTable) {
+            parts.push(textTable);
+          }
+        } else {
+          const text = block.text?.trim() ?? '';
+          if (text) {
+            parts.push(`${text}\n`);
+          }
         }
       }
     }
 
-    if (pIdx < result.pages.length - 1 && includeBanners) {
+    if (i < entries.length - 1 && includeBanners) {
       parts.push('\n');
     }
   }
