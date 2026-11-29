@@ -180,4 +180,39 @@ describe('ocrImagePreprocessor', () => {
     expect(result.data[1]).toBe(20);
     expect(result.data[2]).toBe(30);
   });
+
+  it('applies unsharp sharpening before Sauvola binarization without changing dimensions', () => {
+    const width = 9;
+    const height = 9;
+    const data = new Uint8ClampedArray(width * height * 4).fill(210);
+
+    // Faint blurred dark stroke along row 4 (110 vs 210 background)
+    for (let x = 2; x <= 6; x += 1) {
+      const idx = (4 * width + x) * 4;
+      data[idx] = 110;
+      data[idx + 1] = 110;
+      data[idx + 2] = 110;
+      data[idx + 3] = 255;
+    }
+
+    const mockImageData = {
+      width,
+      height,
+      data,
+      colorSpace: 'srgb' as const,
+    };
+
+    const result = preprocessOcrImageData(mockImageData, {
+      mode: 'unsharp-sauvola',
+      sauvolaWindowRadius: 3,
+      unsharpAmount: 0.4,
+    });
+
+    expect(result.width).toBe(width);
+    expect(result.height).toBe(height);
+    // Stroke center must binarize cleanly to black (0) while corners stay white (255)
+    expect(result.data[(4 * width + 4) * 4]).toBe(0);
+    expect(result.data[0]).toBe(255);
+    expect(result.data[3]).toBe(255);
+  });
 });

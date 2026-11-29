@@ -308,3 +308,102 @@ function createFakeDocument(input: {
     },
   };
 }
+
+describe('pdfPageRasterizer viewportTransform capture', () => {
+  it('captures full-page scale-one viewportTransform across full-page and region crop rasters and forwards it to engine input', async () => {
+    const fullTransform = [0, 1, 1, 0, -100, -70] as const;
+    const seenRegions: Array<{
+      width: number;
+      height: number;
+      scale: number;
+    }> = [];
+    const doc: PdfRasterizerDocumentLike = {
+      numPages: 1,
+      async getPage() {
+        return {
+          pageNumber: 1,
+          getViewport({ scale = 1 }) {
+            return {
+              width: 620 * scale,
+              height: 470 * scale,
+              transform: [
+                fullTransform[0] * scale,
+                fullTransform[1] * scale,
+                fullTransform[2] * scale,
+                fullTransform[3] * scale,
+                fullTransform[4] * scale,
+                fullTransform[5] * scale,
+              ],
+            };
+          },
+          render(params) {
+            seenRegions.push({
+              width: params.viewport.width,
+              height: params.viewport.height,
+              scale: 1,
+            });
+            return {
+              promise: Promise.resolve(),
+              cancel: () => undefined,
+            };
+          },
+        };
+      },
+      async destroy() {
+        return undefined;
+      },
+    };
+
+    const canvasFactory = createMemoryPdfRasterCanvasFactory();
+    const cropped = await rasterizePdfPageForOcr({
+      document: doc,
+      pageIndex: 0,
+      scale: 2,
+      canvasFactory,
+      region: { x: 120, y: 150, width: 100, height: 120 },
+    });
+
+    expect(cropped.viewportTransform).toEqual(fullTransform);
+    expect(cropped.pixelToPdfTransform).toBeDefined();
+    expect(seenRegions.length).toBeGreaterThan(0);
+
+    const engineInput = rasterizedPdfPageToOcrEnginePageInput(cropped);
+    expect(engineInput.viewportTransform).toEqual(fullTransform);
+  });
+
+  it('omits viewportTransform rather than fabricating one when PDF.js viewport exposes neither transform nor convertToPdfPoint', async () => {
+    const doc: PdfRasterizerDocumentLike = {
+      numPages: 1,
+      async getPage() {
+        return {
+          pageNumber: 1,
+          getViewport({ scale = 1 }) {
+            return {
+              width: 468 * scale,
+              height: 720 * scale,
+            };
+          },
+          render() {
+            return {
+              promise: Promise.resolve(),
+              cancel: () => undefined,
+            };
+          },
+        };
+      },
+      async destroy() {
+        return undefined;
+      },
+    };
+
+    const page = await rasterizePdfPageForOcr({
+      document: doc,
+      pageIndex: 0,
+      scale: 1,
+      canvasFactory: createMemoryPdfRasterCanvasFactory(),
+    });
+
+    expect(page.viewportTransform).toBeUndefined();
+    expect(rasterizedPdfPageToOcrEnginePageInput(page).viewportTransform).toBeUndefined();
+  });
+});

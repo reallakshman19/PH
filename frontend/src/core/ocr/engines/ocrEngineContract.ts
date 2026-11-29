@@ -1,5 +1,5 @@
 import type { PdfRect } from '../../writer-v2/types';
-import type { OcrDocumentResult, OcrPageResult } from '../types';
+import type { OcrAffineTransform, OcrDocumentResult, OcrPageResult } from '../types';
 import type { OcrProfile } from '../ocrProfiles';
 
 export interface OcrEnginePageInput {
@@ -24,6 +24,9 @@ export interface OcrEnginePageInput {
   /** Extracted native PDF text for a page verified to contain no raster images. */
   nativePageResult?: OcrPageResult;
 
+  /** True when the PDF source page was verified to contain no visible text, vector, or image content. */
+  isBlank?: boolean;
+
   /**
    * Affine transform from OCR image pixel coordinates (top-left origin)
    * to the original PDF user space: [a, b, c, d, e, f].
@@ -31,7 +34,14 @@ export interface OcrEnginePageInput {
    * pdfX = a * pixelX + c * pixelY + e
    * pdfY = b * pixelX + d * pixelY + f
    */
-  pixelToPdfTransform?: readonly [number, number, number, number, number, number];
+  pixelToPdfTransform?: OcrAffineTransform;
+
+  /**
+   * Full page's scale-one PDF.js viewport transform `[a, b, c, d, e, f]`
+   * mapping unrotated PDF user space to top-origin display space.
+   * Captured from full-page `scale=1` viewport even when `region` is cropped.
+   */
+  viewportTransform?: OcrAffineTransform;
 }
 
 export interface OcrEngineInput {

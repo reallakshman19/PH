@@ -1,4 +1,8 @@
-import type { OcrBlock, OcrTableBlock, OcrPageResult } from '../types';
+import type { OcrAffineTransform, OcrBlock, OcrTableBlock, OcrPageResult } from '../types';
+import {
+  cloneOcrAffineTransform,
+  projectRectWithAffineTransform,
+} from '../ocrViewportGeometry';
 
 export interface ReadingOrderSortOptions {
   /**
@@ -17,6 +21,20 @@ export interface ReadingOrderSortOptions {
    * Defaults to 0.65 (65% of total content width).
    */
   spanningWidthRatio?: number;
+  /**
+   * Full page's scale-one PDF.js viewport transform `[a, b, c, d, e, f]` mapping PDF user space
+   * to top-origin display space. When provided (or read from OcrPageResult.viewportTransform),
+   * blocks are projected for layout comparison while preserving original PDF bounds on return.
+   */
+  viewportTransform?: OcrAffineTransform;
+  /**
+   * Coordinate provenance when calling `sortOcrBlocksInReadingOrder` directly.
+   */
+  geometryProvenance?: OcrPageResult['geometryProvenance'];
+  /**
+   * Optional recorded page orientation when sorting pre-v2 legacy results without a viewport transform.
+   */
+  orientationDeg?: number;
 }
 
 interface SpatialItem {
@@ -30,10 +48,17 @@ interface SpatialItem {
 }
 
 /**
- * Normalizes an OCR block or table block into a spatial geometry item.
+ * Normalizes an OCR block or table block into a spatial geometry item in top-origin display space
+ * when `viewportTransform` is provided, without mutating the underlying block's PDF coordinates.
  */
-function toSpatialItem(block: OcrBlock | OcrTableBlock): SpatialItem {
-  const r = block.rect ?? block.bbox ?? { x: 0, y: 0, width: 0, height: 0 };
+function toSpatialItem(
+  block: OcrBlock | OcrTableBlock,
+  viewportTransform?: OcrAffineTransform,
+): SpatialItem {
+  const rawRect = block.rect ?? block.bbox ?? { x: 0, y: 0, width: 0, height: 0 };
+  const r = viewportTransform
+    ? projectRectWithAffineTransform(rawRect, viewportTransform)
+    : rawRect;
   const x = r.x ?? 0;
   const y = r.y ?? 0;
   const width = Math.max(0, r.width ?? 0);
@@ -52,11 +77,13 @@ function toSpatialItem(block: OcrBlock | OcrTableBlock): SpatialItem {
 /**
  * Sorts blocks within an OCR page into natural human reading order
  * using a hybrid spanning-band and recursive XY-Cut layout decomposition.
- * 
- * Accurately handles multi-column layouts (e.g. 2-column or 3-column documents,
- * side-by-side financial cards) so that Column 1 is completely read top-to-bottom
- * before moving to Column 2, while correctly preserving top headers, inline section
- * banners, and footers that span across column boundaries.
+ *
+ * When a scale-one PDF.js `viewportTransform` is supplied, all four corners of each block
+ * are projected into top-origin display coordinates for layout comparison while returning
+ * the original block objects and PDF bounds untouched. If PDF-space provenance or rotated
+ * legacy geometry lacks a viewport transform, recorded order is preserved safely.
+ * Standalone callers supplying display-space boxes without PDF-space provenance keep the
+ * original XY-Cut display-space contract.
  */
 export function sortOcrBlocksInReadingOrder(
   blocks: (OcrBlock | OcrTableBlock)[],
@@ -66,7 +93,16 @@ export function sortOcrBlocksInReadingOrder(
     return blocks ? [...blocks] : [];
   }
 
-  const items = blocks.map(toSpatialItem);
+  const transform = cloneOcrAffineTransform(options.viewportTransform);
+  const orientationDeg = options.orientationDeg ?? 0;
+  if (
+    !transform
+    && (options.geometryProvenance === 'pdf-user-space-v2' || orientationDeg !== 0)
+  ) {
+    return [...blocks];
+  }
+
+  const items = blocks.map((block) => toSpatialItem(block, transform));
   const minGutter = Math.max(4, options.minColumnGutterPt ?? 12);
   const vTolerance = Math.max(1, options.verticalTolerancePt ?? 4);
   const spanningRatio = Math.max(0.4, Math.min(0.95, options.spanningWidthRatio ?? 0.65));
@@ -88,8 +124,66 @@ export function sortPageBlocksInReadingOrder(
 
   return {
     ...page,
-    blocks: sortOcrBlocksInReadingOrder(page.blocks, options),
+    blocks: sortOcrBlocksInReadingOrder(page.blocks, {
+      ...options,
+      viewportTransform: options.viewportTransform ?? page.viewportTransform,
+      geometryProvenance: options.geometryProvenance ?? page.geometryProvenance,
+      orientationDeg: options.orientationDeg ?? page.orientationDeg,
+    }),
   };
+}
+
+function quantizePt(value: number): number {
+  return Math.round(value * 1000);
+}
+
+function compareSpatialYThenX(a: SpatialItem, b: SpatialItem): number {
+  return (
+    (quantizePt(a.y) - quantizePt(b.y))
+    || (quantizePt(a.x) - quantizePt(b.x))
+    || (quantizePt(a.width) - quantizePt(b.width))
+    || (quantizePt(a.height) - quantizePt(b.height))
+    || a.block.id.localeCompare(b.block.id)
+  );
+}
+
+function compareSpatialXThenY(a: SpatialItem, b: SpatialItem): number {
+  return (
+    (quantizePt(a.x) - quantizePt(b.x))
+    || (quantizePt(a.y) - quantizePt(b.y))
+    || (quantizePt(a.width) - quantizePt(b.width))
+    || (quantizePt(a.height) - quantizePt(b.height))
+    || a.block.id.localeCompare(b.block.id)
+  );
+}
+
+/**
+ * Permutation-invariant replacement for intransitive `Math.abs(a.y - b.y) > vTolerance` comparators:
+ * clusters items top-to-bottom within `vTolerance` of the row anchor and sorts each row left-to-right.
+ */
+function sortByRowBaselineThenX(
+  items: SpatialItem[],
+  vTolerance: number,
+): SpatialItem[] {
+  if (items.length <= 1) return [...items];
+
+  const orderedByY = [...items].sort(compareSpatialYThenX);
+  const result: SpatialItem[] = [];
+  let rowAnchorY = orderedByY[0]!.y;
+  let currentRow: SpatialItem[] = [orderedByY[0]!];
+
+  for (let i = 1; i < orderedByY.length; i += 1) {
+    const item = orderedByY[i]!;
+    if (item.y - rowAnchorY <= vTolerance + 1e-4) {
+      currentRow.push(item);
+    } else {
+      result.push(...currentRow.sort(compareSpatialXThenY));
+      currentRow = [item];
+      rowAnchorY = item.y;
+    }
+  }
+  result.push(...currentRow.sort(compareSpatialXThenY));
+  return result;
 }
 
 /**
@@ -110,7 +204,7 @@ function sortSpatialItems(
   const totalWidth = maxX - minX;
 
   if (totalWidth <= 0) {
-    return [...items].sort((a, b) => a.y - b.y);
+    return [...items].sort(compareSpatialYThenX);
   }
 
   // Detect spanning blocks (items whose width covers >= spanningRatio of the total content width)
@@ -127,10 +221,7 @@ function sortSpatialItems(
 
   for (const band of bands) {
     if (band.length === 1 || band.every(isSpanning)) {
-      result.push(...[...band].sort((a, b) => {
-        if (Math.abs(a.y - b.y) > vTolerance) return a.y - b.y;
-        return a.x - b.x;
-      }));
+      result.push(...sortByRowBaselineThenX(band, vTolerance));
     } else {
       result.push(...recursiveXyCut(band, minGutter, vTolerance));
     }
@@ -147,7 +238,7 @@ function partitionBySpanningBands(
   isSpanning: (item: SpatialItem) => boolean,
   vTolerance: number,
 ): SpatialItem[][] {
-  const sorted = [...items].sort((a, b) => a.y - b.y);
+  const sorted = [...items].sort(compareSpatialYThenX);
   const bands: SpatialItem[][] = [];
   let currentBand: SpatialItem[] = [];
   let currentIsSpanning: boolean | null = null;
@@ -224,12 +315,7 @@ function recursiveXyCut(
   }
 
   // 3. Base case: No further cuts possible. Sort by Y (top-to-bottom), then X (left-to-right).
-  return [...items].sort((a, b) => {
-    if (Math.abs(a.y - b.y) > vTolerance) {
-      return a.y - b.y;
-    }
-    return a.x - b.x;
-  });
+  return sortByRowBaselineThenX(items, vTolerance);
 }
 
 /**
@@ -241,7 +327,7 @@ function findHorizontalPartitions(
 ): SpatialItem[][] {
   if (items.length <= 1) return [items];
 
-  const sorted = [...items].sort((a, b) => a.y - b.y);
+  const sorted = [...items].sort(compareSpatialYThenX);
   const partitions: SpatialItem[][] = [];
   let currentPartition: SpatialItem[] = [sorted[0]];
   let maxBottom = sorted[0].bottom;
@@ -276,7 +362,7 @@ function findVerticalPartitions(
 ): SpatialItem[][] {
   if (items.length <= 1) return [items];
 
-  const sorted = [...items].sort((a, b) => a.x - b.x);
+  const sorted = [...items].sort(compareSpatialXThenY);
   const partitions: SpatialItem[][] = [];
   let currentPartition: SpatialItem[] = [sorted[0]];
   let maxRight = sorted[0].right;

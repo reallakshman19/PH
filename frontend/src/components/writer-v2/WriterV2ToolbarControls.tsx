@@ -5,6 +5,7 @@ import { useWriterV2Store, type WriterV2Tool } from '@/core/writer-v2/writerV2St
 import { useSessionStore } from '@/core/session/store';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { createOcrProjectPayloadFromStore, hydrateOcrStoreFromProjectPayload } from '@/core/ocr/ocrHydrationBridge';
+import { recoverStoreOcrViewportsFromMatchingPdf } from '@/core/ocr/ocrViewportRecovery';
 import { buildPageGraphFromPdfBytes } from '@/core/pages/pageGraphAdmission';
 import { useEditorStore } from '@/core/editor/store';
 import { exportCurrentWriterPdf } from '@/core/writer-v2/export/exportCurrentWriterPdf';
@@ -362,6 +363,11 @@ export const WriterV2ToolbarControls: React.FC = () => {
           pageCount: pageGraph.pages.length,
           pageGraph,
         });
+        void recoverStoreOcrViewportsFromMatchingPdf({
+          expectedDocumentFingerprint: imported.documentFingerprint,
+          pdfBytes: imported.originalPdfBytes,
+          expectedPageCount: pageGraph.pages.length,
+        });
         completeSaveOperation('Editable Writer project imported.');
       } catch (error) {
         failSaveOperation(error instanceof Error ? error.message : String(error));
@@ -400,6 +406,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
       if (standaloneImportRef.current?.generation === generation) {
         standaloneImportRef.current.staged = staged;
       }
+      let ocrSourceMatched = true;
       const imported = await commitStagedWriterProjectImport(staged, operation, {
         prepareOcrRestore: (payload, documentFingerprint) => {
           const previousOcrState = useOcrStore.getState();
@@ -412,12 +419,19 @@ export const WriterV2ToolbarControls: React.FC = () => {
               if (!result.restored) {
                 throw new Error('Writer project OCR payload could not be restored.');
               }
+              ocrSourceMatched = result.sourceFingerprintMatched;
             },
             rollback: () => useOcrStore.setState(previousOcrState, true),
           };
         },
       });
       if (!operation.isCurrent()) return;
+      if (ocrSourceMatched && imported.documentMeta?.mode !== 'blankDocument' && imported.originalPdfBytes.byteLength > 0) {
+        void recoverStoreOcrViewportsFromMatchingPdf({
+          expectedDocumentFingerprint: imported.documentFingerprint,
+          pdfBytes: imported.originalPdfBytes,
+        });
+      }
       completeSaveOperation(
         imported.documentMeta?.mode === 'blankDocument'
           ? 'Blank Writer project imported.'
