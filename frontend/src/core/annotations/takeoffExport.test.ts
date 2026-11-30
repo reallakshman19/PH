@@ -94,4 +94,40 @@ describe('takeoffExport engine', () => {
     expect(csv).toContain('"Piping, 4"" High Pressure"');
     expect(csv).toContain('TOTAL,All Annotations,1');
   });
+
+  it('adds mixed-unit length and area in millimetres regardless of page order', () => {
+    const annotations: PdfAnnotation[] = [1, 2].flatMap((pageNumber) => [
+      {
+        id: `line-${pageNumber}`,
+        type: 'line' as const,
+        pageNumber,
+        rect: { x: 0, y: 0, width: 72, height: 0 },
+        createdAt: 1,
+        updatedAt: 1,
+        data: {},
+      },
+      {
+        id: `rect-${pageNumber}`,
+        type: 'shape-rect' as const,
+        pageNumber,
+        rect: { x: 0, y: 20, width: 72, height: 36 },
+        createdAt: 1,
+        updatedAt: 1,
+        data: {},
+      },
+    ]);
+    const calibration = (page: number): ScaleCalibration =>
+      page === 1 ? cal100mm : { ...cal100mm, unit: 'in' };
+
+    for (const ordered of [annotations, [...annotations].reverse()]) {
+      const summary = computeTakeoffSummary(ordered, calibration);
+      expect(summary).toMatchObject({ unit: 'mm', totalLinearLength: 5080, totalArea: 6451600 });
+      expect(generateTakeoffCsv(summary)).toContain('TOTAL,All Annotations,4,5080.00,6451600.00,mm,');
+    }
+    expect(computeTakeoffSummary(annotations.slice(2), calibration)).toMatchObject({
+      unit: 'in',
+      totalLinearLength: 100,
+      totalArea: 5000,
+    });
+  });
 });

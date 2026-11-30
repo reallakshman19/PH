@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Download,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useCadModelingStore } from '../../core/cad-modeling/store';
 import { useSessionStore } from '../../core/session/store';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '../../core/session/mutationOwner';
 import { extrudeClosedLoopTo3D } from '../../core/cad-3d/extrudeEngine';
 import { serializeMeshToObj } from '../../core/cad-3d/objExport';
 import { serializeMeshToGltf } from '../../core/cad-3d/gltfExport';
@@ -56,6 +57,8 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
   const workingBytes = useSessionStore((s) => s.workingBytes);
   const [pdf3dStatus, setPdf3dStatus] = useState<string | null>(null);
   const [pdf3dBusy, setPdf3dBusy] = useState(false);
+  const scanRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => scanRequest.current?.abort(), []);
 
   const selectedLoop = useMemo(() => {
     if (harvestedLoops.length === 0) return null;
@@ -124,14 +127,20 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
   };
 
   const handleScanPdf3D = async () => {
-    if (!workingBytes) {
+    const owner = captureDocumentMutationOwner();
+    if (!owner.session.workingBytes) {
       setPdf3dStatus('Open a PDF document first to scan /Subtype /3D streams.');
       return;
     }
+    scanRequest.current?.abort();
+    const request = new AbortController();
+    scanRequest.current = request;
+    const isCurrent = () => !request.signal.aborted && isDocumentMutationOwnerCurrent(owner);
     setPdf3dBusy(true);
     setPdf3dStatus(null);
     try {
-      const res = await extractPdf3DAnnotations(workingBytes);
+      const res = await extractPdf3DAnnotations(owner.session.workingBytes);
+      if (!isCurrent()) return;
       setPdf3dAnnotations(res.annotations);
       setPdf3dStatus(
         res.annotationCount > 0
@@ -139,9 +148,12 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
           : 'No /Subtype /3D annotations present in active PDF.',
       );
     } catch (err) {
-      setPdf3dStatus(err instanceof Error ? err.message : 'Scan failed.');
+      if (isCurrent()) setPdf3dStatus(err instanceof Error ? err.message : 'Scan failed.');
     } finally {
-      setPdf3dBusy(false);
+      if (scanRequest.current === request && !request.signal.aborted) {
+        scanRequest.current = null;
+        setPdf3dBusy(false);
+      }
     }
   };
 

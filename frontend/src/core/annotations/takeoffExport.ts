@@ -9,8 +9,17 @@ import type { PdfAnnotation, AnnotationType } from './types';
 import { getAnnotationPagePoints } from './pointsSpace';
 import {
   DEFAULT_SCALE_CALIBRATION,
+  type DimensionUnit,
   type ScaleCalibration,
 } from './calibration';
+
+const MILLIMETRES_PER_UNIT: Record<DimensionUnit, number> = {
+  mm: 1,
+  cm: 10,
+  m: 1000,
+  in: 25.4,
+  ft: 304.8,
+};
 
 export interface TakeoffGroup {
   type: AnnotationType;
@@ -37,23 +46,8 @@ export function pointsToRealDistance(
   distPt: number,
   calibration: ScaleCalibration = DEFAULT_SCALE_CALIBRATION,
 ): number {
-  const sheetMm = (distPt / 72) * 25.4;
-  const realMm = sheetMm * calibration.scaleRatio;
-
-  switch (calibration.unit) {
-    case 'mm':
-      return realMm;
-    case 'cm':
-      return realMm / 10;
-    case 'm':
-      return realMm / 1000;
-    case 'in':
-      return realMm / 25.4;
-    case 'ft':
-      return realMm / 304.8;
-    default:
-      return realMm;
-  }
+  const realMm = (distPt / 72) * 25.4 * calibration.scaleRatio;
+  return realMm / (MILLIMETRES_PER_UNIT[calibration.unit] ?? 1);
 }
 
 /**
@@ -63,25 +57,9 @@ export function pointsToRealArea(
   areaPt2: number,
   calibration: ScaleCalibration = DEFAULT_SCALE_CALIBRATION,
 ): number {
-  // Convert 1 pt to sheet mm
-  const ptToSheetMm = 25.4 / 72;
-  const realMmPerPt = ptToSheetMm * calibration.scaleRatio;
-  const areaMm2 = areaPt2 * (realMmPerPt * realMmPerPt);
-
-  switch (calibration.unit) {
-    case 'mm':
-      return areaMm2;
-    case 'cm':
-      return areaMm2 / 100;
-    case 'm':
-      return areaMm2 / 1_000_000;
-    case 'in':
-      return areaMm2 / (25.4 * 25.4);
-    case 'ft':
-      return areaMm2 / (304.8 * 304.8);
-    default:
-      return areaMm2;
-  }
+  const realMmPerPt = (25.4 / 72) * calibration.scaleRatio;
+  const mmPerUnit = MILLIMETRES_PER_UNIT[calibration.unit] ?? 1;
+  return areaPt2 * (realMmPerPt * realMmPerPt) / (mmPerUnit * mmPerUnit);
 }
 
 /**
@@ -165,14 +143,15 @@ export function computeTakeoffSummary(
 ): TakeoffSummary {
   const groupMap = new Map<string, TakeoffGroup>();
   let totalItemCount = 0;
-  let totalLinearLength = 0;
-  let totalArea = 0;
-  let defaultUnit = 'mm';
+  let totalLengthMm = 0;
+  let totalAreaMm2 = 0;
+  let summaryUnit: DimensionUnit | null = null;
 
   for (const ann of annotations) {
     totalItemCount++;
     const cal = getCalibration(ann.pageNumber);
-    defaultUnit = cal.unit;
+    summaryUnit ??= cal.unit;
+    if (summaryUnit !== cal.unit) summaryUnit = 'mm';
 
     const label = getAnnotationLabel(ann);
     const key = `${ann.type}::${label}::${cal.unit}`;
@@ -180,11 +159,15 @@ export function computeTakeoffSummary(
     const lengthPt = getAnnotationLinearPoints(ann);
     const areaPt = getAnnotationAreaPoints(ann);
 
-    const lengthReal = lengthPt > 0 ? pointsToRealDistance(lengthPt, cal) : 0;
-    const areaReal = areaPt > 0 ? pointsToRealArea(areaPt, cal) : 0;
+    const mmCalibration = { ...cal, unit: 'mm' as const };
+    const lengthMm = lengthPt > 0 ? pointsToRealDistance(lengthPt, mmCalibration) : 0;
+    const areaMm2 = areaPt > 0 ? pointsToRealArea(areaPt, mmCalibration) : 0;
+    const mmPerUnit = MILLIMETRES_PER_UNIT[cal.unit] ?? 1;
+    const lengthReal = lengthMm / mmPerUnit;
+    const areaReal = areaMm2 / (mmPerUnit * mmPerUnit);
 
-    totalLinearLength += lengthReal;
-    totalArea += areaReal;
+    totalLengthMm += lengthMm;
+    totalAreaMm2 += areaMm2;
 
     const existing = groupMap.get(key);
     if (existing) {
@@ -213,12 +196,14 @@ export function computeTakeoffSummary(
     return a.label.localeCompare(b.label);
   });
 
+  const unit = summaryUnit ?? 'mm';
+  const mmPerUnit = MILLIMETRES_PER_UNIT[unit] ?? 1;
   return {
     groups,
     totalItemCount,
-    totalLinearLength: Math.round(totalLinearLength * 100) / 100,
-    totalArea: Math.round(totalArea * 100) / 100,
-    unit: defaultUnit,
+    totalLinearLength: Math.round((totalLengthMm / mmPerUnit) * 100) / 100,
+    totalArea: Math.round((totalAreaMm2 / (mmPerUnit * mmPerUnit)) * 100) / 100,
+    unit,
   };
 }
 

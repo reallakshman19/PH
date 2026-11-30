@@ -67,7 +67,6 @@ describe('DocumentWorkspace - CAD Grid & Polar Tracking Integration', () => {
     });
     useEditorStore.setState({
       activeTool: 'select',
-      workspaceViewMode: '2d',
       cadGridMode: 'none',
       cadIsoplane: 'all',
       cadGridSnap: false,

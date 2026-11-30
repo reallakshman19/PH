@@ -17,7 +17,6 @@ export type SidebarTab =
 
 export type InspectorTab = 'properties' | 'text' | 'style' | 'history' | 'review' | 'takeoff' | 'redaction' | 'compliance';
 export type RibbonTab = 'file' | 'organize' | 'annotate' | 'macro' | 'view';
-export type WorkspaceViewMode = '2d' | '3d';
 
 export interface ExistingPdfTextSelection {
   revisionId: string;
@@ -30,7 +29,6 @@ export interface EditorState {
   activeMode: ActiveMode;
   sidebarTab: SidebarTab;
   inspectorTab: InspectorTab;
-  workspaceViewMode: WorkspaceViewMode;
   leftPanelWidth: number;
   rightPanelWidth: number;
   macroBuilderOpen: boolean;

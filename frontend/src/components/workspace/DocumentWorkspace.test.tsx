@@ -1138,7 +1138,8 @@ describe('PageSurface gesture consistency', () => {
       render(<DocumentWorkspace />);
     });
 
-    expect(screen.queryByTestId('workspace-view-tabs')).toBeNull();
+    expect(screen.queryByTestId('workspace-3d-canvas-container')).toBeNull();
+    expect(screen.getByRole('button', { name: '3D Canvas' })).toBeVisible();
     expect(screen.queryByTestId('drawing-scale-bar')).toBeNull();
 
     await act(async () => {

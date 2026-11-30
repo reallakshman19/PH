@@ -65,8 +65,8 @@ export interface CadModelingActions {
   updateCursor: (coords: { screen?: Point2D | null; world?: Point2D | null }) => void;
   setActiveAnchor: (anchor: Point2D | null) => void;
   setSnappedState: (point: Point2D | null, snapType: CadSnapType | null) => void;
-  toggle3DDock: () => void;
   set3DDockOpen: (open: boolean) => void;
+  clear3DWorkspace: () => void;
   setSelectedLoop: (loopId: string | null) => void;
   setExtrudeDepth: (depth: number) => void;
   setBevelSize: (size: number) => void;
@@ -255,14 +255,20 @@ export const useCadModelingStore = create<CadModelingStore>((set, get) => ({
       },
     })),
 
-  toggle3DDock: () =>
-    set((state) => ({
-      dock3d: { ...state.dock3d, isOpen: !state.dock3d.isOpen },
-    })),
-
   set3DDockOpen: (open) =>
     set((state) => ({
       dock3d: { ...state.dock3d, isOpen: open },
+    })),
+
+  clear3DWorkspace: () =>
+    set((state) => ({
+      dock3d: { ...state.dock3d, isOpen: false, selectedLoopId: null },
+      harvestedLoops: [],
+      pdf3dAnnotations: [],
+      selectedPdf3dId: null,
+      activeLoadedU3DMesh: null,
+      clashReport: null,
+      selectedClashId: null,
     })),
 
   setSelectedLoop: (loopId) =>

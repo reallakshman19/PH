@@ -1,0 +1,295 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { degrees, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber } from 'pdf-lib';
+import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+
+const fixture = new URL('./fixtures/cad-canvas-basis-r01.pdf', import.meta.url);
+const fixtureSha256 = '09abbe77cf24015c4ca92e23c6815d1f2519b236b6bb9da87fbfc1f610db5abe';
+const pdfVertices = [60, 250, 132, 250, 132, 214];
+const canvasVertices = [60, 150, 132, 150, 132, 186];
+
+async function record(
+  testInfo: TestInfo,
+  check: string,
+  expected: unknown,
+  observed: unknown,
+  unit: string,
+) {
+  const status = isDeepStrictEqual(observed, expected) ? 'PASS' : 'FAIL';
+  await testInfo.attach('cad-canvas-check', {
+    contentType: 'application/json',
+    body: JSON.stringify({ fixture: 'R01', check, unit, expected, observed, status }),
+  });
+  expect(observed, check).toEqual(expected);
+}
+
+async function fixtureBytes() {
+  const bytes = await readFile(fixture);
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(fixtureSha256);
+  return bytes;
+}
+
+async function openFixture(page: Page, bytes: Buffer, name = 'cad-canvas-basis-r01.pdf') {
+  await stubNativeFilePickers(page);
+  await page.goto('/');
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: 'Browse Files' }).click(),
+  ]);
+  await chooser.setFiles({ name, mimeType: 'application/pdf', buffer: bytes });
+  await expect(page.locator('[data-page="1"]')).toBeVisible();
+}
+
+async function openTakeoff(page: Page) {
+  await page.getByTitle('Takeoff', { exact: true }).click();
+  const takeoff = page.getByTestId('takeoff-inspector-tab');
+  await takeoff.getByRole('checkbox', { name: 'Labels', exact: true }).uncheck();
+  return takeoff;
+}
+
+const canvasButton = (page: Page) =>
+  page.getByRole('toolbar', { name: 'CAD & Scale' }).getByRole('button', { name: '3D Canvas' });
+
+async function watch3DModule(page: Page) {
+  const source = 'src/components/cad/Cad3DWorkspace.tsx';
+  let modulePath = source;
+  if (process.env.CAD_CANVAS_BENCHMARK === '1') {
+    const manifest = JSON.parse(await readFile(new URL('../dist/.vite/manifest.json', import.meta.url), 'utf8')) as
+      Record<string, { file: string; isDynamicEntry?: boolean }>;
+    expect(manifest[source]?.isDynamicEntry).toBe(true);
+    modulePath = manifest[source].file;
+  }
+  const matches = (url: URL) => url.pathname.endsWith(`/${modulePath}`);
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (matches(new URL(request.url()))) requests.push(request.url());
+  });
+  return { matches, requests };
+}
+
+async function watchCanvasContexts(page: Page) {
+  await page.addInitScript(() => {
+    const contexts = { webgl: 0, software: 0 };
+    Object.defineProperty(window, 'cadCanvasBenchmarkContexts', { value: contexts });
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...options: unknown[]) {
+      if (type === 'webgl' || type === 'webgl2') {
+        contexts.webgl += 1;
+        return null;
+      }
+      if (type === '2d' && this.dataset.testid === 'piping-volumetric-canvas') contexts.software += 1;
+      return Reflect.apply(getContext, this, [type, ...options]);
+    } as typeof getContext;
+  });
+  return () => page.evaluate(() => (window as Window & {
+    cadCanvasBenchmarkContexts: { webgl: number; software: number };
+  }).cadCanvasBenchmarkContexts);
+}
+
+async function portRegion(
+  page: Page,
+  takeoff: Locator,
+  mode: 'Pipe Runs' | 'CAD Shapes',
+  [x1, y1, x2, y2]: [number, number, number, number],
+  status: RegExp,
+  [width, height] = [500, 400],
+) {
+  await takeoff.getByRole('button', { name: mode, exact: true }).click();
+  await takeoff.getByTestId('port-region-vectors-btn').click();
+  const roi = page.locator('[data-page="1"]').getByTestId('vector-roi-capture-layer');
+  await expect(roi).toBeVisible();
+  const box = await roi.boundingBox();
+  expect(box).not.toBeNull();
+  if (!box) throw new Error('The porting region has no viewport bounds');
+  await page.mouse.move(box.x + box.width * x1 / width, box.y + box.height * y1 / height);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * x2 / width, box.y + box.height * y2 / height, { steps: 6 });
+  await page.mouse.up();
+  await expect(takeoff.getByTestId('vector-port-status')).toHaveText(status);
+}
+
+async function downloadBytes(page: Page, trigger: () => Promise<void>) {
+  const [download] = await Promise.all([page.waitForEvent('download'), trigger()]);
+  return readFile(await download.path());
+}
+
+async function takeoffCsv(page: Page, takeoff: Locator) {
+  return (await downloadBytes(page, () =>
+    takeoff.getByRole('button', { name: 'Export CSV', exact: true }).click(),
+  )).toString('utf8');
+}
+
+async function viewSheet(page: Page, takeoff: Locator, number: number) {
+  const input = page.locator('input[inputmode="numeric"][aria-label^="Page "]').first();
+  await input.fill(String(number));
+  await input.press('Enter');
+  await expect(takeoff.getByRole('button', { name: `Page ${number}`, exact: true })).toBeVisible();
+}
+
+function orderedVertices(values: number[], source: number[]) {
+  const rounded = values.map((value) => Math.round(value * 100) / 100);
+  if (rounded[0] === source[0] && rounded[1] === source[1]) return rounded;
+  const reversed: number[] = [];
+  for (let i = rounded.length - 2; i >= 0; i -= 2) reversed.push(rounded[i], rounded[i + 1]);
+  return reversed;
+}
+
+async function visiblePipeVertices(page: Page) {
+  const points = await page.locator('[data-annotation-type="perimeter-takeoff"] polyline').first().getAttribute('points');
+  expect(points).toBeTruthy();
+  return points!.trim().split(/[ ,]+/).map(Number);
+}
+
+async function nativeAnnotations(page: Page) {
+  const bytes = await downloadBytes(page, () => page.keyboard.press('Control+s'));
+  const pdf = await PDFDocument.load(bytes);
+  const pdfPage = pdf.getPage(0);
+  const annotations = pdfPage.node.Annots()?.asArray() ?? [];
+  return annotations.map((entry) => pdf.context.lookup(entry, PDFDict));
+}
+
+function getNumbers(dictionary: PDFDict, key: string) {
+  return dictionary.lookup(PDFName.of(key), PDFArray).asArray().map((item) => (item as PDFNumber).asNumber());
+}
+
+test('R01 porting and editable CAD output, with 3D gated behind the CAD toolbar', async ({ browser, page }, testInfo) => {
+  const cadModule = await watch3DModule(page);
+  const contexts = await watchCanvasContexts(page);
+  const pdfStarted = performance.now();
+  await openFixture(page, await fixtureBytes());
+  const pdfOpenMs = performance.now() - pdfStarted;
+  const takeoff = await openTakeoff(page);
+  const portStarted = performance.now();
+  await portRegion(page, takeoff, 'Pipe Runs', [46, 122, 179, 199], /^Ported region: 1 polylines, 0 lines, 0 rects/);
+  await portRegion(page, takeoff, 'CAD Shapes', [280, 122, 414, 199], /^Ported region: 0 polylines, 0 lines, 1 rects/);
+  const regionPortMs = performance.now() - portStarted;
+
+  await record(testInfo, 'sheet 01 canvas vertices', canvasVertices, orderedVertices(await visiblePipeVertices(page), canvasVertices), 'pt');
+  await record(testInfo, 'sheet 01 exported takeoff total',
+    'TOTAL,All Annotations,2,3810.00,3225800.00,mm,',
+    (await takeoffCsv(page, takeoff)).trimEnd().split(/\r?\n/).at(-1), 'mm and mm²');
+
+  const annotations = await nativeAnnotations(page);
+  const subtype = (annotation: PDFDict) => annotation.get(PDFName.of('Subtype'))?.toString();
+  await record(testInfo, 'sheet 01 saved native annotations', ['/PolyLine', '/Square'], annotations.map(subtype).sort(), 'subtype');
+  const pipe = annotations.find((annotation) => subtype(annotation) === '/PolyLine')!;
+  const square = annotations.find((annotation) => subtype(annotation) === '/Square')!;
+  await record(testInfo, 'sheet 01 saved /Vertices', pdfVertices, orderedVertices(getNumbers(pipe, 'Vertices'), pdfVertices), 'pt');
+  await record(testInfo, 'sheet 01 saved rectangle /Rect', [307, 214, 379, 250], getNumbers(square, 'Rect'), 'pt');
+
+  await expect(page.getByTestId('piping-3d-viewer')).toHaveCount(0);
+  await expect(page.getByTestId('cad-3d-viewport-dock')).toHaveCount(0);
+  await record(testInfo, 'closed 3D module requests', 0, cadModule.requests.length, 'requests');
+  await record(testInfo, 'closed WebGL context attempts', 0, (await contexts()).webgl, 'contexts');
+
+  await viewSheet(page, takeoff, 2);
+  const scroller = page.locator('[data-vlist-wrapper] > div').first();
+  const scrollTop = () => scroller.evaluate((element) => element.scrollTop);
+  await expect.poll(scrollTop).toBeGreaterThan(0);
+  const scrollBefore3d = await scrollTop();
+  const started = performance.now();
+  await canvasButton(page).click();
+  const scene = page.getByTestId('piping-3d-viewer');
+  await expect(scene.getByText('(3 nodes)', { exact: true })).toBeVisible();
+  await expect.poll(() => cadModule.requests.length).toBe(1);
+  const activate3dMs = performance.now() - started;
+  await scene.getByRole('button', { name: 'Solid 3D' }).click();
+  await expect.poll(async () => (await contexts()).software).toBeGreaterThan(0);
+  await expect(scene.getByTestId('piping-volumetric-canvas')).toBeVisible();
+  const previous = await contexts();
+  await page.getByRole('button', { name: 'Return to 2D' }).click();
+  await expect(canvasButton(page)).toBeFocused();
+  await expect(takeoff.getByRole('button', { name: 'Page 2', exact: true })).toBeVisible();
+  await expect(page.getByTestId('piping-3d-viewer')).toHaveCount(0);
+  await record(testInfo, 'PDF scroll offset after returning to 2D', scrollBefore3d, await scrollTop(), 'px');
+  await record(testInfo, 'context attempts after returning to 2D', previous, await contexts(), 'contexts');
+  await testInfo.attach('cad-canvas-timing', {
+    contentType: 'application/json',
+    body: JSON.stringify({
+      fixture: 'R01',
+      fixtureSha256,
+      browserVersion: browser.version(),
+      platform: process.platform,
+      viewBackend: 'forced-software',
+      pdfOpenMs,
+      regionPortMs,
+      activate3dMs,
+    }),
+  });
+});
+
+test('R01 takeoff combines millimetres and inches with current page calibration', async ({ page }, testInfo) => {
+  await openFixture(page, await fixtureBytes());
+  const takeoff = await openTakeoff(page);
+  for (const sheet of [2, 3]) {
+    await viewSheet(page, takeoff, sheet);
+    await takeoff.getByTestId('port-page-vectors-btn').click();
+    await expect(takeoff.getByTestId('vector-port-status')).toHaveText(/^Ported 0 polylines, 1 lines/);
+  }
+  await takeoff.getByRole('button', { name: 'Change', exact: true }).click();
+  await page.getByLabel('Display Unit').selectOption('in');
+  await page.getByRole('button', { name: 'Apply Calibration', exact: true }).click();
+  await expect(takeoff.getByText('100 in', { exact: true }).first()).toBeVisible();
+  await takeoff.getByRole('button', { name: 'All Pages', exact: true }).click();
+  await expect(takeoff.getByText('5,080 mm', { exact: true })).toBeVisible();
+  const rows = (await takeoffCsv(page, takeoff)).trimEnd().split(/\r?\n/);
+  await record(testInfo, 'sheet 02 and 03 export rows',
+    ['line,line,1,100.00,-,in,3', 'line,line,1,2540.00,-,mm,2'],
+    rows.filter((row) => row.startsWith('line,')).sort(), 'sheet display unit');
+  await record(testInfo, 'sheet 02 and 03 consolidated total',
+    'TOTAL,All Annotations,2,5080.00,-,mm,', rows.at(-1), 'mm');
+  await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
+});
+
+test('R01 rotated CropBox uses the transformed region and preserves physical length', async ({ page }, testInfo) => {
+  const doc = await PDFDocument.load(await fixtureBytes());
+  doc.getPage(0).setCropBox(40, 200, 400, 170);
+  doc.getPage(0).setRotation(degrees(90));
+  await openFixture(page, Buffer.from(await doc.save()), 'cad-canvas-basis-r01-cropped-rotated.pdf');
+  const takeoff = await openTakeoff(page);
+  await portRegion(page, takeoff, 'Pipe Runs', [10, 12, 56, 100], /^Ported region: 1 polylines, 0 lines, 0 rects/, [170, 400]);
+  const rotatedVertices = [50, 20, 50, 92, 14, 92];
+  await record(testInfo, 'rotated and cropped canvas vertices', rotatedVertices,
+    orderedVertices(await visiblePipeVertices(page), rotatedVertices), 'pt');
+  await record(testInfo, 'rotated and cropped takeoff total',
+    'TOTAL,All Annotations,1,3810.00,-,mm,',
+    (await takeoffCsv(page, takeoff)).trimEnd().split(/\r?\n/).at(-1), 'mm');
+});
+
+test('R01 mobile 3D load can be closed while pending and resets on same-file reopen', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 840 });
+  const cadModule = await watch3DModule(page);
+  const bytes = await fixtureBytes();
+  await openFixture(page, bytes);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(cadModule.matches, async (route) => {
+    await pending;
+    await route.continue();
+  });
+  try {
+    await canvasButton(page).click();
+    await expect(page.getByText('Loading 3D Canvas…', { exact: true })).toBeVisible();
+    await expect.poll(() => cadModule.requests.length).toBe(1);
+    await page.getByRole('button', { name: 'Return to 2D' }).click();
+    await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
+    const response = page.waitForResponse((candidate) => cadModule.matches(new URL(candidate.url())));
+    release();
+    await response;
+    await expect(page.getByTestId('piping-3d-viewer')).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await canvasButton(page).click();
+  await expect(page.getByTestId('piping-3d-viewer')).toBeVisible();
+  await page.evaluate((source) => {
+    const file = new File([new Uint8Array(source)], 'r01-reopened.pdf', { type: 'application/pdf' });
+    window.showOpenFilePicker = async () => [{ kind: 'file', name: file.name, getFile: async () => file } as FileSystemFileHandle];
+  }, Array.from(bytes));
+  await page.keyboard.press('Control+o');
+  await expect(page).toHaveTitle('r01-reopened.pdf - PDF Hub');
+  await expect(page.locator('[data-page="1"]')).toBeVisible();
+  await record(testInfo, 'mobile 3D views after same-file reopen', 0, await page.getByTestId('workspace-3d-canvas-container').count(), 'views');
+});

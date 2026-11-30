@@ -1,6 +1,6 @@
 import { selectedMarkupTextRects } from './textSelectionGeometry';
-import React, { useMemo, useState } from 'react';
-import { UploadCloud, Rotate3d, FileText } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowLeft, Box, UploadCloud } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { VList, type VListHandle } from 'virtua';
@@ -89,21 +89,20 @@ import {
 } from '@/core/annotations/cadSnapping';
 import { DrawingScaleBar } from '../annotations/DrawingScaleBar';
 import { ScaleCalibrationDialog } from '../dialogs/ScaleCalibrationDialog';
-import { Piping3DViewer } from '../inspector/Piping3DViewer';
-import { extractFullXmlBuilderModel } from '@/core/pipeline-geometry/pipelineModelAggregator';
+import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { CadGridOverlay } from '../cad/CadGridOverlay';
 import { CursorPolarTrackingHud } from '../cad/CursorPolarTrackingHud';
 import { CadDraftingToolbar } from '../cad/CadDraftingToolbar';
 import { CrossProbeNodeBeacon } from '../cad/CrossProbeNodeBeacon';
-import { Cad3DViewportDock } from '../cad/Cad3DViewportDock';
 import { ContinuousModelingHud } from '../cad/ContinuousModelingHud';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
-import { harvestLoopsFromAnnotations } from '@/core/cad-modeling/annotationLoops';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
 import { snapToIsometricGrid, snapToOrthogonalGrid } from '@/core/cad-grid/gridMath';
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import type { ScaleCalibration } from '@/core/annotations/types';
 import { useWorkspaceViewport } from './useWorkspaceViewport';
+
+const Cad3DWorkspace = React.lazy(() => import('../cad/Cad3DWorkspace'));
 
 type TransformState =
   | {
@@ -206,16 +205,12 @@ export const DocumentWorkspace: React.FC = () => {
 
   const {
     activeTool,
-    setActiveTool,
-    setActiveMode,
     existingTextSelection,
     setExistingTextSelection,
     inspectorTab,
     setInspectorTab,
     setRightPanelWidth,
     setMobileSheetOpen,
-    workspaceViewMode,
-    setWorkspaceViewMode,
     cadGridMode,
     cadIsoplane,
     cadGridSnap,
@@ -224,8 +219,6 @@ export const DocumentWorkspace: React.FC = () => {
     setCadToolsOpen,
   } = useEditorStore(useShallow((state) => ({
     activeTool: state.activeTool,
-    setActiveTool: state.setActiveTool,
-    setActiveMode: state.setActiveMode,
     existingTextSelection:
       state.existingTextSelection,
     setExistingTextSelection:
@@ -237,10 +230,6 @@ export const DocumentWorkspace: React.FC = () => {
       state.setRightPanelWidth,
     setMobileSheetOpen:
       state.setMobileSheetOpen,
-    workspaceViewMode:
-      state.workspaceViewMode ?? '2d',
-    setWorkspaceViewMode:
-      state.setWorkspaceViewMode,
     cadGridMode:
       state.cadGridMode ?? 'none',
     cadIsoplane:
@@ -255,37 +244,10 @@ export const DocumentWorkspace: React.FC = () => {
       state.setCadToolsOpen,
   })));
 
-  const {
-    dock3dOpen,
-    harvestedLoops,
-    pipingRoutingMode,
-    pipingBranchName,
-    pipingElevationZ,
-    vectorRoiCapture,
-    cancelVectorRoiCapture,
-    set3DDockOpen,
-    setHarvestedLoops,
-  } = useCadModelingStore(useShallow((state) => ({
-    dock3dOpen: state.dock3d.isOpen,
-    harvestedLoops: state.harvestedLoops,
-    pipingRoutingMode: state.pipingRoutingMode,
-    pipingBranchName: state.pipingBranchName,
-    pipingElevationZ: state.pipingElevationZ,
+  const { vectorRoiCapture, cancelVectorRoiCapture } = useCadModelingStore(useShallow((state) => ({
     vectorRoiCapture: state.vectorRoiCapture,
     cancelVectorRoiCapture: state.cancelVectorRoiCapture,
-    set3DDockOpen: state.set3DDockOpen,
-    setHarvestedLoops: state.setHarvestedLoops,
   })));
-
-  const [selectedPipingNode, setSelectedPipingNode] = useState<number | null>(null);
-
-  const fullPipingModel = useMemo(() => {
-    return extractFullXmlBuilderModel(annotations, getPageCalibration, {
-      branchName: pipingBranchName,
-      defaultElevationZ: pipingElevationZ,
-      routingMode: pipingRoutingMode,
-    });
-  }, [annotations, getPageCalibration, pipingBranchName, pipingElevationZ, pipingRoutingMode]);
 
   const { hideResolved } = useReviewStore(useShallow((state) => ({
     hideResolved: state.hideResolved,
@@ -319,11 +281,6 @@ export const DocumentWorkspace: React.FC = () => {
 
   const emptyPageAnnotations = React.useMemo<PdfAnnotation[]>(() => [], []);
 
-  React.useEffect(() => {
-    const activePageAnnotations = pageAnnotationsMap.get(viewState.currentPage) ?? emptyPageAnnotations;
-    setHarvestedLoops(harvestLoopsFromAnnotations(activePageAnnotations));
-  }, [pageAnnotationsMap, viewState.currentPage, emptyPageAnnotations, setHarvestedLoops]);
-
   const ocrReviewFocus = useOcrReviewStore((state) => state.reviewFocus);
   const setSharedPdfDoc = usePdfStore((state) => state.setPdfDoc);
   const {
@@ -342,7 +299,10 @@ export const DocumentWorkspace: React.FC = () => {
     })),
   );
 
-  const sessionGeneration = getDocumentSessionGeneration();
+  const sessionGeneration = useSessionStore(getDocumentSessionGeneration);
+  const [cad3dSession, setCad3dSession] = useState<number | null>(null);
+  const is3DOpen = cad3dSession === sessionGeneration;
+  const cad3dTrigger = React.useRef<HTMLButtonElement>(null);
   const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy }) | null>(null);
   const pdfDoc = loadedPdf?.documentKey === documentKey && loadedPdf.workingBytes === workingBytes
     && loadedPdf.sessionGeneration === sessionGeneration ? loadedPdf.doc : null;
@@ -356,7 +316,7 @@ export const DocumentWorkspace: React.FC = () => {
   const viewport = useWorkspaceViewport({
     containerRef,
     listRef: vlistRef,
-    pdf: !loading && workspaceViewMode === '2d' ? pdfDoc : null,
+    pdf: !loading ? pdfDoc : null,
     documentKey,
     generation: sessionGeneration,
     pageGraph,
@@ -392,7 +352,7 @@ export const DocumentWorkspace: React.FC = () => {
     if (vlistRoot) {
       vlistRoot.style.overflowX = 'auto';
     }
-  }, [pdfDoc, loading, workspaceViewMode, viewState.viewMode, viewState.zoom, pagePixelWidth]);
+  }, [pdfDoc, loading, viewState.viewMode, viewState.zoom, pagePixelWidth]);
 
   const [drawingLineStart, setDrawingLineStart] = React.useState<{
     pageNumber: number;
@@ -429,13 +389,13 @@ export const DocumentWorkspace: React.FC = () => {
       pipingNavigation.current = null;
       return;
     }
-    if (!pdfDoc || loading || workspaceViewMode !== '2d' || pipingNavigation.current?.selectionRevision === nodeSelectionRevision) return;
+    if (!pdfDoc || loading || is3DOpen || pipingNavigation.current?.selectionRevision === nodeSelectionRevision) return;
     const target = coordinateRows.find((row) => row.nodeNumber === selectedNodeNumber);
     if (!target?.pdfPoint || !target.pageNumber) return;
 
     pipingNavigation.current = { selectionRevision: nodeSelectionRevision, generation: sessionGeneration, revealPending: true };
     if (useSessionStore.getState().viewState.currentPage !== target.pageNumber) setPage(target.pageNumber);
-  }, [selectedNodeNumber, nodeSelectionRevision, coordinateRows, pdfDoc, loading, workspaceViewMode, sessionGeneration, setPage]);
+  }, [selectedNodeNumber, nodeSelectionRevision, coordinateRows, pdfDoc, loading, is3DOpen, sessionGeneration, setPage]);
 
   const revealPipingNode = React.useCallback((selectionRevision: number, pageNumber: number, beacon: HTMLElement) => {
     const request = pipingNavigation.current;
@@ -1413,7 +1373,7 @@ export const DocumentWorkspace: React.FC = () => {
   };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (activeTool !== 'hand') return;
+    if (is3DOpen || activeTool !== 'hand') return;
     setIsPanning(true);
     lastPanPos.current = { x: event.clientX, y: event.clientY };
     if (containerRef.current) {
@@ -1446,15 +1406,19 @@ export const DocumentWorkspace: React.FC = () => {
   const hasCustomPageCalibration = Boolean(pageCalibrations[viewState.currentPage]);
   const showCadChrome =
     cadToolsOpen
-    || workspaceViewMode === '3d'
     || inspectorTab === 'takeoff'
-    || dock3dOpen
     || cadGridMode !== 'none'
     || cadGridSnap
-    || harvestedLoops.length > 0
-    || fullPipingModel.coordinateRows.length > 0
     || ['measure', 'line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool)
     || hasCustomPageCalibration;
+  const showDraftingHud = cadToolsOpen
+    || cadGridMode !== 'none'
+    || ['line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool);
+
+  const close3D = () => {
+    setCad3dSession(null);
+    requestAnimationFrame(() => cad3dTrigger.current?.focus({ preventScroll: true }));
+  };
 
   return (
     <div
@@ -1538,56 +1502,15 @@ export const DocumentWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* Workspace Tabs: 2D Document / 3D Canvas & Fillable Form controls (only when CAD or AcroForm active) */}
-      {(showCadChrome || (workspaceViewMode === '2d' && acroFormFieldCount > 0)) && (
       <div
-        data-testid="workspace-view-tabs"
-        className="sticky top-0 z-40 flex items-center justify-between px-3 py-1.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 shadow-xs select-none shrink-0"
+        className="flex min-h-0 flex-1 flex-col"
+        inert={is3DOpen}
+        style={{ visibility: is3DOpen ? 'hidden' : undefined }}
       >
-        {showCadChrome ? (
-        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
-          <button
-            type="button"
-            data-testid="tab-view-2d"
-            onClick={() => setWorkspaceViewMode('2d')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-all ${
-              workspaceViewMode === '2d'
-                ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs font-semibold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            <span>2D Document</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="tab-view-3d"
-            onClick={() => {
-              setWorkspaceViewMode('3d');
-              setInspectorTab('takeoff');
-            }}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-all ${
-              workspaceViewMode === '3d'
-                ? 'bg-white dark:bg-slate-700 text-purple-600 dark:text-purple-400 shadow-xs font-semibold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            <Rotate3d className="w-3.5 h-3.5" />
-            <span>3D Canvas</span>
-            {fullPipingModel.coordinateRows.length > 0 && (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300 font-mono">
-                {fullPipingModel.coordinateRows.length}
-              </span>
-            )}
-          </button>
-        </div>
-        ) : <div />}
-
-        {workspaceViewMode === '2d' && acroFormFieldCount > 0 && (
+        {acroFormFieldCount > 0 && (
           <div
             data-testid="acroform-status-controls"
-            className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300"
+            className="flex shrink-0 items-center justify-end gap-2 border-b border-slate-200 bg-white/95 px-3 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-300"
           >
             <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-medium">
               Fillable Form · {acroFormFieldCount} field{acroFormFieldCount === 1 ? '' : 's'}
@@ -1615,38 +1538,7 @@ export const DocumentWorkspace: React.FC = () => {
           </div>
         )}
 
-        {workspaceViewMode === '3d' && (
-          <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-            <span>
-              Piping Space: <strong className="text-slate-700 dark:text-slate-200">{fullPipingModel.coordinateRows.length} nodes</strong> |{' '}
-              <strong className="text-slate-700 dark:text-slate-200">{fullPipingModel.branchRows.length} branches</strong>
-            </span>
-          </div>
-        )}
-      </div>
-      )}
-
-      {workspaceViewMode === '3d' ? (
-        <div data-testid="workspace-3d-canvas-container" className="flex-1 flex flex-col p-3 bg-slate-100 dark:bg-slate-950 overflow-hidden">
-          <div className="w-full h-full flex flex-col rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-lg bg-white dark:bg-slate-900">
-            <Piping3DViewer
-              model={fullPipingModel}
-              isMainCanvas={true}
-              className="h-full"
-              selectedNode={selectedPipingNode}
-              onSelectNode={setSelectedPipingNode}
-              harvestedLoopCount={harvestedLoops.length}
-              onReturnTo2d={() => {
-                setWorkspaceViewMode('2d');
-                setActiveMode('draw');
-                setActiveTool('line');
-              }}
-              onOpenExtrusionDock={() => set3DDockOpen(true)}
-            />
-          </div>
-        </div>
-      ) : (
-        /* Outer wrapper: overflow-x:auto activates when minWidth > container width (wide CAD drawings) */
+        {/* Keep the PDF viewport mounted to preserve its scroll and edit state across 3D. */}
         <div
           data-vlist-wrapper="true"
           onPointerDownCapture={viewport.onScrollGesture}
@@ -1679,34 +1571,43 @@ export const DocumentWorkspace: React.FC = () => {
             renderTwoPage()
           )}
         </div>
-      )}
 
-      {pdfDoc && workspaceViewMode === '2d' && vectorRoiCapture && (
-        <div
-          data-testid="vector-roi-capture-banner"
-          className="absolute top-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-cyan-950/95 text-cyan-100 border border-cyan-500/60 shadow-lg text-xs"
-        >
-          <span>
-            Drag a box over PDF vectors to port ({vectorRoiCapture.mode === 'pipe' ? 'Pipe Runs' : 'CAD Polylines'})
-          </span>
-          <button
-            type="button"
-            onClick={cancelVectorRoiCapture}
-            className="px-2 py-0.5 rounded bg-cyan-800 hover:bg-cyan-700 text-white text-[11px] font-medium cursor-pointer"
+        {vectorRoiCapture && (
+          <div
+            data-testid="vector-roi-capture-banner"
+            className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-cyan-950/95 text-cyan-100 border border-cyan-500/60 shadow-lg text-xs"
           >
-            Cancel
-          </button>
-        </div>
-      )}
+            <span>
+              Drag a box over PDF vectors to port ({vectorRoiCapture.mode === 'pipe' ? 'Pipe Runs' : 'CAD Polylines'})
+            </span>
+            <button
+              type="button"
+              onClick={cancelVectorRoiCapture}
+              className="pointer-events-auto px-2 py-0.5 rounded bg-cyan-800 hover:bg-cyan-700 text-white text-[11px] font-medium cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
 
-      {pdfDoc && workspaceViewMode === '2d' && (
         <div
-          className={`absolute left-4 z-40 flex items-center gap-2 transition-all ${
-            cadToolsOpen || cadGridMode !== 'none' || dock3dOpen || ['line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool)
-              ? 'bottom-16'
-              : 'bottom-4'
+          role="toolbar"
+          aria-label="CAD & Scale"
+          className={`absolute left-4 z-40 flex max-w-[90%] flex-wrap items-center gap-2 ${
+            showDraftingHud ? 'bottom-16' : 'bottom-4'
           }`}
         >
+          <button
+            ref={cad3dTrigger}
+            type="button"
+            aria-label="3D Canvas"
+            title="Open 3D Canvas"
+            onClick={() => setCad3dSession(sessionGeneration)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 text-xs font-medium text-slate-700 shadow-sm hover:border-blue-300 hover:text-blue-700 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200"
+          >
+            <Box className="h-4 w-4" aria-hidden="true" />
+            <span>3D Canvas</span>
+          </button>
           {showCadChrome ? (
             <>
               <DrawingScaleBar
@@ -1732,24 +1633,44 @@ export const DocumentWorkspace: React.FC = () => {
               type="button"
               data-testid="cad-tools-toggle-btn"
               onClick={() => setCadToolsOpen(true)}
-              title="Show CAD Scale, Grid, and 3D Workspace controls"
+              title="Show CAD scale and grid controls"
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 shadow-xs text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 cursor-pointer transition-colors"
             >
               <span>CAD &amp; Scale</span>
             </button>
           )}
         </div>
-      )}
-
-      {pdfDoc &&
-        workspaceViewMode === '2d' &&
-        (cadToolsOpen || cadGridMode !== 'none' || dock3dOpen || ['line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool)) && (
+        {showDraftingHud && !is3DOpen && (
           <ContinuousModelingHud className="!absolute !bottom-4 !left-1/2 !-translate-x-1/2" />
         )}
+        {!is3DOpen && <SearchFloatingHud />}
+      </div>
 
-      {pdfDoc && <Cad3DViewportDock className="!absolute !top-14 !right-4" />}
-
-      {pdfDoc && workspaceViewMode === '2d' && <SearchFloatingHud />}
+      {is3DOpen && (
+        <section
+          aria-label="3D Canvas"
+          data-testid="workspace-3d-canvas-container"
+          className="absolute inset-0 z-50 flex flex-col overflow-hidden bg-slate-100 dark:bg-slate-950"
+        >
+          <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">3D Canvas</h2>
+            <button
+              type="button"
+              autoFocus
+              onClick={close3D}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Return to 2D
+            </button>
+          </div>
+          <ErrorBoundary zone="3D Canvas">
+            <React.Suspense fallback={<p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Loading 3D Canvas…</p>}>
+              <Cad3DWorkspace pageNumber={viewState.currentPage} />
+            </React.Suspense>
+          </ErrorBoundary>
+        </section>
+      )}
 
       {showScaleDialog && pdfDoc && (
         <ScaleCalibrationDialog

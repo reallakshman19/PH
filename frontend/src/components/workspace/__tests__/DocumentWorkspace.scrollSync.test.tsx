@@ -97,7 +97,6 @@ describe('DocumentWorkspace scroll synchronization and tool switching stability'
     useEditorStore.setState({
       activeTool: 'select',
       activeMode: 'annotate',
-      workspaceViewMode: '2d',
     });
     useSessionStore.setState({
       workingBytes: new Uint8Array([1, 2, 3]),

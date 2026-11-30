@@ -6,6 +6,10 @@ import { defineConfig, devices } from '@playwright/test';
 // explicitly chosen private output directory and avoid the HTML reporter.
 const privateOwnerRun = Boolean(process.env.WP01_PRIVATE_PDF_PATH);
 const privateOutputDir = process.env.WP01_PRIVATE_TEST_OUTPUT_DIR;
+const cadBenchmark = process.env.CAD_CANVAS_BENCHMARK === '1';
+const localBaseURL = cadBenchmark
+  ? 'http://127.0.0.1:4173/Pdf-Hub/'
+  : 'http://127.0.0.1:5173/Pdf-Hub/';
 if (privateOwnerRun && !privateOutputDir) {
   throw new Error('Set WP01_PRIVATE_TEST_OUTPUT_DIR for private owner-PDF tests');
 }
@@ -21,7 +25,7 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: privateOwnerRun ? 'line' : 'html',
   use: {
-    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:5173/Pdf-Hub/',
+    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? localBaseURL,
     trace: privateOwnerRun ? 'off' : 'on-first-retry',
   },
   projects: [
@@ -44,8 +48,10 @@ export default defineConfig({
     // `npm run dev` invokes `node node_modules/.bin/vite`, which fails on
     // Linux (node_modules/.bin/vite is a POSIX shell shim, not JS — node
     // cannot execute it directly). Call vite's real JS entrypoint instead.
-    command: 'node node_modules/vite/bin/vite.js --host 127.0.0.1',
-    url: 'http://127.0.0.1:5173/Pdf-Hub/',
-    reuseExistingServer: !process.env.CI,
+    command: cadBenchmark
+      ? 'node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort'
+      : 'node node_modules/vite/bin/vite.js --host 127.0.0.1',
+    url: localBaseURL,
+    reuseExistingServer: !process.env.CI && !cadBenchmark,
   },
 });

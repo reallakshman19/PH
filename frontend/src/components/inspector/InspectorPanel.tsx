@@ -123,7 +123,7 @@ export const InspectorPanel: React.FC = () => {
     { id: 'style', icon: Palette, label: 'Style' },
     { id: 'history', icon: Info, label: 'Metadata' },
     { id: 'review', icon: MessageSquare, label: 'Review' },
-    { id: 'takeoff', icon: Calculator, label: 'Takeoff & 3D' },
+    { id: 'takeoff', icon: Calculator, label: 'Takeoff' },
     { id: 'redaction', icon: ShieldAlert, label: 'Redaction' },
     { id: 'compliance', icon: ShieldCheck, label: 'PDF/A & Compliance' },
   ] as const;
@@ -153,7 +153,7 @@ export const InspectorPanel: React.FC = () => {
           : inspectorTab === 'text'
           ? 'Current page PDF text'
           : inspectorTab === 'takeoff'
-            ? 'Bill of Materials & Quantity Takeoff (3D Canvas)'
+            ? 'Bill of Materials & Quantity Takeoff'
             : inspectorTab === 'redaction'
               ? 'Secure Content Redaction'
               : inspectorTab === 'compliance'

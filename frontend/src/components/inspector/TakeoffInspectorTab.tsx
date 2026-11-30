@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { useSessionStore } from '@/core/session/store';
@@ -13,6 +13,7 @@ import {
   computeTakeoffSummary,
   generateTakeoffCsv,
 } from '@/core/annotations/takeoffExport';
+import { DEFAULT_SCALE_CALIBRATION } from '@/core/annotations/calibration';
 import {
   serializeXmlBuilderTablesToTsv,
   createXmlBuilderLaunchUrl,
@@ -28,7 +29,6 @@ import {
   TableProperties,
   ExternalLink,
   FileCode,
-  Rotate3d,
   ScanLine,
   Crop,
   Layers,
@@ -37,8 +37,6 @@ import {
   Wand2,
 } from 'lucide-react';
 import { ScaleCalibrationDialog } from '@/components/dialogs/ScaleCalibrationDialog';
-import { Piping3DViewer } from './Piping3DViewer';
-import { Cad3DInspectorSection } from './Cad3DInspectorSection';
 import type { PipelineRoutingMode } from '@/core/pipeline-geometry/types';
 import type { TableKind } from '@/core/pipeline-geometry/table-store/types';
 
@@ -112,23 +110,15 @@ export const TakeoffInspectorTab: React.FC = () => {
       setSelectedNode: state.setSelectedNodeNumber,
     })),
   );
-  const [show3DViewer] = useState<boolean>(true);
-
   const currentPage = useSessionStore((state) => state.viewState.currentPage);
   const totalPages = useSessionStore((state) => state.pageCount || 1);
 
-  const { workspaceViewMode, setWorkspaceViewMode, setActiveTool } = useEditorStore(
-    useShallow((state) => ({
-      workspaceViewMode: state.workspaceViewMode ?? '2d',
-      setWorkspaceViewMode: state.setWorkspaceViewMode,
-      setActiveTool: state.setActiveTool,
-    })),
-  );
+  const setActiveTool = useEditorStore((state) => state.setActiveTool);
   const setCalloutActiveTool = useCalloutStore((state) => state.setActiveTool);
 
   const {
     annotations,
-    getPageCalibration,
+    pageCalibrations,
     setPageCalibration,
     setAllPagesCalibration,
     addAnnotation,
@@ -137,7 +127,7 @@ export const TakeoffInspectorTab: React.FC = () => {
   } = useAnnotationStore(
     useShallow((state) => ({
       annotations: state.annotations,
-      getPageCalibration: state.getPageCalibration,
+      pageCalibrations: state.pageCalibrations,
       setPageCalibration: state.setPageCalibration,
       setAllPagesCalibration: state.setAllPagesCalibration,
       addAnnotation: state.addAnnotation,
@@ -146,6 +136,10 @@ export const TakeoffInspectorTab: React.FC = () => {
     })),
   );
 
+  const getPageCalibration = useCallback(
+    (page: number) => pageCalibrations[page] ?? DEFAULT_SCALE_CALIBRATION,
+    [pageCalibrations],
+  );
   const currentCalibration = getPageCalibration(currentPage);
 
   const filteredAnnotations = useMemo(() => {
@@ -821,54 +815,10 @@ export const TakeoffInspectorTab: React.FC = () => {
               XML Builder & CAESAR II
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="takeoff-open-3d-tab-btn"
-              onClick={() => setWorkspaceViewMode(workspaceViewMode === '3d' ? '2d' : '3d')}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                workspaceViewMode === '3d'
-                  ? 'bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-700 shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 hover:text-slate-900 border border-slate-200 dark:border-slate-700'
-              }`}
-              title={workspaceViewMode === '3d' ? 'Switch back to 2D Document Canvas' : 'Open in 3D Canvas Tab'}
-            >
-              <Rotate3d className="w-3 h-3" />
-              <span>{workspaceViewMode === '3d' ? '3D Tab Active' : 'Open in Tab'}</span>
-            </button>
-            <span className="text-[10px] text-purple-600 dark:text-purple-400 font-mono font-semibold">
-              5-Table Model
-            </span>
-          </div>
+          <span className="text-[10px] font-mono font-semibold text-purple-600 dark:text-purple-400">
+            5-Table Model
+          </span>
         </div>
-
-        {/* 3D Tab Active Banner or Side Panel Viewer */}
-        {workspaceViewMode === '3d' ? (
-          <div
-            data-testid="takeoff-3d-active-banner"
-            className="flex items-center justify-between p-2 rounded-lg bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs text-purple-700 dark:text-purple-300"
-          >
-            <div className="flex items-center gap-1.5 font-medium">
-              <Rotate3d className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-              <span>Viewing in Main 3D Canvas Tab</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setWorkspaceViewMode('2d')}
-              className="text-[11px] underline hover:text-purple-900 dark:hover:text-purple-100 font-medium"
-            >
-              Return to 2D
-            </button>
-          </div>
-        ) : (
-          show3DViewer && (
-            <Piping3DViewer
-              model={fullModel}
-              selectedNode={selectedNode}
-              onSelectNode={setSelectedNode}
-            />
-          )
-        )}
 
         {/* Branch, Elevation & 3D Routing Mode inputs */}
         <div className="grid grid-cols-3 gap-2 text-xs">
@@ -959,11 +909,6 @@ export const TakeoffInspectorTab: React.FC = () => {
           <ExternalLink className="w-3.5 h-3.5" />
           <span>Open in XML Builder (Web App)</span>
         </Button>
-      </div>
-
-      {/* Phase P 3D Extrusion & Modeling Controls */}
-      <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-        <Cad3DInspectorSection />
       </div>
 
       {showCalibrationDialog && (
