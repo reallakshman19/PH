@@ -6,6 +6,7 @@ const startedAt = new Date().toISOString();
 
 const requiredFiles = [
   'src/core/writer-v2/writerDocumentMode.ts',
+  'src/core/writer-v2/blankWriterPageSetup.ts',
   'src/core/writer-v2/writerBlankDocumentLayout.ts',
   'src/core/writer-v2/writerDocumentTitle.ts',
   'src/core/writer-v2/writerImageAsset.ts',
@@ -15,7 +16,7 @@ const requiredFiles = [
   'src/core/writer-v2/export/exportLiveBlankWriterDocx.ts',
   'src/components/writer-v2/WriterBlankDocumentCanvas.tsx',
   'src/components/writer-v2/WriterBlankPageCanvas.tsx',
-  'src/components/writer-v2/BlankDocumentCreateDialog.tsx',
+  'src/components/dialogs/NewBlankDocumentDialog.tsx',
   'src/components/writer-v2/BlankDocumentPageSetupDialog.tsx',
   'src/components/writer-v2/BlankDocumentRenameDialog.tsx',
   'src/components/writer-v2/WriterBlankImageInsertButton.tsx',
@@ -68,6 +69,7 @@ const testGroups = [
     files: [
       'src/components/writer-v2/__tests__/WriterBlankPageCanvas.test.tsx',
       'src/components/writer-v2/__tests__/BlankDocumentCreateDialog.test.tsx',
+      'src/components/writer-v2/__tests__/BlankDocumentCreateDialog.templates.test.tsx',
       'src/components/writer-v2/__tests__/BlankDocumentPageSetupDialog.test.tsx',
       'src/components/writer-v2/__tests__/WriterBlankDocumentPageSetupFlow.test.tsx',
       'src/components/writer-v2/__tests__/BlankDocumentRenameDialog.test.tsx',
