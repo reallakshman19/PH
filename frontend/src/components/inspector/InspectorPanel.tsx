@@ -12,6 +12,7 @@ import {
   isImportedBoxArtworkReadOnly,
   isImportedStampArtworkReadOnly,
   isNativeRichTextReadOnly,
+  isNativeRichCallout,
 } from '@/core/annotations/nativeInteropFidelity';
 import { ANNOTATION_TYPES } from '@/core/annotations/annotationTypes';
 import { Settings, Palette, Info, ChevronRight, ChevronLeft, ChevronDown, MessageSquare, FileText, Minus, X, Calculator, ShieldAlert, ShieldCheck, Plus, Trash2 } from 'lucide-react';
@@ -545,9 +546,20 @@ const PropertiesTab: React.FC<{
       </TwoColumnRow>
 
       <TwoColumnRow>
-        <LabeledNumberInput label="Width" value={annotation.rect.width} onChange={(v) => updateRect('width', v)} />
-        <LabeledNumberInput label="Height" value={annotation.rect.height} onChange={(v) => updateRect('height', v)} />
+        <LabeledNumberInput label="Width" value={annotation.rect.width} disabled={annotation.data.nativeCalloutResizeReadOnly} onChange={(v) => updateRect('width', v)} />
+        <LabeledNumberInput label="Height" value={annotation.rect.height} disabled={annotation.data.nativeCalloutResizeReadOnly} onChange={(v) => updateRect('height', v)} />
       </TwoColumnRow>
+
+      {annotation.type === 'callout' && annotation.data.nativeCalloutLeaderReadOnly && (
+        <p className="text-xs text-amber-700 dark:text-amber-300">
+          The arrow and bend are locked because they are part of this callout’s original drawing.
+        </p>
+      )}
+      {annotation.type === 'callout' && annotation.data.nativeCalloutResizeReadOnly && (
+        <p className="text-xs text-amber-700 dark:text-amber-300">
+          This callout’s artwork requires its original text box size.
+        </p>
+      )}
 
       {annotation.type === 'stamp' ? <LabeledNumberInput
         label="Rotation"
@@ -1029,7 +1041,7 @@ const StyleTab: React.FC<{
         )
       )}
 
-      {isCallout && (
+      {isCallout && !isNativeRichCallout(annotation) && (
         <>
           <Section title="CAD Landing Shelf">
             <div className="space-y-3">

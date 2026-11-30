@@ -639,6 +639,33 @@ describe('PageSurface gesture consistency', () => {
     ]);
   });
 
+  it('moves an imported elbow freely while keeping the arrow and the original box attachment fixed', async () => {
+    const props = makeProps(makeDoc(makePage(0)));
+    const rect = { x: 150, y: 75, width: 60, height: 20 };
+    const callout = {
+      id: 'imported-leader', type: 'callout' as const, pageNumber: 1, rect,
+      data: {
+        text: 'note', nativeSourceRef: '8 0 R', nativeAppearanceBodyRect: rect,
+        nativeCalloutAttachment: { x: 150, y: 81 }, leaderStyle: 'elbow' as const,
+        anchor: { x: 30, y: 28 }, knee: { x: 85, y: 81 },
+        leaders: [{ id: 'primary', anchor: { x: 35, y: 28 }, knee: { x: 90, y: 85 } }],
+      },
+      createdAt: 1, updatedAt: 1,
+    };
+    const view = render(<PageSurface {...props} pageAnnotations={[callout]} selectedAnnotationIds={[callout.id]} />);
+    await act(async () => {});
+    const handle = screen.getByTestId('callout-knee-handle');
+    expect(handle).toHaveAttribute('cx', '85');
+    expect(handle).toHaveAttribute('cy', '81');
+    fireEvent.pointerDown(handle, { clientX: 85, clientY: 81 });
+    fireEvent.pointerMove(window, { clientX: 92, clientY: 87, buttons: 1 });
+    expect(view.container.querySelector('polyline[stroke="transparent"]')).toHaveAttribute('points', '150,81 92,87 30,28');
+    fireEvent.pointerUp(window, { clientX: 92, clientY: 87 });
+    expect(props.onCommitAnnotation).toHaveBeenCalledWith(callout.id, {
+      data: expect.objectContaining({ knee: { x: 92, y: 87 }, anchor: { x: 30, y: 28 } }),
+    });
+  });
+
   it('moves whole callout including anchor when dragging callout leader line', async () => {
     const doc = makeDoc(makePage(0));
     const props = makeProps(doc);

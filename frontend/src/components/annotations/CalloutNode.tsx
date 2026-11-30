@@ -1,6 +1,6 @@
 import React from 'react';
 import type { AnnotationNodeProps, CalloutLeaderBranch, Point2D } from '../../core/annotations/types';
-import { computeMultiCalloutPaths, computeCadCalloutGeometry } from '../../core/annotations/callout-geometry';
+import { calloutAttachmentForBody, computeMultiCalloutPaths, computeCadCalloutGeometry, primaryCalloutLeader } from '../../core/annotations/callout-geometry';
 import { SelectionHandles } from './shared/SelectionHandles';
 import { FreeTextPreview } from './shared/FreeTextPreview';
 import { InlineTextEditor } from './shared/InlineTextEditor';
@@ -9,7 +9,7 @@ interface CalloutExtras {
   anchorPoint?: Point2D | null;
   kneePoint?: Point2D | null;
   onAnchorDragStart?: (e: React.PointerEvent<SVGElement>) => void;
-  onKneeDragStart?: (e: React.PointerEvent<SVGElement>) => void;
+  onKneeDragStart?: (e: React.PointerEvent<SVGElement>, knee: Point2D) => void;
   onLeaderAnchorDragStart?: (leaderId: string, e: React.PointerEvent<SVGElement>) => void;
   onLeaderKneeDragStart?: (leaderId: string, e: React.PointerEvent<SVGElement>) => void;
 }
@@ -41,16 +41,11 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
   const isTransparentBg = annotation.data?.backgroundColor === 'transparent';
   const fillColor = isTransparentBg ? 'transparent' : (annotation.data?.backgroundColor ?? '#ffffff');
   const borderWidth = typeof annotation.data?.borderWidth === 'number' ? annotation.data.borderWidth : 1.5;
-  const effectiveAnchor = anchorPoint !== undefined ? anchorPoint : (annotation.data?.anchor as Point2D | undefined);
-  const effectiveKnee = kneePoint !== undefined ? kneePoint : (annotation.data?.knee as Point2D | undefined);
-  const leaderStyle = annotation.data?.leaderStyle
-    ? (annotation.data.leaderStyle === 'straight' ? 'straight' : 'elbow')
-    : 'elbow';
-  const arrowHead = annotation.data?.arrowHead === 'filled'
-    ? 'filled'
-    : annotation.data?.arrowHead === 'none'
-      ? 'none'
-      : 'open';
+  const primary = primaryCalloutLeader(annotation.data);
+  const effectiveAnchor = anchorPoint !== undefined ? anchorPoint : primary?.anchor;
+  const effectiveKnee = kneePoint !== undefined ? kneePoint : primary?.knee;
+  const leaderStyle = effectiveKnee ? 'elbow' : primary?.leaderStyle;
+  const arrowHead = primary?.arrowHead ?? 'open';
   const sourcePageRotation = annotation.data.nativeCopySource
     ? (annotation.data.nativeAppearancePageRotation ?? pageRotation) : pageRotation;
   const contentRotation = sourcePageRotation + (annotation.data.nativeOrientationAdjustment ?? 0);
@@ -65,17 +60,10 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
     height: bodyHeight,
   };
 
-  const rawLeaders: CalloutLeaderBranch[] = (annotation.data?.leaders && annotation.data.leaders.length > 0)
-    ? annotation.data.leaders
-    : effectiveAnchor
-      ? [{
-          id: 'primary',
-          anchor: effectiveAnchor,
-          knee: effectiveKnee,
-          leaderStyle,
-          arrowHead: (arrowHead as CalloutLeaderBranch['arrowHead']),
-        }]
-      : [];
+  const rawLeaders: CalloutLeaderBranch[] = effectiveAnchor ? [
+    { id: primary?.id ?? 'primary', anchor: effectiveAnchor, knee: effectiveKnee, leaderStyle, arrowHead },
+    ...(annotation.data.leaders?.slice(1) ?? []),
+  ] : [];
 
   const scaledLeaders = rawLeaders.map((branch) => ({
     ...branch,
@@ -92,12 +80,15 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
     ? computeCadCalloutGeometry(visualBox, scaledLeaders, {
         shelfStyle,
         shelfLength,
-        arrowHead: arrowHead as CalloutLeaderBranch['arrowHead'],
+        arrowHead,
         leaderStyle,
       })
     : null;
 
-  const paths = cadGeom ? cadGeom.leaders : computeMultiCalloutPaths(scaledLeaders, visualBox);
+  const attachment = calloutAttachmentForBody(annotation.data, annotation.rect);
+  const paths = cadGeom ? cadGeom.leaders : computeMultiCalloutPaths(
+    scaledLeaders, visualBox, attachment && { x: attachment.x * scale, y: attachment.y * scale },
+  );
   const strokeWidth = Math.max(borderWidth * scale, 1);
 
   return (
@@ -114,7 +105,12 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
           className="absolute inset-0 w-full h-full pointer-events-none"
           width="100%"
           height="100%"
-          style={{ overflow: 'visible' }}
+          style={{
+            overflow: 'visible',
+            zIndex: isSelected && !isEditing ? 1 : undefined,
+            transform: annotation.data.rotation ? `rotate(${annotation.data.rotation}deg)` : undefined,
+            transformOrigin: `${rect.x + rect.width / 2}px ${rect.y + rect.height / 2}px`,
+          }}
         >
           {cadGeom && cadGeom.shelf.length > 0 && (
             <line
@@ -129,7 +125,13 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
               style={{ pointerEvents: 'none' }}
             />
           )}
-          {paths.map((p) => {
+          {paths.map((p, index) => {
+            const canDragAnchor = Boolean(onLeaderAnchorDragStart || (index === 0 && onAnchorDragStart));
+            const canDragKnee = Boolean(onLeaderKneeDragStart || (index === 0 && onKneeDragStart));
+            const kneeHandle = p.kneePoint ?? (isSelected && index === 0 && p.points.length >= 2 ? {
+              x: (p.points[p.points.length - 2].x + p.anchorPoint.x) / 2,
+              y: (p.points[p.points.length - 2].y + p.anchorPoint.y) / 2,
+            } : null);
             return (
               <React.Fragment key={p.id}>
                 {/* Wide transparent hit target for leader line click & drag */}
@@ -164,11 +166,11 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
                     strokeWidth={strokeWidth}
                     styleType={p.arrowHead}
                     scale={scale}
-                    cursor={onAnchorDragStart ? 'crosshair' : (isSelected ? 'move' : 'pointer')}
+                    cursor={canDragAnchor ? 'crosshair' : (isSelected ? 'move' : 'pointer')}
                     onPointerDown={(e) => {
                       if (onLeaderAnchorDragStart) {
                         onLeaderAnchorDragStart(p.id, e);
-                      } else if (onAnchorDragStart) {
+                      } else if (index === 0 && onAnchorDragStart) {
                         onAnchorDragStart(e);
                       } else {
                         onSelect(e as unknown as React.PointerEvent<HTMLDivElement>);
@@ -177,7 +179,7 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
                     }}
                   />
                 )}
-                {(onAnchorDragStart || onLeaderAnchorDragStart) && (
+                {canDragAnchor && (
                   <circle
                     cx={p.anchorPoint.x}
                     cy={p.anchorPoint.y}
@@ -196,10 +198,10 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
                     }}
                   />
                 )}
-                {(onKneeDragStart || onLeaderKneeDragStart) && p.kneePoint && (
+                {canDragKnee && kneeHandle && (
                   <circle
-                    cx={p.kneePoint.x}
-                    cy={p.kneePoint.y}
+                    cx={kneeHandle.x}
+                    cy={kneeHandle.y}
                     r={Math.max(5 * scale, 3)}
                     fill="#3b82f6"
                     stroke="#ffffff"
@@ -212,7 +214,7 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
                       if (onLeaderKneeDragStart) {
                         onLeaderKneeDragStart(p.id, e);
                       } else if (onKneeDragStart) {
-                        onKneeDragStart(e);
+                        onKneeDragStart(e, { x: kneeHandle.x / scale, y: kneeHandle.y / scale });
                       }
                     }}
                   />
@@ -284,7 +286,7 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
             styleKey={`${bodyWidth}/${bodyHeight}/${scale}/${annotation.data?.fontSize}/${annotation.data?.fontWeight}/${annotation.data?.fontStyle}`}
           />
         )}
-        {isSelected && !isEditing && (
+        {isSelected && !isEditing && !annotation.data.nativeCalloutResizeReadOnly && (
           <SelectionHandles rect={visualBox} onTransformStart={onTransformStart} />
         )}
       </div>

@@ -1,6 +1,6 @@
 import React from 'react';
 import type { AnnotationNodeProps, Point2D, Rect } from '@/core/annotations/types';
-import { computeCalloutPath, computeCadCalloutGeometry } from '@/core/annotations/callout-geometry';
+import { calloutAttachmentForBody, computeCalloutPath, computeCadCalloutGeometry } from '@/core/annotations/callout-geometry';
 import { SelectionHandles } from './shared/SelectionHandles';
 import { InlineTextEditor } from './shared/InlineTextEditor';
 
@@ -8,7 +8,7 @@ type Props = AnnotationNodeProps & {
   anchorPoint?: Point2D | null;
   kneePoint?: Point2D | null;
   onAnchorDragStart?: (event: React.PointerEvent<SVGCircleElement>) => void;
-  onKneeDragStart?: (event: React.PointerEvent<SVGElement | SVGCircleElement>) => void;
+  onKneeDragStart?: (event: React.PointerEvent<SVGElement>, knee: Point2D) => void;
 };
 
 /**
@@ -65,6 +65,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
     : rect;
   const anchor = anchorPoint !== undefined ? anchorPoint : annotation.data.anchor;
   const knee = kneePoint !== undefined ? kneePoint : annotation.data.knee;
+  const attachment = calloutAttachmentForBody(annotation.data, annotation.rect);
   const shelfStyle = annotation.data?.shelfStyle;
   const cadGeom = (annotation.type === 'callout' && anchor && shelfStyle && shelfStyle !== 'none')
     ? computeCadCalloutGeometry(
@@ -93,10 +94,15 @@ export const NativeAppearanceNode: React.FC<Props> = ({
             leaderStyle: annotation.data.leaderStyle === 'straight'
               ? 'straight' : annotation.data.leaderStyle === 'elbow' || knee ? 'elbow' : 'straight',
             kneePoint: knee ? { x: knee.x * scale, y: knee.y * scale } : null,
+            attachmentPoint: attachment && { x: attachment.x * scale, y: attachment.y * scale },
           },
         )
       : null);
   const shelf = cadGeom?.shelf ?? null;
+  const kneeHandle = line?.kneePoint ?? (line && line.points.length >= 2 ? {
+    x: (line.points[line.points.length - 2].x + line.anchorPoint.x) / 2,
+    y: (line.points[line.points.length - 2].y + line.anchorPoint.y) / 2,
+  } : null);
 
   return (
     <div
@@ -149,6 +155,9 @@ export const NativeAppearanceNode: React.FC<Props> = ({
             height: appearance.height,
             overflow: 'visible',
             pointerEvents: 'none',
+            zIndex: isSelected ? 1 : undefined,
+            transform: annotation.data.rotation ? `rotate(${annotation.data.rotation}deg)` : undefined,
+            transformOrigin: `${rect.x + rect.width / 2 - appearance.x}px ${rect.y + rect.height / 2 - appearance.y}px`,
           }}
           width={appearance.width}
           height={appearance.height}
@@ -178,27 +187,28 @@ export const NativeAppearanceNode: React.FC<Props> = ({
               onTransformStart(event as unknown as React.PointerEvent<HTMLDivElement>, 'move-all');
             }}
           />
-          {isSelected && anchorPoint && onAnchorDragStart && (
+          {isSelected && !isLocked && anchor && onAnchorDragStart && (
             <circle
               cx={line.anchorPoint.x - appearance.x}
               cy={line.anchorPoint.y - appearance.y}
               r={Math.max(5, 3 * scale)}
               fill="#2563eb"
+              data-testid="callout-anchor-handle"
               style={{ pointerEvents: 'all', cursor: 'crosshair', touchAction: 'none' }}
               onPointerDown={onAnchorDragStart}
             />
           )}
-          {isSelected && line.kneePoint && onKneeDragStart && (
+          {isSelected && !isLocked && kneeHandle && onKneeDragStart && (
             <circle
-              cx={line.kneePoint.x - appearance.x}
-              cy={line.kneePoint.y - appearance.y}
+              cx={kneeHandle.x - appearance.x}
+              cy={kneeHandle.y - appearance.y}
               r={Math.max(5, 3 * scale)}
               fill="#3b82f6"
               stroke="#ffffff"
               strokeWidth={Math.max(1.5 * scale, 1)}
-              data-testid="native-callout-knee-handle"
+              data-testid="callout-knee-handle"
               style={{ pointerEvents: 'all', cursor: 'move', touchAction: 'none' }}
-              onPointerDown={onKneeDragStart}
+              onPointerDown={(event) => onKneeDragStart(event, { x: kneeHandle.x / scale, y: kneeHandle.y / scale })}
             />
           )}
         </svg>
@@ -272,7 +282,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
             onCancel={() => onCommitEdit?.(editingValue ?? '')}
           />
         )}
-        {isSelected && !isLocked && !isEditing && (
+        {isSelected && !isLocked && !isEditing && !annotation.data.nativeCalloutResizeReadOnly && (
           <SelectionHandles rect={rect} onTransformStart={onTransformStart} />
         )}
       </div>

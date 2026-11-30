@@ -7,6 +7,7 @@ import { useToastStore } from '@/core/toast/store';
 import { debug as logDebug, error as logError, warn as logWarn } from '@/core/logger/service';
 import { summarizeNativeAnnotationCoverage } from '@/core/pdf-annotations/nativeCoverageAudit';
 import { verifiedNativeWriteEvidence } from '@/core/annotations/nativeWriteEvidence';
+import { restoreNativeCalloutDecoration } from '@/core/annotations/nativeInteropFidelity';
 import {
   authorizedEditFields,
   nativeEditableFields,
@@ -233,11 +234,16 @@ export function useAnnotationPersistence({
         // A copied overlay can reference its original source without
         // representing that native object on the source page.
         if (source && !origin) matchedSourceKeys.add(nativeSourceKey(source));
-        const data = { ...item.data };
+        const data = source && !origin
+          ? { ...restoreNativeCalloutDecoration(item.data, source) }
+          : { ...item.data };
         delete data.nativeSourceRef;
         delete data.nativeAppearanceRef;
         delete data.nativeAppearanceRect;
         delete data.nativeAppearanceBodyRect;
+        delete data.nativeCalloutAttachment;
+        delete data.nativeCalloutLeaderReadOnly;
+        delete data.nativeCalloutResizeReadOnly;
         delete data.nativeAppearanceImported;
         delete data.nativeAppearanceRotation;
         delete data.nativeAppearancePageRotation;
@@ -334,6 +340,9 @@ export function useAnnotationPersistence({
           if (source.data.nativeAppearanceRef) data.nativeAppearanceRef = source.data.nativeAppearanceRef;
           if (source.data.nativeAppearanceRect) data.nativeAppearanceRect = source.data.nativeAppearanceRect;
           if (source.data.nativeAppearanceBodyRect) data.nativeAppearanceBodyRect = source.data.nativeAppearanceBodyRect;
+          if (!origin && source.data.nativeCalloutAttachment) data.nativeCalloutAttachment = source.data.nativeCalloutAttachment;
+          if (!origin && source.data.nativeCalloutLeaderReadOnly) data.nativeCalloutLeaderReadOnly = true;
+          if (!origin && source.data.nativeCalloutResizeReadOnly) data.nativeCalloutResizeReadOnly = true;
           if (source.data.nativeAppearanceImported) data.nativeAppearanceImported = true;
           // A legacy sidecar can contain edits but no explicit AP dirty marker.
           // Do not show the stale source artwork over an edited text/shape.

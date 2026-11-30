@@ -81,6 +81,69 @@ describe('native imported rich text source-only editing', () => {
     }
   });
 
+  it('saves a new callout alongside recovered markup with stale shelf and leader data', async () => {
+    const bytes = await richSource('callout', { includeIntent: false });
+    const [source] = (await readNativePdfAnnotations(bytes)).annotations;
+    const recovered = {
+      ...source,
+      data: {
+        ...source.data,
+        shelfStyle: 'midpoint' as const,
+        shelfLength: 64,
+        leaders: [{ id: 'stale', anchor: { x: 8, y: 9 } }],
+      },
+    };
+    const created = {
+      ...source, id: 'new-callout', rect: { x: 112, y: 90, width: 120, height: 45 },
+      data: { text: 'New callout', anchor: { x: 40, y: 140 }, shelfLength: 12 },
+    };
+    const output = await writeNativePdfAnnotations(bytes, [recovered, created], {
+      replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: {
+        sourceRevision: await FileAdapter.hashBytes(bytes), sourcePageIds: ['page-1'], tombstones: [],
+      },
+    });
+    const original = await PDFDocument.load(bytes);
+    const saved = await PDFDocument.load(output.bytes);
+    const root = original.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    const annots = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
+    expect(annots.size()).toBe(2);
+    const restored = annots.lookup(0, PDFDict);
+    for (const field of ['Rect', 'RD', 'CL', 'RC', 'AP', 'IT', 'PDFHubShelfLength', 'PDFHubLeaders']) {
+      expect(restored.get(PDFName.of(field))?.toString()).toBe(root.get(PDFName.of(field))?.toString());
+    }
+    const [reopened, newCallout] = (await readNativePdfAnnotations(output.bytes)).annotations;
+    expect(reopened.data.leaders).toEqual(source.data.leaders);
+    expect(reopened.data.shelfLength).toBeUndefined();
+    expect(newCallout.data.text).toBe('New callout');
+  });
+
+  it('saves an authorized width-only resize of a rich callout with a body-only appearance', async () => {
+    const bytes = await richSource();
+    const [source] = (await readNativePdfAnnotations(bytes)).annotations;
+    expect(source.data.nativeCalloutResizeReadOnly).toBeUndefined();
+    const resized = { ...source, rect: { ...source.rect, width: source.rect.width + 12 } };
+    const authorization = {
+      sourceRevision: await FileAdapter.hashBytes(bytes), sourcePageIds: ['page-1'], tombstones: [],
+    };
+    await expect(writeNativePdfAnnotations(bytes, [resized], {
+      replaceManagedAnnotations: true, nativeDeletionAuthorization: authorization,
+    })).rejects.toThrow(/without issued user history for: rect/);
+    const output = await writeNativePdfAnnotations(bytes, [resized], {
+      replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: {
+        ...authorization,
+        verifiedEditFields: [{ pageNumber: 1, sourceRef: source.data.nativeSourceRef!, field: 'rect', value: resized.rect }],
+      },
+    });
+    const [reopened] = (await readNativePdfAnnotations(output.bytes)).annotations;
+    expect(reopened.rect).toEqual(resized.rect);
+    expect(reopened.data.text).toBe(source.data.text);
+    expect(reopened.data.anchor).toEqual(source.data.anchor);
+    expect(reopened.data.nativeCalloutAttachment).toEqual(source.data.nativeCalloutAttachment);
+    expect(reopened.data.nativeCalloutResizeReadOnly).toBeUndefined();
+  });
+
   it.each(['textbox', 'callout'] as const)('preserves the original appearance of an untouched rich %s with inferred display colors', async (type) => {
     const bytes = await richSource(type);
     const annotations = (await readNativePdfAnnotations(bytes)).annotations;

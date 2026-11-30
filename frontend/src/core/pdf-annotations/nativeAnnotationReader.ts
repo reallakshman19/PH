@@ -4,6 +4,7 @@ import { isAnnotationType } from '@/core/annotations/annotationTypes';
 import type { ReviewMetadata, ReviewReply, ReviewStatus } from '@/core/review/types';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { calloutBodyRect } from './freeTextGeometry';
+import { nativeCalloutEditSupport } from './nativeCalloutLeaderAppearance';
 import { fingerprintStampAppearance, verifyStampAppearanceFingerprint, verifyStampRotationFingerprint } from './nativeStampProvenance';
 import { BOX_GENERATED_AP_ORIENTATION_KEY, verifyGeneratedBoxAppearanceFingerprint } from './nativeBoxShapeProvenance';
 import { fingerprintNativeCloudRotation, supportsNativeCloudRotation } from './nativeCloudRotation';
@@ -160,6 +161,15 @@ export async function readNativePdfAnnotations(
       }
 
       if (record.refKey) parsed.data.nativeSourceRef = record.refKey;
+      if (parsed.type === 'callout') {
+        const support = nativeCalloutEditSupport(record.dict, lib);
+        parsed.data.nativeCalloutLeaderReadOnly = !record.refKey || !support.leader;
+        delete parsed.data.nativeCalloutResizeReadOnly;
+        if (parsed.data.nativeInterop?.richText && (!record.refKey || !support.resize || (parsed.data.leaders?.length ?? 1) > 1)) {
+          parsed.data.nativeCalloutResizeReadOnly = true;
+        }
+        if (parsed.data.nativeCalloutAttachment) parsed.data.nativeAppearanceBodyRect = { ...parsed.rect };
+      }
       if (parsed.type === 'textbox' || parsed.type === 'callout') {
         parsed.data.nativeAppearancePageRotation = page.getRotation().angle;
       }
@@ -850,9 +860,12 @@ function nativeData(
 
   if (type === 'callout') {
     const callout = readNumberArray(dict, 'PDFHubBaseCL', lib) ?? readNumberArray(dict, 'CL', lib);
-    if (callout && callout.length >= 4) {
+    if (callout && (callout.length === 4 || callout.length === 6)) {
       data.anchor = markupSpace ? pdfPointToView(callout[0], callout[1], markupSpace) : { x: callout[0], y: pageHeight - callout[1] };
-      if (callout.length >= 6) {
+      const end = callout.length - 2;
+      data.nativeCalloutAttachment = markupSpace ? pdfPointToView(callout[end], callout[end + 1], markupSpace)
+        : { x: callout[end], y: pageHeight - callout[end + 1] };
+      if (callout.length === 6) {
         data.knee = markupSpace ? pdfPointToView(callout[2], callout[3], markupSpace) : { x: callout[2], y: pageHeight - callout[3] };
         data.leaderStyle = 'elbow';
       } else {

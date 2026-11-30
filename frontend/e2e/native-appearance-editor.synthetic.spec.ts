@@ -1,10 +1,10 @@
-import { expect, test, type Page } from '@playwright/test';
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFString } from 'pdf-lib';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFString } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 test.use({ viewport: { width: 1440, height: 900 }, trace: 'off', screenshot: 'off', video: 'off' });
 
-async function source() {
+async function source(withLeader = false) {
   const pdf = await PDFDocument.create();
   const sheet = pdf.addPage([612, 792]);
   // Editable foreign FreeText contains both its original vector graphics
@@ -14,15 +14,20 @@ async function source() {
     Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica',
   }));
   const appearance = pdf.context.register(pdf.context.flateStream(
-    'q 0 0.7 0 rg 0 0 150 40 re f Q q BT /F1 9 Tf 4 4 Td (Imported rich callout) Tj ET Q',
-    { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 150, 40],
+    withLeader
+      ? 'q 1 0 0 RG 10 10 m 65 45 l 100 45 l S 16 15 m 10 10 l 18 11 l S Q q 0 0.7 0 rg 100 25 120 40 re f BT /F1 9 Tf 104 40 Td (Imported rich callout) Tj ET Q'
+      : 'q 0 0.7 0 rg 0 0 150 40 re f Q q BT /F1 9 Tf 4 4 Td (Imported rich callout) Tj ET Q',
+    { Type: 'XObject', Subtype: 'Form', BBox: withLeader ? [0, 0, 220, 70] : [0, 0, 150, 40],
       Resources: { Font: { F1: font } } },
   ));
   const callout = pdf.context.register(pdf.context.obj({
     Type: 'Annot', Subtype: 'FreeText', IT: 'FreeTextCallout',
     NM: PDFString.of('imported-rich-callout'), P: sheet.ref,
-    Rect: [60, 520, 210, 560], RD: [30, 0, 0, 0],
-    CL: [60, 540, 90, 540], Contents: PDFString.of('Imported rich callout'),
+    Rect: withLeader ? [120, 450, 340, 520] : [60, 520, 210, 560],
+    RD: withLeader ? [100, 5, 0, 25] : [30, 0, 0, 0],
+    CL: withLeader ? [130, 460, 185, 495, 220, 495] : [60, 540, 90, 540],
+    ...(withLeader ? { LE: 'OpenArrow' } : {}),
+    Contents: PDFString.of('Imported rich callout'),
     RC: PDFString.of('<body><p>Imported rich callout</p></body>'),
     DA: PDFString.of('/Helv 14 Tf 0 g'), AP: { N: appearance },
   }));
@@ -31,7 +36,7 @@ async function source() {
     P: sheet.ref, Rect: [240, 450, 390, 490],
     L: [240, 470, 390, 470], AP: { N: appearance },
   }));
-  sheet.node.set(PDFName.of('Annots'), pdf.context.obj([callout, line]));
+  sheet.node.set(PDFName.of('Annots'), pdf.context.obj(withLeader ? [callout] : [callout, line]));
   return new Uint8Array(await pdf.save());
 }
 
@@ -59,6 +64,136 @@ async function save(page: Page) {
   await download.delete();
   return new Uint8Array(Buffer.concat(chunks));
 }
+
+async function center(element: Locator) {
+  await expect(element).toBeVisible();
+  const box = await element.boundingBox();
+  if (!box) throw new Error('Missing callout handle bounds');
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+async function recoveredCallout(page: Page) {
+  return page.evaluate(async () => {
+    type SavedCallout = { id: string; data?: { text?: string; knee?: { x: number; y: number } } };
+    const request = indexedDB.open('DocCraftAnnotations');
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const query = db.transaction('annotations', 'readonly').objectStore('annotations').getAll();
+    const rows = await new Promise<Array<{ annotations?: SavedCallout[] }>>((resolve, reject) => {
+      query.onsuccess = () => resolve(query.result);
+      query.onerror = () => reject(query.error);
+    });
+    db.close();
+    return rows.flatMap((row) => row.annotations ?? []).find((item) => item.id === 'imported-rich-callout')?.data;
+  });
+}
+
+test('drags the imported arrow and elbow independently and saves their non-orthogonal coordinates', async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  const bytes = await source(true);
+  await open(page, bytes);
+  const selector = '[data-native-annotation-id="imported-rich-callout"]';
+  const callout = page.locator(selector);
+  await expect(callout.locator('img[data-native-annotation-appearance]')).toBeVisible();
+  const body = callout.locator('[data-native-annotation-hit-target]');
+  await body.click();
+
+  const arrow = callout.getByTestId('callout-anchor-handle');
+  const elbow = callout.getByTestId('callout-knee-handle');
+  const arrowStart = await center(arrow);
+  const elbowStart = await center(elbow);
+  const bodyStart = await body.boundingBox();
+  if (!bodyStart) throw new Error('Missing callout body');
+  const scale = bodyStart.width / 120;
+
+  const drag = async (from: { x: number; y: number }, dx: number, dy: number) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + dx * scale, from.y + dy * scale, { steps: 5 });
+    await page.mouse.up();
+  };
+  await drag(arrowStart, -25, 13);
+  const arrowMoved = await center(arrow);
+  expect(arrowMoved.x).toBeCloseTo(arrowStart.x - 25 * scale, 0);
+  const elbowAfterArrow = await center(elbow);
+  expect(elbowAfterArrow.x).toBeCloseTo(elbowStart.x, 0);
+  expect(elbowAfterArrow.y).toBeCloseTo(elbowStart.y, 0);
+
+  await drag(elbowAfterArrow, 9, -6);
+  const elbowMoved = await center(elbow);
+  expect(elbowMoved.x).toBeCloseTo(elbowStart.x + 9 * scale, 0);
+  expect(elbowMoved.y).toBeCloseTo(elbowStart.y - 6 * scale, 0);
+  const arrowAfterElbow = await center(arrow);
+  expect(arrowAfterElbow.x).toBeCloseTo(arrowMoved.x, 0);
+  expect(arrowAfterElbow.y).toBeCloseTo(arrowMoved.y, 0);
+
+  await expect.poll(async () => (await recoveredCallout(page))?.knee?.x ?? 0, { timeout: 15_000 }).toBeCloseTo(194, 0);
+  await open(page, bytes);
+  await expect(callout.locator('img[data-native-annotation-appearance]')).toHaveCount(0);
+  const output = await save(page);
+  const saved = await PDFDocument.load(output);
+  const annotation = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+  const cl = annotation.lookup(PDFName.of('CL'), PDFArray);
+  [105, 447, 194, 501, 220, 495].forEach((point, index) => expect(cl.lookup(index, PDFNumber).asNumber()).toBeCloseTo(point, 0));
+  expect(annotation.lookup(PDFName.of('RC'), PDFString).decodeText()).toBe('<body><p>Imported rich callout</p></body>');
+
+  const context = await browser.newContext();
+  try {
+    const reopened = await context.newPage();
+    await open(reopened, output);
+    const nativeCallout = reopened.locator(selector);
+    await expect(nativeCallout.locator('img[data-native-annotation-appearance]')).toBeVisible();
+    await nativeCallout.locator('[data-native-annotation-hit-target]').click();
+    await expect(nativeCallout.getByTestId('callout-anchor-handle')).toBeVisible();
+    await expect(nativeCallout.getByTestId('callout-knee-handle')).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test('resizes an imported rich callout in the workspace and saves its original text and leader', async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  await open(page, await source(true));
+  const selector = '[data-native-annotation-id="imported-rich-callout"]';
+  const callout = page.locator(selector);
+  await expect(callout.locator('img[data-native-annotation-appearance]')).toBeVisible();
+  const body = callout.locator('[data-native-annotation-hit-target]');
+  await body.click();
+
+  const box = await body.boundingBox();
+  if (!box) throw new Error('Missing callout body bounds');
+  const scale = box.width / 120;
+  const handle = await center(callout.locator('.cursor-se-resize'));
+  await page.mouse.move(handle.x, handle.y);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 25 * scale, handle.y + 20 * scale, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await body.boundingBox())?.width ?? 0).toBeCloseTo(145 * scale, 0);
+
+  const output = await save(page);
+  const saved = await PDFDocument.load(output);
+  const annotation = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+  const cl = annotation.lookup(PDFName.of('CL'), PDFArray);
+  [130, 460, 185, 495, 220, 485].forEach((point, index) => expect(cl.lookup(index, PDFNumber).asNumber()).toBeCloseTo(point, 0));
+  expect(annotation.lookup(PDFName.of('RC'), PDFString).decodeText()).toBe('<body><p>Imported rich callout</p></body>');
+  expect(annotation.lookup(PDFName.of('AP'), PDFDict).get(PDFName.of('N'))).toBeDefined();
+
+  const context = await browser.newContext();
+  try {
+    const reopened = await context.newPage();
+    await open(reopened, output);
+    const nativeCallout = reopened.locator(selector);
+    await expect(nativeCallout.locator('img[data-native-annotation-appearance]')).toBeVisible();
+    const reopenedBody = nativeCallout.locator('[data-native-annotation-hit-target]');
+    await reopenedBody.click();
+    await expect(nativeCallout.getByTestId('callout-anchor-handle')).toBeVisible();
+    await expect.poll(async () => (await reopenedBody.boundingBox())?.width ?? 0).toBeCloseTo(145 * scale, 0);
+  } finally {
+    await context.close();
+  }
+});
 
 test('source AP callout and line stay visible, selectable and native after save/reopen', async ({ page, browser }) => {
   test.setTimeout(90_000);
@@ -136,24 +271,7 @@ test('editing imported rich FreeText survives refresh, drops stale preview and s
   await expect(callout.locator('img[data-native-annotation-appearance]')).toHaveCount(0);
   // Wait for the actual asynchronous IndexedDB commit. Sleeping and hoping
   // the 400ms debounce completed would make refresh recovery a flaky test.
-  await expect.poll(async () => page.evaluate(async () => {
-    const request = indexedDB.open('DocCraftAnnotations');
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const tx = db.transaction('annotations', 'readonly');
-    const query = tx.objectStore('annotations').getAll();
-    const rows = await new Promise<Array<{
-      annotations?: Array<{ id: string; data?: { text?: string } }>;
-    }>>((resolve, reject) => {
-      query.onsuccess = () => resolve(query.result);
-      query.onerror = () => reject(query.error);
-    });
-    db.close();
-    return rows.some((row) => row.annotations?.some((item) =>
-      item.id === 'imported-rich-callout' && item.data?.text === 'Updated native callout'));
-  }), { timeout: 15_000 }).toBe(true);
+  await expect.poll(async () => (await recoveredCallout(page))?.text, { timeout: 15_000 }).toBe('Updated native callout');
 
   // Reopen the *same source bytes*. Hydration must respect the user's
   // revision-bound edit provenance rather than replacing text from /Contents.

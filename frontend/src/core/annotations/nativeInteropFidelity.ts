@@ -98,10 +98,27 @@ export function hasNativeRichTextSemantics(
   );
 }
 
+export function isNativeRichCallout(annotation: PdfAnnotation): boolean {
+  return annotation.type === 'callout' && Boolean(annotation.data.nativeSourceRef
+    && !annotation.data.nativeCopySource && annotation.data.nativeInterop?.richText);
+}
+
+export function restoreNativeCalloutDecoration(data: AnnotationData, source: PdfAnnotation): AnnotationData {
+  const fields = ['shelfStyle', 'shelfLength', 'leaders'] as const;
+  if (!isNativeRichCallout(source) || fields.every((field) => jsonEquivalent(data[field], source.data[field]))) return data;
+  const restored = { ...data };
+  for (const field of fields) restoreOwnValue(restored, source.data, field);
+  return restored;
+}
+
 export function guardNativeInteropAnnotationPatch(
   annotation: PdfAnnotation,
   patch: Partial<PdfAnnotation>,
 ): Partial<PdfAnnotation> {
+  if (patch.data) {
+    const data = restoreNativeCalloutDecoration(patch.data, annotation);
+    if (data !== patch.data) patch = { ...patch, data };
+  }
   if (patch.data?.nativeInterop?.fidelityClass === 'MUTATED_USER_EDIT') {
     return patch;
   }

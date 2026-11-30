@@ -354,6 +354,30 @@ describe('native PDF annotation source coverage', () => {
     unmount();
   });
 
+  it('restores source callout shelf and branch settings from a legacy snapshot without blocking Save', async () => {
+    const root = native('source-callout', '10 0 R');
+    const a: PdfAnnotation = {
+      ...root, type: 'callout',
+      data: {
+        ...root.data,
+        shelfStyle: 'underline', leaders: [{ id: 'source', anchor: { x: 1, y: 2 } }],
+      },
+    };
+    const recovered: PdfAnnotation = {
+      ...a, data: { ...a.data, shelfStyle: 'midpoint', shelfLength: 72, leaders: [{ id: 'stale', anchor: { x: 95, y: 93 } }] },
+    };
+    mocks.load.mockResolvedValue({ annotations: [recovered], nativeSourceKeys: null });
+    mocks.read.mockResolvedValue({ annotations: [a] });
+    const { unmount } = openHook();
+    await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe(documentKey));
+    const state = useAnnotationStore.getState();
+    expect(state.nativeIntegrity.status).toBe('COMPLETE');
+    expect(state.annotations[0].data.shelfStyle).toBe('underline');
+    expect(state.annotations[0].data.shelfLength).toBeUndefined();
+    expect(state.annotations[0].data.leaders).toEqual(a.data.leaders);
+    unmount();
+  });
+
   it('marks supported parser omissions INCOMPLETE instead of allowing Save', async () => {
     const a = native('a', '10 0 R');
     mocks.load.mockResolvedValue(null);
