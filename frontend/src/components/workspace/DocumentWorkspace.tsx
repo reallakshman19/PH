@@ -31,7 +31,7 @@ import {
 import { TextSelectionActionBubble } from './TextSelectionActionBubble';
 import { useEditorStore } from '@/core/editor/store';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
-import { usePdfStore } from '@/core/session/pdfStore';
+import { usePdfStore, type PdfRenderBasis } from '@/core/session/pdfStore';
 import {
   resolveActivePdfRendererInput,
 } from '@/core/session/activePdfRendererInput';
@@ -343,12 +343,7 @@ export const DocumentWorkspace: React.FC = () => {
   );
 
   const sessionGeneration = getDocumentSessionGeneration();
-  const [loadedPdf, setLoadedPdf] = React.useState<{
-    doc: PDFDocumentProxy;
-    documentKey: string | null;
-    workingBytes: Uint8Array | null;
-    sessionGeneration: number;
-  } | null>(null);
+  const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy }) | null>(null);
   const pdfDoc = loadedPdf?.documentKey === documentKey && loadedPdf.workingBytes === workingBytes
     && loadedPdf.sessionGeneration === sessionGeneration ? loadedPdf.doc : null;
   const [loading, setLoading] = React.useState(false);
@@ -800,8 +795,9 @@ export const DocumentWorkspace: React.FC = () => {
         }
 
         const doc = lease.doc;
-        setLoadedPdf({ doc, documentKey, workingBytes, sessionGeneration });
-        setSharedPdfDoc(doc);
+        const basis = { documentKey, workingBytes, sessionGeneration };
+        setLoadedPdf({ doc, ...basis });
+        setSharedPdfDoc(doc, basis);
       } catch (err) {
         await releaseLease();
         if (!cancelled) {

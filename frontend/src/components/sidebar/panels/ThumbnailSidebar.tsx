@@ -3,7 +3,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Layers, GripVertical, ZoomIn, ZoomOut } from 'lucide-react';
 import { VList, type VListHandle } from 'virtua';
 import { useShallow } from 'zustand/react/shallow';
-import { useSessionStore } from '@/core/session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { usePdfStore } from '@/core/session/pdfStore';
 import { useEditorStore } from '@/core/editor/store';
 import { useAnnotationStore } from '@/core/annotations/store';
@@ -92,7 +92,7 @@ function buildReorderOrder(
 
 
 interface ThumbnailImageProps {
-  doc: PDFDocumentProxy;
+  doc: PDFDocumentProxy | null;
   documentKey: string;
   pageNumber: number;
   currentPage: number;
@@ -111,11 +111,12 @@ const ThumbnailImage: React.FC<ThumbnailImageProps> = ({
     requestKey: string;
     imageUrl: string;
   } | null>(null);
-  const imageUrl = imageState?.requestKey === requestKey
+  const imageUrl = doc && imageState?.requestKey === requestKey
     ? imageState.imageUrl
     : null;
 
   React.useEffect(() => {
+    if (!doc) return;
     const controller = new AbortController();
     let release: (() => void) | null = null;
 
@@ -182,7 +183,13 @@ const ThumbnailSidebar: React.FC = () => {
     setSelectedPages: state.setSelectedPages,
     toggleSelectedPage: state.toggleSelectedPage,
   })));
-  const { pdfDoc } = usePdfStore();
+  const sessionGeneration = getDocumentSessionGeneration();
+  // A PDF revision commits before the matching renderer finishes loading.
+  // Only that renderer may populate the thumbnail cache for the revision.
+  const pdfDoc = usePdfStore(({ pdfDoc, pdfRenderBasis }) => (
+    pdfRenderBasis && pdfRenderBasis.documentKey === documentKey && pdfRenderBasis.workingBytes === workingBytes
+      && pdfRenderBasis.sessionGeneration === sessionGeneration ? pdfDoc : null
+  ));
   const addToast = useToastStore((state) => state.addToast);
   const { setSidebarTab } = useEditorStore(useShallow((state) => ({
     setSidebarTab: state.setSidebarTab,
@@ -203,8 +210,17 @@ const ThumbnailSidebar: React.FC = () => {
   const pageRevisions = useThumbnailRevisionStore((state) => state.pageRevisions);
   const globalRevision = useThumbnailRevisionStore((state) => state.globalRevision);
 
-  const [thumbs, setThumbs] = React.useState<ThumbItem[]>([]);
-  const [loading, setLoading] = React.useState(false);
+  const [legacyMetadata, setLegacyMetadata] = React.useState<{ doc: PDFDocumentProxy; thumbs: ThumbItem[] } | null>(null);
+  const legacyThumbs = legacyMetadata?.doc === pdfDoc ? legacyMetadata.thumbs : null;
+  const thumbs = React.useMemo(() => pageGraph?.pages.map((page, index) => {
+    const rotated = page.rotation === 90 || page.rotation === 270;
+    return {
+      pageNumber: index + 1,
+      pageWidth: rotated ? page.height : page.width,
+      pageHeight: rotated ? page.width : page.height,
+    };
+  }) ?? legacyThumbs ?? [], [pageGraph, legacyThumbs]);
+  const loading = !pageGraph && pdfDoc !== null && legacyThumbs === null;
   const vlistRef = React.useRef<VListHandle>(null);
   // thumbHeight controls the pixel height of the thumbnail image area (sm/md/lg)
   const [thumbDensity, setThumbDensity] = React.useState<ThumbDensity>('comfortable');
@@ -397,14 +413,10 @@ const ThumbnailSidebar: React.FC = () => {
   }, [viewState.currentPage, selectedPages, setSelectedPages]);
 
   React.useEffect(() => {
+    if (!workingBytes || !pdfDoc || pageGraph) return;
     const controller = new AbortController();
 
     const loadPageMetadata = async () => {
-      if (!workingBytes || !pdfDoc) {
-        setThumbs([]);
-        return;
-      }
-      setLoading(true);
       try {
         const result: ThumbItem[] = [];
         const metadataBatchSize = 8;
@@ -439,17 +451,17 @@ const ThumbnailSidebar: React.FC = () => {
           }));
           result.push(...batch);
         }
-        if (!controller.signal.aborted) setThumbs(result);
+        if (!controller.signal.aborted) setLegacyMetadata({ doc: pdfDoc, thumbs: result });
       } catch (thumbnailError) {
-        if (!controller.signal.aborted && !isOperationCancelledError(thumbnailError)) setThumbs([]);
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted && !isOperationCancelledError(thumbnailError)) {
+          setLegacyMetadata({ doc: pdfDoc, thumbs: [] });
+        }
       }
     };
 
     void loadPageMetadata();
     return () => controller.abort('Thumbnail metadata changed or unmounted');
-  }, [workingBytes, pdfDoc, documentKey]);
+  }, [workingBytes, pdfDoc, pageGraph]);
 
   const applySelection = (
     event: React.MouseEvent<HTMLDivElement> | React.KeyboardEvent<HTMLDivElement>,
@@ -1139,6 +1151,7 @@ const ThumbnailSidebar: React.FC = () => {
 
       <div
         ref={listContainerRef}
+        data-thumbnail-list
         onDragOver={handleListDragOver}
         onDragLeave={(event) => {
           const relatedTarget = event.relatedTarget as Node | null;
@@ -1203,7 +1216,7 @@ const ThumbnailSidebar: React.FC = () => {
             const showIndicatorAfter = isExternalAfter || isInternalAfter;
 
             return (
-              <React.Fragment key={thumb.pageNumber}>
+              <React.Fragment key={pageNode?.pageId ?? thumb.pageNumber}>
                 {showIndicatorBefore && (
                   <div
                     data-testid="drop-indicator-line"
@@ -1433,15 +1446,13 @@ const ThumbnailSidebar: React.FC = () => {
                   }`}
                   style={{ height: thumbHeight, width: calculatedWidth }}
                 >
-                  {pdfDoc && (
-                    <ThumbnailImage
-                      doc={pdfDoc}
-                      documentKey={documentKey || 'default'}
-                      pageNumber={thumb.pageNumber}
-                      currentPage={viewState.currentPage}
-                      pageRevision={(pageRevisions[thumb.pageNumber] ?? 0) + globalRevision}
-                    />
-                  )}
+                  <ThumbnailImage
+                    doc={pdfDoc}
+                    documentKey={documentKey || 'default'}
+                    pageNumber={thumb.pageNumber}
+                    currentPage={viewState.currentPage}
+                    pageRevision={(pageRevisions[thumb.pageNumber] ?? 0) + globalRevision}
+                  />
                   {/* Rich multi-primitive annotation and writer overlay */}
                   <ThumbnailPageOverlay
                     pageNumber={thumb.pageNumber}

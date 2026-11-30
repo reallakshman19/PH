@@ -9,6 +9,7 @@ import { DocumentWorkspace } from '@/components/workspace/DocumentWorkspace';
 import { InspectorPanel } from '@/components/inspector/InspectorPanel';
 import { StatusBar } from '@/components/shell/StatusBar';
 import { GlobalCommandBridge } from '@/components/shell/GlobalCommandBridge';
+import { DeletePagesDialog } from '@/components/dialogs/DeletePagesDialog';
 import { MacroBuilderDrawer } from '@/components/macro/MacroBuilderDrawer';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useEditorStore } from '@/core/editor/store';
@@ -60,6 +61,7 @@ export const WorkspacePage: React.FC = () => {
       {activeMode === 'write' && toolsHubOpen && <WriterToolsHub />}
       {capabilities.canUseClientMacros && <MacroBuilderDrawer />}
       <GlobalCommandBridge />
+      <DeletePagesDialog />
       <WriterAutosaveController />
       <WriterRecoveryBanner />
     </>

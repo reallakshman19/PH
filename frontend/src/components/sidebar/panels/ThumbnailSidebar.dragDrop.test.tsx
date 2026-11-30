@@ -61,7 +61,7 @@ vi.mock('@/core/session/store', () => {
     pageCount: 2,
     viewState: { currentPage: 1 },
   });
-  return { useSessionStore: fn };
+  return { useSessionStore: fn, getDocumentSessionGeneration: () => 0 };
 });
 
 vi.mock('@/core/editor/store', () => ({
@@ -123,7 +123,7 @@ describe('ThumbnailSidebar external file drag-and-drop', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    usePdfStore.setState({ pdfDoc: null });
+    usePdfStore.getState().setPdfDoc(null);
   });
 
   const setupTestEnvironment = async () => {
@@ -144,8 +144,9 @@ describe('ThumbnailSidebar external file drag-and-drop', () => {
         mockReturnValue: (value: unknown) => void;
       };
 
+    const workingBytes = new Uint8Array([1, 2, 3]);
     mockedUseSessionStore.mockReturnValue({
-      workingBytes: new Uint8Array([1, 2, 3]),
+      workingBytes,
       documentKey: 'sha256:drag-doc',
       pageGraph: null,
       viewState: { currentPage: 1 },
@@ -178,7 +179,7 @@ describe('ThumbnailSidebar external file drag-and-drop', () => {
       numPages: 2,
       getPage,
     } as unknown as PDFDocumentProxy;
-    usePdfStore.setState({ pdfDoc: doc });
+    usePdfStore.getState().setPdfDoc(doc, { documentKey: 'sha256:drag-doc', workingBytes, sessionGeneration: 0 });
 
     vi.mocked(acquireScheduledThumbnail).mockResolvedValue({
       value: {
