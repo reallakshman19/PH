@@ -2,8 +2,7 @@ import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
 import { getAnnotationPagePoints } from '@/core/annotations/pointsSpace';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import {
-  deletionKey, isValidNativeDeletionTombstone,
-  nativeEditableFields, unprovenNativeEditFields,
+  authorizedEditFields, deletionKey, isValidNativeDeletionTombstone, nativeEditableFields,
   type NativeDeletionAuthorization,
 } from '@/core/annotations/nativeIntegrity';
 import type { ReviewMetadata, ReviewReply } from '@/core/review/types';
@@ -124,6 +123,8 @@ const ROOT_APPEARANCE_KEYS = [
   'Border', 'BS', 'DA', 'Q', 'IT', 'CL', 'RD', 'BE', 'Vertices', 'L', 'LE',
   'InkList', 'QuadPoints',
 ] as const;
+
+const FREE_TEXT_LEADER_KEYS = ['PDFHubShelfStyle', 'PDFHubShelfLength', 'PDFHubLeaders'] as const;
 
 const REPLY_OWNED_KEYS = new Set([
   'Type', 'Subtype', 'P', 'Rect', 'Contents', 'T', 'NM', 'PDFHubReplyId',
@@ -309,6 +310,7 @@ export async function writeNativePdfAnnotations(
       const sourceModel = sourceModels.find((item) => item.pageNumber === pageNumber
         && (item.data.nativeOriginalName ?? item.id) === nativeName);
       const sourceRef = sourceModel?.data.nativeSourceRef;
+      let verifiedSourceTextEdit = false;
       if (sourceModel && !annotation.data.nativeCopySource
         && options.nativeDeletionAuthorization) {
         // The authenticated application Save/Writer routes carry revision
@@ -338,6 +340,7 @@ export async function writeNativePdfAnnotations(
         if (unproven.length) {
           throw new Error(`Cannot safely edit native annotation without issued user history for: ${unproven.join(', ')}.`);
         }
+        verifiedSourceTextEdit = Boolean(sourceRef && !equal(sourceModel.data.text, annotation.data.text));
       }
       const existingRoot = findManagedRootDict(annots, nativeName, lib, sourceRef);
       const copyOrigin = existingRoot ? undefined : copyOrigins.get(candidate);
@@ -518,7 +521,7 @@ export async function writeNativePdfAnnotations(
           rootRef = await registerNativeAnnotation(doc, page, copyForWrite, copiedDict, lib, copyOrigin.model);
         }
       } else {
-        rootRef = await registerNativeAnnotation(doc, page, annotation, existingRoot, lib, sourceModel);
+        rootRef = await registerNativeAnnotation(doc, page, annotation, existingRoot, lib, sourceModel, verifiedSourceTextEdit);
       }
       // A reader-created default status is not a native review transition.
       // Keep original root state entries when its review status is unchanged;
@@ -2550,6 +2553,7 @@ async function registerNativeAnnotation(
   sourceDict: PDFDict | null,
   lib: PdfLibModule,
   sourceModel?: PdfAnnotation,
+  verifiedSourceTextEdit = false,
 ): Promise<PDFRef> {
   const originalSource = sourceDict;
   const trustedGeneratedMarkup = Boolean(markupOrMask(annotation.type) && sourceDict
@@ -2656,30 +2660,34 @@ async function registerNativeAnnotation(
     sourceModel,
   );
 
-  // Imported FreeText has two coordinate spaces: /Rect encloses its /AP,
-  // while /RD describes the editor's text body. Source-derived defaults
-  // (notably DA/BS/CA) can also differ from literal PDF dictionary values.
-  // When the ONLY user change is text, do not mistake those recomputed
-  // defaults for a simultaneous style/geometry edit. Restore the original
-  // portable non-text fields verbatim before comparing/rebuilding its /AP.
-  // Local recovery defaults (lineHeight/autoSize) are not source PDF edits.
-  // Trust only an exact source object with text-only edit provenance; reject
-  // any other changed native field or relocated native text geometry.
-  const textProof = annotation.data.nativeEditProvenance;
-  const textOnlyFromSource = Boolean(
-    isUserEdited && sourceDict && sourceModel && hasNativeRichText(sourceDict, lib)
+  // The editor projects defaults from an imported FreeText dictionary (for
+  // example, a leader alone identifies a callout). Preserve the original keys
+  // on a no-op or a text-only edit. Compare the final model because cached
+  // edit fields can include changes the user has since reverted.
+  const sourceLayoutUnchanged = Boolean(
+    sourceDict && sourceModel && hasNativeRichText(sourceDict, lib)
     && (annotation.type === 'callout' || annotation.type === 'textbox')
     && annotation.type === sourceModel.type
+    && !annotation.data.nativeCopySource
+    && annotation.data.nativeSourceRef
+    && annotation.data.nativeSourceRef === sourceModel.data.nativeSourceRef
     && rectMatchesSource
-    && textProof?.sourceRef === sourceModel.data.nativeSourceRef
-    && textProof?.fields.length === 1
-    && textProof.fields[0] === 'text'
-    && sourceModel.data.text !== annotation.data.text
-    && unprovenNativeEditFields(annotation, sourceModel, textProof.sourceRevision).length === 0
+    && [...nativeEditableFields, 'locked', 'content', 'nativeOrientationAdjustment',
+      'shelfStyle', 'shelfLength', 'leaders'].every((field) => field === 'text'
+      || (field === 'rect'
+        ? JSON.stringify(annotation.rect) === JSON.stringify(sourceModel.rect)
+        : JSON.stringify(annotation.data[field]) === JSON.stringify(sourceModel.data[field]))),
   );
-  if (textOnlyFromSource && sourceDict) {
-    for (const key of ROOT_APPEARANCE_KEYS) {
-      if (key === 'Contents') continue;
+  const unchangedRichText = sourceLayoutUnchanged && sourceModel?.data.text === annotation.data.text;
+  const textProof = annotation.data.nativeEditProvenance;
+  const textOnlyFromSource = Boolean(
+    isUserEdited && sourceLayoutUnchanged && !unchangedRichText && sourceModel
+    && (verifiedSourceTextEdit || (textProof
+      && authorizedEditFields(annotation, sourceModel, textProof.sourceRevision).has('text'))),
+  );
+  if ((unchangedRichText || textOnlyFromSource) && sourceDict) {
+    for (const key of [...ROOT_APPEARANCE_KEYS, ...FREE_TEXT_LEADER_KEYS]) {
+      if (key === 'Contents' && textOnlyFromSource) continue;
       const original = sourceDict.get(lib.PDFName.of(key));
       if (original) base[key] = original;
       else delete base[key];
@@ -2800,7 +2808,7 @@ async function registerNativeAnnotation(
     && !regenerateBox && ['shape-rect', 'shape-ellipse', 'shape-polygon', 'shape-cloud', 'line', 'arrow', 'ink'].includes(annotation.type)) {
     throw new Error('Cannot safely replace this imported annotation appearance after changing its geometry or style.');
   }
-  if (isUserEdited && sourceDict && hasNativeRichText(sourceDict, lib)) {
+  if (isUserEdited && !unchangedRichText && sourceDict && hasNativeRichText(sourceDict, lib)) {
     const originalRichText = readTextObject(sourceDict, 'RC', lib);
     const originalContents = readTextObject(sourceDict, 'Contents', lib);
     if (originalRichText === null || originalContents === null) {
@@ -2821,7 +2829,7 @@ async function registerNativeAnnotation(
     if (sourceHasAppearance && !onlyTextChanged && hasNativeRichText(sourceDict, lib)) {
       throw new Error('Cannot safely edit native appearance: its geometry or style changed together with the rich text.');
     }
-    if (annotation.type === 'callout') {
+    if (annotation.type === 'callout' && !textOnlyFromSource) {
       const leader = readPdfNumberArray(dict, 'CL', lib);
       if (leader && leader.some((value, index) => index % 2 === 0
         ? value < appearanceRect[0] || value > appearanceRect[2]

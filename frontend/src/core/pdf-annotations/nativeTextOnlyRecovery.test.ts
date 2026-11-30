@@ -4,7 +4,10 @@ import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
 
-async function richSource(type: 'textbox' | 'callout' = 'callout') {
+async function richSource(
+  type: 'textbox' | 'callout' = 'callout',
+  { includeIntent = true, leaderTipX = 60 } = {},
+) {
   const pdf = await PDFDocument.create();
   const page = pdf.addPage([612, 792]);
   const font = pdf.context.register(pdf.context.obj({
@@ -19,7 +22,8 @@ async function richSource(type: 'textbox' | 'callout' = 'callout') {
     Type: 'Annot', Subtype: 'FreeText',
     NM: PDFString.of('imported-rich-callout'), P: page.ref,
     Rect: [60, 520, 210, 560],
-    ...(type === 'callout' ? { IT: 'FreeTextCallout', RD: [30, 0, 0, 0], CL: [60, 540, 90, 540] } : {}),
+    ...(type === 'callout' ? { RD: [30, 0, 0, 0], CL: [leaderTipX, 540, 90, 540] } : {}),
+    ...(type === 'callout' && includeIntent ? { IT: 'FreeTextCallout' } : {}),
     Contents: PDFString.of('Imported rich callout'),
     RC: PDFString.of('<body><p>Imported rich callout</p></body>'),
     C: [1, 1, 1], DA: PDFString.of('/Helv 14 Tf 1 0 0 rg'), AP: { N: form },
@@ -28,8 +32,8 @@ async function richSource(type: 'textbox' | 'callout' = 'callout') {
   return pdf.save();
 }
 
-async function edited() {
-  const bytes = await richSource();
+async function edited(bytes?: Uint8Array) {
+  bytes ??= await richSource();
   const source = (await readNativePdfAnnotations(bytes)).annotations[0];
   const revision = await FileAdapter.hashBytes(bytes);
   const edit = {
@@ -54,6 +58,29 @@ async function edited() {
 }
 
 describe('native imported rich text source-only editing', () => {
+  it('preserves the source appearance of a callout identified by its leader alone', async () => {
+    const bytes = await richSource('callout', { includeIntent: false });
+    const annotations = (await readNativePdfAnnotations(bytes)).annotations;
+    expect(annotations[0].type).toBe('callout');
+    const output = await writeNativePdfAnnotations(bytes, annotations, {
+      replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: {
+        sourceRevision: await FileAdapter.hashBytes(bytes),
+        sourcePageIds: ['page-1'],
+        tombstones: [],
+      },
+    });
+
+    const original = await PDFDocument.load(bytes);
+    const saved = await PDFDocument.load(output.bytes);
+    const source = original.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    const root = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    expect(root.has(PDFName.of('IT'))).toBe(false);
+    for (const key of ['Rect', 'RD', 'CL', 'C', 'IC', 'DA', 'Contents', 'RC', 'AP', 'PDFHubLeaders']) {
+      expect(root.get(PDFName.of(key))?.toString()).toBe(source.get(PDFName.of(key))?.toString());
+    }
+  });
+
   it.each(['textbox', 'callout'] as const)('preserves the original appearance of an untouched rich %s with inferred display colors', async (type) => {
     const bytes = await richSource(type);
     const annotations = (await readNativePdfAnnotations(bytes)).annotations;
@@ -124,6 +151,50 @@ describe('native imported rich text source-only editing', () => {
     expect(root.lookupMaybe(PDFName.of('Contents'), PDFString, PDFHexString)?.decodeText())
       .toBe('Updated native callout');
     expect(root.lookupMaybe(PDFName.of('AP'), PDFDict)?.get(PDFName.of('N'))).toBeDefined();
+  });
+
+  it('accepts a text edit with older geometry and color changes reverted to the source values', async () => {
+    const { bytes, edit } = await edited(await richSource('callout', { includeIntent: false }));
+    const output = await writeNativePdfAnnotations(bytes, [{
+      ...edit,
+      data: { ...edit.data, nativeEditProvenance: {
+        ...edit.data.nativeEditProvenance,
+        fields: ['rect', 'backgroundColor', 'text'],
+      } },
+    }], { replaceManagedAnnotations: true });
+    const saved = await PDFDocument.load(output.bytes);
+    const root = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    expect(root.has(PDFName.of('IT'))).toBe(false);
+    expect(root.lookup(PDFName.of('Contents'), PDFHexString).decodeText()).toBe('Updated native callout');
+  });
+
+  it('uses verified history without a cache claim and preserves the original leader bounds', async () => {
+    const { bytes, edit } = await edited(await richSource('callout', { includeIntent: false, leaderTipX: 58 }));
+    const recovered = { ...edit, data: { ...edit.data, nativeEditProvenance: undefined } };
+    const { sourceRef, sourceRevision } = edit.data.nativeEditProvenance;
+    const authorization = { sourceRevision, sourcePageIds: ['page-1'], tombstones: [] };
+    await expect(writeNativePdfAnnotations(bytes, [recovered], {
+      replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: authorization,
+    })).rejects.toThrow(/without issued user history for: text/);
+
+    const output = await writeNativePdfAnnotations(bytes, [recovered], {
+      replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: {
+        ...authorization,
+        verifiedEditFields: [{ sourceRef, pageNumber: 1, field: 'text', value: recovered.data.text }],
+      },
+    });
+    const original = await PDFDocument.load(bytes);
+    const saved = await PDFDocument.load(output.bytes);
+    const source = original.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    const root = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    for (const key of ['Rect', 'RD', 'CL', 'IT']) {
+      expect(root.get(PDFName.of(key))?.toString()).toBe(source.get(PDFName.of(key))?.toString());
+    }
+    expect(root.lookup(PDFName.of('RC'), PDFHexString).decodeText()).toContain('Updated native callout');
+    expect(root.lookup(PDFName.of('AP'), PDFDict).get(PDFName.of('N'))?.toString())
+      .not.toBe(source.lookup(PDFName.of('AP'), PDFDict).get(PDFName.of('N'))?.toString());
   });
 
   it('rejects simultaneous geometry and rich-text edits without silently stretching source artwork', async () => {
