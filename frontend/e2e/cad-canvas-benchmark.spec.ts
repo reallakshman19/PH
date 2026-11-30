@@ -71,20 +71,25 @@ async function watch3DModule(page: Page) {
 
 async function watchCanvasContexts(page: Page) {
   await page.addInitScript(() => {
-    const contexts = { webgl: 0, software: 0 };
+    const contexts = { webgl: 0, software: 0, outsideWorkspace: 0 };
     Object.defineProperty(window, 'cadCanvasBenchmarkContexts', { value: contexts });
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...options: unknown[]) {
-      if (type === 'webgl' || type === 'webgl2') {
+      const webgl = type === 'webgl' || type === 'webgl2';
+      const software = type === '2d' && this.dataset.testid === 'piping-volumetric-canvas';
+      if ((webgl || software) && (!this.isConnected || !this.closest('[data-testid="workspace-3d-canvas-container"]'))) {
+        contexts.outsideWorkspace += 1;
+      }
+      if (webgl) {
         contexts.webgl += 1;
         return null;
       }
-      if (type === '2d' && this.dataset.testid === 'piping-volumetric-canvas') contexts.software += 1;
+      if (software) contexts.software += 1;
       return Reflect.apply(getContext, this, [type, ...options]);
     } as typeof getContext;
   });
   return () => page.evaluate(() => (window as Window & {
-    cadCanvasBenchmarkContexts: { webgl: number; software: number };
+    cadCanvasBenchmarkContexts: { webgl: number; software: number; outsideWorkspace: number };
   }).cadCanvasBenchmarkContexts);
 }
 
@@ -198,13 +203,16 @@ test('R01 porting and editable CAD output, with 3D gated behind the CAD toolbar'
   await scene.getByRole('button', { name: 'Solid 3D' }).click();
   await expect.poll(async () => (await contexts()).software).toBeGreaterThan(0);
   await expect(scene.getByTestId('piping-volumetric-canvas')).toBeVisible();
-  const previous = await contexts();
   await page.getByRole('button', { name: 'Return to 2D' }).click();
   await expect(canvasButton(page)).toBeFocused();
   await expect(takeoff.getByRole('button', { name: 'Page 2', exact: true })).toBeVisible();
-  await expect(page.getByTestId('piping-3d-viewer')).toHaveCount(0);
+  await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
+  // Give any frame callbacks queued during teardown a chance to run.
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
   await record(testInfo, 'PDF scroll offset after returning to 2D', scrollBefore3d, await scrollTop(), 'px');
-  await record(testInfo, 'context attempts after returning to 2D', previous, await contexts(), 'contexts');
+  await record(testInfo, '3D context calls outside the open workspace', 0, (await contexts()).outsideWorkspace, 'contexts');
   await testInfo.attach('cad-canvas-timing', {
     contentType: 'application/json',
     body: JSON.stringify({

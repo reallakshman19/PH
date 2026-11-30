@@ -39,7 +39,11 @@ test.describe('Option B AcroForm, CAD Gating & Built-in Customization E2E', () =
     });
     await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 15_000 });
 
-    await expect(page.getByTestId('workspace-view-tabs')).toBeHidden();
+    const launcher = page.getByRole('toolbar', { name: 'CAD & Scale' })
+      .getByRole('button', { name: '3D Canvas' });
+    const viewer = page.getByTestId('piping-3d-viewer');
+    await expect(launcher).toBeVisible();
+    await expect(viewer).toHaveCount(0);
     await expect(page.getByTestId('drawing-scale-bar')).toBeHidden();
     await expect(page.getByTestId('cad-drafting-toolbar')).toBeHidden();
     await expect(page.getByTestId('cad-tools-toggle-btn')).toBeVisible();
@@ -47,7 +51,14 @@ test.describe('Option B AcroForm, CAD Gating & Built-in Customization E2E', () =
     await page.getByTestId('cad-tools-toggle-btn').click();
     await expect(page.getByTestId('drawing-scale-bar')).toBeVisible();
     await expect(page.getByTestId('cad-drafting-toolbar')).toBeVisible();
-    await expect(page.getByTestId('workspace-view-tabs')).toBeVisible();
+    await expect(launcher).toBeVisible();
+    await expect(viewer).toHaveCount(0);
+
+    await launcher.click();
+    await expect(viewer).toBeVisible();
+    await page.getByRole('button', { name: 'Return to 2D' }).click();
+    await expect(viewer).toHaveCount(0);
+    await expect(page.getByTestId('cad-drafting-toolbar')).toBeVisible();
 
     await page.getByTestId('cad-tools-close-btn').click();
     await expect(page.getByTestId('drawing-scale-bar')).toBeHidden();
