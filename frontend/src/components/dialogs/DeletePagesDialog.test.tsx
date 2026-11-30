@@ -27,7 +27,7 @@ it('does not apply the confirmed deletion if the same PDF is reopened during the
   render(<DeletePagesDialog />);
 
   act(() => requestPageDeletion([1], 'toolbar'));
-  fireEvent.click(screen.getByRole('button', { name: 'Delete page', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: /^Delete page$/ }));
   expect(animatePageDeletion).toHaveBeenCalledWith([1]);
 
   await act(async () => {
