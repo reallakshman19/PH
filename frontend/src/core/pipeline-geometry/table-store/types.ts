@@ -45,6 +45,7 @@ export interface PipingTableState {
 
   // Selection & Telemetry
   selectedNodeNumber: number | null;
+  nodeSelectionRevision: number;
   selectedRowIndex: number | null;
   isSyncing: boolean;
   lastSyncedTimestamp: number;

@@ -73,7 +73,7 @@ import { pdfRectToViewportSelection, viewportSelectionToPdfRect } from '@/core/o
 import { addRegion as addRedactionRegion, updateRegionByAnnotationId } from '@/core/redaction/store';
 import { OcrCanvasTextLayer } from '@/components/ocr/canvas/OcrCanvasTextLayer';
 import { InlineOcrCorrectionPopover } from '@/components/ocr/canvas/InlineOcrCorrectionPopover';
-import type { OcrWord } from '@/core/ocr/types';
+import type { OcrReviewFocus, OcrWord } from '@/core/ocr/types';
 import EquationOverlay from '@/components/viewer/EquationOverlay';
 import { AcroFormOverlay } from '@/components/viewer/AcroFormOverlay';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
@@ -416,36 +416,40 @@ export const DocumentWorkspace: React.FC = () => {
   const [isAngleConstrained, setIsAngleConstrained] = React.useState(false);
   const [showScaleDialog, setShowScaleDialog] = React.useState(false);
 
-  const { selectedNodeNumber, coordinateRows } = usePipingTableStore(
+  const { selectedNodeNumber, nodeSelectionRevision, coordinateRows } = usePipingTableStore(
     useShallow((state) => ({
       selectedNodeNumber: state.selectedNodeNumber,
+      nodeSelectionRevision: state.nodeSelectionRevision,
       coordinateRows: state.coordinateRows,
     })),
   );
 
-  // 3-Way Cross-Probe Auto-Scroll: when selectedNodeNumber changes, smoothly pan view to center the node
-  React.useEffect(() => {
-    if (selectedNodeNumber != null && containerRef.current) {
-      const targetNode = coordinateRows.find((r) => r.nodeNumber === selectedNodeNumber);
-      if (targetNode?.pdfPoint && targetNode.pageNumber) {
-        if (viewState.currentPage !== targetNode.pageNumber) {
-          setPage(targetNode.pageNumber);
-        }
-        const pageEl = containerRef.current.querySelector<HTMLElement>(`[data-page="${targetNode.pageNumber}"]`);
-        if (pageEl) {
-          const scrollRoot = (containerRef.current.querySelector('[data-vlist-wrapper]')?.firstElementChild as HTMLElement) ?? containerRef.current;
-          const scale = (viewState.zoom / 100) || 1;
-          const targetScrollX = pageEl.offsetLeft + (targetNode.pdfPoint.x * scale) - (scrollRoot.clientWidth / 2);
-          const targetScrollY = pageEl.offsetTop + (targetNode.pdfPoint.y * scale) - (scrollRoot.clientHeight / 2);
-          scrollRoot.scrollTo({
-            left: Math.max(0, targetScrollX),
-            top: Math.max(0, targetScrollY),
-            behavior: 'smooth',
-          });
-        }
-      }
+  const pipingNavigation = React.useRef<{
+    selectionRevision: number;
+    generation: number;
+    revealPending: boolean;
+  } | null>(null);
+  React.useLayoutEffect(() => {
+    if (selectedNodeNumber == null) {
+      pipingNavigation.current = null;
+      return;
     }
-  }, [selectedNodeNumber, coordinateRows, viewState.zoom, viewState.currentPage, setPage]);
+    if (!pdfDoc || loading || workspaceViewMode !== '2d' || pipingNavigation.current?.selectionRevision === nodeSelectionRevision) return;
+    const target = coordinateRows.find((row) => row.nodeNumber === selectedNodeNumber);
+    if (!target?.pdfPoint || !target.pageNumber) return;
+
+    pipingNavigation.current = { selectionRevision: nodeSelectionRevision, generation: sessionGeneration, revealPending: true };
+    if (useSessionStore.getState().viewState.currentPage !== target.pageNumber) setPage(target.pageNumber);
+  }, [selectedNodeNumber, nodeSelectionRevision, coordinateRows, pdfDoc, loading, workspaceViewMode, sessionGeneration, setPage]);
+
+  const revealPipingNode = React.useCallback((selectionRevision: number, pageNumber: number, beacon: HTMLElement) => {
+    const request = pipingNavigation.current;
+    if (!request?.revealPending || request.selectionRevision !== selectionRevision || request.generation !== getDocumentSessionGeneration()
+      || useSessionStore.getState().viewState.currentPage !== pageNumber) return;
+    request.revealPending = false;
+    markProgrammaticScroll();
+    beacon.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'center' });
+  }, [markProgrammaticScroll]);
 
   // Cross-probe: select corresponding piping node when an annotation is selected on 2D sheet
   React.useEffect(() => {
@@ -1067,16 +1071,35 @@ export const DocumentWorkspace: React.FC = () => {
     };
   }, [pdfDoc, viewState.fitMode, viewState.currentPage, setZoom]);
 
-  React.useEffect(() => {
-    if (!ocrReviewFocus || !documentKey) return;
-    if (ocrReviewFocus.documentFingerprint !== documentKey) return;
+  const ocrNavigation = React.useRef<{
+    targetId: string;
+    requestedAt: number;
+    generation: number;
+    revealPending: boolean;
+  } | null>(null);
+  React.useLayoutEffect(() => {
+    if (!pdfDoc || loading || !ocrReviewFocus || ocrReviewFocus.documentFingerprint !== documentKey) return;
+    const { requestedAt, targetId, pageIndex } = ocrReviewFocus;
+    const previous = ocrNavigation.current;
+    // PDF updates rebind the retained highlight to the next revision. Its original
+    // request time still identifies the navigation the reader already completed.
+    if (previous?.generation === sessionGeneration && (previous.requestedAt > requestedAt
+      || (previous.requestedAt === requestedAt && previous.targetId === targetId))) return;
 
-    setPage(ocrReviewFocus.pageIndex + 1);
-  }, [
-    documentKey,
-    ocrReviewFocus,
-    setPage,
-  ]);
+    ocrNavigation.current = { targetId, requestedAt, generation: sessionGeneration, revealPending: true };
+    if (useSessionStore.getState().viewState.currentPage !== pageIndex + 1) setPage(pageIndex + 1);
+  }, [documentKey, loading, ocrReviewFocus, pdfDoc, sessionGeneration, setPage]);
+
+  const revealOcrFocus = React.useCallback((focus: OcrReviewFocus, marker: HTMLElement) => {
+    const request = ocrNavigation.current;
+    const session = useSessionStore.getState();
+    if (!request?.revealPending || request.generation !== getDocumentSessionGeneration()
+      || request.requestedAt !== focus.requestedAt || request.targetId !== focus.targetId
+      || session.documentKey !== focus.documentFingerprint || session.viewState.currentPage !== focus.pageIndex + 1) return;
+    request.revealPending = false;
+    markProgrammaticScroll();
+    marker.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  }, [markProgrammaticScroll]);
 
   const handledSearchNavigation = React.useRef<SearchNavigationRequest | null>(null);
   const pendingSearchReveal = React.useRef<SearchNavigationRequest | null>(null);
@@ -1305,6 +1328,8 @@ export const DocumentWorkspace: React.FC = () => {
           calibration={getPageCalibration(pageNumber)}
           onActivate={() => setPage(pageNumber)}
           onRevealSearchHit={revealSearchHit}
+          onRevealOcrFocus={revealOcrFocus}
+          onRevealPipingNode={revealPipingNode}
           existingTextPageId={
             pageNode?.pageId
             ?? null
@@ -1789,6 +1814,8 @@ interface PageSurfaceProps {
   ) => void;
   onDeselectExistingText?: () => void;
   onRevealSearchHit?: (request: SearchNavigationRequest) => void;
+  onRevealOcrFocus?: (focus: OcrReviewFocus, marker: HTMLElement) => void;
+  onRevealPipingNode?: (selectionRevision: number, pageNumber: number, beacon: HTMLElement) => void;
   onCreateAnnotation: (annotation: PdfAnnotation) => void;
   onCreateManyAnnotations: (annotations: PdfAnnotation[]) => void;
   onSetSingleSelection: (id: string) => void;
@@ -1826,6 +1853,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   onSelectExistingText,
   onDeselectExistingText,
   onRevealSearchHit,
+  onRevealOcrFocus,
+  onRevealPipingNode,
   onCreateAnnotation: createAnnotation,
   onCreateManyAnnotations: createManyAnnotations,
   onSetSingleSelection,
@@ -1852,9 +1881,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const resolvedDocumentKey = documentKey ?? sessionDocumentKey;
   const workingBytes = useSessionStore((state) => state.workingBytes) ?? null;
 
-  const { selectedNodeNumber, setSelectedNodeNumber, coordinateRows } = usePipingTableStore(
+  const { selectedNodeNumber, nodeSelectionRevision, setSelectedNodeNumber, coordinateRows } = usePipingTableStore(
     useShallow((state) => ({
       selectedNodeNumber: state.selectedNodeNumber,
+      nodeSelectionRevision: state.nodeSelectionRevision,
       setSelectedNodeNumber: state.setSelectedNodeNumber,
       coordinateRows: state.coordinateRows,
     })),
@@ -1900,6 +1930,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const pageRef = React.useRef<HTMLDivElement | null>(null);
   const ocrFocusRef = React.useRef<HTMLDivElement | null>(null);
+  const pipingBeaconRef = React.useRef<HTMLDivElement | null>(null);
   const searchNavigation = useSearchStore((state) => state.navigationRequest);
   const ocrReviewFocus = useOcrReviewStore((state) => state.reviewFocus);
   const ocrDocumentResult = useOcrReviewStore((state) => state.correctedResult);
@@ -1912,7 +1943,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     anchorRect: DOMRect;
   } | null>(null);
   const pageOcrFocus =
-    ocrReviewFocus?.pageIndex === pageNumber - 1
+    ocrReviewFocus?.pageIndex === pageNumber - 1 && ocrReviewFocus.documentFingerprint === resolvedDocumentKey
       ? ocrReviewFocus
       : null;
   const activeMode = useEditorStore((state) => state.activeMode);
@@ -2144,14 +2175,20 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   }, [searchNavigation, onRevealSearchHit, pageNumber]);
 
   React.useEffect(() => {
-    if (!pageOcrFocus || !ocrFocusRef.current) return;
-
-    ocrFocusRef.current.scrollIntoView?.({
-      behavior: 'smooth',
-      block: 'nearest',
-      inline: 'nearest',
+    if (!pageOcrFocus || !onRevealOcrFocus) return;
+    const frame = requestAnimationFrame(() => {
+      if (ocrFocusRef.current) onRevealOcrFocus(pageOcrFocus, ocrFocusRef.current);
     });
-  }, [pageOcrFocus]);
+    return () => cancelAnimationFrame(frame);
+  }, [pageOcrFocus, onRevealOcrFocus]);
+
+  React.useEffect(() => {
+    if (!activeBeaconNode || !onRevealPipingNode) return;
+    const frame = requestAnimationFrame(() => {
+      if (pipingBeaconRef.current) onRevealPipingNode(nodeSelectionRevision, pageNumber, pipingBeaconRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeBeaconNode, nodeSelectionRevision, onRevealPipingNode, pageNumber]);
 
   const pageWidth = (renderSize?.width || size.width) / scale;
   const pageHeight = (renderSize?.height || size.height) / scale;
@@ -3445,6 +3482,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       {/* 3-Way Cross-Probe Node Beacon */}
       {activeBeaconNode && (
         <CrossProbeNodeBeacon
+          ref={pipingBeaconRef}
           node={activeBeaconNode}
           scale={scale}
           onDismiss={() => setSelectedNodeNumber(null)}

@@ -5,6 +5,7 @@ import { Crosshair, X } from 'lucide-react';
 export interface CrossProbeNodeBeaconProps {
   node: PipelineCoordinateRow;
   scale: number;
+  ref?: React.Ref<HTMLDivElement>;
   onDismiss?: () => void;
   className?: string;
 }
@@ -20,6 +21,7 @@ export interface CrossProbeNodeBeaconProps {
 export const CrossProbeNodeBeacon: React.FC<CrossProbeNodeBeaconProps> = ({
   node,
   scale,
+  ref,
   onDismiss,
   className = '',
 }) => {
@@ -30,6 +32,7 @@ export const CrossProbeNodeBeacon: React.FC<CrossProbeNodeBeaconProps> = ({
 
   return (
     <div
+      ref={ref}
       data-testid="cross-probe-node-beacon"
       className={`absolute pointer-events-none select-none z-30 ${className}`}
       style={{

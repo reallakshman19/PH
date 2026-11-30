@@ -44,6 +44,7 @@ export const usePipingTableStore = create<PipingTableState & PipingTableActions>
 
   // Selection & Telemetry
   selectedNodeNumber: null,
+  nodeSelectionRevision: 0,
   selectedRowIndex: null,
   isSyncing: false,
   lastSyncedTimestamp: 0,
@@ -54,7 +55,10 @@ export const usePipingTableStore = create<PipingTableState & PipingTableActions>
   setBranchName: (branchName) => set({ branchName }),
   setDefaultElevationZ: (defaultElevationZ) => set({ defaultElevationZ }),
 
-  setSelectedNodeNumber: (selectedNodeNumber) => set({ selectedNodeNumber }),
+  setSelectedNodeNumber: (selectedNodeNumber) => set((state) => ({
+    selectedNodeNumber,
+    nodeSelectionRevision: state.nodeSelectionRevision + 1,
+  })),
   setSelectedRowIndex: (selectedRowIndex) => set({ selectedRowIndex }),
 
   // Cell Updates
