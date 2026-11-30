@@ -1,4 +1,5 @@
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
+import { buildNativePolylineAppearance } from './nativePolylineAppearance';
 
 type PdfLib = Awaited<ReturnType<typeof pdfLib>>;
 type PDFDict = import('pdf-lib').PDFDict;
@@ -22,10 +23,26 @@ function normalAppearance(
   doc: PDFDocument,
   annotation: PDFDict,
   lib: PdfLib,
-): { stream: PDFStream; ref: PDFRef } | null {
+  subtype: string | undefined,
+  pageNumber: number,
+): { stream: PDFStream; ref: PDFRef; placementRect?: number[] } | null {
   const ap = annotation.lookupMaybe(lib.PDFName.of('AP'), lib.PDFDict);
   const normalRaw = ap?.get(lib.PDFName.of('N'));
-  if (!normalRaw) return null;
+  if (!normalRaw) {
+    if (subtype !== 'PolyLine' || annotation.get(lib.PDFName.of('IRT'))) return null;
+    try {
+      const rect = numbers(annotation, 'Rect', lib, 4);
+      if (!rect) throw new Error('invalid /Rect');
+      const { bounds, stream } = buildNativePolylineAppearance(doc, annotation, rect, lib);
+      // The synthesized form already uses PDF page coordinates. Keep the
+      // annotation's rectangle for the NoRotate pivot and place the form at
+      // its full bounds to contain the stroke and endpoint marks.
+      return { stream, ref: doc.context.register(stream), placementRect: bounds };
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Cannot flatten native PolyLine annotation on page ${pageNumber}: ${detail}`, { cause: error });
+    }
+  }
   let raw = normalRaw;
   let target = doc.context.lookup(raw);
 
@@ -118,7 +135,8 @@ function isVisible(annotation: PDFDict, lib: PdfLib): boolean {
  * Every native normal /AP is drawn as a Form XObject into its parent page's
  * content stream. Afterwards, review /Annots are removed (hyperlink /Link\n * navigation remains). This
  * retains CAD page vectors and original stamp, FreeText and line artwork, and
- * does not depend on html/svg re-drawing of rich text.
+ * does not depend on html/svg re-drawing of rich text. Viewer-drawn PolyLines
+ * with no normal /AP use their native path and style fields.
  *
  * If a visible annotation has an unsupported appearance, fail rather than
  * silently dropping it from a purportedly complete flattened export.
@@ -156,7 +174,7 @@ export async function flattenNativePdfAnnotations(
         throw new Error('Cannot safely flatten a native /Redact annotation: secure content removal is required.');
       }
       if (!isVisible(annotation, lib) || subtype === 'Popup') continue;
-      const appearance = normalAppearance(pdf, annotation, lib);
+      const appearance = normalAppearance(pdf, annotation, lib, subtype, index + 1);
       if (!appearance) {
         // A Text note with no /AP is a viewer-drawn sticky-note icon, not
         // lost native artwork. Represent it explicitly in the flat copy.
@@ -182,7 +200,7 @@ export async function flattenNativePdfAnnotations(
       const bbox = numbers(appearance.stream.dict, 'BBox', lib, 4);
       const matrix = numbers(appearance.stream.dict, 'Matrix', lib, 6)
         ?? [1, 0, 0, 1, 0, 0];
-      const transform = rect && bbox ? placement(bbox, matrix, rect) : null;
+      const transform = rect && bbox ? placement(bbox, matrix, appearance.placementRect ?? rect) : null;
       if (!transform) {
         throw new Error(`Cannot flatten native ${subtype ?? 'unknown'} annotation on page ${index + 1}: invalid appearance geometry`);
       }

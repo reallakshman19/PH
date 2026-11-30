@@ -4,6 +4,8 @@ import {
   decodePDFRawStream, rgb, degrees,
 } from 'pdf-lib';
 import { flattenNativePdfAnnotations, noRotateCompensation } from './flattenNativePdfAnnotations';
+import { readNativePdfAnnotations } from './nativeAnnotationReader';
+import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
 
 async function nativeFixture() {
   const pdf = await PDFDocument.create();
@@ -41,6 +43,63 @@ async function nativeFixture() {
 }
 
 describe('native /AP vector flattened export', () => {
+  it.each(['line', 'perimeter-takeoff'] as const)('flattens an app-created multi-vertex %s', async (type) => {
+    const source = await PDFDocument.create();
+    source.addPage([300, 400]);
+    const saved = await writeNativePdfAnnotations(await source.save(), [{
+      id: 'app-polyline',
+      type,
+      pageNumber: 1,
+      rect: { x: 40, y: 100, width: 200, height: 100 },
+      data: {
+        coordinateSpace: 'page',
+        points: [40, 100, 120, 200, 240, 100],
+        borderColor: '#ff0000',
+        borderStyle: 'dashed',
+        borderWidth: 3,
+      },
+      createdAt: 0,
+      updatedAt: 0,
+    }]);
+    const output = await PDFDocument.load(await flattenNativePdfAnnotations(saved.bytes));
+    const page = output.getPage(0);
+    expect(page.node.has(PDFName.of('Annots'))).toBe(false);
+    const forms = page.node.lookup(PDFName.of('Resources'), PDFDict).lookup(PDFName.of('XObject'), PDFDict);
+    expect(forms.keys()).toHaveLength(1);
+    const form = forms.lookup(forms.keys()[0], PDFStream) as PDFRawStream;
+    const commands = new TextDecoder().decode(decodePDFRawStream(form).decode());
+    expect(commands).toContain('1 0 0 RG\n3 w');
+    expect(commands).toContain('[3 2] 0 d');
+    expect(commands).toContain('40 300 m\n120 200 l\n240 300 l\nS');
+  });
+
+  it('uses an existing PolyLine appearance before inspecting its path fields', async () => {
+    const source = await PDFDocument.load(await nativeFixture());
+    const page = source.getPage(0);
+    const polyline = page.node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    polyline.set(PDFName.of('Subtype'), PDFName.of('PolyLine'));
+    const output = await PDFDocument.load(await flattenNativePdfAnnotations(await source.save()));
+    const forms = output.getPage(0).node.lookup(PDFName.of('Resources'), PDFDict).lookup(PDFName.of('XObject'), PDFDict);
+    const decoded = forms.keys().map((name) =>
+      new TextDecoder().decode(decodePDFRawStream(forms.lookup(name, PDFStream) as PDFRawStream).decode()),
+    );
+    expect(decoded).toContain('q 0 0.8 0 rg 0 0 80 30 re f Q');
+  });
+
+  it('reports malformed PolyLine vertices after native save preparation', async () => {
+    const pdf = await PDFDocument.create();
+    const page = pdf.addPage([300, 400]);
+    const polyline = pdf.context.register(pdf.context.obj({
+      Type: 'Annot', Subtype: 'PolyLine', Rect: [20, 30, 90, 110], Vertices: [30, 40, 60, 80, 90],
+    }));
+    page.node.set(PDFName.of('Annots'), pdf.context.obj([polyline]));
+    const bytes = await pdf.save();
+    const { annotations } = await readNativePdfAnnotations(bytes);
+    const saved = await writeNativePdfAnnotations(bytes, annotations, { replaceManagedAnnotations: true });
+    await expect(flattenNativePdfAnnotations(saved.bytes))
+      .rejects.toThrow('Cannot flatten native PolyLine annotation on page 1: invalid /Vertices');
+  });
+
   it('removes annotation identities but embeds original form resources as page vectors', async () => {
     const source = await nativeFixture();
     const pdf = await PDFDocument.load(await flattenNativePdfAnnotations(source));
