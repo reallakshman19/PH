@@ -230,7 +230,7 @@ async function prepareSimpleExistingTextReplacement(
 
   const trueTypePlan = fontMetadata?.subtype === 'TrueType'
     ? planTrueTypeTextReplacement(
-        currentContent, input.span, input.provenance, input.intent.replacementText, fontMetadata,
+        currentContent, input.span, input.provenance, input.intent.replacementText, fontMetadata, located.page, lib,
       )
     : null;
   if (trueTypePlan?.status === 'unavailable') {

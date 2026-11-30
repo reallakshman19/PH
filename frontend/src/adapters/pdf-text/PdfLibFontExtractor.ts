@@ -220,11 +220,19 @@ function extractDescriptor(
   const descentObj = descDict.lookup(lib.PDFName.of('Descent'));
   const capHeightObj = descDict.lookup(lib.PDFName.of('CapHeight'));
   const missingWidthObj = descDict.lookup(lib.PDFName.of('MissingWidth'));
+  const boxObj = descDict.lookup(lib.PDFName.of('FontBBox'));
+  const embedded = ['FontFile', 'FontFile2', 'FontFile3']
+    .some((key) => descDict.lookup(lib.PDFName.of(key)) instanceof lib.PDFRawStream);
+  const box = embedded && boxObj instanceof lib.PDFArray ? extractNumberArray(boxObj, lib) : [];
+  const fontBBox = box.length === 4 && box.every(Number.isFinite) && box[0] < box[2] && box[1] < box[3]
+    ? box as [number, number, number, number]
+    : undefined;
 
   return {
     fontName:
       fontNameObj instanceof lib.PDFName ? fontNameObj.decodeText() : undefined,
     flags: flagsObj instanceof lib.PDFNumber ? flagsObj.asNumber() : 0,
+    ...(fontBBox ? { fontBBox } : {}),
     italicAngle:
       italicAngleObj instanceof lib.PDFNumber
         ? italicAngleObj.asNumber()

@@ -1,0 +1,153 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import manifest from '../../validation/existing-text/fixtures/manifest.json' with { type: 'json' };
+import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+
+test.use({ viewport: { width: 1440, height: 1050 }, serviceWorkers: 'block' });
+
+const fixtureRoot = path.resolve('../validation/existing-text/fixtures');
+const verifier = path.resolve('../validation/existing-text/verify.py');
+const target = manifest.target;
+
+async function selectRow(page: Page, file: string, text: string) {
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: 'Browse Files', exact: true }).click(),
+  ]);
+  await chooser.setFiles(file);
+  await page.getByRole('button', { name: new RegExp(`^Page ${target.pageIndex + 1}\\b`) }).click();
+  await page.getByTitle('PDF text', { exact: true }).click();
+  const select = page.getByTestId('existing-text-span-select');
+  const option = select.locator('option').filter({ hasText: `${text} —` });
+  await expect(option).toHaveCount(1);
+  const value = await option.getAttribute('value');
+  if (!value) throw new Error('Selected row has no stable option value');
+  await select.selectOption(value);
+  return select;
+}
+
+async function savePdf(page: Page, file: string) {
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Save', exact: true }).click(),
+  ]);
+  await download.saveAs(file);
+}
+
+async function readJournal(page: Page, fileName: string) {
+  return page.evaluate(async (name) => {
+    const databaseName = 'pdf-hub-history-journal-browser-history-journal-v1';
+    if (!(await indexedDB.databases()).some((database) => database.name === databaseName)) return null;
+    const open = indexedDB.open(databaseName);
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      const get = database.transaction('manifests', 'readonly').objectStore('manifests').getAll();
+      const manifests = await new Promise<Array<{
+        fileName: string;
+        activeRevisionId: string;
+        activeTransactionId: string | null;
+        entries: Array<{ transactionId: string }>;
+      }>>((resolve, reject) => {
+        get.onsuccess = () => resolve(get.result);
+        get.onerror = () => reject(get.error);
+      });
+      const row = manifests.find((manifest) => manifest.fileName === name);
+      return row ? {
+        revision: row.activeRevisionId,
+        transaction: row.activeTransactionId,
+        entries: row.entries.map((entry) => entry.transactionId),
+      } : null;
+    } finally {
+      database.close();
+    }
+  }, fileName);
+}
+
+async function verifySavedPdf(caseId: string, file: string, testInfo: TestInfo) {
+  // The frontend release workflow installs the independent PDF tools. Other
+  // browser-only workflows still exercise the same normal edit and save path.
+  if (process.env.PDF_HUB_VERIFY_EXISTING_TEXT !== '1') return;
+  const result = spawnSync('python3', [verifier, '--case', caseId, '--actual', file], {
+    encoding: 'utf8', timeout: 30_000, maxBuffer: 1_048_576,
+  });
+  await testInfo.attach('saved-pdf-verification.json', { body: result.stdout ?? '', contentType: 'application/json' });
+  expect(result.status, result.stderr || result.error?.message || result.stdout).toBe(0);
+}
+
+for (const fixture of manifest.cases) {
+  for (const editor of ['inline', 'inspector'] as const) {
+    test(`${fixture.id} ${editor} ${fixture.outcome}s the wider label`, async ({ page }, testInfo) => {
+      test.setTimeout(60_000);
+      const input = path.join(fixtureRoot, fixture.input.file);
+      expect(createHash('sha256').update(await readFile(input)).digest('hex')).toBe(fixture.input.sha256);
+      await selectRow(page, input, target.sourceText);
+      const journal = () => readJournal(page, fixture.input.file);
+      await expect.poll(journal).toMatchObject({ entries: [], transaction: null, revision: `sha256:${fixture.input.sha256}` });
+      const before = await journal();
+      const undo = page.getByTitle('Undo', { exact: true });
+      const apply = page.getByTestId('existing-text-replace-btn');
+      const accepts = fixture.outcome === 'accept';
+
+      if (editor === 'inspector') {
+        const field = page.getByTestId('existing-text-replacement-input');
+        const check = page.getByTestId('existing-text-check-btn');
+        // An approved shorter draft must never authorize the new, wider draft.
+        await field.fill('TAG');
+        await check.click();
+        await expect(apply).toBeVisible();
+        await field.fill(target.replacementText);
+        await expect(apply).toHaveCount(0);
+        await check.click();
+        if (accepts) {
+          await expect(apply).toBeVisible();
+          await apply.click();
+          await expect(page.getByText('Existing PDF text replaced', { exact: true })).toBeVisible();
+        } else {
+          await expect(page.getByTestId('existing-text-inspector')).toContainText(/limits the available space to 26\.50 pt/);
+          await expect(apply).toHaveCount(0);
+          await expect(page.getByTestId('existing-text-reconstruct-btn')).toHaveCount(0);
+        }
+      } else {
+        await page.getByTitle('Edit text content', { exact: true }).click();
+        const field = page.getByTestId('inline-existing-text-input');
+        const badge = page.getByTestId('inline-existing-text-badge');
+        await field.fill('TAG');
+        await expect(badge).toContainText('Fits (');
+        await field.fill(target.replacementText);
+        if (accepts) {
+          await expect(badge).toContainText('Fits (');
+          await expect(badge).not.toContainText('tighter letter spacing');
+          await field.press('Enter');
+          await expect(page.getByText('Text replaced natively', { exact: true })).toBeVisible();
+        } else {
+          await expect(badge).toContainText(/limits the available space to 26\.50 pt/);
+          await field.press('Enter');
+          await expect(field).toHaveValue(target.replacementText);
+          await field.press('Escape');
+        }
+      }
+
+      if (accepts) await expect(undo).toBeEnabled();
+      else await expect(undo).toBeDisabled();
+      const saved = testInfo.outputPath('saved.pdf');
+      await savePdf(page, saved);
+      if (!accepts) {
+        expect(await journal()).toEqual(before);
+      }
+
+      await verifySavedPdf(fixture.id, saved, testInfo);
+      const reopened = await page.context().newPage();
+      await selectRow(reopened, saved, accepts ? target.replacementText : target.sourceText);
+      await reopened.close();
+    });
+  }
+}

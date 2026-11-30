@@ -1,6 +1,7 @@
-import { parsePdfContentStreams, type PdfContentOperation } from '@/core/pdf-content-stream';
+import type { PdfContentOperation, PdfContentTransform } from '@/core/pdf-content-stream';
+import { getExistingTextPageProgram } from './existingTextPageProgram';
 import { normalizeExistingTextForMatch } from './fontDecoding';
-import { walkExistingTextPageSpaceShows, type ExistingTextShowPlacement } from './pageSpaceTextWalker';
+import type { ExistingTextShowPlacement } from './pageSpaceTextWalker';
 import type {
   ExistingTextContentStreamReadResult,
   ExistingTextDecodedContentStream,
@@ -13,6 +14,7 @@ export interface IndependentTextShow {
   provenance: ExistingTextSimpleTextOperator;
   operation: PdfContentOperation;
   placement: ExistingTextShowPlacement;
+  renderMatrix: PdfContentTransform;
   start: number;
   end: number;
   restoreLineMatrix: boolean;
@@ -27,29 +29,18 @@ export function resolveIndependentTextShow(
     return { reason: 'The selected page content could not be read in full.' };
   }
 
-  // Let the lexer see the same byte sequence the PDF reader executes. Keep
-  // the boundaries so a spanning operator can never be rewritten in one entry.
-  const offsets = [0];
-  for (const stream of content.streams) {
-    offsets.push(offsets[offsets.length - 1] + stream.decodedBytes.length);
-  }
-  const decoded = content.streams.length === 1
-    ? content.streams[0].decodedBytes
-    : new Uint8Array(offsets[offsets.length - 1]);
-  if (content.streams.length > 1) {
-    content.streams.forEach((stream, index) => decoded.set(stream.decodedBytes, offsets[index]));
-  }
-  const ast = parsePdfContentStreams([{ streamIndex: 0, decodedBytes: decoded }]);
-  if (!ast.complete) return { reason: 'The selected page has an unsupported text program.' };
+  const program = getExistingTextPageProgram(content);
+  if (!program) return { reason: 'The selected page has an unsupported text program.' };
+  const { offsets, operations, shows } = program;
 
   const text = normalizeExistingTextForMatch(span.text);
-  const matches = walkExistingTextPageSpaceShows(ast, new Map(), content.fontDecoders, true)
+  const matches = shows
     .filter((candidate) => text.length > 0 && normalizeExistingTextForMatch(candidate.text) === text &&
       candidate.renderMatrix.every((value, index) => Math.abs(value - span.transform[index]) <= 0.05));
   if (matches.length !== 1) {
     return { reason: 'The selected text could not be matched to exactly one PDF text show.' };
   }
-  const { placement, provenance } = matches[0];
+  const { placement, provenance, renderMatrix } = matches[0];
   if (!placement || ![0, 1, 2].some((mode) => placement.renderingMode === mode)) {
     return { reason: 'The selected text uses an unsupported font binding or text rendering mode.' };
   }
@@ -58,8 +49,8 @@ export function resolveIndependentTextShow(
   // the prior line matrix, which the move writer can explicitly restore.
   let restoreLineMatrix: boolean | undefined;
   let resumeCursorAdjustment: number | undefined;
-  for (let index = placement.operationIndex + 1; index < ast.operations.length; index += 1) {
-    const { operator, operands } = ast.operations[index];
+  for (let index = placement.operationIndex + 1; index < operations.length; index += 1) {
+    const { operator, operands } = operations[index];
     if (operator === 'ET' && operands.length === 0 ||
         operator === 'Tm' && operands.length === 6 && operands.every((operand) => operand.kind === 'number')) {
       restoreLineMatrix = false;
@@ -98,7 +89,7 @@ export function resolveIndependentTextShow(
     ...provenance,
     streamIndex: stream.streamIndex,
     streamRef: stream.streamRef,
-    operatorIndex: placement.operationIndex + 1 - ast.operations.filter((op) => (op.rawEnd ?? 0) <= offset).length,
+    operatorIndex: placement.operationIndex + 1 - operations.filter((op) => (op.rawEnd ?? 0) <= offset).length,
     operatorRange: mapRange(provenance.operatorRange),
     operandRange: mapRange(provenance.operandRange),
     decodedText: span.text,
@@ -109,8 +100,9 @@ export function resolveIndependentTextShow(
       provenance: provenance.operator === 'TJ'
         ? { ...source, operator: 'TJ', arrayRange: mapRange(provenance.arrayRange) }
         : { ...source, operator: 'Tj' },
-      operation: ast.operations[placement.operationIndex],
+      operation: operations[placement.operationIndex],
       placement,
+      renderMatrix,
       start: start - offset,
       end: end - offset,
       restoreLineMatrix,

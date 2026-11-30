@@ -266,10 +266,13 @@ async function analyzeMatchedText(
     const isStyleOverridden = Boolean(input.intent.styleOverride);
     const isRotated = Math.abs(input.span.rotationDegrees ?? 0) > 0.5;
     const trueTypePlan = fontMetadata?.subtype === 'TrueType' && !isStyleOverridden && !isRotated
-      ? planTrueTypeTextReplacement(content, input.span, input.provenance, input.intent.replacementText, fontMetadata)
+      ? planTrueTypeTextReplacement(content, input.span, input.provenance, input.intent.replacementText, fontMetadata, page, lib)
       : null;
     if (trueTypePlan?.status === 'unavailable' && !trueTypePlan.fit) {
       return unproved('FONT_RESOURCE_UNSUPPORTED', [trueTypePlan.reason], undefined, fontMetadata);
+    }
+    if (trueTypePlan?.status === 'unavailable' && trueTypePlan.blockedByGeometry) {
+      return unproved('NATIVE_TEXT_CLEARANCE_BLOCKED', [trueTypePlan.reason], trueTypePlan.fit, fontMetadata);
     }
     const nativeFit = trueTypePlan?.fit ??
       await measureExistingTextNativeFit(
