@@ -340,6 +340,7 @@ test('a copied native stamp survives deletion of its source page', async ({ page
   await page.getByRole('tab', { name: 'Organize' }).click();
   await page.getByRole('button', { name: /^Page 1\b/ }).click();
   await page.getByRole('button', { name: 'Delete selected or current pages' }).click();
+  await page.getByRole('dialog', { name: 'Delete page?' }).getByRole('button', { name: 'Delete page', exact: true }).click();
   await expect(page.getByLabel('Page 1 of 1')).toBeVisible({ timeout: 30_000 });
   const output = await savePdf(page);
   expect(output.getPageCount()).toBe(1);

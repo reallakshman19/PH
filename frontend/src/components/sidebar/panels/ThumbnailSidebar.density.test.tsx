@@ -53,7 +53,7 @@ vi.mock('@/core/session/store', () => {
     pageCount: 3,
     viewState: { currentPage: 1 },
   });
-  return { useSessionStore: fn };
+  return { useSessionStore: fn, getDocumentSessionGeneration: () => 0 };
 });
 
 vi.mock('@/core/editor/store', () => ({
@@ -228,7 +228,11 @@ describe('ThumbnailSidebar Density Controls & Review Heat-Strip (Phase 7)', () =
       getPage,
     } as unknown as PDFDocumentProxy;
 
-    usePdfStore.setState({ pdfDoc: mockDoc });
+    usePdfStore.getState().setPdfDoc(mockDoc, {
+      documentKey: sessionState.documentKey,
+      workingBytes: sessionState.workingBytes,
+      sessionGeneration: 0,
+    });
   };
 
   beforeEach(() => {
@@ -238,7 +242,7 @@ describe('ThumbnailSidebar Density Controls & Review Heat-Strip (Phase 7)', () =
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
-    usePdfStore.setState({ pdfDoc: null });
+    usePdfStore.getState().setPdfDoc(null);
   });
 
   it('renders density buttons C, M, D and toggles thumbnail container heights', async () => {

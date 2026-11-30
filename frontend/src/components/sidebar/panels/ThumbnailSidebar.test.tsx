@@ -47,6 +47,7 @@ vi.mock('virtua', () => ({
 
 vi.mock('@/core/session/store', () => ({
   useSessionStore: vi.fn(),
+  getDocumentSessionGeneration: () => 0,
 }));
 
 vi.mock('@/core/editor/store', () => ({
@@ -80,7 +81,7 @@ vi.mock(
 describe('ThumbnailSidebar', () => {
   afterEach(() => {
     vi.restoreAllMocks();
-    usePdfStore.setState({ pdfDoc: null });
+    usePdfStore.getState().setPdfDoc(null);
   });
 
   it('renders scheduled thumbnails and handles keyboard navigation and selection', async () => {
@@ -106,8 +107,9 @@ describe('ThumbnailSidebar', () => {
         mockReturnValue: (value: unknown) => void;
       };
 
+    const workingBytes = new Uint8Array([1, 2, 3]);
     mockedUseSessionStore.mockReturnValue({
-      workingBytes: new Uint8Array([1, 2, 3]),
+      workingBytes,
       documentKey: 'sha256:thumbnail-doc',
       pageGraph: null,
       viewState: { currentPage: 1 },
@@ -141,7 +143,7 @@ describe('ThumbnailSidebar', () => {
       numPages: 2,
       getPage,
     } as unknown as PDFDocumentProxy;
-    usePdfStore.setState({ pdfDoc: doc });
+    usePdfStore.getState().setPdfDoc(doc, { documentKey: 'sha256:thumbnail-doc', workingBytes, sessionGeneration: 0 });
 
     const thumbnailRelease = vi.fn();
     vi.mocked(

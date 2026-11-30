@@ -9,6 +9,7 @@ import {
 } from '@/core/commands/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useSessionStore } from '@/core/session/store';
+import { requestPageDeletion } from '@/core/events/pageDeletionRequest';
 import { useToastStore } from '@/core/toast/store';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import {
@@ -401,8 +402,10 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
         <Button
           variant="ghost"
           size="icon"
+          aria-label="Delete pages"
           className="h-7 w-7 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-          onClick={() => handleCommand({ type: 'DELETE_PAGES', payload: { pageIndices } })}
+          disabled={!workingBytes || pageIndices.length === 0 || pageIndices.length >= pageCount}
+          onClick={() => requestPageDeletion(pageIndices, 'thumbnail-menu')}
         >
           <Trash2 className="w-3.5 h-3.5" />
         </Button>

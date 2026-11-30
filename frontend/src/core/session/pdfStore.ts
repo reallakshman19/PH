@@ -1,12 +1,20 @@
 import { create } from 'zustand';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 
+export interface PdfRenderBasis {
+  documentKey: string | null;
+  workingBytes: Uint8Array | null;
+  sessionGeneration: number;
+}
+
 interface PdfStore {
   pdfDoc: PDFDocumentProxy | null;
-  setPdfDoc: (doc: PDFDocumentProxy | null) => void;
+  pdfRenderBasis: PdfRenderBasis | null;
+  setPdfDoc: (doc: PDFDocumentProxy | null, basis?: PdfRenderBasis) => void;
 }
 
 export const usePdfStore = create<PdfStore>((set) => ({
   pdfDoc: null,
-  setPdfDoc: (pdfDoc) => set({ pdfDoc }),
+  pdfRenderBasis: null,
+  setPdfDoc: (pdfDoc, basis) => set({ pdfDoc, pdfRenderBasis: pdfDoc ? basis ?? null : null }),
 }));

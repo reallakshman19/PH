@@ -39,6 +39,7 @@ import {
   type PdfCommandDraft,
 } from '@/core/commands/types';
 import { useSessionStore } from '@/core/session/store';
+import { requestPageDeletion } from '@/core/events/pageDeletionRequest';
 import { useToastStore } from '@/core/toast/store';
 import { useHistoryStore } from '@/core/document-history/store';
 import { useShallow } from 'zustand/react/shallow';
@@ -457,24 +458,6 @@ export const ToolbarOrganize: React.FC = () => {
       setIsInsertPdfDialogOpen(false);
       setInsertDonorSet(null);
     }
-  };
-
-  const handleDeletePages = async () => {
-    if (!workingBytes || activeIndices.length === 0) return;
-    if (activeIndices.length >= pageCount) {
-      addToast({
-        type: 'error',
-        title: 'Delete Blocked',
-        message: 'Cannot remove all pages from the document.',
-      });
-      return;
-    }
-
-    await runMutation(
-      { type: 'DELETE_PAGES', payload: { pageIndices: activeIndices } },
-      `Deleted ${activePages.length} page(s).`,
-      null,
-    );
   };
 
   const handleSplitOut = async () => {
@@ -900,7 +883,7 @@ export const ToolbarOrganize: React.FC = () => {
             size="icon"
             className="h-8 w-8"
             aria-label="Delete selected or current pages"
-            onClick={handleDeletePages}
+            onClick={() => requestPageDeletion(activeIndices, 'toolbar')}
             disabled={!workingBytes || activeIndices.length >= pageCount}
           >
             <Trash2 className="w-4 h-4" />

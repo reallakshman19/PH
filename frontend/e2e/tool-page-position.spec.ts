@@ -161,6 +161,7 @@ test('keeps page identity through rotate, history, export and deletion', async (
   await goToPage(page, 13);
   await test.step('Delete the last page and retain the nearest surviving page', async () => {
     await page.getByRole('button', { name: 'Delete selected or current pages' }).click();
+    await page.getByRole('dialog', { name: 'Delete page?' }).getByRole('button', { name: 'Delete page', exact: true }).click();
     await expect(statusPage(page)).toHaveAttribute('aria-label', 'Page 12 of 12');
     await expectPage(page, 12);
   });

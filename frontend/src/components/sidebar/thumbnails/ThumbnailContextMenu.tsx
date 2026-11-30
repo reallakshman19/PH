@@ -15,6 +15,7 @@ import {
 } from '@/core/commands/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useSessionStore } from '@/core/session/store';
+import { requestPageDeletion } from '@/core/events/pageDeletionRequest';
 import { useToastStore } from '@/core/toast/store';
 import { ReplacePageDialog } from '@/components/dialogs/ReplacePageDialog';
 import { InsertPdfDialog } from '@/components/dialogs/InsertPdfDialog';
@@ -1406,8 +1407,12 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
         Duplicate Pages
       </button>
       <button
+        type="button"
         className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-red-600 dark:text-red-400"
-        onClick={() => handleCommand({ type: 'DELETE_PAGES', payload: { pageIndices } }, 'Deleted selected pages.')}
+        onClick={() => {
+          requestPageDeletion(pageIndices, 'thumbnail-menu');
+          onClose();
+        }}
       >
         Delete Pages
       </button>

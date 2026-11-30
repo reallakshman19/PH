@@ -53,7 +53,7 @@ vi.mock('@/core/session/store', () => {
     pageCount: 2,
     viewState: { currentPage: 1 },
   });
-  return { useSessionStore: fn };
+  return { useSessionStore: fn, getDocumentSessionGeneration: () => 0 };
 });
 
 vi.mock('@/core/editor/store', () => ({
@@ -225,7 +225,11 @@ describe('ThumbnailSidebar Organizer Features (Phase 6)', () => {
       numPages: 2,
       getPage,
     } as unknown as PDFDocumentProxy;
-    usePdfStore.setState({ pdfDoc: doc });
+    usePdfStore.getState().setPdfDoc(doc, {
+      documentKey: sessionState.documentKey,
+      workingBytes: sessionState.workingBytes,
+      sessionGeneration: 0,
+    });
 
     await act(async () => {
       render(<ThumbnailSidebar />);
@@ -243,7 +247,7 @@ describe('ThumbnailSidebar Organizer Features (Phase 6)', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    usePdfStore.setState({ pdfDoc: null });
+    usePdfStore.getState().setPdfDoc(null);
   });
 
   it('formats standard paper dimensions correctly', () => {
