@@ -2,9 +2,14 @@
 import { readFile } from 'node:fs/promises';
 import * as pdfLib from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
+import { validateReplaceExistingTextCommandPayload } from '@/core/existing-text/commandValidation';
+import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
 import { readExistingTextPageContentStreamsFromDocument } from '../PdfLibExistingTextContentStreams';
-import { applySimpleExistingTextReplacementToDocument } from '../PdfLibExistingTextReplacement';
+import {
+  applyNativeExistingTextLinesToDocument, applyNativeExistingTextMoveToDocument,
+  applySimpleExistingTextReplacementToDocument,
+} from '../PdfLibExistingTextReplacement';
 import { evaluateExistingTextUiCapability } from '../PdfLibExistingTextUiEvaluation';
 
 const clearFixture = new URL('../../../../../validation/existing-text/fixtures/clear-input.pdf', import.meta.url);
@@ -13,6 +18,129 @@ const revision = 'proof-revision';
 const span = buildExistingTextSpan({ revisionId: revision, pageId: 'page-2', pageIndex: 1 }, {
   sourceIndex: 1, text: 'TAG.', direction: 'ltr', width: 25.668456, height: 11,
   transform: [11, 0, 0, 11, 60, 600], fontName: 'g_d0_f2', hasEol: true,
+});
+
+async function compositeDrawing(paint?: 'edge' | 'form' | 'duplicate') {
+  const doc = await pdfLib.PDFDocument.load(await readFixture());
+  const page = doc.getPage(1);
+  const decoder = readExistingTextPageContentStreamsFromDocument(doc, 1, pdfLib).fontDecoders?.['F2+0'];
+  if (!decoder) throw new Error('The fixture must have a bound TrueType font');
+  const advance = (text: string) => Array.from(text).reduce((width, character) => {
+    const entry = Array.from(decoder.toUnicode).find(([, value]) => value === character);
+    if (!entry) throw new Error(`Character ${character} is missing from the fixture`);
+    return width + decoder.widths.get(entry[0])! * 11;
+  }, 0);
+  const spaceX = 60 + advance('A.');
+  const bodyX = spaceX + advance(' ') + 0.75;
+  const right = bodyX + advance('TAG.') + 0.77;
+  const textShow = (x: number, y: number, show: string) => `BT /F2+0 11 Tf 1 0 0 1 ${x} ${y} Tm ${show} ET`;
+  const body = textShow(bodyX, 600, '[(TA) -70 (G.)] TJ');
+  const name = pdfLib.PDFName.of;
+  page.node.Resources()?.set(name('ExtGState'), doc.context.obj({ Opaque: { Type: 'ExtGState', BM: 'Normal', CA: 1, ca: 1 } }));
+  if (paint === 'form') {
+    const form = doc.context.register(doc.context.flateStream('0 0 2 10 re f', {
+      Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 2, 10], Matrix: [1, 0, 0, 1, right + 2, 596],
+    }));
+    page.node.Resources()?.set(name('XObject'), doc.context.obj({ Mark: form }));
+  }
+  const streamPrograms = [
+    ['q', '/Opaque gs', sourceClip, '0.75 w 40 562 500 86 re S',
+      textShow(60, 620, '(KEEP ROW ABOVE) Tj'), textShow(60, 600, '(A.) Tj'),
+      textShow(spaceX, 600, '( ) Tj')],
+    [body, ...(paint === 'duplicate' ? [body] : []), textShow(60, 580, '(KEEP ROW BELOW) Tj'),
+      ...(paint === 'edge' ? [`${right + 2} 596 250 20 re S`] : []),
+      ...(paint === 'form' ? ['/Mark Do'] : []), 'Q'],
+  ];
+  const refs = streamPrograms.map((lines) => doc.context.register(doc.context.flateStream(lines.join('\n') + '\n')));
+  page.node.set(name('Contents'), doc.context.obj(refs));
+  const row = buildExistingTextSpan(span, { ...span, text: 'A. TAG.', width: right - 60, height: 11 });
+  return { doc, row };
+}
+
+async function inspectRow(doc: pdfLib.PDFDocument, row: typeof span, replacementText: string) {
+  return evaluateExistingTextUiCapability({
+    pdfBytes: await doc.save(), currentRevisionId: revision, span: row, replacementText,
+  });
+}
+
+function readPage(doc: pdfLib.PDFDocument) {
+  return readExistingTextPageContentStreamsFromDocument(doc, 1, pdfLib);
+}
+
+describe('a visible text row composed of multiple PDF text shows', () => {
+  it('widens only the final fragment, keeping its original TJ spacing and the other stream bytes', async () => {
+    const { doc, row } = await compositeDrawing();
+    const before = readPage(doc);
+    const capability = await inspectRow(doc, row, 'A. TAG...');
+    if (capability.status !== 'native') throw new Error(`Expected native edit: ${JSON.stringify(capability)}`);
+    expect(capability.intent).toMatchObject({ expectedText: row.text, replacementText: 'A. TAG...', sourceFragment: { start: 3, end: 7 } });
+    expect(capability.nativeFit.letterSpacingReductionPt).toBeUndefined();
+    expect(capability.provenance).toMatchObject({ decodedText: 'TAG.', operator: 'TJ', streamIndex: 1 });
+    const payload = { schemaVersion: 1, span: row, intent: capability.intent, provenance: capability.provenance };
+    expect(validateReplaceExistingTextCommandPayload(payload, revision)).toEqual([]);
+    const badIntent = { ...capability.intent, sourceFragment: { start: 0, end: 2 } };
+    await expect(applySimpleExistingTextReplacementToDocument(doc, pdfLib, {
+      ...payload, intent: badIntent, currentRevisionId: revision,
+    })).rejects.toThrow();
+    expect(readPage(doc).streams).toEqual(before.streams);
+
+    await applySimpleExistingTextReplacementToDocument(doc, pdfLib, { ...payload, currentRevisionId: revision });
+    const after = readPage(doc);
+    expect(after.streams[0]).toEqual(before.streams[0]);
+    const decode = new TextDecoder();
+    expect(decode.decode(after.streams[1].decodedBytes)).toBe(
+      decode.decode(before.streams[1].decodedBytes).replace('[(TA) -70 (G.)] TJ', '[(TA) -70 (G.) <2e2e>] TJ'),
+    );
+  });
+
+  it.each(['edge', 'form'] as const)('blocks the expansion when a drawing %s intersects it', async (paint) => {
+    const { doc, row } = await compositeDrawing(paint);
+    const result = await inspectRow(doc, row, 'A. TAG...');
+    expect(result).toMatchObject({ status: 'unavailable', reasons: expect.arrayContaining([
+      expect.stringMatching(/Drawing (?:paint|object) limits/),
+    ]) });
+  });
+
+  it('preserves paragraph line placement and declines a draft spanning two fragments atomically', async () => {
+    const { doc, row } = await compositeDrawing();
+    const before = readPage(doc);
+    const commit = (edits: Array<{ span: typeof span; replacementText: string }>) => applyNativeExistingTextLinesToDocument(doc, pdfLib, {
+      pageIndex: 1, currentRevisionId: revision, edits,
+    });
+    await expect(commit([{ span: row, replacementText: 'A. TAG' }, { span: row, replacementText: 'T. TAG' }]))
+      .rejects.toThrow(/Change one text fragment at a time/);
+    expect(readPage(doc).streams).toEqual(before.streams);
+    await commit([{ span: row, replacementText: 'A. TAG' }]);
+    expect(readPage(doc).streams[0]).toEqual(before.streams[0]);
+    const decode = new TextDecoder();
+    expect(decode.decode(readPage(doc).streams[1].decodedBytes)).toBe(
+      decode.decode(before.streams[1].decodedBytes).replace('[(TA) -70 (G.)] TJ', '[(TA) -70 <47>] TJ'),
+    );
+    expect(getExistingTextPageProgram(readPage(doc))?.shows.map(({ text }) => text)).toEqual([
+      'KEEP ROW ABOVE', 'A.', ' ', 'TAG', 'KEEP ROW BELOW',
+    ]);
+  });
+
+  it('moves all three selected shows across physical streams and keeps nearby lines in place', async () => {
+    const { doc, row } = await compositeDrawing();
+    const before = getExistingTextPageProgram(readPage(doc))!.shows;
+    applyNativeExistingTextMoveToDocument(doc, pdfLib, { span: row, dx: 40, dy: 2 });
+    const after = getExistingTextPageProgram(readPage(doc))!.shows;
+    expect(after.map(({ text }) => text)).toEqual(before.map(({ text }) => text));
+    after.forEach(({ renderMatrix }, index) => {
+      const moved = index >= 1 && index <= 3;
+      expect(renderMatrix[4]).toBeCloseTo(before[index].renderMatrix[4] + (moved ? 40 : 0), 8);
+      expect(renderMatrix[5]).toBeCloseTo(before[index].renderMatrix[5] + (moved ? 2 : 0), 8);
+    });
+  });
+
+  it('refuses to move any fragment when the row has an overlapping duplicate show', async () => {
+    const { doc, row } = await compositeDrawing('duplicate');
+    const before = readPage(doc);
+    expect(() => applyNativeExistingTextMoveToDocument(doc, pdfLib, { span: row, dx: 40, dy: 0 }))
+      .toThrow(/Another PDF text show overlaps the selected row/);
+    expect(readPage(doc).streams).toEqual(before.streams);
+  });
 });
 
 async function readFixture() {

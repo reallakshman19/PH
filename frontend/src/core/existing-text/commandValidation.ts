@@ -1,6 +1,7 @@
 import {
   createExistingTextSpanId,
 } from './model';
+import type { ExistingTextFragmentRange } from './types';
 
 type UnknownRecord =
   Record<string, unknown>;
@@ -9,6 +10,9 @@ export function validateReconstructExistingTextCommandPayload(
   value: unknown,
   documentKey: string,
 ): string[] {
+  if (isRecord(value) && isRecord(value.intent) && value.intent.sourceFragment !== undefined) {
+    return ['A text fragment can only use native replacement.'];
+  }
   return validateReplaceExistingTextCommandPayload(
     value,
     documentKey,
@@ -615,16 +619,26 @@ export function validateReplaceExistingTextCommandPayload(
     errors,
   );
 
-  if (
-    provenance.decodedText
-    !== intent.expectedText
-  ) {
+  const range = intent.sourceFragment;
+  if (range !== undefined && (!isExistingTextFragmentRange(range, intent.expectedText) || intent.styleOverride !== undefined)) {
+    errors.push('payload.intent.sourceFragment must select part of the original text for a native edit.');
+  } else if (provenance.decodedText !== (isExistingTextFragmentRange(range, intent.expectedText)
+    ? (intent.expectedText as string).slice(range.start, range.end)
+    : intent.expectedText)) {
     errors.push(
       'payload.provenance.decodedText must match payload.intent.expectedText.',
     );
   }
 
   return errors;
+}
+
+export function isExistingTextFragmentRange(value: unknown, text: unknown): value is ExistingTextFragmentRange {
+  if (typeof text !== 'string' || !isRecord(value)) return false;
+  const { start, end } = value;
+  return typeof start === 'number' && typeof end === 'number' &&
+    Number.isInteger(start) && Number.isInteger(end) &&
+    0 <= start && start < end && end <= text.length && end - start < text.length;
 }
 
 function isRecord(

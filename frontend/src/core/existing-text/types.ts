@@ -91,6 +91,11 @@ export interface ExistingTextStyleOverride {
   letterSpacingPt?: number;
 }
 
+export interface ExistingTextFragmentRange {
+  start: number;
+  end: number;
+}
+
 export interface ExistingTextEditIntent {
   schemaVersion: 1;
   sourceRevisionId: string;
@@ -99,6 +104,8 @@ export interface ExistingTextEditIntent {
   sourceIndex: number;
   expectedText: string;
   replacementText: string;
+  /** UTF-16 range of the changed source show within the fully selected row. */
+  sourceFragment?: ExistingTextFragmentRange;
   sourceEditability:
     | 'native-replacement-candidate'
     | 'reconstructed-candidate';
