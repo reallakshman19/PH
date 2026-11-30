@@ -24,7 +24,9 @@ import {
   type PdfSignatureRiskStatus,
 } from '@/core/pdf-signatures/signatureRisk';
 import { SignedPdfRewriteWarningDialog } from '@/components/toolbar/SignedPdfRewriteWarningDialog';
-import { BlankDocumentCreateDialog } from '@/components/writer-v2/BlankDocumentCreateDialog';
+import { NewBlankDocumentDialog, type BlankReplacementConfirmation } from '@/components/dialogs/NewBlankDocumentDialog';
+import { BLANK_DOCUMENT_EVENT, type BlankDocumentLauncher, type BlankDocumentRequest } from '@/core/document/blankDocumentTypes';
+import { captureBlankReplacement, createBlankDocument, getBlankReplacementConfirmation, saveBeforeBlankReplacement, type BlankReplacement } from '@/core/document/newBlankDocument';
 import { ensureRichTextEditing } from '@/core/writer-v2/ensureRichTextEditing';
 import { exportCurrentWriterPdf } from '@/core/writer-v2/export/exportCurrentWriterPdf';
 import {
@@ -33,7 +35,6 @@ import {
 } from '@/core/writer-v2/export/downloadWriterFile';
 import { HelpModal } from './HelpModal';
 import type { ActiveMode, ActiveTool } from '@/core/editor/types';
-import type { WriterPageSetupV2 } from '@/core/writer-v2/types';
 
 const DRAW_MODE_TOOLS = new Set<ActiveTool>([
   'ink',
@@ -54,7 +55,15 @@ function modeForTool(tool: ActiveTool): ActiveMode {
 export const GlobalCommandBridge: React.FC = () => {
   const addToast = useToastStore((state) => state.addToast);
   const [helpOpen, setHelpOpen] = React.useState(false);
-  const [blankOpen, setBlankOpen] = React.useState(false);
+  const [blankLauncher, setBlankLauncher] = React.useState<BlankDocumentLauncher | null>(null);
+  const [blankError, setBlankError] = React.useState<string | null>(null);
+  const [blankBusy, setBlankBusy] = React.useState(false);
+  const blankOperation = React.useRef(false);
+  const [pendingBlank, setPendingBlank] = React.useState<{
+    request: BlankDocumentRequest;
+    replacement: BlankReplacement;
+    confirmation: BlankReplacementConfirmation;
+  } | null>(null);
   const [signatureWarning, setSignatureWarning] = React.useState<{
     status: Extract<PdfSignatureRiskStatus, 'SIGNED' | 'UNKNOWN'>;
     signatureCount: number;
@@ -165,8 +174,10 @@ export const GlobalCommandBridge: React.FC = () => {
       setHelpOpen(true);
     };
 
-    const onNewBlank = () => {
-      setBlankOpen(true);
+    const onNewBlank = (event: Event) => {
+      if (blankOperation.current) return;
+      const detail = (event as CustomEvent<BlankDocumentLauncher | undefined>).detail;
+      setBlankLauncher((current) => current ?? detail ?? { mode: 'pdf' });
     };
 
     const onPrint = () => {
@@ -189,7 +200,7 @@ export const GlobalCommandBridge: React.FC = () => {
     document.addEventListener('pdf-hub:organize-action', onOrganizeAction);
     document.addEventListener('pdf-hub:tool', onTool);
     document.addEventListener('pdf-hub:help', onHelp);
-    document.addEventListener('pdf-hub:new-blank', onNewBlank);
+    document.addEventListener(BLANK_DOCUMENT_EVENT, onNewBlank);
 
     return () => {
       document.removeEventListener('pdf-hub:open', onOpen);
@@ -198,32 +209,66 @@ export const GlobalCommandBridge: React.FC = () => {
       document.removeEventListener('pdf-hub:organize-action', onOrganizeAction);
       document.removeEventListener('pdf-hub:tool', onTool);
       document.removeEventListener('pdf-hub:help', onHelp);
-      document.removeEventListener('pdf-hub:new-blank', onNewBlank);
+      document.removeEventListener(BLANK_DOCUMENT_EVENT, onNewBlank);
     };
   }, [addToast]);
 
-  const handleCreateBlank = (input: {
-    title: string;
-    pageSetup: WriterPageSetupV2;
-    pageCount: number;
-  }) => {
-    const meta = useWriterV2Store.getState().createBlankWriterDocument(input);
-    useSessionStore.getState().clearDocument();
-    useEditorStore.getState().setActiveMode('write');
-    setBlankOpen(false);
-    useSessionStore.getState().completeSaveOperation(
-      `Blank Writer document created: ${meta.title ?? 'Untitled document'}.`,
-    );
-  };
+  function closeBlankDialog() {
+    setBlankLauncher(null);
+    setBlankError(null);
+    setPendingBlank(null);
+  }
+
+  async function finishBlankCreation(request: BlankDocumentRequest, replacement: BlankReplacement, save: boolean) {
+    if (blankOperation.current) return;
+    blankOperation.current = true;
+    setBlankBusy(true);
+    setBlankError(null);
+    try {
+      if (save) await saveBeforeBlankReplacement(replacement);
+      await createBlankDocument(request, replacement);
+      closeBlankDialog();
+    } catch (error) {
+      setPendingBlank(null);
+      setBlankError(error instanceof DOMException && error.name === 'AbortError'
+        ? 'Save cancelled. Your current document is still open.'
+        : error instanceof Error ? error.message : 'Document creation failed. Please try again.');
+    } finally {
+      blankOperation.current = false;
+      setBlankBusy(false);
+    }
+  }
+
+  function handleCreateBlank(request: BlankDocumentRequest) {
+    if (blankOperation.current) return;
+    const replacement = captureBlankReplacement();
+    const confirmation = getBlankReplacementConfirmation(replacement);
+    if (confirmation) {
+      setBlankError(null);
+      setPendingBlank({ request, replacement, confirmation });
+      return;
+    }
+    void finishBlankCreation(request, replacement, false);
+  }
 
   return (
     <>
       <HelpModal isOpen={helpOpen} onClose={() => setHelpOpen(false)} />
-      <BlankDocumentCreateDialog
-        open={blankOpen}
-        onCancel={() => setBlankOpen(false)}
-        onCreate={handleCreateBlank}
-      />
+      {blankLauncher && (
+        <NewBlankDocumentDialog
+          initialMode={blankLauncher.mode}
+          trigger={blankLauncher.trigger}
+          busy={blankBusy}
+          error={blankError}
+          confirmation={pendingBlank?.confirmation ?? null}
+          onCancel={closeBlankDialog}
+          onCreate={handleCreateBlank}
+          onKeepEditing={closeBlankDialog}
+          onConfirm={(save) => {
+            if (pendingBlank) void finishBlankCreation(pendingBlank.request, pendingBlank.replacement, save);
+          }}
+        />
+      )}
       {signatureWarning ? (
         <SignedPdfRewriteWarningDialog
           status={signatureWarning.status}

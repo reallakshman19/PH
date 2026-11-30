@@ -1,0 +1,151 @@
+import { v4 as uuid } from 'uuid';
+import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { admitAndOpenPdfFile, firstAdmissionErrorMessage } from '@/core/admission/openPdf';
+import { useAnnotationStore } from '@/core/annotations/store';
+import { useCalloutStore } from '@/core/callout/store';
+import { useCadModelingStore } from '@/core/cad-modeling/store';
+import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
+import { useEditorStore } from '@/core/editor/store';
+import { useAcroFormStore } from '@/core/pdf-forms/store';
+import { inspectPdfSignatureRisk } from '@/core/pdf-signatures/signatureRisk';
+import { beginDocumentOpenIntent, isDocumentOpenIntentCurrent } from '@/core/session/documentOpenIntent';
+import { useSessionStore } from '@/core/session/store';
+import { useToastStore } from '@/core/toast/store';
+import { exportCurrentWriterProject } from '@/core/writer-v2/export/exportCurrentWriterProject';
+import { safeDownloadBaseName } from '@/core/writer-v2/export/downloadWriterFile';
+import { captureWriterPersistenceOwner, isWriterPersistenceOwnerCurrent } from '@/core/writer-v2/persistence/writerPersistenceOwner';
+import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import type { BlankDocumentRequest } from './blankDocumentTypes';
+import { performEditablePdfSave } from './fileSaveWorkflow';
+
+export function captureBlankReplacement() {
+  return {
+    owner: captureWriterPersistenceOwner(),
+    annotations: useAnnotationStore.getState().annotations,
+    callouts: useCalloutStore.getState().elements,
+    formValues: useAcroFormStore.getState().values,
+    pipingEdits: usePipingTableStore.getState().dirtyCells,
+  };
+}
+
+export type BlankReplacement = ReturnType<typeof captureBlankReplacement>;
+
+function assertReplacementCurrent(replacement: BlankReplacement) {
+  if (!isWriterPersistenceOwnerCurrent(replacement.owner)
+    || useAnnotationStore.getState().annotations !== replacement.annotations
+    || useCalloutStore.getState().elements !== replacement.callouts
+    || useAcroFormStore.getState().values !== replacement.formValues
+    || usePipingTableStore.getState().dirtyCells !== replacement.pipingEdits) {
+    throw new Error('The current document or its edits changed. Review the workspace and try again.');
+  }
+}
+
+export function getBlankReplacementConfirmation(replacement: BlankReplacement) {
+  const { document, writer } = replacement.owner;
+  const standalone = writer.documentMeta?.mode === 'blankDocument';
+  const hasPipingEdits = Object.keys(replacement.pipingEdits).length > 0;
+  const hasPdfWriterEdits = !standalone && writer.currentDocumentFingerprint === document.session.documentKey
+    && writer.dirty && writer.elements.length > 0;
+  const sessionDirty = document.session.isDirty || document.session.isDocumentDirty
+    || document.session.isReviewDirty || document.session.isSessionDirty;
+  if (!sessionDirty && !standalone && !hasPipingEdits && !hasPdfWriterEdits) return null;
+  if (hasPipingEdits) return { saveUnavailable: 'Export the edited piping tables from the current workspace before replacing it.' };
+  if (hasPdfWriterEdits) return { saveUnavailable: 'Use Save Project in Writer to retain editable objects before replacing this PDF.' };
+  if (!standalone && document.session.isEncryptedSource) {
+    return { saveUnavailable: 'The current password-protected PDF cannot be rewritten. Export it from its workspace before replacing it.' };
+  }
+  if (!(standalone ? null : document.session.saveHandle) && !(window.isSecureContext && window.showSaveFilePicker)) {
+    return { saveUnavailable: 'This browser cannot confirm a file save here. Keep editing to save or download a copy first.' };
+  }
+  return {};
+}
+
+export async function saveBeforeBlankReplacement(replacement: BlankReplacement): Promise<void> {
+  assertReplacementCurrent(replacement);
+  const confirmation = getBlankReplacementConfirmation(replacement);
+  if (confirmation?.saveUnavailable) throw new Error(confirmation.saveUnavailable);
+  const { document, writer } = replacement.owner;
+  if (writer.documentMeta?.mode === 'blankDocument') {
+    const name = `${safeDownloadBaseName(writer.documentMeta.title)}.pdfhub.zip`;
+    const handle = await FileAdapter.pickSaveTarget(name, 'writer-project');
+    assertReplacementCurrent(replacement);
+    const bytes = await exportCurrentWriterProject({ useWorker: false });
+    assertReplacementCurrent(replacement);
+    await FileAdapter.writeHandle(handle, bytes);
+  } else {
+    const { workingBytes, fileName, saveHandle } = document.session;
+    if (!workingBytes || !fileName) throw new Error('There is no PDF ready to save.');
+    // Acquire a target while the click still has transient browser activation.
+    const handle = saveHandle ?? await FileAdapter.pickSaveTarget(fileName, 'pdf');
+    assertReplacementCurrent(replacement);
+    if ((await inspectPdfSignatureRisk(workingBytes)).status !== 'UNSIGNED') {
+      throw new Error('Use the current PDF’s Save action to review its signature warning before replacing it.');
+    }
+    assertReplacementCurrent(replacement);
+    const saved = await performEditablePdfSave(document, useToastStore.getState().addToast, handle);
+    if (!saved) throw new Error('The PDF save was not confirmed. The current document is still open.');
+  }
+  assertReplacementCurrent(replacement);
+}
+
+export async function createBlankDocument(request: BlankDocumentRequest, replacement: BlankReplacement): Promise<void> {
+  assertReplacementCurrent(replacement);
+  const intent = beginDocumentOpenIntent();
+  const editor = useEditorStore.getState();
+  const resetDrafting = () => {
+    useCadModelingStore.getState().reset();
+    usePipingTableStore.setState(usePipingTableStore.getInitialState());
+    useCalloutStore.getState().clearElementsAfterCommit();
+    useAnnotationStore.getState().setAnnotations([]);
+    const canvas = request.mode === 'canvas' ? request : null;
+    editor.setCadGridMode(canvas?.grid ? 'ortho' : 'none');
+    editor.setCadGridSnap(Boolean(canvas?.grid && canvas.snap));
+    editor.setCadGridSpacing(useEditorStore.getInitialState().cadGridSpacing);
+    editor.setActiveTool('select');
+    editor.setCadToolsOpen(request.mode === 'canvas');
+  };
+
+  if (request.mode === 'writer') {
+    useWriterV2Store.getState().createBlankWriterDocument(request);
+    useSessionStore.getState().clearDocument();
+    resetDrafting();
+    editor.setActiveMode('write');
+    return;
+  }
+
+  const { PDFDocument, PDFName, PDFString } = await import('pdf-lib');
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(request.title);
+  // Identical sizes and titles must still produce separate session/draft keys.
+  pdf.catalog.set(PDFName.of('PDFHubCreationId'), PDFString.of(uuid()));
+  const count = request.mode === 'pdf' ? request.pageCount : 1;
+  for (let index = 0; index < count; index += 1) pdf.addPage([request.width, request.height]);
+  const bytes = await pdf.save();
+  assertReplacementCurrent(replacement);
+  if (!isDocumentOpenIntentCurrent(intent)) throw new Error('A newer document action interrupted creation.');
+  const stem = request.title.replace(/\.pdf$/i, '');
+  const base = Array.from(stem, (character) =>
+    character.charCodeAt(0) < 32 || /[\\/:*?"<>|]/.test(character) ? '-' : character,
+  ).join('').trim() || 'Untitled';
+  const file = new File([new Uint8Array(bytes)], `${base}.pdf`, { type: 'application/pdf' });
+  const result = await admitAndOpenPdfFile(file, 'NEW_BLANK_DOCUMENT', {
+    openIntent: intent,
+    assertSourceCurrent: () => assertReplacementCurrent(replacement),
+    preparePublication: () => () => {
+      useWriterV2Store.getState().clearWriterV2();
+      resetDrafting();
+      editor.setActiveMode('view');
+      if (request.mode === 'canvas') {
+        const cad = useCadModelingStore.getState();
+        cad.setGridSpacing(useEditorStore.getState().cadGridSpacing);
+        if (!request.grid) cad.toggleGridVisible();
+        if (request.grid && request.snap) cad.toggleGridSnap();
+        useAnnotationStore.getState().setPageCalibration(1, request.calibration);
+      }
+      useSessionStore.getState().setDirty(true);
+    },
+  });
+  if (result.outcome !== 'ACCEPTED') {
+    throw new Error(firstAdmissionErrorMessage(result) ?? 'Blank document creation was interrupted. Try again.');
+  }
+}

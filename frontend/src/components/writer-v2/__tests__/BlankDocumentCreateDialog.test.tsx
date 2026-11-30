@@ -9,68 +9,56 @@ import {
   render,
   screen,
 } from '@testing-library/react';
-import {
-  BlankDocumentCreateDialog,
-  resolveDialogPageSetup,
-} from '../BlankDocumentCreateDialog';
+import { NewBlankDocumentDialog } from '@/components/dialogs/NewBlankDocumentDialog';
+import { resolveDialogPageSetup } from '@/core/writer-v2/blankWriterPageSetup';
 
 describe('BlankDocumentCreateDialog', () => {
-  it('does not render when closed', () => {
-    render(
-      <BlankDocumentCreateDialog
-        open={false}
-        onCancel={() => undefined}
-        onCreate={() => undefined}
-      />,
-    );
-
-    expect(screen.queryByTestId('blank-document-create-dialog')).toBeNull();
-  });
-
   it('renders default controls', () => {
     render(
-      <BlankDocumentCreateDialog
-        open
+      <NewBlankDocumentDialog
+        initialMode="writer" busy={false} error={null} confirmation={null}
+        onKeepEditing={() => undefined} onConfirm={() => undefined}
         onCancel={() => undefined}
         onCreate={() => undefined}
       />,
     );
 
     expect(screen.getByTestId('blank-document-create-dialog')).toBeTruthy();
-    expect(screen.getByText('New blank document')).toBeTruthy();
-    expect(screen.getByTestId('blank-document-title-input')).toHaveValue('Untitled document');
-    expect(screen.getByTestId('blank-document-preset-select')).toHaveValue('A4');
-    expect(screen.getByTestId('blank-document-page-count-input')).toHaveValue(1);
+    expect(screen.getByRole('heading', { name: 'New Blank Document' })).toBeTruthy();
+    expect(screen.getByLabelText('Document name')).toHaveValue('Untitled document');
+    expect(screen.getByLabelText('Page size')).toHaveValue('A4');
+    expect(screen.getByLabelText('Initial pages')).toHaveValue(1);
   });
 
   it('creates document with selected settings', () => {
     const onCreate = vi.fn();
 
     render(
-      <BlankDocumentCreateDialog
-        open
+      <NewBlankDocumentDialog
+        initialMode="writer" busy={false} error={null} confirmation={null}
+        onKeepEditing={() => undefined} onConfirm={() => undefined}
         onCancel={() => undefined}
         onCreate={onCreate}
       />,
     );
 
-    fireEvent.change(screen.getByTestId('blank-document-title-input'), {
+    fireEvent.change(screen.getByLabelText('Document name'), {
       target: { value: 'Doc Hub Plan' },
     });
-    fireEvent.change(screen.getByTestId('blank-document-preset-select'), {
+    fireEvent.change(screen.getByLabelText('Page size'), {
       target: { value: 'Letter' },
     });
-    fireEvent.change(screen.getByTestId('blank-document-orientation-select'), {
+    fireEvent.change(screen.getByLabelText('Orientation'), {
       target: { value: 'landscape' },
     });
-    fireEvent.change(screen.getByTestId('blank-document-margin-select'), {
+    fireEvent.change(screen.getByLabelText('Margins'), {
       target: { value: 'narrow' },
     });
-    fireEvent.change(screen.getByTestId('blank-document-page-count-input'), {
+    fireEvent.change(screen.getByLabelText('Initial pages'), {
       target: { value: '3' },
     });
 
-    fireEvent.click(screen.getByTestId('blank-document-create-button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create Writer document' }));
 
     expect(onCreate).toHaveBeenCalledTimes(1);
     expect(onCreate.mock.calls[0][0].title).toBe('Doc Hub Plan');
@@ -85,14 +73,15 @@ describe('BlankDocumentCreateDialog', () => {
     const onCancel = vi.fn();
 
     render(
-      <BlankDocumentCreateDialog
-        open
+      <NewBlankDocumentDialog
+        initialMode="writer" busy={false} error={null} confirmation={null}
+        onKeepEditing={() => undefined} onConfirm={() => undefined}
         onCancel={onCancel}
         onCreate={() => undefined}
       />,
     );
 
-    fireEvent.click(screen.getByTestId('blank-document-cancel-button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     expect(onCancel).toHaveBeenCalledTimes(1);
   });

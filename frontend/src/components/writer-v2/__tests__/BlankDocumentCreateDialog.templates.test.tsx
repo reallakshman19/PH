@@ -1,64 +1,67 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { BlankDocumentCreateDialog } from '../BlankDocumentCreateDialog';
+import { NewBlankDocumentDialog } from '@/components/dialogs/NewBlankDocumentDialog';
 
 describe('BlankDocumentCreateDialog — Templates', () => {
   it('renders template selector with Blank Canvas as default', () => {
     render(
-      <BlankDocumentCreateDialog
-        open
+      <NewBlankDocumentDialog
+        initialMode="writer" busy={false} error={null} confirmation={null}
+        onKeepEditing={() => undefined} onConfirm={() => undefined}
         onCancel={() => undefined}
         onCreate={() => undefined}
       />,
     );
 
-    const templateSelect = screen.getByTestId('blank-document-template-select');
+    const templateSelect = screen.getByLabelText('Page template');
     expect(templateSelect).toBeInTheDocument();
     expect(templateSelect).toHaveValue('blank');
-    expect(screen.queryByTestId('blank-document-template-spacing-input')).toBeNull();
+    expect(screen.queryByLabelText('Template spacing (pt)')).toBeNull();
   });
 
   it('reveals spacing input when ruled notebook is selected', () => {
     render(
-      <BlankDocumentCreateDialog
-        open
+      <NewBlankDocumentDialog
+        initialMode="writer" busy={false} error={null} confirmation={null}
+        onKeepEditing={() => undefined} onConfirm={() => undefined}
         onCancel={() => undefined}
         onCreate={() => undefined}
       />,
     );
 
-    fireEvent.change(screen.getByTestId('blank-document-template-select'), {
+    fireEvent.change(screen.getByLabelText('Page template'), {
       target: { value: 'ruled' },
     });
 
-    const spacingInput = screen.getByTestId('blank-document-template-spacing-input');
+    const spacingInput = screen.getByLabelText('Template spacing (pt)');
     expect(spacingInput).toBeInTheDocument();
     expect(spacingInput).toHaveValue(24);
 
-    expect(screen.getByTestId('blank-document-page-summary')).toHaveTextContent('Ruled Notebook');
+    expect(screen.getByRole('complementary')).toHaveTextContent('Ruled Notebook');
   });
 
   it('submits selected template and custom spacing in onCreate payload', () => {
     const onCreate = vi.fn();
 
     render(
-      <BlankDocumentCreateDialog
-        open
+      <NewBlankDocumentDialog
+        initialMode="writer" busy={false} error={null} confirmation={null}
+        onKeepEditing={() => undefined} onConfirm={() => undefined}
         onCancel={() => undefined}
         onCreate={onCreate}
       />,
     );
 
-    fireEvent.change(screen.getByTestId('blank-document-template-select'), {
+    fireEvent.change(screen.getByLabelText('Page template'), {
       target: { value: 'grid' },
     });
 
-    const spacingInput = screen.getByTestId('blank-document-template-spacing-input');
+    const spacingInput = screen.getByLabelText('Template spacing (pt)');
     fireEvent.change(spacingInput, {
       target: { value: '30' },
     });
 
-    fireEvent.click(screen.getByTestId('blank-document-create-button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create Writer document' }));
 
     expect(onCreate).toHaveBeenCalledTimes(1);
     const { pageSetup } = onCreate.mock.calls[0][0];
@@ -71,24 +74,25 @@ describe('BlankDocumentCreateDialog — Templates', () => {
     const onCreate = vi.fn();
 
     render(
-      <BlankDocumentCreateDialog
-        open
+      <NewBlankDocumentDialog
+        initialMode="writer" busy={false} error={null} confirmation={null}
+        onKeepEditing={() => undefined} onConfirm={() => undefined}
         onCancel={() => undefined}
         onCreate={onCreate}
       />,
     );
 
-    fireEvent.change(screen.getByTestId('blank-document-template-select'), {
+    fireEvent.change(screen.getByLabelText('Page template'), {
       target: { value: 'cornell' },
     });
-    expect(screen.getByTestId('blank-document-page-summary')).toHaveTextContent('Cornell Notes');
+    expect(screen.getByRole('complementary')).toHaveTextContent('Cornell Notes');
 
-    fireEvent.change(screen.getByTestId('blank-document-template-select'), {
+    fireEvent.change(screen.getByLabelText('Page template'), {
       target: { value: 'music-staff' },
     });
-    expect(screen.getByTestId('blank-document-page-summary')).toHaveTextContent('Music Manuscript');
+    expect(screen.getByRole('complementary')).toHaveTextContent('Music Manuscript');
 
-    fireEvent.click(screen.getByTestId('blank-document-create-button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create Writer document' }));
 
     expect(onCreate).toHaveBeenCalledTimes(1);
     const { pageSetup } = onCreate.mock.calls[0][0];

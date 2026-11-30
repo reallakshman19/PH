@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import type { ScaleCalibration } from '../../core/annotations/calibration';
+import { computeRealWorldDistance, type ScaleCalibration } from '../../core/annotations/calibration';
 import { Ruler } from 'lucide-react';
 
 export interface DrawingScaleBarProps {
@@ -19,15 +19,8 @@ export const DrawingScaleBar: React.FC<DrawingScaleBarProps> = ({
 
   // Compute a standard division length on paper (approx 100 points or ~35mm on screen)
   const divisionInfo = useMemo(() => {
-    // 72 pt = 25.4 mm on sheet.
-    // Length in sheet mm for 72 points:
-    const sheetMm = 25.4;
-    const realMm = sheetMm * scaleRatio;
-
-    // Pick nice round numbers
-    let val1 = realMm / 2;
-    let val2 = realMm;
-
+    let val2 = computeRealWorldDistance({ x: 0, y: 0 }, { x: 72, y: 0 }, calibration);
+    let val1 = val2 / 2;
     let displayUnit = unit;
     if (unit === 'mm' && val2 >= 1000) {
       val1 = val1 / 1000;
@@ -37,12 +30,12 @@ export const DrawingScaleBar: React.FC<DrawingScaleBarProps> = ({
 
     return {
       barWidthPt: 72 * scale,
-      val1: Math.round(val1 * 10) / 10,
-      val2: Math.round(val2 * 10) / 10,
+      val1: Number(val1 < 1 ? val1.toPrecision(2) : val1.toFixed(1)),
+      val2: Number(val2 < 1 ? val2.toPrecision(2) : val2.toFixed(1)),
       unit: displayUnit,
       label: `1:${scaleRatio.toLocaleString()} (${unit})`,
     };
-  }, [scaleRatio, unit, scale]);
+  }, [calibration, scaleRatio, unit, scale]);
 
   const halfWidth = divisionInfo.barWidthPt / 2;
   const fullWidth = divisionInfo.barWidthPt;

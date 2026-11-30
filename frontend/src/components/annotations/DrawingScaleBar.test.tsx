@@ -42,4 +42,9 @@ describe('DrawingScaleBar', () => {
     // 25.4 mm * 100 = 2540 mm = ~2.5 m
     expect(screen.getByText(/2\.5 m/)).toBeInTheDocument();
   });
+  it('shows one inch for a 72 pt division at full scale in inches', () => {
+    render(<DrawingScaleBar calibration={{ scaleRatio: 1, unit: 'in', precision: 2 }} />);
+    expect(screen.getByText('1 in')).toBeInTheDocument();
+    expect(screen.getByText('0.5')).toBeInTheDocument();
+  });
 });

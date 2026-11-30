@@ -8,7 +8,7 @@ import {
 import {
   commitDurableStateMutation,
 } from '../document-history/durableStateTransaction';
-import { useSessionStore } from '../session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '../session/store';
 import { useToastStore } from '../toast/store';
 import type { PageGraph, PageNode } from '../pages/types';
 import { remapAnnotationGeometry } from './geometryTransform';
@@ -1347,3 +1347,12 @@ export const useAnnotationStore =
   },
     };
   });
+
+// Calibration is keyed by physical page within the open document session.
+let calibrationSession = getDocumentSessionGeneration();
+useSessionStore.subscribe(() => {
+  const current = getDocumentSessionGeneration();
+  if (current === calibrationSession) return;
+  calibrationSession = current;
+  useAnnotationStore.setState({ pageCalibrations: {} });
+});

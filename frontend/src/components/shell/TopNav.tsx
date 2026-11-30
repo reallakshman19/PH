@@ -20,6 +20,7 @@ import { useEditorStore } from '@/core/editor/store';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { isMockEnabled } from '@/core/mock/isMockEnabled';
+import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { useMockPdf } from '@/hooks/useMockPdf';
 
 export const TopNav: React.FC = () => {
@@ -626,7 +627,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const commands: Cmd[] = [
     { icon: FolderOpen,       label: 'Open PDF…',             hint: '⌘O', section: 'Document', action: () => { onClose(); document.dispatchEvent(new CustomEvent('pdf-hub:open')); } },
-    { icon: FilePlus2,        label: 'New Blank Document',    section: 'Document', action: () => { onClose(); document.dispatchEvent(new CustomEvent('pdf-hub:new-blank')); } },
+    { icon: FilePlus2,        label: 'New Blank Document',    section: 'Document', action: () => { onClose(); openBlankDocumentDialog(); } },
     { icon: Save,             label: 'Save',                  hint: '⌘S', section: 'Document', action: () => { onClose(); document.dispatchEvent(new CustomEvent('pdf-hub:save')); } },
     { icon: Printer,          label: 'Print…',                hint: '⌘P', section: 'Document', action: () => { onClose(); document.dispatchEvent(new CustomEvent('pdf-hub:print')); } },
     { icon: Highlighter,      label: 'Highlight selection',   hint: 'H',  section: 'Annotate & Draw', action: () => { onClose(); document.dispatchEvent(new CustomEvent('pdf-hub:tool', { detail: 'highlight' })); } },

@@ -35,7 +35,7 @@ import {
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { WriterExportPreflightDialog } from './WriterExportPreflightDialog';
 import { WriterTablePropertiesDock } from './WriterTablePropertiesDock';
-import { BlankDocumentCreateDialog } from './BlankDocumentCreateDialog';
+import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { WriterBlankImageInsertButton } from './WriterBlankImageInsertButton';
 import { WriterSelectionQuickActions } from './WriterSelectionQuickActions';
 
@@ -60,7 +60,7 @@ interface ResponsiveBtnProps {
   active?: boolean;
   disabled?: boolean;
   title: string;
-  onClick: () => void;
+  onClick: React.MouseEventHandler<HTMLButtonElement>;
 }
 
 const ResponsiveBtn: React.FC<ResponsiveBtnProps> = ({
@@ -105,7 +105,6 @@ export const WriterV2ToolbarControls: React.FC = () => {
     staged: StagedWriterProjectImport | null;
   } | null>(null);
   const standaloneImportGenerationRef = React.useRef(0);
-  const [blankDialogOpen, setBlankDialogOpen] = React.useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
   const [pendingPreflight, setPendingPreflight] = React.useState<{
@@ -116,7 +115,6 @@ export const WriterV2ToolbarControls: React.FC = () => {
 
   const activeWriterTool = useWriterV2Store((state) => state.activeWriterTool);
   const setActiveWriterTool = useWriterV2Store((state) => state.setActiveWriterTool);
-  const createBlankWriterDocument = useWriterV2Store((state) => state.createBlankWriterDocument);
   const documentMeta = useWriterV2Store((state) => state.documentMeta);
   const toolsHubOpen = useWriterV2Store((state) => state.toolsHubOpen);
   const toggleToolsHub = useWriterV2Store((state) => state.toggleToolsHub);
@@ -127,7 +125,6 @@ export const WriterV2ToolbarControls: React.FC = () => {
   const fileName = useSessionStore((state) => state.fileName);
   const documentKey = useSessionStore((state) => state.documentKey);
   const openDocument = useSessionStore((state) => state.openDocument);
-  const clearDocument = useSessionStore((state) => state.clearDocument);
   const beginExportOperation = useSessionStore((state) => state.beginExportOperation);
   const completeSaveOperation = useSessionStore((state) => state.completeSaveOperation);
   const failSaveOperation = useSessionStore((state) => state.failSaveOperation);
@@ -153,14 +150,6 @@ export const WriterV2ToolbarControls: React.FC = () => {
     }
 
     void runRichToolbarAction(actionId, label);
-  };
-
-  const createBlankDocument = (input: Parameters<typeof createBlankWriterDocument>[0]) => {
-    const meta = createBlankWriterDocument(input);
-    clearDocument();
-    setActiveMode('write');
-    setBlankDialogOpen(false);
-    completeSaveOperation(`Blank Writer document created: ${meta.title ?? 'Untitled document'}.`);
   };
 
   const exportFlattenedPdf = async () => {
@@ -531,7 +520,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
         icon={FileText}
         label="Blank Doc"
         active={isBlankDocument}
-        onClick={() => setBlankDialogOpen(true)}
+        onClick={(event) => openBlankDocumentDialog('writer', event.currentTarget)}
         title="Create a blank Writer document without a PDF background"
       />
       <ResponsiveBtn
@@ -722,12 +711,6 @@ export const WriterV2ToolbarControls: React.FC = () => {
             void importProjectFile(file);
           }
         }}
-      />
-
-      <BlankDocumentCreateDialog
-        open={blankDialogOpen}
-        onCancel={() => setBlankDialogOpen(false)}
-        onCreate={createBlankDocument}
       />
 
       {pendingPreflight ? (
