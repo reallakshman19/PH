@@ -58,6 +58,7 @@ import {
   type AdmittedDonorPdf,
 } from '@/core/admission/donorPdf';
 import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
+import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { InlineExistingTextEditor } from './InlineExistingTextEditor';
 import { ExistingTextFrameOverlay } from './ExistingTextFrameOverlay';
 import { commandBus } from '@/core/commands/bus';
@@ -1199,7 +1200,7 @@ export const DocumentWorkspace: React.FC = () => {
                 "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md font-medium transition-colors cursor-pointer",
                 isMobile ? "w-full h-12 text-sm" : "px-4 py-2 text-sm"
               ].join(' ')}
-              onClick={() => window.dispatchEvent(new CustomEvent('pdf-hub:new-blank'))}
+              onClick={(event) => openBlankDocumentDialog('pdf', event.currentTarget)}
             >
               New Blank Document
             </button>

@@ -5,6 +5,7 @@ import {
   MessageSquareDot, Stamp, Square, ScanText, Eye, EyeOff,
   PenTool, Type, Circle, Hexagon, Cloud, Minus, MoveRight, Ruler,
   MoreHorizontal, Copy, ClipboardPaste,
+  Waypoints,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditorStore } from '@/core/editor/store';
@@ -449,6 +450,7 @@ const DrawSection: React.FC = () => {
       <CtxLabel>Lines</CtxLabel>
       <CtxBtn icon={Minus} label="Line" active={activeTool === 'line'} onClick={() => handleToolClick('line')} />
       <CtxBtn icon={MoveRight} label="Arrow" active={activeTool === 'arrow'} onClick={() => handleToolClick('arrow')} />
+      <CtxBtn icon={Waypoints} label="Polyline" title="Trace a pipe run or polyline" active={activeTool === 'perimeter-takeoff'} onClick={() => handleToolClick('perimeter-takeoff')} />
       {selectedAnnotationIds.length > 0 && (
         <>
           <CtxSep />

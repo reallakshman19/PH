@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button } from '@/components/ui/Button';
-import { FolderOpen, Save, Download, FileOutput, ShieldCheck, Printer } from 'lucide-react';
+import { FolderOpen, Save, Download, FileOutput, ShieldCheck, Printer, FilePlus2 } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import {
@@ -21,6 +21,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { inspectPdfSignatureRisk, type PdfSignatureRiskStatus } from '@/core/pdf-signatures/signatureRisk';
 import { SignedPdfRewriteWarningDialog } from './SignedPdfRewriteWarningDialog';
 import { PdfAExportDialog } from '@/components/dialogs/PdfAExportDialog';
+import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 
 export const ToolbarFile: React.FC = () => {
@@ -221,6 +222,12 @@ export const ToolbarFile: React.FC = () => {
   return (
     <>
       <div className="flex items-center space-x-1">
+      <Tooltip content="New Blank Document">
+        <Button variant="ghost" size="icon" aria-label="New Blank Document" className="h-8 w-8"
+          onClick={(event) => openBlankDocumentDialog('pdf', event.currentTarget)}>
+          <FilePlus2 className="size-4" />
+        </Button>
+      </Tooltip>
       <Tooltip content="Open PDF">
         <Button variant="ghost" size="icon" aria-label="Open PDF" className="h-8 w-8" onClick={handleOpen}>
           <FolderOpen className="w-4 h-4" />

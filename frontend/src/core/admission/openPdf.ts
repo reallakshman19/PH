@@ -73,7 +73,8 @@ export type PrimaryPdfInputSource =
   | 'LANDING_DROP'
   | 'TOOLBAR_PICKER'
   | 'WORKSPACE_PICKER'
-  | 'FILE_ADAPTER';
+  | 'FILE_ADAPTER'
+  | 'NEW_BLANK_DOCUMENT';
 
 export interface OpenedPdfDocument {
   readonly source: PrimaryPdfInputSource;

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
+import { BLANK_DOCUMENT_EVENT } from '@/core/document/blankDocumentTypes';
 import { WriterV2ToolbarControls } from './WriterV2ToolbarControls';
 import { runWriterRichToolbarAction } from '@/core/writer-v2/writerRichToolbarActions';
 import { exportCurrentWriterDocx } from '@/core/writer-v2/export/exportCurrentWriterDocx';
@@ -148,34 +149,18 @@ describe('WriterV2ToolbarControls', () => {
     expect(runWriterRichToolbarAction).toHaveBeenCalledWith('noteSnippet');
   });
 
-  it('creates a blank Writer document from toolbar dialog', () => {
-    useSessionStore.getState().clearDocument();
-
-    render(<WriterV2ToolbarControls />);
-
-    fireEvent.click(screen.getByRole('button', { name: /blank doc/i }));
-
-    expect(screen.getByTestId('blank-document-create-dialog')).toBeTruthy();
-
-    fireEvent.change(screen.getByTestId('blank-document-title-input'), {
-      target: { value: 'Doc Hub Draft' },
-    });
-    fireEvent.change(screen.getByTestId('blank-document-preset-select'), {
-      target: { value: 'Letter' },
-    });
-    fireEvent.change(screen.getByTestId('blank-document-page-count-input'), {
-      target: { value: '2' },
-    });
-
-    fireEvent.click(screen.getByTestId('blank-document-create-button'));
-
-    const state = useWriterV2Store.getState();
-
-    expect(state.documentMeta?.mode).toBe('blankDocument');
-    expect(state.documentMeta?.title).toBe('Doc Hub Draft');
-    expect(state.documentMeta?.pageSetup.preset).toBe('Letter');
-    expect(state.documentMeta?.pageCount).toBe(2);
-    expect(useEditorStore.getState().activeMode).toBe('write');
+  it('opens the shared blank document chooser in Writer mode', () => {
+    const listener = vi.fn();
+    document.addEventListener(BLANK_DOCUMENT_EVENT, listener);
+    try {
+      render(<WriterV2ToolbarControls />);
+      const trigger = screen.getByRole('button', { name: 'Blank Doc' });
+      fireEvent.click(trigger);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener.mock.calls[0][0].detail).toEqual({ mode: 'writer', trigger });
+    } finally {
+      document.removeEventListener(BLANK_DOCUMENT_EVENT, listener);
+    }
   });
 
   it('uses Writer Box as placement tool in blank document mode', () => {

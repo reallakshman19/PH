@@ -152,15 +152,16 @@ export async function buildCurrentFlattenedPdf() {
 export async function performEditablePdfSave(
   owner: DocumentMutationOwner,
   addToast: AddToastFn,
-): Promise<void> {
+  confirmedTarget?: FileSystemFileHandle,
+): Promise<boolean> {
   if (!isDocumentMutationOwnerCurrent(owner) || !owner.session.workingBytes || !owner.session.fileName) {
-    return;
+    return false;
   }
   const sessionActions = useSessionStore.getState();
 
   try {
     sessionActions.beginSaveOperation('Saving editable annotations and document content…');
-    await enqueueDocumentOperation(async () => {
+    return await enqueueDocumentOperation(async () => {
       assertDocumentMutationOwner(owner);
       const session = useSessionStore.getState();
       if (!session.workingBytes || !session.documentKey || !session.fileName) {
@@ -192,14 +193,14 @@ export async function performEditablePdfSave(
       assertDocumentMutationOwner(owner);
       let nextHandle: FileSystemFileHandle | null;
       try {
-        nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, session.saveHandle);
+        nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, confirmedTarget ?? session.saveHandle);
       } catch (error) {
-        if (!session.saveHandle || !isFileHandleAccessError(error)) throw error;
+        if (confirmedTarget || !session.saveHandle || !isFileHandleAccessError(error)) throw error;
         warn('session', 'Existing save handle became invalid, retrying with Save As flow', { error: String(error) });
         assertDocumentMutationOwner(owner);
         nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, null);
       }
-      if (!isDocumentMutationOwnerCurrent(owner)) return;
+      if (!isDocumentMutationOwnerCurrent(owner)) return false;
       if (!nextHandle) {
         const message = `Download started for ${session.fileName}; browser file receipt cannot be verified. Edits remain unsaved.`;
         useSessionStore.setState({
@@ -207,12 +208,13 @@ export async function performEditablePdfSave(
         });
         sessionActions.recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', message);
         addToast({ type: 'info', title: 'Download Started — Save Not Confirmed', message });
-        return;
+        return false;
       }
       sessionActions.setSaveHandle(nextHandle);
       const unchanged = useAnnotationStore.getState().annotations === currentAnnotations
         && useAnnotationStore.getState().nativeDeletionTombstones === nativeDeletionAuthorization.tombstones
-        && useCalloutStore.getState().elements === currentWriterElements;
+        && useCalloutStore.getState().elements === currentWriterElements
+        && (acroFormState.documentKey !== session.documentKey || useAcroFormStore.getState().values === acroFormState.values);
       if (unchanged) {
         useSessionStore.setState({ isDirty: false, isDocumentDirty: false, isReviewDirty: false, isSessionDirty: false });
         if (useAcroFormStore.getState().documentKey === session.documentKey) {
@@ -223,9 +225,10 @@ export async function performEditablePdfSave(
       sessionActions.completeSaveOperation(message);
       sessionActions.recordSaveExportAction({ type: 'SAVE_WORKING_DOCUMENT' }, 'success', message);
       addToast({ type: 'success', title: 'Saved Successfully', message });
+      return unchanged;
     });
   } catch (err) {
-    if (!isDocumentMutationOwnerCurrent(owner)) return;
+    if (!isDocumentMutationOwnerCurrent(owner)) return false;
     const message = err instanceof Error ? err.message : String(err);
     logError('session', 'Failed to save PDF', { error: message, fileName: owner.session.fileName });
     sessionActions.failSaveOperation(message);
@@ -237,5 +240,6 @@ export async function performEditablePdfSave(
         ? message
         : 'Failed to save the document. Please try again.',
     });
+    return false;
   }
 }

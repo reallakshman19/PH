@@ -82,22 +82,38 @@ test('Writer V2: export a blank two-page document without a source PDF', async (
   await page.getByRole('tab', { name: 'Write' }).click();
   await page.getByRole('button', { name: 'Blank Doc', exact: true }).click();
 
-  const dialog = page.getByRole('dialog', { name: 'Create blank Writer document' });
-  await dialog.getByLabel('Title').fill('Blank export check');
+  const dialog = page.getByRole('dialog', { name: 'New Blank Document' });
+  await dialog.getByLabel('Document name').fill('Blank export check');
   await dialog.getByLabel('Initial pages').fill('2');
-  await dialog.getByRole('button', { name: 'Create document' }).click();
+  await dialog.getByLabel('Page template').selectOption('ruled');
+  await dialog.getByLabel('Margins').selectOption('narrow');
+  await dialog.getByRole('button', { name: 'Create Writer document' }).click();
+  await page.getByRole('button', { name: 'Writer Box', exact: true }).click();
+  await page.getByTestId('writer-blank-page-canvas').first().click({ position: { x: 120, y: 150 } });
 
   const [projectDownload] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'Save Project' }).click(),
   ]);
-  const zip = await JSZip.loadAsync(await readFile(await projectDownload.path()));
+  const projectBytes = await readFile(await projectDownload.path());
+  const zip = await JSZip.loadAsync(projectBytes);
   const meta = zip.file('writer-document-meta.json');
   expect(meta).not.toBeNull();
   expect(JSON.parse(await meta!.async('text'))).toMatchObject({
     mode: 'blankDocument', title: 'Blank export check', pageCount: 2,
+    pageSetup: { marginLeft: 36, pageTemplate: { kind: 'ruled', spacing: 24 } },
   });
   expect(zip.file('original.pdf')).toBeNull();
+  expect((await readProjectCounts(projectBytes)).elementCount).toBe(1);
+
+  await page.reload();
+  await page.getByRole('tab', { name: 'Write' }).click();
+  await page.getByLabel('Import editable Writer project or PDF').setInputFiles({
+    name: 'blank-writer.pdfhub.zip', mimeType: 'application/zip', buffer: projectBytes,
+  });
+  await expect(page.getByTestId('writer-blank-document-title')).toHaveText('Blank export check');
+  await expect(page.getByTestId('writer-blank-page-canvas')).toHaveCount(2);
+  await expect(page.getByTestId('writer-page-template-background').first()).toHaveAttribute('data-template-kind', 'ruled');
 
   const [pdfDownload] = await Promise.all([
     page.waitForEvent('download'),

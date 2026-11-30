@@ -91,16 +91,7 @@ export class FileAdapter {
       if (window.isSecureContext && window.showSaveFilePicker) {
         let handle: FileSystemFileHandle;
         try {
-          handle = await window.showSaveFilePicker({
-            suggestedName,
-            types: [
-              {
-                description: 'PDF Document',
-                accept: { 'application/pdf': ['.pdf'] },
-              },
-            ],
-            excludeAcceptAllOption: false,
-          });
+          handle = await this.pickSaveTarget(suggestedName, 'pdf');
         } catch (err) {
           // Export composition can outlive the browser's transient user
           // activation. A late save picker then rejects with SecurityError.
@@ -136,7 +127,17 @@ export class FileAdapter {
     log('session', 'File downloaded', { fileName: name, mimeType, size: bytes.byteLength });
   }
 
-  private static async writeHandle(handle: FileSystemFileHandle, bytes: Uint8Array): Promise<void> {
+  static async pickSaveTarget(suggestedName: string, kind: 'pdf' | 'writer-project'): Promise<FileSystemFileHandle> {
+    if (!window.isSecureContext || !window.showSaveFilePicker) {
+      throw new Error('The browser cannot confirm a file save.');
+    }
+    const type = kind === 'pdf'
+      ? { description: 'PDF Document', accept: { 'application/pdf': ['.pdf'] } }
+      : { description: 'PDF Hub Writer project', accept: { 'application/zip': ['.zip'] } };
+    return window.showSaveFilePicker({ suggestedName, types: [type], excludeAcceptAllOption: false });
+  }
+
+  static async writeHandle(handle: FileSystemFileHandle, bytes: Uint8Array): Promise<void> {
     const writable = await handle.createWritable();
     await writable.write(this.toArrayBuffer(bytes));
     await writable.close();
