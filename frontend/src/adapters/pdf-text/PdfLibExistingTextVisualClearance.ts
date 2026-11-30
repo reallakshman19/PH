@@ -4,8 +4,10 @@ import {
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
 import {
+  createExistingTextEditIntent,
   validateExistingTextEditIntentAgainstSpan,
 } from '@/core/existing-text/model';
+import { projectNativeTextFragmentEdit } from '@/core/existing-text/independentTextShow';
 import {
   matchExistingTextSpanToContentStream,
 } from '@/core/existing-text/provenanceMatcher';
@@ -16,6 +18,7 @@ import type {
 } from '@/core/existing-text/provenanceTypes';
 import type {
   ExistingTextEditIntent,
+  ExistingTextFragmentRange,
   ExistingTextSpan,
 } from '@/core/existing-text/types';
 import type {
@@ -67,6 +70,7 @@ interface ExistingTextVisualClearanceInput extends ExistingTextPageEditInput {
 interface ExistingTextPageEditAnalysis {
   clearance: ExistingTextVisualClearanceAnalysisResult;
   provenance?: ExistingTextSimpleTextOperator;
+  sourceFragment?: ExistingTextFragmentRange;
 }
 
 interface ExistingTextPageEditSource {
@@ -190,6 +194,20 @@ export async function analyzeExistingTextPageEdit(
         ),
       };
     }
+    if (currentMatch.status === 'unmapped' &&
+        currentMatch.reason === 'NO_SIMPLE_TEXT_OPERATOR_MATCH' &&
+        !input.provenance && !input.intent.styleOverride) {
+      const fragment = projectNativeTextFragmentEdit(content, input.span, input.intent.replacementText);
+      if ('reason' in fragment) {
+        return { clearance: unproved('TARGET_PROVENANCE_MISMATCH', [fragment.reason]) };
+      }
+      const { span, show, range, replacementText } = fragment;
+      const provenance = show.provenance;
+      const clearance = await analyzeMatchedText(document, lib, {
+        ...input, span, provenance, intent: createExistingTextEditIntent(span, replacementText),
+      }, content, true);
+      return { clearance, provenance, sourceFragment: range };
+    }
     if (
       currentMatch.status
         !== 'matched'
@@ -223,6 +241,7 @@ async function analyzeMatchedText(
   lib: PdfLibNamespace,
   input: ExistingTextVisualClearanceInput,
   content: ExistingTextContentStreamReadResult,
+  nativeOnly = false,
 ): Promise<ExistingTextVisualClearanceAnalysisResult> {
     const page =
       document.getPage(
@@ -315,6 +334,15 @@ async function analyzeMatchedText(
         nativeFit,
         fontMetadata,
       );
+    }
+
+    if (nativeOnly) {
+      return unproved('NATIVE_OVERFLOW_FIT_REQUIRED', [
+        ...(nativeFit.status === 'fits' ? [] : [
+          trueTypePlan?.status === 'unavailable' ? trueTypePlan.reason
+            : 'The changed fragment could not be replaced within its verified bounds.',
+        ]),
+      ], nativeFit, fontMetadata);
     }
 
     const isSubsetMissingGlyphs =

@@ -9,6 +9,7 @@ import {
   createExistingTextEditIntent,
   validateExistingTextEditIntentAgainstSpan,
 } from '@/core/existing-text/model';
+import { isExistingTextFragmentRange } from '@/core/existing-text/commandValidation';
 import {
   matchExistingTextSpanToContentStream,
 } from '@/core/existing-text/provenanceMatcher';
@@ -47,7 +48,9 @@ import {
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
-import { resolveIndependentTextShow, type IndependentTextShow } from '@/core/existing-text/independentTextShow';
+import {
+  projectNativeTextFragmentEdit, resolveIndependentTextRow, resolveIndependentTextShow, type IndependentTextShow,
+} from '@/core/existing-text/independentTextShow';
 import type { ExistingTextSpan } from '@/core/existing-text/types';
 
 type PdfLibNs =
@@ -171,8 +174,22 @@ async function prepareSimpleExistingTextReplacement(
       lib,
       input.signal,
     );
+  if (input.intent.sourceFragment) {
+    const fragment = projectNativeTextFragmentEdit(currentContent, input.span, input.intent.replacementText);
+    if ('reason' in fragment) throw provenanceDrift(fragment.reason);
+    if (fragment.range.start !== input.intent.sourceFragment.start ||
+        fragment.range.end !== input.intent.sourceFragment.end ||
+        !sameProvenance(fragment.show.provenance, input.provenance)) {
+      throw provenanceDrift('The changed text fragment no longer matches the checked row.');
+    }
+    return prepareSimpleExistingTextReplacement(document, lib, {
+      ...input,
+      span: fragment.span,
+      intent: createExistingTextEditIntent(fragment.span, fragment.replacementText),
+    }, currentContent, fragment.show);
+  }
   const currentMatch =
-    matchExistingTextSpanToContentStream({
+    sourceLine ? { status: 'matched' as const, provenance: sourceLine.provenance } : matchExistingTextSpanToContentStream({
       span: input.span,
       content: currentContent,
     });
@@ -452,10 +469,25 @@ export async function applyNativeExistingTextLinesToDocument(
   },
 ): Promise<void> {
   const content = readExistingTextPageContentStreamsFromDocument(document, input.pageIndex, lib, input.signal);
-  const groups = new Map<number, ExistingTextStreamPatch[]>();
+  const patches: ExistingTextStreamPatch[] = [];
   for (const { span, replacementText } of input.edits) {
+    if (span.editability !== 'native-replacement-candidate') {
+      throw provenanceDrift('An edited line is not a native text replacement candidate.');
+    }
     const source = resolveIndependentTextShow(content, span);
-    if ('reason' in source) throw provenanceDrift(source.reason);
+    if ('reason' in source) {
+      const fragment = projectNativeTextFragmentEdit(content, span, replacementText);
+      if ('reason' in fragment) throw provenanceDrift(fragment.reason);
+      const { patch } = await prepareSimpleExistingTextReplacement(document, lib, {
+        span: fragment.span,
+        intent: createExistingTextEditIntent(fragment.span, fragment.replacementText),
+        provenance: fragment.show.provenance,
+        currentRevisionId: input.currentRevisionId,
+        signal: input.signal,
+      }, content, fragment.show);
+      patches.push(patch);
+      continue;
+    }
     const match = matchExistingTextSpanToContentStream({ span, content });
     const original = source.show.provenance;
     if (match.status !== 'matched' ||
@@ -476,6 +508,20 @@ export async function applyNativeExistingTextLinesToDocument(
       currentRevisionId: input.currentRevisionId,
       signal: input.signal,
     }, content, source.show);
+    patches.push(patch);
+  }
+  installTextStreamPatches(document, lib, patches, input.signal, 'write existing PDF paragraph');
+}
+
+function installTextStreamPatches(
+  document: PDFDocumentT,
+  lib: PdfLibNs,
+  patches: readonly ExistingTextStreamPatch[],
+  signal: AbortSignal | undefined,
+  operation: string,
+): void {
+  const groups = new Map<number, ExistingTextStreamPatch[]>();
+  for (const patch of patches) {
     const group = groups.get(patch.located.streamIndex) ?? [];
     group.push(patch);
     groups.set(patch.located.streamIndex, group);
@@ -487,7 +533,7 @@ export async function applyNativeExistingTextLinesToDocument(
     let previousEnd = 0;
     let size = decoded.length;
     for (const patch of ordered) {
-      if (patch.start < previousEnd) throw provenanceDrift('Two paragraph lines target the same PDF text bytes.');
+      if (patch.start < previousEnd) throw provenanceDrift('Two edits target the same PDF text bytes.');
       size += patch.bytes.length - (patch.end - patch.start);
       previousEnd = patch.end;
     }
@@ -508,8 +554,8 @@ export async function applyNativeExistingTextLinesToDocument(
     return { located, stream };
   });
 
-  // All lines and stream patches must prove before changing the document.
-  throwIfAborted(input.signal, 'write existing PDF paragraph');
+  // Prepare every stream before installing any part of the edit.
+  throwIfAborted(signal, operation);
   for (const { located, stream } of streams) installRewrittenStream(document, located, stream, lib);
 }
 
@@ -520,9 +566,21 @@ export function applyNativeExistingTextMoveToDocument(
 ): void {
   const { span, dx, dy } = input;
   const content = readExistingTextPageContentStreamsFromDocument(document, span.pageIndex, lib, input.signal);
-  const selection = resolveIndependentTextShow(content, span);
+  const selection = resolveIndependentTextRow(content, span);
   if ('reason' in selection) throw provenanceDrift(selection.reason);
-  const { show } = selection;
+  const page = document.getPage(span.pageIndex);
+  const patches = selection.fragments.map(({ show }) => {
+    const located = locateContentStream(document, page, show.provenance, lib);
+    rejectSharedTopology(document, located, lib);
+    return {
+      located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
+      bytes: moveTextShow(show, lib, dx, dy),
+    };
+  });
+  installTextStreamPatches(document, lib, patches, input.signal, 'move existing PDF text');
+}
+
+function moveTextShow(show: IndependentTextShow, lib: PdfLibNs, dx: number, dy: number): Uint8Array {
   const [a, b, c, d] = show.placement.ctm;
   const determinant = a * d - b * c;
   const x = (d * dx - c * dy) / determinant;
@@ -545,15 +603,7 @@ export function applyNativeExistingTextMoveToDocument(
   moved.set(paint, head.length);
   moved.set(tail, head.length + paint.length);
 
-  const page = document.getPage(span.pageIndex);
-  const located = locateContentStream(document, page, show.provenance, lib);
-  rejectSharedTopology(document, located, lib);
-  throwIfAborted(input.signal, 'move existing PDF text');
-  const rewritten = document.context.flateStream(replaceByteRange(
-    show.stream.decodedBytes, show.start, show.end, moved,
-  ));
-  copyPassiveStreamEntries(located.targetStream, rewritten);
-  installRewrittenStream(document, located, rewritten, lib);
+  return moved;
 }
 
 function restoreTextPosition(show: IndependentTextShow, lib: PdfLibNs): string {
@@ -605,14 +655,12 @@ function validateWriteBoundary(
     );
   }
 
-  if (
-    input.provenance
-      .decodedText
-    !== input.intent
-      .expectedText
-    || input.provenance
-      .streamIndex < 0
-  ) {
+  const { sourceFragment, expectedText, styleOverride } = input.intent;
+  const sourceText = sourceFragment === undefined ? expectedText
+    : !styleOverride && isExistingTextFragmentRange(sourceFragment, expectedText)
+      ? expectedText.slice(sourceFragment.start, sourceFragment.end)
+      : undefined;
+  if (input.provenance.decodedText !== sourceText || input.provenance.streamIndex < 0) {
     throw provenanceDrift(
       'The supplied content-stream provenance does not match the edit intent.',
     );

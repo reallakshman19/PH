@@ -13,6 +13,11 @@ export interface PageRect {
 
 export type FontBox = readonly [number, number, number, number];
 
+export interface NativeTextPaintResources {
+  opaqueGraphicsStates: ReadonlySet<string>;
+  xObjects: ReadonlyMap<string, { bounds: PageRect; matrix: PdfContentTransform }>;
+}
+
 export type NativeTextClearance =
   | { status: 'clear'; availablePt: number; requiredPt: number }
   | { status: 'blocked'; availablePt: number; requiredPt: number; reason: string }
@@ -91,6 +96,14 @@ function inflate(rect: PageRect, x: number, y: number): PageRect {
   return { left: rect.left - x, bottom: rect.bottom - y, right: rect.right + x, top: rect.top + y };
 }
 
+function strokePadding(graphics: Graphics, simple: boolean): [number, number] {
+  if (graphics.width === 0) return [0.5, 0.5];
+  const [a, b, c, d] = graphics.matrix;
+  const factor = simple ? (graphics.cap === 2 ? Math.SQRT2 : 1) : Math.max(Math.SQRT2, graphics.miter);
+  const half = graphics.width * factor / 2;
+  return [half * Math.hypot(a, c), half * Math.hypot(b, d)];
+}
+
 function addPoints(path: Path, coordinates: readonly number[], [a, b, c, d, e, f]: PdfContentTransform) {
   for (let index = 0; index < coordinates.length; index += 2) {
     const x = a * coordinates[index] + c * coordinates[index + 1] + e;
@@ -114,9 +127,17 @@ function fontInk(
   render: PdfContentTransform, box: FontBox | undefined, origins: readonly [number, number] | null,
 ): PageRect | undefined {
   const [sx, b, c, sy, x, y] = render;
-  if (!box || !origins || sx <= 0 || sy <= 0 || b !== 0 || c !== 0) return;
-  const ink = { left: x + origins[0] + sx * box[0] / 1000, bottom: y + sy * box[1] / 1000,
-    right: x + origins[1] + sx * box[2] / 1000, top: y + sy * box[3] / 1000 };
+  const length = Math.hypot(sx, b);
+  if (!box || !origins || length === 0) return;
+  const [left, bottom, right, top] = box;
+  const [first, last] = origins;
+  const [dx, dy] = [sx / length, b / length];
+  const ink = {
+    left: x + Math.min(first * dx, last * dx) + (Math.min(sx * left, sx * right) + Math.min(c * bottom, c * top)) / 1000,
+    right: x + Math.max(first * dx, last * dx) + (Math.max(sx * left, sx * right) + Math.max(c * bottom, c * top)) / 1000,
+    bottom: y + Math.min(first * dy, last * dy) + (Math.min(b * left, b * right) + Math.min(sy * bottom, sy * top)) / 1000,
+    top: y + Math.max(first * dy, last * dy) + (Math.max(b * left, b * right) + Math.max(sy * bottom, sy * top)) / 1000,
+  };
   return validRect(ink) ? ink : undefined;
 }
 
@@ -148,10 +169,14 @@ function clipRightEdge(clip: Clip, band: PageRect): number | undefined {
 }
 
 function boundsForText(
-  show: ExistingTextPageSpaceCandidate | undefined, fontBoxes: ReadonlyMap<string, FontBox>,
+  show: ExistingTextPageSpaceCandidate | undefined, fontBoxes: ReadonlyMap<string, FontBox>, graphics: Graphics,
 ): PageRect | undefined {
-  if (show?.placement?.renderingMode !== 0) return;
-  return fontInk(show.renderMatrix, fontBoxes.get(show.provenance.fontResourceName), show.placement.glyphOriginsPt);
+  const placement = show?.placement;
+  const mode = graphics.renderingMode;
+  if (graphics.unknownState || !show || !placement || placement.horizontalFontSize <= 0 ||
+      placement.renderingMode !== mode || ![0, 1, 2].includes(mode)) return;
+  const ink = fontInk(show.renderMatrix, fontBoxes.get(show.provenance.fontResourceName), placement.glyphOriginsPt);
+  return ink && (mode === 0 ? ink : inflate(ink, ...strokePadding(graphics, false)));
 }
 
 function readPaint(
@@ -160,6 +185,7 @@ function readPaint(
   fontBoxes: ReadonlyMap<string, FontBox>,
   pageBox: PageRect,
   targetIndex: number,
+  resources?: NativeTextPaintResources,
 ) {
   let graphics: Graphics = { matrix: [1, 0, 0, 1, 0, 0], clips: [], bounds: pageBox,
     width: 1, cap: 0, miter: 10, renderingMode: 0, unknownState: false, solidFill: true };
@@ -190,18 +216,28 @@ function readPaint(
     if (operator === 'n' || fillOperators.has(operator) || strokeOperators.has(operator)) {
       if (path.bounds && !Object.values(path.bounds).every(Number.isFinite)) return null;
       if (operator !== 'n' && path.bounds) {
-        let bounds = path.bounds;
+        const bounds = path.bounds;
         if (strokeOperators.has(operator)) {
           const [a, b, c, d] = graphics.matrix;
-          const simple = path.segments <= 1 || !path.otherSubpaths && path.rectangles.length === 1 && b === 0 && c === 0;
-          const factor = simple ? (graphics.cap === 2 ? Math.SQRT2 : 1) : Math.max(Math.SQRT2, graphics.miter);
-          const half = graphics.width * factor / 2;
-          bounds = inflate(bounds, graphics.width === 0 ? 0.5 : half * Math.hypot(a, c),
-            graphics.width === 0 ? 0.5 : half * Math.hypot(b, d));
+          const rectangle = !path.otherSubpaths && path.rectangles.length === 1 && path.segments === 4 &&
+            b === 0 && c === 0 && a !== 0 && d !== 0;
+          const [padX, padY] = strokePadding(graphics, path.segments <= 1 || rectangle);
+          if (graphics.unknownState) {
+            mark(undefined, index, 'Drawing paint');
+          } else if (rectangle && (operator === 'S' || operator === 's')) {
+            // An outlined frame paints four edges. Its interior can still be clear.
+            for (const edge of [{ ...bounds, right: bounds.left }, { ...bounds, left: bounds.right },
+              { ...bounds, top: bounds.bottom }, { ...bounds, bottom: bounds.top }]) {
+              mark(inflate(edge, padX, padY), index, 'Drawing paint');
+            }
+          } else {
+            mark(inflate(bounds, padX, padY), index, 'Drawing paint');
+          }
+        } else {
+          const background = !path.otherSubpaths && path.rectangles.length === 1 &&
+            !graphics.unknownState && graphics.solidFill ? graphics : undefined;
+          mark(bounds, index, 'Drawing paint', background);
         }
-        const background = fillOperators.has(operator) && !path.otherSubpaths && path.rectangles.length === 1 &&
-          !graphics.unknownState && graphics.solidFill ? graphics : undefined;
-        mark(graphics.unknownState && strokeOperators.has(operator) ? undefined : bounds, index, 'Drawing paint', background);
       }
       if (pendingClip) clipPath();
       path = emptyPath();
@@ -262,9 +298,25 @@ function readPaint(
         if (pendingClip || operands.length !== 0) return null;
         pendingClip = operator;
         break;
-      case 'gs':
-        graphics = { ...graphics, unknownState: true };
+      case 'gs': {
+        if (operands.length !== 1 || operands[0].kind !== 'name' ||
+            !resources?.opaqueGraphicsStates.has(operands[0].name)) {
+          graphics = { ...graphics, unknownState: true };
+        }
         break;
+      }
+      case 'Do': {
+        const object = operands.length === 1 && operands[0].kind === 'name'
+          ? resources?.xObjects.get(operands[0].name) : undefined;
+        const footprint = emptyPath();
+        if (object) {
+          const { left, bottom, right, top } = object.bounds;
+          addPoints(footprint, [left, bottom, right, bottom, right, top, left, top],
+            multiplyTransforms(object.matrix, graphics.matrix));
+        }
+        mark(footprint.bounds && validRect(footprint.bounds) ? footprint.bounds : undefined, index, 'Drawing object');
+        break;
+      }
       case 'w':
       case 'M':
       case 'J':
@@ -302,7 +354,7 @@ function readPaint(
             (value.kind === 'literal-string' || value.kind === 'hex-string') && value.bytes.length === 0)) break;
         if (graphics.renderingMode >= 4 || graphics.unknownState) pendingTextClip = true;
         if (index !== targetIndex && ![3, 7].includes(graphics.renderingMode)) {
-          mark(boundsForText(show, fontBoxes), index, 'Nearby text');
+          mark(boundsForText(show, fontBoxes, graphics), index, 'Nearby text');
         }
         break;
       }
@@ -325,12 +377,15 @@ export function proveNativeTextClearance(input: {
   pageBox: PageRect;
   annotations: readonly PageRect[];
   fontBoxes: ReadonlyMap<string, FontBox>;
+  resources?: NativeTextPaintResources;
 }): NativeTextClearance {
   const { content, target, fontBoxes, pageBox } = input;
   const originX = target.renderMatrix[4];
   const ink = fontInk(target.renderMatrix, fontBoxes.get(target.provenance.fontResourceName), input.replacementOriginsPt);
   const program = getExistingTextPageProgram(content);
-  if (!ink || target.placement.renderingMode !== 0 || !program || !validRect(pageBox)) {
+  const [sx, b, c, sy] = target.renderMatrix;
+  if (!ink || sx <= 0 || sy <= 0 || b !== 0 || c !== 0 ||
+      target.placement.renderingMode !== 0 || !program || !validRect(pageBox)) {
     return { status: 'unproved', reason: 'The font ink bounds or graphics state could not be verified for this expansion.' };
   }
 
@@ -342,7 +397,7 @@ export function proveNativeTextClearance(input: {
     if (show.placement) shows.set(show.placement.operationIndex, show);
   }
 
-  const geometry = readPaint(program.operations, shows, fontBoxes, pageBox, target.placement.operationIndex);
+  const geometry = readPaint(program.operations, shows, fontBoxes, pageBox, target.placement.operationIndex, input.resources);
   if (!geometry || geometry.atTarget.unknownState) {
     return { status: 'unproved', reason: 'The selected PDF graphics state could not be verified for this expansion.' };
   }
