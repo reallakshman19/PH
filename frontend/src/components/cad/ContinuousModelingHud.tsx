@@ -3,7 +3,6 @@ import {
   Grid,
   Magnet,
   Maximize2,
-  Box,
   Compass,
   Crosshair,
 } from 'lucide-react';
@@ -21,13 +20,11 @@ export const ContinuousModelingHud: React.FC<ContinuousModelingHudProps> = ({
   const {
     drafting,
     telemetry,
-    dock3d,
     toggleGridVisible,
     toggleGridSnap,
     toggleOrtho,
     togglePolarTracking,
     toggleObjectSnap,
-    toggle3DDock,
   } = useCadModelingStore();
 
   // Keyboard shortcut listener for standard CAD function keys
@@ -67,12 +64,6 @@ export const ContinuousModelingHud: React.FC<ContinuousModelingHudProps> = ({
           e.preventDefault();
           toggleObjectSnap();
           break;
-        case '3':
-          if (e.ctrlKey || e.metaKey) {
-            e.preventDefault();
-            toggle3DDock();
-          }
-          break;
       }
     };
 
@@ -85,7 +76,6 @@ export const ContinuousModelingHud: React.FC<ContinuousModelingHudProps> = ({
     toggleGridSnap,
     togglePolarTracking,
     toggleObjectSnap,
-    toggle3DDock,
   ]);
 
   const xStr = telemetry.worldCoords ? telemetry.worldCoords.x.toFixed(2) : '0.00';
@@ -219,23 +209,6 @@ export const ContinuousModelingHud: React.FC<ContinuousModelingHudProps> = ({
         </button>
       </div>
 
-      {/* 5. 3D Preview Dock Trigger */}
-      <div className="pl-2 border-l border-slate-700/60">
-        <button
-          type="button"
-          data-testid="hud-toggle-3d-dock"
-          title="Toggle 3D Viewport Dock (Ctrl+3)"
-          onClick={toggle3DDock}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full font-sans font-semibold transition-all shadow-sm ${
-            dock3d.isOpen
-              ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-cyan-500/20'
-              : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700'
-          }`}
-        >
-          <Box className="w-3.5 h-3.5" />
-          <span>3D DOCK</span>
-        </button>
-      </div>
     </aside>
   );
 };

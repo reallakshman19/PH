@@ -123,7 +123,7 @@ describe('CAD Continuous Modeling HUD & Tool Store - Mini-Phase P.1', () => {
       expect(state.drafting.orthoEnabled).toBe(false);
     });
 
-    it('toggles grid, snap, object snap, and 3D dock state correctly', () => {
+    it('toggles grid, snap, and object snap correctly', () => {
       const store = useCadModelingStore.getState();
 
       store.toggleGridVisible();
@@ -135,8 +135,6 @@ describe('CAD Continuous Modeling HUD & Tool Store - Mini-Phase P.1', () => {
       store.toggleObjectSnap();
       expect(useCadModelingStore.getState().drafting.objectSnapEnabled).toBe(false);
 
-      store.toggle3DDock();
-      expect(useCadModelingStore.getState().dock3d.isOpen).toBe(true);
     });
   });
 
@@ -168,7 +166,7 @@ describe('CAD Continuous Modeling HUD & Tool Store - Mini-Phase P.1', () => {
       expect(screen.getByTestId('hud-toggle-ortho')).toBeDefined();
       expect(screen.getByTestId('hud-toggle-polar')).toBeDefined();
       expect(screen.getByTestId('hud-toggle-osnap')).toBeDefined();
-      expect(screen.getByTestId('hud-toggle-3d-dock')).toBeDefined();
+      expect(screen.queryByTestId('hud-toggle-3d-dock')).not.toBeInTheDocument();
 
       // Press F8 -> toggles Ortho
       fireEvent.keyDown(window, { key: 'F8' });
@@ -178,9 +176,9 @@ describe('CAD Continuous Modeling HUD & Tool Store - Mini-Phase P.1', () => {
       fireEvent.keyDown(window, { key: 'F7' });
       expect(useCadModelingStore.getState().drafting.gridVisible).toBe(false);
 
-      // Press Ctrl+3 -> toggles 3D Dock
+      // This shortcut leaves 3D closed.
       fireEvent.keyDown(window, { key: '3', ctrlKey: true });
-      expect(useCadModelingStore.getState().dock3d.isOpen).toBe(true);
+      expect(useCadModelingStore.getState().dock3d.isOpen).toBe(false);
     });
 
     it('renders polar readout when anchor and cursor are active', () => {

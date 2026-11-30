@@ -12,7 +12,6 @@ describe('core/editor/store & resetInteractionState', () => {
       activeMode: 'annotate',
       sidebarTab: 'thumbnails',
       inspectorTab: 'properties',
-      workspaceViewMode: '2d',
       leftPanelWidth: 20,
       rightPanelWidth: 18,
       macroBuilderOpen: false,
@@ -33,7 +32,6 @@ describe('core/editor/store & resetInteractionState', () => {
     store.setActiveMode('write');
     store.setSidebarTab('ocr');
     store.setInspectorTab('style');
-    store.setWorkspaceViewMode('3d');
     store.setLeftPanelWidth(25);
     store.setRightPanelWidth(22);
     store.setMacroBuilderOpen(true);
@@ -50,7 +48,6 @@ describe('core/editor/store & resetInteractionState', () => {
     expect(next.activeMode).toBe('write');
     expect(next.sidebarTab).toBe('ocr');
     expect(next.inspectorTab).toBe('style');
-    expect(next.workspaceViewMode).toBe('3d');
     expect(next.leftPanelWidth).toBe(25);
     expect(next.rightPanelWidth).toBe(22);
     expect(next.macroBuilderOpen).toBe(true);

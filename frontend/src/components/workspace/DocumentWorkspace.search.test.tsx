@@ -92,7 +92,7 @@ describe('DocumentWorkspace focus and navigation', () => {
         viewMode: 'single',
       },
     });
-    useEditorStore.setState({ activeTool: 'select', workspaceViewMode: '2d' });
+    useEditorStore.setState({ activeTool: 'select' });
 
     HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
       save: vi.fn(),

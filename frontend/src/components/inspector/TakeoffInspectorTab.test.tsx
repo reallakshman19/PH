@@ -243,26 +243,12 @@ describe('TakeoffInspectorTab', () => {
     expect(tableAnnot?.data?.fontFamily).toBe('monospace');
   });
 
-  it('toggles workspace 3D Canvas tab and displays active status banner', () => {
-    useEditorStore.setState({ workspaceViewMode: '2d' });
+  it('offers vector porting and takeoff without mounting 3D previews', () => {
     render(<TakeoffInspectorTab />);
-
-    // 3D viewer is rendered by default in 2D mode
-    expect(screen.getByTestId('piping-3d-viewer')).toBeInTheDocument();
-
-    // Click "Open in Tab" button
-    const open3dTabBtn = screen.getByTestId('takeoff-open-3d-tab-btn');
-    fireEvent.click(open3dTabBtn);
-
-    // workspaceViewMode in editor store is now '3d'
-    expect(useEditorStore.getState().workspaceViewMode).toBe('3d');
-    expect(screen.getByTestId('takeoff-3d-active-banner')).toBeInTheDocument();
-    expect(screen.getByText('Viewing in Main 3D Canvas Tab')).toBeInTheDocument();
-
-    // Toggle back to 2D
-    fireEvent.click(screen.getByRole('button', { name: /return to 2d/i }));
-    expect(useEditorStore.getState().workspaceViewMode).toBe('2d');
-    expect(screen.queryByTestId('takeoff-3d-active-banner')).toBeNull();
+    expect(screen.getByTestId('pdf-vector-port-panel')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
+    expect(screen.queryByTestId('piping-3d-viewer')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('cad-3d-inspector-section')).not.toBeInTheDocument();
   });
 
   it('allows switching 3D routing mode between Plan and ISO', () => {

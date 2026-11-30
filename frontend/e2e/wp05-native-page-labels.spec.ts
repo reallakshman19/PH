@@ -130,6 +130,8 @@ test('P04: native range starts reanchor on browser Delete, survive Save and reop
   await page.getByRole('tab', { name: 'Organize' }).click();
   await page.getByRole('button', { name: 'Delete selected or current pages' }).click();
   await page.getByRole('dialog', { name: 'Delete page?' }).getByRole('button', { name: 'Delete page', exact: true }).click();
+  await expect(page.getByText('Page deleted', { exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Page 1 of 2' })).toBeVisible();
   await expect(page.locator('[data-page="1"] canvas')).toBeVisible();
 
   const saved = await saveNativePdf(page);

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { render, screen, act, fireEvent } from '@testing-library/react';
+import { render, screen, act, fireEvent, waitFor, within } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { DocumentWorkspace } from './DocumentWorkspace';
 import '@/core/annotations/register-all';
@@ -51,9 +51,10 @@ vi.mock('virtua', () => ({
   VList: ({ children }: { children: ReactNode }) => <div data-testid="vlist">{children}</div>,
 }));
 
-describe('DocumentWorkspace - 2D / 3D Canvas Workspace Tabs', () => {
+describe('DocumentWorkspace - opt-in 3D Canvas', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useCadModelingStore.getState().reset();
     useSessionStore.setState({
       workingBytes: new Uint8Array([1, 2, 3]),
       documentKey: 'test-doc-tabs',
@@ -68,9 +69,10 @@ describe('DocumentWorkspace - 2D / 3D Canvas Workspace Tabs', () => {
       setZoom: vi.fn(),
     });
     useEditorStore.setState({
+      activeMode: 'annotate',
       activeTool: 'select',
-      workspaceViewMode: '2d',
       inspectorTab: 'properties',
+      cadToolsOpen: false,
     });
     useAnnotationStore.setState({
       annotations: [
@@ -106,59 +108,44 @@ describe('DocumentWorkspace - 2D / 3D Canvas Workspace Tabs', () => {
     }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
   });
 
-  it('renders workspace tabs (2D Document and 3D Canvas) at top of workspace', async () => {
+  it('keeps CAD and Takeoff in 2D without a viewer or an extrusion', async () => {
     await act(async () => {
       render(<DocumentWorkspace />);
     });
 
-    const tabsContainer = screen.getByTestId('workspace-view-tabs');
-    expect(tabsContainer).toBeInTheDocument();
-
-    const tab2d = screen.getByTestId('tab-view-2d');
-    const tab3d = screen.getByTestId('tab-view-3d');
-    expect(tab2d).toBeInTheDocument();
-    expect(tab3d).toBeInTheDocument();
-    expect(tab2d).toHaveTextContent('2D Document');
-    expect(tab3d).toHaveTextContent('3D Canvas');
+    const toolbar = screen.getByRole('toolbar', { name: 'CAD & Scale' });
+    expect(within(toolbar).getByRole('button', { name: '3D Canvas' })).toBeVisible();
+    act(() => useEditorStore.getState().setInspectorTab('takeoff'));
+    fireEvent.keyDown(window, { key: '3', ctrlKey: true });
+    expect(screen.queryByTestId('piping-3d-viewer')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('cad-3d-viewport-dock')).not.toBeInTheDocument();
+    expect(useCadModelingStore.getState().harvestedLoops).toEqual([]);
   });
 
-  it('switches between 2D Document and 3D Canvas views', async () => {
+  it('returns to the same PDF viewport, tool, and toolbar focus', async () => {
     await act(async () => {
       render(<DocumentWorkspace />);
     });
 
-    // In 2D mode, the virtualized list wrapper is rendered
-    expect(screen.getByTestId('vlist')).toBeInTheDocument();
-    expect(screen.queryByTestId('workspace-3d-canvas-container')).toBeNull();
+    const pdfViewport = screen.getByTestId('vlist');
+    const trigger = screen.getByRole('button', { name: '3D Canvas' });
+    fireEvent.click(trigger);
+    expect(await screen.findByTestId('piping-3d-viewer')).toBeVisible();
+    expect(screen.getByTestId('vlist')).toBe(pdfViewport);
+    expect(pdfViewport).not.toBeVisible();
 
-    // Click 3D Canvas tab
-    const tab3d = screen.getByTestId('tab-view-3d');
-    await act(async () => {
-      fireEvent.click(tab3d);
+    fireEvent.click(screen.getByRole('button', { name: 'Return to 2D' }));
+    expect(pdfViewport).toBeVisible();
+    expect(screen.queryByTestId('workspace-3d-canvas-container')).not.toBeInTheDocument();
+    expect(useEditorStore.getState()).toMatchObject({
+      activeMode: 'annotate',
+      activeTool: 'select',
+      inspectorTab: 'properties',
     });
-
-    // State in editor store is now '3d' and inspector opened to takeoff
-    expect(useEditorStore.getState().workspaceViewMode).toBe('3d');
-    expect(useEditorStore.getState().inspectorTab).toBe('takeoff');
-
-    // 3D Canvas container is visible in main workspace
-    expect(screen.getByTestId('workspace-3d-canvas-container')).toBeInTheDocument();
-    expect(screen.getByTestId('piping-3d-viewer')).toBeInTheDocument();
-    expect(screen.queryByTestId('vlist')).toBeNull();
-
-    // Click back to 2D Document tab
-    const tab2d = screen.getByTestId('tab-view-2d');
-    await act(async () => {
-      fireEvent.click(tab2d);
-    });
-
-    expect(useEditorStore.getState().workspaceViewMode).toBe('2d');
-    expect(screen.getByTestId('vlist')).toBeInTheDocument();
-    expect(screen.queryByTestId('workspace-3d-canvas-container')).toBeNull();
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
-  it('mounts Phase P CAD modeling HUD and 3D extrusion dock and harvests shape-rect loops', async () => {
-    useCadModelingStore.getState().reset();
+  it('harvests profiles after activation and clears them when the viewer closes', async () => {
     useAnnotationStore.setState({
       annotations: [
         {
@@ -172,22 +159,23 @@ describe('DocumentWorkspace - 2D / 3D Canvas Workspace Tabs', () => {
         },
       ],
     });
-    useEditorStore.setState({ activeMode: 'draw', activeTool: 'shape-rect', workspaceViewMode: '2d' });
+    useEditorStore.setState({ activeMode: 'draw', activeTool: 'shape-rect' });
 
     await act(async () => {
       render(<DocumentWorkspace />);
     });
 
-    // ContinuousModelingHud is mounted contextually for CAD tools
     expect(screen.getByTestId('cad-continuous-modeling-hud')).toBeInTheDocument();
-    // Closed loop harvested into store
-    expect(useCadModelingStore.getState().harvestedLoops.length).toBeGreaterThanOrEqual(1);
+    expect(useCadModelingStore.getState().harvestedLoops).toEqual([]);
 
-    // Clicking "3D DOCK" opens Cad3DViewportDock right inside the workspace
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('hud-toggle-3d-dock'));
-    });
+    fireEvent.click(screen.getByRole('button', { name: '3D Canvas' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Extrusion & Embedded 3D' }));
+    expect(useCadModelingStore.getState().harvestedLoops).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('inspector-btn-toggle-viewport'));
+    expect(screen.getByTestId('cad-3d-viewport-dock')).toBeVisible();
 
-    expect(screen.getByTestId('cad-3d-viewport-dock')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Return to 2D' }));
+    expect(screen.queryByTestId('cad-3d-viewport-dock')).not.toBeInTheDocument();
+    expect(useCadModelingStore.getState().harvestedLoops).toEqual([]);
   });
 });

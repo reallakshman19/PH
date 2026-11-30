@@ -51,8 +51,8 @@ test('Layer 5-6 Scanned/Raster PDF Auto-Trace Worker, Tuning Controls, and Snap 
   });
   await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 15_000 });
 
-  // 3. Open Takeoff & 3D Inspector -> Port Page -> detects raster-only PDF
-  await page.getByTitle('Takeoff & 3D').click();
+  // 3. Port the raster-only page from Takeoff.
+  await page.getByTitle('Takeoff', { exact: true }).click();
   await expect(page.getByTestId('pdf-vector-port-panel')).toBeVisible({ timeout: 10_000 });
 
   await page.getByTestId('port-page-vectors-btn').click();

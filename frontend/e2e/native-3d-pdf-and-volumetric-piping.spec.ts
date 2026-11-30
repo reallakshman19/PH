@@ -47,8 +47,10 @@ test('Native 3D PDF (/Subtype /3D U3D) scan, 3D Dock WebGL2 preview, Volumetric 
   });
   await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 15_000 });
 
-  // 3. Open Takeoff & 3D Inspector tab and scan native /Subtype /3D streams
-  await page.getByTitle('Takeoff & 3D').click();
+  // 3. Open the 3D Canvas and scan the native /Subtype /3D streams.
+  await expect(page.getByTestId('cad-3d-inspector-section')).toHaveCount(0);
+  await page.getByRole('toolbar', { name: 'CAD & Scale' }).getByRole('button', { name: '3D Canvas' }).click();
+  await page.getByRole('button', { name: 'Extrusion & Embedded 3D' }).click();
   await expect(page.getByTestId('cad-3d-inspector-section')).toBeVisible({ timeout: 10_000 });
 
   await page.getByTestId('inspector-btn-scan-3dpdf').click();
@@ -84,10 +86,11 @@ test('Native 3D PDF (/Subtype /3D U3D) scan, 3D Dock WebGL2 preview, Volumetric 
   expect(reExtracted.annotationCount).toBeGreaterThanOrEqual(1);
   expect(reExtracted.annotations.some((a) => a.format === 'u3d' && a.meshes.length > 0)).toBe(true);
 
-  // 6. Switch workspace to 3D Canvas tab cleanly
-  await page.getByTestId('tab-view-3d').click();
+  // 6. Switch from the extrusion dock to the piping view.
+  await page.getByRole('button', { name: 'Piping · All Pages' }).click();
   await expect(page.getByTestId('piping-3d-viewer')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('piping-mode-volumetric')).toBeVisible();
+  await expect(page.getByTestId('cad-3d-viewport-dock')).toHaveCount(0);
 
   expect(consoleErrors).toHaveLength(0);
 });

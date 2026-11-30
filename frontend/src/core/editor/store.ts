@@ -6,7 +6,6 @@ import type {
   ExistingPdfTextSelection,
   InspectorTab,
   SidebarTab,
-  WorkspaceViewMode,
 } from './types';
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import { normalizeActiveTool } from '@/core/tool-policy/disabledTools';
@@ -16,7 +15,6 @@ export interface EditorActions {
   setActiveMode: (mode: ActiveMode) => void;
   setSidebarTab: (tab: SidebarTab) => void;
   setInspectorTab: (tab: InspectorTab) => void;
-  setWorkspaceViewMode: (mode: WorkspaceViewMode) => void;
   setLeftPanelWidth: (width: number) => void;
   setRightPanelWidth: (width: number) => void;
   setMacroBuilderOpen: (open: boolean) => void;
@@ -39,7 +37,6 @@ export const useEditorStore = create<EditorState & EditorActions>((set) => ({
   activeMode: 'annotate',
   sidebarTab: 'thumbnails',
   inspectorTab: 'properties',
-  workspaceViewMode: '2d',
   leftPanelWidth: 20,
   rightPanelWidth: 18,
   macroBuilderOpen: false,
@@ -58,7 +55,6 @@ export const useEditorStore = create<EditorState & EditorActions>((set) => ({
   setActiveMode: (activeMode) => set({ activeMode }),
   setSidebarTab: (sidebarTab) => set({ sidebarTab }),
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
-  setWorkspaceViewMode: (workspaceViewMode) => set({ workspaceViewMode }),
   setLeftPanelWidth: (leftPanelWidth) => set({ leftPanelWidth }),
   setRightPanelWidth: (rightPanelWidth) => set({ rightPanelWidth }),
   setMacroBuilderOpen: (macroBuilderOpen) => set({ macroBuilderOpen }),
