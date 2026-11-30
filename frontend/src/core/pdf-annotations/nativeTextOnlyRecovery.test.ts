@@ -4,7 +4,7 @@ import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
 
-async function richSource() {
+async function richSource(type: 'textbox' | 'callout' = 'callout') {
   const pdf = await PDFDocument.create();
   const page = pdf.addPage([612, 792]);
   const font = pdf.context.register(pdf.context.obj({
@@ -16,12 +16,13 @@ async function richSource() {
       Resources: { Font: { F1: font } } },
   ));
   const annot = pdf.context.register(pdf.context.obj({
-    Type: 'Annot', Subtype: 'FreeText', IT: 'FreeTextCallout',
+    Type: 'Annot', Subtype: 'FreeText',
     NM: PDFString.of('imported-rich-callout'), P: page.ref,
-    Rect: [60, 520, 210, 560], RD: [30, 0, 0, 0],
-    CL: [60, 540, 90, 540], Contents: PDFString.of('Imported rich callout'),
+    Rect: [60, 520, 210, 560],
+    ...(type === 'callout' ? { IT: 'FreeTextCallout', RD: [30, 0, 0, 0], CL: [60, 540, 90, 540] } : {}),
+    Contents: PDFString.of('Imported rich callout'),
     RC: PDFString.of('<body><p>Imported rich callout</p></body>'),
-    DA: PDFString.of('/Helv 14 Tf 0 g'), AP: { N: form },
+    C: [1, 1, 1], DA: PDFString.of('/Helv 14 Tf 1 0 0 rg'), AP: { N: form },
   }));
   page.node.set(PDFName.of('Annots'), pdf.context.obj([annot]));
   return pdf.save();
@@ -53,6 +54,29 @@ async function edited() {
 }
 
 describe('native imported rich text source-only editing', () => {
+  it.each(['textbox', 'callout'] as const)('preserves the original appearance of an untouched rich %s with inferred display colors', async (type) => {
+    const bytes = await richSource(type);
+    const annotations = (await readNativePdfAnnotations(bytes)).annotations;
+    expect(annotations[0].type).toBe(type);
+    expect(annotations[0].data).toMatchObject({ borderColor: '#ff0000', backgroundColor: '#ffffff' });
+
+    const output = await writeNativePdfAnnotations(bytes, annotations, {
+      replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: {
+        sourceRevision: await FileAdapter.hashBytes(bytes),
+        sourcePageIds: ['page-1'],
+        tombstones: [],
+      },
+    });
+    const original = await PDFDocument.load(bytes);
+    const saved = await PDFDocument.load(output.bytes);
+    const source = original.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    const root = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    for (const key of ['C', 'IC', 'Rect', 'RD', 'CL', 'DA', 'Contents', 'RC', 'AP']) {
+      expect(root.get(PDFName.of(key))?.toString()).toBe(source.get(PDFName.of(key))?.toString());
+    }
+  });
+
   it('rebuilds native /AP using unchanged /Rect, /RD and /CL without treating defaults as style edits', async () => {
     const { bytes, edit } = await edited();
     const output = await writeNativePdfAnnotations(bytes, [edit], {
@@ -70,7 +94,7 @@ describe('native imported rich text source-only editing', () => {
     const original = await PDFDocument.load(bytes);
     const source = original.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray)
       .lookup(0, PDFDict);
-    for (const key of ['Rect', 'RD', 'CL', 'DA', 'IT']) {
+    for (const key of ['Rect', 'RD', 'CL', 'DA', 'IT', 'C', 'IC']) {
       expect(dict.get(PDFName.of(key))?.toString()).toBe(source.get(PDFName.of(key))?.toString());
     }
   });
@@ -117,6 +141,35 @@ describe('native imported rich text source-only editing', () => {
     };
     await expect(writeNativePdfAnnotations(bytes, [moved], {
       replaceManagedAnnotations: true,
+    })).rejects.toThrow(/geometry or style changed together with the rich text/);
+  });
+
+  it('still rejects a simultaneous rich-text and fill-color change', async () => {
+    const { bytes, edit } = await edited();
+    const backgroundColor = 'transparent';
+    const changed = {
+      ...edit,
+      data: {
+        ...edit.data,
+        backgroundColor,
+        nativeEditProvenance: {
+          ...edit.data.nativeEditProvenance,
+          fields: ['text' as const, 'backgroundColor' as const],
+        },
+      },
+    };
+    const { sourceRef, sourceRevision } = edit.data.nativeEditProvenance;
+    await expect(writeNativePdfAnnotations(bytes, [changed], {
+      replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: {
+        sourceRevision,
+        sourcePageIds: ['page-1'],
+        tombstones: [],
+        verifiedEditFields: [
+          { sourceRef, pageNumber: 1, field: 'text', value: edit.data.text },
+          { sourceRef, pageNumber: 1, field: 'backgroundColor', value: backgroundColor },
+        ],
+      },
     })).rejects.toThrow(/geometry or style changed together with the rich text/);
   });
 });
