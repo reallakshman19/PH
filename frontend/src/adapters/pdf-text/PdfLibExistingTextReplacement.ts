@@ -221,19 +221,19 @@ export async function applySimpleExistingTextReplacementToDocument(
 
   throwIfAborted(
     input.signal,
-    'decode target content stream for existing-text replacement',
+    'verify target content stream for existing-text replacement',
   );
-  const originalDecoded =
-    decodeRawStream(
-      located.targetStream,
-      lib,
-    );
+  const targetRef = located.targetRef?.toString() ?? null;
+  const originalDecoded = currentContent.streams.find(
+    (stream) => stream.streamIndex === located.streamIndex && stream.streamRef === targetRef,
+  )?.decodedBytes;
+  if (!originalDecoded) {
+    throw provenanceDrift('The target content stream has no verified decoded bytes.');
+  }
   assertProvenanceStillMatches(
     originalDecoded,
     input.provenance,
-    located.targetRef
-      ?.toString()
-      ?? null,
+    targetRef,
     currentContent.streams,
   );
 
@@ -755,23 +755,6 @@ function countRefInArray(
     }
   }
   return count;
-}
-
-function decodeRawStream(
-  stream: PDFRawStreamT,
-  lib: PdfLibNs,
-): Uint8Array {
-  try {
-    return Uint8Array.from(
-      lib.decodePDFRawStream(
-        stream,
-      ).decode(),
-    );
-  } catch (error) {
-    throw provenanceDrift(
-      `The target content stream can no longer be decoded: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
 }
 
 function assertProvenanceStillMatches(

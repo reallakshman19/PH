@@ -12,9 +12,7 @@ import {
   vi,
 } from 'vitest';
 
-import {
-  evaluateExistingTextUiCapability,
-} from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
+import { checkExistingTextCapability } from '@/adapters/pdf-text/existingTextAnalysisClient';
 import {
   PdfRendererAdapter,
 } from '@/adapters/pdf-renderer/PdfRendererAdapter';
@@ -30,9 +28,9 @@ import { useToastStore } from '@/core/toast/store';
 import { ExistingTextInspectorTab } from './ExistingTextInspectorTab';
 
 vi.mock(
-  '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation',
+  '@/adapters/pdf-text/existingTextAnalysisClient',
   () => ({
-    evaluateExistingTextUiCapability:
+    checkExistingTextCapability:
       vi.fn(),
   }),
 );
@@ -332,7 +330,7 @@ describe('ExistingTextInspectorTab', () => {
 
   it('enables canonical native replacement only after capability proof', async () => {
     vi.mocked(
-      evaluateExistingTextUiCapability,
+      checkExistingTextCapability,
     ).mockImplementation(
       async (input) =>
         nativeCapability(
@@ -418,7 +416,7 @@ describe('ExistingTextInspectorTab', () => {
 
   it('exposes proved fallback through the distinct reconstructed command without cached evidence', async () => {
     vi.mocked(
-      evaluateExistingTextUiCapability,
+      checkExistingTextCapability,
     ).mockImplementation(
       async (input) => ({
         status:
@@ -596,7 +594,7 @@ describe('ExistingTextInspectorTab', () => {
 
   it('invalidates checked fallback capability when replacement text changes', async () => {
     vi.mocked(
-      evaluateExistingTextUiCapability,
+      checkExistingTextCapability,
     ).mockImplementation(
       async (input) => ({
         status:
@@ -715,7 +713,7 @@ describe('ExistingTextInspectorTab', () => {
 
   it('surfaces canonical command failure without claiming success', async () => {
     vi.mocked(
-      evaluateExistingTextUiCapability,
+      checkExistingTextCapability,
     ).mockImplementation(
       async (input) =>
         nativeCapability(
@@ -789,7 +787,7 @@ describe('ExistingTextInspectorTab', () => {
 
   it('renders font metadata badges and missing subset glyph badges', async () => {
     vi.mocked(
-      evaluateExistingTextUiCapability,
+      checkExistingTextCapability,
     ).mockImplementation(async () => ({
       status: 'unavailable',
       reasons: ['The font subset does not contain characters: é, ü.'],

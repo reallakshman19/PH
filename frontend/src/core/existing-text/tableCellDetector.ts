@@ -37,19 +37,17 @@ export function detectTableGridsForPage(
   // 1. Group spans into horizontal rows by baseline Y (within 3pt)
   const rows: ExistingTextSpan[][] = [];
   const sortedByYDesc = [...eligibleSpans].sort((a, b) => b.originPt.y - a.originPt.y);
+  let rowYSum = 0;
 
   for (const span of sortedByYDesc) {
-    let placed = false;
-    for (const row of rows) {
-      const avgY = row.reduce((sum, s) => sum + s.originPt.y, 0) / row.length;
-      if (Math.abs(span.originPt.y - avgY) <= 3.0) {
-        row.push(span);
-        placed = true;
-        break;
-      }
-    }
-    if (!placed) {
+    // Once a span is below a row's tolerance, all later spans are below it too.
+    const row = rows.at(-1);
+    if (row && rowYSum / row.length - span.originPt.y <= 3.0) {
+      row.push(span);
+      rowYSum += span.originPt.y;
+    } else {
       rows.push([span]);
+      rowYSum = span.originPt.y;
     }
   }
 

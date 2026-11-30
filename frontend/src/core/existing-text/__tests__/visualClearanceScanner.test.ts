@@ -66,7 +66,7 @@ describe('existing-text visual clearance paint scanner', () => {
       'q 1 1 1 rg 0 0 612 792 re f Q q BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj ET Q';
     const result =
       scanExistingTextVisualClearancePaint({
-        stream: stream(source),
+        streams: [stream(source)],
         provenance:
           provenance(source),
         clearanceRectPt:
@@ -93,7 +93,7 @@ describe('existing-text visual clearance paint scanner', () => {
       'q 1 1 1 rg 0 0 612 792 re f Q q 0.2 0.4 0.6 rg BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj ET Q';
     const result =
       scanExistingTextVisualClearancePaint({
-        stream: stream(source),
+        streams: [stream(source)],
         provenance:
           provenance(source),
         clearanceRectPt:
@@ -114,7 +114,7 @@ describe('existing-text visual clearance paint scanner', () => {
       'q 0.5 g 0 0 612 792 re f Q q BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj ET Q';
     const result =
       scanExistingTextVisualClearancePaint({
-        stream: stream(source),
+        streams: [stream(source)],
         provenance:
           provenance(source),
         clearanceRectPt:
@@ -135,7 +135,7 @@ describe('existing-text visual clearance paint scanner', () => {
       'q 0 0 612 792 re f Q q BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj ET Q';
     const result =
       scanExistingTextVisualClearancePaint({
-        stream: stream(source),
+        streams: [stream(source)],
         provenance:
           provenance(source),
         clearanceRectPt:
@@ -155,7 +155,7 @@ describe('existing-text visual clearance paint scanner', () => {
       'q 1 1 1 rg 0 0 612 792 re f Q 10 10 20 20 re S q BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj ET Q';
     const result =
       scanExistingTextVisualClearancePaint({
-        stream: stream(source),
+        streams: [stream(source)],
         provenance:
           provenance(source),
         clearanceRectPt:
@@ -175,7 +175,7 @@ describe('existing-text visual clearance paint scanner', () => {
       'q 1 1 1 rg 0 0 612 792 re f Q q BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj 1 0 0 1 72 680 Tm (Other) Tj ET Q';
     const result =
       scanExistingTextVisualClearancePaint({
-        stream: stream(source),
+        streams: [stream(source)],
         provenance:
           provenance(source),
         clearanceRectPt:
@@ -199,8 +199,7 @@ describe('existing-text visual clearance paint scanner', () => {
 
     const result =
       scanExistingTextVisualClearancePaint({
-        stream:
-          stream(transformed),
+        streams: [stream(transformed)],
         provenance:
           provenance(original),
         clearanceRectPt:
@@ -220,7 +219,7 @@ describe('existing-text visual clearance paint scanner', () => {
       'q BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj ET Q';
     const result =
       scanExistingTextVisualClearancePaint({
-        stream: stream(source),
+        streams: [stream(source)],
         provenance:
           provenance(source),
         clearanceRectPt:
@@ -240,7 +239,7 @@ describe('existing-text visual clearance paint scanner', () => {
       'q 1 1 1 rg 70 695 20 20 re f Q q BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj ET Q';
     const result =
       scanExistingTextVisualClearancePaint({
-        stream: stream(source),
+        streams: [stream(source)],
         provenance:
           provenance(source),
         clearanceRectPt:

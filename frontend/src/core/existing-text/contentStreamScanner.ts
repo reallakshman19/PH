@@ -68,6 +68,13 @@ export function scanExistingTextContentStream(
     };
   }
 
+  return scanExistingTextContentTokens(stream, lexed.tokens);
+}
+
+export function scanExistingTextContentTokens(
+  stream: ExistingTextDecodedContentStream,
+  tokens: readonly ExistingTextContentToken[],
+): ExistingTextContentScanResult {
   const candidates:
     ExistingTextSimpleTextOperator[] = [];
   const diagnostics: string[] = [];
@@ -81,7 +88,7 @@ export function scanExistingTextContentStream(
     initialTextState();
   let operatorIndex = 0;
 
-  for (const token of lexed.tokens) {
+  for (const token of tokens) {
     if (token.kind !== 'word') {
       operands.push(token);
       continue;

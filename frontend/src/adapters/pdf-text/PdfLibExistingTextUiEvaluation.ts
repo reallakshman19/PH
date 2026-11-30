@@ -1,14 +1,15 @@
 import {
   createExistingTextEditIntent,
 } from '@/core/existing-text/model';
-import {
-  matchExistingTextSpanToContentStream,
-} from '@/core/existing-text/provenanceMatcher';
+import { raceWithAbort, throwIfAborted } from '@/core/cancellation/operationCancellation';
+import { matchExistingTextSpanToContentStream } from '@/core/existing-text/provenanceMatcher';
 import type {
   ExistingTextReconstructedOverlayEvidence,
   ExistingTextNativeFitDiagnostic,
 } from '@/core/existing-text/fitTypes';
 import type {
+  ExistingTextContentStreamReadResult,
+  ExistingTextProvenanceMatchResult,
   ExistingTextSimpleTextOperator,
 } from '@/core/existing-text/provenanceTypes';
 import type {
@@ -17,12 +18,9 @@ import type {
   ExistingTextStyleOverride,
 } from '@/core/existing-text/types';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
-import {
-  readExistingTextPageContentStreams,
-} from './PdfLibExistingTextContentStreams';
-import {
-  analyzeExistingTextVisualClearance,
-} from './PdfLibExistingTextVisualClearance';
+import { pdfLib } from '@/core/pdf/lazyPdfLib';
+import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
+import { analyzeExistingTextPageEdit } from './PdfLibExistingTextVisualClearance';
 import {
   resolveBestMatchingStandard14Font,
 } from './PdfLibExistingTextFont';
@@ -67,15 +65,55 @@ export type ExistingTextUiCapability =
       fontMetadata?: PdfFontMetadata | null;
     };
 
+export interface ExistingTextUiEvaluationInput {
+  pdfBytes: Uint8Array;
+  currentRevisionId: string;
+  span: ExistingTextSpan;
+  replacementText: string;
+  styleOverride?: ExistingTextStyleOverride;
+  signal?: AbortSignal;
+}
+
+interface PreparedDocument {
+  document: import('pdf-lib').PDFDocument;
+  lib: Awaited<ReturnType<typeof pdfLib>>;
+  page?: {
+    content: ExistingTextContentStreamReadResult;
+    lastMatch?: { spanKey: string; result: ExistingTextProvenanceMatchResult };
+  };
+}
+
+// The UI reuses the decoded page and the last source match on that page.
+// Commands verify the source in their own mutation session before writing.
+const preparedDocuments = new WeakMap<Uint8Array, {
+  revisionId: string;
+  prepared: Promise<PreparedDocument>;
+}>();
+
+async function openDocument(bytes: Uint8Array): Promise<PreparedDocument> {
+  const lib = await pdfLib();
+  const document = await lib.PDFDocument.load(bytes, {
+    throwOnInvalidObject: false,
+    updateMetadata: false,
+  });
+  return { document, lib };
+}
+
+async function prepareDocument(input: ExistingTextUiEvaluationInput): Promise<PreparedDocument> {
+  let current = preparedDocuments.get(input.pdfBytes);
+  if (current?.revisionId !== input.currentRevisionId) {
+    current = { revisionId: input.currentRevisionId, prepared: openDocument(input.pdfBytes) };
+    preparedDocuments.set(input.pdfBytes, current);
+    const cached = current;
+    void current.prepared.catch(() => {
+      if (preparedDocuments.get(input.pdfBytes) === cached) preparedDocuments.delete(input.pdfBytes);
+    });
+  }
+  return raceWithAbort(current.prepared, input.signal, 'load PDF for existing-text analysis');
+}
+
 export async function evaluateExistingTextUiCapability(
-  input: {
-    pdfBytes: Uint8Array;
-    currentRevisionId: string;
-    span: ExistingTextSpan;
-    replacementText: string;
-    styleOverride?: ExistingTextStyleOverride;
-    signal?: AbortSignal;
-  },
+  input: ExistingTextUiEvaluationInput,
 ): Promise<ExistingTextUiCapability> {
   if (
     input.span.editability
@@ -109,39 +147,41 @@ export async function evaluateExistingTextUiCapability(
     };
   }
 
-  const content =
-    await readExistingTextPageContentStreams(
-      input.pdfBytes,
-      input.span.pageIndex,
-      input.signal,
-    );
-  const match =
-    matchExistingTextSpanToContentStream({
-      span: input.span,
-      content,
-    });
-  if (match.status !== 'matched') {
+  throwIfAborted(input.signal, 'analyze existing-text edit');
+  const prepared = await prepareDocument(input);
+  const { document, lib } = prepared;
+  const { clearance, provenance } = await analyzeExistingTextPageEdit(
+    document,
+    lib,
+    { currentRevisionId: input.currentRevisionId, span: input.span, intent, signal: input.signal },
+    () => {
+      if (prepared.page?.content.pageIndex !== input.span.pageIndex) {
+        prepared.page = {
+          content: readExistingTextPageContentStreamsFromDocument(
+            document, input.span.pageIndex, lib, input.signal,
+          ),
+        };
+      }
+      const { page } = prepared;
+      // Worker messages clone the span object. Compare its full source
+      // identity and geometry so the cache also works across those messages.
+      const spanKey = JSON.stringify(input.span);
+      if (page.lastMatch?.spanKey !== spanKey) {
+        page.lastMatch = {
+          spanKey,
+          result: matchExistingTextSpanToContentStream({ span: input.span, content: page.content }),
+        };
+      }
+      return { content: page.content, match: page.lastMatch.result };
+    },
+  );
+  if (!provenance) {
     return {
       status: 'unavailable',
       intent,
-      reasons: [
-        `Exact current text provenance is unavailable: ${match.reason}.`,
-        ...match.diagnostics,
-      ],
+      reasons: clearance.status === 'unproved' ? clearance.diagnostics : [],
     };
   }
-
-  const clearance =
-    await analyzeExistingTextVisualClearance({
-      pdfBytes: input.pdfBytes,
-      currentRevisionId:
-        input.currentRevisionId,
-      span: input.span,
-      intent,
-      provenance:
-        match.provenance,
-      signal: input.signal,
-    });
 
   const isRotated = Math.abs(input.span.rotationDegrees ?? 0) > 0.5;
 
@@ -156,13 +196,13 @@ export async function evaluateExistingTextUiCapability(
 
     const substituteFontName = resolveBestMatchingStandard14Font(
       clearance.fontMetadata,
-      match.provenance.fontResourceName,
+      provenance.fontResourceName,
     );
 
     return {
       status: 'fallback-proved',
       intent,
-      provenance: match.provenance,
+      provenance,
       nativeFit: clearance.nativeFit,
       evidence: clearance.evidence,
       fontMetadata: clearance.fontMetadata,
@@ -187,8 +227,7 @@ export async function evaluateExistingTextUiCapability(
     return {
       status: 'native',
       intent,
-      provenance:
-        match.provenance,
+      provenance,
       nativeFit:
         clearance.nativeFit,
       fontMetadata: clearance.fontMetadata,
@@ -211,8 +250,7 @@ export async function evaluateExistingTextUiCapability(
   return {
     status: 'unavailable',
     intent,
-    provenance:
-      match.provenance,
+    provenance,
     ...(clearance.nativeFit
       ? {
           nativeFit:

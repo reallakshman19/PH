@@ -1,15 +1,13 @@
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { InlineExistingTextEditor } from '../InlineExistingTextEditor';
-import {
-  evaluateExistingTextUiCapability,
-  type ExistingTextUiCapability,
-} from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
+import { checkExistingTextCapability } from '@/adapters/pdf-text/existingTextAnalysisClient';
+import type { ExistingTextUiCapability } from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
 import { commandBus } from '@/core/commands/bus';
 import type { CommandResult } from '@/core/commands/types';
 
-vi.mock('@/adapters/pdf-text/PdfLibExistingTextUiEvaluation', () => ({
-  evaluateExistingTextUiCapability: vi.fn(),
+vi.mock('@/adapters/pdf-text/existingTextAnalysisClient', () => ({
+  checkExistingTextCapability: vi.fn(),
 }));
 
 vi.mock('@/adapters/pdf-renderer/PdfRendererAdapter', () => ({
@@ -89,7 +87,7 @@ describe('InlineExistingTextEditor', () => {
   });
 
   it('evaluates capability on edit and displays "Fits" badge when native fit succeeds', async () => {
-    vi.mocked(evaluateExistingTextUiCapability).mockResolvedValue({
+    vi.mocked(checkExistingTextCapability).mockResolvedValue({
       status: 'native',
       intent: {
         schemaVersion: 1,
@@ -138,8 +136,8 @@ describe('InlineExistingTextEditor', () => {
     });
   });
 
-  it('commits REPLACE_EXISTING_TEXT command when Enter is pressed on valid native edit', async () => {
-    vi.mocked(evaluateExistingTextUiCapability).mockResolvedValue({
+  it('commits the native edit when Enter is pressed before the live check starts', async () => {
+    vi.mocked(checkExistingTextCapability).mockResolvedValue({
       status: 'native',
       intent: {
         schemaVersion: 1,
@@ -189,14 +187,18 @@ describe('InlineExistingTextEditor', () => {
 
     fireEvent.change(input, { target: { value: 'New Text' } });
 
-    await waitFor(() => {
-      expect(screen.getByText(/Fits/)).toBeInTheDocument();
-    });
-
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => {
-      expect(commandBus.execute).toHaveBeenCalledTimes(1);
+      expect(checkExistingTextCapability).toHaveBeenCalledTimes(1);
+      expect(commandBus.execute).toHaveBeenCalledWith(expect.objectContaining({
+        command: expect.objectContaining({
+          type: 'REPLACE_EXISTING_TEXT',
+          payload: expect.objectContaining({
+            intent: expect.objectContaining({ replacementText: 'New Text' }),
+          }),
+        }),
+      }));
       expect(mockOnCommitSuccess).toHaveBeenCalledTimes(1);
       expect(mockAddToast).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -207,8 +209,32 @@ describe('InlineExistingTextEditor', () => {
     });
   });
 
+  it('ignores a check that resolves after the draft has changed', async () => {
+    let finishOldCheck: (result: ExistingTextUiCapability) => void = () => undefined;
+    vi.mocked(checkExistingTextCapability)
+      .mockImplementationOnce(() => new Promise((resolve) => { finishOldCheck = resolve; }))
+      .mockResolvedValue({ status: 'unavailable', reasons: ['New draft result'] });
+
+    await act(async () => {
+      render(<InlineExistingTextEditor {...defaultProps} />);
+    });
+    const input = screen.getByTestId('inline-existing-text-input');
+    fireEvent.change(input, { target: { value: 'First draft' } });
+    await waitFor(() => expect(checkExistingTextCapability).toHaveBeenCalledTimes(1));
+    const oldSignal = vi.mocked(checkExistingTextCapability).mock.calls[0][0].signal;
+
+    fireEvent.change(input, { target: { value: 'Second draft' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByTitle('New draft result')).toBeInTheDocument();
+    expect(oldSignal?.aborted).toBe(true);
+    await act(async () => finishOldCheck({ status: 'unavailable', reasons: ['Stale draft result'] }));
+
+    expect(screen.queryByTitle('Stale draft result')).not.toBeInTheDocument();
+    expect(commandBus.execute).not.toHaveBeenCalled();
+  });
+
   it('shows missing glyph badge and blocks commit on Enter when characters are missing from subset', async () => {
-    vi.mocked(evaluateExistingTextUiCapability).mockResolvedValue({
+    vi.mocked(checkExistingTextCapability).mockResolvedValue({
       status: 'unavailable',
       reasons: ['The font subset does not contain characters: é.'],
       nativeFit: {

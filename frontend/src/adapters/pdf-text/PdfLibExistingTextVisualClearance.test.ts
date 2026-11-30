@@ -34,7 +34,7 @@ const PAGE_ID =
 async function fixture(
   options: {
     background?: boolean;
-    extraContentStream?: boolean;
+    streams?: string[];
   } = {},
 ) {
   const document =
@@ -76,33 +76,10 @@ async function fixture(
       : '1 1 1 rg 0 0 612 792 re f ';
   const contentSource =
     `${background}0 0 0 rg BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj ET`;
-  const contentRef =
-    document.context.register(
-      document.context.flateStream(
-        contentSource,
-      ),
-    );
-
-  if (options.extraContentStream) {
-    const extraRef =
-      document.context.register(
-        document.context.flateStream(
-          'q Q',
-        ),
-      );
-    page.node.set(
-      PDFName.of('Contents'),
-      document.context.obj([
-        contentRef,
-        extraRef,
-      ]),
-    );
-  } else {
-    page.node.set(
-      PDFName.of('Contents'),
-      contentRef,
-    );
-  }
+  const refs = (options.streams ?? [contentSource]).map((source) =>
+    document.context.register(document.context.flateStream(source)),
+  );
+  page.node.set(PDFName.of('Contents'), refs.length === 1 ? refs[0] : document.context.obj(refs));
 
   const bytes =
     new Uint8Array(
@@ -167,6 +144,17 @@ async function fixture(
       match.provenance,
   };
 }
+
+const MULTI_STREAM_PAGE = [
+  'q\n',
+  '1 1 1 rg\n',
+  '0 0 612 792 re f\n',
+  'Q q\n',
+  '0.2 0.4 0.6 rg\n',
+  'BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj ET\n',
+  'Q\n',
+  'q Q\n',
+];
 
 describe('PdfLibExistingTextVisualClearance', () => {
   it('proves revision-bound visual clearance for a simple native overflow without mutating input bytes', async () => {
@@ -398,11 +386,8 @@ describe('PdfLibExistingTextVisualClearance', () => {
     });
   });
 
-  it('rejects pages with more than one decoded content stream', async () => {
-    const input =
-      await fixture({
-        extraContentStream: true,
-      });
+  it('proves clearance across eight ordered streams and retains the exact target stream', async () => {
+    const input = await fixture({ streams: MULTI_STREAM_PAGE });
 
     const result =
       await analyzeExistingTextVisualClearance({
@@ -416,11 +401,45 @@ describe('PdfLibExistingTextVisualClearance', () => {
       });
 
     expect(result).toMatchObject({
-      status: 'unproved',
-      reasons: [
-        'MULTIPLE_CONTENT_STREAMS',
-      ],
+      status: 'proved',
+      proof: {
+        proofMode: 'ordered-streams-solid-background-target-text-only',
+        streamIndex: 5,
+        streamRef: input.provenance.streamRef,
+        targetOperatorIndex: 4,
+        backgroundPaintOperatorIndex: 4,
+        backgroundColorHex: '#ffffff',
+        targetTextColorHex: '#336699',
+      },
     });
+  });
+
+  it('rejects foreign paint after the exact target in a later stream', async () => {
+    const input = await fixture({
+      streams: [...MULTI_STREAM_PAGE.slice(0, -1), '60 690 100 35 re S\n'],
+    });
+    const result = await analyzeExistingTextVisualClearance({
+      pdfBytes: input.bytes,
+      currentRevisionId: REVISION,
+      span: input.span,
+      intent: input.intent,
+      provenance: input.provenance,
+    });
+    expect(result).toMatchObject({ status: 'unproved', reasons: ['FOREIGN_PAINT_OPERATOR'] });
+  });
+
+  it('allows native fit even when a later stream rules out reconstructed replacement', async () => {
+    const input = await fixture({
+      streams: [...MULTI_STREAM_PAGE.slice(0, -1), '60 690 100 35 re S\n'],
+    });
+    const { evaluateExistingTextUiCapability } = await import('./PdfLibExistingTextUiEvaluation');
+    const result = await evaluateExistingTextUiCapability({
+      pdfBytes: input.bytes,
+      currentRevisionId: REVISION,
+      span: input.span,
+      replacementText: 'Hi',
+    });
+    expect(result).toMatchObject({ status: 'native', provenance: { streamIndex: 5 } });
   });
 
   it('rejects stale revision identity before PDF analysis', async () => {

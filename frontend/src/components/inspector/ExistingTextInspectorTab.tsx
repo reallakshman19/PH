@@ -10,10 +10,8 @@ import {
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
-import {
-  evaluateExistingTextUiCapability,
-  type ExistingTextUiCapability,
-} from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
+import type { ExistingTextUiCapability } from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
+import { checkExistingTextCapability } from '@/adapters/pdf-text/existingTextAnalysisClient';
 import {
   PdfRendererAdapter,
   type PdfDocumentLease,
@@ -123,6 +121,13 @@ export const ExistingTextInspectorTab: React.FC = () => {
     replacing,
     setReplacing,
   ] = React.useState(false);
+  const activeCheck = React.useRef<AbortController | null>(null);
+  const clearCheck = React.useCallback(() => {
+    activeCheck.current?.abort();
+    activeCheck.current = null;
+    setChecking(false);
+    setCapability(null);
+  }, []);
 
   const pageIndex =
     viewState.currentPage - 1;
@@ -147,7 +152,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
       };
 
     const inspect = async () => {
-      setCapability(null);
+      clearCheck();
 
       if (
         !workingBytes
@@ -258,6 +263,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
       controller.abort(
         'Existing-text Inspector page changed',
       );
+      activeCheck.current?.abort();
       void release();
     };
   }, [
@@ -266,6 +272,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
     pageNode,
     pageIndex,
     viewState.currentPage,
+    clearCheck,
   ]);
 
   const directSelectionId = React.useMemo(() => {
@@ -312,12 +319,13 @@ export const ExistingTextInspectorTab: React.FC = () => {
     queueMicrotask(() => {
       if (!active) return;
       setReplacementText(selectedSpanKey ? selectedSpanText : '');
-      setCapability(null);
+      clearCheck();
     });
     return () => {
       active = false;
+      activeCheck.current?.abort();
     };
-  }, [selectedSpanKey, selectedSpanText]);
+  }, [selectedSpanKey, selectedSpanText, clearCheck]);
 
   const checkEdit =
     async () => {
@@ -325,6 +333,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
         !workingBytes
         || !documentKey
         || !selectedSpan
+        || selectedSpan.revisionId !== documentKey
       ) {
         return;
       }
@@ -343,12 +352,14 @@ export const ExistingTextInspectorTab: React.FC = () => {
 
       const controller =
         new AbortController();
+      activeCheck.current?.abort();
+      activeCheck.current = controller;
       setChecking(true);
       setCapability(null);
 
       try {
         const next =
-          await evaluateExistingTextUiCapability({
+          await checkExistingTextCapability({
             pdfBytes:
               workingBytes,
             currentRevisionId:
@@ -359,10 +370,10 @@ export const ExistingTextInspectorTab: React.FC = () => {
             signal:
               controller.signal,
           });
-        setCapability(next);
+        if (!controller.signal.aborted) setCapability(next);
       } catch (error) {
         if (
-          isOperationCancelledError(
+          controller.signal.aborted || isOperationCancelledError(
             error,
           )
         ) {
@@ -377,7 +388,10 @@ export const ExistingTextInspectorTab: React.FC = () => {
           ],
         });
       } finally {
-        setChecking(false);
+        if (activeCheck.current === controller) {
+          activeCheck.current = null;
+          setChecking(false);
+        }
       }
     };
 
@@ -751,14 +765,13 @@ export const ExistingTextInspectorTab: React.FC = () => {
                 setReplacementText(
                   event.target.value,
                 );
-                setCapability(null);
+                clearCheck();
               }}
               disabled={
                 !selectedSpan
                 || selectedSpan
                   .editability
                   === 'unsupported'
-                || checking
                 || replacing
               }
             />

@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
-import {
-  evaluateExistingTextUiCapability,
-  type ExistingTextUiCapability,
+import type {
+  ExistingTextUiCapability,
+  ExistingTextUiEvaluationInput,
 } from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
+import { checkExistingTextCapability } from '@/adapters/pdf-text/existingTextAnalysisClient';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import {
   buildExistingTextPageInspection,
@@ -28,7 +29,7 @@ import {
 } from '@/core/existing-text/rotatedTextGeometry';
 import { detectMultiColumnLayoutFromSpans } from '@/core/existing-text/columnFlowDetector';
 import { reflowTextAcrossColumns } from '@/core/existing-text/multiColumnReflowEngine';
-import type { MultiColumnLayout } from '@/core/existing-text/columnFlowTypes';
+import type { ExistingTextAlign } from '@/core/existing-text/alignmentTypes';
 import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
 import { useToastStore } from '@/core/toast/store';
@@ -53,6 +54,12 @@ export interface InlineExistingTextEditorProps {
   onNavigateToSpan?: (span: ExistingTextSpan) => void;
 }
 
+interface DraftCheck {
+  draft: ExistingTextUiEvaluationInput;
+  controller: AbortController;
+  result: Promise<ExistingTextUiCapability | null>;
+}
+
 export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> = ({
   pageNumber,
   pageId,
@@ -70,21 +77,28 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
   const [isBold, setIsBold] = useState<boolean>(false);
   const [isItalic, setIsItalic] = useState<boolean>(false);
   const [textColor, setTextColor] = useState<string | null>(null);
-  const [align, setAlign] = useState<import('@/core/existing-text/alignmentTypes').ExistingTextAlign>('left');
+  const [selectedAlignment, setAlign] = useState<ExistingTextAlign | null>(null);
   const [span, setSpan] = useState<ExistingTextSpan | null>(null);
   const [pageSpans, setPageSpans] = useState<readonly ExistingTextSpan[]>([]);
   const [paragraph, setParagraph] = useState<ExistingTextParagraphBlock | null>(null);
   const [tableCell, setTableCell] = useState<DetectedTableCell | null>(null);
   const [tableGrids, setTableGrids] = useState<readonly DetectedTableGrid[]>([]);
-  const [multiColumnLayout, setMultiColumnLayout] = useState<MultiColumnLayout | null>(null);
   const [isParagraphMode, setIsParagraphMode] = useState<boolean>(false);
-  const [capability, setCapability] = useState<ExistingTextUiCapability | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [completedCheck, setCompletedCheck] = useState<{
+    draft: ExistingTextUiEvaluationInput;
+    capability: ExistingTextUiCapability;
+  } | null>(null);
   const [committing, setCommitting] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const activeCheck = useRef<DraftCheck | null>(null);
   const addToast = useToastStore((state) => state.addToast);
+
+  const multiColumnLayout = useMemo(
+    () => isParagraphMode ? detectMultiColumnLayoutFromSpans(pageSpans, pageNumber - 1, pageId) : null,
+    [isParagraphMode, pageSpans, pageNumber, pageId],
+  );
 
   const isOvercapacity = useMemo(() => {
     if (!multiColumnLayout) return false;
@@ -92,12 +106,15 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     return reflow.overflowsEntireLayout;
   }, [text, multiColumnLayout, fontSize]);
 
+  const defaultAlignment = tableCell?.suggestedAlignment ?? 'left';
+  const align = selectedAlignment ?? defaultAlignment;
+  const hasAlignmentChange = align !== defaultAlignment;
   const hasStyleChange =
     Math.abs(fontSize - bounds.fontSize) > 0.1 ||
     isBold ||
     isItalic ||
     textColor !== null ||
-    align !== 'left';
+    hasAlignmentChange;
 
   const styleOverride = React.useMemo<import('@/core/existing-text/types').ExistingTextStyleOverride | undefined>(() => {
     if (!hasStyleChange) return undefined;
@@ -106,9 +123,9 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
       bold: isBold ? true : undefined,
       italic: isItalic ? true : undefined,
       colorHex: textColor ?? undefined,
-      align: align !== 'left' ? align : undefined,
+      align: hasAlignmentChange ? align : undefined,
     };
-  }, [hasStyleChange, fontSize, bounds.fontSize, isBold, isItalic, textColor, align]);
+  }, [hasStyleChange, fontSize, bounds.fontSize, isBold, isItalic, textColor, align, hasAlignmentChange]);
 
   const isDirty = isParagraphMode
     ? text !== (paragraph?.fullText ?? initialText) || hasStyleChange
@@ -145,21 +162,9 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             if (matched && active) {
               setSpan(matched);
               setPageSpans(pageInspection.spans);
-              const p = findParagraphForSpan(matched, pageInspection.spans);
-              setParagraph(p);
-
               const grids = detectTableGridsForPage(pageInspection.spans);
               setTableGrids(grids);
-              const cell = findTableCellForSpan(matched, grids);
-              if (cell) {
-                setTableCell(cell);
-                if (cell.suggestedAlignment && cell.suggestedAlignment !== 'left') {
-                  setAlign(cell.suggestedAlignment);
-                }
-              }
-
-              const mc = detectMultiColumnLayoutFromSpans(pageInspection.spans, pageNumber - 1, pageId);
-              setMultiColumnLayout(mc);
+              setTableCell(findTableCellForSpan(matched, grids));
             }
           } finally {
             page.cleanup();
@@ -203,50 +208,69 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     }
   };
 
-  // 3. Debounced capability evaluation on text or style change (single span mode)
-  useEffect(() => {
-    if (isParagraphMode || !span || !workingBytes || !documentKey || !isDirty) {
-      return;
-    }
+  const draft = useMemo<ExistingTextUiEvaluationInput | null>(() => {
+    if (isParagraphMode || tableCell || !span || !workingBytes || !documentKey ||
+        span.revisionId !== documentKey || !isDirty || text.trim() === '' ||
+        span.id.startsWith('ocr-span-')) return null;
+    return { pdfBytes: workingBytes, currentRevisionId: documentKey, span, replacementText: text, styleOverride };
+  }, [isParagraphMode, tableCell, span, workingBytes, documentKey, isDirty, text, styleOverride]);
 
+  const checkDraft = useCallback((currentDraft: ExistingTextUiEvaluationInput): DraftCheck => {
+    const previous = activeCheck.current;
+    if (previous?.draft === currentDraft) return previous;
+    previous?.controller.abort();
     const controller = new AbortController();
+    const result = checkExistingTextCapability({ ...currentDraft, signal: controller.signal })
+      .catch((error: unknown): ExistingTextUiCapability => ({
+        status: 'unavailable',
+        reasons: [error instanceof Error ? error.message : String(error)],
+      }))
+      .then((capability) => {
+        if (controller.signal.aborted) return null;
+        setCompletedCheck({ draft: currentDraft, capability });
+        return capability;
+      });
+    const check = { draft: currentDraft, controller, result };
+    activeCheck.current = check;
+    return check;
+  }, []);
 
-    const timer = setTimeout(async () => {
-      setChecking(true);
-      try {
-        const cap = await evaluateExistingTextUiCapability({
-          pdfBytes: workingBytes,
-          currentRevisionId: documentKey,
-          span,
-          replacementText: text,
-          styleOverride,
-          signal: controller.signal,
-        });
-        setCapability(cap);
-      } catch {
-        // cancelled or error
-      } finally {
-        setChecking(false);
-      }
-    }, 120);
-
+  // A live check and Enter share the same promise. Superseded drafts cannot
+  // publish their result or be committed.
+  useEffect(() => {
+    if (!draft) return;
+    const timer = setTimeout(() => checkDraft(draft), 120);
     return () => {
       clearTimeout(timer);
-      controller.abort();
+      if (activeCheck.current?.draft === draft) {
+        activeCheck.current.controller.abort();
+        activeCheck.current = null;
+      }
     };
-  }, [text, span, workingBytes, documentKey, isDirty, styleOverride, isParagraphMode]);
+  }, [draft, checkDraft]);
 
-  const effectiveCapability = isDirty ? capability : null;
+  const effectiveCapability = draft && completedCheck?.draft === draft ? completedCheck.capability : null;
+  const checking = Boolean(draft && !effectiveCapability);
 
   // 4. Delete action
   const handleDeleteText = async () => {
-    if (!workingBytes || !documentKey || !span || committing) {
+    if (!workingBytes || !documentKey || !span || span.revisionId !== documentKey || committing) {
       return;
     }
 
     setCommitting(true);
     try {
       const deleteIntent = createExistingTextDeleteIntent(span, 'auto');
+      const previous = completedCheck?.draft;
+      const previousProvenance = previous?.span === span && previous.pdfBytes === workingBytes
+        ? completedCheck?.capability.provenance
+        : undefined;
+      const provenance = previousProvenance ?? (await checkExistingTextCapability({
+        pdfBytes: workingBytes,
+        currentRevisionId: documentKey,
+        span,
+        replacementText: '',
+      })).provenance;
       const result = await commandBus.execute({
         workingBytes,
         command: materializePdfCommand(
@@ -256,7 +280,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
               schemaVersion: 1,
               span,
               intent: deleteIntent,
-              provenance: effectiveCapability?.provenance,
+              provenance,
               strategy: 'auto',
             },
           },
@@ -293,11 +317,12 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
 
   // 5. Commit action
   const handleCommit = async () => {
+    if (committing) return;
     if (!isDirty) {
       onCancel();
       return;
     }
-    if (!workingBytes || !documentKey || !span) {
+    if (!workingBytes || !documentKey || !span || span.revisionId !== documentKey) {
       return;
     }
 
@@ -480,16 +505,15 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     }
 
     // Single-span mutation path
-    if (!effectiveCapability) {
-      return;
-    }
-    if (effectiveCapability.status !== 'native' && effectiveCapability.status !== 'fallback-proved') {
-      return;
-    }
+    if (!draft) return;
 
     setCommitting(true);
     try {
-      const isNative = effectiveCapability.status === 'native';
+      const check = checkDraft(draft);
+      const capability = await check.result;
+      if (!capability || check.controller.signal.aborted || capability.status === 'unavailable') return;
+
+      const isNative = capability.status === 'native';
       const commandType = isNative ? 'REPLACE_EXISTING_TEXT' : 'RECONSTRUCT_EXISTING_TEXT';
 
       const result = await commandBus.execute({
@@ -500,8 +524,8 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             payload: {
               schemaVersion: 1,
               span,
-              intent: effectiveCapability.intent,
-              provenance: effectiveCapability.provenance,
+              intent: capability.intent,
+              provenance: capability.provenance,
             },
           },
           'toolbar',
@@ -890,10 +914,10 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
                 <kbd className="ml-1 rounded bg-emerald-800/80 px-1 text-[9px] font-mono">Ctrl+↵ Enter</kbd>
               </div>
             ) : null
-          ) : checking ? (
+          ) : checking || committing ? (
             <div className="flex items-center gap-1 rounded bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900 px-2 py-0.5">
               <Loader2 className="h-3 w-3 animate-spin" />
-              <span>Checking fit…</span>
+              <span role="status">{checking ? 'Checking fit…' : 'Applying edit…'}</span>
             </div>
           ) : effectiveCapability?.status === 'native' ? (
             <div className="flex items-center gap-1 rounded bg-emerald-600 text-white px-2 py-0.5">
@@ -914,7 +938,11 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
               <kbd className="ml-1 rounded bg-amber-800/80 px-1 text-[9px] font-mono">↵ Enter</kbd>
             </div>
           ) : effectiveCapability?.status === 'unavailable' ? (
-            <div className="flex items-center gap-1 rounded bg-rose-600 text-white px-2 py-0.5">
+            <div
+              className="flex items-center gap-1 rounded bg-rose-600 text-white px-2 py-0.5"
+              title={effectiveCapability.reasons.at(-1)}
+              role="status"
+            >
               <AlertTriangle className="h-3 w-3" />
               <span>
                 {effectiveCapability.nativeFit?.status === 'unmeasurable' &&
@@ -922,7 +950,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
                 effectiveCapability.nativeFit.missingCharacters &&
                 effectiveCapability.nativeFit.missingCharacters.length > 0
                   ? `Missing glyph: ${effectiveCapability.nativeFit.missingCharacters.join(', ')}`
-                  : 'Cannot replace natively'}
+                  : 'Editing unavailable'}
               </span>
               <kbd className="ml-1 rounded bg-rose-800/80 px-1 text-[9px] font-mono">Esc to cancel</kbd>
             </div>

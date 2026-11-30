@@ -108,9 +108,8 @@ requireTokens(
   evaluation,
   [
     'createExistingTextEditIntent',
-    'readExistingTextPageContentStreams',
-    'matchExistingTextSpanToContentStream',
-    'analyzeExistingTextVisualClearance',
+    'readExistingTextPageContentStreamsFromDocument',
+    'analyzeExistingTextPageEdit',
     "status: 'native'",
     "'fallback-proved'",
     "status: 'unavailable'",
