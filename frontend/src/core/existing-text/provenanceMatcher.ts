@@ -7,6 +7,7 @@ import {
 } from '@/core/pdf-content-stream';
 import {
   scanExistingTextContentStream,
+  scanExistingTextOrderedContentStreams,
 } from './contentStreamScanner';
 import {
   normalizeExistingTextForMatch,
@@ -108,22 +109,19 @@ export function matchExistingTextSpanToContentStream(
     );
   }
 
-  // Most simple text shows are resolved by the bounded scanner. Build the
-  // full page AST only when exact matching needs cross-stream or page-space state.
-  const astResult = singleStreamScanFailed || candidates.length === 0
-    ? parsePdfContentStreams(content.streams)
-    : null;
-
-  // If isolated single-stream scanning failed (e.g. cross-stream q/Q or §8.4.1 page teardown),
-  // re-parse with the multi-stream ISO 32000-1 AST engine before failing closed.
-  let exactCandidates: ExistingTextSimpleTextOperator[] | null =
-    candidates;
+  let astResult: PdfContentStreamAST | undefined;
+  let exactCandidates: ExistingTextSimpleTextOperator[] | null = candidates;
   if (singleStreamScanFailed) {
-    exactCandidates = astResult?.complete
-      ? buildCandidatesFromAst(astResult, content).filter((c) =>
-          candidateMatchesSpan(c, span),
-        )
-      : null;
+    // Split q/Q wrappers are common on pages with appended content. Try the
+    // bounded scanner across the full sequence before building the page AST.
+    exactCandidates = scanExistingTextOrderedContentStreams(content.streams)
+      ?.filter((candidate) => candidateMatchesSpan(candidate, span)) ?? null;
+    if (!exactCandidates?.length) {
+      astResult = parsePdfContentStreams(content.streams);
+      exactCandidates = astResult.complete
+        ? buildCandidatesFromAst(astResult, content).filter((candidate) => candidateMatchesSpan(candidate, span))
+        : null;
+    }
   }
 
   if (exactCandidates && exactCandidates.length > 1) {
@@ -146,7 +144,8 @@ export function matchExistingTextSpanToContentStream(
   // Page-space fallback: replay CTM, text state, spacing and advances, and
   // decode strings through the page fonts, so real-world streams (cm, scaled
   // Tm, Tc/Tw/Tz, kerned TJ, several shows per BT) can still map uniquely.
-  if (!astResult?.complete) {
+  astResult ??= parsePdfContentStreams(content.streams);
+  if (!astResult.complete) {
     return unmapped(
       span,
       exactCandidates === null

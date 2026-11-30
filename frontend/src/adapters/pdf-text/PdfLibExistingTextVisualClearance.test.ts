@@ -150,8 +150,8 @@ const MULTI_STREAM_PAGE = [
   '1 1 1 rg\n',
   '0 0 612 792 re f\n',
   'Q q\n',
-  '0.2 0.4 0.6 rg\n',
-  'BT /F1 12 Tf 1 0 0 1 72 700 Tm (Hello) Tj ET\n',
+  '0.2 0.4 0.6 rg BT /F1 12 Tf 1 0 0 1 72 700 Tm\n',
+  '(Hello) Tj ET\n',
   'Q\n',
   'q Q\n',
 ];
@@ -406,7 +406,7 @@ describe('PdfLibExistingTextVisualClearance', () => {
         proofMode: 'ordered-streams-solid-background-target-text-only',
         streamIndex: 5,
         streamRef: input.provenance.streamRef,
-        targetOperatorIndex: 4,
+        targetOperatorIndex: 1,
         backgroundPaintOperatorIndex: 4,
         backgroundColorHex: '#ffffff',
         targetTextColorHex: '#336699',
@@ -428,9 +428,10 @@ describe('PdfLibExistingTextVisualClearance', () => {
     expect(result).toMatchObject({ status: 'unproved', reasons: ['FOREIGN_PAINT_OPERATOR'] });
   });
 
-  it('allows native fit even when a later stream rules out reconstructed replacement', async () => {
+  it('rewrites only the target stream when a fitting native edit shares text state across streams', async () => {
+    const sources = [...MULTI_STREAM_PAGE.slice(0, -1), '60 690 100 35 re S\n'];
     const input = await fixture({
-      streams: [...MULTI_STREAM_PAGE.slice(0, -1), '60 690 100 35 re S\n'],
+      streams: sources,
     });
     const { evaluateExistingTextUiCapability } = await import('./PdfLibExistingTextUiEvaluation');
     const result = await evaluateExistingTextUiCapability({
@@ -440,6 +441,20 @@ describe('PdfLibExistingTextVisualClearance', () => {
       replacementText: 'Hi',
     });
     expect(result).toMatchObject({ status: 'native', provenance: { streamIndex: 5 } });
+    if (result.status !== 'native') throw new Error('Expected native capability');
+
+    const { replaceSimpleExistingTextTj } = await import('./PdfLibExistingTextReplacement');
+    const written = await replaceSimpleExistingTextTj({
+      pdfBytes: input.bytes,
+      currentRevisionId: REVISION,
+      span: input.span,
+      intent: result.intent,
+      provenance: result.provenance,
+    });
+    const decoded = await readExistingTextPageContentStreams(written.pdfBytes, 0);
+    const decoder = new TextDecoder();
+    const actual = decoded.streams.map((stream) => decoder.decode(stream.decodedBytes));
+    expect(actual).toEqual(sources.map((source, index) => index === 5 ? source.replace('(Hello)', '(Hi)') : source));
   });
 
   it('rejects stale revision identity before PDF analysis', async () => {
