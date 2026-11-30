@@ -1,4 +1,5 @@
 import { computeFileHash } from '@/core/document/fileHash';
+import { originalCalloutBody } from './nativeCalloutLeaderAppearance';
 
 type PDFDict = import('pdf-lib').PDFDict;
 type PDFDocument = import('pdf-lib').PDFDocument;
@@ -141,6 +142,7 @@ function makeTextlessForm(doc: PDFDocument, normal: PDFRawStream, lib: Lib, dept
   let contents: Uint8Array;
   let replacementResources: PDFDict | undefined;
   let replacementRef: PDFRef | undefined;
+  let replacementKey = 'PDFHubWrappedOriginal';
   if (wrapperRef) {
     const text = new TextDecoder('latin1').decode(decoded).trim();
     const number = '[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
@@ -155,6 +157,16 @@ function makeTextlessForm(doc: PDFDocument, normal: PDFRawStream, lib: Lib, dept
     replacementRef = cleanChild;
     replacementResources = doc.context.obj({ XObject: { OriginalAppearance: cleanChild } }) as PDFDict;
     contents = decoded;
+  } else if (normal.dict.get(lib.PDFName.of('PDFHubCalloutBody'))) {
+    const body = originalCalloutBody(normal, lib);
+    if (!body || !resources || xobjects?.keys().length !== 1) {
+      throw new Error('Cannot safely edit native appearance: saved callout drawing changed.');
+    }
+    replacementKey = 'PDFHubCalloutBody';
+    replacementRef = makeTextlessForm(doc, body.stream, lib, depth + 1);
+    replacementResources = resources.clone();
+    replacementResources.set(lib.PDFName.of('XObject'), doc.context.obj({ PDFHubCalloutBody: replacementRef }));
+    contents = stripPdfTextObjects(decoded, { allowedXObjects: new Set([replacementKey]), requireText: false });
   } else {
     const graphics = xobjects?.lookupMaybe(lib.PDFName.of('OriginalGraphics'), lib.PDFStream);
     if (graphics) {
@@ -165,13 +177,13 @@ function makeTextlessForm(doc: PDFDocument, normal: PDFRawStream, lib: Lib, dept
   }
   const stream = doc.context.flateStream(contents, {});
   for (const key of normal.dict.keys()) {
-    if (['Length', 'Filter', 'DecodeParms', 'PDFHubWrappedOriginal', 'PDFHubTextUnderlay', 'PDFHubAppearanceSHA256'].includes(key.decodeText())) continue;
+    if (['Length', 'Filter', 'DecodeParms', 'PDFHubWrappedOriginal', 'PDFHubCalloutBody', 'PDFHubTextUnderlay', 'PDFHubAppearanceSHA256'].includes(key.decodeText())) continue;
     if (replacementResources && key.decodeText() === 'Resources') continue;
     const value = normal.dict.get(key);
     if (value) stream.dict.set(key, value);
   }
   if (replacementResources) stream.dict.set(lib.PDFName.of('Resources'), replacementResources);
-  if (replacementRef) stream.dict.set(lib.PDFName.of('PDFHubWrappedOriginal'), replacementRef);
+  if (replacementRef) stream.dict.set(lib.PDFName.of(replacementKey), replacementRef);
   return doc.context.register(stream);
 }
 
@@ -183,6 +195,15 @@ function assertTextlessForm(normal: PDFRawStream, lib: Lib, depth: number): void
   if (!marker) {
     const resources = normal.dict.lookupMaybe(lib.PDFName.of('Resources'), lib.PDFDict);
     const objects = resources?.lookupMaybe(lib.PDFName.of('XObject'), lib.PDFDict);
+    if (normal.dict.get(lib.PDFName.of('PDFHubCalloutBody'))) {
+      const body = originalCalloutBody(normal, lib);
+      if (!body || objects?.keys().length !== 1) {
+        throw new Error('Cannot safely edit native appearance: saved callout drawing changed.');
+      }
+      assertTextlessForm(body.stream, lib, depth + 1);
+      stripPdfTextObjects(bytes, { requireText: false, forbidText: true, allowedXObjects: new Set(['PDFHubCalloutBody']) });
+      return;
+    }
     const graphics = objects?.lookupMaybe(lib.PDFName.of('OriginalGraphics'), lib.PDFStream);
     if (graphics) {
       if (!(graphics instanceof lib.PDFRawStream)) throw new Error('Cannot safely edit native appearance: unsupported saved graphics.');

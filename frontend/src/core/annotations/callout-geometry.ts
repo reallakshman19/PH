@@ -1,4 +1,4 @@
-import type { CalloutLeaderBranch, CalloutShelfStyle, Point2D, Rect } from './types';
+import type { AnnotationData, CalloutLeaderBranch, CalloutShelfStyle, Point2D, Rect } from './types';
 
 export type CalloutLeaderStyle = 'straight' | 'elbow';
 export type EdgeSide = 'top' | 'bottom' | 'left' | 'right';
@@ -6,6 +6,7 @@ export type EdgeSide = 'top' | 'bottom' | 'left' | 'right';
 interface CalloutPathOptions {
   kneePoint?: Point2D | null;
   leaderStyle?: CalloutLeaderStyle;
+  attachmentPoint?: Point2D;
 }
 
 export interface NearestEdge {
@@ -58,17 +59,43 @@ export interface CadCalloutOptions {
   leaderStyle?: CalloutLeaderStyle;
 }
 
+/** Use the standard /CL geometry for native annotations and the branch model for draft callouts. */
+export function primaryCalloutLeader(data: AnnotationData): CalloutLeaderBranch | undefined {
+  const branch = data.leaders?.[0];
+  if (branch && (!data.nativeSourceRef || !data.anchor)) return branch;
+  if (!data.anchor) return undefined;
+  return {
+    id: branch?.id ?? 'primary',
+    anchor: data.anchor,
+    knee: data.knee,
+    leaderStyle: data.leaderStyle,
+    arrowHead: data.arrowHead,
+  };
+}
+
+export function calloutAttachmentForBody(data: AnnotationData, body: Rect): Point2D | undefined {
+  const original = data.nativeAppearanceBodyRect;
+  const point = data.nativeCalloutAttachment;
+  if (!original || !point || original.width <= 0 || original.height <= 0) return undefined;
+  return {
+    x: body.x + (point.x - original.x) * body.width / original.width,
+    y: body.y + (point.y - original.y) * body.height / original.height,
+  };
+}
+
 /**
  * Computes the routed leader points for multiple branching callout leaders.
  */
 export function computeMultiCalloutPaths(
   leaders: CalloutLeaderBranch[],
   boxRect: Rect,
+  primaryAttachment?: Point2D,
 ): MultiCalloutLeaderPath[] {
-  return leaders.map((branch) => {
+  return leaders.map((branch, index) => {
     const path = computeCalloutPath(branch.anchor, boxRect, {
       kneePoint: branch.knee,
       leaderStyle: branch.leaderStyle,
+      attachmentPoint: index === 0 ? primaryAttachment : undefined,
     });
     return {
       ...path,
@@ -280,17 +307,18 @@ export function computeCalloutPath(
 ): CalloutPath {
   const targetForEdge = options?.kneePoint ?? anchorPoint;
   const nearest = findNearestEdge(targetForEdge, boxRect);
-  const clampedAnchor = clampOutsideRect(anchorPoint, boxRect);
+  const edgePoint = options?.attachmentPoint ?? nearest.point;
+  const clampedAnchor = options?.attachmentPoint ? anchorPoint : clampOutsideRect(anchorPoint, boxRect);
   const defaultKnee = computeDefaultKnee(clampedAnchor, nearest);
   const style = options?.leaderStyle === 'straight' ? 'straight' : 'elbow';
   const explicitKnee = options?.kneePoint ?? null;
   const kneePoint = style === 'elbow' ? explicitKnee ?? defaultKnee : null;
   const points = kneePoint
-    ? [nearest.point, kneePoint, clampedAnchor]
-    : [nearest.point, clampedAnchor];
+    ? [edgePoint, kneePoint, clampedAnchor]
+    : [edgePoint, clampedAnchor];
 
   return {
-    edgePoint: nearest.point,
+    edgePoint,
     elbowPoint: defaultKnee,
     kneePoint,
     anchorPoint: clampedAnchor,

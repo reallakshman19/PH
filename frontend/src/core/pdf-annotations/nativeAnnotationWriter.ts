@@ -1,4 +1,6 @@
 import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
+import { primaryCalloutLeader } from '@/core/annotations/callout-geometry';
+import { restoreNativeCalloutDecoration } from '@/core/annotations/nativeInteropFidelity';
 import { getAnnotationPagePoints } from '@/core/annotations/pointsSpace';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import {
@@ -13,6 +15,7 @@ import {
 } from './nativeMarkupAppearance';
 import { editNativeRichText } from './nativeRichTextEdit';
 import { attachNativeFreeTextAppearance } from './nativeFreeTextAppearance';
+import { rewriteNativeCalloutLeader } from './nativeCalloutLeaderAppearance';
 import { calloutBodyRect, enclosingCalloutRect, type PdfRect } from './freeTextGeometry';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 import { orderNativeReviewStates } from './nativeReviewStateOrder';
@@ -310,6 +313,10 @@ export async function writeNativePdfAnnotations(
       const sourceModel = sourceModels.find((item) => item.pageNumber === pageNumber
         && (item.data.nativeOriginalName ?? item.id) === nativeName);
       const sourceRef = sourceModel?.data.nativeSourceRef;
+      if (sourceModel && sourceRef && annotation.data.nativeSourceRef === sourceRef && !annotation.data.nativeCopySource) {
+        const restored = restoreNativeCalloutDecoration(annotation.data, sourceModel);
+        if (restored !== annotation.data) annotation = { ...annotation, data: restored };
+      }
       let verifiedSourceTextEdit = false;
       if (sourceModel && !annotation.data.nativeCopySource
         && options.nativeDeletionAuthorization) {
@@ -521,7 +528,9 @@ export async function writeNativePdfAnnotations(
           rootRef = await registerNativeAnnotation(doc, page, copyForWrite, copiedDict, lib, copyOrigin.model);
         }
       } else {
-        rootRef = await registerNativeAnnotation(doc, page, annotation, existingRoot, lib, sourceModel, verifiedSourceTextEdit);
+        rootRef = await registerNativeAnnotation(doc, page, annotation, existingRoot, lib, sourceModel, {
+          text: verifiedSourceTextEdit, geometry: Boolean(options.nativeDeletionAuthorization),
+        });
       }
       // A reader-created default status is not a native review transition.
       // Keep original root state entries when its review status is unchanged;
@@ -2553,7 +2562,7 @@ async function registerNativeAnnotation(
   sourceDict: PDFDict | null,
   lib: PdfLibModule,
   sourceModel?: PdfAnnotation,
-  verifiedSourceTextEdit = false,
+  verifiedSourceEdit?: { text: boolean; geometry: boolean },
 ): Promise<PDFRef> {
   const originalSource = sourceDict;
   const trustedGeneratedMarkup = Boolean(markupOrMask(annotation.type) && sourceDict
@@ -2589,12 +2598,35 @@ async function registerNativeAnnotation(
 
   const sourceRect = sourceDict ? readPdfNumberArray(sourceDict, 'Rect', lib) : null;
   const sourceRd = sourceDict ? readPdfNumberArray(sourceDict, 'RD', lib) : null;
+  const sourceLeader = annotation.type === 'callout' && sourceDict ? readPdfNumberArray(sourceDict, 'CL', lib) : null;
   const sourceBody = annotation.type === 'callout' && sourceRect
-    ? calloutBodyRect(sourceRect, sourceRd, readPdfNumberArray(sourceDict!, 'CL', lib))
+    ? calloutBodyRect(sourceRect, sourceRd, sourceLeader)
     : annotation.type === 'stamp' && sourceDict
       ? readPdfNumberArray(sourceDict, 'PDFHubBaseRect', lib) ?? sourceRect
       : sourceRect;
   const rectMatchesSource = Boolean(sourceBody && numberArraysEquivalent(sourceBody, geometry.rect, 1e-4));
+  const sameModel = (field: string) => field === 'rect'
+    ? JSON.stringify(annotation.rect) === JSON.stringify(sourceModel?.rect)
+    : JSON.stringify(annotation.data[field]) === JSON.stringify(sourceModel?.data[field]);
+  const leaderGeometryFields = ['rect', 'anchor', 'knee', 'leaderStyle'];
+  const bodyScale = sourceBody && {
+    x: (geometry.rect[2] - geometry.rect[0]) / (sourceBody[2] - sourceBody[0]),
+    y: (geometry.rect[3] - geometry.rect[1]) / (sourceBody[3] - sourceBody[1]),
+  };
+  const bodyResized = bodyScale && (!nearlyEqual(bodyScale.x, 1, 1e-6) || !nearlyEqual(bodyScale.y, 1, 1e-6));
+  const canEditCalloutGeometry = verifiedSourceEdit?.geometry && sourceModel?.type === 'callout'
+    && annotation.type === 'callout' && !annotation.data.nativeCopySource
+    && sourceModel.data.nativeSourceRef && sourceModel.data.nativeSourceRef === annotation.data.nativeSourceRef
+    && sourceLeader && [4, 6].includes(sourceLeader.length)
+    && (rectMatchesSource || (annotation.data.leaders?.length ?? 1) <= 1)
+    && leaderGeometryFields.some((field) => !sameModel(field))
+    && [...nativeEditableFields, 'locked', 'content', 'nativeOrientationAdjustment', 'shelfStyle', 'shelfLength', 'leaders']
+      .every((field) => leaderGeometryFields.includes(field) || sameModel(field));
+  const editedLeader = canEditCalloutGeometry && bodyScale && sourceBody && sourceLeader
+    ? calloutCoordinates(annotation, geometry, {
+        x: geometry.rect[0] + (sourceLeader[sourceLeader.length - 2] - sourceBody[0]) * bodyScale.x,
+        y: geometry.rect[1] + (sourceLeader[sourceLeader.length - 1] - sourceBody[1]) * bodyScale.y,
+      }) : undefined;
   const expanded = annotation.type === 'callout' && !rectMatchesSource
     ? enclosingCalloutRect(geometry.rect, calloutAllPoints(annotation, geometry))
     : null;
@@ -2673,25 +2705,29 @@ async function registerNativeAnnotation(
     && annotation.data.nativeSourceRef === sourceModel.data.nativeSourceRef
     && rectMatchesSource
     && [...nativeEditableFields, 'locked', 'content', 'nativeOrientationAdjustment',
-      'shelfStyle', 'shelfLength', 'leaders'].every((field) => field === 'text'
-      || (field === 'rect'
-        ? JSON.stringify(annotation.rect) === JSON.stringify(sourceModel.rect)
-        : JSON.stringify(annotation.data[field]) === JSON.stringify(sourceModel.data[field]))),
+      'shelfStyle', 'shelfLength', 'leaders'].every((field) => field === 'text' || sameModel(field)),
   );
   const unchangedRichText = sourceLayoutUnchanged && sourceModel?.data.text === annotation.data.text;
   const textProof = annotation.data.nativeEditProvenance;
   const textOnlyFromSource = Boolean(
     isUserEdited && sourceLayoutUnchanged && !unchangedRichText && sourceModel
-    && (verifiedSourceTextEdit || (textProof
+    && (verifiedSourceEdit?.text || (textProof
       && authorizedEditFields(annotation, sourceModel, textProof.sourceRevision).has('text'))),
   );
-  if ((unchangedRichText || textOnlyFromSource) && sourceDict) {
+  if ((unchangedRichText || textOnlyFromSource || editedLeader) && sourceDict) {
     for (const key of [...ROOT_APPEARANCE_KEYS, ...FREE_TEXT_LEADER_KEYS]) {
       if (key === 'Contents' && textOnlyFromSource) continue;
       const original = sourceDict.get(lib.PDFName.of(key));
       if (original) base[key] = original;
       else delete base[key];
     }
+  }
+  if (editedLeader) {
+    const bounds = enclosingCalloutRect(geometry.rect, editedLeader);
+    appearanceRect = bounds.rect;
+    base.Rect = bounds.rect;
+    base.RD = bounds.rd;
+    base.CL = editedLeader;
   }
 
   const dict = doc.context.obj(base) as PDFDict;
@@ -2703,6 +2739,31 @@ async function registerNativeAnnotation(
     ROOT_APPEARANCE_KEYS,
     lib,
   );
+  if (editedLeader && sourceDict?.get(lib.PDFName.of('AP')) && sourceBody) {
+    const repaint = bodyResized ? async (appearance: PDFRef, oldBounds: PdfRect, bounds: PdfRect) => {
+      const body = geometry.rect;
+      const sourceOpacity = sourceDict.get(lib.PDFName.of('CA'));
+      const richText = sourceDict.get(lib.PDFName.of('RC'));
+      const artwork = doc.context.obj({
+        Rect: [0, 0, oldBounds[2] - oldBounds[0], oldBounds[3] - oldBounds[1]],
+        AP: { N: appearance }, ...(sourceOpacity && { CA: sourceOpacity }),
+      });
+      const textBody = doc.context.obj({
+        RD: [body[0] - bounds[0], bounds[3] - body[3], bounds[2] - body[2], body[1] - bounds[1]]
+          .map((inset) => Math.max(0, inset)),
+        ...(richText && { RC: richText }),
+      });
+      await attachNativeFreeTextAppearance(
+        doc, textBody, { ...annotation, type: 'textbox' }, bounds, stroke, fill, opacity, borderWidth, lib, artwork,
+      );
+      const normal = textBody.lookup(lib.PDFName.of('AP'), lib.PDFDict).get(lib.PDFName.of('N'));
+      if (!(normal instanceof lib.PDFRef)) throw new Error('Cannot render native callout: missing resized body appearance.');
+      return normal;
+    } : undefined;
+    if (!await rewriteNativeCalloutLeader(doc, sourceDict, dict, editedLeader, sourceBody as PdfRect, geometry.rect, lib, repaint)) {
+      throw new Error(`Cannot safely edit native callout on page ${annotation.pageNumber} (${annotation.id}): the original leader could not be isolated.`);
+    }
+  }
   const boxType = annotation.type === 'shape-rect' || annotation.type === 'shape-ellipse';
   const generatedBoxSource = Boolean(boxType && sourceDict && annotation.data.nativeBoxShapeGenerated);
   const boxStyleKeys = ['C', 'IC', 'CA', 'Border', 'BS'];
@@ -2808,7 +2869,7 @@ async function registerNativeAnnotation(
     && !regenerateBox && ['shape-rect', 'shape-ellipse', 'shape-polygon', 'shape-cloud', 'line', 'arrow', 'ink'].includes(annotation.type)) {
     throw new Error('Cannot safely replace this imported annotation appearance after changing its geometry or style.');
   }
-  if (isUserEdited && !unchangedRichText && sourceDict && hasNativeRichText(sourceDict, lib)) {
+  if (isUserEdited && !unchangedRichText && !editedLeader && sourceDict && hasNativeRichText(sourceDict, lib)) {
     const originalRichText = readTextObject(sourceDict, 'RC', lib);
     const originalContents = readTextObject(sourceDict, 'Contents', lib);
     if (originalRichText === null || originalContents === null) {
@@ -3809,14 +3870,13 @@ function inkLists(
 function calloutCoordinates(
   annotation: PdfAnnotation,
   geometry: AnnotationGeometry,
+  pdfAttachment?: Point2D,
 ): number[] | undefined {
-  const primaryLeader = Array.isArray(annotation.data.leaders) && annotation.data.leaders.length > 0
-    ? annotation.data.leaders[0]
-    : null;
-  const anchor = readPoint(primaryLeader?.anchor ?? annotation.data.anchor);
+  const primaryLeader = primaryCalloutLeader(annotation.data);
+  const anchor = readPoint(primaryLeader?.anchor);
   if (!anchor) return undefined;
 
-  const knee = readPoint(primaryLeader?.knee ?? annotation.data.knee);
+  const knee = primaryLeader?.leaderStyle === 'straight' ? null : readPoint(primaryLeader?.knee);
   const end = closestRectPoint(annotation.rect, knee ?? anchor);
 
   const first = annotationPointToPdf(anchor.x, anchor.y, geometry);
@@ -3827,7 +3887,7 @@ function calloutCoordinates(
     coordinates.push(point.x, point.y);
   }
 
-  const last = annotationPointToPdf(end.x, end.y, geometry);
+  const last = pdfAttachment ?? annotationPointToPdf(end.x, end.y, geometry);
   coordinates.push(last.x, last.y);
   return coordinates;
 }
@@ -4399,6 +4459,9 @@ function serializableAnnotationData(annotation: PdfAnnotation): Record<string, u
   delete data.nativeAppearanceRef;
   delete data.nativeAppearanceRect;
   delete data.nativeAppearanceBodyRect;
+  delete data.nativeCalloutAttachment;
+  delete data.nativeCalloutLeaderReadOnly;
+  delete data.nativeCalloutResizeReadOnly;
   // Native AP provenance is durable so an imported appearance remains
   // source-backed after Save/reopen; ephemeral geometry/ref and dirty state
   // are intentionally stripped above and below.

@@ -37,7 +37,9 @@ import {
 } from '@/core/session/activePdfRendererInput';
 import { useReviewStore } from '@/core/review/store';
 import { annotationRegistry } from '../../core/annotations/registry';
-import { computeCalloutPath, findNearestEdge, snapKneeToOrtho } from '@/core/annotations/callout-geometry';
+import {
+  findNearestEdge, primaryCalloutLeader, snapKneeToOrtho,
+} from '@/core/annotations/callout-geometry';
 import { useAnnotationPersistence } from './useAnnotationPersistence';
 import { useWriterPersistence } from './useWriterPersistence';
 import { useShallow } from 'zustand/react/shallow';
@@ -126,7 +128,6 @@ type AnchorDragState =
       startClientX: number;
       startClientY: number;
       startAnchor: Point2D;
-      startKnee: Point2D | null;
       pageWidth: number;
       pageHeight: number;
     }
@@ -142,7 +143,7 @@ type AnnotationRendererProps = AnnotationNodeProps<AnnotationType> & {
   anchorPoint?: Point2D | null;
   kneePoint?: Point2D | null;
   onAnchorDragStart?: (event: React.PointerEvent<SVGCircleElement>) => void;
-  onKneeDragStart?: (event: React.PointerEvent<SVGElement>) => void;
+  onKneeDragStart?: (event: React.PointerEvent<SVGElement>, knee: Point2D) => void;
 };
 
 export const DocumentWorkspace: React.FC = () => {
@@ -2238,7 +2239,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     annotation: PdfAnnotation,
     mode: 'move' | 'resize' | 'move-all',
   ) => {
-    if (annotation.data.locked === true) return;
+    if (annotation.data.locked === true || (mode === 'resize' && annotation.data.nativeCalloutResizeReadOnly)) return;
     cancelGestureRef.current?.();
 
     event.preventDefault();
@@ -2273,7 +2274,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       startAnchors[id] = readAnchor(item, draftAnchorsRef.current[id] ?? null);
       startKnees[id] = readKnee(
         item,
-        draftKneesRef.current[id] ?? null,
+        draftKneesRef.current[id],
         startAnchors[id],
         startRects[id],
       );
@@ -2336,12 +2337,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           if (anchor && isCallout && !moveAnchor) {
             // Text box move for a callout: arrow pointer remains anchored to the drawing, leader line stretches!
             nextAnchors[id] = anchor;
-            const style = item.data.leaderStyle
-              ? (item.data.leaderStyle === 'straight' ? 'straight' : 'elbow')
-              : (current.startKnees[id] ? 'elbow' : 'straight');
-            nextKnees[id] = style === 'elbow'
-              ? computeDefaultCalloutKnee(nextRect, anchor)
-              : null;
+            nextKnees[id] = current.startKnees[id];
           } else if (anchor) {
             nextAnchors[id] = {
               x: clamp(anchor.x + dx, 0, current.pageWidth),
@@ -2434,9 +2430,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               data: {
                 rect: liveRects[id] ?? current.startRects[id],
                 data: {
-                  ...(item?.data ?? {}),
-                  ...(startAnchor ? { anchor: liveAnchor } : {}),
-                  ...(startAnchor ? { knee: liveKnee } : {}),
+                  ...(item && startAnchor ? calloutPointUpdate(item, {
+                    ...(liveAnchor && { anchor: liveAnchor }),
+                    ...(liveKnee && { knee: liveKnee }),
+                  }) : item?.data),
                 },
               } as Partial<PdfAnnotation>,
             };
@@ -2536,14 +2533,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
 
     const anchor = readAnchor(annotation, draftAnchorsRef.current[annotation.id] ?? null);
     if (!anchor) return;
-    const rect = draftRectsRef.current[annotation.id] ?? annotation.rect;
-    const knee = readKnee(
-      annotation,
-      draftKneesRef.current[annotation.id] ?? null,
-      anchor,
-      rect,
-    );
-
     event.preventDefault();
     event.stopPropagation();
     clearTextSelectionDraft();
@@ -2554,7 +2543,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       startClientX: event.clientX,
       startClientY: event.clientY,
       startAnchor: anchor,
-      startKnee: knee,
       pageWidth,
       pageHeight,
     };
@@ -2588,34 +2576,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         ...state,
         [current.id]: nextAnchor,
       }));
-
-      const source = pageAnnotations.find((value) => value.id === current.id);
-      const sourceRect = source
-        ? draftRectsRef.current[current.id] ?? source.rect
-        : null;
-      if (source && sourceRect && source.type === 'callout') {
-        const style = source.data.leaderStyle === 'straight' ? 'straight' : 'elbow';
-        if (style === 'elbow') {
-          const currentKnee = draftKneesRef.current[current.id] ?? current.startKnee;
-          let nextKnee: Point2D;
-          if (currentKnee) {
-            const nearest = findNearestEdge(currentKnee, sourceRect);
-            nextKnee = snapKneeToOrtho(
-              { x: currentKnee.x, y: nearest.point.y },
-              nearest.point,
-              nextAnchor,
-              nearest.side,
-              12,
-            );
-          } else {
-            nextKnee = computeDefaultCalloutKnee(sourceRect, nextAnchor);
-          }
-          updateDraftKnees((state) => ({
-            ...state,
-            [current.id]: nextKnee,
-          }));
-        }
-      }
     };
 
     const onUp = (upEvent: MouseEvent | PointerEvent) => {
@@ -2626,21 +2586,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
 
       const item = pageAnnotations.find((value) => value.id === current.id);
       if (item && moved) {
-        const liveAnchors = draftAnchorsRef.current;
-        const liveKnees = draftKneesRef.current;
-        const nextData = {
-          ...item.data,
-          anchor: liveAnchors[current.id] ?? current.startAnchor,
-        };
-        const committedKnee =
-          item.type === 'callout'
-            ? liveKnees[current.id] ?? current.startKnee
-            : null;
-        if (item.type === 'callout' && committedKnee) {
-          nextData.knee = committedKnee;
-        }
         onCommitAnnotation(current.id, {
-          data: nextData,
+          data: calloutPointUpdate(item, {
+            anchor: draftAnchorsRef.current[current.id] ?? current.startAnchor,
+          }),
         });
       }
 
@@ -2649,25 +2598,19 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         delete next[current.id];
         return next;
       });
-      updateDraftKnees((state) => {
-        const next = { ...state };
-        delete next[current.id];
-        return next;
-      });
-
       anchorDragRef.current = null;
     };
 
     listenForGesture(onMove, onUp, () => {
       anchorDragRef.current = null;
       updateDraftAnchors(() => ({}));
-      updateDraftKnees(() => ({}));
     });
   };
 
   const startKneeDrag = (
-    event: React.PointerEvent<SVGElement | SVGCircleElement>,
+    event: React.PointerEvent<SVGElement>,
     annotation: PdfAnnotation,
+    knee: Point2D,
   ) => {
     if (annotation.data.locked === true) return;
     cancelGestureRef.current?.();
@@ -2675,14 +2618,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     const anchor = readAnchor(annotation, draftAnchorsRef.current[annotation.id] ?? null);
     if (!anchor) return;
     const rect = draftRectsRef.current[annotation.id] ?? annotation.rect;
-    const knee = readKnee(
-      annotation,
-      draftKneesRef.current[annotation.id] ?? null,
-      anchor,
-      rect,
-    );
-    if (!knee) return;
-
     event.preventDefault();
     event.stopPropagation();
     clearTextSelectionDraft();
@@ -2717,15 +2652,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         y: clamp(current.startKnee.y + dy, 0, current.pageHeight),
       };
 
-      const nearest = findNearestEdge(nextKnee, current.rect);
-      // Snap knee to orthogonal lines relative to edge and anchor
-      nextKnee = snapKneeToOrtho(
-        nextKnee,
-        nearest.point,
-        current.anchor,
-        nearest.side,
-        moveEvent.shiftKey ? 24 : 10,
-      );
+      if (moveEvent.shiftKey) {
+        const nearest = findNearestEdge(nextKnee, current.rect);
+        nextKnee = snapKneeToOrtho(nextKnee, nearest.point, current.anchor, nearest.side, 24);
+      }
 
       updateDraftKnees((state) => ({
         ...state,
@@ -2744,11 +2674,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         const liveKnees = draftKneesRef.current;
         const committedKnee = liveKnees[current.id] ?? current.startKnee;
         onCommitAnnotation(current.id, {
-          data: {
-            ...item.data,
-            knee: committedKnee,
-            leaderStyle: 'elbow',
-          },
+          data: calloutPointUpdate(item, { knee: committedKnee, leaderStyle: 'elbow' }),
         });
       }
 
@@ -3888,7 +3814,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                     annotation.data.coordinateSpace === 'page' &&
                     rawRect !== annotation.rect
                   ? { ...annotation, rect: rawRect, data: remapAnnotationGeometry(annotation, rawRect) }
-                  : annotation;
+                  : annotation.type === 'callout' && rawRect !== annotation.rect
+                    ? { ...annotation, rect: rawRect }
+                    : annotation;
           const scaledRect = {
             x: rawRect.x * scale,
             y: rawRect.y * scale,
@@ -3909,11 +3837,14 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           // Imported /AP is the visual source of truth. Use the app's normal
           // annotation renderer for user-authored annotations, edited native
           // artwork or missing/unavailable appearance streams.
+          const calloutDraft = annotation.type === 'callout' && (rawRect !== annotation.rect
+            || annotation.id in draftAnchors || annotation.id in draftKnees);
           const PreviewComponent: React.FC<AnnotationRendererProps> =
             ['textbox', 'callout', 'line', 'arrow', 'shape-rect', 'shape-ellipse', 'shape-cloud'].includes(annotation.type)
             && annotation.type !== 'stamp'
             && annotation.data.nativeAppearanceImported === true
             && annotation.data.nativeAppearanceDirty !== true
+            && !calloutDraft
             && Boolean(sourceAppearance)
             && Boolean(annotation.data.nativeAppearanceRect)
             && Boolean(annotation.data.nativeAppearanceBodyRect)
@@ -3951,8 +3882,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               {...(annotation.type === 'callout' ? {
                 anchorPoint: anchor,
                 kneePoint: knee,
-                onAnchorDragStart: (event: React.PointerEvent<SVGCircleElement>) => startAnchorDrag(event, annotation),
-                onKneeDragStart: (event: React.PointerEvent<SVGElement>) => startKneeDrag(event, annotation),
+                ...(annotation.data.locked !== true && !annotation.data.nativeCalloutLeaderReadOnly && {
+                  onAnchorDragStart: (event: React.PointerEvent<SVGCircleElement>) => startAnchorDrag(event, annotation),
+                  onKneeDragStart: (event: React.PointerEvent<SVGElement>, initialKnee: Point2D) => startKneeDrag(event, annotation, initialKnee),
+                }),
               } : {})}
               {...(['line', 'arrow', 'perimeter-takeoff', 'shape-polygon', 'area-takeoff'].includes(annotation.type) ? {
                 onVertexDragStart: (event: React.PointerEvent<SVGElement>, vertexIndex: number) =>
@@ -4608,7 +4541,7 @@ function readAnchor(
   if (draftAnchor !== undefined && draftAnchor !== null) {
     return draftAnchor;
   }
-  const anchor = annotation.data.anchor;
+  const anchor = annotation.type === 'callout' ? primaryCalloutLeader(annotation.data)?.anchor : annotation.data.anchor;
   if (
     anchor &&
     typeof anchor === 'object' &&
@@ -4629,28 +4562,30 @@ function readKnee(
   if (draftKnee !== undefined) {
     return draftKnee;
   }
-  const knee = annotation.data.knee;
-  if (
-    knee &&
-    typeof knee === 'object' &&
-    typeof (knee as { x?: unknown }).x === 'number' &&
-    typeof (knee as { y?: unknown }).y === 'number'
-  ) {
-    return knee as Point2D;
+  if (annotation.type !== 'callout' || !anchor) return null;
+  const leader = primaryCalloutLeader(annotation.data);
+  if (leader?.leaderStyle === 'straight') return null;
+  return leader?.knee ?? computeDefaultCalloutKnee(rect, anchor);
+}
+
+function calloutPointUpdate(
+  annotation: PdfAnnotation,
+  points: Partial<Pick<PdfAnnotation['data'], 'anchor' | 'knee' | 'leaderStyle'>>,
+): PdfAnnotation['data'] {
+  const data = { ...annotation.data, ...points };
+  // /CL is the native primary leader. App-only multi-leader drafts also keep
+  // their first branch synchronized with the points edited on the page.
+  if (annotation.type === 'callout' && !data.nativeSourceRef && data.leaders?.length) {
+    data.leaders = [{ ...data.leaders[0], ...points }, ...data.leaders.slice(1)];
   }
-  if (annotation.type !== 'callout' || !anchor) {
-    return null;
-  }
-  const style = annotation.data.leaderStyle === 'straight' ? 'straight' : 'elbow';
-  if (style === 'straight') {
-    return null;
-  }
-  return computeDefaultCalloutKnee(rect, anchor);
+  return data;
 }
 
 function computeDefaultCalloutKnee(rect: Rect, anchor: Point2D): Point2D {
-  const path = computeCalloutPath(anchor, rect, { leaderStyle: 'elbow' });
-  return path.elbowPoint;
+  const { side, point } = findNearestEdge(anchor, rect);
+  return side === 'left' || side === 'right'
+    ? { x: (point.x + anchor.x) / 2, y: point.y }
+    : { x: point.x, y: (point.y + anchor.y) / 2 };
 }
 
 function readZIndex(annotation: PdfAnnotation): number {

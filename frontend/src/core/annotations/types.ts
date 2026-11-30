@@ -182,6 +182,11 @@ export interface AnnotationData extends Record<string, unknown> {
   nativeAppearanceRect?: Rect;
   /** Original interactive body geometry (callouts may be smaller than /Rect). */
   nativeAppearanceBodyRect?: Rect;
+  /** Original /CL endpoint at the text box, in displayed page coordinates. */
+  nativeCalloutAttachment?: Point2D;
+  /** The original callout drawing cannot be safely separated into body and leader. */
+  nativeCalloutLeaderReadOnly?: boolean;
+  nativeCalloutResizeReadOnly?: boolean;
   /** A local visual edit invalidated the cached source appearance preview. */
   nativeAppearanceDirty?: boolean;
   nativeAppearanceRotation?: number;
