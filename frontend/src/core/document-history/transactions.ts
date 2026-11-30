@@ -5,7 +5,7 @@ import { useAnnotationStore } from '../annotations/store';
 import { enqueueDocumentOperation } from '../commands/documentOperationQueue';
 import { documentBus } from '../events/bus';
 import { materializeDocumentSource } from '../document-source/materialize';
-import { clonePageGraph } from '../pages/pageGraph';
+import { clonePageGraph, physicalIndexForPageId } from '../pages/pageGraph';
 import { resolveWorkingRevisionStore } from '../revision-store/registry';
 import { useSessionStore } from '../session/store';
 import { useWriterV2Store } from '../writer-v2/writerV2Store';
@@ -96,6 +96,10 @@ function restoreHistoryState(
   pdf: { bytes: Uint8Array; activeRevisionId: string | null },
 ): void {
   const session = useSessionStore.getState();
+  const currentPageId = session.viewState.currentPageId;
+  const livePageIndex = state.pageGraph && currentPageId
+    ? physicalIndexForPageId(state.pageGraph, currentPageId) : -1;
+  const currentPage = livePageIndex >= 0 ? livePageIndex + 1 : state.currentPage;
 
   session.commitMutation({
     bytes: pdf.bytes,
@@ -106,7 +110,7 @@ function restoreHistoryState(
     selectedPageIds: state.selectedPageIds.length > 0 ? state.selectedPageIds : undefined,
     selectedPages: state.selectedPages.length > 0 ? state.selectedPages : undefined,
     currentPageId: state.currentPageId ?? undefined,
-    currentPage: state.currentPage,
+    currentPage,
   });
 
   useAnnotationStore.getState().setAnnotations(

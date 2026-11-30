@@ -4,7 +4,6 @@ import {
   admitDonorPdfFiles,
   assertAdmittedDonorSetDispatchAllowed,
   firstDonorAdmissionErrorMessage,
-  inspectAdmittedDonorPdfs,
   type AdmittedDonorPdf,
 } from '@/core/admission/donorPdf';
 import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
@@ -29,20 +28,16 @@ import {
   ThumbnailMacroConfigDialog,
   type ThumbnailMacroKind,
 } from './ThumbnailMacroConfigDialog';
-import { collatePdfDocuments } from '@/core/pdf-mutation/pdfCollation';
-import { normalizePdfPageDimensions, type NormalizeOptions } from '@/core/pdf-mutation/pdfNormalization';
+import {
+  executeBatesNumbering,
+  executeCollateWithDonor,
+  executeCropPdfMargins,
+  executeNormalizePageDimensions,
+} from '@/core/pdf-mutation/organizeWorkflowActions';
+import type { NormalizeOptions } from '@/core/pdf-mutation/pdfNormalization';
 import { createSplitPagesZipBundle } from '@/core/pdf-mutation/pdfSplitBundle';
-import {
-  applyBatesNumbering,
-  type BatesNumberingOptions,
-} from '@/core/pdf-mutation/pdfBatesNumbering';
-import {
-  cropPdfMargins,
-  calculateContentBoundingBoxFromRgba,
-  type CropMarginOptions,
-  type DetectedBoundingBox,
-} from '@/core/pdf-mutation/pdfMarginCropping';
-import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
+import type { BatesNumberingOptions } from '@/core/pdf-mutation/pdfBatesNumbering';
+import type { CropMarginOptions } from '@/core/pdf-mutation/pdfMarginCropping';
 import { usePageClipboardStore, serializeSelectedPagesToPdf } from '@/core/clipboard/pageClipboardStore';
 import { copyPageImageToClipboard, downloadPageAsPng } from '@/core/thumbnails/quickPageExport';
 import { usePdfStore } from '@/core/session/pdfStore';
@@ -604,69 +599,16 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
   ) => {
     if (!workingBytes || !documentKey) return;
     try {
-      const resolved = inspectAdmittedDonorPdfs(
-        'INSERT_PAGES',
-        [staged.donor],
-        staged.documentKey,
-      );
-      const collatedBytes = await collatePdfDocuments(
+      await executeCollateWithDonor({
         workingBytes,
-        resolved[0].bytes,
-        {
-          mode: config.mode,
-          donorPageIndices: config.donorPageIndices,
-          signal: staged.controller.signal,
-        },
-      );
-      const lazy = await import('@/core/pdf/lazyPdfLib');
-      const loaded = await (await lazy.pdfLib()).PDFDocument.load(collatedBytes);
-      const newCount = loaded.getPageCount();
-
-      const cmdResult = await commandBus.execute({
-        workingBytes,
-        command: materializePdfCommand(
-          {
-            type: 'APPLY_WORKING_COPY',
-            payload: {
-              binaryResourceId: 'binary:collated',
-              nextPageCount: newCount,
-              reason: `Collate with ${staged.donor.fileName}`,
-            },
-          },
-          'thumbnail-menu',
-          documentKey,
-        ),
-        resources: {
-          binaries: {
-            'binary:collated': collatedBytes,
-          },
-        },
+        documentKey,
+        donor: staged.donor,
+        donorDocumentKey: staged.documentKey,
+        config,
         signal: staged.controller.signal,
+        addToast,
+        sourceTag: 'thumbnail-menu',
       });
-
-      if (!cmdResult.success) {
-        if (cmdResult.error?.code === 'CANCELLED') return;
-        addToast({
-          type: 'error',
-          title: 'Collation Failed',
-          message: cmdResult.error?.message ?? cmdResult.message,
-        });
-        return;
-      }
-
-      addToast({
-        type: 'success',
-        title: 'Collation Complete',
-        message: `Collated with ${staged.donor.fileName}. Total pages: ${newCount}.`,
-      });
-    } catch (error) {
-      if (!isOperationCancelledError(error)) {
-        addToast({
-          type: 'error',
-          title: 'Collation Failed',
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
     } finally {
       if (donorOperationRef.current === staged.controller) {
         donorOperationRef.current = null;
@@ -678,48 +620,9 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
   const confirmNormalizeDimensions = async (options: NormalizeOptions) => {
     if (!workingBytes || !documentKey) return;
     try {
-      const result = await normalizePdfPageDimensions(workingBytes, options);
-      const cmdResult = await commandBus.execute({
-        workingBytes,
-        command: materializePdfCommand(
-          {
-            type: 'APPLY_WORKING_COPY',
-            payload: {
-              binaryResourceId: 'binary:normalized',
-              nextPageCount: useSessionStore.getState().pageCount,
-              reason: `Normalize page dimensions (${options.preset})`,
-            },
-          },
-          'thumbnail-menu',
-          documentKey,
-        ),
-        resources: {
-          binaries: {
-            'binary:normalized': result.normalizedBytes,
-          },
-        },
-      });
-
-      if (!cmdResult.success) {
-        if (cmdResult.error?.code === 'CANCELLED') return;
-        addToast({
-          type: 'error',
-          title: 'Normalization Failed',
-          message: cmdResult.error?.message ?? cmdResult.message,
-        });
-        return;
-      }
-
-      addToast({
-        type: 'success',
-        title: 'Normalization Complete',
-        message: `Normalized ${result.modifiedPageCount} page(s) to ${options.preset}.`,
-      });
-    } catch (error) {
-      addToast({
-        type: 'error',
-        title: 'Normalization Failed',
-        message: error instanceof Error ? error.message : String(error),
+      await executeNormalizePageDimensions({
+        workingBytes, documentKey, pageCount: useSessionStore.getState().pageCount,
+        options, addToast, sourceTag: 'thumbnail-menu',
       });
     } finally {
       setIsNormalizeOpen(false);
@@ -730,48 +633,9 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
   const confirmBatesNumbering = async (options: BatesNumberingOptions) => {
     if (!workingBytes || !documentKey) return;
     try {
-      const result = await applyBatesNumbering(workingBytes, options);
-      const cmdResult = await commandBus.execute({
-        workingBytes,
-        command: materializePdfCommand(
-          {
-            type: 'APPLY_WORKING_COPY',
-            payload: {
-              binaryResourceId: 'binary:bates',
-              nextPageCount: useSessionStore.getState().pageCount,
-              reason: `Bates numbering (${result.sampleFirstStamp})`,
-            },
-          },
-          'thumbnail-menu',
-          documentKey,
-        ),
-        resources: {
-          binaries: {
-            'binary:bates': result.modifiedBytes,
-          },
-        },
-      });
-
-      if (!cmdResult.success) {
-        if (cmdResult.error?.code === 'CANCELLED') return;
-        addToast({
-          type: 'error',
-          title: 'Bates Numbering Failed',
-          message: cmdResult.error?.message ?? cmdResult.message,
-        });
-        return;
-      }
-
-      addToast({
-        type: 'success',
-        title: 'Bates Numbering Complete',
-        message: `Stamped ${result.stampedPageCount} page(s) (e.g. ${result.sampleFirstStamp}).`,
-      });
-    } catch (error) {
-      addToast({
-        type: 'error',
-        title: 'Bates Numbering Error',
-        message: error instanceof Error ? error.message : String(error),
+      await executeBatesNumbering({
+        workingBytes, documentKey, pageCount: useSessionStore.getState().pageCount,
+        options, addToast, sourceTag: 'thumbnail-menu',
       });
     } finally {
       setIsBatesOpen(false);
@@ -782,84 +646,9 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
   const confirmCropMargins = async (options: CropMarginOptions) => {
     if (!workingBytes || !documentKey) return;
     try {
-      let detectedBoxes: Record<number, DetectedBoundingBox> | undefined;
-
-      if (options.mode === 'auto' && pdfDoc) {
-        detectedBoxes = {};
-        const indices = options.pageIndices ?? Array.from({ length: useSessionStore.getState().pageCount }, (_, i) => i);
-        for (const idx of indices) {
-          try {
-            const pageProxy = await pdfDoc.getPage(idx + 1);
-            const viewport = pageProxy.getViewport({ scale: 1.0 });
-            const canvas = document.createElement('canvas');
-            await PdfRendererAdapter.renderPage(pageProxy, canvas, viewport).completed;
-            const ctx = canvas.getContext('2d', { willReadFrequently: true });
-            if (ctx && canvas.width > 0 && canvas.height > 0) {
-              const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-              const cropOffset = pageProxy.view ? { x: pageProxy.view[0], y: pageProxy.view[1] } : { x: 0, y: 0 };
-              detectedBoxes[idx] = calculateContentBoundingBoxFromRgba(
-                imgData.data,
-                canvas.width,
-                canvas.height,
-                viewport.width,
-                viewport.height,
-                options.autoPaddingPt ?? 14,
-                pageProxy.rotate ?? 0,
-                cropOffset,
-              );
-            }
-          } catch {
-            // fallback to conservative trim inside cropPdfMargins
-          }
-        }
-      }
-
-      const result = await cropPdfMargins(workingBytes, {
-        ...options,
-        detectedBoxes,
-      });
-
-      const cmdResult = await commandBus.execute({
-        workingBytes,
-        command: materializePdfCommand(
-          {
-            type: 'APPLY_WORKING_COPY',
-            payload: {
-              binaryResourceId: 'binary:cropped',
-              nextPageCount: useSessionStore.getState().pageCount,
-              reason: `Crop margins (${options.mode})`,
-            },
-          },
-          'thumbnail-menu',
-          documentKey,
-        ),
-        resources: {
-          binaries: {
-            'binary:cropped': result.modifiedBytes,
-          },
-        },
-      });
-
-      if (!cmdResult.success) {
-        if (cmdResult.error?.code === 'CANCELLED') return;
-        addToast({
-          type: 'error',
-          title: 'Crop Margins Failed',
-          message: cmdResult.error?.message ?? cmdResult.message,
-        });
-        return;
-      }
-
-      addToast({
-        type: 'success',
-        title: 'Crop Margins Complete',
-        message: `Cropped margins on ${result.croppedPageCount} page(s).`,
-      });
-    } catch (error) {
-      addToast({
-        type: 'error',
-        title: 'Crop Margins Error',
-        message: error instanceof Error ? error.message : String(error),
+      await executeCropPdfMargins({
+        workingBytes, documentKey, pageCount: useSessionStore.getState().pageCount,
+        options, addToast, sourceTag: 'thumbnail-menu',
       });
     } finally {
       setIsCropMarginsOpen(false);

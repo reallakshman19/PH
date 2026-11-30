@@ -15,7 +15,6 @@ import {
   admitDonorPdfFiles,
   assertAdmittedDonorSetDispatchAllowed,
   firstDonorAdmissionErrorMessage,
-  inspectAdmittedDonorPdfs,
   type AdmittedDonorPdf,
 } from '@/core/admission/donorPdf';
 import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
@@ -25,8 +24,8 @@ import { PageLabelsDialog } from '@/components/dialogs/PageLabelsDialog';
 import { CollatePdfDialog } from '@/components/dialogs/CollatePdfDialog';
 import { NormalizePageSizeDialog } from '@/components/dialogs/NormalizePageSizeDialog';
 import { createSimpleHeaderFooterTextTemplate } from '@/core/header-footer/simpleTextTemplate';
-import { collatePdfDocuments } from '@/core/pdf-mutation/pdfCollation';
-import { normalizePdfPageDimensions, type NormalizeOptions } from '@/core/pdf-mutation/pdfNormalization';
+import { executeCollateWithDonor, executeNormalizePageDimensions } from '@/core/pdf-mutation/organizeWorkflowActions';
+import type { NormalizeOptions } from '@/core/pdf-mutation/pdfNormalization';
 import { createSplitPagesZipBundle } from '@/core/pdf-mutation/pdfSplitBundle';
 
 interface ThumbnailActionStripProps {
@@ -289,68 +288,16 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
     if (!staged || !workingBytes || !documentKey) return;
 
     try {
-      const resolved = inspectAdmittedDonorPdfs(
-        'INSERT_PAGES',
-        [staged.donor],
-        staged.documentKey,
-      );
-      const collatedBytes = await collatePdfDocuments(
+      await executeCollateWithDonor({
         workingBytes,
-        resolved[0].bytes,
-        {
-          mode: config.mode,
-          donorPageIndices: config.donorPageIndices,
-          signal: staged.controller.signal,
-        },
-      );
-      const newPageCount = (await (await import('@/core/pdf/lazyPdfLib')).pdfLib()).PDFDocument.load(collatedBytes).then(d => d.getPageCount());
-      const resolvedCount = await newPageCount;
-
-      const cmdResult = await commandBus.execute({
-        workingBytes,
-        command: materializePdfCommand(
-          {
-            type: 'APPLY_WORKING_COPY',
-            payload: {
-              binaryResourceId: 'binary:collated',
-              nextPageCount: resolvedCount,
-              reason: `Collate with ${staged.donor.fileName} (${config.mode === 'reverse-duplex' ? 'Reverse Duplex' : 'Forward'})`,
-            },
-          },
-          'thumbnail-menu',
-          documentKey,
-        ),
-        resources: {
-          binaries: {
-            'binary:collated': collatedBytes,
-          },
-        },
+        documentKey,
+        donor: staged.donor,
+        donorDocumentKey: staged.documentKey,
+        config,
         signal: staged.controller.signal,
+        addToast,
+        sourceTag: 'thumbnail-menu',
       });
-
-      if (!cmdResult.success) {
-        if (cmdResult.error?.code === 'CANCELLED') return;
-        addToast({
-          type: 'error',
-          title: 'Collation Failed',
-          message: cmdResult.error?.message ?? cmdResult.message,
-        });
-        return;
-      }
-
-      addToast({
-        type: 'success',
-        title: 'Collation Complete',
-        message: `Collated with ${staged.donor.fileName} (${config.mode === 'reverse-duplex' ? 'Reverse Duplex' : 'Forward'}). Total pages: ${resolvedCount}.`,
-      });
-    } catch (error) {
-      if (!isOperationCancelledError(error)) {
-        addToast({
-          type: 'error',
-          title: 'Collation Failed',
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
     } finally {
       if (donorOperationRef.current === staged.controller) {
         donorOperationRef.current = null;
@@ -361,51 +308,9 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
 
   const confirmNormalizeDimensions = async (options: NormalizeOptions) => {
     if (!workingBytes || !documentKey) return;
-    try {
-      const result = await normalizePdfPageDimensions(workingBytes, options);
-      const cmdResult = await commandBus.execute({
-        workingBytes,
-        command: materializePdfCommand(
-          {
-            type: 'APPLY_WORKING_COPY',
-            payload: {
-              binaryResourceId: 'binary:normalized',
-              nextPageCount: pageCount,
-              reason: `Normalize page dimensions (${options.preset})`,
-            },
-          },
-          'thumbnail-menu',
-          documentKey,
-        ),
-        resources: {
-          binaries: {
-            'binary:normalized': result.normalizedBytes,
-          },
-        },
-      });
-
-      if (!cmdResult.success) {
-        if (cmdResult.error?.code === 'CANCELLED') return;
-        addToast({
-          type: 'error',
-          title: 'Normalization Failed',
-          message: cmdResult.error?.message ?? cmdResult.message,
-        });
-        return;
-      }
-
-      addToast({
-        type: 'success',
-        title: 'Normalization Complete',
-        message: `Normalized ${result.modifiedPageCount} page(s) to ${options.preset}.`,
-      });
-    } catch (error) {
-      addToast({
-        type: 'error',
-        title: 'Normalization Failed',
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }
+    await executeNormalizePageDimensions({
+      workingBytes, documentKey, pageCount, options, addToast, sourceTag: 'thumbnail-menu',
+    });
   };
 
   return (

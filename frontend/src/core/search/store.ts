@@ -21,6 +21,16 @@ export interface SearchActions {
   toggleOverlayVisible: () => void;
 }
 
+export interface SearchNavigationRequest {
+  hitId: string;
+  pageNumber: number;
+  revisionId: string | null;
+}
+
+function searchNavigation(hit: SearchHit, revisionId: string | null): SearchNavigationRequest {
+  return { hitId: hit.id, pageNumber: hit.pageNumber, revisionId };
+}
+
 export function selectActiveHitProgress(state: SearchState): { index: number; count: number } {
   if (state.hits.length === 0) {
     return { index: 0, count: 0 };
@@ -39,11 +49,16 @@ export function selectActiveHit(state: SearchState): SearchHit | null {
   return state.hits.find((h) => h.id === state.activeHitId) ?? null;
 }
 
-export const useSearchStore = create<SearchState & SearchActions>((set) => ({
+export const useSearchStore = create<SearchState & SearchActions & {
+  navigationRequest: SearchNavigationRequest | null;
+  navigateOnFirstHit: boolean;
+}>((set) => ({
   query: '',
   isSearching: false,
   hits: [],
   activeHitId: null,
+  navigationRequest: null,
+  navigateOnFirstHit: false,
   error: null,
   isOverlayVisible: true,
   indexProgress: {
@@ -53,24 +68,39 @@ export const useSearchStore = create<SearchState & SearchActions>((set) => ({
   setQuery: (query) =>
     set((state) => {
       if (state.query === query) return state;
-      return { query, hits: [], activeHitId: null, error: null, isOverlayVisible: true };
+      return {
+        query, hits: [], activeHitId: null, error: null, isOverlayVisible: true,
+        navigationRequest: null, navigateOnFirstHit: Boolean(query.trim()),
+      };
     }),
 
   setIsSearching: (isSearching) => set({ isSearching }),
 
   setHits: (hits) =>
     set((state) => {
-      // If we already have hits and we get new hits for a same query, we just replace them.
-      // But if we want to keep the active hit if it still exists in the new hits list
       const activeHitExists = state.activeHitId ? hits.some(h => h.id === state.activeHitId) : false;
+      const firstHit = hits[0];
       return {
         hits,
         error: null,
-        activeHitId: activeHitExists ? state.activeHitId : (hits.length > 0 ? hits[0].id : null),
+        activeHitId: activeHitExists ? state.activeHitId : firstHit?.id ?? null,
+        // A new query may reveal its first result. Re-indexing an edited PDF
+        // only updates the matches and must not move the reader back to one.
+        ...(state.navigateOnFirstHit && firstHit ? {
+          navigationRequest: searchNavigation(firstHit, state.indexProgress.revisionId),
+          navigateOnFirstHit: false,
+        } : {}),
       };
     }),
 
-  setActiveHit: (id) => set({ activeHitId: id }),
+  setActiveHit: (id) => set((state) => {
+    const hit = state.hits.find((candidate) => candidate.id === id);
+    return {
+      activeHitId: id,
+      navigationRequest: hit ? searchNavigation(hit, state.indexProgress.revisionId) : null,
+      navigateOnFirstHit: false,
+    };
+  }),
 
   setActiveHitByIndex: (index) => {
     let targetHit: SearchHit | null = null;
@@ -78,7 +108,11 @@ export const useSearchStore = create<SearchState & SearchActions>((set) => ({
       if (state.hits.length === 0) return state;
       const zeroBasedIndex = Math.max(0, Math.min(index - 1, state.hits.length - 1));
       targetHit = state.hits[zeroBasedIndex] ?? null;
-      return { activeHitId: targetHit ? targetHit.id : null };
+      return {
+        activeHitId: targetHit?.id ?? null,
+        navigationRequest: targetHit ? searchNavigation(targetHit, state.indexProgress.revisionId) : null,
+        navigateOnFirstHit: false,
+      };
     });
     return targetHit;
   },
@@ -95,6 +129,8 @@ export const useSearchStore = create<SearchState & SearchActions>((set) => ({
     query: '',
     hits: [],
     activeHitId: null,
+    navigationRequest: null,
+    navigateOnFirstHit: false,
     isSearching: false,
     error: null,
     isOverlayVisible: true,
@@ -107,7 +143,11 @@ export const useSearchStore = create<SearchState & SearchActions>((set) => ({
       const currentIndex = state.hits.findIndex((h) => h.id === state.activeHitId);
       const nextIndex = currentIndex === -1 || currentIndex === state.hits.length - 1 ? 0 : currentIndex + 1;
       nextHitItem = state.hits[nextIndex] ?? null;
-      return { activeHitId: nextHitItem ? nextHitItem.id : null };
+      return {
+        activeHitId: nextHitItem?.id ?? null,
+        navigationRequest: nextHitItem ? searchNavigation(nextHitItem, state.indexProgress.revisionId) : null,
+        navigateOnFirstHit: false,
+      };
     });
     return nextHitItem;
   },
@@ -119,7 +159,11 @@ export const useSearchStore = create<SearchState & SearchActions>((set) => ({
       const currentIndex = state.hits.findIndex((h) => h.id === state.activeHitId);
       const prevIndex = currentIndex === -1 || currentIndex === 0 ? state.hits.length - 1 : currentIndex - 1;
       prevHitItem = state.hits[prevIndex] ?? null;
-      return { activeHitId: prevHitItem ? prevHitItem.id : null };
+      return {
+        activeHitId: prevHitItem?.id ?? null,
+        navigationRequest: prevHitItem ? searchNavigation(prevHitItem, state.indexProgress.revisionId) : null,
+        navigateOnFirstHit: false,
+      };
     });
     return prevHitItem;
   },
