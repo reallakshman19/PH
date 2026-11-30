@@ -8,7 +8,7 @@ import type {
 } from './provenanceTypes';
 import type { ExistingTextSpan } from './types';
 
-interface IndependentTextShow {
+export interface IndependentTextShow {
   stream: ExistingTextDecodedContentStream;
   provenance: ExistingTextSimpleTextOperator;
   operation: PdfContentOperation;
@@ -16,6 +16,7 @@ interface IndependentTextShow {
   start: number;
   end: number;
   restoreLineMatrix: boolean;
+  resumeCursorAdjustment?: number;
 }
 
 export function resolveIndependentTextShow(
@@ -56,6 +57,7 @@ export function resolveIndependentTextShow(
   // Tm and ET discard the advanced position. Relative line moves first read
   // the prior line matrix, which the move writer can explicitly restore.
   let restoreLineMatrix: boolean | undefined;
+  let resumeCursorAdjustment: number | undefined;
   for (let index = placement.operationIndex + 1; index < ast.operations.length; index += 1) {
     const { operator, operands } = ast.operations[index];
     if (operator === 'ET' && operands.length === 0 ||
@@ -70,7 +72,12 @@ export function resolveIndependentTextShow(
       restoreLineMatrix = true;
       break;
     }
-    if (operator === 'Tj' || operator === 'TJ' || operator === 'BT') break;
+    if (operator === 'Tj' || operator === 'TJ') {
+      resumeCursorAdjustment = cursorAdjustmentAfterShow(placement);
+      if (resumeCursorAdjustment !== undefined) restoreLineMatrix = true;
+      break;
+    }
+    if (operator === 'BT') break;
   }
   if (restoreLineMatrix === undefined) {
     return { reason: 'This text shares its position with following text. Changing it independently would move the next text.' };
@@ -107,6 +114,21 @@ export function resolveIndependentTextShow(
       start: start - offset,
       end: end - offset,
       restoreLineMatrix,
+      resumeCursorAdjustment,
     },
   };
+}
+
+function cursorAdjustmentAfterShow(placement: ExistingTextShowPlacement): number | undefined {
+  const { textLineMatrix: line, textMatrix: text, textSpaceAdvance, horizontalFontSize } = placement;
+  if (textSpaceAdvance === null || !Number.isFinite(horizontalFontSize) || horizontalFontSize <= 0 ||
+      !text.slice(0, 4).every((value, index) => value === line[index])) return;
+
+  const [a, b] = line;
+  const dx = text[4] - line[4];
+  const dy = text[5] - line[5];
+  const offset = (a * dx + b * dy) / (a * a + b * b);
+  if (Math.hypot(dx - offset * a, dy - offset * b) > 1e-6) return;
+  const adjustment = -(offset + textSpaceAdvance) * 1000 / horizontalFontSize;
+  return Number.isFinite(adjustment) ? adjustment : undefined;
 }

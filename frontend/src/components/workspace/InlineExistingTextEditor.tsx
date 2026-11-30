@@ -11,9 +11,7 @@ import {
   createExistingTextDeleteIntent,
 } from '@/core/existing-text/model';
 import type { ExistingTextSpan } from '@/core/existing-text/types';
-import {
-  findParagraphForSpan,
-} from '@/core/existing-text/paragraphClusterer';
+import { findParagraphForSpan } from '@/core/existing-text/paragraphClusterer';
 import {
   detectTableGridsForPage,
   findTableCellForSpan,
@@ -22,13 +20,10 @@ import type {
   DetectedTableCell,
   DetectedTableGrid,
 } from '@/core/existing-text/tableCellTypes';
-import { reflowParagraphText } from '@/core/existing-text/paragraphReflowEngine';
 import type { ExistingTextParagraphBlock } from '@/core/existing-text/paragraphTypes';
 import {
   snapRotationDegrees,
 } from '@/core/existing-text/rotatedTextGeometry';
-import { detectMultiColumnLayoutFromSpans } from '@/core/existing-text/columnFlowDetector';
-import { reflowTextAcrossColumns } from '@/core/existing-text/multiColumnReflowEngine';
 import type { ExistingTextAlign } from '@/core/existing-text/alignmentTypes';
 import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
@@ -95,17 +90,6 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
   const activeCheck = useRef<DraftCheck | null>(null);
   const addToast = useToastStore((state) => state.addToast);
 
-  const multiColumnLayout = useMemo(
-    () => isParagraphMode ? detectMultiColumnLayoutFromSpans(pageSpans, pageNumber - 1, pageId) : null,
-    [isParagraphMode, pageSpans, pageNumber, pageId],
-  );
-
-  const isOvercapacity = useMemo(() => {
-    if (!multiColumnLayout) return false;
-    const reflow = reflowTextAcrossColumns(text, multiColumnLayout, { fontSizePt: fontSize });
-    return reflow.overflowsEntireLayout;
-  }, [text, multiColumnLayout, fontSize]);
-
   const defaultAlignment = tableCell?.suggestedAlignment ?? 'left';
   const align = selectedAlignment ?? defaultAlignment;
   const hasAlignmentChange = align !== defaultAlignment;
@@ -127,16 +111,12 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     };
   }, [hasStyleChange, fontSize, bounds.fontSize, isBold, isItalic, textColor, align, hasAlignmentChange]);
 
+  const paragraphSourceText = paragraph?.lines.map((line) => line.text).join('\n');
+  const paragraphLineCountMismatch = isParagraphMode && paragraph !== null &&
+    text.split(/\r\n?|\n/u).length !== paragraph.lines.length;
   const isDirty = isParagraphMode
-    ? text !== (paragraph?.fullText ?? initialText) || hasStyleChange
+    ? text !== (paragraphSourceText ?? initialText)
     : text !== initialText || hasStyleChange;
-
-  const paragraphReflow = useMemo(() => {
-    if (!isParagraphMode || !paragraph) return null;
-    return reflowParagraphText(paragraph, text, {
-      fontSizePt: styleOverride?.fontSizePt,
-    });
-  }, [isParagraphMode, paragraph, text, styleOverride]);
 
   // 1. Resolve domain ExistingTextSpan from page items
   useEffect(() => {
@@ -196,11 +176,10 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
 
   const handleToggleParagraphMode = () => {
     if (!isParagraphMode) {
-      if (span) {
-        const p = paragraph ?? findParagraphForSpan(span, pageSpans.length > 0 ? pageSpans : [span]);
-        setParagraph(p);
-        setText(p.fullText);
-      }
+      if (!span) return;
+      const p = paragraph ?? findParagraphForSpan(span, pageSpans.length > 0 ? pageSpans : [span]);
+      setParagraph(p);
+      setText(p.lines.map((line) => line.text).join('\n'));
       setIsParagraphMode(true);
     } else {
       setIsParagraphMode(false);
@@ -209,11 +188,11 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
   };
 
   const draft = useMemo<ExistingTextUiEvaluationInput | null>(() => {
-    if (isParagraphMode || tableCell || !span || !workingBytes || !documentKey ||
+    if (isParagraphMode || !span || !workingBytes || !documentKey ||
         span.revisionId !== documentKey || !isDirty || text.trim() === '' ||
         span.id.startsWith('ocr-span-')) return null;
     return { pdfBytes: workingBytes, currentRevisionId: documentKey, span, replacementText: text, styleOverride };
-  }, [isParagraphMode, tableCell, span, workingBytes, documentKey, isDirty, text, styleOverride]);
+  }, [isParagraphMode, span, workingBytes, documentKey, isDirty, text, styleOverride]);
 
   const checkDraft = useCallback((currentDraft: ExistingTextUiEvaluationInput): DraftCheck => {
     const previous = activeCheck.current;
@@ -326,7 +305,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
       return;
     }
 
-    if (text.trim() === '' && !isParagraphMode && !tableCell) {
+    if (text.trim() === '' && !isParagraphMode) {
       await handleDeleteText();
       return;
     }
@@ -399,8 +378,9 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
       }
     }
 
-    // Paragraph reflow mutation path
+    // Keep each original line at its current position and font.
     if (isParagraphMode && paragraph) {
+      if (paragraphLineCountMismatch) return;
       setCommitting(true);
       try {
         const result = await commandBus.execute({
@@ -417,7 +397,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
                   pageIndex: paragraph.pageIndex,
                   originalText: paragraph.fullText,
                   replacementText: text,
-                  styleOverride,
+                  layoutMode: 'preserve-source-lines',
                 },
               },
             },
@@ -437,7 +417,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
 
         addToast({
           type: 'success',
-          title: 'Paragraph reflowed and replaced',
+          title: 'Paragraph updated in place',
           message: result.message,
         });
         onCommitSuccess();
@@ -445,57 +425,6 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         addToast({
           type: 'error',
           title: 'Paragraph edit failed',
-          message: error instanceof Error ? error.message : String(error),
-        });
-      } finally {
-        setCommitting(false);
-      }
-      return;
-    }
-
-    // Table cell mutation path
-    if (tableCell) {
-      setCommitting(true);
-      try {
-        const result = await commandBus.execute({
-          workingBytes,
-          command: materializePdfCommand(
-            {
-              type: 'EDIT_TABLE_CELL_TEXT',
-              payload: {
-                schemaVersion: 1,
-                pageId,
-                cell: tableCell,
-                span,
-                replacementText: text,
-                alignment: align,
-                styleOverride,
-              },
-            },
-            'toolbar',
-            documentKey,
-          ),
-        });
-
-        if (!result.success) {
-          addToast({
-            type: 'error',
-            title: 'Table cell edit failed',
-            message: result.error?.message ?? result.message,
-          });
-          return;
-        }
-
-        addToast({
-          type: 'success',
-          title: 'Table cell updated',
-          message: result.message,
-        });
-        onCommitSuccess();
-      } catch (error) {
-        addToast({
-          type: 'error',
-          title: 'Table cell edit failed',
           message: error instanceof Error ? error.message : String(error),
         });
       } finally {
@@ -661,11 +590,12 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         <button
           type="button"
           data-testid="inline-paragraph-mode-toggle"
-          title={isParagraphMode ? 'Switch to single-line mode' : 'Switch to paragraph reflow mode'}
+          title={isParagraphMode ? 'Switch to single-line mode' : 'Edit paragraph in place'}
           className={`h-5 px-1.5 rounded flex items-center justify-center font-serif text-xs transition-colors ${
             isParagraphMode ? 'bg-blue-600 text-white font-bold' : 'hover:bg-slate-700 text-slate-300'
           }`}
           onClick={handleToggleParagraphMode}
+          disabled={!span || committing}
         >
           ¶
         </button>
@@ -676,130 +606,121 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             title="Commit Paragraph (Ctrl+Enter)"
             className="h-5 px-1.5 rounded flex items-center justify-center bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
             onClick={() => void handleCommit()}
-            disabled={committing}
+            disabled={committing || !isDirty || paragraphLineCountMismatch}
           >
             ✓
           </button>
         )}
-        <span className="mx-0.5 h-3 w-px bg-slate-700" />
-        <button
-          type="button"
-          data-testid="inline-bold-toggle"
-          title="Bold"
-          className={`h-5 w-5 rounded font-bold flex items-center justify-center transition-colors ${
-            isBold ? 'bg-blue-600 text-white' : 'hover:bg-slate-700 text-slate-300'
-          }`}
-          onClick={() => setIsBold(!isBold)}
-        >
-          B
-        </button>
-        <button
-          type="button"
-          data-testid="inline-italic-toggle"
-          title="Italic"
-          className={`h-5 w-5 rounded italic flex items-center justify-center transition-colors ${
-            isItalic ? 'bg-blue-600 text-white' : 'hover:bg-slate-700 text-slate-300'
-          }`}
-          onClick={() => setIsItalic(!isItalic)}
-        >
-          I
-        </button>
-        <span className="mx-0.5 h-3 w-px bg-slate-700" />
-        <button
-          type="button"
-          data-testid="inline-size-minus"
-          title="Decrease font size"
-          className="h-5 w-5 rounded flex items-center justify-center hover:bg-slate-700 text-slate-300"
-          onClick={() => setFontSize((s) => Math.max(6, Math.round(s - 1)))}
-        >
-          -
-        </button>
-        <span className="min-w-[28px] text-center font-mono text-[10px] text-slate-200">
-          {fontSize.toFixed(0)}pt
-        </span>
-        <button
-          type="button"
-          data-testid="inline-size-plus"
-          title="Increase font size"
-          className="h-5 w-5 rounded flex items-center justify-center hover:bg-slate-700 text-slate-300"
-          onClick={() => setFontSize((s) => Math.min(72, Math.round(s + 1)))}
-        >
-          +
-        </button>
-        <span className="mx-0.5 h-3 w-px bg-slate-700" />
-        <button
-          type="button"
-          data-testid="inline-color-black"
-          title="Black text"
-          className={`h-3.5 w-3.5 rounded-full border transition-transform ${
-            textColor === '#000000' || textColor === '#111827' ? 'border-white scale-110 ring-1 ring-white/50' : 'border-slate-500'
-          } bg-[#000000]`}
-          onClick={() => setTextColor((c) => (c === '#000000' ? null : '#000000'))}
-        />
-        <button
-          type="button"
-          data-testid="inline-color-blue"
-          title="Blue text"
-          className={`h-3.5 w-3.5 rounded-full border transition-transform ${
-            textColor === '#2563eb' ? 'border-white scale-110 ring-1 ring-white/50' : 'border-slate-500'
-          } bg-[#2563eb]`}
-          onClick={() => setTextColor((c) => (c === '#2563eb' ? null : '#2563eb'))}
-        />
-        <button
-          type="button"
-          data-testid="inline-color-red"
-          title="Red text"
-          className={`h-3.5 w-3.5 rounded-full border transition-transform ${
-            textColor === '#dc2626' ? 'border-white scale-110 ring-1 ring-white/50' : 'border-slate-500'
-          } bg-[#dc2626]`}
-          onClick={() => setTextColor((c) => (c === '#dc2626' ? null : '#dc2626'))}
-        />
-        <span className="mx-0.5 h-3 w-px bg-slate-700" />
-        <button
-          type="button"
-          data-testid="inline-align-left"
-          title="Align Left"
-          className={`h-5 w-5 rounded flex items-center justify-center font-mono text-[10px] transition-colors ${
-            align === 'left' ? 'bg-blue-600 text-white font-bold' : 'hover:bg-slate-700 text-slate-300'
-          }`}
-          onClick={() => setAlign('left')}
-        >
-          L
-        </button>
-        <button
-          type="button"
-          data-testid="inline-align-center"
-          title="Align Center"
-          className={`h-5 w-5 rounded flex items-center justify-center font-mono text-[10px] transition-colors ${
-            align === 'center' ? 'bg-blue-600 text-white font-bold' : 'hover:bg-slate-700 text-slate-300'
-          }`}
-          onClick={() => setAlign('center')}
-        >
-          C
-        </button>
-        <button
-          type="button"
-          data-testid="inline-align-right"
-          title="Align Right"
-          className={`h-5 w-5 rounded flex items-center justify-center font-mono text-[10px] transition-colors ${
-            align === 'right' ? 'bg-blue-600 text-white font-bold' : 'hover:bg-slate-700 text-slate-300'
-          }`}
-          onClick={() => setAlign('right')}
-        >
-          R
-        </button>
-        {isParagraphMode && (
-          <button
-            type="button"
-            data-testid="inline-align-justify"
-            title="Justify Paragraph"
-            className={`h-5 w-5 rounded flex items-center justify-center font-mono text-[10px] transition-colors ${
-              align === 'justify' ? 'bg-blue-600 text-white font-bold' : 'hover:bg-slate-700 text-slate-300'
-            }`}
-            onClick={() => setAlign('justify')}
-          >
-            J
-          </button>
+        {!isParagraphMode && (
+          <>
+            <span className="mx-0.5 h-3 w-px bg-slate-700" />
+            <button
+              type="button"
+              data-testid="inline-bold-toggle"
+              title="Bold"
+              className={`h-5 w-5 rounded font-bold flex items-center justify-center transition-colors ${
+                isBold ? 'bg-blue-600 text-white' : 'hover:bg-slate-700 text-slate-300'
+              }`}
+              onClick={() => setIsBold(!isBold)}
+            >
+              B
+            </button>
+            <button
+              type="button"
+              data-testid="inline-italic-toggle"
+              title="Italic"
+              className={`h-5 w-5 rounded italic flex items-center justify-center transition-colors ${
+                isItalic ? 'bg-blue-600 text-white' : 'hover:bg-slate-700 text-slate-300'
+              }`}
+              onClick={() => setIsItalic(!isItalic)}
+            >
+              I
+            </button>
+            <span className="mx-0.5 h-3 w-px bg-slate-700" />
+            <button
+              type="button"
+              data-testid="inline-size-minus"
+              title="Decrease font size"
+              className="h-5 w-5 rounded flex items-center justify-center hover:bg-slate-700 text-slate-300"
+              onClick={() => setFontSize((s) => Math.max(6, Math.round(s - 1)))}
+            >
+              -
+            </button>
+            <span className="min-w-[28px] text-center font-mono text-[10px] text-slate-200">
+              {fontSize.toFixed(0)}pt
+            </span>
+            <button
+              type="button"
+              data-testid="inline-size-plus"
+              title="Increase font size"
+              className="h-5 w-5 rounded flex items-center justify-center hover:bg-slate-700 text-slate-300"
+              onClick={() => setFontSize((s) => Math.min(72, Math.round(s + 1)))}
+            >
+              +
+            </button>
+            <span className="mx-0.5 h-3 w-px bg-slate-700" />
+            <button
+              type="button"
+              data-testid="inline-color-black"
+              title="Black text"
+              className={`h-3.5 w-3.5 rounded-full border transition-transform ${
+                textColor === '#000000' || textColor === '#111827' ? 'border-white scale-110 ring-1 ring-white/50' : 'border-slate-500'
+              } bg-[#000000]`}
+              onClick={() => setTextColor((c) => (c === '#000000' ? null : '#000000'))}
+            />
+            <button
+              type="button"
+              data-testid="inline-color-blue"
+              title="Blue text"
+              className={`h-3.5 w-3.5 rounded-full border transition-transform ${
+                textColor === '#2563eb' ? 'border-white scale-110 ring-1 ring-white/50' : 'border-slate-500'
+              } bg-[#2563eb]`}
+              onClick={() => setTextColor((c) => (c === '#2563eb' ? null : '#2563eb'))}
+            />
+            <button
+              type="button"
+              data-testid="inline-color-red"
+              title="Red text"
+              className={`h-3.5 w-3.5 rounded-full border transition-transform ${
+                textColor === '#dc2626' ? 'border-white scale-110 ring-1 ring-white/50' : 'border-slate-500'
+              } bg-[#dc2626]`}
+              onClick={() => setTextColor((c) => (c === '#dc2626' ? null : '#dc2626'))}
+            />
+            <span className="mx-0.5 h-3 w-px bg-slate-700" />
+            <button
+              type="button"
+              data-testid="inline-align-left"
+              title="Align Left"
+              className={`h-5 w-5 rounded flex items-center justify-center font-mono text-[10px] transition-colors ${
+                align === 'left' ? 'bg-blue-600 text-white font-bold' : 'hover:bg-slate-700 text-slate-300'
+              }`}
+              onClick={() => setAlign('left')}
+            >
+              L
+            </button>
+            <button
+              type="button"
+              data-testid="inline-align-center"
+              title="Align Center"
+              className={`h-5 w-5 rounded flex items-center justify-center font-mono text-[10px] transition-colors ${
+                align === 'center' ? 'bg-blue-600 text-white font-bold' : 'hover:bg-slate-700 text-slate-300'
+              }`}
+              onClick={() => setAlign('center')}
+            >
+              C
+            </button>
+            <button
+              type="button"
+              data-testid="inline-align-right"
+              title="Align Right"
+              className={`h-5 w-5 rounded flex items-center justify-center font-mono text-[10px] transition-colors ${
+                align === 'right' ? 'bg-blue-600 text-white font-bold' : 'hover:bg-slate-700 text-slate-300'
+              }`}
+              onClick={() => setAlign('right')}
+            >
+              R
+            </button>
+          </>
         )}
         {tableCell && (
           <>
@@ -825,43 +746,32 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             </span>
           </>
         )}
-        {isOvercapacity && (
+        {!isParagraphMode && (
           <>
             <span className="mx-0.5 h-3 w-px bg-slate-700" />
-            <span
-              data-testid="overcapacity-warning-badge"
-              className="h-5 px-1.5 rounded flex items-center justify-center font-sans text-[10px] bg-amber-500 text-amber-950 font-bold border border-amber-600 animate-pulse"
-              title="Text exceeds total column layout capacity"
+            <button
+              type="button"
+              data-testid="inline-delete-text-btn"
+              title="Delete Text"
+              className="h-5 w-5 rounded flex items-center justify-center hover:bg-red-700/80 text-red-300 transition-colors"
+              onClick={() => void handleDeleteText()}
+              disabled={committing}
             >
-              ⚠️ Overcapacity
-            </span>
+              <Trash2 className="h-3 w-3" />
+            </button>
           </>
         )}
-        <span className="mx-0.5 h-3 w-px bg-slate-700" />
-        <button
-          type="button"
-          data-testid="inline-delete-text-btn"
-          title="Delete Text"
-          className="h-5 w-5 rounded flex items-center justify-center hover:bg-red-700/80 text-red-300 transition-colors"
-          onClick={() => void handleDeleteText()}
-          disabled={committing}
-        >
-          <Trash2 className="h-3 w-3" />
-        </button>
       </div>
 
       {isParagraphMode ? (
         <textarea
           ref={textareaRef}
           data-testid="inline-existing-text-textarea"
-          className={`h-full w-full rounded border-2 border-blue-500 bg-white p-1.5 font-sans shadow-md outline-none resize-none dark:border-blue-400 dark:bg-slate-900 dark:text-slate-100 ${
-            isBold ? 'font-bold' : ''
-          } ${isItalic ? 'italic' : ''}`}
+          className="h-full w-full resize-none rounded border-2 border-blue-500 bg-white p-1.5 font-sans shadow-md outline-none dark:border-blue-400 dark:bg-slate-900 dark:text-slate-100"
+          wrap="off"
           style={{
-            fontSize: Math.max(fontSize, 11),
-            lineHeight: `${Math.max(fontSize * 1.3, 14)}px`,
-            color: textColor ?? undefined,
-            textAlign: align === 'justify' ? 'justify' : align,
+            fontSize: Math.max(bounds.fontSize, 11),
+            lineHeight: `${Math.max(bounds.fontSize * 1.3, 14)}px`,
           }}
           value={text}
           disabled={committing}
@@ -903,22 +813,26 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             zIndex: 40,
           }}
         >
-          {isParagraphMode ? (
-            paragraphReflow ? (
-              <div className="flex items-center gap-1 rounded bg-emerald-600 text-white px-2 py-0.5">
-                <CheckCircle2 className="h-3 w-3" />
-                <span>
-                  Paragraph reflow ({paragraphReflow.lines.length}{' '}
-                  {paragraphReflow.lines.length === 1 ? 'line' : 'lines'})
-                </span>
-                <kbd className="ml-1 rounded bg-emerald-800/80 px-1 text-[9px] font-mono">Ctrl+↵ Enter</kbd>
-              </div>
-            ) : null
-          ) : checking || committing ? (
+          {checking || committing ? (
             <div className="flex items-center gap-1 rounded bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900 px-2 py-0.5">
               <Loader2 className="h-3 w-3 animate-spin" />
               <span role="status">{checking ? 'Checking fit…' : 'Applying edit…'}</span>
             </div>
+          ) : isParagraphMode && paragraph ? (
+            paragraphLineCountMismatch ? (
+              <div className="flex items-start gap-1 rounded bg-amber-600 px-2 py-0.5 text-white" role="status">
+                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                <span className="w-max max-w-[min(24rem,70vw)] whitespace-normal">
+                  Keep {paragraph.lines.length} line entries. Leave an entry blank to clear its text.
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1 rounded bg-emerald-600 text-white px-2 py-0.5">
+                <CheckCircle2 className="h-3 w-3" />
+                <span>Keep original line positions</span>
+                <kbd className="ml-1 rounded bg-emerald-800/80 px-1 text-[9px] font-mono">Ctrl+↵ Enter</kbd>
+              </div>
+            )
           ) : effectiveCapability?.status === 'native' ? (
             <div className="flex items-center gap-1 rounded bg-emerald-600 text-white px-2 py-0.5">
               <CheckCircle2 className="h-3 w-3" />
@@ -943,18 +857,25 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             </div>
           ) : effectiveCapability?.status === 'unavailable' ? (
             <div
-              className="flex items-center gap-1 rounded bg-rose-600 text-white px-2 py-0.5"
+              className="flex w-max max-w-[min(24rem,70vw)] items-start gap-1 rounded bg-rose-600 px-2 py-0.5 text-white"
               title={effectiveCapability.reasons.at(-1)}
               role="status"
             >
-              <AlertTriangle className="h-3 w-3" />
-              <span>
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+              <span className="whitespace-normal">
                 {effectiveCapability.nativeFit?.status === 'unmeasurable' &&
                 effectiveCapability.nativeFit.reason === 'MISSING_SUBSET_GLYPHS' &&
                 effectiveCapability.nativeFit.missingCharacters &&
                 effectiveCapability.nativeFit.missingCharacters.length > 0
                   ? `Missing glyph: ${effectiveCapability.nativeFit.missingCharacters.join(', ')}`
-                  : 'Editing unavailable'}
+                  : (
+                    <>
+                      Editing unavailable
+                      {effectiveCapability.reasons.at(-1) && (
+                        <span className="block">{effectiveCapability.reasons.at(-1)}</span>
+                      )}
+                    </>
+                  )}
               </span>
               <kbd className="ml-1 rounded bg-rose-800/80 px-1 text-[9px] font-mono">Esc to cancel</kbd>
             </div>

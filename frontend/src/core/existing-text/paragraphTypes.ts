@@ -67,6 +67,7 @@ export interface ExistingTextParagraphEditIntent {
   pageIndex: number;
   originalText: string;
   replacementText: string;
+  layoutMode?: 'preserve-source-lines';
   styleOverride?: ExistingTextStyleOverride;
   reflowOptions?: ExistingTextParagraphReflowOptions;
 }

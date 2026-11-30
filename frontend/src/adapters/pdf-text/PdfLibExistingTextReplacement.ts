@@ -6,6 +6,7 @@ import {
   scanExistingTextContentStream,
 } from '@/core/existing-text/contentStreamScanner';
 import {
+  createExistingTextEditIntent,
   validateExistingTextEditIntentAgainstSpan,
 } from '@/core/existing-text/model';
 import {
@@ -24,6 +25,7 @@ import type {
   ExistingTextSimpleReplacementResult,
 } from '@/core/existing-text/replacementTypes';
 import type {
+  ExistingTextContentStreamReadResult,
   ExistingTextSimpleTextOperator,
 } from '@/core/existing-text/provenanceTypes';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -45,7 +47,7 @@ import {
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
-import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
+import { resolveIndependentTextShow, type IndependentTextShow } from '@/core/existing-text/independentTextShow';
 import type { ExistingTextSpan } from '@/core/existing-text/types';
 
 type PdfLibNs =
@@ -80,6 +82,14 @@ interface LocatedContentStream {
     ExistingTextSimpleReplacementResult[
       'proof'
     ]['contentTopology'];
+}
+
+interface ExistingTextStreamPatch {
+  located: LocatedContentStream;
+  decoded: Uint8Array;
+  start: number;
+  end: number;
+  bytes: Uint8Array;
 }
 
 const STALE_STREAM_DICT_KEYS =
@@ -140,16 +150,22 @@ export async function replaceSimpleExistingTextTj(
   };
 }
 
-export async function applySimpleExistingTextReplacementToDocument(
+async function prepareSimpleExistingTextReplacement(
   document: PDFDocumentT,
   lib: PdfLibNs,
-  input:
-    ExistingTextSimpleReplacementMutationInput,
-): Promise<ExistingTextSimpleReplacementMutationResult> {
+  input: ExistingTextSimpleReplacementMutationInput,
+  suppliedContent?: ExistingTextContentStreamReadResult,
+  sourceLine?: IndependentTextShow,
+): Promise<{
+  patch: ExistingTextStreamPatch;
+  baseFont: string;
+  replacementRange: { start: number; end: number };
+  fit: ExistingTextSimpleReplacementMutationResult['proof']['fit'];
+}> {
   validateWriteBoundary(input);
 
   const currentContent =
-    readExistingTextPageContentStreamsFromDocument(
+    suppliedContent ?? readExistingTextPageContentStreamsFromDocument(
       document,
       input.span.pageIndex,
       lib,
@@ -326,8 +342,10 @@ export async function applySimpleExistingTextReplacementToDocument(
   let writeEnd = operandRange.end;
   let writeBytes = replacementOperand;
   let replacementStart = operandRange.start;
-  if (trueTypePlan?.charSpacing !== undefined) {
-    const { show, charSpacing } = trueTypePlan;
+  const show = trueTypePlan?.show ?? sourceLine;
+  const charSpacing = trueTypePlan?.charSpacing;
+  const resumeCursor = show?.resumeCursorAdjustment !== undefined;
+  if (show && (charSpacing !== undefined || resumeCursor)) {
     writeStart = show.start;
     writeEnd = show.end;
     const sourceShow = originalDecoded.subarray(writeStart, writeEnd);
@@ -335,37 +353,41 @@ export async function applySimpleExistingTextReplacementToDocument(
       sourceShow, operandRange.start - writeStart, operandRange.end - writeStart, replacementOperand,
     );
     const encoder = new TextEncoder();
-    const before = encoder.encode(`\n${lib.setCharacterSpacing(charSpacing)}\n`);
-    const after = encoder.encode(`\n${lib.setCharacterSpacing(show.placement.charSpacing)}\n`);
+    const before = charSpacing === undefined
+      ? new Uint8Array()
+      : encoder.encode(`\n${lib.setCharacterSpacing(charSpacing)}\n`);
+    const resetSpacing = charSpacing === undefined ? '' : `\n${lib.setCharacterSpacing(show.placement.charSpacing)}\n`;
+    const after = encoder.encode(resetSpacing + (resumeCursor ? restoreTextPosition(show, lib) : ''));
     writeBytes = new Uint8Array(before.length + revisedShow.length + after.length);
     writeBytes.set(before);
     writeBytes.set(revisedShow, before.length);
     writeBytes.set(after, before.length + revisedShow.length);
     replacementStart += before.length;
   }
+  return {
+    patch: { located, decoded: originalDecoded, start: writeStart, end: writeEnd, bytes: writeBytes },
+    baseFont,
+    replacementRange: { start: replacementStart, end: replacementStart + replacementOperand.length },
+    fit,
+  };
+}
+
+export async function applySimpleExistingTextReplacementToDocument(
+  document: PDFDocumentT,
+  lib: PdfLibNs,
+  input: ExistingTextSimpleReplacementMutationInput,
+): Promise<ExistingTextSimpleReplacementMutationResult> {
+  const { patch, baseFont, replacementRange, fit } = await prepareSimpleExistingTextReplacement(document, lib, input);
+  const { located, decoded: originalDecoded, start: writeStart, end: writeEnd, bytes: writeBytes } = patch;
   const rewrittenDecoded = replaceByteRange(originalDecoded, writeStart, writeEnd, writeBytes);
-
-  const rewrittenStream =
-    document.context.flateStream(
-      rewrittenDecoded,
-    );
-  copyPassiveStreamEntries(
-    located.targetStream,
-    rewrittenStream,
-  );
-  installRewrittenStream(
-    document,
-    located,
-    rewrittenStream,
-    lib,
-  );
-
-  const replacementEnd =
-    replacementStart
-    + replacementOperand.length;
+  const operandRange = input.provenance.operandRange;
+  throwIfAborted(input.signal, 'write existing PDF text');
+  const stream = document.context.flateStream(rewrittenDecoded);
+  copyPassiveStreamEntries(located.targetStream, stream);
+  installRewrittenStream(document, located, stream, lib);
 
   return {
-    pageIndex,
+    pageIndex: input.span.pageIndex,
     streamIndex:
       input.provenance
         .streamIndex,
@@ -385,15 +407,8 @@ export async function applySimpleExistingTextReplacementToDocument(
         .fontResourceName,
     baseFont,
     proof: {
-      originalOperandRange: {
-        ...input.provenance
-          .operandRange,
-      },
-      replacementOperandRange: {
-        start:
-          replacementStart,
-        end: replacementEnd,
-      },
+      originalOperandRange: { ...operandRange },
+      replacementOperandRange: replacementRange,
       originalDecodedLength:
         originalDecoded.length,
       rewrittenDecodedLength:
@@ -426,6 +441,78 @@ export async function applySimpleExistingTextReplacementToDocument(
   };
 }
 
+export async function applyNativeExistingTextLinesToDocument(
+  document: PDFDocumentT,
+  lib: PdfLibNs,
+  input: {
+    currentRevisionId: string;
+    pageIndex: number;
+    edits: readonly { span: ExistingTextSpan; replacementText: string }[];
+    signal?: AbortSignal;
+  },
+): Promise<void> {
+  const content = readExistingTextPageContentStreamsFromDocument(document, input.pageIndex, lib, input.signal);
+  const groups = new Map<number, ExistingTextStreamPatch[]>();
+  for (const { span, replacementText } of input.edits) {
+    const source = resolveIndependentTextShow(content, span);
+    if ('reason' in source) throw provenanceDrift(source.reason);
+    const match = matchExistingTextSpanToContentStream({ span, content });
+    const original = source.show.provenance;
+    if (match.status !== 'matched' ||
+        match.provenance.streamIndex !== original.streamIndex ||
+        match.provenance.streamRef !== original.streamRef ||
+        match.provenance.operator !== original.operator ||
+        match.provenance.operatorRange.start !== original.operatorRange.start ||
+        match.provenance.operatorRange.end !== original.operatorRange.end ||
+        match.provenance.operandRange.start !== original.operandRange.start ||
+        match.provenance.operandRange.end !== original.operandRange.end ||
+        match.provenance.fontResourceName !== original.fontResourceName) {
+      throw provenanceDrift('An edited line could not be isolated in the original paragraph.');
+    }
+    const { patch } = await prepareSimpleExistingTextReplacement(document, lib, {
+      span,
+      intent: createExistingTextEditIntent(span, replacementText),
+      provenance: match.provenance,
+      currentRevisionId: input.currentRevisionId,
+      signal: input.signal,
+    }, content, source.show);
+    const group = groups.get(patch.located.streamIndex) ?? [];
+    group.push(patch);
+    groups.set(patch.located.streamIndex, group);
+  }
+
+  const streams = Array.from(groups.values(), (patches) => {
+    const { located, decoded } = patches[0];
+    const ordered = patches.sort((first, second) => first.start - second.start);
+    let previousEnd = 0;
+    let size = decoded.length;
+    for (const patch of ordered) {
+      if (patch.start < previousEnd) throw provenanceDrift('Two paragraph lines target the same PDF text bytes.');
+      size += patch.bytes.length - (patch.end - patch.start);
+      previousEnd = patch.end;
+    }
+    const rewritten = new Uint8Array(size);
+    let sourceEnd = 0;
+    let writeAt = 0;
+    for (const patch of ordered) {
+      const gap = decoded.subarray(sourceEnd, patch.start);
+      rewritten.set(gap, writeAt);
+      writeAt += gap.length;
+      rewritten.set(patch.bytes, writeAt);
+      writeAt += patch.bytes.length;
+      sourceEnd = patch.end;
+    }
+    rewritten.set(decoded.subarray(sourceEnd), writeAt);
+    const stream = document.context.flateStream(rewritten);
+    copyPassiveStreamEntries(located.targetStream, stream);
+    return { located, stream };
+  });
+
+  // All lines and stream patches must prove before changing the document.
+  throwIfAborted(input.signal, 'write existing PDF paragraph');
+  for (const { located, stream } of streams) installRewrittenStream(document, located, stream, lib);
+}
+
 export function applyNativeExistingTextMoveToDocument(
   document: PDFDocumentT,
   lib: PdfLibNs,
@@ -448,7 +535,7 @@ export function applyNativeExistingTextMoveToDocument(
   matrix[4] += x;
   matrix[5] += y;
   const prefix = `\n${lib.setTextMatrix(...matrix)}\n`;
-  const suffix = show.restoreLineMatrix ? `\n${lib.setTextMatrix(...show.placement.textLineMatrix)}\n` : '\n';
+  const suffix = restoreTextPosition(show, lib);
   const encoder = new TextEncoder();
   const head = encoder.encode(prefix);
   const paint = show.stream.decodedBytes.subarray(show.start, show.end);
@@ -467,6 +554,17 @@ export function applyNativeExistingTextMoveToDocument(
   ));
   copyPassiveStreamEntries(located.targetStream, rewritten);
   installRewrittenStream(document, located, rewritten, lib);
+}
+
+function restoreTextPosition(show: IndependentTextShow, lib: PdfLibNs): string {
+  if (!show.restoreLineMatrix) return '\n';
+  const matrix = lib.setTextMatrix(...show.placement.textLineMatrix);
+  // A number-only TJ advances the cursor without painting any glyphs.
+  const adjustment = show.resumeCursorAdjustment;
+  const cursor = adjustment === undefined || adjustment === 0
+    ? ''
+    : `[${lib.PDFNumber.of(adjustment)}] TJ\n`;
+  return `\n${matrix}\n${cursor}`;
 }
 
 function validateWriteBoundary(

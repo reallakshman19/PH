@@ -50,6 +50,8 @@ export interface ExistingTextShowPlacement {
   wordSpacing: number;
   advanceScale: number;
   advancePt: number | null;
+  textSpaceAdvance: number | null;
+  horizontalFontSize: number;
 }
 
 interface GraphicsTextState {
@@ -340,6 +342,8 @@ export function walkExistingTextPageSpaceShows(
           wordSpacing: state.wordSpacing,
           advanceScale: horizontalScale,
           advancePt: decoded.advance === null ? null : decoded.advance * Math.hypot(pageMatrix[0], pageMatrix[1]),
+          textSpaceAdvance: decoded.advance,
+          horizontalFontSize: fontSize * state.horizontalScale,
         }
       : undefined;
     const first = strings[0].operand;

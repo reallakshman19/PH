@@ -1,13 +1,19 @@
-import { PDFDocument, PDFName } from 'pdf-lib';
+import * as pdfLib from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { createFrameFromSpans } from '@/core/existing-text/frameGeometry';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
+import { findParagraphForSpan } from '@/core/existing-text/paragraphClusterer';
 import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
 import { applyMoveTextFrameInBytes } from '../PdfLibExistingTextFrameReconstruction';
-import { readExistingTextPageContentStreams } from '../PdfLibExistingTextContentStreams';
+import {
+  readExistingTextPageContentStreams,
+  readExistingTextPageContentStreamsFromDocument,
+} from '../PdfLibExistingTextContentStreams';
+import { applyExistingTextParagraphReplacementToDocument } from '../PdfLibExistingTextParagraphReconstruction';
 import { replaceSimpleExistingTextTj } from '../PdfLibExistingTextReplacement';
 import { evaluateExistingTextUiCapability } from '../PdfLibExistingTextUiEvaluation';
 
+const { PDFDocument, PDFName } = pdfLib;
 const revisionId = 'source-revision';
 const pageId = 'drawing-1';
 const selected = 'MAINTENANCE ACCESS FOR THE RETURN FILTER.';
@@ -18,6 +24,11 @@ const sourceStreams = [
   'q\n0 0 600 800 re W* n\n10 10 500 750 re S\n',
   `BT /F1 11 Tf 1 0 0 1 60 600 Tm\n${rows.map((text) => `(${text}) Tj`).join('\n0 -14 Td\n')}\nET\n`,
   '0 680 m 600 680 l S\nQ\n',
+];
+const chainedStreams = [
+  sourceStreams[0],
+  sourceStreams[1].replace(`(${selected}) Tj\n0 -14 Td`, `(${selected}) Tj`),
+  sourceStreams[2],
 ];
 
 function spanFor(index: number, text = rows[index], dx = 0, dy = 0) {
@@ -33,7 +44,7 @@ function spanFor(index: number, text = rows[index], dx = 0, dy = 0) {
   });
 }
 
-async function clippedDrawing(streams = sourceStreams) {
+async function clippedDrawing(streams = sourceStreams, knownWidths = true) {
   const doc = await PDFDocument.create();
   const page = doc.addPage([600, 800]);
   const cmap = doc.context.register(doc.context.flateStream(
@@ -46,7 +57,7 @@ async function clippedDrawing(streams = sourceStreams) {
     Encoding: 'WinAnsiEncoding',
     FirstChar: 32,
     LastChar: 126,
-    Widths: Array.from({ length: 95 }, () => 600),
+    ...(knownWidths ? { Widths: Array.from({ length: 95 }, () => 600) } : {}),
     ToUnicode: cmap,
   }));
   page.node.set(PDFName.of('Resources'), doc.context.obj({ Font: { F1: font } }));
@@ -54,6 +65,22 @@ async function clippedDrawing(streams = sourceStreams) {
     doc.context.register(doc.context.flateStream(text)),
   )));
   return doc.save();
+}
+
+function paragraphInput(editedRows: readonly string[]) {
+  const paragraph = findParagraphForSpan(spanFor(4), rows.map((_, index) => spanFor(index)));
+  return {
+    currentRevisionId: revisionId,
+    paragraph,
+    intent: {
+      schemaVersion: 1 as const,
+      paragraphId: paragraph.paragraphId,
+      pageIndex: paragraph.pageIndex,
+      originalText: paragraph.fullText,
+      replacementText: editedRows.join('\n'),
+      layoutMode: 'preserve-source-lines' as const,
+    },
+  };
 }
 
 function moveInput(pdfBytes: Uint8Array, span = spanFor(4)) {
@@ -91,12 +118,20 @@ describe('selected existing text on a clipped drawing', () => {
     expect(resolveIndependentTextShow(decoded, spanFor(4, selected, 55, 21))).toHaveProperty('show');
   });
 
-  it('refuses a drag when the next show depends on the selected placement', async () => {
-    const pdfBytes = await clippedDrawing([
-      sourceStreams[0],
-      sourceStreams[1].replace(`(${selected}) Tj\n0 -14 Td`, `(${selected}) Tj`),
-      sourceStreams[2],
-    ]);
+  it('preserves the original cursor of a text show on the same baseline when moving the selected show', async () => {
+    const pdfBytes = await clippedDrawing(chainedStreams);
+    const following = spanFor(5, rows[5], selected.length * width, 14);
+    const original = await readExistingTextPageContentStreams(pdfBytes, 0);
+    expect(resolveIndependentTextShow(original, following)).toHaveProperty('show');
+
+    const result = await applyMoveTextFrameInBytes(moveInput(pdfBytes));
+    const updated = await readExistingTextPageContentStreams(result.modifiedBytes, 0);
+    expect(resolveIndependentTextShow(updated, spanFor(4, selected, 55, 21))).toHaveProperty('show');
+    expect(resolveIndependentTextShow(updated, following)).toHaveProperty('show');
+  });
+
+  it('refuses a move when the following cursor has unknown glyph advances', async () => {
+    const pdfBytes = await clippedDrawing(chainedStreams, false);
     await expect(applyMoveTextFrameInBytes(moveInput(pdfBytes))).rejects.toThrow(/shares its position/);
   });
 
@@ -126,5 +161,35 @@ describe('selected existing text on a clipped drawing', () => {
       pdfBytes, currentRevisionId: revisionId, span: spanFor(4), replacementText: selected.repeat(2),
     });
     expect(result).toMatchObject({ status: 'unavailable', reasons: expect.arrayContaining(['CLIPPING_UNSUPPORTED']) });
+  });
+
+  it('rewrites only edited paragraph lines at their original positions in a clipped stream', async () => {
+    const document = await PDFDocument.load(await clippedDrawing());
+    const replacement = selected.replace('FILTER.', 'FILTERS.');
+    const input = paragraphInput(rows.map((text, index) => index === 1 ? '' : index === 4 ? replacement : text));
+    const result = await applyExistingTextParagraphReplacementToDocument(document, pdfLib, input);
+    expect(result).toMatchObject({ mutationStrategy: 'in-place-lines', originalLineCount: 6, reflowedLineCount: 5 });
+
+    const updated = await readExistingTextPageContentStreams(await document.save(), 0);
+    const streams = updated.streams.map((stream) => new TextDecoder().decode(stream.decodedBytes));
+    expect([
+      streams[0],
+      streams[1].replace(/\n-\d+\.\d+ Tc\n<[^>]+> Tj\n0 Tc\n/u, `(${selected}) Tj`),
+      streams[2],
+    ]).toEqual([
+      sourceStreams[0],
+      sourceStreams[1].replace(`(${rows[1]}) Tj`, '<> Tj'),
+      sourceStreams[2],
+    ]);
+    expect(resolveIndependentTextShow(updated, spanFor(4, replacement))).toHaveProperty('show');
+    expect(resolveIndependentTextShow(updated, spanFor(5))).toHaveProperty('show');
+  });
+
+  it('does not write the first paragraph line when a later line cannot fit', async () => {
+    const document = await PDFDocument.load(await clippedDrawing());
+    const input = paragraphInput(rows.map((text, index) => index === 1 ? 'CHECK FAN TAG.' : index === 4 ? selected.repeat(2) : text));
+    await expect(applyExistingTextParagraphReplacementToDocument(document, pdfLib, input)).rejects.toThrow(/needs more width/);
+    const updated = readExistingTextPageContentStreamsFromDocument(document, 0, pdfLib);
+    expect(updated.streams.map((stream) => new TextDecoder().decode(stream.decodedBytes))).toEqual(sourceStreams);
   });
 });
