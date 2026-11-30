@@ -33,6 +33,7 @@ export type ExistingTextNativeFitDiagnostic =
         observedToMetricScale: number;
         projectedReplacementAdvancePt: number;
         overflowPt: number;
+        letterSpacingReductionPt?: number;
       }
     )
   | (

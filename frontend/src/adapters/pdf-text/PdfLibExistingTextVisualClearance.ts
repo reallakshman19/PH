@@ -45,6 +45,7 @@ import {
   standardFontForBaseFont,
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
 
 type PdfLibDocument =
@@ -262,7 +263,15 @@ async function analyzeMatchedText(
       throw error;
     }
 
-    const nativeFit =
+    const isStyleOverridden = Boolean(input.intent.styleOverride);
+    const isRotated = Math.abs(input.span.rotationDegrees ?? 0) > 0.5;
+    const trueTypePlan = fontMetadata?.subtype === 'TrueType' && !isStyleOverridden && !isRotated
+      ? planTrueTypeTextReplacement(content, input.span, input.provenance, input.intent.replacementText, fontMetadata)
+      : null;
+    if (trueTypePlan?.status === 'unavailable' && !trueTypePlan.fit) {
+      return unproved('FONT_RESOURCE_UNSUPPORTED', [trueTypePlan.reason], undefined, fontMetadata);
+    }
+    const nativeFit = trueTypePlan?.fit ??
       await measureExistingTextNativeFit(
         {
           baseFont,
@@ -309,10 +318,6 @@ async function analyzeMatchedText(
       nativeFit.status === 'unmeasurable' &&
       nativeFit.reason === 'MISSING_SUBSET_GLYPHS';
 
-    const isStyleOverridden = Boolean(input.intent.styleOverride);
-
-    const isRotated = Math.abs(input.span.rotationDegrees ?? 0) > 0.5;
-
     const isErasure = input.intent.replacementText === '';
 
     if (
@@ -343,7 +348,7 @@ async function analyzeMatchedText(
     let reconstructedAdvancePt: number;
     if (isErasure) {
       reconstructedAdvancePt = input.span.advanceWidthPt;
-    } else if (nativeFit.status === 'overflows' && !isStyleOverridden) {
+    } else if (nativeFit.status === 'overflows' && !isStyleOverridden && fontMetadata?.subtype !== 'TrueType') {
       reconstructedAdvancePt = Math.max(
         nativeFit.projectedReplacementAdvancePt,
         nativeFit.measuredReplacementWidthPt,
@@ -357,7 +362,11 @@ async function analyzeMatchedText(
         input.intent.replacementText,
         targetSizePt,
       );
-      reconstructedAdvancePt = Math.max(input.span.advanceWidthPt, measuredWidth);
+      reconstructedAdvancePt = Math.max(
+        input.span.advanceWidthPt,
+        measuredWidth,
+        trueTypePlan?.fit?.status === 'overflows' ? trueTypePlan.fit.projectedReplacementAdvancePt : 0,
+      );
     }
 
     const geometry =
@@ -389,8 +398,9 @@ async function analyzeMatchedText(
       return {
         status: 'unproved',
         reasons: scan.reasons,
-        diagnostics:
-          scan.diagnostics,
+        diagnostics: trueTypePlan?.status === 'unavailable'
+          ? [...scan.diagnostics, trueTypePlan.reason]
+          : scan.diagnostics,
         nativeFit,
         fontMetadata,
       };

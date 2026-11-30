@@ -44,6 +44,9 @@ import {
   resolveExistingTextStandard14BaseFont,
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
+import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
+import type { ExistingTextSpan } from '@/core/existing-text/types';
 
 type PdfLibNs =
   Awaited<
@@ -209,7 +212,21 @@ export async function applySimpleExistingTextReplacementToDocument(
     lib,
   );
 
-  if (fontMetadata?.subtype === 'Type0') {
+  const trueTypePlan = fontMetadata?.subtype === 'TrueType'
+    ? planTrueTypeTextReplacement(
+        currentContent, input.span, input.provenance, input.intent.replacementText, fontMetadata,
+      )
+    : null;
+  if (trueTypePlan?.status === 'unavailable') {
+    throw new ExistingTextReplacementError(
+      trueTypePlan.fit?.status === 'overflows' ? 'NATIVE_REPLACEMENT_OVERFLOW' : 'NATIVE_FIT_UNMEASURABLE',
+      trueTypePlan.reason,
+    );
+  }
+  if (trueTypePlan && input.intent.styleOverride) {
+    throw new ExistingTextReplacementError('UNSUPPORTED_REPLACEMENT_TEXT', 'Native TrueType edits preserve the original font style.');
+  }
+  if (fontMetadata?.subtype === 'Type0' || fontMetadata?.subtype === 'TrueType') {
     baseFont = fontMetadata.baseFont;
   } else {
     baseFont = resolveExistingTextStandard14BaseFont(
@@ -230,15 +247,14 @@ export async function applySimpleExistingTextReplacementToDocument(
   if (!originalDecoded) {
     throw provenanceDrift('The target content stream has no verified decoded bytes.');
   }
-  assertProvenanceStillMatches(
-    originalDecoded,
-    input.provenance,
-    targetRef,
-    currentContent.streams,
-  );
+  if (!trueTypePlan) {
+    assertProvenanceStillMatches(originalDecoded, input.provenance, targetRef, currentContent.streams);
+  }
 
   let replacementOperand: Uint8Array;
-  if (fontMetadata?.subtype === 'Type0') {
+  if (trueTypePlan) {
+    replacementOperand = trueTypePlan.operand;
+  } else if (fontMetadata?.subtype === 'Type0') {
     const encResult = encodeTextForFont(
       input.intent.replacementText,
       fontMetadata,
@@ -265,7 +281,7 @@ export async function applySimpleExistingTextReplacementToDocument(
       );
   }
 
-  const fit =
+  const fit = trueTypePlan?.fit ??
     await measureExistingTextNativeFit(
       {
         baseFont,
@@ -305,15 +321,29 @@ export async function applySimpleExistingTextReplacementToDocument(
       ],
     );
   }
-  const rewrittenDecoded =
-    replaceByteRange(
-      originalDecoded,
-      input.provenance
-        .operandRange.start,
-      input.provenance
-        .operandRange.end,
-      replacementOperand,
+  const operandRange = input.provenance.operandRange;
+  let writeStart = operandRange.start;
+  let writeEnd = operandRange.end;
+  let writeBytes = replacementOperand;
+  let replacementStart = operandRange.start;
+  if (trueTypePlan?.charSpacing !== undefined) {
+    const { show, charSpacing } = trueTypePlan;
+    writeStart = show.start;
+    writeEnd = show.end;
+    const sourceShow = originalDecoded.subarray(writeStart, writeEnd);
+    const revisedShow = replaceByteRange(
+      sourceShow, operandRange.start - writeStart, operandRange.end - writeStart, replacementOperand,
     );
+    const encoder = new TextEncoder();
+    const before = encoder.encode(`\n${lib.setCharacterSpacing(charSpacing)}\n`);
+    const after = encoder.encode(`\n${lib.setCharacterSpacing(show.placement.charSpacing)}\n`);
+    writeBytes = new Uint8Array(before.length + revisedShow.length + after.length);
+    writeBytes.set(before);
+    writeBytes.set(revisedShow, before.length);
+    writeBytes.set(after, before.length + revisedShow.length);
+    replacementStart += before.length;
+  }
+  const rewrittenDecoded = replaceByteRange(originalDecoded, writeStart, writeEnd, writeBytes);
 
   const rewrittenStream =
     document.context.flateStream(
@@ -330,9 +360,6 @@ export async function applySimpleExistingTextReplacementToDocument(
     lib,
   );
 
-  const replacementStart =
-    input.provenance
-      .operandRange.start;
   const replacementEnd =
     replacementStart
     + replacementOperand.length;
@@ -375,20 +402,18 @@ export async function applySimpleExistingTextReplacementToDocument(
         byteRangesEqual(
           originalDecoded,
           0,
-          input.provenance
-            .operandRange.start,
+          writeStart,
           rewrittenDecoded,
           0,
-          replacementStart,
+          writeStart,
         ),
       suffixBytesPreserved:
         byteRangesEqual(
           originalDecoded,
-          input.provenance
-            .operandRange.end,
+          writeEnd,
           originalDecoded.length,
           rewrittenDecoded,
-          replacementEnd,
+          writeStart + writeBytes.length,
           rewrittenDecoded.length,
         ),
       contentTopology:
@@ -399,6 +424,49 @@ export async function applySimpleExistingTextReplacementToDocument(
       fit,
     },
   };
+}
+
+export function applyNativeExistingTextMoveToDocument(
+  document: PDFDocumentT,
+  lib: PdfLibNs,
+  input: { span: ExistingTextSpan; dx: number; dy: number; signal?: AbortSignal },
+): void {
+  const { span, dx, dy } = input;
+  const content = readExistingTextPageContentStreamsFromDocument(document, span.pageIndex, lib, input.signal);
+  const selection = resolveIndependentTextShow(content, span);
+  if ('reason' in selection) throw provenanceDrift(selection.reason);
+  const { show } = selection;
+  const [a, b, c, d] = show.placement.ctm;
+  const determinant = a * d - b * c;
+  const x = (d * dx - c * dy) / determinant;
+  const y = (a * dy - b * dx) / determinant;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(determinant) < 1e-12) {
+    throw provenanceDrift('The selected text has an invalid drawing transform.');
+  }
+
+  const matrix = [...show.placement.textMatrix] as typeof show.placement.textMatrix;
+  matrix[4] += x;
+  matrix[5] += y;
+  const prefix = `\n${lib.setTextMatrix(...matrix)}\n`;
+  const suffix = show.restoreLineMatrix ? `\n${lib.setTextMatrix(...show.placement.textLineMatrix)}\n` : '\n';
+  const encoder = new TextEncoder();
+  const head = encoder.encode(prefix);
+  const paint = show.stream.decodedBytes.subarray(show.start, show.end);
+  const tail = encoder.encode(suffix);
+  const moved = new Uint8Array(head.length + paint.length + tail.length);
+  moved.set(head);
+  moved.set(paint, head.length);
+  moved.set(tail, head.length + paint.length);
+
+  const page = document.getPage(span.pageIndex);
+  const located = locateContentStream(document, page, show.provenance, lib);
+  rejectSharedTopology(document, located, lib);
+  throwIfAborted(input.signal, 'move existing PDF text');
+  const rewritten = document.context.flateStream(replaceByteRange(
+    show.stream.decodedBytes, show.start, show.end, moved,
+  ));
+  copyPassiveStreamEntries(located.targetStream, rewritten);
+  installRewrittenStream(document, located, rewritten, lib);
 }
 
 function validateWriteBoundary(
