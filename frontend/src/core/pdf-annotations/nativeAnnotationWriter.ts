@@ -3066,19 +3066,22 @@ function addSubtypeFields(
         target.Q = alignment;
       }
       if (sourceDict) {
+        // The reader may infer a white fill and a text-colored border from
+        // /C alone. Write those display colors only after a real color edit.
+        const unchangedColors = sourceModel?.type === annotation.type
+          && annotation.data.borderColor === sourceModel.data.borderColor
+          && annotation.data.backgroundColor === sourceModel.data.backgroundColor;
         const sourceC = sourceDict.get(lib.PDFName.of('C'));
-        if (annotation.data.borderColor) {
+        if (!unchangedColors && annotation.data.borderColor) {
           colorField('C', annotation.data.borderColor, stroke);
         } else if (sourceC) {
           target.C = sourceC;
         }
         const sourceIc = sourceDict.get(lib.PDFName.of('IC'));
-        if (annotation.data.backgroundColor === 'transparent') {
-          // Explicitly transparent / no background: do not set target.IC
-        } else if (annotation.data.backgroundColor && fill) {
+        if (unchangedColors || !annotation.data.backgroundColor) {
+          if (sourceIc) target.IC = sourceIc;
+        } else if (annotation.data.backgroundColor !== 'transparent' && fill) {
           target.IC = colorArray(fill);
-        } else if (sourceIc) {
-          target.IC = sourceIc;
         }
       } else {
         target.C = colorArray(stroke);
