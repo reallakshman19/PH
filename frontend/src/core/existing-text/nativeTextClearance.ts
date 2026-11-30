@@ -1,0 +1,386 @@
+import { multiplyTransforms, readNumericMatrix, type PdfContentTransform, type PdfNumberOperand } from '@/core/pdf-content-stream';
+import { getExistingTextPageProgram } from './existingTextPageProgram';
+import type { IndependentTextShow } from './independentTextShow';
+import type { ExistingTextPageSpaceCandidate } from './pageSpaceTextWalker';
+import type { ExistingTextContentStreamReadResult } from './provenanceTypes';
+
+export interface PageRect {
+  left: number;
+  bottom: number;
+  right: number;
+  top: number;
+}
+
+export type FontBox = readonly [number, number, number, number];
+
+export type NativeTextClearance =
+  | { status: 'clear'; availablePt: number; requiredPt: number }
+  | { status: 'blocked'; availablePt: number; requiredPt: number; reason: string }
+  | { status: 'unproved'; reason: string };
+
+interface ClipRect extends PageRect {
+  winding: number;
+}
+
+interface Clip {
+  bounds: PageRect;
+  rectangles?: readonly ClipRect[];
+  evenOdd?: boolean;
+}
+
+interface Graphics {
+  matrix: PdfContentTransform;
+  clips: readonly Clip[];
+  bounds: PageRect;
+  width: number;
+  cap: number;
+  miter: number;
+  renderingMode: number;
+  unknownState: boolean;
+  solidFill: boolean;
+}
+
+interface Path {
+  bounds: PageRect | null;
+  rectangles: ClipRect[];
+  otherSubpaths: boolean;
+  segments: number;
+}
+
+interface Paint {
+  bounds: PageRect;
+  operatorIndex: number;
+  kind: string;
+  unknown?: boolean;
+  background?: Graphics;
+}
+
+// The proof includes a margin around conservative font and path bounds.
+const INK_MARGIN_PT = 0.1;
+const MAX_CLIP_RECTANGLES = 32;
+const fillOperators = new Set(['f', 'F', 'f*']);
+const strokeOperators = new Set(['S', 's', 'B', 'B*', 'b', 'b*']);
+const textStateOperators = new Set(['Tf', 'Tc', 'Tw', 'Tz', 'TL', 'Ts', 'Tm', 'Td', 'TD', 'T*']);
+const neutralOperators = new Set(['d', 'j', 'i', 'ri', 'G', 'RG', 'K', 'SC', 'SCN',
+  'BMC', 'BDC', 'EMC', 'MP', 'DP', 'BX', 'EX']);
+
+function emptyPath(): Path {
+  return { bounds: null, rectangles: [], otherSubpaths: false, segments: 0 };
+}
+
+function validRect(rect: PageRect) {
+  return Object.values(rect).every(Number.isFinite) && rect.left < rect.right && rect.bottom < rect.top;
+}
+
+function intersection(a: PageRect, b: PageRect): PageRect {
+  return { left: Math.max(a.left, b.left), bottom: Math.max(a.bottom, b.bottom),
+    right: Math.min(a.right, b.right), top: Math.min(a.top, b.top) };
+}
+
+function contains(a: PageRect, b: PageRect) {
+  return a.left <= b.left && a.right >= b.right && a.bottom <= b.bottom && a.top >= b.top;
+}
+
+function extend(a: PageRect | null, b: PageRect): PageRect {
+  if (!a) return b;
+  return { left: Math.min(a.left, b.left), bottom: Math.min(a.bottom, b.bottom),
+    right: Math.max(a.right, b.right), top: Math.max(a.top, b.top) };
+}
+
+function inflate(rect: PageRect, x: number, y: number): PageRect {
+  return { left: rect.left - x, bottom: rect.bottom - y, right: rect.right + x, top: rect.top + y };
+}
+
+function addPoints(path: Path, coordinates: readonly number[], [a, b, c, d, e, f]: PdfContentTransform) {
+  for (let index = 0; index < coordinates.length; index += 2) {
+    const x = a * coordinates[index] + c * coordinates[index + 1] + e;
+    const y = b * coordinates[index] + d * coordinates[index + 1] + f;
+    path.bounds = extend(path.bounds, { left: x, bottom: y, right: x, top: y });
+  }
+}
+
+function evaluateBoundary(
+  boundary: { right: number; kind: string }, origin: number, required: number,
+): NativeTextClearance {
+  const availablePt = Math.max(0, boundary.right - origin);
+  if (required > availablePt) {
+    return { status: 'blocked', availablePt, requiredPt: required,
+      reason: `${boundary.kind} limits the available space to ${availablePt.toFixed(2)} pt. The replacement needs ${required.toFixed(2)} pt including ink clearance.` };
+  }
+  return { status: 'clear', availablePt, requiredPt: required };
+}
+
+function fontInk(
+  render: PdfContentTransform, box: FontBox | undefined, origins: readonly [number, number] | null,
+): PageRect | undefined {
+  const [sx, b, c, sy, x, y] = render;
+  if (!box || !origins || sx <= 0 || sy <= 0 || b !== 0 || c !== 0) return;
+  const ink = { left: x + origins[0] + sx * box[0] / 1000, bottom: y + sy * box[1] / 1000,
+    right: x + origins[1] + sx * box[2] / 1000, top: y + sy * box[3] / 1000 };
+  return validRect(ink) ? ink : undefined;
+}
+
+// Partition a rectangular clip into cells. The winding count is constant
+// inside each cell, including when a second rectangle cuts an even-odd hole.
+function clipRightEdge(clip: Clip, band: PageRect): number | undefined {
+  const rects = clip.rectangles;
+  if (!rects) return undefined;
+  const cuts = (min: number, max: number, boundaries: number[]) =>
+    [min, ...new Set(boundaries.filter((value) => min < value && value < max)), max].sort((a, b) => a - b);
+
+  const right = clip.bounds.right;
+  if (band.left < clip.bounds.left || right <= band.left ||
+      band.bottom < clip.bounds.bottom || band.top > clip.bounds.top) return band.left;
+
+  const xs = cuts(band.left, right, rects.flatMap((rect) => [rect.left, rect.right]));
+  const ys = cuts(band.bottom, band.top, rects.flatMap((rect) => [rect.bottom, rect.top]));
+  for (let col = 1; col < xs.length; col += 1) {
+    const x = (xs[col - 1] + xs[col]) / 2;
+    const active = rects.filter((rect) => rect.left < x && x < rect.right);
+    for (let row = 1; row < ys.length; row += 1) {
+      const y = (ys[row - 1] + ys[row]) / 2;
+      const winding = active.reduce((sum, rect) =>
+        rect.bottom < y && y < rect.top ? sum + rect.winding : sum, 0);
+      if (clip.evenOdd ? winding % 2 === 0 : winding === 0) return xs[col - 1];
+    }
+  }
+  return right;
+}
+
+function boundsForText(
+  show: ExistingTextPageSpaceCandidate | undefined, fontBoxes: ReadonlyMap<string, FontBox>,
+): PageRect | undefined {
+  if (show?.placement?.renderingMode !== 0) return;
+  return fontInk(show.renderMatrix, fontBoxes.get(show.provenance.fontResourceName), show.placement.glyphOriginsPt);
+}
+
+function readPaint(
+  operations: NonNullable<ReturnType<typeof getExistingTextPageProgram>>['operations'],
+  shows: ReadonlyMap<number, ExistingTextPageSpaceCandidate>,
+  fontBoxes: ReadonlyMap<string, FontBox>,
+  pageBox: PageRect,
+  targetIndex: number,
+) {
+  let graphics: Graphics = { matrix: [1, 0, 0, 1, 0, 0], clips: [], bounds: pageBox,
+    width: 1, cap: 0, miter: 10, renderingMode: 0, unknownState: false, solidFill: true };
+  let atTarget: Graphics | undefined;
+  const stack: Graphics[] = [];
+  const paint: Paint[] = [];
+  let path = emptyPath();
+  let pendingClip: 'W' | 'W*' | undefined;
+  let pendingTextClip = false;
+
+  function mark(bounds: PageRect | undefined, index: number, kind: string, background?: Graphics) {
+    const visible = bounds ? intersection(bounds, graphics.bounds) : graphics.bounds;
+    if (validRect(visible)) paint.push({ bounds: visible, operatorIndex: index, kind, unknown: !bounds, background });
+  }
+
+  function clipPath() {
+    const bounds = path.bounds ? intersection(graphics.bounds, path.bounds) : { left: 0, bottom: 0, right: 0, top: 0 };
+    const rectangles = !path.otherSubpaths && path.rectangles.length <= MAX_CLIP_RECTANGLES ? path.rectangles : undefined;
+    graphics = { ...graphics, bounds, clips: [...graphics.clips, { bounds, rectangles, evenOdd: pendingClip === 'W*' }] };
+  }
+
+  for (const [index, operation] of operations.entries()) {
+    const { operator, operands } = operation;
+    const numbers = operands.every((value): value is PdfNumberOperand => value.kind === 'number' && Number.isFinite(value.value))
+      ? operands.map((value) => value.value) : null;
+
+    if (index === targetIndex) atTarget = graphics;
+    if (operator === 'n' || fillOperators.has(operator) || strokeOperators.has(operator)) {
+      if (path.bounds && !Object.values(path.bounds).every(Number.isFinite)) return null;
+      if (operator !== 'n' && path.bounds) {
+        let bounds = path.bounds;
+        if (strokeOperators.has(operator)) {
+          const [a, b, c, d] = graphics.matrix;
+          const simple = path.segments <= 1 || !path.otherSubpaths && path.rectangles.length === 1 && b === 0 && c === 0;
+          const factor = simple ? (graphics.cap === 2 ? Math.SQRT2 : 1) : Math.max(Math.SQRT2, graphics.miter);
+          const half = graphics.width * factor / 2;
+          bounds = inflate(bounds, graphics.width === 0 ? 0.5 : half * Math.hypot(a, c),
+            graphics.width === 0 ? 0.5 : half * Math.hypot(b, d));
+        }
+        const background = fillOperators.has(operator) && !path.otherSubpaths && path.rectangles.length === 1 &&
+          !graphics.unknownState && graphics.solidFill ? graphics : undefined;
+        mark(graphics.unknownState && strokeOperators.has(operator) ? undefined : bounds, index, 'Drawing paint', background);
+      }
+      if (pendingClip) clipPath();
+      path = emptyPath();
+      pendingClip = undefined;
+      continue;
+    }
+
+    switch (operator) {
+      case 'q':
+        stack.push(graphics);
+        break;
+      case 'Q': {
+        const saved = stack.pop();
+        if (!saved) return null;
+        graphics = saved;
+        break;
+      }
+      case 'cm': {
+        const matrix = readNumericMatrix(operands);
+        if (!matrix || !matrix.every(Number.isFinite)) return null;
+        const composed = multiplyTransforms(matrix, graphics.matrix);
+        if (!composed.every(Number.isFinite)) return null;
+        graphics = { ...graphics, matrix: composed };
+        break;
+      }
+      case 're': {
+        if (numbers?.length !== 4) return null;
+        const [x, y, width, height] = numbers;
+        const [a, b, c, d, e, f] = graphics.matrix;
+        addPoints(path, [x, y, x + width, y, x + width, y + height, x, y + height], graphics.matrix);
+        path.segments += 4;
+        if (b === 0 && c === 0) {
+          const x1 = a * x + e;
+          const x2 = a * (x + width) + e;
+          const y1 = d * y + f;
+          const y2 = d * (y + height) + f;
+          const rect = { left: Math.min(x1, x2), right: Math.max(x1, x2),
+            bottom: Math.min(y1, y2), top: Math.max(y1, y2), winding: Math.sign((x2 - x1) * (y2 - y1)) };
+          if (validRect(rect)) path.rectangles.push(rect);
+        } else path.otherSubpaths = true;
+        break;
+      }
+      case 'm':
+      case 'l':
+      case 'c':
+      case 'v':
+      case 'y':
+      case 'h': {
+        const operandCount = operator === 'h' ? 0 : operator === 'c' ? 6 : ['v', 'y'].includes(operator) ? 4 : 2;
+        if (numbers?.length !== operandCount) return null;
+        addPoints(path, numbers, graphics.matrix);
+        path.otherSubpaths = true;
+        if (operator !== 'm') path.segments += 1;
+        break;
+      }
+      case 'W':
+      case 'W*':
+        if (pendingClip || operands.length !== 0) return null;
+        pendingClip = operator;
+        break;
+      case 'gs':
+        graphics = { ...graphics, unknownState: true };
+        break;
+      case 'w':
+      case 'M':
+      case 'J':
+      case 'Tr': {
+        if (numbers?.length !== 1 || numbers[0] < 0) return null;
+        const key = { w: 'width', M: 'miter', J: 'cap', Tr: 'renderingMode' }[operator];
+        graphics = { ...graphics, [key]: numbers[0] };
+        break;
+      }
+      case 'g':
+      case 'rg':
+      case 'k':
+        graphics = { ...graphics, solidFill: true };
+        break;
+      case 'cs':
+      case 'CS':
+      case 'sc':
+      case 'scn':
+        graphics = { ...graphics, solidFill: false };
+        break;
+      case 'BT':
+        pendingTextClip = false;
+        break;
+      case 'ET':
+        if (pendingTextClip) graphics = { ...graphics, clips: [...graphics.clips, { bounds: graphics.bounds }] };
+        break;
+      case 'Tj':
+      case 'TJ':
+      case "'":
+      case '"': {
+        const show = shows.get(index);
+        // An adjustment-only array advances the cursor without painting.
+        const items = operands[0]?.kind === 'array' ? operands[0].items : operands;
+        if (items.every((value) => value.kind === 'number' ||
+            (value.kind === 'literal-string' || value.kind === 'hex-string') && value.bytes.length === 0)) break;
+        if (graphics.renderingMode >= 4 || graphics.unknownState) pendingTextClip = true;
+        if (index !== targetIndex && ![3, 7].includes(graphics.renderingMode)) {
+          mark(boundsForText(show, fontBoxes), index, 'Nearby text');
+        }
+        break;
+      }
+      default:
+        if (!textStateOperators.has(operator) && !neutralOperators.has(operator)) {
+          mark(undefined, index, `PDF operator ${operator}`);
+        }
+        break;
+    }
+  }
+  if (!atTarget || stack.length !== 0 || pendingClip) return null;
+  return { atTarget, paint };
+}
+
+export function proveNativeTextClearance(input: {
+  content: ExistingTextContentStreamReadResult;
+  target: IndependentTextShow;
+  replacementOriginsPt: [number, number];
+  replacementAdvancePt: number;
+  pageBox: PageRect;
+  annotations: readonly PageRect[];
+  fontBoxes: ReadonlyMap<string, FontBox>;
+}): NativeTextClearance {
+  const { content, target, fontBoxes, pageBox } = input;
+  const originX = target.renderMatrix[4];
+  const ink = fontInk(target.renderMatrix, fontBoxes.get(target.provenance.fontResourceName), input.replacementOriginsPt);
+  const program = getExistingTextPageProgram(content);
+  if (!ink || target.placement.renderingMode !== 0 || !program || !validRect(pageBox)) {
+    return { status: 'unproved', reason: 'The font ink bounds or graphics state could not be verified for this expansion.' };
+  }
+
+  const band = inflate(ink, INK_MARGIN_PT, INK_MARGIN_PT);
+  band.right = Math.max(band.right, originX + input.replacementAdvancePt);
+  const requiredPt = band.right - originX;
+  const shows = new Map<number, ExistingTextPageSpaceCandidate>();
+  for (const show of program.shows) {
+    if (show.placement) shows.set(show.placement.operationIndex, show);
+  }
+
+  const geometry = readPaint(program.operations, shows, fontBoxes, pageBox, target.placement.operationIndex);
+  if (!geometry || geometry.atTarget.unknownState) {
+    return { status: 'unproved', reason: 'The selected PDF graphics state could not be verified for this expansion.' };
+  }
+
+  const { paint, atTarget } = geometry;
+  let boundary = { right: pageBox.right, kind: 'The page boundary' };
+  if (!contains({ ...pageBox, right: Math.max(pageBox.right, band.right) }, band)) {
+    boundary.right = band.left;
+  }
+  for (const clip of atTarget.clips) {
+    const right = clipRightEdge(clip, band);
+    if (right === undefined) {
+      return { status: 'unproved', reason: 'The clip around the selected text could not be measured for expansion.' };
+    }
+    if (right < boundary.right) boundary = { right, kind: 'The text clip boundary' };
+  }
+  if (band.right > boundary.right) return evaluateBoundary(boundary, originX, requiredPt);
+
+  const protectedMarks: Paint[] = [
+    ...paint,
+    ...input.annotations.map((bounds) => ({ bounds, operatorIndex: Infinity, kind: 'A page annotation' })),
+  ];
+  for (const mark of protectedMarks) {
+    const box = mark.bounds;
+    if (box.right <= band.left || box.bottom >= band.top || box.top <= band.bottom || box.left >= boundary.right) continue;
+    if (mark.background && mark.operatorIndex < target.placement.operationIndex &&
+        box.left <= band.left && box.bottom <= band.bottom && box.top >= band.top) {
+      const backgroundEdge = Math.min(box.right, ...mark.background.clips.map((clip) => clipRightEdge(clip, band) ?? -Infinity));
+      if (backgroundEdge > band.left) {
+        if (backgroundEdge < boundary.right) boundary = { right: backgroundEdge, kind: 'The background edge' };
+        continue;
+      }
+    }
+    if (mark.unknown && box.left < band.right) {
+      return { status: 'unproved', reason: `${mark.kind} in the replacement area could not be bounded.` };
+    }
+    boundary = { right: box.left, kind: mark.kind };
+  }
+
+  return evaluateBoundary(boundary, originX, requiredPt);
+}

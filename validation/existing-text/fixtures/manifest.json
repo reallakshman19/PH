@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "baselineCommit": "e4a1fdb2bb3ebfeea35abf9b4aa6fdfd4ceb0d28",
+  "target": {
+    "pageIndex": 1,
+    "streamIndex": 7,
+    "streamCount": 8,
+    "baselinePt": [60, 600],
+    "fontSizePt": 11,
+    "sourceText": "TAG.",
+    "replacementText": "TAGS.",
+    "pageCount": 2
+  },
+  "positionTolerancePt": 0.05,
+  "resolutionsDpi": [144, 288],
+  "cases": [
+    {
+      "id": "TXT-01",
+      "outcome": "accept",
+      "input": {
+        "file": "clear-input.pdf",
+        "sha256": "cc97d7a121fa82f3c86a9459982f379526ddfc6bd4a7bbca54ead06e87de9ca4"
+      },
+      "reference": {
+        "file": "clear-reference.pdf",
+        "sha256": "84c8f2fa8953a0bf8bd29525f94d523bd76d23a15fcb4bb414862e01f6fdd52a"
+      },
+      "protectedRectsPt": [[145, 598, 155, 611], [45, 595.5, 278, 596.5], [45, 613.5, 278, 614.5]]
+    },
+    {
+      "id": "TXT-02",
+      "outcome": "refuse",
+      "input": {
+        "file": "obstructed-input.pdf",
+        "sha256": "bd500d85412ec550a2dfdab23535965d09da512d3bd4f600223efbd0730d4c7b"
+      },
+      "reference": {
+        "file": "obstructed-input.pdf",
+        "sha256": "bd500d85412ec550a2dfdab23535965d09da512d3bd4f600223efbd0730d4c7b"
+      },
+      "counterfactual": {
+        "file": "obstructed-reference.pdf",
+        "sha256": "a814fcbc5e84b5a1ea40780a13f72aa3a8200dd3a3b0178098358dac5f2d6a68"
+      },
+      "protectedRectsPt": [[86.5, 598, 96.5, 611], [45, 595.5, 278, 596.5], [45, 613.5, 278, 614.5]]
+    }
+  ]
+}

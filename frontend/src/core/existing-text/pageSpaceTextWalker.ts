@@ -52,6 +52,7 @@ export interface ExistingTextShowPlacement {
   advancePt: number | null;
   textSpaceAdvance: number | null;
   horizontalFontSize: number;
+  glyphOriginsPt: [number, number] | null;
 }
 
 interface GraphicsTextState {
@@ -251,13 +252,15 @@ export function walkExistingTextPageSpaceShows(
 
   function decodePieces(
     pieces: readonly ShowPiece[],
-  ): { text: string; advance: number | null } | null {
+  ): { text: string; advance: number | null; firstOrigin: number; lastOrigin: number } | null {
     const fontName = state.fontResourceName;
     const fontSize = state.fontSize;
     if (!fontName || fontSize === null) return null;
     const decoder = decoderFor(fontName);
     let text = '';
     let advance: number | null = 0;
+    let firstOrigin = Infinity;
+    let lastOrigin = -Infinity;
     for (const piece of pieces) {
       if (piece.kind === 'adjust') {
         if (advance !== null) {
@@ -275,6 +278,8 @@ export function walkExistingTextPageSpaceShows(
             advance = null;
             continue;
           }
+          firstOrigin = Math.min(firstOrigin, advance);
+          lastOrigin = Math.max(lastOrigin, advance);
           const wordSpace = decoder.codeBytes === 1 && code === 0x20 ? state.wordSpacing : 0;
           advance += (width * fontSize + state.charSpacing + wordSpace) * state.horizontalScale;
         }
@@ -285,7 +290,7 @@ export function walkExistingTextPageSpaceShows(
         advance = null;
       }
     }
-    return { text, advance };
+    return { text, advance, firstOrigin, lastOrigin };
   }
 
   function advanceAfterShow(pieces: readonly ShowPiece[] | null): void {
@@ -344,6 +349,10 @@ export function walkExistingTextPageSpaceShows(
           advancePt: decoded.advance === null ? null : decoded.advance * Math.hypot(pageMatrix[0], pageMatrix[1]),
           textSpaceAdvance: decoded.advance,
           horizontalFontSize: fontSize * state.horizontalScale,
+          glyphOriginsPt: decoded.advance === null ? null : [
+            (decoded.firstOrigin - leadingAdjust) * Math.hypot(pageMatrix[0], pageMatrix[1]),
+            (decoded.lastOrigin - leadingAdjust) * Math.hypot(pageMatrix[0], pageMatrix[1]),
+          ],
         }
       : undefined;
     const first = strings[0].operand;

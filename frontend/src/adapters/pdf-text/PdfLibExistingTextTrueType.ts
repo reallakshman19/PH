@@ -1,5 +1,6 @@
 import { decodeExistingTextString } from '@/core/existing-text/fontDecoding';
 import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
+import { proveNativeTextClearance, type FontBox, type NativeTextClearance, type PageRect } from '@/core/existing-text/nativeTextClearance';
 import {
   EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT,
   type ExistingTextNativeFitDiagnostic,
@@ -10,9 +11,13 @@ import type {
 } from '@/core/existing-text/provenanceTypes';
 import type { ExistingTextSpan } from '@/core/existing-text/types';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
+import type { pdfLib } from '@/core/pdf/lazyPdfLib';
+import { extractAllPageFonts } from './PdfLibFontExtractor';
 
 type TextShow = Extract<ReturnType<typeof resolveIndependentTextShow>, { show: unknown }>['show'];
 type Selection = ReturnType<typeof resolveIndependentTextShow>;
+type PdfLibNamespace = Awaited<ReturnType<typeof pdfLib>>;
+type PdfPage = import('pdf-lib').PDFPage;
 const sourceByPage = new WeakMap<ExistingTextContentStreamReadResult, { spanKey: string; selection: Selection }>();
 
 type TrueTypePlan =
@@ -23,7 +28,7 @@ type TrueTypePlan =
       operand: Uint8Array;
       charSpacing?: number;
     }
-  | { status: 'unavailable'; reason: string; fit?: ExistingTextNativeFitDiagnostic };
+  | { status: 'unavailable'; reason: string; fit?: ExistingTextNativeFitDiagnostic; blockedByGeometry?: true };
 
 // Keep small edits within the original advance. Both limits must pass so a
 // longer draft cannot crowd glyphs together or turn this into arbitrary reflow.
@@ -36,6 +41,8 @@ export function planTrueTypeTextReplacement(
   provenance: ExistingTextSimpleTextOperator,
   replacementText: string,
   font: PdfFontMetadata,
+  page: PdfPage,
+  lib: PdfLibNamespace,
 ): TrueTypePlan {
   // The worker reuses the read-only page object across drafts. The writer
   // supplies a separately decoded page, so it must establish its own match.
@@ -116,10 +123,14 @@ export function planTrueTypeTextReplacement(
       : advance,
   0);
   const sourceTextAdvance = sourceAdvance - exteriorAdjustment;
-  const replacementAdvance = encoded.reduce((advance, code) =>
-    advance + (decoder.widths.get(code) ?? 0) * span.horizontalScalePt +
-      (placement.charSpacing + (code === 0x20 ? placement.wordSpacing : 0)) * placement.advanceScale,
-  0);
+  const replacementOrigins: [number, number] = [0, 0];
+  let replacementAdvance = 0;
+  for (const code of encoded) {
+    replacementOrigins[0] = Math.min(replacementOrigins[0], replacementAdvance);
+    replacementOrigins[1] = Math.max(replacementOrigins[1], replacementAdvance);
+    replacementAdvance += (decoder.widths.get(code) ?? 0) * span.horizontalScalePt +
+      (placement.charSpacing + (code === 0x20 ? placement.wordSpacing : 0)) * placement.advanceScale;
+  }
   const allowedAdvance = Math.min(sourceTextAdvance, span.advanceWidthPt);
   if (!Number.isFinite(allowedAdvance) || allowedAdvance <= 0 ||
       !Number.isFinite(replacementAdvance) || replacementAdvance < 0) {
@@ -128,11 +139,15 @@ export function planTrueTypeTextReplacement(
 
   const overflow = Math.max(0, replacementAdvance - allowedAdvance);
   const trackingReduction = overflow > 0 && encoded.length > 1 ? overflow / (encoded.length - 1) : 0;
-  const fits = overflow <= 1e-7 || (trackingReduction > 0 &&
+  const geometry = overflow > 1e-7 && font.descriptor?.fontBBox
+    ? proveEmbeddedFontExpansion(page, lib, content, show, replacementOrigins, replacementAdvance)
+    : undefined;
+  const tightenedFit = trackingReduction > 0 &&
     allowedAdvance / replacementAdvance >= MINIMUM_ADVANCE_RATIO &&
     trackingReduction <= span.horizontalScalePt * MAX_TRACKING_REDUCTION_EM &&
     placement.charSpacing - trackingReduction / placement.advanceScale >=
-      -span.horizontalScalePt * MAX_TRACKING_REDUCTION_EM / placement.advanceScale);
+      -span.horizontalScalePt * MAX_TRACKING_REDUCTION_EM / placement.advanceScale;
+  const fits = overflow <= 1e-7 || geometry?.status === 'clear' || tightenedFit;
   const measured = {
     ...fitBase,
     measuredSourceWidthPt: sourceTextAdvance,
@@ -142,23 +157,71 @@ export function planTrueTypeTextReplacement(
   if (!fits) {
     return {
       status: 'unavailable',
-      reason: 'The replacement needs more width than the selected text can provide.',
+      reason: geometry?.reason ?? 'The replacement needs more width than the selected text can provide.',
+      ...(geometry?.status === 'blocked' ? { blockedByGeometry: true } : {}),
       fit: { ...measured, status: 'overflows', projectedReplacementAdvancePt: replacementAdvance, overflowPt: overflow },
     };
   }
 
   const hex = encoded.map((code) => code.toString(16).padStart(2, '0')).join('');
+  const reduceSpacing = geometry?.status !== 'clear' && tightenedFit;
   return {
     status: 'ready',
     show,
     operand: new TextEncoder().encode(`<${hex}>`),
-    charSpacing: trackingReduction > 0 ? placement.charSpacing - trackingReduction / placement.advanceScale : undefined,
+    charSpacing: reduceSpacing ? placement.charSpacing - trackingReduction / placement.advanceScale : undefined,
     fit: {
       ...measured,
       status: 'fits',
-      projectedReplacementAdvancePt: trackingReduction > 0 ? allowedAdvance : replacementAdvance,
+      projectedReplacementAdvancePt: reduceSpacing ? allowedAdvance : replacementAdvance,
       overflowPt: 0,
-      ...(trackingReduction > 0 ? { letterSpacingReductionPt: trackingReduction } : {}),
+      ...(reduceSpacing ? { letterSpacingReductionPt: trackingReduction } : {}),
     },
   };
+}
+
+function proveEmbeddedFontExpansion(
+  page: PdfPage,
+  lib: PdfLibNamespace,
+  content: ExistingTextContentStreamReadResult,
+  show: TextShow,
+  origins: [number, number],
+  advance: number,
+): NativeTextClearance {
+  const userUnit = page.node.lookup(lib.PDFName.of('UserUnit'));
+  if (userUnit !== undefined && (!(userUnit instanceof lib.PDFNumber) || userUnit.asNumber() !== 1)) {
+    return { status: 'unproved', reason: 'The PDF page uses a unit scale that could not be verified for this edit.' };
+  }
+  const media = page.getMediaBox();
+  const crop = page.getCropBox();
+  const pageBox = { left: Math.max(media.x, crop.x), bottom: Math.max(media.y, crop.y),
+    right: Math.min(media.x + media.width, crop.x + crop.width),
+    top: Math.min(media.y + media.height, crop.y + crop.height) };
+
+  const annotations: PageRect[] = [];
+  const entries = page.node.Annots();
+  for (let index = 0; entries && index < entries.size(); index += 1) {
+    const entry = entries.lookup(index);
+    const bounds = entry instanceof lib.PDFDict ? entry.lookup(lib.PDFName.of('Rect')) : null;
+    if (!(bounds instanceof lib.PDFArray) || bounds.size() !== 4) {
+      return { status: 'unproved', reason: 'A page annotation has no verified bounds.' };
+    }
+    const parts = Array.from({ length: 4 }, (_, index) => {
+      const part = bounds.lookup(index);
+      return part instanceof lib.PDFNumber ? part.asNumber() : NaN;
+    });
+    if (!parts.every(Number.isFinite)) {
+      return { status: 'unproved', reason: 'A page annotation has no verified bounds.' };
+    }
+    const [x1, y1, x2, y2] = parts;
+    annotations.push({ left: Math.min(x1, x2), bottom: Math.min(y1, y2), right: Math.max(x1, x2), top: Math.max(y1, y2) });
+  }
+
+  const fontBoxes = new Map<string, FontBox>();
+  for (const [name, metadata] of extractAllPageFonts(page, lib)) {
+    if (metadata.descriptor?.fontBBox) fontBoxes.set(name, metadata.descriptor.fontBBox);
+  }
+  return proveNativeTextClearance({
+    content, target: show, replacementOriginsPt: origins, replacementAdvancePt: advance, pageBox, annotations, fontBoxes,
+  });
 }

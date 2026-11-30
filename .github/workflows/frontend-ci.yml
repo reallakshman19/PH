@@ -5,11 +5,13 @@ on:
     branches: ['main']
     paths:
       - 'frontend/**'
+      - 'validation/existing-text/**'
       - '.github/workflows/frontend-ci.yml'
   push:
     branches: ['main']
     paths:
       - 'frontend/**'
+      - 'validation/existing-text/**'
       - '.github/workflows/frontend-ci.yml'
   workflow_dispatch:
 
@@ -110,8 +112,22 @@ jobs:
         working-directory: frontend
         run: pnpm exec playwright install --with-deps chromium
 
+      - name: Set up Python for independent PDF validation
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate existing-text fixtures and verifier fault controls
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
+          python3 -m pip install -r validation/existing-text/requirements.txt
+          python3 validation/existing-text/verify.py > frontend/existing-text-verifier.json
+
       - name: Run Playwright end-to-end tests
         working-directory: frontend
+        env:
+          PDF_HUB_VERIFY_EXISTING_TEXT: '1'
         run: pnpm exec playwright test
 
       - name: Upload Playwright report
@@ -119,5 +135,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
-          path: frontend/playwright-report/
+          path: |
+            frontend/playwright-report/
+            frontend/existing-text-verifier.json
           if-no-files-found: warn
