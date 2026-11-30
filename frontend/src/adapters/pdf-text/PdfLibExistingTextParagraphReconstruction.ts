@@ -14,6 +14,7 @@ import {
   standardFontForBaseFont,
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { applyNativeExistingTextLinesToDocument } from './PdfLibExistingTextReplacement';
 
 type PdfLibDocument = import('pdf-lib').PDFDocument;
 type PdfLibNamespace = Awaited<ReturnType<typeof pdfLib>>;
@@ -27,6 +28,10 @@ export async function applyExistingTextParagraphReplacementToDocument(
     input.signal,
     'apply existing-text paragraph replacement',
   );
+
+  if (input.intent.layoutMode === 'preserve-source-lines') {
+    return applyParagraphAtOriginalBaselines(document, lib, input);
+  }
 
   const page = document.getPage(input.paragraph.pageIndex);
   const firstSpan = input.paragraph.lines[0]?.span;
@@ -167,6 +172,51 @@ export async function applyExistingTextParagraphReplacementToDocument(
     replacementText: input.intent.replacementText,
     boundsPt: unionBounds,
     mutationStrategy: 'reconstructed-block',
+  };
+}
+
+async function applyParagraphAtOriginalBaselines(
+  document: PdfLibDocument,
+  lib: PdfLibNamespace,
+  input: ExistingTextParagraphReplacementMutationInput,
+): Promise<ExistingTextParagraphReplacementMutationResult> {
+  const { paragraph, intent } = input;
+  if (paragraph.revisionId !== input.currentRevisionId || intent.paragraphId !== paragraph.paragraphId ||
+      intent.pageIndex !== paragraph.pageIndex || intent.originalText !== paragraph.fullText ||
+      paragraph.lines.some(({ span, text }) =>
+        span.revisionId !== paragraph.revisionId || span.pageIndex !== paragraph.pageIndex ||
+        span.pageId !== paragraph.pageId || span.text !== text)) {
+    throw new Error('The paragraph no longer matches the selected page and revision.');
+  }
+
+  if (intent.styleOverride || intent.reflowOptions) {
+    throw new Error('This paragraph edit preserves the source font, spacing and line positions.');
+  }
+  const sourceLines = intent.replacementText.split(/\r\n?|\n/u);
+  if (sourceLines.length !== paragraph.lines.length) {
+    throw new Error(`Keep ${paragraph.lines.length} original line entries. Leave an entry blank to clear its text.`);
+  }
+
+  const edits = paragraph.lines.flatMap(({ span, text }, index) =>
+    sourceLines[index] === text ? [] : [{ span, replacementText: sourceLines[index] }],
+  );
+  if (edits.length === 0) throw new Error('The paragraph already matches the PDF.');
+
+  await applyNativeExistingTextLinesToDocument(document, lib, {
+    edits,
+    currentRevisionId: input.currentRevisionId,
+    pageIndex: paragraph.pageIndex,
+    signal: input.signal,
+  });
+  return {
+    paragraphId: paragraph.paragraphId,
+    pageIndex: paragraph.pageIndex,
+    originalLineCount: paragraph.lines.length,
+    reflowedLineCount: sourceLines.filter((line) => line.trim().length > 0).length,
+    originalText: paragraph.fullText,
+    replacementText: intent.replacementText,
+    boundsPt: paragraph.boundsPt,
+    mutationStrategy: 'in-place-lines',
   };
 }
 

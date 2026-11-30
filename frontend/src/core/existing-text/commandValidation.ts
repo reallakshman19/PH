@@ -55,6 +55,9 @@ export function validateReplaceExistingParagraphCommandPayload(value: unknown): 
     if (typeof intent.replacementText !== 'string') {
       errors.push('payload.intent.replacementText must be a string.');
     }
+    if (intent.layoutMode !== undefined && intent.layoutMode !== 'preserve-source-lines') {
+      errors.push('payload.intent.layoutMode must be preserve-source-lines when provided.');
+    }
   }
 
   return errors;

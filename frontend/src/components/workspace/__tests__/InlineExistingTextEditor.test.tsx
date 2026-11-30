@@ -5,6 +5,7 @@ import { checkExistingTextCapability } from '@/adapters/pdf-text/existingTextAna
 import type { ExistingTextUiCapability } from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
 import { commandBus } from '@/core/commands/bus';
 import type { CommandResult } from '@/core/commands/types';
+import { createExistingTextEditIntent } from '@/core/existing-text/model';
 
 vi.mock('@/adapters/pdf-text/existingTextAnalysisClient', () => ({
   checkExistingTextCapability: vi.fn(),
@@ -226,6 +227,7 @@ describe('InlineExistingTextEditor', () => {
     fireEvent.change(input, { target: { value: 'Second draft' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(await screen.findByTitle('New draft result')).toBeInTheDocument();
+    expect(screen.getByText('New draft result')).toBeVisible();
     expect(oldSignal?.aborted).toBe(true);
     await act(async () => finishOldCheck({ status: 'unavailable', reasons: ['Stale draft result'] }));
 
@@ -351,39 +353,40 @@ describe('InlineExistingTextEditor', () => {
     const toggleBtn = screen.getByTestId('inline-paragraph-mode-toggle');
     expect(toggleBtn).toBeInTheDocument();
 
-    // Toggle paragraph mode
     fireEvent.click(toggleBtn);
 
-    // Textarea should now be present
     const textarea = screen.getByTestId('inline-existing-text-textarea') as HTMLTextAreaElement;
-    expect(textarea).toBeInTheDocument();
+    expect(textarea.value).toBe('Original Text');
 
-    // Change text in paragraph mode
-    fireEvent.change(textarea, { target: { value: 'Multi line\nreflowed text' } });
+    fireEvent.change(textarea, { target: { value: 'An extra\nline' } });
+    expect(screen.getByTestId('inline-commit-button')).toBeDisabled();
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+    expect(commandBus.execute).not.toHaveBeenCalled();
 
-    // Live reflow badge should be visible
-    await waitFor(() => {
-      expect(screen.getByText(/Paragraph reflow/)).toBeInTheDocument();
-    });
-
-    // Press Ctrl+Enter to commit
+    fireEvent.change(textarea, { target: { value: 'Revised Text' } });
     fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
 
     await waitFor(() => {
       expect(commandBus.execute).toHaveBeenCalledTimes(1);
       const callArg = vi.mocked(commandBus.execute).mock.calls[0][0];
       expect(callArg.command.type).toBe('REPLACE_EXISTING_PARAGRAPH');
+      if (callArg.command.type === 'REPLACE_EXISTING_PARAGRAPH') {
+        expect(callArg.command.payload.intent).toMatchObject({
+          replacementText: 'Revised Text',
+          layoutMode: 'preserve-source-lines',
+        });
+      }
       expect(mockOnCommitSuccess).toHaveBeenCalledTimes(1);
       expect(mockAddToast).toHaveBeenCalledWith(
         expect.objectContaining({
           type: 'success',
-          title: 'Paragraph reflowed and replaced',
+          title: 'Paragraph updated in place',
         }),
       );
     });
   });
 
-  it('detects table cell, displays cell indicator, and dispatches EDIT_TABLE_CELL_TEXT', async () => {
+  it('uses proven existing-text replacement when a span is also detected as a table cell', async () => {
     const { PdfRendererAdapter } = await import('@/adapters/pdf-renderer/PdfRendererAdapter');
     vi.mocked(PdfRendererAdapter.getPageExistingTextSourceItems).mockResolvedValueOnce([
       {
@@ -428,12 +431,18 @@ describe('InlineExistingTextEditor', () => {
       },
     ]);
 
+    vi.mocked(checkExistingTextCapability).mockImplementationOnce(async ({ span, replacementText }) => ({
+      status: 'native',
+      intent: createExistingTextEditIntent(span, replacementText),
+      provenance: { operator: 'Tj' },
+      nativeFit: { status: 'fits', projectedReplacementAdvancePt: 45 },
+    } as ExistingTextUiCapability));
     vi.mocked(commandBus.execute).mockResolvedValueOnce({
       success: true,
       message: 'Table cell updated',
       nextWorkingBytes: new Uint8Array([1, 2, 3]),
       commandId: 'cmd-cell-1',
-      commandType: 'EDIT_TABLE_CELL_TEXT',
+      commandType: 'REPLACE_EXISTING_TEXT',
     } as never);
 
     await act(async () => {
@@ -460,9 +469,9 @@ describe('InlineExistingTextEditor', () => {
     await waitFor(() => {
       expect(commandBus.execute).toHaveBeenCalledTimes(1);
       const callArg = vi.mocked(commandBus.execute).mock.calls[0][0];
-      expect(callArg.command.type).toBe('EDIT_TABLE_CELL_TEXT');
-      if (callArg.command.type === 'EDIT_TABLE_CELL_TEXT') {
-        expect(callArg.command.payload.replacementText).toBe('$120.00');
+      expect(callArg.command.type).toBe('REPLACE_EXISTING_TEXT');
+      if (callArg.command.type === 'REPLACE_EXISTING_TEXT') {
+        expect(callArg.command.payload.intent.replacementText).toBe('$120.00');
       }
       expect(mockOnCommitSuccess).toHaveBeenCalledTimes(1);
     });

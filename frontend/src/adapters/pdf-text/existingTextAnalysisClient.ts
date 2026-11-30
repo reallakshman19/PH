@@ -3,9 +3,10 @@ import {
   raceWithAbort,
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
-import type {
-  ExistingTextUiCapability,
-  ExistingTextUiEvaluationInput,
+import {
+  evaluateExistingTextUiCapability,
+  type ExistingTextUiCapability,
+  type ExistingTextUiEvaluationInput,
 } from './PdfLibExistingTextUiEvaluation';
 import type {
   ExistingTextAnalysisRequest,
@@ -29,6 +30,9 @@ interface AnalysisSession {
 const OPERATION = 'check existing PDF text';
 const IDLE_WORKER_MS = 30_000;
 let currentSession: AnalysisSession | undefined;
+const unavailableWorkerRevisions = new WeakMap<Uint8Array, string>();
+
+class AnalysisWorkerTransportError extends Error {}
 
 function closeSession(session: AnalysisSession, reason?: Error): void {
   clearTimeout(session.idleTimer);
@@ -47,7 +51,12 @@ function scheduleIdleClose(session: AnalysisSession): void {
 }
 
 function openSession(pdfBytes: Uint8Array, revisionId: string): AnalysisSession {
-  const worker = new Worker(new URL('./existingTextAnalysisWorker.ts', import.meta.url), { type: 'module' });
+  let worker: Worker;
+  try {
+    worker = new Worker(new URL('./existingTextAnalysisWorker.ts', import.meta.url), { type: 'module' });
+  } catch (error) {
+    throw new AnalysisWorkerTransportError('Could not start the PDF text worker.', { cause: error });
+  }
   const session: AnalysisSession = { worker, pdfBytes, revisionId, pending: new Map(), sequence: 0 };
   worker.onmessage = (event: MessageEvent<ExistingTextAnalysisResponse>) => {
     const response = event.data;
@@ -58,21 +67,35 @@ function openSession(pdfBytes: Uint8Array, revisionId: string): AnalysisSession 
     else check.resolve(response.capability);
     scheduleIdleClose(session);
   };
-  worker.onerror = (event) => closeSession(session, new Error(event.message || 'PDF text analysis failed.'));
-  worker.onmessageerror = () => closeSession(session, new Error('The PDF text analysis result could not be read.'));
+  worker.onerror = (event) => {
+    event.preventDefault();
+    closeSession(session, new AnalysisWorkerTransportError(event.message || 'Could not load the PDF text worker.'));
+  };
+  worker.onmessageerror = () => closeSession(session, new AnalysisWorkerTransportError('Could not read the PDF text worker response.'));
   return session;
 }
 
 export async function checkExistingTextCapability(
   input: ExistingTextUiEvaluationInput,
 ): Promise<ExistingTextUiCapability> {
-  const { pdfBytes, signal, ...job } = input;
+  const { pdfBytes, signal, currentRevisionId } = input;
   throwIfAborted(signal, OPERATION);
-  if (typeof Worker === 'undefined') {
-    const { evaluateExistingTextUiCapability } = await import('./PdfLibExistingTextUiEvaluation');
-    return evaluateExistingTextUiCapability(input);
+  if (typeof Worker !== 'undefined' && unavailableWorkerRevisions.get(pdfBytes) !== currentRevisionId) {
+    try {
+      return await checkInWorker(input);
+    } catch (error) {
+      if (!(error instanceof AnalysisWorkerTransportError)) throw error;
+      throwIfAborted(signal, OPERATION);
+      unavailableWorkerRevisions.set(pdfBytes, currentRevisionId);
+    }
   }
+  // The already-loaded application can verify the same source when a
+  // deployment race or browser policy prevents the worker from loading.
+  return evaluateExistingTextUiCapability(input);
+}
 
+async function checkInWorker(input: ExistingTextUiEvaluationInput): Promise<ExistingTextUiCapability> {
+  const { pdfBytes, signal, ...job } = input;
   if (currentSession?.pdfBytes !== pdfBytes || currentSession.revisionId !== input.currentRevisionId) {
     if (currentSession) closeSession(currentSession, new OperationCancelledError(OPERATION));
     currentSession = openSession(pdfBytes, input.currentRevisionId);
@@ -89,7 +112,7 @@ export async function checkExistingTextCapability(
     try {
       session.worker.postMessage(request);
     } catch (error) {
-      closeSession(session, error instanceof Error ? error : new Error(String(error)));
+      closeSession(session, new AnalysisWorkerTransportError('Could not send the PDF to the text worker.', { cause: error }));
     }
   });
 
