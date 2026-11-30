@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { ExistingTextFrameOverlay } from './ExistingTextFrameOverlay';
 import { commandBus } from '@/core/commands/bus';
+import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 
 vi.mock('@/core/commands/bus', () => ({
   commandBus: {
@@ -11,7 +12,14 @@ vi.mock('@/core/commands/bus', () => ({
 
 vi.mock('@/adapters/pdf-renderer/PdfRendererAdapter', () => ({
   PdfRendererAdapter: {
-    acquireDocument: vi.fn().mockRejectedValue(new Error('Mock: use fallback frame')),
+    acquireDocument: vi.fn().mockResolvedValue({
+      doc: { getPage: vi.fn().mockResolvedValue({
+        cleanup: vi.fn(),
+        getViewport: () => ({ transform: [1, 0, 0, -1, 0, 1000] }),
+      }) },
+      release: vi.fn(),
+    }),
+    getPageExistingTextSourceItems: vi.fn(),
   },
 }));
 
@@ -41,6 +49,18 @@ describe('ExistingTextFrameOverlay', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(PdfRendererAdapter.getPageExistingTextSourceItems).mockResolvedValue(
+      [2, 3, 4, 5, 6, 7].map((row) => ({
+        sourceIndex: row - 1,
+        text: `Drawing note ${row}`,
+        direction: 'ltr',
+        transform: [16, 0, 0, 16, 100, 880 - 16 * row],
+        width: 250,
+        height: 16,
+        fontName: 'DrawingFont',
+        hasEol: true,
+      })),
+    );
   });
 
   it('renders frame overlay with dashed boundary and 8 control handles', () => {
@@ -61,6 +81,7 @@ describe('ExistingTextFrameOverlay', () => {
     expect(screen.getByTestId('frame-handle-e')).toBeInTheDocument();
     expect(screen.getByTestId('frame-handle-se')).toBeInTheDocument();
     expect(screen.getByTestId('frame-handle-s')).toBeInTheDocument();
+    expect(screen.getByTestId('frame-handle-s')).toHaveClass('pointer-events-none');
     expect(screen.getByTestId('frame-handle-sw')).toBeInTheDocument();
     expect(screen.getByTestId('frame-handle-w')).toBeInTheDocument();
   });
@@ -83,8 +104,8 @@ describe('ExistingTextFrameOverlay', () => {
     expect(onDeselect).toHaveBeenCalledTimes(1);
   });
 
-  it('initiates move drag gesture and dispatches MOVE_EXISTING_TEXT_BLOCK command on release', async () => {
-    render(<ExistingTextFrameOverlay {...defaultProps} />);
+  it('dispatches only the selected row even when adjacent lines form a paragraph', async () => {
+    await act(async () => { render(<ExistingTextFrameOverlay {...defaultProps} />); });
 
     const body = screen.getByTestId('frame-drag-body');
     fireEvent.pointerDown(body, { clientX: 100, clientY: 200 });
@@ -95,7 +116,7 @@ describe('ExistingTextFrameOverlay', () => {
     expect(screen.getByTestId('frame-guidelines')).toBeInTheDocument();
     expect(screen.getByTestId('frame-ghost-preview')).toBeInTheDocument();
 
-    fireEvent.pointerUp(window, { clientX: 150, clientY: 240 });
+    fireEvent.pointerUp(window, { clientX: 155, clientY: 245 });
 
     expect(commandBus.execute).toHaveBeenCalled();
     const { command } = vi.mocked(commandBus.execute).mock.calls[0][0];
@@ -103,11 +124,14 @@ describe('ExistingTextFrameOverlay', () => {
     if (command.type !== 'MOVE_EXISTING_TEXT_BLOCK') return;
     expect(command.payload.sourcePageIndex).toBe(0);
     expect(command.payload.sourcePageId).toBe('page-1');
-    expect(command.payload.intent.targetPosition).toBeDefined();
+    expect(command.payload.intent.sourceSpan?.sourceIndex).toBe(5);
+    expect(command.payload.intent.frame.text).toBe('Drawing note 6');
+    expect(command.payload.intent.frame.spanIds).toEqual([command.payload.intent.sourceSpan?.id]);
+    expect(command.payload.intent.targetPosition).toEqual({ x: 155, y: 739 });
   });
 
   it('initiates East resize drag and dispatches RESIZE_EXISTING_TEXT_BLOCK command on release', async () => {
-    render(<ExistingTextFrameOverlay {...defaultProps} />);
+    await act(async () => { render(<ExistingTextFrameOverlay {...defaultProps} />); });
 
     const handleE = screen.getByTestId('frame-handle-e');
     fireEvent.pointerDown(handleE, { clientX: 350, clientY: 215 });
@@ -127,5 +151,6 @@ describe('ExistingTextFrameOverlay', () => {
     expect(command.payload.sourcePageId).toBe('page-1');
     expect(command.payload.intent.newWidthPt).toBeGreaterThan(250);
     expect(command.payload.intent.handle).toBe('e');
+    expect(command.payload.intent.frame.text).toBe('Drawing note 6');
   });
 });

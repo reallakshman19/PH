@@ -1075,6 +1075,26 @@ export function validateMoveExistingTextBlockCommandPayload(value: unknown): str
   const errors: string[] = [];
   const intent = validateTextFrameCommandEnvelope(value, errors);
   if (!intent) return errors;
+  if (intent.sourceSpan !== undefined) {
+    const span = intent.sourceSpan;
+    const frame = intent.frame;
+    if (!isRecord(span)) {
+      errors.push('payload.intent.sourceSpan must be an object.');
+    } else {
+      requireNonNegativeInteger(span.sourceIndex, 'payload.intent.sourceSpan.sourceIndex', errors);
+      requireNonEmptyString(span.id, 'payload.intent.sourceSpan.id', errors);
+      requireNonEmptyString(span.text, 'payload.intent.sourceSpan.text', errors);
+      requireFiniteTuple6(span.transform, 'payload.intent.sourceSpan.transform', errors);
+      if (span.revisionId !== intent.sourceRevisionId || span.pageId !== intent.pageId ||
+          span.pageIndex !== intent.pageIndex) {
+        errors.push('payload.intent.sourceSpan must match the source revision and page.');
+      }
+      if (!isRecord(frame) || !Array.isArray(frame.spanIds) || frame.spanIds.length !== 1 ||
+          frame.spanIds[0] !== span.id || frame.text !== span.text) {
+        errors.push('payload.intent.frame must contain only the selected source span.');
+      }
+    }
+  }
   const target = intent.targetPosition;
   if (!isRecord(target)) {
     errors.push('payload.intent.targetPosition must be an object.');

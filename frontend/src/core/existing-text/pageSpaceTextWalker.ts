@@ -37,6 +37,19 @@ export interface ExistingTextPageSpaceCandidate {
   text: string;
   /** Text rendering matrix in page user space (comparable to the PDF.js item transform). */
   renderMatrix: PdfContentTransform;
+  placement?: ExistingTextShowPlacement;
+}
+
+export interface ExistingTextShowPlacement {
+  operationIndex: number;
+  textMatrix: PdfContentTransform;
+  textLineMatrix: PdfContentTransform;
+  ctm: PdfContentTransform;
+  renderingMode: number | null;
+  charSpacing: number;
+  wordSpacing: number;
+  advanceScale: number;
+  advancePt: number | null;
 }
 
 interface GraphicsTextState {
@@ -49,6 +62,8 @@ interface GraphicsTextState {
   horizontalScale: number;
   leading: number;
   rise: number;
+  renderingMode: number | null;
+  fontBindingKnown: boolean;
 }
 
 interface StringPiece {
@@ -67,6 +82,7 @@ export function walkExistingTextPageSpaceShows(
   ast: PdfContentStreamAST,
   streamRefs: ReadonlyMap<number, string | null>,
   fontDecoders?: ExistingTextFontDecoders,
+  includePlacement = false,
 ): ExistingTextPageSpaceCandidate[] {
   const candidates: ExistingTextPageSpaceCandidate[] = [];
   const stack: GraphicsTextState[] = [];
@@ -80,6 +96,8 @@ export function walkExistingTextPageSpaceShows(
     horizontalScale: 1,
     leading: 0,
     rise: 0,
+    renderingMode: 0,
+    fontBindingKnown: false,
   };
   let inText = false;
   let tm: PdfContentTransform = [...IDENTITY];
@@ -93,7 +111,7 @@ export function walkExistingTextPageSpaceShows(
     tmKnown = true;
   };
 
-  for (const op of ast.operations) {
+  for (const [operationIndex, op] of ast.operations.entries()) {
     const operatorIndex = (opIndexByStream.get(op.streamIndex) ?? 0) + 1;
     opIndexByStream.set(op.streamIndex, operatorIndex);
     const nums = numericOperands(op.operands);
@@ -131,12 +149,21 @@ export function walkExistingTextPageSpaceShows(
         if (op.operands.length === 2 && name?.kind === 'name' && size?.kind === 'number') {
           state.fontResourceName = name.name.replace(/^\//, '');
           state.fontSize = size.value;
+          state.fontBindingKnown = true;
         } else {
           state.fontResourceName = null;
           state.fontSize = null;
+          state.fontBindingKnown = false;
         }
         break;
       }
+      case 'gs':
+        // ExtGState can set the font by indirect reference.
+        state.fontBindingKnown = false;
+        break;
+      case 'Tr':
+        state.renderingMode = nums?.length === 1 ? nums[0] : null;
+        break;
       case 'Tc':
         if (nums?.length === 1) state.charSpacing = nums[0];
         else tmKnown = false;
@@ -203,7 +230,7 @@ export function walkExistingTextPageSpaceShows(
       case 'TJ': {
         const pieces = readShowPieces(op);
         if (inText && pieces) {
-          const candidate = buildCandidate(op, operatorIndex, pieces);
+          const candidate = buildCandidate(op, operatorIndex, pieces, operationIndex);
           if (candidate) candidates.push(candidate);
         }
         advanceAfterShow(pieces);
@@ -276,6 +303,7 @@ export function walkExistingTextPageSpaceShows(
     op: PdfContentOperation,
     operatorIndex: number,
     pieces: readonly ShowPiece[],
+    operationIndex: number,
   ): ExistingTextPageSpaceCandidate | null {
     const fontName = state.fontResourceName;
     const fontSize = state.fontSize;
@@ -301,6 +329,19 @@ export function walkExistingTextPageSpaceShows(
 
     const verticalScale = Math.hypot(pageMatrix[2], pageMatrix[3]);
     const horizontalScale = Math.hypot(pageMatrix[0], pageMatrix[1]) * state.horizontalScale;
+    const placement: ExistingTextShowPlacement | undefined = includePlacement && state.fontBindingKnown
+      ? {
+          operationIndex,
+          textMatrix: [...tm],
+          textLineMatrix: [...tlm],
+          ctm: [...state.ctm],
+          renderingMode: state.renderingMode,
+          charSpacing: state.charSpacing,
+          wordSpacing: state.wordSpacing,
+          advanceScale: horizontalScale,
+          advancePt: decoded.advance === null ? null : decoded.advance * Math.hypot(pageMatrix[0], pageMatrix[1]),
+        }
+      : undefined;
     const first = strings[0].operand;
     const last = strings[strings.length - 1].operand;
     const operandRange = {
@@ -338,6 +379,7 @@ export function walkExistingTextPageSpaceShows(
         provenance: { ...base, operator: 'Tj' },
         text: decoded.text,
         renderMatrix,
+        placement,
       };
     }
     const array = op.operands[0];
@@ -352,6 +394,7 @@ export function walkExistingTextPageSpaceShows(
       },
       text: decoded.text,
       renderMatrix,
+      placement,
     };
   }
 }

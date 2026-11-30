@@ -922,7 +922,11 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
           ) : effectiveCapability?.status === 'native' ? (
             <div className="flex items-center gap-1 rounded bg-emerald-600 text-white px-2 py-0.5">
               <CheckCircle2 className="h-3 w-3" />
-              <span>Fits ({effectiveCapability.nativeFit.projectedReplacementAdvancePt.toFixed(1)}pt)</span>
+              <span>
+                {effectiveCapability.nativeFit.letterSpacingReductionPt !== undefined
+                  ? 'Fits with tighter letter spacing'
+                  : `Fits (${effectiveCapability.nativeFit.projectedReplacementAdvancePt.toFixed(1)}pt)`}
+              </span>
               <kbd className="ml-1 rounded bg-emerald-800/80 px-1 text-[9px] font-mono">↵ Enter</kbd>
             </div>
           ) : effectiveCapability?.status === 'fallback-proved' ? (

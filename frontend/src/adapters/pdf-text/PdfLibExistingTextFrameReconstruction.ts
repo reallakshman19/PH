@@ -13,6 +13,7 @@ import type {
 import { calculateFrameResizeReflow } from '@/core/existing-text/frameGeometry';
 import { standardFontForBaseFont } from './PdfLibExistingTextFont';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
+import { applyNativeExistingTextMoveToDocument } from './PdfLibExistingTextReplacement';
 
 type PdfLibNs = Awaited<ReturnType<typeof pdfLib>>;
 type PDFDocumentT = import('pdf-lib').PDFDocument;
@@ -76,10 +77,30 @@ export async function applyMoveTextFrameToDocument(
     currentRevisionId: string;
     pageIndex: number;
     intent: MoveTextFrameIntent;
+    signal?: AbortSignal;
   },
 ): Promise<MoveTextFrameResult> {
-  const page = document.getPage(input.pageIndex);
   const frame = input.intent.frame;
+  const { targetPosition, sourceSpan } = input.intent;
+  const newBounds = { ...frame.bounds, ...targetPosition };
+  if (sourceSpan) {
+    if (sourceSpan.revisionId !== input.currentRevisionId ||
+        sourceSpan.revisionId !== input.intent.sourceRevisionId ||
+        sourceSpan.pageIndex !== input.pageIndex || sourceSpan.pageId !== input.intent.pageId ||
+        frame.spanIds.length !== 1 || frame.spanIds[0] !== sourceSpan.id || frame.text !== sourceSpan.text) {
+      throw new Error('The selected text no longer matches this page or revision.');
+    }
+    applyNativeExistingTextMoveToDocument(document, lib, {
+      span: sourceSpan,
+      dx: targetPosition.x - frame.bounds.x,
+      dy: targetPosition.y - frame.bounds.y,
+      signal: input.signal,
+    });
+    return { mutatedBytes: new Uint8Array(), newBounds };
+  }
+
+  // Historical frame intents explicitly carried the text to redraw.
+  const page = document.getPage(input.pageIndex);
   const orig = frame.originalBounds ?? frame.bounds;
   const fontSizePt = frame.styleOverride?.fontSizePt ?? frame.fontSizePt ?? 12;
   const leadingPt = frame.leadingPt ?? Math.round(fontSizePt * 1.3);
@@ -139,13 +160,6 @@ export async function applyMoveTextFrameToDocument(
       color: textColor,
     });
   }
-
-  const newBounds = {
-    x: targetX,
-    y: targetY,
-    width: frame.bounds.width,
-    height: frame.bounds.height,
-  };
 
   return {
     mutatedBytes: new Uint8Array(),

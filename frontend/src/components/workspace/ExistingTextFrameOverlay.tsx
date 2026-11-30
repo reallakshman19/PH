@@ -1,13 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Move, Edit3, X, Loader2 } from 'lucide-react';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
-import { buildExistingTextPageInspection } from '@/core/existing-text/model';
-import { findParagraphForSpan } from '@/core/existing-text/paragraphClusterer';
+import { buildExistingTextSpan } from '@/core/existing-text/model';
 import type { ExistingTextSpan } from '@/core/existing-text/types';
-import type { ExistingTextParagraphBlock } from '@/core/existing-text/paragraphTypes';
 import {
   calculateFrameResizeReflow,
-  createFrameFromParagraph,
   createFrameFromSpans,
   type ExistingTextFrame,
   type FrameReflowResult,
@@ -40,7 +37,17 @@ export interface ExistingTextFrameOverlayProps {
   onOpenEditor?: () => void;
 }
 
-type DragMode = 'none' | 'move' | 'resize-e' | 'resize-w' | 'resize-se' | 'resize-s';
+type DragMode = 'none' | 'move' | 'resize-e' | 'resize-w';
+type ViewportBasis = readonly [number, number, number, number];
+
+function pageDisplacement(x: number, y: number, scale: number, basis: ViewportBasis) {
+  const [a, b, c, d] = basis;
+  const determinant = a * d - b * c;
+  return {
+    x: Math.round((d * x - c * y) / (determinant * scale)),
+    y: Math.round((a * y - b * x) / (determinant * scale)),
+  };
+}
 
 export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> = ({
   pageNumber,
@@ -61,14 +68,13 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
   const [resolved, setResolved] = useState<{
     key: string;
     span: ExistingTextSpan | null;
-    paragraph: ExistingTextParagraphBlock | null;
+    viewportBasis: ViewportBasis;
   } | null>(null);
   const resolveKey = workingBytes && documentKey && selectedSourceIndex !== null
     ? `${documentKey}|${pageNumber}|${pageId}|${selectedSourceIndex}`
     : null;
   const current = resolved && resolved.key === resolveKey ? resolved : null;
   const span = current?.span ?? null;
-  const paragraph = current?.paragraph ?? null;
   const loading = resolveKey !== null && current === null;
   const [committing, setCommitting] = useState<boolean>(false);
 
@@ -76,7 +82,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
   const [dragMode, setDragMode] = useState<DragMode>('none');
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dragSizeDelta, setDragSizeDelta] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
-  const dragStartRef = useRef<{ clientX: number; clientY: number }>({ clientX: 0, clientY: 0 });
+  const dragStartRef = useRef({ clientX: 0, clientY: 0, pointerId: 0, resolveKey });
 
   // 1. Resolve domain ExistingTextSpan from page items
   useEffect(() => {
@@ -87,7 +93,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
     let active = true;
     const resolveSpan = async () => {
       let matchedSpan: ExistingTextSpan | null = null;
-      let matchedParagraph: ExistingTextParagraphBlock | null = null;
+      let viewportBasis: ViewportBasis = [1, 0, 0, -1];
       try {
         const lease = await PdfRendererAdapter.acquireDocument(workingBytes);
         try {
@@ -95,19 +101,17 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
           try {
             const items = await PdfRendererAdapter.getPageExistingTextSourceItems(page);
             if (!active) return;
-            const pageInspection = buildExistingTextPageInspection(
+            const [a, b, c, d] = page.getViewport({ scale: 1 }).transform;
+            viewportBasis = [a, b, c, d];
+            const item = items.find((candidate) => candidate.sourceIndex === selectedSourceIndex);
+            if (item) matchedSpan = buildExistingTextSpan(
               {
                 revisionId: documentKey,
                 pageId,
                 pageIndex: pageNumber - 1,
               },
-              items,
+              item,
             );
-            const matched = pageInspection.spans.find((s) => s.sourceIndex === selectedSourceIndex);
-            if (matched) {
-              matchedSpan = matched;
-              matchedParagraph = findParagraphForSpan(matched, pageInspection.spans);
-            }
           } finally {
             page.cleanup();
           }
@@ -118,7 +122,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
         // Resolution failed: the frame falls back to the viewport textItem bounds.
       }
       if (active) {
-        setResolved({ key: resolveKey, span: matchedSpan, paragraph: matchedParagraph });
+        setResolved({ key: resolveKey, span: matchedSpan, viewportBasis });
       }
     };
 
@@ -128,40 +132,9 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
     };
   }, [workingBytes, documentKey, pageNumber, pageId, selectedSourceIndex, resolveKey]);
 
-  // 2. Build or fallback to ExistingTextFrame
-  const currentFrame = useMemo<ExistingTextFrame | null>(() => {
-    if (!documentKey) return null;
-
-    if (paragraph) {
-      return createFrameFromParagraph(paragraph, documentKey);
-    }
-    if (span) {
-      const f = createFrameFromSpans([span], pageNumber - 1, pageId, documentKey);
-      if (f) return f;
-    }
-
-    if (!textItem) return null;
-
-    // Fallback frame synthesized from viewport textItem
-    const xPt = Math.round(textItem.x / scale);
-    const widthPt = Math.max(36, Math.round(textItem.width / scale));
-    const heightPt = Math.max(textItem.fontSize, Math.round(textItem.height / scale));
-    const yPt = Math.max(0, Math.round((viewportHeight - textItem.y - textItem.height) / scale));
-
-    return {
-      frameId: `frame-fallback-${textItem.id}`,
-      revisionId: documentKey,
-      pageIndex: pageNumber - 1,
-      pageId,
-      bounds: { x: xPt, y: yPt, width: widthPt, height: heightPt },
-      originalBounds: { x: xPt, y: yPt, width: widthPt, height: heightPt },
-      text: textItem.text,
-      originalText: textItem.text,
-      spanIds: [],
-      fontSizePt: Math.round(textItem.fontSize / scale) || 12,
-      leadingPt: Math.round((textItem.fontSize / scale) * 1.3) || 16,
-    };
-  }, [documentKey, paragraph, span, pageNumber, pageId, textItem, scale, viewportHeight]);
+  const currentFrame = useMemo<ExistingTextFrame | null>(() =>
+    span && documentKey ? createFrameFromSpans([span], pageNumber - 1, pageId, documentKey) : null,
+  [documentKey, span, pageNumber, pageId]);
 
   // Calculate live reflow if resizing
   const liveReflow = useMemo<FrameReflowResult | null>(() => {
@@ -178,6 +151,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
     if (dragMode === 'none') return;
 
     const handlePointerMove = (e: PointerEvent) => {
+      if (e.pointerId !== dragStartRef.current.pointerId) return;
       const deltaX = e.clientX - dragStartRef.current.clientX;
       const deltaY = e.clientY - dragStartRef.current.clientY;
 
@@ -188,30 +162,35 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
       } else if (dragMode === 'resize-w') {
         setDragSizeDelta({ width: -deltaX, height: 0 });
         setDragOffset({ x: deltaX, y: 0 });
-      } else if (dragMode === 'resize-se') {
-        setDragSizeDelta({ width: deltaX, height: deltaY });
-      } else if (dragMode === 'resize-s') {
-        setDragSizeDelta({ width: 0, height: deltaY });
       }
     };
 
-    const handlePointerUp = async () => {
-      const currentMode = dragMode;
-      const finalOffset = { ...dragOffset };
-      const finalDelta = { ...dragSizeDelta };
-
+    const resetDrag = () => {
       setDragMode('none');
       setDragOffset({ x: 0, y: 0 });
       setDragSizeDelta({ width: 0, height: 0 });
+    };
 
-      if (!currentFrame || !workingBytes || !documentKey) return;
+    const handlePointerCancel = (event: PointerEvent) => {
+      if (event.pointerId === dragStartRef.current.pointerId) resetDrag();
+    };
 
-      if (currentMode === 'move') {
-        const deltaXPt = Math.round(finalOffset.x / scale);
-        // Invert deltaY for bottom-origin PDF coordinates
-        const deltaYPt = Math.round(-finalOffset.y / scale);
+    const handlePointerUp = async (event: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (event.pointerId !== start.pointerId) return;
+      resetDrag();
 
-        if (Math.hypot(deltaXPt, deltaYPt) < 2) return;
+      if (!currentFrame || !workingBytes || !documentKey || !current || !span ||
+          start.resolveKey !== resolveKey) return;
+      const deltaX = event.clientX - start.clientX;
+      const deltaY = event.clientY - start.clientY;
+
+      if (dragMode === 'move') {
+        const displacement = pageDisplacement(deltaX, deltaY, scale, current.viewportBasis);
+        const { x: deltaXPt, y: deltaYPt } = displacement;
+
+        if (!Number.isFinite(deltaXPt) || !Number.isFinite(deltaYPt) ||
+            Math.hypot(deltaXPt, deltaYPt) < 2) return;
 
         const targetXPt = currentFrame.bounds.x + deltaXPt;
         const targetYPt = currentFrame.bounds.y + deltaYPt;
@@ -233,6 +212,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
                     pageIndex: pageNumber - 1,
                     pageId,
                     frame: currentFrame,
+                    sourceSpan: span,
                     targetPosition: { x: targetXPt, y: targetYPt },
                   },
                 },
@@ -265,12 +245,12 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
         } finally {
           setCommitting(false);
         }
-      } else if (currentMode === 'resize-e' || currentMode === 'resize-w') {
-        const deltaWidthPt = Math.round(finalDelta.width / scale);
+      } else if (dragMode === 'resize-e' || dragMode === 'resize-w') {
+        const deltaWidthPt = Math.round((dragMode === 'resize-w' ? -deltaX : deltaX) / scale);
         if (Math.abs(deltaWidthPt) < 2) return;
 
         const newWidthPt = Math.max(36, currentFrame.bounds.width + deltaWidthPt);
-        const resizeHandle: ResizeHandle = currentMode === 'resize-w' ? 'w' : 'e';
+        const resizeHandle: ResizeHandle = dragMode === 'resize-w' ? 'w' : 'e';
 
         setCommitting(true);
         try {
@@ -327,11 +307,13 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
 
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
     };
-  }, [dragMode, dragOffset, dragSizeDelta, currentFrame, workingBytes, documentKey, scale, pageNumber, pageId, addToast]);
+  }, [dragMode, currentFrame, current, span, workingBytes, documentKey, scale, pageNumber, pageId, resolveKey, addToast]);
 
   // Keyboard shortcut: Escape to deselect
   useEffect(() => {
@@ -372,13 +354,17 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
   }
 
   const startDrag = (mode: DragMode, e: React.PointerEvent) => {
+    if (!span || committing || e.button !== 0 || (e.target instanceof Element && e.target.closest('button'))) return;
     e.preventDefault();
     e.stopPropagation();
-    dragStartRef.current = { clientX: e.clientX, clientY: e.clientY };
+    dragStartRef.current = { clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId, resolveKey };
     setDragOffset({ x: 0, y: 0 });
     setDragSizeDelta({ width: 0, height: 0 });
     setDragMode(mode);
   };
+  const previewDisplacement = current && dragMode === 'move'
+    ? pageDisplacement(dragOffset.x, dragOffset.y, scale, current.viewportBasis)
+    : null;
 
   return (
     <div
@@ -399,7 +385,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
           e.stopPropagation();
           onOpenEditor?.();
         }}
-        className={`w-full h-full border-2 border-dashed border-blue-500 bg-blue-500/10 cursor-move transition-colors duration-75 relative rounded-sm ${
+        className={`w-full h-full touch-none border-2 border-dashed border-blue-500 bg-blue-500/10 cursor-move transition-colors duration-75 relative rounded-sm ${
           dragMode === 'move' ? 'border-blue-600 bg-blue-500/20 shadow-lg' : 'hover:border-blue-600'
         }`}
       >
@@ -436,13 +422,13 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
         </div>
 
         {/* Live Coordinate Tooltip during Move */}
-        {dragMode === 'move' && currentFrame && (
+        {previewDisplacement && currentFrame && (
           <div
             data-testid="frame-ghost-preview"
             className="absolute -bottom-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-slate-900/90 text-white text-[10px] font-mono shadow whitespace-nowrap"
           >
-            X: {Math.round(currentFrame.bounds.x + dragOffset.x / scale)}pt, Y:{' '}
-            {Math.round(currentFrame.bounds.y - dragOffset.y / scale)}pt
+            X: {currentFrame.bounds.x + previewDisplacement.x}pt, Y:{' '}
+            {currentFrame.bounds.y + previewDisplacement.y}pt
           </div>
         )}
 
@@ -467,21 +453,21 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
           </div>
         )}
 
-        {/* 8 Transformation Handles */}
+        {/* Only the horizontal resize handles capture pointer input. */}
         {/* NW */}
         <div
           data-testid="frame-handle-nw"
-          className="absolute -top-1.5 -left-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm cursor-nwse-resize"
+          className="pointer-events-none absolute -top-1.5 -left-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm"
         />
         {/* N */}
         <div
           data-testid="frame-handle-n"
-          className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm cursor-ns-resize"
+          className="pointer-events-none absolute -top-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm"
         />
         {/* NE */}
         <div
           data-testid="frame-handle-ne"
-          className="absolute -top-1.5 -right-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm cursor-nesw-resize"
+          className="pointer-events-none absolute -top-1.5 -right-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm"
         />
         {/* E (Active Live Reflow Handle) */}
         <div
@@ -492,19 +478,17 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
         {/* SE */}
         <div
           data-testid="frame-handle-se"
-          onPointerDown={(e) => startDrag('resize-se', e)}
-          className="absolute -bottom-1.5 -right-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm cursor-nwse-resize"
+          className="pointer-events-none absolute -bottom-1.5 -right-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm"
         />
         {/* S */}
         <div
           data-testid="frame-handle-s"
-          onPointerDown={(e) => startDrag('resize-s', e)}
-          className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm cursor-ns-resize"
+          className="pointer-events-none absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm"
         />
         {/* SW */}
         <div
           data-testid="frame-handle-sw"
-          className="absolute -bottom-1.5 -left-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm cursor-nesw-resize"
+          className="pointer-events-none absolute -bottom-1.5 -left-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-sm shadow-sm"
         />
         {/* W (Active Live Reflow Handle) */}
         <div

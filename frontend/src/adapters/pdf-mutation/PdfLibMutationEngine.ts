@@ -737,7 +737,7 @@ class PdfLibMutationSession implements PdfMutationSession {
     return applyMoveTextFrameToDocument(
       this.document,
       this.lib,
-      input,
+      { ...input, signal: this.signal },
     );
   }
 

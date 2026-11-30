@@ -819,8 +819,12 @@ export const ExistingTextInspectorTab: React.FC = () => {
                 Projected advance {formatPt(capability.nativeFit.projectedReplacementAdvancePt)}
                 {' / '}
                 observed {formatPt(capability.nativeFit.observedAdvancePt)}.
-                The edit will use the canonical history path.
               </div>
+              {capability.nativeFit.letterSpacingReductionPt !== undefined && (
+                <p className="mt-1 text-[11px] opacity-90">
+                  Letter spacing is reduced by {formatPt(capability.nativeFit.letterSpacingReductionPt)} to fit the original width.
+                </p>
+              )}
             </div>
           </div>
           <Button

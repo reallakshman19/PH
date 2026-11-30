@@ -4,7 +4,7 @@
  */
 
 import type { PageId } from '@/core/pages/types';
-import type { ExistingTextStyleOverride } from './types';
+import type { ExistingTextSpan, ExistingTextStyleOverride } from './types';
 import type { ExistingTextAlign } from './alignmentTypes';
 
 export interface FramePoint2D {
@@ -42,6 +42,8 @@ export interface MoveTextFrameIntent {
   pageIndex: number;
   pageId: PageId;
   frame: ExistingTextFrame;
+  /** Exact source for a page selection. Older recorded frame moves used only the frame. */
+  sourceSpan?: ExistingTextSpan;
   targetPosition: FramePoint2D;
   backgroundColorHex?: string;
 }
