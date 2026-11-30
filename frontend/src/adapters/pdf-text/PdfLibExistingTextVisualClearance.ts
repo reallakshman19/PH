@@ -10,6 +10,8 @@ import {
   matchExistingTextSpanToContentStream,
 } from '@/core/existing-text/provenanceMatcher';
 import type {
+  ExistingTextContentStreamReadResult,
+  ExistingTextProvenanceMatchResult,
   ExistingTextSimpleTextOperator,
 } from '@/core/existing-text/provenanceTypes';
 import type {
@@ -50,13 +52,25 @@ type PdfLibDocument =
 type PdfLibNamespace =
   Awaited<ReturnType<typeof pdfLib>>;
 
-interface ExistingTextVisualClearanceInput {
+interface ExistingTextPageEditInput {
   currentRevisionId: string;
   span: ExistingTextSpan;
   intent: ExistingTextEditIntent;
-  provenance:
-    ExistingTextSimpleTextOperator;
   signal?: AbortSignal;
+}
+
+interface ExistingTextVisualClearanceInput extends ExistingTextPageEditInput {
+  provenance: ExistingTextSimpleTextOperator;
+}
+
+interface ExistingTextPageEditAnalysis {
+  clearance: ExistingTextVisualClearanceAnalysisResult;
+  provenance?: ExistingTextSimpleTextOperator;
+}
+
+interface ExistingTextPageEditSource {
+  content: ExistingTextContentStreamReadResult;
+  match: ExistingTextProvenanceMatchResult;
 }
 
 export async function analyzeExistingTextVisualClearance(
@@ -84,7 +98,7 @@ export async function analyzeExistingTextVisualClearance(
         'load PDF for existing-text visual clearance',
       );
 
-    return analyzeExistingTextVisualClearanceInDocument(
+    return await analyzeExistingTextVisualClearanceInDocument(
       document,
       lib,
       input,
@@ -111,17 +125,31 @@ export async function analyzeExistingTextVisualClearanceInDocument(
   lib: PdfLibNamespace,
   input: ExistingTextVisualClearanceInput,
 ): Promise<ExistingTextVisualClearanceAnalysisResult> {
+  const analysis = await analyzeExistingTextPageEdit(document, lib, input);
+  return analysis.clearance;
+}
+
+export async function analyzeExistingTextPageEdit(
+  document: PdfLibDocument,
+  lib: PdfLibNamespace,
+  input: ExistingTextPageEditInput & { provenance?: ExistingTextSimpleTextOperator },
+  readSource = (): ExistingTextPageEditSource => {
+    const content = readExistingTextPageContentStreamsFromDocument(
+      document, input.span.pageIndex, lib, input.signal,
+    );
+    return { content, match: matchExistingTextSpanToContentStream({ span: input.span, content }) };
+  },
+): Promise<ExistingTextPageEditAnalysis> {
   if (
     input.span.editability
     !== 'native-replacement-candidate'
     && !input.span.reasons.includes('ROTATED_TEXT')
   ) {
-    return unproved(
-      'SPAN_NOT_NATIVE_REPLACEMENT_CANDIDATE',
-      [
-        'The first clearance producer only supports native-candidate spans with exact simple-Tj provenance.',
-      ],
-    );
+    return {
+      clearance: unproved('SPAN_NOT_NATIVE_REPLACEMENT_CANDIDATE', [
+        'This analysis requires a native text candidate with exact operator provenance.',
+      ]),
+    };
   }
 
   const intentValidation =
@@ -136,18 +164,14 @@ export async function analyzeExistingTextVisualClearanceInDocument(
       !== input.currentRevisionId
     || !intentValidation.ok
   ) {
-    return unproved(
-      'STALE_EDIT_INTENT',
-      [
+    return {
+      clearance: unproved('STALE_EDIT_INTENT', [
         ...intentValidation.errors,
-        ...(input.currentRevisionId
-          !== input.span.revisionId
-          ? [
-              'current revision does not match the inspected span revision',
-            ]
+        ...(input.currentRevisionId !== input.span.revisionId
+          ? ['The document revision has changed since the text was inspected.']
           : []),
-      ],
-    );
+      ]),
+    };
   }
 
   try {
@@ -156,49 +180,49 @@ export async function analyzeExistingTextVisualClearanceInDocument(
       'analyze existing-text visual clearance',
     );
 
-    const content =
-      readExistingTextPageContentStreamsFromDocument(
-        document,
-        input.span.pageIndex,
-        lib,
-        input.signal,
-      );
+    const { content, match: currentMatch } = readSource();
     if (!content.complete) {
-      return unproved(
-        'INCOMPLETE_CONTENT_STREAM_SET',
-        content.diagnostics.map(
-          (diagnostic) =>
-            diagnostic.message,
+      return {
+        clearance: unproved(
+          'INCOMPLETE_CONTENT_STREAM_SET',
+          content.diagnostics.map((diagnostic) => diagnostic.message),
         ),
-      );
+      };
     }
-    const currentMatch =
-      matchExistingTextSpanToContentStream({
-        span: input.span,
-        content,
-      });
     if (
       currentMatch.status
         !== 'matched'
-      || !sameProvenance(
+      || (input.provenance && !sameProvenance(
         currentMatch.provenance,
         input.provenance,
-      )
+      ))
     ) {
-      return unproved(
-        'TARGET_PROVENANCE_MISMATCH',
-        currentMatch.status
-          === 'unmapped'
-          ? [
-              `Current span provenance is not uniquely mapped: ${currentMatch.reason}.`,
-              ...currentMatch.diagnostics,
-            ]
-          : [
-              'Current page provenance no longer matches the supplied target operator.',
-            ],
-      );
+      const diagnostics = currentMatch.status === 'unmapped'
+        ? [
+            `Exact current text provenance is unavailable: ${currentMatch.reason}.`,
+            ...currentMatch.diagnostics,
+          ]
+        : ['Current page provenance no longer matches the supplied target operator.'];
+      return { clearance: unproved('TARGET_PROVENANCE_MISMATCH', diagnostics) };
     }
 
+    const provenance = currentMatch.provenance;
+    const clearance = await analyzeMatchedText(
+      document, lib, { ...input, provenance }, content,
+    );
+    return { clearance, provenance };
+  } catch (error) {
+    if (isOperationCancelledError(error)) throw error;
+    return { clearance: analysisFailed(error) };
+  }
+}
+
+async function analyzeMatchedText(
+  document: PdfLibDocument,
+  lib: PdfLibNamespace,
+  input: ExistingTextVisualClearanceInput,
+  content: ExistingTextContentStreamReadResult,
+): Promise<ExistingTextVisualClearanceAnalysisResult> {
     const page =
       document.getPage(
         input.span.pageIndex,
@@ -353,20 +377,9 @@ export async function analyzeExistingTextVisualClearanceInDocument(
       );
     }
 
-    if (content.streams.length !== 1) {
-      return unproved(
-        'MULTIPLE_CONTENT_STREAMS',
-        [
-          `Visual-clearance proof requires exactly one decoded page content stream; found ${content.streams.length}.`,
-        ],
-        nativeFit,
-        fontMetadata,
-      );
-    }
-
     const scan =
       scanExistingTextVisualClearancePaint({
-        stream: content.streams[0],
+        streams: content.streams,
         provenance:
           input.provenance,
         clearanceRectPt:
@@ -379,6 +392,7 @@ export async function analyzeExistingTextVisualClearanceInDocument(
         diagnostics:
           scan.diagnostics,
         nativeFit,
+        fontMetadata,
       };
     }
 
@@ -409,14 +423,11 @@ export async function analyzeExistingTextVisualClearanceInDocument(
       },
       proof: {
         schemaVersion: 1,
-        proofMode:
-          'single-stream-solid-background-target-text-only',
-        streamIndex:
-          content.streams[0]
-            .streamIndex,
-        streamRef:
-          content.streams[0]
-            .streamRef,
+        proofMode: content.streams.length === 1
+          ? 'single-stream-solid-background-target-text-only'
+          : 'ordered-streams-solid-background-target-text-only',
+        streamIndex: input.provenance.streamIndex,
+        streamRef: input.provenance.streamRef,
         targetOperatorIndex:
           scan.targetOperatorIndex,
         operatorCount:
@@ -440,21 +451,12 @@ export async function analyzeExistingTextVisualClearanceInDocument(
       },
       fontMetadata,
     };
-  } catch (error) {
-    if (
-      isOperationCancelledError(error)
-    ) {
-      throw error;
-    }
-    return unproved(
-      'PDF_ANALYSIS_FAILED',
-      [
-        error instanceof Error
-          ? error.message
-          : String(error),
-      ],
-    );
-  }
+}
+
+function analysisFailed(error: unknown): ExistingTextVisualClearanceAnalysisResult {
+  return unproved('PDF_ANALYSIS_FAILED', [
+    error instanceof Error ? error.message : String(error),
+  ]);
 }
 
 function buildClearanceGeometry(

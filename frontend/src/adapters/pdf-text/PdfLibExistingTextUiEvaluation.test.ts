@@ -1,3 +1,4 @@
+import { PDFDocument } from 'pdf-lib';
 import {
   beforeEach,
   describe,
@@ -9,15 +10,13 @@ import {
 import {
   buildExistingTextSpan,
 } from '@/core/existing-text/model';
+import * as provenanceMatcher from '@/core/existing-text/provenanceMatcher';
 import {
-  analyzeExistingTextVisualClearance,
+  analyzeExistingTextPageEdit,
 } from './PdfLibExistingTextVisualClearance';
 import {
-  readExistingTextPageContentStreams,
+  readExistingTextPageContentStreamsFromDocument,
 } from './PdfLibExistingTextContentStreams';
-import {
-  matchExistingTextSpanToContentStream,
-} from '@/core/existing-text/provenanceMatcher';
 import {
   evaluateExistingTextUiCapability,
 } from './PdfLibExistingTextUiEvaluation';
@@ -25,15 +24,7 @@ import {
 vi.mock(
   './PdfLibExistingTextContentStreams',
   () => ({
-    readExistingTextPageContentStreams:
-      vi.fn(),
-  }),
-);
-
-vi.mock(
-  '@/core/existing-text/provenanceMatcher',
-  () => ({
-    matchExistingTextSpanToContentStream:
+    readExistingTextPageContentStreamsFromDocument:
       vi.fn(),
   }),
 );
@@ -41,7 +32,7 @@ vi.mock(
 vi.mock(
   './PdfLibExistingTextVisualClearance',
   () => ({
-    analyzeExistingTextVisualClearance:
+    analyzeExistingTextPageEdit:
       vi.fn(),
   }),
 );
@@ -146,42 +137,42 @@ function overflowFit(
 }
 
 describe('PdfLibExistingTextUiEvaluation', () => {
-  beforeEach(() => {
+  let pdfBytes: Uint8Array;
+
+  beforeEach(async () => {
     vi.clearAllMocks();
+    const document = await PDFDocument.create();
+    document.addPage();
+    pdfBytes = await document.save();
     vi.mocked(
-      readExistingTextPageContentStreams,
-    ).mockResolvedValue({
+      readExistingTextPageContentStreamsFromDocument,
+    ).mockReturnValue({
       pageIndex: 0,
       complete: true,
       streams: [],
       diagnostics: [],
     });
-    vi.mocked(
-      matchExistingTextSpanToContentStream,
-    ).mockReturnValue({
-      status: 'matched',
-      spanId: span().id,
-      provenance,
-    });
   });
 
   it('reports native capability from the canonical fit analysis', async () => {
     vi.mocked(
-      analyzeExistingTextVisualClearance,
+      analyzeExistingTextPageEdit,
     ).mockResolvedValue({
-      status: 'unproved',
-      reasons: [
-        'NATIVE_OVERFLOW_FIT_REQUIRED',
-      ],
-      diagnostics: [],
-      nativeFit:
-        fittingFit('Hi'),
+      provenance,
+      clearance: {
+        status: 'unproved',
+        reasons: [
+          'NATIVE_OVERFLOW_FIT_REQUIRED',
+        ],
+        diagnostics: [],
+        nativeFit:
+          fittingFit('Hi'),
+      },
     });
 
     const result =
       await evaluateExistingTextUiCapability({
-        pdfBytes:
-          new Uint8Array([1]),
+        pdfBytes,
         currentRevisionId:
           'doc-1',
         span: span(),
@@ -199,86 +190,88 @@ describe('PdfLibExistingTextUiEvaluation', () => {
 
   it('reports proved fallback without converting it into native authority', async () => {
     vi.mocked(
-      analyzeExistingTextVisualClearance,
+      analyzeExistingTextPageEdit,
     ).mockResolvedValue({
-      status: 'proved',
-      nativeFit:
-        overflowFit('World'),
-      evidence: {
-        schemaVersion: 1,
-        sourceRevisionId:
-          'doc-1',
-        pageId: 'page-1',
-        spanId: span().id,
-        sourceCoverage:
-          'proved',
-        clearanceRectPt: {
-          x: 72,
-          y: 697,
-          width: 40,
-          height: 15,
+      provenance,
+      clearance: {
+        status: 'proved',
+        nativeFit:
+          overflowFit('World'),
+        evidence: {
+          schemaVersion: 1,
+          sourceRevisionId:
+            'doc-1',
+          pageId: 'page-1',
+          spanId: span().id,
+          sourceCoverage:
+            'proved',
+          clearanceRectPt: {
+            x: 72,
+            y: 697,
+            width: 40,
+            height: 15,
+          },
+          background: {
+            kind: 'solid',
+            colorHex:
+              '#ffffff',
+          },
+          foreignPaintIntersections:
+            0,
+          replacementBoundsPt: {
+            x: 72,
+            y: 697,
+            width: 40,
+            height: 15,
+          },
         },
-        background: {
-          kind: 'solid',
-          colorHex:
+        proof: {
+          schemaVersion: 1,
+          proofMode:
+            'single-stream-solid-background-target-text-only',
+          streamIndex: 0,
+          streamRef: '7 0 R',
+          targetOperatorIndex: 4,
+          operatorCount: 4,
+          backgroundPaintOperatorIndex:
+            1,
+          backgroundRectPt: {
+            x: 0,
+            y: 0,
+            width: 612,
+            height: 792,
+          },
+          backgroundColorHex:
             '#ffffff',
+          targetTextColorHex:
+            '#000000',
+          sourceBoundsPt: {
+            x: 72,
+            y: 697,
+            width: 30,
+            height: 15,
+          },
+          replacementBoundsPt: {
+            x: 72,
+            y: 697,
+            width: 40,
+            height: 15,
+          },
+          clearanceRectPt: {
+            x: 72,
+            y: 697,
+            width: 40,
+            height: 15,
+          },
+          foreignPaintIntersections:
+            0,
         },
-        foreignPaintIntersections:
-          0,
-        replacementBoundsPt: {
-          x: 72,
-          y: 697,
-          width: 40,
-          height: 15,
-        },
-      },
-      proof: {
-        schemaVersion: 1,
-        proofMode:
-          'single-stream-solid-background-target-text-only',
-        streamIndex: 0,
-        streamRef: '7 0 R',
-        targetOperatorIndex: 4,
-        operatorCount: 4,
-        backgroundPaintOperatorIndex:
-          1,
-        backgroundRectPt: {
-          x: 0,
-          y: 0,
-          width: 612,
-          height: 792,
-        },
-        backgroundColorHex:
-          '#ffffff',
-        targetTextColorHex:
-          '#000000',
-        sourceBoundsPt: {
-          x: 72,
-          y: 697,
-          width: 30,
-          height: 15,
-        },
-        replacementBoundsPt: {
-          x: 72,
-          y: 697,
-          width: 40,
-          height: 15,
-        },
-        clearanceRectPt: {
-          x: 72,
-          y: 697,
-          width: 40,
-          height: 15,
-        },
-        foreignPaintIntersections:
-          0,
       },
     });
 
     const result =
       await evaluateExistingTextUiCapability({
-        pdfBytes:
-          new Uint8Array([1]),
+        pdfBytes,
         currentRevisionId:
           'doc-1',
         span: span(),
@@ -297,29 +290,31 @@ describe('PdfLibExistingTextUiEvaluation', () => {
 
   it('reports missing subset glyphs when replacement contains unsupported characters', async () => {
     vi.mocked(
-      analyzeExistingTextVisualClearance,
+      analyzeExistingTextPageEdit,
     ).mockResolvedValue({
-      status: 'unproved',
-      reasons: ['FONT_RESOURCE_UNSUPPORTED'],
-      diagnostics: [],
-      nativeFit: {
-        schemaVersion: 1,
-        status: 'unmeasurable',
-        reason: 'MISSING_SUBSET_GLYPHS',
-        missingCharacters: ['Ω'],
-        baseFont: 'TestSubsetFont',
-        sourceText: 'Hello',
-        replacementText: 'Ω',
-        observedAdvancePt: 30,
-        fontSizePt: 12,
-        tolerancePt: 0.25,
+      provenance,
+      clearance: {
+        status: 'unproved',
+        reasons: ['FONT_RESOURCE_UNSUPPORTED'],
+        diagnostics: [],
+        nativeFit: {
+          schemaVersion: 1,
+          status: 'unmeasurable',
+          reason: 'MISSING_SUBSET_GLYPHS',
+          missingCharacters: ['Ω'],
+          baseFont: 'TestSubsetFont',
+          sourceText: 'Hello',
+          replacementText: 'Ω',
+          observedAdvancePt: 30,
+          fontSizePt: 12,
+          tolerancePt: 0.25,
+        },
       },
     });
 
     const result =
       await evaluateExistingTextUiCapability({
-        pdfBytes:
-          new Uint8Array([1]),
+        pdfBytes,
         currentRevisionId:
           'doc-1',
         span: span(),
@@ -337,23 +332,17 @@ describe('PdfLibExistingTextUiEvaluation', () => {
   });
 
   it('reports unavailable when exact current provenance cannot be rematched', async () => {
-    vi.mocked(
-      matchExistingTextSpanToContentStream,
-    ).mockReturnValue({
-      status: 'unmapped',
-      spanId: span().id,
-      reason:
-        'NO_SIMPLE_TEXT_OPERATOR_MATCH',
-      candidateCount: 0,
-      diagnostics: [
-        'no exact operator',
-      ],
+    vi.mocked(analyzeExistingTextPageEdit).mockResolvedValue({
+      clearance: {
+        status: 'unproved',
+        reasons: ['TARGET_PROVENANCE_MISMATCH'],
+        diagnostics: ['Exact current text provenance is unavailable: NO_SIMPLE_TEXT_OPERATOR_MATCH.'],
+      },
     });
 
     const result =
       await evaluateExistingTextUiCapability({
-        pdfBytes:
-          new Uint8Array([1]),
+        pdfBytes,
         currentRevisionId:
           'doc-1',
         span: span(),
@@ -362,9 +351,35 @@ describe('PdfLibExistingTextUiEvaluation', () => {
 
     expect(result).toMatchObject({
       status: 'unavailable',
+      reasons: [expect.stringContaining('NO_SIMPLE_TEXT_OPERATOR_MATCH')],
     });
-    expect(
-      analyzeExistingTextVisualClearance,
-    ).not.toHaveBeenCalled();
+  });
+
+  it('reuses the parsed PDF, decoded page and exact source match for subsequent drafts', async () => {
+    vi.mocked(analyzeExistingTextPageEdit).mockImplementation(async (_document, _lib, input, readSource) => {
+      readSource?.();
+      return {
+        provenance,
+        clearance: {
+          status: 'unproved',
+          reasons: ['NATIVE_OVERFLOW_FIT_REQUIRED'],
+          diagnostics: [],
+          nativeFit: fittingFit(input.intent.replacementText),
+        },
+      };
+    });
+    const load = vi.spyOn(PDFDocument, 'load');
+    const match = vi.spyOn(provenanceMatcher, 'matchExistingTextSpanToContentStream');
+    try {
+      const input = { pdfBytes, currentRevisionId: 'doc-1', span: span() };
+      expect(await evaluateExistingTextUiCapability({ ...input, replacementText: 'Hi' })).toMatchObject({ status: 'native' });
+      expect(await evaluateExistingTextUiCapability({ ...input, replacementText: 'Hey' })).toMatchObject({ status: 'native' });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(readExistingTextPageContentStreamsFromDocument).toHaveBeenCalledTimes(1);
+      expect(match).toHaveBeenCalledTimes(1);
+    } finally {
+      load.mockRestore();
+      match.mockRestore();
+    }
   });
 });

@@ -1,7 +1,7 @@
 import {
   existingTextBytesToLatin1,
   lexExistingTextContentStream,
-  scanExistingTextContentStream,
+  scanExistingTextContentTokens,
   type ExistingTextContentToken,
 } from './contentStreamScanner';
 import type {
@@ -31,25 +31,13 @@ const MATRIX_TOLERANCE = 1e-9;
 
 export function scanExistingTextVisualClearancePaint(
   input: {
-    stream:
-      ExistingTextDecodedContentStream;
+    streams: readonly ExistingTextDecodedContentStream[];
     provenance:
       ExistingTextSimpleTextOperator;
     clearanceRectPt:
       ExistingTextFitRect;
   },
 ): ExistingTextPaintProgramScanResult {
-  const provenanceScan =
-    scanExistingTextContentStream(
-      input.stream,
-    );
-  if (!provenanceScan.complete) {
-    return unproved(
-      'CONTENT_STREAM_SYNTAX_UNSUPPORTED',
-      provenanceScan.diagnostics,
-    );
-  }
-
   if (
     !validRect(
       input.clearanceRectPt,
@@ -63,12 +51,24 @@ export function scanExistingTextVisualClearancePaint(
     );
   }
 
-  const lexed =
-    lexExistingTextContentStream(
-      existingTextBytesToLatin1(
-        input.stream.decodedBytes,
-      ),
-    );
+  const { provenance } = input;
+  const targetStreamIndex = input.streams.findIndex(
+    (stream) => stream.streamIndex === provenance.streamIndex && stream.streamRef === provenance.streamRef,
+  );
+  const targetStream = input.streams[targetStreamIndex];
+  if (!targetStream || provenance.operandRange.start < 0 ||
+      provenance.operatorRange.end > targetStream.decodedBytes.length) {
+    return unproved('TARGET_PROVENANCE_MISMATCH', ['The target is outside the identified content stream.']);
+  }
+
+  let streamOffset = 0;
+  for (let index = 0; index < targetStreamIndex; index += 1) {
+    streamOffset += input.streams[index].decodedBytes.length;
+  }
+  // /Contents arrays execute as one concatenated byte sequence. Preserve
+  // lexical and graphics state across entries, including comments and q/Q.
+  const source = input.streams.map((stream) => existingTextBytesToLatin1(stream.decodedBytes)).join('');
+  const lexed = lexExistingTextContentStream(source);
   if (!lexed.complete) {
     return unproved(
       'CONTENT_STREAM_SYNTAX_UNSUPPORTED',
@@ -94,7 +94,9 @@ export function scanExistingTextVisualClearancePaint(
   let pendingRect:
     ExistingTextFitRect | null = null;
   let operatorIndex = 0;
-  let targetSeen = 0;
+  let priorStreamOperators = 0;
+  let targetPageOperatorIndex = 0;
+  let inTextObject = false;
   let targetTextColorHex:
     string | null = null;
 
@@ -106,6 +108,7 @@ export function scanExistingTextVisualClearancePaint(
 
     const operator = token.raw;
     operatorIndex += 1;
+    if (token.rawStart < streamOffset) priorStreamOperators += 1;
 
     switch (operator) {
       case 'q':
@@ -126,7 +129,6 @@ export function scanExistingTextVisualClearancePaint(
           );
         }
         graphics = restored;
-        pendingRect = null;
         break;
       }
 
@@ -285,15 +287,9 @@ export function scanExistingTextVisualClearancePaint(
 
       case 'Tj': {
         const isTarget =
-          operatorIndex
-            === input.provenance
-              .operatorIndex
-          && token.rawStart
-            === input.provenance
-              .operatorRange.start
-          && token.rawEnd
-            === input.provenance
-              .operatorRange.end;
+          operatorIndex - priorStreamOperators === provenance.operatorIndex
+          && token.rawStart === streamOffset + provenance.operatorRange.start
+          && token.rawEnd === streamOffset + provenance.operatorRange.end;
         if (!isTarget) {
           return unproved(
             'EXTRA_TEXT_SHOW',
@@ -302,7 +298,10 @@ export function scanExistingTextVisualClearancePaint(
             ],
           );
         }
-        targetSeen += 1;
+        if (!inTextObject || operands.length !== 1) {
+          return unproved('CONTENT_STREAM_SYNTAX_UNSUPPORTED', ['The target text show must have one operand inside a text object.']);
+        }
+        targetPageOperatorIndex = operatorIndex;
         targetTextColorHex =
           graphics.fillColorHex;
         break;
@@ -373,7 +372,13 @@ export function scanExistingTextVisualClearancePaint(
         break;
 
       case 'BT':
-      case 'ET':
+      case 'ET': {
+        if ((operator === 'BT') === inTextObject || operands.length !== 0 || pendingRect) {
+          return unproved('CONTENT_STREAM_SYNTAX_UNSUPPORTED', ['Unexpected text-object boundary.']);
+        }
+        inTextObject = operator === 'BT';
+        break;
+      }
       case 'Tf':
       case 'Tm':
       case 'Td':
@@ -408,36 +413,19 @@ export function scanExistingTextVisualClearancePaint(
     operands.length = 0;
   }
 
-  const exactCandidates =
-    provenanceScan.candidates.filter(
-      (candidate) =>
-        sameProvenance(
-          candidate,
-          input.provenance,
-        ),
-    );
-  if (exactCandidates.length !== 1) {
-    return unproved(
-      'TARGET_PROVENANCE_MISMATCH',
-      [
-        `Expected exactly one exact target provenance match, found ${exactCandidates.length}.`,
-      ],
-    );
-  }
-
-  if (graphicsStack.length !== 0) {
+  if (graphicsStack.length !== 0 || inTextObject || operands.length !== 0 || pendingRect) {
     return unproved(
       'CONTENT_STREAM_SYNTAX_UNSUPPORTED',
       [
-        'Unbalanced q/Q graphics-state operators.',
+        'Unbalanced graphics/text state or unfinished operands or path at the end of the page.',
       ],
     );
   }
-  if (targetSeen !== 1) {
+  if (!targetPageOperatorIndex) {
     return unproved(
       'TARGET_PROVENANCE_MISMATCH',
       [
-        `Expected target text show exactly once, saw ${targetSeen}.`,
+        'The target text show was absent from the page program.',
       ],
     );
   }
@@ -459,9 +447,7 @@ export function scanExistingTextVisualClearancePaint(
     );
   }
   if (
-    background.operatorIndex
-      >= input.provenance
-        .operatorIndex
+    background.operatorIndex >= targetPageOperatorIndex
   ) {
     return unproved(
       'BACKGROUND_AMBIGUOUS',
@@ -482,6 +468,26 @@ export function scanExistingTextVisualClearancePaint(
         'The explicit solid background rectangle does not contain the requested clearance envelope.',
       ],
     );
+  }
+
+  const pageProvenance = {
+    ...provenance,
+    operatorIndex: targetPageOperatorIndex,
+    operatorRange: {
+      start: streamOffset + provenance.operatorRange.start,
+      end: streamOffset + provenance.operatorRange.end,
+    },
+    operandRange: {
+      start: streamOffset + provenance.operandRange.start,
+      end: streamOffset + provenance.operandRange.end,
+    },
+  };
+  const provenanceScan = scanExistingTextContentTokens(targetStream, lexed.tokens);
+  const exactCandidates = provenanceScan.candidates.filter((candidate) => sameProvenance(candidate, pageProvenance));
+  if (exactCandidates.length !== 1) {
+    return unproved('TARGET_PROVENANCE_MISMATCH', [
+      `Expected exactly one exact target provenance match across the page, found ${exactCandidates.length}.`,
+    ]);
   }
 
   return {

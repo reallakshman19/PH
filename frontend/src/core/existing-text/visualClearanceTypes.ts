@@ -12,7 +12,6 @@ export type ExistingTextVisualClearanceUnprovedReason =
   | 'FONT_RESOURCE_UNSUPPORTED'
   | 'PDF_ANALYSIS_FAILED'
   | 'INCOMPLETE_CONTENT_STREAM_SET'
-  | 'MULTIPLE_CONTENT_STREAMS'
   | 'TARGET_PROVENANCE_MISMATCH'
   | 'CONTENT_STREAM_SYNTAX_UNSUPPORTED'
   | 'NON_IDENTITY_TRANSFORM'
@@ -29,12 +28,13 @@ export type ExistingTextVisualClearanceUnprovedReason =
 export interface ExistingTextVisualClearanceProof {
   schemaVersion: 1;
   proofMode:
-    'single-stream-solid-background-target-text-only';
+    | 'single-stream-solid-background-target-text-only'
+    | 'ordered-streams-solid-background-target-text-only';
   streamIndex: number;
   streamRef: string | null;
-  targetOperatorIndex: number;
+  targetOperatorIndex: number; // Within the target stream.
   operatorCount: number;
-  backgroundPaintOperatorIndex: number;
+  backgroundPaintOperatorIndex: number; // Across the whole page.
   backgroundRectPt:
     ExistingTextFitRect;
   backgroundColorHex: string;

@@ -349,7 +349,7 @@ This producer is **read-only**. It does not draw masks, add text, write history,
 
 The first producer only analyzes a span that is still a `native-replacement-candidate` with exact simple-`Tj` provenance and whose recomputed Standard-14 fit result is `overflows`.
 
-The page must have exactly one decoded content stream.
+The analyzer reads every decoded page content stream in `/Contents` order and checks the concatenated byte sequence. Graphics state carries across stream boundaries, and the target operator keeps its original stream reference and byte range.
 
 The admitted paint program is intentionally tiny:
 - one explicit solid DeviceRGB or DeviceGray rectangle fill;
@@ -408,6 +408,7 @@ The tab is intentionally page-scoped and proof-driven:
 - page selection and Inspector selection synchronize through revision + PageId + PDF.js source index;
 - the user enters replacement text;
 - **Check edit** reruns exact current simple-`Tj` provenance and consumes the native-fit / visual-clearance analysis;
+- the Inspector and inline editor check drafts in a browser worker that reuses the parsed revision, decoded page, and source match for the selected span;
 - no capability is inferred from character count, visual appearance, or stale inspection state.
 
 The UI reports exactly three capability classes:

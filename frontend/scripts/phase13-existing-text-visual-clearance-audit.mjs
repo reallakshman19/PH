@@ -154,7 +154,7 @@ requireTokens(
   types,
   [
     "'single-stream-solid-background-target-text-only'",
-    "'MULTIPLE_CONTENT_STREAMS'",
+    "'ordered-streams-solid-background-target-text-only'",
     "'FONT_RESOURCE_UNSUPPORTED'",
     "'PDF_ANALYSIS_FAILED'",
     'ExistingTextReconstructedOverlayEvidence',
@@ -260,7 +260,8 @@ requireTokens(
     'feeds proved clearance directly into the future-overlay eligibility policy',
     'does not claim generic reconstructed candidates without exact source-paint provenance',
     'does not produce evidence without an explicit solid background paint',
-    'rejects pages with more than one decoded content stream',
+    'proves clearance across eight ordered streams and retains the exact target stream',
+    'rejects foreign paint after the exact target in a later stream',
     'rejects stale revision identity before PDF analysis',
     'does not produce fallback evidence when the replacement already fits natively',
   ],

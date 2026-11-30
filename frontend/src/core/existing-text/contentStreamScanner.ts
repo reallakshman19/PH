@@ -68,6 +68,68 @@ export function scanExistingTextContentStream(
     };
   }
 
+  return scanExistingTextContentTokens(stream, lexed.tokens);
+}
+
+/**
+ * Fast path for pages whose simple text state crosses stream boundaries.
+ * Scan one logical program and translate candidates back to physical offsets.
+ * Inline image syntax and text operands spanning entries use the general parser.
+ */
+export function scanExistingTextOrderedContentStreams(
+  streams: readonly ExistingTextDecodedContentStream[],
+): ExistingTextSimpleTextOperator[] | null {
+  const first = streams[0];
+  if (!first) return null;
+
+  const source = streams.map((stream) => existingTextBytesToLatin1(stream.decodedBytes)).join('');
+  const { complete, tokens } = lexExistingTextContentStream(source);
+  if (!complete || tokens.some((token) => token.kind === 'word' && token.raw === 'BI')) return null;
+
+  const scan = scanExistingTextContentTokens(first, tokens);
+  if (!scan.complete) return null;
+
+  let streamPosition = 0;
+  let streamStart = 0;
+  let tokenPosition = 0;
+  let previousOperatorCount = 0;
+  const candidates: ExistingTextSimpleTextOperator[] = [];
+  const localRange = (range: { start: number; end: number }) => ({
+    start: range.start - streamStart,
+    end: range.end - streamStart,
+  });
+
+  for (const candidate of scan.candidates) {
+    const start = candidate.operator === 'TJ' ? candidate.arrayRange.start : candidate.operandRange.start;
+    while (streamPosition < streams.length - 1 &&
+        start >= streamStart + streams[streamPosition].decodedBytes.length) {
+      streamStart += streams[streamPosition].decodedBytes.length;
+      streamPosition += 1;
+    }
+    const owner = streams[streamPosition];
+    if (candidate.operatorRange.end > streamStart + owner.decodedBytes.length) return null;
+
+    while (tokenPosition < tokens.length && tokens[tokenPosition].rawStart < streamStart) {
+      if (tokens[tokenPosition].kind === 'word') previousOperatorCount += 1;
+      tokenPosition += 1;
+    }
+    candidates.push({
+      ...candidate,
+      ...(candidate.operator === 'TJ' ? { arrayRange: localRange(candidate.arrayRange) } : {}),
+      streamIndex: owner.streamIndex,
+      streamRef: owner.streamRef,
+      operatorIndex: candidate.operatorIndex - previousOperatorCount,
+      operatorRange: localRange(candidate.operatorRange),
+      operandRange: localRange(candidate.operandRange),
+    });
+  }
+  return candidates;
+}
+
+export function scanExistingTextContentTokens(
+  stream: ExistingTextDecodedContentStream,
+  tokens: readonly ExistingTextContentToken[],
+): ExistingTextContentScanResult {
   const candidates:
     ExistingTextSimpleTextOperator[] = [];
   const diagnostics: string[] = [];
@@ -81,7 +143,7 @@ export function scanExistingTextContentStream(
     initialTextState();
   let operatorIndex = 0;
 
-  for (const token of lexed.tokens) {
+  for (const token of tokens) {
     if (token.kind !== 'word') {
       operands.push(token);
       continue;
