@@ -2905,7 +2905,8 @@ async function registerNativeAnnotation(
   if (annotation.type === 'ink' && !sourceDict && !dict.get(lib.PDFName.of('AP'))) {
     attachCreatedInkAppearance(doc, dict, annotation, lib);
   }
-  if ((annotation.type === 'line' || annotation.type === 'arrow') && !sourceDict && !dict.get(lib.PDFName.of('AP'))) {
+  if ((annotation.type === 'line' || annotation.type === 'arrow') && !sourceDict
+    && dict.has(lib.PDFName.of('L')) && !dict.get(lib.PDFName.of('AP'))) {
     attachCreatedLineAppearance(doc, dict, annotation, lib);
   }
   if (annotation.type === 'stamp') {
@@ -3220,11 +3221,20 @@ function addSubtypeFields(
       const isPolyLine =
         annotation.type === 'perimeter-takeoff' ||
         (annotation.type === 'line' && pagePoints.length > 4);
+      const sourcePolyline = isPolyLine && sourceModel?.type === 'perimeter-takeoff' ? sourceModel : undefined;
       if (isPolyLine) {
-        target.Vertices = polylineVertices(annotation, geometry);
+        // Keep the original /Vertices while the points match the source.
+        // The export validator needs the raw array, including malformed data.
+        if (sourceDict && sourcePolyline
+          && numberArraysEquivalent(pagePoints, getAnnotationPagePoints(sourcePolyline), 0)) {
+          const sourceVertices = sourceDict.get(lib.PDFName.of('Vertices'));
+          if (sourceVertices) target.Vertices = sourceVertices;
+        } else {
+          target.Vertices = polylineVertices(annotation, geometry);
+        }
         if (sourceDict?.get(lib.PDFName.of('IT'))) {
           target.IT = sourceDict.get(lib.PDFName.of('IT'))!;
-        } else if (annotation.type === 'perimeter-takeoff' || annotation.data?.dimensionScale !== undefined) {
+        } else if (!sourceDict && (annotation.type === 'perimeter-takeoff' || annotation.data.dimensionScale !== undefined)) {
           target.IT = lib.PDFName.of('PolyLineDimension');
         }
       } else {
@@ -3238,23 +3248,34 @@ function addSubtypeFields(
           target.IT = lib.PDFName.of('LineDimension');
         }
       }
-      const endings = lineEndingsValue(
-        annotation,
-        sourceDict,
-        lib,
-      );
+      const originalStyle = sourcePolyline?.data;
+      const endings = originalStyle
+        && originalStyle.lineStartCap === annotation.data.lineStartCap
+        && originalStyle.lineEndCap === annotation.data.lineEndCap
+        ? sourceDict?.get(lib.PDFName.of('LE'))
+        : lineEndingsValue(annotation, sourceDict, lib);
       if (endings !== undefined) {
         target.LE = endings;
       }
-      colorField('C', annotation.data.borderColor, stroke);
-      applyAnnotationBorderFields(
-        target,
-        annotation,
-        borderWidth,
-        sourceDict,
-        lib,
-      );
-      if (sourceDict?.get(lib.PDFName.of('CA')) !== undefined || annotation.data.opacity !== undefined) {
+      if (sourceDict && originalStyle && originalStyle.borderColor === annotation.data.borderColor) {
+        const sourceColor = sourceDict.get(lib.PDFName.of('C'));
+        if (sourceColor) target.C = sourceColor;
+      } else {
+        colorField('C', annotation.data.borderColor, stroke);
+      }
+      if (sourceDict && originalStyle && originalStyle.borderWidth === annotation.data.borderWidth
+        && originalStyle.borderStyle === annotation.data.borderStyle) {
+        for (const key of ['Border', 'BS']) {
+          const entry = sourceDict.get(lib.PDFName.of(key));
+          if (entry) target[key] = entry;
+        }
+      } else {
+        applyAnnotationBorderFields(target, annotation, borderWidth, sourceDict, lib);
+      }
+      const sourceOpacity = sourceDict?.get(lib.PDFName.of('CA'));
+      if (originalStyle && originalStyle.opacity === annotation.data.opacity) {
+        if (sourceOpacity) target.CA = sourceOpacity;
+      } else if (sourceOpacity !== undefined || annotation.data.opacity !== undefined) {
         target.CA = opacity;
       }
       return;

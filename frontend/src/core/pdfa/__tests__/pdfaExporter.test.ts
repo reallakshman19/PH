@@ -19,6 +19,8 @@ import { inspectIccProfileHeader } from '../srgbIccProfile';
 import { parsePdfAXmpSummary } from '../xmpMetadata';
 import { exportFlattenedWriterPdf } from '@/core/writer-v2/export/flattenedPdfExport';
 import { generateSearchablePdf } from '@/core/ocr/export/searchablePdfGenerator';
+import { composeCommittedPdf } from '@/core/document/commitPipeline';
+import { readNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationReader';
 
 async function buildSamplePdf(): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -49,6 +51,49 @@ async function buildSamplePdf(): Promise<Uint8Array> {
 }
 
 describe('pdfaExporter', () => {
+  it('preserves the page 9 PolyLine in the archival copy through native save preparation', async () => {
+    const source = await PDFDocument.create();
+    for (let index = 0; index < 8; index += 1) source.addPage([300, 400]);
+    const page = source.addPage([300, 400]);
+    const polyline = source.context.register(source.context.obj({
+      Type: 'Annot', Subtype: 'PolyLine', Rect: [38, 77, 252, 250],
+      Vertices: [40, 80, 140, 220, 250, 150],
+      C: [0.12345, 0.25, 0.68], IC: [0.9], CA: 0.7,
+      BS: { W: 2, S: 'D', D: [5, 3] }, LE: ['OpenArrow', 'Circle'],
+    }));
+    page.node.set(PDFName.of('Annots'), source.context.obj([polyline]));
+    const bytes = await source.save();
+    const { annotations } = await readNativePdfAnnotations(bytes);
+    const prepared = await composeCommittedPdf({
+      baseBytes: bytes,
+      annotations,
+      writerElements: [],
+      replaceManagedAnnotations: true,
+    });
+    const options = createDefaultPdfARemediationOptions(
+      'PDFA_2B', createDefaultPdfAMetadata('page-9-polyline.pdf'),
+    );
+    const result = await exportPdfA({ pdfBytes: prepared.bytes, options });
+    expect(result.certificate.passed).toBe(true);
+    const archived = await PDFDocument.load(result.bytes);
+    expect(archived.getPageCount()).toBe(9);
+    const lastPage = archived.getPage(8);
+    expect(lastPage.node.has(PDFName.of('Annots'))).toBe(false);
+    const resources = lastPage.node.lookup(PDFName.of('Resources'), PDFDict);
+    const forms = resources.lookup(PDFName.of('XObject'), PDFDict);
+    expect(forms.keys()).toHaveLength(1);
+    const form = forms.lookup(forms.keys()[0], PDFStream) as PDFRawStream;
+    const commands = new TextDecoder().decode(decodePDFRawStream(form).decode());
+    expect(commands).toContain('0.12345 0.25 0.68 RG');
+    expect(commands).toContain('[5 3] 0 d');
+    expect(commands).toContain('40 80 m\n140 220 l\n250 150 l\nS');
+    expect(commands).toContain('0.9 g');
+    expect(commands).toMatch(/\nh\nB\n/);
+    const graphicsStates = resources.lookup(PDFName.of('ExtGState'), PDFDict);
+    const alpha = graphicsStates.lookup(graphicsStates.keys()[0], PDFDict);
+    expect(alpha.get(PDFName.of('CA'))?.toString()).toBe('0.7');
+  });
+
   it('remediates and self-verifies PDF/A-2b with embedded fonts, ICC OutputIntent, XMP, and Trailer /ID', async () => {
     const srcBytes = await buildSamplePdf();
     const meta = createDefaultPdfAMetadata('engineering.pdf', {
