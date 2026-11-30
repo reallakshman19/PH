@@ -90,6 +90,17 @@ describe('WP07 canonical macro PageId ownership', () => {
     expect(result.writerElements?.[0].pageIndex).not.toBe(1);
   });
 
+  it('keeps output page label ranges attached after restoring source PageIds', () => {
+    const rewritten = output(3);
+    rewritten.pageLabelRanges = [{ startPageId: rewritten.pages[1].pageId, prefix: 'B-', style: 'decimal' }];
+    const result = resolveMacroPageOwnership(
+      source(), rewritten, [original(0), original(1), original(2)], 'working-copy', [],
+    );
+    expect(result.graph.pageLabelRanges).toEqual([
+      { startPageId: 'original-B', prefix: 'B-', style: 'decimal' },
+    ]);
+  });
+
   it('duplicates each original B overlay into unique B-copy owners', () => {
     const result = resolveMacroPageOwnership(
       source(), output(5),

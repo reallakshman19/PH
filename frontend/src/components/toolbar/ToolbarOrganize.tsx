@@ -361,7 +361,7 @@ export const ToolbarOrganize: React.FC = () => {
           },
         },
         `Merged ${admitted.admitted.donors.length} file(s).`,
-        viewState.currentPage,
+        null,
         {
           signal: admitted.operation.controller.signal,
           documentKey: admitted.operation.documentKey,
@@ -513,7 +513,7 @@ export const ToolbarOrganize: React.FC = () => {
     await runMutation(
       { type: 'DUPLICATE_PAGES', payload: { pageIndices: activeIndices } },
       `Duplicated ${activePages.length} page(s).`,
-      viewState.currentPage,
+      null,
     );
   };
 
@@ -525,7 +525,7 @@ export const ToolbarOrganize: React.FC = () => {
         payload: { pageIndices: activeIndices, angle: 90 },
       },
       `Rotated ${activePages.length} page(s) by 90°.`,
-      viewState.currentPage,
+      null,
     );
   };
 
@@ -583,7 +583,7 @@ export const ToolbarOrganize: React.FC = () => {
           },
         },
         `Replaced current page from donor page ${safeDonorPage}.`,
-        viewState.currentPage,
+        null,
         {
           signal: operation.controller.signal,
           documentKey: operation.documentKey,

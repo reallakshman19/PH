@@ -1,0 +1,144 @@
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import type { VListHandle } from 'virtua';
+import type { PageGraph, PageNode } from '@/core/pages/types';
+import { useScrollVelocityStore } from '@/core/renderer/scrollVelocityStore';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
+import type { ViewState } from '@/core/session/types';
+
+interface Viewport {
+  root: HTMLElement;
+  doc: PDFDocumentProxy;
+  documentKey: string | null;
+  generation: number;
+  mode: ViewState['viewMode'];
+  pageNumber: number;
+  page: PageNode | undefined;
+  zoom: number;
+  offset: number;
+  programmaticScroll: boolean;
+}
+
+export function useWorkspaceViewport({
+  containerRef,
+  listRef,
+  pdf,
+  documentKey,
+  generation,
+  pageGraph,
+  viewState,
+}: {
+  containerRef: RefObject<HTMLDivElement | null>;
+  listRef: RefObject<VListHandle | null>;
+  pdf: PDFDocumentProxy | null;
+  documentKey: string | null;
+  generation: number;
+  pageGraph: PageGraph<PageNode> | null;
+  viewState: ViewState;
+}) {
+  const viewportRef = useRef<Viewport | null>(null);
+  const { currentPage, viewMode, zoom } = viewState;
+  const page = pageGraph?.pages[currentPage - 1];
+
+  useLayoutEffect(() => {
+    const root = containerRef.current?.querySelector<HTMLElement>('[data-vlist-wrapper]');
+    if (!pdf || !root) return;
+
+    const previous = viewportRef.current;
+    const sameViewport = previous?.root === root && previous.doc === pdf
+      && previous.generation === generation && previous.mode === viewMode;
+    const samePage = previous?.page?.pageId === page?.pageId
+      && (page !== undefined || previous?.pageNumber === currentPage);
+    if (sameViewport && samePage && previous.pageNumber === currentPage) {
+      previous.documentKey = documentKey;
+      previous.page = page;
+      previous.zoom = zoom;
+      return;
+    }
+
+    const sameGeometry = previous?.page?.width === page?.width
+      && previous?.page?.height === page?.height && previous?.page?.rotation === page?.rotation;
+    const offset = previous && previous.generation === generation && previous.mode === viewMode
+      && samePage && sameGeometry ? previous.offset * zoom / previous.zoom : 0;
+    const list = listRef.current;
+    const viewport: Viewport = {
+      root, doc: pdf, documentKey, generation, mode: viewMode,
+      pageNumber: currentPage, page, zoom, offset,
+      programmaticScroll: false,
+    };
+    viewportRef.current = viewport;
+
+    if (viewMode === 'continuous' && list) {
+      const pageIndex = currentPage - 1;
+      const pageStart = list.getItemOffset(pageIndex);
+      const pageEnd = pageStart + list.getItemSize(pageIndex);
+      const viewportEnd = list.scrollOffset + list.viewportSize;
+      const visibleHeight = Math.min(pageEnd, viewportEnd) - Math.max(pageStart, list.scrollOffset);
+      if (sameViewport && visibleHeight >= Math.min(pageEnd - pageStart, list.viewportSize) * 0.7) return;
+
+      viewport.programmaticScroll = list.scrollOffset !== 0 || pageIndex > 0 || offset > 0;
+      const restore = () => {
+        const currentList = listRef.current;
+        if (viewportRef.current !== viewport || !root.isConnected || !currentList) return;
+        if (currentList.viewportSize === 0 && root.clientHeight > 0) {
+          // The initial list contains only size estimates. A scroll request
+          // made before Virtua measures the viewport can be clamped to zero.
+          requestAnimationFrame(restore);
+          return;
+        }
+        currentList.scrollToIndex(pageIndex, { align: 'start', offset });
+      };
+      if (sameViewport) restore();
+      else requestAnimationFrame(restore);
+    } else {
+      root.scrollTop = offset;
+    }
+  }, [containerRef, listRef, pdf, documentKey, generation, currentPage, page, viewMode, zoom]);
+
+  const updateFromScroll = useCallback((offset: number) => {
+    const viewport = viewportRef.current;
+    const list = listRef.current;
+    const session = useSessionStore.getState();
+    if (!viewport?.root.isConnected || !list || viewport.generation !== getDocumentSessionGeneration()
+      || viewport.documentKey !== session.documentKey || viewport.mode !== session.viewState.viewMode
+      || viewport.pageNumber !== session.viewState.currentPage) return;
+
+    // Use the current virtual layout. When a page was requested explicitly,
+    // only its offset is updated while the scroller moves toward it.
+    const pageIndex = viewport.programmaticScroll ? viewport.pageNumber - 1
+      : list.findItemIndex(offset + list.viewportSize / 2);
+    const pageNumber = pageIndex + 1;
+    if (pageNumber < 1 || pageNumber > session.pageCount) return;
+    viewport.offset = Math.max(0, offset - list.getItemOffset(pageIndex));
+    if (pageNumber === viewport.pageNumber) return;
+    viewport.pageNumber = pageNumber;
+    viewport.page = session.pageGraph?.pages[pageIndex];
+    session.setPage(pageNumber);
+  }, [listRef]);
+
+  const onScroll = useCallback((offset: number) => {
+    useScrollVelocityStore.getState().recordScroll(offset);
+    updateFromScroll(offset);
+  }, [updateFromScroll]);
+
+  const onScrollEnd = useCallback(() => {
+    const viewport = viewportRef.current;
+    const list = listRef.current;
+    if (viewport && list) {
+      updateFromScroll(list.scrollOffset);
+      viewport.programmaticScroll = false;
+    }
+  }, [listRef, updateFromScroll]);
+
+  const onProgrammaticScroll = useCallback(() => {
+    const viewport = viewportRef.current;
+    if (viewport) viewport.programmaticScroll = true;
+  }, []);
+
+  const onScrollGesture = useCallback(() => {
+    const viewport = viewportRef.current;
+    if (viewport) viewport.programmaticScroll = false;
+  }, []);
+
+  return { onScroll, onScrollEnd, onScrollGesture, onProgrammaticScroll };
+}

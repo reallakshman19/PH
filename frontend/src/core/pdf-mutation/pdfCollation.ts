@@ -80,18 +80,26 @@ export function planCollation(
   };
 }
 
-/**
- * Collates two PDF documents into a single interleaved PDF document.
- */
+interface CollationOptions {
+  mode: CollationMode;
+  donorPageIndices?: readonly number[];
+  signal?: AbortSignal;
+}
+
 export async function collatePdfDocuments(
   primaryBytes: Uint8Array,
   donorBytes: Uint8Array,
-  options: {
-    mode: CollationMode;
-    donorPageIndices?: readonly number[];
-    signal?: AbortSignal;
-  },
+  options: CollationOptions,
 ): Promise<Uint8Array> {
+  return (await collatePdfDocumentsWithPlan(primaryBytes, donorBytes, options)).bytes;
+}
+
+/** Return the source page order used to write the interleaved PDF. */
+export async function collatePdfDocumentsWithPlan(
+  primaryBytes: Uint8Array,
+  donorBytes: Uint8Array,
+  options: CollationOptions,
+): Promise<{ bytes: Uint8Array; plan: CollationPlan }> {
   const lib = await pdfLib();
   const primaryDoc = await lib.PDFDocument.load(primaryBytes);
   const donorDoc = await lib.PDFDocument.load(donorBytes);
@@ -139,5 +147,5 @@ export async function collatePdfDocuments(
     }
   }
 
-  return await outDoc.save();
+  return { bytes: await outDoc.save(), plan };
 }

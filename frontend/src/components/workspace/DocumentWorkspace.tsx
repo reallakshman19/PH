@@ -30,7 +30,7 @@ import {
 } from '@/core/tools/toolInteractionMatrix';
 import { TextSelectionActionBubble } from './TextSelectionActionBubble';
 import { useEditorStore } from '@/core/editor/store';
-import { useSessionStore } from '@/core/session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { usePdfStore } from '@/core/session/pdfStore';
 import {
   resolveActivePdfRendererInput,
@@ -43,12 +43,12 @@ import { useWriterPersistence } from './useWriterPersistence';
 import { useShallow } from 'zustand/react/shallow';
 
 import { usePageRenderer } from '@/core/renderer/usePageRenderer';
-import { useScrollVelocityStore, useIsRapidScrolling } from '@/core/renderer/scrollVelocityStore';
+import { useIsRapidScrolling } from '@/core/renderer/scrollVelocityStore';
 import { PageThumbnailPlaceholder } from './PageThumbnailPlaceholder';
 import { useNativeAnnotationAppearances } from '@/core/renderer/useNativeStampAppearances';
 import { NativeAppearanceNode } from '@/components/annotations/NativeAppearanceNode';
 
-import { useSearchStore } from '@/core/search/store';
+import { useSearchStore, type SearchNavigationRequest } from '@/core/search/store';
 import { FileAdapter, type PickedPdfFileSource } from '@/adapters/file/FileAdapter';
 import { admitAndOpenPdfFile, firstAdmissionErrorMessage } from '@/core/admission/openPdf';
 import { openWithPasswordRetry } from '@/core/pdf/passwordPromptBridge';
@@ -73,7 +73,7 @@ import { pdfRectToViewportSelection, viewportSelectionToPdfRect } from '@/core/o
 import { addRegion as addRedactionRegion, updateRegionByAnnotationId } from '@/core/redaction/store';
 import { OcrCanvasTextLayer } from '@/components/ocr/canvas/OcrCanvasTextLayer';
 import { InlineOcrCorrectionPopover } from '@/components/ocr/canvas/InlineOcrCorrectionPopover';
-import type { OcrWord } from '@/core/ocr/types';
+import type { OcrReviewFocus, OcrWord } from '@/core/ocr/types';
 import EquationOverlay from '@/components/viewer/EquationOverlay';
 import { AcroFormOverlay } from '@/components/viewer/AcroFormOverlay';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
@@ -103,6 +103,7 @@ import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/piping
 import { snapToIsometricGrid, snapToOrthogonalGrid } from '@/core/cad-grid/gridMath';
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import type { ScaleCalibration } from '@/core/annotations/types';
+import { useWorkspaceViewport } from './useWorkspaceViewport';
 
 type TransformState =
   | {
@@ -289,12 +290,7 @@ export const DocumentWorkspace: React.FC = () => {
   const { hideResolved } = useReviewStore(useShallow((state) => ({
     hideResolved: state.hideResolved,
   })));
-  const { searchHits, activeHitId } = useSearchStore(
-    useShallow((state) => ({
-      searchHits: state.hits,
-      activeHitId: state.activeHitId,
-    })),
-  );
+  const searchNavigation = useSearchStore((state) => state.navigationRequest);
 
   const sortedVisibleAnnotations = React.useMemo(
     () =>
@@ -346,7 +342,15 @@ export const DocumentWorkspace: React.FC = () => {
     })),
   );
 
-  const [pdfDoc, setPdfDoc] = React.useState<PDFDocumentProxy | null>(null);
+  const sessionGeneration = getDocumentSessionGeneration();
+  const [loadedPdf, setLoadedPdf] = React.useState<{
+    doc: PDFDocumentProxy;
+    documentKey: string | null;
+    workingBytes: Uint8Array | null;
+    sessionGeneration: number;
+  } | null>(null);
+  const pdfDoc = loadedPdf?.documentKey === documentKey && loadedPdf.workingBytes === workingBytes
+    && loadedPdf.sessionGeneration === sessionGeneration ? loadedPdf.doc : null;
   const [loading, setLoading] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [restoredCount, setRestoredCount] = React.useState(0);
@@ -354,9 +358,16 @@ export const DocumentWorkspace: React.FC = () => {
   const vlistRef = React.useRef<VListHandle>(null);
   const [isPanning, setIsPanning] = React.useState(false);
   const lastPanPos = React.useRef<{ x: number; y: number } | null>(null);
-  const handleVListScroll = React.useCallback((offset: number) => {
-    useScrollVelocityStore.getState().recordScroll(offset);
-  }, []);
+  const viewport = useWorkspaceViewport({
+    containerRef,
+    listRef: vlistRef,
+    pdf: !loading && workspaceViewMode === '2d' ? pdfDoc : null,
+    documentKey,
+    generation: sessionGeneration,
+    pageGraph,
+    viewState,
+  });
+  const markProgrammaticScroll = viewport.onProgrammaticScroll;
   // Page pixel width at current zoom — used to activate horizontal scroll on wide CAD drawings
   const [pagePixelWidth, setPagePixelWidth] = React.useState<number>(0);
 
@@ -386,7 +397,7 @@ export const DocumentWorkspace: React.FC = () => {
     if (vlistRoot) {
       vlistRoot.style.overflowX = 'auto';
     }
-  }, [pdfDoc, viewState.zoom, pagePixelWidth]);
+  }, [pdfDoc, loading, workspaceViewMode, viewState.viewMode, viewState.zoom, pagePixelWidth]);
 
   const [drawingLineStart, setDrawingLineStart] = React.useState<{
     pageNumber: number;
@@ -405,36 +416,40 @@ export const DocumentWorkspace: React.FC = () => {
   const [isAngleConstrained, setIsAngleConstrained] = React.useState(false);
   const [showScaleDialog, setShowScaleDialog] = React.useState(false);
 
-  const { selectedNodeNumber, coordinateRows } = usePipingTableStore(
+  const { selectedNodeNumber, nodeSelectionRevision, coordinateRows } = usePipingTableStore(
     useShallow((state) => ({
       selectedNodeNumber: state.selectedNodeNumber,
+      nodeSelectionRevision: state.nodeSelectionRevision,
       coordinateRows: state.coordinateRows,
     })),
   );
 
-  // 3-Way Cross-Probe Auto-Scroll: when selectedNodeNumber changes, smoothly pan view to center the node
-  React.useEffect(() => {
-    if (selectedNodeNumber != null && containerRef.current) {
-      const targetNode = coordinateRows.find((r) => r.nodeNumber === selectedNodeNumber);
-      if (targetNode?.pdfPoint && targetNode.pageNumber) {
-        if (viewState.currentPage !== targetNode.pageNumber) {
-          setPage(targetNode.pageNumber);
-        }
-        const pageEl = containerRef.current.querySelector<HTMLElement>(`[data-page="${targetNode.pageNumber}"]`);
-        if (pageEl) {
-          const scrollRoot = (containerRef.current.querySelector('[data-vlist-wrapper]')?.firstElementChild as HTMLElement) ?? containerRef.current;
-          const scale = (viewState.zoom / 100) || 1;
-          const targetScrollX = pageEl.offsetLeft + (targetNode.pdfPoint.x * scale) - (scrollRoot.clientWidth / 2);
-          const targetScrollY = pageEl.offsetTop + (targetNode.pdfPoint.y * scale) - (scrollRoot.clientHeight / 2);
-          scrollRoot.scrollTo({
-            left: Math.max(0, targetScrollX),
-            top: Math.max(0, targetScrollY),
-            behavior: 'smooth',
-          });
-        }
-      }
+  const pipingNavigation = React.useRef<{
+    selectionRevision: number;
+    generation: number;
+    revealPending: boolean;
+  } | null>(null);
+  React.useLayoutEffect(() => {
+    if (selectedNodeNumber == null) {
+      pipingNavigation.current = null;
+      return;
     }
-  }, [selectedNodeNumber, coordinateRows, viewState.zoom, viewState.currentPage, setPage]);
+    if (!pdfDoc || loading || workspaceViewMode !== '2d' || pipingNavigation.current?.selectionRevision === nodeSelectionRevision) return;
+    const target = coordinateRows.find((row) => row.nodeNumber === selectedNodeNumber);
+    if (!target?.pdfPoint || !target.pageNumber) return;
+
+    pipingNavigation.current = { selectionRevision: nodeSelectionRevision, generation: sessionGeneration, revealPending: true };
+    if (useSessionStore.getState().viewState.currentPage !== target.pageNumber) setPage(target.pageNumber);
+  }, [selectedNodeNumber, nodeSelectionRevision, coordinateRows, pdfDoc, loading, workspaceViewMode, sessionGeneration, setPage]);
+
+  const revealPipingNode = React.useCallback((selectionRevision: number, pageNumber: number, beacon: HTMLElement) => {
+    const request = pipingNavigation.current;
+    if (!request?.revealPending || request.selectionRevision !== selectionRevision || request.generation !== getDocumentSessionGeneration()
+      || useSessionStore.getState().viewState.currentPage !== pageNumber) return;
+    request.revealPending = false;
+    markProgrammaticScroll();
+    beacon.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'center' });
+  }, [markProgrammaticScroll]);
 
   // Cross-probe: select corresponding piping node when an annotation is selected on 2D sheet
   React.useEffect(() => {
@@ -739,7 +754,7 @@ export const DocumentWorkspace: React.FC = () => {
         workingBytes || activeRevisionId,
       );
       if (!hasActiveDocument) {
-        setPdfDoc(null);
+        setLoadedPdf(null);
         setSharedPdfDoc(null);
         setLoadError(null);
         useAcroFormStore.getState().clearForm();
@@ -785,13 +800,13 @@ export const DocumentWorkspace: React.FC = () => {
         }
 
         const doc = lease.doc;
-        setPdfDoc(doc);
+        setLoadedPdf({ doc, documentKey, workingBytes, sessionGeneration });
         setSharedPdfDoc(doc);
       } catch (err) {
         await releaseLease();
         if (!cancelled) {
           setLoadError(String(err));
-          setPdfDoc(null);
+          setLoadedPdf(null);
           setSharedPdfDoc(null);
         }
       } finally {
@@ -814,6 +829,7 @@ export const DocumentWorkspace: React.FC = () => {
     revisionStoreId,
     originalRevisionId,
     activeRevisionId,
+    sessionGeneration,
     setSharedPdfDoc,
   ]);
 
@@ -1055,138 +1071,59 @@ export const DocumentWorkspace: React.FC = () => {
     };
   }, [pdfDoc, viewState.fitMode, viewState.currentPage, setZoom]);
 
-  // Track which page is most visible in the scroll container and update currentPage accordingly.
-  // This keeps the thumbnail strip and status bar in sync when the user scrolls continuously.
-  const isProgrammaticScrollRef = React.useRef(false);
-  const scrollTimeoutRef = React.useRef<number | null>(null);
-  const visibleRatiosRef = React.useRef(new Map<number, number>());
-  const lastScrolledDocRef = React.useRef<PDFDocumentProxy | null>(null);
-  const lastScrolledPageRef = React.useRef<number | null>(null);
+  const ocrNavigation = React.useRef<{
+    targetId: string;
+    requestedAt: number;
+    generation: number;
+    revealPending: boolean;
+  } | null>(null);
+  React.useLayoutEffect(() => {
+    if (!pdfDoc || loading || !ocrReviewFocus || ocrReviewFocus.documentFingerprint !== documentKey) return;
+    const { requestedAt, targetId, pageIndex } = ocrReviewFocus;
+    const previous = ocrNavigation.current;
+    // PDF updates rebind the retained highlight to the next revision. Its original
+    // request time still identifies the navigation the reader already completed.
+    if (previous?.generation === sessionGeneration && (previous.requestedAt > requestedAt
+      || (previous.requestedAt === requestedAt && previous.targetId === targetId))) return;
 
-  React.useEffect(() => {
-    const root = containerRef.current;
-    if (!root || !pdfDoc) return;
+    ocrNavigation.current = { targetId, requestedAt, generation: sessionGeneration, revealPending: true };
+    if (useSessionStore.getState().viewState.currentPage !== pageIndex + 1) setPage(pageIndex + 1);
+  }, [documentKey, loading, ocrReviewFocus, pdfDoc, sessionGeneration, setPage]);
 
-    // Suppress scroll-spy updates during initial mount / document transitions
-    isProgrammaticScrollRef.current = true;
-    if (scrollTimeoutRef.current) window.clearTimeout(scrollTimeoutRef.current);
-    scrollTimeoutRef.current = window.setTimeout(() => {
-      isProgrammaticScrollRef.current = false;
-    }, 400);
+  const revealOcrFocus = React.useCallback((focus: OcrReviewFocus, marker: HTMLElement) => {
+    const request = ocrNavigation.current;
+    const session = useSessionStore.getState();
+    if (!request?.revealPending || request.generation !== getDocumentSessionGeneration()
+      || request.requestedAt !== focus.requestedAt || request.targetId !== focus.targetId
+      || session.documentKey !== focus.documentFingerprint || session.viewState.currentPage !== focus.pageIndex + 1) return;
+    request.revealPending = false;
+    markProgrammaticScroll();
+    marker.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  }, [markProgrammaticScroll]);
 
-    // Resolve the actual scrollable container parent. In continuous mode, this is the Virtua VList scrolling element.
-    const scrollContainer = viewState.viewMode === 'continuous'
-      ? (root.querySelector('[data-vlist-wrapper]')?.firstElementChild as HTMLElement) || root
-      : root;
-
-    visibleRatiosRef.current.clear();
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const page = Number((entry.target as HTMLElement).dataset.page);
-          if (Number.isFinite(page) && page > 0) {
-            visibleRatiosRef.current.set(page, entry.intersectionRatio);
-          }
-        }
-        const best = [...visibleRatiosRef.current.entries()]
-          .sort((a, b) => b[1] - a[1])[0];
-        if (best && best[1] > 0.2) {
-          if (!isProgrammaticScrollRef.current) {
-            setPage(best[0]);
-          }
-        }
-      },
-      { root: scrollContainer, threshold: [0.1, 0.25, 0.5, 0.75, 1] },
-    );
-
-    const observeAll = () => {
-      scrollContainer.querySelectorAll<HTMLElement>('[data-page]').forEach((el) => observer.observe(el));
-    };
-
-    observeAll();
-
-    const mutationObs = new MutationObserver(() => {
-      observer.disconnect();
-      observeAll();
-    });
-    mutationObs.observe(root, { childList: true, subtree: true });
-
-    return () => {
-      observer.disconnect();
-      mutationObs.disconnect();
-    };
-  }, [pdfDoc, viewState.viewMode, setPage]);
-
-  // Smooth scroll into view when viewState.currentPage changes programmatically (e.g., from the sidebar)
-  // or when a new document lease is acquired.
-  React.useEffect(() => {
-    if (!pdfDoc || !containerRef.current) return;
-
-    const docChanged = lastScrolledDocRef.current !== pdfDoc;
-    if (docChanged) {
-      lastScrolledDocRef.current = pdfDoc;
-      lastScrolledPageRef.current = null;
-      visibleRatiosRef.current.clear();
-    } else if (lastScrolledPageRef.current === viewState.currentPage) {
+  const handledSearchNavigation = React.useRef<SearchNavigationRequest | null>(null);
+  const pendingSearchReveal = React.useRef<SearchNavigationRequest | null>(null);
+  React.useLayoutEffect(() => {
+    if (!searchNavigation) {
+      pendingSearchReveal.current = null;
       return;
     }
+    if (!pdfDoc || loading || handledSearchNavigation.current === searchNavigation) return;
+    handledSearchNavigation.current = searchNavigation;
+    if (searchNavigation.revisionId && searchNavigation.revisionId !== activeRevisionId) return;
 
-    // Determine if the target page is already highly visible in the viewport.
-    // If it's already the primary visible page (> 70% visible) and doc did not change, we do not scroll.
-    if (!docChanged) {
-      const best = [...visibleRatiosRef.current.entries()]
-        .sort((a, b) => b[1] - a[1])[0];
-      if (best && best[0] === viewState.currentPage && best[1] > 0.7) {
-        return;
-      }
-    }
+    pendingSearchReveal.current = searchNavigation;
+    setPage(searchNavigation.pageNumber);
+  }, [activeRevisionId, loading, pdfDoc, searchNavigation, setPage]);
 
-    isProgrammaticScrollRef.current = true;
-    if (scrollTimeoutRef.current) window.clearTimeout(scrollTimeoutRef.current);
-    scrollTimeoutRef.current = window.setTimeout(() => {
-      isProgrammaticScrollRef.current = false;
-    }, 800);
-
-    lastScrolledPageRef.current = viewState.currentPage;
-
-    if (viewState.viewMode === 'continuous' && vlistRef.current) {
-      vlistRef.current.scrollToIndex(viewState.currentPage - 1, { align: 'start' });
-    } else {
-      const scrollWrapper = containerRef.current.querySelector('[data-vlist-wrapper]') as HTMLElement | null;
-      if (scrollWrapper && viewState.viewMode === 'single') {
-        scrollWrapper.scrollTop = 0;
-      }
-      const pageEl = containerRef.current.querySelector(`[data-page="${viewState.currentPage}"]`);
-      if (pageEl && typeof pageEl.scrollIntoView === 'function') {
-        pageEl.scrollIntoView({ behavior: docChanged ? 'auto' : 'smooth', block: 'start' });
-      }
-    }
-  }, [viewState.currentPage, pdfDoc, viewState.viewMode]);
-
-  React.useEffect(() => {
-    if (!ocrReviewFocus || !documentKey) return;
-    if (ocrReviewFocus.documentFingerprint !== documentKey) return;
-
-    setPage(ocrReviewFocus.pageIndex + 1);
-  }, [
-    documentKey,
-    ocrReviewFocus,
-    setPage,
-  ]);
-
-  React.useEffect(() => {
-    if (!activeHitId || !pdfDoc) return;
-    const activeHit = searchHits.find((h) => h.id === activeHitId);
-    if (!activeHit) return;
-
-    if (activeHit.pageNumber !== viewState.currentPage) {
-      setPage(activeHit.pageNumber);
-      if (viewState.viewMode === 'continuous' && vlistRef.current) {
-        vlistRef.current.scrollToIndex(activeHit.pageNumber - 1, { align: 'start' });
-      }
-    }
-  }, [activeHitId, searchHits, pdfDoc, viewState.currentPage, viewState.viewMode, setPage]);
+  const revealSearchHit = React.useCallback((request: SearchNavigationRequest) => {
+    if (pendingSearchReveal.current !== request || useSessionStore.getState().viewState.currentPage !== request.pageNumber) return;
+    const hit = document.getElementById(`search-hit-${request.hitId}`);
+    if (!hit || !containerRef.current?.contains(hit)) return;
+    pendingSearchReveal.current = null;
+    markProgrammaticScroll();
+    hit.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+  }, [markProgrammaticScroll]);
 
   const selectExistingText =
     React.useCallback(
@@ -1390,6 +1327,9 @@ export const DocumentWorkspace: React.FC = () => {
           cadGridSnap={cadGridSnap}
           calibration={getPageCalibration(pageNumber)}
           onActivate={() => setPage(pageNumber)}
+          onRevealSearchHit={revealSearchHit}
+          onRevealOcrFocus={revealOcrFocus}
+          onRevealPipingNode={revealPipingNode}
           existingTextPageId={
             pageNode?.pageId
             ?? null
@@ -1713,6 +1653,8 @@ export const DocumentWorkspace: React.FC = () => {
         /* Outer wrapper: overflow-x:auto activates when minWidth > container width (wide CAD drawings) */
         <div
           data-vlist-wrapper="true"
+          onPointerDownCapture={viewport.onScrollGesture}
+          onWheelCapture={viewport.onScrollGesture}
           className="flex-1"
           style={{
             overflowX: 'auto',
@@ -1724,7 +1666,8 @@ export const DocumentWorkspace: React.FC = () => {
             <VList
               ref={vlistRef}
               bufferSize={400}
-              onScroll={handleVListScroll}
+              onScroll={viewport.onScroll}
+              onScrollEnd={viewport.onScrollEnd}
               style={{
                 height: '100%',
                 // Explicit width drives the outer overflow-x scrollbar for wide drawings
@@ -1870,6 +1813,9 @@ interface PageSurfaceProps {
     sourceIndex: number,
   ) => void;
   onDeselectExistingText?: () => void;
+  onRevealSearchHit?: (request: SearchNavigationRequest) => void;
+  onRevealOcrFocus?: (focus: OcrReviewFocus, marker: HTMLElement) => void;
+  onRevealPipingNode?: (selectionRevision: number, pageNumber: number, beacon: HTMLElement) => void;
   onCreateAnnotation: (annotation: PdfAnnotation) => void;
   onCreateManyAnnotations: (annotations: PdfAnnotation[]) => void;
   onSetSingleSelection: (id: string) => void;
@@ -1906,6 +1852,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   onActivate,
   onSelectExistingText,
   onDeselectExistingText,
+  onRevealSearchHit,
+  onRevealOcrFocus,
+  onRevealPipingNode,
   onCreateAnnotation: createAnnotation,
   onCreateManyAnnotations: createManyAnnotations,
   onSetSingleSelection,
@@ -1932,9 +1881,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const resolvedDocumentKey = documentKey ?? sessionDocumentKey;
   const workingBytes = useSessionStore((state) => state.workingBytes) ?? null;
 
-  const { selectedNodeNumber, setSelectedNodeNumber, coordinateRows } = usePipingTableStore(
+  const { selectedNodeNumber, nodeSelectionRevision, setSelectedNodeNumber, coordinateRows } = usePipingTableStore(
     useShallow((state) => ({
       selectedNodeNumber: state.selectedNodeNumber,
+      nodeSelectionRevision: state.nodeSelectionRevision,
       setSelectedNodeNumber: state.setSelectedNodeNumber,
       coordinateRows: state.coordinateRows,
     })),
@@ -1980,7 +1930,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const pageRef = React.useRef<HTMLDivElement | null>(null);
   const ocrFocusRef = React.useRef<HTMLDivElement | null>(null);
-  const activeHitId = useSearchStore((state) => state.activeHitId);
+  const pipingBeaconRef = React.useRef<HTMLDivElement | null>(null);
+  const searchNavigation = useSearchStore((state) => state.navigationRequest);
   const ocrReviewFocus = useOcrReviewStore((state) => state.reviewFocus);
   const ocrDocumentResult = useOcrReviewStore((state) => state.correctedResult);
   const pageOcrResult = ocrDocumentResult?.pages?.find(
@@ -1992,7 +1943,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     anchorRect: DOMRect;
   } | null>(null);
   const pageOcrFocus =
-    ocrReviewFocus?.pageIndex === pageNumber - 1
+    ocrReviewFocus?.pageIndex === pageNumber - 1 && ocrReviewFocus.documentFingerprint === resolvedDocumentKey
       ? ocrReviewFocus
       : null;
   const activeMode = useEditorStore((state) => state.activeMode);
@@ -2217,34 +2168,27 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   };
 
   React.useEffect(() => {
-    if (!activeHitId) return;
-
-    const tryScroll = () => {
-      const activeHitElement = document.getElementById(`search-hit-${activeHitId}`);
-      if (activeHitElement) {
-        activeHitElement.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-        return true;
-      }
-      return false;
-    };
-
-    if (!tryScroll()) {
-      const raf = requestAnimationFrame(() => {
-        tryScroll();
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-  }, [activeHitId, pageNumber]);
+    if (searchNavigation?.pageNumber !== pageNumber || !onRevealSearchHit) return;
+    // Wait for the requested highlight to mount within its virtualized page.
+    const frame = requestAnimationFrame(() => onRevealSearchHit(searchNavigation));
+    return () => cancelAnimationFrame(frame);
+  }, [searchNavigation, onRevealSearchHit, pageNumber]);
 
   React.useEffect(() => {
-    if (!pageOcrFocus || !ocrFocusRef.current) return;
-
-    ocrFocusRef.current.scrollIntoView?.({
-      behavior: 'smooth',
-      block: 'nearest',
-      inline: 'nearest',
+    if (!pageOcrFocus || !onRevealOcrFocus) return;
+    const frame = requestAnimationFrame(() => {
+      if (ocrFocusRef.current) onRevealOcrFocus(pageOcrFocus, ocrFocusRef.current);
     });
-  }, [pageOcrFocus]);
+    return () => cancelAnimationFrame(frame);
+  }, [pageOcrFocus, onRevealOcrFocus]);
+
+  React.useEffect(() => {
+    if (!activeBeaconNode || !onRevealPipingNode) return;
+    const frame = requestAnimationFrame(() => {
+      if (pipingBeaconRef.current) onRevealPipingNode(nodeSelectionRevision, pageNumber, pipingBeaconRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeBeaconNode, nodeSelectionRevision, onRevealPipingNode, pageNumber]);
 
   const pageWidth = (renderSize?.width || size.width) / scale;
   const pageHeight = (renderSize?.height || size.height) / scale;
@@ -3538,6 +3482,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       {/* 3-Way Cross-Probe Node Beacon */}
       {activeBeaconNode && (
         <CrossProbeNodeBeacon
+          ref={pipingBeaconRef}
           node={activeBeaconNode}
           scale={scale}
           onDismiss={() => setSelectedNodeNumber(null)}

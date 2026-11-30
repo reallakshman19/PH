@@ -1,4 +1,3 @@
-import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import {
   inspectAdmittedDonorPdfs,
@@ -10,13 +9,14 @@ import {
   materializePdfCommand,
   type PdfCommandSource,
 } from '@/core/commands/types';
+import { initialMacroPageLineage, type MacroPageLineageEntry } from '@/core/macro/pageLineage';
 import type { Toast } from '@/core/toast/store';
 import {
   applyBatesNumbering,
   type BatesNumberingOptions,
 } from './pdfBatesNumbering';
 import {
-  collatePdfDocuments,
+  collatePdfDocumentsWithPlan,
   type CollationMode,
 } from './pdfCollation';
 import {
@@ -56,6 +56,7 @@ async function commitWorkingCopyBytes(input: {
   binaryResourceId: string;
   nextBytes: Uint8Array;
   nextPageCount: number;
+  pageLineage: MacroPageLineageEntry[];
   reason: string;
   sourceTag: PdfCommandSource;
   signal?: AbortSignal;
@@ -69,6 +70,7 @@ async function commitWorkingCopyBytes(input: {
           binaryResourceId: input.binaryResourceId,
           nextPageCount: input.nextPageCount,
           reason: input.reason,
+          pageLineage: input.pageLineage,
         },
       },
       input.sourceTag,
@@ -99,6 +101,7 @@ export async function executeNormalizePageDimensions(input: {
       binaryResourceId: 'binary:normalized',
       nextBytes: result.normalizedBytes,
       nextPageCount: input.pageCount,
+      pageLineage: initialMacroPageLineage(input.pageCount),
       reason: `Normalize page dimensions (${input.options.preset})`,
       sourceTag: input.sourceTag ?? 'toolbar',
     });
@@ -145,6 +148,7 @@ export async function executeBatesNumbering(input: {
       binaryResourceId: 'binary:bates',
       nextBytes: result.modifiedBytes,
       nextPageCount: input.pageCount,
+      pageLineage: initialMacroPageLineage(input.pageCount),
       reason: `Bates numbering (${result.sampleFirstStamp})`,
       sourceTag: input.sourceTag ?? 'toolbar',
     });
@@ -241,6 +245,7 @@ export async function executeCropPdfMargins(input: {
       binaryResourceId: 'binary:cropped',
       nextBytes: result.modifiedBytes,
       nextPageCount: input.pageCount,
+      pageLineage: initialMacroPageLineage(input.pageCount),
       reason: `Crop margins (${input.options.mode})`,
       sourceTag: input.sourceTag ?? 'toolbar',
     });
@@ -290,7 +295,7 @@ export async function executeCollateWithDonor(input: {
       [input.donor],
       input.donorDocumentKey,
     );
-    const collatedBytes = await collatePdfDocuments(
+    const { bytes, plan } = await collatePdfDocumentsWithPlan(
       input.workingBytes,
       resolved[0]!.bytes,
       {
@@ -299,14 +304,20 @@ export async function executeCollateWithDonor(input: {
         signal: input.signal,
       },
     );
-    const nextPageCount = await PdfEditAdapter.countPages(collatedBytes);
     const modeLabel = input.config.mode === 'reverse-duplex' ? 'Reverse Duplex' : 'Forward';
     const cmdResult = await commitWorkingCopyBytes({
       workingBytes: input.workingBytes,
       documentKey: input.documentKey,
       binaryResourceId: 'binary:collated',
-      nextBytes: collatedBytes,
-      nextPageCount,
+      nextBytes: bytes,
+      nextPageCount: plan.totalPageCount,
+      pageLineage: plan.sequence.map((item, index) => item.source === 'primary' ? {
+        sourceIndex: item.sourcePageIndex,
+        instanceId: `source-${item.sourcePageIndex}`,
+      } : {
+        sourceIndex: null,
+        instanceId: `donor-${index}`,
+      }),
       reason: `Collate with ${input.donor.fileName} (${modeLabel})`,
       sourceTag: input.sourceTag ?? 'toolbar',
       signal: input.signal,
@@ -325,7 +336,7 @@ export async function executeCollateWithDonor(input: {
     input.addToast({
       type: 'success',
       title: 'Collation Complete',
-      message: `Collated with ${input.donor.fileName} (${modeLabel}). Total pages: ${nextPageCount}.`,
+      message: `Collated with ${input.donor.fileName} (${modeLabel}). Total pages: ${plan.totalPageCount}.`,
     });
     return true;
   } catch (err) {

@@ -38,7 +38,7 @@ export function resolveMacroPageOwnership(
 
   const instanceIds = new Set<string>();
   const originalIds = new Set<string>();
-  const graph = createPageGraph(output.pages.map((rendered, index) => {
+  const pages = output.pages.map((rendered, index) => {
     const entry = lineage[index];
     if (!entry || !entry.instanceId.trim() || instanceIds.has(entry.instanceId)) {
       throw new Error('Macro ownership has a missing or repeated page instance.');
@@ -71,7 +71,14 @@ export function resolveMacroPageOwnership(
         : `${commandId}::macro-page::${entry.instanceId}`,
       originalPageNumber: origin.originalPageNumber,
     };
-  }), output.pageLabelRanges);
+  });
+  const stableOutputIds = new Map(output.pages.map((page, index) => [page.pageId, pages[index].pageId]));
+  const labelRanges = output.pageLabelRanges?.map((range) => {
+    const startPageId = stableOutputIds.get(range.startPageId);
+    if (!startPageId) throw new Error('Page label range references an unknown output page.');
+    return { ...range, startPageId };
+  });
+  const graph = createPageGraph(pages, labelRanges);
 
   if (!validatePageGraph(graph).valid) {
     throw new Error('Macro ownership produced invalid or duplicate output PageIds.');
