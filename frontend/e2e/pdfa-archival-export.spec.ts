@@ -1,10 +1,11 @@
 import { test, expect, type Download } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream, decodePDFRawStream } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 import { buildTestPdf } from './fixtures/testPdf';
 
-test('PDF/A archival export workflow runs ExportWorker, embeds OutputIntent/XMP/ID, and emits JSON certificate', async ({
+test('PDF/A archival export workflow runs ExportWorker, embeds OutputIntent/XMP/ID, and emits only internal preflight JSON', async ({
   page,
 }) => {
   await stubNativeFilePickers(page);
@@ -62,8 +63,8 @@ test('PDF/A archival export workflow runs ExportWorker, embeds OutputIntent/XMP/
   const jsonDownload = downloads.find((d) => d.suggestedFilename().endsWith('.json'));
   expect(pdfDownload).toBeTruthy();
   expect(jsonDownload).toBeTruthy();
-  expect(pdfDownload!.suggestedFilename()).toBe('archival-e2e-pdfa-2b.pdf');
-  expect(jsonDownload!.suggestedFilename()).toBe('archival-e2e-pdfa-2b-report.json');
+  expect(pdfDownload!.suggestedFilename()).toBe('archival-e2e-pdfa-2b-candidate.pdf');
+  expect(jsonDownload!.suggestedFilename()).toBe('archival-e2e-pdfa-2b-preflight.json');
 
   const pdfPath = await pdfDownload!.path();
   const jsonPath = await jsonDownload!.path();
@@ -72,13 +73,23 @@ test('PDF/A archival export workflow runs ExportWorker, embeds OutputIntent/XMP/
 
   const exportedPdfBytes = await readFile(pdfPath as string);
   const exportedJson = JSON.parse(await readFile(jsonPath as string, 'utf8')) as {
-    passed: boolean;
+    internalChecksPassed: boolean;
+    validationStatus: string;
+    validationScope: string;
+    exportedSha256: string;
     targetConformance: string;
     remainingBlockers: unknown[];
     remainingWarnings: unknown[];
   };
 
-  expect(exportedJson.passed).toBe(true);
+  expect(exportedJson.internalChecksPassed).toBe(true);
+  expect(exportedJson).not.toHaveProperty('passed');
+  expect(exportedJson.validationStatus).toBe('independent-validation-required');
+  expect(exportedJson.validationScope).toBe('pdf-hub-internal-preflight-only');
+  expect(exportedJson.exportedSha256).toBe(createHash('sha256').update(exportedPdfBytes).digest('hex'));
+  await expect(page.getByText('PDF/A Candidate Only', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Validate this file independently as PDF\/A-2b/)).toBeVisible();
+  await expect(page.getByText(/Exported verified|PDF\/A-2b Compliant/)).toHaveCount(0);
   expect(exportedJson.targetConformance).toBe('PDFA_2B');
   expect(exportedJson.remainingBlockers).toHaveLength(0);
   expect(exportedJson.remainingWarnings).toHaveLength(0);

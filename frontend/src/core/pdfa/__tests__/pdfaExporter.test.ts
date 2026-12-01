@@ -3,6 +3,8 @@ import {
   PDFArray,
   PDFDict,
   PDFDocument,
+  PDFHexString,
+  PDFString,
   PDFName,
   PDFRawStream,
   PDFStream,
@@ -22,7 +24,7 @@ import { generateSearchablePdf } from '@/core/ocr/export/searchablePdfGenerator'
 import { composeCommittedPdf } from '@/core/document/commitPipeline';
 import { readNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationReader';
 
-async function buildSamplePdf(): Promise<Uint8Array> {
+async function buildSamplePdf(withAttachment = false): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const helv = await doc.embedFont(StandardFonts.Helvetica);
   const timesBold = await doc.embedFont(StandardFonts.TimesRomanBold);
@@ -45,7 +47,7 @@ async function buildSamplePdf(): Promise<Uint8Array> {
   );
   page.node.set(PDFName.of('Annots'), doc.context.obj([linkRef]));
   doc.addJavaScript('open', 'app.alert("test");');
-  await doc.attach(new Uint8Array([9, 8, 7]), 'project.zip', { mimeType: 'application/zip' });
+  if (withAttachment) await doc.attach(new Uint8Array([9, 8, 7]), 'project.zip', { mimeType: 'application/zip' });
 
   return doc.save();
 }
@@ -74,7 +76,7 @@ describe('pdfaExporter', () => {
       'PDFA_2B', createDefaultPdfAMetadata('page-9-polyline.pdf'),
     );
     const result = await exportPdfA({ pdfBytes: prepared.bytes, options });
-    expect(result.certificate.passed).toBe(true);
+    expect(result.internalPreflightReport.internalChecksPassed).toBe(true);
     const archived = await PDFDocument.load(result.bytes);
     expect(archived.getPageCount()).toBe(9);
     const lastPage = archived.getPage(8);
@@ -94,7 +96,7 @@ describe('pdfaExporter', () => {
     expect(alpha.get(PDFName.of('CA'))?.toString()).toBe('0.7');
   });
 
-  it('remediates and self-verifies PDF/A-2b with embedded fonts, ICC OutputIntent, XMP, and Trailer /ID', async () => {
+  it('creates a PDF/A-2b candidate with embedded fonts, ICC OutputIntent, XMP, and Trailer /ID', async () => {
     const srcBytes = await buildSamplePdf();
     const meta = createDefaultPdfAMetadata('engineering.pdf', {
       title: 'Engineering Spec Rev A',
@@ -110,9 +112,15 @@ describe('pdfaExporter', () => {
       fileName: 'engineering.pdf',
     });
 
-    expect(result.certificate.passed).toBe(true);
-    expect(result.certificate.remainingBlockers).toHaveLength(0);
-    expect(result.certificate.remainingWarnings).toHaveLength(0);
+    expect(result.internalPreflightReport).toMatchObject({
+      schemaVersion: 2,
+      internalChecksPassed: true,
+      validationStatus: 'independent-validation-required',
+      validationScope: 'pdf-hub-internal-preflight-only',
+    });
+    expect(result.internalPreflightReport).not.toHaveProperty('passed');
+    expect(result.internalPreflightReport.remainingBlockers).toHaveLength(0);
+    expect(result.internalPreflightReport.remainingWarnings).toHaveLength(0);
     expect(result.postExportReport.readyWithoutRemediation).toBe(true);
     expect(result.postExportReport.hasOutputIntent).toBe(true);
     expect(result.postExportReport.hasTrailerId).toBe(true);
@@ -144,26 +152,88 @@ describe('pdfaExporter', () => {
     expect(annots.lookup(0, PDFDict).get(PDFName.of('F'))?.toString()).toBe('4');
   });
 
-  it('produces ToUnicode CMaps across all fonts for PDF/A-2u compliance', async () => {
+  it('produces ToUnicode CMaps across all fonts in the PDF/A-2u candidate', async () => {
     const srcBytes = await buildSamplePdf();
     const options = createDefaultPdfARemediationOptions(
       'PDFA_2U',
       createDefaultPdfAMetadata('unicode.pdf'),
     );
     const result = await exportPdfA({ pdfBytes: srcBytes, options });
-    expect(result.certificate.passed).toBe(true);
+    expect(result.internalPreflightReport.internalChecksPassed).toBe(true);
     expect(result.postExportReport.declaredPdfAConformance).toBe('U');
     expect(result.postExportReport.fonts.every((f) => f.embedded && f.hasToUnicode)).toBe(true);
   });
 
+  it.each(['PDFA_1B', 'PDFA_2B', 'PDFA_2U'] as const)(
+    'keeps embedded bytes and file access in %s candidates',
+    async (target) => {
+      const source = await PDFDocument.load(await buildSamplePdf(true), { updateMetadata: false });
+      const embedded = source.catalog.lookup(PDFName.of('Names'), PDFDict)
+        .lookup(PDFName.of('EmbeddedFiles'), PDFDict).lookup(PDFName.of('Names'), PDFArray);
+      const fileRef = embedded.get(1);
+      const page = source.getPage(0);
+      const annotationRef = source.context.register(source.context.obj({
+        Type: 'Annot', Subtype: 'FileAttachment', Rect: [12, 14, 30, 32], FS: fileRef, F: 4,
+      }));
+      page.node.Annots()!.push(annotationRef);
+
+      const result = await exportPdfA({
+        pdfBytes: await source.save(), options: createDefaultPdfARemediationOptions(target),
+      });
+      expect(result.internalPreflightReport.validationStatus).toBe('independent-validation-required');
+      expect(result.internalPreflightReport.internalChecksPassed).toBe(false);
+      expect(result.internalPreflightReport.remainingWarnings).toContainEqual(expect.objectContaining({ id: 'PDFA-ATTACH' }));
+
+      const reopened = await PDFDocument.load(result.bytes, { updateMetadata: false });
+      const named = reopened.catalog.lookup(PDFName.of('Names'), PDFDict)
+        .lookup(PDFName.of('EmbeddedFiles'), PDFDict).lookup(PDFName.of('Names'), PDFArray);
+      const attached = reopened.getPage(0).node.Annots()!.lookup(1, PDFDict);
+      expect(attached.lookup(PDFName.of('Subtype'), PDFName).decodeText()).toBe('FileAttachment');
+      expect(attached.get(PDFName.of('FS'))?.toString()).toBe(named.get(1).toString());
+      const payload = named.lookup(1, PDFDict)
+        .lookup(PDFName.of('EF'), PDFDict).lookup(PDFName.of('F')) as PDFRawStream;
+      expect([...decodePDFRawStream(payload).decode()]).toEqual([9, 8, 7]);
+    },
+  );
+
+  it('names absent or empty layer configurations without changing order or visibility', async () => {
+    const source = await PDFDocument.create();
+    source.addPage();
+    const group = source.context.register(source.context.obj({
+      Type: 'OCG', Name: PDFString.of('Layer 1'),
+    }));
+    const config = source.context.register(source.context.obj({
+      Name: PDFHexString.fromText(''), BaseState: 'OFF', ON: [group], Order: [[PDFString.of('Group'), group]],
+    }));
+    const named = source.context.register(source.context.obj({ Name: PDFString.of('Existing') }));
+    source.catalog.set(PDFName.of('OCProperties'), source.context.obj({
+      OCGs: [group], D: { Order: [group], OFF: [group] }, Configs: [config, named],
+    }));
+    const result = await exportPdfA({
+      pdfBytes: await source.save(), options: createDefaultPdfARemediationOptions(),
+    });
+    const reopened = await PDFDocument.load(result.bytes, { updateMetadata: false });
+    const props = reopened.catalog.lookup(PDFName.of('OCProperties'), PDFDict);
+    const defaults = props.lookup(PDFName.of('D'), PDFDict);
+    const configs = props.lookup(PDFName.of('Configs'), PDFArray);
+    expect(defaults.lookup(PDFName.of('Name'), PDFString).decodeText()).toBe('Default layer configuration');
+    expect(configs.lookup(0, PDFDict).lookup(PDFName.of('Name'), PDFString).decodeText()).toBe('Layer configuration 1');
+    expect(configs.lookup(1, PDFDict).lookup(PDFName.of('Name'), PDFString).decodeText()).toBe('Existing');
+    const before = source.catalog.lookup(PDFName.of('OCProperties'), PDFDict);
+    for (const key of ['Order', 'OFF', 'ON', 'BaseState']) {
+      expect(defaults.get(PDFName.of(key))?.toString()).toBe(before.lookup(PDFName.of('D'), PDFDict).get(PDFName.of(key))?.toString());
+      expect(configs.lookup(0, PDFDict).get(PDFName.of(key))?.toString()).toBe(source.context.lookup(config, PDFDict).get(PDFName.of(key))?.toString());
+    }
+  });
+
   it('registers Catalog /AF & /AFRelationship attachments for PDF/A-3b', async () => {
-    const srcBytes = await buildSamplePdf();
+    const srcBytes = await buildSamplePdf(true);
     const options = createDefaultPdfARemediationOptions(
       'PDFA_3B',
       createDefaultPdfAMetadata('bundle.pdf'),
     );
     const result = await exportPdfA({ pdfBytes: srcBytes, options });
-    expect(result.certificate.passed).toBe(true);
+    expect(result.internalPreflightReport.internalChecksPassed).toBe(true);
     expect(result.postExportReport.declaredPdfAPart).toBe(3);
     expect(result.postExportReport.attachments.length).toBeGreaterThanOrEqual(2);
     expect(result.postExportReport.attachments.every((a) => a.hasAfRelationship && a.mimeType)).toBe(true);
@@ -183,7 +253,7 @@ describe('pdfaExporter', () => {
       pdfBytes: await opaqueDoc.save(),
       options: createDefaultPdfARemediationOptions('PDFA_1B', createDefaultPdfAMetadata('legacy.pdf')),
     });
-    expect(r1b.certificate.passed).toBe(true);
+    expect(r1b.internalPreflightReport.internalChecksPassed).toBe(true);
     expect(new TextDecoder('latin1').decode(r1b.bytes.subarray(0, 8))).toBe('%PDF-1.4');
     expect(r1b.postExportReport.usesObjectStreams).toBe(false);
 
@@ -261,7 +331,7 @@ describe('pdfaExporter', () => {
       pdfBytes: ocrPdf.bytes,
       options: createDefaultPdfARemediationOptions('PDFA_2U', createDefaultPdfAMetadata('ocr-writer.pdf')),
     });
-    expect(exported.certificate.passed).toBe(true);
+    expect(exported.internalPreflightReport.internalChecksPassed).toBe(true);
     expect(exported.postExportReport.fonts.every((f) => f.embedded && f.hasToUnicode)).toBe(true);
   });
 });

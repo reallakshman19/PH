@@ -2,7 +2,7 @@
  * High-level orchestrator for non-destructive PDF/A archival export.
  *
  * Composes current annotations + Writer V1/V2 content (with subsetted archival
- * fonts), offloads PDF/A remediation + self-audit to the Export Worker when
+ * fonts), offloads PDF/A remediation + internal preflight to the Export Worker when
  * Web Workers are available, and records structured telemetry.
  */
 
@@ -49,18 +49,18 @@ export async function exportCurrentPdfA(
     : await exportPdfA(workerPayload, { signal: input.signal });
 
   const elapsedMs = Date.now() - startedAt;
-  if (result.certificate.passed) {
-    log('pdfa', 'Archival PDF/A export verified', {
-      conformance: result.certificate.targetConformance,
+  if (result.internalPreflightReport.internalChecksPassed) {
+    log('pdfa', 'PDF/A candidate: internal checks passed; independent validation required', {
+      targetConformance: result.internalPreflightReport.targetConformance,
       pageCount: result.pageCount,
       elapsedMs,
-      remediationCount: result.certificate.remediationsApplied.length,
+      remediationCount: result.internalPreflightReport.remediationsApplied.length,
     });
   } else {
-    warn('pdfa', 'Archival PDF/A export completed with remaining audit notices', {
-      conformance: result.certificate.targetConformance,
-      blockers: result.certificate.remainingBlockers.length,
-      warnings: result.certificate.remainingWarnings.length,
+    warn('pdfa', 'PDF/A candidate: internal check findings remain; independent validation required', {
+      targetConformance: result.internalPreflightReport.targetConformance,
+      blockers: result.internalPreflightReport.remainingBlockers.length,
+      warnings: result.internalPreflightReport.remainingWarnings.length,
     });
   }
 

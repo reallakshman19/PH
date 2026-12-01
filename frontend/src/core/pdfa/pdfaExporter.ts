@@ -1,12 +1,12 @@
 /**
- * ISO 19005 (PDF/A-1b, 2b, 2u, 3b) Archival Exporter & Self-Verifying Pipeline.
+ * ISO 19005 (PDF/A-1b, 2b, 2u, 3b) Candidate Exporter and Internal Preflight.
  *
  * Performs genuine PDF/A remediation using `pdf-lib` + `@pdf-lib/fontkit`:
  * - Embeds missing Standard-14 fonts (OFL Liberation Sans TTF + BSD-3 Foxit PFB)
  *   with `/Length1`/`2`/`3` & `/ToUnicode` CMaps.
  * - Flattens markup appearances and normalizes surviving annotations (`/F 4`).
  * - Strips forbidden JavaScript / interactive actions / `/NeedAppearances`.
- * - Enforces attachment policy (strips for 1b/2b/2u; populates `/AF` + `/AFRelationship` for 3b).
+ * - Preserves embedded files; supplies association metadata for named files in PDF/A-3b.
  * - Embeds valid IEC 61966-2-1 sRGB v2.1.0 `/OutputIntents` ICC profile.
  * - Writes uncompressed XMP `/Metadata` synchronized with `/Info` and deterministic Trailer `/ID`.
  * - Disables object streams + rewrites `%PDF-1.4` header in-place for `PDF/A-1b`.
@@ -33,7 +33,7 @@ import {
   normalizeXmpTimestamp,
   type ExportPdfAInput,
   type ExportPdfAResult,
-  type PdfAComplianceCertificate,
+  type PdfAInternalPreflightReport,
 } from './types';
 
 type PdfLibNs = Awaited<ReturnType<typeof pdfLib>>;
@@ -196,7 +196,7 @@ function normalizePageAnnotations(
 
       const ap = annot.lookupMaybe(lib.PDFName.of('AP'), lib.PDFDict);
       const hasAp = Boolean(ap?.get(lib.PDFName.of('N')));
-      if (!hasAp && subtype !== 'Link' && subtype !== 'Popup' && dropApLessMarkup) {
+      if (!hasAp && subtype !== 'Link' && subtype !== 'Popup' && subtype !== 'FileAttachment' && dropApLessMarkup) {
         removedAnnots += 1;
         continue;
       }
@@ -292,24 +292,13 @@ async function remediateAllFonts(
   }
 }
 
-function handleEmbeddedFilesPolicy(
+function associateNamedEmbeddedFiles(
   doc: PDFDocumentT,
   lib: PdfLibNs,
-  targetConformance: ExportPdfAInput['options']['targetConformance'],
-  stripNonCompliant: boolean,
   remediations: string[],
 ): void {
   const names = doc.catalog.lookupMaybe(lib.PDFName.of('Names'), lib.PDFDict);
   const embeddedFiles = names?.lookupMaybe(lib.PDFName.of('EmbeddedFiles'), lib.PDFDict);
-
-  if (targetConformance !== 'PDFA_3B') {
-    if (stripNonCompliant && (embeddedFiles || doc.catalog.get(lib.PDFName.of('AF')))) {
-      names?.delete(lib.PDFName.of('EmbeddedFiles'));
-      doc.catalog.delete(lib.PDFName.of('AF'));
-      remediations.push(`Stripped embedded file attachments (disallowed in ${PDFA_PROFILES[targetConformance].shortLabel}).`);
-    }
-    return;
-  }
 
   if (!embeddedFiles) return;
 
@@ -354,9 +343,49 @@ function handleEmbeddedFilesPolicy(
   walkNode(embeddedFiles);
 
   if (collectedSpecRefs.length > 0) {
-    doc.catalog.set(lib.PDFName.of('AF'), doc.context.obj(collectedSpecRefs));
+    const afKey = lib.PDFName.of('AF');
+    const existing = doc.catalog.lookupMaybe(afKey, lib.PDFArray);
+    const associations = existing ?? doc.context.obj([]);
+    const known = new Set(associations.asArray());
+    for (const ref of collectedSpecRefs) {
+      if (!known.has(ref)) {
+        associations.push(ref);
+        known.add(ref);
+      }
+    }
+    if (!existing) doc.catalog.set(afKey, associations);
     remediations.push(`Registered ${collectedSpecRefs.length} attachment(s) in PDF/A-3b /AF catalog array.`);
   }
+}
+
+// Name-only repair. Do not fill the layer panel's /Order array or change
+// group visibility, radio groups, hierarchy, or the layer content itself.
+function nameOptionalContentConfigurations(
+  doc: PDFDocumentT,
+  lib: PdfLibNs,
+  remediations: string[],
+): void {
+  const properties = doc.catalog.lookupMaybe(lib.PDFName.of('OCProperties'), lib.PDFDict);
+  if (!properties) return;
+  const configurations = properties.lookupMaybe(lib.PDFName.of('Configs'), lib.PDFArray);
+  const defaults = properties.lookupMaybe(lib.PDFName.of('D'), lib.PDFDict);
+  const dicts = new Map<PDFDictT, string>();
+  if (defaults) dicts.set(defaults, 'Default layer configuration');
+  for (let index = 0; configurations && index < configurations.size(); index += 1) {
+    const dict = configurations.lookupMaybe(index, lib.PDFDict);
+    if (dict && !dicts.has(dict)) dicts.set(dict, `Layer configuration ${index + 1}`);
+  }
+  const key = lib.PDFName.of('Name');
+  let repaired = 0;
+  for (const [dict, label] of dicts) {
+    const name = dict.lookup(key);
+    if (name != null &&
+      (!(name instanceof lib.PDFString || name instanceof lib.PDFHexString) || name.decodeText().length > 0)
+    ) continue;
+    dict.set(key, lib.PDFString.of(label));
+    repaired += 1;
+  }
+  if (repaired) remediations.push(`Named ${repaired} unnamed layer configuration(s) without changing layer visibility or order.`);
 }
 
 function attachSrgbOutputIntent(
@@ -443,9 +472,9 @@ function synchronizeInfoAndXmp(
 }
 
 /**
- * Exports an archival PDF/A file cleanly, returning both the PDF binary bytes
- * and a self-verified `PdfAComplianceCertificate` produced by re-auditing the
- * final output with `runPdfAPreflight()`.
+ * Exports a PDF/A candidate and reports the internal checks run on its exact
+ * bytes. The requested XMP profile identifies the validation target; neither
+ * that declaration nor this report establishes ISO conformance.
  */
 export async function exportPdfA(
   input: ExportPdfAInput,
@@ -506,7 +535,7 @@ export async function exportPdfA(
   let workingBytes = new Uint8Array(input.pdfBytes);
   if (options.flattenAnnotations) {
     const beforeAnnots = initialPreflight.annotationIssuesCount;
-    const flattened = await flattenNativePdfAnnotations(workingBytes);
+    const flattened = await flattenNativePdfAnnotations(workingBytes, undefined, { preserveFileAttachments: true });
     workingBytes = new Uint8Array(flattened);
     if (beforeAnnots > 0 || flattened.length !== input.pdfBytes.length) {
       remediationsApplied.push('Flattened native annotation appearances into page content streams.');
@@ -529,7 +558,7 @@ export async function exportPdfA(
 
   if (
     options.targetConformance === 'PDFA_3B' &&
-    options.attachAuditCertificateInPdfA3b
+    options.attachAuditSummaryInPdfA3b
   ) {
     const manifestPayload = encodeSameRealmUtf8(
       JSON.stringify(
@@ -556,13 +585,12 @@ export async function exportPdfA(
     remediationsApplied.push('Attached archival audit summary JSON for PDF/A-3b.');
   }
 
-  handleEmbeddedFilesPolicy(
-    doc,
-    lib,
-    options.targetConformance,
-    options.stripNonCompliantAttachments,
-    remediationsApplied,
-  );
+  if (profile.supportsAssociatedFiles) {
+    associateNamedEmbeddedFiles(doc, lib, remediationsApplied);
+  }
+  if (profile.part >= 2) {
+    nameOptionalContentConfigurations(doc, lib, remediationsApplied);
+  }
 
   attachSrgbOutputIntent(doc, lib, remediationsApplied);
 
@@ -608,15 +636,15 @@ export async function exportPdfA(
   const remainingWarnings = postExportReport.checks.filter(
     (c) => c.severity === 'warning' && c.id !== 'PDFA-SIG',
   );
-  const passed = remainingBlockers.length === 0 && remainingWarnings.length === 0;
-
-  const certificate: PdfAComplianceCertificate = {
-    schemaVersion: 1,
-    generator: 'PDF Hub PDF/A Compliance Pipeline',
+  const internalPreflightReport: PdfAInternalPreflightReport = {
+    schemaVersion: 2,
+    validationStatus: 'independent-validation-required',
+    validationScope: 'pdf-hub-internal-preflight-only',
+    generator: 'PDF Hub PDF/A Candidate Exporter',
     generatedAt: normalizeXmpTimestamp(new Date()),
     targetConformance: options.targetConformance,
     isoStandard: profile.isoStandard,
-    passed,
+    internalChecksPassed: remainingBlockers.length === 0 && remainingWarnings.length === 0,
     sourceSha256,
     exportedSha256,
     pageCount: postExportReport.pageCount,
@@ -629,7 +657,7 @@ export async function exportPdfA(
 
   return {
     bytes: finalBytes,
-    certificate,
+    internalPreflightReport,
     postExportReport,
     pageCount: postExportReport.pageCount,
   };

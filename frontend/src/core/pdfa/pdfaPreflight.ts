@@ -1,5 +1,5 @@
 /**
- * ISO 19005 (PDF/A-1b, 2b, 2u, 3b) Preflight Scanner & Validator.
+ * ISO 19005 (PDF/A-1b, 2b, 2u, 3b) Limited Preflight Scanner.
  *
  * Audits PDF header, trailer /ID, encryption, object streams, Catalog XMP
  * metadata + /Info parity, ICC /OutputIntents, page & XObject font embedding +
@@ -322,7 +322,7 @@ function collectAttachments(
 }
 
 /**
- * Audits a PDF byte buffer against the requested ISO 19005 PDF/A conformance level.
+ * Checks selected PDF/A requirements. A clean result does not establish conformance.
  */
 export async function runPdfAPreflight(
   bytes: Uint8Array,
@@ -367,6 +367,7 @@ export async function runPdfAPreflight(
       declaredPdfAConformance: null,
       infoXmpSynchronized: false,
       attachments: [],
+      hasEmbeddedFilePayload: false,
       fonts: [],
       annotationIssuesCount: 0,
       hasNeedAppearances: false,
@@ -674,6 +675,13 @@ export async function runPdfAPreflight(
     acroForm?.lookupMaybe(lib.PDFName.of('NeedAppearances'), lib.PDFBool)?.asBoolean() === true;
 
   const attachments = collectAttachments(doc, lib);
+  // A name tree does not cover /AF-only, page-level, or detached embedded
+  // streams. Inspect parsed objects, not raw byte matches in content streams.
+  const hasEmbeddedFilePayload = attachments.length > 0 ||
+    doc.context.enumerateIndirectObjects().some(([, object]) =>
+      (object instanceof lib.PDFStream && object.dict.get(lib.PDFName.of('Type')) === lib.PDFName.of('EmbeddedFile')) ||
+      (object instanceof lib.PDFDict && object.has(lib.PDFName.of('EF'))),
+    );
   const fonts = Array.from(fontMap.values());
   const hasTransparency = transparencyPages.length > 0;
   const signatureRisk = await inspectPdfSignatureRisk(bytes);
@@ -869,24 +877,23 @@ export async function runPdfAPreflight(
         : 'All annotations have compliant appearance streams and print flags.',
   });
 
-  const nonPdfa3bWithAttachments =
-    !profile.supportsAssociatedFiles && attachments.length > 0;
-  const pdfa3bMissingAf =
-    profile.supportsAssociatedFiles &&
-    attachments.some((a) => !a.hasAfRelationship || !a.mimeType);
+  const attachmentsNeedValidation = hasEmbeddedFilePayload && (
+    !profile.supportsAssociatedFiles || attachments.length === 0 ||
+    attachments.some((a) => !a.hasAfRelationship || !a.mimeType)
+  );
   checks.push({
     id: 'PDFA-ATTACH',
     category: 'attachments',
-    severity: nonPdfa3bWithAttachments || pdfa3bMissingAf ? 'warning' : 'pass',
-    autoFixable: true,
+    severity: attachmentsNeedValidation ? 'warning' : 'pass',
+    autoFixable: false,
     title: 'Embedded Files & /AF Association',
-    detail: nonPdfa3bWithAttachments
-      ? `${attachments.length} attachment(s) (${attachments.map((a) => a.name).join(', ')}) are disallowed in ${profile.shortLabel} and will be stripped unless exporting PDF/A-3b.`
-      : pdfa3bMissingAf
-      ? 'Attachments will be linked via Catalog /AF and AFRelationship metadata for PDF/A-3b.'
-      : attachments.length > 0
-      ? `${attachments.length} attachment(s) carry valid PDF/A-3b /AFRelationship metadata.`
-      : 'No embedded file attachments present.',
+    detail: hasEmbeddedFilePayload
+      ? profile.part === 1
+        ? 'PDF/A-1b forbids embedded files. Export preserves them; choose a different target or prepare a separate source without attachments.'
+        : profile.part === 2
+        ? 'PDF/A-2 permits only embedded PDF/A-1 or PDF/A-2 files. Export preserves attachments; PDF Hub does not validate their contents.'
+        : 'PDF/A-3b permits other file types subject to its association and metadata rules. PDF Hub does not validate all attachments.'
+      : 'No embedded file attachments detected.',
   });
 
   if (signatureRisk.status !== 'UNSIGNED') {
@@ -931,6 +938,7 @@ export async function runPdfAPreflight(
     declaredPdfAConformance: xmpSummary.pdfaConformance,
     infoXmpSynchronized,
     attachments,
+    hasEmbeddedFilePayload,
     fonts,
     annotationIssuesCount,
     hasNeedAppearances,

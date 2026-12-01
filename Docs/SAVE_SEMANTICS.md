@@ -89,3 +89,27 @@ For Export Flattened:
 5. verify exported copy does not depend on PDF Hub state to display the markup.
 
 Historical files that state Save/Export behavior differently are not authoritative.
+
+## PDF/A candidate export
+
+PDF/A export writes a separate `*-candidate.pdf`. The requested profile in
+its XMP is a validation target, not proof of compliance. The Inspector, export
+result, and optional `*-preflight.json` show the results of PDF Hub's limited
+internal checks. The JSON's `internalChecksPassed` is not a conformance verdict;
+its `exportedSha256` identifies the exact PDF bytes it describes.
+
+Before archiving, run a local independent validator on those exact bytes, with
+the explicitly selected profile. For example:
+
+```sh
+verapdf --flavour 2b path/to/copy-pdfa-2b-candidate.pdf
+```
+
+Use the validator's explicit conformance result for that profile, not the XMP
+claim, process exit alone, or the internal preflight report. PDF Hub does not
+send the document to a validator. See [veraPDF CLI validation](https://docs.verapdf.org/cli/validation/).
+
+Candidate export does not remove embedded files to make a profile pass.
+PDF/A-1b prohibits embedded files, PDF/A-2 restricts the allowed embedded
+content, and PDF/A-3b has association and metadata requirements of its own.
+Use the original if any profile repair would lose required engineering content.

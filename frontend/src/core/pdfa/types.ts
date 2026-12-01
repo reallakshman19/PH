@@ -80,7 +80,7 @@ export const PDFA_PROFILES: Record<PdfAConformanceLevel, PdfAProfileDescriptor> 
     supportsAssociatedFiles: true,
     requiresToUnicode: false,
     description:
-      'Supports PDF/A-2b archival guarantees plus structured /AF associated file attachments with AFRelationship metadata.',
+      'Targets long-term preservation with structured associated file attachments and relationship metadata.',
   },
   PDFA_1B: {
     id: 'PDFA_1B',
@@ -169,6 +169,7 @@ export interface PdfAPreflightReport {
   declaredPdfAConformance: string | null;
   infoXmpSynchronized: boolean;
   attachments: PdfAAttachmentEntry[];
+  hasEmbeddedFilePayload: boolean;
   fonts: PdfAFontAuditEntry[];
   annotationIssuesCount: number;
   hasNeedAppearances: boolean;
@@ -187,18 +188,19 @@ export interface PdfARemediationOptions {
   substituteExternalUnembeddedFonts: boolean;
   flattenAnnotations: boolean;
   stripUnsafeActionsAndJs: boolean;
-  stripNonCompliantAttachments: boolean;
-  attachAuditCertificateInPdfA3b: boolean;
+  attachAuditSummaryInPdfA3b: boolean;
   rasterizeTransparentPagesFor1b: boolean;
 }
 
-export interface PdfAComplianceCertificate {
-  schemaVersion: 1;
+export interface PdfAInternalPreflightReport {
+  schemaVersion: 2;
+  validationStatus: 'independent-validation-required';
+  validationScope: 'pdf-hub-internal-preflight-only';
   generator: string;
   generatedAt: string;
   targetConformance: PdfAConformanceLevel;
   isoStandard: string;
-  passed: boolean;
+  internalChecksPassed: boolean;
   sourceSha256: string;
   exportedSha256: string;
   pageCount: number;
@@ -217,7 +219,7 @@ export interface ExportPdfAInput {
 
 export interface ExportPdfAResult {
   bytes: Uint8Array;
-  certificate: PdfAComplianceCertificate;
+  internalPreflightReport: PdfAInternalPreflightReport;
   postExportReport: PdfAPreflightReport;
   pageCount: number;
 }
@@ -272,8 +274,7 @@ export function createDefaultPdfARemediationOptions(
     substituteExternalUnembeddedFonts: false,
     flattenAnnotations: true,
     stripUnsafeActionsAndJs: true,
-    stripNonCompliantAttachments: targetConformance !== 'PDFA_3B',
-    attachAuditCertificateInPdfA3b: targetConformance === 'PDFA_3B',
+    attachAuditSummaryInPdfA3b: targetConformance === 'PDFA_3B',
     rasterizeTransparentPagesFor1b: false,
   };
 }

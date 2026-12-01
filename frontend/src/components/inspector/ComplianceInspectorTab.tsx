@@ -161,15 +161,15 @@ export const ComplianceInspectorTab: React.FC = () => {
             <div className="min-w-0">
               <div className="font-semibold">
                 {report.readyWithoutRemediation
-                  ? `${PDFA_PROFILES[target].shortLabel} Compliant`
+                  ? 'No issues found by internal preflight'
                   : blockerCount > 0
                   ? `${blockerCount} Blocker(s) Detected`
-                  : `${warningCount} Item(s) Ready for Auto-Remediation`}
+                  : `${warningCount} Internal Preflight Notice(s)`}
               </div>
               <div className="text-[11px] opacity-90 mt-0.5">
                 {report.declaredPdfAPart
                   ? `Declared PDF/A-${report.declaredPdfAPart}${report.declaredPdfAConformance?.toLowerCase() ?? ''}`
-                  : 'No PDF/A XMP claim yet'}
+                  : 'No PDF/A profile declared in metadata'}. Independent validation required.
               </div>
             </div>
           </div>

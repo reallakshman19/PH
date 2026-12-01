@@ -151,6 +151,7 @@ function isVisible(annotation: PDFDict, lib: PdfLib): boolean {
 export async function flattenNativePdfAnnotations(
   bytes: Uint8Array,
   pageIndices?: readonly number[],
+  options?: { preserveFileAttachments?: boolean },
 ): Promise<Uint8Array> {
   const lib = await pdfLib();
   const pdf = await lib.PDFDocument.load(bytes);
@@ -163,13 +164,14 @@ export async function flattenNativePdfAnnotations(
     if (!annots) continue;
     // Preserve hyperlinks as portable /Link objects. They are navigation,
     // not review markup: flattening appearance-bearing annotations must not
-    // silently destroy engineering cross-references.
+    // silently destroy engineering cross-references. A candidate archival copy
+    // also keeps file-attachment annotations so their payload remains accessible.
     const links: Array<import('pdf-lib').PDFObject> = [];
     for (let i = 0; i < annots.size(); i++) {
       const annotation = annots.lookupMaybe(i, lib.PDFDict);
       if (!annotation) continue;
       const subtype = annotation.lookupMaybe(lib.PDFName.of('Subtype'), lib.PDFName)?.decodeText();
-      if (subtype === 'Link') {
+      if (subtype === 'Link' || (options?.preserveFileAttachments && subtype === 'FileAttachment')) {
         const link = annots.get(i);
         if (link) links.push(link);
         continue;
