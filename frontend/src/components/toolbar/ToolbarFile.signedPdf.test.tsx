@@ -276,19 +276,56 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     expect(mocks.clearWriterElementsAfterCommit).not.toHaveBeenCalled();
   });
 
-  it('does not mark edits made during an asynchronous save as saved', async () => {
-    mocks.savePdfBytes.mockResolvedValue({} as FileSystemFileHandle);
+  it('stops before writing when an edit arrives during PDF composition, then saves it on retry', async () => {
+    const handle = {} as FileSystemFileHandle;
+    mocks.savePdfBytes.mockResolvedValue(handle);
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0, evidence: [] });
-    let finish: ((result: unknown) => void) | undefined;
-    mocks.composeEditablePdf.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const composed = { bytes: new Uint8Array([9, 9, 9]), pageCount: 1, documentKey: 'sha256:saved' };
+    let finishComposition!: (result: typeof composed) => void;
+    const composing = new Promise<typeof composed>((resolve) => { finishComposition = resolve; });
+    mocks.composeEditablePdf.mockReturnValueOnce(composing);
     render(<ToolbarFile />);
+
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(finish).toBeDefined());
-    mocks.annotations = [{ id: 'newer-edit' }];
-    finish!({ bytes: new Uint8Array([9, 9, 9]), pageCount: 1, documentKey: 'sha256:saved' });
+    await waitFor(() => expect(mocks.composeEditablePdf).toHaveBeenCalledTimes(1));
+    mocks.annotations = [{ id: 'edit-before-write', data: {} }];
+    await act(async () => { finishComposition(composed); });
+
+    const retry = 'Cannot safely save: the document changed during Save. Retry to include the latest edits.';
+    expect(mocks.failSaveOperation).toHaveBeenCalledWith(retry);
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Save Failed', message: retry }));
+    expect(mocks.saveAnnotations).not.toHaveBeenCalled();
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.setSessionState).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mocks.completeSaveOperation).toHaveBeenCalledWith('Saved signed.pdf'));
+    expect(mocks.composeEditablePdf).toHaveBeenLastCalledWith(expect.objectContaining({ annotations: mocks.annotations }));
+    expect(mocks.savePdfBytes).toHaveBeenCalledTimes(1);
+  });
+
+  it('finishes a write already started without marking a newer edit as saved', async () => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0, evidence: [] });
+    const savedAnnotations = [{ id: 'snapshot-annotation', data: {} }];
+    mocks.annotations = savedAnnotations;
+    const handle = {} as FileSystemFileHandle;
+    let finishWrite!: (result: FileSystemFileHandle) => void;
+    const writing = new Promise<FileSystemFileHandle>((resolve) => { finishWrite = resolve; });
+    mocks.savePdfBytes.mockReturnValueOnce(writing);
+    render(<ToolbarFile />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mocks.savePdfBytes).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(mocks.completeSaveOperation).toHaveBeenCalledWith(expect.stringContaining('newer changes remain unsaved')));
-    expect(mocks.saveAnnotations).toHaveBeenCalledWith('sha256:opened', mocks.annotations, {
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    mocks.annotations = [...savedAnnotations, { id: 'edit-during-write', data: {} }];
+    await act(async () => { finishWrite(handle); });
+
+    expect(mocks.completeSaveOperation).toHaveBeenCalledWith('Saved signed.pdf; newer changes remain unsaved');
+    expect(mocks.failSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.saveAnnotations).toHaveBeenCalledTimes(1);
+    expect(mocks.saveAnnotations).toHaveBeenCalledWith('sha256:opened', savedAnnotations, {
       nativeDeletionTombstones: mocks.nativeDeletionTombstones,
     });
     expect(mocks.setSessionState).not.toHaveBeenCalled();
