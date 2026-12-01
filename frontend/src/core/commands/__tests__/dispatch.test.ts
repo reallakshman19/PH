@@ -18,6 +18,7 @@ import {
   buildExistingTextSpan,
   createExistingTextEditIntent,
 } from '../../existing-text/model';
+import { createFrameFromSpans } from '../../existing-text/frameGeometry';
 import {
   ExistingTextReplacementError,
 } from '../../existing-text/replacementError';
@@ -1249,6 +1250,39 @@ describe('canonical command dispatch', () => {
         .getState()
         .undoStack,
     ).toHaveLength(0);
+  });
+
+  it('refuses a legacy paint-over resize without committing or changing the active revision', async () => {
+    const span = existingTextDraft().payload.span;
+    const frame = createFrameFromSpans([span], 0, span.pageId, span.revisionId);
+    if (!frame) throw new Error("Expected a frame from the selected source span");
+    const before = useSessionStore.getState();
+    const result = await execute({
+      type: 'RESIZE_EXISTING_TEXT_BLOCK',
+      payload: {
+        schemaVersion: 1,
+        sourcePageIndex: 0,
+        sourcePageId: span.pageId,
+        intent: {
+          schemaVersion: 1,
+          sourceRevisionId: span.revisionId,
+          pageIndex: 0,
+          pageId: span.pageId,
+          frame,
+          newWidthPt: 120,
+          handle: 'e',
+        },
+      },
+    });
+    expect(result).toMatchObject({
+      success: false,
+      mutated: false,
+      error: { code: 'VALIDATION_FAILED', message: expect.stringContaining('Use Widen text') },
+    });
+    expect(mutationEngineMocks.commit).not.toHaveBeenCalled();
+    expect(useSessionStore.getState().workingBytes).toBe(before.workingBytes);
+    expect(useSessionStore.getState().activeRevisionId).toBe(before.activeRevisionId);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
   });
 
   it('returns artifact and does not mutate for EXTRACT_PAGES', async () => {

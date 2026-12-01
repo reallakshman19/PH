@@ -132,12 +132,13 @@ export function planTrueTypeTextReplacement(
   const sourceTextAdvance = sourceAdvance - exteriorAdjustment;
   const glyphAdvance = (code: number) => (decoder.widths.get(code) ?? 0) * span.horizontalScalePt +
     (placement.charSpacing + (code === 0x20 ? placement.wordSpacing : 0)) * placement.advanceScale;
-  const fitWithOriginalSpacing = (operand: Uint8Array, advance: number): TrueTypePlan => ({
+  const fitWithOriginalSpacing = (operand: Uint8Array, advance: number, clear = false): TrueTypePlan => ({
     status: 'ready', show, operand,
     fit: {
       ...fitBase, status: 'fits', measuredSourceWidthPt: sourceTextAdvance,
       measuredReplacementWidthPt: advance, observedToMetricScale: span.advanceWidthPt / sourceTextAdvance,
       projectedReplacementAdvancePt: advance, overflowPt: 0,
+      ...(clear ? { expansionClearance: 'proved' as const } : {}),
     },
   });
   const { origins: replacementOrigins, advance: replacementAdvance } = measureGlyphs(encoded, glyphAdvance);
@@ -169,7 +170,7 @@ export function planTrueTypeTextReplacement(
       const operand = current.operator === 'TJ'
         ? appendOperandBytes(sourceOperand, ` <${hexCodes(addedCodes)}>`)
         : appendOperandBytes(new Uint8Array(), `<${hexCodes(sourceCodes)}${hexCodes(addedCodes)}>`);
-      return fitWithOriginalSpacing(operand, advance);
+      return fitWithOriginalSpacing(operand, advance, true);
     }
   }
   const trackingReduction = overflow > 0 && encoded.length > 1 ? overflow / (encoded.length - 1) : 0;
@@ -211,6 +212,7 @@ export function planTrueTypeTextReplacement(
       projectedReplacementAdvancePt: reduceSpacing ? allowedAdvance : replacementAdvance,
       overflowPt: 0,
       ...(reduceSpacing ? { letterSpacingReductionPt: trackingReduction } : {}),
+      ...(geometry?.status === 'clear' ? { expansionClearance: 'proved' as const } : {}),
     },
   };
 }

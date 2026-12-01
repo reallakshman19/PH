@@ -1836,6 +1836,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     pageId: string;
     sourceIndex: number;
     initialText: string;
+    mode?: 'edit' | 'widen';
     bounds: {
       left: number;
       top: number;
@@ -3576,6 +3577,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             pageId={inlineEditingTarget.pageId}
             sourceIndex={inlineEditingTarget.sourceIndex}
             initialText={inlineEditingTarget.initialText}
+            mode={inlineEditingTarget.mode}
             bounds={inlineEditingTarget.bounds}
             workingBytes={workingBytes}
             documentKey={resolvedDocumentKey}
@@ -3601,7 +3603,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 ) ?? null
               }
               onDeselect={() => onDeselectExistingText?.()}
-              onOpenEditor={() => {
+              onOpenEditor={(mode) => {
                 const targetItem = textItems.find(
                   (item) => item.sourceIndex === selectedExistingTextSourceIndex,
                 );
@@ -3611,6 +3613,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                   pageId: existingTextPageId,
                   sourceIndex: selectedExistingTextSourceIndex,
                   initialText: targetItem.text,
+                  mode,
                   bounds: {
                     left: targetItem.x,
                     top: targetItem.y,

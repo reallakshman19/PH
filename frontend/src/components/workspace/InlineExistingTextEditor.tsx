@@ -34,6 +34,7 @@ export interface InlineExistingTextEditorProps {
   pageId: string;
   sourceIndex: number;
   initialText: string;
+  mode?: 'edit' | 'widen';
   bounds: {
     left: number;
     top: number;
@@ -49,6 +50,14 @@ export interface InlineExistingTextEditorProps {
   onNavigateToSpan?: (span: ExistingTextSpan) => void;
 }
 
+// Widen changes the selected native run, not a synthetic white-backed frame.
+function canWiden(capability: ExistingTextUiCapability): boolean {
+  return capability.status === 'native' &&
+    capability.nativeFit.expansionClearance === 'proved' &&
+    capability.nativeFit.letterSpacingReductionPt === undefined &&
+    capability.nativeFit.projectedReplacementAdvancePt > capability.nativeFit.observedAdvancePt + 0.01;
+}
+
 interface DraftCheck {
   draft: ExistingTextUiEvaluationInput;
   controller: AbortController;
@@ -60,6 +69,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
   pageId,
   sourceIndex,
   initialText,
+  mode = 'edit',
   bounds,
   workingBytes,
   documentKey,
@@ -230,6 +240,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
 
   const effectiveCapability = draft && completedCheck?.draft === draft ? completedCheck.capability : null;
   const checking = Boolean(draft && !effectiveCapability);
+  const widening = mode === 'widen';
 
   // 4. Delete action
   const handleDeleteText = async () => {
@@ -306,12 +317,14 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     }
 
     if (text.trim() === '' && !isParagraphMode) {
+      if (widening) return;
       await handleDeleteText();
       return;
     }
 
     // OCR-synthesized candidate path
     if (span.id.startsWith('ocr-span-')) {
+      if (widening) return;
       setCommitting(true);
       try {
         const result = await commandBus.execute({
@@ -440,7 +453,8 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     try {
       const check = checkDraft(draft);
       const capability = await check.result;
-      if (!capability || check.controller.signal.aborted || capability.status === 'unavailable') return;
+      if (!capability || check.controller.signal.aborted || capability.status === 'unavailable' ||
+          (widening && !canWiden(capability))) return;
 
       const isNative = capability.status === 'native';
       const commandType = isNative ? 'REPLACE_EXISTING_TEXT' : 'RECONSTRUCT_EXISTING_TEXT';
@@ -587,6 +601,10 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.preventDefault()}
       >
+        {widening ? (
+          <span className="px-1.5 py-0.5">Widen native text · Enter to apply</span>
+        ) : (
+          <>
         <button
           type="button"
           data-testid="inline-paragraph-mode-toggle"
@@ -761,6 +779,8 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             </button>
           </>
         )}
+          </>
+        )}
       </div>
 
       {isParagraphMode ? (
@@ -782,6 +802,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         <input
           ref={inputRef}
           data-testid="inline-existing-text-input"
+          aria-label={widening ? 'Wider replacement text' : 'Replacement text'}
           type="text"
           className={`h-full w-full rounded border-2 border-blue-500 bg-white px-1.5 font-sans shadow-md outline-none dark:border-blue-400 dark:bg-slate-900 dark:text-slate-100 ${
             isBold ? 'font-bold' : ''
@@ -833,13 +854,23 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
                 <kbd className="ml-1 rounded bg-emerald-800/80 px-1 text-[9px] font-mono">Ctrl+↵ Enter</kbd>
               </div>
             )
+          ) : widening && effectiveCapability && !canWiden(effectiveCapability) && effectiveCapability.status !== 'unavailable' ? (
+            <div className="flex w-max max-w-[min(24rem,70vw)] items-start gap-1 rounded bg-amber-700 px-2 py-0.5 text-white" role="status">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+              <span className="whitespace-normal">
+                {effectiveCapability.status === 'native' && effectiveCapability.nativeFit.letterSpacingReductionPt === undefined &&
+                  effectiveCapability.nativeFit.projectedReplacementAdvancePt <= effectiveCapability.nativeFit.observedAdvancePt + 0.01
+                  ? 'Enter text wider than the current line.'
+                  : 'Widening needs verified room at the original spacing. This draft does not qualify.'}
+              </span>
+            </div>
           ) : effectiveCapability?.status === 'native' ? (
             <div className="flex items-center gap-1 rounded bg-emerald-600 text-white px-2 py-0.5">
               <CheckCircle2 className="h-3 w-3" />
               <span>
                 {effectiveCapability.nativeFit.letterSpacingReductionPt !== undefined
                   ? 'Fits with tighter letter spacing'
-                  : `Fits (${effectiveCapability.nativeFit.projectedReplacementAdvancePt.toFixed(1)}pt)`}
+                  : `${widening ? 'Widening fits' : 'Fits'} (${effectiveCapability.nativeFit.projectedReplacementAdvancePt.toFixed(1)}pt)`}
               </span>
               <kbd className="ml-1 rounded bg-emerald-800/80 px-1 text-[9px] font-mono">↵ Enter</kbd>
             </div>

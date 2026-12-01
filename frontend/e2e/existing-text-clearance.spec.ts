@@ -84,7 +84,7 @@ async function verifySavedPdf(caseId: string, file: string, testInfo: TestInfo) 
 }
 
 for (const fixture of manifest.cases) {
-  for (const editor of ['inline', 'inspector'] as const) {
+  for (const editor of ['inline', 'inspector', 'widen'] as const) {
     test(`${fixture.id} ${editor} ${fixture.outcome}s the wider label`, async ({ page }, testInfo) => {
       test.setTimeout(60_000);
       const input = path.join(fixtureRoot, fixture.input.file);
@@ -117,14 +117,21 @@ for (const fixture of manifest.cases) {
           await expect(page.getByTestId('existing-text-reconstruct-btn')).toHaveCount(0);
         }
       } else {
-        await page.getByTitle('Edit text content', { exact: true }).click();
+        await page.getByTitle(editor === 'widen' ? 'Widen text' : 'Edit text content', { exact: true }).click();
         const field = page.getByTestId('inline-existing-text-input');
         const badge = page.getByTestId('inline-existing-text-badge');
         await field.fill('TAG');
-        await expect(badge).toContainText('Fits (');
+        if (editor === 'widen') {
+          await expect(badge).toContainText('Enter text wider than the current line.');
+          await field.press('Enter');
+          await expect(field).toHaveValue('TAG');
+          await expect(undo).toBeDisabled();
+        } else {
+          await expect(badge).toContainText('Fits (');
+        }
         await field.fill(target.replacementText);
         if (accepts) {
-          await expect(badge).toContainText('Fits (');
+          await expect(badge).toContainText(editor === 'widen' ? 'Widening fits (' : 'Fits (');
           await expect(badge).not.toContainText('tighter letter spacing');
           await field.press('Enter');
           await expect(page.getByText('Text replaced natively', { exact: true })).toBeVisible();
