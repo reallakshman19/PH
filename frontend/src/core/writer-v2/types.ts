@@ -128,6 +128,10 @@ export interface WriterPageSetupV2 {
   runningHeaderAlignment?: 'left' | 'center' | 'right';
   runningHeaderRule?: boolean;
   runningHeaderRuleColor?: string;
+  /** Plain editable text and optional automatic Page X of Y in one footer. */
+  runningFooter?: string;
+  runningFooterAlignment?: 'left' | 'center' | 'right';
+  footerPageNumbers?: boolean;
   pageTemplate?: WriterPageTemplateOptions;
   pageTemplates?: Record<number, WriterPageTemplateOptions>;
 }

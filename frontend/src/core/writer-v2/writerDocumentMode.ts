@@ -1,3 +1,4 @@
+import { writerFooterAppearance, WRITER_FOOTER_MIN_BOTTOM_MARGIN } from './writerRunningFooter';
 import { normalizeWriterRunningHeader, writerHeaderAppearance, WRITER_HEADER_MIN_TOP_MARGIN } from './writerRunningHeader';
 import type {
   WriterDocumentMetaV2,
@@ -57,7 +58,9 @@ export function normalizeWriterPageSetup(
   const runningHeader = normalizeWriterRunningHeader(setup.runningHeader);
   const minimumTopMargin = runningHeader ? WRITER_HEADER_MIN_TOP_MARGIN : 0;
   const marginTop = clampFinite(setup.marginTop, minimumTopMargin, height / 2 - 1);
-  const marginBottom = clampFinite(setup.marginBottom, 0, height / 2 - 1);
+  const footer = writerFooterAppearance(setup);
+  const footerEnabled = Boolean(footer.text || footer.pageNumbers);
+  const marginBottom = clampFinite(setup.marginBottom, footerEnabled ? WRITER_FOOTER_MIN_BOTTOM_MARGIN : 0, height / 2 - 1);
   const marginLeft = clampFinite(setup.marginLeft, 0, width / 2 - 1);
   const marginRight = clampFinite(setup.marginRight, 0, width / 2 - 1);
 
@@ -75,6 +78,9 @@ export function normalizeWriterPageSetup(
   delete page.runningHeaderAlignment;
   delete page.runningHeaderRule;
   delete page.runningHeaderRuleColor;
+  delete page.runningFooter;
+  delete page.runningFooterAlignment;
+  delete page.footerPageNumbers;
   const appearance = writerHeaderAppearance(setup);
   return {
     ...page,
@@ -83,6 +89,11 @@ export function normalizeWriterPageSetup(
       ...(setup.runningHeaderAlignment !== undefined ? { runningHeaderAlignment: appearance.alignment } : {}),
       ...(setup.runningHeaderRule !== undefined ? { runningHeaderRule: appearance.rule } : {}),
       ...(setup.runningHeaderRuleColor !== undefined ? { runningHeaderRuleColor: appearance.ruleColor } : {}),
+    } : {}),
+    ...(footerEnabled ? {
+      ...(footer.text ? { runningFooter: footer.text } : {}),
+      ...(footer.pageNumbers ? { footerPageNumbers: true } : {}),
+      runningFooterAlignment: footer.alignment,
     } : {}),
     width,
     height,

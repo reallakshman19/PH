@@ -1,3 +1,4 @@
+import { writerFooterAppearance, WRITER_FOOTER_MIN_BOTTOM_MARGIN } from '@/core/writer-v2/writerRunningFooter';
 import React from 'react';
 import type {
   WriterPagePreset,
@@ -27,6 +28,7 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
 }) => {
   const [runningHeader, setRunningHeader] = React.useState(pageSetup.runningHeader ?? '');
   const [headerAppearance, setHeaderAppearance] = React.useState(() => writerHeaderAppearance(pageSetup));
+  const [footer, setFooter] = React.useState(() => writerFooterAppearance(pageSetup));
   const [preset, setPreset] = React.useState<WriterPagePreset>(pageSetup.preset);
   const [templateKind, setTemplateKind] = React.useState<WriterPageTemplateKind>(
     pageSetup.pageTemplate?.kind ?? 'blank',
@@ -50,6 +52,7 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
     setPreset(pageSetup.preset);
     setRunningHeader(pageSetup.runningHeader ?? '');
     setHeaderAppearance(writerHeaderAppearance(pageSetup));
+    setFooter(writerFooterAppearance(pageSetup));
     setTemplateKind(pageSetup.pageTemplate?.kind ?? 'blank');
     setTemplateSpacing(pageSetup.pageTemplate?.spacing);
     setWidth(pageSetup.width);
@@ -106,6 +109,9 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
       runningHeaderAlignment: headerAppearance.alignment,
       runningHeaderRule: headerAppearance.rule,
       runningHeaderRuleColor: headerAppearance.ruleColor,
+      runningFooter: footer.text,
+      runningFooterAlignment: footer.alignment,
+      footerPageNumbers: footer.pageNumbers,
     });
     onApply({
       ...next,
@@ -113,6 +119,9 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
       runningHeaderAlignment: next.runningHeaderAlignment,
       runningHeaderRule: next.runningHeaderRule,
       runningHeaderRuleColor: next.runningHeaderRuleColor,
+      runningFooter: next.runningFooter,
+      runningFooterAlignment: next.runningFooterAlignment,
+      footerPageNumbers: next.footerPageNumbers,
     });
   };
 
@@ -287,6 +296,35 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
               </label>}
             </div>
           )}
+
+          <fieldset className="space-y-2 rounded border border-slate-200 p-2 dark:border-slate-700">
+            <legend className="text-xs font-medium">Footer</legend>
+            <label className="block text-xs font-medium">
+              Running footer
+              <input className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-900"
+                maxLength={WRITER_HEADER_MAX_LENGTH} value={footer.text ?? ''}
+                onChange={event => { const text = event.currentTarget.value; setFooter(state => ({ ...state, text })); }} />
+            </label>
+            <label className="block text-xs">
+              <input type="checkbox" checked={footer.pageNumbers} onChange={event => {
+                const pageNumbers = event.currentTarget.checked;
+                setFooter(state => ({ ...state, pageNumbers }));
+              }} /> Add page numbers (Page X of Y)
+            </label>
+            {Boolean(footer.text?.trim() || footer.pageNumbers) && <label className="block text-xs">
+              Footer alignment{' '}
+              <select className="rounded border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
+                value={footer.alignment} onChange={event => {
+                  const alignment = event.currentTarget.value;
+                  if (alignment === 'left' || alignment === 'center' || alignment === 'right') setFooter(state => ({ ...state, alignment }));
+                }}>
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>}
+            <p className="text-xs text-slate-500">Repeats on every page. Uses at least {WRITER_FOOTER_MIN_BOTTOM_MARGIN} pt of bottom margin.</p>
+          </fieldset>
 
           <div
             data-testid="blank-page-setup-summary"

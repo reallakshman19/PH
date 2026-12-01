@@ -1,3 +1,4 @@
+import { formatWriterFooter, writerFooterAppearance, WRITER_FOOTER_BOTTOM } from '@/core/writer-v2/writerRunningFooter';
 import React from 'react';
 import type { WriterDocumentMetaV2 } from '@/core/writer-v2/types';
 import {
@@ -117,6 +118,8 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
   const headerAppearance = writerHeaderAppearance(documentMeta.pageSetup);
   const headerBounds = writerHeaderBounds(documentMeta.pageSetup);
   const pageScale = layout.viewport.scale;
+  const footerText = formatWriterFooter(documentMeta.pageSetup, pageIndex, flow?.pageCount ?? documentMeta.pageCount);
+  const footerAppearance = writerFooterAppearance(documentMeta.pageSetup);
 
   return (
     <div
@@ -172,6 +175,17 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
         >
           {header}
         </div>
+      )}
+
+      {footerText && (
+        <div data-testid="writer-running-footer" title={footerText} style={{
+          position: 'absolute', pointerEvents: 'none',
+          left: headerBounds.left * pageScale, width: headerBounds.width * pageScale,
+          bottom: WRITER_FOOTER_BOTTOM * pageScale, textAlign: footerAppearance.alignment,
+          color: WRITER_HEADER_RULE_COLOR, fontFamily: WRITER_HEADER_FONT_FAMILY,
+          fontSize: WRITER_HEADER_FONT_SIZE * pageScale, lineHeight: 1.25,
+          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+        }}>{footerText}</div>
       )}
 
       {showMarginGuides ? (
