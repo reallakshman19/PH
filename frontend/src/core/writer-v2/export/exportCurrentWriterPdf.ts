@@ -3,6 +3,8 @@ import { assertWriterOutputSnapshotCurrent, materializeWriterOutputSource, type 
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {
   exportFlattenedWriterPdf,
+  planBlankWriterFlow,
+  drawBlankWriterFlowIntoDocument,
   type FlattenWriterExportInput,
   type FlattenWriterExportResult,
 } from './flattenedPdfExport';
@@ -43,11 +45,14 @@ export async function exportCurrentWriterPdf(
   const state = snapshot?.owner.writer ?? useWriterV2Store.getState();
   if (snapshot) assertWriterOutputSnapshotCurrent(snapshot);
   const source = input.pdfBytes ?? (snapshot ? await materializeWriterOutputSource(snapshot) : null);
-  const sourcePdfBytes = source ?? await createBlankDocumentPdfBytes(state.documentMeta);
+  const meta = snapshot?.documentMeta ?? state.documentMeta;
+  const elements = snapshot?.elements ?? state.elements;
+  const flow = !source && meta ? await planBlankWriterFlow(meta, elements) : null;
+  const sourcePdfBytes = source ?? await createBlankDocumentPdfBytes(flow && meta ? { ...meta, pageCount: flow.pageCount } : meta);
 
   const flattenInput: FlattenWriterExportInput = {
     pdfBytes: sourcePdfBytes,
-    elements: snapshot?.elements ?? state.elements,
+    elements: flow ? elements.filter(element => element.id !== flow.story.id) : elements,
     assets: state.assetRecords,
   };
 
@@ -57,8 +62,15 @@ export async function exportCurrentWriterPdf(
     ? await runFlattenPdfViaWorker(flattenInput, input.workerClient)
     : await exportFlattenedWriterPdf(flattenInput);
 
+  let bytes = result.bytes;
+  if (flow) {
+    const { PDFDocument } = await pdfLib();
+    const doc = await PDFDocument.load(bytes);
+    await drawBlankWriterFlowIntoDocument(doc, flow);
+    bytes = await doc.save();
+  }
   if (snapshot) assertWriterOutputSnapshotCurrent(snapshot);
-  return result.bytes;
+  return bytes;
 }
 
 async function runFlattenPdfViaWorker(

@@ -31,6 +31,9 @@ export function captureWriterOutputSnapshot(nativeAuthority: 'hydration' | 'veri
   const pageCount = blank ? writer.documentMeta!.pageCount : session.pageCount;
   const elements = blank ? writer.elements : normalizeWriterPageAnchors(writer.elements, session.pageGraph);
   validateWriterOutputElements(elements, writer.assetRecords, pageCount);
+  if (!blank && elements.some(element => element.flowToPages === true)) {
+    throw new Error('Auto-flow is only available in blank Writer documents. Existing PDF pages are unchanged.');
+  }
   if (!blank && writer.elements.some(element => element.pageId && !session.pageGraph?.pages.some(page => page.pageId === element.pageId))) {
     throw new Error('Cannot safely export: Writer element refers to a missing source page.');
   }

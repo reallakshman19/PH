@@ -11,6 +11,8 @@ import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { createWriterElementFromPlacement } from '@/core/writer-v2/writerPlacement';
 import { shouldWriterOverlayCapturePlacement } from '@/core/writer-v2/writerToolPolicy';
 import { useEditorStore } from '@/core/editor/store';
+import { WriterBlankFlowCanvas } from './WriterBlankFlowCanvas';
+import type { BlankWriterFlowPreview } from '@/core/writer-v2/export/blankWriterFlowPreview';
 import { WriterElementBox } from './WriterElementBox';
 import { normalizeWriterRunningHeader, writerHeaderAppearance, writerHeaderBounds, WRITER_HEADER_TOP, WRITER_HEADER_FONT_SIZE, WRITER_HEADER_RULE_Y, WRITER_HEADER_RULE_COLOR, WRITER_HEADER_FONT_FAMILY } from '@/core/writer-v2/writerRunningHeader';
 import { WriterPageTemplateBackground } from './WriterPageTemplateBackground';
@@ -21,6 +23,7 @@ export interface WriterBlankPageCanvasProps {
   scale?: number;
   showMarginGuides?: boolean;
   className?: string;
+  flow?: BlankWriterFlowPreview | null;
 }
 
 export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
@@ -29,10 +32,12 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
   scale = 1,
   showMarginGuides = true,
   className,
+  flow,
 }) => {
   const activeMode = useEditorStore((state) => state.activeMode);
   const storeDocumentMeta = useWriterV2Store((state) => state.documentMeta);
   const allElements = useWriterV2Store((state) => state.elements);
+  const editingId = useWriterV2Store(state => state.editingId);
   const selectedIds = useWriterV2Store((state) => state.selectedIds);
   const activeWriterTool = useWriterV2Store((state) => state.activeWriterTool);
   const dispatchWriterCommand = useWriterV2Store((state) => state.dispatchWriterCommand);
@@ -107,7 +112,7 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
   const isPlacementTool = shouldWriterOverlayCapturePlacement(activeWriterTool, {
     allowLegacyPlacement: true,
   });
-  const canPlace = activeMode === 'write' && isPlacementTool;
+  const canPlace = activeMode === 'write' && isPlacementTool && pageIndex < documentMeta.pageCount;
   const header = normalizeWriterRunningHeader(documentMeta.pageSetup.runningHeader);
   const headerAppearance = writerHeaderAppearance(documentMeta.pageSetup);
   const headerBounds = writerHeaderBounds(documentMeta.pageSetup);
@@ -186,7 +191,8 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
         />
       ) : null}
 
-      {elements.map((element) => (
+      {flow && <WriterBlankFlowCanvas flow={flow} pageIndex={pageIndex} viewport={layout.viewport} pageCount={flow.pageCount} />}
+      {elements.filter(element => element.id !== flow?.story.id || editingId === element.id).map((element) => (
         <WriterElementBox
           key={element.id}
           element={element}

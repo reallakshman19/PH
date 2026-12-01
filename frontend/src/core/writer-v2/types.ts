@@ -332,6 +332,8 @@ export interface WriterElementV2 {
    */
   editorStateJson?: string;
   plainText?: string;
+  /** Derive continuation pages from this one editable blank-Writer text stream. */
+  flowToPages?: boolean;
 
   tableData?: WriterTableData;
   imageAssetId?: string;

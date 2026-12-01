@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
 import { useCapabilities } from '@/hooks/useCapabilities';
-import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { getBlankWriterVisiblePageCount, useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { VramTelemetryBadge } from './VramTelemetryBadge';
 
 const MODE_LABELS: Record<string, string> = {
@@ -26,16 +26,17 @@ export const StatusBar: React.FC = () => {
   const { activeMode } = useEditorStore(useShallow((state) => ({
     activeMode: state.activeMode,
   })));
-  const { documentMeta, writerDirty, activeBlankPage, setActiveBlankPage } = useWriterV2Store(useShallow((state) => ({
+  const { documentMeta, writerDirty, activeBlankPage, setActiveBlankPage, blankPageCount } = useWriterV2Store(useShallow((state) => ({
     documentMeta: state.documentMeta,
     writerDirty: state.dirty,
     activeBlankPage: state.activeBlankPage,
     setActiveBlankPage: state.setActiveBlankPage,
+    blankPageCount: getBlankWriterVisiblePageCount(state),
   })));
   const capabilities = useCapabilities();
 
   const isBlankDocument = documentMeta?.mode === 'blankDocument';
-  const effectivePageCount = isBlankDocument ? documentMeta.pageCount : pageCount;
+  const effectivePageCount = isBlankDocument ? blankPageCount : pageCount;
   const effectiveCurrentPage = isBlankDocument
     ? Math.min(Math.max(1, activeBlankPage), Math.max(1, effectivePageCount))
     : effectivePageCount > 0

@@ -1,3 +1,5 @@
+import { allocateWriterFlowFrames, type FlowMeasuredBlock } from './writerFlowAllocator';
+import { WRITER_HEADER_RULE_Y, normalizeWriterRunningHeader } from '../writerRunningHeader';
 import { resolveWriterTab, writerDecimalAnchor, type WriterTabLeader, type WriterTabStop } from '../editor/writerTabStops';
 import { PdfSmallCapsFonts, smallCapsParts } from './pdfSmallCaps';
 import { cssColorToDocxHex } from './docx/docxUnits';
@@ -10,6 +12,7 @@ import type {
   PdfPoint,
   PdfRect,
   WriterElementV2,
+  WriterDocumentMetaV2,
   WriterTableBorder,
   WriterTableCell,
   WriterTableCellStyle,
@@ -92,6 +95,7 @@ interface DrawContext {
   pendingLinks: PendingLinkAnnotation[];
   elementEmbeddedAssetIds: Set<string>;
   measuring?: boolean;
+  flow?: ReadonlyMap<PdfBlock, FlowBlockSlice>;
 }
 
 const DEFAULT_FONT_SIZE = 11;
@@ -655,6 +659,155 @@ async function wrapStyledText(
   return lines;
 }
 
+type FlowBlockSlice = {
+  lines: StyledLine[];
+  start: number;
+  end: number;
+  suppressListTail?: boolean;
+};
+
+type FlowTextBlock = Extract<PdfBlock, {type: 'paragraph' | 'heading'}>;
+
+async function prepareFlowTextBlock(context: DrawContext, block: FlowTextBlock, maxWidth: number, defaultFontSize: number, plannedLines?: StyledLine[]) {
+  const isHeading = block.type === 'heading';
+  const headingSize = isHeading ? WRITER_HEADING_SIZE[block.tag] : defaultFontSize;
+  const typography = block.typography;
+  const defaults = isHeading ? WRITER_HEADING_SPACING[block.tag] : WRITER_PARAGRAPH_SPACING;
+  const indentWidth = (block.type === 'paragraph' ? (block.indent ?? 0) * 12 : 0) + (typography?.left ?? 0);
+  const firstIndent = typography?.firstLine ?? 0;
+  const lineWidth = Math.max(1, maxWidth - indentWidth - (typography?.right ?? 0));
+  const children = !isHeading ? block.children : block.children.map(child => ({
+    ...child, style: {
+      ...child.style, bold: child.style.explicitWeight ? child.style.bold : true,
+      fontSize: child.style.fontSize ?? headingSize,
+    },
+  }));
+  const lines = plannedLines ?? await wrapStyledText(
+    context, children, lineWidth, headingSize, Math.max(1, lineWidth - firstIndent),
+    typography?.tabInterval, typography?.tabStops, indentWidth,
+  );
+  return { headingSize, typography, defaults, indentWidth, firstIndent, lineWidth, lines };
+}
+
+function textFlowAdvance(layout: Awaited<ReturnType<typeof prepareFlowTextBlock>>, line: StyledLine) {
+  return layout.typography?.linePoints ?? line.height / 1.25 * (layout.typography?.line ?? layout.defaults.line);
+}
+
+export interface BlankWriterFlowFragment {
+  pageIndex: number;
+  rect: PdfRect;
+  parts: Array<{ block: PdfBlock; slice: FlowBlockSlice }>;
+}
+
+export interface BlankWriterFlowPlan {
+  story: WriterElementV2;
+  pageCount: number;
+  fragments: BlankWriterFlowFragment[];
+}
+
+function createFlowDrawContext(doc: PDFDocumentT, page: PDFPageT, story: WriterElementV2, lib: PdfLibNs): DrawContext {
+  return {
+    doc, page, fontCache: new Map(), smallCapsFonts: new PdfSmallCapsFonts(lib),
+    elementFontFamily: story.style.fontFamily, elementTextColor: story.style.textColor,
+    assetsById: new Map(), embeddedAssetIds: new Set(), pendingLinks: [], elementEmbeddedAssetIds: new Set(),
+  };
+}
+
+const MAX_FLOW_SOURCE_CHARS = 120_000;
+const MAX_FLOW_BLOCKS = 2500;
+
+export async function planBlankWriterFlow(meta: WriterDocumentMetaV2, elements: readonly WriterElementV2[]): Promise<BlankWriterFlowPlan | null> {
+  const stories = elements.filter(element => element.flowToPages === true && !element.hidden);
+  if (!stories.length) return null;
+  if (meta.mode !== 'blankDocument') throw new Error('Auto-flow is only available in blank Writer documents. Existing PDF pages are unchanged.');
+  if (stories.length !== 1) throw new Error('Use Auto-flow on one Writer box or note per document.');
+  const story = stories[0];
+  if (!['richTextBox', 'richNote'].includes(story.type) || story.pageIndex !== meta.pageCount - 1) {
+    throw new Error('Move the Auto-flow box or note to the last manual page before exporting.');
+  }
+  if ((story.plainText?.length ?? 0) > MAX_FLOW_SOURCE_CHARS || (story.editorStateJson?.length ?? 0) > MAX_FLOW_SOURCE_CHARS * 8) {
+    throw new Error('This Auto-flow story is too large. Divide it into shorter documents.');
+  }
+  const setup = meta.pageSetup;
+  const rect = story.rect;
+  const padding = story.style.padding ?? 8;
+  const fontSize = story.style.fontSize ?? DEFAULT_FONT_SIZE;
+  const continuation = {
+    x: setup.marginLeft, y: setup.marginBottom, width: rect.width,
+    height: setup.height - Math.max(setup.marginTop, normalizeWriterRunningHeader(setup.runningHeader) ? WRITER_HEADER_RULE_Y + 8 : 0) - setup.marginBottom,
+  };
+  if (![rect.x, rect.y, rect.width, rect.height, continuation.height, padding, fontSize].every(Number.isFinite)
+    || rect.x < 0 || rect.y < 0 || rect.x + rect.width > setup.width + .025 || rect.y + rect.height > setup.height + .025
+    || rect.width <= 2 * padding || rect.height <= 2 * padding || continuation.height <= 2 * padding) {
+    throw new Error('The Auto-flow box is outside the printable page. Adjust its position or page setup.');
+  }
+  const sourceBlocks = editorStateToPdfBlocks(story.editorStateJson, story.plainText ?? '', { strict: true });
+  if (sourceBlocks.some(block => block.type === 'image' || block.type === 'table') || story.assetIds?.length || story.imageAssetId) {
+    throw new Error('Auto-flow supports text, headings, and lists. Use a separate box for a table or image.');
+  }
+  const lib = await ensurePdfLibLoaded();
+  const scratch = await lib.PDFDocument.create();
+  const context = createFlowDrawContext(scratch, scratch.addPage(), story, lib);
+  const data: Array<{ block: PdfBlock; measure: FlowMeasuredBlock; lines: StyledLine[]; suppressListTail?: boolean }> = [];
+  for (const block of sourceBlocks) {
+    if (block.type === 'paragraph' || block.type === 'heading') {
+      const layout = await prepareFlowTextBlock(context, block, rect.width - 2 * padding, fontSize);
+      data.push({ block, lines: layout.lines, measure: {
+        kind: block.type, before: layout.typography?.before ?? 0,
+        after: layout.typography?.after ?? layout.defaults.after,
+        lines: layout.lines.map(line => ({ advance: textFlowAdvance(layout, line), extent: line.height / 1.25 })),
+      } });
+    } else if (block.type === 'list') {
+      for (const [index, item] of block.items.entries()) {
+        const width = Math.max(1, rect.width - 2 * padding - (item.indent ?? 1) * 15);
+        const lines = await wrapStyledText(context, item.children, width, fontSize);
+        const suppressListTail = index !== block.items.length - 1;
+        data.push({ block: { ...block, start: (block.start ?? 1) + index, items: [item] },
+          lines, suppressListTail, measure: {
+            kind: 'list-item', before: 0, after: suppressListTail ? 2 : 6,
+            lines: lines.map(line => ({ advance: line.height + 2, extent: line.height })),
+          },
+        });
+        if (data.length > MAX_FLOW_BLOCKS) throw new Error('This Auto-flow story has too many blocks. Divide it into shorter documents.');
+      }
+    }
+    if (data.length > MAX_FLOW_BLOCKS) throw new Error('This Auto-flow story has too many blocks. Divide it into shorter documents.');
+  }
+  const frames = allocateWriterFlowFrames(data.map(unit => unit.measure), rect.height - 2 * padding, continuation.height - 2 * padding);
+  if (frames.length > 1 && continuation.x + continuation.width > setup.width - setup.marginRight + .025) {
+    throw new Error('The Auto-flow box is wider than the continuation page margins. Narrow the box or adjust the margins.');
+  }
+  const fragments = frames.map((frame, i) => ({
+    pageIndex: story.pageIndex + i, rect: i ? continuation : rect,
+    parts: frame.ranges.map(range => {
+      const unit = data[range.blockIndex];
+      return { block: unit.block, slice: {
+        lines: unit.lines, start: range.startLine, end: range.endLine, suppressListTail: unit.suppressListTail,
+      } };
+    }),
+  }));
+  return { story, fragments, pageCount: meta.pageCount + frames.length - 1 };
+}
+
+export async function drawBlankWriterFlowIntoDocument(doc: PDFDocumentT, plan: BlankWriterFlowPlan): Promise<void> {
+  const lib = await ensurePdfLibLoaded();
+  const { story } = plan;
+  const pages = doc.getPages();
+  if (pages.length !== plan.pageCount) throw new Error('Auto-flow PDF page count does not match its layout.');
+  const main = createFlowDrawContext(doc, pages[story.pageIndex], story, lib);
+  const padding = story.style.padding ?? 8;
+  for (const frame of plan.fragments) {
+    if (!frame.parts.length) continue;
+    const page = pages[frame.pageIndex];
+    const context = { ...main, page, flow: new Map(frame.parts.map(part => [part.block, part.slice])) };
+    drawBoxBackground(page, story, frame.rect);
+    await drawRichBlocks(context, frame.parts.map(part => part.block), frame.rect, padding,
+      story.style.fontSize ?? DEFAULT_FONT_SIZE, frame.rect.y + frame.rect.height - padding);
+  }
+  await main.smallCapsFonts.finalize(doc);
+  for (const link of main.pendingLinks) registerLinkAnnotation(doc, link);
+}
+
 async function drawRichBlocks(
   context: DrawContext,
   blocks: PdfBlock[],
@@ -677,39 +830,17 @@ async function drawRichBlocks(
     if (y < rect.y + padding) throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
 
     if (block.type === 'paragraph' || block.type === 'heading') {
-      const isHeading = block.type === 'heading';
-      const headingSize = isHeading ? WRITER_HEADING_SIZE[block.tag] : defaultFontSize;
+      const slice = context.flow?.get(block);
+      const layout = await prepareFlowTextBlock(context, block, maxWidth, defaultFontSize, slice?.lines);
+      const { headingSize, typography, defaults, indentWidth, firstIndent, lineWidth, lines } = layout;
+      const start = slice?.start ?? 0;
+      const end = slice?.end ?? lines.length;
+      y -= start === 0 ? Math.max(pendingAfter, typography?.before ?? 0) : 0;
 
-      const typography = block.typography;
-      const defaults = isHeading ? WRITER_HEADING_SPACING[block.tag] : WRITER_PARAGRAPH_SPACING;
-      y -= Math.max(pendingAfter, typography?.before ?? 0);
-
-      const childrenWithHeadingOverrides = block.children.map((child) => {
-        if (isHeading) {
-          return {
-            ...child,
-            style: {
-              ...child.style,
-              bold: child.style.explicitWeight ? child.style.bold : true,
-              fontSize: child.style.fontSize ?? headingSize,
-            },
-          };
-        }
-        return child;
-      });
-
-      const indentWidth = (block.type === 'paragraph' ? (block.indent ?? 0) * 12 : 0) + (typography?.left ?? 0);
-      const firstIndent = typography?.firstLine ?? 0;
-      const rightIndent = typography?.right ?? 0;
-      const lineWidth = Math.max(1, maxWidth - indentWidth - rightIndent);
-      const lines = await wrapStyledText(
-        context, childrenWithHeadingOverrides, lineWidth, headingSize, Math.max(1, lineWidth - firstIndent),
-        typography?.tabInterval, typography?.tabStops, indentWidth,
-      );
-
-      for (const [index, line] of lines.entries()) {
+      for (let index = start; index < end; index += 1) {
+        const line = lines[index];
         const fontHeight = line.height / 1.25;
-        const step = typography?.linePoints ?? fontHeight * (typography?.line ?? defaults.line);
+        const step = textFlowAdvance(layout, line);
         const baselineY = y - (step - fontHeight) / 2 - fontHeight * 0.84;
         if (y - Math.max(fontHeight, step) < rect.y + padding - 0.025) {
           throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
@@ -794,8 +925,9 @@ async function drawRichBlocks(
         y -= step;
       }
 
-      pendingAfter = typography?.after ?? defaults.after;
+      pendingAfter = end === lines.length ? typography?.after ?? defaults.after : 0;
     } else if (block.type === 'list') {
+      const slice = context.flow?.get(block);
       for (const [index, item] of block.items.entries()) {
         if (y < rect.y + padding) throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
 
@@ -803,8 +935,9 @@ async function drawRichBlocks(
         const listIndent = indentLevel * 15;
         const itemMaxWidth = Math.max(1, maxWidth - listIndent);
 
-        const lines = await wrapStyledText(context, item.children, itemMaxWidth, defaultFontSize);
-        if (lines.length === 0) continue;
+        const lines = slice?.lines ?? await wrapStyledText(context, item.children, itemMaxWidth, defaultFontSize);
+        const visibleLines = slice ? lines.slice(slice.start, slice.end) : lines;
+        if (!visibleLines.length) continue;
 
         const prefix =
           block.listType === 'number'
@@ -818,11 +951,11 @@ async function drawRichBlocks(
         const prefixWidth = measureText(prefixFont, prefix, defaultFontSize);
         const prefixX = rect.x + padding + listIndent - prefixWidth - 4;
 
-        if (y - lines[0].height < rect.y + padding) {
+        if (y - visibleLines[0].height < rect.y + padding - 0.025) {
           throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
         }
 
-        context.page.drawText(prefix, {
+        if (!slice?.start) context.page.drawText(prefix, {
           x: prefixX,
           y: y - lines[0].height / 1.25,
           size: defaultFontSize,
@@ -830,9 +963,9 @@ async function drawRichBlocks(
           color: rgb(0.07, 0.09, 0.15),
         });
 
-        for (const line of lines) {
+        for (const line of visibleLines) {
           const baselineY = y - line.height / 1.25;
-          if (y - line.height < rect.y + padding) {
+          if (y - line.height < rect.y + padding - 0.025) {
             throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
           }
 
@@ -892,9 +1025,10 @@ async function drawRichBlocks(
           y -= line.height + 2;
         }
 
-        y -= 2;
+        if (!slice) y -= 2;
       }
-      y -= 4;
+      if (!slice) y -= 4;
+      else if (slice.end === slice.lines.length) pendingAfter = slice.suppressListTail ? 2 : 6;
     } else if (block.type === 'image') {
       const asset = Array.from(context.assetsById.values()).find((a) => a.dataUrl === block.src) ||
                     context.assetsById.get(block.src);
