@@ -1,3 +1,4 @@
+import { allocateWriterTableFrames, getWriterTableFlowGroups } from './writerTableFlowAllocator';
 import { allocateApprovedWriterFlowFrames, allocateWriterFlowFrames, type FlowFrame, type FlowMeasuredBlock } from './writerFlowAllocator';
 import { flowDisplayMatrix, readPdfFlowPageBasis, sameFlowBasis, transformFlowRect, type PdfFlowPageBasis } from './pdfFlowPageBasis';
 import { WRITER_HEADER_RULE_Y, normalizeWriterRunningHeader } from '../writerRunningHeader';
@@ -732,6 +733,7 @@ export interface BlankWriterFlowFragment {
   pageIndex: number;
   rect: PdfRect;
   parts: Array<{ block: PdfBlock; slice: FlowBlockSlice }>;
+  table?: { start: number; end: number; data: MeasuredFlowTable };
 }
 
 export interface BlankWriterFlowPlan {
@@ -755,14 +757,14 @@ export async function planBlankWriterFlow(meta: WriterDocumentMetaV2, elements: 
   const stories = elements.filter(element => element.flowToPages === true && !element.hidden);
   if (!stories.length) return null;
   if (meta.mode !== 'blankDocument') throw new Error('Auto-flow is only available in blank Writer documents. Existing PDF pages are unchanged.');
-  if (stories.length !== 1) throw new Error('Use Auto-flow on one Writer box or note per document.');
+  if (stories.length !== 1) throw new Error('Use Auto-flow on one Writer box, note, or table per document.');
   const story = stories[0];
-  if (!['richTextBox', 'richNote'].includes(story.type) || story.pageIndex !== meta.pageCount - 1) {
-    throw new Error('Move the Auto-flow box or note to the last manual page before exporting.');
+  if (!['richTextBox', 'richNote', 'tableBox'].includes(story.type) || story.pageIndex !== meta.pageCount - 1) {
+    throw new Error('Move the Auto-flow box, note, or table to the last manual page before exporting.');
   }
   const setup = meta.pageSetup;
   const rect = story.rect;
-  const padding = story.style.padding ?? 8;
+  const padding = story.type === 'tableBox' ? 0 : story.style.padding ?? 8;
   const fontSize = story.style.fontSize ?? DEFAULT_FONT_SIZE;
   const continuation = {
     x: setup.marginLeft, y: setup.marginBottom, width: rect.width,
@@ -772,6 +774,21 @@ export async function planBlankWriterFlow(meta: WriterDocumentMetaV2, elements: 
     || rect.x < 0 || rect.y < 0 || rect.x + rect.width > setup.width + .025 || rect.y + rect.height > setup.height + .025
     || rect.width <= 2 * padding || rect.height <= 2 * padding || continuation.height <= 2 * padding) {
     throw new Error('The Auto-flow box is outside the printable page. Adjust its position or page setup.');
+  }
+  if (story.type === 'tableBox') {
+    const data = await measureFlowTable(story);
+    const firstHeight = Math.max(0, rect.y + rect.height - Math.max(rect.y, setup.marginBottom));
+    const frames = allocateWriterTableFrames(data.groups, data.heights, data.headerHeight, firstHeight, continuation.height);
+    if (frames.length > 1 && continuation.x + continuation.width > setup.width - setup.marginRight + .025) {
+      throw new Error('The Auto-flow table is wider than the continuation page margins. Narrow the table or adjust the margins.');
+    }
+    const fragments = frames.map((frame, i) => {
+      const slot = i ? continuation : rect;
+      return { pageIndex: story.pageIndex + i, rect: { ...slot, height: frame.height || slot.height,
+        y: frame.height ? slot.y + slot.height - frame.height : slot.y }, parts: [],
+        table: frame.end > frame.start ? { start: frame.start, end: frame.end, data } : undefined };
+    });
+    return { story, fragments, pageCount: meta.pageCount + frames.length - 1 };
   }
   const data = await measureFlowStory(story, rect.width, padding, fontSize);
   const frames = allocateWriterFlowFrames(data.map(unit => unit.measure), rect.height - 2 * padding, continuation.height - 2 * padding);
@@ -942,6 +959,13 @@ export async function drawBlankWriterFlowIntoDocument(doc: PDFDocumentT, plan: B
   const main = createFlowDrawContext(doc, pages[story.pageIndex], story, lib);
   const padding = story.style.padding ?? 8;
   for (const frame of plan.fragments) {
+    if (frame.table) {
+      const page = pages[frame.pageIndex];
+      page.pushOperators(lib.pushGraphicsState(), lib.rectangle(frame.rect.x, frame.rect.y, frame.rect.width, frame.rect.height), lib.clip(), lib.endPath());
+      await drawFlowTableFrame({ ...main, page }, plan.story, frame.rect, frame.table);
+      page.pushOperators(lib.popGraphicsState());
+      continue;
+    }
     if (!frame.parts.length) continue;
     const page = pages[frame.pageIndex];
     const context = { ...main, page, flow: new Map(frame.parts.map(part => [part.block, part.slice])) };
@@ -1500,6 +1524,100 @@ function registerLinkAnnotation(
   }
 }
 
+interface MeasuredFlowCell {
+  column: number;
+  rowSpan: number;
+  colSpan: number;
+  text: string;
+  style: WriterTableCellStyle;
+  lines: string[];
+  neededHeight: number;
+}
+interface MeasuredFlowTable {
+  groups: ReturnType<typeof getWriterTableFlowGroups>;
+  widths: number[];
+  heights: number[];
+  rows: MeasuredFlowCell[][];
+  header: MeasuredFlowCell[];
+  headerHeight: number;
+}
+
+async function measureFlowTable(story: WriterElementV2): Promise<MeasuredFlowTable> {
+  if (!isValidWriterTableData(story.tableData)) throw new Error('Table Auto-flow needs a valid Writer table.');
+  const data = story.tableData;
+  const groups = getWriterTableFlowGroups(data);
+  const widths = normalizeWriterTableColumnWidths({ columns: data.columns, totalWidth: story.rect.width, minColumnWidth: 8 });
+  if (widths.some(w => !Number.isFinite(w) || w <= 0) || Math.abs(widths.reduce((sum, w) => sum + w, 0) - story.rect.width) > .025) {
+    throw new Error('The columns do not fit in the Auto-flow table. Widen it or adjust the columns.');
+  }
+  const lib = await ensurePdfLibLoaded();
+  const doc = await lib.PDFDocument.create();
+  const context = createFlowDrawContext(doc, doc.addPage(), story, lib);
+  const fallbackPadding = story.style.padding ?? 4;
+  const fallbackFontSize = story.style.fontSize ?? 9;
+  let chars = 0;
+  async function measureCell(column: number, rowSpan: number, colSpan: number, text: string, style: WriterTableCellStyle,
+    location: string): Promise<MeasuredFlowCell> {
+    chars += text.length;
+    if (chars > 240000) throw new Error('This Auto-flow table has too much text. Divide it into smaller tables.');
+    const width = sumFlattenedTableSpan(widths, column, colSpan);
+    const { padding, fontSize, lines, font } = await measureStyledTableCell(context, { text, style, fallbackPadding, fallbackFontSize }, width);
+    if (![padding, fontSize].every(Number.isFinite) || width <= padding * 2 ||
+      lines.some(line => measureText(font, line, fontSize) > width - padding * 2 + .025)) {
+      throw new Error(`${location} contains text that cannot fit between the column edges. Widen the column, reduce padding, or add a line break.`);
+    }
+    return { column, rowSpan, colSpan, text, style, lines, neededHeight: lines.length * fontSize * 1.25 + padding * 2 + .5 };
+  }
+  const header: MeasuredFlowCell[] = [];
+  if (data.hasHeaderRow !== false) {
+    for (const [column, def] of data.columns.entries()) {
+      header.push(await measureCell(column, 1, 1, def.label ?? def.id, resolveFlattenedHeaderCellStyle(story, data, def), `Header column ${column + 1}`));
+    }
+  }
+  const rows: MeasuredFlowCell[][] = [];
+  const heights = data.rows.map(row => Math.max(18, row.height ?? 0));
+  for (const [r, row] of data.rows.entries()) {
+    const cells: MeasuredFlowCell[] = [];
+    for (const [c, cell] of row.cells.entries()) {
+      if (cell.mergedInto) continue;
+      const block = await measureCell(c, cell.rowSpan ?? 1, cell.colSpan ?? 1, cell.text,
+        resolveFlattenedBodyCellStyle(story, data, data.columns[c], cell), `Row ${r + 1}, column ${c + 1}`);
+      if (block.rowSpan === 1) heights[r] = Math.max(heights[r], block.neededHeight);
+      cells.push(block);
+    }
+    rows.push(cells);
+  }
+  // Charge a merged cell's deficit to its last row. Earlier minima and every
+  // already satisfied span remain valid. All linked rows stay on one page.
+  for (const [r, cells] of rows.entries()) {
+    for (const cell of cells) {
+      if (cell.rowSpan === 1) continue;
+      const current = sumFlattenedTableSpan(heights, r, cell.rowSpan);
+      heights[r + cell.rowSpan - 1] += Math.max(0, cell.neededHeight - current);
+    }
+  }
+  return { groups, widths, heights, rows, header, headerHeight: header.length ? Math.max(...header.map(c => c.neededHeight), 18) : 0 };
+}
+
+async function drawFlowTableFrame(context: DrawContext, story: WriterElementV2, rect: PdfRect,
+  { start, end, data }: NonNullable<BlankWriterFlowFragment['table']>) {
+  drawBoxBackground(context.page, story, rect);
+  const columnX = buildFlattenedTableColumnPositions({ startX: rect.x, columnWidths: data.widths });
+  const bodyTop = rect.y + rect.height - data.headerHeight;
+  const rowBottom = buildFlattenedTableRowBottomPositions({ bodyTopY: bodyTop, rowHeights: data.heights.slice(start, end) });
+  async function draw(cell: MeasuredFlowCell, y: number, height: number) {
+    await drawStyledTableCell(context, { rect: { x: columnX[cell.column], y, height,
+      width: sumFlattenedTableSpan(data.widths, cell.column, cell.colSpan) },
+      text: cell.text, style: cell.style, fallbackPadding: story.style.padding ?? 4,
+      fallbackFontSize: story.style.fontSize ?? 9, plannedLines: cell.lines });
+  }
+  for (const cell of data.header) await draw(cell, bodyTop, data.headerHeight);
+  for (let row = start; row < end; row++) {
+    for (const cell of data.rows[row]) await draw(cell, rowBottom[row - start + cell.rowSpan - 1],
+      sumFlattenedTableSpan(data.heights, row, cell.rowSpan));
+  }
+}
+
 // TableBox Pro flattening helpers
 
 interface FlattenedTableCellDrawInput {
@@ -1508,6 +1626,18 @@ interface FlattenedTableCellDrawInput {
   style: WriterTableCellStyle;
   fallbackPadding: number;
   fallbackFontSize: number;
+  plannedLines?: string[];
+}
+
+async function measureStyledTableCell(context: DrawContext, input: Omit<FlattenedTableCellDrawInput, 'rect'>, width: number) {
+  const { style } = input;
+  const padding = Math.max(0, style.padding ?? input.fallbackPadding);
+  const fontSize = Math.max(1, style.fontSize ?? input.fallbackFontSize);
+  if (![padding, fontSize].every(Number.isFinite)) throw new Error('Invalid Writer table cell font or padding.');
+  const font = await getFontForStyle(context, { fontFamily: style.fontFamily, fontSize, bold: style.bold, italic: style.italic });
+  const maxTextWidth = Math.max(1, width - padding * 2);
+  const lines = input.plannedLines ?? wrapPlainTextForPdf({ text: input.text, font, fontSize, maxWidth: maxTextWidth });
+  return { padding, fontSize, font, maxTextWidth, lines };
 }
 
 async function drawStyledTableCell(
@@ -1516,8 +1646,7 @@ async function drawStyledTableCell(
 ): Promise<void> {
   const cellRect = input.rect;
   const style = input.style;
-  const padding = Math.max(0, style.padding ?? input.fallbackPadding);
-  const fontSize = Math.max(1, style.fontSize ?? input.fallbackFontSize);
+  const { padding, fontSize, font, maxTextWidth, lines } = await measureStyledTableCell(context, input, cellRect.width);
 
   const backgroundColor = style.backgroundColor
     ? parseCssColor(style.backgroundColor, { r: 1, g: 1, b: 1 })
@@ -1535,32 +1664,17 @@ async function drawStyledTableCell(
 
   drawFlattenedTableCellBorders(context.page, cellRect, style);
 
-  const font = await getFontForStyle(context, {
-    fontFamily: style.fontFamily,
-    fontSize,
-    bold: style.bold,
-    italic: style.italic,
-    underline: style.underline,
-    strikethrough: style.strikethrough,
-    color: style.textColor,
-  });
-
   const textColor = parseCssColor(style.textColor, {
     r: 0.07,
     g: 0.09,
     b: 0.15,
   });
 
-  const maxTextWidth = Math.max(1, cellRect.width - padding * 2);
-  const lines = wrapPlainTextForPdf({
-    text: input.text,
-    font,
-    fontSize,
-    maxWidth: maxTextWidth,
-  });
-
   const lineHeight = fontSize * 1.25;
   const totalTextHeight = lines.length * lineHeight;
+  if (input.plannedLines && totalTextHeight + 2 * padding > cellRect.height + .025) {
+    throw new Error('Measured table row does not fit. No partial PDF was exported.');
+  }
 
   const startY = computeFlattenedTableTextStartY({
     cellRect,
@@ -1584,6 +1698,7 @@ async function drawStyledTableCell(
     const y = startY - lineIndex * lineHeight;
 
     if (y < cellRect.y + padding - fontSize) {
+      if (input.plannedLines) throw new Error('Measured table row does not fit. No partial PDF was exported.');
       break;
     }
 
@@ -1593,7 +1708,7 @@ async function drawStyledTableCell(
       size: fontSize,
       font,
       color: rgb(textColor.r, textColor.g, textColor.b),
-      maxWidth: maxTextWidth,
+      ...(input.plannedLines ? {} : { maxWidth: maxTextWidth }),
     });
 
     if (style.underline || style.strikethrough) {

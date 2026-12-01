@@ -25,7 +25,11 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, on
     useEditorStore.getState().setActiveMode('write');
     const writer = useWriterV2Store.getState();
     writer.setActiveBlankPage(flow.story.pageIndex + 1);
-    writer.beginEditingWriterElement(flow.story.id);
+    if (flow.story.type === 'tableBox') {
+      writer.dispatchWriterCommand({ type: 'SET_ACTIVE_WRITER_ELEMENT', id: flow.story.id });
+    } else {
+      writer.beginEditingWriterElement(flow.story.id);
+    }
   };
   const show = Boolean(fragment && !(editing && pageIndex === flow.story.pageIndex));
   React.useEffect(() => {
@@ -79,8 +83,8 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, on
       {editEnabled && <button
         type="button"
         data-testid="writer-flow-edit-source"
-        aria-label="Edit Auto-flow text"
-        title="Edit in the original Writer box"
+        aria-label={flow.story.type === 'tableBox' ? 'Edit Auto-flow table' : 'Edit Auto-flow text'}
+        title={flow.story.type === 'tableBox' ? 'Edit the original table using Table Properties' : 'Edit in the original Writer box'}
         style={{ pointerEvents: 'auto', position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
         className="border border-transparent bg-transparent hover:border-blue-600 focus-visible:border-blue-600"
         onClick={event => { event.stopPropagation(); editSource(); }}

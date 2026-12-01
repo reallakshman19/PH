@@ -109,6 +109,10 @@ export interface PortableTableCellStyle {
 export interface PortableTableBlock extends PortableBlockSource {
   type: 'table';
   rows: Array<{
+    repeatHeader?: boolean;
+    cantSplit?: boolean;
+    keepWithNext?: boolean;
+    minHeight?: number;
     cells: Array<{
       children: PortableExportBlock[];
       colSpan?: number;

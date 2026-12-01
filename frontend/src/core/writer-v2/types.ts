@@ -340,7 +340,7 @@ export interface WriterElementV2 {
    */
   editorStateJson?: string;
   plainText?: string;
-  /** Derive continuation pages from this one editable blank-Writer text stream. */
+  /** Derive continuation pages from this one editable blank-Writer story or table. */
   flowToPages?: boolean;
   /** Presence enables existing-PDF flow. Only the source owns editable text. */
   pdfFlowSlots?: WriterPdfFlowSlot[];

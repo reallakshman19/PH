@@ -14,7 +14,7 @@ export async function prepareBlankWriterFlowPreview(meta: WriterDocumentMetaV2, 
   return {
     story: plan.story,
     pageCount: plan.pageCount,
-    fragments: plan.fragments.map(({ pageIndex, rect, parts }) => ({ pageIndex, rect, hasText: !!parts.length })),
+    fragments: plan.fragments.map(({ pageIndex, rect, parts, table }) => ({ pageIndex, rect, hasText: !!(parts.length || table) })),
     bytes: await doc.save(),
   };
 }

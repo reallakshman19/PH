@@ -9,9 +9,10 @@ import type { WriterParagraphTypography } from '../richTextRenderer';
 import { ptToTwip } from './docxUnits';
 import { renderInlineTextRuns } from './renderTextRuns';
 
-export function renderParagraphBlock(block: PortableParagraphBlock): Paragraph {
+export function renderParagraphBlock(block: PortableParagraphBlock, keepNext?: boolean): Paragraph {
   return new Paragraph({
     alignment: toDocxAlignment(block.alignment),
+    keepNext,
     ...docxParagraphTypography(block.typography, { after: 120 }, block.indent),
     children: renderInlineTextRuns(block.children),
   });

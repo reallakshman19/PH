@@ -87,6 +87,7 @@ export const WriterBlankDocumentCanvas: React.FC<WriterBlankDocumentCanvasProps>
       const result = await useWriterV2Store.getState().dispatchWriterCommandDurableLatest(state => {
         const target = state.elements.find(element => element.id === id);
         if (state.documentMeta?.mode !== 'blankDocument' || !target || target.locked || target.hidden
+          || !['richTextBox', 'richNote', 'tableBox'].includes(target.type)
           || (enabled && (target.pageIndex !== state.documentMeta.pageCount - 1
             || state.elements.some(element => element.id !== id && element.flowToPages === true && !element.hidden)))) return null;
         return { type: 'UPDATE_WRITER_ELEMENT', id, patch: { flowToPages: enabled } };
@@ -193,16 +194,17 @@ export const WriterBlankDocumentCanvas: React.FC<WriterBlankDocumentCanvasProps>
 
       {flowStory && (
         <div className="flex items-center gap-2 text-xs">
+          {flowStory.type === 'tableBox' && <span>Use Table Properties to edit the source rows.</span>}
           <span>{flow ? 'Auto-flow on' : validFlowResult?.error ? 'Auto-flow needs attention' : 'Laying out Auto-flow pages…'}</span>
           <button type="button" className={pageActionBtnCls} disabled={Boolean(editingId)} onClick={() => void setFlow(flowStory.id, false)}>
             Turn off Auto-flow
           </button>
         </div>
       )}
-      {!flowStory && selected && ['richTextBox', 'richNote'].includes(selected.type) && selected.pageIndex === realPageCount - 1 && (
+      {!flowStory && selected && ['richTextBox', 'richNote', 'tableBox'].includes(selected.type) && selected.pageIndex === realPageCount - 1 && (
         <button type="button" className={pageActionBtnCls} disabled={Boolean(editingId || selected.locked)}
           onClick={() => void setFlow(selected.id, true)}>
-          Auto-flow to next page
+          {selected.type === 'tableBox' ? 'Auto-flow table' : 'Auto-flow to next page'}
         </button>
       )}
       {validFlowResult?.error && <div role="alert" className="max-w-xl rounded bg-amber-50 p-2 text-xs text-amber-950">{validFlowResult.error}</div>}
