@@ -224,7 +224,11 @@ test('Word-style clipboard and running headers survive edit, exports and project
       if (no === 2) continue;
       expect(items.find(item => item.str === 'Notes')?.height).toBeCloseTo(13, 0);
       const rows = new Map<number, { text: string; right: number; left: number }>();
-      const titleY = items.find(item => item.str === 'Scope of work')!.transform[5];
+      const titleY = items.find(item => item.str === 'S')!.transform[5];
+      const title = items.filter(item => item.transform[5] === titleY);
+      expect(title.map(item => item.str).join('')).toBe('Scope of work');
+      expect(title.find(item => item.str === 'S')?.height).toBeCloseTo(12, 1);
+      expect(title.find(item => item.str.includes('cope'))?.height).toBeCloseTo(9.6, 1);
       const notesY = items.find(item => item.str === 'Notes')!.transform[5];
       for (const item of items) {
         const py = item.transform[5];

@@ -1,3 +1,4 @@
+import { PdfSmallCapsFonts, smallCapsParts } from './pdfSmallCaps';
 import { cssColorToDocxHex } from './docx/docxUnits';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { pickStandard14Font } from './fontFamilyResolver';
@@ -80,6 +81,7 @@ interface DrawContext {
   page: PDFPageT;
   /** Lazily-populated cache: StandardFonts enum value or archival key → embedded PDFFontT. */
   fontCache: Map<string, PDFFontT>;
+  smallCapsFonts: PdfSmallCapsFonts;
   archivalFontMode?: boolean;
   /** Fallback element-level font family (from element.style.fontFamily). */
   elementFontFamily: string | undefined;
@@ -115,7 +117,7 @@ export async function flattenWriterElementsIntoDocument(
   doc: PDFDocumentT,
   input: Pick<FlattenWriterExportInput, 'elements' | 'assets' | 'archivalFontMode'>,
 ): Promise<Omit<FlattenWriterExportResult, 'bytes'>> {
-  await ensurePdfLibLoaded();
+  const pdf = await ensurePdfLibLoaded();
 
   if (input.archivalFontMode) {
     doc.registerFontkit(await loadArchivalFontkit());
@@ -123,6 +125,7 @@ export async function flattenWriterElementsIntoDocument(
 
   // Shared font cache — variants are embedded on first use, reused after.
   const fontCache = new Map<string, PDFFontT>();
+  const smallCapsFonts = new PdfSmallCapsFonts(pdf);
 
   const pages = doc.getPages();
   const assets = input.assets ?? [];
@@ -143,6 +146,7 @@ export async function flattenWriterElementsIntoDocument(
       doc,
       page,
       fontCache,
+      smallCapsFonts,
       archivalFontMode: input.archivalFontMode,
       elementFontFamily: element.style.fontFamily,
       elementTextColor: element.style.textColor,
@@ -152,6 +156,8 @@ export async function flattenWriterElementsIntoDocument(
       elementEmbeddedAssetIds: new Set(),
     }, element);
   }
+
+  await smallCapsFonts.finalize(doc);
 
   // Emit PDF URI link annotations collected during drawing.
   for (const link of pendingLinks) {
@@ -444,6 +450,7 @@ function drawBoxBackground(
 async function getFontForStyle(
   context: DrawContext,
   style: PdfTextStyle,
+  smallCapsAlias = false,
 ): Promise<PDFFontT> {
   if (context.archivalFontMode) {
     const archivalKey: ArchivalFontAssetKey =
@@ -454,13 +461,14 @@ async function getFontForStyle(
         : style.italic
         ? 'sansItalic'
         : 'sansRegular';
-    const cacheKey = `archival:${archivalKey}`;
+    const cacheKey = `archival:${archivalKey}${smallCapsAlias ? ":smallCaps" : ""}`;
     const cached = context.fontCache.get(cacheKey);
     if (cached) return cached;
 
     const { loadArchivalFontAsset } = await import('@/core/pdfa/assets/archivalFontBundle');
     const embedded = await context.doc.embedFont(loadArchivalFontAsset(archivalKey), {
       subset: true,
+      ...(smallCapsAlias ? { features: { liga: false, clig: false } } : {}),
     });
     context.fontCache.set(cacheKey, embedded);
     return embedded;
@@ -469,17 +477,52 @@ async function getFontForStyle(
   const family = style.fontFamily ?? context.elementFontFamily;
   const variant = await pickStandard14Font(family, !!style.bold, !!style.italic);
 
-  const cached = context.fontCache.get(variant);
+  const key = smallCapsAlias ? `${variant}:smallCaps` : variant;
+  const cached = context.fontCache.get(key);
   if (cached) return cached;
 
   const embedded = await context.doc.embedFont(variant);
-  context.fontCache.set(variant, embedded);
+  context.fontCache.set(key, embedded);
   return embedded;
 }
 
 function measureText(font: PDFFontT, text: string, size: number): number {
   try { return font.widthOfTextAtSize(text, size); }
   catch { throw new Error('Writer PDF font cannot encode this text. Save the editable project to preserve it; PDF export needs a font with the required glyphs.'); }
+}
+
+function measureStyledRun(font: PDFFontT, part: StyledWord, size: number): number {
+  return part.style.smallCaps
+    ? smallCapsParts(font, part.text).reduce((width, run) => width + measureCapsPart(font, run, size), 0)
+    : measureText(font, part.text, size);
+}
+
+function measureCapsPart(font: PDFFontT, run: ReturnType<typeof smallCapsParts>[number], size: number): number {
+  if (run.scale === 1) return measureText(font, run.visible, size);
+  // The alias draws exact character codes, without pair kerning.
+  return [...run.visible].reduce((width, char) => width + measureText(font, char, size * run.scale), 0);
+}
+
+async function drawStyledRun(
+  context: DrawContext,
+  font: PDFFontT,
+  part: StyledWord,
+  x: number,
+  y: number,
+  size: number,
+  color: import('pdf-lib').Color,
+): Promise<void> {
+  if (context.measuring) return;
+  if (!part.style.smallCaps) {
+    context.page.drawText(part.text, { font, x, y, size, color });
+    return;
+  }
+  for (const run of smallCapsParts(font, part.text)) {
+    const atSize = size * run.scale;
+    if (run.scale === 1) context.page.drawText(run.visible, { font, x, y, size: atSize, color });
+    else context.smallCapsFonts.drawPart(context.page, await getFontForStyle(context, part.style, true), run, x, y, atSize, color);
+    x += measureCapsPart(font, run, size);
+  }
 }
 
 interface StyledWord {
@@ -519,8 +562,8 @@ async function wrapStyledText(
   let lineWords: StyledWord[] = [];
   let lineWidth = 0;
   let height = defaultFontSize * 1.25;
-  const measure = async (part: StyledWord) => measureText(
-    await getFontForStyle(context, part.style), part.text, part.style.fontSize ?? defaultFontSize,
+  const measure = async (part: StyledWord) => measureStyledRun(
+    await getFontForStyle(context, part.style), part, part.style.fontSize ?? defaultFontSize,
   );
   const flush = async (softWrapped: boolean) => {
     if (softWrapped) {
@@ -620,7 +663,7 @@ async function drawRichBlocks(
         for (const word of line.words) {
           const font = await getFontForStyle(context, word.style);
           const size = word.style.fontSize ?? headingSize;
-          const wordWidth = measureText(font, word.text, size) + (word.isWhitespace ? extraGap : 0);
+          const wordWidth = measureStyledRun(font, word, size) + (word.isWhitespace ? extraGap : 0);
 
           if (word.style.backgroundColor && word.style.backgroundColor !== 'transparent') {
             const bg = parseCssColor(word.style.backgroundColor, { r: 1, g: 1, b: 0 });
@@ -635,13 +678,7 @@ async function drawRichBlocks(
 
           const textColor = parseCssColor(word.style.color ?? context.elementTextColor, { r: 0.07, g: 0.09, b: 0.15 });
 
-          context.page.drawText(word.text, {
-            x: currentX,
-            y: baselineY,
-            size,
-            font,
-            color: rgb(textColor.r, textColor.g, textColor.b),
-          });
+          await drawStyledRun(context, font, word, currentX, baselineY, size, rgb(textColor.r, textColor.g, textColor.b));
 
           if (word.style.underline) {
             context.page.drawLine({
@@ -724,7 +761,7 @@ async function drawRichBlocks(
           for (const word of line.words) {
             const font = await getFontForStyle(context, word.style);
             const size = word.style.fontSize ?? defaultFontSize;
-            const wordWidth = measureText(font, word.text, size);
+            const wordWidth = measureStyledRun(font, word, size);
 
             if (word.style.backgroundColor && word.style.backgroundColor !== 'transparent') {
               const bg = parseCssColor(word.style.backgroundColor, { r: 1, g: 1, b: 0 });
@@ -739,13 +776,7 @@ async function drawRichBlocks(
 
             const textColor = parseCssColor(word.style.color ?? context.elementTextColor, { r: 0.07, g: 0.09, b: 0.15 });
 
-            context.page.drawText(word.text, {
-              x: currentX,
-              y: baselineY,
-              size,
-              font,
-              color: rgb(textColor.r, textColor.g, textColor.b),
-            });
+            await drawStyledRun(context, font, word, currentX, baselineY, size, rgb(textColor.r, textColor.g, textColor.b));
 
             if (word.style.underline) {
               context.page.drawLine({
