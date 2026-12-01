@@ -118,6 +118,8 @@ export interface DocumentSession {
   isDirty: boolean;
 
   saveHandle: FileSystemFileHandle | null;
+  /** Raw bytes at the bound target, not the logical working revision. */
+  saveFileFingerprint: string | null;
   /** Canonical selected-page identity for PDF-backed sessions. */
   selectedPageIds: PageId[];
   /** One-based compatibility/render positions derived from selectedPageIds. */

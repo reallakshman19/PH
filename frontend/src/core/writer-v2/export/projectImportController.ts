@@ -406,6 +406,7 @@ export async function commitStagedWriterProjectImport(
     readonly fileName?: string;
     readonly source?: PrimaryPdfInputSource;
     readonly saveHandle?: FileSystemFileHandle | null;
+    readonly saveFileFingerprint?: string;
     readonly beforeSessionMutation?: () => void;
     /** Postpublication observer; errors do not restore released previous-session resources. */
     readonly afterSessionMutation?: () => void;
@@ -539,6 +540,7 @@ export async function commitStagedWriterProjectImport(
           openIntent: intent,
           requireHistoryJournal: true,
           saveHandle: hooks.saveHandle ?? null,
+          saveFileFingerprint: hooks.saveFileFingerprint,
           assertSourceCurrent: beforeMutation,
           preparePublication: (payload) => prepare(payload, native),
         });
@@ -616,7 +618,8 @@ export async function tryOpenEmbeddedWriterPdf(
   fileName: string,
   source: PrimaryPdfInputSource,
   options: {
-    signal?: AbortSignal; openIntent: number; saveHandle?: FileSystemFileHandle | null; assertSourceCurrent: () => void;
+    signal?: AbortSignal; openIntent: number; saveHandle?: FileSystemFileHandle | null;
+    saveFileFingerprint?: string; assertSourceCurrent: () => void;
   },
 ): Promise<AdmissionResult<OpenedPdfDocument> | null> {
   const owner = captureDocumentMutationOwner();
@@ -667,6 +670,7 @@ export async function tryOpenEmbeddedWriterPdf(
       fileName,
       source,
       saveHandle: options.saveHandle,
+      saveFileFingerprint: options.saveFileFingerprint,
       beforeSessionMutation: assertCurrent,
     });
     if (!result.pdfAdmission) {

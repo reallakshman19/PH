@@ -26,6 +26,11 @@ declare global {
 
 export type PdfCopyDelivery = 'saved' | 'download-started' | 'cancelled';
 
+interface ExistingPdfWriteGuard {
+  expectedFingerprint: string | null;
+  assertSnapshotCurrent: () => void;
+}
+
 export class FileAdapter {
   static readonly MAX_PDF_SIZE_MB = 100;
   static readonly MAX_PDF_SIZE_BYTES = this.MAX_PDF_SIZE_MB * 1024 * 1024;
@@ -82,10 +87,12 @@ export class FileAdapter {
     bytes: Uint8Array,
     suggestedName: string,
     existingHandle: FileSystemFileHandle | null,
+    guard?: ExistingPdfWriteGuard,
   ): Promise<FileSystemFileHandle | null> {
     try {
       if (existingHandle) {
-        await this.writeHandle(existingHandle, bytes);
+        if (guard) await this.writeExistingPdf(existingHandle, bytes, guard);
+        else await this.writeHandle(existingHandle, bytes);
         log('session', 'PDF saved to existing handle', { fileName: suggestedName, size: bytes.byteLength });
         return existingHandle;
       }
@@ -165,6 +172,45 @@ export class FileAdapter {
       ? { description: 'PDF Document', accept: { 'application/pdf': ['.pdf'] } }
       : { description: kind === 'zip' ? 'ZIP archive' : 'PDF Hub Writer project', accept: { 'application/zip': ['.zip'] } };
     return window.showSaveFilePicker({ suggestedName, types: [type], excludeAcceptAllOption: false });
+  }
+
+  private static async assertExistingPdfUnchanged(
+    handle: FileSystemFileHandle,
+    expectedFingerprint: string | null,
+  ): Promise<void> {
+    let actual: string;
+    try {
+      if (!expectedFingerprint) throw new Error('File fingerprint unavailable');
+      const file = await handle.getFile();
+      if (file.size > this.MAX_PDF_SIZE_BYTES) throw new Error('File exceeds the verification size limit');
+      actual = await this.hashBytes(new Uint8Array(await file.arrayBuffer()));
+    } catch (cause) {
+      throw new Error('Cannot safely save: the file on disk could not be verified. Use Download editable copy to keep your edits in a separate PDF.', { cause });
+    }
+    if (actual !== expectedFingerprint) {
+      throw new Error('Cannot safely save: the file on disk changed since it was opened or last saved. Use Download editable copy to keep your edits in a separate PDF.');
+    }
+  }
+
+  private static async writeExistingPdf(
+    handle: FileSystemFileHandle,
+    bytes: Uint8Array,
+    guard: ExistingPdfWriteGuard,
+  ): Promise<void> {
+    await this.assertExistingPdfUnchanged(handle, guard.expectedFingerprint);
+    guard.assertSnapshotCurrent();
+    const writable = await handle.createWritable();
+    try {
+      guard.assertSnapshotCurrent();
+      await writable.write(this.toArrayBuffer(bytes));
+      // Writes are staged until close. Check again just before committing,
+      // although the browser cannot lock a file against all external programs.
+      await this.assertExistingPdfUnchanged(handle, guard.expectedFingerprint);
+      await writable.close();
+    } catch (error) {
+      try { await writable.abort(); } catch { /* Preserve the original failure. */ }
+      throw error;
+    }
   }
 
   static async writeHandle(handle: FileSystemFileHandle, bytes: Uint8Array): Promise<void> {

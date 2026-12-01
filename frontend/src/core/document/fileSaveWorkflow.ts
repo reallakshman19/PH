@@ -209,13 +209,18 @@ export async function performEditablePdfSave(
         FileAdapter.downloadBytes(bytes, outputName);
       } else {
         try {
-          try {
-            nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, confirmedTarget ?? session.saveHandle);
-          } catch (error) {
-            if (confirmedTarget || !session.saveHandle || !isFileHandleAccessError(error)) throw error;
-            warn('session', 'Existing save handle became invalid, retrying with Save As flow', { error: String(error) });
-            assertDocumentMutationOwner(owner);
-            nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, null);
+          const savedFingerprint = await FileAdapter.hashBytes(bytes);
+          assertSnapshotCurrent();
+          if (session.saveHandle && (!confirmedTarget || confirmedTarget === session.saveHandle)) {
+            nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, session.saveHandle, {
+              expectedFingerprint: session.saveFileFingerprint,
+              assertSnapshotCurrent,
+            });
+          } else {
+            nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, confirmedTarget ?? null);
+          }
+          if (nextHandle && isDocumentMutationOwnerCurrent(owner)) {
+            sessionActions.setSaveHandle(nextHandle, savedFingerprint);
           }
         } catch (err) {
           if (!isDocumentMutationOwnerCurrent(owner)) return false;
@@ -241,7 +246,6 @@ export async function performEditablePdfSave(
         addToast({ type: 'info', title: 'Download Started — Save Not Confirmed', message });
         return false;
       }
-      sessionActions.setSaveHandle(nextHandle);
       const unchanged = stillCurrent();
       if (unchanged) {
         useSessionStore.setState({ isDirty: false, isDocumentDirty: false, isReviewDirty: false, isSessionDirty: false });

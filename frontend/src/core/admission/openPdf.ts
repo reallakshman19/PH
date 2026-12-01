@@ -110,6 +110,8 @@ export interface OpenPdfFileOptions {
   readonly preparePublication?: (payload: OpenDocumentPayload) => () => void;
   readonly assertSourceCurrent?: () => void;
   readonly saveHandle?: FileSystemFileHandle | null;
+  /** Raw outer file fingerprint when admitting a recovered inner Writer PDF. */
+  readonly saveFileFingerprint?: string;
   readonly commit?: (payload: OpenDocumentPayload) => void;
   readonly buildPageGraph?: typeof buildPageGraphFromPdfBytes;
   /** Test/host override; production resolves the browser OPFS/memory store. */
@@ -246,6 +248,12 @@ export async function admitAndOpenPdfFile(
       },
     );
 
+    const documentKey = await raceWithAbort(
+      FileAdapter.hashBytes(bytes),
+      options.signal,
+      'open PDF: hash document',
+    );
+
     // The outer PDF has passed the same bounded source and signature checks as
     // ordinary PDF admission. Stage any reserved attachment before publication.
     if (options.recoverEditableWriter && !options.commit) {
@@ -259,7 +267,8 @@ export async function admitAndOpenPdfFile(
       };
       try {
         const editable = await tryOpenEmbeddedWriterPdf(bytes, file.name, source, {
-          signal: options.signal, openIntent: intent, saveHandle: options.saveHandle, assertSourceCurrent: stillOpening,
+          signal: options.signal, openIntent: intent, saveHandle: options.saveHandle,
+          saveFileFingerprint: options.saveHandle ? documentKey : undefined, assertSourceCurrent: stillOpening,
         });
         if (editable) return editable;
       } catch (error) {
@@ -279,12 +288,6 @@ export async function admitAndOpenPdfFile(
       }
       assertCurrent();
     }
-
-    const documentKey = await raceWithAbort(
-      FileAdapter.hashBytes(bytes),
-      options.signal,
-      'open PDF: hash document',
-    );
 
     let pageGraph: PageGraph<PageNode>;
     try {
@@ -515,6 +518,7 @@ export async function admitAndOpenPdfFile(
       pageCount,
       pageGraph,
       saveHandle,
+      ...(saveHandle ? { saveFileFingerprint: options.saveFileFingerprint ?? documentKey } : {}),
       ...(options.writerRecoveryBlocked ? { writerRecoveryBlocked: true } : {}),
       ...(isEncryptedSource ? { isEncryptedSource: true } : {}),
     };

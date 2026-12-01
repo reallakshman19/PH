@@ -210,3 +210,120 @@ test('a newer Writer edit stays unsaved while the previous PDF write closes', as
     expect(text).not.toContain('SNAPSHOT-AFTER');
   } finally { await pdf.destroy(); }
 });
+
+const boundFile = 'bound-writer-test.pdf';
+
+async function writeBoundFile(page: Page, bytes: Uint8Array) {
+  await page.evaluate(async ({ name, data }) => {
+    const root = await navigator.storage.getDirectory();
+    const handle = await root.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(Uint8Array.from(data));
+    await writable.close();
+  }, { name: boundFile, data: [...bytes] });
+}
+
+async function readBoundFile(page: Page) {
+  const data = await page.evaluate(async name => {
+    const root = await navigator.storage.getDirectory();
+    const handle = await root.getFileHandle(name);
+    return [...new Uint8Array(await (await handle.getFile()).arrayBuffer())];
+  }, boundFile);
+  return Uint8Array.from(data);
+}
+
+// Stub only the OS selection. The file itself uses real Chromium file streams.
+async function openBoundFile(page: Page) {
+  await page.evaluate(name => {
+    window.showOpenFilePicker = async () => [
+      await (await navigator.storage.getDirectory()).getFileHandle(name),
+    ];
+  }, boundFile);
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  await button(page, 'Open PDF').click();
+  await expect(sheet(page).locator('canvas').first()).toBeVisible();
+}
+
+async function writeTextToBox(page: Page, text: string, existing = false) {
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  const box = page.locator('[data-writer-v2-element-id]').first();
+  if (existing) await box.dblclick({ position: { x: 45, y: 16 } });
+  else await button(page, 'Writer Box').click();
+  const edit = editor(page);
+  await expect(edit).toBeVisible();
+  await edit.press('Control+A');
+  await page.keyboard.insertText(text);
+  await edit.press('Control+Enter');
+  await expect(box.getByText(text, { exact: true })).toBeVisible();
+}
+
+async function saveBoundFile(page: Page, successCount: number) {
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  await button(page, 'Save').click();
+  await expect(page.getByText('Saved Successfully', { exact: true })).toHaveCount(successCount);
+}
+
+test('blocks overwrite of a file edited outside PDF Hub and leaves an editable copy available', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto('./');
+  const bytes = await buildTestPdf({ bodyLines: ['Bound source marker'] });
+  await writeBoundFile(page, bytes);
+  await openBoundFile(page);
+  await writeTextToBox(page, 'LOCAL-WRITER-EDIT');
+
+  const changed = await PDFDocument.load(bytes);
+  changed.setTitle('EXTERNAL-EDITOR-REVISION');
+  const foreignBytes = await changed.save();
+  await writeBoundFile(page, foreignBytes);
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  await button(page, 'Save').click();
+  await expect(page.getByText(/file on disk changed since it was opened or last saved/)).toBeVisible();
+  await expect(page.getByText('Saved Successfully', { exact: true })).toHaveCount(0);
+  await expect(button(page, 'Save').locator('.bg-blue-500')).toHaveCount(1);
+  expect(Buffer.from(await readBoundFile(page))).toEqual(Buffer.from(foreignBytes));
+
+  const [copy] = await Promise.all([
+    page.waitForEvent('download'),
+    button(page, 'Download editable copy').click(),
+  ]);
+  expect(copy.suggestedFilename()).toBe('bound-writer-test-editable.pdf');
+  const fresh = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  try {
+    const copyPage = await fresh.newPage();
+    await open(copyPage, new Uint8Array(await readFile(await copy.path())));
+    await expect(copyPage.locator('[data-writer-v2-element-id]')).toHaveCount(1);
+    await writeTextToBox(copyPage, 'EDITED-IN-THE-COPY', true);
+  } finally { await fresh.close(); }
+  expect(Buffer.from(await readBoundFile(page))).toEqual(Buffer.from(foreignBytes));
+  await expect(button(page, 'Save').locator('.bg-blue-500')).toHaveCount(1);
+});
+
+test('refreshes the retained fingerprint after each save and uses the raw outer PDF on Writer reopen', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto('./');
+  await writeBoundFile(page, await buildTestPdf({ bodyLines: ['Bound source marker'] }));
+  await openBoundFile(page);
+  await writeTextToBox(page, 'FIRST-WRITER-SAVE');
+  await saveBoundFile(page, 1);
+
+  await writeTextToBox(page, 'SECOND-WRITER-SAVE', true);
+  await saveBoundFile(page, 2);
+  const beforeReopen = await readBoundFile(page);
+  await page.reload();
+  await openBoundFile(page);
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  const box = page.locator('[data-writer-v2-element-id]');
+  await expect(box).toHaveCount(1);
+  await expect(box.getByText('SECOND-WRITER-SAVE', { exact: true })).toBeVisible();
+  await writeTextToBox(page, 'THIRD-WRITER-SAVE', true);
+  await saveBoundFile(page, 1);
+  const afterReopen = await readBoundFile(page);
+  expect(Buffer.from(afterReopen)).not.toEqual(Buffer.from(beforeReopen));
+  const pdf = await getDocument({ data: Uint8Array.from(afterReopen) }).promise;
+  try {
+    const content = await (await pdf.getPage(1)).getTextContent();
+    const text = content.items.flatMap(item => 'str' in item ? [item.str] : []).join(' ');
+    expect(text.split('THIRD-WRITER-SAVE')).toHaveLength(2);
+    expect(text).not.toContain('SECOND-WRITER-SAVE');
+  } finally { await pdf.destroy(); }
+});

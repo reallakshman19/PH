@@ -76,13 +76,13 @@ export async function saveBeforeBlankReplacement(replacement: BlankReplacement):
     const { workingBytes, fileName, saveHandle } = document.session;
     if (!workingBytes || !fileName) throw new Error('There is no PDF ready to save.');
     // Acquire a target while the click still has transient browser activation.
-    const handle = saveHandle ?? await FileAdapter.pickSaveTarget(fileName, 'pdf');
+    const newTarget = saveHandle ? undefined : await FileAdapter.pickSaveTarget(fileName, 'pdf');
     assertReplacementCurrent(replacement);
     if ((await inspectPdfSignatureRisk(workingBytes)).status !== 'UNSIGNED') {
       throw new Error('Use the current PDF’s Save action to review its signature warning before replacing it.');
     }
     assertReplacementCurrent(replacement);
-    const saved = await performEditablePdfSave(document, useToastStore.getState().addToast, handle);
+    const saved = await performEditablePdfSave(document, useToastStore.getState().addToast, newTarget);
     if (!saved) throw new Error('The PDF save was not confirmed. The current document is still open.');
   }
   assertReplacementCurrent(replacement);
