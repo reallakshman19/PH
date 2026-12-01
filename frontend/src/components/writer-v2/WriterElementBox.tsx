@@ -9,6 +9,8 @@ import {
   pdfRectToViewportRect,
   viewportRectToPdfRect,
 } from '@/core/writer-v2/coordinateTransform';
+import { canAutoSizeWriterBox, fitWriterBoxHeight } from '@/core/writer-v2/writerAutoHeight';
+import { useToastStore } from '@/core/toast/store';
 import { applyWriterRectSnap } from '@/core/writer-v2/writerSnapGuides';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import {
@@ -59,6 +61,7 @@ export const WriterElementBox: React.FC<WriterElementBoxProps> = ({
 
   const [draftRectState, setDraftRectState] = React.useState<{ rectKey: string; rect: PdfRect } | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);
+  const [contentHeight, setContentHeight] = React.useState(0);
   const dragRef = React.useRef<DragState | null>(null);
   // Timestamp of the last non-drag pointerup, used to detect double-clicks
   // manually. The native `dblclick` event is unreliable on an element that also
@@ -68,9 +71,16 @@ export const WriterElementBox: React.FC<WriterElementBoxProps> = ({
   const lastPointerDownAtRef = React.useRef(0);
   const rectKey = `${element.rect.x},${element.rect.y},${element.rect.width},${element.rect.height}`;
   const draftRect = draftRectState?.rectKey === rectKey ? draftRectState.rect : null;
-  const effectiveRect = draftRect ?? element.rect;
-  const viewportRect = pdfRectToViewportRect(effectiveRect, viewport);
   const isEditing = editingId === element.id;
+  const bottomMargin = documentMeta?.mode === 'blankDocument' ? documentMeta.pageSetup.marginBottom : 0;
+  const enableAutoHeight = canAutoSizeWriterBox(element, viewport);
+  const editorFit = isEditing ? fitWriterBoxHeight(element, viewport, contentHeight, bottomMargin) : null;
+  const effectiveRect = draftRect ?? editorFit?.rect ?? element.rect;
+  const viewportRect = pdfRectToViewportRect(effectiveRect, viewport);
+  const cancelEdit = () => {
+    setContentHeight(0);
+    endEditingWriterElement();
+  };
 
   const beginDrag = (
     event: React.PointerEvent<HTMLDivElement>,
@@ -311,17 +321,25 @@ export const WriterElementBox: React.FC<WriterElementBoxProps> = ({
     const current = () => isDocumentSessionOwnerCurrent(owner.document)
       && useWriterV2Store.getState().currentDocumentFingerprint === owner.target.documentFingerprint;
     try {
-      const result = await saveRichEditorPayload(owner, payload);
+      const fit = fitWriterBoxHeight(owner.target, viewport, payload.measuredContentHeight, bottomMargin);
+      const result = await saveRichEditorPayload(owner, payload, fit && fit.rect !== owner.target.rect ? fit.rect : undefined);
       if (current()) {
-        if (result.accepted && useWriterV2Store.getState().editingId === element.id) endEditingWriterElement();
-        else if (!result.accepted) useSessionStore.getState().failSaveOperation(result.reason);
+        if (result.accepted && useWriterV2Store.getState().editingId === element.id) {
+          setContentHeight(0);
+          endEditingWriterElement();
+          if (fit?.overflow) useToastStore.getState().addToast({
+            type: 'info',
+            title: 'Writer box reached the page limit',
+            message: 'All text is kept. Reopen the box to scroll, or move some text to another box before PDF export.',
+          });
+        } else if (!result.accepted) useSessionStore.getState().failSaveOperation(result.reason);
       }
       return result.accepted;
     } catch (error) {
       if (current()) useSessionStore.getState().failSaveOperation(error instanceof Error ? error.message : String(error));
       return false;
     }
-  }, [element.id, endEditingWriterElement]);
+  }, [bottomMargin, element.id, endEditingWriterElement, viewport]);
 
   const commonProps = {
     element,
@@ -336,12 +354,16 @@ export const WriterElementBox: React.FC<WriterElementBoxProps> = ({
     viewportRect,
     isDragging,
     onSave: handleSave,
-    onCancel: endEditingWriterElement,
+    onCancel: cancelEdit,
   };
 
   return element.type === 'textCallout' ? (
     <WriterCalloutElement {...commonProps} />
   ) : (
-    <WriterRichElementBox {...commonProps} />
+    <WriterRichElementBox {...commonProps}
+      autoHeight={enableAutoHeight}
+      editorOverflow={editorFit?.overflow ?? false}
+      onContentHeightChange={enableAutoHeight ? setContentHeight : undefined}
+    />
   );
 };

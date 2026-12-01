@@ -1,6 +1,6 @@
 import { captureDocumentMutationOwner, isDocumentSessionOwnerCurrent } from '@/core/session/mutationOwner';
 import { useWriterV2Store } from '../writerV2Store';
-import type { WriterElementV2 } from '../types';
+import type { PdfRect, WriterElementV2 } from '../types';
 import type { WriterAssetRecordV2 } from '../persistence/indexedDbWriterStore';
 import { WRITER_IMAGE_ADMISSION_LIMITS } from '@/core/admission/image/writerImageAdmission';
 import { captureWriterPersistenceOwner, isWriterPersistenceOwnerCurrent } from '../persistence/writerPersistenceOwner';
@@ -49,7 +49,7 @@ export function richInlineImageSources(json: string): Set<string> {
 
 /** Only images actually referenced in the serialized editor become durable assets.
  * An image undone before saving (or a cancelled editor) has no published asset. */
-export async function saveRichEditorPayload(owner: RichEditorOwner, payload: WriterEditorSavePayload): Promise<{ accepted: boolean; reason: string }> {
+export async function saveRichEditorPayload(owner: RichEditorOwner, payload: WriterEditorSavePayload, autoSizedRect?: PdfRect): Promise<{ accepted: boolean; reason: string }> {
   if (!isRichEditorOwnerCurrent(owner)) return { accepted: false, reason: 'Writer editor belongs to a stale document or content revision.' };
   const snapshot = captureWriterPersistenceOwner();
   const state = snapshot.writer;
@@ -82,11 +82,13 @@ export async function saveRichEditorPayload(owner: RichEditorOwner, payload: Wri
   }
   if ([...state.assetRecords, ...staged].reduce((sum, asset) => sum + asset.dataUrl.length, 0) > WRITER_IMAGE_ADMISSION_LIMITS.maxAggregateAssetBytes) throw new Error('Writer image asset limit exceeded.');
   const assetIds = [...referenced];
+  // The measurement belongs to the current geometry; never replace a newer manual resize.
+  const rect = autoSizedRect && target.rect === owner.target.rect ? autoSizedRect : undefined;
   if (target.editorStateJson === payload.editorStateJson && target.plainText === payload.plainText
-    && JSON.stringify(target.assetIds ?? []) === JSON.stringify(assetIds)) return { accepted: true, reason: 'No editor changes.' };
+    && JSON.stringify(target.assetIds ?? []) === JSON.stringify(assetIds) && !rect) return { accepted: true, reason: 'No editor changes.' };
   const result = await useWriterV2Store.getState().dispatchWriterCommandDurableLatest(() => {
     if (!isRichEditorOwnerCurrent(owner) || !isWriterPersistenceOwnerCurrent(snapshot)) return null;
-    return { type: 'UPDATE_WRITER_ELEMENT', id: target.id, patch: { editorStateJson: payload.editorStateJson, plainText: payload.plainText, assetIds } };
+    return { type: 'UPDATE_WRITER_ELEMENT', id: target.id, patch: { editorStateJson: payload.editorStateJson, plainText: payload.plainText, assetIds, ...(rect ? { rect } : {}) } };
   }, { stagedAssets: staged });
   return { accepted: result.changed, reason: result.reason };
 }

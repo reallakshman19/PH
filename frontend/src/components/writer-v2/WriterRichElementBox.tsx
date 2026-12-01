@@ -23,6 +23,9 @@ export interface WriterRichElementBoxProps {
   onDoubleClick: (event: React.MouseEvent<HTMLDivElement>) => void;
   viewportRect: { x: number; y: number; width: number; height: number };
   isDragging?: boolean;
+  autoHeight?: boolean;
+  editorOverflow?: boolean;
+  onContentHeightChange?: (height: number) => void;
   onSave?: (payload: WriterEditorSavePayload) => void | Promise<boolean>;
   onCancel?: () => void;
 }
@@ -48,9 +51,13 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
   onClick,
   onDoubleClick,
   viewportRect,
+  viewport,
   isDragging = false,
   onSave,
   onCancel,
+  autoHeight = false,
+  editorOverflow = false,
+  onContentHeightChange,
 }) => {
   const tabRoot = React.useRef<HTMLDivElement>(null);
   const isTabContent = isEditing || element.editorStateJson?.includes('--writer-tab-stops');
@@ -67,10 +74,27 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
 
   const { selection: tableSelection, setSelection: onTableSelectionChange } = useWriterTableSelectionState();
 
+  const contentViewport = React.useRef<HTMLDivElement>(null);
+  const [previewOverflow, setPreviewOverflow] = React.useState(false);
+  const scale = autoHeight ? viewport.scale : 1;
+  React.useLayoutEffect(() => {
+    const view = contentViewport.current;
+    if (!autoHeight || isEditing || !view) return;
+    const check = () => setPreviewOverflow(view.scrollHeight > view.clientHeight + 2);
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(check);
+    observer.observe(view);
+    if (view.firstElementChild) observer.observe(view.firstElementChild);
+    return () => observer.disconnect();
+  }, [autoHeight, element.editorStateJson, element.plainText, isEditing]);
+  const overflow = autoHeight && (isEditing ? editorOverflow : previewOverflow);
+
   return (
     <div
       ref={tabRoot}
       data-writer-v2-element-id={element.id}
+      data-writer-content-overflow={overflow || undefined}
       aria-label={`Writer element ${element.id}`}
       onClick={onClick}
       onMouseDown={(event) => {
@@ -103,9 +127,9 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
         border:
           element.type === 'textStamp' || element.type === 'imageBox'
             ? `${element.style.borderWidth ?? 0}px solid ${element.style.borderColor ?? 'transparent'}`
-            : `${element.style.borderWidth ?? 1}px solid ${element.style.borderColor ?? '#2563eb'}`,
+            : `${(element.style.borderWidth ?? 1) * scale}px solid ${element.style.borderColor ?? '#2563eb'}`,
         opacity: element.style.opacity ?? 1,
-        padding: element.type === 'tableBox' ? 0 : (element.style.padding ?? 8),
+        padding: element.type === 'tableBox' ? 0 : (element.style.padding ?? 8) * scale,
         overflow: 'hidden',
         color: element.style.textColor ?? '#111827',
         fontSize: element.style.fontSize ?? 13,
@@ -117,16 +141,25 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
         boxShadow: element.type === 'richNote' ? '2px 2px 6px rgba(0,0,0,0.12)' : undefined,
       } as React.CSSProperties}
     >
-      {renderElementContent({
-        element,
-        isEditing,
-        imageAssetDataUrl: imageAsset?.dataUrl,
-        onSave,
-        onCancel,
-        viewportRect,
-        tableSelection,
-        onTableSelectionChange,
+      {autoHeight ? (
+        <div ref={contentViewport} style={{
+          width: `${100 / scale}%`, height: `${100 / scale}%`,
+          transform: `scale(${scale})`, transformOrigin: 'top left', display: 'flow-root',
+        }}>
+          {renderElementContent({
+            element, isEditing, onSave, onCancel, viewportRect, tableSelection, onTableSelectionChange,
+            imageAssetDataUrl: imageAsset?.dataUrl, onContentHeightChange,
+          })}
+        </div>
+      ) : renderElementContent({
+        element, isEditing, imageAssetDataUrl: imageAsset?.dataUrl, onSave, onCancel, viewportRect,
+        tableSelection, onTableSelectionChange,
       })}
+      {overflow ? (
+        <span role="status" className="pointer-events-none absolute bottom-0 right-0 rounded-tl bg-amber-100 px-2 py-0.5 text-xs text-amber-950">
+          Page limit · {isEditing ? 'scroll to see all text' : 'edit to see all text'}
+        </span>
+      ) : null}
 
       {selected && !isEditing ? (
         <WriterSelectionHandles
@@ -146,6 +179,7 @@ function renderElementContent({
   viewportRect,
   tableSelection,
   onTableSelectionChange,
+  onContentHeightChange,
 }: {
   element: WriterElementV2;
   isEditing: boolean;
@@ -155,6 +189,7 @@ function renderElementContent({
   viewportRect: { x: number; y: number; width: number; height: number };
   tableSelection: import('@/core/writer-v2/table-pro/writerTableSelection').WriterTableSelection | null;
   onTableSelectionChange: (selection: import('@/core/writer-v2/table-pro/writerTableSelection').WriterTableSelection | null) => void;
+  onContentHeightChange?: (height: number) => void;
 }): React.ReactNode {
   if (element.type === 'tableBox') {
     return (
@@ -202,6 +237,7 @@ function renderElementContent({
         element={element}
         onSave={onSave}
         onCancel={onCancel}
+        onContentHeightChange={onContentHeightChange}
       />
     );
   }

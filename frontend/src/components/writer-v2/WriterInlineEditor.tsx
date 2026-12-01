@@ -77,12 +77,14 @@ export interface WriterInlineEditorProps {
   element: WriterElementV2;
   onSave: (payload: WriterEditorSavePayload) => void | Promise<boolean>;
   onCancel: () => void;
+  onContentHeightChange?: (height: number) => void;
 }
 
 export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
   element,
   onSave,
   onCancel,
+  onContentHeightChange,
 }) => {
   const editorRef = React.useRef<LexicalEditor | null>(null);
   const latestStateRef = React.useRef<EditorState | null>(null);
@@ -179,6 +181,22 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
     };
   }, [element.id, initialEditorStateJson]);
 
+  const measureContentHeight = React.useCallback(() => {
+    const root = editorRef.current?.getRootElement();
+    return root ? Math.max(root.offsetHeight, root.scrollHeight) : 0;
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!onContentHeightChange || typeof ResizeObserver === 'undefined') return;
+    const root = containerRef.current?.querySelector('[contenteditable="true"]');
+    if (!root) return;
+    const report = () => onContentHeightChange(measureContentHeight());
+    const observer = new ResizeObserver(report);
+    observer.observe(root);
+    report();
+    return () => observer.disconnect();
+  }, [measureContentHeight, onContentHeightChange]);
+
   const save = React.useCallback(async (): Promise<boolean> => {
     if (pendingSaveRef.current) return pendingSaveRef.current;
     if (hasSavedRef.current) return false;
@@ -202,6 +220,7 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
       pending = Promise.resolve(onSave({
         editorStateJson: JSON.stringify(editorState.toJSON()),
         plainText,
+        ...(onContentHeightChange ? { measuredContentHeight: measureContentHeight() } : {}),
         assets: [...pendingAssetsRef.current],
         editOwner: ownerRef.current,
       })).then(accepted => accepted !== false, () => false);
@@ -217,7 +236,7 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
     } finally {
       pendingSaveRef.current = null;
     }
-  }, [onSave]);
+  }, [measureContentHeight, onContentHeightChange, onSave]);
 
   React.useEffect(() => registerWriterEditorFlush(element.id, save), [element.id, save]);
 
@@ -324,7 +343,8 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
               autoFocus
               style={{
                 width: '100%',
-                minHeight: '100%',
+                minHeight: onContentHeightChange ? undefined : '100%',
+                display: onContentHeightChange ? 'flow-root' : undefined,
                 outline: 'none',
                 // Do NOT set whiteSpace:pre-wrap here — it breaks <table> rendering
                 // inside Lexical. Block-level nodes (paragraphs, headings, tables)
