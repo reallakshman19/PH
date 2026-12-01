@@ -40,7 +40,7 @@ export function tableDataToPortableBlock(
   }
 
   const rows: PortableTableBlock['rows'] = [];
-  const flow = element.flowToPages === true;
+  const flow = element.flowToPages === true || element.pdfFlowSlots !== undefined;
   const keep = new Set<number>();
   if (flow) {
     for (const group of getWriterTableFlowGroups(tableData)) {

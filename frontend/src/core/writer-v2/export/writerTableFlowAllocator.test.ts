@@ -3,7 +3,7 @@ import { createBlankWriterDocumentMeta } from '../writerDocumentMode';
 import type { WriterElementV2 } from '../types';
 import { describe, expect, it } from 'vitest';
 import type { WriterTableData } from '../types';
-import { allocateWriterTableFrames, getWriterTableFlowGroups } from './writerTableFlowAllocator';
+import { allocateApprovedWriterTableFrames, allocateWriterTableFrames, getWriterTableFlowGroups } from './writerTableFlowAllocator';
 
 function table(n: number): WriterTableData {
   return { columns: [{ id: 'left' }, { id: 'right' }], rows: Array.from({ length: n }, (_, r) => ({
@@ -36,6 +36,19 @@ describe('table flow allocation', () => {
       { start: 0, end: 0, height: 0 }, { start: 0, end: 3, height: 81 },
     ]);
     expect(() => allocateWriterTableFrames(groups, [37, 39, 20], 16, 18, 90)).toThrow(/Merged rows 1–2 cannot fit/);
+  });
+  it('keeps the next merge intact through a short approved slot and reports the exact unplaced range', () => {
+    const data = table(5);
+    vertical(data, 1, 0, 3);
+    const g = getWriterTableFlowGroups(data);
+    const partial = allocateApprovedWriterTableFrames(g, [20,20,20,20,20], 15, [45,45]);
+    expect(partial).toEqual({
+      frames: [{ start: 0, end: 1, height: 35 }, { start: 1, end: 1, height: 0 }],
+      unplacedRows: { first: 2, last: 5 },
+    });
+    const fits = allocateApprovedWriterTableFrames(g, [20,20,20,20,20], 15, [45,45,95]);
+    expect(fits.frames[2]).toEqual({ start: 1, end: 5, height: 95 });
+    expect(fits.unplacedRows).toBeNull();
   });
   it('rejects bad references or covered text rather than dropping a cell', () => {
     const data = table(3);

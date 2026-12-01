@@ -20,6 +20,8 @@ export interface WriterToolPolicyOptions {
    * historical guard unless the explicit localStorage escape hatch is enabled.
    */
   allowLegacyPlacement?: boolean;
+  /** Only table placement is supported on an admitted editable PDF. */
+  allowPdfTablePlacement?: boolean;
 }
 
 export function isLegacyWriterPlacementTool(tool: WriterV2Tool): boolean {
@@ -43,7 +45,7 @@ export function normalizeWriterToolForRichAuthoring(
   tool: WriterV2Tool,
   options: WriterToolPolicyOptions = {},
 ): WriterV2Tool {
-  if (tool === 'select' || tool === 'selectBoxCopy') {
+  if (tool === 'select' || tool === 'selectBoxCopy' || (tool === 'tableBox' && options.allowPdfTablePlacement)) {
     return tool;
   }
 
@@ -65,6 +67,8 @@ export function shouldWriterOverlayCapturePlacement(
   if (tool === 'selectBoxCopy') {
     return false;
   }
+
+  if (tool === 'tableBox' && options.allowPdfTablePlacement) return true;
 
   if (isLegacyWriterPlacementTool(tool)) {
     return Boolean(options.allowLegacyPlacement) || isLegacyWriterPlacementEnabled();

@@ -851,7 +851,7 @@ function validateImportedPdfFlow(element: WriterElementV2, mode: 'pdfOverlay' | 
   const geometryValid = (value: WriterElementV2['pdfFlowBasis']) => value
     && [value.width, value.height, value.userUnit].every(n => Number.isFinite(n) && n > 0)
     && [value.x, value.y].every(Number.isFinite) && [0, 90, 180, 270].includes(value.rotation);
-  if (mode !== 'pdfOverlay' || !['richTextBox', 'richNote'].includes(element.type) || element.flowToPages
+  if (mode !== 'pdfOverlay' || !['richTextBox', 'richNote', 'tableBox'].includes(element.type) || element.flowToPages
     || (basis !== undefined && !geometryValid(basis)) || !Array.isArray(element.pdfFlowSlots) || element.pdfFlowSlots.length > 63
     || element.pdfFlowSlots.some(slot => !slot || typeof slot.pageId !== 'string'
       || !Number.isInteger(slot.pageIndex) || slot.pageIndex < -1 || slot.pageIndex >= pageCount

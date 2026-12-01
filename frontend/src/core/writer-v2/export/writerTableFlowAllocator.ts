@@ -77,3 +77,37 @@ export function allocateWriterTableFrames(
   }
   return frames;
 }
+
+/** Fill finite, user-approved slots without reordering rows. A slot that's
+ * too short for the next merged group does not consume it or emit a header. */
+export function allocateApprovedWriterTableFrames(
+  groups: ReturnType<typeof getWriterTableFlowGroups>,
+  rowHeights: readonly number[],
+  headerHeight: number,
+  slotHeights: readonly number[],
+) {
+  if (![headerHeight, ...slotHeights, ...rowHeights].every(Number.isFinite) || headerHeight < 0 ||
+    !slotHeights.length || slotHeights.length > 64 || slotHeights.some(h => h <= 0) || rowHeights.some(h => h <= 0)) {
+    throw new Error('Table Auto-flow page or row geometry is invalid.');
+  }
+  const measured = groups.map(group => ({ ...group,
+    height: rowHeights.slice(group.start, group.end).reduce((sum, h) => sum + h, 0),
+  }));
+  let next = 0;
+  const frames = slotHeights.map(capacity => {
+    const start = measured[next]?.start ?? rowHeights.length;
+    let end = start;
+    let height = 0;
+    while (next < measured.length) {
+      const group = measured[next];
+      const used = (height || headerHeight) + group.height;
+      if (used > capacity + EPSILON) break;
+      height = used;
+      end = group.end;
+      next++;
+    }
+    return { start, end, height };
+  });
+  const first = measured[next]?.start;
+  return { frames, unplacedRows: first === undefined ? null : { first: first + 1, last: rowHeights.length } };
+}

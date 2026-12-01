@@ -122,6 +122,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
   const setActiveMode = useEditorStore((state) => state.setActiveMode);
 
   const workingBytes = useSessionStore((state) => state.workingBytes);
+  const pageGraph = useSessionStore(state => state.pageGraph);
+  const isEncryptedSource = useSessionStore(state => state.isEncryptedSource);
   const originalBytes = useSessionStore((state) => state.originalBytes);
   const fileName = useSessionStore((state) => state.fileName);
   const documentKey = useSessionStore((state) => state.documentKey);
@@ -134,7 +136,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
   const hasWriterSurface = Boolean(sourceBytes) || isBlankDocument;
   const baseName = safeDownloadBaseName(fileName ?? documentMeta?.title);
 
-  const activateBlankPlacementTool = (tool: WriterV2Tool) => {
+  const canPlaceTable = isBlankDocument || Boolean(workingBytes && pageGraph && !isEncryptedSource);
+  const activateWriterPlacementTool = (tool: WriterV2Tool) => {
     setActiveMode('write');
     setActiveWriterTool(tool);
   };
@@ -145,7 +148,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
     label: string,
   ) => {
     if (isBlankDocument) {
-      activateBlankPlacementTool(tool);
+      activateWriterPlacementTool(tool);
       return;
     }
 
@@ -537,10 +540,10 @@ export const WriterV2ToolbarControls: React.FC = () => {
       <ResponsiveBtn
         icon={TableIcon}
         label="Table"
-        disabled={!isBlankDocument}
-        active={isBlankDocument && activeWriterTool === 'tableBox'}
-        onClick={() => activateBlankPlacementTool('tableBox')}
-        title={isBlankDocument ? 'Place a table on the blank page' : 'Open or create a blank Writer document to place tables'}
+        disabled={!canPlaceTable}
+        active={activeWriterTool === 'tableBox'}
+        onClick={() => activateWriterPlacementTool('tableBox')}
+        title={isBlankDocument ? 'Place a table on the blank page' : 'Place a Writer table over the PDF; existing PDF content stays unchanged'}
       />
       <WriterBlankImageInsertButton disabled={!isBlankDocument} />
       <WriterSelectionQuickActions />

@@ -1,4 +1,4 @@
-import { allocateWriterTableFrames, getWriterTableFlowGroups } from './writerTableFlowAllocator';
+import { allocateApprovedWriterTableFrames, allocateWriterTableFrames, getWriterTableFlowGroups } from './writerTableFlowAllocator';
 import { allocateApprovedWriterFlowFrames, allocateWriterFlowFrames, type FlowFrame, type FlowMeasuredBlock } from './writerFlowAllocator';
 import { flowDisplayMatrix, readPdfFlowPageBasis, sameFlowBasis, transformFlowRect, type PdfFlowPageBasis } from './pdfFlowPageBasis';
 import { WRITER_HEADER_RULE_Y, normalizeWriterRunningHeader } from '../writerRunningHeader';
@@ -145,6 +145,7 @@ export async function flattenWriterElementsIntoDocument(
     .sort((a, b) => a.style.zIndex - b.style.zIndex);
 
   const overlayFlow = await planExistingPdfWriterFlow(doc, input.elements, input.archivalFontMode);
+  if (overlayFlow?.unplacedRows) throw new Error(pdfFlowTableOverflowMessage(overlayFlow.unplacedRows));
   if (overlayFlow?.remainingLines) throw new Error(pdfFlowOverflowMessage(overlayFlow.remainingLines));
   for (const element of elements) {
     if (overlayFlow?.story.id === element.id) {
@@ -858,6 +859,7 @@ function flowFragment(frame: FlowFrame, data: Awaited<ReturnType<typeof measureF
 export interface ExistingPdfWriterFlowPlan {
   story: WriterElementV2;
   remainingLines: number;
+  unplacedRows?: { first: number; last: number } | null;
   fragments: Array<BlankWriterFlowFragment & { approved: PdfRect; basis: PdfFlowPageBasis }>;
 }
 
@@ -865,15 +867,24 @@ export function pdfFlowOverflowMessage(remainingLines: number): string {
   return `${remainingLines} laid-out ${remainingLines === 1 ? 'line does' : 'lines do'} not fit. Draw another continuation box, or use Organize → Insert Blank Page and approve a box on that page. No pages were added.`;
 }
 
+export function pdfFlowTableRowsLabel({ first, last }: { first: number; last: number }) {
+  return first === last ? `Row ${first}` : `Rows ${first}–${last}`;
+}
+
+export function pdfFlowTableOverflowMessage(rows: { first: number; last: number }) {
+  return `${pdfFlowTableRowsLabel(rows)} ${rows.first === rows.last ? 'does' : 'do'} not fit in the approved boxes. Draw a larger box or approve another on a later page. No pages were added.`;
+}
+
 export async function planExistingPdfWriterFlow(doc: PDFDocumentT, elements: readonly WriterElementV2[], archivalFontMode?: boolean): Promise<ExistingPdfWriterFlowPlan | null> {
   const stories = elements.filter(element => element.pdfFlowSlots !== undefined && !element.hidden);
   if (!stories.length) return null;
-  if (stories.length !== 1) throw new Error('Use PDF Auto-flow on one Writer box or note per document.');
+  if (stories.length !== 1) throw new Error('Use PDF Auto-flow on one Writer box, note, or table per document.');
   const story = stories[0];
-  const padding = story.style.padding ?? 8;
+  const isTable = story.type === 'tableBox';
+  const padding = isTable ? 0 : story.style.padding ?? 8;
   const fontSize = story.style.fontSize ?? DEFAULT_FONT_SIZE;
-  if (!['richTextBox', 'richNote'].includes(story.type) || !Number.isFinite(padding) || padding < 0 || !Number.isFinite(fontSize) || fontSize <= 0) {
-    throw new Error('Auto-flow needs a valid Writer box or note.');
+  if (!['richTextBox', 'richNote', 'tableBox'].includes(story.type) || !Number.isFinite(padding) || padding < 0 || !Number.isFinite(fontSize) || fontSize <= 0) {
+    throw new Error('Auto-flow needs a valid Writer box, note, or table.');
   }
   const slots = story.pdfFlowSlots!;
   if (!Array.isArray(slots) || slots.length > 63) throw new Error('Use at most 63 approved continuation boxes.');
@@ -904,6 +915,18 @@ export async function planExistingPdfWriterFlow(doc: PDFDocumentT, elements: rea
   // Keep a common text width across the linked boxes so tab stops and line
   // breaks stay consistent. Each page still has its own independent height.
   const width = Math.min(...validated.map(target => target.rect.width));
+  if (isTable) {
+    const data = await measureFlowTable(story, width, archivalFontMode);
+    const { frames, unplacedRows } = allocateApprovedWriterTableFrames(data.groups, data.heights, data.headerHeight, validated.map(target => target.rect.height));
+    const fragments = frames.map((frame, index) => {
+      const { pageIndex, basis, rect: approved } = validated[index];
+      return { pageIndex, basis, approved,
+        rect: { ...approved, width, y: approved.y + approved.height - frame.height, height: frame.height },
+        parts: [], table: frame.height ? { start: frame.start, end: frame.end, data } : undefined,
+      };
+    });
+    return { story, remainingLines: 0, unplacedRows, fragments };
+  }
   const data = await measureFlowStory(story, width, padding, fontSize, archivalFontMode);
   const { frames, remainingLines } = allocateApprovedWriterFlowFrames(data.map(unit => unit.measure), validated.map(target => target.rect.height - 2 * padding));
   const fragments = frames.map((frame, index) => {
@@ -930,7 +953,7 @@ export async function drawExistingPdfWriterFlow(doc: PDFDocumentT, plan: Existin
   const main = createFlowDrawContext(doc, preview ? pages[0] : pages[story.pageIndex], story, lib);
   main.archivalFontMode = archivalFontMode;
   for (const [index, frame] of plan.fragments.entries()) {
-    if (!frame.parts.length) continue;
+    if (!frame.parts.length && !frame.table) continue;
     const page = preview ? pages[index] : pages[frame.pageIndex];
     const matrix = flowDisplayMatrix(frame.basis);
     const context = { ...main, page, flow: new Map(frame.parts.map(part => [part.block, part.slice])) };
@@ -938,8 +961,12 @@ export async function drawExistingPdfWriterFlow(doc: PDFDocumentT, plan: Existin
     page.pushOperators(lib.pushGraphicsState(), ...(preview ? [] : [lib.concatTransformationMatrix(...matrix)]),
       lib.rectangle(x, y, width, height), lib.clip(), lib.endPath());
     const start = context.pendingLinks.length;
-    drawBoxBackground(page, story, frame.rect);
-    await drawRichBlocks(context, frame.parts.map(part => part.block), frame.rect, padding, fontSize, frame.rect.y + frame.rect.height - padding);
+    if (frame.table) {
+      await drawFlowTableFrame(context, story, frame.rect, frame.table);
+    } else {
+      drawBoxBackground(page, story, frame.rect);
+      await drawRichBlocks(context, frame.parts.map(part => part.block), frame.rect, padding, fontSize, frame.rect.y + frame.rect.height - padding);
+    }
     page.pushOperators(lib.popGraphicsState());
     if (preview) continue;
     for (const link of context.pendingLinks.splice(start)) {
@@ -1542,17 +1569,19 @@ interface MeasuredFlowTable {
   headerHeight: number;
 }
 
-async function measureFlowTable(story: WriterElementV2): Promise<MeasuredFlowTable> {
+async function measureFlowTable(story: WriterElementV2, width = story.rect.width, archivalFontMode?: boolean): Promise<MeasuredFlowTable> {
   if (!isValidWriterTableData(story.tableData)) throw new Error('Table Auto-flow needs a valid Writer table.');
   const data = story.tableData;
   const groups = getWriterTableFlowGroups(data);
-  const widths = normalizeWriterTableColumnWidths({ columns: data.columns, totalWidth: story.rect.width, minColumnWidth: 8 });
-  if (widths.some(w => !Number.isFinite(w) || w <= 0) || Math.abs(widths.reduce((sum, w) => sum + w, 0) - story.rect.width) > .025) {
+  const widths = normalizeWriterTableColumnWidths({ columns: data.columns, totalWidth: width, minColumnWidth: 8 });
+  if (widths.some(w => !Number.isFinite(w) || w <= 0) || Math.abs(widths.reduce((sum, w) => sum + w, 0) - width) > .025) {
     throw new Error('The columns do not fit in the Auto-flow table. Widen it or adjust the columns.');
   }
   const lib = await ensurePdfLibLoaded();
   const doc = await lib.PDFDocument.create();
+  if (archivalFontMode) doc.registerFontkit(await loadArchivalFontkit());
   const context = createFlowDrawContext(doc, doc.addPage(), story, lib);
+  context.archivalFontMode = archivalFontMode;
   const fallbackPadding = story.style.padding ?? 4;
   const fallbackFontSize = story.style.fontSize ?? 9;
   let chars = 0;

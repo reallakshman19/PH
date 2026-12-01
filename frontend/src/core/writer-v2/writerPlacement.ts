@@ -25,6 +25,7 @@ export interface WriterPlacementInput {
   pageBounds: PdfRect;
   zIndex?: number;
   allowLegacyPlacement?: boolean;
+  allowPdfTablePlacement?: boolean;
 }
 
 const DEFAULT_BOX_WIDTH = 220;
@@ -45,6 +46,7 @@ export function createWriterElementFromPlacement(
 
   if (
     isLegacyWriterPlacementTool(input.tool) &&
+    !(input.tool === 'tableBox' && input.allowPdfTablePlacement) &&
     !input.allowLegacyPlacement &&
     !isLegacyWriterPlacementEnabled()
   ) {

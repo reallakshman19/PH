@@ -55,6 +55,7 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
   const slot = story?.pdfFlowSlots?.find(item => item.pageId === pageId);
   const fragment = preview?.fragments.find(item => item.pageIndex === pageIndex);
   const editable = !source.locked;
+  const isTable = source.type === 'tableBox';
   const mutate = async (patchFactory: () => Promise<Partial<WriterElementV2>>) => {
     if (!editable || busy) return;
     setBusy(true); setError(undefined);
@@ -81,7 +82,9 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
   };
   const editSource = () => {
     useSessionStore.getState().setPage(anchorIndex + 1);
-    useWriterV2Store.getState().beginEditingWriterElement(source.id);
+    const writer = useWriterV2Store.getState();
+    if (isTable) writer.dispatchWriterCommand({ type: 'SET_ACTIVE_WRITER_ELEMENT', id: source.id });
+    else writer.beginEditingWriterElement(source.id);
   };
   const point = (event: React.PointerEvent<HTMLDivElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -123,7 +126,7 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
       {story && <>
         <div className="flex flex-wrap items-center gap-2">
           <strong>PDF Auto-flow</strong>
-          <button type="button" onClick={editSource} disabled={!editable}>Edit source note</button>
+          <button type="button" onClick={editSource} disabled={!editable}>{isTable ? 'Edit source table' : 'Edit source note'}</button>
           {editable && anchorIndex === pageIndex && <>
             <button type="button" disabled={busy} onClick={() => void mutate(async () => ({ pdfFlowBasis: await getBasis() }))}>Reapprove source box</button>
             <button type="button" disabled={busy} onClick={() => void mutate(async () => ({ pdfFlowSlots: undefined, pdfFlowBasis: undefined }))}>Turn off</button>
@@ -147,9 +150,15 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
             onClick={() => void mutate(async () => ({ pdfFlowSlots: story.pdfFlowSlots!.filter(item => graph.pages.some(p => p.pageId === item.pageId)) }))}>Remove missing boxes</button>}
         </div>
         {drawing && <div>Drag over clear space. Check the rectangle before approving it.</div>}
-        {!drawing && !proposed && !previewError && !preview && <div role="status">Measuring text…</div>}
+        {!drawing && !proposed && !previewError && !preview && <div role="status">Measuring {isTable ? 'table rows' : 'text'}…</div>}
         {preview && preview.remainingLines > 0 && <div role="status">{preview.remainingLines} laid-out {preview.remainingLines === 1 ? 'line needs' : 'lines need'} more space. Approve another box on a later page. For a new page, use Organize → Insert Blank Page first.</div>}
-        {preview && preview.remainingLines === 0 && <div role="status">All text fits. {fragment?.painted ? 'Review the preview on this page.' : 'No flow text on this page.'}</div>}
+        {preview?.unplacedRows && <div role="status">
+          {preview.unplacedRows.first === preview.unplacedRows.last ? `Row ${preview.unplacedRows.first} needs` : `Rows ${preview.unplacedRows.first}–${preview.unplacedRows.last} need`} more space.
+          Draw a larger box or approve another on a later page.
+        </div>}
+        {preview && !preview.unplacedRows && preview.remainingLines === 0 && <div role="status">
+          {isTable ? 'All rows fit.' : 'All text fits.'} {fragment?.painted ? 'Review the preview on this page.' : 'No flow content on this page.'}
+        </div>}
         {!drawing && proposed && <div>Approval allows PDF Hub to paint in the marked area. Choose clear space so nothing underneath is covered.</div>}
       </>}
       {busy && <div role="status">Updating Auto-flow…</div>}

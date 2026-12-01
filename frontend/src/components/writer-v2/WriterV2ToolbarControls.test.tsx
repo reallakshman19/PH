@@ -208,7 +208,7 @@ describe('WriterV2ToolbarControls', () => {
     expect(useEditorStore.getState().activeMode).toBe('write');
   });
 
-  it('keeps Table disabled outside blank document mode', () => {
+  it('keeps Table disabled without a blank document or an admitted editable PDF', () => {
     render(<WriterV2ToolbarControls />);
 
     expect(screen.getByRole('button', { name: /^Table$/i })).toBeDisabled();

@@ -189,9 +189,11 @@ export const useWriterV2Store = create<WriterV2StoreState>((set, get) => ({
   },
 
   setActiveWriterTool: (activeWriterTool) => {
+    const session = useSessionStore.getState();
     set({
       activeWriterTool: normalizeWriterToolForRichAuthoring(activeWriterTool, {
         allowLegacyPlacement: get().documentMeta?.mode === 'blankDocument',
+        allowPdfTablePlacement: Boolean(session.workingBytes && session.pageGraph && !session.isEncryptedSource),
       }),
     });
   },
