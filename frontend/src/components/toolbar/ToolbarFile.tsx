@@ -29,6 +29,7 @@ export const ToolbarFile: React.FC = () => {
     status: Extract<PdfSignatureRiskStatus, 'SIGNED' | 'UNKNOWN'>;
     signatureCount: number;
     owner: DocumentMutationOwner;
+    delivery: 'save' | 'download-editable';
   } | null>(null);
   const [pdfADialogOpen, setPdfADialogOpen] = React.useState(false);
   const savePreflightSequence = React.useRef(0);
@@ -102,10 +103,7 @@ export const ToolbarFile: React.FC = () => {
     document.dispatchEvent(new CustomEvent('pdf-hub:print', { bubbles: true }));
   };
 
-  const performEditableSave = (owner: DocumentMutationOwner) =>
-    performEditablePdfSave(owner, addToast);
-
-  const handleSave = async () => {
+  const handleSave = async (delivery: 'save' | 'download-editable' = 'save') => {
     const owner = captureDocumentMutationOwner();
     const currentWorkingBytes = owner.session.workingBytes;
     if (!currentWorkingBytes || !owner.session.fileName) {
@@ -126,11 +124,12 @@ export const ToolbarFile: React.FC = () => {
         status: risk.status,
         signatureCount: risk.signatureCount,
         owner,
+        delivery,
       });
       return;
     }
 
-    await performEditableSave(owner);
+    await performEditablePdfSave(owner, addToast, undefined, delivery);
   };
 
   const handleSignedSaveCancel = () => {
@@ -139,10 +138,12 @@ export const ToolbarFile: React.FC = () => {
   };
 
   const handleSignedSaveContinue = () => {
-    const owner = signatureWarning?.owner;
+    const warning = signatureWarning;
     savePreflightSequence.current += 1;
     setSignatureWarning(null);
-    if (owner && isDocumentMutationOwnerCurrent(owner)) void performEditableSave(owner);
+    if (warning && isDocumentMutationOwnerCurrent(warning.owner)) {
+      void performEditablePdfSave(warning.owner, addToast, undefined, warning.delivery);
+    }
   };
 
   const handleExportReview = async () => {
@@ -235,11 +236,18 @@ export const ToolbarFile: React.FC = () => {
       </Tooltip>
 
       <Tooltip content="Save">
-        <Button aria-label="Save" variant="ghost" size="icon" className="h-8 w-8 relative" onClick={handleSave} disabled={!canRewriteNative}>
+        <Button aria-label="Save" variant="ghost" size="icon" className="h-8 w-8 relative" onClick={() => void handleSave()} disabled={!canRewriteNative}>
           <Save className="w-4 h-4" />
           {isDirty && (
             <span className="absolute top-1 right-1 w-2 h-2 bg-blue-500 rounded-full border border-white dark:border-slate-900" />
           )}
+        </Button>
+      </Tooltip>
+
+      <Tooltip content="Download editable copy">
+        <Button variant="ghost" size="icon" aria-label="Download editable copy" className="h-8 w-8"
+          onClick={() => void handleSave('download-editable')} disabled={!canRewriteNative}>
+          <Download className="w-4 h-4" />
         </Button>
       </Tooltip>
 
@@ -269,7 +277,7 @@ export const ToolbarFile: React.FC = () => {
         </Button>
       </Tooltip>
 
-      <Tooltip content="Download current PDF">
+      <Tooltip content="Download PDF without pending edits">
         <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleDownload} disabled={!workingBytes}>
           <Download className="w-4 h-4" />
         </Button>

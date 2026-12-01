@@ -138,3 +138,56 @@ test('rotates an imported callout and leader, then edits it after reopening', as
     expect(editedRoot.lookup(PDFName.of('CL'), PDFArray).asArray().map((value) => Number(value.toString()))).toEqual([105, 725, 155, 705, 165, 695]);
   } finally { await fresh.close(); }
 });
+
+test('blocked or cancelled Save does not claim success; an explicit copy retains editable markup', async ({ page, browser }) => {
+  await open(page, await inputPdf());
+  const callout = page.locator('[data-annotation-type="callout"]').first();
+  await callout.getByText('Original Body').dblclick();
+  const editor = callout.locator('textarea');
+  await editor.fill('Original Better');
+  await editor.press('Control+Enter');
+  await expect(editor).toHaveCount(0);
+
+  await page.getByRole('tab', { name: 'File' }).click();
+  const downloads: string[] = [];
+  page.on('download', (download) => downloads.push(download.suggestedFilename()));
+  const simulatePicker = (errorName: string) => page.evaluate((name) => {
+    window.showSaveFilePicker = async () => { throw new DOMException('Fixture picker outcome', name); };
+  }, errorName);
+  await simulatePicker('AbortError');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  // Wait for the actual cancelled result before triggering another Save.
+  await expect(page.getByText('Save cancelled. No download started.', { exact: true })).toBeVisible();
+  expect(downloads).toEqual([]);
+
+  await simulatePicker('NotAllowedError');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText(/the browser denied access.*Download editable copy/)).toBeVisible();
+  expect(downloads).toEqual([]);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download editable copy' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('synthetic-callout-editable.pdf');
+  await expect(page.getByText('Download Started — Save Not Confirmed', { exact: true })).toBeVisible();
+  expect(downloads).toEqual(['synthetic-callout-editable.pdf']);
+
+  const stream = await download.createReadStream();
+  if (!stream) throw new Error('No editable copy downloaded');
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  const bytes = new Uint8Array(Buffer.concat(chunks));
+  const saved = await PDFDocument.load(bytes);
+  const native = saved.getPage(0).node.Annots()!.lookup(0, PDFDict);
+  expect(native.lookup(PDFName.of('Subtype'), PDFName).decodeText()).toBe('FreeText');
+  expect(native.lookup(PDFName.of('Contents'), PDFHexString).decodeText()).toBe('Original Better');
+  expect(native.lookup(PDFName.of('RC'), PDFHexString).decodeText()).toContain('color:#ff0000');
+  expect(native.lookup(PDFName.of('AP'), PDFDict).get(PDFName.of('N'))).toBeDefined();
+  const fresh = await browser.newContext();
+  try {
+    const reopened = await fresh.newPage();
+    await open(reopened, bytes);
+    await reopened.locator('[data-annotation-type="callout"]').getByText('Original Better').dblclick();
+    await expect(reopened.locator('[data-annotation-type="callout"] textarea')).toHaveValue('Original Better');
+  } finally { await fresh.close(); }
+});
