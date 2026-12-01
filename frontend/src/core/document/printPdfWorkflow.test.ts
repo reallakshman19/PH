@@ -6,10 +6,10 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { useCalloutStore } from '@/core/callout/store';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import {
-  dispatchDefaultPrintIframe,
+  openDefaultPrintPdfWindow,
+  showDefaultPrintPdfInWindow,
   printCurrentDocument,
   resolveDefaultPrintablePdfBytes,
-  type PrintablePageImage,
 } from './printPdfWorkflow';
 
 async function createSamplePdf(pages = 2): Promise<Uint8Array> {
@@ -40,7 +40,6 @@ describe('printPdfWorkflow', () => {
       elements: [],
       currentDocumentFingerprint: null,
     });
-    document.querySelectorAll('iframe[data-pdf-hub-print-frame="true"]').forEach((el) => el.remove());
   });
 
   it('shows an info toast and returns false when no document is open', async () => {
@@ -67,76 +66,100 @@ describe('printPdfWorkflow', () => {
     expect(resolved?.bytes).toBe(bytes);
   });
 
-  it('dispatches print pages into a hidden iframe and cleans up on afterprint', async () => {
-    const revoke = vi.fn();
-    const pages: PrintablePageImage[] = [
-      { pageNumber: 1, width: 300, height: 400, src: 'data:image/png;base64,AA==', revoke },
-      { pageNumber: 2, width: 300, height: 400, src: 'data:image/png;base64,AA==', revoke },
-    ];
-
-    const originalCreateElement = document.createElement.bind(document);
-    const fakeFrameDoc = document.implementation.createHTMLDocument('');
-    const origFakeCreate = fakeFrameDoc.createElement.bind(fakeFrameDoc);
-    vi.spyOn(fakeFrameDoc, 'createElement').mockImplementation(((tagName: string) => {
-      const node = origFakeCreate(tagName);
-      if (tagName.toLowerCase() === 'img') {
-        Object.defineProperty(node, 'decode', { value: () => Promise.resolve() });
-      }
-      return node;
-    }) as typeof fakeFrameDoc.createElement);
-    const afterPrintHandlers: Array<() => void> = [];
-    const printMock = vi.fn();
-    const focusMock = vi.fn();
-    const fakeFrameWin = {
-      focus: focusMock,
-      print: printMock,
-      addEventListener: (event: string, cb: () => void) => {
-        if (event === 'afterprint') afterPrintHandlers.push(cb);
+  it('reserves the preview before calculating PDF bytes and hands it the PDF rather than images', async () => {
+    const bytes = await createSamplePdf();
+    const viewer = { closed: false, close: vi.fn() } as unknown as Window;
+    const showPdfInWindow = vi.fn();
+    const downloadPdf = vi.fn();
+    const openPdfWindow = vi.fn(() => viewer);
+    const addToast = vi.fn();
+    const ok = await printCurrentDocument(addToast, {
+      openPdfWindow, showPdfInWindow, downloadPdf,
+      resolvePrintablePdfBytes: async () => {
+        expect(openPdfWindow).toHaveBeenCalledTimes(1);
+        return { bytes, fileName: 'A4 drawing.pdf' };
       },
-    } as unknown as Window;
-
-    vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
-      const el = originalCreateElement(tagName);
-      if (tagName.toLowerCase() === 'iframe') {
-        Object.defineProperty(el, 'contentDocument', { get: () => fakeFrameDoc });
-        Object.defineProperty(el, 'contentWindow', { get: () => fakeFrameWin });
-      }
-      return el;
-    }) as typeof document.createElement);
-
-    await dispatchDefaultPrintIframe(pages, 'report.pdf');
-
-    expect(focusMock).toHaveBeenCalledTimes(1);
-    expect(printMock).toHaveBeenCalledTimes(1);
-    expect(fakeFrameDoc.title).toBe('report.pdf');
-    expect(fakeFrameDoc.querySelectorAll('img.pdf-hub-print-page')).toHaveLength(2);
-    expect(afterPrintHandlers).toHaveLength(1);
-
-    afterPrintHandlers[0]!();
-    expect(revoke).toHaveBeenCalledTimes(2);
-    expect(document.querySelector('iframe[data-pdf-hub-print-frame="true"]')).toBeNull();
+    });
+    expect(ok).toBe(true);
+    const [, pdf, filename] = showPdfInWindow.mock.calls[0];
+    expect(pdf.type).toBe('application/pdf');
+    expect(new Uint8Array(await pdf.arrayBuffer())).toEqual(bytes);
+    expect(filename).toBe('A4-drawing-print.pdf');
+    expect(downloadPdf).not.toHaveBeenCalled();
+    expect(addToast).not.toHaveBeenCalled();
   });
 
-  it('logs and notifies user if page rendering fails during print', async () => {
-    const bytes = await createSamplePdf(1);
-    useSessionStore.setState({
-      workingBytes: bytes,
-      fileName: 'broken.pdf',
-      documentKey: 'doc-broken',
-    });
-    const addToast = vi.fn();
+  it('navigates a real placeholder document to the PDF Blob and revokes the URL only after close', () => {
+    vi.useFakeTimers();
+    try {
+      const doc = document.implementation.createHTMLDocument('');
+      const replace = vi.fn();
+      const viewer = { document: doc, opener: window, closed: false, location: { replace } };
+      vi.spyOn(window, 'open').mockReturnValue(viewer as unknown as Window);
+      const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:print-test');
+      const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      const opened = openDefaultPrintPdfWindow();
+      expect(opened).toBe(viewer);
+      expect(viewer.opener).toBeNull();
+      expect(doc.body.textContent).toContain('Preparing');
+      showDefaultPrintPdfInWindow(opened!, new Blob(['pdf']), 'test-print.pdf');
+      expect(create).toHaveBeenCalledOnce();
+      expect(replace).toHaveBeenCalledWith('blob:print-test');
+      expect(doc.querySelector('a')?.download).toBe('test-print.pdf');
+      vi.advanceTimersByTime(10000);
+      expect(revoke).not.toHaveBeenCalled();
+      viewer.closed = true;
+      vi.advanceTimersByTime(5000);
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:print-test');
+    } finally { vi.useRealTimers(); }
+  });
 
-    const ok = await printCurrentDocument(addToast, {
-      renderPagesForPrint: async () => {
-        throw new Error('Simulated render boom');
+  it('downloads the same vector PDF if the browser blocks the preview', async () => {
+    const bytes = await createSamplePdf();
+    const downloadPdf = vi.fn();
+    const addToast = vi.fn();
+    expect(await printCurrentDocument(addToast, {
+      openPdfWindow: () => null,
+      resolvePrintablePdfBytes: async () => ({ bytes, fileName: 'fallback.pdf' }),
+      downloadPdf,
+    })).toBe(true);
+    const [pdf, name] = downloadPdf.mock.calls[0];
+    expect(new Uint8Array(await pdf.arrayBuffer())).toEqual(bytes);
+    expect(name).toBe('fallback-print.pdf');
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Print PDF prepared' }));
+  });
+
+  it('cancels if the viewer was closed while the PDF was preparing', async () => {
+    const viewer = { closed: false, close: vi.fn() };
+    const downloadPdf = vi.fn();
+    const showPdfInWindow = vi.fn();
+    const bytes = await createSamplePdf();
+    const addToast = vi.fn();
+    expect(await printCurrentDocument(addToast, {
+      openPdfWindow: () => viewer as unknown as Window, showPdfInWindow, downloadPdf,
+      resolvePrintablePdfBytes: async () => {
+        viewer.closed = true;
+        return { bytes, fileName: 'cancelled.pdf' };
       },
+    })).toBe(false);
+    expect(downloadPdf).not.toHaveBeenCalled();
+    expect(showPdfInWindow).not.toHaveBeenCalled();
+  });
+
+  it('closes the preview and reports preparation failures instead of printing a stale PDF', async () => {
+    const viewer = { closed: false, close: vi.fn() } as unknown as Window;
+    const addToast = vi.fn();
+    const ok = await printCurrentDocument(addToast, {
+      openPdfWindow: () => viewer,
+      resolvePrintablePdfBytes: async () => { throw new Error('Simulated composition error'); },
     });
 
     expect(ok).toBe(false);
+    expect(viewer.close).toHaveBeenCalledOnce();
     expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
       type: 'error',
       title: 'Print Failed',
-      message: 'Simulated render boom',
+      message: 'Simulated composition error',
     }));
   });
 });
