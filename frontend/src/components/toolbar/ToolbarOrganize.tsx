@@ -23,6 +23,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { deliverExtractedPdf } from '@/core/document/extractedPdfDelivery';
 import {
   admitDonorPdfFiles,
   assertAdmittedDonorSetDispatchAllowed,
@@ -248,7 +249,7 @@ export const ToolbarOrganize: React.FC = () => {
 
   const runMutation = async (
     draft: PdfCommandDraft,
-    successMessage: string,
+    successMessage: string | null,
     nextPage: number | null,
     options?: {
       signal?: AbortSignal;
@@ -296,11 +297,13 @@ export const ToolbarOrganize: React.FC = () => {
       }
     }
 
-    addToast({
-      type: 'success',
-      title: 'Organize Action Complete',
-      message: successMessage,
-    });
+    if (successMessage) {
+      addToast({
+        type: 'success',
+        title: 'Organize Action Complete',
+        message: successMessage,
+      });
+    }
     return result;
   };
 
@@ -392,14 +395,14 @@ export const ToolbarOrganize: React.FC = () => {
           outputName: `extract-pages-${activePages.join('-')}.pdf`,
         },
       },
-      `Prepared extraction for ${activePages.length} page(s).`,
+      null,
       null,
     );
 
     if (!result || !result.artifacts || result.artifacts.length === 0) return;
     for (const artifact of result.artifacts) {
       if (artifact.kind !== 'pdf') continue;
-      await FileAdapter.savePdfBytes(artifact.bytes, artifact.name, null);
+      await deliverExtractedPdf(artifact.bytes, artifact.name, addToast);
     }
   };
 

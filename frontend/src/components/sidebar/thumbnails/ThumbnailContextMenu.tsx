@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { deliverExtractedPdf } from '@/core/document/extractedPdfDelivery';
 import {
   admitDonorPdfFiles,
   assertAdmittedDonorSetDispatchAllowed,
@@ -205,6 +206,13 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
         title: 'Context Action Failed',
         message: result.error?.message ?? result.message,
       });
+      return;
+    }
+
+    if (draft.type === 'EXTRACT_PAGES') {
+      const artifact = result.artifacts?.find((item) => item.kind === 'pdf');
+      if (artifact) await deliverExtractedPdf(artifact.bytes, artifact.name, addToast);
+      onClose();
       return;
     }
 
@@ -672,12 +680,7 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
       const baseName = (fileName ?? 'document.pdf').replace(/\.[^/.]+$/, '');
       const rangeSuffix = targetPages.length === 1 ? `p${targetPages[0]}` : `p${targetPages[0]}-p${targetPages[targetPages.length - 1]}`;
       const saveName = `${baseName}_${rangeSuffix}.pdf`;
-      await FileAdapter.savePdfBytes(extractedBytes, saveName, null);
-      addToast({
-        type: 'success',
-        title: 'Pages Extracted',
-        message: `Saved ${targetPages.length} page(s) as ${saveName}.`,
-      });
+      await deliverExtractedPdf(extractedBytes, saveName, addToast);
     } catch (err) {
       addToast({
         type: 'error',

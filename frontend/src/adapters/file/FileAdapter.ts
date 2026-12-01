@@ -24,6 +24,8 @@ declare global {
   }
 }
 
+export type PdfCopyDelivery = 'saved' | 'download-started' | 'cancelled';
+
 export class FileAdapter {
   static readonly MAX_PDF_SIZE_MB = 100;
   static readonly MAX_PDF_SIZE_BYTES = this.MAX_PDF_SIZE_MB * 1024 * 1024;
@@ -121,10 +123,38 @@ export class FileAdapter {
     }
   }
 
+  /**
+   * For non-mutating outputs only. A browser download does not confirm the
+   * file was written; callers must not use it to authorize a source mutation.
+   */
+  static async deliverPdfCopy(bytes: Uint8Array, name: string): Promise<PdfCopyDelivery> {
+    if (!window.isSecureContext || !window.showSaveFilePicker) {
+      this.downloadBytes(bytes, name);
+      return 'download-started';
+    }
+    let handle: FileSystemFileHandle;
+    try {
+      handle = await this.pickSaveTarget(name, 'pdf');
+    } catch (err) {
+      if (err instanceof DOMException) {
+        if (err.name === 'AbortError') return 'cancelled';
+        if (err.name === 'SecurityError' || err.name === 'NotAllowedError') {
+          this.downloadBytes(bytes, name);
+          return 'download-started';
+        }
+      }
+      throw err;
+    }
+    // A write failure after a picker succeeds is not a picker denial. Do not
+    // initiate another output, and don't claim success until close() resolves.
+    await this.writeHandle(handle, bytes);
+    return 'saved';
+  }
+
   static downloadBytes(bytes: Uint8Array, name: string, mimeType = 'application/pdf'): void {
     const blob = new Blob([this.toArrayBuffer(bytes)], { type: mimeType });
     downloadBlob(blob, name);
-    log('session', 'File downloaded', { fileName: name, mimeType, size: bytes.byteLength });
+    log('session', 'File download started', { fileName: name, mimeType, size: bytes.byteLength });
   }
 
   static async pickSaveTarget(suggestedName: string, kind: 'pdf' | 'writer-project'): Promise<FileSystemFileHandle> {

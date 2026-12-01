@@ -12,6 +12,7 @@ import { useSessionStore } from '@/core/session/store';
 import { requestPageDeletion } from '@/core/events/pageDeletionRequest';
 import { useToastStore } from '@/core/toast/store';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { deliverExtractedPdf } from '@/core/document/extractedPdfDelivery';
 import {
   admitDonorPdfFiles,
   assertAdmittedDonorSetDispatchAllowed,
@@ -93,6 +94,12 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
         title: 'Action Failed',
         message: result.error?.message ?? result.message,
       });
+      return;
+    }
+
+    if (draft.type === 'EXTRACT_PAGES') {
+      const artifact = result.artifacts?.find((item) => item.kind === 'pdf');
+      if (artifact) await deliverExtractedPdf(artifact.bytes, artifact.name, addToast);
       return;
     }
 
