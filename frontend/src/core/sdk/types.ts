@@ -17,6 +17,8 @@ export const PDF_HUB_SDK_SUPPORTED_COMMAND_TYPES = [
   'REORDER_PAGES',
   'REORDER_PAGES_BY_ORDER',
   'EXTRACT_PAGES',
+  // Kept in the v1 command shape for compatibility; dispatch rejects the
+  // legacy shortcut without a confirmed output. EXTRACT_PAGES is non-mutating.
   'SPLIT_PAGES',
   'DELETE_PAGES',
   'INSERT_PAGES',

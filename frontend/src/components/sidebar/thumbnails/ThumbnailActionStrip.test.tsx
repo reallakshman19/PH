@@ -5,6 +5,9 @@ import '@testing-library/jest-dom/vitest';
 import { useSessionStore } from '@/core/session/store';
 import { ThumbnailActionStrip } from './ThumbnailActionStrip';
 
+const verifiedSplit = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@/core/document/verifiedSplitWorkflow', () => ({ runVerifiedSplit: verifiedSplit }));
+
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(),
 }));
@@ -177,7 +180,7 @@ describe('ThumbnailActionStrip header/footer migration', () => {
     );
   });
 
-  it('opens ExtractPagesDialog in split mode and dispatches SPLIT_PAGES when Split is clicked and confirmed', async () => {
+  it('opens ExtractPagesDialog in split mode and routes accepted Split to verified file custody', async () => {
     render(
       <ThumbnailActionStrip
         selectedPages={[1]}
@@ -192,19 +195,13 @@ describe('ThumbnailActionStrip header/footer migration', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Split Document' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /split & download/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save and split/i }));
 
-    expect(mocks.execute).toHaveBeenCalledWith(
-      expect.objectContaining({
-        command: expect.objectContaining({
-          type: 'SPLIT_PAGES',
-          payload: {
-            pageIndices: [0],
-            outputName: 'report_split.pdf',
-          },
-        }),
-      }),
+    expect(verifiedSplit).toHaveBeenCalledWith(
+      expect.objectContaining({ pageIndices: [0], outputFileName: 'report_split.pdf', source: 'thumbnail-menu' }),
+      expect.any(Function),
     );
+    expect(mocks.execute).not.toHaveBeenCalled();
   });
 
   it('opens PageLabelsDialog when Page labels button is clicked', async () => {

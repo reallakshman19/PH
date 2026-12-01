@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { rebindCopiedPageAnnotationOwners } from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 
@@ -16,7 +17,7 @@ export async function createSplitPagesZipBundle(
   sourceBytes: Uint8Array,
   pageIndices: readonly number[],
   baseFileName: string,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; rebindAnnotationOwners?: boolean },
 ): Promise<SplitZipBundleResult> {
   if (pageIndices.length === 0) {
     throw new Error('Cannot create split zip bundle with empty page indices.');
@@ -42,6 +43,7 @@ export async function createSplitPagesZipBundle(
     const [copiedPage] = await singlePageDoc.copyPages(sourceDoc, [pageIndex]);
     if (copiedPage) {
       singlePageDoc.addPage(copiedPage);
+      if (options?.rebindAnnotationOwners) rebindCopiedPageAnnotationOwners(copiedPage, lib);
     }
     const pdfBytes = await singlePageDoc.save();
 

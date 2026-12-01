@@ -1305,27 +1305,19 @@ describe('canonical command dispatch', () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(0);
   });
 
-  it('splits pages and returns extracted artifact', async () => {
-    pdfMocks.extractPages.mockResolvedValue(new Uint8Array([7, 7, 7]));
-    pdfMocks.removePages.mockResolvedValue(new Uint8Array([4, 4, 4]));
-    mutationEngineMocks.commit.mockResolvedValueOnce({
-      bytes: new Uint8Array([4, 4, 4]),
-      pageCount: 2,
+  it('refuses legacy Split without verified file custody', async () => {
+    const before = useSessionStore.getState();
+    const result = await execute({ type: 'SPLIT_PAGES', payload: { pageIndices: [0] } });
+    expect(result).toMatchObject({
+      success: false,
+      mutated: false,
+      error: { code: 'VALIDATION_FAILED', message: expect.stringContaining('verified saved file') },
     });
-    const result = await execute({
-      type: 'SPLIT_PAGES',
-      payload: { pageIndices: [0] },
-    });
-
-    expect(result.success).toBe(true);
-    expect(result.mutated).toBe(true);
-    expect(result.artifacts?.[0]?.bytes).toEqual(new Uint8Array([7, 7, 7]));
-    expect(useSessionStore.getState().workingBytes).toEqual(new Uint8Array([4, 4, 4]));
-    expect(useSessionStore.getState().pageGraph?.pages.map((page) => page.pageId)).toEqual([
-      'test-doc::stable::2',
-      'test-doc::stable::3',
-    ]);
-    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(pdfMocks.extractPages).not.toHaveBeenCalled();
+    expect(mutationEngineMocks.commit).not.toHaveBeenCalled();
+    expect(useSessionStore.getState().workingBytes).toBe(before.workingBytes);
+    expect(useSessionStore.getState().pageGraph).toBe(before.pageGraph);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
   });
 
   it('applies macro output through an out-of-band binary resource', async () => {

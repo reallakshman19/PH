@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { runVerifiedSplit } from '@/core/document/verifiedSplitWorkflow';
 import { deliverExtractedPdf } from '@/core/document/extractedPdfDelivery';
 import {
   admitDonorPdfFiles,
@@ -1159,50 +1160,36 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
         }}
         onConfirm={async ({ pageIndices: selectedIndices, mode, outputFileName, packageAsZip }) => {
           setExtractDialogState(null);
+          if (mode === 'split') {
+            onClose();
+            await runVerifiedSplit({ pageIndices: selectedIndices, outputFileName, packageAsZip, source: 'thumbnail-menu' }, addToast);
+            return;
+          }
           if (packageAsZip && workingBytes) {
             try {
-              const zipResult = await createSplitPagesZipBundle(
-                workingBytes,
-                selectedIndices,
-                outputFileName,
-              );
+              const zipResult = await createSplitPagesZipBundle(workingBytes, selectedIndices, outputFileName);
               await FileAdapter.savePdfBytes(zipResult.zipBytes, outputFileName, null);
-              if (mode === 'split') {
-                await handleCommand(
-                  {
-                    type: 'DELETE_PAGES',
-                    payload: { pageIndices: selectedIndices },
-                  },
-                  `Split ${selectedIndices.length} page(s) into ${outputFileName} and removed from original.`,
-                );
-              } else {
-                addToast({
-                  type: 'success',
-                  title: 'Pages Packaged',
-                  message: `Packaged ${selectedIndices.length} page(s) into ${outputFileName}.`,
-                });
-                onClose();
-              }
+              addToast({
+                type: 'success',
+                title: 'Pages Packaged',
+                message: `Packaged ${selectedIndices.length} page(s) into ${outputFileName}.`,
+              });
             } catch (err) {
               addToast({
                 type: 'error',
                 title: 'Packaging Failed',
                 message: err instanceof Error ? err.message : String(err),
               });
-              onClose();
             }
+              onClose();
             return;
           }
-          const commandType = mode === 'split' ? 'SPLIT_PAGES' : 'EXTRACT_PAGES';
-          const successMsg = mode === 'split'
-            ? `Split ${selectedIndices.length} page(s) into ${outputFileName}.`
-            : `Extracted ${selectedIndices.length} page(s) to ${outputFileName}.`;
           await handleCommand(
             {
-              type: commandType,
+              type: 'EXTRACT_PAGES',
               payload: { pageIndices: selectedIndices, outputName: outputFileName },
             },
-            successMsg,
+            `Extracted ${selectedIndices.length} page(s) to ${outputFileName}.`,
           );
         }}
       />

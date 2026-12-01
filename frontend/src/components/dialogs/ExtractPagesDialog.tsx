@@ -9,6 +9,7 @@ export interface ExtractPagesDialogProps {
   totalDocumentPages: number;
   selectedPages: number[];
   initialMode?: 'extract' | 'split';
+  splitOnly?: boolean;
   onClose: () => void;
   onConfirm: (config: {
     pageIndices: number[];
@@ -25,6 +26,7 @@ export const ExtractPagesDialog: React.FC<ExtractPagesDialogProps> = ({
   totalDocumentPages,
   selectedPages,
   initialMode = 'extract',
+  splitOnly = false,
   onClose,
   onConfirm,
 }) => {
@@ -128,52 +130,58 @@ export const ExtractPagesDialog: React.FC<ExtractPagesDialogProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-4">
-          {/* Operation Mode Selector */}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Operation Mode
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                data-testid="mode-extract-button"
-                onClick={() => {
-                  setMode('extract');
-                  setOutputFileName(`${baseName}_extracted.pdf`);
-                }}
-                className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs font-medium transition-all ${
-                  mode === 'extract'
-                    ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 shadow-sm'
-                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                }`}
-              >
-                <Scissors className="w-4 h-4" />
-                <div className="text-left">
-                  <div>Extract Pages</div>
-                  <div className="text-[10px] opacity-75 font-normal">Keep pages in original</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                data-testid="mode-split-button"
-                onClick={() => {
-                  setMode('split');
-                  setOutputFileName(`${baseName}_split.pdf`);
-                }}
-                className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs font-medium transition-all ${
-                  mode === 'split'
-                    ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 shadow-sm'
-                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                }`}
-              >
-                <Split className="w-4 h-4" />
-                <div className="text-left">
-                  <div>Split Document</div>
-                  <div className="text-[10px] opacity-75 font-normal">Remove from original</div>
-                </div>
-              </button>
+          {!splitOnly && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Operation Mode
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="mode-extract-button"
+                  onClick={() => {
+                    setMode('extract');
+                    setOutputFileName(`${baseName}_extracted.pdf`);
+                  }}
+                  className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs font-medium transition-all ${
+                    mode === 'extract'
+                      ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 shadow-sm'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                  }`}
+                >
+                  <Scissors className="w-4 h-4" />
+                  <div className="text-left">
+                    <div>Extract Pages</div>
+                    <div className="text-[10px] opacity-75 font-normal">Keep pages in original</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="mode-split-button"
+                  onClick={() => {
+                    setMode('split');
+                    setOutputFileName(`${baseName}_split.pdf`);
+                  }}
+                  className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs font-medium transition-all ${
+                    mode === 'split'
+                      ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 shadow-sm'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                  }`}
+                >
+                  <Split className="w-4 h-4" />
+                  <div className="text-left">
+                    <div>Split Document</div>
+                    <div className="text-[10px] opacity-75 font-normal">Remove after verifying the saved copy</div>
+                  </div>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
+          {mode === 'split' && (
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Choose a new file. Pages stay in the working copy until the saved output has been verified.
+            </p>
+          )}
 
           {/* Page Range Input */}
           <div>
@@ -259,7 +267,7 @@ export const ExtractPagesDialog: React.FC<ExtractPagesDialogProps> = ({
               }`}
             >
               <Download className="w-3.5 h-3.5" />
-              {mode === 'split' ? 'Split & Download' : 'Extract & Download'}
+              {mode === 'split' ? 'Save and Split' : 'Extract & Download'}
             </button>
           </div>
         </form>

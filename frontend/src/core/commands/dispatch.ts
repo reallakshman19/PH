@@ -672,7 +672,6 @@ function usesPersistentMutationSession(
     || type === 'INSERT_PAGES'
     || type === 'REPLACE_PAGE'
     || type === 'MERGE_PDF'
-    || type === 'SPLIT_PAGES'
     || type === 'SET_PAGE_LABELS'
     || type === 'DRAW_TEXT_ON_PAGES'
     || type === 'REPLACE_EXISTING_TEXT'
@@ -757,7 +756,7 @@ export async function dispatchPdfCommand(
     let mutationBytes = context.workingBytes;
     const altersPages = [
       'REORDER_PAGES', 'REORDER_PAGES_BY_ORDER', 'DELETE_PAGES', 'INSERT_BLANK_PAGE',
-      'DUPLICATE_PAGES', 'INSERT_PAGES', 'REPLACE_PAGE', 'MERGE_PDF', 'SPLIT_PAGES',
+      'DUPLICATE_PAGES', 'INSERT_PAGES', 'REPLACE_PAGE', 'MERGE_PDF',
     ].includes(command.type);
     if (altersPages && originalAnnotations.some((annotation) => annotation.data.nativeCopySource)) {
       if (annotationState.hydratedDocumentKey !== context.documentKey) {
@@ -918,64 +917,11 @@ export async function dispatchPdfCommand(
         ]);
       }
 
-      case 'SPLIT_PAGES': {
-        const pageIndices = sanitizePageIndices(command.payload.pageIndices, pageCount);
-        if (pageIndices.length === 0) {
-          return commandError(command, 'VALIDATION_FAILED', 'No pages selected for split.');
-        }
-        const extractedBytes = await PdfEditAdapter.extractPages(context.workingBytes, pageIndices);
-        const pageGraph = await resolveStructuralPageGraph(context, input, pageCount);
-        const nextPageGraph = reconcilePageLabelsAfterStructuralChange(
-          pageGraph,
-          removePagesFromGraph(
-            pageGraph,
-            pageIdsAtIndices(pageGraph, pageIndices),
-          ),
-        );
-        const nextAnnotations = reanchorAnnotationsAfterPageGraphChange(
-          commandAnnotations,
-          pageGraph,
-          nextPageGraph,
-        );
-        const writerElements = activePdfOverlayWriterElements();
-        const nextWriterElements = writerElements
-          ? reanchorWriterElementsAfterPageGraphChange(
-              writerElements,
-              pageGraph,
-              nextPageGraph,
-            )
-          : undefined;
-        const mutationSession =
-          requirePersistentMutationSession(
-            commandMutationSession,
-          );
-        await mutationSession.removePages(pageIndices);
-        const committed =
-          await commitStructuralMutationSession(
-            mutationSession,
-            pageGraph,
-            nextPageGraph,
-          );
-        const result =
-          await applyCommittedSessionMutation(
-            input,
-            context.workingBytes,
-            pageCount,
-            committed,
-          nextAnnotations,
-          nextWriterElements,
-          undefined,
-          undefined,
-          nextPageGraph,
-        );
-        return commandSuccess(command, true, 'Pages split into a new file', result.nextBytes, result.nextPageCount, [
-          {
-            kind: 'pdf',
-            name: outputName('split-pages', pageIndices, command.payload.outputName),
-            bytes: extractedBytes,
-          },
-        ]);
-      }
+      case 'SPLIT_PAGES':
+        // Legacy commands contain no confirmed external receipt. Never allow
+        // this shortcut to remove pages; the UI uses verified save then Delete.
+        return commandError(command, 'VALIDATION_FAILED',
+          'Split requires a verified saved file. Use Split in the toolbar, or Extract before deleting pages.');
 
       case 'DELETE_PAGES': {
         const pageIndices = sanitizePageIndices(command.payload.pageIndices, pageCount);

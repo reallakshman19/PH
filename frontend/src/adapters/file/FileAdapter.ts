@@ -157,13 +157,13 @@ export class FileAdapter {
     log('session', 'File download started', { fileName: name, mimeType, size: bytes.byteLength });
   }
 
-  static async pickSaveTarget(suggestedName: string, kind: 'pdf' | 'writer-project'): Promise<FileSystemFileHandle> {
+  static async pickSaveTarget(suggestedName: string, kind: 'pdf' | 'writer-project' | 'zip'): Promise<FileSystemFileHandle> {
     if (!window.isSecureContext || !window.showSaveFilePicker) {
       throw new Error('The browser cannot confirm a file save.');
     }
     const type = kind === 'pdf'
       ? { description: 'PDF Document', accept: { 'application/pdf': ['.pdf'] } }
-      : { description: 'PDF Hub Writer project', accept: { 'application/zip': ['.zip'] } };
+      : { description: kind === 'zip' ? 'ZIP archive' : 'PDF Hub Writer project', accept: { 'application/zip': ['.zip'] } };
     return window.showSaveFilePicker({ suggestedName, types: [type], excludeAcceptAllOption: false });
   }
 
