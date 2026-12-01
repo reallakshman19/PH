@@ -213,6 +213,19 @@ describe('writer-v2 command store', () => {
     expect(state.elements[0].plainText).toBe('Example');
   });
 
+  it('allows only DOCX export metadata to change on locked Writer objects', () => {
+    const initial = createInitialWriterV2State({ elements: [element('locked', { locked: true })] });
+    const readingOrder = executeWriterCommand(initial, { type: 'BATCH_UPDATE_WRITER_ELEMENTS',
+      updates: [{ id: 'locked', patch: { docxOrder: 2, docxPageBreakBefore: true } }],
+    });
+    expect(readingOrder.changed).toBe(true);
+    expect(readingOrder.state.elements[0]).toMatchObject({ locked: true, docxOrder: 2, docxPageBreakBefore: true, plainText: 'Example' });
+    const mixed = executeWriterCommand(readingOrder.state, { type: 'BATCH_UPDATE_WRITER_ELEMENTS',
+      updates: [{ id: 'locked', patch: { docxOrder: 3, plainText: 'edit' } }],
+    });
+    expect(mixed.changed).toBe(false);
+  });
+
   it('allows lock/unlock command even when the target is currently locked', () => {
     let state = createInitialWriterV2State({
       elements: [

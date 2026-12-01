@@ -768,6 +768,8 @@ function cloneWriterElementForDuplicate(
   return {
     ...element,
     id: createWriterElementId(),
+    docxOrder: undefined,
+    docxPageBreakBefore: undefined,
     flowToPages: undefined,
     pdfFlowSlots: undefined,
     pdfFlowBasis: undefined,

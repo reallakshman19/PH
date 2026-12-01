@@ -1,3 +1,5 @@
+import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEditor';
+import { WriterDocxOrderDialog } from './WriterDocxOrderDialog';
 import React from 'react';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -124,6 +126,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
   const workingBytes = useSessionStore((state) => state.workingBytes);
   const pageGraph = useSessionStore(state => state.pageGraph);
   const isEncryptedSource = useSessionStore(state => state.isEncryptedSource);
+  const [docxOrderOpen, setDocxOrderOpen] = React.useState(false);
   const originalBytes = useSessionStore((state) => state.originalBytes);
   const fileName = useSessionStore((state) => state.fileName);
   const documentKey = useSessionStore((state) => state.documentKey);
@@ -197,6 +200,19 @@ export const WriterV2ToolbarControls: React.FC = () => {
     await performEditablePdfSave(owner, useToastStore.getState().addToast, undefined, 'download-editable');
   };
 
+  const openDocxOrder = async () => {
+    const owner = captureDocumentMutationOwner();
+    const fingerprint = useWriterV2Store.getState().currentDocumentFingerprint;
+    try {
+      await flushWriterEditorForSave();
+      if (isDocumentMutationOwnerCurrent(owner) && useWriterV2Store.getState().currentDocumentFingerprint === fingerprint) {
+        setDocxOrderOpen(true);
+      }
+    } catch (error) {
+      failSaveOperation(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const exportDocx = async () => {
     const documentFingerprint = documentKey ?? documentMeta?.documentFingerprint;
 
@@ -206,6 +222,11 @@ export const WriterV2ToolbarControls: React.FC = () => {
     }
 
     try {
+      const owner = captureDocumentMutationOwner();
+      await flushWriterEditorForSave();
+      const current = () => isDocumentMutationOwnerCurrent(owner)
+        && useWriterV2Store.getState().currentDocumentFingerprint === documentFingerprint;
+      if (!current()) throw new Error('The Writer document changed before DOCX export. Try again.');
       beginExportOperation('Exporting Writer V2 DOCX...');
 
       const result = isBlankDocument
@@ -213,6 +234,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
             title: `${baseName} Writer V2`,
           })
         : await exportPdfBackedDocx(documentFingerprint, `${baseName} Writer V2`);
+
+      if (!current()) throw new Error('The Writer document changed during DOCX export. Try again.');
 
       if (result.fatal) {
         const firstError = result.diagnostics.find(
@@ -565,6 +588,14 @@ export const WriterV2ToolbarControls: React.FC = () => {
         }}
         title="Export Writer V2 authored layer as Word DOCX"
       />
+      <ResponsiveBtn
+        icon={ListChecks}
+        label="DOCX order"
+        disabled={!hasWriterSurface}
+        onClick={() => void openDocxOrder()}
+        title="Review Word reading order and manual page breaks"
+      />
+      {docxOrderOpen && <WriterDocxOrderDialog key={documentKey ?? documentMeta?.documentFingerprint} onClose={() => setDocxOrderOpen(false)} />}
       <ResponsiveBtn
         icon={FileDown}
         label="Flatten"

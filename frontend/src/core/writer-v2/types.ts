@@ -355,6 +355,9 @@ export interface WriterElementV2 {
   imageAssetId?: string;
   /** Optional caption beneath a standalone image in editable DOCX output. */
   imageCaption?: string;
+  /** Authored order within one source page and an optional manual break in Word. */
+  docxOrder?: number;
+  docxPageBreakBefore?: boolean;
   assetIds?: string[];
   review?: WriterReviewMetadata;
 

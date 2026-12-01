@@ -5,7 +5,7 @@ import { writerElementsToPortableBlocks } from './writerElementsToPortableBlocks
 const DOCUMENT_FINGERPRINT = 'portable-block-test-document';
 
 describe('writerElementsToPortableBlocks', () => {
-  it('sorts by page, y descending, x ascending, zIndex, then createdAt and inserts page breaks', () => {
+  it('sorts by page then visual position and inserts page breaks', () => {
     const elements: WriterElementV2[] = [
       makeWriterElement({
         id: 'page-1-low',
@@ -54,6 +54,28 @@ describe('writerElementsToPortableBlocks', () => {
     if (textBlocks[2].type === 'paragraph') {
       expect(textBlocks[2].children[0].text).toBe('Page 2 top');
     }
+  });
+
+  it('exports confirmed reading order, intentional blank pages, and coalesces redundant breaks', () => {
+    const input = [
+      makeWriterElement({ id: 'a', plainText: 'Read second', docxOrder: 1, docxPageBreakBefore: true }),
+      makeWriterElement({ id: 'b', plainText: 'Read first', docxOrder: 0 }),
+      makeWriterElement({ id: 'c', plainText: 'After blank page', pageIndex: 2, docxPageBreakBefore: true }),
+    ];
+    const tokens = writerElementsToPortableBlocks(input, 4).blocks.map(block =>
+      block.type === 'paragraph' ? block.children[0].text : block.type);
+    expect(tokens).toEqual(['Read first', 'pageBreak', 'Read second', 'pageBreak', 'pageBreak', 'After blank page', 'pageBreak', '\u00a0']);
+    expect(writerElementsToPortableBlocks(input).blocks.filter(block => block.type === 'pageBreak')).toHaveLength(2);
+    expect(writerElementsToPortableBlocks([], 3).blocks.filter(block => block.type === 'pageBreak')).toHaveLength(2);
+  });
+
+  it('orders taller boxes by their visual top rather than their bottom', () => {
+    const input = [
+      makeWriterElement({ id: 'tall', plainText: 'Tall', rect: {x: 42, y: 400, width: 120, height: 180} }),
+      makeWriterElement({ id: 'short', plainText: 'Short', rect: {x: 42, y: 500, width: 120, height: 40} }),
+    ];
+    const [first] = writerElementsToPortableBlocks(input).blocks;
+    expect(first.type === 'paragraph' && first.children[0].text).toBe('Tall');
   });
 
   it('skips hidden elements and exports locked elements', () => {
@@ -124,13 +146,13 @@ describe('writerElementsToPortableBlocks', () => {
 });
 
 function makeWriterElement(
-  overrides: Partial<WriterElementV2> & Pick<WriterElementV2, 'id' | 'type'>,
+  overrides: Partial<WriterElementV2> & Pick<WriterElementV2, 'id'>,
 ): WriterElementV2 {
   return {
     id: overrides.id,
     documentFingerprint: overrides.documentFingerprint ?? DOCUMENT_FINGERPRINT,
     pageIndex: overrides.pageIndex ?? 0,
-    type: overrides.type,
+    type: overrides.type ?? 'richTextBox',
     rect: overrides.rect ?? {
       x: 72,
       y: 720,
@@ -141,6 +163,8 @@ function makeWriterElement(
     plainText: overrides.plainText,
     tableData: overrides.tableData,
     imageAssetId: overrides.imageAssetId,
+    docxOrder: overrides.docxOrder,
+    docxPageBreakBefore: overrides.docxPageBreakBefore,
     assetIds: overrides.assetIds,
     review: overrides.review,
     callout: overrides.callout,
