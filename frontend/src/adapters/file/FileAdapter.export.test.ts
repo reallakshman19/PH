@@ -91,6 +91,23 @@ describe('FileAdapter PDF export picker fallback', () => {
     expect(close).toHaveBeenCalledTimes(1);
     expect(mocks.downloadBlob).not.toHaveBeenCalled();
   });
+
+  it.each(['open', 'write', 'close'] as const)('classifies an AbortError during %s after a picker succeeds', async (stage) => {
+    const failure = new DOMException('write unavailable', 'AbortError');
+    const write = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn().mockResolvedValue(undefined);
+    const abort = vi.fn().mockResolvedValue(undefined);
+    const createWritable = vi.fn().mockResolvedValue({ write, close, abort });
+    ({ open: createWritable, write, close })[stage].mockRejectedValueOnce(failure);
+    savePicker.mockResolvedValueOnce({ createWritable });
+
+    await expect(FileAdapter.savePdfBytes(new Uint8Array([1]), 'write-aborted.pdf', null))
+      .rejects.toMatchObject({ stage, cause: failure });
+    expect(write).toHaveBeenCalledTimes(stage === 'open' ? 0 : 1);
+    expect(close).toHaveBeenCalledTimes(stage === 'close' ? 1 : 0);
+    expect(abort).toHaveBeenCalledTimes(stage === 'open' ? 0 : 1);
+    expect(mocks.downloadBlob).not.toHaveBeenCalled();
+  });
 });
 
 describe('FileAdapter copy delivery receipts', () => {

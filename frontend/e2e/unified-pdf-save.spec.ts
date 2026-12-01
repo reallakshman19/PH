@@ -263,6 +263,49 @@ async function saveBoundFile(page: Page, successCount: number) {
   await expect(page.getByText('Saved Successfully', { exact: true })).toHaveCount(successCount);
 }
 
+test('a disk close failure is not picker cancellation or a completed Save', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const source = await buildTestPdf({ bodyLines: ['Save close failure control'] });
+  await open(page, source);
+  await writeBoundFile(page, source);
+  await addNote(page, 120);
+  await expect(sheet(page).locator('[data-annotation-type="comment"]')).toHaveCount(1);
+  await page.evaluate(name => {
+    window.showSaveFilePicker = async () => {
+      const handle = await (await navigator.storage.getDirectory()).getFileHandle(name);
+      return {
+        createWritable: async () => {
+          const writable = await handle.createWritable();
+          return {
+            write: (bytes: ArrayBuffer) => writable.write(bytes),
+            close: async () => { throw new DOMException('Simulated closing failure', 'AbortError'); },
+            abort: () => writable.abort(),
+          };
+        },
+      } as FileSystemFileHandle;
+    };
+  }, boundFile);
+
+  let downloadCount = 0;
+  page.on('download', () => { downloadCount++; });
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  await button(page, 'Save').click();
+  await expect(page.getByText('Save Failed', { exact: true })).toBeVisible();
+  await expect(page.getByText(/browser could not finish saving the selected file/).first()).toBeVisible();
+  await expect(page.getByText('Save Cancelled', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Saved Successfully', { exact: true })).toHaveCount(0);
+  await expect(button(page, 'Save').locator('.bg-blue-500')).toHaveCount(1);
+  expect(downloadCount).toBe(0);
+  expect(Buffer.from(await readBoundFile(page))).toEqual(Buffer.from(source));
+
+  const [copy] = await Promise.all([page.waitForEvent('download'), button(page, 'Download editable copy').click()]);
+  const pdf = await PDFDocument.load(await readFile(await copy.path()));
+  expect(pdf.getPageCount()).toBe(1);
+  const annotation = pdf.getPage(0).node.Annots()!.lookup(0, PDFDict);
+  expect(annotation.lookup(PDFName.of('Subtype'), PDFName).decodeText()).toBe('Text');
+  expect(Buffer.from(await readBoundFile(page))).toEqual(Buffer.from(source));
+});
+
 test('blocks overwrite of a file edited outside PDF Hub and leaves an editable copy available', async ({ page, browser }) => {
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto('./');

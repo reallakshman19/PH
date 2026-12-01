@@ -2,6 +2,7 @@ import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEdi
 import { captureWriterOutputSnapshot, isWriterOutputSnapshotCurrent } from '@/core/writer-v2/export/writerOutputSnapshot';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { PdfDiskWriteError } from '@/adapters/file/PdfDiskWriteError';
 import {
   admitAndOpenPdfFile,
   firstAdmissionErrorMessage,
@@ -28,6 +29,22 @@ import { error as logError, warn } from '@/core/logger/service';
 import type { Toast } from '@/core/toast/store';
 
 export type AddToastFn = (toast: Omit<Toast, 'id'>) => void;
+
+type EditableSaveStage = 'preflight' | 'compose' | 'writer' | 'recovery' | 'delivery';
+
+const editableSaveFailure: Record<EditableSaveStage, string> = {
+  preflight: 'Could not finish preparing the current edits. No PDF was written.',
+  compose: 'Could not build the editable PDF from the current document. No PDF was written.',
+  writer: 'Could not add the editable Writer layer. No PDF was written.',
+  recovery: 'Could not update local annotation recovery data. No PDF was written.',
+  delivery: 'Could not deliver the prepared PDF. Edits remain unsaved.',
+};
+
+const diskWriteFailure = {
+  open: 'The selected file could not be opened for writing.',
+  write: 'The prepared PDF could not be written to the selected file.',
+  close: 'The browser could not finish saving the selected file.',
+};
 
 export function isFileHandleAccessError(err: unknown): boolean {
   if (!(err instanceof DOMException)) {
@@ -158,6 +175,7 @@ export async function performEditablePdfSave(
     return false;
   }
   const sessionActions = useSessionStore.getState();
+  let stage: EditableSaveStage = 'preflight';
 
   try {
     if (owner.session.writerRecoveryBlocked) {
@@ -202,6 +220,7 @@ export async function performEditablePdfSave(
       const nativeDeletionAuthorization = await getVerifiedNativeAuthorization();
       const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
       assertSnapshotCurrent();
+      stage = 'compose';
       const composed = await composeEditablePdf({
         baseBytes: session.workingBytes,
         annotations: currentAnnotations,
@@ -213,6 +232,7 @@ export async function performEditablePdfSave(
       });
       let bytes = composed.bytes;
       if (writer) {
+        stage = 'writer';
         assertSnapshotCurrent();
         if (composed.pageCount !== session.pageCount) throw new Error('Cannot safely save: the native PDF page count changed.');
         const { exportRoundTripWriterPdf } = await import('@/core/writer-v2/export/roundTripPdfExport');
@@ -235,10 +255,12 @@ export async function performEditablePdfSave(
         }
       }
       assertSnapshotCurrent();
+      stage = 'recovery';
       await saveAnnotations(session.documentKey, currentAnnotations, {
         nativeDeletionTombstones: annotationState.nativeDeletionTombstones,
       });
       assertSnapshotCurrent();
+      stage = 'delivery';
       let nextHandle: FileSystemFileHandle | null = null;
       let outputName = session.fileName;
       if (delivery === 'download-editable') {
@@ -299,15 +321,21 @@ export async function performEditablePdfSave(
   } catch (err) {
     if (!isDocumentMutationOwnerCurrent(owner)) return false;
     const message = err instanceof Error ? err.message : String(err);
-    logError('session', 'Failed to save PDF', { error: message, fileName: owner.session.fileName });
-    sessionActions.failSaveOperation(message);
-    sessionActions.recordSaveExportAction({ type: 'SAVE_WORKING_DOCUMENT' }, 'failure', message);
+    const detail = err instanceof PdfDiskWriteError
+      ? `${diskWriteFailure[err.stage]} Edits remain unsaved. Check the destination or use Download editable copy.`
+      : message.startsWith('Cannot safely ') || message.startsWith('Cannot render native') || message.startsWith('Cannot fit the annotation text')
+        ? message
+        : editableSaveFailure[stage];
+    logError('session', 'Failed to save PDF', {
+      stage, ...(err instanceof PdfDiskWriteError ? { diskStage: err.stage } : {}),
+      error: message, fileName: owner.session.fileName,
+    });
+    sessionActions.failSaveOperation(detail);
+    sessionActions.recordSaveExportAction({ type: 'SAVE_WORKING_DOCUMENT' }, 'failure', detail);
     addToast({
       type: 'error',
       title: delivery === 'download-editable' ? 'Editable Download Failed' : 'Save Failed',
-      message: message.startsWith('Cannot safely ') || message.startsWith('Cannot render native') || message.startsWith('Cannot fit the annotation text')
-        ? message
-        : 'Failed to save the document. Please try again.',
+      message: detail,
     });
     return false;
   }

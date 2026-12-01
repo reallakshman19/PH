@@ -116,6 +116,7 @@ vi.mock('@/core/toast/store', () => ({
 }));
 
 import { ToolbarFile } from './ToolbarFile';
+import { PdfDiskWriteError } from '@/adapters/file/PdfDiskWriteError';
 
 describe('ToolbarFile signed PDF Save preflight', () => {
   beforeEach(() => {
@@ -386,6 +387,39 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Save Cancelled' })));
     expect(mocks.failSaveOperation).not.toHaveBeenCalled();
     expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+  });
+
+  it('does not mistake a failed disk close for picker cancellation', async () => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    mocks.savePdfBytes.mockRejectedValueOnce(new PdfDiskWriteError('close', new DOMException('failed to finish', 'AbortError')));
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith({
+      type: 'error', title: 'Save Failed',
+      message: 'The browser could not finish saving the selected file. Edits remain unsaved. Check the destination or use Download editable copy.',
+    }));
+    expect(mocks.failSaveOperation).toHaveBeenCalledTimes(1);
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.setSessionState).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+  });
+
+  it.each(['composition', 'recovery journal'] as const)('reports a %s failure without attempting a file write', async (stage) => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    const error = new Error('raw processing error not suitable for user');
+    if (stage === 'composition') mocks.composeEditablePdf.mockRejectedValueOnce(error);
+    else mocks.saveAnnotations.mockRejectedValueOnce(error);
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    const message = stage === 'composition'
+      ? 'Could not build the editable PDF from the current document. No PDF was written.'
+      : 'Could not update local annotation recovery data. No PDF was written.';
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith({ type: 'error', title: 'Save Failed', message }));
+    expect(mocks.failSaveOperation).toHaveBeenCalledExactlyOnceWith(message);
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
     expect(mocks.downloadBytes).not.toHaveBeenCalled();
   });
 

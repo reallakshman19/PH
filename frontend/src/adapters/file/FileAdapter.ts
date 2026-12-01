@@ -1,5 +1,6 @@
 import { log, error, warn } from '@/core/logger/service';
 import { downloadBlob } from '@/core/document/download';
+import { PdfDiskWriteError, type PdfDiskWriteStage } from './PdfDiskWriteError';
 
 export interface PickedPdfFile {
   name: string;
@@ -92,7 +93,7 @@ export class FileAdapter {
     try {
       if (existingHandle) {
         if (guard) await this.writeExistingPdf(existingHandle, bytes, guard);
-        else await this.writeHandle(existingHandle, bytes);
+        else await this.writePdfForSave(existingHandle, bytes);
         log('session', 'PDF saved to existing handle', { fileName: suggestedName, size: bytes.byteLength });
         return existingHandle;
       }
@@ -117,7 +118,7 @@ export class FileAdapter {
           throw err;
         }
 
-        await this.writeHandle(handle, bytes);
+        await this.writePdfForSave(handle, bytes);
         log('session', 'PDF saved via File System Access API', { fileName: suggestedName, size: bytes.byteLength });
         return handle;
       }
@@ -199,14 +200,28 @@ export class FileAdapter {
   ): Promise<void> {
     await this.assertExistingPdfUnchanged(handle, guard.expectedFingerprint);
     guard.assertSnapshotCurrent();
-    const writable = await handle.createWritable();
-    try {
-      guard.assertSnapshotCurrent();
-      await writable.write(this.toArrayBuffer(bytes));
+    await this.writePdfForSave(handle, bytes, {
+      beforeWrite: guard.assertSnapshotCurrent,
       // Writes are staged until close. Check again just before committing,
       // although the browser cannot lock a file against all external programs.
-      await this.assertExistingPdfUnchanged(handle, guard.expectedFingerprint);
-      await writable.close();
+      beforeClose: () => this.assertExistingPdfUnchanged(handle, guard.expectedFingerprint),
+    });
+  }
+
+  private static async writePdfForSave(
+    handle: FileSystemFileHandle,
+    bytes: Uint8Array,
+    guards?: { beforeWrite: () => void; beforeClose: () => Promise<void> },
+  ): Promise<void> {
+    const io = async <T>(stage: PdfDiskWriteStage, run: () => Promise<T>): Promise<T> => {
+      try { return await run(); } catch (cause) { throw new PdfDiskWriteError(stage, cause); }
+    };
+    const writable = await io('open', () => handle.createWritable());
+    try {
+      guards?.beforeWrite();
+      await io('write', () => writable.write(this.toArrayBuffer(bytes)));
+      await guards?.beforeClose();
+      await io('close', () => writable.close());
     } catch (error) {
       try { await writable.abort(); } catch { /* Preserve the original failure. */ }
       throw error;
