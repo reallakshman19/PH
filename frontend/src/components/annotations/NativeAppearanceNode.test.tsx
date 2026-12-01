@@ -99,6 +99,16 @@ describe('native appearance visual with interactive overlay', () => {
     expect(handlers.onTransformStart).toHaveBeenCalledWith(expect.anything(), 'resize');
   });
 
+  it('rotates the body hit target, not the source image which is already rotated', () => {
+    const rotated = { ...callout, data: { ...callout.data, rotation: 90 } };
+    const { container } = render(
+      <NativeAppearanceNode annotation={rotated} rect={rotated.rect} scale={1}
+        nativeAppearanceUrl="data:image/png;base64,ZmFrZQ==" isSelected={false} {...callbacks()} />,
+    );
+    expect(container.querySelector('[data-native-annotation-hit-target]')).toHaveStyle({ transform: 'rotate(90deg)' });
+    expect((container.querySelector('[data-native-annotation-appearance]') as HTMLImageElement).style.transform).toBe('');
+  });
+
   it('hides stale artwork while editing FreeText and commits typed text', () => {
     const handlers = callbacks();
     const { container } = render(

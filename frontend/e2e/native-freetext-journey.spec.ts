@@ -94,7 +94,7 @@ test('adds and removes a line break in an imported rich callout across reopen an
     const reopened = await fresh.newPage();
     await open(reopened, first);
     const restored = reopened.locator('[data-annotation-type="callout"]').first();
-    await restored.locator('div').first().dblclick();
+    await restored.getByText('Original Body', { exact: true }).dblclick();
     const nextEditor = restored.locator('textarea');
     await expect(nextEditor).toHaveValue('Original\nBody');
     await nextEditor.fill('Original Better');
