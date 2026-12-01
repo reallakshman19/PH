@@ -73,6 +73,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
 
   const [isRunning, setIsRunning] = React.useState(false);
   const [regionResult, setRegionResult] = React.useState<OcrRegionResult | null>(null);
+  const [failure, setFailure] = React.useState<string | null>(null);
   const [message, setMessage] = React.useState<string | null>(null);
   const [inputDiagnostics, setInputDiagnostics] = React.useState<OcrDiagnostic[]>([]);
   const [outputMode, setOutputMode] = React.useState<OcrRegionToWriterOptions['outputMode']>('richTextBox');
@@ -93,6 +94,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     activeController.current?.abort('OCR region/document changed');
     activeController.current = null;
     setIsRunning(false);
+    setFailure(null);
     const active = latestRegionRef.current;
     if (!active) {
       setOutputMode('richTextBox');
@@ -157,7 +159,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
   // origins. Without capture provenance there is no safe automatic Y-flip.
   const requiresGeometryReview = region.geometryProvenance !== 'pdf-user-space-v2';
   const canRun = Boolean((pageInput || resolvePageInput) && !isRunning && !requiresGeometryReview);
-  const canConvert = Boolean(regionResult);
+  const canConvert = Boolean(regionResult?.text || regionResult?.blocks.some((block) => block.type === 'table'));
 
   const runSelectedRegion = async () => {
     if (activeController.current || requiresGeometryReview) return;
@@ -188,6 +190,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
         && currentRegion.bbox.height === region.bbox.height;
     };
     setIsRunning(true);
+    setFailure(null);
     setMessage(null);
     setInputDiagnostics([]);
     setRegionResult(null);
@@ -201,7 +204,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
 
       if (!isCurrentOwner()) return;
       if (!resolved) {
-        setMessage('No page input is available for this OCR region.');
+        setFailure('No page input is available for this OCR region.');
         return;
       }
 
@@ -222,19 +225,21 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       onRegionResult?.(result.regionResult);
 
       setMessage(
-        result.regionResult.text
-          ? 'Region OCR completed.'
-          : 'Region OCR completed, but no text/table block was found inside this region.',
+        result.pageResult.status === 'partial'
+          ? 'Region OCR returned partial results. Review them before use.'
+          : result.regionResult.text || result.regionResult.blocks.some((block) => block.type === 'table')
+            ? 'Region OCR completed.'
+            : 'Region OCR completed, but no text/table block was found inside this region.',
       );
     } catch (error) {
       if (isCurrentOwner()) {
-        setMessage(error instanceof Error ? error.message : 'Region OCR failed.');
+        setFailure(error instanceof Error ? error.message : 'Recognition did not finish.');
       }
     } finally {
       if (activeController.current === controller) {
         activeController.current = null;
+        setIsRunning(false);
       }
-      if (isCurrentOwner()) setIsRunning(false);
     }
   };
 
@@ -451,9 +456,20 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
         </div>
       ) : null}
 
+      {failure ? (
+        <div
+          role="alert"
+          className="mt-2 rounded border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+          data-testid="ocr-region-action-error"
+        >
+          <strong>Region OCR failed.</strong> {failure} Retry OCR after resolving the issue.
+        </div>
+      ) : null}
+
       {message ? (
         <p
           className="mt-2 rounded bg-slate-50 px-2 py-1 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-300"
+          role="status"
           data-testid="ocr-region-action-message"
         >
           {message}

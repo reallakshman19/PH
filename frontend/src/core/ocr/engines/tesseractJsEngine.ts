@@ -180,7 +180,7 @@ export function createTesseractJsEngine(
             pages.push(createFailedTesseractPageResult({
               page,
               language,
-              message: error instanceof Error ? error.message : 'Tesseract.js OCR failed.',
+              message: error instanceof Error ? error.message : typeof error === 'string' && error.trim() ? error : 'Tesseract.js OCR failed.',
             }));
           } finally {
             imageSource.dispose?.();
@@ -298,14 +298,16 @@ export function tesseractDataToOcrPageResult(input: {
     : rawBlocks;
 
   const blocks: OcrAnyBlock[] = [
-    ...filteredBlocks,
+    ...(input.page.region ? filteredBlocks.filter((block) => block.text?.trim()) : filteredBlocks),
     ...detectedTables,
   ];
   const viewportTransform = cloneOcrAffineTransform(input.page.viewportTransform);
 
   return {
     pageIndex: input.page.pageIndex,
-    status: words.length > 0 || lines.length > 0 || blocks.length > 0
+    // Reaching this converter means recognition ran. An empty selected
+    // rectangle is a completed crop, unlike an unverified whole scan page.
+    status: input.page.region || words.length > 0 || lines.length > 0 || blocks.length > 0
       ? 'success'
       : 'partial',
     pageType: input.page.region ? 'mixed' : 'scanned',
@@ -495,7 +497,9 @@ export function createDefaultTesseractRecognizer(input: {
             }
           } catch (fallbackError) {
             if (isOperationCancelledError(fallbackError)) throw fallbackError;
-            // Best-effort fallback: keep primary pass data if fallback pass encounters an unexpected worker issue
+            // Keep a usable primary pass, but don't report a verified empty
+            // crop when its empty primary pass could not be followed up.
+            if (isRegionCrop && words.length === 0 && !data.text?.trim()) throw fallbackError;
           }
         }
 
@@ -517,9 +521,31 @@ export async function createDefaultTesseractWorker(
 ): Promise<TesseractWorkerLike> {
   const tesseract = await import('tesseract.js');
 
-  const maybeWorker = await tesseract.createWorker(language);
-
-  return maybeWorker as unknown as TesseractWorkerLike;
+  // Tesseract rejects the public startup promise for a script load failure,
+  // but language/core initialization failures can reach only errorHandler.
+  // Bridge that callback without throwing a second global error.
+  return new Promise<TesseractWorkerLike>((resolve, reject) => {
+    let startupFailed = false;
+    const failStartup = (cause: unknown) => {
+      startupFailed = true;
+      const detail = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
+      reject(new Error(`Could not start the OCR engine. Check your connection and retry.${detail ? ` (${detail})` : ''}`));
+    };
+    let ready = false;
+    void tesseract.createWorker(language, undefined, {
+      errorHandler: (cause) => {
+        // After startup, Tesseract rejects the individual failed job.
+        if (!ready) failStartup(cause);
+      },
+    }).then((worker) => {
+      if (startupFailed) {
+        void worker.terminate().catch(() => undefined);
+        return;
+      }
+      ready = true;
+      resolve(worker as unknown as TesseractWorkerLike);
+    }, failStartup);
+  });
 }
 
 function collectTesseractWords(
