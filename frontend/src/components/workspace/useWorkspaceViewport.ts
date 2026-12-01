@@ -17,6 +17,7 @@ interface Viewport {
   zoom: number;
   offset: number;
   programmaticScroll: boolean;
+  restoringRevision: boolean;
 }
 
 export function useWorkspaceViewport({
@@ -65,6 +66,7 @@ export function useWorkspaceViewport({
       root, doc: pdf, documentKey, generation, mode: viewMode,
       pageNumber: currentPage, page, zoom, offset,
       programmaticScroll: false,
+      restoringRevision: false,
     };
     viewportRef.current = viewport;
 
@@ -77,6 +79,36 @@ export function useWorkspaceViewport({
       if (sameViewport && visibleHeight >= Math.min(pageEnd - pageStart, list.viewportSize) * 0.7) return;
 
       viewport.programmaticScroll = list.scrollOffset !== 0 || pageIndex > 0 || offset > 0;
+      const scrollHost = root.firstElementChild;
+      if (!sameViewport && previous?.generation === generation
+        && previous.documentKey !== documentKey && scrollHost instanceof HTMLElement) {
+        // Virtua's imperative scroll retries as estimated page sizes change,
+        // even after a reader has started scrolling. During a PDF revision
+        // swap own those retries here so a wheel/pointer gesture can stop them.
+        viewport.restoringRevision = true;
+        let attempts = 0;
+        let settled = 0;
+        const restoreRevision = () => {
+          const currentList = listRef.current;
+          if (viewportRef.current !== viewport || !viewport.restoringRevision
+            || !scrollHost.isConnected || !currentList) return;
+          attempts += 1;
+          if (currentList.viewportSize > 0) {
+            const maxScroll = Math.max(0, scrollHost.scrollHeight - scrollHost.clientHeight);
+            const target = Math.min(maxScroll, currentList.getItemOffset(pageIndex) + offset);
+            if (Math.abs(scrollHost.scrollTop - target) > 1) {
+              scrollHost.scrollTop = target;
+              settled = 0;
+            } else {
+              settled += 1;
+            }
+          }
+          if (attempts < 16 && settled < 4) requestAnimationFrame(restoreRevision);
+          else viewport.restoringRevision = false;
+        };
+        requestAnimationFrame(restoreRevision);
+        return;
+      }
       const restore = () => {
         const currentList = listRef.current;
         if (viewportRef.current !== viewport || !root.isConnected || !currentList) return;
@@ -126,7 +158,7 @@ export function useWorkspaceViewport({
     const list = listRef.current;
     if (viewport && list) {
       updateFromScroll(list.scrollOffset);
-      viewport.programmaticScroll = false;
+      if (!viewport.restoringRevision) viewport.programmaticScroll = false;
     }
   }, [listRef, updateFromScroll]);
 
@@ -137,7 +169,10 @@ export function useWorkspaceViewport({
 
   const onScrollGesture = useCallback(() => {
     const viewport = viewportRef.current;
-    if (viewport) viewport.programmaticScroll = false;
+    if (viewport) {
+      viewport.restoringRevision = false;
+      viewport.programmaticScroll = false;
+    }
   }, []);
 
   return { onScroll, onScrollEnd, onScrollGesture, onProgrammaticScroll };
