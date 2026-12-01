@@ -103,6 +103,21 @@ export const ToolbarFile: React.FC = () => {
     document.dispatchEvent(new CustomEvent('pdf-hub:print', { bubbles: true }));
   };
 
+  const handleWriterProjectSave = async () => {
+    try {
+      beginExportOperation('Preparing an editable Writer project…');
+      const { downloadBlankWriterProject } = await import('@/core/writer-v2/export/downloadBlankWriterProject');
+      const name = await downloadBlankWriterProject();
+      const message = `Download started for ${name}. Use Write → Open Project to edit it again.`;
+      completeSaveOperation(message);
+      addToast({ type: 'info', title: 'Writer Project Download Started', message });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not download the Writer project.';
+      failSaveOperation(message);
+      addToast({ type: 'error', title: 'Writer Project Download Failed', message });
+    }
+  };
+
   const handleSave = async (delivery: 'save' | 'download-editable' = 'save') => {
     const owner = captureDocumentMutationOwner();
     const currentWorkingBytes = owner.session.workingBytes;
@@ -217,6 +232,15 @@ export const ToolbarFile: React.FC = () => {
         </Button>
       </Tooltip>
 
+      {isBlankWriterDocument ? (
+        <Tooltip content="Download an editable Writer project (.pdfhub.zip)">
+          <Button aria-label="Save Writer Project" variant="ghost" size="sm" className="h-8 gap-1.5"
+            onClick={() => void handleWriterProjectSave()}>
+            <Save className="w-4 h-4" />
+            <span>Save Writer Project</span>
+          </Button>
+        </Tooltip>
+      ) : (<>
       <Tooltip content="Save">
         <Button aria-label="Save" variant="ghost" size="icon" className="h-8 w-8 relative" onClick={() => void handleSave()} disabled={!canRewriteNative}>
           <Save className="w-4 h-4" />
@@ -264,6 +288,7 @@ export const ToolbarFile: React.FC = () => {
           <Download className="w-4 h-4" />
         </Button>
       </Tooltip>
+      </>)}
 
       <Tooltip content="Print PDF (Ctrl+P)">
         <Button
