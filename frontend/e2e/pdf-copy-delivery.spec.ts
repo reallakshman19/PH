@@ -109,3 +109,31 @@ for (const journey of journeys) {
     });
   }
 }
+
+
+test('thumbnail Quick Save delivers the selected standalone PDF when the picker is denied', async ({ page, browser }) => {
+  await open(page, await fixture(), 'copy-source.pdf', 'NotAllowedError');
+  await page.getByRole('button', { name: 'Pages', exact: true }).click();
+  await page.locator('#thumbnail-2').click();
+  await expect(pageNumber(page)).toHaveAttribute('aria-label', 'Page 2 of 3');
+  await page.locator('#thumbnail-2').click({ button: 'right' });
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Quick Save Page 2 as PDF', exact: true }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('copy-source_p2.pdf');
+  await expect(page.getByText(/browser file receipt cannot be verified/)).toBeVisible();
+  await expect(pageNumber(page)).toHaveAttribute('aria-label', 'Page 2 of 3');
+
+  const bytes = await output(download);
+  const pdf = await PDFDocument.load(bytes);
+  expect(pdf.getPageCount()).toBe(1);
+  expect(pdf.getPage(0).getRotation().angle).toBe(90);
+
+  const fresh = await browser.newContext();
+  try {
+    const reopened = await fresh.newPage();
+    await open(reopened, bytes, 'quick-saved.pdf');
+    await expect(reopened.locator('[data-page="1"] [data-text-item]').filter({ hasText: label })).toBeAttached();
+  } finally { await fresh.close(); }
+});

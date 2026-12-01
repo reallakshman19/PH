@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -10,25 +11,30 @@ const blue: Color = [0, 0, 255];
 const magenta: Color = [255, 0, 255];
 const yellow: Color = [255, 255, 0];
 
-async function coloredPdf(colors: Color[]) {
+async function coloredPdf(colors: Color[], labels: string[] = []) {
   const { PDFDocument, rgb } = await import('pdf-lib');
   const pdf = await PDFDocument.create();
-  for (const [r, g, b] of colors) {
+  for (const [index, [r, g, b]] of colors.entries()) {
     const sheet = pdf.addPage([360, 480]);
     sheet.drawRectangle({ x: 0, y: 0, width: 360, height: 480, color: rgb(r / 255, g / 255, b / 255) });
+    if (labels[index]) sheet.drawText(labels[index], { x: 40, y: 400, size: 14 });
   }
   return Buffer.from(await pdf.save());
 }
 
-async function openPdf(page: Page, colors = [red, green, blue]) {
+async function openBytes(page: Page, buffer: Buffer, name: string) {
   await stubNativeFilePickers(page);
   await page.goto('./');
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: 'Browse Files' }).click(),
   ]);
-  await chooser.setFiles({ name: 'primary.pdf', mimeType: 'application/pdf', buffer: await coloredPdf(colors) });
+  await chooser.setFiles({ name, mimeType: 'application/pdf', buffer });
   await page.getByRole('button', { name: 'Pages', exact: true }).click();
+}
+
+async function openPdf(page: Page, colors = [red, green, blue]) {
+  await openBytes(page, await coloredPdf(colors), 'primary.pdf');
   await expectThumbnail(page, 1, red);
 }
 
@@ -86,6 +92,60 @@ test('Insert PDF After refreshes the inserted and shifted page thumbnails', asyn
   await pageField.fill('5');
   await pageField.press('Enter');
   await expectThumbnail(page, 5, blue);
+});
+
+test('Insert PDF After uses the chosen non-first donor sheet through Save and reopen', async ({ page, browser }) => {
+  await openBytes(page, await coloredPdf([red, green, blue], ['Source first', 'Source target', 'Source last']), 'source.pdf');
+  await expectThumbnail(page, 2, green);
+  await thumbnail(page, 2).click();
+  await expect(pageCounter(page, 3)).toHaveValue('2');
+  await thumbnail(page, 2).click({ button: 'right' });
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByText('Insert PDF After...', { exact: true }).click(),
+  ]);
+  await chooser.setFiles({
+    name: 'range-donor.pdf',
+    mimeType: 'application/pdf',
+    buffer: await coloredPdf([magenta, yellow], ['Excluded donor first', 'Selected donor second']),
+  });
+  const dialog = page.getByRole('dialog', { name: 'Insert Pages from PDF' });
+  await dialog.getByRole('radio', { name: 'Selected pages or range' }).check();
+  await dialog.getByRole('textbox', { name: 'Custom page range' }).fill('2');
+  await dialog.getByRole('button', { name: 'Insert Pages', exact: true }).click();
+  const current = pageCounter(page, 4);
+  await expect(current).toHaveValue('2');
+  await expectThumbnail(page, 1, red);
+  await expectThumbnail(page, 2, green);
+  await expectThumbnail(page, 3, yellow);
+
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+  ]);
+  expect(await download.failure()).toBeNull();
+  await expect(current).toHaveValue('2');
+
+  const fresh = await browser.newContext();
+  try {
+    const reopened = await fresh.newPage();
+    await openBytes(reopened, await readFile(await download.path()), 'reopened-insert.pdf');
+    await expect(pageCounter(reopened, 4)).toBeVisible();
+    await expectThumbnail(reopened, 1, red);
+    await expectThumbnail(reopened, 2, green);
+    await expectThumbnail(reopened, 3, yellow);
+    const counter = pageCounter(reopened, 4);
+    await counter.fill('3');
+    await counter.press('Enter');
+    await expect(reopened.locator('[data-page="3"] [data-text-item]').first()).toHaveText('Selected donor second');
+    await counter.fill('4');
+    await counter.press('Enter');
+    await expectThumbnail(reopened, 4, blue);
+    await expect(reopened.locator('[data-page="4"] [data-text-item]').first()).toHaveText('Source last');
+  } finally {
+    await fresh.close();
+  }
 });
 
 test('Organize Delete confirms the page, cancels cleanly and animates confirmed removal', async ({ page }) => {
