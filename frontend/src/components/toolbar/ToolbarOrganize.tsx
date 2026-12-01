@@ -905,7 +905,7 @@ export const ToolbarOrganize: React.FC = () => {
         </Tooltip>
 
         <Tooltip content="Insert blank page">
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleInsertBlankPage} disabled={!workingBytes}>
+          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Insert blank page" onClick={handleInsertBlankPage} disabled={!workingBytes}>
             <FilePlus2 className="w-4 h-4" />
           </Button>
         </Tooltip>

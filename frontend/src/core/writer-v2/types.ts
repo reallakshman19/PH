@@ -309,6 +309,14 @@ export interface WriterTableData {
   headerCellStyle?: WriterTableCellStyle;
 }
 
+/** A user-approved box in the page's displayed, bottom-left point space. */
+export interface WriterPdfFlowSlot {
+  pageId: string;
+  pageIndex: number;
+  rect: PdfRect;
+  basis: { width: number; height: number; x: number; y: number; rotation: number; userUnit: number };
+}
+
 export interface WriterElementV2 {
   id: string;
   documentFingerprint: string;
@@ -334,6 +342,10 @@ export interface WriterElementV2 {
   plainText?: string;
   /** Derive continuation pages from this one editable blank-Writer text stream. */
   flowToPages?: boolean;
+  /** Presence enables existing-PDF flow. Only the source owns editable text. */
+  pdfFlowSlots?: WriterPdfFlowSlot[];
+  pdfFlowBasis?: WriterPdfFlowSlot['basis'];
+
 
   tableData?: WriterTableData;
   imageAssetId?: string;

@@ -35,7 +35,18 @@ export function allocateWriterFlowFrames(
   continuationHeight: number,
   maxFrames = 64,
 ): FlowFrame[] {
-  if (![firstHeight, continuationHeight].every(Number.isFinite) || firstHeight < 0 || continuationHeight <= 0
+  return allocate(blocks, [firstHeight], continuationHeight, maxFrames).frames;
+}
+
+/** Real PDF slots are finite; reserve space only in the approved rectangles. */
+export function allocateApprovedWriterFlowFrames(blocks: readonly FlowMeasuredBlock[], heights: readonly number[]) {
+  return allocate(blocks, heights, undefined, 64);
+}
+
+function allocate(blocks: readonly FlowMeasuredBlock[], heights: readonly number[], continuationHeight: number | undefined, maxFrames: number) {
+  const [firstHeight] = heights;
+  if (!heights.length || heights.length > maxFrames || heights.some(h => !Number.isFinite(h) || h < 0)
+    || (continuationHeight !== undefined && (!Number.isFinite(continuationHeight) || continuationHeight <= 0))
     || !Number.isInteger(maxFrames) || maxFrames < 2) {
     throw new Error('Auto-flow page geometry is invalid.');
   }
@@ -47,11 +58,15 @@ export function allocateWriterFlowFrames(
   const frames: FlowFrame[] = [{ ranges: [] }];
   let room = firstHeight;
   let after = 0;
+  const nextHeight = () => heights[frames.length] ?? continuationHeight;
   const next = () => {
+    const height = nextHeight();
+    if (height === undefined) return false;
     if (frames.length === maxFrames) throw new Error(`Auto-flow exceeds ${maxFrames} pages. Divide the text into shorter documents.`);
     frames.push({ ranges: [] });
-    room = continuationHeight;
+    room = height;
     after = 0;
+    return true;
   };
   const count = (block: FlowMeasuredBlock, start: number, space: number) => {
     let end = start;
@@ -81,11 +96,18 @@ export function allocateWriterFlowFrames(
         return withNext.end >= protect;
       };
       if (!needsGroup(room, gap)) {
-        if (!needsGroup(continuationHeight, block.before)) {
+        if (continuationHeight !== undefined && !needsGroup(continuationHeight, block.before)) {
           throw new Error('A heading and its following text cannot fit on an empty continuation page. Shorten the heading or adjust page setup.');
         }
-        next();
-        continue;
+        const headingTooTallForRemainingFrames = continuationHeight === undefined
+          && count(block, 0, room - gap).end < block.lines.length
+          && heights.slice(frames.length).every(height => count(block, 0, height - block.before).end < block.lines.length);
+        // A pasted block may use heading style for many pages. Split only if
+        // the complete heading cannot physically fit in any remaining box.
+        if (!headingTooTallForRemainingFrames) {
+          if (!next()) break;
+          continue;
+        }
       }
     }
 
@@ -97,16 +119,16 @@ export function allocateWriterFlowFrames(
     const followsHeading = previous?.blockIndex === blockIndex - 1
       && blocks[previous.blockIndex].kind === 'heading' && block.kind === 'paragraph';
     if (startLine === 0 && limit < block.lines.length && !followsHeading
-      && count(block, 0, continuationHeight - block.before).end === block.lines.length
+      && nextHeight() !== undefined && count(block, 0, nextHeight()! - block.before).end === block.lines.length
       && (frames.length === 1 || frames.at(-1)!.ranges.length > 0)) {
-      next();
+      if (!next()) break;
       continue;
     }
     if (limit === startLine) {
-      if (frames.length > 1 && !frames.at(-1)!.ranges.length) {
+      if (continuationHeight !== undefined && frames.length > 1 && !frames.at(-1)!.ranges.length) {
         throw new Error('A line is taller than an empty continuation page. Change the font or page setup.');
       }
-      next();
+      if (!next()) break;
       continue;
     }
 
@@ -114,12 +136,13 @@ export function allocateWriterFlowFrames(
     room = fitted.space;
     if (limit < block.lines.length) {
       startLine = limit;
-      next();
+      if (!next()) break;
     } else {
       blockIndex += 1;
       startLine = 0;
       after = block.after;
     }
   }
-  return frames;
+  return { frames, remainingLines: blockIndex === blocks.length ? 0 :
+    blocks.slice(blockIndex).reduce((sum, block) => sum + block.lines.length, -startLine) };
 }

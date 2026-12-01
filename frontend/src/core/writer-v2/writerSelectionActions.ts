@@ -768,6 +768,8 @@ function cloneWriterElementForDuplicate(
   return {
     ...element,
     id: createWriterElementId(),
+    pdfFlowSlots: undefined,
+    pdfFlowBasis: undefined,
     rect: {
       ...element.rect,
       x:

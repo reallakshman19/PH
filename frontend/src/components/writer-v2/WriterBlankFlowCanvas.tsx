@@ -2,23 +2,26 @@ import React from 'react';
 import { useEditorStore } from '@/core/editor/store';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { pdfRectToViewportRect } from '@/core/writer-v2/coordinateTransform';
-import type { BlankWriterFlowPreview } from '@/core/writer-v2/export/blankWriterFlowPreview';
-import type { WriterPageViewport } from '@/core/writer-v2/types';
+import type { PdfRect, WriterElementV2, WriterPageViewport } from '@/core/writer-v2/types';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 
 /** Preview only. It draws the same vector layout as export; the source box
  * remains the only editable text and no generated page is stored. */
-export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount }: {
-  flow: BlankWriterFlowPreview;
+export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, onEditSource, previewPageIndex = pageIndex, editEnabled = true }: {
+  flow: { bytes: Uint8Array; fragments: { pageIndex: number; rect: PdfRect }[]; story: WriterElementV2 };
   pageIndex: number;
   viewport: WriterPageViewport;
-  pageCount: number;
+  pageCount?: number;
+  previewPageIndex?: number;
+  onEditSource?: () => void;
+  editEnabled?: boolean;
 }) {
   const layer = React.useRef<HTMLCanvasElement>(null);
   const [error, setError] = React.useState<string | null>(null);
   const fragment = flow.fragments.find(item => item.pageIndex === pageIndex);
   const editing = useWriterV2Store(s => s.editingId === flow.story.id);
   const editSource = () => {
+    if (onEditSource) { onEditSource(); return; }
     useEditorStore.getState().setActiveMode('write');
     const writer = useWriterV2Store.getState();
     writer.setActiveBlankPage(flow.story.pageIndex + 1);
@@ -38,7 +41,7 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount }: 
       const lease = await PdfRendererAdapter.acquireDocument(flow.bytes);
       try {
         if (!alive) return;
-        const page = await lease.doc.getPage(pageIndex + 1);
+        const page = await lease.doc.getPage(previewPageIndex + 1);
         if (!alive) return;
         const context = canvas.getContext('2d');
         if (!context) throw new Error('Preview canvas could not open.');
@@ -66,23 +69,23 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount }: 
       canvas.width = 0;
       canvas.height = 0;
     };
-  }, [flow.bytes, pageIndex, show, viewport.pdfHeight, viewport.pdfWidth, viewport.scale]);
+  }, [flow.bytes, previewPageIndex, show, viewport.pdfHeight, viewport.pdfWidth, viewport.scale]);
   if (!show || !fragment) return null;
   const rect = pdfRectToViewportRect(fragment.rect, viewport);
   return (
     <>
       <canvas ref={layer} aria-hidden="true" data-testid="writer-flow-preview-layer" className="pointer-events-none absolute inset-0 h-full w-full" />
       {error && <span role="status" className="absolute top-1 left-1 bg-amber-100 p-1 text-xs">{error}</span>}
-      <button
+      {editEnabled && <button
         type="button"
         data-testid="writer-flow-edit-source"
         aria-label="Edit Auto-flow text"
         title="Edit in the original Writer box"
-        style={{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+        style={{ pointerEvents: 'auto', position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
         className="border border-transparent bg-transparent hover:border-blue-600 focus-visible:border-blue-600"
         onClick={event => { event.stopPropagation(); editSource(); }}
-      />
-      {pageIndex + 1 < pageCount && (
+      />}
+      {pageCount !== undefined && pageIndex + 1 < pageCount && (
         <span className="pointer-events-none absolute right-3 bottom-3 rounded bg-white/90 p-1 text-xs text-slate-700">
           Continued on page {pageIndex + 2}
         </span>

@@ -830,6 +830,8 @@ async function reconcileImportedProject(
     throw new Error('Writer project contains an out-of-range element page.');
   }
 
+  for (const element of imported.elements) validateImportedPdfFlow(element, mode, availablePages);
+
   return deepFreeze({
     manifest: cloneManifest(manifest),
     originalPdfBytes: new Uint8Array(imported.originalPdfBytes),
@@ -839,6 +841,25 @@ async function reconcileImportedProject(
     assets: imported.assets.map(cloneAsset),
     ocrProject: imported.ocrProject,
   });
+}
+
+/** Allow a removed slot (-1) to remain recoverable in Writer Project ZIPs,
+ * but never let an out-of-range or malformed slot acquire a different page. */
+function validateImportedPdfFlow(element: WriterElementV2, mode: 'pdfOverlay' | 'blankDocument', pageCount: number) {
+  if (element.pdfFlowSlots === undefined && element.pdfFlowBasis === undefined) return;
+  const basis = element.pdfFlowBasis;
+  const geometryValid = (value: WriterElementV2['pdfFlowBasis']) => value
+    && [value.width, value.height, value.userUnit].every(n => Number.isFinite(n) && n > 0)
+    && [value.x, value.y].every(Number.isFinite) && [0, 90, 180, 270].includes(value.rotation);
+  if (mode !== 'pdfOverlay' || !['richTextBox', 'richNote'].includes(element.type) || element.flowToPages
+    || (basis !== undefined && !geometryValid(basis)) || !Array.isArray(element.pdfFlowSlots) || element.pdfFlowSlots.length > 63
+    || element.pdfFlowSlots.some(slot => !slot || typeof slot.pageId !== 'string'
+      || !Number.isInteger(slot.pageIndex) || slot.pageIndex < -1 || slot.pageIndex >= pageCount
+      || !geometryValid(slot.basis) || !slot.rect
+      || ![slot.rect.x, slot.rect.y].every(n => Number.isFinite(n) && n >= 0)
+      || ![slot.rect.width, slot.rect.height].every(n => Number.isFinite(n) && n > 0))) {
+    throw new Error('Writer project contains invalid PDF Auto-flow approval data.');
+  }
 }
 
 function assertUsableStage(
@@ -974,6 +995,8 @@ function cloneElement(element: WriterElementV2): WriterElementV2 {
     rect: { ...element.rect },
     style: { ...element.style },
     assetIds: element.assetIds ? [...element.assetIds] : undefined,
+    pdfFlowBasis: element.pdfFlowBasis && { ...element.pdfFlowBasis },
+    pdfFlowSlots: element.pdfFlowSlots?.map(slot => ({ ...slot, rect: { ...slot.rect }, basis: { ...slot.basis } })),
   };
 }
 

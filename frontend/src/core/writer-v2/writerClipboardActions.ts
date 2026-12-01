@@ -261,6 +261,8 @@ function cloneClipboardElementForPaste(
       element,
     ),
     id: createWriterClipboardElementId(),
+    pdfFlowSlots: undefined,
+    pdfFlowBasis: undefined,
     rect: {
       ...element.rect,
       x:

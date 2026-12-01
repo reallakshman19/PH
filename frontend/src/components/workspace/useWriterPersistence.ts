@@ -2,6 +2,7 @@ import React from 'react';
 import { captureDocumentMutationOwner, isDocumentSessionOwnerCurrent } from '@/core/session/mutationOwner';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { hasPublishedPdfFlowRevision } from '@/core/writer-v2/persistence/writerFlowRevision';
 import { hasPublishedWriterProjectForSession } from '@/core/writer-v2/persistence/writerProjectPublication';
 import {
   resolveWriterPersistenceAdapter,
@@ -28,7 +29,7 @@ export function useWriterPersistence({ documentKey }: UseWriterPersistenceArgs):
 
   // Load writer session from IndexedDB on document change
   React.useEffect(() => {
-    if (!documentKey || hasPublishedWriterProjectForSession(documentKey)) return;
+    if (!documentKey || hasPublishedWriterProjectForSession(documentKey) || hasPublishedPdfFlowRevision(documentKey)) return;
 
     let cancelled = false;
     const loadStored = async () => {

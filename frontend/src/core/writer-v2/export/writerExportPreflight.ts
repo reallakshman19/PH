@@ -375,7 +375,7 @@ function collectRichContentIssues(
 
   // Auto-flow has an exact PDF pagination check. The single-box height
   // estimate is not a valid warning for the editable story or DOCX export.
-  if (element.flowToPages === true) return;
+  if (element.flowToPages === true || element.pdfFlowSlots) return;
   const padding = element.style.padding ?? 8;
   const availableHeight = Math.max(1, element.rect.height - padding * 2);
   const metrics = estimateRichContentMetrics(blocks, {
