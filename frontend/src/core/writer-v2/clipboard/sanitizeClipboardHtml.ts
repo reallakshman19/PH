@@ -1,4 +1,5 @@
 import { WRITER_BLOCK_TYPOGRAPHY, normalizedBlockTypography, readWriterLogicalLength } from '../editor/writerParagraphTypography';
+import { readWriterCss } from '../editor/writerParagraphTypography';
 import { inlineWordClassStyles } from './wordClipboardStyles';
 
 const BLOCKED_TAGS = new Set([
@@ -42,6 +43,25 @@ export function sanitizeClipboardHtml(html: string): string {
       node = heading;
     }
     const tag = node.tagName.toLowerCase();
+    if (node.hasAttribute('data-writer-tab')) node.removeAttribute('data-writer-tab');
+    const wordCss = readWriterCss(node.getAttribute('style') ?? undefined);
+    const tabCount = tag === 'span' ? wordCss.get('mso-tab-count') : undefined;
+    if (tabCount && /^[1-8]$/.test(tabCount) && !/[^\s\u00a0]/.test(node.textContent ?? '')) {
+      // Word uses a nonbreaking-space placeholder. Preserve actual editable tabs.
+      node.replaceChildren(...Array.from({ length: Number(tabCount) }, () => {
+        const tab = doc.createElement('span');
+        tab.setAttribute('data-writer-tab', '');
+        return tab;
+      }));
+    }
+    if (tag === 'a' && (!node.getAttribute('href') || node.getAttribute('href')!.trim().startsWith('#'))) {
+      // A Word bookmark or document-local jump has no destination in the pasted fragment.
+      const content = doc.createElement('span');
+      if (node.hasAttribute('style')) content.setAttribute('style', node.getAttribute('style') ?? '');
+      content.append(...node.childNodes);
+      node.replaceWith(content);
+      node = content;
+    }
 
     if (BLOCKED_TAGS.has(tag)) {
       node.remove();
@@ -101,6 +121,7 @@ function sanitizeStyle(style: string, doc: Document): string {
         'background-color',
         'font-size',
         'font-family',
+        'letter-spacing',
         'font-variant',
         'font-variant-caps',
         'margin',
@@ -115,6 +136,13 @@ function sanitizeStyle(style: string, doc: Document): string {
     }
   }
 
+  // Word's leading left tab is expressible as CSS's repeating length interval.
+  // Do not mistake center/right/decimal/clear stops for ordinary left stops.
+  const wordStop = /^(?:left\s+)?([^\s;]+)$/i.exec(readWriterCss(style).get('tab-stops') ?? '')?.[1];
+  const interval = readWriterLogicalLength(wordStop, 4, 144);
+  if (interval !== undefined && !declarations.getPropertyValue('tab-size')) declarations.setProperty('tab-size', `${interval}px`);
+  const tracking = readWriterLogicalLength(declarations.letterSpacing, -2, 8);
+  declarations.letterSpacing = tracking === undefined ? '' : `${tracking}px`;
   const original = new Map([...WRITER_BLOCK_TYPOGRAPHY].map(key => [key, declarations.getPropertyValue(key)]));
   const typography = normalizedBlockTypography([...original].map(([key, value]) => `${key}:${value}`).join(';'));
   declarations.removeProperty('margin');

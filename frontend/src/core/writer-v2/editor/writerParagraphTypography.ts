@@ -8,8 +8,8 @@ export function readSerializedBlockTypography(node: { style?: string; $?: unknow
   }
   return node.style;
 }
-export const WRITER_BLOCK_TYPOGRAPHY = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'text-indent', 'line-height'] as const;
-export const WRITER_INLINE_TYPOGRAPHY = ['font-family', 'font-size', 'color', 'background-color', 'font-variant-caps', 'font-weight', 'font-style', 'text-decoration'] as const;
+export const WRITER_BLOCK_TYPOGRAPHY = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'text-indent', 'line-height', 'tab-size'] as const;
+export const WRITER_INLINE_TYPOGRAPHY = ['font-family', 'font-size', 'color', 'background-color', 'font-variant-caps', 'font-weight', 'font-style', 'text-decoration', 'letter-spacing'] as const;
 
 export function readWriterCss(style: string | undefined): Map<string, string> {
   const declarations = new Map<string, string>();
@@ -42,13 +42,14 @@ export function readWriterParagraphTypography(style: string | undefined) {
     firstLine: readWriterLogicalLength(css.get('text-indent'), -144),
     line: ratio !== undefined && ratio >= 0.8 && ratio <= 3 ? ratio : undefined,
     linePoints: readWriterLogicalLength(line, 6, 144),
+    tabInterval: readWriterLogicalLength(css.get('tab-size'), 4, 144),
   };
 }
 
 export function normalizedBlockTypography(style: string | undefined): Map<string, string> {
-  const { before, after, left, right, firstLine, line, linePoints } = readWriterParagraphTypography(style);
+  const { before, after, left, right, firstLine, line, linePoints, tabInterval } = readWriterParagraphTypography(style);
   const result = new Map<string, string>();
-  const lengths = [before, right, after, left, firstLine, linePoints];
+  const lengths = [before, right, after, left, firstLine, linePoints, tabInterval];
   WRITER_BLOCK_TYPOGRAPHY.forEach((property, index) => {
     const length = lengths[index];
     if (property === 'line-height' && line !== undefined) result.set(property, String(line));

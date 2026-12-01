@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import JSZip from 'jszip';
-import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 async function downloadFrom(page: Page, name: string) {
@@ -138,12 +138,16 @@ test('Word-style clipboard and running headers survive edit, exports and project
   await page.getByTestId('writer-blank-document-page-setup-button').click();
   const setup = page.getByRole('dialog', { name: 'Blank document page setup' });
   await setup.getByRole('textbox', { name: 'Running header' }).fill('Operations Handbook | Revision 3');
+  await setup.getByLabel('Header alignment').selectOption('center');
+  await setup.getByLabel('Rule color').fill('#4872af');
   await setup.getByRole('button', { name: 'Apply' }).click();
   await page.getByTestId('writer-blank-document-add-page-button').click();
   await expect(page.getByTestId('writer-running-header')).toHaveCount(2);
   for (const header of await page.getByTestId('writer-running-header').all()) {
     await expect(header).toHaveText('Operations Handbook | Revision 3');
     await expect(header).toHaveCSS('border-bottom-style', 'solid');
+    await expect(header).toHaveCSS('border-bottom-color', 'rgb(72, 114, 175)');
+    await expect(header).toHaveCSS('text-align', 'center');
   }
   await page.getByRole('button', { name: 'Writer Box', exact: true }).click();
   await page.getByTestId('writer-blank-page-canvas').first().click({ position: { x: 110, y: 135 } });
@@ -156,10 +160,10 @@ test('Word-style clipboard and running headers survive edit, exports and project
   await editor.evaluate(el => {
     const data = new DataTransfer();
     data.setData('text/html', `<html><head><style><!--
-      p.MsoHeading1 { color:#000000; font-family:Georgia; font-size:12pt; font-variant:small-caps; text-decoration:none; font-weight:normal; margin-bottom:8pt }
+      p.MsoHeading1 { color:#000000; font-family:Georgia; font-size:12pt; font-variant:small-caps; text-decoration:none; font-weight:normal; margin-bottom:8pt; letter-spacing:-1pt }
       p.MsoNormal { margin:0 8pt 10pt 6pt; text-indent:9pt; line-height:150%; text-align:justify; font-size:11pt; font-family:Arial }
     --></style></head><body><!--StartFragment-->
-      <p class="MsoHeading1"><span><span>Scope of work</span></span></p>
+      <p class="MsoHeading1"><a name="_Toc123"><span>Scope of work</span></a></p>
       <p class="MsoNormal">Follow the <span style="background-color:yellow"><strong><span>reference</span></strong></span> before opening the service cover. Compare the current drawing and the issued revision. Record each finding in the daily log and mark any unresolved notes for the next review.</p>
       <h4>Notes</h4>
     <!--EndFragment--></body></html>`);
@@ -171,6 +175,8 @@ test('Word-style clipboard and running headers survive edit, exports and project
   await expect(sourceHeading).toHaveCSS('color', 'rgb(0, 0, 0)');
   await expect(sourceHeading).toHaveCSS('text-decoration-line', 'none');
   await expect(sourceHeading).toHaveCSS('font-weight', '400');
+  await expect(sourceHeading).toHaveCSS('letter-spacing', '-1px');
+  await expect(editor.locator('h1 a')).toHaveCount(0);
   const editPara = editor.locator('p').filter({ hasText: 'Follow the' });
   await expect(editPara).toHaveCSS('text-indent', '9px');
   await expect(editPara).toHaveCSS('margin-bottom', '10px');
@@ -203,6 +209,9 @@ test('Word-style clipboard and running headers survive edit, exports and project
   const header = await zip.file(headerPath!)!.async('text');
   expect(header).toContain('Operations Handbook | Revision 3');
   expect(header).toContain('<w:bottom');
+  expect(header).toContain('w:color="4872af"');
+  expect(header).toContain('<w:jc w:val="center"');
+  expect(body).toContain('<w:spacing w:val="-20"');
   expect(body).toContain('<w:headerReference w:type="default"');
   expect(body).not.toContain('Operations Handbook');
   expect(body).toContain('<w:smallCaps');
@@ -218,10 +227,15 @@ test('Word-style clipboard and running headers survive edit, exports and project
   try {
     expect(parsed.numPages).toBe(2);
     for (const no of [1, 2]) {
-      const items = (await (await parsed.getPage(no)).getTextContent()).items.filter(item => 'str' in item);
+      const sheet = await parsed.getPage(no);
+      const items = (await sheet.getTextContent()).items.filter(item => 'str' in item);
       const headerText = items.find(item => item.str.includes('Operations Handbook'));
       expect(headerText?.transform[5]).toBeGreaterThan(800);
+      expect(headerText!.transform[4] + headerText!.width / 2).toBeCloseTo(595.28 / 2, 0);
       if (no === 2) continue;
+      const operators = await sheet.getOperatorList();
+      expect(operators.argsArray.some((args, index) => operators.fnArray[index] === OPS.setCharSpacing
+        && args[0] === -1)).toBe(true);
       expect(items.find(item => item.str === 'Notes')?.height).toBeCloseTo(13, 0);
       const rows = new Map<number, { text: string; right: number; left: number }>();
       const titleY = items.find(item => item.str === 'S')!.transform[5];
@@ -259,10 +273,15 @@ test('Word-style clipboard and running headers survive edit, exports and project
   });
   await expect(page.getByTestId('writer-running-header')).toHaveCount(2);
   await expect(page.getByTestId('writer-running-header').last()).toHaveText('Operations Handbook | Revision 3');
+  await expect(page.getByTestId('writer-running-header').last()).toHaveCSS('text-align', 'center');
   await expect(page.locator('span[style*="font-variant-caps"]').filter({ hasText: 'Scope of work' })).toHaveCSS('font-variant-caps', 'small-caps');
   await page.locator('[data-writer-v2-element-id]').first().dblclick({ position: { x: 20, y: 15 } });
   await expect(editor.locator('p').filter({ hasText: 'Follow the' })).toHaveCSS('margin-bottom', '10px');
   await page.keyboard.press('Escape');
+  await page.getByTestId('writer-blank-document-page-setup-button').click();
+  await setup.getByLabel('Show header rule').uncheck();
+  await setup.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByTestId('writer-running-header').last()).toHaveCSS('border-bottom-width', '0px');
   await page.getByTestId('writer-blank-document-page-setup-button').click();
   await setup.getByRole('textbox', { name: 'Running header' }).clear();
   await setup.getByRole('button', { name: 'Apply' }).click();
@@ -286,3 +305,61 @@ async function measureWordRows(locator: import('@playwright/test').Locator) {
     return [...rows].sort(([a], [b]) => a - b).map(([, row]) => row);
   });
 }
+
+test('Word tab markers remain editable and Box can fit the section to page width', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  await page.getByRole('button', { name: 'Blank Doc', exact: true }).click();
+  await page.getByRole('button', { name: 'Create Writer document' }).click();
+  await page.getByRole('button', { name: 'Writer Box', exact: true }).click();
+  await page.getByTestId('writer-blank-page-canvas').first().click({ position: { x: 115, y: 135 } });
+  const box = page.locator('[data-writer-v2-element-id]').first();
+  const editor = page.getByLabel('Writer rich text inline editor');
+  if (!(await editor.isVisible())) await box.dblclick({ position: { x: 20, y: 15 } });
+  await editor.press('Control+A');
+  await editor.press('Backspace');
+  await editor.evaluate(el => {
+    const data = new DataTransfer();
+    data.setData('text/html', '<p style="tab-stops:left 40pt;font-family:Arial;font-size:11pt">1.2<span style="mso-tab-count:1">&nbsp;</span>Numbered objective</p>');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  const pos = (locator: import('@playwright/test').Locator) => locator.evaluate(el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (walker.currentNode.textContent !== 'Numbered objective') continue;
+      const range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      return range.getBoundingClientRect().left - el.getBoundingClientRect().left;
+    }
+    return -1;
+  });
+  const paragraph = editor.locator('p').filter({ hasText: 'Numbered objective' });
+  await expect(paragraph).toHaveCSS('tab-size', '40px');
+  expect(await paragraph.evaluate(el => el.textContent)).toContain('1.2\tNumbered objective');
+  const editPosition = await pos(paragraph);
+  expect(editPosition).toBeGreaterThan(30);
+  await editor.press('Control+Enter');
+  const initialWidth = (await box.boundingBox())!.width;
+  await page.getByRole('button', { name: 'Writer box style', exact: true }).click();
+  await page.getByRole('button', { name: 'Fit to page width' }).click();
+  await expect.poll(async () => (await box.boundingBox())!.width).toBeGreaterThan(initialWidth + 170);
+  await page.getByRole('button', { name: 'Writer box style', exact: true }).click();
+  const preview = box.locator('[data-writer-v2-display-content] p').filter({ hasText: 'Numbered objective' });
+  expect(await pos(preview)).toBeCloseTo(editPosition, 0);
+  const docx = await downloadFrom(page, 'DOCX');
+  const xml = await (await JSZip.loadAsync(docx.bytes)).file('word/document.xml')!.async('text');
+  expect(xml).toContain('<w:tab/>');
+  expect(xml).toContain('<w:tab w:val="left" w:pos="800"');
+  const output = await downloadFrom(page, 'Flatten');
+  const parsed = await getDocument({ data: Uint8Array.from(output.bytes) }).promise;
+  try {
+    const items = (await (await parsed.getPage(1)).getTextContent()).items.filter(item => 'str' in item);
+    const number = items.find(item => item.str === '1.2');
+    const text = items.find(item => item.str.startsWith('Numbered'));
+    expect(text!.transform[4] - number!.transform[4]).toBeCloseTo(40, 0);
+  } finally {
+    await parsed.destroy();
+  }
+});

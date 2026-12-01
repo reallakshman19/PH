@@ -9,6 +9,7 @@ import {
   WRITER_RICH_BOX_STYLE_PRESETS,
   type WriterRichBoxStylePresetId,
 } from '@/core/writer-v2/writerRichBoxStyleActions';
+import { fitWriterTextBoxToPageWidth } from '@/core/writer-v2/writerGeometryActions';
 import { fitActiveRichBoxToContent } from '@/core/writer-v2/writerRichBoxFitActions';
 
 export const WriterRichBoxStyleControl: React.FC = () => {
@@ -16,6 +17,7 @@ export const WriterRichBoxStyleControl: React.FC = () => {
   const activeId = useWriterV2Store((state) => state.activeId);
   const selectedIds = useWriterV2Store((state) => state.selectedIds);
   const editingId = useWriterV2Store((state) => state.editingId);
+  const blankPage = useWriterV2Store(state => state.documentMeta?.mode === 'blankDocument');
   const [open, setOpen] = React.useState(false);
 
   const target = React.useMemo(
@@ -125,6 +127,16 @@ export const WriterRichBoxStyleControl: React.FC = () => {
           >
             Fit content height
           </button>
+
+          {blankPage && target?.type === 'richTextBox' && (
+            <button type="button" style={selectStyle}
+              title="Use the printable page width before or after pasting a full section"
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => { void fitWriterTextBoxToPageWidth(target.id); }}
+            >
+              Fit to page width
+            </button>
+          )}
 
           <div style={rowStyle}>
             <span style={labelStyle}>Fill</span>

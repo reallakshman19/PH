@@ -87,6 +87,7 @@ function pdfTextStyleToPortableTextStyle(
     bold: style.bold,
     ...(style.explicitWeight !== undefined ? { explicitWeight: style.explicitWeight } : {}),
     ...(style.smallCaps !== undefined ? { smallCaps: style.smallCaps } : {}),
+    ...(style.letterSpacing !== undefined ? { letterSpacing: style.letterSpacing } : {}),
     italic: style.italic,
     underline: style.underline,
     strikethrough: style.strikethrough,

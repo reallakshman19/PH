@@ -1,4 +1,4 @@
-import { normalizeWriterRunningHeader, WRITER_HEADER_MIN_TOP_MARGIN } from './writerRunningHeader';
+import { normalizeWriterRunningHeader, writerHeaderAppearance, WRITER_HEADER_MIN_TOP_MARGIN } from './writerRunningHeader';
 import type {
   WriterDocumentMetaV2,
   WriterPagePreset,
@@ -72,9 +72,18 @@ export function normalizeWriterPageSetup(
 
   const page = { ...setup };
   delete page.runningHeader;
+  delete page.runningHeaderAlignment;
+  delete page.runningHeaderRule;
+  delete page.runningHeaderRuleColor;
+  const appearance = writerHeaderAppearance(setup);
   return {
     ...page,
-    ...(runningHeader ? { runningHeader } : {}),
+    ...(runningHeader ? {
+      runningHeader,
+      ...(setup.runningHeaderAlignment !== undefined ? { runningHeaderAlignment: appearance.alignment } : {}),
+      ...(setup.runningHeaderRule !== undefined ? { runningHeaderRule: appearance.rule } : {}),
+      ...(setup.runningHeaderRuleColor !== undefined ? { runningHeaderRuleColor: appearance.ruleColor } : {}),
+    } : {}),
     width,
     height,
     unit: 'pt',

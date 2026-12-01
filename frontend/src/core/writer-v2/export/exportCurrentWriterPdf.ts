@@ -1,4 +1,4 @@
-import { normalizeWriterRunningHeader, writerHeaderBounds, WRITER_HEADER_TOP, WRITER_HEADER_FONT_SIZE, WRITER_HEADER_RULE_Y, WRITER_HEADER_RULE_COLOR } from '../writerRunningHeader';
+import { normalizeWriterRunningHeader, writerHeaderAppearance, writerHeaderBounds, WRITER_HEADER_TOP, WRITER_HEADER_FONT_SIZE, WRITER_HEADER_RULE_Y, WRITER_HEADER_RULE_COLOR } from '../writerRunningHeader';
 import { assertWriterOutputSnapshotCurrent, materializeWriterOutputSource, type WriterOutputSnapshot } from './writerOutputSnapshot';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {
@@ -113,15 +113,15 @@ export async function createBlankDocumentPdfBytes(
     }
 
     if (header) {
-      const { font, text, color, left, right } = header;
+      const { font, text, color, x, left, right, ruleColor } = header;
       page.drawText(text, {
-        x: left, y: meta.pageSetup.height - WRITER_HEADER_TOP - WRITER_HEADER_FONT_SIZE,
+        x, y: meta.pageSetup.height - WRITER_HEADER_TOP - WRITER_HEADER_FONT_SIZE,
         size: WRITER_HEADER_FONT_SIZE, font, color,
       });
-      page.drawLine({
+      if (ruleColor) page.drawLine({
         start: { x: left, y: meta.pageSetup.height - WRITER_HEADER_RULE_Y },
         end: { x: right, y: meta.pageSetup.height - WRITER_HEADER_RULE_Y },
-        thickness: 0.75, color,
+        thickness: 0.75, color: ruleColor,
       });
     }
   }
@@ -141,11 +141,16 @@ async function prepareRunningHeader(doc: import('pdf-lib').PDFDocument, setup: W
     throw new Error('The running header has characters that the PDF header font cannot render. Update it in Page setup before exporting.');
   }
   const bounds = writerHeaderBounds(setup);
-  if (font.widthOfTextAtSize(text, WRITER_HEADER_FONT_SIZE) > bounds.width) {
+  const textWidth = font.widthOfTextAtSize(text, WRITER_HEADER_FONT_SIZE);
+  if (textWidth > bounds.width) {
     throw new Error('The running header is too wide for this page. Shorten it or widen the page in Page setup before exporting.');
   }
   const color = await cssHexToPdfRgb(WRITER_HEADER_RULE_COLOR);
-  return { ...bounds, font, text, color: color! };
+  const appearance = writerHeaderAppearance(setup);
+  const extra = bounds.width - textWidth;
+  const x = bounds.left + (appearance.alignment === 'center' ? extra / 2 : appearance.alignment === 'right' ? extra : 0);
+  const ruleColor = appearance.rule ? await cssHexToPdfRgb(appearance.ruleColor) : null;
+  return { ...bounds, font, text, color: color!, x, ruleColor };
 }
 
 type PDFPageT = import('pdf-lib').PDFPage;

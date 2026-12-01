@@ -2,6 +2,7 @@ import {
   AlignmentType,
   LineRuleType,
   Paragraph,
+  TabStopType,
 } from 'docx';
 import type { PortableParagraphBlock, PortableTextAlignment } from './types';
 import type { WriterParagraphTypography } from '../richTextRenderer';
@@ -28,10 +29,18 @@ export function toDocxAlignment(
 
 export function docxParagraphTypography(typography: WriterParagraphTypography | undefined, fallback: { before?: number; after: number }, indent = 0) {
   const t = typography ?? {} as Partial<WriterParagraphTypography>;
+  const left = indent * 360 + ptToTwip(t.left ?? 0);
+  const first = (t.firstLine ?? 0) < 0 && left > 0 ? 0 : 1;
   return {
+    ...(t.tabInterval === undefined ? {} : {
+      tabStops: Array.from({ length: 16 }, (_, index) => ({
+        type: TabStopType.LEFT,
+        position: left + ptToTwip(t.tabInterval! * (index + first)),
+      })),
+    }),
     indent: indent || t.left !== undefined || t.right !== undefined || t.firstLine !== undefined
       ? {
-          left: indent * 360 + ptToTwip(t.left ?? 0),
+          left,
           right: t.right === undefined ? undefined : ptToTwip(t.right),
           firstLine: t.firstLine !== undefined && t.firstLine >= 0 ? ptToTwip(t.firstLine) : undefined,
           hanging: t.firstLine !== undefined && t.firstLine < 0 ? ptToTwip(-t.firstLine) : undefined,

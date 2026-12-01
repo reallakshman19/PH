@@ -125,6 +125,9 @@ export interface WriterPageSetupV2 {
   backgroundColor?: string;
   /** Optional plain-text ruled header, repeated on every Blank Writer page. */
   runningHeader?: string;
+  runningHeaderAlignment?: 'left' | 'center' | 'right';
+  runningHeaderRule?: boolean;
+  runningHeaderRuleColor?: string;
   pageTemplate?: WriterPageTemplateOptions;
   pageTemplates?: Record<number, WriterPageTemplateOptions>;
 }

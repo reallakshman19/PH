@@ -1,4 +1,4 @@
-import { $isElementNode, $isTextNode, ParagraphNode, TextNode, type DOMConversionMap } from 'lexical';
+import { $createTabNode, $isElementNode, $isTextNode, ParagraphNode, TextNode, type DOMConversionMap } from 'lexical';
 import { HeadingNode } from '@lexical/rich-text';
 import { $setWriterBlockTypography } from '../editor/writerBlockTypographyState';
 import { normalizedBlockTypography, WRITER_INLINE_TYPOGRAPHY } from '../editor/writerParagraphTypography';
@@ -8,6 +8,9 @@ const tags = ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
 
 /** Apply admitted style data without replacing Lexical's semantic mark/link converters. */
 export const writerInlineStyleImport: DOMConversionMap = {
+  span: (element) => element.hasAttribute('data-writer-tab')
+    ? { priority: 4, conversion: () => ({ node: $createTabNode() }) }
+    : null,
   ...Object.fromEntries(tags.map(tag => [tag, (element: HTMLElement) => {
     const block = normalizedBlockTypography(element.getAttribute('style') ?? undefined);
     if (!block.size) return null;

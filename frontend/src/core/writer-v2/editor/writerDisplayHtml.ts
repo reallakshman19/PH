@@ -50,6 +50,9 @@ interface LexicalNode {
 
 function renderNode(node: LexicalNode): string {
   switch (node.type) {
+    case 'tab':
+      return '<span style="white-space:pre-wrap">\t</span>';
+
     case 'text':
     case 'code-highlight':
       return renderText(node);

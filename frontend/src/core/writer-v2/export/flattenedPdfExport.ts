@@ -492,15 +492,22 @@ function measureText(font: PDFFontT, text: string, size: number): number {
 }
 
 function measureStyledRun(font: PDFFontT, part: StyledWord, size: number): number {
-  return part.style.smallCaps
-    ? smallCapsParts(font, part.text).reduce((width, run) => width + measureCapsPart(font, run, size), 0)
-    : measureText(font, part.text, size);
+  if (part.tabAdvance !== undefined) return part.tabAdvance;
+  const spacing = part.style.letterSpacing ?? 0;
+  if (part.style.smallCaps) {
+    return smallCapsParts(font, part.text).reduce((width, run) => width + measureCapsPart(font, run, size, spacing), 0);
+  }
+  return spacing ? measureTrackedText(font, part.text, size, spacing) : measureText(font, part.text, size);
 }
 
-function measureCapsPart(font: PDFFontT, run: ReturnType<typeof smallCapsParts>[number], size: number): number {
-  if (run.scale === 1) return measureText(font, run.visible, size);
+function measureTrackedText(font: PDFFontT, text: string, size: number, spacing: number): number {
+  return [...text].reduce((width, char) => width + measureText(font, char, size) + spacing, 0);
+}
+
+function measureCapsPart(font: PDFFontT, run: ReturnType<typeof smallCapsParts>[number], size: number, spacing: number): number {
+  if (run.scale === 1 && !spacing) return measureText(font, run.visible, size);
   // The alias draws exact character codes, without pair kerning.
-  return [...run.visible].reduce((width, char) => width + measureText(font, char, size * run.scale), 0);
+  return measureTrackedText(font, run.visible, size * run.scale, spacing);
 }
 
 async function drawStyledRun(
@@ -512,16 +519,21 @@ async function drawStyledRun(
   size: number,
   color: import('pdf-lib').Color,
 ): Promise<void> {
-  if (context.measuring) return;
+  if (context.measuring || part.tabAdvance !== undefined) return;
+  const spacing = part.style.letterSpacing ?? 0;
+  const draw = (visible: string, x: number, atSize: number) => {
+    if (spacing) context.smallCapsFonts.drawTrackedText(context.page, font, visible, x, y, atSize, color, spacing);
+    else context.page.drawText(visible, { font, x, y, size: atSize, color });
+  };
   if (!part.style.smallCaps) {
-    context.page.drawText(part.text, { font, x, y, size, color });
+    draw(part.text, x, size);
     return;
   }
   for (const run of smallCapsParts(font, part.text)) {
     const atSize = size * run.scale;
-    if (run.scale === 1) context.page.drawText(run.visible, { font, x, y, size: atSize, color });
-    else context.smallCapsFonts.drawPart(context.page, await getFontForStyle(context, part.style, true), run, x, y, atSize, color);
-    x += measureCapsPart(font, run, size);
+    if (run.scale === 1) draw(run.visible, x, atSize);
+    else context.smallCapsFonts.drawPart(context.page, await getFontForStyle(context, part.style, true), run, x, y, atSize, color, spacing);
+    x += measureCapsPart(font, run, size, spacing);
   }
 }
 
@@ -529,6 +541,7 @@ interface StyledWord {
   text: string;
   style: PdfTextStyle;
   isWhitespace: boolean;
+  tabAdvance?: number;
   href?: string;
 }
 
@@ -545,11 +558,12 @@ async function wrapStyledText(
   maxWidth: number,
   defaultFontSize: number,
   firstWidth = maxWidth,
+  tabInterval = 36,
 ): Promise<StyledLine[]> {
-  const groups: Array<{ parts: StyledWord[]; kind: 'space' | 'word' | 'break' }> = [];
+  const groups: Array<{ parts: StyledWord[]; kind: 'space' | 'word' | 'break' | 'tab' }> = [];
   for (const child of children) {
-    for (const text of child.text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').match(/[ \n]|[^ \n]+/g) ?? []) {
-      const kind = text === '\n' ? 'break' : text === ' ' ? 'space' : 'word';
+    for (const text of child.text.replace(/\r\n?/g, '\n').match(/[ \n\t]|[^ \n\t]+/g) ?? []) {
+      const kind = text === '\n' ? 'break' : text === '\t' ? 'tab' : text === ' ' ? 'space' : 'word';
       const part = { text, style: child.style, isWhitespace: kind === 'space', href: child.href };
       const last = groups.at(-1);
       // A style or highlight boundary inside a word is not a wrap opportunity.
@@ -577,6 +591,18 @@ async function wrapStyledText(
   for (const group of groups) {
     if (group.kind === 'break') {
       await flush(false);
+      continue;
+    }
+    if (group.kind === 'tab') {
+      // Align to the next left stop measured from the paragraph's block edge.
+      const firstIndent = lines.length === 0 ? maxWidth - firstWidth : 0;
+      const at = lineWidth + firstIndent;
+      const advance = (Math.floor(at / tabInterval) + 1) * tabInterval - at;
+      const limit = lines.length === 0 ? firstWidth : maxWidth;
+      if (lineWidth + advance <= limit) {
+        lineWords.push({ ...group.parts[0], tabAdvance: advance });
+        lineWidth += advance;
+      } else if (lineWords.length) await flush(true);
       continue;
     }
     let width = 0;
@@ -636,7 +662,7 @@ async function drawRichBlocks(
       const rightIndent = typography?.right ?? 0;
       const lineWidth = Math.max(1, maxWidth - indentWidth - rightIndent);
       const lines = await wrapStyledText(
-        context, childrenWithHeadingOverrides, lineWidth, headingSize, Math.max(1, lineWidth - firstIndent),
+        context, childrenWithHeadingOverrides, lineWidth, headingSize, Math.max(1, lineWidth - firstIndent), typography?.tabInterval,
       );
 
       for (const [index, line] of lines.entries()) {
@@ -656,7 +682,7 @@ async function drawRichBlocks(
           startX += (availableWidth - line.width) / 2;
         }
 
-        const spaces = block.alignment === 'justify' && line.softWrapped
+        const spaces = block.alignment === 'justify' && line.softWrapped && !line.words.some(word => word.tabAdvance !== undefined)
           ? line.words.filter(word => word.isWhitespace).length : 0;
         const extraGap = spaces ? Math.max(0, availableWidth - line.width) / spaces : 0;
         let currentX = startX;

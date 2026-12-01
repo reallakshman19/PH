@@ -249,9 +249,11 @@
 /* Match Edit's text-node whitespace handling in the viewport preview. */
 [data-writer-v2-display-content] :is(.writer-v2-editor-paragraph, .writer-v2-editor-h1, .writer-v2-editor-h2, .writer-v2-editor-h3, .writer-v2-editor-h4, .writer-v2-editor-h5, .writer-v2-editor-h6) {
   white-space: pre-wrap;
+  tab-size: 36px;
   overflow-wrap: break-word;
 }
 
 [data-writer-v2-inline-editor] :is(.writer-v2-editor-paragraph, .writer-v2-editor-h1, .writer-v2-editor-h2, .writer-v2-editor-h3, .writer-v2-editor-h4, .writer-v2-editor-h5, .writer-v2-editor-h6) {
+  tab-size: 36px;
   overflow-wrap: break-word;
 }

@@ -16,6 +16,16 @@ export function normalizeWriterRunningHeader(input: unknown): string | undefined
   return [...input.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()].slice(0, WRITER_HEADER_MAX_LENGTH).join('') || undefined;
 }
 
+export function writerHeaderAppearance(page?: WriterPageSetupV2) {
+  const alignment = page?.runningHeaderAlignment;
+  const color = page?.runningHeaderRuleColor;
+  return {
+    alignment: alignment === 'center' || alignment === 'right' ? alignment : 'left' as const,
+    rule: page?.runningHeaderRule !== false,
+    ruleColor: typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : WRITER_HEADER_RULE_COLOR,
+  };
+}
+
 export function writerHeaderBounds(page: WriterPageSetupV2) {
   return { left: page.marginLeft, right: page.width - page.marginRight, width: page.width - page.marginRight - page.marginLeft };
 }

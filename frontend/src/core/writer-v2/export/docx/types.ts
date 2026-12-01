@@ -9,6 +9,7 @@ export interface PortableTextStyle {
   bold?: boolean;
   explicitWeight?: boolean;
   smallCaps?: boolean;
+  letterSpacing?: number;
   italic?: boolean;
   underline?: boolean;
   strikethrough?: boolean;

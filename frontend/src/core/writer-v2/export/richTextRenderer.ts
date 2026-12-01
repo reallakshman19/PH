@@ -11,6 +11,7 @@ export interface PdfTextStyle {
   strikethrough?: boolean;
   fontFamily?: string;
   fontSize?: number;
+  letterSpacing?: number;
   color?: string;
   backgroundColor?: string;
 }
@@ -120,6 +121,8 @@ function parseTextNode(node: LexicalJsonNode): PdfInlineText {
       } else if (key === 'text-decoration') {
         style.underline = /\bunderline\b/.test(val);
         style.strikethrough = /\bline-through\b/.test(val);
+      } else if (key === 'letter-spacing') {
+        style.letterSpacing = readWriterLogicalLength(val, -2, 8);
       } else if (key === 'font-size') {
         const size = readWriterLogicalLength(val, 1, 144);
         if (size !== undefined) style.fontSize = size;
@@ -139,7 +142,7 @@ function isImagePart(part: InlinePart): part is InlineImageBlock { return 'type'
 function parseInlineParts(children: LexicalJsonNode[], inheritedHref?: string): InlinePart[] {
   const result: InlinePart[] = [];
   for (const child of children) {
-    if (child.type === 'text') {
+    if (child.type === 'text' || child.type === 'tab') {
       const run = parseTextNode(child);
       if (inheritedHref) run.href = inheritedHref;
       result.push(run);

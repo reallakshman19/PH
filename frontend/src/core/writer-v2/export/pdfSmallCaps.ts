@@ -66,6 +66,7 @@ export class PdfSmallCapsFonts {
     y: number,
     size: number,
     color: Color,
+    spacing = 0,
   ): void {
     const chars = [...part.visible];
     const codes = chars.map(char => font.encodeText(char).asString().toUpperCase());
@@ -83,6 +84,15 @@ export class PdfSmallCapsFonts {
       mapping.set(code, lower);
     });
 
+    this.drawTracked(page, font, codes.join(''), x, y, size, color, spacing);
+  }
+
+  drawTrackedText(page: PDFPage, font: PDFFont, text: string, x: number, y: number, size: number, color: Color, spacing: number): void {
+    const encoded = [...text].map(char => font.encodeText(char).asString()).join('');
+    this.drawTracked(page, font, encoded, x, y, size, color, spacing);
+  }
+
+  private drawTracked(page: PDFPage, font: PDFFont, codes: string, x: number, y: number, size: number, color: Color, spacing: number) {
     let resources = this.pageFonts.get(page);
     if (!resources) {
       resources = new Map();
@@ -95,11 +105,15 @@ export class PdfSmallCapsFonts {
     }
     // Emit the per-character glyph codes directly so shaping/ligature
     // substitution cannot change the codes after mapping them to Unicode.
-    const { degrees, drawLinesOfText, PDFHexString } = this.pdf;
-    page.pushOperators(...drawLinesOfText([PDFHexString.of(codes.join(''))], {
+    const { degrees, drawLinesOfText, PDFHexString, setCharacterSpacing } = this.pdf;
+    const operators = drawLinesOfText([PDFHexString.of(codes)], {
       color, font: key, size, x, y, lineHeight: size,
       rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0),
-    }));
+    });
+    // drawLinesOfText encapsulates a text object in saved graphics state.
+    const begin = operators.findIndex(operator => operator.toString() === 'BT');
+    if (spacing && begin !== -1) operators.splice(begin + 1, 0, setCharacterSpacing(spacing));
+    page.pushOperators(...operators);
   }
 
   async finalize(doc: PDFDocument): Promise<void> {

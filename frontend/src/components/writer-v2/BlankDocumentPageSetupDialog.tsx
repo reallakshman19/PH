@@ -4,7 +4,7 @@ import type {
   WriterPageSetupV2,
   WriterPageTemplateKind,
 } from '@/core/writer-v2/types';
-import { WRITER_HEADER_MAX_LENGTH, WRITER_HEADER_MIN_TOP_MARGIN } from '@/core/writer-v2/writerRunningHeader';
+import { writerHeaderAppearance, WRITER_HEADER_MAX_LENGTH, WRITER_HEADER_MIN_TOP_MARGIN } from '@/core/writer-v2/writerRunningHeader';
 import { createWriterPageSetup } from '@/core/writer-v2/writerDocumentMode';
 import {
   ALL_PAGE_TEMPLATE_KINDS,
@@ -26,6 +26,7 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
   onApply,
 }) => {
   const [runningHeader, setRunningHeader] = React.useState(pageSetup.runningHeader ?? '');
+  const [headerAppearance, setHeaderAppearance] = React.useState(() => writerHeaderAppearance(pageSetup));
   const [preset, setPreset] = React.useState<WriterPagePreset>(pageSetup.preset);
   const [templateKind, setTemplateKind] = React.useState<WriterPageTemplateKind>(
     pageSetup.pageTemplate?.kind ?? 'blank',
@@ -48,6 +49,7 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPreset(pageSetup.preset);
     setRunningHeader(pageSetup.runningHeader ?? '');
+    setHeaderAppearance(writerHeaderAppearance(pageSetup));
     setTemplateKind(pageSetup.pageTemplate?.kind ?? 'blank');
     setTemplateSpacing(pageSetup.pageTemplate?.spacing);
     setWidth(pageSetup.width);
@@ -101,8 +103,17 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
       pageTemplate,
       pageTemplates: pageSetup.pageTemplates,
       runningHeader,
+      runningHeaderAlignment: headerAppearance.alignment,
+      runningHeaderRule: headerAppearance.rule,
+      runningHeaderRuleColor: headerAppearance.ruleColor,
     });
-    onApply({ ...next, runningHeader: next.runningHeader });
+    onApply({
+      ...next,
+      runningHeader: next.runningHeader,
+      runningHeaderAlignment: next.runningHeaderAlignment,
+      runningHeaderRule: next.runningHeaderRule,
+      runningHeaderRuleColor: next.runningHeaderRuleColor,
+    });
   };
 
   return (
@@ -245,6 +256,37 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
               Optional text with a rule on every page. Uses at least {WRITER_HEADER_MIN_TOP_MARGIN} pt of top margin. Leave blank to remove it.
             </span>
           </label>
+          {runningHeader.trim() && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-700 dark:text-slate-300">
+              <label>
+                Header alignment{' '}
+                <select className="rounded border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
+                  value={headerAppearance.alignment} onChange={event => {
+                  const value = event.currentTarget.value;
+                  if (value === 'left' || value === 'center' || value === 'right') {
+                    setHeaderAppearance(state => ({ ...state, alignment: value }));
+                  }
+                }}>
+                  <option value="left">Left</option>
+                  <option value="center">Center</option>
+                  <option value="right">Right</option>
+                </select>
+              </label>
+              <label>
+                <input type="checkbox" checked={headerAppearance.rule} onChange={event => {
+                  const checked = event.currentTarget.checked;
+                  setHeaderAppearance(state => ({ ...state, rule: checked }));
+                }} /> Show header rule
+              </label>
+              {headerAppearance.rule && <label>
+                Rule color{' '}
+                <input type="color" value={headerAppearance.ruleColor} onChange={event => {
+                  const ruleColor = event.currentTarget.value;
+                  setHeaderAppearance(state => ({ ...state, ruleColor }));
+                }} />
+              </label>}
+            </div>
+          )}
 
           <div
             data-testid="blank-page-setup-summary"
