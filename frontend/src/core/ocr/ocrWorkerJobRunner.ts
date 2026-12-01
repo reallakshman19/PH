@@ -25,6 +25,7 @@ export interface RunWorkerOcrJobInput {
   documentFingerprint: string;
   engineId: string;
   requestedProfileId: OcrProfileId;
+  languageHints?: readonly string[];
   pages: OcrEnginePageInput[];
   forceOcr?: boolean;
   signal?: AbortSignal;
@@ -82,6 +83,7 @@ export async function runWorkerOcrJob(
         documentFingerprint: input.documentFingerprint,
         engineId: input.engineId,
         profileId: input.requestedProfileId,
+        ...(input.languageHints ? { languageHints: [...input.languageHints] } : {}),
         pages: input.pages,
         forceOcr: input.forceOcr,
       },

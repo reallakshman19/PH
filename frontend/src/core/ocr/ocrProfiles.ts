@@ -120,8 +120,9 @@ export const OCR_PROFILES: Record<OcrProfileId, OcrProfile> = {
   },
 };
 
-export function getOcrProfile(profileId: OcrProfileId): OcrProfile {
-  return OCR_PROFILES[profileId];
+export function getOcrProfile(profileId: OcrProfileId, languageHints?: readonly string[]): OcrProfile {
+  const profile = OCR_PROFILES[profileId];
+  return languageHints?.length ? { ...profile, languageHints: [...languageHints] } : profile;
 }
 
 export function listOcrProfiles(): OcrProfile[] {

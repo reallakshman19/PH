@@ -358,9 +358,10 @@ function associateNamedEmbeddedFiles(
   }
 }
 
-// Name-only repair. Do not fill the layer panel's /Order array or change
-// group visibility, radio groups, hierarchy, or the layer content itself.
-function nameOptionalContentConfigurations(
+// ISO 19005-2/3 §6.9: a supplied /Order shall enumerate all OCGs.
+// Preserve existing order and nesting and append previously unlisted groups;
+// do not manufacture /Order when absent, or change visibility/radio groups.
+function normalizeOptionalContentConfigurations(
   doc: PDFDocumentT,
   lib: PdfLibNs,
   remediations: string[],
@@ -375,17 +376,99 @@ function nameOptionalContentConfigurations(
     const dict = configurations.lookupMaybe(index, lib.PDFDict);
     if (dict && !dicts.has(dict)) dicts.set(dict, `Layer configuration ${index + 1}`);
   }
+  const groups = properties.lookupMaybe(lib.PDFName.of('OCGs'), lib.PDFArray);
   const key = lib.PDFName.of('Name');
-  let repaired = 0;
+  let named = 0;
+  let completedOrders = 0;
   for (const [dict, label] of dicts) {
     const name = dict.lookup(key);
-    if (name != null &&
-      (!(name instanceof lib.PDFString || name instanceof lib.PDFHexString) || name.decodeText().length > 0)
-    ) continue;
-    dict.set(key, lib.PDFString.of(label));
-    repaired += 1;
+    if (name == null || (
+      (name instanceof lib.PDFString || name instanceof lib.PDFHexString) && name.decodeText().length === 0
+    )) {
+      dict.set(key, lib.PDFString.of(label));
+      named += 1;
+    }
+    const order = dict.lookup(lib.PDFName.of('Order'));
+    if (!(order instanceof lib.PDFArray) || !groups) continue;
+
+    const listed = new Set<string>();
+    const seen = new Set<import('pdf-lib').PDFArray>();
+    const visit = (array: import('pdf-lib').PDFArray) => {
+      if (seen.has(array)) return;
+      seen.add(array);
+      for (const entry of array.asArray()) {
+        if (entry instanceof lib.PDFRef) listed.add(entry.tag);
+        const nested = doc.context.lookup(entry);
+        if (nested instanceof lib.PDFArray) visit(nested);
+      }
+    };
+    visit(order);
+    let appended = false;
+    for (const entry of groups.asArray()) {
+      if (!(entry instanceof lib.PDFRef) || listed.has(entry.tag)) continue;
+      const group = doc.context.lookup(entry);
+      if (!(group instanceof lib.PDFDict) || group.lookup(lib.PDFName.of('Type')) !== lib.PDFName.of('OCG')) continue;
+      order.push(entry);
+      listed.add(entry.tag);
+      appended = true;
+    }
+    if (appended) completedOrders += 1;
   }
-  if (repaired) remediations.push(`Named ${repaired} unnamed layer configuration(s) without changing layer visibility or order.`);
+  if (named) remediations.push(`Named ${named} unnamed layer configuration(s) without changing layer visibility.`);
+  if (completedOrders) remediations.push(`Completed ${completedOrders} layer order list(s) without changing existing hierarchy or visibility.`);
+}
+
+/** Normalize rendering-neutral CID metadata for PDF/A parts 2 and 3. */
+function normalizeCidFontMetadata(
+  doc: PDFDocumentT,
+  lib: PdfLibNs,
+  remediations: string[],
+): void {
+  const descriptorKey = lib.PDFName.of('FontDescriptor');
+  const mappingKey = lib.PDFName.of('CIDToGIDMap');
+  const cidSetKey = lib.PDFName.of('CIDSet');
+  const subtypeKey = lib.PDFName.of('Subtype');
+  let maps = 0;
+  let cidSets = 0;
+  const fonts = new Set<PDFDictT>();
+  const collect = (value: PDFObjectT | undefined) => {
+    if (!(value instanceof lib.PDFDict)) return;
+    const subtype = value.lookup(subtypeKey);
+    if (subtype === lib.PDFName.of('CIDFontType2') || subtype === lib.PDFName.of('CIDFontType0')) {
+      fonts.add(value);
+    } else if (subtype === lib.PDFName.of('Type0')) {
+      const descendants = value.lookup(lib.PDFName.of('DescendantFonts'));
+      if (!(descendants instanceof lib.PDFArray)) return;
+      for (const entry of descendants.asArray()) {
+        const descendant = doc.context.lookup(entry);
+        if (descendant instanceof lib.PDFDict) fonts.add(descendant);
+      }
+    }
+  };
+  for (const [, object] of doc.context.enumerateIndirectObjects()) collect(object);
+  for (const object of fonts) {
+    const subtype = object.lookup(subtypeKey);
+    const type2 = subtype === lib.PDFName.of('CIDFontType2');
+    if (!type2 && subtype !== lib.PDFName.of('CIDFontType0')) continue;
+    const descriptor = object.lookup(descriptorKey);
+    if (!(descriptor instanceof lib.PDFDict)) continue;
+    const trueTypeProgram = type2 && descriptor.lookup(lib.PDFName.of('FontFile2')) instanceof lib.PDFStream;
+    const embeddedProgram = trueTypeProgram || descriptor.lookup(lib.PDFName.of('FontFile3')) instanceof lib.PDFStream;
+    if (!embeddedProgram) continue;
+
+    // ISO 32000-1 Table 117: Identity is the default for omitted mappings.
+    // Never replace an explicit mapping or guess an external font's mapping.
+    if (trueTypeProgram && !object.has(mappingKey)) {
+      object.set(mappingKey, lib.PDFName.of('Identity'));
+      maps += 1;
+    }
+
+    // For parts 2/3 the CIDSet coverage hint is optional; the embedded font,
+    // glyph selection (CIDToGIDMap), widths and ToUnicode data remain intact.
+    if (descriptor.delete(cidSetKey)) cidSets += 1;
+  }
+  if (maps) remediations.push(`Made the existing default Identity glyph map explicit on ${maps} embedded CID font(s).`);
+  if (cidSets) remediations.push(`Omitted ${cidSets} optional CIDSet coverage hint(s) without changing font programs or glyph mappings.`);
 }
 
 function attachSrgbOutputIntent(
@@ -589,7 +672,8 @@ export async function exportPdfA(
     associateNamedEmbeddedFiles(doc, lib, remediationsApplied);
   }
   if (profile.part >= 2) {
-    nameOptionalContentConfigurations(doc, lib, remediationsApplied);
+    normalizeOptionalContentConfigurations(doc, lib, remediationsApplied);
+    normalizeCidFontMetadata(doc, lib, remediationsApplied);
   }
 
   attachSrgbOutputIntent(doc, lib, remediationsApplied);

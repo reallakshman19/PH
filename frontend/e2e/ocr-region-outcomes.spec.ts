@@ -1,35 +1,43 @@
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
+import { readFile } from 'node:fs/promises';
+import { OCR_ASSET_DIRECTORY } from '../src/core/ocr/engines/ocrAssetLayout';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-async function selectBlankRegion(page: Page) {
+async function openOcrSource(page: Page, scanned: boolean) {
   const source = await PDFDocument.create();
   source.addPage([540, 720]);
-  await stubNativeFilePickers(page);
-  await page.goto('./');
   const [picker] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: 'Browse Files' }).click(),
   ]);
   await picker.setFiles({
-    name: 'blank-ocr-outcome.pdf', mimeType: 'application/pdf',
-    buffer: Buffer.from(await source.save()),
+    name: scanned ? 'F03-scan-only.pdf' : 'blank-ocr-outcome.pdf', mimeType: 'application/pdf',
+    buffer: scanned ? await readFile('e2e/fixtures/F03-scan-only.pdf') : Buffer.from(await source.save()),
   });
   await expect(page.locator('[data-page="1"] canvas')).toBeVisible();
   await page.getByRole('button', { name: 'OCR', exact: true }).click();
   await page.getByTestId('ocr-run-advanced-settings').locator('summary').click();
   await page.getByTestId('ocr-engine-select').selectOption('tesseract-js');
+}
+
+async function selectRegion(page: Page, scanned = false) {
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  await openOcrSource(page, scanned);
   await page.getByRole('tab', { name: 'Annotate' }).click();
   await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('menuitem', { name: /OCR Area/ }).click();
 
   const bounds = await page.getByTestId('writer-overlay-capture').first().boundingBox();
   if (!bounds) throw new Error('OCR Area viewport unavailable');
-  await page.mouse.move(bounds.x + 30, bounds.y + 30);
+  await page.mouse.move(bounds.x + (scanned ? bounds.width * .1 : 30),
+    bounds.y + (scanned ? bounds.height * .135 : 30));
   await page.mouse.down();
-  await page.mouse.move(bounds.x + 200, bounds.y + 105, { steps: 5 });
+  await page.mouse.move(bounds.x + (scanned ? bounds.width * .87 : 200),
+    bounds.y + (scanned ? bounds.height * .222 : 105), { steps: 5 });
   await page.mouse.up();
   await page.getByTestId('ocr-document-region-mode-picker')
     .getByRole('button', { name: 'text', exact: true }).click();
@@ -46,7 +54,7 @@ for (const failure of ['worker script', 'language initialization', 'recognition'
     // Deliberately control only the Tesseract worker transport. The actual
     // package client, app engine, page crop, runner and UI all execute.
     await page.context().route(
-      /\/tesseract\.js@[^/]+\/dist\/worker\.min\.js$/,
+      /\/ocr-assets\/[^/]+\/worker\.min\.js$/,
       async (route) => {
         workerLoads += 1;
         if (mode === 'worker script') {
@@ -76,7 +84,7 @@ for (const failure of ['worker script', 'language initialization', 'recognition'
       },
     );
 
-    await selectBlankRegion(page);
+    await selectRegion(page);
     const run = page.getByTestId('ocr-region-run');
     const error = page.getByTestId('ocr-region-action-error');
     const message = page.getByTestId('ocr-region-action-message');
@@ -101,9 +109,63 @@ for (const failure of ['worker script', 'language initialization', 'recognition'
     await expect(error).toHaveCount(0);
     await expect(convert).toBeDisabled();
     expect(workerLoads).toBe(2);
-    // Chromium can also report the intentionally blocked worker bootstrap as
-    // a worker exception. No library-level async throw should escape the app.
-    expect(exceptions.filter((error) => failure !== 'worker script'
-      || !/importScripts.*worker\.min\.js.*failed to load/.test(error.message))).toEqual([]);
+    expect(exceptions).toEqual([]);
+  });
+}
+
+for (const scanned of [false, true]) {
+  test(`Bundled OCR Area recognizes ${scanned ? 'the scanned phrase' : 'a blank crop'} without a third-party origin`,
+    async ({ page, baseURL }) => {
+      const origin = new URL(baseURL!).origin;
+      const externalRequests: string[] = [];
+      const assetRequests: string[] = [];
+      await page.context().route(/^https?:/, async (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin) {
+          externalRequests.push(url.href);
+          return route.abort();
+        }
+        if (url.pathname.includes(`/${OCR_ASSET_DIRECTORY}/`)) assetRequests.push(url.pathname);
+        return route.continue();
+      });
+      await selectRegion(page, scanned);
+      expect(assetRequests).toEqual([]); // Opening the PDF doesn't download the OCR runtime.
+      await page.getByTestId('ocr-region-run').click();
+      await expect(page.getByTestId('ocr-region-action-message')).toContainText(
+        scanned ? 'Region OCR completed.' : 'completed, but no text/table block was found',
+        { timeout: 25_000 },
+      );
+      if (scanned) {
+        await expect(page.getByTestId('ocr-region-result-preview')).toContainText(/ALPHA\s+VALVE\s+10\s+BAR/i);
+      }
+      await expect(page.getByTestId('ocr-region-action-error')).toHaveCount(0);
+      expect(assetRequests).toEqual(expect.arrayContaining([
+        expect.stringMatching(/\/worker\.min\.js$/),
+        expect.stringMatching(/\/core\/tesseract-core-.*\.wasm\.js$/),
+        expect.stringMatching(/\/lang\/eng\.traineddata\.gz$/),
+      ]));
+      expect(externalRequests.filter((url) => /tesseract|traineddata|naptha/i.test(url))).toEqual([]);
+    });
+}
+
+for (const mode of ['main', 'worker-ocr'] as const) {
+  test(`Document OCR (${mode}) loads selected languages lazily from the app origin`, async ({ page, baseURL }) => {
+    const origin = new URL(baseURL!).origin;
+    const models: string[] = [];
+    await page.context().route(/^https?:/, async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname.includes(`/${OCR_ASSET_DIRECTORY}/lang/`)) models.push(url.pathname.split('/').at(-1)!);
+      return route.continue();
+    });
+    await stubNativeFilePickers(page);
+    await page.goto('./');
+    await openOcrSource(page, true);
+    await page.getByTestId('ocr-pipeline-mode-select').selectOption(mode);
+    await page.getByTestId('ocr-lang-chip-deu').click();
+    expect(models).toEqual([]);
+    await page.getByTestId('run-ocr-button').click();
+    await expect(page.getByTestId('ocr-run-status')).toContainText('OCR complete.', { timeout: 25_000 });
+    expect([...new Set(models)].sort()).toEqual(['deu.traineddata.gz', 'eng.traineddata.gz']);
   });
 }

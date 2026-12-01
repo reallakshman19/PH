@@ -134,6 +134,14 @@ describe('a visible text row composed of multiple PDF text shows', () => {
     });
   });
 
+  it('refuses every fragment when a move would cross the active PDF clip', async () => {
+    const { doc, row } = await compositeDrawing();
+    const before = readPage(doc);
+    expect(() => applyNativeExistingTextMoveToDocument(doc, pdfLib, { span: row, dx: -42, dy: 0 }))
+      .toThrow(/clip boundary/);
+    expect(readPage(doc).streams).toEqual(before.streams);
+  });
+
   it('refuses to move any fragment when the row has an overlapping duplicate show', async () => {
     const { doc, row } = await compositeDrawing('duplicate');
     const before = readPage(doc);

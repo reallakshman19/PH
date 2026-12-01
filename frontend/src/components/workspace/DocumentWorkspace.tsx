@@ -3315,7 +3315,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     <div
       ref={pageRef}
       data-page={pageNumber}
-      className="relative bg-white dark:bg-slate-900 shadow-md mb-8 transition-all hover:ring-1 hover:ring-slate-300"
+      className="relative bg-white dark:bg-slate-900 shadow-md mb-8 transition-shadow hover:ring-1 hover:ring-slate-300"
       style={{ width: renderSize?.width || size.width, minHeight: renderSize?.height || size.height }}
       onClick={onActivate}
     >

@@ -1,3 +1,5 @@
+import { bindNativeSourceScan } from '@/core/pdf-annotations/nativeSourceScan';
+import type { NativeAnnotationReadResult } from '@/core/pdf-annotations/nativeAnnotationReader';
 import { useSessionStore } from '@/core/session/store';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { verifiedNativeWriteEvidence } from '@/core/annotations/nativeWriteEvidence';
@@ -22,25 +24,31 @@ export async function getVerifiedNativeAuthorization() {
   }
   const sourceAnnotations = state.annotations;
   const tombstones = state.nativeDeletionTombstones;
+  const snapshot = new Uint8Array(workingBytes);
+  const scan: { result?: NativeAnnotationReadResult } = {};
   const evidence = await verifiedNativeWriteEvidence({
     sourceRevision: session.documentKey,
-    baseBytes: workingBytes,
+    baseBytes: snapshot,
+    onNativeSourceRead: (result) => { scan.result = result; },
     annotations: sourceAnnotations,
     tombstones,
     journalStoreId: session.historyJournalStoreId,
   });
+  const authorization = {
+    sourceRevision: session.documentKey,
+    sourcePageIds: session.pageGraph?.pages.map((page) => page.pageId) ?? [],
+    tombstones,
+    ...evidence,
+  };
+  if (scan.result) await bindNativeSourceScan(authorization, snapshot, scan.result);
   if (
-    useSessionStore.getState().documentKey !== session.documentKey
+    useSessionStore.getState().workingBytes !== workingBytes
+    || useSessionStore.getState().documentKey !== session.documentKey
     || useAnnotationStore.getState().annotations !== sourceAnnotations
     || useAnnotationStore.getState().nativeDeletionTombstones !== tombstones
     || useAnnotationStore.getState().nativeIntegrity.status !== 'COMPLETE'
   ) {
     throw new Error('Native source or annotations changed during Save authorization.');
   }
-  return {
-    sourceRevision: session.documentKey,
-    sourcePageIds: session.pageGraph?.pages.map((page) => page.pageId) ?? [],
-    tombstones,
-    ...evidence,
-  };
+  return authorization;
 }

@@ -226,6 +226,95 @@ describe('pdfaExporter', () => {
     }
   });
 
+  it('appends only missing groups to existing layer orders and preserves hierarchy and visibility', async () => {
+    const source = await PDFDocument.create();
+    source.addPage();
+    const group = (name: string) => source.context.register(
+      source.context.obj({ Type: 'OCG', Name: PDFString.of(name) }),
+    );
+    const first = group('Visible');
+    const second = group('Hidden');
+    const third = group('Alternate');
+    const nested = source.context.register(source.context.obj([PDFString.of('Nested'), second]));
+    const config = source.context.register(source.context.obj({
+      Name: PDFString.of('Alternative'), Order: [first, second], OFF: [third],
+    }));
+    const noOrder = source.context.register(source.context.obj({ Name: PDFString.of('No order') }));
+    source.catalog.set(PDFName.of('OCProperties'), source.context.obj({
+      OCGs: [first, second, third],
+      D: { Order: [first, nested], OFF: [second, third], RBGroups: [[second, third]] },
+      Configs: [config, noOrder],
+    }));
+
+    const result = await exportPdfA({
+      pdfBytes: await source.save(), options: createDefaultPdfARemediationOptions(),
+    });
+    const output = await PDFDocument.load(result.bytes, { updateMetadata: false });
+    const props = output.catalog.lookup(PDFName.of('OCProperties'), PDFDict);
+    const defaults = props.lookup(PDFName.of('D'), PDFDict);
+    const configs = props.lookup(PDFName.of('Configs'), PDFArray);
+    const order = defaults.lookup(PDFName.of('Order'), PDFArray);
+    expect(order.asArray().map(String)).toEqual([first, nested, third].map(String));
+    expect(order.lookup(1, PDFArray).asArray().map(String)).toEqual([PDFString.of('Nested'), second].map(String));
+    expect(defaults.lookup(PDFName.of('OFF'), PDFArray).asArray().map(String)).toEqual([second, third].map(String));
+    expect(defaults.lookup(PDFName.of('RBGroups'), PDFArray).lookup(0, PDFArray).asArray().map(String))
+      .toEqual([second, third].map(String));
+    expect(configs.lookup(0, PDFDict).lookup(PDFName.of('Order'), PDFArray).asArray().map(String))
+      .toEqual([first, second, third].map(String));
+    expect(configs.lookup(1, PDFDict).has(PDFName.of('Order'))).toBe(false);
+  });
+
+  it('makes implicit CID identity explicit without replacing maps or changing font bytes', async () => {
+    const source = await PDFDocument.create();
+    source.addPage();
+    // Font dictionary fixtures exercise metadata without making rendered glyph claims.
+    const program = source.context.register(source.context.flateStream(Uint8Array.from([1, 2, 3])));
+    const hint = source.context.register(source.context.flateStream(Uint8Array.from([1])));
+    const explicit = source.context.register(source.context.flateStream(Uint8Array.from([0, 0, 0, 1])));
+    const descriptor = () => source.context.register(source.context.obj({
+      Type: 'FontDescriptor', FontFile2: program, CIDSet: hint,
+    }));
+    const implicitDesc = descriptor();
+    const explicitDesc = descriptor();
+    const unembeddedDesc = source.context.register(source.context.obj({ Type: 'FontDescriptor' }));
+    const cid = (descriptorRef: typeof implicitDesc, map?: typeof explicit) => source.context.register(
+      source.context.obj({
+        Type: 'Font', Subtype: 'CIDFontType2', FontDescriptor: descriptorRef,
+        ...(map ? { CIDToGIDMap: map } : {}),
+      }),
+    );
+    const implicitCid = cid(implicitDesc);
+    const mappedCid = cid(explicitDesc, explicit);
+    const unembeddedCid = cid(unembeddedDesc);
+    const composite = source.context.register(source.context.obj({
+      Type: 'Font', Subtype: 'Type0',
+      DescendantFonts: [{ Type: 'Font', Subtype: 'CIDFontType2', FontDescriptor: implicitDesc }],
+    }));
+    const input = await source.save();
+    for (const target of ['PDFA_1B', 'PDFA_2B', 'PDFA_3B'] as const) {
+      const result = await exportPdfA({
+        pdfBytes: input, options: createDefaultPdfARemediationOptions(target),
+      });
+      const output = await PDFDocument.load(result.bytes, { updateMetadata: false });
+      const implicit = output.context.lookup(implicitCid, PDFDict);
+      const mapped = output.context.lookup(mappedCid, PDFDict);
+      const unembedded = output.context.lookup(unembeddedCid, PDFDict);
+      const map = PDFName.of('CIDToGIDMap');
+      const inline = output.context.lookup(composite, PDFDict)
+        .lookup(PDFName.of('DescendantFonts'), PDFArray).lookup(0, PDFDict);
+      expect(implicit.get(map)?.toString()).toBe(target === 'PDFA_1B' ? undefined : '/Identity');
+      expect(inline.get(map)?.toString()).toBe(target === 'PDFA_1B' ? undefined : '/Identity');
+      expect(mapped.get(map)?.toString()).toBe(explicit.toString());
+      expect(unembedded.has(map)).toBe(false);
+      for (const ref of [implicitDesc, explicitDesc]) {
+        const font = output.context.lookup(ref, PDFDict);
+        expect(font.has(PDFName.of('CIDSet'))).toBe(target === 'PDFA_1B');
+        const stream = font.lookup(PDFName.of('FontFile2'), PDFStream) as PDFRawStream;
+        expect([...decodePDFRawStream(stream).decode()]).toEqual([1, 2, 3]);
+      }
+    }
+  });
+
   it('registers Catalog /AF & /AFRelationship attachments for PDF/A-3b', async () => {
     const srcBytes = await buildSamplePdf(true);
     const options = createDefaultPdfARemediationOptions(

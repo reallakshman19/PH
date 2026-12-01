@@ -443,6 +443,7 @@ export async function runFinalOcrIntegrationJob(
             documentFingerprint: input.documentFingerprint,
             engineId: input.engineId,
             requestedProfileId: input.requestedProfileId,
+            languageHints: input.policy.languageHints,
             forceOcr: input.forceOcr,
             mode: batchPlan.resolvedMode.effectiveMode,
             explicitPages: pageInputs,
