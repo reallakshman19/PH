@@ -135,21 +135,21 @@
 }
 
 .writer-v2-editor-h4 {
-  font-size: 1em;
+  font-size: var(--writer-heading-h4-size, 1em);
   font-weight: 600;
   margin: 0 0 4px 0;
   color: inherit;
 }
 
 .writer-v2-editor-h5 {
-  font-size: 0.95em;
+  font-size: var(--writer-heading-h5-size, 0.95em);
   font-weight: 600;
   margin: 0 0 3px 0;
   color: inherit;
 }
 
 .writer-v2-editor-h6 {
-  font-size: 0.875em;
+  font-size: var(--writer-heading-h6-size, 0.875em);
   font-weight: 600;
   margin: 0 0 3px 0;
   color: #475569;
@@ -244,4 +244,14 @@
 .writer-v2-editor-table-cell .writer-v2-editor-paragraph,
 .writer-v2-editor-table-cell-header .writer-v2-editor-paragraph {
   margin: 0;
+}
+
+/* Match Edit's text-node whitespace handling in the viewport preview. */
+[data-writer-v2-display-content] :is(.writer-v2-editor-paragraph, .writer-v2-editor-h1, .writer-v2-editor-h2, .writer-v2-editor-h3, .writer-v2-editor-h4, .writer-v2-editor-h5, .writer-v2-editor-h6) {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+[data-writer-v2-inline-editor] :is(.writer-v2-editor-paragraph, .writer-v2-editor-h1, .writer-v2-editor-h2, .writer-v2-editor-h3, .writer-v2-editor-h4, .writer-v2-editor-h5, .writer-v2-editor-h6) {
+  overflow-wrap: break-word;
 }

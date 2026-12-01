@@ -1,11 +1,14 @@
+import type { WriterParagraphTypography } from '../richTextRenderer';
 import type { WriterElementKind } from '../../types';
 
 export type PortableTextAlignment = 'left' | 'center' | 'right' | 'justify';
-export type PortableHeadingTag = 'h1' | 'h2' | 'h3';
+export type PortableHeadingTag = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
 export type PortableListType = 'bullet' | 'number' | 'check';
 
 export interface PortableTextStyle {
   bold?: boolean;
+  explicitWeight?: boolean;
+  smallCaps?: boolean;
   italic?: boolean;
   underline?: boolean;
   strikethrough?: boolean;
@@ -30,6 +33,7 @@ export interface PortableBlockSource {
 
 export interface PortableParagraphBlock extends PortableBlockSource {
   type: 'paragraph';
+  typography?: WriterParagraphTypography;
   alignment?: PortableTextAlignment;
   indent?: number;
   children: PortableInlineText[];
@@ -37,6 +41,7 @@ export interface PortableParagraphBlock extends PortableBlockSource {
 
 export interface PortableHeadingBlock extends PortableBlockSource {
   type: 'heading';
+  typography?: WriterParagraphTypography;
   tag: PortableHeadingTag;
   alignment?: PortableTextAlignment;
   children: PortableInlineText[];

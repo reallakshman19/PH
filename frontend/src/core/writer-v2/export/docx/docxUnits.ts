@@ -20,6 +20,12 @@ export function cssColorToDocxHex(color: string | undefined): string | undefined
 
   const trimmed = color.trim();
 
+  const named = new Map([
+    ['black', '000000'], ['white', 'FFFFFF'], ['yellow', 'FFFF00'],
+    ['blue', '0000FF'], ['red', 'FF0000'], ['green', '008000'],
+  ]).get(trimmed.toLowerCase());
+  if (named) return named;
+
   if (/^#[0-9a-f]{6}$/i.test(trimmed)) {
     return trimmed.slice(1).toUpperCase();
   }

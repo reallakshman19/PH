@@ -1,3 +1,4 @@
+import { normalizeWriterRunningHeader, WRITER_HEADER_MIN_TOP_MARGIN } from './writerRunningHeader';
 import type {
   WriterDocumentMetaV2,
   WriterPagePreset,
@@ -53,7 +54,9 @@ export function normalizeWriterPageSetup(
   const width = clampFinite(setup.width, 144, 2400);
   const height = clampFinite(setup.height, 144, 2400);
 
-  const marginTop = clampFinite(setup.marginTop, 0, height / 2 - 1);
+  const runningHeader = normalizeWriterRunningHeader(setup.runningHeader);
+  const minimumTopMargin = runningHeader ? WRITER_HEADER_MIN_TOP_MARGIN : 0;
+  const marginTop = clampFinite(setup.marginTop, minimumTopMargin, height / 2 - 1);
   const marginBottom = clampFinite(setup.marginBottom, 0, height / 2 - 1);
   const marginLeft = clampFinite(setup.marginLeft, 0, width / 2 - 1);
   const marginRight = clampFinite(setup.marginRight, 0, width / 2 - 1);
@@ -67,8 +70,11 @@ export function normalizeWriterPageSetup(
     }
   }
 
+  const page = { ...setup };
+  delete page.runningHeader;
   return {
-    ...setup,
+    ...page,
+    ...(runningHeader ? { runningHeader } : {}),
     width,
     height,
     unit: 'pt',

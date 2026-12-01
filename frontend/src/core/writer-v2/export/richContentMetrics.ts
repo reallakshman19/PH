@@ -86,7 +86,7 @@ function estimateBlocksHeight(
 }
 
 function headingHeight(
-  tag: 'h1' | 'h2' | 'h3',
+  tag: Extract<PdfBlock, { type: 'heading' }>['tag'],
   fontSize: number,
 ): number {
   if (tag === 'h1') return Math.max(28, fontSize * 2.2);
@@ -99,6 +99,12 @@ function paragraphHeight(
   options: RichContentMetricsOptions,
 ): number {
   const text = block.children.map((child) => child.text).join('');
+  if (block.typography) {
+    const { before = 0, after = 4, firstLine = 0, left = 0, right = 0, line, linePoints } = block.typography;
+    const fontSize = Math.max(options.fontSize, ...block.children.map(run => run.style.fontSize ?? 0));
+    const lines = estimateLineCount(text, Math.max(1, options.availableWidth - left - right - Math.max(0, firstLine)), fontSize);
+    return before + lines * (linePoints ?? fontSize * (line ?? 1.45)) + after;
+  }
   const lineCount = estimateLineCount(text, options.availableWidth, options.fontSize);
 
   return Math.max(16, lineCount * options.fontSize * 1.45);

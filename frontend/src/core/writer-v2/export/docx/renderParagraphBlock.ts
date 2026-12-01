@@ -1,21 +1,17 @@
 import {
   AlignmentType,
+  LineRuleType,
   Paragraph,
 } from 'docx';
 import type { PortableParagraphBlock, PortableTextAlignment } from './types';
+import type { WriterParagraphTypography } from '../richTextRenderer';
+import { ptToTwip } from './docxUnits';
 import { renderInlineTextRuns } from './renderTextRuns';
 
 export function renderParagraphBlock(block: PortableParagraphBlock): Paragraph {
   return new Paragraph({
     alignment: toDocxAlignment(block.alignment),
-    indent: block.indent
-      ? {
-          left: block.indent * 360,
-        }
-      : undefined,
-    spacing: {
-      after: 120,
-    },
+    ...docxParagraphTypography(block.typography, { after: 120 }, block.indent),
     children: renderInlineTextRuns(block.children),
   });
 }
@@ -28,4 +24,24 @@ export function toDocxAlignment(
   if (alignment === 'justify') return AlignmentType.JUSTIFIED;
   if (alignment === 'left') return AlignmentType.LEFT;
   return undefined;
+}
+
+export function docxParagraphTypography(typography: WriterParagraphTypography | undefined, fallback: { before?: number; after: number }, indent = 0) {
+  const t = typography ?? {} as Partial<WriterParagraphTypography>;
+  return {
+    indent: indent || t.left !== undefined || t.right !== undefined || t.firstLine !== undefined
+      ? {
+          left: indent * 360 + ptToTwip(t.left ?? 0),
+          right: t.right === undefined ? undefined : ptToTwip(t.right),
+          firstLine: t.firstLine !== undefined && t.firstLine >= 0 ? ptToTwip(t.firstLine) : undefined,
+          hanging: t.firstLine !== undefined && t.firstLine < 0 ? ptToTwip(-t.firstLine) : undefined,
+        }
+      : undefined,
+    spacing: {
+      before: t.before === undefined ? fallback.before : ptToTwip(t.before),
+      after: t.after === undefined ? fallback.after : ptToTwip(t.after),
+      line: t.linePoints !== undefined ? ptToTwip(t.linePoints) : t.line === undefined ? undefined : Math.round(240 * t.line),
+      lineRule: t.linePoints !== undefined ? LineRuleType.EXACT : t.line === undefined ? undefined : LineRuleType.AUTO,
+    },
+  };
 }

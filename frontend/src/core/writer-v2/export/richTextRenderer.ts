@@ -1,5 +1,11 @@
+import { readWriterLogicalLength, readWriterParagraphTypography, readSerializedBlockTypography } from '../editor/writerParagraphTypography';
+
+export type WriterParagraphTypography = ReturnType<typeof readWriterParagraphTypography>;
+
 export interface PdfTextStyle {
   bold?: boolean;
+  explicitWeight?: boolean;
+  smallCaps?: boolean;
   italic?: boolean;
   underline?: boolean;
   strikethrough?: boolean;
@@ -19,13 +25,15 @@ export interface PdfInlineText {
 export type PdfBlock =
   | {
       type: 'paragraph';
+      typography?: WriterParagraphTypography;
       alignment?: 'left' | 'center' | 'right' | 'justify';
       indent?: number;
       children: PdfInlineText[];
     }
   | {
       type: 'heading';
-      tag: 'h1' | 'h2' | 'h3';
+      typography?: WriterParagraphTypography;
+      tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
       alignment?: 'left' | 'center' | 'right' | 'justify';
       children: PdfInlineText[];
     }
@@ -61,7 +69,8 @@ interface LexicalJsonNode {
   text?: string;
   format?: number | string;
   style?: string;
-  tag?: 'h1' | 'h2' | 'h3';
+  $?: unknown;
+  tag?: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
   listType?: string;
   listStyleType?: string;
   value?: number;
@@ -101,11 +110,19 @@ function parseTextNode(node: LexicalJsonNode): PdfInlineText {
         style.backgroundColor = val;
       } else if (key === 'font-family') {
         style.fontFamily = val.replace(/['"]/g, '');
+      } else if (key === 'font-variant-caps') {
+        style.smallCaps = val === 'small-caps';
+      } else if (key === 'font-weight' && /^(normal|bold|[1-9]00)$/.test(val)) {
+        style.explicitWeight = true;
+        style.bold = val === 'bold' || Number(val) >= 600;
+      } else if (key === 'font-style') {
+        style.italic = /^(italic|oblique)$/.test(val);
+      } else if (key === 'text-decoration') {
+        style.underline = /\bunderline\b/.test(val);
+        style.strikethrough = /\bline-through\b/.test(val);
       } else if (key === 'font-size') {
-        const num = parseFloat(val);
-        if (!isNaN(num)) {
-          style.fontSize = num;
-        }
+        const size = readWriterLogicalLength(val, 1, 144);
+        if (size !== undefined) style.fontSize = size;
       }
     }
   }
@@ -162,16 +179,17 @@ function parseLexicalNode(node: LexicalJsonNode): PdfBlock[] {
   if (!node) return blocks;
 
   const type = node.type;
+  const layout = readSerializedBlockTypography(node);
 
   if (type === 'paragraph') {
     const alignment = typeof node.format === 'string' ? node.format as 'left' | 'center' | 'right' | 'justify' : undefined;
     blocks.push(...splitInlineParts(parseInlineParts(node.children ?? []), children => ({
-      type: 'paragraph', alignment, indent: node.indent || node.value || undefined, children,
+      type: 'paragraph', alignment, ...(layout ? { typography: readWriterParagraphTypography(layout) } : {}), indent: node.indent || node.value || undefined, children,
     })));
   } else if (type === 'heading') {
     const alignment = typeof node.format === 'string' ? node.format as 'left' | 'center' | 'right' | 'justify' : undefined;
     blocks.push(...splitInlineParts(parseInlineParts(node.children ?? []), children => ({
-      type: 'heading', tag: node.tag ?? 'h1', alignment, children,
+      type: 'heading', tag: node.tag && /^h[1-6]$/.test(node.tag) ? node.tag : 'h1', alignment, ...(layout ? { typography: readWriterParagraphTypography(layout) } : {}), children,
     })));
   } else if (type === 'list') {
     const isCheck = node.listStyleType === 'check' || node.listType === 'check';

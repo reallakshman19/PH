@@ -38,3 +38,29 @@ describe('sanitizeClipboardHtml', () => {
     expect(result).not.toContain('data:text/html');
   });
 });
+
+it('materializes supported Word class rules without mounting the stylesheet', () => {
+  const html = sanitizeClipboardHtml(`<style><!--
+    .MsoHeading1 {color:black;font-variant:small-caps;text-decoration:none}
+    p.MsoHeading1 {font-size:12pt}
+    p.MsoNormal {margin: 0 8pt 12pt 6pt; line-height:150%; text-indent:9pt}
+    @media screen {.MsoHeading1 {background-color:lime}}
+    span.MsoMark {background-color:yellow}
+  --></style>
+    <p class="MsoHeading1">Scope</p>
+    <p class="MsoNormal" style="margin-bottom:10pt"><span class="MsoMark">Reference</span></p>`);
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const heading = doc.querySelector('h1')!;
+  expect(heading.textContent).toBe('Scope');
+  expect(heading.style.fontSize).toBe('12px');
+  expect(heading.style.color).toBe('black');
+  expect(heading.style.getPropertyValue('font-variant-caps')).toBe('small-caps');
+  expect(heading.style.backgroundColor).toBe('');
+  const para = doc.querySelector('p')!;
+  expect(para.style.marginLeft).toBe('6px');
+  expect(para.style.marginBottom).toBe('10px');
+  expect(para.style.textIndent).toBe('9px');
+  expect(para.style.lineHeight).toBe('1.5');
+  expect(doc.querySelector('span')?.style.backgroundColor).toBe('yellow');
+  expect(doc.querySelector('[class], style')).toBeNull();
+});

@@ -12,6 +12,7 @@ import { createWriterElementFromPlacement } from '@/core/writer-v2/writerPlaceme
 import { shouldWriterOverlayCapturePlacement } from '@/core/writer-v2/writerToolPolicy';
 import { useEditorStore } from '@/core/editor/store';
 import { WriterElementBox } from './WriterElementBox';
+import { normalizeWriterRunningHeader, writerHeaderBounds, WRITER_HEADER_TOP, WRITER_HEADER_FONT_SIZE, WRITER_HEADER_RULE_Y, WRITER_HEADER_RULE_COLOR, WRITER_HEADER_FONT_FAMILY } from '@/core/writer-v2/writerRunningHeader';
 import { WriterPageTemplateBackground } from './WriterPageTemplateBackground';
 
 export interface WriterBlankPageCanvasProps {
@@ -107,6 +108,9 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
     allowLegacyPlacement: true,
   });
   const canPlace = activeMode === 'write' && isPlacementTool;
+  const header = normalizeWriterRunningHeader(documentMeta.pageSetup.runningHeader);
+  const headerBounds = writerHeaderBounds(documentMeta.pageSetup);
+  const pageScale = layout.viewport.scale;
 
   return (
     <div
@@ -144,6 +148,24 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
         pageIndex={pageIndex}
         scale={scale}
       />
+
+      {header && (
+        <div
+          data-testid="writer-running-header"
+          title={header}
+          style={{
+            position: 'absolute', pointerEvents: 'none',
+            left: headerBounds.left * pageScale, width: headerBounds.width * pageScale,
+            top: WRITER_HEADER_TOP * pageScale, height: (WRITER_HEADER_RULE_Y - WRITER_HEADER_TOP) * pageScale,
+            borderBottom: `${0.75 * pageScale}px solid ${WRITER_HEADER_RULE_COLOR}`,
+            color: WRITER_HEADER_RULE_COLOR, fontFamily: WRITER_HEADER_FONT_FAMILY,
+            fontSize: WRITER_HEADER_FONT_SIZE * pageScale, lineHeight: 1.25,
+            whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+          }}
+        >
+          {header}
+        </div>
+      )}
 
       {showMarginGuides ? (
         <div

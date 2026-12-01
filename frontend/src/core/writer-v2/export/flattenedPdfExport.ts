@@ -1,3 +1,4 @@
+import { cssColorToDocxHex } from './docx/docxUnits';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { pickStandard14Font } from './fontFamilyResolver';
 import { WRITER_HEADING_SIZE } from '../editor/writerHeadingTypography';
@@ -492,6 +493,7 @@ interface StyledLine {
   words: StyledWord[];
   width: number;
   height: number;
+  softWrapped: boolean;
 }
 
 async function wrapStyledText(
@@ -499,78 +501,54 @@ async function wrapStyledText(
   children: PdfInlineText[],
   maxWidth: number,
   defaultFontSize: number,
+  firstWidth = maxWidth,
 ): Promise<StyledLine[]> {
-  const words: StyledWord[] = [];
+  const groups: Array<{ parts: StyledWord[]; kind: 'space' | 'word' | 'break' }> = [];
   for (const child of children) {
-    const text = child.text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ');
-    const style = child.style;
-    const href = child.href;
-    let currentWord = '';
-    for (let i = 0; i < text.length; i++) {
-      const char = text[i];
-      if (char === ' ' || char === '\t' || char === '\n') {
-        if (currentWord) {
-          words.push({ text: currentWord, style, isWhitespace: false, href });
-          currentWord = '';
-        }
-        words.push({ text: char, style, isWhitespace: true, href: char === ' ' ? href : undefined });
-      } else {
-        currentWord += char;
-      }
-    }
-    if (currentWord) {
-      words.push({ text: currentWord, style, isWhitespace: false, href });
+    for (const text of child.text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').match(/[ \n]|[^ \n]+/g) ?? []) {
+      const kind = text === '\n' ? 'break' : text === ' ' ? 'space' : 'word';
+      const part = { text, style: child.style, isWhitespace: kind === 'space', href: child.href };
+      const last = groups.at(-1);
+      // A style or highlight boundary inside a word is not a wrap opportunity.
+      if (kind === 'word' && last?.kind === 'word') last.parts.push(part);
+      else groups.push({ parts: [part], kind });
     }
   }
 
   const lines: StyledLine[] = [];
-  let currentLineWords: StyledWord[] = [];
-  let currentLineWidth = 0;
-  let currentLineHeight = defaultFontSize * 1.25;
-
-  for (const word of words) {
-    if (word.text === '\n') {
-      lines.push({ words: currentLineWords, width: currentLineWidth, height: currentLineHeight });
-      currentLineWords = [];
-      currentLineWidth = 0;
-      currentLineHeight = defaultFontSize * 1.25;
+  let lineWords: StyledWord[] = [];
+  let lineWidth = 0;
+  let height = defaultFontSize * 1.25;
+  const measure = async (part: StyledWord) => measureText(
+    await getFontForStyle(context, part.style), part.text, part.style.fontSize ?? defaultFontSize,
+  );
+  const flush = async (softWrapped: boolean) => {
+    if (softWrapped) {
+      while (lineWords.at(-1)?.isWhitespace) lineWidth -= await measure(lineWords.pop()!);
+    }
+    lines.push({ words: lineWords, width: lineWidth, height, softWrapped });
+    lineWords = [];
+    lineWidth = 0;
+    height = defaultFontSize * 1.25;
+  };
+  for (const group of groups) {
+    if (group.kind === 'break') {
+      await flush(false);
       continue;
     }
-    const font = await getFontForStyle(context, word.style);
-    const size = word.style.fontSize ?? defaultFontSize;
-    const wordWidth = measureText(font, word.text, size);
-    const wordHeight = size * 1.25;
-    if (wordWidth > maxWidth) throw new Error('Writer text run is wider than its box. Resize the box before PDF export.');
-
-    if (currentLineWidth + wordWidth > maxWidth && currentLineWords.length > 0) {
-      lines.push({
-        words: currentLineWords,
-        width: currentLineWidth,
-        height: currentLineHeight,
-      });
-      if (word.isWhitespace) {
-        currentLineWords = [];
-        currentLineWidth = 0;
-        currentLineHeight = defaultFontSize * 1.25;
-      } else {
-        currentLineWords = [word];
-        currentLineWidth = wordWidth;
-        currentLineHeight = wordHeight;
-      }
-    } else {
-      currentLineWords.push(word);
-      currentLineWidth += wordWidth;
-      currentLineHeight = Math.max(currentLineHeight, wordHeight);
+    let width = 0;
+    for (const part of group.parts) width += await measure(part);
+    const limit = () => lines.length === 0 ? firstWidth : maxWidth;
+    if (lineWords.length && lineWidth + width > limit()) {
+      await flush(true);
+      if (group.kind === 'space') continue;
     }
+    if (width > limit()) throw new Error('Writer text run is wider than its box. Resize the box before PDF export.');
+    lineWords.push(...group.parts);
+    lineWidth += width;
+    for (const part of group.parts) height = Math.max(height, (part.style.fontSize ?? defaultFontSize) * 1.25);
   }
-
-  if (currentLineWords.length > 0 || words.at(-1)?.text === '\n' || !words.length) {
-    lines.push({
-      words: currentLineWords,
-      width: currentLineWidth,
-      height: currentLineHeight,
-    });
-  }
+  if (lineWords.length || groups.at(-1)?.kind === 'break' || !lines.length) await flush(false);
 
   return lines;
 }
@@ -593,9 +571,8 @@ async function drawRichBlocks(
       const isHeading = block.type === 'heading';
       const headingSize = isHeading ? WRITER_HEADING_SIZE[block.tag] : defaultFontSize;
 
-      if (isHeading) {
-        y -= 4;
-      }
+      const typography = block.typography;
+      y -= typography?.before ?? (isHeading ? 4 : 0);
 
       const childrenWithHeadingOverrides = block.children.map((child) => {
         if (isHeading) {
@@ -603,7 +580,7 @@ async function drawRichBlocks(
             ...child,
             style: {
               ...child.style,
-              bold: true,
+              bold: child.style.explicitWeight ? child.style.bold : true,
               fontSize: child.style.fontSize ?? headingSize,
             },
           };
@@ -611,37 +588,39 @@ async function drawRichBlocks(
         return child;
       });
 
-      const indentWidth = block.type === 'paragraph' ? (block.indent ?? 0) * 12 : 0;
-      const lineWidth = Math.max(1, maxWidth - indentWidth);
+      const indentWidth = (block.type === 'paragraph' ? (block.indent ?? 0) * 12 : 0) + (typography?.left ?? 0);
+      const firstIndent = typography?.firstLine ?? 0;
+      const rightIndent = typography?.right ?? 0;
+      const lineWidth = Math.max(1, maxWidth - indentWidth - rightIndent);
       const lines = await wrapStyledText(
-        context,
-        childrenWithHeadingOverrides,
-        lineWidth,
-        headingSize,
+        context, childrenWithHeadingOverrides, lineWidth, headingSize, Math.max(1, lineWidth - firstIndent),
       );
 
-      for (const line of lines) {
+      for (const [index, line] of lines.entries()) {
+        const step = typography?.linePoints ?? (typography?.line === undefined
+          ? line.height + 2 : line.height / 1.25 * typography.line);
         const baselineY = y - line.height / 1.25;
-        if (y - line.height < rect.y + padding) {
+        if (y - Math.max(line.height, step) < rect.y + padding) {
           throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
         }
 
-        let startX = rect.x + padding;
-        if (block.type === 'paragraph' && block.indent) {
-          startX += block.indent * 12;
-        }
-
+        const inset = index === 0 ? firstIndent : 0;
+        const availableWidth = lineWidth - inset;
+        let startX = rect.x + padding + indentWidth + inset;
         if (block.alignment === 'right') {
-          startX = rect.x + rect.width - padding - line.width;
+          startX += availableWidth - line.width;
         } else if (block.alignment === 'center') {
-          startX = rect.x + padding + indentWidth + (lineWidth - line.width) / 2;
+          startX += (availableWidth - line.width) / 2;
         }
 
+        const spaces = block.alignment === 'justify' && line.softWrapped
+          ? line.words.filter(word => word.isWhitespace).length : 0;
+        const extraGap = spaces ? Math.max(0, availableWidth - line.width) / spaces : 0;
         let currentX = startX;
         for (const word of line.words) {
           const font = await getFontForStyle(context, word.style);
           const size = word.style.fontSize ?? headingSize;
-          const wordWidth = measureText(font, word.text, size);
+          const wordWidth = measureText(font, word.text, size) + (word.isWhitespace ? extraGap : 0);
 
           if (word.style.backgroundColor && word.style.backgroundColor !== 'transparent') {
             const bg = parseCssColor(word.style.backgroundColor, { r: 1, g: 1, b: 0 });
@@ -696,10 +675,10 @@ async function drawRichBlocks(
           currentX += wordWidth;
         }
 
-        y -= line.height + 2;
+        y -= step;
       }
 
-      y -= 4;
+      y -= typography?.after ?? 4;
     } else if (block.type === 'list') {
       for (const [index, item] of block.items.entries()) {
         if (y < rect.y + padding) throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
@@ -1063,27 +1042,13 @@ function parseCssColor(
 ): { r: number; g: number; b: number } {
   if (!value || value === 'transparent') return fallback;
 
-  const hex = value.trim();
-
-  if (/^#[0-9a-f]{6}$/i.test(hex)) {
+  const hex = cssColorToDocxHex(value);
+  if (hex) {
     return {
-      r: Number.parseInt(hex.slice(1, 3), 16) / 255,
-      g: Number.parseInt(hex.slice(3, 5), 16) / 255,
-      b: Number.parseInt(hex.slice(5, 7), 16) / 255,
+      r: Number.parseInt(hex.slice(0, 2), 16) / 255,
+      g: Number.parseInt(hex.slice(2, 4), 16) / 255,
+      b: Number.parseInt(hex.slice(4, 6), 16) / 255,
     };
-  }
-
-  const rgbMatch = hex.match(/^rgba?\(([^)]+)\)$/i);
-
-  if (rgbMatch) {
-    const [r, g, b] = rgbMatch[1]
-      .split(',')
-      .slice(0, 3)
-      .map((part) => Number.parseFloat(part.trim()) / 255);
-
-    if ([r, g, b].every((part) => Number.isFinite(part))) {
-      return { r, g, b };
-    }
   }
 
   return fallback;

@@ -1,11 +1,15 @@
 import {
   AlignmentType,
+  BorderStyle,
+  Header,
+  TextRun,
   Document,
   LevelFormat,
   Packer,
   Paragraph,
   Table,
 } from 'docx';
+import { normalizeWriterRunningHeader, WRITER_HEADER_TOP, WRITER_HEADER_FONT_SIZE, WRITER_HEADER_RULE_COLOR } from '../../writerRunningHeader';
 import type { WriterPageSetupV2 } from '../../types';
 import type { PortableExportBlock, WriterDocxExportDiagnostic } from './types';
 import {
@@ -80,6 +84,7 @@ export async function buildWriterDocxDocument(
     children.push(new Paragraph(''));
   }
 
+  const runningHeader = normalizeWriterRunningHeader(input.pageSetup?.runningHeader);
   const document = new Document({
     creator: 'PDF Hub Writer V2',
     title: input.title ?? 'Writer V2 DOCX Export',
@@ -180,6 +185,16 @@ export async function buildWriterDocxDocument(
         properties: {
           page: createDocxPageProperties(input.pageSetup),
         },
+        ...(runningHeader ? {
+          headers: { default: new Header({ children: [new Paragraph({
+            spacing: { before: 0, after: 0 },
+            border: { bottom: { style: BorderStyle.SINGLE, size: 6, space: 3, color: WRITER_HEADER_RULE_COLOR.slice(1) } },
+            children: [new TextRun({
+              text: runningHeader, font: 'Arial', size: ptToHalfPoints(WRITER_HEADER_FONT_SIZE),
+              color: WRITER_HEADER_RULE_COLOR.slice(1),
+            })],
+          })] }) },
+        } : {}),
         children,
       },
     ],
@@ -216,6 +231,7 @@ function createDocxPageProperties(pageSetup: WriterPageSetupV2 | undefined) {
       right: ptToTwip(pageSetup.marginRight),
       bottom: ptToTwip(pageSetup.marginBottom),
       left: ptToTwip(pageSetup.marginLeft),
+      ...(pageSetup.runningHeader ? { header: ptToTwip(WRITER_HEADER_TOP) } : {}),
     },
   };
 }

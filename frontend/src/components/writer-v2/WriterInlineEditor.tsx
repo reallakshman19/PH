@@ -7,6 +7,9 @@ import {
   $getSelection,
   $insertNodes,
   $isRangeSelection,
+  $isElementNode,
+  $getNodeByKey,
+  ParagraphNode,
   FORMAT_ELEMENT_COMMAND,
   FORMAT_TEXT_COMMAND,
   INDENT_CONTENT_COMMAND,
@@ -65,6 +68,8 @@ import { useSessionStore } from '@/core/session/store';
 import { WRITER_IMAGE_ADMISSION_LIMITS } from '@/core/admission/image/writerImageAdmission';
 import { useActiveEditorStore } from '@/core/writer-v2/activeEditorStore';
 import './writerEditorTheme.css';
+import { $getWriterBlockTypography } from '@/core/writer-v2/editor/writerBlockTypographyState';
+import { normalizedBlockTypography, WRITER_BLOCK_TYPOGRAPHY } from '@/core/writer-v2/editor/writerParagraphTypography';
 import { writerInlineStyleImport } from '@/core/writer-v2/clipboard/writerInlineStyleImport';
 
 export interface WriterInlineEditorProps {
@@ -284,6 +289,7 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
       <LexicalComposer key={composerKey} initialConfig={initialConfig}>
         <ActiveEditorRegisterPlugin onEditor={registerEditor} binding={binding} />
         <QueuedRichEditorCommandPlugin />
+        <WriterBlockTypographyPlugin />
 
         <OnChangePlugin
           onChange={(editorState) => {
@@ -348,6 +354,34 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
     </div>
   );
 };
+
+// Project the durable block typography stored in Lexical NodeState into
+// the editor DOM, alongside Lexical’s built-in format and indent.
+function WriterBlockTypographyPlugin(): null {
+  const [editor] = useLexicalComposerContext();
+  React.useEffect(() => {
+    const watch = (klass: typeof ParagraphNode | typeof HeadingNode) => editor.registerMutationListener(klass, mutations => {
+      editor.getEditorState().read(() => {
+        for (const [key, mutation] of mutations) {
+          if (mutation === 'destroyed') continue;
+          const node = $getNodeByKey(key);
+          const dom = editor.getElementByKey(key);
+          if (!$isElementNode(node) || !dom) continue;
+          const typography = normalizedBlockTypography($getWriterBlockTypography(node));
+          for (const property of WRITER_BLOCK_TYPOGRAPHY) {
+            const value = typography.get(property);
+            if (value !== undefined) dom.style.setProperty(property, value);
+            else if (dom.style.getPropertyValue(property)) dom.style.removeProperty(property);
+          }
+        }
+      });
+    });
+    const cleanParagraph = watch(ParagraphNode);
+    const cleanHeading = watch(HeadingNode);
+    return () => { cleanParagraph(); cleanHeading(); };
+  }, [editor]);
+  return null;
+}
 
 function ActiveEditorRegisterPlugin({
   onEditor, binding,

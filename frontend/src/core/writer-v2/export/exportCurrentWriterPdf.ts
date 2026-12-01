@@ -1,3 +1,4 @@
+import { normalizeWriterRunningHeader, writerHeaderBounds, WRITER_HEADER_TOP, WRITER_HEADER_FONT_SIZE, WRITER_HEADER_RULE_Y, WRITER_HEADER_RULE_COLOR } from '../writerRunningHeader';
 import { assertWriterOutputSnapshotCurrent, materializeWriterOutputSource, type WriterOutputSnapshot } from './writerOutputSnapshot';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {
@@ -41,7 +42,7 @@ export async function exportCurrentWriterPdf(
   const state = snapshot?.owner.writer ?? useWriterV2Store.getState();
   if (snapshot) assertWriterOutputSnapshotCurrent(snapshot);
   const source = snapshot ? await materializeWriterOutputSource(snapshot) : input.pdfBytes;
-  const sourcePdfBytes = source ?? await createBlankDocumentPdfBytes();
+  const sourcePdfBytes = source ?? await createBlankDocumentPdfBytes(state.documentMeta);
 
   const flattenInput: FlattenWriterExportInput = {
     pdfBytes: sourcePdfBytes,
@@ -89,6 +90,9 @@ export async function createBlankDocumentPdfBytes(
   const pageCount = Math.max(1, Math.floor(meta.pageCount));
   const background = await cssHexToPdfRgb(meta.pageSetup.backgroundColor ?? '#ffffff');
 
+  const runningHeader = normalizeWriterRunningHeader(meta.pageSetup.runningHeader);
+  const header = runningHeader ? await prepareRunningHeader(doc, meta.pageSetup, runningHeader) : null;
+
   for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
     const page = doc.addPage([meta.pageSetup.width, meta.pageSetup.height]);
 
@@ -107,9 +111,41 @@ export async function createBlankDocumentPdfBytes(
     if (template.kind !== 'blank') {
       await drawTemplateToPdfPage(page, meta.pageSetup, template);
     }
+
+    if (header) {
+      const { font, text, color, left, right } = header;
+      page.drawText(text, {
+        x: left, y: meta.pageSetup.height - WRITER_HEADER_TOP - WRITER_HEADER_FONT_SIZE,
+        size: WRITER_HEADER_FONT_SIZE, font, color,
+      });
+      page.drawLine({
+        start: { x: left, y: meta.pageSetup.height - WRITER_HEADER_RULE_Y },
+        end: { x: right, y: meta.pageSetup.height - WRITER_HEADER_RULE_Y },
+        thickness: 0.75, color,
+      });
+    }
   }
 
   return await doc.save();
+}
+
+async function prepareRunningHeader(doc: import('pdf-lib').PDFDocument, setup: WriterPageSetupV2, text: string) {
+  const [{ loadArchivalFontkit }, { loadArchivalFontAsset }] = await Promise.all([
+    import('@/core/pdfa/lazyFontkit'),
+    import('@/core/pdfa/assets/archivalFontBundle'),
+  ]);
+  doc.registerFontkit(await loadArchivalFontkit());
+  const font = await doc.embedFont(loadArchivalFontAsset('sansRegular'), { subset: true });
+  const characters = new Set(font.getCharacterSet());
+  if ([...text].some(character => !characters.has(character.codePointAt(0)!))) {
+    throw new Error('The running header has characters that the PDF header font cannot render. Update it in Page setup before exporting.');
+  }
+  const bounds = writerHeaderBounds(setup);
+  if (font.widthOfTextAtSize(text, WRITER_HEADER_FONT_SIZE) > bounds.width) {
+    throw new Error('The running header is too wide for this page. Shorten it or widen the page in Page setup before exporting.');
+  }
+  const color = await cssHexToPdfRgb(WRITER_HEADER_RULE_COLOR);
+  return { ...bounds, font, text, color: color! };
 }
 
 type PDFPageT = import('pdf-lib').PDFPage;

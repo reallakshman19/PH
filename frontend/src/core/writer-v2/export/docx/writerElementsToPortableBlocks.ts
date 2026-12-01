@@ -272,7 +272,7 @@ function applyElementDefaultTextStyle(
       children: block.children.map((child) => ({
         ...child,
         style: applyDefaultRunStyle(block.type === 'heading'
-          ? { ...child.style, bold: true, fontSize: child.style.fontSize ?? WRITER_HEADING_SIZE[block.tag] }
+          ? { ...child.style, bold: child.style.explicitWeight ? child.style.bold : true, fontSize: child.style.fontSize ?? WRITER_HEADING_SIZE[block.tag] }
           : child.style, element),
       })),
     };

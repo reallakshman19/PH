@@ -66,6 +66,7 @@ function renderTextRun(text: string, child: PortableInlineText): TextRun {
   return new TextRun({
     text,
     bold: style.bold,
+    smallCaps: style.smallCaps,
     italics: style.italic,
     strike: style.strikethrough,
     underline: style.underline

@@ -123,6 +123,8 @@ export interface WriterPageSetupV2 {
   marginBottom: number;
   marginLeft: number;
   backgroundColor?: string;
+  /** Optional plain-text ruled header, repeated on every Blank Writer page. */
+  runningHeader?: string;
   pageTemplate?: WriterPageTemplateOptions;
   pageTemplates?: Record<number, WriterPageTemplateOptions>;
 }

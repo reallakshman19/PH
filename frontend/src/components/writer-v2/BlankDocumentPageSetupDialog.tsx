@@ -4,6 +4,7 @@ import type {
   WriterPageSetupV2,
   WriterPageTemplateKind,
 } from '@/core/writer-v2/types';
+import { WRITER_HEADER_MAX_LENGTH, WRITER_HEADER_MIN_TOP_MARGIN } from '@/core/writer-v2/writerRunningHeader';
 import { createWriterPageSetup } from '@/core/writer-v2/writerDocumentMode';
 import {
   ALL_PAGE_TEMPLATE_KINDS,
@@ -24,6 +25,7 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
   onCancel,
   onApply,
 }) => {
+  const [runningHeader, setRunningHeader] = React.useState(pageSetup.runningHeader ?? '');
   const [preset, setPreset] = React.useState<WriterPagePreset>(pageSetup.preset);
   const [templateKind, setTemplateKind] = React.useState<WriterPageTemplateKind>(
     pageSetup.pageTemplate?.kind ?? 'blank',
@@ -45,6 +47,7 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
     // The dialog owns a local draft that must reset from committed page setup on every open.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPreset(pageSetup.preset);
+    setRunningHeader(pageSetup.runningHeader ?? '');
     setTemplateKind(pageSetup.pageTemplate?.kind ?? 'blank');
     setTemplateSpacing(pageSetup.pageTemplate?.spacing);
     setWidth(pageSetup.width);
@@ -87,7 +90,7 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
         }
       : { kind: 'blank' as const };
 
-    onApply(createWriterPageSetup(preset, {
+    const next = createWriterPageSetup(preset, {
       width,
       height,
       marginTop,
@@ -97,7 +100,9 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
       backgroundColor,
       pageTemplate,
       pageTemplates: pageSetup.pageTemplates,
-    }));
+      runningHeader,
+    });
+    onApply({ ...next, runningHeader: next.runningHeader });
   };
 
   return (
@@ -113,7 +118,7 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
         }
       }}
     >
-      <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-950">
+      <div className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-950">
         <div className="mb-4">
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">
             Page setup
@@ -224,6 +229,21 @@ export const BlankDocumentPageSetupDialog: React.FC<BlankDocumentPageSetupDialog
               value={backgroundColor}
               onChange={(event) => setBackgroundColor(event.currentTarget.value)}
             />
+          </label>
+
+          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+            Running header
+            <input
+              className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-900"
+              type="text"
+              maxLength={WRITER_HEADER_MAX_LENGTH}
+              value={runningHeader}
+              onChange={event => setRunningHeader(event.currentTarget.value)}
+              aria-describedby="writer-running-header-description"
+            />
+            <span className="mt-1 block text-slate-500 dark:text-slate-400" id="writer-running-header-description">
+              Optional text with a rule on every page. Uses at least {WRITER_HEADER_MIN_TOP_MARGIN} pt of top margin. Leave blank to remove it.
+            </span>
           </label>
 
           <div

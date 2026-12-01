@@ -124,3 +124,161 @@ test('Writer retains heading hierarchy, run styling and text across Edit, previe
   await expect(page.getByTestId('writer-blank-document-title')).toHaveText('Writer fidelity control');
   await expect(page.locator('[data-writer-v2-display-content]').getByRole('heading', { level: 1 })).toHaveCSS('font-size', '18px');
 });
+
+test('Word-style clipboard and running headers survive edit, exports and project reopen', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  await page.getByRole('button', { name: 'Blank Doc', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'New Blank Document' });
+  await dialog.getByLabel('Document name').fill('Word style control');
+  await dialog.getByRole('button', { name: 'Create Writer document' }).click();
+  await page.getByTestId('writer-blank-document-page-setup-button').click();
+  const setup = page.getByRole('dialog', { name: 'Blank document page setup' });
+  await setup.getByRole('textbox', { name: 'Running header' }).fill('Operations Handbook | Revision 3');
+  await setup.getByRole('button', { name: 'Apply' }).click();
+  await page.getByTestId('writer-blank-document-add-page-button').click();
+  await expect(page.getByTestId('writer-running-header')).toHaveCount(2);
+  for (const header of await page.getByTestId('writer-running-header').all()) {
+    await expect(header).toHaveText('Operations Handbook | Revision 3');
+    await expect(header).toHaveCSS('border-bottom-style', 'solid');
+  }
+  await page.getByRole('button', { name: 'Writer Box', exact: true }).click();
+  await page.getByTestId('writer-blank-page-canvas').first().click({ position: { x: 110, y: 135 } });
+  const box = page.locator('[data-writer-v2-element-id]').first();
+  const editor = page.getByLabel('Writer rich text inline editor');
+  if (!(await editor.isVisible())) await box.dblclick({ position: { x: 20, y: 15 } });
+  await expect(editor).toBeVisible();
+  await editor.press('Control+A');
+  await editor.press('Backspace');
+  await editor.evaluate(el => {
+    const data = new DataTransfer();
+    data.setData('text/html', `<html><head><style><!--
+      p.MsoHeading1 { color:#000000; font-family:Georgia; font-size:12pt; font-variant:small-caps; text-decoration:none; font-weight:normal; margin-bottom:8pt }
+      p.MsoNormal { margin:0 8pt 10pt 6pt; text-indent:9pt; line-height:150%; text-align:justify; font-size:11pt; font-family:Arial }
+    --></style></head><body><!--StartFragment-->
+      <p class="MsoHeading1"><span><span>Scope of work</span></span></p>
+      <p class="MsoNormal">Follow the <span style="background-color:yellow"><strong><span>reference</span></strong></span> before opening the service cover. Compare the current drawing and the issued revision. Record each finding in the daily log and mark any unresolved notes for the next review.</p>
+      <h4>Notes</h4>
+    <!--EndFragment--></body></html>`);
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  const sourceHeading = editor.getByRole('heading', { name: 'Scope of work' }).locator('[data-lexical-text]');
+  await expect(sourceHeading).toHaveCSS('font-size', '12px');
+  await expect(sourceHeading).toHaveCSS('font-variant-caps', 'small-caps');
+  await expect(sourceHeading).toHaveCSS('color', 'rgb(0, 0, 0)');
+  await expect(sourceHeading).toHaveCSS('text-decoration-line', 'none');
+  await expect(sourceHeading).toHaveCSS('font-weight', '400');
+  const editPara = editor.locator('p').filter({ hasText: 'Follow the' });
+  await expect(editPara).toHaveCSS('text-indent', '9px');
+  await expect(editPara).toHaveCSS('margin-bottom', '10px');
+  const editRows = await measureWordRows(editPara);
+  expect(editRows.length).toBeGreaterThan(3);
+  await page.keyboard.press('Control+Enter');
+  const preview = box.locator('[data-writer-v2-display-content]');
+  const previewPara = preview.locator('p').filter({ hasText: 'Follow the' });
+  await expect(previewPara).toHaveCSS('margin-bottom', '10px');
+  expect(await measureWordRows(previewPara)).toEqual(editRows);
+  await expect(preview.locator('span[style*="font-variant-caps"]')).toHaveCSS('font-variant-caps', 'small-caps');
+  await expect(preview.getByText('reference')).toHaveCSS('font-weight', '700');
+  const displayHighlight = preview.locator('span[style*="background-color"]').filter({ hasText: 'reference' });
+  await expect(displayHighlight).toHaveCSS('background-color', 'rgb(255, 255, 0)');
+
+  const bounds = (await box.boundingBox())!;
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height - 4;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 161, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(bounds.height + 80);
+
+  const docx = await downloadFrom(page, 'DOCX');
+  const zip = await JSZip.loadAsync(docx.bytes);
+  const body = await zip.file('word/document.xml')!.async('text');
+  const headerPath = Object.keys(zip.files).find(name => /^word\/header\d+\.xml$/.test(name));
+  expect(headerPath).toBeTruthy();
+  const header = await zip.file(headerPath!)!.async('text');
+  expect(header).toContain('Operations Handbook | Revision 3');
+  expect(header).toContain('<w:bottom');
+  expect(body).toContain('<w:headerReference w:type="default"');
+  expect(body).not.toContain('Operations Handbook');
+  expect(body).toContain('<w:smallCaps');
+  expect(body).toContain('<w:color w:val="000000"');
+  expect(body).toContain('w:after="200"');
+  expect(body).toContain('w:line="360"');
+  expect(body).toContain('w:firstLine="180"');
+  expect(body).toContain('w:val="Heading4"');
+  expect(body).toContain('w:fill="FFFF00"');
+
+  const output = await downloadFrom(page, 'Flatten');
+  const parsed = await getDocument({ data: Uint8Array.from(output.bytes) }).promise;
+  try {
+    expect(parsed.numPages).toBe(2);
+    for (const no of [1, 2]) {
+      const items = (await (await parsed.getPage(no)).getTextContent()).items.filter(item => 'str' in item);
+      const headerText = items.find(item => item.str.includes('Operations Handbook'));
+      expect(headerText?.transform[5]).toBeGreaterThan(800);
+      if (no === 2) continue;
+      expect(items.find(item => item.str === 'Notes')?.height).toBeCloseTo(13, 0);
+      const rows = new Map<number, { text: string; right: number; left: number }>();
+      const titleY = items.find(item => item.str === 'Scope of work')!.transform[5];
+      const notesY = items.find(item => item.str === 'Notes')!.transform[5];
+      for (const item of items) {
+        const py = item.transform[5];
+        if (py >= titleY || py <= notesY || !item.str.trim()) continue;
+        const previous = rows.get(py);
+        rows.set(py, {
+          text: (previous?.text ?? '') + item.str,
+          right: Math.max(previous?.right ?? 0, item.transform[4] + item.width),
+          left: Math.min(previous?.left ?? Infinity, item.transform[4]),
+        });
+      }
+      const lines = [...rows.values()];
+      expect(lines.length).toBeGreaterThan(3);
+      expect(lines.map(line => line.text).join(' ')).toContain('next review.');
+      for (const line of lines.slice(1, -1)) expect(line.right).toBeCloseTo(lines[0].right, 0);
+      expect(lines[0].left - lines[1].left).toBeCloseTo(9, 0);
+      expect(lines.at(-1)!.right).toBeLessThan(lines[0].right - 3);
+    }
+  } finally {
+    await parsed.destroy();
+  }
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const project = await downloadFrom(page, 'Save Writer Project');
+  await page.reload();
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  await page.getByLabel('Import editable Writer project or PDF').setInputFiles({
+    name: project.name, mimeType: 'application/zip', buffer: project.bytes,
+  });
+  await expect(page.getByTestId('writer-running-header')).toHaveCount(2);
+  await expect(page.getByTestId('writer-running-header').last()).toHaveText('Operations Handbook | Revision 3');
+  await expect(page.locator('span[style*="font-variant-caps"]').filter({ hasText: 'Scope of work' })).toHaveCSS('font-variant-caps', 'small-caps');
+  await page.locator('[data-writer-v2-element-id]').first().dblclick({ position: { x: 20, y: 15 } });
+  await expect(editor.locator('p').filter({ hasText: 'Follow the' })).toHaveCSS('margin-bottom', '10px');
+  await page.keyboard.press('Escape');
+  await page.getByTestId('writer-blank-document-page-setup-button').click();
+  await setup.getByRole('textbox', { name: 'Running header' }).clear();
+  await setup.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByTestId('writer-running-header')).toHaveCount(0);
+});
+
+async function measureWordRows(locator: import('@playwright/test').Locator) {
+  return locator.evaluate(el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const rows = new Map<number, string>();
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      for (const match of (node.textContent ?? '').matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, match.index);
+        range.setEnd(node, match.index + match[0].length);
+        const y = Math.round(range.getBoundingClientRect().top);
+        rows.set(y, `${rows.get(y) ?? ''} ${match[0]}`.trim());
+      }
+    }
+    return [...rows].sort(([a], [b]) => a - b).map(([, row]) => row);
+  });
+}

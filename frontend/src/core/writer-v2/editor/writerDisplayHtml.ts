@@ -1,3 +1,5 @@
+import { normalizedBlockTypography, readSerializedBlockTypography } from './writerParagraphTypography';
+
 /**
  * Derives a safe display-only HTML string from a Lexical editor state JSON.
  * This is used purely for rendering the element preview (not for editing).
@@ -36,6 +38,7 @@ interface LexicalNode {
   text?: string;
   format?: number | string;
   style?: string;
+  $?: unknown;
   children?: LexicalNode[];
   tag?: string;
   listType?: string;
@@ -108,7 +111,7 @@ function renderText(node: LexicalNode): string {
 
   if (format & FORMAT_CODE) html = `<code style="font-family:'Courier New',monospace">${html}</code>`;
   if (format & FORMAT_STRIKETHROUGH) html = `<s>${html}</s>`;
-  if (format & FORMAT_UNDERLINE) html = `<u>${html}</u>`;
+  if ((format & FORMAT_UNDERLINE) && !/(?:^|;)\s*text-decoration\s*:\s*none(?:\s*;|$)/i.test(node.style ?? '')) html = `<u>${html}</u>`;
   if (format & FORMAT_ITALIC) html = `<em>${html}</em>`;
   if (format & FORMAT_BOLD) html = `<strong>${html}</strong>`;
   if (format & FORMAT_SUBSCRIPT) html = `<sub>${html}</sub>`;
@@ -130,14 +133,9 @@ const TEXT_STYLE_PROPS = new Set([
   'letter-spacing',
   'text-transform',
   'text-decoration',
-]);
-
-const BLOCK_STYLE_PROPS = new Set([
-  'line-height',
-  'margin-top',
-  'margin-bottom',
-  'text-align',
-  'text-indent',
+  'font-variant-caps',
+  'font-weight',
+  'font-style',
 ]);
 
 /** Build a block element's style attribute: base defaults + safe node styles + indent. */
@@ -146,7 +144,7 @@ function blockStyle(node: LexicalNode, base: string): string {
   if (typeof node.format === 'string' && /^(left|center|right|justify|start|end)$/.test(node.format)) {
     parts.push(`text-align:${node.format}`);
   }
-  const nodeStyle = sanitizeStyle(node.style, BLOCK_STYLE_PROPS);
+  const nodeStyle = [...normalizedBlockTypography(readSerializedBlockTypography(node))].map(([key, value]) => `${key}:${value}`).join(';');
   if (nodeStyle) parts.push(nodeStyle);
   if (typeof node.indent === 'number' && node.indent > 0) {
     parts.push(`padding-left:${Math.min(node.indent, 10) * 20}px`);
