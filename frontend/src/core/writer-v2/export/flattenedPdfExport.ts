@@ -1,3 +1,4 @@
+import { resolveWriterTab, writerDecimalAnchor, type WriterTabLeader, type WriterTabStop } from '../editor/writerTabStops';
 import { PdfSmallCapsFonts, smallCapsParts } from './pdfSmallCaps';
 import { cssColorToDocxHex } from './docx/docxUnits';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -519,7 +520,17 @@ async function drawStyledRun(
   size: number,
   color: import('pdf-lib').Color,
 ): Promise<void> {
-  if (context.measuring || part.tabAdvance !== undefined) return;
+  if (context.measuring) return;
+  if (part.tabAdvance !== undefined) {
+    if (part.tabLeader && part.tabLeader !== 'none' && part.tabAdvance > 0.5) {
+      const leaderY = y + (part.tabLeader === 'middleDot' ? size * .23 : -.75);
+      context.page.drawLine({
+        start: { x, y: leaderY }, end: { x: x + part.tabAdvance, y: leaderY }, color, thickness: .65,
+        dashArray: part.tabLeader === 'hyphen' ? [3, 2] : part.tabLeader === 'underscore' ? undefined : [.8, 2.2],
+      });
+    }
+    return;
+  }
   const spacing = part.style.letterSpacing ?? 0;
   const draw = (visible: string, x: number, atSize: number) => {
     if (spacing) context.smallCapsFonts.drawTrackedText(context.page, font, visible, x, y, atSize, color, spacing);
@@ -542,6 +553,7 @@ interface StyledWord {
   style: PdfTextStyle;
   isWhitespace: boolean;
   tabAdvance?: number;
+  tabLeader?: WriterTabLeader;
   href?: string;
 }
 
@@ -559,6 +571,8 @@ async function wrapStyledText(
   defaultFontSize: number,
   firstWidth = maxWidth,
   tabInterval = 36,
+  tabStops?: WriterTabStop[],
+  blockInset = 0,
 ): Promise<StyledLine[]> {
   const groups: Array<{ parts: StyledWord[]; kind: 'space' | 'word' | 'break' | 'tab' }> = [];
   for (const child of children) {
@@ -588,19 +602,38 @@ async function wrapStyledText(
     lineWidth = 0;
     height = defaultFontSize * 1.25;
   };
-  for (const group of groups) {
+  for (const [index, group] of groups.entries()) {
     if (group.kind === 'break') {
       await flush(false);
       continue;
     }
     if (group.kind === 'tab') {
-      // Align to the next left stop measured from the paragraph's block edge.
       const firstIndent = lines.length === 0 ? maxWidth - firstWidth : 0;
-      const at = lineWidth + firstIndent;
-      const advance = (Math.floor(at / tabInterval) + 1) * tabInterval - at;
       const limit = lines.length === 0 ? firstWidth : maxWidth;
-      if (lineWidth + advance <= limit) {
-        lineWords.push({ ...group.parts[0], tabAdvance: advance });
+      const at = lineWidth + firstIndent;
+      let advance: number;
+      let leader: WriterTabLeader = 'none';
+      if (tabStops) {
+        const field: StyledWord[] = [];
+        for (let k = index + 1; k < groups.length && groups[k].kind !== 'tab' && groups[k].kind !== 'break'; k++) {
+          field.push(...groups[k].parts);
+        }
+        let offset = writerDecimalAnchor(field.map(p => p.text).join(''));
+        let width = 0;
+        let decimal = 0;
+        for (const part of field) {
+          const full = await measure(part);
+          width += full;
+          if (offset >= part.text.length) decimal += full;
+          else if (offset > 0) decimal += await measure({ ...part, text: part.text.slice(0, offset) });
+          offset -= part.text.length;
+        }
+        ({ advance, leader } = resolveWriterTab(tabStops, at + blockInset, blockInset + maxWidth, { width, decimal }));
+      } else {
+        advance = (Math.floor(at / tabInterval) + 1) * tabInterval - at;
+      }
+      if (lineWidth + advance <= limit + .025) {
+        lineWords.push({ ...group.parts[0], tabAdvance: advance, tabLeader: leader });
         lineWidth += advance;
       } else if (lineWords.length) await flush(true);
       continue;
@@ -662,7 +695,8 @@ async function drawRichBlocks(
       const rightIndent = typography?.right ?? 0;
       const lineWidth = Math.max(1, maxWidth - indentWidth - rightIndent);
       const lines = await wrapStyledText(
-        context, childrenWithHeadingOverrides, lineWidth, headingSize, Math.max(1, lineWidth - firstIndent), typography?.tabInterval,
+        context, childrenWithHeadingOverrides, lineWidth, headingSize, Math.max(1, lineWidth - firstIndent),
+        typography?.tabInterval, typography?.tabStops, indentWidth,
       );
 
       for (const [index, line] of lines.entries()) {
@@ -676,15 +710,26 @@ async function drawRichBlocks(
         const inset = index === 0 ? firstIndent : 0;
         const availableWidth = lineWidth - inset;
         let startX = rect.x + padding + indentWidth + inset;
-        if (block.alignment === 'right') {
+        const positionalTabs = typography?.tabStops && line.words.some(word => word.tabAdvance !== undefined);
+        if (!positionalTabs && block.alignment === 'right') {
           startX += availableWidth - line.width;
-        } else if (block.alignment === 'center') {
+        } else if (!positionalTabs && block.alignment === 'center') {
           startX += (availableWidth - line.width) / 2;
         }
 
         const spaces = block.alignment === 'justify' && line.softWrapped && !line.words.some(word => word.tabAdvance !== undefined)
           ? line.words.filter(word => word.isWhitespace).length : 0;
         const extraGap = spaces ? Math.max(0, availableWidth - line.width) / spaces : 0;
+        if (!context.measuring) {
+          for (const stop of typography?.tabStops ?? []) {
+            if (stop.alignment !== 'bar' || stop.position < indentWidth || stop.position > indentWidth + lineWidth) continue;
+            const x = rect.x + padding + stop.position;
+            context.page.drawLine({
+              start: { x, y }, end: { x, y: y - step }, thickness: .6,
+              color: rgb(.07, .09, .15),
+            });
+          }
+        }
         let currentX = startX;
         for (const word of line.words) {
           const font = await getFontForStyle(context, word.style);

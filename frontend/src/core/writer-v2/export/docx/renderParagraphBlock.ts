@@ -32,7 +32,13 @@ export function docxParagraphTypography(typography: WriterParagraphTypography | 
   const left = indent * 360 + ptToTwip(t.left ?? 0);
   const first = (t.firstLine ?? 0) < 0 && left > 0 ? 0 : 1;
   return {
-    ...(t.tabInterval === undefined ? {} : {
+    ...(t.tabStops ? {
+      tabStops: t.tabStops.map(({ position, alignment, leader }) => ({
+        type: alignment,
+        position: Math.round(position * 20),
+        leader: leader === 'none' ? undefined : leader,
+      })),
+    } : t.tabInterval === undefined ? {} : {
       tabStops: Array.from({ length: 16 }, (_, index) => ({
         type: TabStopType.LEFT,
         position: left + ptToTwip(t.tabInterval! * (index + first)),

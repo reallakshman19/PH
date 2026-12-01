@@ -1,4 +1,5 @@
 import React from 'react';
+import { observeWriterTabStops } from '@/core/writer-v2/editor/projectWriterTabStops';
 import type { WriterElementV2, WriterPageViewport } from '@/core/writer-v2/types';
 import { writerDisplayHtml } from '@/core/writer-v2/editor/writerDisplayHtml';
 import { WRITER_HEADING_SIZE } from '@/core/writer-v2/editor/writerHeadingTypography';
@@ -40,6 +41,13 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
   onSave,
   onCancel,
 }) => {
+  const tabRoot = React.useRef<HTMLDivElement>(null);
+  const isTabContent = isEditing || element.editorStateJson?.includes('--writer-tab-stops');
+  React.useEffect(() => {
+    const root = tabRoot.current;
+    return root && isTabContent ? observeWriterTabStops(root) : undefined;
+  }, [isTabContent]);
+
   const imageAsset = useWriterV2Store((state) =>
     element.imageAssetId
       ? state.assetRecords.find((asset) => asset.id === element.imageAssetId)
@@ -50,6 +58,7 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
 
   return (
     <div
+      ref={tabRoot}
       data-writer-v2-element-id={element.id}
       aria-label={`Writer element ${element.id}`}
       onClick={onClick}

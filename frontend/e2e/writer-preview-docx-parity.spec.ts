@@ -336,10 +336,10 @@ test('Word tab markers remain editable and Box can fit the section to page width
     return -1;
   });
   const paragraph = editor.locator('p').filter({ hasText: 'Numbered objective' });
-  await expect(paragraph).toHaveCSS('tab-size', '40px');
+  await expect(paragraph.locator('.writer-v2-editor-tab')).toHaveCSS('display', 'inline-block');
   expect(await paragraph.evaluate(el => el.textContent)).toContain('1.2\tNumbered objective');
   const editPosition = await pos(paragraph);
-  expect(editPosition).toBeGreaterThan(30);
+  expect(editPosition).toBeCloseTo(40, 0);
   await editor.press('Control+Enter');
   const initialWidth = (await box.boundingBox())!.width;
   await page.getByRole('button', { name: 'Writer box style', exact: true }).click();
@@ -362,4 +362,116 @@ test('Word tab markers remain editable and Box can fit the section to page width
   } finally {
     await parsed.destroy();
   }
+});
+
+test('Writer preserves a paragraph tab list through re-edit, project reopen, DOCX and direct PDF', async ({ page }) => {
+  test.setTimeout(65_000);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  await page.getByRole('button', { name: 'Blank Doc', exact: true }).click();
+  await page.getByLabel('Document name').fill('Paragraph tab benchmark');
+  await page.getByRole('button', { name: 'Create Writer document' }).click();
+  await page.getByRole('button', { name: 'Writer Box', exact: true }).click();
+  await page.getByTestId('writer-blank-page-canvas').first().click({ position: { x: 115, y: 135 } });
+  const box = page.locator('[data-writer-v2-element-id]').first();
+  const editor = page.getByLabel('Writer rich text inline editor');
+  if (!(await editor.isVisible())) await box.dblclick({ position: { x: 20, y: 15 } });
+  await editor.press('Control+A');
+  await editor.press('Backspace');
+  const tab = '<span style="mso-tab-count:1">&nbsp;</span>';
+  await editor.evaluate((el, html) => {
+    const data = new DataTransfer();
+    data.setData('text/html', html);
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, [
+    `<p style="font-family:Arial;font-size:11pt;tab-stops:left 40pt left 98pt">1.2${tab}<strong>First</strong>${tab}<strong>Second</strong></p>`,
+    `<p style="font-family:Arial;font-size:11pt;tab-stops:clear 36pt right dotted 318pt bar 340pt">2.1${tab}<strong>Right edge</strong></p>`,
+    `<p style="font-family:Arial;font-size:11pt;tab-stops:center 125pt decimal 244pt">3.1${tab}<strong>Centered</strong>${tab}<strong>12.50</strong></p>`,
+  ].join(''));
+  await expect(editor.locator('.writer-v2-editor-tab')).toHaveCount(5);
+  await editor.press('Control+Enter');
+  await page.getByRole('button', { name: 'Writer box style', exact: true }).click();
+  await page.getByRole('button', { name: 'Fit to page width' }).click();
+  await expect.poll(async () => (await box.boundingBox())!.width).toBeGreaterThan(440);
+  await page.getByRole('button', { name: 'Writer box style', exact: true }).click();
+  const preview = box.locator('[data-writer-v2-display-content]');
+
+  const positions = (root: import('@playwright/test').Locator) => root.evaluate(el => {
+    const result: Record<string, number> = {};
+    for (const p of el.querySelectorAll('p')) {
+      const left = p.getBoundingClientRect().left;
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const text = node.textContent ?? '';
+        if (!['First', 'Second', 'Right edge', 'Right edge updated', 'Centered', '12.50'].includes(text)) continue;
+        const r = document.createRange();
+        r.selectNodeContents(node);
+        const box = r.getBoundingClientRect();
+        let anchor = box.left;
+        if (text.startsWith('Right edge')) anchor = box.right;
+        if (text === 'Centered') anchor = (box.left + box.right) / 2;
+        if (text === '12.50') {
+          r.setStart(node, 2); r.setEnd(node, 2);
+          anchor = r.getBoundingClientRect().left;
+        }
+        result[text.startsWith('Right edge') ? 'Right edge' : text] = Math.round(anchor - left);
+      }
+    }
+    return result;
+  });
+  const expected = { First: 40, Second: 98, 'Right edge': 318, Centered: 125, '12.50': 244 };
+  await expect.poll(() => positions(preview)).toEqual(expected);
+  await expect(preview.locator('[data-writer-tab-leader="dot"]')).toHaveCount(1);
+  await expect(preview.locator('[data-writer-tab-bars]')).toHaveCount(1);
+  await box.dblclick({ position: { x: 14, y: 14 } });
+  await expect.poll(() => positions(editor)).toEqual(expected);
+  await editor.getByText('Right edge', { exact: true }).click();
+  await editor.press('End');
+  await page.keyboard.type(' updated');
+  await expect(editor.getByText('Right edge updated', { exact: true })).toBeVisible();
+  await expect.poll(() => positions(editor)).toEqual(expected);
+  await editor.press('Control+Enter');
+
+  const docx = await downloadFrom(page, 'DOCX');
+  const xml = await (await JSZip.loadAsync(docx.bytes)).file('word/document.xml')!.async('text');
+  expect(xml.match(/<w:tab\/>/g)).toHaveLength(5);
+  for (const [key, x] of [['left', 800], ['left', 1960], ['clear', 720], ['right', 6360], ['bar', 6800], ['center', 2500], ['decimal', 4880]]) {
+    expect(xml).toMatch(new RegExp(`<w:tab(?=[^>]*w:val="${key}")(?=[^>]*w:pos="${x}")`));
+  }
+  expect(xml).toContain('w:leader="dot"');
+
+  const pdf = await downloadFrom(page, 'Flatten');
+  const parsed = await getDocument({ data: Uint8Array.from(pdf.bytes) }).promise;
+  try {
+    const sheet = await parsed.getPage(1);
+    const items = (await sheet.getTextContent()).items.filter(item => 'str' in item);
+    const number = items.find(item => item.str === '1.2')!;
+    const point = number.transform[4];
+    const first = items.find(item => item.str === 'First')!;
+    const second = items.find(item => item.str === 'Second')!;
+    const right = items.find(item => item.str === 'Right edge updated')!;
+    const centered = items.find(item => item.str === 'Centered')!;
+    expect(first.transform[4] - point).toBeCloseTo(40, 0);
+    expect(second.transform[4] - point).toBeCloseTo(98, 0);
+    expect(right.transform[4] + right.width - point).toBeCloseTo(318, 0);
+    expect(centered.transform[4] + centered.width / 2 - point).toBeCloseTo(125, 0);
+    const operators = await sheet.getOperatorList();
+    expect(operators.argsArray.some((args, index) => operators.fnArray[index] === OPS.setDash
+      && (args?.[0]?.length ?? 0) > 0)).toBe(true);
+    const decimal = items.find(item => item.str === '12.50')!;
+    // 11 pt Helvetica-Bold tabular digits: two 556/1000-em characters.
+    expect(decimal.transform[4] + 2 * 11 * .556 - point).toBeCloseTo(244, 0);
+  } finally { await parsed.destroy(); }
+
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const project = await downloadFrom(page, 'Save Writer Project');
+  await page.reload();
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  await page.getByLabel('Import editable Writer project or PDF').setInputFiles({
+    name: project.name, mimeType: 'application/zip', buffer: project.bytes,
+  });
+  await expect.poll(() => positions(preview)).toEqual(expected);
 });

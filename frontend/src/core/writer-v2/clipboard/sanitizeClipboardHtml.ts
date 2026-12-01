@@ -1,5 +1,5 @@
-import { WRITER_BLOCK_TYPOGRAPHY, normalizedBlockTypography, readWriterLogicalLength } from '../editor/writerParagraphTypography';
-import { readWriterCss } from '../editor/writerParagraphTypography';
+import { WRITER_BLOCK_TYPOGRAPHY, normalizedBlockTypography, readWriterCss, readWriterLogicalLength, readWriterTabStopDeclaration } from '../editor/writerParagraphTypography';
+import { serializeWriterTabStops, WRITER_TAB_STOPS_PROPERTY } from '../editor/writerTabStops';
 import { inlineWordClassStyles } from './wordClipboardStyles';
 
 const BLOCKED_TAGS = new Set([
@@ -125,7 +125,7 @@ function sanitizeStyle(style: string, doc: Document): string {
         'font-variant',
         'font-variant-caps',
         'margin',
-        ...WRITER_BLOCK_TYPOGRAPHY,
+        ...WRITER_BLOCK_TYPOGRAPHY.filter(property => property !== WRITER_TAB_STOPS_PROPERTY),
         'vertical-align',
         'border',
         'border-collapse',
@@ -136,11 +136,10 @@ function sanitizeStyle(style: string, doc: Document): string {
     }
   }
 
-  // Word's leading left tab is expressible as CSS's repeating length interval.
-  // Do not mistake center/right/decimal/clear stops for ordinary left stops.
-  const wordStop = /^(?:left\s+)?([^\s;]+)$/i.exec(readWriterCss(style).get('tab-stops') ?? '')?.[1];
-  const interval = readWriterLogicalLength(wordStop, 4, 144);
-  if (interval !== undefined && !declarations.getPropertyValue('tab-size')) declarations.setProperty('tab-size', `${interval}px`);
+  // Never trust an application-private custom property on external clipboard HTML.
+  const properties = readWriterCss(style);
+  const stops = readWriterTabStopDeclaration(properties.get('tab-stops') ?? properties.get('mso-tab-stops'));
+  if (stops) declarations.setProperty(WRITER_TAB_STOPS_PROPERTY, serializeWriterTabStops(stops));
   const tracking = readWriterLogicalLength(declarations.letterSpacing, -2, 8);
   declarations.letterSpacing = tracking === undefined ? '' : `${tracking}px`;
   const original = new Map([...WRITER_BLOCK_TYPOGRAPHY].map(key => [key, declarations.getPropertyValue(key)]));

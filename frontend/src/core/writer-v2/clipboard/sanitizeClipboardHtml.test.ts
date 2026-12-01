@@ -72,11 +72,11 @@ it('admits bounded Word tracking and left tabs without inventing links or tab ma
     <a href="https://example.com">Real link</a><span data-writer-tab>Not a tab</span></p>
     <p style="tab-stops:right 2in"><span style="letter-spacing:500pt">Invalid spacing</span><span style="mso-tab-count:9">&nbsp;</span></p>`);
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  expect(doc.querySelector('p')?.style.getPropertyValue('tab-size')).toBe('24px');
+  expect(doc.querySelector('p')?.style.getPropertyValue('--writer-tab-stops')).toBe('left none 24px');
   expect(doc.querySelector('span[style*="letter-spacing"]')?.getAttribute('style')).toContain('letter-spacing: -1px');
   expect(doc.querySelectorAll('[data-writer-tab]')).toHaveLength(1);
   expect(doc.querySelectorAll('a')).toHaveLength(1);
   expect(doc.querySelector('a')?.href).toBe('https://example.com/');
-  expect(doc.querySelectorAll('p')[1].getAttribute('style')).not.toContain('tab-size');
+  expect(doc.querySelectorAll('p')[1].style.getPropertyValue('--writer-tab-stops')).toBe('right none 144px');
   expect(html).not.toContain('500pt');
 });

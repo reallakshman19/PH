@@ -133,6 +133,7 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
       editorState: initialEditorStateJson,
       theme: {
         paragraph: 'writer-v2-editor-paragraph',
+        tab: 'writer-v2-editor-tab',
         quote: 'writer-v2-editor-quote',
         code: 'writer-v2-editor-code',
         link: 'writer-v2-editor-link',

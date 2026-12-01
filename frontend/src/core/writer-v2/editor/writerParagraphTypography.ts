@@ -1,3 +1,4 @@
+import { parseWriterTabStops, serializeWriterTabStops, WRITER_TAB_STOPS_PROPERTY } from './writerTabStops';
 // Writer uses one logical canvas pixel per document point at 100% zoom.
 export const WRITER_TYPOGRAPHY_STATE_KEY = 'writerTypography';
 export function readSerializedBlockTypography(node: { style?: string; $?: unknown }): string | undefined {
@@ -8,7 +9,7 @@ export function readSerializedBlockTypography(node: { style?: string; $?: unknow
   }
   return node.style;
 }
-export const WRITER_BLOCK_TYPOGRAPHY = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'text-indent', 'line-height', 'tab-size'] as const;
+export const WRITER_BLOCK_TYPOGRAPHY = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'text-indent', 'line-height', 'tab-size', WRITER_TAB_STOPS_PROPERTY] as const;
 export const WRITER_INLINE_TYPOGRAPHY = ['font-family', 'font-size', 'color', 'background-color', 'font-variant-caps', 'font-weight', 'font-style', 'text-decoration', 'letter-spacing'] as const;
 
 export function readWriterCss(style: string | undefined): Map<string, string> {
@@ -30,6 +31,10 @@ export function readWriterLogicalLength(value: string | undefined, min = 0, max 
   return points >= min && points <= max ? points : undefined;
 }
 
+export function readWriterTabStopDeclaration(value: string | undefined) {
+  return parseWriterTabStops(value, token => readWriterLogicalLength(token, -1584, 1584));
+}
+
 export function readWriterParagraphTypography(style: string | undefined) {
   const css = readWriterCss(style);
   const line = css.get('line-height') ?? '';
@@ -43,16 +48,18 @@ export function readWriterParagraphTypography(style: string | undefined) {
     line: ratio !== undefined && ratio >= 0.8 && ratio <= 3 ? ratio : undefined,
     linePoints: readWriterLogicalLength(line, 6, 144),
     tabInterval: readWriterLogicalLength(css.get('tab-size'), 4, 144),
+    tabStops: readWriterTabStopDeclaration(css.get(WRITER_TAB_STOPS_PROPERTY)),
   };
 }
 
 export function normalizedBlockTypography(style: string | undefined): Map<string, string> {
-  const { before, after, left, right, firstLine, line, linePoints, tabInterval } = readWriterParagraphTypography(style);
+  const { before, after, left, right, firstLine, line, linePoints, tabInterval, tabStops } = readWriterParagraphTypography(style);
   const result = new Map<string, string>();
   const lengths = [before, right, after, left, firstLine, linePoints, tabInterval];
   WRITER_BLOCK_TYPOGRAPHY.forEach((property, index) => {
     const length = lengths[index];
-    if (property === 'line-height' && line !== undefined) result.set(property, String(line));
+    if (property === WRITER_TAB_STOPS_PROPERTY && tabStops) result.set(property, serializeWriterTabStops(tabStops));
+    else if (property === 'line-height' && line !== undefined) result.set(property, String(line));
     else if (length !== undefined) result.set(property, `${length}px`);
   });
   return result;
