@@ -2029,13 +2029,13 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const nativeAnnotationAppearances = useNativeAnnotationAppearances(doc, pageAnnotations);
 
   React.useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
     const render = async () => {
       let page: Awaited<ReturnType<PDFDocumentProxy['getPage']>>;
       try {
         page = await doc.getPage(pageNumber);
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const viewport = page.getViewport({ scale });
         setSize({ width: viewport.width, height: viewport.height });
         const rawRotation = viewport.rotation === undefined ? 0 : viewport.rotation;
@@ -2046,21 +2046,23 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           setViewportBasis({ identity: pageIdentity, rotation: null });
         }
       } catch {
-        if (!cancelled) setViewportBasis({ identity: pageIdentity, rotation: null });
+        if (!controller.signal.aborted) setViewportBasis({ identity: pageIdentity, rotation: null });
         return;
       }
 
-      const items = await PdfRendererAdapter.getPageTextItems(page, scale);
-      if (!cancelled) {
-        setTextLayer({ identity: pageIdentity, scale, items });
+      try {
+        const items = await PdfRendererAdapter.getPageTextItems(page, scale, controller.signal);
+        if (!controller.signal.aborted) setTextLayer({ identity: pageIdentity, scale, items });
+      } catch (err) {
+        if (!isOperationCancelledError(err) && !controller.signal.aborted) {
+          setTextLayer({ identity: pageIdentity, scale, items: [] });
+        }
       }
     };
 
     void render();
 
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [doc, resolvedDocumentKey, pageNumber, scale, pageIdentity]);
 
   // Mouseup can follow mousemove before React commits an effect. Keep the

@@ -30,6 +30,7 @@ import type {
 } from './PdfDocumentLeaseCache';
 import type { ExistingTextSourceItem } from '@/core/existing-text/types';
 import type { RenderToken } from './types';
+import { readPageTextItems } from './pageTextContentCache';
 
 export type {
   AcquirePdfDocumentSourceInput,
@@ -290,14 +291,14 @@ export class PdfRendererAdapter {
     try {
       throwIfAborted(signal, `read text from PDF page ${page.pageNumber}`);
       const viewport = page.getViewport({ scale, ...(options?.rotation !== undefined ? { rotation: options.rotation } : {}) });
-      const textContent = await raceWithAbort(
-        page.getTextContent(),
+      const items = await readPageTextItems(
+        page,
         signal,
         `read text from PDF page ${page.pageNumber}`,
       );
       throwIfAborted(signal, `build text layer for PDF page ${page.pageNumber}`);
 
-      return textContent.items.flatMap((item, index) => {
+      return items.flatMap((item, index) => {
         if (!isTransformItem(item)) return [];
 
         const tx = Util.transform(viewport.transform, item.transform);
@@ -337,9 +338,9 @@ export class PdfRendererAdapter {
         signal,
         `inspect text source on PDF page ${page.pageNumber}`,
       );
-      const textContent =
-        await raceWithAbort(
-          page.getTextContent(),
+      const items =
+        await readPageTextItems(
+          page,
           signal,
           `inspect text source on PDF page ${page.pageNumber}`,
         );
@@ -348,7 +349,7 @@ export class PdfRendererAdapter {
         `normalize text source on PDF page ${page.pageNumber}`,
       );
 
-      return textContent.items
+      return items
         .map((item, sourceIndex) =>
           toExistingTextSourceItem(
             item,
@@ -497,13 +498,13 @@ export class PdfRendererAdapter {
   ): Promise<string> {
     try {
       throwIfAborted(signal, `read plain text from PDF page ${page.pageNumber}`);
-      const textContent = await raceWithAbort(
-        page.getTextContent(),
+      const items = await readPageTextItems(
+        page,
         signal,
         `read plain text from PDF page ${page.pageNumber}`,
       );
       throwIfAborted(signal, `normalize text from PDF page ${page.pageNumber}`);
-      const chunks = textContent.items.map((item) => {
+      const chunks = items.map((item) => {
         if ('str' in item && typeof item.str === 'string') return item.str;
         return '';
       });
@@ -775,13 +776,13 @@ export class PdfRendererAdapter {
     const textAnchors: CadTextAnchor[] = [];
     if (options.includeTextAnchors ?? true) {
       throwIfAborted(signal, `extract text anchors from PDF page ${page.pageNumber}`);
-      const textContent = await raceWithAbort(
-        page.getTextContent(),
+      const items = await readPageTextItems(
+        page,
         signal,
         `read text anchors from PDF page ${page.pageNumber}`,
       );
-      for (let idx = 0; idx < textContent.items.length; idx++) {
-        const item = textContent.items[idx];
+      for (let idx = 0; idx < items.length; idx++) {
+        const item = items[idx];
         if (!isTransformItem(item) || !item.str.trim()) continue;
         const tx = Util.transform(viewport.transform, item.transform);
         const fontSize = Math.hypot(tx[2], tx[3]);
