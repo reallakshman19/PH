@@ -4,9 +4,6 @@ export const DOCX_MIME =
 export const DEFAULT_DOCX_FONT_FAMILY = 'Aptos';
 export const DEFAULT_DOCX_FONT_SIZE_PT = 11;
 
-export const MAX_DOCX_IMAGE_WIDTH_PX = 624;
-export const MAX_DOCX_IMAGE_HEIGHT_PX = 720;
-
 export function ptToHalfPoints(pt: number): number {
   return Math.max(1, Math.round(pt * 2));
 }
@@ -51,38 +48,6 @@ export function cssColorToDocxHex(color: string | undefined): string | undefined
   }
 
   return undefined;
-}
-
-export function clampImageSize(input: {
-  width?: number | 'inherit';
-  height?: number | 'inherit';
-  fallbackWidth?: number;
-  fallbackHeight?: number;
-  maxWidth?: number;
-  maxHeight?: number;
-}): { width: number; height: number } {
-  const width =
-    typeof input.width === 'number'
-      ? input.width
-      : input.fallbackWidth ?? MAX_DOCX_IMAGE_WIDTH_PX;
-
-  const height =
-    typeof input.height === 'number'
-      ? input.height
-      : input.fallbackHeight ?? Math.round(width * 0.6);
-
-  const safeWidth = Math.max(1, width);
-  const safeHeight = Math.max(1, height);
-
-  const maxWidth = input.maxWidth ?? MAX_DOCX_IMAGE_WIDTH_PX;
-  const maxHeight = input.maxHeight ?? MAX_DOCX_IMAGE_HEIGHT_PX;
-
-  const scale = Math.min(maxWidth / safeWidth, maxHeight / safeHeight, 1);
-
-  return {
-    width: Math.max(1, Math.round(safeWidth * scale)),
-    height: Math.max(1, Math.round(safeHeight * scale)),
-  };
 }
 
 export function ptToTwip(pt: number): number {

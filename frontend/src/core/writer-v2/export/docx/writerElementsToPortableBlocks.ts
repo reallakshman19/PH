@@ -118,24 +118,6 @@ function writerElementToPortableBlocks(
   if (element.type === 'imageBox') {
     const assetId = element.imageAssetId ?? element.assetIds?.[0];
 
-    if (!assetId) {
-      diagnostics.push(
-        createWriterDocxDiagnostic(
-          'warning',
-          'MISSING_IMAGE_ASSET',
-          'Image box has no imageAssetId or assetIds entry.',
-          element,
-        ),
-      );
-
-      return [
-        createFallbackParagraph(
-          '[Missing image]',
-          element,
-        ),
-      ];
-    }
-
     return [
       {
         type: 'image',
@@ -143,6 +125,8 @@ function writerElementToPortableBlocks(
         elementType: element.type,
         pageIndex: element.pageIndex,
         assetId,
+        altText: element.plainText || undefined,
+        caption: element.imageCaption,
         width: element.rect.width,
         height: element.rect.height,
       },

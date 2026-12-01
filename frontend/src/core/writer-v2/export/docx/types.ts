@@ -174,6 +174,7 @@ export type WriterDocxDiagnosticCode =
   | 'INVALID_TABLE_DATA'
   | 'MISSING_IMAGE_ASSET'
   | 'INLINE_IMAGE_SRC_USED'
+  | 'FIGURE_LAYOUT_UNSAFE'
   | 'UNSUPPORTED_DOCX_FEATURE';
 
 export interface WriterDocxExportDiagnostic {

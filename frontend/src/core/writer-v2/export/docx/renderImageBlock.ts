@@ -1,10 +1,16 @@
 import {
+  AlignmentType,
   ImageRun,
+  LineRuleType,
   Paragraph,
   TextRun,
 } from 'docx';
 import type { PortableImageBlock, WriterDocxExportDiagnostic } from './types';
-import { clampImageSize } from './docxUnits';
+import { layoutDocxFigure, FIGURE_CAPTION_FONT_PT, FIGURE_CAPTION_LINE_PT } from './docxFigureLayout';
+import { ptToTwip } from './docxUnits';
+import { renderInlineTextRuns } from './renderTextRuns';
+import type { WriterPageSetupV2 } from '../../types';
+import { sniffWriterImageFormat, probeWriterImageDimensions } from '@/core/admission/image/writerImageAdmission';
 import type { WriterDocxAssetResolver } from './writerDocxAssetResolver';
 import { dataUrlToBytes } from './writerDocxAssetResolver';
 
@@ -12,7 +18,9 @@ export async function renderImageBlock(
   block: PortableImageBlock,
   assets: WriterDocxAssetResolver,
   diagnostics: WriterDocxExportDiagnostic[],
+  pageSetup?: WriterPageSetupV2,
 ): Promise<Paragraph[]> {
+  const caption = block.caption?.replace(/\r\n?/g, '\n').trim() ?? '';
   const resolved = await resolveImageBytes(block, assets, diagnostics);
 
   if (!resolved) {
@@ -25,11 +33,7 @@ export async function renderImageBlock(
       pageIndex: block.pageIndex,
     });
 
-    return [
-      new Paragraph({
-        children: [new TextRun('[Missing image]')],
-      }),
-    ];
+    return figurePlaceholder('[Missing image]', caption);
   }
 
   const imageType = mimeTypeToDocxImageType(resolved.mimeType);
@@ -44,24 +48,29 @@ export async function renderImageBlock(
       pageIndex: block.pageIndex,
     });
 
-    return [
-      new Paragraph({
-        children: [new TextRun('[Unsupported image]')],
-      }),
-    ];
+    return figurePlaceholder('[Unsupported image]', caption);
   }
 
-  const size = clampImageSize({
-    width: block.width,
-    height: block.height,
-    fallbackWidth: resolved.width,
-    fallbackHeight: resolved.height,
-  });
+  let size: ReturnType<typeof layoutDocxFigure>;
+  try {
+    const intrinsic = readDocxImageDimensions(resolved.bytes, imageType);
+    if (!intrinsic) throw new Error('The image dimensions cannot be read from the file. Replace the image and retry DOCX export.');
+    size = layoutDocxFigure({ pageSetup, intrinsic, caption, requestedWidth: block.width, requestedHeight: block.height });
+  } catch (error) {
+    diagnostics.push({
+      level: 'error', code: 'FIGURE_LAYOUT_UNSAFE', elementId: block.elementId,
+      elementType: block.elementType, pageIndex: block.pageIndex,
+      message: error instanceof Error ? error.message : 'The figure cannot fit in the DOCX.',
+    });
+    return figurePlaceholder('[Figure needs layout adjustment]', caption);
+  }
 
   const imageParagraph = new Paragraph({
+    ...(caption ? { alignment: AlignmentType.CENTER, keepNext: true } : {}),
+    keepLines: true,
     spacing: {
       before: 120,
-      after: block.caption ? 40 : 120,
+      after: caption ? 40 : 120,
     },
     children: [
       new ImageRun({
@@ -80,26 +89,38 @@ export async function renderImageBlock(
     ],
   });
 
-  if (!block.caption) {
-    return [imageParagraph];
-  }
+  return caption ? [imageParagraph, renderCaption(caption)] : [imageParagraph];
+}
 
-  return [
-    imageParagraph,
-    new Paragraph({
-      spacing: {
-        after: 120,
-      },
-      children: [
-        new TextRun({
-          text: block.caption,
-          italics: true,
-          size: 18,
-          color: '64748B',
-        }),
-      ],
-    }),
-  ];
+function renderCaption(caption: string): Paragraph {
+  return new Paragraph({
+    alignment: AlignmentType.CENTER,
+    keepLines: true,
+    spacing: { before: 0, after: 120, line: ptToTwip(FIGURE_CAPTION_LINE_PT), lineRule: LineRuleType.EXACT },
+    children: renderInlineTextRuns([{ text: caption, style: { fontFamily: 'Arial', fontSize: FIGURE_CAPTION_FONT_PT, italic: true, color: '64748B' } }]),
+  });
+}
+
+function figurePlaceholder(message: string, caption: string): Paragraph[] {
+  const placeholder = new Paragraph({ keepNext: Boolean(caption), children: [new TextRun(message)] });
+  return caption ? [placeholder, renderCaption(caption)] : [placeholder];
+}
+
+function readDocxImageDimensions(bytes: Uint8Array, type: 'png' | 'jpg' | 'gif' | 'bmp') {
+  if (type === 'png' || type === 'jpg') {
+    const format = sniffWriterImageFormat(bytes);
+    return format && format === (type === 'jpg' ? 'jpeg' : 'png') ? probeWriterImageDimensions(bytes, format) : null;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (type === 'gif' && bytes.length >= 10 && /^GIF8[79]a$/.test(String.fromCharCode(...bytes.subarray(0, 6)))) {
+    return { width: view.getUint16(6, true), height: view.getUint16(8, true) };
+  }
+  if (type === 'bmp' && bytes.length >= 26 && bytes[0] === 66 && bytes[1] === 77) {
+    const dib = view.getUint32(14, true);
+    if (dib === 12) return { width: view.getUint16(18, true), height: view.getUint16(20, true) };
+    if (dib >= 40) return { width: view.getInt32(18, true), height: Math.abs(view.getInt32(22, true)) };
+  }
+  return null;
 }
 
 async function resolveImageBytes(
@@ -109,8 +130,6 @@ async function resolveImageBytes(
 ): Promise<{
   bytes: Uint8Array;
   mimeType: string;
-  width?: number;
-  height?: number;
 } | null> {
   if (block.assetId) {
     const asset = await assets.getImageAsset(block.assetId);
@@ -119,8 +138,6 @@ async function resolveImageBytes(
       return {
         bytes: asset.bytes,
         mimeType: asset.mimeType,
-        width: asset.width,
-        height: asset.height,
       };
     }
   }
@@ -138,8 +155,6 @@ async function resolveImageBytes(
     return {
       bytes: dataUrlToBytes(block.src),
       mimeType: block.src.slice(5, block.src.indexOf(';')),
-      width: typeof block.width === 'number' ? block.width : undefined,
-      height: typeof block.height === 'number' ? block.height : undefined,
     };
   }
 

@@ -73,7 +73,7 @@ export async function buildWriterDocxDocument(
 
     if (block.type === 'image') {
       children.push(
-        ...(await renderImageBlock(block, input.assets, diagnostics)),
+        ...(await renderImageBlock(block, input.assets, diagnostics, input.pageSetup)),
       );
       continue;
     }

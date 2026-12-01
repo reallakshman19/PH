@@ -353,6 +353,8 @@ export interface WriterElementV2 {
 
   tableData?: WriterTableData;
   imageAssetId?: string;
+  /** Optional caption beneath a standalone image in editable DOCX output. */
+  imageCaption?: string;
   assetIds?: string[];
   review?: WriterReviewMetadata;
 
