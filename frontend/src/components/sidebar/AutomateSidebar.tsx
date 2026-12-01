@@ -29,6 +29,7 @@ import {
   upsertCustomMacroRecipe,
 } from '@/core/macro/recipes/recipeStorage';
 import { runMacroRecipeAgainstSession } from '@/core/macro/sessionRunner';
+import { tryVerifiedSessionSplit } from '@/core/macro/verifiedSessionSplit';
 import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
 import type { PageLabelRange } from '@/core/pages/types';
@@ -182,6 +183,11 @@ export const AutomateSidebar: React.FC = () => {
 
     try {
       if (!fileName) return;
+      const split = tryVerifiedSessionSplit(recipe, addToast, { signal: controller.signal });
+      if (split) {
+        await split;
+        return;
+      }
 
       const preflight = await validateRecipeBeforeRun(
         {

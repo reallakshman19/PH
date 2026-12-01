@@ -7,6 +7,7 @@ import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
 import { sameMacroPreview, snapshotMacroPreview, type MacroPreviewIdentity } from './previewIdentity';
+import { analyzeMacroWorkflowRisk } from './risk';
 
 export interface SessionMacroRunOptions {
   donorFiles?: Record<string, Uint8Array>;
@@ -67,8 +68,9 @@ async function runMacroRecipeAgainstSessionNow(
     throw new Error('Document or selection changed after workflow Test Run; preview again.');
   }
 
+  const dryRun = options?.dryRun === true || recipe.dryRun === true;
   const donorFiles = options?.donorFiles ?? {};
-  const runtimeRecipe: MacroRecipe = options?.dryRun
+  const runtimeRecipe: MacroRecipe = dryRun
     ? {
         ...recipe,
         dryRun: true,
@@ -96,7 +98,7 @@ async function runMacroRecipeAgainstSessionNow(
     ? result.success !== false
     : result.status === 'success';
 
-  if (!options?.dryRun && executionSucceeded) {
+  if (!dryRun && executionSucceeded) {
     // A queued run may outlive the document or selection it originally read.
     // The command bus guards commit ownership; reject the stale source earlier.
     if (!sameMacroPreview(
@@ -168,7 +170,7 @@ async function runMacroRecipeAgainstSessionNow(
     }
   }
 
-  if (!options?.dryRun && options?.saveOutputs && executionSucceeded && result.outputFiles.length > 0) {
+  if (!dryRun && options?.saveOutputs && executionSucceeded && result.outputFiles.length > 0) {
     // External filesystem/download writes are not transactional with the
     // document commit. Keep every output recoverable in the shared UI queue
     // instead of starting silent downloads that can fail after commit.
@@ -186,6 +188,11 @@ export async function runMacroRecipeAgainstSession(
   recipe: MacroRecipe,
   options?: SessionMacroRunOptions,
 ) {
+  // Never permit the legacy executor to mutate a live document containing any
+  // Split, even when called outside the built-in UI or with saveOutputs off.
+  if (!options?.dryRun && !recipe.dryRun && analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')) {
+    throw new Error('Run Split as a standalone workflow with a verified save. No pages were removed.');
+  }
   const run = runPromise.then(() => runMacroRecipeAgainstSessionNow(recipe, options));
   runPromise = run.catch(() => undefined);
   return run;

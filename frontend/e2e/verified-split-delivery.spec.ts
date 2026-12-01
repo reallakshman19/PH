@@ -5,7 +5,7 @@ import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 const activePage = (page: Page) => page.locator('input[inputmode="numeric"][aria-label^="Page "]');
 const undo = (page: Page) => page.getByTitle('Undo', { exact: true });
-type Route = 'toolbar' | 'context' | 'strip';
+type Route = 'toolbar' | 'context' | 'strip' | 'macro';
 type Outcome = 'saved' | 'cancelled' | 'denied' | 'unavailable' | 'write-failure' | 'close-failure' | 'mismatch' | 'occupied' | 'held';
 
 async function fixture() {
@@ -61,6 +61,8 @@ async function setup(page: Page, outcome: Outcome, route: Route, input?: Buffer)
       }
       window.showSaveFilePicker = async (options: unknown) => {
         document.documentElement.dataset.splitPickerPage = document.querySelector('input[inputmode="numeric"][aria-label^="Page "]')?.getAttribute('aria-label') ?? '';
+        document.documentElement.dataset.splitActivation = String(navigator.userActivation.isActive);
+        document.documentElement.dataset.splitPickerCalls = String(Number(document.documentElement.dataset.splitPickerCalls ?? 0) + 1);
         const details = options as { types: { accept: Record<string, string[]> }[] };
         document.documentElement.dataset.splitType = Object.keys(details.types[0].accept)[0];
         if (mode === 'cancelled') throw new DOMException('Cancelled', 'AbortError');
@@ -90,10 +92,23 @@ async function setup(page: Page, outcome: Outcome, route: Route, input?: Buffer)
             },
           } as unknown as FileSystemFileHandle;
         }
+        if (mode === 'saved') {
+          return {
+            name: target.name,
+            isSameEntry: (other: FileSystemHandle) => target.isSameEntry(other),
+            getFile: () => target.getFile(),
+            createWritable: async () => {
+              document.documentElement.dataset.splitWriteCalls = String(Number(document.documentElement.dataset.splitWriteCalls ?? 0) + 1);
+              document.documentElement.dataset.splitWritePage = document.querySelector('input[inputmode="numeric"][aria-label^="Page "]')?.getAttribute('aria-label') ?? '';
+              return target.createWritable();
+            },
+          } as FileSystemFileHandle;
+        }
         return target;
       };
     }, outcome);
   }
+  if (route === 'macro') return;
   if (route === 'toolbar') {
     await page.getByRole('button', { name: 'Split selected or current pages', exact: true }).click();
   } else if (route === 'context') {
@@ -104,6 +119,119 @@ async function setup(page: Page, outcome: Outcome, route: Route, input?: Buffer)
   }
   await expect(page.getByTestId('extract-page-range-input')).toHaveValue('2');
 }
+
+async function runBuiltInMacroSplit(page: Page) {
+  await page.getByRole('tab', { name: 'Automate', exact: true }).click();
+  await page.getByTestId('automate-workflows-dropdown').click();
+  await page.getByRole('menuitem', { name: 'Split Selected Pages', exact: true }).click();
+}
+
+for (const outcome of ['cancelled', 'denied'] as const) {
+  test(`Macro Split ${outcome}: keeps three source pages and saves once on retry after reload`, async ({ page }) => {
+    const source = await fixture();
+    let downloads = 0;
+    page.on('download', () => { downloads++; });
+    await setup(page, outcome, 'macro', source);
+    await runBuiltInMacroSplit(page);
+    // Old behavior queues an unverified output and has already removed the page.
+    await expect(page.getByText(outcome === 'cancelled' ? 'Split Cancelled' : 'Split Not Completed', { exact: true })).toBeVisible();
+    await ready(page, 2, 3, 'Middle split sheet');
+    expect(downloads).toBe(0);
+    await expect(undo(page)).toBeDisabled();
+    expect(await page.evaluate(async () => {
+      const dir = await navigator.storage.getDirectory();
+      return (await (await dir.getFileHandle('picked-split-output')).getFile()).size;
+    })).toBe(0);
+
+    await page.reload();
+    await setup(page, 'saved', 'macro', source);
+    await runBuiltInMacroSplit(page);
+    await expect(page.getByText('Split Complete', { exact: true })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-split-picker-page', 'Page 2 of 3');
+    await expect(page.locator('html')).toHaveAttribute('data-split-activation', 'true');
+    await expect(page.locator('html')).toHaveAttribute('data-split-picker-calls', '1');
+    await expect(page.locator('html')).toHaveAttribute('data-split-write-calls', '1');
+    await expect(page.locator('html')).toHaveAttribute('data-split-write-page', 'Page 2 of 3');
+    await ready(page, 2, 2, 'Last retained sheet');
+    expect(downloads).toBe(0);
+
+    const raw = await page.evaluate(async () => {
+      const dir = await navigator.storage.getDirectory();
+      return Array.from(new Uint8Array(await (await (await dir.getFileHandle('picked-split-output')).getFile()).arrayBuffer()));
+    });
+    const output = await PDFDocument.load(Uint8Array.from(raw));
+    expect(output.getPages().map((p) => p.getWidth())).toEqual([510]);
+    const note = output.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    expect(note.get(PDFName.of('P'))?.toString()).toBe(output.getPage(0).ref.toString());
+
+    await page.getByRole('tab', { name: 'Organize', exact: true }).click();
+    await undo(page).click();
+    await expect(activePage(page)).toHaveAttribute('aria-label', /of 3$/);
+    await expect(undo(page)).toBeDisabled();
+  });
+}
+
+test('Macro Split rejects a changed selection while the picker is open', async ({ page }) => {
+  await setup(page, 'held', 'macro');
+  await runBuiltInMacroSplit(page);
+  await expect(page.locator('html')).toHaveAttribute('data-split-picker-page', 'Page 2 of 3');
+  await activePage(page).fill('1');
+  await activePage(page).press('Enter');
+  await ready(page, 1, 3, 'First retained sheet');
+  await page.evaluate(() => document.dispatchEvent(new Event('release-split-picker')));
+  await expect(page.getByText(/selected pages changed during Macro Split/)).toBeVisible();
+  await ready(page, 1, 3, 'First retained sheet');
+  expect(await page.evaluate(async () => {
+    const dir = await navigator.storage.getDirectory();
+    return (await (await dir.getFileHandle('picked-split-output')).getFile()).size;
+  })).toBe(0);
+});
+
+async function openSplitBuilder(page: Page, mixed = false) {
+  await page.getByRole('tab', { name: 'Automate', exact: true }).click();
+  await page.getByTestId('automate-open-macro-studio').click();
+  const builder = page.locator('[data-macro-builder="true"]');
+  await builder.getByTestId('macro-builder-advanced').locator('summary').click();
+  await builder.getByLabel('Macro JSON').fill(JSON.stringify({
+    id: 'split-verified-control',
+    name: 'Verified Split Control',
+    steps: [
+      ...(mixed ? [{ op: 'rotate_pages', selector: { mode: 'current' }, degrees: 90 }] : []),
+      { op: 'split_pages', selector: { mode: 'selected' }, outputName: 'selected-split.pdf' },
+    ],
+  }));
+  await builder.getByRole('button', { name: 'Import JSON' }).click();
+  await expect(builder.getByText('Recipe is valid.')).toBeVisible();
+  return builder;
+}
+
+test('Macro Builder Split requires a fresh preview and commits only after verified delivery', async ({ page }) => {
+  await setup(page, 'saved', 'macro');
+  const builder = await openSplitBuilder(page);
+  const run = builder.getByTestId('macro-builder-run');
+  await expect(run).toBeDisabled();
+  await builder.getByTestId('macro-builder-test-run').click();
+  await expect(run).toBeEnabled();
+  await expect(activePage(page)).toHaveAttribute('aria-label', 'Page 2 of 3');
+  await run.click();
+  await expect(builder.getByRole('status').filter({ hasText: /Verified .* then removed 1 page/ })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-split-picker-page', 'Page 2 of 3');
+  await expect(page.locator('html')).toHaveAttribute('data-split-picker-calls', '1');
+  await expect(activePage(page)).toHaveAttribute('aria-label', /of 2$/);
+});
+
+test('Compound Macro Split blocks rather than running even its first step', async ({ page }) => {
+  await setup(page, 'saved', 'macro');
+  const builder = await openSplitBuilder(page, true);
+  await builder.getByTestId('macro-builder-test-run').click();
+  await builder.getByTestId('macro-builder-run').click();
+  await expect(builder.getByText(/This workflow combines Split with other steps/)).toBeVisible();
+  await expect(page.locator('html')).not.toHaveAttribute('data-split-picker-calls', /.+/);
+  await expect(activePage(page)).toHaveAttribute('aria-label', 'Page 2 of 3');
+  await builder.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('tab', { name: 'Organize', exact: true }).click();
+  await expect(undo(page)).toBeDisabled();
+});
 
 async function save(page: Page) {
   await page.getByRole('tab', { name: 'File', exact: true }).click();

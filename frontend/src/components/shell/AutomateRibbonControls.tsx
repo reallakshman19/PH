@@ -35,6 +35,7 @@ import {
 } from '@/core/macro/recipes/recipeStorage';
 import { validateRecipeBeforeRun } from '@/core/macro/validation/validator';
 import { runMacroRecipeAgainstSession } from '@/core/macro/sessionRunner';
+import { tryVerifiedSessionSplit } from '@/core/macro/verifiedSessionSplit';
 import type { MacroRecipe } from '@/core/macro/types';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useCapabilities } from '@/hooks/useCapabilities';
@@ -140,6 +141,11 @@ export const AutomateRibbonControls: React.FC = () => {
     setRunning(true);
 
     try {
+      const split = tryVerifiedSessionSplit(recipe, addToast);
+      if (split) {
+        await split;
+        return;
+      }
       const preflight = await validateRecipeBeforeRun(
         { ...recipe, dryRun: true },
         {

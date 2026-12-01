@@ -11,45 +11,50 @@ import { createSplitPagesZipBundle } from '@/core/pdf-mutation/pdfSplitBundle';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { assertDocumentMutationOwner, captureDocumentMutationOwner } from '@/core/session/mutationOwner';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { isOperationCancelledError, throwIfAborted } from '@/core/cancellation/operationCancellation';
 
 export interface VerifiedSplitInput {
   pageIndices: number[];
   outputFileName: string;
   packageAsZip?: boolean;
   source: PdfCommandSource;
+  signal?: AbortSignal;
+  assertIntent?: () => void;
 }
+
+export type VerifiedSplitOutcome = { status: 'saved' | 'cancelled' | 'blocked'; message: string };
 
 let splitInProgress = false;
 
-/** Split is the only interactive move-to-file path. Extract is non-mutating. */
-export async function runVerifiedSplit(input: VerifiedSplitInput, addToast: AddToastFn): Promise<void> {
+/** Manual and Macro Split share this move-to-file transaction. Extract is non-mutating. */
+export async function runVerifiedSplit(input: VerifiedSplitInput, addToast: AddToastFn): Promise<VerifiedSplitOutcome> {
+  const finish = (status: VerifiedSplitOutcome['status'], type: 'info' | 'error' | 'success', title: string, message: string): VerifiedSplitOutcome => {
+    addToast({ type, title, message });
+    return { status, message };
+  };
   if (splitInProgress) {
-    addToast({ type: 'info', title: 'Split Already Running', message: 'Wait for the current Split to finish.' });
-    return;
+    return finish('blocked', 'info', 'Split Already Running', 'Wait for the current Split to finish.');
   }
   const owner = captureDocumentMutationOwner();
   const { workingBytes, documentKey, pageCount, saveHandle } = owner.session;
   const pages = [...new Set(input.pageIndices)].sort((a, b) => a - b);
   if (!workingBytes || !documentKey || pages.length === 0 || pages.length >= pageCount ||
       pages.some((index) => !Number.isInteger(index) || index < 0 || index >= pageCount)) {
-    addToast({ type: 'error', title: 'Split Not Completed', message: 'Choose valid pages and leave at least one page in the document.' });
-    return;
+    return finish('blocked', 'error', 'Split Not Completed', 'Choose valid pages and leave at least one page in the document.');
   }
   if (owner.session.isEncryptedSource) {
-    addToast({ type: 'error', title: 'Split Not Completed', message: 'No pages removed. Split cannot safely rewrite this password-protected PDF.' });
-    return;
+    return finish('blocked', 'error', 'Split Not Completed', 'No pages removed. Split cannot safely rewrite this password-protected PDF.');
   }
   if (!window.isSecureContext || !window.showSaveFilePicker) {
-    addToast({
-      type: 'info', title: 'Split Needs a Verifiable Save',
-      message: 'No pages removed. Use Extract to save a copy, verify it, then delete the selected pages separately.',
-    });
-    return;
+    return finish('blocked', 'info', 'Split Needs a Verifiable Save',
+      'No pages removed. Use Extract to save a copy, verify it, then delete the selected pages separately.');
   }
   const initialAnnotations = useAnnotationStore.getState();
   const writerElements = useCalloutStore.getState().elements;
   const overlay = useWriterV2Store.getState();
   const assertSource = () => {
+    throwIfAborted(input.signal, 'Split');
+    input.assertIntent?.();
     assertDocumentMutationOwner(owner);
     const now = useAnnotationStore.getState();
     if (now.annotations !== initialAnnotations.annotations ||
@@ -63,14 +68,14 @@ export async function runVerifiedSplit(input: VerifiedSplitInput, addToast: AddT
   let verifiedName: string | undefined;
   splitInProgress = true;
   try {
+    assertSource();
     // Ask before the first long-running operation so native user activation is still valid.
     let target: FileSystemFileHandle;
     try {
       target = await FileAdapter.pickSaveTarget(input.outputFileName, input.packageAsZip ? 'zip' : 'pdf');
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        addToast({ type: 'info', title: 'Split Cancelled', message: 'No pages removed and no download started.' });
-        return;
+        return finish('cancelled', 'info', 'Split Cancelled', 'No pages removed and no download started.');
       }
       throw err;
     }
@@ -145,22 +150,24 @@ export async function runVerifiedSplit(input: VerifiedSplitInput, addToast: AddT
     const result = await commandBus.execute({
       workingBytes,
       command: materializePdfCommand({ type: 'DELETE_PAGES', payload: { pageIndices: pages } }, input.source, documentKey),
+      signal: input.signal,
     });
+    if (result.error?.code === 'CANCELLED') {
+      return finish('cancelled', 'info', 'Split Cancelled', `Verified copy saved as ${verifiedName}. No pages removed.`);
+    }
     if (!result.success || !result.mutated) {
       throw new Error(result.error?.message ?? result.message);
     }
-    addToast({
-      type: 'success', title: 'Split Complete',
-      message: `Verified ${verifiedName}, then removed ${pages.length} page(s) from the working copy. Undo restores them.`,
-    });
+    return finish('saved', 'success', 'Split Complete',
+      `Verified ${verifiedName}, then removed ${pages.length} page(s) from the working copy. Undo restores them.`);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    addToast({
-      type: 'error', title: 'Split Not Completed',
-      message: verifiedName
+    const cancelled = isOperationCancelledError(err);
+    return finish(cancelled ? 'cancelled' : 'blocked', cancelled ? 'info' : 'error',
+      cancelled ? 'Split Cancelled' : 'Split Not Completed',
+      verifiedName
         ? `Verified copy saved as ${verifiedName}. Split did not remove pages. ${reason}`
-        : `No pages removed. ${reason}`,
-    });
+        : `No pages removed. ${reason}`);
   } finally {
     splitInProgress = false;
   }
