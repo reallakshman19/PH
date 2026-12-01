@@ -203,3 +203,27 @@ describe('exportFlattenedWriterPdf rich blocks', () => {
     expect(outputPdf.getPageCount()).toBe(1);
   });
 });
+
+it('honors the single collapsed margin between adjacent imported headings and paragraphs', async () => {
+  const makeText = (text: string) => ({ type: 'text', text, style: '', format: 0, version: 1 });
+  const rich = richElement(JSON.stringify({ root: { children: [
+    {
+      type: 'heading', tag: 'h1', format: '',
+      $: { writerTypography: 'margin-bottom: 16px' }, children: [makeText('First heading')],
+    },
+    {
+      type: 'paragraph', format: '',
+      $: { writerTypography: 'margin-top: 16px; line-height: 1.25' },
+      children: [makeText('The line below the heading must remain visible.')],
+    },
+  ] } }));
+  // Contents fit with a 16pt gap but not with two separate 16pt margins.
+  rich.rect.height = 78;
+  const base = await samplePdf();
+  const output = await exportFlattenedWriterPdf({ pdfBytes: base, elements: [rich] });
+  expect(output.flattenedElementCount).toBe(1);
+  expect((await PDFDocument.load(output.bytes)).getPageCount()).toBe(1);
+  // Actual overflow must still stop the export instead of clipping the last line.
+  rich.rect.height = 48;
+  await expect(exportFlattenedWriterPdf({ pdfBytes: base, elements: [rich] })).rejects.toThrow(/does not fit/);
+});

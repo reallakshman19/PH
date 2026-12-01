@@ -20,6 +20,7 @@ import { composeCommittedPdf, composeEditablePdf } from '@/core/document/commitP
 import { enqueueDocumentOperation } from '@/core/commands/documentOperationQueue';
 import {
   assertDocumentMutationOwner,
+  captureDocumentMutationOwner,
   isDocumentMutationOwnerCurrent,
   type DocumentMutationOwner,
 } from '@/core/session/mutationOwner';
@@ -87,28 +88,64 @@ async function loadCustomBookmarksForSave(
   }
 }
 
-export async function buildCurrentFlattenedPdf() {
+export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }> {
+  const owner = captureDocumentMutationOwner();
+  await flushWriterEditorForSave();
+  assertDocumentMutationOwner(owner);
   const session = useSessionStore.getState();
-  const workingBytes = session.workingBytes;
-  if (!workingBytes) {
-    throw new Error('No working PDF is loaded');
+  const writerState = useWriterV2Store.getState();
+  const blank = writerState.documentMeta?.mode === 'blankDocument';
+  const writer = blank || writerState.elements.length || writerState.assetRecords.length
+    ? captureWriterOutputSnapshot('verified-save') : null;
+  if (blank && writer) {
+    const { exportCurrentWriterPdf } = await import('@/core/writer-v2/export/exportCurrentWriterPdf');
+    return { bytes: await exportCurrentWriterPdf({ snapshot: writer }) };
   }
-  const nativeDeletionAuthorization = await getVerifiedNativeAuthorization();
-  const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
+
+  const workingBytes = session.workingBytes;
+  if (!workingBytes) throw new Error('No working PDF is loaded');
+  if (session.writerRecoveryBlocked) {
+    throw new Error('The embedded Writer layer could not be restored. PDF export is blocked to avoid omitting it.');
+  }
+  const annotations = useAnnotationStore.getState();
+  const legacyElements = useCalloutStore.getState().elements;
   const acroFormState = useAcroFormStore.getState();
   const formFieldValues =
     acroFormState.documentKey === session.documentKey && acroFormState.dirtyFieldNames.length > 0
       ? acroFormState.getChangedFieldValues()
       : undefined;
-  return composeCommittedPdf({
+  const assertCurrent = () => {
+    assertDocumentMutationOwner(owner);
+    if ((writer && !isWriterOutputSnapshotCurrent(writer))
+      || useWriterV2Store.getState().elements !== writerState.elements
+      || useAnnotationStore.getState().annotations !== annotations.annotations
+      || useAnnotationStore.getState().nativeDeletionTombstones !== annotations.nativeDeletionTombstones
+      || useCalloutStore.getState().elements !== legacyElements
+      || useAcroFormStore.getState().values !== acroFormState.values) {
+      throw new Error('The document changed during export. Start the export again.');
+    }
+  };
+  const nativeDeletionAuthorization = await getVerifiedNativeAuthorization();
+  const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
+  assertCurrent();
+  const base = await composeCommittedPdf({
     baseBytes: workingBytes,
-    annotations: useAnnotationStore.getState().annotations,
-    writerElements: useCalloutStore.getState().elements,
+    annotations: annotations.annotations,
+    writerElements: legacyElements,
     replaceManagedAnnotations: true,
     nativeDeletionAuthorization,
     ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
     ...(formFieldValues ? { formFieldValues, flattenFormFields: true } : {}),
   });
+  assertCurrent();
+  if (!writer || !writer.elements.some(element => !element.hidden)) return { bytes: base.bytes };
+  if (base.pageCount !== session.pageCount) {
+    throw new Error('PDF export changed the page count before drawing the Writer layer.');
+  }
+  const { exportCurrentWriterPdf } = await import('@/core/writer-v2/export/exportCurrentWriterPdf');
+  const bytes = await exportCurrentWriterPdf({ snapshot: writer, pdfBytes: base.bytes });
+  assertCurrent();
+  return { bytes };
 }
 
 export async function performEditablePdfSave(

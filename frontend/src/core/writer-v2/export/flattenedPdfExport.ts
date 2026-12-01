@@ -3,7 +3,7 @@ import { PdfSmallCapsFonts, smallCapsParts } from './pdfSmallCaps';
 import { cssColorToDocxHex } from './docx/docxUnits';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { pickStandard14Font } from './fontFamilyResolver';
-import { WRITER_HEADING_SIZE } from '../editor/writerHeadingTypography';
+import { WRITER_HEADING_SIZE, WRITER_HEADING_SPACING, WRITER_PARAGRAPH_SPACING } from '../editor/writerHeadingTypography';
 import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
 import type { ArchivalFontAssetKey } from '@/core/pdfa/assets/archivalFontBundle';
 import type {
@@ -665,8 +665,15 @@ async function drawRichBlocks(
 ): Promise<number> {
   let y = startY;
   const maxWidth = Math.max(1, rect.width - padding * 2);
+  let pendingAfter = 0;
 
   for (const block of blocks) {
+    // Adjacent text blocks in the Writer preview collapse their vertical margins.
+    // Do not charge both the previous bottom margin and the next top margin.
+    if (block.type !== 'paragraph' && block.type !== 'heading') {
+      y -= pendingAfter;
+      pendingAfter = 0;
+    }
     if (y < rect.y + padding) throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
 
     if (block.type === 'paragraph' || block.type === 'heading') {
@@ -674,7 +681,8 @@ async function drawRichBlocks(
       const headingSize = isHeading ? WRITER_HEADING_SIZE[block.tag] : defaultFontSize;
 
       const typography = block.typography;
-      y -= typography?.before ?? (isHeading ? 4 : 0);
+      const defaults = isHeading ? WRITER_HEADING_SPACING[block.tag] : WRITER_PARAGRAPH_SPACING;
+      y -= Math.max(pendingAfter, typography?.before ?? 0);
 
       const childrenWithHeadingOverrides = block.children.map((child) => {
         if (isHeading) {
@@ -700,10 +708,10 @@ async function drawRichBlocks(
       );
 
       for (const [index, line] of lines.entries()) {
-        const step = typography?.linePoints ?? (typography?.line === undefined
-          ? line.height + 2 : line.height / 1.25 * typography.line);
-        const baselineY = y - line.height / 1.25;
-        if (y - Math.max(line.height, step) < rect.y + padding) {
+        const fontHeight = line.height / 1.25;
+        const step = typography?.linePoints ?? fontHeight * (typography?.line ?? defaults.line);
+        const baselineY = y - (step - fontHeight) / 2 - fontHeight * 0.84;
+        if (y - Math.max(fontHeight, step) < rect.y + padding - 0.025) {
           throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
         }
 
@@ -786,7 +794,7 @@ async function drawRichBlocks(
         y -= step;
       }
 
-      y -= typography?.after ?? 4;
+      pendingAfter = typography?.after ?? defaults.after;
     } else if (block.type === 'list') {
       for (const [index, item] of block.items.entries()) {
         if (y < rect.y + padding) throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
@@ -1025,7 +1033,7 @@ async function drawRichBlocks(
     }
   }
 
-  return y;
+  return y - pendingAfter;
 }
 
 function drawCalloutLeader(

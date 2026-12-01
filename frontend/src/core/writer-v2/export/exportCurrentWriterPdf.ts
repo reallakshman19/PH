@@ -23,6 +23,7 @@ import {
 
 export interface ExportCurrentWriterPdfInput {
   snapshot?: WriterOutputSnapshot;
+  /** A caller may provide the already flattened native base alongside a captured Writer snapshot. */
   pdfBytes?: Uint8Array | null;
   /**
    * Force main-thread (false) or worker (true) execution. Defaults to
@@ -41,7 +42,7 @@ export async function exportCurrentWriterPdf(
   const snapshot = input.snapshot;
   const state = snapshot?.owner.writer ?? useWriterV2Store.getState();
   if (snapshot) assertWriterOutputSnapshotCurrent(snapshot);
-  const source = snapshot ? await materializeWriterOutputSource(snapshot) : input.pdfBytes;
+  const source = input.pdfBytes ?? (snapshot ? await materializeWriterOutputSource(snapshot) : null);
   const sourcePdfBytes = source ?? await createBlankDocumentPdfBytes(state.documentMeta);
 
   const flattenInput: FlattenWriterExportInput = {

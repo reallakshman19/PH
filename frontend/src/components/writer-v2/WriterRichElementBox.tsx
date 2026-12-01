@@ -2,7 +2,7 @@ import React from 'react';
 import { observeWriterTabStops } from '@/core/writer-v2/editor/projectWriterTabStops';
 import type { WriterElementV2, WriterPageViewport } from '@/core/writer-v2/types';
 import { writerDisplayHtml } from '@/core/writer-v2/editor/writerDisplayHtml';
-import { WRITER_HEADING_SIZE } from '@/core/writer-v2/editor/writerHeadingTypography';
+import { WRITER_HEADING_SIZE, WRITER_HEADING_SPACING, WRITER_PARAGRAPH_SPACING } from '@/core/writer-v2/editor/writerHeadingTypography';
 import { WriterSelectionHandles, type ResizeHandle } from './WriterSelectionHandles';
 import { WriterInlineEditor } from './WriterInlineEditor';
 import type { WriterEditorSavePayload } from '@/core/writer-v2/editor/writerEditorState';
@@ -26,6 +26,17 @@ export interface WriterRichElementBoxProps {
   onSave?: (payload: WriterEditorSavePayload) => void | Promise<boolean>;
   onCancel?: () => void;
 }
+
+const writerTextLayoutStyles = {
+  '--writer-paragraph-after': `${WRITER_PARAGRAPH_SPACING.after}px`,
+  ...Object.fromEntries(Object.entries(WRITER_HEADING_SIZE).map(([tag, size]) => [
+    `--writer-heading-${tag}-size`, `${size}px`,
+  ])),
+  ...Object.fromEntries(Object.entries(WRITER_HEADING_SPACING).flatMap(([tag, { line, after }]) => [
+    [`--writer-heading-${tag}-line`, String(line)],
+    [`--writer-heading-${tag}-after`, `${after}px`],
+  ])),
+};
 
 export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
   element,
@@ -78,12 +89,7 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
       onPointerUp={isEditing ? undefined : onEndDrag}
       onPointerCancel={isEditing ? undefined : onEndDrag}
       style={{
-        '--writer-heading-h1-size': `${WRITER_HEADING_SIZE.h1}px`,
-        '--writer-heading-h2-size': `${WRITER_HEADING_SIZE.h2}px`,
-        '--writer-heading-h3-size': `${WRITER_HEADING_SIZE.h3}px`,
-        '--writer-heading-h4-size': `${WRITER_HEADING_SIZE.h4}px`,
-        '--writer-heading-h5-size': `${WRITER_HEADING_SIZE.h5}px`,
-        '--writer-heading-h6-size': `${WRITER_HEADING_SIZE.h6}px`,
+        ...writerTextLayoutStyles,
         position: 'absolute',
         left: viewportRect.x,
         top: viewportRect.y,
@@ -106,7 +112,7 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
         fontFamily: element.style.fontFamily ?? 'inherit',
         fontWeight: element.type === 'textStamp' ? 700 : undefined,
         letterSpacing: element.type === 'textStamp' ? '0.08em' : undefined,
-        lineHeight: 1.35,
+        lineHeight: WRITER_PARAGRAPH_SPACING.line,
         userSelect: isEditing ? 'text' : 'none',
         boxShadow: element.type === 'richNote' ? '2px 2px 6px rgba(0,0,0,0.12)' : undefined,
       } as React.CSSProperties}

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
+import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 import { buildTestPdf } from './fixtures/testPdf';
@@ -326,4 +326,42 @@ test('refreshes the retained fingerprint after each save and uses the raw outer 
     expect(text.split('THIRD-WRITER-SAVE')).toHaveLength(2);
     expect(text).not.toContain('SECOND-WRITER-SAVE');
   } finally { await pdf.destroy(); }
+});
+
+test('File and Write flatten the full recovered PDF without losing Writer text or native paint', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await open(page, await buildTestPdf({ bodyLines: ['FLATTEN-SOURCE-MARKER'] }));
+  await addNote(page, 120);
+  await expect(sheet(page).locator('[data-annotation-type="comment"]')).toHaveCount(1);
+  await writeTextToBox(page, 'FLATTEN-WRITER-MARKER');
+  const saved = await save(page);
+  const fresh = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  try {
+    const reopened = await fresh.newPage();
+    await open(reopened, saved);
+    await expect(reopened.locator('[data-writer-v2-element-id]')).toHaveCount(1);
+    for (const [tab, action] of [['File', 'Export flattened PDF'], ['Write', 'Flatten']]) {
+      await reopened.getByRole('tab', { name: tab, exact: true }).click();
+      const [output] = await Promise.all([reopened.waitForEvent('download'), button(reopened, action).click()]);
+      const bytes = new Uint8Array(await readFile(await output.path()));
+      const native = await PDFDocument.load(bytes);
+      expect(native.getPage(0).node.Annots()?.size() ?? 0).toBe(0);
+      // The app's sticky-note icon has no /AP; native flatten bakes its yellow
+      // fill into page operators instead of leaving a review annotation.
+      const contents = native.getPage(0).node.Contents();
+      const streams = contents instanceof PDFArray ? contents.asArray() : [contents];
+      const commands = streams.map(stream => native.context.lookup(stream))
+        .filter(stream => stream instanceof PDFRawStream)
+        .map(stream => Buffer.from(decodePDFRawStream(stream).decode()).toString('ascii')).join('\n');
+      expect(commands).toContain('1 0.89 0.32 rg');
+      const doc = await getDocument({ data: Uint8Array.from(bytes) }).promise;
+      try {
+        const content = await (await doc.getPage(1)).getTextContent();
+        const text = content.items.flatMap(item => 'str' in item ? [item.str] : []).join(' ');
+        expect(text).toContain('FLATTEN-SOURCE-MARKER');
+        expect(text.split('FLATTEN-WRITER-MARKER')).toHaveLength(2);
+        expect(await doc.getAttachments()).toBeNull();
+      } finally { await doc.destroy(); }
+    }
+  } finally { await fresh.close(); }
 });

@@ -8,11 +8,10 @@ import { createOcrProjectPayloadFromStore, hydrateOcrStoreFromProjectPayload } f
 import { recoverStoreOcrViewportsFromMatchingPdf } from '@/core/ocr/ocrViewportRecovery';
 import { admitAndOpenPdfFile, firstAdmissionErrorMessage } from '@/core/admission/openPdf';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
-import { performEditablePdfSave } from '@/core/document/fileSaveWorkflow';
+import { buildCurrentFlattenedPdf, performEditablePdfSave } from '@/core/document/fileSaveWorkflow';
 import { inspectPdfSignatureRisk } from '@/core/pdf-signatures/signatureRisk';
 import { useToastStore } from '@/core/toast/store';
 import { useEditorStore } from '@/core/editor/store';
-import { exportCurrentWriterPdf } from '@/core/writer-v2/export/exportCurrentWriterPdf';
 import { exportCurrentWriterProject } from '@/core/writer-v2/export/exportCurrentWriterProject';
 import { exportCurrentWriterDocx } from '@/core/writer-v2/export/exportCurrentWriterDocx';
 import { exportLiveBlankWriterDocx } from '@/core/writer-v2/export/exportLiveBlankWriterDocx';
@@ -162,9 +161,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
     try {
       beginExportOperation('Exporting Writer PDF…');
 
-      const bytes = await exportCurrentWriterPdf({
-        pdfBytes: sourceBytes,
-      });
+      const { bytes } = await buildCurrentFlattenedPdf();
 
       downloadWriterBytes(
         bytes,
@@ -174,7 +171,9 @@ export const WriterV2ToolbarControls: React.FC = () => {
 
       completeSaveOperation('Writer PDF exported.');
     } catch (error) {
-      failSaveOperation(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      failSaveOperation(message);
+      useToastStore.getState().addToast({ type: 'error', title: 'Writer PDF not exported', message });
     }
   };
 
