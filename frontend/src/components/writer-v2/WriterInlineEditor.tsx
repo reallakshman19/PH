@@ -1,3 +1,4 @@
+import { registerWriterEditorFlush } from '@/core/writer-v2/editor/flushWriterEditor';
 import React from 'react';
 import type { EditorState, LexicalEditor, TextFormatType } from 'lexical';
 import {
@@ -88,6 +89,7 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
   const pendingAssetsRef = React.useRef<WriterAssetRecordV2[]>([]);
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const hasSavedRef = React.useRef(false);
+  const pendingSaveRef = React.useRef<Promise<boolean> | null>(null);
   const [owner] = React.useState(() => captureRichEditorOwner(element));
   const ownerRef = React.useRef(owner);
   const pendingImportsRef = React.useRef(0);
@@ -177,14 +179,15 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
     };
   }, [element.id, initialEditorStateJson]);
 
-  const save = React.useCallback(() => {
-    if (hasSavedRef.current) return;
+  const save = React.useCallback(async (): Promise<boolean> => {
+    if (pendingSaveRef.current) return pendingSaveRef.current;
+    if (hasSavedRef.current) return false;
     if (pendingImportsRef.current) {
       if (isRichEditorOwnerCurrent(ownerRef.current)) useSessionStore.getState().failSaveOperation('Wait for Writer image admission to complete before saving.');
-      return;
+      return false;
     }
     const editor = editorRef.current;
-    if (!editor) return;
+    if (!editor) return false;
 
     const editorState = latestStateRef.current ?? editor.getEditorState();
     let plainText = '';
@@ -194,13 +197,29 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
     });
 
     hasSavedRef.current = true;
-    void Promise.resolve(onSave({
-      editorStateJson: JSON.stringify(editorState.toJSON()),
-      plainText,
-      assets: [...pendingAssetsRef.current],
-      editOwner: ownerRef.current,
-    })).then(accepted => { if (accepted === false) hasSavedRef.current = false; }, () => { hasSavedRef.current = false; });
+    let pending: Promise<boolean>;
+    try {
+      pending = Promise.resolve(onSave({
+        editorStateJson: JSON.stringify(editorState.toJSON()),
+        plainText,
+        assets: [...pendingAssetsRef.current],
+        editOwner: ownerRef.current,
+      })).then(accepted => accepted !== false, () => false);
+    } catch {
+      hasSavedRef.current = false;
+      return false;
+    }
+    pendingSaveRef.current = pending;
+    try {
+      const accepted = await pending;
+      if (!accepted) hasSavedRef.current = false;
+      return accepted;
+    } finally {
+      pendingSaveRef.current = null;
+    }
   }, [onSave]);
+
+  React.useEffect(() => registerWriterEditorFlush(element.id, save), [element.id, save]);
 
   // Capture Escape and Ctrl+Enter
   React.useEffect(() => {

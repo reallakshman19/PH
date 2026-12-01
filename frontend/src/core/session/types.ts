@@ -97,6 +97,8 @@ export interface DocumentSession {
   historyJournalPersistent: boolean;
   /** True when the admitted PDF required password decryption to open in PDF.js. */
   isEncryptedSource: boolean;
+  /** Retain the viewable PDF, but do not overwrite a damaged editable package. */
+  writerRecoveryBlocked?: boolean;
   fileName: string | null;
   /**
    * Copy-on-write: the store holds whatever reference callers pass to

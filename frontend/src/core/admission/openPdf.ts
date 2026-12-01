@@ -1,3 +1,4 @@
+import { useToastStore } from '@/core/toast/store';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { BrowserFileSource } from '@/adapters/document-source/BrowserFileSource';
 import {
@@ -102,6 +103,7 @@ export interface OpenPdfFileOptions {
   readonly openIntent?: number;
   /** Only actual user Open routes opt in; inner source admission never recurses. */
   readonly recoverEditableWriter?: boolean;
+  readonly writerRecoveryBlocked?: boolean;
   /** Editable projects must have durable history metadata before publication. */
   readonly requireHistoryJournal?: boolean;
   /** Prepare all destination models synchronously before replacing session resources. */
@@ -249,15 +251,32 @@ export async function admitAndOpenPdfFile(
     if (options.recoverEditableWriter && !options.commit) {
       assertCurrent();
       const { tryOpenEmbeddedWriterPdf } = await import('@/core/writer-v2/export/projectImportController');
-      const editable = await tryOpenEmbeddedWriterPdf(bytes, file.name, source, {
-        signal: options.signal, openIntent: intent, assertSourceCurrent: () => {
-          if (!isDocumentOpenIntentCurrent(intent) || !isDocumentMutationOwnerCurrent(sourceOwner)) {
-            throw new OperationCancelledError('PDF open superseded by another document operation');
-          }
-          options.assertSourceCurrent?.();
-        },
-      });
-      if (editable) return editable;
+      const stillOpening = () => {
+        if (!isDocumentOpenIntentCurrent(intent) || !isDocumentMutationOwnerCurrent(sourceOwner)) {
+          throw new OperationCancelledError('PDF open superseded by another document operation');
+        }
+        options.assertSourceCurrent?.();
+      };
+      try {
+        const editable = await tryOpenEmbeddedWriterPdf(bytes, file.name, source, {
+          signal: options.signal, openIntent: intent, saveHandle: options.saveHandle, assertSourceCurrent: stillOpening,
+        });
+        if (editable) return editable;
+      } catch (error) {
+        if (isOperationCancelledError(error)) throw error;
+        throwIfAborted(options.signal, 'editable Writer recovery fallback');
+        stillOpening();
+        warn('writer', 'Embedded Writer recovery failed; opening the viewable PDF', { error: String(error) });
+        const fallback = await admitAndOpenPdfFile(file, source, {
+          ...options, openIntent: intent, recoverEditableWriter: false, writerRecoveryBlocked: true,
+          preparePublication: (await import('@/core/writer-v2/export/projectImportController')).preparePlainWriterPdfPublication,
+        });
+        if (fallback.outcome === 'ACCEPTED') useToastStore.getState().addToast({
+          type: 'error', title: 'Writer layer could not be restored',
+          message: 'The PDF is open for viewing. Save is blocked to protect the embedded Writer data.',
+        });
+        return fallback;
+      }
       assertCurrent();
     }
 
@@ -496,6 +515,7 @@ export async function admitAndOpenPdfFile(
       pageCount,
       pageGraph,
       saveHandle,
+      ...(options.writerRecoveryBlocked ? { writerRecoveryBlocked: true } : {}),
       ...(isEncryptedSource ? { isEncryptedSource: true } : {}),
     };
     assertCurrent();

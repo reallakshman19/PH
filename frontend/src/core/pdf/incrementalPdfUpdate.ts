@@ -29,6 +29,7 @@ interface OriginalXref {
   kind: 'table' | 'stream';
   offset: number;
   size: number;
+  previousOffset?: number;
 }
 
 export interface IncrementalPdfBaseline {
@@ -81,8 +82,9 @@ function refKey(ref: PDFRefT): string {
 /** Locates the last `startxref` and classifies the section it points at. */
 export function readOriginalXref(bytes: Uint8Array): OriginalXref | null {
   const tail = latin1(bytes.subarray(Math.max(0, bytes.length - 4096)));
-  const match = /startxref\s+(\d+)\s*%%EOF\s*$/.exec(tail)
-    ?? /startxref\s+(\d+)\s*%%EOF[\s\S]*$/.exec(tail);
+  // A trailing comment prevents the anchored EOF match. Never fall back
+  // to the first revision in the search window when several EOFs are nearby.
+  const match = [...tail.matchAll(/(?:^|[\r\n])startxref\s+(\d+)\s*%%EOF/g)].at(-1);
   if (!match) return null;
   const offset = Number(match[1]);
   if (!Number.isSafeInteger(offset) || offset <= 0 || offset >= bytes.length) return null;
@@ -91,15 +93,19 @@ export function readOriginalXref(bytes: Uint8Array): OriginalXref | null {
   if (window.startsWith('xref')) {
     const trailerAt = window.indexOf('trailer');
     if (trailerAt < 0) return null;
-    const size = /\/Size\s+(\d+)/.exec(window.slice(trailerAt));
-    return size ? { kind: 'table', offset, size: Number(size[1]) } : null;
+    const trailerEnd = window.indexOf('startxref', trailerAt);
+    const trailer = window.slice(trailerAt, trailerEnd < 0 ? undefined : trailerEnd);
+    const size = /\/Size\s+(\d+)/.exec(trailer);
+    const prev = /\/Prev\s+(\d+)/.exec(trailer);
+    return size ? { kind: 'table', offset, size: Number(size[1]), ...(prev ? { previousOffset: Number(prev[1]) } : {}) } : null;
   }
   if (/^\s*\d+\s+\d+\s+obj\b/.test(window)) {
     const dictEnd = window.indexOf('stream');
     const head = dictEnd > 0 ? window.slice(0, dictEnd) : window;
     if (!/\/Type\s*\/XRef\b/.test(head)) return null;
     const size = /\/Size\s+(\d+)/.exec(head);
-    return size ? { kind: 'stream', offset, size: Number(size[1]) } : null;
+    const prev = /\/Prev\s+(\d+)/.exec(head);
+    return size ? { kind: 'stream', offset, size: Number(size[1]), ...(prev ? { previousOffset: Number(prev[1]) } : {}) } : null;
   }
   return null;
 }

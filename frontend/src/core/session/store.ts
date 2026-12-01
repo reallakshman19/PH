@@ -28,6 +28,7 @@ export interface OpenDocumentPayload {
   historyJournalId?: string | null;
   historyJournalPersistent?: boolean;
   isEncryptedSource?: boolean;
+  writerRecoveryBlocked?: boolean;
   fileName: string;
   bytes: Uint8Array;
   pageCount: number;
@@ -361,6 +362,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
     historyJournalId = null,
     historyJournalPersistent = false,
     isEncryptedSource = false,
+    writerRecoveryBlocked = false,
     fileName,
     bytes,
     pageCount,
@@ -434,6 +436,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
       historyJournalId,
       historyJournalPersistent,
       isEncryptedSource,
+      writerRecoveryBlocked,
       fileName,
       originalBytes: bytes,
       workingBytes: bytes,
@@ -828,6 +831,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
       historyJournalId: null,
       historyJournalPersistent: false,
       isEncryptedSource: false,
+      writerRecoveryBlocked: false,
       fileName: null,
       originalBytes: null,
       workingBytes: null,

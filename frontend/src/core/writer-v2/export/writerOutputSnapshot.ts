@@ -8,7 +8,7 @@ import { normalizeWriterPageAnchors } from '../writerPageAnchor';
 import type { WriterElementV2 } from '../types';
 
 /** Capture one authority and one model before any export await. Never retarget it. */
-export function captureWriterOutputSnapshot() {
+export function captureWriterOutputSnapshot(nativeAuthority: 'hydration' | 'verified-save' = 'hydration') {
   const owner = captureWriterPersistenceOwner();
   const { writer, document } = owner;
   const { session } = document;
@@ -24,7 +24,7 @@ export function captureWriterOutputSnapshot() {
     || annotationState.hydratedDocumentKey !== fingerprint
     || annotationState.nativeIntegrity.status !== 'COMPLETE'
     || annotationState.nativeIntegrity.documentKey !== fingerprint
-    || !isNativeAnnotationHydrationCurrent(fingerprint)
+    || (nativeAuthority === 'hydration' && !isNativeAnnotationHydrationCurrent(fingerprint))
   )) {
     throw new Error('Cannot safely export: source PDF or native annotations are not ready for this Writer session.');
   }
@@ -34,7 +34,7 @@ export function captureWriterOutputSnapshot() {
   if (!blank && writer.elements.some(element => element.pageId && !session.pageGraph?.pages.some(page => page.pageId === element.pageId))) {
     throw new Error('Cannot safely export: Writer element refers to a missing source page.');
   }
-  return { owner, fingerprint, blank, elements, assets: writer.assetRecords,
+  return { owner, fingerprint, nativeAuthority, blank, elements, assets: writer.assetRecords,
     documentMeta: writer.documentMeta ? { ...writer.documentMeta, pageCount } : null,
     annotations: annotationState.annotations,
     nativeDeletionTombstones: annotationState.nativeDeletionTombstones,
@@ -49,7 +49,7 @@ export function isWriterOutputSnapshotCurrent(snapshot: WriterOutputSnapshot): b
       && annotations.nativeIntegrity.status === 'COMPLETE'
       && annotations.nativeIntegrity.documentKey === snapshot.fingerprint
       && annotations.nativeDeletionTombstones === snapshot.nativeDeletionTombstones
-      && isNativeAnnotationHydrationCurrent(snapshot.fingerprint)
+      && (snapshot.nativeAuthority === 'verified-save' || isNativeAnnotationHydrationCurrent(snapshot.fingerprint))
       && annotations.annotations === snapshot.annotations
       && useCalloutStore.getState().elements === snapshot.legacyElements));
 }

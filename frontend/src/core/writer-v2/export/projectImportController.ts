@@ -34,6 +34,7 @@ import { markWriterProjectPublished } from '../persistence/writerProjectPublicat
 import { rebindWriterElementsByPageIndex } from '../writerPageAnchor';
 import {
   isOperationCancelledError,
+  OperationCancelledError,
   raceWithAbort,
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
@@ -404,6 +405,7 @@ export async function commitStagedWriterProjectImport(
   hooks?: {
     readonly fileName?: string;
     readonly source?: PrimaryPdfInputSource;
+    readonly saveHandle?: FileSystemFileHandle | null;
     readonly beforeSessionMutation?: () => void;
     /** Postpublication observer; errors do not restore released previous-session resources. */
     readonly afterSessionMutation?: () => void;
@@ -431,6 +433,7 @@ export async function commitStagedWriterProjectImport(
   const legacySnapshot = useCalloutStore.getState().elements;
   const sourceOwner = captureDocumentMutationOwner();
   let ocrRestore: PreparedOcrProjectRestore | null = null;
+  let legacyPublicationStarted = false;
 
   const beforeMutation = () => {
     assertOperationCurrent(operation, 'Writer project before session publication');
@@ -535,7 +538,7 @@ export async function commitStagedWriterProjectImport(
           signal: operation.signal,
           openIntent: intent,
           requireHistoryJournal: true,
-          saveHandle: null,
+          saveHandle: hooks.saveHandle ?? null,
           assertSourceCurrent: beforeMutation,
           preparePublication: (payload) => prepare(payload, native),
         });
@@ -562,6 +565,7 @@ export async function commitStagedWriterProjectImport(
           },
           null,
         );
+        legacyPublicationStarted = true;
         useSessionStore.getState().openDocument({
           documentKey: project.manifest.documentFingerprint,
           fileName: hooks?.fileName ?? 'imported-writer-project.pdf',
@@ -574,6 +578,7 @@ export async function commitStagedWriterProjectImport(
     } else {
       const publish = prepare(null, null);
       beforeMutation();
+      legacyPublicationStarted = true;
       useSessionStore.getState().clearDocument();
       publish();
     }
@@ -587,15 +592,16 @@ export async function commitStagedWriterProjectImport(
       pdfAdmission,
     };
   } catch (error) {
-    try {
-      ocrRestore?.rollback();
-    } finally {
-      useSessionStore.setState(sessionSnapshot, true);
-      useWriterV2Store.setState(writerSnapshot, true);
-      restoreOcrImportState(ocrSnapshot);
-      useEditorStore.setState(editorSnapshot, true);
-      useAnnotationStore.getState().setAnnotations(annotationSnapshot);
-      useCalloutStore.setState({ elements: legacySnapshot });
+    if (legacyPublicationStarted && isDocumentOpenIntentCurrent(intent)) {
+      try { ocrRestore?.rollback(); }
+      finally {
+        useSessionStore.setState(sessionSnapshot, true);
+        useWriterV2Store.setState(writerSnapshot, true);
+        restoreOcrImportState(ocrSnapshot);
+        useEditorStore.setState(editorSnapshot, true);
+        useAnnotationStore.getState().setAnnotations(annotationSnapshot);
+        useCalloutStore.setState({ elements: legacySnapshot });
+      }
     }
     throw error;
   } finally {
@@ -609,7 +615,9 @@ export async function tryOpenEmbeddedWriterPdf(
   bytes: Uint8Array,
   fileName: string,
   source: PrimaryPdfInputSource,
-  options: { signal?: AbortSignal; openIntent: number; assertSourceCurrent: () => void },
+  options: {
+    signal?: AbortSignal; openIntent: number; saveHandle?: FileSystemFileHandle | null; assertSourceCurrent: () => void;
+  },
 ): Promise<AdmissionResult<OpenedPdfDocument> | null> {
   const owner = captureDocumentMutationOwner();
   const writer = useWriterV2Store.getState();
@@ -626,10 +634,10 @@ export async function tryOpenEmbeddedWriterPdf(
 
   const assertCurrent = () => {
     options.assertSourceCurrent();
-    if (!current()) throw new Error('Editable PDF Open was superseded.');
+    if (!current()) throw new OperationCancelledError('Editable PDF Open was superseded.');
   };
 
-  const zip = await extractWriterProjectZipFromPdf(bytes);
+  const zip = await extractWriterProjectZipFromPdf(bytes, { requireIntactPrefix: true, signal: options.signal, isCurrent: current });
   assertCurrent();
   if (!zip) return null;
 
@@ -658,6 +666,7 @@ export async function tryOpenEmbeddedWriterPdf(
     const result = await commitStagedWriterProjectImport(stage, operation, {
       fileName,
       source,
+      saveHandle: options.saveHandle,
       beforeSessionMutation: assertCurrent,
     });
     if (!result.pdfAdmission) {

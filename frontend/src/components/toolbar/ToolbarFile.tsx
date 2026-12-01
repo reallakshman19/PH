@@ -75,6 +75,7 @@ export const ToolbarFile: React.FC = () => {
       }
       const { result, cancelledByPasswordPrompt } = await openWithPasswordRetry(
         (password) => admitAndOpenPdfFile(picked.file, 'TOOLBAR_PICKER', {
+          recoverEditableWriter: true,
           saveHandle: picked.handle ?? null,
           ...(password !== undefined ? { password } : {}),
         }),

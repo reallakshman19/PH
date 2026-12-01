@@ -6,17 +6,19 @@ import { useSessionStore } from '@/core/session/store';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { createOcrProjectPayloadFromStore, hydrateOcrStoreFromProjectPayload } from '@/core/ocr/ocrHydrationBridge';
 import { recoverStoreOcrViewportsFromMatchingPdf } from '@/core/ocr/ocrViewportRecovery';
-import { buildPageGraphFromPdfBytes } from '@/core/pages/pageGraphAdmission';
+import { admitAndOpenPdfFile, firstAdmissionErrorMessage } from '@/core/admission/openPdf';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
+import { performEditablePdfSave } from '@/core/document/fileSaveWorkflow';
+import { inspectPdfSignatureRisk } from '@/core/pdf-signatures/signatureRisk';
+import { useToastStore } from '@/core/toast/store';
 import { useEditorStore } from '@/core/editor/store';
 import { exportCurrentWriterPdf } from '@/core/writer-v2/export/exportCurrentWriterPdf';
 import { exportCurrentWriterProject } from '@/core/writer-v2/export/exportCurrentWriterProject';
-import { exportCurrentWriterRoundTripPdf } from '@/core/writer-v2/export/exportCurrentWriterRoundTripPdf';
 import { exportCurrentWriterDocx } from '@/core/writer-v2/export/exportCurrentWriterDocx';
 import { exportLiveBlankWriterDocx } from '@/core/writer-v2/export/exportLiveBlankWriterDocx';
 import { DOCX_MIME } from '@/core/writer-v2/export/docx';
 import {
   commitStagedWriterProjectImport,
-  importRoundTripPdfIntoWriterStore,
   revokeStagedWriterProjectImport,
   stageStandaloneWriterProject,
   type StandaloneWriterProjectOperation,
@@ -124,7 +126,6 @@ export const WriterV2ToolbarControls: React.FC = () => {
   const originalBytes = useSessionStore((state) => state.originalBytes);
   const fileName = useSessionStore((state) => state.fileName);
   const documentKey = useSessionStore((state) => state.documentKey);
-  const openDocument = useSessionStore((state) => state.openDocument);
   const beginExportOperation = useSessionStore((state) => state.beginExportOperation);
   const completeSaveOperation = useSessionStore((state) => state.completeSaveOperation);
   const failSaveOperation = useSessionStore((state) => state.failSaveOperation);
@@ -178,29 +179,20 @@ export const WriterV2ToolbarControls: React.FC = () => {
   };
 
   const exportEditablePdf = async () => {
-    if (!sourceBytes) {
+    const owner = captureDocumentMutationOwner();
+    if (!owner.session.workingBytes) {
       failSaveOperation('No PDF is open for editable Writer PDF export.');
       return;
     }
-
-    try {
-      beginExportOperation('Exporting editable Writer PDF...');
-
-      const bytes = await exportCurrentWriterRoundTripPdf({
-        pdfBytes: sourceBytes,
-        documentFingerprint: documentKey ?? undefined,
-      });
-
-      downloadWriterBytes(
-        bytes,
-        `${baseName}.editable.pdf`,
-        'application/pdf',
-      );
-
-      completeSaveOperation('Editable Writer PDF exported.');
-    } catch (error) {
-      failSaveOperation(error instanceof Error ? error.message : String(error));
+    const risk = await inspectPdfSignatureRisk(owner.session.workingBytes);
+    if (!isDocumentMutationOwnerCurrent(owner)) return;
+    if (risk.status !== 'UNSIGNED') {
+      const message = 'Use File → Download editable copy to review the signature warning before exporting.';
+      failSaveOperation(message);
+      useToastStore.getState().addToast({ type: 'error', title: 'Editable PDF not exported', message });
+      return;
     }
+    await performEditablePdfSave(owner, useToastStore.getState().addToast, undefined, 'download-editable');
   };
 
   const exportDocx = async () => {
@@ -332,32 +324,12 @@ export const WriterV2ToolbarControls: React.FC = () => {
 
     if (isPdf) {
       try {
-        // Editable round-trip PDF (Option C) remains a separate compatibility path.
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const imported = await importRoundTripPdfIntoWriterStore(bytes);
-        if (!imported) {
-          failSaveOperation(
-            'This PDF has no editable Writer layer. Open it normally to view the flattened content.',
-          );
-          return;
+        const result = await admitAndOpenPdfFile(file, 'WORKSPACE_PICKER', { recoverEditableWriter: true });
+        if (result.outcome === 'ACCEPTED') {
+          if (!useSessionStore.getState().writerRecoveryBlocked) completeSaveOperation('PDF opened.');
+        } else if (result.outcome !== 'CANCELLED') {
+          failSaveOperation(firstAdmissionErrorMessage(result) ?? 'PDF could not be opened.');
         }
-        const pageGraph = await buildPageGraphFromPdfBytes(
-          imported.originalPdfBytes,
-          imported.documentFingerprint,
-        );
-        openDocument({
-          documentKey: imported.documentFingerprint,
-          fileName: file.name,
-          bytes: imported.originalPdfBytes,
-          pageCount: pageGraph.pages.length,
-          pageGraph,
-        });
-        void recoverStoreOcrViewportsFromMatchingPdf({
-          expectedDocumentFingerprint: imported.documentFingerprint,
-          pdfBytes: imported.originalPdfBytes,
-          expectedPageCount: pageGraph.pages.length,
-        });
-        completeSaveOperation('Editable Writer project imported.');
       } catch (error) {
         failSaveOperation(error instanceof Error ? error.message : String(error));
       } finally {

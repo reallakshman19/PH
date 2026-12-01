@@ -678,6 +678,7 @@ export const DocumentWorkspace: React.FC = () => {
 
       const { result, cancelledByPasswordPrompt } = await openWithPasswordRetry(
         (password) => admitAndOpenPdfFile(picked.file, 'WORKSPACE_PICKER', {
+          recoverEditableWriter: true,
           saveHandle: picked.handle ?? null,
           ...(password !== undefined ? { password } : {}),
         }),
@@ -1145,6 +1146,7 @@ export const DocumentWorkspace: React.FC = () => {
                 try {
                   const { result, cancelledByPasswordPrompt } = await openWithPasswordRetry(
                     (password) => admitAndOpenPdfFile(file, 'WORKSPACE_PICKER', {
+                      recoverEditableWriter: true,
                       ...(password !== undefined ? { password } : {}),
                     }),
                     file.name,
