@@ -73,6 +73,58 @@ describe('native /AP vector flattened export', () => {
     expect(commands).toContain('40 300 m\n120 200 l\n240 300 l\nS');
   });
 
+  it('reconstructs a visible Square and does not invent artwork for a borderless review hotspot', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 400]);
+    const visible = doc.context.register(doc.context.obj({
+      Type: 'Annot', Subtype: 'Square', Rect: [20, 100, 120, 160],
+      C: [1, 0, 0], IC: [0, 0, 1], CA: 0.6,
+      BS: { S: 'D', W: 4, D: [6, 4] }, RD: [3, 5, 7, 9],
+    }));
+    const hotspot = doc.context.register(doc.context.obj({
+      Type: 'Annot', Subtype: 'Square', Rect: [160, 160, 220, 220], Border: [0, 0, 0],
+      OC: { Type: 'OCG', Name: PDFString.of('Review') }, Contents: PDFString.of('Viewer popup only'),
+    }));
+    page.node.set(PDFName.of('Annots'), doc.context.obj([visible, hotspot]));
+    const source = await doc.save();
+    const output = await PDFDocument.load(await flattenNativePdfAnnotations(source));
+    expect(output.getPage(0).node.has(PDFName.of('Annots'))).toBe(false);
+    const forms = output.getPage(0).node.Resources()!.lookup(PDFName.of('XObject'), PDFDict);
+    expect(forms.keys()).toHaveLength(1);
+    const form = forms.lookup(forms.keys()[0], PDFStream) as PDFRawStream;
+    const commands = new TextDecoder().decode(decodePDFRawStream(form).decode());
+    expect(commands).toContain('1 0 0 RG\n4 w');
+    expect(commands).toContain('[6 4] 0 d\n0 0 1 rg\n25 111 86 42 re\nB');
+    expect((await PDFDocument.load(source)).getPage(0).node.Annots()?.size()).toBe(2);
+  });
+
+  it('keeps the original Square appearance even when its native style cannot be reconstructed', async () => {
+    const doc = await PDFDocument.load(await nativeFixture());
+    const mark = doc.getPage(0).node.Annots()!.lookup(0, PDFDict);
+    mark.set(PDFName.of('Subtype'), PDFName.of('Square'));
+    mark.set(PDFName.of('BE'), doc.context.obj({ S: 'C', I: 1 }));
+    const output = await PDFDocument.load(await flattenNativePdfAnnotations(await doc.save()));
+    const forms = output.getPage(0).node.Resources()!.lookup(PDFName.of('XObject'), PDFDict);
+    const form = forms.lookup(forms.keys()[0], PDFStream) as PDFRawStream;
+    expect(new TextDecoder().decode(decodePDFRawStream(form).decode())).toBe('q 0 0.8 0 rg 0 0 80 30 re f Q');
+  });
+
+  it.each([
+    ['cloudy', { BE: { S: 'C', I: 1 } }, 'unsupported /BE border effect'],
+    ['layered', { OC: { Type: 'OCG' } }, 'optional content /OC'],
+    ['malformed inset', { RD: [200, 0, 0, 0] }, 'invalid /Rect or /RD'],
+  ] as const)('refuses to guess a %s Square appearance', async (_label, props, reason) => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage();
+    const mark = doc.context.register(doc.context.obj({
+      Type: 'Annot', Subtype: 'Square', Rect: [40, 100, 130, 200], C: [1, 0, 0], ...props,
+    }));
+    page.node.set(PDFName.of('Annots'), doc.context.obj([mark]));
+    await expect(flattenNativePdfAnnotations(await doc.save()))
+      .rejects.toThrow('Cannot flatten native Square annotation on page 1: ' + (
+        reason === 'optional content /OC' ? 'cannot reconstruct visible artwork with ' + reason : reason));
+  });
+
   it('uses an existing PolyLine appearance before inspecting its path fields', async () => {
     const source = await PDFDocument.load(await nativeFixture());
     const page = source.getPage(0);

@@ -1,6 +1,6 @@
 import { test, expect, type Download } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFStream } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream, decodePDFRawStream } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 import { buildTestPdf } from './fixtures/testPdf';
 
@@ -11,9 +11,21 @@ test('PDF/A archival export workflow runs ExportWorker, embeds OutputIntent/XMP/
   await page.goto('/');
   await page.getByRole('button', { name: 'Browse Files' }).waitFor({ state: 'visible' });
 
-  const pdfBytes = await buildTestPdf({
+  const source = await PDFDocument.load(await buildTestPdf({
     bodyLines: ['ISO 19005 Archival Export Browser Verification'],
-  });
+  }));
+  const sourcePage = source.getPage(0);
+  sourcePage.node.set(PDFName.of('Annots'), source.context.obj([
+    source.context.register(source.context.obj({
+      Type: 'Annot', Subtype: 'Square', P: sourcePage.ref, F: 4,
+      Rect: [100, 200, 200, 255], C: [1, 0, 0], BS: { W: 4, S: 'S' },
+    })),
+    source.context.register(source.context.obj({
+      Type: 'Annot', Subtype: 'Square', P: sourcePage.ref, F: 4,
+      Rect: [220, 200, 320, 255], Border: [0, 0, 0],
+    })),
+  ]));
+  const pdfBytes = await source.save();
 
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -73,6 +85,13 @@ test('PDF/A archival export workflow runs ExportWorker, embeds OutputIntent/XMP/
 
   const exportedDoc = await PDFDocument.load(exportedPdfBytes, { updateMetadata: false });
   expect(exportedDoc.context.trailerInfo.ID).toBeInstanceOf(PDFArray);
+  const archivePage = exportedDoc.getPage(0);
+  expect(archivePage.node.Annots()?.size() ?? 0).toBe(0);
+  const xobjects = archivePage.node.Resources()!.lookup(PDFName.of('XObject'), PDFDict);
+  const flattened = xobjects.keys().filter((key) => key.decodeText().startsWith('PdfHubFlatAnnot'));
+  expect(flattened).toHaveLength(1);
+  const form = xobjects.lookup(flattened[0], PDFRawStream);
+  expect(new TextDecoder().decode(decodePDFRawStream(form).decode())).toContain('102 202 96 51 re\nS');
   const intents = exportedDoc.catalog.lookup(PDFName.of('OutputIntents'), PDFArray);
   expect(intents.size()).toBeGreaterThanOrEqual(1);
   expect(intents.lookup(0, PDFDict).lookup(PDFName.of('S'), PDFName).decodeText()).toBe('GTS_PDFA1');
