@@ -119,7 +119,7 @@ export type DuplicatePagesCommand = PdfCommandBase<
 >;
 export type MergePdfCommand = PdfCommandBase<
   'MERGE_PDF',
-  { donorResourceIds: string[] }
+  { donorResourceIds: string[]; atIndex?: number }
 >;
 export type SetPageLabelsCommand = PdfCommandBase<
   'SET_PAGE_LABELS',

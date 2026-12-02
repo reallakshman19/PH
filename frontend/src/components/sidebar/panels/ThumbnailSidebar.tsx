@@ -684,21 +684,26 @@ const ThumbnailSidebar: React.FC = () => {
       return;
     }
 
-    const expectedDocumentKey = documentKey ?? 'default';
+    const owner = captureDocumentMutationOwner();
+    const expectedDocumentKey = owner.session.documentKey;
+    if (!expectedDocumentKey || expectedDocumentKey !== documentKey) return;
+    const isContextCurrent = () => isDocumentMutationOwnerCurrent(owner);
     const controller = new AbortController();
     donorOperationRef.current?.abort('superseded by newer drag-drop donor operation');
     donorOperationRef.current = controller;
 
     const sources: PickedPdfFileSource[] = pdfFiles.map((file) => ({ file }));
 
+    let staged = false;
     try {
       const result = await admitDonorPdfFiles(
         sources,
         'THUMBNAIL_DRAG_DROP',
-        'INSERT_PAGES',
+        sources.length > 1 ? 'MERGE_PDF' : 'INSERT_PAGES',
         {
           signal: controller.signal,
           ownerDocumentKey: expectedDocumentKey,
+          isContextCurrent,
         },
       );
 
@@ -717,6 +722,7 @@ const ThumbnailSidebar: React.FC = () => {
 
       if (result.value.donors.length === 1) {
         const donor = result.value.donors[0]!;
+        staged = true;
         setStagedInsert({
           donor,
           admittedSet: result.value,
@@ -726,51 +732,46 @@ const ThumbnailSidebar: React.FC = () => {
           initialPlacement: position,
         });
       } else {
-        let currentInsertionIndex = position === 'before' ? targetPage - 1 : targetPage;
-        let totalPagesInserted = 0;
-        for (let i = 0; i < result.value.donors.length; i++) {
-          const donor = result.value.donors[i];
-          const insertResult = await commandBus.execute({
-            command: materializePdfCommand(
-              {
-                type: 'INSERT_PAGES',
-                payload: {
-                  atIndex: currentInsertionIndex,
-                  donorResourceId: `donor:${i}`,
-                },
-              },
-              'thumbnail-drag-drop',
-              expectedDocumentKey,
-            ),
-            signal: controller.signal,
-            resources: {
-              donors: {
-                [`donor:${i}`]: donor,
-              },
+        assertAdmittedDonorSetDispatchAllowed(result.value, {
+          ownerDocumentKey: expectedDocumentKey,
+          isContextCurrent,
+          signal: controller.signal,
+        });
+        const donors = result.value.donors;
+        const donorResourceIds = donors.map((_, index) => `donor:${index}`);
+        const insertResult = await commandBus.execute({
+          command: materializePdfCommand(
+            {
+              type: 'MERGE_PDF',
+              payload: { atIndex: position === 'before' ? targetPage - 1 : targetPage, donorResourceIds },
             },
-          });
-          if (!insertResult.success) {
-            throw new Error(insertResult.error?.message ?? `Failed to insert pages from ${donor.fileName}`);
-          }
-          currentInsertionIndex += donor.pageCount;
-          totalPagesInserted += donor.pageCount;
+            'thumbnail-drag-drop',
+            expectedDocumentKey,
+          ),
+          signal: controller.signal,
+          resources: {
+            donors: Object.fromEntries(donors.map((donor, index) => [donorResourceIds[index], donor])),
+          },
+        });
+        if (!insertResult.success) {
+          throw new Error(insertResult.error?.message ?? 'Failed to insert dropped PDF pages.');
         }
+        const totalPagesInserted = donors.reduce((total, donor) => total + donor.pageCount, 0);
         addToast({
           type: 'success',
           title: 'Batch PDFs Inserted',
-          message: `Inserted ${totalPagesInserted} pages from ${result.value.donors.length} PDF files.`,
+          message: `Inserted ${totalPagesInserted} pages from ${donors.length} PDF files.`,
         });
-        if (donorOperationRef.current === controller) {
-          donorOperationRef.current = null;
-        }
       }
     } catch (err) {
       if (isOperationCancelledError(err)) return;
       addToast({
         type: 'error',
-        title: 'Admission Error',
+        title: 'Insert PDF Failed',
         message: err instanceof Error ? err.message : 'Failed to admit dropped PDF.',
       });
+    } finally {
+      if (!staged && donorOperationRef.current === controller) donorOperationRef.current = null;
     }
   };
 

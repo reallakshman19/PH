@@ -171,7 +171,9 @@ function commandLabel(command: PdfCommand): string {
     case 'DUPLICATE_PAGES':
       return `Duplicate ${command.payload.pageIndices.length} page(s)`;
     case 'MERGE_PDF':
-      return `Merge ${command.payload.donorResourceIds.length} file(s)`;
+      return command.payload.atIndex === undefined
+        ? `Merge ${command.payload.donorResourceIds.length} file(s)`
+        : `Insert pages from ${command.payload.donorResourceIds.length} file(s)`;
     case 'SET_PAGE_LABELS':
       return command.payload.ranges.length === 0
         ? 'Clear logical page labels'
@@ -1317,13 +1319,15 @@ export async function dispatchPdfCommand(
           context.documentKey,
         );
         const pageGraph = await resolveStructuralPageGraph(context, input, pageCount);
+        const isInsert = command.payload.atIndex !== undefined;
+        const insertionIndex = Math.min(command.payload.atIndex ?? pageGraph.pages.length, pageGraph.pages.length);
         const importedNodes: PageNode[] = [];
         for (const donor of inspectedDonors) {
           const nodes = await buildImportedDonorNodes(
             donor,
             context,
             command,
-            'merge',
+            isInsert ? 'insert' : 'merge',
             importedNodes.length,
             input.signal,
           );
@@ -1338,7 +1342,7 @@ export async function dispatchPdfCommand(
           pageGraph,
           insertPagesIntoGraph(
             pageGraph,
-            pageGraph.pages.length,
+            insertionIndex,
             importedNodes,
           ),
         );
@@ -1359,9 +1363,16 @@ export async function dispatchPdfCommand(
           requirePersistentMutationSession(
             commandMutationSession,
           );
-        await mutationSession.appendPdfs(
-          donors.map((donor) => donor.bytes),
-        );
+        if (insertionIndex === pageGraph.pages.length) {
+          await mutationSession.appendPdfs(donors.map((donor) => donor.bytes));
+        } else {
+          // All donors modify the same uncommitted PDF. Publish only the complete batch.
+          let cursor = insertionIndex;
+          for (const donor of donors) {
+            await mutationSession.insertPdf(cursor, donor.bytes);
+            cursor += donor.pageCount;
+          }
+        }
         const committed =
           await commitStructuralMutationSession(
             mutationSession,
@@ -1381,7 +1392,7 @@ export async function dispatchPdfCommand(
           undefined,
           nextPageGraph,
         );
-        return commandSuccess(command, true, 'Files merged', result.nextBytes, result.nextPageCount);
+        return commandSuccess(command, true, isInsert ? 'Pages inserted' : 'Files merged', result.nextBytes, result.nextPageCount);
       }
 
       case 'SET_PAGE_LABELS': {

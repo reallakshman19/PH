@@ -406,7 +406,7 @@ describe('ThumbnailSidebar external file drag-and-drop', () => {
     expect(screen.queryByText('Insert Pages from PDF')).not.toBeInTheDocument();
   });
 
-  it('admits multiple dropped PDF files in batch and sequentially inserts all donors without omission', async () => {
+  it('admits multiple dropped PDF files in batch and sends one ordered positional command', async () => {
     await setupTestEnvironment();
 
     const thumb1 = document.getElementById('thumbnail-1');
@@ -418,7 +418,7 @@ describe('ThumbnailSidebar external file drag-and-drop', () => {
       sourceBytes: 1024,
       pageCount: 2,
       ownerDocumentKey: 'sha256:drag-doc',
-      commandTarget: 'INSERT_PAGES' as const,
+      commandTarget: 'MERGE_PDF' as const,
       handle: null,
     };
     const donorB = {
@@ -427,7 +427,7 @@ describe('ThumbnailSidebar external file drag-and-drop', () => {
       sourceBytes: 2048,
       pageCount: 3,
       ownerDocumentKey: 'sha256:drag-doc',
-      commandTarget: 'INSERT_PAGES' as const,
+      commandTarget: 'MERGE_PDF' as const,
       handle: null,
     };
 
@@ -435,7 +435,7 @@ describe('ThumbnailSidebar external file drag-and-drop', () => {
       outcome: 'ACCEPTED',
       value: {
         source: 'THUMBNAIL_DRAG_DROP',
-        commandTarget: 'INSERT_PAGES',
+        commandTarget: 'MERGE_PDF',
         ownerDocumentKey: 'sha256:drag-doc',
         generation: 3,
         donors: [donorA as never, donorB as never],
@@ -461,31 +461,19 @@ describe('ThumbnailSidebar external file drag-and-drop', () => {
         expect.objectContaining({ file: pdfFile2 }),
       ]),
       'THUMBNAIL_DRAG_DROP',
-      'INSERT_PAGES',
+      'MERGE_PDF',
       expect.anything(),
     );
 
     await waitFor(() => {
+      expect(commandBus.execute).toHaveBeenCalledTimes(1);
       expect(commandBus.execute).toHaveBeenCalledWith(
         expect.objectContaining({
           command: expect.objectContaining({
-            type: 'INSERT_PAGES',
-            payload: expect.objectContaining({
-              atIndex: 1,
-              donorResourceId: 'donor:0',
-            }),
+            type: 'MERGE_PDF',
+            payload: { atIndex: 1, donorResourceIds: ['donor:0', 'donor:1'] },
           }),
-        }),
-      );
-      expect(commandBus.execute).toHaveBeenCalledWith(
-        expect.objectContaining({
-          command: expect.objectContaining({
-            type: 'INSERT_PAGES',
-            payload: expect.objectContaining({
-              atIndex: 3,
-              donorResourceId: 'donor:1',
-            }),
-          }),
+          resources: { donors: { 'donor:0': donorA, 'donor:1': donorB } },
         }),
       );
       expect(mockAddToast).toHaveBeenCalledWith(
