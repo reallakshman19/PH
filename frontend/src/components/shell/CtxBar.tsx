@@ -5,11 +5,12 @@ import {
   MessageSquareDot, Stamp, Square, ScanText, Eye, EyeOff,
   PenTool, Type, Circle, Hexagon, Cloud, Minus, MoveRight, Ruler,
   MoreHorizontal, Copy, ClipboardPaste,
-  Waypoints,
+  Waypoints, Box,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditorStore } from '@/core/editor/store';
-import { useSessionStore } from '@/core/session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
+import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { useReviewStore } from '@/core/review/store';
 import { useCalloutStore } from '@/core/callout/store';
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
@@ -429,6 +430,10 @@ const AnnotateSection: React.FC = () => {
 };
 
 const DrawSection: React.FC = () => {
+  const generation = useSessionStore(getDocumentSessionGeneration);
+  const hasPdf = useSessionStore((state) => (state.pageCount ?? 0) > 0);
+  const canvasVisible = useCanvasPresentation((state) => state.visible && state.generation === generation);
+
   const { activeTool, setActiveTool } = useEditorStore(useShallow((state) => ({
     activeTool: state.activeTool,
     setActiveTool: state.setActiveTool,
@@ -447,7 +452,24 @@ const DrawSection: React.FC = () => {
 
   return (
     <>
-      <CtxLabel first>Ink</CtxLabel>
+      <button
+        type="button"
+        className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-40 aria-pressed:bg-blue-100 dark:text-slate-200 dark:hover:bg-slate-800 dark:aria-pressed:bg-blue-950"
+        title={canvasVisible ? 'Hide 3D Canvas' : 'Show 3D Canvas'}
+        aria-label={canvasVisible ? 'Hide 3D Canvas' : 'Show 3D Canvas'}
+        aria-pressed={canvasVisible}
+        disabled={!hasPdf}
+        onClick={() => {
+          const canvas = useCanvasPresentation.getState();
+          if (canvasVisible) canvas.close();
+          else canvas.open();
+        }}
+      >
+        <Box className="h-4 w-4 shrink-0" aria-hidden="true" />
+        Canvas
+      </button>
+      <CtxSep />
+      <CtxLabel>Ink</CtxLabel>
       <CtxBtn icon={PenTool} label="Ink" active={activeTool === 'ink'} onClick={() => handleToolClick('ink')} />
       <CtxBtn icon={Type} label="Text Box" active={activeTool === 'textbox'} disabled={isToolDisabled('textbox')} title={getToolDisabledReason('textbox') ?? 'Text Box'} onClick={() => handleToolClick('textbox')} />
       <CtxSep />

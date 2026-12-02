@@ -1,18 +1,23 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { harvestLoopsFromAnnotations } from '@/core/cad-modeling/annotationLoops';
+import { getCanvasGeometryKind, useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
 import { usePipingModelSync } from '@/core/pipeline-geometry/table-store/usePipingModelSync';
 import type { FullXmlBuilderModel } from '@/core/pipeline-geometry/types';
+import { getDocumentSessionGeneration } from '@/core/session/store';
 import { useReviewStore } from '@/core/review/store';
 import { Cad3DInspectorSection } from '../inspector/Cad3DInspectorSection';
 import { Piping3DViewer } from '../inspector/Piping3DViewer';
+import { CadShapePreview } from './CadShapePreview';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
 
 export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
-  const [view, setView] = useState<'piping' | 'modeling'>('piping');
+  const { view, setView, sourceIds, resetSource } = useCanvasPresentation(useShallow((state) => ({
+    view: state.view, setView: state.setView, sourceIds: state.sourceIds, resetSource: state.resetSource,
+  })));
   usePipingModelSync();
 
   const annotations = useAnnotationStore((state) => state.annotations);
@@ -50,22 +55,52 @@ export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
     clear3DWorkspace: state.clear3DWorkspace,
   })));
 
-  // Default 3D Piping Canvas to All Pages so its "Piping · All Pages" view is truthful on entry
+  // The canvas needs rows for every loaded source page, but opening it
+  // must not leave the 2D Takeoff inspector on a different scope.
   useEffect(() => {
+    const generation = getDocumentSessionGeneration();
+    const priorScope = usePipingTableStore.getState().scope;
     setScope('all');
+    return () => {
+      if (generation === getDocumentSessionGeneration()) setScope(priorScope);
+    };
   }, [setScope]);
 
-  const pipingModel = useMemo<FullXmlBuilderModel>(() => ({
-    coordinateRows,
-    branchRows,
-    restraintRows,
-    weightRows,
-    dtxrRows,
-  }), [coordinateRows, branchRows, restraintRows, weightRows, dtxrRows]);
-  const profiles = useMemo(() => harvestLoopsFromAnnotations(annotations.filter(
-    (annotation) => annotation.pageNumber === pageNumber
-      && (!hideResolved || annotation.data?.review?.status !== 'resolved'),
-  )), [annotations, pageNumber, hideResolved]);
+  // Filter by persisted annotation identities, not labels. Keep edited takeoff rows
+  // and their original node numbers. Auxiliary tables may only follow visible nodes.
+  const pipingModel = useMemo<FullXmlBuilderModel>(() => {
+    if (!sourceIds) return { coordinateRows, branchRows, restraintRows, weightRows, dtxrRows };
+    const ids = new Set(sourceIds);
+    const visibleCoordinates = coordinateRows.filter((row) => row.annotationId != null && ids.has(row.annotationId));
+    const nodes = new Set(visibleCoordinates.map((row) => row.nodeNumber));
+    return {
+      coordinateRows: visibleCoordinates,
+      branchRows: branchRows.filter((row) => nodes.has(row.nodeNumber)),
+      restraintRows: restraintRows.filter((row) => nodes.has(row.nodeNumber)),
+      weightRows: weightRows.filter((row) => nodes.has(row.nodeNumber)),
+      dtxrRows: dtxrRows.filter((row) => nodes.has(row.nodeNumber)),
+    };
+  }, [coordinateRows, branchRows, restraintRows, weightRows, dtxrRows, sourceIds]);
+  const shapes = useMemo(() => {
+    const ids = sourceIds && new Set(sourceIds);
+    return annotations.filter((annotation) =>
+      (ids ? ids.has(annotation.id) : annotation.pageNumber === pageNumber)
+      && (!hideResolved || annotation.data?.review?.status !== 'resolved')
+      && getCanvasGeometryKind(annotation) === 'shapes',
+    );
+  }, [annotations, pageNumber, sourceIds, hideResolved]);
+  // Closed loops are page-local: never join edges from different PDF pages.
+  const profiles = useMemo(() => {
+    const byPage = new Map<number, typeof shapes>();
+    for (const annotation of shapes) {
+      const page = byPage.get(annotation.pageNumber) ?? [];
+      page.push(annotation);
+      byPage.set(annotation.pageNumber, page);
+    }
+    return Array.from(byPage.entries()).flatMap(([page, items]) =>
+      harvestLoopsFromAnnotations(items).map((loop) => ({ ...loop, id: `${page}:${loop.id}` })),
+    );
+  }, [shapes]);
 
   useEffect(() => {
     setHarvestedLoops(profiles);
@@ -78,12 +113,18 @@ export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
     <>
       <div role="toolbar" aria-label="3D views" className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-3 py-1.5 dark:border-slate-800 dark:bg-slate-900">
         <button type="button" aria-pressed={view === 'piping'} onClick={() => setView('piping')} className={viewButton}>
-          {scope === 'all' ? 'Piping · All Pages' : `Piping · Page ${pageNumber}`}
+          {sourceIds ? 'Pipe Runs · Loaded Geometry' : scope === 'all' ? 'Piping · All Pages' : `Piping · Page ${pageNumber}`}
+        </button>
+        <button type="button" aria-pressed={view === 'shapes'} onClick={() => setView('shapes')} className={viewButton}>
+          CAD Shapes
         </button>
         <button type="button" aria-pressed={view === 'modeling'} onClick={() => setView('modeling')} className={viewButton}>
           Extrusion &amp; Embedded 3D
         </button>
-        {view === 'piping' && (
+        {sourceIds && (
+          <button type="button" onClick={resetSource} className={viewButton}>Show all geometry</button>
+        )}
+        {view === 'piping' && !sourceIds && (
           <div className="ml-auto flex items-center gap-1 rounded-md bg-slate-100 p-0.5 text-[11px] dark:bg-slate-800" role="group" aria-label="3D piping page scope">
             <button
               type="button"
@@ -121,6 +162,8 @@ export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
             }}
           />
         </div>
+      ) : view === 'shapes' ? (
+        <CadShapePreview shapes={shapes} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-wrap content-start items-start gap-3 overflow-auto p-2 sm:p-3">
           <Cad3DInspectorSection className="w-full sm:max-w-xs" />

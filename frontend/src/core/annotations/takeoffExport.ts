@@ -24,6 +24,8 @@ const MILLIMETRES_PER_UNIT: Record<DimensionUnit, number> = {
 };
 
 export interface TakeoffGroup {
+  key: string;
+  annotationIds: string[];
   type: AnnotationType;
   label: string;
   count: number;
@@ -156,7 +158,7 @@ export function computeTakeoffSummary(
     if (summaryUnit !== cal.unit) summaryUnit = 'mm';
 
     const label = getAnnotationLabel(ann);
-    const key = `${ann.type}::${label}::${cal.unit}`;
+    const key = JSON.stringify([ann.type, label, cal.unit]);
 
     const importedLine = (ann.type === 'line' || ann.type === 'arrow' || ann.type === 'perimeter-takeoff')
       && (ann.data.nativeLineSubtype || ann.data.importedFromPdfVector || ann.data.importedFromRasterTrace);
@@ -176,6 +178,7 @@ export function computeTakeoffSummary(
     const existing = groupMap.get(key);
     if (existing) {
       existing.count += 1;
+      existing.annotationIds.push(ann.id);
       existing.totalLengthReal += lengthReal;
       existing.totalAreaReal += areaReal;
       if (!existing.pages.includes(ann.pageNumber)) {
@@ -184,6 +187,8 @@ export function computeTakeoffSummary(
       }
     } else {
       groupMap.set(key, {
+        key,
+        annotationIds: [ann.id],
         type: ann.type,
         label,
         count: 1,

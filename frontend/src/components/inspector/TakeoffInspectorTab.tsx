@@ -1,7 +1,10 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAnnotationStore } from '@/core/annotations/store';
-import { useSessionStore } from '@/core/session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
+import { getCanvasGeometryKind, useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
+import { commitVectorPort } from '@/core/cad-modeling/commitVectorPort';
 import { usePdfStore } from '@/core/session/pdfStore';
 import { useEditorStore } from '@/core/editor/store';
 import { useCalloutStore } from '@/core/callout/store';
@@ -115,7 +118,9 @@ export const TakeoffInspectorTab: React.FC = () => {
     })),
   );
   const [portMode, setPortMode] = useState<VectorPortTargetMode>('pipe');
-  const [portIncludeLabels, setPortIncludeLabels] = useState(true);
+  const [portIncludeLabels, setPortIncludeLabels] = useState(false);
+  const generation = useSessionStore(getDocumentSessionGeneration);
+  const [checkedGroups, setCheckedGroups] = useState<{ generation: number; keys: string[] }>({ generation, keys: [] });
   const [portAttachBranchTags, setPortAttachBranchTags] = useState(true);
   const [portSelectedLayer, setPortSelectedLayer] = useState('');
   const [portBusy, setPortBusy] = useState(false);
@@ -207,6 +212,15 @@ export const TakeoffInspectorTab: React.FC = () => {
   const summary = useMemo(() => {
     return computeTakeoffSummary(filteredAnnotations, getPageCalibration);
   }, [filteredAnnotations, getPageCalibration]);
+
+  const canvasKindById = useMemo(() => new Map(filteredAnnotations.map((annotation) => [
+    annotation.id, getCanvasGeometryKind(annotation),
+  ])), [filteredAnnotations]);
+  const keys = checkedGroups.generation === generation ? checkedGroups.keys : [];
+  const checkedAnnotationIds = summary.groups
+    .filter((group) => keys.includes(group.key))
+    .flatMap((group) => group.annotationIds.filter((id) => canvasKindById.get(id)));
+  const autoBranchTags = portMode === 'pipe' && portAttachBranchTags;
 
   const fullModel = getFullModel();
   void [coordinateRows, branchRows, restraintRows, weightRows, dtxrRows];
@@ -496,6 +510,7 @@ export const TakeoffInspectorTab: React.FC = () => {
             <button
               type="button"
               onClick={() => setPortMode('pipe')}
+              aria-pressed={portMode === 'pipe'}
               className={`px-1.5 py-0.5 rounded font-medium ${
                 portMode === 'pipe'
                   ? 'bg-cyan-600 text-white'
@@ -507,6 +522,7 @@ export const TakeoffInspectorTab: React.FC = () => {
             <button
               type="button"
               onClick={() => setPortMode('cad')}
+              aria-pressed={portMode === 'cad'}
               className={`px-1.5 py-0.5 rounded font-medium ${
                 portMode === 'cad'
                   ? 'bg-cyan-600 text-white'
@@ -518,6 +534,11 @@ export const TakeoffInspectorTab: React.FC = () => {
           </div>
         </div>
 
+        <p className="text-[11px] text-slate-600 dark:text-slate-300">
+          {portMode === 'pipe'
+            ? 'Build a 3D piping preview from vector paths. Review routing and dimensions before use.'
+            : 'Import editable CAD outlines, including open paths and closed profiles. No piping model is generated.'}
+        </p>
         <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
           <label className="inline-flex items-center gap-1 cursor-pointer">
             <input
@@ -526,9 +547,9 @@ export const TakeoffInspectorTab: React.FC = () => {
               onChange={(e) => setPortIncludeLabels(e.target.checked)}
               className="rounded border-slate-300"
             />
-            <span>Labels</span>
+            <span>Copy PDF text labels (2D only)</span>
           </label>
-          <label className="inline-flex items-center gap-1 cursor-pointer">
+          {portMode === 'pipe' && <label className="inline-flex items-center gap-1 cursor-pointer">
             <input
               type="checkbox"
               checked={portAttachBranchTags}
@@ -536,7 +557,7 @@ export const TakeoffInspectorTab: React.FC = () => {
               className="rounded border-slate-300"
             />
             <span>Auto Branch Tags</span>
-          </label>
+          </label>}
         </div>
 
         {vectorLayersDetected.length > 0 && (
@@ -566,6 +587,7 @@ export const TakeoffInspectorTab: React.FC = () => {
             disabled={!pdfDoc || portBusy}
             onClick={() => {
               if (!pdfDoc || portBusy) return;
+              const owner = captureDocumentMutationOwner();
               setPortBusy(true);
               setRasterTraceStatus('idle');
               setLastRasterRegionRect(null);
@@ -580,20 +602,26 @@ export const TakeoffInspectorTab: React.FC = () => {
                     calibration: currentCalibration,
                     extract: {
                       includeLayers: portSelectedLayer ? [portSelectedLayer] : undefined,
-                      includeTextAnchors: portIncludeLabels,
+                      includeTextAnchors: portIncludeLabels || autoBranchTags,
                     },
                     import: {
                       importTextLabels: portIncludeLabels,
                     },
-                    attachBranchLabels: portAttachBranchTags,
+                    attachBranchLabels: autoBranchTags,
                   });
+                  if (!isDocumentMutationOwnerCurrent(owner)) return;
                   if (res.layersDetected.length > 0) {
                     setVectorLayersDetected(res.layersDetected);
                   }
                   if (res.annotations.length > 0) {
-                    addManyAnnotations(res.annotations, 'Port PDF page vectors');
+                    const result = await commitVectorPort(owner, res.annotations, portMode, 'Port PDF page vectors');
+                    if (result !== 'committed') {
+                      if (result === 'rejected') setVectorRoiStatus('The port could not be saved. No geometry was loaded.');
+                      if (result === 'no-geometry') setVectorRoiStatus('No geometry for the selected Canvas mode was found.');
+                      return;
+                    }
                     setVectorRoiStatus(
-                      `Ported ${res.stats.polylinesCreated} polylines, ${res.stats.linesCreated} lines, ${res.stats.rectsCreated} rects (${res.attachedBranchCount} tagged)`,
+                      `Ported ${res.stats.polylinesCreated} polylines, ${res.stats.linesCreated} lines, ${res.stats.rectsCreated} rects, ${res.stats.polygonsCreated} polygons (${res.attachedBranchCount} tagged)`,
                     );
                   } else if (res.isRasterOnlyLikely) {
                     setVectorRoiStatus(
@@ -603,7 +631,7 @@ export const TakeoffInspectorTab: React.FC = () => {
                     setVectorRoiStatus('No vector geometry detected on current page.');
                   }
                 } catch (err) {
-                  setVectorRoiStatus(err instanceof Error ? err.message : 'PDF vector port failed.');
+                  if (isDocumentMutationOwnerCurrent(owner)) setVectorRoiStatus(err instanceof Error ? err.message : 'PDF vector port failed.');
                 } finally {
                   setPortBusy(false);
                 }
@@ -628,7 +656,7 @@ export const TakeoffInspectorTab: React.FC = () => {
                 startVectorRoiCapture({
                   mode: portMode,
                   includeTextLabels: portIncludeLabels,
-                  attachBranchLabels: portAttachBranchTags,
+                  attachBranchLabels: autoBranchTags,
                   ...(portSelectedLayer ? { selectedLayer: portSelectedLayer } : {}),
                 });
               }
@@ -735,9 +763,10 @@ export const TakeoffInspectorTab: React.FC = () => {
                             calibration: currentCalibration,
                             extract: {
                               ...(lastRasterRegionRect ? { regionRect: lastRasterRegionRect } : {}),
-                              includeTextAnchors: portIncludeLabels,
+                              includeTextAnchors: portIncludeLabels || autoBranchTags,
                             },
-                            attachBranchLabels: portAttachBranchTags,
+                            import: { importTextLabels: portIncludeLabels },
+                            attachBranchLabels: autoBranchTags,
                             autoTraceRaster: true,
                             rasterVectorize: {
                               method: rasterThresholdMethod,
@@ -820,15 +849,39 @@ export const TakeoffInspectorTab: React.FC = () => {
           Aggregated Takeoff Items ({summary.groups.length})
         </span>
 
+        {summary.groups.length > 0 && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={checkedAnnotationIds.length === 0}
+            onClick={() => useCanvasPresentation.getState().showGeometry(
+              checkedAnnotationIds,
+              checkedAnnotationIds.some((id) => canvasKindById.get(id) === 'piping') ? 'piping' : 'shapes',
+            )}
+          >
+            Load checked to 3D Canvas
+          </Button>
+        )}
         {summary.groups.length === 0 ? (
           <div className="py-4 text-center text-xs text-slate-400">
             No annotations found on this {scope === 'page' ? 'page' : 'document'}.
           </div>
         ) : (
           <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-950">
-            {summary.groups.map((group, idx) => (
-              <div key={`${group.type}-${group.label}-${idx}`} className="p-2.5 text-xs flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors">
-                <div className="min-w-0 pr-2">
+            {summary.groups.map((group) => (
+              <div key={group.key} className="p-2.5 text-xs flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors">
+                <input
+                  type="checkbox"
+                  aria-label={`Load ${group.label} (${group.type}, ${group.unit}) to 3D Canvas`}
+                  title={group.annotationIds.some((id) => canvasKindById.get(id)) ? 'Include this geometry' : 'Text and other non-geometry items cannot be loaded into 3D Canvas'}
+                  disabled={!group.annotationIds.some((id) => canvasKindById.get(id))}
+                  checked={keys.includes(group.key)}
+                  onChange={(event) => setCheckedGroups({
+                    generation,
+                    keys: event.target.checked ? [...keys, group.key] : keys.filter((key) => key !== group.key),
+                  })}
+                />
+                <div className="min-w-0 flex-1 pr-2">
                   <div className="font-medium text-slate-800 dark:text-slate-200 truncate" title={group.label}>
                     {group.label}
                   </div>

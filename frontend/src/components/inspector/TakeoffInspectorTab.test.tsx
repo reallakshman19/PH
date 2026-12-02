@@ -309,7 +309,7 @@ describe('TakeoffInspectorTab', () => {
     fireEvent.click(regionBtn);
     expect(useCadModelingStore.getState().vectorRoiCapture).toMatchObject({
       mode: 'pipe',
-      includeTextLabels: true,
+      includeTextLabels: false,
       attachBranchLabels: true,
     });
   });
