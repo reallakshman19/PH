@@ -11,6 +11,9 @@ import { drawSchematicOverlay } from './schematicOverlay';
 import { usePlanCalibration } from './usePlanCalibration';
 import { PlanCalibrationControls } from './PlanCalibrationControls';
 import { drawPlanCalibration } from './planCalibrationOverlay';
+import { useStraightCenterline } from './useStraightCenterline';
+import { StraightCenterlineControls } from './StraightCenterlineControls';
+import { drawStraightCenterline } from './straightCenterlineOverlay';
 
 type Display = 'source' | 'overlay' | 'paths' | 'schematic' | 'plan';
 type EditUndo = { id: string; previous?: CadPathEdit };
@@ -48,6 +51,8 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
   const schematic = useSchematicDraft(preview);
   const plan = usePlanCalibration(region);
   const {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst} = plan;
+  const centerline = useStraightCenterline(scene.paths,plan.fit,planBox);
+  const centerlineAttempt = centerline.attempt;
   const fit = Math.max(.01, Math.min(bounds.width / region.width, bounds.height / region.height));
   const scale = fit * zoom;
   const raster = useMemo(() => {
@@ -98,7 +103,10 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
     }
     frame.current = [];
     if (display === 'schematic') drawSchematicOverlay(ctx, schematic.graph, scale, schematic.trace);
-    if (display === 'plan') drawPlanCalibration(ctx, {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst}, scale);
+    if (display === 'plan') {
+      drawPlanCalibration(ctx, {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst}, scale);
+      drawStraightCenterline(ctx,centerlineAttempt,scale);
+    }
     if (display === 'paths' || display === 'overlay') for (const shape of shown) {
       const edit = latestById.get(shape.id);
       if (edit?.hidden) continue;
@@ -122,7 +130,7 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
       }
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, display, raster, scene.width, scene.height, shown, latestById, selected, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst]);
+  }, [bounds, scale, visible, region, display, raster, scene.width, scene.height, shown, latestById, selected, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt]);
   function clearSelection() {
     selectionToken.current++;
     setSelected(null);
@@ -197,7 +205,10 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
           </>}
         </div>
         {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
-        {display === 'plan' && <PlanCalibrationControls plan={plan} />}
+        {display === 'plan' && <>
+          <PlanCalibrationControls plan={{...plan,start:next=>{centerline.cancel();plan.start(next);}}} />
+          <StraightCenterlineControls centerline={centerline} enabled={Boolean(plan.fit&&planBox)} onBegin={()=>{plan.cancel();centerline.begin();}} />
+        </>}
       </div>
       <div ref={host} className="min-h-0 flex-1 overflow-auto bg-white [scrollbar-gutter:stable]" onScroll={e => setOffset({ x: e.currentTarget.scrollLeft, y: e.currentTarget.scrollTop })}>
         <div style={{ position: 'relative', width: Math.max(bounds.width,region.width*scale), height: Math.max(bounds.height,region.height*scale) }}>
@@ -208,7 +219,7 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
               const rect = e.currentTarget.getBoundingClientRect();
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
               if (display === 'schematic') { schematic.click({ x, y }); return; }
-              if (display === 'plan') { plan.click({ x,y }); return; }
+              if (display === 'plan') { if (centerline.picking) centerline.click({x,y},scale); else plan.click({x,y}); return; }
               const ctx = e.currentTarget.getContext('2d');
               if (!ctx) return;
               ctx.save(); ctx.resetTransform(); ctx.setLineDash([]);
