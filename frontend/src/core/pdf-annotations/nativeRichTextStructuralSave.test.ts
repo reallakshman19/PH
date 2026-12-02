@@ -2,19 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { pdfLibMutationEngine } from '@/adapters/pdf-mutation/PdfLibMutationEngine';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { composeCommittedPdf, composeEditablePdf } from '@/core/document/commitPipeline';
+import type { PdfAnnotation } from '@/core/annotations/types';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { useSessionStore } from '@/core/session/store';
 import { composeArchivalSourcePdf } from '@/core/pdfa/composeArchivalSource';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 
-async function replacedSheets() {
+async function replacedSheets(unsupported = false) {
   const lib = await import('pdf-lib');
   const key = lib.PDFName.of;
   const pdf = await lib.PDFDocument.create();
   const sheet = pdf.addPage([300, 400]);
   pdf.addPage([100, 120]);
   pdf.addPage([110, 120]);
-  const rich = '<body xmlns="http://www.w3.org/1999/xhtml"><p>Source note</p></body>';
+  const rich = '<body xmlns="http://www.w3.org/1999/xhtml"><p>'
+    + (unsupported ? '<strong>Source note</strong>' : 'Source note') + '</p></body>';
   const art = 'q 0.5 0 0 RG 2 w 3 4 110 15 re S Q';
   const appearance = pdf.context.register(pdf.context.flateStream(art, {
     Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 120, 24], Resources: {},
@@ -126,6 +128,46 @@ describe('native rich text after replacing trailing sheets', () => {
       .toEqual(doc.context.lookup(artwork, lib.PDFStream).getContents());
     const wrong = { ...annotations[0]!, rect: { ...annotations[0]!.rect, x: 88 } };
     await expect(composeEditablePdf({ ...input, annotations: [wrong] })).rejects.toThrow('without issued user history for: rect');
+  });
+
+  it('saves the replacement pages and other edits while retaining a blocked original annotation', async () => {
+    const { lib, key, rich, cached, baseBytes, nativeDeletionAuthorization } = await replacedSheets(true);
+    const hash = await FileAdapter.hashBytes(baseBytes);
+    const blocked: PdfAnnotation = { ...cached, data: { ...cached.data, text: 'Pending text',
+      nativeInterop: { fidelityClass: 'MUTATED_USER_EDIT', reason: 'USER_EDITED', richText: true },
+    } };
+    const note: PdfAnnotation = { id: 'new-note', type: 'comment', pageNumber: 3,
+      rect: { x: 25, y: 25, width: 22, height: 22 },
+      data: { text: 'This supported edit must survive' }, createdAt: 1, updatedAt: 1,
+    };
+    const auth = { ...nativeDeletionAuthorization, verifiedEditFields: [{
+      field: 'text' as const, sourceRef: blocked.data.nativeSourceRef!, pageNumber: 1, value: 'Pending text',
+    }] };
+    const input = { baseBytes, annotations: [blocked, note], writerElements: [],
+      replaceManagedAnnotations: true, nativeDeletionAuthorization: auth };
+    await expect(composeEditablePdf(input)).rejects.toThrow('unsupported structure');
+    await expect(composeEditablePdf({ ...input, preserveUnsupportedNativeEdits: true,
+      nativeDeletionAuthorization: { ...auth, verifiedEditFields: [] },
+    })).rejects.toThrow('without issued user history');
+    const composed = await composeEditablePdf({ ...input, preserveUnsupportedNativeEdits: true });
+    expect(composed.deferredNativeEdits).toEqual([{
+      annotationId: 'retained-note', pageNumber: 1, type: 'textbox',
+      reason: 'Cannot safely edit native rich text: unsupported structure.',
+    }]);
+    const reopened = await lib.PDFDocument.load(composed.bytes);
+    expect(reopened.getPages().map(p => p.getWidth())).toEqual([300, 200, 230]);
+    const source = await lib.PDFDocument.load(baseBytes);
+    const rootAt = (d: typeof source) => d.getPage(0).node.lookup(key('Annots'), lib.PDFArray);
+    expect(rootAt(reopened).get(0).toString()).toBe(rootAt(source).get(0).toString());
+    const original = rootAt(reopened).lookup(0, lib.PDFDict);
+    expect(original.lookup(key('RC'), lib.PDFHexString).decodeText()).toBe(rich);
+    expect(original.lookup(key('Contents'), lib.PDFString).decodeText()).toBe('Source note');
+    const reread = await readNativePdfAnnotations(composed.bytes);
+    expect(reread.annotations).toEqual(expect.arrayContaining([expect.objectContaining({
+      id: 'new-note', pageNumber: 3, data: expect.objectContaining({ text: 'This supported edit must survive' }),
+    })]));
+    expect(blocked.data.text).toBe('Pending text');
+    expect(await FileAdapter.hashBytes(baseBytes)).toBe(hash);
   });
 
   it('does not allow a stale cache to authorize replacing real source text', async () => {

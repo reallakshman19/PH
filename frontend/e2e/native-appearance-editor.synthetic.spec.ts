@@ -4,7 +4,7 @@ import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 test.use({ viewport: { width: 1440, height: 900 }, trace: 'off', screenshot: 'off', video: 'off' });
 
-async function source(withLeader = false) {
+async function source(withLeader = false, unsupportedMarkup = false) {
   const pdf = await PDFDocument.create();
   const sheet = pdf.addPage([612, 792]);
   // Editable foreign FreeText contains both its original vector graphics
@@ -28,7 +28,9 @@ async function source(withLeader = false) {
     CL: withLeader ? [130, 460, 185, 495, 220, 495] : [60, 540, 90, 540],
     ...(withLeader ? { LE: 'OpenArrow' } : {}),
     Contents: PDFString.of('Imported rich callout'),
-    RC: PDFString.of('<body><p>Imported rich callout</p></body>'),
+    RC: PDFString.of(unsupportedMarkup
+      ? '<body><p><strong>Imported rich callout</strong></p></body>'
+      : '<body><p>Imported rich callout</p></body>'),
     DA: PDFString.of('/Helv 14 Tf 0 g'), AP: { N: appearance },
   }));
   const line = pdf.context.register(pdf.context.obj({
@@ -89,6 +91,45 @@ async function recoveredCallout(page: Page) {
     return rows.flatMap((row) => row.annotations ?? []).find((item) => item.id === 'imported-rich-callout')?.data;
   });
 }
+
+test('downloads a separate warned copy and keeps an unsupported native text edit pending', async ({ page }) => {
+  const original = await source(true, true);
+  await open(page, original);
+  const callout = page.locator('[data-native-annotation-id="imported-rich-callout"]');
+  await callout.locator('[data-native-annotation-hit-target]').click();
+  await page.getByRole('button', { name: 'Edit text (retain styles)' }).click();
+  const text = page.getByRole('textbox', { name: 'Text', exact: true });
+  await expect(text).toBeVisible();
+  await text.fill('Pending rich edit');
+  await expect.poll(async () => (await recoveredCallout(page))?.text).toBe('Pending rich edit');
+  await page.getByRole('tab', { name: 'Annotate', exact: true }).click();
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  const surface = page.locator('[data-page="1"]').first();
+  await surface.click({ position: { x: 330, y: 110 } });
+  await expect(surface.getByText('New note', { exact: true })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 30000 }),
+    page.getByRole('button', { name: 'Save', exact: true }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('synthetic-native-AP-editable-with-warnings.pdf');
+  const toast = page.getByRole('alert').filter({ hasText: 'Saved with warning' });
+  await expect(toast).toContainText('Page 1, callout (imported-rich-callout)');
+  await expect(toast).toContainText('their edits remain open');
+  const stream = await download.createReadStream();
+  expect(stream).toBeTruthy();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+  const saved = await PDFDocument.load(Buffer.concat(chunks));
+  const annotations = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
+  const dicts = Array.from({ length: annotations.size() }, (_, i) => annotations.lookup(i, PDFDict));
+  const rich = dicts.find(dict => dict.lookupMaybe(PDFName.of('NM'), PDFString)?.decodeText() === 'imported-rich-callout')!;
+  expect(rich.lookup(PDFName.of('RC'), PDFString).decodeText()).toBe('<body><p><strong>Imported rich callout</strong></p></body>');
+  expect(rich.lookup(PDFName.of('Contents'), PDFString).decodeText()).toBe('Imported rich callout');
+  expect(dicts.some(dict => dict.lookupMaybe(PDFName.of('Contents'), PDFString, PDFHexString)?.decodeText() === 'New note')).toBe(true);
+  expect((await recoveredCallout(page))?.text).toBe('Pending rich edit');
+});
 
 test('drags the imported arrow and elbow independently and saves their non-orthogonal coordinates', async ({ page, browser }) => {
   test.setTimeout(90_000);

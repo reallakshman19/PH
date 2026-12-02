@@ -14,7 +14,7 @@ import {
   attachNativeMarkupAppearance,
   attachNativeStampAppearance,
 } from './nativeMarkupAppearance';
-import { editNativeRichText } from './nativeRichTextEdit';
+import { editNativeRichText, UnsupportedNativeRichTextEdit } from './nativeRichTextEdit';
 import { attachNativeFreeTextAppearance } from './nativeFreeTextAppearance';
 import { rewriteNativeCalloutLeader } from './nativeCalloutLeaderAppearance';
 import { calloutBodyRect, enclosingCalloutRect, type PdfRect } from './freeTextGeometry';
@@ -49,11 +49,37 @@ type PdfLibModule = typeof import('pdf-lib');
 type PdfLiteral = PDFObject | string | number | boolean | null | undefined | PdfLiteral[] | PdfLiteralDict;
 interface PdfLiteralDict { [key: string]: PdfLiteral }
 
+export interface DeferredNativeAnnotationEdit {
+  annotationId: string;
+  pageNumber: number;
+  type: PdfAnnotation['type'];
+  reason: string;
+}
+
+interface NativeAnnotationWriteOptions {
+  replaceManagedAnnotations?: boolean;
+  nativeDeletionAuthorization?: NativeDeletionAuthorization;
+  /** Pre-Writer PDF bytes for verifying the exact revision being edited. */
+  sourceBytesForAuthorization?: Uint8Array;
+  /** Only for editable copies which will be delivered with a warning. */
+  preserveUnsupportedNativeEdits?: boolean;
+}
+
+class UnsupportedNativeAppearanceEdit extends Error {
+  readonly annotation: PdfAnnotation;
+  constructor(annotation: PdfAnnotation, message: string) {
+    super(message);
+    this.name = 'UnsupportedNativeAppearanceEdit';
+    this.annotation = annotation;
+  }
+}
+
 export interface NativeAnnotationWriteResult {
   bytes: Uint8Array;
   pageCount: number;
   annotationCount: number;
   replyCount: number;
+  deferredNativeEdits?: DeferredNativeAnnotationEdit[];
 }
 
 interface PdfColor {
@@ -163,12 +189,53 @@ function supportsMarkupAppearanceQuads(values: number[]): boolean {
 export async function writeNativePdfAnnotations(
   baseBytes: Uint8Array,
   annotations: PdfAnnotation[],
-  options: {
-    replaceManagedAnnotations?: boolean;
-    nativeDeletionAuthorization?: NativeDeletionAuthorization;
-    /** Pre-Writer PDF bytes for verifying the exact revision being deleted. */
-    sourceBytesForAuthorization?: Uint8Array;
-  } = {},
+  options: NativeAnnotationWriteOptions = {},
+): Promise<NativeAnnotationWriteResult> {
+  const auth = options.nativeDeletionAuthorization;
+  if (!options.preserveUnsupportedNativeEdits || !options.replaceManagedAnnotations || !auth) {
+    return writeNativePdfAnnotationsStrict(baseBytes, annotations, options);
+  }
+
+  let candidate = annotations;
+  const deferred: DeferredNativeAnnotationEdit[] = [];
+  let originalModels: readonly PdfAnnotation[] | undefined;
+  // Retry from immutable bytes, never from the partially written PDF. Only
+  // a known appearance limitation on a uniquely identified source is recoverable.
+  for (;;) {
+    try {
+      const result = await writeNativePdfAnnotationsStrict(baseBytes, candidate, options);
+      return deferred.length ? { ...result, deferredNativeEdits: deferred } : result;
+    } catch (error) {
+      if (!(error instanceof UnsupportedNativeAppearanceEdit) || deferred.length >= 32) throw error;
+      const blocked = error.annotation;
+      const ref = blocked.data.nativeSourceRef;
+      if (!ref || blocked.data.nativeCopySource || blocked.data.nativeIdentityAmbiguous
+        || deferred.some(edit => edit.annotationId === blocked.id && edit.pageNumber === blocked.pageNumber)) throw error;
+
+      if (!originalModels) {
+        const sourceBytes = options.sourceBytesForAuthorization ?? baseBytes;
+        const source = await nativeSourceForWrite(sourceBytes, auth);
+        if (await FileAdapter.hashBytes(source.bytes) !== auth.sourceRevision) throw error;
+        originalModels = (source.scan ?? await readNativePdfAnnotations(source.bytes)).annotations;
+      }
+      const matches = originalModels.filter(item => item.pageNumber === blocked.pageNumber && item.data.nativeSourceRef === ref);
+      const matchingCandidate = candidate.filter(item => item.id === blocked.id && item.pageNumber === blocked.pageNumber
+        && item.data.nativeSourceRef === ref);
+      if (matches.length !== 1 || matchingCandidate.length !== 1) throw error;
+      const original = matches[0]!;
+      if (original.data.nativeIdentityAmbiguous
+        || (original.data.nativeOriginalName ?? original.id) !== (blocked.data.nativeOriginalName ?? blocked.id)) throw error;
+
+      candidate = candidate.map(item => item === matchingCandidate[0] ? original : item);
+      deferred.push({ annotationId: blocked.id, pageNumber: blocked.pageNumber, type: blocked.type, reason: error.message });
+    }
+  }
+}
+
+async function writeNativePdfAnnotationsStrict(
+  baseBytes: Uint8Array,
+  annotations: PdfAnnotation[],
+  options: NativeAnnotationWriteOptions,
 ): Promise<NativeAnnotationWriteResult> {
   const lib = await pdfLib();
   const source = await nativeSourceForWrite(baseBytes, options.nativeDeletionAuthorization);
@@ -732,37 +799,37 @@ function assertNativeRichTextRootMutationSupported(
       : '';
 
   if (annotation.type !== snapshot.type) {
-    throw nativeRichTextMutationError(annotation.id, 'annotation type');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'annotation type').message);
   }
   if (currentText !== snapshot.text) {
-    throw nativeRichTextMutationError(annotation.id, 'text');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'text').message);
   }
   if (!optionalStringEqual(annotation.data.content, snapshot.content)) {
-    throw nativeRichTextMutationError(annotation.id, 'content');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'content').message);
   }
   if (!optionalNumberEqual(annotation.data.fontSize, snapshot.fontSize)) {
-    throw nativeRichTextMutationError(annotation.id, 'font size');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'font size').message);
   }
   if (!optionalStringEqual(annotation.data.fontWeight, snapshot.fontWeight)) {
-    throw nativeRichTextMutationError(annotation.id, 'font weight');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'font weight').message);
   }
   if (!optionalStringEqual(annotation.data.fontStyle, snapshot.fontStyle)) {
-    throw nativeRichTextMutationError(annotation.id, 'font style');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'font style').message);
   }
   if (!optionalStringEqual(annotation.data.fontFamily, snapshot.fontFamily)) {
-    throw nativeRichTextMutationError(annotation.id, 'font family');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'font family').message);
   }
   if (!optionalStringEqual(annotation.data.textColor, snapshot.textColor)) {
-    throw nativeRichTextMutationError(annotation.id, 'text color');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'text color').message);
   }
   if (!optionalStringEqual(annotation.data.textAlign, snapshot.textAlign)) {
-    throw nativeRichTextMutationError(annotation.id, 'text alignment');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'text alignment').message);
   }
   if (!optionalNumberEqual(annotation.data.lineHeight, snapshot.lineHeight)) {
-    throw nativeRichTextMutationError(annotation.id, 'line height');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'line height').message);
   }
   if (!optionalBooleanEqual(annotation.data.autoSize, snapshot.autoSize)) {
-    throw nativeRichTextMutationError(annotation.id, 'auto size');
+    throw new UnsupportedNativeAppearanceEdit(annotation, nativeRichTextMutationError(annotation.id, 'auto size').message);
   }
 }
 
@@ -2890,7 +2957,7 @@ async function registerNativeAnnotation(
       const editable = ['Contents', 'Rect', 'QuadPoints', 'C', 'CA', 'IC', 'Border', 'BS'];
       if (!trustedGeneratedMarkup
         || !appearanceFieldsEquivalent(sourceDict, dict, ROOT_APPEARANCE_KEYS.filter((key) => !editable.includes(key)), lib)) {
-        throw new Error('Cannot safely replace this imported markup appearance after changing its geometry or style.');
+        throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely replace this imported markup appearance after changing its geometry or style.');
       }
     }
   }
@@ -2919,23 +2986,23 @@ async function registerNativeAnnotation(
     const unchangedIcon = appearanceFieldsEquivalent(sourceDict, dict,
       ROOT_APPEARANCE_KEYS.filter((key) => key !== 'Rect' && key !== 'Open' && key !== 'Contents'), lib);
     if (!unchangedIcon) {
-      throw new Error('Cannot safely replace this imported note appearance after changing its style or native semantics.');
+      throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely replace this imported note appearance after changing its style or native semantics.');
     }
     if (!pdfObjectsEquivalent(sourceDict.get(lib.PDFName.of('Contents')), dict.get(lib.PDFName.of('Contents')), lib)) {
       // Arbitrary PDF appearance streams may depict the old message using
       // glyph outlines or image-like vector shapes, even without text operators.
       // No provenance currently proves this imported artwork is textless.
-      throw new Error('Cannot safely edit this note: its imported appearance may depict the original comment.');
+      throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely edit this note: its imported appearance may depict the original comment.');
     }
     dict.set(lib.PDFName.of('AP'), sourceDict.get(lib.PDFName.of('AP'))!);
   }
   if (annotation.type === 'stamp' && sourceDict?.get(lib.PDFName.of('AP'))
     && !dict.get(lib.PDFName.of('AP')) && annotation.data.nativeStampAppearanceKind !== 'generated') {
-    throw new Error('Cannot safely replace an imported custom stamp appearance after changing its contents or style.');
+    throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely replace an imported custom stamp appearance after changing its contents or style.');
   }
   if (sourceDict?.get(lib.PDFName.of('AP')) && !dict.get(lib.PDFName.of('AP'))
     && !regenerateBox && ['shape-rect', 'shape-ellipse', 'shape-polygon', 'shape-cloud', 'line', 'arrow', 'ink'].includes(annotation.type)) {
-    throw new Error('Cannot safely replace this imported annotation appearance after changing its geometry or style.');
+    throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely replace this imported annotation appearance after changing its geometry or style.');
   }
   if (isUserEdited && !unchangedRichText && !editedLeader && sourceDict && hasNativeRichText(sourceDict, lib)) {
     const originalRichText = readTextObject(sourceDict, 'RC', lib);
@@ -2943,8 +3010,15 @@ async function registerNativeAnnotation(
     if (originalRichText === null || originalContents === null) {
       throw new Error('Cannot safely edit native rich text: the original text is unavailable.');
     }
-    const updatedRichText = editNativeRichText(originalRichText, originalContents, contents);
-    dict.set(lib.PDFName.of('RC'), pdfText(lib, updatedRichText));
+    try {
+      const updatedRichText = editNativeRichText(originalRichText, originalContents, contents);
+      dict.set(lib.PDFName.of('RC'), pdfText(lib, updatedRichText));
+    } catch (error) {
+      if (error instanceof UnsupportedNativeRichTextEdit) {
+        throw new UnsupportedNativeAppearanceEdit(annotation, error.message);
+      }
+      throw error;
+    }
   }
   if ((annotation.type === 'textbox' || annotation.type === 'callout')
     && !dict.get(lib.PDFName.of('AP'))
@@ -2956,7 +3030,7 @@ async function registerNativeAnnotation(
     const onlyTextChanged = sourceDict && sourceHasAppearance
       && appearanceFieldsEquivalent(sourceDict, dict, ROOT_APPEARANCE_KEYS.filter((key) => key !== 'Contents'), lib);
     if (sourceHasAppearance && !onlyTextChanged && hasNativeRichText(sourceDict, lib)) {
-      throw new Error('Cannot safely edit native appearance: its geometry or style changed together with the rich text.');
+      throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely edit native appearance: its geometry or style changed together with the rich text.');
     }
     if (annotation.type === 'callout' && !textOnlyFromSource) {
       const leader = readPdfNumberArray(dict, 'CL', lib);

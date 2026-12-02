@@ -235,6 +235,7 @@ export async function performEditablePdfSave(
         writerElements: currentWriterElements,
         replaceManagedAnnotations: true,
         nativeDeletionAuthorization,
+        preserveUnsupportedNativeEdits: true,
         ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
         ...(formFieldValues ? { formFieldValues } : {}),
       });
@@ -268,6 +269,23 @@ export async function performEditablePdfSave(
       });
       assertSnapshotCurrent();
       stage = 'delivery';
+      if (composed.deferredNativeEdits?.length) {
+        if (composed.pageCount !== session.pageCount) {
+          throw new Error('Cannot safely save: the editable copy has a different page count.');
+        }
+        if (bytes.byteLength > FileAdapter.MAX_PDF_SIZE_BYTES) {
+          throw new Error('Cannot safely save: the editable copy would exceed the PDF reopening size limit.');
+        }
+        const outputName = session.fileName.replace(/\.pdf$/i, '') + '-editable-with-warnings.pdf';
+        const details = composed.deferredNativeEdits.map((edit) =>
+          `Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): ${edit.reason}`).join('\n');
+        const message = `Download started for ${outputName}. The original file was not overwritten. The following annotations were kept as-is in the copy; their edits remain open:\n${details}`;
+        FileAdapter.downloadBytes(bytes, outputName);
+        useSessionStore.setState({ isDirty: true, saveState: { status: 'idle', completedAt: Date.now(), message } });
+        sessionActions.recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', message);
+        addToast({ type: 'info', title: 'Saved with warning', message, duration: 20000 });
+        return false; // No in-place save and no clean-state transition.
+      }
       let nextHandle: FileSystemFileHandle | null = null;
       let outputName = session.fileName;
       if (delivery === 'download-editable') {
