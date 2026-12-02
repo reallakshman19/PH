@@ -1,3 +1,4 @@
+import { parseCadProject, type CadPathEdit, type CadProjectV1 } from '@/core/cad-geometry/cadProjectCodec';
 import JSZip from 'jszip';
 import type {
   WriterDocumentMetaV2,
@@ -22,6 +23,8 @@ export interface PdfHubWriterProjectManifestV1 {
   updatedAt: string;
   documentFingerprint: string;
   documentMode?: WriterDocumentMode;
+  /** Sparse source-bound CAD state for standalone projects; never a PDF annotation. */
+  cadProject?: CadProjectV1;
   source?: {
     kind: WriterDocumentMode;
     hasOriginalPdf: boolean;
@@ -71,6 +74,7 @@ export interface ExportPdfHubProjectInput {
   elements: WriterElementV2[];
   assets?: WriterAssetRecordV2[];
   ocrProject?: OcrProjectPayloadV1 | null;
+  cadPathEdits?: readonly CadPathEdit[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -128,6 +132,17 @@ export async function exportPdfHubWriterProject(
     throw new Error('PDF overlay projects require originalPdfBytes.');
   }
 
+  let cadProject: CadProjectV1 | undefined;
+  if (input.cadPathEdits?.length) {
+    if (documentMode !== 'pdfOverlay' || !originalPdfSha256 || input.originalPdfPlacement === 'host-pdf-prefix') {
+      throw new Error('CAD edits require a standalone PDF-backed project.');
+    }
+    cadProject = parseCadProject(
+      { version: 1, sourcePdfSha256: originalPdfSha256, edits: input.cadPathEdits },
+      originalPdfSha256,
+    );
+  }
+
   const files: PdfHubWriterProjectManifestV1['files'] = {
     writerElements: 'writer-elements.json',
     writerAssets: 'writer-assets.json',
@@ -153,6 +168,7 @@ export async function exportPdfHubWriterProject(
     updatedAt,
     documentFingerprint: input.documentFingerprint,
     documentMode,
+    ...(cadProject ? { cadProject } : {}),
     source: {
       kind: documentMode,
       hasOriginalPdf,
@@ -278,6 +294,13 @@ export async function importPdfHubWriterProjectFromReader(
     if (actualSourceSha256 !== manifest.source.originalPdfSha256) {
       throw new Error('Writer project original PDF source SHA-256 mismatch.');
     }
+  }
+
+  if (manifest.cadProject !== undefined) {
+    if (!originalPdfBytes.byteLength || manifest.source?.originalPdfStorage || manifest.documentMode === 'blankDocument') {
+      throw new Error('CAD edits require a standalone PDF-backed project.');
+    }
+    manifest.cadProject = parseCadProject(manifest.cadProject, manifest.source?.originalPdfSha256);
   }
 
   const documentMeta = manifest.files.writerDocumentMeta

@@ -8,6 +8,8 @@ export interface SourceScenePreview {
   reference: ImageData;
   owner: DocumentMutationOwner;
   layer?: string;
+  verifiedPathHashes: ReadonlyMap<string, string>;
+  withheldEdits: number;
 }
 
 export const useSourceSceneStore = create<{ preview: SourceScenePreview | null }>(() => ({ preview: null }));

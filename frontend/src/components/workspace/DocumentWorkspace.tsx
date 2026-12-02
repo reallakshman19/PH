@@ -4050,7 +4050,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                     try {
                       const page = await doc.getPage(pageNumber);
                       if (req.mode === 'cad' && !req.legacyCadAnnotations) {
-                        const scene = await openSourceCadPreview(page, owner, finalRect);
+                        const scene = await openSourceCadPreview(doc, page, owner, finalRect);
                         if (scene) {
                           setLastRasterRegionRect(null);
                           setVectorRoiStatus('CAD region preview ready. No annotations were added.');

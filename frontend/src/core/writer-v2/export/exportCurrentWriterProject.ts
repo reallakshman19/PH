@@ -1,3 +1,4 @@
+import type { CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import { useWriterV2Store } from '../writerV2Store';
 import { validateOcrProjectPayload, type OcrProjectPayloadV1 } from '@/core/ocr/ocrProjectCodec';
 import { useOcrStore } from '@/core/ocr/ocrStore';
@@ -17,6 +18,7 @@ export interface ExportCurrentWriterProjectInput {
   documentFingerprint?: string;
   /** Optional same-document OCR snapshot captured by the Save Project caller. */
   ocrProject?: OcrProjectPayloadV1 | null;
+  cadPathEdits?: readonly CadPathEdit[];
   /**
    * Force main-thread (false) or worker (true) execution. Defaults to
    * `typeof Worker !== 'undefined'` — see exportCurrentWriterPdf.ts for the
@@ -76,6 +78,7 @@ export async function exportCurrentWriterProject(
     elements: state.elements,
     assets: state.assetRecords,
     ocrProject: resolvedOcrProject,
+    ...(input.cadPathEdits?.length ? { cadPathEdits: input.cadPathEdits } : {}),
   };
 
   const shouldUseWorker = input.useWorker ?? typeof Worker !== 'undefined';
