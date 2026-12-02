@@ -483,6 +483,23 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     expect(mocks.downloadBytes).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Save', 'Save Failed'],
+    ['Download editable copy', 'Editable Download Failed'],
+  ])('explains a native rich-text composition error for %s without writing a PDF', async (button, title) => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    mocks.composeEditablePdf.mockRejectedValueOnce(new Error('NATIVE_RICH_TEXT_EDIT_UNSUPPORTED: imported-note: text.'));
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: button }));
+
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith({
+      type: 'error', title,
+      message: 'An imported rich-text annotation could not be preserved. No PDF was written. Your edits are still open.',
+    }));
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+  });
+
   it('requires confirmation before downloading a rewritten copy of a signed PDF', async () => {
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'SIGNED', signatureCount: 1 });
     render(<ToolbarFile />);

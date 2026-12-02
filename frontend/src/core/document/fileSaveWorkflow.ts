@@ -334,9 +334,11 @@ export async function performEditablePdfSave(
     const message = err instanceof Error ? err.message : String(err);
     const detail = err instanceof PdfDiskWriteError
       ? `${diskWriteFailure[err.stage]} Edits remain unsaved. Check the destination or use Download editable copy.`
-      : message.startsWith('Cannot safely ') || message.startsWith('Cannot render native') || message.startsWith('Cannot fit the annotation text')
-        ? message
-        : editableSaveFailure[stage];
+      : message.startsWith('NATIVE_RICH_TEXT_EDIT_UNSUPPORTED:')
+        ? 'An imported rich-text annotation could not be preserved. No PDF was written. Your edits are still open.'
+        : message.startsWith('Cannot safely ') || message.startsWith('Cannot render native') || message.startsWith('Cannot fit the annotation text')
+          ? message
+          : editableSaveFailure[stage];
     logError('session', 'Failed to save PDF', {
       stage, ...(err instanceof PdfDiskWriteError ? { diskStage: err.stage } : {}),
       error: message, fileName: owner.session.fileName,
