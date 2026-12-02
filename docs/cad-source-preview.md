@@ -20,3 +20,15 @@ In a local compiled Chromium replay on the same BUD-16 input as the audit, page 
 A bounded optional `cadProject` manifest field stores only edited path references, represented-geometry hashes, offsets and visibility flags. It does not duplicate the source PDF, its pixels, or CAD path data. The field is bound to the exact embedded PDF SHA-256 and checked before project publication. On reopening CAD Shapes, each path must also match its captured geometry and style hash. A non-matching path remains visible as source and the edit is withheld with a warning; it is not silently rebased. If the PDF changes while editing, Save Project still succeeds for the current document, with an explicit warning that the older CAD edits were not included. Prior ZIPs remain readable without CAD data; older app builds do not understand the extension. The local undo history is not saved.
 
 Browser verification downloads and reopens the ZIP in a fresh browser context. It independently checks the PDF hash, confirms no annotation was created, checks the hidden path and untouched control on the restored canvas, and verifies that changing a path hash does not hide the replacement path. Named private drawings are local-only test inputs, not included in the repository.
+
+## Schematic connectivity review
+
+After opening **CAD Shapes → Port Page** or **Port Region**, choose **Schematic**. This is a manual preview, not a recognizer or a piping model.
+
+1. Choose a symbol type, enter its label, and click **Place symbol** and its location in the PDF reference. Symbols are bound to this page/region preview.
+2. Choose the two confirmed symbols and **Process line** or **Signal line**. For a bent route, choose **Trace bends** and click the intervening corners. Confirm the link when you have reviewed it against the reference.
+3. Review the symbols, link list, and separate process/signal groups. Only an explicitly marked junction can join links of the same kind. A visual crossing, a shared device symbol, or matching off-page labels do not establish an electrical, process, or cross-sheet connection. Off-page destinations are unresolved. Flow direction, device port semantics, mileage, dimensions, and 3D geometry are not inferred.
+
+The graph is session-only and is not stored by Save Project; ordinary CAD path edits still are. The source PDF, annotation list and Takeoff/Pipe Runs do not receive any schematic objects.
+
+Synthetic tests exercise a visual crossing, explicit junction, shared equipment with separate signal links, unresolved off-page symbols, undo and isolation from PDF annotations. A private BUD-16 page 9 local replay marked a disposal-water link and two safeguarding signals to the same logic block; both signals remained separate and all three off-page connectors stayed unresolved. This validates the reviewed sample only, not full-page automatic conversion.
