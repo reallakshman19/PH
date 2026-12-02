@@ -1,5 +1,6 @@
-import { PDFDocument } from 'pdf-lib';
-import { describe, expect, it } from 'vitest';
+import { PDFDocument, degrees } from 'pdf-lib';
+import { describe, expect, it, vi } from 'vitest';
+import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
 
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { readNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationReader';
@@ -69,5 +70,70 @@ describe('commit pipeline save semantics', () => {
 
     expect(result.committedAnnotationCount).toBe(1);
     expect(imported.annotations).toEqual([]);
+  });
+});
+
+
+describe('export page-count reuse', () => {
+  it.each([composeEditablePdf, composeCommittedPdf])(
+    'uses the serializer count and retains the actual sheet order (%s)',
+    async (compose) => {
+      const doc = await PDFDocument.create();
+      doc.addPage([300, 400]);
+      doc.addPage([600, 500]).setRotation(degrees(90));
+      const baseBytes = await doc.save();
+      const count = vi.spyOn(PdfEditAdapter, 'countPages');
+      try {
+        const result = await compose({ baseBytes, annotations: [comment], writerElements: [] });
+        expect(count).not.toHaveBeenCalled();
+        const output = await PDFDocument.load(result.bytes);
+        expect(result.pageCount).toBe(2);
+        expect(output.getPages().map(page => [page.getWidth(), page.getHeight(), page.getRotation().angle]))
+          .toEqual([[300, 400, 0], [600, 500, 90]]);
+      } finally {
+        count.mockRestore();
+      }
+    },
+  );
+
+  it.each([composeEditablePdf, composeCommittedPdf])(
+    'recounts after a subsequent bookmark pass rewrites the bytes (%s)',
+    async (compose) => {
+      const baseBytes = await createPdf();
+      const count = vi.spyOn(PdfEditAdapter, 'countPages');
+      try {
+        const result = await compose({
+          baseBytes,
+          annotations: [comment],
+          writerElements: [],
+          customBookmarks: [{ id: 'sheet-1', title: 'Sheet 1', pageNumber: 1, createdAt: 1 }],
+        });
+        expect(count).toHaveBeenCalledExactlyOnceWith(result.bytes);
+        expect(result.pageCount).toBe(1);
+      } finally {
+        count.mockRestore();
+      }
+    },
+  );
+
+  it('preserves pdf-lib default-page insertion when flattening an empty page tree', async () => {
+    const doc = await PDFDocument.create();
+    const baseBytes = await doc.save({ addDefaultPage: false });
+    const result = await composeCommittedPdf({ baseBytes, annotations: [], writerElements: [] });
+    expect(result.pageCount).toBe(1);
+    expect((await PDFDocument.load(result.bytes)).getPageCount()).toBe(1);
+  });
+
+  it('still parses an unchanged editable input with no serialization pass', async () => {
+    const baseBytes = await createPdf();
+    const count = vi.spyOn(PdfEditAdapter, 'countPages');
+    try {
+      const result = await composeEditablePdf({ baseBytes, annotations: [], writerElements: [] });
+      expect(count).toHaveBeenCalledExactlyOnceWith(result.bytes);
+      expect(result.pageCount).toBe(1);
+      expect(result.bytes).toEqual(baseBytes);
+    } finally {
+      count.mockRestore();
+    }
   });
 });

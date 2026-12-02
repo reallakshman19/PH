@@ -51,6 +51,7 @@ interface PdfLiteralDict { [key: string]: PdfLiteral }
 
 export interface NativeAnnotationWriteResult {
   bytes: Uint8Array;
+  pageCount: number;
   annotationCount: number;
   replyCount: number;
 }
@@ -654,6 +655,7 @@ export async function writeNativePdfAnnotations(
 
   return {
     bytes: new Uint8Array(await doc.save()),
+    pageCount: doc.getPageCount(),
     annotationCount,
     replyCount,
   };
