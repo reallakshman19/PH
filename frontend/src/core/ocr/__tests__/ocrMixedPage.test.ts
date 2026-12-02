@@ -3,7 +3,8 @@ import { classifyOcrPageCoverageOutcome } from '../ocrCoverage';
 import { mergeMixedOcrPage } from '../ocrMixedPageResult';
 import { maskOutsidePaintedImages, readPaintedImageBoxes } from '../ocrMixedRasterMask';
 import { runOcrJob } from '../ocrJobRunner';
-import type { OcrPageResult, OcrWord } from '../types';
+import { ocrLinesToTextItems, ocrWordsToTextItems } from '../ocrSearchablePdfExport';
+import type { OcrPageResult, OcrTableBlock, OcrWord } from '../types';
 
 const nativeWord = word('original', 'CAD-427A', 12);
 function word(id: string, text: string, x: number): OcrWord {
@@ -33,6 +34,60 @@ describe('mixed native/raster OCR', () => {
     ]);
     expect(merged.lines?.map((l) => l.id)).not.toContain('duplicate');
     expect(merged.blocks.map((b) => b.id)).not.toContain('duplicate');
+  });
+
+  it('preserves table cells and removes only dangling scan references in a mixed page', () => {
+    const native = {
+      ...word('native-label', 'CAD-427A', 96),
+      bbox: { x: 96, y: 20, width: 8, height: 12 },
+    };
+    const duplicate = { ...native, id: 'duplicate', lineId: 'duplicate' };
+    const left = word('left', 'LEFT', 20);
+    const boundary = {
+      ...word('boundary', 'NEIGHBOR', 95),
+      bbox: { x: 95, y: 20, width: 10, height: 12 },
+    };
+    const right = word('right', 'RIGHT', 110);
+    const paragraph = word('paragraph', 'PARAGRAPH', 40);
+    const table: OcrTableBlock = {
+      id: 'mixed-table',
+      type: 'table',
+      rect: { x: 0, y: 0, width: 200, height: 40 },
+      text: 'CAD-427A LEFT EMBEDDED\tRIGHT NEIGHBOR',
+      wordIds: [duplicate.id, left.id, boundary.id, right.id],
+      lineIds: [duplicate.id, left.id, boundary.id, right.id],
+      rows: [{
+        id: 'row',
+        cells: [{
+          id: 'left-cell',
+          text: 'CAD-427A LEFT EMBEDDED',
+          confidence: 94,
+          bbox: { x: 0, y: 0, width: 100, height: 40 },
+        }, {
+          id: 'right-cell',
+          text: 'RIGHT NEIGHBOR',
+          confidence: 92,
+          bbox: { x: 100, y: 0, width: 100, height: 40 },
+        }],
+      }],
+    };
+    const scan = page([duplicate, left, boundary, right, paragraph]);
+    const merged = mergeMixedOcrPage(page([native]), {
+      ...scan,
+      blocks: [table, ...scan.blocks.filter(({ id }) => id === paragraph.id)],
+    });
+
+    expect(merged.blocks.find(({ id }) => id === table.id)).toEqual({
+      ...table,
+      wordIds: [left.id, boundary.id, right.id],
+      lineIds: [left.id, boundary.id, right.id],
+    });
+    expect(merged.words?.map(({ id }) => id)).toEqual([
+      native.id, left.id, boundary.id, right.id, paragraph.id,
+    ]);
+    const searchableIds = [left.id, boundary.id, right.id, paragraph.id];
+    expect(ocrWordsToTextItems(merged).map(({ id }) => id)).toEqual(searchableIds);
+    expect(ocrLinesToTextItems(merged).map(({ id }) => id)).toEqual(searchableIds);
   });
 
   it('marks an unreadable image partial without losing usable native words', () => {

@@ -44,6 +44,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Shared foundation regression gate
         run: pnpm -C frontend exec vitest run src/core/cancellation src/core/document-source src/core/revision-store src/core/document-history src/core/document-evidence src/core/admission src/core/session src/core/commands src/core/pages src/adapters/document-source src/adapters/revision-store src/adapters/history-journal src/adapters/pdf-renderer src/core/annotations/store.durableHistory.test.ts --pool=forks --maxWorkers=1
+      - name: Prepare verified table comparison model
+        run: node frontend/src/core/ocr/verified-table-model/preparePaddleTableAssets.mjs
       - name: Build
         env:
           VITE_BASE_PATH: /Pdf-Hub/
@@ -63,7 +65,7 @@ jobs:
           trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
           curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/Pdf-Hub/ > /dev/null
           node frontend/scripts/smoke-pages-build.mjs http://127.0.0.1:4173/Pdf-Hub/
-          PLAYWRIGHT_BASE_URL=http://127.0.0.1:4173/Pdf-Hub/ pnpm -C frontend exec playwright test e2e/pdf-annotation-roundtrip.spec.ts e2e/writer-pdf-export.spec.ts e2e/cad-module-recovery.spec.ts --retries=0 --reporter=line
+          PLAYWRIGHT_BASE_URL=http://127.0.0.1:4173/Pdf-Hub/ pnpm -C frontend exec playwright test e2e/pdf-annotation-roundtrip.spec.ts e2e/writer-pdf-export.spec.ts e2e/cad-module-recovery.spec.ts e2e/ocr-verified-table.spec.ts --retries=0 --reporter=line
       - name: Keep previous published bundles for open tabs
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:

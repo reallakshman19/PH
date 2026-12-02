@@ -1,0 +1,278 @@
+import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { Button } from '@/components/ui/Button';
+import { downloadBlob } from '@/core/document/download';
+import { formatVerifiedTableCsv } from '@/core/ocr/export/verifiedTableCsv';
+import { createOcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
+import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
+import { rasterizeOcrRegionToPageInput } from '@/core/ocr/ocrRegionRasterBridge';
+import { useOcrStore } from '@/core/ocr/ocrStore';
+import { readVerifiedTable } from '@/core/ocr/verified-table/verifiedTableClient';
+import type { VerifiedTableDraft } from '@/core/ocr/verified-table/verifiedTableClient';
+import { VERIFIED_TABLE_MAX_PIXELS } from '@/core/ocr/verified-table/verifiedTableTypes';
+import { useSessionStore } from '@/core/session/store';
+
+function sourceIdentity(region: OcrRegion) {
+  const { x, y, width, height } = region.bbox;
+  return JSON.stringify([
+    region.id, region.documentFingerprint, region.pageId, region.pageIndex,
+    region.geometryProvenance, x, y, width, height,
+  ]);
+}
+
+function gridIdentity(draft: VerifiedTableDraft) {
+  return JSON.stringify([draft.width, draft.height, draft.rows.map((row) =>
+    row.map(({ id, sourceRect }) => [id, sourceRect]),
+  )]);
+}
+
+export function OcrVerifiedTablePanel({ region, pdfBytes }: {
+  region: OcrRegion;
+  pdfBytes: Uint8Array;
+}) {
+  const owner = useSessionStore(useShallow((session) => ({
+    key: session.documentKey,
+    revision: session.activeRevisionId,
+    pageId: session.pageGraph?.pages[region.pageIndex]?.pageId,
+  })));
+  const ocrFingerprint = useOcrStore((state) => state.documentFingerprint);
+  const isSupported = region.geometryProvenance === 'pdf-user-space-v2'
+    && Boolean(owner.pageId)
+    && (!region.pageId || region.pageId === owner.pageId)
+    && ocrFingerprint === region.documentFingerprint;
+  if (!isSupported) return null;
+  const identity = sourceIdentity(region);
+  return (
+    <TableReview
+      key={JSON.stringify([owner.key, owner.revision, owner.pageId, identity])}
+      region={region}
+      pdfBytes={pdfBytes}
+      isCurrent={() => {
+        const session = useSessionStore.getState();
+        const ocr = useOcrStore.getState();
+        const current = ocr.regions.find(({ id }) => id === region.id);
+        return session.documentKey === owner.key
+          && session.activeRevisionId === owner.revision
+          && session.pageGraph?.pages[region.pageIndex]?.pageId === owner.pageId
+          && ocr.documentFingerprint === region.documentFingerprint
+          && !!current && sourceIdentity(current) === identity;
+      }}
+    />
+  );
+}
+
+function TableReview({ region, pdfBytes, isCurrent }: {
+  region: OcrRegion;
+  pdfBytes: Uint8Array;
+  isCurrent: () => boolean;
+}) {
+  const [review, setReview] = React.useState<{ draft: VerifiedTableDraft; cropUrl: string } | null>(null);
+  const [running, setRunning] = React.useState(false);
+  const [notice, setNotice] = React.useState<{ message: string; error?: boolean } | null>(null);
+  const [comparePaddle, setComparePaddle] = React.useState(false);
+  const [selected, setSelected] = React.useState<string | null>(null);
+  const [edits, setEdits] = React.useState(new Map<string, string>());
+  const [confirmed, setConfirmed] = React.useState(new Map<string, string>());
+  const active = React.useRef<AbortController | null>(null);
+  const imageUrl = React.useRef<string | null>(null);
+
+  React.useEffect(() => () => {
+    active.current?.abort();
+    if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);
+  }, []);
+
+  const run = async () => {
+    if (active.current || !isCurrent()) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setRunning(true);
+    setNotice(null);
+    try {
+      const { pageInput } = await rasterizeOcrRegionToPageInput({
+        region, pdfBytes, mimeType: 'image/png',
+        maxCanvasPixels: Math.min(createOcrExecutionPolicy().maxCanvasPixels, VERIFIED_TABLE_MAX_PIXELS),
+        preprocessing: { mode: 'none' }, signal: controller.signal,
+      });
+      if (controller.signal.aborted || !isCurrent()) return;
+      const draft = await readVerifiedTable(pageInput, controller.signal, { comparePaddle });
+      if (controller.signal.aborted || !isCurrent()) return;
+      if (!draft) {
+        setNotice({ message: 'Select one complete ruled table, including its outer borders.' });
+        return;
+      }
+      const cropUrl = URL.createObjectURL(new Blob([pageInput.imageBytes.slice().buffer], { type: 'image/png' }));
+      if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);
+      imageUrl.current = cropUrl;
+      if (!review || gridIdentity(review.draft) !== gridIdentity(draft)) {
+        setSelected(draft.rows[0]?.[0]?.id ?? null);
+        setEdits(new Map());
+        setConfirmed(new Map());
+      }
+      setReview({ draft, cropUrl });
+    } catch (error) {
+      if (!controller.signal.aborted && isCurrent()) {
+        setNotice({ error: true, message: error instanceof Error ? error.message : 'Table OCR did not finish.' });
+      }
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        if (isCurrent()) setRunning(false);
+      }
+    }
+  };
+
+  const cells = review?.draft.rows.flat() ?? [];
+  const cell = cells.find(({ id }) => selected === id);
+  const reviewedValue = (entry: VerifiedTableDraft['rows'][number][number]) =>
+    confirmed.get(entry.id) ?? edits.get(entry.id) ?? entry.text;
+  const cellValue = cell ? reviewedValue(cell) : '';
+  const tesseractText = cell?.tesseractText ?? cell?.text ?? '';
+
+  const update = (id: string, value: string) => {
+    setEdits((previous) => new Map(previous).set(id, value));
+    setConfirmed((previous) => {
+      const next = new Map(previous);
+      next.delete(id);
+      return next;
+    });
+  };
+
+  return (
+    <section className="space-y-2 rounded border border-slate-200 p-3 text-xs dark:border-slate-800" aria-label="Verified table">
+      <h4 className="font-semibold">Verified table</h4>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={comparePaddle}
+          disabled={running}
+          onChange={(event) => setComparePaddle(event.currentTarget.checked)}
+        />
+        Compare with PaddleOCR (if installed)
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={running} onClick={() => void run()}>
+          Read ruled table
+        </Button>
+        {running && (
+          <Button size="sm" variant="secondary" onClick={() => {
+            active.current?.abort();
+            active.current = null;
+            setRunning(false);
+          }}>Cancel</Button>
+        )}
+      </div>
+      {running && <p role="status">Reading table cells…</p>}
+      {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
+      {review && (
+        <>
+          <p role="status">{confirmed.size} of {cells.length} cells confirmed.</p>
+          {review.draft.recognitionStatus === 'unavailable' && <p>Tesseract was unavailable. Enter values from the source crops.</p>}
+          {review.draft.recognitionStatus === 'partial' && <p>Tesseract could only read part of the table.</p>}
+          {review.draft.comparisonStatus === 'unavailable' && <p>PaddleOCR unavailable. Tesseract readings are shown.</p>}
+          {review.draft.comparisonStatus === 'partial' && <p>PaddleOCR readings are available for some cells.</p>}
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse" aria-label="Detected table cells">
+              <tbody>
+                {review.draft.rows.map((row, rowIndex) => (
+                  <tr key={row[0]?.id ?? rowIndex}>
+                    {row.map((entry, columnIndex) => (
+                      <td key={entry.id} className="border border-slate-200 dark:border-slate-800">
+                        <button
+                          type="button"
+                          aria-label={'Row ' + (rowIndex + 1) + ', column ' + (columnIndex + 1)}
+                          aria-pressed={selected === entry.id}
+                          className={selected === entry.id
+                            ? 'w-full min-w-11 bg-blue-100 p-2 text-left dark:bg-blue-950'
+                            : 'w-full min-w-11 p-2 text-left'}
+                          onClick={() => setSelected(entry.id)}
+                        >
+                          <span className="block whitespace-pre-wrap">{reviewedValue(entry) || '—'}</span>
+                          <span className="text-[10px] text-slate-600 dark:text-slate-300">
+                            {confirmed.has(entry.id) ? 'Confirmed' : 'Review'}
+                          </span>
+                        </button>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {cell && (
+            <div className="space-y-2">
+              <CellSource cropUrl={review.cropUrl} draft={review.draft} cell={cell} />
+              <div className="flex flex-wrap items-center gap-2">
+                <span>Tesseract: {tesseractText || 'No reading'}</span>
+                {tesseractText && tesseractText !== cellValue && (
+                  <Button variant="secondary" size="sm" onClick={() => update(cell.id, tesseractText)}>
+                    Use Tesseract reading
+                  </Button>
+                )}
+              </div>
+              {cell.alternatives?.map((reading, index) => <p key={index}>Reread: {reading}</p>)}
+              {cell.paddleText !== undefined && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>PaddleOCR: {cell.paddleText || 'No reading'}</span>
+                  {cell.paddleText && (
+                    <Button variant="secondary" size="sm" onClick={() => update(cell.id, cell.paddleText ?? '')}>
+                      Use Paddle reading
+                    </Button>
+                  )}
+                </div>
+              )}
+              <label className="block">
+                Cell value
+                <textarea
+                  className="mt-1 w-full rounded border border-slate-300 bg-white p-2 dark:border-slate-700 dark:bg-slate-950"
+                  rows={2}
+                  value={cellValue}
+                  onChange={(event) => update(cell.id, event.currentTarget.value)}
+                />
+              </label>
+              <Button size="sm" disabled={confirmed.has(cell.id)} onClick={() => {
+                if (isCurrent()) setConfirmed((previous) => new Map(previous).set(cell.id, cellValue));
+              }}>{cellValue ? 'Confirm cell' : 'Confirm blank'}</Button>
+            </div>
+          )}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={confirmed.size === 0}
+            onClick={() => {
+              if (!isCurrent()) return;
+              const csv = formatVerifiedTableCsv(review.draft.rows, confirmed);
+              const suffix = confirmed.size === cells.length ? '' : '-partial';
+              downloadBlob(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }),
+                'page-' + (region.pageIndex + 1) + '-verified-table' + suffix + '.csv');
+            }}
+          >Export reviewed CSV</Button>
+          {confirmed.size < cells.length && <p>Unconfirmed cells export as [unresolved].</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function CellSource({ cropUrl, draft, cell }: {
+  cropUrl: string;
+  draft: VerifiedTableDraft;
+  cell: VerifiedTableDraft['rows'][number][number];
+}) {
+  const { x, y, width, height } = cell.sourceRect;
+  const horizontal = draft.width === width ? 0 : x * 100 / (draft.width - width);
+  const vertical = draft.height === height ? 0 : y * 100 / (draft.height - height);
+  return (
+    <div
+      role="img"
+      aria-label="Original PDF cell crop"
+      className="max-w-full rounded border border-slate-300 bg-white bg-no-repeat"
+      style={{
+        width: Math.min(360, width, 140 * width / height),
+        aspectRatio: width / height,
+        backgroundImage: 'url("' + cropUrl + '")',
+        backgroundSize: (draft.width / width * 100) + '% ' + (draft.height / height * 100) + '%',
+        backgroundPosition: horizontal + '% ' + vertical + '%',
+      }}
+    />
+  );
+}
