@@ -12,6 +12,7 @@ import { raceWithAbort, throwIfAborted } from '../cancellation/operationCancella
 import {
   cloneOcrAffineTransform,
   extractScaleOneViewportTransform,
+  projectRectWithAffineTransform,
 } from './ocrViewportGeometry';
 import type {
   OcrEnginePageInput,
@@ -38,7 +39,6 @@ export interface PdfRasterizerViewport {
   height: number;
   transform?: readonly number[];
   convertToPdfPoint?: (x: number, y: number) => number[];
-  convertToViewportRectangle?: (rect: number[]) => number[];
 }
 
 export interface PdfRasterizerRenderTask {
@@ -55,6 +55,7 @@ export interface PdfRasterizerPageLike {
     canvas: unknown;
     canvasContext: unknown;
     viewport: PdfRasterizerViewport;
+    transform?: [number, number, number, number, number, number];
   }) => PdfRasterizerRenderTask;
   getTextContent?: () => Promise<{ items: unknown[] }>;
   getOperatorList?: () => Promise<{ fnArray: number[] }>;
@@ -75,11 +76,6 @@ export interface PdfRasterCanvasHandle {
     mimeType: PdfRasterImageMimeType,
     quality?: number,
   ) => Promise<Uint8Array>;
-  cropToBytes: (
-    crop: PdfRasterCropRect,
-    mimeType: PdfRasterImageMimeType,
-    quality?: number,
-  ) => Promise<Uint8Array>;
   dispose?: () => void;
 }
 
@@ -88,13 +84,6 @@ export interface PdfRasterCanvasFactory {
     width: number,
     height: number,
   ) => PdfRasterCanvasHandle;
-}
-
-export interface PdfRasterCropRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
 }
 
 export interface PdfPageRasterizerOptions {
@@ -209,20 +198,32 @@ export async function rasterizePdfPageForOcr(
     const baseViewport = page.getViewport({ scale: 1 });
     const viewportTransform = extractScaleOneViewportTransform(baseViewport);
     const requestedScale = input.scale ?? 2;
-    const scale = clampScaleForMaxPixels({
+    const maxCanvasPixels = input.maxCanvasPixels ?? 16_000_000;
+    // Region selections are in unrotated PDF user space including CropBox offsets.
+    const pdfBounds = page.view?.length === 4
+      ? {
+          x: page.view[0],
+          y: page.view[1],
+          width: page.view[2] - page.view[0],
+          height: page.view[3] - page.view[1],
+        }
+      : { x: 0, y: 0, width: baseViewport.width, height: baseViewport.height };
+    const regionPlan = input.region
+      ? createRegionRasterPlan({ region: input.region, pdfBounds, viewportTransform, requestedScale, maxCanvasPixels })
+      : undefined;
+    const scale = regionPlan?.scale ?? clampScaleForMaxPixels({
       width: baseViewport.width,
       height: baseViewport.height,
       requestedScale,
-      maxCanvasPixels: input.maxCanvasPixels ?? 16_000_000,
+      maxCanvasPixels,
     });
-
     const viewport = page.getViewport({ scale });
     const canvasFactory = input.canvasFactory ?? createBrowserPdfRasterCanvasFactory({
       preprocessing: input.preprocessing,
     });
     const canvas = canvasFactory.createCanvas(
-      Math.max(1, Math.floor(viewport.width)),
-      Math.max(1, Math.floor(viewport.height)),
+      regionPlan?.width ?? Math.max(1, Math.floor(viewport.width)),
+      regionPlan?.height ?? Math.max(1, Math.floor(viewport.height)),
     );
 
     const diagnostics: OcrDiagnostic[] = [];
@@ -232,6 +233,7 @@ export async function rasterizePdfPageForOcr(
         canvas: canvas.canvas,
         canvasContext: canvas.context,
         viewport,
+        ...(regionPlan ? { transform: regionPlan.renderTransform } : {}),
       });
 
       await raceWithAbort(
@@ -244,53 +246,17 @@ export async function rasterizePdfPageForOcr(
       const mimeType = input.mimeType ?? 'image/png';
       const quality = input.quality ?? 0.92;
 
-      // OCR regions are stored in unrotated PDF user space, not rendered
-      // viewport coordinates. PDF.js owns rotation and CropBox transforms.
-      const pdfBounds = page.view && page.view.length === 4
-        ? {
-            x: page.view[0],
-            y: page.view[1],
-            width: page.view[2] - page.view[0],
-            height: page.view[3] - page.view[1],
-          }
-        : { x: 0, y: 0, width: baseViewport.width, height: baseViewport.height };
-
-      if (input.region) {
-        const validation = validatePdfRegion(input.region, pdfBounds);
-        if (validation.length > 0) {
-          throw new Error(validation[0].message);
-        }
-      }
-
-      const crop = input.region
-        ? pdfRectToRasterCropRect({
-            rect: input.region,
-            pageWidth: baseViewport.width,
-            pageHeight: baseViewport.height,
-            rasterWidth: canvas.width,
-            rasterHeight: canvas.height,
-            viewport,
-          })
-        : null;
-      const rasterWidth = crop ? Math.max(1, Math.floor(crop.width)) : canvas.width;
-      const rasterHeight = crop ? Math.max(1, Math.floor(crop.height)) : canvas.height;
-
       const imageBytes = await raceWithAbort(
-        crop
-          ? canvas.cropToBytes(crop, mimeType, quality)
-          : canvas.toBytes(mimeType, quality),
+        canvas.toBytes(mimeType, quality),
         input.signal,
-        'encode selected OCR region',
+        'encode selected OCR raster',
       );
       throwIfAborted(input.signal, 'publish selected OCR raster');
-      const pixelToPdfTransform = derivePixelToPdfTransform({
+      const pixelToPdfTransform = regionPlan?.pixelToPdfTransform ?? derivePagePixelToPdfTransform({
         viewport,
-        crop,
-        rasterWidth,
-        rasterHeight,
-        canvasWidth: canvas.width,
-        canvasHeight: canvas.height,
-        fallbackPdfBounds: input.region ?? pdfBounds,
+        rasterWidth: canvas.width,
+        rasterHeight: canvas.height,
+        pdfBounds,
       });
 
       let embeddedTextLength = 0;
@@ -336,7 +302,7 @@ export async function rasterizePdfPageForOcr(
           level: 'info',
           code: 'OCR_REGION_RASTERIZED',
           pageIndex: input.pageIndex,
-          message: 'PDF page region was rasterized for OCR.',
+          message: `PDF selection rendered directly at ${canvas.width} × ${canvas.height} pixels for OCR.`,
         });
       }
 
@@ -346,8 +312,8 @@ export async function rasterizePdfPageForOcr(
         imageBytes,
         width: input.region?.width ?? baseViewport.width,
         height: input.region?.height ?? baseViewport.height,
-        rasterWidth,
-        rasterHeight,
+        rasterWidth: canvas.width,
+        rasterHeight: canvas.height,
         scale,
         region: input.region,
         pixelToPdfTransform,
@@ -473,51 +439,6 @@ export function rasterizedPdfPagesToOcrEnginePageInputs(
   );
 }
 
-export function pdfRectToRasterCropRect(input: {
-  rect: PdfRect;
-  pageWidth: number;
-  pageHeight: number;
-  rasterWidth: number;
-  rasterHeight: number;
-  viewport?: PdfRasterizerViewport;
-}): PdfRasterCropRect {
-  if (input.viewport?.convertToViewportRectangle) {
-    const rectangle = input.viewport.convertToViewportRectangle([
-      input.rect.x,
-      input.rect.y,
-      input.rect.x + input.rect.width,
-      input.rect.y + input.rect.height,
-    ]);
-    const scaleX = input.rasterWidth / input.viewport.width;
-    const scaleY = input.rasterHeight / input.viewport.height;
-    return clampRasterCropRect({
-      x: Math.min(rectangle[0], rectangle[2]) * scaleX,
-      y: Math.min(rectangle[1], rectangle[3]) * scaleY,
-      width: Math.abs(rectangle[2] - rectangle[0]) * scaleX,
-      height: Math.abs(rectangle[3] - rectangle[1]) * scaleY,
-    }, {
-      width: input.rasterWidth,
-      height: input.rasterHeight,
-    });
-  }
-
-  const scaleX = input.rasterWidth / Math.max(1, input.pageWidth);
-  const scaleY = input.rasterHeight / Math.max(1, input.pageHeight);
-
-  return clampRasterCropRect(
-    {
-      x: input.rect.x * scaleX,
-      y: (input.pageHeight - input.rect.y - input.rect.height) * scaleY,
-      width: input.rect.width * scaleX,
-      height: input.rect.height * scaleY,
-    },
-    {
-      width: input.rasterWidth,
-      height: input.rasterHeight,
-    },
-  );
-}
-
 function createOcrRasterSurface(width: number, height: number) {
   // Use the same canvas backend on the main thread and in a worker when available.
   if (typeof OffscreenCanvas !== 'undefined') {
@@ -555,31 +476,6 @@ export function createBrowserPdfRasterCanvasFactory(
           }
           return canvasToBytes(canvas, mimeType, quality);
         },
-        cropToBytes: async (crop, mimeType, quality) => {
-          const cropW = Math.max(1, Math.floor(crop.width));
-          const cropH = Math.max(1, Math.floor(crop.height));
-          const { canvas: cropped, context: croppedContext } = createOcrRasterSurface(cropW, cropH);
-
-          croppedContext.drawImage(
-            canvas as CanvasImageSource,
-            crop.x,
-            crop.y,
-            crop.width,
-            crop.height,
-            0,
-            0,
-            cropW,
-            cropH,
-          );
-
-          if (options.preprocessing && options.preprocessing.mode !== 'none' && 'getImageData' in croppedContext) {
-            const imgData = croppedContext.getImageData(0, 0, cropW, cropH);
-            preprocessOcrImageData(imgData, options.preprocessing);
-            croppedContext.putImageData(imgData, 0, 0);
-          }
-
-          return canvasToBytes(cropped, mimeType, quality);
-        },
       };
     },
   };
@@ -600,12 +496,6 @@ export function createMemoryPdfRasterCanvasFactory(): PdfRasterCanvasFactory {
         height,
         async toBytes() {
           return bytes;
-        },
-        async cropToBytes(crop) {
-          return createSyntheticRasterBytes(
-            Math.max(1, Math.floor(crop.width)),
-            Math.max(1, Math.floor(crop.height)),
-          );
         },
       };
     },
@@ -664,109 +554,107 @@ function clampScaleForMaxPixels(input: {
   );
 }
 
-function validatePdfRegion(
-  region: PdfRect,
-  page: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  },
-): OcrDiagnostic[] {
-  const diagnostics: OcrDiagnostic[] = [];
+const MAX_REGION_CANVAS_SIDE = 8192;
 
-  const valid =
-    Number.isFinite(region.x)
-    && Number.isFinite(region.y)
-    && Number.isFinite(region.width)
-    && Number.isFinite(region.height)
-    && region.width > 0
-    && region.height > 0
-    && region.x >= page.x
-    && region.y >= page.y
-    && region.x + region.width <= page.x + page.width
-    && region.y + region.height <= page.y + page.height;
-
-  if (!valid) {
-    diagnostics.push({
-      level: 'error',
-      code: 'OUT_OF_PAGE_BBOX',
-      message: 'OCR raster region is outside PDF page bounds.',
-    });
+function createRegionRasterPlan(input: {
+  region: PdfRect;
+  pdfBounds: PdfRect;
+  viewportTransform?: OcrAffineTransform;
+  requestedScale: number;
+  maxCanvasPixels: number;
+}): {
+  width: number;
+  height: number;
+  scale: number;
+  renderTransform: [number, number, number, number, number, number];
+  pixelToPdfTransform: OcrAffineTransform;
+} {
+  const { region, pdfBounds } = input;
+  if (
+    ![region.x, region.y, region.width, region.height].every(Number.isFinite)
+    || region.width <= 0 || region.height <= 0
+    || region.x < pdfBounds.x || region.y < pdfBounds.y
+    || region.x + region.width > pdfBounds.x + pdfBounds.width
+    || region.y + region.height > pdfBounds.y + pdfBounds.height
+  ) {
+    throw new Error('OCR raster region is outside PDF page bounds.');
   }
 
-  return diagnostics;
+  // Real PDF.js always provides this transform. Synthetic adapters can use the
+  // identity-scale, unrotated, top-origin fallback for their test surfaces.
+  const basis = input.viewportTransform ?? [1, 0, 0, -1, -pdfBounds.x, pdfBounds.y + pdfBounds.height];
+  const crop = projectRectWithAffineTransform(region, basis);
+  const budget = Math.floor(input.maxCanvasPixels);
+  if (!Number.isFinite(budget) || budget < 1 || !Number.isFinite(input.requestedScale) || input.requestedScale <= 0
+      || !Number.isFinite(crop.width * crop.height) || crop.width <= 0 || crop.height <= 0) {
+    throw new Error('Invalid OCR region raster dimensions or pixel budget.');
+  }
+
+  // Constrain both pixel area and side length before allocating a canvas.
+  // The side bound also protects minimum-one-pixel rounding for thin strips.
+  const side = Math.min(MAX_REGION_CANVAS_SIDE, budget);
+  const scale = Math.min(
+    input.requestedScale,
+    Math.sqrt(budget / (crop.width * crop.height)),
+    side / Math.max(crop.width, crop.height),
+  );
+  const width = Math.max(1, Math.floor(crop.width * scale));
+  const height = Math.max(1, Math.floor(crop.height * scale));
+  const pxPerViewportX = width / crop.width;
+  const pxPerViewportY = height / crop.height;
+
+  // PDF.js applies the extra transform before its viewport transform. Fit the
+  // fractional selection exactly into integer canvas dimensions without
+  // sampling or painting the rest of the sheet onto a giant output canvas.
+  const renderTransform: [number, number, number, number, number, number] = [
+    pxPerViewportX / scale, 0, 0, pxPerViewportY / scale,
+    -crop.x * pxPerViewportX, -crop.y * pxPerViewportY,
+  ];
+  const [a, b, c, d, e, f] = basis;
+  const determinant = a * d - b * c;
+  if (!Number.isFinite(determinant) || determinant === 0) {
+    throw new Error('Cannot invert the PDF viewport for OCR Area.');
+  }
+  const left = crop.x - e;
+  const top = crop.y - f;
+  return {
+    width,
+    height,
+    scale,
+    renderTransform,
+    pixelToPdfTransform: [
+      d / determinant / pxPerViewportX,
+      -b / determinant / pxPerViewportX,
+      -c / determinant / pxPerViewportY,
+      a / determinant / pxPerViewportY,
+      (d * left - c * top) / determinant,
+      (-b * left + a * top) / determinant,
+    ],
+  };
 }
 
-/**
- * Inverse map from OCR crop pixels to original PDF user-space points.
- * A rotated/CropBox PDF uses PageViewport.convertToPdfPoint; synthetic
- * rasterizers lacking PDF.js coordinates get a conservative 0-degree fallback.
- */
-function derivePixelToPdfTransform(input: {
+function derivePagePixelToPdfTransform(input: {
   viewport: PdfRasterizerViewport;
-  crop: PdfRasterCropRect | null;
   rasterWidth: number;
   rasterHeight: number;
-  canvasWidth: number;
-  canvasHeight: number;
-  fallbackPdfBounds: PdfRect;
-}): readonly [number, number, number, number, number, number] {
-  const { viewport, crop, rasterWidth, rasterHeight } = input;
-  const pdfAt = (pixelX: number, pixelY: number): number[] => {
-    if (viewport.convertToPdfPoint) {
-      const rasterX = (crop?.x ?? 0) + pixelX * (crop?.width ?? input.canvasWidth) / rasterWidth;
-      const rasterY = (crop?.y ?? 0) + pixelY * (crop?.height ?? input.canvasHeight) / rasterHeight;
-      return viewport.convertToPdfPoint(
-        rasterX * viewport.width / input.canvasWidth,
-        rasterY * viewport.height / input.canvasHeight,
-      );
-    }
-    const bounds = input.fallbackPdfBounds;
-    return [
-      bounds.x + pixelX * bounds.width / rasterWidth,
-      bounds.y + bounds.height - pixelY * bounds.height / rasterHeight,
-    ];
-  };
+  pdfBounds: PdfRect;
+}): OcrAffineTransform {
+  const { viewport, rasterWidth, rasterHeight, pdfBounds } = input;
+  const pdfAt = (x: number, y: number): number[] => viewport.convertToPdfPoint?.(
+    x * viewport.width / rasterWidth,
+    y * viewport.height / rasterHeight,
+  ) ?? [
+    pdfBounds.x + x * pdfBounds.width / rasterWidth,
+    pdfBounds.y + pdfBounds.height - y * pdfBounds.height / rasterHeight,
+  ];
   const origin = pdfAt(0, 0);
   const xUnit = pdfAt(1, 0);
   const yUnit = pdfAt(0, 1);
   return [
-    xUnit[0] - origin[0],
-    xUnit[1] - origin[1],
-    yUnit[0] - origin[0],
-    yUnit[1] - origin[1],
-    origin[0],
-    origin[1],
+    xUnit[0] - origin[0], xUnit[1] - origin[1],
+    yUnit[0] - origin[0], yUnit[1] - origin[1],
+    origin[0], origin[1],
   ];
-}
-
-function clampRasterCropRect(
-  crop: PdfRasterCropRect,
-  raster: {
-    width: number;
-    height: number;
-  },
-): PdfRasterCropRect {
-  const x = clamp(crop.x, 0, raster.width);
-  const y = clamp(crop.y, 0, raster.height);
-  const right = clamp(crop.x + crop.width, 0, raster.width);
-  const bottom = clamp(crop.y + crop.height, 0, raster.height);
-
-  return {
-    x,
-    y,
-    width: Math.max(1, right - x),
-    height: Math.max(1, bottom - y),
-  };
-}
-
-function clamp(
-  value: number,
-  min: number,
-  max: number,
-): number {
-  return Math.max(min, Math.min(value, max));
 }
 
 async function canvasToBytes(

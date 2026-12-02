@@ -29,3 +29,6 @@ performance/fixtures/phase8g/
 
 # Phase 8G generated benchmark observations/reports
 performance/results/
+
+# Generated optional PaddleOCR comparison assets
+/public/ocr-models/verified-table-v6-small-b8f84f0/
