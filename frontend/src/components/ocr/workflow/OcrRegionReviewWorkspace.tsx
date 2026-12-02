@@ -108,7 +108,6 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
                   region,
                   pdfBytes,
                   fallbackPageInput: selectedRegionPageInput,
-                  scale: 2,
                   mimeType: 'image/png',
                   signal,
                 });
