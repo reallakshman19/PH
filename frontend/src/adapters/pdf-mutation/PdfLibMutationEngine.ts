@@ -135,10 +135,29 @@ class PdfLibMutationSession implements PdfMutationSession {
       }
     }
 
-    this.document = await this.rebuildFromOrder(
-      order,
-      'reorder pages',
-    );
+    if (order.every((sourceIndex, index) => sourceIndex === index)) return;
+
+    // This is a permutation, not an import. Retain the original document
+    // context and page leaves so /Annots, /P, reply/popup links and catalog
+    // destinations still point to the same native objects after the move.
+    const pages = this.document.getPages().slice();
+    for (const page of pages) {
+      throwIfAborted(this.signal, 'reorder pages: resolve inherited page settings');
+      // Reinsertion may move a page out of its original /Pages branch.
+      for (const key of this.lib.PDFPageLeaf.InheritableEntries) {
+        const name = this.lib.PDFName.of(key);
+        const inherited = page.node.getInheritableAttribute(name);
+        if (!page.node.has(name) && inherited !== undefined) page.node.set(name, inherited);
+      }
+    }
+    for (let i = pageCount - 1; i >= 0; i -= 1) {
+      throwIfAborted(this.signal, 'reorder pages: detach page');
+      this.document.removePage(i);
+    }
+    for (const index of order) {
+      throwIfAborted(this.signal, 'reorder pages: reinsert page');
+      this.document.addPage(pages[index]!);
+    }
   }
 
   async removePages(

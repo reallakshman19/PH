@@ -7,6 +7,9 @@ import {
   PDFHexString,
   PDFName,
   PDFNumber,
+  PDFPageTree,
+  PDFRef,
+  PDFString,
   StandardFonts,
   degrees,
 } from 'pdf-lib';
@@ -264,6 +267,56 @@ describe('PdfLibMutationEngine', () => {
     ).rejects.toMatchObject({
       code: 'OPERATION_CANCELLED',
     });
+  });
+
+  it('reorders existing page and annotation objects without rewriting their references or catalog', async () => {
+    const source = await PDFDocument.create();
+    const first = source.addPage([200, 300]);
+    const second = source.addPage([210, 310]);
+    const ctx = source.context;
+    const tree = source.catalog.Pages();
+    const treeRef = source.catalog.get(PDFName.of('Pages'))!;
+    const branch = PDFPageTree.withContext(ctx, treeRef as PDFRef);
+    const branchRef = ctx.register(branch);
+    branch.set(PDFName.of('Count'), PDFNumber.of(1));
+    branch.Kids().push(first.ref);
+    branch.set(PDFName.of('MediaBox'), ctx.obj([0, 0, 200, 300]));
+    branch.set(PDFName.of('CropBox'), ctx.obj([5, 8, 195, 290]));
+    branch.set(PDFName.of('Rotate'), PDFNumber.of(90));
+    tree.Kids().set(0, branchRef);
+    first.node.setParent(branchRef);
+    first.node.delete(PDFName.of('MediaBox'));
+
+    const ap = ctx.register(ctx.flateStream('q Q', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 20, 20] }));
+    const note = ctx.obj({ Type: 'Annot', Subtype: 'Text', P: first.ref, Rect: [20, 40, 40, 60], Contents: PDFString.of('First page note'), NM: PDFString.of('shared-note-name'), AP: { N: ap } });
+    const noteRef = ctx.register(note);
+    const popupRef = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Popup', Parent: noteRef, P: first.ref, Rect: [45, 40, 90, 70] }));
+    note.set(PDFName.of('Popup'), popupRef);
+    first.node.set(PDFName.of('Annots'), ctx.obj([noteRef, popupRef]));
+    const otherRef = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', P: second.ref, Rect: [20, 40, 40, 60], NM: PDFString.of('shared-note-name'), Contents: PDFString.of('Second page note') }));
+    second.node.set(PDFName.of('Annots'), ctx.obj([otherRef]));
+    source.catalog.set(PDFName.of('OpenAction'), ctx.obj([first.ref, 'Fit']));
+    await source.attach(new Uint8Array([1, 2, 3]), 'original.txt');
+    const bytes = await source.save();
+
+    const session = await new PdfLibMutationEngine().open({ bytes });
+    await session.reorderPages([1, 0]);
+    const result = await session.commit();
+    const reopened = await PDFDocument.load(result.bytes);
+    const after = reopened.getPages();
+    expect(after.map(p => p.ref.toString())).toEqual([second.ref.toString(), first.ref.toString()]);
+    expect(after.map(p => p.node.Annots()?.asArray().map(String))).toEqual([[String(otherRef)], [String(noteRef), String(popupRef)]]);
+    const moved = reopened.context.lookup(noteRef, PDFDict);
+    expect(String(moved.get(PDFName.of('P')))).toBe(String(first.ref));
+    expect(String(moved.get(PDFName.of('Popup')))).toBe(String(popupRef));
+    expect(String(moved.lookup(PDFName.of('AP'), PDFDict).get(PDFName.of('N')))).toBe(String(ap));
+    expect(String(reopened.context.lookup(popupRef, PDFDict).get(PDFName.of('Parent')))).toBe(String(noteRef));
+    expect(after[1]!.getSize()).toEqual({ width: 200, height: 300 });
+    expect(after[1]!.getCropBox()).toEqual({ x: 5, y: 8, width: 190, height: 282 });
+    expect(after[1]!.getRotation().angle).toBe(90);
+    expect(String(reopened.catalog.get(PDFName.of('Pages')))).toBe(String(treeRef));
+    expect(String(reopened.catalog.lookup(PDFName.of('OpenAction'), PDFArray).get(0))).toBe(String(first.ref));
+    expect(reopened.catalog.lookup(PDFName.of('Names'), PDFDict).has(PDFName.of('EmbeddedFiles'))).toBe(true);
   });
 
   it('reuses one input parse across structural page mutations', async () => {
