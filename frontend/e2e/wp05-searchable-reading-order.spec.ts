@@ -21,9 +21,10 @@ test('searchable OCR download preserves scan order and existing native PDF text'
     ] as const) ctx.fillText(text, x, y);
     const lanes = canvas.toDataURL('image/png').split(',')[1];
     reset();
-    for (const x of [70, 520, 960, 1430]) { ctx.beginPath(); ctx.moveTo(x, 100); ctx.lineTo(x, 310); ctx.stroke(); }
-    for (const y of [100, 200, 310]) { ctx.beginPath(); ctx.moveTo(70, y); ctx.lineTo(1430, y); ctx.stroke(); }
-    for (const [i, row] of ['ITEM COLOR FRUIT', 'ALPHA BLACK APPLE'].entries()) {
+    ctx.strokeStyle = '#b0b0b0';
+    for (const x of [70, 520, 960, 1430]) { ctx.beginPath(); ctx.moveTo(x, 100); ctx.lineTo(x, 530); ctx.stroke(); }
+    for (const y of [100, 200, 310, 420, 530]) { ctx.beginPath(); ctx.moveTo(70, y); ctx.lineTo(1430, y); ctx.stroke(); }
+    for (const [i, row] of ['ITEM COLOR FRUIT', 'ALPHA BLACK APPLE', 'BRAVO WHITE MANGO', 'DELTA GREEN MELON'].entries()) {
       row.split(' ').forEach((value, j) => ctx.fillText(value, 100 + j * 440, 167 + i * 108));
     }
     return [lanes, canvas.toDataURL('image/png').split(',')[1]];
@@ -57,7 +58,7 @@ test('searchable OCR download preserves scan order and existing native PDF text'
   try {
     const expected = [
       'AMBER COPPER NORTH BIRCH CEDAR SOUTH DELTA MAPLE EAST EAGLE RIVER STONE FROST WATER CLOUD GREEN FIELD OCEAN',
-      'ITEM COLOR FRUIT ALPHA BLACK APPLE',
+      'ITEM COLOR FRUIT ALPHA BLACK APPLE BRAVO WHITE MANGO DELTA GREEN MELON',
       'NATIVE REVIEW SOURCE',
     ];
     expect(reopened.numPages).toBe(3);
