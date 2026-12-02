@@ -33,7 +33,7 @@ async function runDraft(page: Page, kind: 'table' | 'questions', crop: [number, 
         for (const [j, letter] of ['a','b','c','d'].entries()) {
           if (n === 62 && letter === 'c') continue;
           c.fillText('('+letter+')',positions[j],y+76);
-          c.fillText(['ALPHA','BETA','GAMMA','DELTA'][j],positions[j]+55,y+76);
+          c.fillText((n === 61 ? ['6.2 h','62 h','-6.2 h','28 h'] : ['ALPHA','BETA','GAMMA','DELTA'])[j],positions[j]+55,y+76);
         }
       }
     }
@@ -83,6 +83,9 @@ test('ruled table drafts preserve cell ownership and leave source review explici
   const label=page.getByRole('button',{name:/Row 3, column 2: WATER/});
   await label.click();
   await expect(page.getByRole('img',{name:/Original selected crop/}).locator('rect')).toHaveCount(1);
+  await expect(page.getByTestId('ocr-field-evidence')).toContainText('Original crop read');
+  await expect(page.getByTestId('ocr-field-evidence')).toContainText('Cleaned crop read');
+  await expect(page.getByRole('img',{name:'Exact source field'})).toBeVisible();
 });
 test('numbered question draft withholds a row when one printed label is missing', async({page})=>{
   test.setTimeout(100000);
@@ -92,4 +95,10 @@ test('numbered question draft withholds a row when one printed label is missing'
     [61,['a','b','c','d']],[62,undefined],[63,['a','b','c','d']],
   ]);
   await expect(page.getByText('Choices unresolved. No options were attached.')).toHaveCount(1);
+  const control = draft.questions[0].options?.find(o => o.label === 'b');
+  expect(control?.evidence?.outcome).toBe('agreement');
+  expect(control?.text?.replace(/\s/gu, '')).toBe('62h');
+  // A signed decimal is not allowed to silently become a positive integer.
+  const sign = draft.questions[0].options?.find(o => o.label === 'c');
+  if (sign?.text) expect(sign.text.replace(/\s/gu, '')).toMatch(/^[−-]6\.2h$/u);
 });

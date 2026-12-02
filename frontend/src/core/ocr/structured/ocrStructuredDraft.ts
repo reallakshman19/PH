@@ -1,7 +1,8 @@
+import type { FieldEvidence } from './ocrFieldEvidence';
 import type { DraftRect } from './ocrStructuredGeometry';
 
 export type StructureKind = 'table' | 'questions';
-export interface StructuredField { box: DraftRect; text?: string; confidence?: number }
+export interface StructuredField { box: DraftRect; text?: string; confidence?: number; evidence?: FieldEvidence }
 export interface StructuredQuestion {
   number: number;
   anchor: DraftRect;
