@@ -1,3 +1,4 @@
+import { formatWriterFooter, writerFooterAppearance, WRITER_FOOTER_BOTTOM } from '@/core/writer-v2/writerRunningFooter';
 import React from 'react';
 import type { WriterDocumentMetaV2 } from '@/core/writer-v2/types';
 import {
@@ -11,7 +12,10 @@ import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { createWriterElementFromPlacement } from '@/core/writer-v2/writerPlacement';
 import { shouldWriterOverlayCapturePlacement } from '@/core/writer-v2/writerToolPolicy';
 import { useEditorStore } from '@/core/editor/store';
+import { WriterBlankFlowCanvas } from './WriterBlankFlowCanvas';
+import type { BlankWriterFlowPreview } from '@/core/writer-v2/export/blankWriterFlowPreview';
 import { WriterElementBox } from './WriterElementBox';
+import { normalizeWriterRunningHeader, writerHeaderAppearance, writerHeaderBounds, WRITER_HEADER_TOP, WRITER_HEADER_FONT_SIZE, WRITER_HEADER_RULE_Y, WRITER_HEADER_RULE_COLOR, WRITER_HEADER_FONT_FAMILY } from '@/core/writer-v2/writerRunningHeader';
 import { WriterPageTemplateBackground } from './WriterPageTemplateBackground';
 
 export interface WriterBlankPageCanvasProps {
@@ -20,6 +24,7 @@ export interface WriterBlankPageCanvasProps {
   scale?: number;
   showMarginGuides?: boolean;
   className?: string;
+  flow?: BlankWriterFlowPreview | null;
 }
 
 export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
@@ -28,10 +33,12 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
   scale = 1,
   showMarginGuides = true,
   className,
+  flow,
 }) => {
   const activeMode = useEditorStore((state) => state.activeMode);
   const storeDocumentMeta = useWriterV2Store((state) => state.documentMeta);
   const allElements = useWriterV2Store((state) => state.elements);
+  const editingId = useWriterV2Store(state => state.editingId);
   const selectedIds = useWriterV2Store((state) => state.selectedIds);
   const activeWriterTool = useWriterV2Store((state) => state.activeWriterTool);
   const dispatchWriterCommand = useWriterV2Store((state) => state.dispatchWriterCommand);
@@ -106,7 +113,13 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
   const isPlacementTool = shouldWriterOverlayCapturePlacement(activeWriterTool, {
     allowLegacyPlacement: true,
   });
-  const canPlace = activeMode === 'write' && isPlacementTool;
+  const canPlace = activeMode === 'write' && isPlacementTool && pageIndex < documentMeta.pageCount;
+  const header = normalizeWriterRunningHeader(documentMeta.pageSetup.runningHeader);
+  const headerAppearance = writerHeaderAppearance(documentMeta.pageSetup);
+  const headerBounds = writerHeaderBounds(documentMeta.pageSetup);
+  const pageScale = layout.viewport.scale;
+  const footerText = formatWriterFooter(documentMeta.pageSetup, pageIndex, flow?.pageCount ?? documentMeta.pageCount);
+  const footerAppearance = writerFooterAppearance(documentMeta.pageSetup);
 
   return (
     <div
@@ -145,6 +158,36 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
         scale={scale}
       />
 
+      {header && (
+        <div
+          data-testid="writer-running-header"
+          title={header}
+          style={{
+            position: 'absolute', pointerEvents: 'none',
+            left: headerBounds.left * pageScale, width: headerBounds.width * pageScale,
+            top: WRITER_HEADER_TOP * pageScale, height: (WRITER_HEADER_RULE_Y - WRITER_HEADER_TOP) * pageScale,
+            borderBottom: headerAppearance.rule ? `${0.75 * pageScale}px solid ${headerAppearance.ruleColor}` : undefined,
+            textAlign: headerAppearance.alignment,
+            color: WRITER_HEADER_RULE_COLOR, fontFamily: WRITER_HEADER_FONT_FAMILY,
+            fontSize: WRITER_HEADER_FONT_SIZE * pageScale, lineHeight: 1.25,
+            whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+          }}
+        >
+          {header}
+        </div>
+      )}
+
+      {footerText && (
+        <div data-testid="writer-running-footer" title={footerText} style={{
+          position: 'absolute', pointerEvents: 'none',
+          left: headerBounds.left * pageScale, width: headerBounds.width * pageScale,
+          bottom: WRITER_FOOTER_BOTTOM * pageScale, textAlign: footerAppearance.alignment,
+          color: WRITER_HEADER_RULE_COLOR, fontFamily: WRITER_HEADER_FONT_FAMILY,
+          fontSize: WRITER_HEADER_FONT_SIZE * pageScale, lineHeight: 1.25,
+          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+        }}>{footerText}</div>
+      )}
+
       {showMarginGuides ? (
         <div
           data-testid="writer-blank-page-margin-guide"
@@ -162,7 +205,8 @@ export const WriterBlankPageCanvas: React.FC<WriterBlankPageCanvasProps> = ({
         />
       ) : null}
 
-      {elements.map((element) => (
+      {flow && <WriterBlankFlowCanvas flow={flow} pageIndex={pageIndex} viewport={layout.viewport} pageCount={flow.pageCount} />}
+      {elements.filter(element => element.id !== flow?.story.id || editingId === element.id).map((element) => (
         <WriterElementBox
           key={element.id}
           element={element}

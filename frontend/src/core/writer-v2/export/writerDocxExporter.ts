@@ -32,7 +32,8 @@ export interface WriterDocxExporterResult {
 export async function exportWriterDocx(
   input: WriterDocxExporterInput,
 ): Promise<WriterDocxExporterResult> {
-  const blockResult = writerElementsToPortableBlocks(input.elements);
+  const blockResult = writerElementsToPortableBlocks(input.elements,
+    input.documentMeta?.mode === 'blankDocument' ? input.documentMeta.pageCount : undefined);
 
   const documentResult = await buildWriterDocxDocument({
     blocks: blockResult.blocks,

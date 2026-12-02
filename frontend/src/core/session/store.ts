@@ -28,11 +28,13 @@ export interface OpenDocumentPayload {
   historyJournalId?: string | null;
   historyJournalPersistent?: boolean;
   isEncryptedSource?: boolean;
+  writerRecoveryBlocked?: boolean;
   fileName: string;
   bytes: Uint8Array;
   pageCount: number;
   pageGraph?: PageGraph<PageNode>;
   saveHandle?: FileSystemFileHandle | null;
+  saveFileFingerprint?: string | null;
 }
 
 export interface CommitWorkingCopyPayload {
@@ -80,7 +82,7 @@ export interface SessionActions {
     status: import('./types').SessionOperationStatus,
     message: string | undefined,
   ) => void;
-  setSaveHandle: (saveHandle: FileSystemFileHandle | null) => void;
+  setSaveHandle: (saveHandle: FileSystemFileHandle, saveFileFingerprint: string) => void;
   setSelectedPages: (pages: number[]) => void;
   setSelectedPageIds: (pageIds: PageId[]) => void;
   toggleSelectedPage: (page: number) => void;
@@ -299,6 +301,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
   isReviewDirty: false,
   isSessionDirty: false,
   saveHandle: null,
+  saveFileFingerprint: null,
   selectedPageIds: [],
   selectedPages: [],
   viewState: {
@@ -361,11 +364,13 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
     historyJournalId = null,
     historyJournalPersistent = false,
     isEncryptedSource = false,
+    writerRecoveryBlocked = false,
     fileName,
     bytes,
     pageCount,
     pageGraph,
     saveHandle = null,
+    saveFileFingerprint = null,
   }) => {
     if (pageGraph && pageGraph.pages.length !== pageCount) {
       throw new Error(
@@ -434,6 +439,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
       historyJournalId,
       historyJournalPersistent,
       isEncryptedSource,
+      writerRecoveryBlocked,
       fileName,
       originalBytes: bytes,
       workingBytes: bytes,
@@ -444,6 +450,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
       isReviewDirty: false,
       isSessionDirty: false,
       saveHandle,
+      saveFileFingerprint: saveHandle ? saveFileFingerprint : null,
       selectedPageIds: [],
       selectedPages: [],
       lastOperation: undefined,
@@ -749,7 +756,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
         ...(message ? { message } : {}),
       },
     }),
-  setSaveHandle: (saveHandle) => set({ saveHandle }),
+  setSaveHandle: (saveHandle, saveFileFingerprint) => set({ saveHandle, saveFileFingerprint }),
 
   setSelectedPages: (pages) =>
     set((state) => {
@@ -828,6 +835,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
       historyJournalId: null,
       historyJournalPersistent: false,
       isEncryptedSource: false,
+      writerRecoveryBlocked: false,
       fileName: null,
       originalBytes: null,
       workingBytes: null,
@@ -838,6 +846,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
       isReviewDirty: false,
       isSessionDirty: false,
       saveHandle: null,
+      saveFileFingerprint: null,
       selectedPageIds: [],
       selectedPages: [],
       lastExportAction: undefined,

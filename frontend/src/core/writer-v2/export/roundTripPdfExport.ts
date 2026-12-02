@@ -24,6 +24,7 @@ export interface ExportRoundTripWriterPdfInput {
   assets?: WriterAssetRecordV2[];
   documentFingerprint: string;
   documentMeta?: WriterDocumentMetaV2 | null;
+  requireIncremental?: boolean;
 }
 
 export interface ExportRoundTripWriterPdfResult {
@@ -51,6 +52,9 @@ export async function exportRoundTripWriterPdf(
   const lib = await pdfLib();
   const doc = await lib.PDFDocument.load(input.pdfBytes, { updateMetadata: false });
   const baseline = captureIncrementalPdfBaseline(doc, lib, input.pdfBytes);
+  if (input.requireIncremental && !baseline) {
+    throw new Error('Cannot safely save: the PDF cannot carry a verified editable Writer revision. Save the Writer project separately.');
+  }
 
   // 1. Flatten the overlay into a universally-viewable PDF appearance.
   await flattenWriterElementsIntoDocument(doc, {

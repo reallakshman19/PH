@@ -4,6 +4,8 @@ import {
   createWriterBlankDocumentPageDescriptors,
 } from '@/core/writer-v2/writerBlankDocumentLayout';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { prepareBlankWriterFlowPreview, type BlankWriterFlowPreview } from '@/core/writer-v2/export/blankWriterFlowPreview';
+import { useToastStore } from '@/core/toast/store';
 import { useEditorStore } from '@/core/editor/store';
 import { WriterBlankPageCanvas } from './WriterBlankPageCanvas';
 import { BlankDocumentPageSetupDialog } from './BlankDocumentPageSetupDialog';
@@ -41,11 +43,60 @@ export const WriterBlankDocumentCanvas: React.FC<WriterBlankDocumentCanvasProps>
   const updateBlankWriterPageSetup = useWriterV2Store((state) => state.updateBlankWriterPageSetup);
   const renameBlankWriterDocument = useWriterV2Store((state) => state.renameBlankWriterDocument);
   const documentMeta = documentMetaProp ?? storeDocumentMeta;
+  const elements = useWriterV2Store(state => state.elements);
+  const activeId = useWriterV2Store(state => state.activeId);
+  const editingId = useWriterV2Store(state => state.editingId);
+  const selected = elements.find(element => element.id === activeId);
+  const flowStory = elements.find(element => element.flowToPages === true && !element.hidden);
+  const [flowResult, setFlowResult] = React.useState<{
+    meta: WriterDocumentMetaV2; elements: typeof elements; plan?: BlankWriterFlowPreview | null; error?: string;
+  } | null>(null);
+  React.useEffect(() => {
+    if (!documentMeta || documentMeta.mode !== 'blankDocument') return;
+    const publish = (count: number) => useWriterV2Store.getState().publishBlankFlowView(documentMeta, elements, count);
+    if (!flowStory) {
+      // Defer the state change until after the render that removed the story.
+      queueMicrotask(() => publish(documentMeta.pageCount));
+      return;
+    }
+    let current = true;
+    void prepareBlankWriterFlowPreview(documentMeta, elements).then(
+      plan => {
+        if (!current) return;
+        setFlowResult({ meta: documentMeta, elements, plan });
+        publish(plan?.pageCount ?? documentMeta.pageCount);
+      },
+      error => {
+        if (!current) return;
+        setFlowResult({ meta: documentMeta, elements, error: error instanceof Error ? error.message : String(error) });
+        publish(documentMeta.pageCount);
+      },
+    );
+    return () => { current = false; };
+  }, [documentMeta, elements, flowStory]);
+  const validFlowResult = flowStory && flowResult?.meta === documentMeta && flowResult.elements === elements ? flowResult : null;
+  const flow = validFlowResult?.plan;
+  const realPageCount = documentMeta?.mode === 'blankDocument' ? documentMeta.pageCount : 0;
+  const pageCount = flow?.pageCount ?? realPageCount;
   const pages = React.useMemo(
-    () => createWriterBlankDocumentPageDescriptors(documentMeta),
-    [documentMeta],
+    () => createWriterBlankDocumentPageDescriptors(documentMeta ? { ...documentMeta, pageCount } : null),
+    [documentMeta, pageCount],
   );
-  const pageCount = documentMeta?.mode === 'blankDocument' ? documentMeta.pageCount : 0;
+  const setFlow = async (id: string, enabled: boolean) => {
+    try {
+      const result = await useWriterV2Store.getState().dispatchWriterCommandDurableLatest(state => {
+        const target = state.elements.find(element => element.id === id);
+        if (state.documentMeta?.mode !== 'blankDocument' || !target || target.locked || target.hidden
+          || !['richTextBox', 'richNote', 'tableBox'].includes(target.type)
+          || (enabled && (target.pageIndex !== state.documentMeta.pageCount - 1
+            || state.elements.some(element => element.id !== id && element.flowToPages === true && !element.hidden)))) return null;
+        return { type: 'UPDATE_WRITER_ELEMENT', id, patch: { flowToPages: enabled } };
+      });
+      if (!result.changed) throw new Error(result.reason);
+    } catch (error) {
+      useToastStore.getState().addToast({ type: 'error', title: 'Auto-flow was not changed', message: String(error) });
+    }
+  };
 
   React.useEffect(() => {
     if (!containerRef.current || documentMeta?.mode !== 'blankDocument') return;
@@ -133,11 +184,30 @@ export const WriterBlankDocumentCanvas: React.FC<WriterBlankDocumentCanvasProps>
           type="button"
           data-testid="writer-blank-document-add-page-button"
           onClick={() => addBlankWriterPage()}
+          disabled={Boolean(flowStory)}
+          title={flowStory ? 'Turn off Auto-flow before adding a manual page after the story' : undefined}
           className={pageActionBtnCls}
         >
           Add page
         </button>
       </div>
+
+      {flowStory && (
+        <div className="flex items-center gap-2 text-xs">
+          {flowStory.type === 'tableBox' && <span>Use Table Properties to edit the source rows.</span>}
+          <span>{flow ? 'Auto-flow on' : validFlowResult?.error ? 'Auto-flow needs attention' : 'Laying out Auto-flow pages…'}</span>
+          <button type="button" className={pageActionBtnCls} disabled={Boolean(editingId)} onClick={() => void setFlow(flowStory.id, false)}>
+            Turn off Auto-flow
+          </button>
+        </div>
+      )}
+      {!flowStory && selected && ['richTextBox', 'richNote', 'tableBox'].includes(selected.type) && selected.pageIndex === realPageCount - 1 && (
+        <button type="button" className={pageActionBtnCls} disabled={Boolean(editingId || selected.locked)}
+          onClick={() => void setFlow(selected.id, true)}>
+          {selected.type === 'tableBox' ? 'Auto-flow table' : 'Auto-flow to next page'}
+        </button>
+      )}
+      {validFlowResult?.error && <div role="alert" className="max-w-xl rounded bg-amber-50 p-2 text-xs text-amber-950">{validFlowResult.error}</div>}
 
       {pages.map((page) => (
         <div
@@ -152,7 +222,7 @@ export const WriterBlankDocumentCanvas: React.FC<WriterBlankDocumentCanvasProps>
             className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 select-none"
           >
             <span data-testid="writer-blank-document-page-label">
-              {page.label}
+              {page.label}{page.pageIndex >= realPageCount ? ' · Auto-flow' : ''}
             </span>
             <button
               type="button"
@@ -161,6 +231,7 @@ export const WriterBlankDocumentCanvas: React.FC<WriterBlankDocumentCanvasProps>
                 e.stopPropagation();
                 addBlankWriterPage(page.pageIndex);
               }}
+              disabled={Boolean(flowStory) && page.pageIndex >= realPageCount - 1}
               className={pageActionBtnCls}
             >
               Insert after
@@ -172,6 +243,7 @@ export const WriterBlankDocumentCanvas: React.FC<WriterBlankDocumentCanvasProps>
                 e.stopPropagation();
                 duplicateBlankWriterPage(page.pageIndex);
               }}
+              disabled={Boolean(flowStory) && page.pageIndex >= realPageCount - 1}
               className={pageActionBtnCls}
             >
               Duplicate
@@ -183,7 +255,7 @@ export const WriterBlankDocumentCanvas: React.FC<WriterBlankDocumentCanvasProps>
                 e.stopPropagation();
                 removeBlankWriterPage(page.pageIndex);
               }}
-              disabled={pageCount <= 1}
+              disabled={realPageCount <= 1 || (Boolean(flowStory) && page.pageIndex >= realPageCount - 1)}
               className={pageActionBtnCls}
             >
               Remove
@@ -194,6 +266,7 @@ export const WriterBlankDocumentCanvas: React.FC<WriterBlankDocumentCanvasProps>
             documentMeta={documentMeta}
             scale={scale}
             showMarginGuides={showMarginGuides}
+            flow={flow}
           />
         </div>
       ))}

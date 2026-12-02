@@ -4,16 +4,13 @@ import {
 } from 'docx';
 import type { PortableHeadingBlock } from './types';
 import { renderInlineTextRuns } from './renderTextRuns';
-import { toDocxAlignment } from './renderParagraphBlock';
+import { docxParagraphTypography, toDocxAlignment } from './renderParagraphBlock';
 
 export function renderHeadingBlock(block: PortableHeadingBlock): Paragraph {
   return new Paragraph({
     heading: toDocxHeading(block.tag),
     alignment: toDocxAlignment(block.alignment),
-    spacing: {
-      before: 160,
-      after: 120,
-    },
+    ...docxParagraphTypography(block.typography, { before: 160, after: 120 }),
     children: renderInlineTextRuns(block.children),
   });
 }
@@ -21,5 +18,8 @@ export function renderHeadingBlock(block: PortableHeadingBlock): Paragraph {
 function toDocxHeading(tag: PortableHeadingBlock['tag']): (typeof HeadingLevel)[keyof typeof HeadingLevel] {
   if (tag === 'h1') return HeadingLevel.HEADING_1;
   if (tag === 'h2') return HeadingLevel.HEADING_2;
+  if (tag === 'h4') return HeadingLevel.HEADING_4;
+  if (tag === 'h5') return HeadingLevel.HEADING_5;
+  if (tag === 'h6') return HeadingLevel.HEADING_6;
   return HeadingLevel.HEADING_3;
 }

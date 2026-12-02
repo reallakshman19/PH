@@ -1,3 +1,4 @@
+import { getWriterPageContentBounds } from './writerDocumentMode';
 import type { PdfRect } from './types';
 import { useWriterV2Store } from './writerV2Store';
 import {
@@ -106,6 +107,31 @@ export async function updateActiveWriterElementGeometry(
   };
 }
 
+
+/** Explicitly fit a blank-page text box without altering its content or height. */
+export async function fitWriterTextBoxToPageWidth(id: string): Promise<WriterSelectionActionResult> {
+  const initial = useWriterV2Store.getState();
+  const fingerprint = initial.documentMeta?.documentFingerprint;
+  const result = await dispatchDurableWriterHelperLatest('Fit Writer text to page width', (state) => {
+    const meta = state.documentMeta;
+    const element = state.elements.find(candidate => candidate.id === id);
+    if (meta?.mode !== 'blankDocument' || meta.documentFingerprint !== fingerprint
+      || !element || element.type !== 'richTextBox' || element.hidden || element.locked
+      || element.pageIndex >= meta.pageCount) return null;
+    const content = getWriterPageContentBounds(meta.pageSetup);
+    const inset = (element.style.padding ?? 8) + (element.style.borderWidth ?? 0);
+    const x = Math.max(0, content.x - inset);
+    const right = Math.min(meta.pageSetup.width, content.x + content.width + inset);
+    if (right - x <= inset * 2) return null;
+    if (element.rect.x === x && element.rect.width === right - x) return null;
+    return {
+      type: 'UPDATE_WRITER_ELEMENT',
+      id,
+      patch: { rect: { ...element.rect, x, width: right - x } },
+    };
+  });
+  return { changed: result.changed, ids: [id], message: result.changed ? 'Fitted Writer box to page width.' : result.reason };
+}
 
 export function normalizeWriterGeometryRect(
   rect: PdfRect,

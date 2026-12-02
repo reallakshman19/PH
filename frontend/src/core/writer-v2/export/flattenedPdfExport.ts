@@ -1,12 +1,20 @@
+import { allocateApprovedWriterTableFrames, allocateWriterTableFrames, getWriterTableFlowGroups } from './writerTableFlowAllocator';
+import { allocateApprovedWriterFlowFrames, allocateWriterFlowFrames, type FlowFrame, type FlowMeasuredBlock } from './writerFlowAllocator';
+import { flowDisplayMatrix, readPdfFlowPageBasis, sameFlowBasis, transformFlowRect, type PdfFlowPageBasis } from './pdfFlowPageBasis';
+import { WRITER_HEADER_RULE_Y, normalizeWriterRunningHeader } from '../writerRunningHeader';
+import { resolveWriterTab, writerDecimalAnchor, type WriterTabLeader, type WriterTabStop } from '../editor/writerTabStops';
+import { PdfSmallCapsFonts, smallCapsParts } from './pdfSmallCaps';
+import { cssColorToDocxHex } from './docx/docxUnits';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { pickStandard14Font } from './fontFamilyResolver';
-import { WRITER_HEADING_SIZE } from '../editor/writerHeadingTypography';
+import { WRITER_HEADING_SIZE, WRITER_HEADING_SPACING, WRITER_PARAGRAPH_SPACING } from '../editor/writerHeadingTypography';
 import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
 import type { ArchivalFontAssetKey } from '@/core/pdfa/assets/archivalFontBundle';
 import type {
   PdfPoint,
   PdfRect,
   WriterElementV2,
+  WriterDocumentMetaV2,
   WriterTableBorder,
   WriterTableCell,
   WriterTableCellStyle,
@@ -79,6 +87,7 @@ interface DrawContext {
   page: PDFPageT;
   /** Lazily-populated cache: StandardFonts enum value or archival key → embedded PDFFontT. */
   fontCache: Map<string, PDFFontT>;
+  smallCapsFonts: PdfSmallCapsFonts;
   archivalFontMode?: boolean;
   /** Fallback element-level font family (from element.style.fontFamily). */
   elementFontFamily: string | undefined;
@@ -88,6 +97,7 @@ interface DrawContext {
   pendingLinks: PendingLinkAnnotation[];
   elementEmbeddedAssetIds: Set<string>;
   measuring?: boolean;
+  flow?: ReadonlyMap<PdfBlock, FlowBlockSlice>;
 }
 
 const DEFAULT_FONT_SIZE = 11;
@@ -114,7 +124,7 @@ export async function flattenWriterElementsIntoDocument(
   doc: PDFDocumentT,
   input: Pick<FlattenWriterExportInput, 'elements' | 'assets' | 'archivalFontMode'>,
 ): Promise<Omit<FlattenWriterExportResult, 'bytes'>> {
-  await ensurePdfLibLoaded();
+  const pdf = await ensurePdfLibLoaded();
 
   if (input.archivalFontMode) {
     doc.registerFontkit(await loadArchivalFontkit());
@@ -122,6 +132,7 @@ export async function flattenWriterElementsIntoDocument(
 
   // Shared font cache — variants are embedded on first use, reused after.
   const fontCache = new Map<string, PDFFontT>();
+  const smallCapsFonts = new PdfSmallCapsFonts(pdf);
 
   const pages = doc.getPages();
   const assets = input.assets ?? [];
@@ -133,7 +144,14 @@ export async function flattenWriterElementsIntoDocument(
     .slice()
     .sort((a, b) => a.style.zIndex - b.style.zIndex);
 
+  const overlayFlow = await planExistingPdfWriterFlow(doc, input.elements, input.archivalFontMode);
+  if (overlayFlow?.unplacedRows) throw new Error(pdfFlowTableOverflowMessage(overlayFlow.unplacedRows));
+  if (overlayFlow?.remainingLines) throw new Error(pdfFlowOverflowMessage(overlayFlow.remainingLines));
   for (const element of elements) {
+    if (overlayFlow?.story.id === element.id) {
+      await drawExistingPdfWriterFlow(doc, overlayFlow, false, input.archivalFontMode);
+      continue;
+    }
     const page = pages[element.pageIndex];
 
     if (!page) continue;
@@ -142,6 +160,7 @@ export async function flattenWriterElementsIntoDocument(
       doc,
       page,
       fontCache,
+      smallCapsFonts,
       archivalFontMode: input.archivalFontMode,
       elementFontFamily: element.style.fontFamily,
       elementTextColor: element.style.textColor,
@@ -151,6 +170,8 @@ export async function flattenWriterElementsIntoDocument(
       elementEmbeddedAssetIds: new Set(),
     }, element);
   }
+
+  await smallCapsFonts.finalize(doc);
 
   // Emit PDF URI link annotations collected during drawing.
   for (const link of pendingLinks) {
@@ -443,6 +464,7 @@ function drawBoxBackground(
 async function getFontForStyle(
   context: DrawContext,
   style: PdfTextStyle,
+  smallCapsAlias = false,
 ): Promise<PDFFontT> {
   if (context.archivalFontMode) {
     const archivalKey: ArchivalFontAssetKey =
@@ -453,13 +475,14 @@ async function getFontForStyle(
         : style.italic
         ? 'sansItalic'
         : 'sansRegular';
-    const cacheKey = `archival:${archivalKey}`;
+    const cacheKey = `archival:${archivalKey}${smallCapsAlias ? ":smallCaps" : ""}`;
     const cached = context.fontCache.get(cacheKey);
     if (cached) return cached;
 
     const { loadArchivalFontAsset } = await import('@/core/pdfa/assets/archivalFontBundle');
     const embedded = await context.doc.embedFont(loadArchivalFontAsset(archivalKey), {
       subset: true,
+      ...(smallCapsAlias ? { features: { liga: false, clig: false } } : {}),
     });
     context.fontCache.set(cacheKey, embedded);
     return embedded;
@@ -468,11 +491,12 @@ async function getFontForStyle(
   const family = style.fontFamily ?? context.elementFontFamily;
   const variant = await pickStandard14Font(family, !!style.bold, !!style.italic);
 
-  const cached = context.fontCache.get(variant);
+  const key = smallCapsAlias ? `${variant}:smallCaps` : variant;
+  const cached = context.fontCache.get(key);
   if (cached) return cached;
 
   const embedded = await context.doc.embedFont(variant);
-  context.fontCache.set(variant, embedded);
+  context.fontCache.set(key, embedded);
   return embedded;
 }
 
@@ -481,10 +505,68 @@ function measureText(font: PDFFontT, text: string, size: number): number {
   catch { throw new Error('Writer PDF font cannot encode this text. Save the editable project to preserve it; PDF export needs a font with the required glyphs.'); }
 }
 
+function measureStyledRun(font: PDFFontT, part: StyledWord, size: number): number {
+  if (part.tabAdvance !== undefined) return part.tabAdvance;
+  const spacing = part.style.letterSpacing ?? 0;
+  if (part.style.smallCaps) {
+    return smallCapsParts(font, part.text).reduce((width, run) => width + measureCapsPart(font, run, size, spacing), 0);
+  }
+  return spacing ? measureTrackedText(font, part.text, size, spacing) : measureText(font, part.text, size);
+}
+
+function measureTrackedText(font: PDFFontT, text: string, size: number, spacing: number): number {
+  return [...text].reduce((width, char) => width + measureText(font, char, size) + spacing, 0);
+}
+
+function measureCapsPart(font: PDFFontT, run: ReturnType<typeof smallCapsParts>[number], size: number, spacing: number): number {
+  if (run.scale === 1 && !spacing) return measureText(font, run.visible, size);
+  // The alias draws exact character codes, without pair kerning.
+  return measureTrackedText(font, run.visible, size * run.scale, spacing);
+}
+
+async function drawStyledRun(
+  context: DrawContext,
+  font: PDFFontT,
+  part: StyledWord,
+  x: number,
+  y: number,
+  size: number,
+  color: import('pdf-lib').Color,
+): Promise<void> {
+  if (context.measuring) return;
+  if (part.tabAdvance !== undefined) {
+    if (part.tabLeader && part.tabLeader !== 'none' && part.tabAdvance > 0.5) {
+      const leaderY = y + (part.tabLeader === 'middleDot' ? size * .23 : -.75);
+      context.page.drawLine({
+        start: { x, y: leaderY }, end: { x: x + part.tabAdvance, y: leaderY }, color, thickness: .65,
+        dashArray: part.tabLeader === 'hyphen' ? [3, 2] : part.tabLeader === 'underscore' ? undefined : [.8, 2.2],
+      });
+    }
+    return;
+  }
+  const spacing = part.style.letterSpacing ?? 0;
+  const draw = (visible: string, x: number, atSize: number) => {
+    if (spacing) context.smallCapsFonts.drawTrackedText(context.page, font, visible, x, y, atSize, color, spacing);
+    else context.page.drawText(visible, { font, x, y, size: atSize, color });
+  };
+  if (!part.style.smallCaps) {
+    draw(part.text, x, size);
+    return;
+  }
+  for (const run of smallCapsParts(font, part.text)) {
+    const atSize = size * run.scale;
+    if (run.scale === 1) draw(run.visible, x, atSize);
+    else context.smallCapsFonts.drawPart(context.page, await getFontForStyle(context, part.style, true), run, x, y, atSize, color, spacing);
+    x += measureCapsPart(font, run, size, spacing);
+  }
+}
+
 interface StyledWord {
   text: string;
   style: PdfTextStyle;
   isWhitespace: boolean;
+  tabAdvance?: number;
+  tabLeader?: WriterTabLeader;
   href?: string;
 }
 
@@ -492,6 +574,7 @@ interface StyledLine {
   words: StyledWord[];
   width: number;
   height: number;
+  softWrapped: boolean;
 }
 
 async function wrapStyledText(
@@ -499,80 +582,426 @@ async function wrapStyledText(
   children: PdfInlineText[],
   maxWidth: number,
   defaultFontSize: number,
+  firstWidth = maxWidth,
+  tabInterval = 36,
+  tabStops?: WriterTabStop[],
+  blockInset = 0,
 ): Promise<StyledLine[]> {
-  const words: StyledWord[] = [];
+  const groups: Array<{ parts: StyledWord[]; kind: 'space' | 'word' | 'break' | 'tab' }> = [];
   for (const child of children) {
-    const text = child.text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ');
-    const style = child.style;
-    const href = child.href;
-    let currentWord = '';
-    for (let i = 0; i < text.length; i++) {
-      const char = text[i];
-      if (char === ' ' || char === '\t' || char === '\n') {
-        if (currentWord) {
-          words.push({ text: currentWord, style, isWhitespace: false, href });
-          currentWord = '';
-        }
-        words.push({ text: char, style, isWhitespace: true, href: char === ' ' ? href : undefined });
-      } else {
-        currentWord += char;
-      }
-    }
-    if (currentWord) {
-      words.push({ text: currentWord, style, isWhitespace: false, href });
+    for (const text of child.text.replace(/\r\n?/g, '\n').match(/[ \n\t]|[^ \n\t]+/g) ?? []) {
+      const kind = text === '\n' ? 'break' : text === '\t' ? 'tab' : text === ' ' ? 'space' : 'word';
+      const part = { text, style: child.style, isWhitespace: kind === 'space', href: child.href };
+      const last = groups.at(-1);
+      // A style or highlight boundary inside a word is not a wrap opportunity.
+      if (kind === 'word' && last?.kind === 'word') last.parts.push(part);
+      else groups.push({ parts: [part], kind });
     }
   }
 
   const lines: StyledLine[] = [];
-  let currentLineWords: StyledWord[] = [];
-  let currentLineWidth = 0;
-  let currentLineHeight = defaultFontSize * 1.25;
-
-  for (const word of words) {
-    if (word.text === '\n') {
-      lines.push({ words: currentLineWords, width: currentLineWidth, height: currentLineHeight });
-      currentLineWords = [];
-      currentLineWidth = 0;
-      currentLineHeight = defaultFontSize * 1.25;
+  let lineWords: StyledWord[] = [];
+  let lineWidth = 0;
+  let height = defaultFontSize * 1.25;
+  const measure = async (part: StyledWord) => measureStyledRun(
+    await getFontForStyle(context, part.style), part, part.style.fontSize ?? defaultFontSize,
+  );
+  const flush = async (softWrapped: boolean) => {
+    if (softWrapped) {
+      while (lineWords.at(-1)?.isWhitespace) lineWidth -= await measure(lineWords.pop()!);
+    }
+    lines.push({ words: lineWords, width: lineWidth, height, softWrapped });
+    lineWords = [];
+    lineWidth = 0;
+    height = defaultFontSize * 1.25;
+  };
+  for (const [index, group] of groups.entries()) {
+    if (group.kind === 'break') {
+      await flush(false);
       continue;
     }
-    const font = await getFontForStyle(context, word.style);
-    const size = word.style.fontSize ?? defaultFontSize;
-    const wordWidth = measureText(font, word.text, size);
-    const wordHeight = size * 1.25;
-    if (wordWidth > maxWidth) throw new Error('Writer text run is wider than its box. Resize the box before PDF export.');
-
-    if (currentLineWidth + wordWidth > maxWidth && currentLineWords.length > 0) {
-      lines.push({
-        words: currentLineWords,
-        width: currentLineWidth,
-        height: currentLineHeight,
-      });
-      if (word.isWhitespace) {
-        currentLineWords = [];
-        currentLineWidth = 0;
-        currentLineHeight = defaultFontSize * 1.25;
+    if (group.kind === 'tab') {
+      const firstIndent = lines.length === 0 ? maxWidth - firstWidth : 0;
+      const limit = lines.length === 0 ? firstWidth : maxWidth;
+      const at = lineWidth + firstIndent;
+      let advance: number;
+      let leader: WriterTabLeader = 'none';
+      if (tabStops) {
+        const field: StyledWord[] = [];
+        for (let k = index + 1; k < groups.length && groups[k].kind !== 'tab' && groups[k].kind !== 'break'; k++) {
+          field.push(...groups[k].parts);
+        }
+        let offset = writerDecimalAnchor(field.map(p => p.text).join(''));
+        let width = 0;
+        let decimal = 0;
+        for (const part of field) {
+          const full = await measure(part);
+          width += full;
+          if (offset >= part.text.length) decimal += full;
+          else if (offset > 0) decimal += await measure({ ...part, text: part.text.slice(0, offset) });
+          offset -= part.text.length;
+        }
+        ({ advance, leader } = resolveWriterTab(tabStops, at + blockInset, blockInset + maxWidth, { width, decimal }));
       } else {
-        currentLineWords = [word];
-        currentLineWidth = wordWidth;
-        currentLineHeight = wordHeight;
+        advance = (Math.floor(at / tabInterval) + 1) * tabInterval - at;
       }
-    } else {
-      currentLineWords.push(word);
-      currentLineWidth += wordWidth;
-      currentLineHeight = Math.max(currentLineHeight, wordHeight);
+      if (lineWidth + advance <= limit + .025) {
+        lineWords.push({ ...group.parts[0], tabAdvance: advance, tabLeader: leader });
+        lineWidth += advance;
+      } else if (lineWords.length) await flush(true);
+      continue;
     }
+    let width = 0;
+    for (const part of group.parts) width += await measure(part);
+    const limit = () => lines.length === 0 ? firstWidth : maxWidth;
+    if (lineWords.length && lineWidth + width > limit()) {
+      await flush(true);
+      if (group.kind === 'space') continue;
+    }
+    if (width > limit()) throw new Error('Writer text run is wider than its box. Resize the box before PDF export.');
+    lineWords.push(...group.parts);
+    lineWidth += width;
+    for (const part of group.parts) height = Math.max(height, (part.style.fontSize ?? defaultFontSize) * 1.25);
   }
-
-  if (currentLineWords.length > 0 || words.at(-1)?.text === '\n' || !words.length) {
-    lines.push({
-      words: currentLineWords,
-      width: currentLineWidth,
-      height: currentLineHeight,
-    });
-  }
+  if (lineWords.length || groups.at(-1)?.kind === 'break' || !lines.length) await flush(false);
 
   return lines;
+}
+
+type FlowBlockSlice = {
+  lines: StyledLine[];
+  start: number;
+  end: number;
+  suppressListTail?: boolean;
+};
+
+type FlowTextBlock = Extract<PdfBlock, {type: 'paragraph' | 'heading'}>;
+
+async function prepareFlowTextBlock(context: DrawContext, block: FlowTextBlock, maxWidth: number, defaultFontSize: number, plannedLines?: StyledLine[]) {
+  const isHeading = block.type === 'heading';
+  const headingSize = isHeading ? WRITER_HEADING_SIZE[block.tag] : defaultFontSize;
+  const typography = block.typography;
+  const defaults = isHeading ? WRITER_HEADING_SPACING[block.tag] : WRITER_PARAGRAPH_SPACING;
+  const indentWidth = (block.type === 'paragraph' ? (block.indent ?? 0) * 12 : 0) + (typography?.left ?? 0);
+  const firstIndent = typography?.firstLine ?? 0;
+  const lineWidth = Math.max(1, maxWidth - indentWidth - (typography?.right ?? 0));
+  const children = !isHeading ? block.children : block.children.map(child => ({
+    ...child, style: {
+      ...child.style, bold: child.style.explicitWeight ? child.style.bold : true,
+      fontSize: child.style.fontSize ?? headingSize,
+    },
+  }));
+  const lines = plannedLines ?? await wrapStyledText(
+    context, children, lineWidth, headingSize, Math.max(1, lineWidth - firstIndent),
+    typography?.tabInterval, typography?.tabStops, indentWidth,
+  );
+  return { headingSize, typography, defaults, indentWidth, firstIndent, lineWidth, lines };
+}
+
+function textFlowAdvance(layout: Awaited<ReturnType<typeof prepareFlowTextBlock>>, line: StyledLine) {
+  return layout.typography?.linePoints ?? line.height / 1.25 * (layout.typography?.line ?? layout.defaults.line);
+}
+
+/** Budget the visible excursions of glyphs and rich-text decoration, not
+ * only the baseline advance. Kept identical between allocator and paint.
+ * Ordinary (non-flow) rendering keeps its current typography unchanged. */
+function flowLineMetrics(line: StyledLine, step: number, defaultSize: number, list = false) {
+  const fontHeight = line.height / 1.25;
+  const base = list ? fontHeight : (step - fontHeight) / 2 + fontHeight * .84;
+  let rise = fontHeight * .9;
+  let descent = fontHeight * .29;
+  for (const word of line.words) {
+    const size = word.style.fontSize ?? defaultSize;
+    if (word.style.backgroundColor && word.style.backgroundColor !== 'transparent') {
+      rise = Math.max(rise, size * 1.25 - line.height * .15);
+      descent = Math.max(descent, line.height * .15);
+    }
+    if (word.style.underline) descent = Math.max(descent, 1 + size * .035);
+  }
+  const baselineFromTop = Math.max(base, rise);
+  const offset = baselineFromTop - base;
+  const advance = Math.max(step + offset, baselineFromTop + descent);
+  return { baselineFromTop, advance, extent: advance };
+}
+
+function writerListPrefix(block: Extract<PdfBlock, { type: 'list' }>, index: number) {
+  if (block.listType === 'number') return `${(block.start ?? 1) + index}. `;
+  if (block.listType === 'check') return block.items[index].checked ? '[x] ' : '[ ] ';
+  return '• ';
+}
+
+export interface BlankWriterFlowFragment {
+  pageIndex: number;
+  rect: PdfRect;
+  parts: Array<{ block: PdfBlock; slice: FlowBlockSlice }>;
+  table?: { start: number; end: number; data: MeasuredFlowTable };
+}
+
+export interface BlankWriterFlowPlan {
+  story: WriterElementV2;
+  pageCount: number;
+  fragments: BlankWriterFlowFragment[];
+}
+
+function createFlowDrawContext(doc: PDFDocumentT, page: PDFPageT, story: WriterElementV2, lib: PdfLibNs): DrawContext {
+  return {
+    doc, page, fontCache: new Map(), smallCapsFonts: new PdfSmallCapsFonts(lib),
+    elementFontFamily: story.style.fontFamily, elementTextColor: story.style.textColor,
+    assetsById: new Map(), embeddedAssetIds: new Set(), pendingLinks: [], elementEmbeddedAssetIds: new Set(),
+  };
+}
+
+const MAX_FLOW_SOURCE_CHARS = 120_000;
+const MAX_FLOW_BLOCKS = 2500;
+
+export async function planBlankWriterFlow(meta: WriterDocumentMetaV2, elements: readonly WriterElementV2[]): Promise<BlankWriterFlowPlan | null> {
+  const stories = elements.filter(element => element.flowToPages === true && !element.hidden);
+  if (!stories.length) return null;
+  if (meta.mode !== 'blankDocument') throw new Error('Auto-flow is only available in blank Writer documents. Existing PDF pages are unchanged.');
+  if (stories.length !== 1) throw new Error('Use Auto-flow on one Writer box, note, or table per document.');
+  const story = stories[0];
+  if (!['richTextBox', 'richNote', 'tableBox'].includes(story.type) || story.pageIndex !== meta.pageCount - 1) {
+    throw new Error('Move the Auto-flow box, note, or table to the last manual page before exporting.');
+  }
+  const setup = meta.pageSetup;
+  const rect = story.rect;
+  const padding = story.type === 'tableBox' ? 0 : story.style.padding ?? 8;
+  const fontSize = story.style.fontSize ?? DEFAULT_FONT_SIZE;
+  const continuation = {
+    x: setup.marginLeft, y: setup.marginBottom, width: rect.width,
+    height: setup.height - Math.max(setup.marginTop, normalizeWriterRunningHeader(setup.runningHeader) ? WRITER_HEADER_RULE_Y + 8 : 0) - setup.marginBottom,
+  };
+  if (![rect.x, rect.y, rect.width, rect.height, continuation.height, padding, fontSize].every(Number.isFinite)
+    || rect.x < 0 || rect.y < 0 || rect.x + rect.width > setup.width + .025 || rect.y + rect.height > setup.height + .025
+    || rect.width <= 2 * padding || rect.height <= 2 * padding || continuation.height <= 2 * padding) {
+    throw new Error('The Auto-flow box is outside the printable page. Adjust its position or page setup.');
+  }
+  if (story.type === 'tableBox') {
+    const data = await measureFlowTable(story);
+    const firstHeight = Math.max(0, rect.y + rect.height - Math.max(rect.y, setup.marginBottom));
+    const frames = allocateWriterTableFrames(data.groups, data.heights, data.headerHeight, firstHeight, continuation.height);
+    if (frames.length > 1 && continuation.x + continuation.width > setup.width - setup.marginRight + .025) {
+      throw new Error('The Auto-flow table is wider than the continuation page margins. Narrow the table or adjust the margins.');
+    }
+    const fragments = frames.map((frame, i) => {
+      const slot = i ? continuation : rect;
+      return { pageIndex: story.pageIndex + i, rect: { ...slot, height: frame.height || slot.height,
+        y: frame.height ? slot.y + slot.height - frame.height : slot.y }, parts: [],
+        table: frame.end > frame.start ? { start: frame.start, end: frame.end, data } : undefined };
+    });
+    return { story, fragments, pageCount: meta.pageCount + frames.length - 1 };
+  }
+  const data = await measureFlowStory(story, rect.width, padding, fontSize);
+  const frames = allocateWriterFlowFrames(data.map(unit => unit.measure), rect.height - 2 * padding, continuation.height - 2 * padding);
+  if (frames.length > 1 && continuation.x + continuation.width > setup.width - setup.marginRight + .025) {
+    throw new Error('The Auto-flow box is wider than the continuation page margins. Narrow the box or adjust the margins.');
+  }
+  const fragments = frames.map((frame, i) => flowFragment(frame, data, story.pageIndex + i, i ? continuation : rect));
+  return { story, fragments, pageCount: meta.pageCount + frames.length - 1 };
+}
+
+async function measureFlowStory(story: WriterElementV2, width: number, padding: number, fontSize: number, archivalFontMode?: boolean) {
+  if ((story.plainText?.length ?? 0) > MAX_FLOW_SOURCE_CHARS || (story.editorStateJson?.length ?? 0) > MAX_FLOW_SOURCE_CHARS * 8) {
+    throw new Error('This Auto-flow story is too large. Divide it into shorter documents.');
+  }
+  const sourceBlocks = editorStateToPdfBlocks(story.editorStateJson, story.plainText ?? '', { strict: true });
+  if (sourceBlocks.some(block => block.type === 'image' || block.type === 'table') || story.assetIds?.length || story.imageAssetId) {
+    throw new Error('Auto-flow supports text, headings, and lists. Use a separate box for a table or image.');
+  }
+  const lib = await ensurePdfLibLoaded();
+  const scratch = await lib.PDFDocument.create();
+  if (archivalFontMode) scratch.registerFontkit(await loadArchivalFontkit());
+  const context = createFlowDrawContext(scratch, scratch.addPage(), story, lib);
+  context.archivalFontMode = archivalFontMode;
+  const data: Array<{ block: PdfBlock; measure: FlowMeasuredBlock; lines: StyledLine[]; suppressListTail?: boolean }> = [];
+  for (const block of sourceBlocks) {
+    if (block.type === 'paragraph' || block.type === 'heading') {
+      const layout = await prepareFlowTextBlock(context, block, width - 2 * padding, fontSize);
+      if (layout.indentWidth + layout.firstIndent < -padding) {
+        throw new Error('A hanging indent extends outside the Auto-flow box. Adjust the indent before exporting.');
+      }
+      data.push({ block, lines: layout.lines, measure: {
+        kind: block.type, before: layout.typography?.before ?? 0,
+        after: layout.typography?.after ?? layout.defaults.after,
+        lines: layout.lines.map(line => flowLineMetrics(line, textFlowAdvance(layout, line), layout.headingSize)),
+      } });
+    } else if (block.type === 'list') {
+      for (const [index, item] of block.items.entries()) {
+        const prefixFont = await getFontForStyle(context, { bold: true });
+        const indent = Math.max((item.indent ?? 1) * 15, measureText(prefixFont, writerListPrefix(block, index), fontSize) + 4);
+        const itemWidth = width - 2 * padding - indent;
+        if (itemWidth <= 0) throw new Error('The list marker is wider than the Auto-flow box. Use a wider box.');
+        const lines = await wrapStyledText(context, item.children, itemWidth, fontSize);
+        const suppressListTail = index !== block.items.length - 1;
+        data.push({ block: { ...block, start: (block.start ?? 1) + index, items: [item] },
+          lines, suppressListTail, measure: {
+            kind: 'list-item', before: 0, after: suppressListTail ? 2 : 6,
+            lines: lines.map(line => flowLineMetrics(line, line.height + 2, fontSize, true)),
+          },
+        });
+        if (data.length > MAX_FLOW_BLOCKS) throw new Error('This Auto-flow story has too many blocks. Divide it into shorter documents.');
+      }
+    }
+    if (data.length > MAX_FLOW_BLOCKS) throw new Error('This Auto-flow story has too many blocks. Divide it into shorter documents.');
+  }
+  return data;
+}
+
+function flowFragment(frame: FlowFrame, data: Awaited<ReturnType<typeof measureFlowStory>>, pageIndex: number, rect: PdfRect): BlankWriterFlowFragment {
+  return { pageIndex, rect, parts: frame.ranges.map(range => {
+    const unit = data[range.blockIndex];
+    return { block: unit.block, slice: {
+      lines: unit.lines, start: range.startLine, end: range.endLine, suppressListTail: unit.suppressListTail,
+    } };
+  }) };
+}
+
+export interface ExistingPdfWriterFlowPlan {
+  story: WriterElementV2;
+  remainingLines: number;
+  unplacedRows?: { first: number; last: number } | null;
+  fragments: Array<BlankWriterFlowFragment & { approved: PdfRect; basis: PdfFlowPageBasis }>;
+}
+
+export function pdfFlowOverflowMessage(remainingLines: number): string {
+  return `${remainingLines} laid-out ${remainingLines === 1 ? 'line does' : 'lines do'} not fit. Draw another continuation box, or use Organize → Insert Blank Page and approve a box on that page. No pages were added.`;
+}
+
+export function pdfFlowTableRowsLabel({ first, last }: { first: number; last: number }) {
+  return first === last ? `Row ${first}` : `Rows ${first}–${last}`;
+}
+
+export function pdfFlowTableOverflowMessage(rows: { first: number; last: number }) {
+  return `${pdfFlowTableRowsLabel(rows)} ${rows.first === rows.last ? 'does' : 'do'} not fit in the approved boxes. Draw a larger box or approve another on a later page. No pages were added.`;
+}
+
+export async function planExistingPdfWriterFlow(doc: PDFDocumentT, elements: readonly WriterElementV2[], archivalFontMode?: boolean): Promise<ExistingPdfWriterFlowPlan | null> {
+  const stories = elements.filter(element => element.pdfFlowSlots !== undefined && !element.hidden);
+  if (!stories.length) return null;
+  if (stories.length !== 1) throw new Error('Use PDF Auto-flow on one Writer box, note, or table per document.');
+  const story = stories[0];
+  const isTable = story.type === 'tableBox';
+  const padding = isTable ? 0 : story.style.padding ?? 8;
+  const fontSize = story.style.fontSize ?? DEFAULT_FONT_SIZE;
+  if (!['richTextBox', 'richNote', 'tableBox'].includes(story.type) || !Number.isFinite(padding) || padding < 0 || !Number.isFinite(fontSize) || fontSize <= 0) {
+    throw new Error('Auto-flow needs a valid Writer box, note, or table.');
+  }
+  const slots = story.pdfFlowSlots!;
+  if (!Array.isArray(slots) || slots.length > 63) throw new Error('Use at most 63 approved continuation boxes.');
+  const pages = doc.getPages();
+  const targets = [{ pageIndex: story.pageIndex, rect: story.rect, basis: story.pdfFlowBasis }, ...slots];
+  const validated: Array<{ pageIndex: number; rect: PdfRect; basis: PdfFlowPageBasis }> = [];
+  let previousPage = -1;
+  for (const target of targets) {
+    if (!target || !Number.isInteger(target.pageIndex) || target.pageIndex < 0 || target.pageIndex >= pages.length) {
+      throw new Error('An approved continuation page was removed. Remove its box and approve a new one.');
+    }
+    if (target.pageIndex <= previousPage) throw new Error('Place one continuation box per later PDF page. Remove or replace boxes after reordering pages.');
+    previousPage = target.pageIndex;
+    const basis = await readPdfFlowPageBasis(pages[target.pageIndex]);
+    if (!target.basis || !sameFlowBasis(basis, target.basis)) {
+      throw new Error(`Page ${target.pageIndex + 1} geometry changed. Reapprove the source or continuation box before exporting.`);
+    }
+    const rect = target.rect;
+    if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)
+      || rect.x < 0 || rect.y < 0 || rect.x + rect.width > basis.width + .025 || rect.y + rect.height > basis.height + .025
+      || rect.width <= 2 * padding || rect.height <= 2 * padding) {
+      throw new Error(`The Auto-flow box on page ${target.pageIndex + 1} is outside the page or too small.`);
+    }
+    if (elements.some(element => element.id !== story.id && !element.hidden && element.pageIndex === target.pageIndex
+      && intersectsFlowRect(element.rect, rect))) throw new Error(`The Auto-flow box on page ${target.pageIndex + 1} overlaps another Writer element. Move or replace the box.`);
+    validated.push({ ...target, basis });
+  }
+  // Keep a common text width across the linked boxes so tab stops and line
+  // breaks stay consistent. Each page still has its own independent height.
+  const width = Math.min(...validated.map(target => target.rect.width));
+  if (isTable) {
+    const data = await measureFlowTable(story, width, archivalFontMode);
+    const { frames, unplacedRows } = allocateApprovedWriterTableFrames(data.groups, data.heights, data.headerHeight, validated.map(target => target.rect.height));
+    const fragments = frames.map((frame, index) => {
+      const { pageIndex, basis, rect: approved } = validated[index];
+      return { pageIndex, basis, approved,
+        rect: { ...approved, width, y: approved.y + approved.height - frame.height, height: frame.height },
+        parts: [], table: frame.height ? { start: frame.start, end: frame.end, data } : undefined,
+      };
+    });
+    return { story, remainingLines: 0, unplacedRows, fragments };
+  }
+  const data = await measureFlowStory(story, width, padding, fontSize, archivalFontMode);
+  const { frames, remainingLines } = allocateApprovedWriterFlowFrames(data.map(unit => unit.measure), validated.map(target => target.rect.height - 2 * padding));
+  const fragments = frames.map((frame, index) => {
+    const { pageIndex, rect, basis } = validated[index];
+    const layoutRect = { ...rect, width };
+    return { ...flowFragment(frame, data, pageIndex, layoutRect), basis, approved: rect };
+  });
+  return { story, remainingLines, fragments };
+}
+
+function intersectsFlowRect(a: PdfRect, b: PdfRect) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+/** Both output paths append exactly this clipped vector paint to the original.
+ * Preview uses transparent, display-space pages instead of copying the PDF. */
+export async function drawExistingPdfWriterFlow(doc: PDFDocumentT, plan: ExistingPdfWriterFlowPlan, preview: boolean, archivalFontMode?: boolean) {
+  const lib = await ensurePdfLibLoaded();
+  if (archivalFontMode) doc.registerFontkit(await loadArchivalFontkit());
+  const { story } = plan;
+  const padding = story.style.padding ?? 8;
+  const fontSize = story.style.fontSize ?? DEFAULT_FONT_SIZE;
+  const pages = doc.getPages();
+  const main = createFlowDrawContext(doc, preview ? pages[0] : pages[story.pageIndex], story, lib);
+  main.archivalFontMode = archivalFontMode;
+  for (const [index, frame] of plan.fragments.entries()) {
+    if (!frame.parts.length && !frame.table) continue;
+    const page = preview ? pages[index] : pages[frame.pageIndex];
+    const matrix = flowDisplayMatrix(frame.basis);
+    const context = { ...main, page, flow: new Map(frame.parts.map(part => [part.block, part.slice])) };
+    const { x, y, width, height } = frame.approved;
+    page.pushOperators(lib.pushGraphicsState(), ...(preview ? [] : [lib.concatTransformationMatrix(...matrix)]),
+      lib.rectangle(x, y, width, height), lib.clip(), lib.endPath());
+    const start = context.pendingLinks.length;
+    if (frame.table) {
+      await drawFlowTableFrame(context, story, frame.rect, frame.table);
+    } else {
+      drawBoxBackground(page, story, frame.rect);
+      await drawRichBlocks(context, frame.parts.map(part => part.block), frame.rect, padding, fontSize, frame.rect.y + frame.rect.height - padding);
+    }
+    page.pushOperators(lib.popGraphicsState());
+    if (preview) continue;
+    for (const link of context.pendingLinks.splice(start)) {
+      const lx = Math.max(x, link.x), ly = Math.max(y, link.y);
+      const lw = Math.min(x + width, link.x + link.width) - lx, lh = Math.min(y + height, link.y + link.height) - ly;
+      if (lw > 0 && lh > 0) registerLinkAnnotation(doc, { ...link, ...transformFlowRect({ x: lx, y: ly, width: lw, height: lh }, matrix) }, archivalFontMode);
+    }
+  }
+  await main.smallCapsFonts.finalize(doc);
+}
+
+export async function drawBlankWriterFlowIntoDocument(doc: PDFDocumentT, plan: BlankWriterFlowPlan): Promise<void> {
+  const lib = await ensurePdfLibLoaded();
+  const { story } = plan;
+  const pages = doc.getPages();
+  if (pages.length !== plan.pageCount) throw new Error('Auto-flow PDF page count does not match its layout.');
+  const main = createFlowDrawContext(doc, pages[story.pageIndex], story, lib);
+  const padding = story.style.padding ?? 8;
+  for (const frame of plan.fragments) {
+    if (frame.table) {
+      const page = pages[frame.pageIndex];
+      page.pushOperators(lib.pushGraphicsState(), lib.rectangle(frame.rect.x, frame.rect.y, frame.rect.width, frame.rect.height), lib.clip(), lib.endPath());
+      await drawFlowTableFrame({ ...main, page }, plan.story, frame.rect, frame.table);
+      page.pushOperators(lib.popGraphicsState());
+      continue;
+    }
+    if (!frame.parts.length) continue;
+    const page = pages[frame.pageIndex];
+    const context = { ...main, page, flow: new Map(frame.parts.map(part => [part.block, part.slice])) };
+    drawBoxBackground(page, story, frame.rect);
+    await drawRichBlocks(context, frame.parts.map(part => part.block), frame.rect, padding,
+      story.style.fontSize ?? DEFAULT_FONT_SIZE, frame.rect.y + frame.rect.height - padding);
+  }
+  await main.smallCapsFonts.finalize(doc);
+  for (const link of main.pendingLinks) registerLinkAnnotation(doc, link);
 }
 
 async function drawRichBlocks(
@@ -585,63 +1014,64 @@ async function drawRichBlocks(
 ): Promise<number> {
   let y = startY;
   const maxWidth = Math.max(1, rect.width - padding * 2);
+  let pendingAfter = 0;
 
   for (const block of blocks) {
+    // Adjacent text blocks in the Writer preview collapse their vertical margins.
+    // Do not charge both the previous bottom margin and the next top margin.
+    if (block.type !== 'paragraph' && block.type !== 'heading') {
+      y -= pendingAfter;
+      pendingAfter = 0;
+    }
     if (y < rect.y + padding) throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
 
     if (block.type === 'paragraph' || block.type === 'heading') {
-      const isHeading = block.type === 'heading';
-      const headingSize = isHeading ? WRITER_HEADING_SIZE[block.tag] : defaultFontSize;
+      const slice = context.flow?.get(block);
+      const layout = await prepareFlowTextBlock(context, block, maxWidth, defaultFontSize, slice?.lines);
+      const { headingSize, typography, defaults, indentWidth, firstIndent, lineWidth, lines } = layout;
+      const start = slice?.start ?? 0;
+      const end = slice?.end ?? lines.length;
+      y -= start === 0 ? Math.max(pendingAfter, typography?.before ?? 0) : 0;
 
-      if (isHeading) {
-        y -= 4;
-      }
-
-      const childrenWithHeadingOverrides = block.children.map((child) => {
-        if (isHeading) {
-          return {
-            ...child,
-            style: {
-              ...child.style,
-              bold: true,
-              fontSize: child.style.fontSize ?? headingSize,
-            },
-          };
-        }
-        return child;
-      });
-
-      const indentWidth = block.type === 'paragraph' ? (block.indent ?? 0) * 12 : 0;
-      const lineWidth = Math.max(1, maxWidth - indentWidth);
-      const lines = await wrapStyledText(
-        context,
-        childrenWithHeadingOverrides,
-        lineWidth,
-        headingSize,
-      );
-
-      for (const line of lines) {
-        const baselineY = y - line.height / 1.25;
-        if (y - line.height < rect.y + padding) {
+      for (let index = start; index < end; index += 1) {
+        const line = lines[index];
+        const fontHeight = line.height / 1.25;
+        const nominal = textFlowAdvance(layout, line);
+        const measured = slice ? flowLineMetrics(line, nominal, headingSize) : null;
+        const step = measured?.advance ?? nominal;
+        const baselineY = y - (measured?.baselineFromTop ?? ((step - fontHeight) / 2 + fontHeight * .84));
+        if (y - Math.max(fontHeight, step) < rect.y + padding - 0.025) {
           throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
         }
 
-        let startX = rect.x + padding;
-        if (block.type === 'paragraph' && block.indent) {
-          startX += block.indent * 12;
+        const inset = index === 0 ? firstIndent : 0;
+        const availableWidth = lineWidth - inset;
+        let startX = rect.x + padding + indentWidth + inset;
+        const positionalTabs = typography?.tabStops && line.words.some(word => word.tabAdvance !== undefined);
+        if (!positionalTabs && block.alignment === 'right') {
+          startX += availableWidth - line.width;
+        } else if (!positionalTabs && block.alignment === 'center') {
+          startX += (availableWidth - line.width) / 2;
         }
 
-        if (block.alignment === 'right') {
-          startX = rect.x + rect.width - padding - line.width;
-        } else if (block.alignment === 'center') {
-          startX = rect.x + padding + indentWidth + (lineWidth - line.width) / 2;
+        const spaces = block.alignment === 'justify' && line.softWrapped && !line.words.some(word => word.tabAdvance !== undefined)
+          ? line.words.filter(word => word.isWhitespace).length : 0;
+        const extraGap = spaces ? Math.max(0, availableWidth - line.width) / spaces : 0;
+        if (!context.measuring) {
+          for (const stop of typography?.tabStops ?? []) {
+            if (stop.alignment !== 'bar' || stop.position < indentWidth || stop.position > indentWidth + lineWidth) continue;
+            const x = rect.x + padding + stop.position;
+            context.page.drawLine({
+              start: { x, y }, end: { x, y: y - step }, thickness: .6,
+              color: rgb(.07, .09, .15),
+            });
+          }
         }
-
         let currentX = startX;
         for (const word of line.words) {
           const font = await getFontForStyle(context, word.style);
           const size = word.style.fontSize ?? headingSize;
-          const wordWidth = measureText(font, word.text, size);
+          const wordWidth = measureStyledRun(font, word, size) + (word.isWhitespace ? extraGap : 0);
 
           if (word.style.backgroundColor && word.style.backgroundColor !== 'transparent') {
             const bg = parseCssColor(word.style.backgroundColor, { r: 1, g: 1, b: 0 });
@@ -656,13 +1086,7 @@ async function drawRichBlocks(
 
           const textColor = parseCssColor(word.style.color ?? context.elementTextColor, { r: 0.07, g: 0.09, b: 0.15 });
 
-          context.page.drawText(word.text, {
-            x: currentX,
-            y: baselineY,
-            size,
-            font,
-            color: rgb(textColor.r, textColor.g, textColor.b),
-          });
+          await drawStyledRun(context, font, word, currentX, baselineY, size, rgb(textColor.r, textColor.g, textColor.b));
 
           if (word.style.underline) {
             context.page.drawLine({
@@ -696,48 +1120,42 @@ async function drawRichBlocks(
           currentX += wordWidth;
         }
 
-        y -= line.height + 2;
+        y -= step;
       }
 
-      y -= 4;
+      pendingAfter = end === lines.length ? typography?.after ?? defaults.after : 0;
     } else if (block.type === 'list') {
+      const slice = context.flow?.get(block);
       for (const [index, item] of block.items.entries()) {
         if (y < rect.y + padding) throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
 
         const indentLevel = item.indent ?? 1;
-        const listIndent = indentLevel * 15;
-        const itemMaxWidth = Math.max(1, maxWidth - listIndent);
-
-        const lines = await wrapStyledText(context, item.children, itemMaxWidth, defaultFontSize);
-        if (lines.length === 0) continue;
-
-        const prefix =
-          block.listType === 'number'
-            ? `${(block.start ?? 1) + index}. `
-            : block.listType === 'check'
-            ? item.checked
-              ? '[x] '
-              : '[ ] '
-            : '• ';
+        const prefix = writerListPrefix(block, index);
         const prefixFont = await getFontForStyle(context, { bold: true });
         const prefixWidth = measureText(prefixFont, prefix, defaultFontSize);
+        const listIndent = slice ? Math.max(indentLevel * 15, prefixWidth + 4) : indentLevel * 15;
+        const itemMaxWidth = Math.max(1, maxWidth - listIndent);
+        const lines = slice?.lines ?? await wrapStyledText(context, item.children, itemMaxWidth, defaultFontSize);
+        const visibleLines = slice ? lines.slice(slice.start, slice.end) : lines;
+        if (!visibleLines.length) continue;
         const prefixX = rect.x + padding + listIndent - prefixWidth - 4;
 
-        if (y - lines[0].height < rect.y + padding) {
+        if (y - visibleLines[0].height < rect.y + padding - 0.025) {
           throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
         }
 
-        context.page.drawText(prefix, {
+        if (!slice?.start) context.page.drawText(prefix, {
           x: prefixX,
-          y: y - lines[0].height / 1.25,
+          y: y - (slice ? flowLineMetrics(lines[0], lines[0].height + 2, defaultFontSize, true).baselineFromTop : lines[0].height / 1.25),
           size: defaultFontSize,
           font: prefixFont,
           color: rgb(0.07, 0.09, 0.15),
         });
 
-        for (const line of lines) {
-          const baselineY = y - line.height / 1.25;
-          if (y - line.height < rect.y + padding) {
+        for (const line of visibleLines) {
+          const metrics = slice ? flowLineMetrics(line, line.height + 2, defaultFontSize, true) : null;
+          const baselineY = y - (metrics?.baselineFromTop ?? line.height / 1.25);
+          if (y - (metrics?.extent ?? line.height) < rect.y + padding - 0.025) {
             throw new Error('Writer rich content does not fit in its box. Resize the box before PDF export.');
           }
 
@@ -745,7 +1163,7 @@ async function drawRichBlocks(
           for (const word of line.words) {
             const font = await getFontForStyle(context, word.style);
             const size = word.style.fontSize ?? defaultFontSize;
-            const wordWidth = measureText(font, word.text, size);
+            const wordWidth = measureStyledRun(font, word, size);
 
             if (word.style.backgroundColor && word.style.backgroundColor !== 'transparent') {
               const bg = parseCssColor(word.style.backgroundColor, { r: 1, g: 1, b: 0 });
@@ -760,13 +1178,7 @@ async function drawRichBlocks(
 
             const textColor = parseCssColor(word.style.color ?? context.elementTextColor, { r: 0.07, g: 0.09, b: 0.15 });
 
-            context.page.drawText(word.text, {
-              x: currentX,
-              y: baselineY,
-              size,
-              font,
-              color: rgb(textColor.r, textColor.g, textColor.b),
-            });
+            await drawStyledRun(context, font, word, currentX, baselineY, size, rgb(textColor.r, textColor.g, textColor.b));
 
             if (word.style.underline) {
               context.page.drawLine({
@@ -800,12 +1212,13 @@ async function drawRichBlocks(
             currentX += wordWidth;
           }
 
-          y -= line.height + 2;
+          y -= metrics?.advance ?? line.height + 2;
         }
 
-        y -= 2;
+        if (!slice) y -= 2;
       }
-      y -= 4;
+      if (!slice) y -= 4;
+      else if (slice.end === slice.lines.length) pendingAfter = slice.suppressListTail ? 2 : 6;
     } else if (block.type === 'image') {
       const asset = Array.from(context.assetsById.values()).find((a) => a.dataUrl === block.src) ||
                     context.assetsById.get(block.src);
@@ -944,7 +1357,7 @@ async function drawRichBlocks(
     }
   }
 
-  return y;
+  return y - pendingAfter;
 }
 
 function drawCalloutLeader(
@@ -1063,27 +1476,13 @@ function parseCssColor(
 ): { r: number; g: number; b: number } {
   if (!value || value === 'transparent') return fallback;
 
-  const hex = value.trim();
-
-  if (/^#[0-9a-f]{6}$/i.test(hex)) {
+  const hex = cssColorToDocxHex(value);
+  if (hex) {
     return {
-      r: Number.parseInt(hex.slice(1, 3), 16) / 255,
-      g: Number.parseInt(hex.slice(3, 5), 16) / 255,
-      b: Number.parseInt(hex.slice(5, 7), 16) / 255,
+      r: Number.parseInt(hex.slice(0, 2), 16) / 255,
+      g: Number.parseInt(hex.slice(2, 4), 16) / 255,
+      b: Number.parseInt(hex.slice(4, 6), 16) / 255,
     };
-  }
-
-  const rgbMatch = hex.match(/^rgba?\(([^)]+)\)$/i);
-
-  if (rgbMatch) {
-    const [r, g, b] = rgbMatch[1]
-      .split(',')
-      .slice(0, 3)
-      .map((part) => Number.parseFloat(part.trim()) / 255);
-
-    if ([r, g, b].every((part) => Number.isFinite(part))) {
-      return { r, g, b };
-    }
   }
 
   return fallback;
@@ -1152,6 +1551,102 @@ function registerLinkAnnotation(
   }
 }
 
+interface MeasuredFlowCell {
+  column: number;
+  rowSpan: number;
+  colSpan: number;
+  text: string;
+  style: WriterTableCellStyle;
+  lines: string[];
+  neededHeight: number;
+}
+interface MeasuredFlowTable {
+  groups: ReturnType<typeof getWriterTableFlowGroups>;
+  widths: number[];
+  heights: number[];
+  rows: MeasuredFlowCell[][];
+  header: MeasuredFlowCell[];
+  headerHeight: number;
+}
+
+async function measureFlowTable(story: WriterElementV2, width = story.rect.width, archivalFontMode?: boolean): Promise<MeasuredFlowTable> {
+  if (!isValidWriterTableData(story.tableData)) throw new Error('Table Auto-flow needs a valid Writer table.');
+  const data = story.tableData;
+  const groups = getWriterTableFlowGroups(data);
+  const widths = normalizeWriterTableColumnWidths({ columns: data.columns, totalWidth: width, minColumnWidth: 8 });
+  if (widths.some(w => !Number.isFinite(w) || w <= 0) || Math.abs(widths.reduce((sum, w) => sum + w, 0) - width) > .025) {
+    throw new Error('The columns do not fit in the Auto-flow table. Widen it or adjust the columns.');
+  }
+  const lib = await ensurePdfLibLoaded();
+  const doc = await lib.PDFDocument.create();
+  if (archivalFontMode) doc.registerFontkit(await loadArchivalFontkit());
+  const context = createFlowDrawContext(doc, doc.addPage(), story, lib);
+  context.archivalFontMode = archivalFontMode;
+  const fallbackPadding = story.style.padding ?? 4;
+  const fallbackFontSize = story.style.fontSize ?? 9;
+  let chars = 0;
+  async function measureCell(column: number, rowSpan: number, colSpan: number, text: string, style: WriterTableCellStyle,
+    location: string): Promise<MeasuredFlowCell> {
+    chars += text.length;
+    if (chars > 240000) throw new Error('This Auto-flow table has too much text. Divide it into smaller tables.');
+    const width = sumFlattenedTableSpan(widths, column, colSpan);
+    const { padding, fontSize, lines, font } = await measureStyledTableCell(context, { text, style, fallbackPadding, fallbackFontSize }, width);
+    if (![padding, fontSize].every(Number.isFinite) || width <= padding * 2 ||
+      lines.some(line => measureText(font, line, fontSize) > width - padding * 2 + .025)) {
+      throw new Error(`${location} contains text that cannot fit between the column edges. Widen the column, reduce padding, or add a line break.`);
+    }
+    return { column, rowSpan, colSpan, text, style, lines, neededHeight: lines.length * fontSize * 1.25 + padding * 2 + .5 };
+  }
+  const header: MeasuredFlowCell[] = [];
+  if (data.hasHeaderRow !== false) {
+    for (const [column, def] of data.columns.entries()) {
+      header.push(await measureCell(column, 1, 1, def.label ?? def.id, resolveFlattenedHeaderCellStyle(story, data, def), `Header column ${column + 1}`));
+    }
+  }
+  const rows: MeasuredFlowCell[][] = [];
+  const heights = data.rows.map(row => Math.max(18, row.height ?? 0));
+  for (const [r, row] of data.rows.entries()) {
+    const cells: MeasuredFlowCell[] = [];
+    for (const [c, cell] of row.cells.entries()) {
+      if (cell.mergedInto) continue;
+      const block = await measureCell(c, cell.rowSpan ?? 1, cell.colSpan ?? 1, cell.text,
+        resolveFlattenedBodyCellStyle(story, data, data.columns[c], cell), `Row ${r + 1}, column ${c + 1}`);
+      if (block.rowSpan === 1) heights[r] = Math.max(heights[r], block.neededHeight);
+      cells.push(block);
+    }
+    rows.push(cells);
+  }
+  // Charge a merged cell's deficit to its last row. Earlier minima and every
+  // already satisfied span remain valid. All linked rows stay on one page.
+  for (const [r, cells] of rows.entries()) {
+    for (const cell of cells) {
+      if (cell.rowSpan === 1) continue;
+      const current = sumFlattenedTableSpan(heights, r, cell.rowSpan);
+      heights[r + cell.rowSpan - 1] += Math.max(0, cell.neededHeight - current);
+    }
+  }
+  return { groups, widths, heights, rows, header, headerHeight: header.length ? Math.max(...header.map(c => c.neededHeight), 18) : 0 };
+}
+
+async function drawFlowTableFrame(context: DrawContext, story: WriterElementV2, rect: PdfRect,
+  { start, end, data }: NonNullable<BlankWriterFlowFragment['table']>) {
+  drawBoxBackground(context.page, story, rect);
+  const columnX = buildFlattenedTableColumnPositions({ startX: rect.x, columnWidths: data.widths });
+  const bodyTop = rect.y + rect.height - data.headerHeight;
+  const rowBottom = buildFlattenedTableRowBottomPositions({ bodyTopY: bodyTop, rowHeights: data.heights.slice(start, end) });
+  async function draw(cell: MeasuredFlowCell, y: number, height: number) {
+    await drawStyledTableCell(context, { rect: { x: columnX[cell.column], y, height,
+      width: sumFlattenedTableSpan(data.widths, cell.column, cell.colSpan) },
+      text: cell.text, style: cell.style, fallbackPadding: story.style.padding ?? 4,
+      fallbackFontSize: story.style.fontSize ?? 9, plannedLines: cell.lines });
+  }
+  for (const cell of data.header) await draw(cell, bodyTop, data.headerHeight);
+  for (let row = start; row < end; row++) {
+    for (const cell of data.rows[row]) await draw(cell, rowBottom[row - start + cell.rowSpan - 1],
+      sumFlattenedTableSpan(data.heights, row, cell.rowSpan));
+  }
+}
+
 // TableBox Pro flattening helpers
 
 interface FlattenedTableCellDrawInput {
@@ -1160,6 +1655,18 @@ interface FlattenedTableCellDrawInput {
   style: WriterTableCellStyle;
   fallbackPadding: number;
   fallbackFontSize: number;
+  plannedLines?: string[];
+}
+
+async function measureStyledTableCell(context: DrawContext, input: Omit<FlattenedTableCellDrawInput, 'rect'>, width: number) {
+  const { style } = input;
+  const padding = Math.max(0, style.padding ?? input.fallbackPadding);
+  const fontSize = Math.max(1, style.fontSize ?? input.fallbackFontSize);
+  if (![padding, fontSize].every(Number.isFinite)) throw new Error('Invalid Writer table cell font or padding.');
+  const font = await getFontForStyle(context, { fontFamily: style.fontFamily, fontSize, bold: style.bold, italic: style.italic });
+  const maxTextWidth = Math.max(1, width - padding * 2);
+  const lines = input.plannedLines ?? wrapPlainTextForPdf({ text: input.text, font, fontSize, maxWidth: maxTextWidth });
+  return { padding, fontSize, font, maxTextWidth, lines };
 }
 
 async function drawStyledTableCell(
@@ -1168,8 +1675,7 @@ async function drawStyledTableCell(
 ): Promise<void> {
   const cellRect = input.rect;
   const style = input.style;
-  const padding = Math.max(0, style.padding ?? input.fallbackPadding);
-  const fontSize = Math.max(1, style.fontSize ?? input.fallbackFontSize);
+  const { padding, fontSize, font, maxTextWidth, lines } = await measureStyledTableCell(context, input, cellRect.width);
 
   const backgroundColor = style.backgroundColor
     ? parseCssColor(style.backgroundColor, { r: 1, g: 1, b: 1 })
@@ -1187,32 +1693,17 @@ async function drawStyledTableCell(
 
   drawFlattenedTableCellBorders(context.page, cellRect, style);
 
-  const font = await getFontForStyle(context, {
-    fontFamily: style.fontFamily,
-    fontSize,
-    bold: style.bold,
-    italic: style.italic,
-    underline: style.underline,
-    strikethrough: style.strikethrough,
-    color: style.textColor,
-  });
-
   const textColor = parseCssColor(style.textColor, {
     r: 0.07,
     g: 0.09,
     b: 0.15,
   });
 
-  const maxTextWidth = Math.max(1, cellRect.width - padding * 2);
-  const lines = wrapPlainTextForPdf({
-    text: input.text,
-    font,
-    fontSize,
-    maxWidth: maxTextWidth,
-  });
-
   const lineHeight = fontSize * 1.25;
   const totalTextHeight = lines.length * lineHeight;
+  if (input.plannedLines && totalTextHeight + 2 * padding > cellRect.height + .025) {
+    throw new Error('Measured table row does not fit. No partial PDF was exported.');
+  }
 
   const startY = computeFlattenedTableTextStartY({
     cellRect,
@@ -1236,6 +1727,7 @@ async function drawStyledTableCell(
     const y = startY - lineIndex * lineHeight;
 
     if (y < cellRect.y + padding - fontSize) {
+      if (input.plannedLines) throw new Error('Measured table row does not fit. No partial PDF was exported.');
       break;
     }
 
@@ -1245,7 +1737,7 @@ async function drawStyledTableCell(
       size: fontSize,
       font,
       color: rgb(textColor.r, textColor.g, textColor.b),
-      maxWidth: maxTextWidth,
+      ...(input.plannedLines ? {} : { maxWidth: maxTextWidth }),
     });
 
     if (style.underline || style.strikethrough) {

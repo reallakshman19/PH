@@ -1,3 +1,4 @@
+import { registerWriterEditorFlush } from '@/core/writer-v2/editor/flushWriterEditor';
 import React from 'react';
 import type { EditorState, LexicalEditor, TextFormatType } from 'lexical';
 import {
@@ -7,6 +8,9 @@ import {
   $getSelection,
   $insertNodes,
   $isRangeSelection,
+  $isElementNode,
+  $getNodeByKey,
+  ParagraphNode,
   FORMAT_ELEMENT_COMMAND,
   FORMAT_TEXT_COMMAND,
   INDENT_CONTENT_COMMAND,
@@ -65,24 +69,29 @@ import { useSessionStore } from '@/core/session/store';
 import { WRITER_IMAGE_ADMISSION_LIMITS } from '@/core/admission/image/writerImageAdmission';
 import { useActiveEditorStore } from '@/core/writer-v2/activeEditorStore';
 import './writerEditorTheme.css';
+import { $getWriterBlockTypography } from '@/core/writer-v2/editor/writerBlockTypographyState';
+import { normalizedBlockTypography, WRITER_BLOCK_TYPOGRAPHY } from '@/core/writer-v2/editor/writerParagraphTypography';
 import { writerInlineStyleImport } from '@/core/writer-v2/clipboard/writerInlineStyleImport';
 
 export interface WriterInlineEditorProps {
   element: WriterElementV2;
   onSave: (payload: WriterEditorSavePayload) => void | Promise<boolean>;
   onCancel: () => void;
+  onContentHeightChange?: (height: number) => void;
 }
 
 export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
   element,
   onSave,
   onCancel,
+  onContentHeightChange,
 }) => {
   const editorRef = React.useRef<LexicalEditor | null>(null);
   const latestStateRef = React.useRef<EditorState | null>(null);
   const pendingAssetsRef = React.useRef<WriterAssetRecordV2[]>([]);
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const hasSavedRef = React.useRef(false);
+  const pendingSaveRef = React.useRef<Promise<boolean> | null>(null);
   const [owner] = React.useState(() => captureRichEditorOwner(element));
   const ownerRef = React.useRef(owner);
   const pendingImportsRef = React.useRef(0);
@@ -128,6 +137,7 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
       editorState: initialEditorStateJson,
       theme: {
         paragraph: 'writer-v2-editor-paragraph',
+        tab: 'writer-v2-editor-tab',
         quote: 'writer-v2-editor-quote',
         code: 'writer-v2-editor-code',
         link: 'writer-v2-editor-link',
@@ -171,14 +181,31 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
     };
   }, [element.id, initialEditorStateJson]);
 
-  const save = React.useCallback(() => {
-    if (hasSavedRef.current) return;
+  const measureContentHeight = React.useCallback(() => {
+    const root = editorRef.current?.getRootElement();
+    return root ? Math.max(root.offsetHeight, root.scrollHeight) : 0;
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!onContentHeightChange || typeof ResizeObserver === 'undefined') return;
+    const root = containerRef.current?.querySelector('[contenteditable="true"]');
+    if (!root) return;
+    const report = () => onContentHeightChange(measureContentHeight());
+    const observer = new ResizeObserver(report);
+    observer.observe(root);
+    report();
+    return () => observer.disconnect();
+  }, [measureContentHeight, onContentHeightChange]);
+
+  const save = React.useCallback(async (): Promise<boolean> => {
+    if (pendingSaveRef.current) return pendingSaveRef.current;
+    if (hasSavedRef.current) return false;
     if (pendingImportsRef.current) {
       if (isRichEditorOwnerCurrent(ownerRef.current)) useSessionStore.getState().failSaveOperation('Wait for Writer image admission to complete before saving.');
-      return;
+      return false;
     }
     const editor = editorRef.current;
-    if (!editor) return;
+    if (!editor) return false;
 
     const editorState = latestStateRef.current ?? editor.getEditorState();
     let plainText = '';
@@ -188,13 +215,30 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
     });
 
     hasSavedRef.current = true;
-    void Promise.resolve(onSave({
-      editorStateJson: JSON.stringify(editorState.toJSON()),
-      plainText,
-      assets: [...pendingAssetsRef.current],
-      editOwner: ownerRef.current,
-    })).then(accepted => { if (accepted === false) hasSavedRef.current = false; }, () => { hasSavedRef.current = false; });
-  }, [onSave]);
+    let pending: Promise<boolean>;
+    try {
+      pending = Promise.resolve(onSave({
+        editorStateJson: JSON.stringify(editorState.toJSON()),
+        plainText,
+        ...(onContentHeightChange ? { measuredContentHeight: measureContentHeight() } : {}),
+        assets: [...pendingAssetsRef.current],
+        editOwner: ownerRef.current,
+      })).then(accepted => accepted !== false, () => false);
+    } catch {
+      hasSavedRef.current = false;
+      return false;
+    }
+    pendingSaveRef.current = pending;
+    try {
+      const accepted = await pending;
+      if (!accepted) hasSavedRef.current = false;
+      return accepted;
+    } finally {
+      pendingSaveRef.current = null;
+    }
+  }, [measureContentHeight, onContentHeightChange, onSave]);
+
+  React.useEffect(() => registerWriterEditorFlush(element.id, save), [element.id, save]);
 
   // Capture Escape and Ctrl+Enter
   React.useEffect(() => {
@@ -284,6 +328,7 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
       <LexicalComposer key={composerKey} initialConfig={initialConfig}>
         <ActiveEditorRegisterPlugin onEditor={registerEditor} binding={binding} />
         <QueuedRichEditorCommandPlugin />
+        <WriterBlockTypographyPlugin />
 
         <OnChangePlugin
           onChange={(editorState) => {
@@ -298,7 +343,8 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
               autoFocus
               style={{
                 width: '100%',
-                minHeight: '100%',
+                minHeight: onContentHeightChange ? undefined : '100%',
+                display: onContentHeightChange ? 'flow-root' : undefined,
                 outline: 'none',
                 // Do NOT set whiteSpace:pre-wrap here — it breaks <table> rendering
                 // inside Lexical. Block-level nodes (paragraphs, headings, tables)
@@ -348,6 +394,34 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
     </div>
   );
 };
+
+// Project the durable block typography stored in Lexical NodeState into
+// the editor DOM, alongside Lexical’s built-in format and indent.
+function WriterBlockTypographyPlugin(): null {
+  const [editor] = useLexicalComposerContext();
+  React.useEffect(() => {
+    const watch = (klass: typeof ParagraphNode | typeof HeadingNode) => editor.registerMutationListener(klass, mutations => {
+      editor.getEditorState().read(() => {
+        for (const [key, mutation] of mutations) {
+          if (mutation === 'destroyed') continue;
+          const node = $getNodeByKey(key);
+          const dom = editor.getElementByKey(key);
+          if (!$isElementNode(node) || !dom) continue;
+          const typography = normalizedBlockTypography($getWriterBlockTypography(node));
+          for (const property of WRITER_BLOCK_TYPOGRAPHY) {
+            const value = typography.get(property);
+            if (value !== undefined) dom.style.setProperty(property, value);
+            else if (dom.style.getPropertyValue(property)) dom.style.removeProperty(property);
+          }
+        }
+      });
+    });
+    const cleanParagraph = watch(ParagraphNode);
+    const cleanHeading = watch(HeadingNode);
+    return () => { cleanParagraph(); cleanHeading(); };
+  }, [editor]);
+  return null;
+}
 
 function ActiveEditorRegisterPlugin({
   onEditor, binding,

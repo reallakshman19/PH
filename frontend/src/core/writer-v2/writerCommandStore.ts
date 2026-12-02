@@ -686,6 +686,9 @@ function canApplyWriterElementPatch(
 
   const allowedWhileLockedOrHidden = new Set(['locked', 'hidden']);
   const patchKeys = Object.keys(patch);
+  // Reviewing Word export order does not edit locked content or geometry.
+  if (patchKeys.length > 0 &&
+    patchKeys.every(key => key === 'docxOrder' || key === 'docxPageBreakBefore')) return true;
 
   return patchKeys.length > 0 &&
     patchKeys.every((key) => allowedWhileLockedOrHidden.has(key));

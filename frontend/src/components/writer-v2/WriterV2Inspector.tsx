@@ -1012,6 +1012,16 @@ export const WriterV2Inspector: React.FC<WriterV2InspectorProps> = ({ embedded =
             </span>
           </Row>
 
+          {!selected.locked && (
+            <Row>
+              <Label>DOCX caption</Label>
+              <DraftTextInput value={selected.imageCaption ?? ''} resetKey={`${selected.id}:image-caption`}
+                ariaLabel="DOCX image caption" style={inputStyle}
+                onCommit={value => queueInspectorPatch(selected.id, 'WriterV2Inspector image caption', () => ({
+                  imageCaption: value.trim() || undefined,
+                }))} />
+            </Row>
+          )}
           <input
             ref={imageReplaceInputRef}
             aria-label="Replace selected Writer image"

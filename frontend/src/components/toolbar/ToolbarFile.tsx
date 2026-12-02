@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/Button';
 import { FolderOpen, Save, Download, FileOutput, ShieldCheck, Printer, FilePlus2 } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { pdfSaveWriteAccessMessage, requestPdfSaveWriteAccess } from '@/adapters/file/pdfSavePermission';
 import {
   admitAndOpenPdfFile,
   firstAdmissionErrorMessage,
@@ -23,6 +24,7 @@ import { SignedPdfRewriteWarningDialog } from './SignedPdfRewriteWarningDialog';
 import { PdfAExportDialog } from '@/components/dialogs/PdfAExportDialog';
 import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { safeDownloadBaseName } from '@/core/writer-v2/export/downloadWriterFile';
 
 export const ToolbarFile: React.FC = () => {
   const [signatureWarning, setSignatureWarning] = React.useState<{
@@ -55,9 +57,10 @@ export const ToolbarFile: React.FC = () => {
     nativeIntegrity: state.nativeIntegrity,
     hydratedDocumentKey: state.hydratedDocumentKey,
   })));
-  const isBlankWriterDocument = useWriterV2Store(
-    (state) => state.documentMeta?.mode === 'blankDocument',
+  const blankWriterMeta = useWriterV2Store((state) =>
+    state.documentMeta?.mode === 'blankDocument' ? state.documentMeta : null,
   );
+  const isBlankWriterDocument = Boolean(blankWriterMeta);
   const addToast = useToastStore((state) => state.addToast);
 
   const isEncryptedSource = useSessionStore((state) => state.isEncryptedSource);
@@ -75,6 +78,7 @@ export const ToolbarFile: React.FC = () => {
       }
       const { result, cancelledByPasswordPrompt } = await openWithPasswordRetry(
         (password) => admitAndOpenPdfFile(picked.file, 'TOOLBAR_PICKER', {
+          recoverEditableWriter: true,
           saveHandle: picked.handle ?? null,
           ...(password !== undefined ? { password } : {}),
         }),
@@ -125,8 +129,17 @@ export const ToolbarFile: React.FC = () => {
       return;
     }
     const sequence = ++savePreflightSequence.current;
+    const isCurrent = () => sequence === savePreflightSequence.current && isDocumentMutationOwnerCurrent(owner);
+    if (delivery === 'save' && owner.session.saveHandle) {
+      const access = await requestPdfSaveWriteAccess(owner.session.saveHandle);
+      if (!isCurrent()) return;
+      if (access !== 'ready') {
+        addToast({ type: 'info', title: 'Save Not Completed', message: pdfSaveWriteAccessMessage(access) });
+        return;
+      }
+    }
     const risk = await inspectPdfSignatureRisk(currentWorkingBytes);
-    if (sequence !== savePreflightSequence.current || !isDocumentMutationOwnerCurrent(owner)) return;
+    if (!isCurrent()) return;
     if (risk.status === 'SIGNED' || risk.status === 'UNKNOWN') {
       if (risk.status === 'UNKNOWN') {
         warn('session', 'Unable to determine PDF signature state before Save', {
@@ -162,7 +175,7 @@ export const ToolbarFile: React.FC = () => {
   };
 
   const handleFlattenedExport = async (kind: 'annotated' | 'review') => {
-    if (!workingBytes || !fileName) return;
+    if ((!workingBytes || !fileName) && !blankWriterMeta) return;
     const owner = captureDocumentMutationOwner();
     const command = { type: 'EXPORT_REVIEW_SNAPSHOT' as const };
     beginExportOperation('Building flattened export…');
@@ -178,7 +191,9 @@ export const ToolbarFile: React.FC = () => {
         addToast({ type: 'info', title: 'Export Cancelled', message });
         return;
       }
-      const exportName = fileName.replace(/\.pdf$/i, '') + `-${kind}.pdf`;
+      const exportName = blankWriterMeta
+        ? `${safeDownloadBaseName(blankWriterMeta.title)}.writer-flattened.pdf`
+        : `${(fileName ?? 'document.pdf').replace(/\.pdf$/i, '')}-${kind}.pdf`;
       const delivery = await FileAdapter.deliverPdfCopy(bytes, exportName);
       if (!ownsStatus()) return;
       if (delivery === 'saved') {
@@ -232,7 +247,7 @@ export const ToolbarFile: React.FC = () => {
         </Button>
       </Tooltip>
 
-      {isBlankWriterDocument ? (
+      {isBlankWriterDocument ? (<>
         <Tooltip content="Download an editable Writer project (.pdfhub.zip)">
           <Button aria-label="Save Writer Project" variant="ghost" size="sm" className="h-8 gap-1.5"
             onClick={() => void handleWriterProjectSave()}>
@@ -240,7 +255,14 @@ export const ToolbarFile: React.FC = () => {
             <span>Save Writer Project</span>
           </Button>
         </Tooltip>
-      ) : (<>
+        <Tooltip content="Export flattened PDF">
+          <Button aria-label="Export flattened PDF" variant="ghost" size="sm" className="h-8 gap-1.5"
+            onClick={() => void handleFlattenedExport('annotated')}>
+            <FileOutput className="w-4 h-4" />
+            <span>Export PDF</span>
+          </Button>
+        </Tooltip>
+      </>) : (<>
       <Tooltip content="Save">
         <Button aria-label="Save" variant="ghost" size="icon" className="h-8 w-8 relative" onClick={() => void handleSave()} disabled={!canRewriteNative}>
           <Save className="w-4 h-4" />

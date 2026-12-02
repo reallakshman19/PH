@@ -22,7 +22,13 @@ const WRITER_TEXT_ELEMENT_TYPES = new Set<WriterElementV2['type']>([
 
 export function writerElementsToPortableBlocks(
   elements: WriterElementV2[],
+  authoredBlankPageCount?: number,
 ): WriterDocxPortableBlockResult {
+  if (authoredBlankPageCount !== undefined &&
+    (!Number.isSafeInteger(authoredBlankPageCount) || authoredBlankPageCount < 1 || authoredBlankPageCount > 1000
+      || elements.some(e => !e.hidden && (!Number.isSafeInteger(e.pageIndex) || e.pageIndex < 0 || e.pageIndex >= authoredBlankPageCount)))) {
+    throw new Error('Cannot export the authored Word pages: verify the page count (1–1,000) and that each visible object is on an authored page.');
+  }
   const diagnostics: WriterDocxExportDiagnostic[] = [];
   const blocks: PortableExportBlock[] = [];
 
@@ -53,6 +59,11 @@ export function writerElementsToPortableBlocks(
       children: [{ text: '', style: {} }],
     });
 
+    for (let page = 1; page < (authoredBlankPageCount ?? 1); page++) {
+      blocks.push({ type: 'pageBreak', fromPageIndex: page - 1, toPageIndex: page });
+    }
+    if ((authoredBlankPageCount ?? 1) > 1) blocks.push(lastEmptyPageAnchor());
+
     return {
       blocks,
       diagnostics,
@@ -62,24 +73,31 @@ export function writerElementsToPortableBlocks(
     };
   }
 
-  let previousPageIndex: number | null = null;
-
+  const isBlankWriter = authoredBlankPageCount !== undefined;
+  let previousPageIndex: number | null = isBlankWriter ? 0 : null;
+  let hasContent = false;
   for (const element of sortWriterElementsForDocx(visibleElements)) {
-    if (
-      previousPageIndex !== null
-      && element.pageIndex !== previousPageIndex
-    ) {
-      blocks.push({
-        type: 'pageBreak',
-        fromPageIndex: previousPageIndex,
-        toPageIndex: element.pageIndex,
-      });
+    const changedPage = previousPageIndex !== null && previousPageIndex !== element.pageIndex;
+    if (changedPage && previousPageIndex !== null) {
+      if (isBlankWriter) {
+        for (let p = previousPageIndex + 1; p <= element.pageIndex; p++) {
+          blocks.push({ type: 'pageBreak', fromPageIndex: p - 1, toPageIndex: p });
+        }
+      } else {
+        blocks.push({ type: 'pageBreak', fromPageIndex: previousPageIndex, toPageIndex: element.pageIndex });
+      }
+    } else if (hasContent && element.docxPageBreakBefore === true) {
+      blocks.push({ type: 'pageBreak', fromPageIndex: element.pageIndex, toPageIndex: element.pageIndex });
     }
-
     previousPageIndex = element.pageIndex;
-
-    const elementBlocks = writerElementToPortableBlocks(element, diagnostics);
-    blocks.push(...elementBlocks);
+    blocks.push(...writerElementToPortableBlocks(element, diagnostics));
+    hasContent = true;
+  }
+  if (isBlankWriter && previousPageIndex !== null) {
+    for (let p = previousPageIndex + 1; p < authoredBlankPageCount; p++) {
+      blocks.push({ type: 'pageBreak', fromPageIndex: p - 1, toPageIndex: p });
+    }
+    if (previousPageIndex + 1 < authoredBlankPageCount) blocks.push(lastEmptyPageAnchor());
   }
 
   return {
@@ -89,6 +107,12 @@ export function writerElementsToPortableBlocks(
     skippedHiddenElementCount: elements.length - visibleElements.length,
     fatal: hasFatalDocxDiagnostics(diagnostics),
   };
+}
+
+/** Some DOCX viewers suppress a break at EOF. An editable whitespace-only
+ * paragraph holds the final authored blank page without visible text. */
+function lastEmptyPageAnchor(): PortableExportBlock {
+  return { type: 'paragraph', children: [{ text: '\u00a0', style: {} }] };
 }
 
 function writerElementToPortableBlocks(
@@ -117,24 +141,15 @@ function writerElementToPortableBlocks(
 
   if (element.type === 'imageBox') {
     const assetId = element.imageAssetId ?? element.assetIds?.[0];
-
-    if (!assetId) {
-      diagnostics.push(
-        createWriterDocxDiagnostic(
-          'warning',
-          'MISSING_IMAGE_ASSET',
-          'Image box has no imageAssetId or assetIds entry.',
-          element,
-        ),
-      );
-
-      return [
-        createFallbackParagraph(
-          '[Missing image]',
-          element,
-        ),
-      ];
+    if (!assetId && !element.imageCaption?.trim()) {
+      diagnostics.push(createWriterDocxDiagnostic(
+        'warning', 'MISSING_IMAGE_ASSET', 'Image block has no asset reference for DOCX export.', element,
+      ));
+      return [createFallbackParagraph('[Missing image]', element)];
     }
+
+    // A captioned figure stays grouped for the renderer, even if its asset
+    // is absent. The renderer will emit a single warning and keep the caption.
 
     return [
       {
@@ -143,6 +158,8 @@ function writerElementToPortableBlocks(
         elementType: element.type,
         pageIndex: element.pageIndex,
         assetId,
+        altText: element.plainText || undefined,
+        caption: element.imageCaption,
         width: element.rect.width,
         height: element.rect.height,
       },
@@ -272,7 +289,7 @@ function applyElementDefaultTextStyle(
       children: block.children.map((child) => ({
         ...child,
         style: applyDefaultRunStyle(block.type === 'heading'
-          ? { ...child.style, bold: true, fontSize: child.style.fontSize ?? WRITER_HEADING_SIZE[block.tag] }
+          ? { ...child.style, bold: child.style.explicitWeight ? child.style.bold : true, fontSize: child.style.fontSize ?? WRITER_HEADING_SIZE[block.tag] }
           : child.style, element),
       })),
     };

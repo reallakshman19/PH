@@ -63,3 +63,46 @@ describe('rich PDF fidelity — actual pdf-lib serialization', () => {
     await expect(exportFlattenedWriterPdf({ pdfBytes, elements: [element('bad-json', '{invalid')] })).rejects.toThrow(/could not be parsed/);
   });
 });
+
+describe('PDF small caps', () => {
+  it.each([false, true])('preserves Unicode and uses distinct PDF glyphs with archival font mode %s', async archivalFontMode => {
+    const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const styled = { ...text('Café Straße'), style: 'font-variant-caps: small-caps; font-size: 15px' };
+    const ordinary = { ...text('Café Straße'), style: 'font-variant-caps: normal; font-size: 15px' };
+    const result = await exportFlattenedWriterPdf({
+      pdfBytes: await nativeFixture(), archivalFontMode,
+      elements: [element('caps', json(paragraph(styled), paragraph(ordinary)))],
+    });
+    const pdf = await getDocument({ data: Uint8Array.from(result.bytes) }).promise;
+    try {
+      const page = await pdf.getPage(1);
+      const rows = new Map<number, string>();
+      const items = (await page.getTextContent()).items.filter(item => 'str' in item);
+      for (const item of items) {
+        const y = item.transform[5];
+        rows.set(y, (rows.get(y) ?? '') + item.str);
+      }
+      expect([...rows.values()]).toEqual(['Café Straße', 'Café Straße']);
+      expect(items.some(item => item.str.includes('afé') && Math.abs(item.height - 12) < 0.1)).toBe(true);
+      expect(items.filter(item => item.str.trim() && item.transform[5] === items.at(-1)?.transform[5]).every(item => Math.abs(item.height - 15) < 0.1)).toBe(true);
+    } finally {
+      await pdf.destroy();
+    }
+    const doc = await PDFDocument.load(result.bytes);
+    const fonts = doc.getPage(0).node.lookup(PDFName.of('Resources'), PDFDict).lookup(PDFName.of('Font'), PDFDict);
+    const { decodePDFRawStream } = await import('pdf-lib');
+    const aliases = fonts.entries().flatMap(([, ref]) => {
+      const cmap = doc.context.lookup(ref, PDFDict).lookup(PDFName.of('ToUnicode'));
+      return cmap instanceof PDFRawStream ? [new TextDecoder().decode(decodePDFRawStream(cmap).decode())] : [];
+    }).filter(cmap => cmap.includes('/WriterSmallCapsUnicode'));
+    expect(aliases).toHaveLength(1);
+    // The original Unicode for lowercase "a", "f" and "é" survives.
+    for (const code of ['0061', '0066', '00E9']) expect(aliases[0]).toContain(`> <${code}>`);
+    // ß would expand rather than map one-to-one, so keep the original glyph.
+    expect(aliases[0]).not.toContain('> <00DF>');
+    if (!archivalFontMode) {
+      // The WinAnsi painted code is capital É (C9) but copied text stays é.
+      expect(aliases[0]).toContain('<C9> <00E9>');
+    }
+  });
+});

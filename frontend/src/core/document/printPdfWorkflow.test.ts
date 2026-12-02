@@ -6,10 +6,12 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { useCalloutStore } from '@/core/callout/store';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import {
-  dispatchDefaultPrintIframe,
-  printCurrentDocument,
+  openDefaultPrintPdfWindow,
+  showDefaultPrintPdfInWindow,
+  hasPrintableDocument,
+  openPreparedPrintPdf,
+  preparePrintPdf,
   resolveDefaultPrintablePdfBytes,
-  type PrintablePageImage,
 } from './printPdfWorkflow';
 
 async function createSamplePdf(pages = 2): Promise<Uint8Array> {
@@ -40,17 +42,11 @@ describe('printPdfWorkflow', () => {
       elements: [],
       currentDocumentFingerprint: null,
     });
-    document.querySelectorAll('iframe[data-pdf-hub-print-frame="true"]').forEach((el) => el.remove());
   });
 
-  it('shows an info toast and returns false when no document is open', async () => {
-    const addToast = vi.fn();
-    const ok = await printCurrentDocument(addToast);
-    expect(ok).toBe(false);
-    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'info',
-      title: 'No Document Open',
-    }));
+  it('has no printable document in an empty workspace', async () => {
+    expect(hasPrintableDocument()).toBe(false);
+    await expect(preparePrintPdf(new AbortController().signal)).rejects.toThrow('Open a PDF');
   });
 
   it('resolves workingBytes directly for an unannotated open PDF', async () => {
@@ -67,76 +63,95 @@ describe('printPdfWorkflow', () => {
     expect(resolved?.bytes).toBe(bytes);
   });
 
-  it('dispatches print pages into a hidden iframe and cleans up on afterprint', async () => {
-    const revoke = vi.fn();
-    const pages: PrintablePageImage[] = [
-      { pageNumber: 1, width: 300, height: 400, src: 'data:image/png;base64,AA==', revoke },
-      { pageNumber: 2, width: 300, height: 400, src: 'data:image/png;base64,AA==', revoke },
-    ];
-
-    const originalCreateElement = document.createElement.bind(document);
-    const fakeFrameDoc = document.implementation.createHTMLDocument('');
-    const origFakeCreate = fakeFrameDoc.createElement.bind(fakeFrameDoc);
-    vi.spyOn(fakeFrameDoc, 'createElement').mockImplementation(((tagName: string) => {
-      const node = origFakeCreate(tagName);
-      if (tagName.toLowerCase() === 'img') {
-        Object.defineProperty(node, 'decode', { value: () => Promise.resolve() });
-      }
-      return node;
-    }) as typeof fakeFrameDoc.createElement);
-    const afterPrintHandlers: Array<() => void> = [];
-    const printMock = vi.fn();
-    const focusMock = vi.fn();
-    const fakeFrameWin = {
-      focus: focusMock,
-      print: printMock,
-      addEventListener: (event: string, cb: () => void) => {
-        if (event === 'afterprint') afterPrintHandlers.push(cb);
-      },
-    } as unknown as Window;
-
-    vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
-      const el = originalCreateElement(tagName);
-      if (tagName.toLowerCase() === 'iframe') {
-        Object.defineProperty(el, 'contentDocument', { get: () => fakeFrameDoc });
-        Object.defineProperty(el, 'contentWindow', { get: () => fakeFrameWin });
-      }
-      return el;
-    }) as typeof document.createElement);
-
-    await dispatchDefaultPrintIframe(pages, 'report.pdf');
-
-    expect(focusMock).toHaveBeenCalledTimes(1);
-    expect(printMock).toHaveBeenCalledTimes(1);
-    expect(fakeFrameDoc.title).toBe('report.pdf');
-    expect(fakeFrameDoc.querySelectorAll('img.pdf-hub-print-page')).toHaveLength(2);
-    expect(afterPrintHandlers).toHaveLength(1);
-
-    afterPrintHandlers[0]!();
-    expect(revoke).toHaveBeenCalledTimes(2);
-    expect(document.querySelector('iframe[data-pdf-hub-print-frame="true"]')).toBeNull();
+  it('prepares exact PDF bytes before opening the viewer on a separate action', async () => {
+    const bytes = await createSamplePdf();
+    const viewer = { closed: false, close: vi.fn() } as unknown as Window;
+    const showPdfInWindow = vi.fn();
+    const openPdfWindow = vi.fn(() => viewer);
+    const prepared = await preparePrintPdf(new AbortController().signal, {
+      resolvePrintablePdfBytes: async () => ({ bytes, fileName: 'A4 drawing.pdf' }),
+    });
+    expect(openPdfWindow).not.toHaveBeenCalled();
+    expect(prepared.blob.type).toBe('application/pdf');
+    expect(new Uint8Array(await prepared.blob.arrayBuffer())).toEqual(bytes);
+    expect(openPreparedPrintPdf(prepared, { openPdfWindow, showPdfInWindow })).toBe(true);
+    expect(showPdfInWindow).toHaveBeenCalledWith(viewer, prepared.blob, 'A4-drawing-print.pdf');
   });
 
-  it('logs and notifies user if page rendering fails during print', async () => {
-    const bytes = await createSamplePdf(1);
-    useSessionStore.setState({
-      workingBytes: bytes,
-      fileName: 'broken.pdf',
-      documentKey: 'doc-broken',
-    });
-    const addToast = vi.fn();
+  it('navigates a real placeholder document to the PDF Blob and revokes the URL only after close', () => {
+    vi.useFakeTimers();
+    try {
+      const doc = document.implementation.createHTMLDocument('');
+      const replace = vi.fn();
+      const viewer = { document: doc, opener: window, closed: false, location: { replace } };
+      vi.spyOn(window, 'open').mockReturnValue(viewer as unknown as Window);
+      const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:print-test');
+      const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      const opened = openDefaultPrintPdfWindow();
+      expect(opened).toBe(viewer);
+      expect(viewer.opener).toBeNull();
+      expect(doc.title).toBe('PDF print preview');
+      showDefaultPrintPdfInWindow(opened!, new Blob(['pdf']), 'test-print.pdf');
+      expect(create).toHaveBeenCalledOnce();
+      expect(replace).toHaveBeenCalledWith('blob:print-test');
+      expect(doc.querySelector('a')?.download).toBe('test-print.pdf');
+      vi.advanceTimersByTime(10000);
+      expect(revoke).not.toHaveBeenCalled();
+      viewer.closed = true;
+      vi.advanceTimersByTime(5000);
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:print-test');
+    } finally { vi.useRealTimers(); }
+  });
 
-    const ok = await printCurrentDocument(addToast, {
-      renderPagesForPrint: async () => {
-        throw new Error('Simulated render boom');
-      },
+  it('retains the prepared PDF if the viewer is blocked', async () => {
+    const bytes = await createSamplePdf();
+    const prepared = await preparePrintPdf(new AbortController().signal, {
+      resolvePrintablePdfBytes: async () => ({ bytes, fileName: 'fallback.pdf' }),
     });
+    expect(openPreparedPrintPdf(prepared, { openPdfWindow: () => null })).toBe(false);
+    expect(new Uint8Array(await prepared.blob.arrayBuffer())).toEqual(bytes);
+  });
 
-    expect(ok).toBe(false);
-    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'error',
-      title: 'Print Failed',
-      message: 'Simulated render boom',
-    }));
+  it('ends a stalled preparation on timeout instead of leaving a preparing tab', async () => {
+    vi.useFakeTimers();
+    try {
+      const result = preparePrintPdf(new AbortController().signal, {
+        resolvePrintablePdfBytes: () => new Promise(() => {}), timeoutMs: 60_000,
+      });
+      const assertions = expect(result).rejects.toThrow('took too long');
+      await vi.advanceTimersByTimeAsync(60_000);
+      await assertions;
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('cancels preparation and never delivers a late result', async () => {
+    const controller = new AbortController();
+    let complete!: () => void;
+    const bytes = await createSamplePdf();
+    const result = preparePrintPdf(controller.signal, {
+      resolvePrintablePdfBytes: () => new Promise(resolve => {
+        complete = () => resolve({ bytes, fileName: 'cancelled.pdf' });
+      }),
+    });
+    await Promise.resolve();
+    const assertions = expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    controller.abort();
+    complete();
+    await assertions;
+  });
+
+  it('does not start composition when already cancelled before it could begin', async () => {
+    const controller = new AbortController();
+    const resolvePrintablePdfBytes = vi.fn(async () => null);
+    const result = preparePrintPdf(controller.signal, { resolvePrintablePdfBytes });
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(resolvePrintablePdfBytes).not.toHaveBeenCalled();
+  });
+
+  it('reports a composition error without replacing it with original bytes', async () => {
+    await expect(preparePrintPdf(new AbortController().signal, {
+      resolvePrintablePdfBytes: async () => { throw new Error('Simulated composition error'); },
+    })).rejects.toThrow('Simulated composition error');
   });
 });

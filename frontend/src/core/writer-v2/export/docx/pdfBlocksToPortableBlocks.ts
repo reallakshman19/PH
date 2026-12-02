@@ -16,6 +16,7 @@ export function pdfBlocksToPortableBlocks(
         ...source,
         type: 'paragraph',
         alignment: block.alignment,
+        ...(block.typography ? { typography: block.typography } : {}),
         indent: block.indent,
         children: pdfInlineTextToPortableInlineText(block.children),
       };
@@ -27,6 +28,7 @@ export function pdfBlocksToPortableBlocks(
         type: 'heading',
         tag: block.tag,
         alignment: block.alignment,
+        ...(block.typography ? { typography: block.typography } : {}),
         children: pdfInlineTextToPortableInlineText(block.children),
       };
     }
@@ -83,6 +85,9 @@ function pdfTextStyleToPortableTextStyle(
 ): PortableTextStyle {
   return {
     bold: style.bold,
+    ...(style.explicitWeight !== undefined ? { explicitWeight: style.explicitWeight } : {}),
+    ...(style.smallCaps !== undefined ? { smallCaps: style.smallCaps } : {}),
+    ...(style.letterSpacing !== undefined ? { letterSpacing: style.letterSpacing } : {}),
     italic: style.italic,
     underline: style.underline,
     strikethrough: style.strikethrough,

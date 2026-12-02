@@ -1,3 +1,5 @@
+import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEditor';
+import { WriterDocxOrderDialog } from './WriterDocxOrderDialog';
 import React from 'react';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -6,17 +8,18 @@ import { useSessionStore } from '@/core/session/store';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { createOcrProjectPayloadFromStore, hydrateOcrStoreFromProjectPayload } from '@/core/ocr/ocrHydrationBridge';
 import { recoverStoreOcrViewportsFromMatchingPdf } from '@/core/ocr/ocrViewportRecovery';
-import { buildPageGraphFromPdfBytes } from '@/core/pages/pageGraphAdmission';
+import { admitAndOpenPdfFile, firstAdmissionErrorMessage } from '@/core/admission/openPdf';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
+import { buildCurrentFlattenedPdf, performEditablePdfSave } from '@/core/document/fileSaveWorkflow';
+import { inspectPdfSignatureRisk } from '@/core/pdf-signatures/signatureRisk';
+import { useToastStore } from '@/core/toast/store';
 import { useEditorStore } from '@/core/editor/store';
-import { exportCurrentWriterPdf } from '@/core/writer-v2/export/exportCurrentWriterPdf';
 import { exportCurrentWriterProject } from '@/core/writer-v2/export/exportCurrentWriterProject';
-import { exportCurrentWriterRoundTripPdf } from '@/core/writer-v2/export/exportCurrentWriterRoundTripPdf';
 import { exportCurrentWriterDocx } from '@/core/writer-v2/export/exportCurrentWriterDocx';
 import { exportLiveBlankWriterDocx } from '@/core/writer-v2/export/exportLiveBlankWriterDocx';
 import { DOCX_MIME } from '@/core/writer-v2/export/docx';
 import {
   commitStagedWriterProjectImport,
-  importRoundTripPdfIntoWriterStore,
   revokeStagedWriterProjectImport,
   stageStandaloneWriterProject,
   type StandaloneWriterProjectOperation,
@@ -121,10 +124,12 @@ export const WriterV2ToolbarControls: React.FC = () => {
   const setActiveMode = useEditorStore((state) => state.setActiveMode);
 
   const workingBytes = useSessionStore((state) => state.workingBytes);
+  const pageGraph = useSessionStore(state => state.pageGraph);
+  const isEncryptedSource = useSessionStore(state => state.isEncryptedSource);
+  const [docxOrderOpen, setDocxOrderOpen] = React.useState(false);
   const originalBytes = useSessionStore((state) => state.originalBytes);
   const fileName = useSessionStore((state) => state.fileName);
   const documentKey = useSessionStore((state) => state.documentKey);
-  const openDocument = useSessionStore((state) => state.openDocument);
   const beginExportOperation = useSessionStore((state) => state.beginExportOperation);
   const completeSaveOperation = useSessionStore((state) => state.completeSaveOperation);
   const failSaveOperation = useSessionStore((state) => state.failSaveOperation);
@@ -134,7 +139,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
   const hasWriterSurface = Boolean(sourceBytes) || isBlankDocument;
   const baseName = safeDownloadBaseName(fileName ?? documentMeta?.title);
 
-  const activateBlankPlacementTool = (tool: WriterV2Tool) => {
+  const canPlaceTable = isBlankDocument || Boolean(workingBytes && pageGraph && !isEncryptedSource);
+  const activateWriterPlacementTool = (tool: WriterV2Tool) => {
     setActiveMode('write');
     setActiveWriterTool(tool);
   };
@@ -145,7 +151,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
     label: string,
   ) => {
     if (isBlankDocument) {
-      activateBlankPlacementTool(tool);
+      activateWriterPlacementTool(tool);
       return;
     }
 
@@ -161,9 +167,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
     try {
       beginExportOperation('Exporting Writer PDF…');
 
-      const bytes = await exportCurrentWriterPdf({
-        pdfBytes: sourceBytes,
-      });
+      const { bytes } = await buildCurrentFlattenedPdf();
 
       downloadWriterBytes(
         bytes,
@@ -173,31 +177,37 @@ export const WriterV2ToolbarControls: React.FC = () => {
 
       completeSaveOperation('Writer PDF exported.');
     } catch (error) {
-      failSaveOperation(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      failSaveOperation(message);
+      useToastStore.getState().addToast({ type: 'error', title: 'Writer PDF not exported', message });
     }
   };
 
   const exportEditablePdf = async () => {
-    if (!sourceBytes) {
+    const owner = captureDocumentMutationOwner();
+    if (!owner.session.workingBytes) {
       failSaveOperation('No PDF is open for editable Writer PDF export.');
       return;
     }
+    const risk = await inspectPdfSignatureRisk(owner.session.workingBytes);
+    if (!isDocumentMutationOwnerCurrent(owner)) return;
+    if (risk.status !== 'UNSIGNED') {
+      const message = 'Use File → Download editable copy to review the signature warning before exporting.';
+      failSaveOperation(message);
+      useToastStore.getState().addToast({ type: 'error', title: 'Editable PDF not exported', message });
+      return;
+    }
+    await performEditablePdfSave(owner, useToastStore.getState().addToast, undefined, 'download-editable');
+  };
 
+  const openDocxOrder = async () => {
+    const owner = captureDocumentMutationOwner();
+    const fingerprint = useWriterV2Store.getState().currentDocumentFingerprint;
     try {
-      beginExportOperation('Exporting editable Writer PDF...');
-
-      const bytes = await exportCurrentWriterRoundTripPdf({
-        pdfBytes: sourceBytes,
-        documentFingerprint: documentKey ?? undefined,
-      });
-
-      downloadWriterBytes(
-        bytes,
-        `${baseName}.editable.pdf`,
-        'application/pdf',
-      );
-
-      completeSaveOperation('Editable Writer PDF exported.');
+      await flushWriterEditorForSave();
+      if (isDocumentMutationOwnerCurrent(owner) && useWriterV2Store.getState().currentDocumentFingerprint === fingerprint) {
+        setDocxOrderOpen(true);
+      }
     } catch (error) {
       failSaveOperation(error instanceof Error ? error.message : String(error));
     }
@@ -212,6 +222,11 @@ export const WriterV2ToolbarControls: React.FC = () => {
     }
 
     try {
+      const owner = captureDocumentMutationOwner();
+      await flushWriterEditorForSave();
+      const current = () => isDocumentMutationOwnerCurrent(owner)
+        && useWriterV2Store.getState().currentDocumentFingerprint === documentFingerprint;
+      if (!current()) throw new Error('The Writer document changed before DOCX export. Try again.');
       beginExportOperation('Exporting Writer V2 DOCX...');
 
       const result = isBlankDocument
@@ -219,6 +234,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
             title: `${baseName} Writer V2`,
           })
         : await exportPdfBackedDocx(documentFingerprint, `${baseName} Writer V2`);
+
+      if (!current()) throw new Error('The Writer document changed during DOCX export. Try again.');
 
       if (result.fatal) {
         const firstError = result.diagnostics.find(
@@ -332,32 +349,12 @@ export const WriterV2ToolbarControls: React.FC = () => {
 
     if (isPdf) {
       try {
-        // Editable round-trip PDF (Option C) remains a separate compatibility path.
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const imported = await importRoundTripPdfIntoWriterStore(bytes);
-        if (!imported) {
-          failSaveOperation(
-            'This PDF has no editable Writer layer. Open it normally to view the flattened content.',
-          );
-          return;
+        const result = await admitAndOpenPdfFile(file, 'WORKSPACE_PICKER', { recoverEditableWriter: true });
+        if (result.outcome === 'ACCEPTED') {
+          if (!useSessionStore.getState().writerRecoveryBlocked) completeSaveOperation('PDF opened.');
+        } else if (result.outcome !== 'CANCELLED') {
+          failSaveOperation(firstAdmissionErrorMessage(result) ?? 'PDF could not be opened.');
         }
-        const pageGraph = await buildPageGraphFromPdfBytes(
-          imported.originalPdfBytes,
-          imported.documentFingerprint,
-        );
-        openDocument({
-          documentKey: imported.documentFingerprint,
-          fileName: file.name,
-          bytes: imported.originalPdfBytes,
-          pageCount: pageGraph.pages.length,
-          pageGraph,
-        });
-        void recoverStoreOcrViewportsFromMatchingPdf({
-          expectedDocumentFingerprint: imported.documentFingerprint,
-          pdfBytes: imported.originalPdfBytes,
-          expectedPageCount: pageGraph.pages.length,
-        });
-        completeSaveOperation('Editable Writer project imported.');
       } catch (error) {
         failSaveOperation(error instanceof Error ? error.message : String(error));
       } finally {
@@ -566,10 +563,10 @@ export const WriterV2ToolbarControls: React.FC = () => {
       <ResponsiveBtn
         icon={TableIcon}
         label="Table"
-        disabled={!isBlankDocument}
-        active={isBlankDocument && activeWriterTool === 'tableBox'}
-        onClick={() => activateBlankPlacementTool('tableBox')}
-        title={isBlankDocument ? 'Place a table on the blank page' : 'Open or create a blank Writer document to place tables'}
+        disabled={!canPlaceTable}
+        active={activeWriterTool === 'tableBox'}
+        onClick={() => activateWriterPlacementTool('tableBox')}
+        title={isBlankDocument ? 'Place a table on the blank page' : 'Place a Writer table over the PDF; existing PDF content stays unchanged'}
       />
       <WriterBlankImageInsertButton disabled={!isBlankDocument} />
       <WriterSelectionQuickActions />
@@ -591,6 +588,14 @@ export const WriterV2ToolbarControls: React.FC = () => {
         }}
         title="Export Writer V2 authored layer as Word DOCX"
       />
+      <ResponsiveBtn
+        icon={ListChecks}
+        label="DOCX order"
+        disabled={!hasWriterSurface}
+        onClick={() => void openDocxOrder()}
+        title="Review Word reading order and manual page breaks"
+      />
+      {docxOrderOpen && <WriterDocxOrderDialog key={documentKey ?? documentMeta?.documentFingerprint} onClose={() => setDocxOrderOpen(false)} />}
       <ResponsiveBtn
         icon={FileDown}
         label="Flatten"

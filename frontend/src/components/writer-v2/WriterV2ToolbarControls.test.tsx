@@ -208,7 +208,7 @@ describe('WriterV2ToolbarControls', () => {
     expect(useEditorStore.getState().activeMode).toBe('write');
   });
 
-  it('keeps Table disabled outside blank document mode', () => {
+  it('keeps Table disabled without a blank document or an admitted editable PDF', () => {
     render(<WriterV2ToolbarControls />);
 
     expect(screen.getByRole('button', { name: /^Table$/i })).toBeDisabled();
@@ -238,7 +238,7 @@ describe('WriterV2ToolbarControls', () => {
     useSessionStore.getState().clearDocument();
     render(<WriterV2ToolbarControls />);
 
-    expect(screen.getByRole('button', { name: /docx/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^docx$/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /flatten/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /save project/i })).toBeDisabled();
   });
@@ -251,7 +251,7 @@ describe('WriterV2ToolbarControls', () => {
 
     render(<WriterV2ToolbarControls />);
 
-    expect(screen.getByRole('button', { name: /docx/i })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /^docx$/i })).not.toBeDisabled();
     expect(screen.getByRole('button', { name: /save project/i })).not.toBeDisabled();
     expect(screen.getByRole('button', { name: /flatten/i })).not.toBeDisabled();
     expect(screen.getByRole('button', { name: /^Table$/i })).not.toBeDisabled();
@@ -266,7 +266,7 @@ describe('WriterV2ToolbarControls', () => {
 
     render(<WriterV2ToolbarControls />);
 
-    fireEvent.click(screen.getByRole('button', { name: /docx/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^docx$/i }));
 
     await waitFor(() => {
       expect(exportLiveBlankWriterDocx).toHaveBeenCalledWith({

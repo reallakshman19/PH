@@ -30,6 +30,7 @@ import { resolveWorkingRevisionStore } from '@/core/revision-store/registry';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import { normalizeWriterPageAnchors } from '@/core/writer-v2/writerPageAnchor';
+import { publishPdfFlowRevision, rekeyPdfFlowWriterRevision } from '@/core/writer-v2/persistence/writerFlowRevision';
 import {
   cloneOcrPageAnchoredState,
   normalizeOcrPageAnchoredState,
@@ -574,8 +575,10 @@ export async function commitDocumentMutation(
       const selectedIds = currentWriter.selectedIds.filter((id) =>
         allowedIds.has(id)
       );
+      const revision = rekeyPdfFlowWriterRevision(currentWriter, sessionSnapshot.documentKey, nextDocumentKey, afterPageCount, writerElementsToCommit);
       useWriterV2Store.setState({
         elements: writerElementsToCommit,
+        ...revision,
         selectedIds,
         activeId:
           currentWriter.activeId && allowedIds.has(currentWriter.activeId)
@@ -586,6 +589,7 @@ export async function commitDocumentMutation(
         dirty: true,
         editingId: null,
       });
+      if (revision) publishPdfFlowRevision(nextDocumentKey);
     }
 
     commitOcrPageState(ocrForCommit);

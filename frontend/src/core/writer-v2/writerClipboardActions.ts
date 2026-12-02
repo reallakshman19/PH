@@ -261,6 +261,11 @@ function cloneClipboardElementForPaste(
       element,
     ),
     id: createWriterClipboardElementId(),
+    docxOrder: undefined,
+    docxPageBreakBefore: undefined,
+    flowToPages: undefined,
+    pdfFlowSlots: undefined,
+    pdfFlowBasis: undefined,
     rect: {
       ...element.rect,
       x:

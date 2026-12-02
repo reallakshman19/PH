@@ -1,3 +1,4 @@
+import { getWriterTableFlowGroups } from '../writerTableFlowAllocator';
 import type {
   WriterElementV2,
   WriterTableCellStyle,
@@ -39,9 +40,17 @@ export function tableDataToPortableBlock(
   }
 
   const rows: PortableTableBlock['rows'] = [];
+  const flow = element.flowToPages === true || element.pdfFlowSlots !== undefined;
+  const keep = new Set<number>();
+  if (flow) {
+    for (const group of getWriterTableFlowGroups(tableData)) {
+      for (let r = group.start; r + 1 < group.end; r++) keep.add(r);
+    }
+  }
 
   if (tableData.hasHeaderRow !== false) {
     rows.push({
+      ...(flow ? { repeatHeader: true, cantSplit: true, keepWithNext: true } : {}),
       cells: tableData.columns.map((column) => ({
         width: column.width,
         style: mergeCellStyles(
@@ -65,8 +74,9 @@ export function tableDataToPortableBlock(
     });
   }
 
-  for (const row of tableData.rows) {
+  for (const [index, row] of tableData.rows.entries()) {
     rows.push({
+      ...(flow ? { cantSplit: true, keepWithNext: keep.has(index), minHeight: row.height } : {}),
       cells: tableData.columns.flatMap((column, columnIndex) => {
         const cell = row.cells[columnIndex];
 
@@ -170,7 +180,7 @@ function createParagraph(
     alignment: cellStyle?.alignment,
     children: [
       {
-        text,
+        text: text.replace(/\r\n?/g, '\n'),
         style: {
           fontFamily: cellStyle?.fontFamily ?? element.style.fontFamily,
           fontSize: cellStyle?.fontSize ?? element.style.fontSize,

@@ -78,6 +78,9 @@ export interface WriterV2StoreState extends WriterV2State {
   setTableSelection: (selection: WriterTableSelection | null) => void;
 
   activeBlankPage: number;
+  /** Derived navigation data only; never written into the editable project. */
+  blankFlowView: { meta: WriterDocumentMetaV2; elements: WriterElementV2[]; pageCount: number } | null;
+  publishBlankFlowView: (meta: WriterDocumentMetaV2, elements: WriterElementV2[], pageCount: number) => void;
   setActiveBlankPage: (pageNumber: number) => void;
 
   toolsHubOpen: boolean;
@@ -137,6 +140,14 @@ export interface WriterV2StoreState extends WriterV2State {
   clearWriterV2: () => void;
 }
 
+export function getBlankWriterVisiblePageCount(state: WriterV2StoreState): number {
+  const { documentMeta, elements, blankFlowView } = state;
+  if (documentMeta?.mode !== 'blankDocument') return 0;
+  return blankFlowView?.meta === documentMeta && blankFlowView.elements === elements
+    ? blankFlowView.pageCount
+    : documentMeta.pageCount;
+}
+
 export const useWriterV2Store = create<WriterV2StoreState>((set, get) => ({
   ...createInitialWriterV2State(),
   activeWriterTool: 'select',
@@ -147,6 +158,7 @@ export const useWriterV2Store = create<WriterV2StoreState>((set, get) => ({
   lastPersistedAt: null,
   tableSelection: null,
   activeBlankPage: 1,
+  blankFlowView: null,
   toolsHubOpen: false,
 
   setTableSelection: (tableSelection) => {
@@ -162,16 +174,26 @@ export const useWriterV2Store = create<WriterV2StoreState>((set, get) => ({
   },
 
   setActiveBlankPage: (pageNumber) => {
-    const current = get().documentMeta;
-    const maxPages = current?.mode === 'blankDocument' ? current.pageCount : 1;
+    const maxPages = getBlankWriterVisiblePageCount(get());
     const clamped = Math.max(1, Math.min(Math.floor(pageNumber) || 1, Math.max(1, maxPages)));
     set({ activeBlankPage: clamped });
   },
 
+  publishBlankFlowView: (meta, elements, pageCount) => {
+    const state = get();
+    if (state.documentMeta !== meta || state.elements !== elements) return;
+    set({
+      blankFlowView: pageCount > meta.pageCount ? { meta, elements, pageCount } : null,
+      activeBlankPage: Math.min(state.activeBlankPage, pageCount),
+    });
+  },
+
   setActiveWriterTool: (activeWriterTool) => {
+    const session = useSessionStore.getState();
     set({
       activeWriterTool: normalizeWriterToolForRichAuthoring(activeWriterTool, {
         allowLegacyPlacement: get().documentMeta?.mode === 'blankDocument',
+        allowPdfTablePlacement: Boolean(session.workingBytes && session.pageGraph && !session.isEncryptedSource),
       }),
     });
   },
@@ -569,6 +591,7 @@ export const useWriterV2Store = create<WriterV2StoreState>((set, get) => ({
       lastPersistedAt: null,
       tableSelection: null,
       activeBlankPage: 1,
+      blankFlowView: null,
       dirty: true,
     });
 
@@ -683,6 +706,9 @@ export const useWriterV2Store = create<WriterV2StoreState>((set, get) => ({
       return;
     }
 
+    if (get().elements.some(element => element.flowToPages === true && !element.hidden)
+      && pageIndex >= current.pageCount - 1) return;
+
     const { meta, result } = duplicateWriterPage(current, get().elements, {
       pageIndex,
       now,
@@ -772,6 +798,7 @@ export const useWriterV2Store = create<WriterV2StoreState>((set, get) => ({
       lastPersistedAt: null,
       tableSelection: null,
       activeBlankPage: 1,
+      blankFlowView: null,
     });
   },
 }));

@@ -36,7 +36,7 @@ import { ThumbnailActionStrip } from '@/components/sidebar/thumbnails/ThumbnailA
 import { ThumbnailContextMenu } from '@/components/sidebar/thumbnails/ThumbnailContextMenu';
 import { ThumbnailPageOverlay } from '@/components/sidebar/thumbnails/ThumbnailPageOverlay';
 import { useThumbnailRevisionStore } from '@/core/thumbnails/thumbnailRevisionStore';
-import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { getBlankWriterVisiblePageCount, useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { acquireScheduledThumbnail } from '@/core/renderer/thumbnailRenderService';
 import { RENDER_PRIORITIES } from '@/core/renderer/renderScheduler';
 
@@ -227,6 +227,7 @@ const ThumbnailSidebar: React.FC = () => {
   })));
   const writerElements = useWriterV2Store((state) => state.elements);
   const writerDocumentMeta = useWriterV2Store((state) => state.documentMeta);
+  const blankWriterVisiblePageCount = useWriterV2Store(getBlankWriterVisiblePageCount);
   const activeBlankPage = useWriterV2Store((state) => state.activeBlankPage);
   const setActiveBlankPage = useWriterV2Store((state) => state.setActiveBlankPage);
   const addBlankWriterPage = useWriterV2Store((state) => state.addBlankWriterPage);
@@ -857,7 +858,9 @@ const ThumbnailSidebar: React.FC = () => {
 
   if (!workingBytes) {
     if (writerDocumentMeta?.mode === 'blankDocument') {
-      const blankCount = writerDocumentMeta.pageCount;
+      const manualPageCount = writerDocumentMeta.pageCount;
+      const blankCount = blankWriterVisiblePageCount;
+      const hasFlow = writerElements.some(element => element.flowToPages === true && !element.hidden);
       const { width: pageWidth, height: pageHeight, backgroundColor } = writerDocumentMeta.pageSetup;
       const aspectRatio = pageWidth > 0 && pageHeight > 0 ? pageWidth / pageHeight : 0.707;
       const thumbWidthPx = 112;
@@ -879,6 +882,8 @@ const ThumbnailSidebar: React.FC = () => {
               type="button"
               data-testid="blank-thumb-add-page-btn"
               onClick={() => addBlankWriterPage()}
+              disabled={hasFlow}
+              title={hasFlow ? 'Turn off Auto-flow before adding a manual page after the story' : undefined}
               className="text-[11px] font-medium px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors cursor-pointer"
             >
               + Page
@@ -888,6 +893,8 @@ const ThumbnailSidebar: React.FC = () => {
             {Array.from({ length: blankCount }, (_, idx) => {
               const pageNumber = idx + 1;
               const isActive = activeBlankPage === pageNumber;
+              const generated = idx >= manualPageCount;
+              const controlsDisabled = hasFlow && idx >= manualPageCount - 1;
               return (
                 <div
                   key={`blank-thumb-${idx}`}
@@ -907,6 +914,7 @@ const ThumbnailSidebar: React.FC = () => {
                       background: backgroundColor ?? '#ffffff',
                     }}
                   >
+                    {generated && <span className="absolute inset-x-2 top-3 text-[10px] text-slate-500">Auto-flow continuation</span>}
                     <ThumbnailPageOverlay
                       pageNumber={pageNumber}
                       pageWidth={pageWidth}
@@ -921,6 +929,7 @@ const ThumbnailSidebar: React.FC = () => {
                       <button
                         type="button"
                         title="Duplicate page"
+                        disabled={controlsDisabled}
                         onClick={(e) => {
                           e.stopPropagation();
                           duplicateBlankWriterPage(idx);
@@ -929,10 +938,11 @@ const ThumbnailSidebar: React.FC = () => {
                       >
                         Dup
                       </button>
-                      {blankCount > 1 && (
+                      {manualPageCount > 1 && (
                         <button
                           type="button"
                           title="Delete page"
+                          disabled={controlsDisabled}
                           onClick={(e) => {
                             e.stopPropagation();
                             deleteBlankWriterPage(idx);

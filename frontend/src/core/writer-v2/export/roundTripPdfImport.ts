@@ -1,3 +1,11 @@
+import { Unzlib } from 'fflate';
+import { inspectZipArchive } from '@/core/admission/zip/zipInventory';
+import { admitZipArchive } from '@/core/admission/zip/zipAdmission';
+import { admitDeclaredZipResources, admitZipSourceMetadata } from '@/core/admission/zip/zipDeclaredResourceAdmission';
+import { extractZipMembersBounded } from '@/core/admission/zip/zipBoundedExtraction';
+import { BoundedZipMemberSetArchiveReader, releaseBoundedZipMemberSet } from '@/core/admission/zip/zipMemberSet';
+import { WRITER_PROJECT_ZIP_RESOURCE_POLICY_V1 } from '@/core/admission/zip/zipResourcePolicy';
+import { readOriginalXref } from '@/core/pdf/incrementalPdfUpdate';
 import JSZip from 'jszip';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { warn as logWarn } from '@/core/logger/service';
@@ -9,6 +17,8 @@ import {
   type ImportPdfHubProjectResult,
   type PdfHubWriterProjectManifestV1,
 } from './projectZip';
+
+type ExtractWriterProjectOptions = { requireIntactPrefix?: boolean; signal?: AbortSignal; isCurrent?: () => boolean };
 
 type PdfLibNs = Awaited<ReturnType<typeof pdfLib>>;
 type PDFDocumentT = import('pdf-lib').PDFDocument;
@@ -30,12 +40,14 @@ export async function extractWriterProjectFromPdf(
 }
 
 /** Extract only the reserved attachment; production import then uses bounded ZIP admission. */
-export async function extractWriterProjectZipFromPdf(pdfBytes: Uint8Array): Promise<Uint8Array | null> {
+export async function extractWriterProjectZipFromPdf(
+  pdfBytes: Uint8Array, options?: ExtractWriterProjectOptions,
+): Promise<Uint8Array | null> {
   const lib = await pdfLib();
   let doc: PDFDocumentT;
   try { doc = await lib.PDFDocument.load(pdfBytes, { throwOnInvalidObject: false }); } catch { return null; }
   const zip = findEmbeddedProjectZip(doc, lib);
-  return zip ? restoreHostPrefixOriginal(zip, pdfBytes) : null;
+  return zip ? restoreHostPrefixOriginal(zip, pdfBytes, options) : null;
 }
 
 /**
@@ -51,13 +63,33 @@ export async function extractWriterProjectZipFromPdf(pdfBytes: Uint8Array): Prom
 export async function restoreHostPrefixOriginal(
   zipBytes: Uint8Array,
   hostPdfBytes: Uint8Array,
+  options?: ExtractWriterProjectOptions,
 ): Promise<Uint8Array | null> {
-  const zip = await JSZip.loadAsync(zipBytes);
-  const manifestFile = zip.file('manifest.json');
-  if (!manifestFile) return zipBytes;
+  let manifestText: string;
+  if (options?.requireIntactPrefix) {
+    // Ordinary Open must not decompress an embedded archive using a library
+    // without live bounds, even to inspect its manifest.
+    admitZipSourceMetadata(zipBytes.byteLength);
+    const inventory = inspectZipArchive(zipBytes);
+    admitZipArchive(inventory);
+    const declared = admitDeclaredZipResources(inventory, zipBytes.byteLength);
+    const extracted = await extractZipMembersBounded(zipBytes, inventory, declared, {
+      operationId: 'embedded-writer-source', generation: 0,
+      isCurrent: options.isCurrent ?? (() => true), isMounted: () => true, signal: options.signal,
+    });
+    try {
+      const reader = new BoundedZipMemberSetArchiveReader(extracted.memberSet);
+      manifestText = await reader.readText('manifest.json');
+    } finally { releaseBoundedZipMemberSet(extracted.memberSet); }
+  } else {
+    const legacyZip = await JSZip.loadAsync(zipBytes);
+    const manifestFile = legacyZip.file('manifest.json');
+    if (!manifestFile) return zipBytes;
+    manifestText = await manifestFile.async('string');
+  }
   let manifest: PdfHubWriterProjectManifestV1;
   try {
-    manifest = JSON.parse(await manifestFile.async('string')) as PdfHubWriterProjectManifestV1;
+    manifest = JSON.parse(manifestText) as PdfHubWriterProjectManifestV1;
   } catch {
     return zipBytes; // Malformed manifests are rejected by normal admission.
   }
@@ -72,16 +104,25 @@ export async function restoreHostPrefixOriginal(
     || !manifest.source?.originalPdfSha256) {
     throw new Error('Editable PDF declares an invalid original PDF prefix.');
   }
+  const zip = await JSZip.loadAsync(zipBytes);
   if (zip.file(ORIGINAL_PDF_MEMBER)) {
     throw new Error('Editable PDF stores the original PDF twice with conflicting locations.');
   }
   const original = hostPdfBytes.subarray(0, storage.byteLength);
   if (await sourcePdfSha256(original) !== manifest.source.originalPdfSha256) {
+    if (options?.requireIntactPrefix) throw new Error('The embedded Writer project no longer matches the PDF source.');
     logWarn('writer', 'Editable PDF was rewritten after export; opening it as a flattened PDF', {
       declaredByteLength: storage.byteLength,
       hostByteLength: hostPdfBytes.byteLength,
     });
     return null;
+  }
+  if (options?.requireIntactPrefix) {
+    const baseXref = readOriginalXref(original);
+    const hostXref = readOriginalXref(hostPdfBytes);
+    if (!baseXref || !hostXref || hostXref.offset < original.byteLength || hostXref.previousOffset !== baseXref.offset) {
+      throw new Error('The editable PDF has additional or unverified revisions; opening the viewable PDF preserves those changes.');
+    }
   }
   zip.file(ORIGINAL_PDF_MEMBER, original);
   return zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
@@ -137,15 +178,30 @@ function readFileSpecBytes(fileSpec: PDFDictT | undefined, lib: PdfLibNs): Uint8
     (ufObj instanceof lib.PDFRawStream ? ufObj : undefined);
   if (!stream) return null;
 
-  try {
-    return lib.decodePDFRawStream(stream).decode();
-  } catch {
-    try {
-      return stream.getContents();
-    } catch {
-      return null;
-    }
+  const content = stream.getContents();
+  const limit = WRITER_PROJECT_ZIP_RESOURCE_POLICY_V1.limits.MAX_SOURCE_ARCHIVE_BYTES;
+  const filter = stream.dict.lookup(lib.PDFName.of('Filter'));
+  if (content.byteLength > limit) throw new Error('Writer attachment exceeds the size limit.');
+  if (!filter) return content;
+  if (!(filter instanceof lib.PDFName) || filter.decodeText() !== 'FlateDecode'
+    || stream.dict.has(lib.PDFName.of('DecodeParms'))) {
+    throw new Error('The embedded Writer attachment uses an unsupported PDF stream format.');
   }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const decoder = new Unzlib(chunk => {
+    total += chunk.byteLength;
+    if (total > limit) throw new Error('Expanded Writer attachment exceeds the size limit.');
+    chunks.push(chunk);
+  });
+  for (let offset = 0; offset < content.length; offset += 4096) {
+    const end = Math.min(content.length, offset + 4096);
+    decoder.push(content.subarray(offset, end), end === content.length);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const part of chunks) { bytes.set(part, offset); offset += part.byteLength; }
+  return bytes;
 }
 
 function looksLikeZip(bytes: Uint8Array): boolean {

@@ -3,6 +3,8 @@ import type { WriterAssetRecordV2 } from '../persistence/indexedDbWriterStore';
 export interface WriterEditorSavePayload {
   editorStateJson: string;
   plainText: string;
+  /** Measured in unzoomed editor CSS pixels (one logical point per pixel). */
+  measuredContentHeight?: number;
   assets?: WriterAssetRecordV2[];
   editOwner?: import('./richEditorOwnership').RichEditorOwner;
 }

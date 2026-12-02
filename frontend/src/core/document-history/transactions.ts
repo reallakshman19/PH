@@ -9,6 +9,7 @@ import { clonePageGraph, physicalIndexForPageId } from '../pages/pageGraph';
 import { resolveWorkingRevisionStore } from '../revision-store/registry';
 import { useSessionStore } from '../session/store';
 import { useWriterV2Store } from '../writer-v2/writerV2Store';
+import { publishPdfFlowRevision, rekeyPdfFlowWriterRevision } from '../writer-v2/persistence/writerFlowRevision';
 import { normalizeWriterPageAnchors } from '../writer-v2/writerPageAnchor';
 import {
   cloneOcrPageAnchoredState,
@@ -154,8 +155,12 @@ function restoreHistoryState(
             state.pageGraph,
           );
 
+    const key = useSessionStore.getState().documentKey;
+    const flowRevision = key && state.writer.documentMode !== 'blankDocument'
+      ? rekeyPdfFlowWriterRevision(useWriterV2Store.getState(), session.documentKey, key, state.pageCount, writerElements) : null;
     useWriterV2Store.setState({
       elements: writerElements,
+      ...flowRevision,
       selectedIds: [...state.writer.selectedIds],
       activeId: state.writer.activeId,
       undoStack: [],
@@ -163,6 +168,7 @@ function restoreHistoryState(
       dirty: true,
       editingId: null,
     });
+    if (flowRevision && key) publishPdfFlowRevision(key);
   }
 
   if (state.ocr) {

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 describe('standalone Writer project source route', () => {
-  it('uses bounded staged import and keeps round-trip PDF separate', () => {
+  it('uses bounded staged import and routes round-trip PDFs through canonical admission', () => {
     const source = fs.readFileSync(
       path.resolve(process.cwd(), 'src/components/writer-v2/WriterV2ToolbarControls.tsx'),
       'utf8',
@@ -22,8 +22,10 @@ describe('standalone Writer project source route', () => {
     expect(standaloneRoute).not.toContain('importProjectIntoWriterStore');
     expect(standaloneRoute).not.toContain('hydrateWriterSession');
     expect(standaloneRoute).not.toContain('PDFDocument.load');
-    expect(route).toContain('importRoundTripPdfIntoWriterStore');
-    expect(route.indexOf('importRoundTripPdfIntoWriterStore')).toBeLessThan(
+    expect(route).toContain('admitAndOpenPdfFile');
+    expect(route).toContain('recoverEditableWriter: true');
+    expect(route).not.toContain('importRoundTripPdfIntoWriterStore');
+    expect(route.indexOf('admitAndOpenPdfFile')).toBeLessThan(
       route.indexOf('stageStandaloneWriterProject'),
     );
   });

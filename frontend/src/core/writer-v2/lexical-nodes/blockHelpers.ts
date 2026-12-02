@@ -1,3 +1,4 @@
+import { $getWriterBlockTypography, $setWriterBlockTypography } from '../editor/writerBlockTypographyState';
 import type { LexicalEditor, ElementNode, LexicalNode } from 'lexical';
 import {
   $getSelection,
@@ -60,7 +61,7 @@ export function applyBlockStyle(
     selection.getNodes().forEach(addTop);
 
     topLevels.forEach((el) => {
-      el.setStyle(mergeStyle(el.getStyle(), styles));
+      $setWriterBlockTypography(el, mergeStyle($getWriterBlockTypography(el), styles));
     });
   });
 }
@@ -76,7 +77,7 @@ export function getBlockStyleValue(
     if (!$isRangeSelection(selection)) return;
     const el = selection.anchor.getNode().getTopLevelElement();
     if (el && $isElementNode(el)) {
-      value = parseStyle(el.getStyle()).get(property) ?? '';
+      value = parseStyle($getWriterBlockTypography(el)).get(property) ?? '';
     }
   });
   return value;

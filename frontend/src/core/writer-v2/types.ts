@@ -123,6 +123,15 @@ export interface WriterPageSetupV2 {
   marginBottom: number;
   marginLeft: number;
   backgroundColor?: string;
+  /** Optional plain-text ruled header, repeated on every Blank Writer page. */
+  runningHeader?: string;
+  runningHeaderAlignment?: 'left' | 'center' | 'right';
+  runningHeaderRule?: boolean;
+  runningHeaderRuleColor?: string;
+  /** Plain editable text and optional automatic Page X of Y in one footer. */
+  runningFooter?: string;
+  runningFooterAlignment?: 'left' | 'center' | 'right';
+  footerPageNumbers?: boolean;
   pageTemplate?: WriterPageTemplateOptions;
   pageTemplates?: Record<number, WriterPageTemplateOptions>;
 }
@@ -304,6 +313,14 @@ export interface WriterTableData {
   headerCellStyle?: WriterTableCellStyle;
 }
 
+/** A user-approved box in the page's displayed, bottom-left point space. */
+export interface WriterPdfFlowSlot {
+  pageId: string;
+  pageIndex: number;
+  rect: PdfRect;
+  basis: { width: number; height: number; x: number; y: number; rotation: number; userUnit: number };
+}
+
 export interface WriterElementV2 {
   id: string;
   documentFingerprint: string;
@@ -327,9 +344,20 @@ export interface WriterElementV2 {
    */
   editorStateJson?: string;
   plainText?: string;
+  /** Derive continuation pages from this one editable blank-Writer story or table. */
+  flowToPages?: boolean;
+  /** Presence enables existing-PDF flow. Only the source owns editable text. */
+  pdfFlowSlots?: WriterPdfFlowSlot[];
+  pdfFlowBasis?: WriterPdfFlowSlot['basis'];
+
 
   tableData?: WriterTableData;
   imageAssetId?: string;
+  /** Optional caption beneath a standalone image in editable DOCX output. */
+  imageCaption?: string;
+  /** Authored order within one source page and an optional manual break in Word. */
+  docxOrder?: number;
+  docxPageBreakBefore?: boolean;
   assetIds?: string[];
   review?: WriterReviewMetadata;
 

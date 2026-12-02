@@ -13,6 +13,7 @@ import { createWriterElementFromPlacement } from '@/core/writer-v2/writerPlaceme
 import { shouldWriterOverlayCapturePlacement } from '@/core/writer-v2/writerToolPolicy';
 import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
+import { WriterPdfFlowControls, usePdfWriterFlowPreview } from './WriterPdfFlowControls';
 import { WriterElementBox } from './WriterElementBox';
 import { SelectBoxCopyLayer } from '@/components/select-box-copy/SelectBoxCopyLayer';
 
@@ -47,8 +48,16 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
   );
 
   const sessionDocumentKey = useSessionStore((state) => state.documentKey);
+  const allowPdfTablePlacement = useSessionStore(state => Boolean(state.workingBytes && state.pageGraph && !state.isEncryptedSource));
+  const canPlace = shouldWriterOverlayCapturePlacement(activeWriterTool, { allowPdfTablePlacement });
   const fileName = useSessionStore((state) => state.fileName);
 
+  const editingId = useWriterV2Store(state => state.editingId);
+  const story = allElements.find(element => element.pdfFlowSlots !== undefined && !element.hidden);
+  const candidate = allElements.find(element => element.pageIndex === pageIndex && selectedIds.includes(element.id)
+    && ['richNote', 'richTextBox', 'tableBox'].includes(element.type) && !element.hidden && !element.locked);
+  const pdfFlow = usePdfWriterFlowPreview(story, allElements);
+  const replaceSource = Boolean(pdfFlow?.flow && story && editingId !== story.id);
   const elements = React.useMemo(
     () => getVisibleWriterElements({ elements: allElements, selectedIds: [], activeId: null, undoStack: [], redoStack: [], dirty: false }, pageIndex),
     [allElements, pageIndex],
@@ -89,6 +98,7 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
         height: viewport.pdfHeight,
       },
       zIndex: maxZIndex + 1,
+      allowPdfTablePlacement,
     });
 
     if (!element) return;
@@ -126,7 +136,7 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
           return;
         }
 
-        if (shouldWriterOverlayCapturePlacement(activeWriterTool)) {
+        if (canPlace && (activeWriterTool !== 'tableBox' || activeMode === 'write')) {
           void placeWriterElement(event);
           return;
         }
@@ -145,12 +155,12 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
         // PDF text layer so native text selection continues to work.
         // Individual WriterRichElementBox children have explicit pointerEvents:'auto'
         // and remain interactive regardless of the container value.
-        pointerEvents: activeMode === 'write' && shouldWriterOverlayCapturePlacement(activeWriterTool)
+        pointerEvents: activeMode === 'write' && canPlace
           ? 'auto'
           : 'none',
         zIndex: 12,
         overflow: 'visible',
-        cursor: shouldWriterOverlayCapturePlacement(activeWriterTool) ? 'crosshair' : 'default',
+        cursor: canPlace ? 'crosshair' : 'default',
       }}
     >
       {activeMode === 'write' && pageNumber === 1 && !chipDismissed && (
@@ -199,7 +209,7 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
         pageNumber={pageNumber}
         viewport={viewport}
       />
-      {elements.map((element) => (
+      {elements.filter(element => !replaceSource || element.id !== story?.id).map((element) => (
         <WriterElementBox
           key={element.id}
           element={element}
@@ -207,6 +217,11 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
           selected={selectedIds.includes(element.id)}
         />
       ))}
+      {(story || (candidate && activeMode === 'write')) && (
+        <WriterPdfFlowControls pageNumber={pageNumber} viewport={viewport} story={story} candidate={candidate}
+          preview={pdfFlow?.flow} previewError={pdfFlow?.error} editEnabled={activeMode === 'write'}
+          controlsVisible={activeMode === 'write' && !editingId} />
+      )}
     </div>
   );
 };

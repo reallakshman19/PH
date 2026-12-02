@@ -9,32 +9,6 @@ test.describe('Option A Core Workflows E2E', () => {
     page,
   }) => {
     await stubNativeFilePickers(page);
-    await page.addInitScript(() => {
-      const target = window as unknown as {
-        __printCalls: number;
-        __printRenderedPages: number;
-      };
-      target.__printCalls = 0;
-      target.__printRenderedPages = 0;
-      const origAppend = Element.prototype.appendChild;
-      Element.prototype.appendChild = function <T extends Node>(child: T): T {
-        const res = origAppend.call(this, child);
-        if (
-          child instanceof HTMLIFrameElement
-          && child.dataset.pdfHubPrintFrame === 'true'
-          && child.contentWindow
-        ) {
-          child.contentWindow.print = () => {
-            target.__printCalls += 1;
-            target.__printRenderedPages =
-              child.contentDocument?.querySelectorAll('img.pdf-hub-print-page').length ?? 0;
-            child.contentWindow?.dispatchEvent(new Event('afterprint'));
-          };
-        }
-        return res;
-      };
-    });
-
     await page.goto('/');
     await page.getByRole('button', { name: 'Browse Files' }).waitFor({ state: 'visible' });
 
@@ -80,19 +54,18 @@ test.describe('Option A Core Workflows E2E', () => {
     await page.getByRole('button', { name: /Apply Stamp to/i }).click();
     await expect(page.getByText(/Bates Numbering Complete/i)).toBeVisible({ timeout: 10_000 });
 
-    // 3. Switch to File mode, trigger Print button, verify frame & print() call
+    // 3. The toolbar prepares a real PDF in-place and exposes an explicit download.
     await page.getByRole('tab', { name: 'File' }).click();
     await page.getByTestId('toolbar-print-btn').click();
-    await expect
-      .poll(
-        () =>
-          page.evaluate(() => ({
-            calls: (window as unknown as { __printCalls: number }).__printCalls,
-            pages: (window as unknown as { __printRenderedPages: number }).__printRenderedPages,
-          })),
-        { timeout: 15_000 },
-      )
-      .toEqual({ calls: 1, pages: 1 });
+    const printDialog = page.getByRole('dialog', { name: 'Print PDF' });
+    await expect(printDialog.getByText(/Print PDF ready/)).toBeVisible({ timeout: 15_000 });
+    const [printDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      printDialog.getByRole('button', { name: 'Download print PDF' }).click(),
+    ]);
+    const printPath = await printDownload.path();
+    expect(printPath).toBeTruthy();
+    expect((await PDFDocument.load(await readFile(printPath!))).getPageCount()).toBe(1);
 
     // 3b. While on File mode, launch Crop Margins from Command Palette and confirm auto-switch to Organize opens dialog
     await page.keyboard.press('Control+k');

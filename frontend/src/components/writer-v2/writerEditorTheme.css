@@ -9,7 +9,7 @@
 }
 
 .writer-v2-editor-paragraph {
-  margin: 0 0 4px;
+  margin: 0 0 var(--writer-paragraph-after, 4px);
 }
 
 .writer-v2-editor-italic {
@@ -113,45 +113,48 @@
 .writer-v2-editor-h1 {
   font-size: var(--writer-heading-h1-size, 1.75em);
   font-weight: 700;
-  line-height: 1.2;
-  margin: 0 0 6px 0;
+  line-height: var(--writer-heading-h1-line, 1.2);
+  margin: 0 0 var(--writer-heading-h1-after, 6px) 0;
   color: inherit;
 }
 
 .writer-v2-editor-h2 {
   font-size: var(--writer-heading-h2-size, 1.35em);
   font-weight: 700;
-  line-height: 1.25;
-  margin: 0 0 5px 0;
+  line-height: var(--writer-heading-h2-line, 1.25);
+  margin: 0 0 var(--writer-heading-h2-after, 5px) 0;
   color: inherit;
 }
 
 .writer-v2-editor-h3 {
   font-size: var(--writer-heading-h3-size, 1.1em);
   font-weight: 700;
-  line-height: 1.3;
-  margin: 0 0 4px 0;
+  line-height: var(--writer-heading-h3-line, 1.3);
+  margin: 0 0 var(--writer-heading-h3-after, 4px) 0;
   color: inherit;
 }
 
 .writer-v2-editor-h4 {
-  font-size: 1em;
+  font-size: var(--writer-heading-h4-size, 1em);
   font-weight: 600;
-  margin: 0 0 4px 0;
+  line-height: var(--writer-heading-h4-line, 1.35);
+  margin: 0 0 var(--writer-heading-h4-after, 4px) 0;
   color: inherit;
 }
 
 .writer-v2-editor-h5 {
-  font-size: 0.95em;
+  font-size: var(--writer-heading-h5-size, 0.95em);
   font-weight: 600;
-  margin: 0 0 3px 0;
+  line-height: var(--writer-heading-h5-line, 1.35);
+  margin: 0 0 var(--writer-heading-h5-after, 3px) 0;
   color: inherit;
 }
 
 .writer-v2-editor-h6 {
-  font-size: 0.875em;
+  font-size: var(--writer-heading-h6-size, 0.875em);
   font-weight: 600;
-  margin: 0 0 3px 0;
+  line-height: var(--writer-heading-h6-line, 1.35);
+  margin: 0 0 var(--writer-heading-h6-after, 3px) 0;
   color: #475569;
 }
 
@@ -244,4 +247,38 @@
 .writer-v2-editor-table-cell .writer-v2-editor-paragraph,
 .writer-v2-editor-table-cell-header .writer-v2-editor-paragraph {
   margin: 0;
+}
+
+/* Match Edit's text-node whitespace handling in the viewport preview. */
+[data-writer-v2-display-content] :is(.writer-v2-editor-paragraph, .writer-v2-editor-h1, .writer-v2-editor-h2, .writer-v2-editor-h3, .writer-v2-editor-h4, .writer-v2-editor-h5, .writer-v2-editor-h6) {
+  white-space: pre-wrap;
+  tab-size: 36px;
+  overflow-wrap: break-word;
+}
+
+[data-writer-v2-inline-editor] :is(.writer-v2-editor-paragraph, .writer-v2-editor-h1, .writer-v2-editor-h2, .writer-v2-editor-h3, .writer-v2-editor-h4, .writer-v2-editor-h5, .writer-v2-editor-h6) {
+  tab-size: 36px;
+  overflow-wrap: break-word;
+}
+
+:is(p, h1, h2, h3, h4, h5, h6)[style*="--writer-tab-stops"] .writer-v2-editor-tab {
+  display: inline-block;
+  box-sizing: border-box;
+  white-space: pre;
+  vertical-align: baseline;
+}
+.writer-v2-editor-tab[data-writer-tab-leader="dot"] {
+  border-bottom: 1px dotted currentColor;
+}
+.writer-v2-editor-tab[data-writer-tab-leader="hyphen"] {
+  border-bottom: 1px dashed currentColor;
+}
+.writer-v2-editor-tab[data-writer-tab-leader="underscore"] {
+  border-bottom: 1px solid currentColor;
+}
+.writer-v2-editor-tab[data-writer-tab-leader="middleDot"] {
+  background: radial-gradient(circle, currentColor .55px, transparent .8px) left 55% / 3px 2px repeat-x;
+}
+:is(p, h1, h2, h3, h4, h5, h6)[style*="--writer-tab-stops"]:has(.writer-v2-editor-tab) {
+  text-align: start !important;
 }

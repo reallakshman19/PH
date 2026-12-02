@@ -43,4 +43,12 @@ describe('writerToolPolicy', () => {
     expect(normalizeWriterToolForRichAuthoring('textStamp')).toBe('textStamp');
     expect(shouldWriterOverlayCapturePlacement('textStamp')).toBe(true);
   });
+  it('allows only the Table placement tool on an admitted PDF without enabling legacy tools', () => {
+    const option = { allowPdfTablePlacement: true };
+    expect(normalizeWriterToolForRichAuthoring('tableBox', option)).toBe('tableBox');
+    expect(shouldWriterOverlayCapturePlacement('tableBox', option)).toBe(true);
+    expect(normalizeWriterToolForRichAuthoring('richTextBox', option)).toBe('select');
+    expect(shouldWriterOverlayCapturePlacement('richTextBox', option)).toBe(false);
+  });
+
 });

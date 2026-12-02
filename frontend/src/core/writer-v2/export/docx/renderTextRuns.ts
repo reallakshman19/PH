@@ -2,6 +2,7 @@ import {
   ExternalHyperlink,
   ShadingType,
   TextRun,
+  Tab,
   UnderlineType,
 } from 'docx';
 import type { PortableInlineText } from './types';
@@ -64,8 +65,10 @@ function renderTextRun(text: string, child: PortableInlineText): TextRun {
   const background = cssColorToDocxHex(style.backgroundColor);
 
   return new TextRun({
-    text,
+    children: text.split(/(\t)/).filter(Boolean).map(value => value === '\t' ? new Tab() : value),
     bold: style.bold,
+    smallCaps: style.smallCaps,
+    characterSpacing: style.letterSpacing === undefined ? undefined : Math.round(style.letterSpacing * 20),
     italics: style.italic,
     strike: style.strikethrough,
     underline: style.underline

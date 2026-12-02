@@ -1,4 +1,8 @@
+import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEditor';
+import { captureWriterOutputSnapshot, isWriterOutputSnapshotCurrent } from '@/core/writer-v2/export/writerOutputSnapshot';
+import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { PdfDiskWriteError } from '@/adapters/file/PdfDiskWriteError';
 import {
   admitAndOpenPdfFile,
   firstAdmissionErrorMessage,
@@ -17,6 +21,7 @@ import { composeCommittedPdf, composeEditablePdf } from '@/core/document/commitP
 import { enqueueDocumentOperation } from '@/core/commands/documentOperationQueue';
 import {
   assertDocumentMutationOwner,
+  captureDocumentMutationOwner,
   isDocumentMutationOwnerCurrent,
   type DocumentMutationOwner,
 } from '@/core/session/mutationOwner';
@@ -24,6 +29,22 @@ import { error as logError, warn } from '@/core/logger/service';
 import type { Toast } from '@/core/toast/store';
 
 export type AddToastFn = (toast: Omit<Toast, 'id'>) => void;
+
+type EditableSaveStage = 'preflight' | 'compose' | 'writer' | 'recovery' | 'delivery';
+
+const editableSaveFailure: Record<EditableSaveStage, string> = {
+  preflight: 'Could not finish preparing the current edits. No PDF was written.',
+  compose: 'Could not build the editable PDF from the current document. No PDF was written.',
+  writer: 'Could not add the editable Writer layer. No PDF was written.',
+  recovery: 'Could not update local annotation recovery data. No PDF was written.',
+  delivery: 'Could not deliver the prepared PDF. Edits remain unsaved.',
+};
+
+const diskWriteFailure = {
+  open: 'The selected file could not be opened for writing.',
+  write: 'The prepared PDF could not be written to the selected file.',
+  close: 'The browser could not finish saving the selected file.',
+};
 
 export function isFileHandleAccessError(err: unknown): boolean {
   if (!(err instanceof DOMException)) {
@@ -42,6 +63,7 @@ export async function openPdfFromPicker(addToast: AddToastFn): Promise<void> {
     const { result, cancelledByPasswordPrompt } = await openWithPasswordRetry(
       (password) => admitAndOpenPdfFile(picked.file, 'TOOLBAR_PICKER', {
         saveHandle: picked.handle ?? null,
+        recoverEditableWriter: true,
         ...(password !== undefined ? { password } : {}),
       }),
       picked.file.name,
@@ -83,28 +105,64 @@ async function loadCustomBookmarksForSave(
   }
 }
 
-export async function buildCurrentFlattenedPdf() {
+export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }> {
+  const owner = captureDocumentMutationOwner();
+  await flushWriterEditorForSave();
+  assertDocumentMutationOwner(owner);
   const session = useSessionStore.getState();
-  const workingBytes = session.workingBytes;
-  if (!workingBytes) {
-    throw new Error('No working PDF is loaded');
+  const writerState = useWriterV2Store.getState();
+  const blank = writerState.documentMeta?.mode === 'blankDocument';
+  const writer = blank || writerState.elements.length || writerState.assetRecords.length
+    ? captureWriterOutputSnapshot('verified-save') : null;
+  if (blank && writer) {
+    const { exportCurrentWriterPdf } = await import('@/core/writer-v2/export/exportCurrentWriterPdf');
+    return { bytes: await exportCurrentWriterPdf({ snapshot: writer }) };
   }
-  const nativeDeletionAuthorization = await getVerifiedNativeAuthorization();
-  const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
+
+  const workingBytes = session.workingBytes;
+  if (!workingBytes) throw new Error('No working PDF is loaded');
+  if (session.writerRecoveryBlocked) {
+    throw new Error('The embedded Writer layer could not be restored. PDF export is blocked to avoid omitting it.');
+  }
+  const annotations = useAnnotationStore.getState();
+  const legacyElements = useCalloutStore.getState().elements;
   const acroFormState = useAcroFormStore.getState();
   const formFieldValues =
     acroFormState.documentKey === session.documentKey && acroFormState.dirtyFieldNames.length > 0
       ? acroFormState.getChangedFieldValues()
       : undefined;
-  return composeCommittedPdf({
+  const assertCurrent = () => {
+    assertDocumentMutationOwner(owner);
+    if ((writer && !isWriterOutputSnapshotCurrent(writer))
+      || useWriterV2Store.getState().elements !== writerState.elements
+      || useAnnotationStore.getState().annotations !== annotations.annotations
+      || useAnnotationStore.getState().nativeDeletionTombstones !== annotations.nativeDeletionTombstones
+      || useCalloutStore.getState().elements !== legacyElements
+      || useAcroFormStore.getState().values !== acroFormState.values) {
+      throw new Error('The document changed during export. Start the export again.');
+    }
+  };
+  const nativeDeletionAuthorization = await getVerifiedNativeAuthorization();
+  const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
+  assertCurrent();
+  const base = await composeCommittedPdf({
     baseBytes: workingBytes,
-    annotations: useAnnotationStore.getState().annotations,
-    writerElements: useCalloutStore.getState().elements,
+    annotations: annotations.annotations,
+    writerElements: legacyElements,
     replaceManagedAnnotations: true,
     nativeDeletionAuthorization,
     ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
     ...(formFieldValues ? { formFieldValues, flattenFormFields: true } : {}),
   });
+  assertCurrent();
+  if (!writer || !writer.elements.some(element => !element.hidden)) return { bytes: base.bytes };
+  if (base.pageCount !== session.pageCount) {
+    throw new Error('PDF export changed the page count before drawing the Writer layer.');
+  }
+  const { exportCurrentWriterPdf } = await import('@/core/writer-v2/export/exportCurrentWriterPdf');
+  const bytes = await exportCurrentWriterPdf({ snapshot: writer, pdfBytes: base.bytes });
+  assertCurrent();
+  return { bytes };
 }
 
 export async function performEditablePdfSave(
@@ -117,8 +175,14 @@ export async function performEditablePdfSave(
     return false;
   }
   const sessionActions = useSessionStore.getState();
+  let stage: EditableSaveStage = 'preflight';
 
   try {
+    if (owner.session.writerRecoveryBlocked) {
+      throw new Error('Cannot safely save: the embedded Writer layer could not be restored. Keep the original PDF and recover its Writer project first.');
+    }
+    await flushWriterEditorForSave();
+    assertDocumentMutationOwner(owner);
     sessionActions.beginSaveOperation(delivery === 'download-editable'
       ? 'Preparing an editable PDF copy…' : 'Saving editable annotations and document content…');
     return await enqueueDocumentOperation(async () => {
@@ -127,16 +191,43 @@ export async function performEditablePdfSave(
       if (!session.workingBytes || !session.documentKey || !session.fileName) {
         throw new Error('No working PDF is loaded');
       }
-      const nativeDeletionAuthorization = await getVerifiedNativeAuthorization();
-      const currentAnnotations = useAnnotationStore.getState().annotations;
+      const assertSaveTargetCurrent = () => {
+        if (delivery === 'save' && !confirmedTarget && useSessionStore.getState().saveHandle !== owner.session.saveHandle) {
+          throw new Error('Cannot safely save: the destination changed while Save was pending. Click Save again.');
+        }
+      };
+      assertSaveTargetCurrent();
+      const writerState = useWriterV2Store.getState();
+      const writer = writerState.elements.length || writerState.assetRecords.length ? captureWriterOutputSnapshot('verified-save') : null;
+      if (writer && (writer.blank || writer.fingerprint !== session.documentKey)) {
+        throw new Error('Cannot safely save: Writer content belongs to a different document.');
+      }
+      const annotationState = useAnnotationStore.getState();
+      const currentAnnotations = annotationState.annotations;
       const currentWriterElements = useCalloutStore.getState().elements;
-      const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
       const acroFormState = useAcroFormStore.getState();
       const formFieldValues =
         acroFormState.documentKey === session.documentKey && acroFormState.dirtyFieldNames.length > 0
           ? acroFormState.getChangedFieldValues()
           : undefined;
-      const { bytes } = await composeEditablePdf({
+      const stillCurrent = () =>
+        isDocumentMutationOwnerCurrent(owner)
+        && useAnnotationStore.getState().annotations === currentAnnotations
+        && useAnnotationStore.getState().nativeDeletionTombstones === annotationState.nativeDeletionTombstones
+        && useCalloutStore.getState().elements === currentWriterElements
+        && useAcroFormStore.getState().values === acroFormState.values
+        && useWriterV2Store.getState().elements === writerState.elements
+        && useWriterV2Store.getState().assetRecords === writerState.assetRecords
+        && !useWriterV2Store.getState().editingId
+        && (!writer || isWriterOutputSnapshotCurrent(writer));
+      const assertSnapshotCurrent = () => {
+        if (!stillCurrent()) throw new Error('Cannot safely save: the document changed during Save. Retry to include the latest edits.');
+      };
+      const nativeDeletionAuthorization = await getVerifiedNativeAuthorization();
+      const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
+      assertSnapshotCurrent();
+      stage = 'compose';
+      const composed = await composeEditablePdf({
         baseBytes: session.workingBytes,
         annotations: currentAnnotations,
         writerElements: currentWriterElements,
@@ -145,12 +236,37 @@ export async function performEditablePdfSave(
         ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
         ...(formFieldValues ? { formFieldValues } : {}),
       });
-      assertDocumentMutationOwner(owner);
-      const latestAnnotationState = useAnnotationStore.getState();
-      await saveAnnotations(session.documentKey, latestAnnotationState.annotations, {
-        nativeDeletionTombstones: latestAnnotationState.nativeDeletionTombstones,
+      let bytes = composed.bytes;
+      if (writer) {
+        stage = 'writer';
+        assertSnapshotCurrent();
+        if (composed.pageCount !== session.pageCount) throw new Error('Cannot safely save: the native PDF page count changed.');
+        const { exportRoundTripWriterPdf } = await import('@/core/writer-v2/export/roundTripPdfExport');
+        const key = composed.documentKey;
+        try {
+          bytes = (await exportRoundTripWriterPdf({
+            pdfBytes: bytes,
+            requireIncremental: true,
+            documentFingerprint: key,
+            documentMeta: writer.documentMeta ? { ...writer.documentMeta, documentFingerprint: key } : null,
+            elements: writer.elements.map(element => ({ ...element, documentFingerprint: key })),
+            assets: writer.assets.map(asset => ({ ...asset, documentFingerprint: key })),
+          })).bytes;
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          throw new Error(`Cannot safely save Writer content: ${detail}`, { cause: error });
+        }
+        if (bytes.byteLength > FileAdapter.MAX_PDF_SIZE_BYTES) {
+          throw new Error('Cannot safely save: the editable PDF would exceed the PDF reopening size limit. Save the Writer project separately.');
+        }
+      }
+      assertSnapshotCurrent();
+      stage = 'recovery';
+      await saveAnnotations(session.documentKey, currentAnnotations, {
+        nativeDeletionTombstones: annotationState.nativeDeletionTombstones,
       });
-      assertDocumentMutationOwner(owner);
+      assertSnapshotCurrent();
+      stage = 'delivery';
       let nextHandle: FileSystemFileHandle | null = null;
       let outputName = session.fileName;
       if (delivery === 'download-editable') {
@@ -158,13 +274,22 @@ export async function performEditablePdfSave(
         FileAdapter.downloadBytes(bytes, outputName);
       } else {
         try {
-          try {
-            nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, confirmedTarget ?? session.saveHandle);
-          } catch (error) {
-            if (confirmedTarget || !session.saveHandle || !isFileHandleAccessError(error)) throw error;
-            warn('session', 'Existing save handle became invalid, retrying with Save As flow', { error: String(error) });
-            assertDocumentMutationOwner(owner);
-            nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, null);
+          const savedFingerprint = await FileAdapter.hashBytes(bytes);
+          assertSnapshotCurrent();
+          assertSaveTargetCurrent();
+          if (session.saveHandle && (!confirmedTarget || confirmedTarget === session.saveHandle)) {
+            nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, session.saveHandle, {
+              expectedFingerprint: session.saveFileFingerprint,
+              assertSnapshotCurrent: () => {
+                assertSnapshotCurrent();
+                assertSaveTargetCurrent();
+              },
+            });
+          } else {
+            nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, confirmedTarget ?? null);
+          }
+          if (nextHandle && isDocumentMutationOwnerCurrent(owner)) {
+            sessionActions.setSaveHandle(nextHandle, savedFingerprint);
           }
         } catch (err) {
           if (!isDocumentMutationOwnerCurrent(owner)) return false;
@@ -190,11 +315,7 @@ export async function performEditablePdfSave(
         addToast({ type: 'info', title: 'Download Started — Save Not Confirmed', message });
         return false;
       }
-      sessionActions.setSaveHandle(nextHandle);
-      const unchanged = useAnnotationStore.getState().annotations === currentAnnotations
-        && useAnnotationStore.getState().nativeDeletionTombstones === nativeDeletionAuthorization.tombstones
-        && useCalloutStore.getState().elements === currentWriterElements
-        && (acroFormState.documentKey !== session.documentKey || useAcroFormStore.getState().values === acroFormState.values);
+      const unchanged = stillCurrent();
       if (unchanged) {
         useSessionStore.setState({ isDirty: false, isDocumentDirty: false, isReviewDirty: false, isSessionDirty: false });
         if (useAcroFormStore.getState().documentKey === session.documentKey) {
@@ -210,15 +331,21 @@ export async function performEditablePdfSave(
   } catch (err) {
     if (!isDocumentMutationOwnerCurrent(owner)) return false;
     const message = err instanceof Error ? err.message : String(err);
-    logError('session', 'Failed to save PDF', { error: message, fileName: owner.session.fileName });
-    sessionActions.failSaveOperation(message);
-    sessionActions.recordSaveExportAction({ type: 'SAVE_WORKING_DOCUMENT' }, 'failure', message);
+    const detail = err instanceof PdfDiskWriteError
+      ? `${diskWriteFailure[err.stage]} Edits remain unsaved. Check the destination or use Download editable copy.`
+      : message.startsWith('Cannot safely ') || message.startsWith('Cannot render native') || message.startsWith('Cannot fit the annotation text')
+        ? message
+        : editableSaveFailure[stage];
+    logError('session', 'Failed to save PDF', {
+      stage, ...(err instanceof PdfDiskWriteError ? { diskStage: err.stage } : {}),
+      error: message, fileName: owner.session.fileName,
+    });
+    sessionActions.failSaveOperation(detail);
+    sessionActions.recordSaveExportAction({ type: 'SAVE_WORKING_DOCUMENT' }, 'failure', detail);
     addToast({
       type: 'error',
       title: delivery === 'download-editable' ? 'Editable Download Failed' : 'Save Failed',
-      message: message.startsWith('Cannot safely ') || message.startsWith('Cannot render native') || message.startsWith('Cannot fit the annotation text')
-        ? message
-        : 'Failed to save the document. Please try again.',
+      message: detail,
     });
     return false;
   }

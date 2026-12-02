@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { degrees, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import * as pdfLib from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist';
 import { exportRoundTripWriterPdf } from './roundTripPdfExport';
 import { extractWriterProjectFromPdf, extractWriterProjectZipFromPdf } from './roundTripPdfImport';
-import { readOriginalXref } from '@/core/pdf/incrementalPdfUpdate';
+import { captureIncrementalPdfBaseline, readOriginalXref, serializeIncrementalPdfUpdate } from '@/core/pdf/incrementalPdfUpdate';
 import type { WriterElementV2 } from '../types';
 
 const PAYLOAD_BYTES = 600_000;
@@ -117,4 +118,25 @@ describe.each([
 
     expect(await extractWriterProjectZipFromPdf(tampered)).toBeNull();
   });
+});
+
+it('uses the latest source revision even when a normal PDF comment follows EOF', async () => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage([612, 792]).drawText('Source page marker', { x: 70, y: 685 });
+  pdf.addPage([612, 792]);
+  const first = await pdf.save({ useObjectStreams: false });
+  const doc = await PDFDocument.load(first);
+  const baseline = captureIncrementalPdfBaseline(doc, pdfLib, first)!;
+  doc.getPage(0).drawText('Earlier revision text', { x: 70, y: 645 });
+  doc.getPage(0).setRotation(degrees(90));
+  const second = (await serializeIncrementalPdfUpdate(doc, pdfLib, baseline)).bytes;
+  const input = new Uint8Array([...second, ...new TextEncoder().encode('% ordinary trailing comment\n')]);
+  expect(readOriginalXref(input)?.offset).toBe(readOriginalXref(second)?.offset);
+  const saved = await exportRoundTripWriterPdf({
+    pdfBytes: input, elements: [element(1, 'Writer on second page')], documentFingerprint: 'fp-incremental',
+    requireIncremental: true,
+  });
+  expect(await pdfJsPageText(saved.bytes, 1)).toContain('Earlier revision text');
+  expect((await PDFDocument.load(saved.bytes)).getPage(0).getRotation().angle).toBe(90);
+  expect(await extractWriterProjectZipFromPdf(saved.bytes, { requireIntactPrefix: true })).not.toBeNull();
 });

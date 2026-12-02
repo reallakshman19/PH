@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
     workingBytes: new Uint8Array([1, 2, 3]),
     fileName: 'signed.pdf',
     saveHandle: null as FileSystemFileHandle | null,
+    saveFileFingerprint: null as string | null,
     isDirty: true,
     documentKey: 'sha256:opened',
   },
@@ -57,6 +58,7 @@ vi.mock('@/adapters/file/FileAdapter', () => ({
   FileAdapter: {
     pickPdfFileSources: vi.fn(),
     savePdfBytes: mocks.savePdfBytes,
+    hashBytes: async () => 'sha256:output',
     downloadBytes: mocks.downloadBytes,
   },
 }));
@@ -114,6 +116,7 @@ vi.mock('@/core/toast/store', () => ({
 }));
 
 import { ToolbarFile } from './ToolbarFile';
+import { PdfDiskWriteError } from '@/adapters/file/PdfDiskWriteError';
 
 describe('ToolbarFile signed PDF Save preflight', () => {
   beforeEach(() => {
@@ -121,6 +124,7 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     mocks.session.workingBytes = new Uint8Array([1, 2, 3]);
     mocks.session.fileName = 'signed.pdf';
     mocks.session.saveHandle = null;
+    mocks.session.saveFileFingerprint = null;
     mocks.sessionGeneration = 1;
     mocks.annotations = [];
     mocks.hydratedDocumentKey = 'sha256:opened';
@@ -276,19 +280,57 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     expect(mocks.clearWriterElementsAfterCommit).not.toHaveBeenCalled();
   });
 
-  it('does not mark edits made during an asynchronous save as saved', async () => {
-    mocks.savePdfBytes.mockResolvedValue({} as FileSystemFileHandle);
+  it('stops before writing when an edit arrives during PDF composition, then saves it on retry', async () => {
+    const handle = {} as FileSystemFileHandle;
+    mocks.savePdfBytes.mockResolvedValue(handle);
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0, evidence: [] });
-    let finish: ((result: unknown) => void) | undefined;
-    mocks.composeEditablePdf.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const composed = { bytes: new Uint8Array([9, 9, 9]), pageCount: 1, documentKey: 'sha256:saved' };
+    let finishComposition!: (result: typeof composed) => void;
+    const composing = new Promise<typeof composed>((resolve) => { finishComposition = resolve; });
+    mocks.composeEditablePdf.mockReturnValueOnce(composing);
     render(<ToolbarFile />);
+
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(finish).toBeDefined());
-    mocks.annotations = [{ id: 'newer-edit' }];
-    finish!({ bytes: new Uint8Array([9, 9, 9]), pageCount: 1, documentKey: 'sha256:saved' });
+    await waitFor(() => expect(mocks.composeEditablePdf).toHaveBeenCalledTimes(1));
+    mocks.annotations = [{ id: 'edit-before-write', data: {} }];
+    await act(async () => { finishComposition(composed); });
+
+    const retry = 'Cannot safely save: the document changed during Save. Retry to include the latest edits.';
+    expect(mocks.failSaveOperation).toHaveBeenCalledWith(retry);
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Save Failed', message: retry }));
+    expect(mocks.saveAnnotations).not.toHaveBeenCalled();
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.setSessionState).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mocks.completeSaveOperation).toHaveBeenCalledWith('Saved signed.pdf'));
+    expect(mocks.composeEditablePdf).toHaveBeenLastCalledWith(expect.objectContaining({ annotations: mocks.annotations }));
+    expect(mocks.savePdfBytes).toHaveBeenCalledTimes(1);
+    expect(mocks.setSaveHandle).toHaveBeenCalledExactlyOnceWith(handle, 'sha256:output');
+  });
+
+  it('finishes a write already started without marking a newer edit as saved', async () => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0, evidence: [] });
+    const savedAnnotations = [{ id: 'snapshot-annotation', data: {} }];
+    mocks.annotations = savedAnnotations;
+    const handle = {} as FileSystemFileHandle;
+    let finishWrite!: (result: FileSystemFileHandle) => void;
+    const writing = new Promise<FileSystemFileHandle>((resolve) => { finishWrite = resolve; });
+    mocks.savePdfBytes.mockReturnValueOnce(writing);
+    render(<ToolbarFile />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mocks.savePdfBytes).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(mocks.completeSaveOperation).toHaveBeenCalledWith(expect.stringContaining('newer changes remain unsaved')));
-    expect(mocks.saveAnnotations).toHaveBeenCalledWith('sha256:opened', mocks.annotations, {
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    mocks.annotations = [...savedAnnotations, { id: 'edit-during-write', data: {} }];
+    await act(async () => { finishWrite(handle); });
+
+    expect(mocks.completeSaveOperation).toHaveBeenCalledWith('Saved signed.pdf; newer changes remain unsaved');
+    expect(mocks.failSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.saveAnnotations).toHaveBeenCalledTimes(1);
+    expect(mocks.saveAnnotations).toHaveBeenCalledWith('sha256:opened', savedAnnotations, {
       nativeDeletionTombstones: mocks.nativeDeletionTombstones,
     });
     expect(mocks.setSessionState).not.toHaveBeenCalled();
@@ -337,6 +379,66 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
   });
 
+  it('requests write access during the Save click, then saves through the guarded opened handle', async () => {
+    let grant!: (value: PermissionState) => void;
+    const requestPermission = vi.fn(() => new Promise<PermissionState>(resolve => { grant = resolve; }));
+    const handle = { requestPermission } as unknown as FileSystemFileHandle;
+    mocks.session.saveHandle = handle;
+    mocks.session.saveFileFingerprint = 'sha256:opened';
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    mocks.savePdfBytes.mockResolvedValue(handle);
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(requestPermission).toHaveBeenCalledExactlyOnceWith({ mode: 'readwrite' });
+    expect(mocks.inspectPdfSignatureRisk).not.toHaveBeenCalled();
+    expect(mocks.composeEditablePdf).not.toHaveBeenCalled();
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+    await act(async () => grant('granted'));
+    await waitFor(() => expect(mocks.completeSaveOperation).toHaveBeenCalledWith('Saved signed.pdf'));
+    expect(mocks.savePdfBytes).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), 'signed.pdf', handle, {
+      expectedFingerprint: 'sha256:opened', assertSnapshotCurrent: expect.any(Function),
+    });
+  });
+
+  it.each(['denied', 'prompt', 'AbortError', 'SecurityError'] as const)('keeps edits without writing or downloading when write access returns %s', async (outcome) => {
+    const requestPermission = vi.fn();
+    if (outcome === 'denied' || outcome === 'prompt') requestPermission.mockResolvedValue(outcome);
+    else requestPermission.mockRejectedValue(new DOMException('No write access', outcome));
+    mocks.session.saveHandle = { requestPermission } as unknown as FileSystemFileHandle;
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Save Not Completed', message: expect.stringContaining('Your edits are still open.'),
+    })));
+    expect(mocks.composeEditablePdf).not.toHaveBeenCalled();
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+    expect(mocks.setSessionState).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Download editable copy' }));
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), 'signed-editable.pdf'));
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not transfer a permission grant to a different file handle', async () => {
+    let grant!: (value: PermissionState) => void;
+    const requestPermission = vi.fn(() => new Promise<PermissionState>(resolve => { grant = resolve; }));
+    mocks.session.saveHandle = { requestPermission } as unknown as FileSystemFileHandle;
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    mocks.session.saveHandle = {} as FileSystemFileHandle;
+    await act(async () => grant('granted'));
+
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Save Failed', message: expect.stringContaining('destination changed'),
+    })));
+    expect(mocks.composeEditablePdf).not.toHaveBeenCalled();
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+  });
+
   it('treats picker cancellation as a no-op on the file, not a download or a failed save', async () => {
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
     mocks.savePdfBytes.mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'));
@@ -345,6 +447,39 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Save Cancelled' })));
     expect(mocks.failSaveOperation).not.toHaveBeenCalled();
     expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+  });
+
+  it('does not mistake a failed disk close for picker cancellation', async () => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    mocks.savePdfBytes.mockRejectedValueOnce(new PdfDiskWriteError('close', new DOMException('failed to finish', 'AbortError')));
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith({
+      type: 'error', title: 'Save Failed',
+      message: 'The browser could not finish saving the selected file. Edits remain unsaved. Check the destination or use Download editable copy.',
+    }));
+    expect(mocks.failSaveOperation).toHaveBeenCalledTimes(1);
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.setSessionState).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+  });
+
+  it.each(['composition', 'recovery journal'] as const)('reports a %s failure without attempting a file write', async (stage) => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    const error = new Error('raw processing error not suitable for user');
+    if (stage === 'composition') mocks.composeEditablePdf.mockRejectedValueOnce(error);
+    else mocks.saveAnnotations.mockRejectedValueOnce(error);
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    const message = stage === 'composition'
+      ? 'Could not build the editable PDF from the current document. No PDF was written.'
+      : 'Could not update local annotation recovery data. No PDF was written.';
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith({ type: 'error', title: 'Save Failed', message }));
+    expect(mocks.failSaveOperation).toHaveBeenCalledExactlyOnceWith(message);
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
     expect(mocks.downloadBytes).not.toHaveBeenCalled();
   });
 
@@ -391,34 +526,25 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     expect(mocks.failSaveOperation).not.toHaveBeenCalled();
   });
 
-  it('does not re-prompt when the confirmed Save falls back to Save As', async () => {
+  it('does not fall back to an unguarded Save As when a bound target cannot be written', async () => {
     const staleHandle = {} as FileSystemFileHandle;
     mocks.session.saveHandle = staleHandle;
-    mocks.savePdfBytes
-      .mockRejectedValueOnce(new DOMException('stale handle', 'NotReadableError'))
-      .mockResolvedValueOnce(null);
+    mocks.session.saveFileFingerprint = 'sha256:opened';
+    mocks.savePdfBytes.mockRejectedValueOnce(new DOMException('stale handle', 'NotReadableError'));
 
     render(<ToolbarFile />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save Anyway' }));
 
-    await waitFor(() => {
-      expect(mocks.savePdfBytes).toHaveBeenCalledTimes(2);
-    });
-
+    await waitFor(() => expect(mocks.failSaveOperation).toHaveBeenCalledWith(expect.stringContaining('Download editable copy')));
     expect(mocks.inspectPdfSignatureRisk).toHaveBeenCalledTimes(1);
-    expect(mocks.savePdfBytes).toHaveBeenNthCalledWith(
-      1,
-      expect.any(Uint8Array),
-      'signed.pdf',
-      staleHandle,
+    expect(mocks.savePdfBytes).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Uint8Array), 'signed.pdf', staleHandle,
+      { expectedFingerprint: 'sha256:opened', assertSnapshotCurrent: expect.any(Function) },
     );
-    expect(mocks.savePdfBytes).toHaveBeenNthCalledWith(
-      2,
-      expect.any(Uint8Array),
-      'signed.pdf',
-      null,
-    );
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.setSaveHandle).not.toHaveBeenCalled();
   });
 });

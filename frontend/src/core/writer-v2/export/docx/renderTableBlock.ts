@@ -1,5 +1,6 @@
 import {
   BorderStyle,
+  HeightRule,
   Paragraph,
   ShadingType,
   Table,
@@ -19,6 +20,7 @@ import type {
   PortableTableBorder,
   PortableTableCellStyle,
 } from './types';
+import { renderParagraphBlock } from './renderParagraphBlock';
 import { renderPortableBlockChildren } from './renderPortableBlockChildren';
 import {
   cssColorToDocxHex,
@@ -36,6 +38,9 @@ export function renderTableBlock(block: PortableTableBlock): Table {
     },
     rows: block.rows.map((row) =>
       new TableRow({
+        tableHeader: row.repeatHeader,
+        cantSplit: row.cantSplit,
+        height: Number.isFinite(row.minHeight) && row.minHeight! > 0 ? { value: ptToTwip(row.minHeight!), rule: HeightRule.ATLEAST } : undefined,
         children: row.cells.map((cell) =>
           new TableCell({
             columnSpan: cell.colSpan,
@@ -56,7 +61,7 @@ export function renderTableBlock(block: PortableTableBlock): Table {
               : undefined,
             margins: toDocxCellMargins(cell.style),
             borders: toDocxCellBorders(cell.style),
-            children: cellChildrenToDocxParagraphs(cell.children),
+            children: cellChildrenToDocxParagraphs(cell.children, row.keepWithNext),
           }),
         ),
       }),
@@ -66,7 +71,11 @@ export function renderTableBlock(block: PortableTableBlock): Table {
 
 function cellChildrenToDocxParagraphs(
   blocks: PortableExportBlock[],
+  keepWithNext?: boolean,
 ): Paragraph[] {
+  if (keepWithNext && blocks.every(block => block.type === 'paragraph')) {
+    return blocks.length ? blocks.map(block => renderParagraphBlock(block, true)) : [new Paragraph({ keepNext: true })];
+  }
   const rendered = renderPortableBlockChildren(blocks).filter(
     (child): child is Paragraph => child instanceof Paragraph,
   );
