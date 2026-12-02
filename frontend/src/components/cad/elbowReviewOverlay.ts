@@ -28,5 +28,12 @@ export function drawElbowReview(ctx:CanvasRenderingContext2D,d:ReturnType<typeof
     ctx.strokeStyle=i===0?'#1563ce':'#b45309';ctx.lineWidth=2/scale;
     ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
   }
+  if(f?.projected){
+    ctx.setLineDash([4/scale,3/scale]);ctx.lineWidth=2/scale;ctx.strokeStyle='#c026d3';
+    for(const rim of f.projected.rims){
+      const [first,...rest]=rim.trace;
+      ctx.beginPath();ctx.moveTo(first.x,first.y);for(const q of rest)ctx.lineTo(q.x,q.y);ctx.stroke();
+    }
+  }
   ctx.restore();
 }
