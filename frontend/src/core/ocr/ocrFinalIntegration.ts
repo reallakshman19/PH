@@ -19,6 +19,7 @@ import type {
 import {
   createOcrExecutionPlan,
   OcrBatchTimeoutError,
+  resolveOcrBatchTimeoutMs,
   type OcrExecutionPolicy,
 } from './ocrExecutionPolicy';
 import {
@@ -41,10 +42,13 @@ import {
 import type { OcrWorkerClient } from './workers/ocrWorkerClient';
 import type { OcrRasterWorkerClient } from './workers/ocrRasterWorkerClient';
 import type { OcrJobRunnerSnapshot } from './ocrJobRunner';
+import { recoverOcrAnswerGrid } from './tables/ocrAnswerGridRecovery';
+import { inspectOcrRuledTable } from './tables/ocrRuledTableClient';
 
 export interface OcrBatchBoundaryMeasurement {
   batchIndex: number;
   pageIndexes: number[];
+  timeoutMs: number;
   liveRasterPages: number;
   liveRasterBytes: number;
   cleanedBeforeNextBatch: boolean;
@@ -121,6 +125,7 @@ export interface OcrFinalIntegrationDiagnostic {
     | 'OCR_FINAL_EXECUTION_PLAN_FAILED'
     | 'OCR_FINAL_BATCH_PLAN_READY'
     | 'OCR_FINAL_BATCH_RUN_STARTED'
+    | 'OCR_FINAL_BATCH_TIMEOUT_BUDGET'
     | 'OCR_FINAL_BATCH_RUN_COMPLETED'
     | 'OCR_FINAL_RESULT_MERGED'
     | 'OCR_FINAL_NO_RESULTS'
@@ -323,7 +328,6 @@ export async function runFinalOcrIntegrationJob(
     message: 'OCR batch execution started.',
   });
 
-  const workerTimeoutMs = Math.max(input.policy.timeoutMs + 15_000, input.policy.timeoutMs * 2);
   const ownsWorkerClient = !input.workerClient;
   const ownsRasterClient = !input.rasterWorkerClient;
 
@@ -339,6 +343,14 @@ export async function runFinalOcrIntegrationJob(
     },
     onRecycleWorker: input.onRecycleWorker,
     runTask: async (task, schedulerSignal) => {
+      const timeoutMs = resolveOcrBatchTimeoutMs(input.policy, task.pageIndexes.length);
+      const deadline = Date.now() + timeoutMs;
+      const workerTimeoutMs = Math.max(timeoutMs + 15_000, timeoutMs * 2);
+      emitDiagnostic({
+        level: 'info',
+        code: 'OCR_FINAL_BATCH_TIMEOUT_BUDGET',
+        message: `OCR batch ${task.index + 1} allows ${timeoutMs / 1000} seconds for ${task.pageIndexes.length} page(s).`,
+      });
       const batchAbort = new AbortController();
       let timedOut = false;
 
@@ -355,12 +367,16 @@ export async function runFinalOcrIntegrationJob(
       const timeoutId = setTimeout(() => {
         timedOut = true;
         batchAbort.abort();
-      }, input.policy.timeoutMs);
+      }, timeoutMs);
 
       let pageInputs: OcrEnginePageInput[] = [];
+      let blankPageIndexes = new Set<number>();
+      const batchPageIndexes = new Set(task.pageIndexes);
+      const reportedPages = new Map<number, OcrPageResult>();
       const measurement: OcrBatchBoundaryMeasurement = {
         batchIndex: task.index,
         pageIndexes: [...task.pageIndexes],
+        timeoutMs,
         liveRasterPages: 0,
         liveRasterBytes: 0,
         cleanedBeforeNextBatch: false,
@@ -369,14 +385,14 @@ export async function runFinalOcrIntegrationJob(
       const createStopError = () =>
         schedulerSignal.aborted || input.signal?.aborted
           ? new OcrBatchSchedulerCancelledError()
-          : new OcrBatchTimeoutError(input.policy.timeoutMs, task.pageIndexes);
+          : new OcrBatchTimeoutError(timeoutMs, task.pageIndexes);
 
       const throwIfBatchStopped = () => {
         if (schedulerSignal.aborted || input.signal?.aborted) {
           throw new OcrBatchSchedulerCancelledError();
         }
         if (timedOut || batchAbort.signal.aborted) {
-          throw new OcrBatchTimeoutError(input.policy.timeoutMs, task.pageIndexes);
+          throw new OcrBatchTimeoutError(timeoutMs, task.pageIndexes);
         }
       };
 
@@ -399,7 +415,7 @@ export async function runFinalOcrIntegrationJob(
             workerTimeoutMs,
             signal: batchAbort.signal,
             onRasterProgress: (progress) => {
-              if (!schedulerSignal.aborted) {
+              if (!batchAbort.signal.aborted) {
                 emitDiagnostic({
                   level: 'info',
                   code: 'OCR_FINAL_BATCH_PLAN_READY',
@@ -414,7 +430,7 @@ export async function runFinalOcrIntegrationJob(
 
         pageInputs = resolvedInputs.pageInputs;
         throwIfBatchStopped();
-        const blankPageIndexes = new Set(
+        blankPageIndexes = new Set(
           pageInputs.filter((p) => p.isBlank).map((p) => p.pageIndex),
         );
 
@@ -462,12 +478,13 @@ export async function runFinalOcrIntegrationJob(
               }
               const settledBeforeBatch =
                 coverage.counts.completed + coverage.counts.blank;
+              for (const page of attachPageIdsToPages(snapshot.partialResult.pages, input.pageIdsByIndex)) {
+                const pageIndex = page.pageIndex ?? page.pageNumber - 1;
+                if (batchPageIndexes.has(pageIndex)) reportedPages.set(pageIndex, page);
+              }
               const liveMergedPages = mergeOcrPageResultsByIdentity({
                 existingPages: cumulativePages,
-                incomingPages: attachPageIdsToPages(
-                  snapshot.partialResult.pages,
-                  input.pageIdsByIndex,
-                ),
+                incomingPages: [...reportedPages.values()],
               });
               const totalRequested = coverage.counts.requested || executionPlan.allowedPageIndexes.length;
               const currentCompleted = Math.min(
@@ -504,6 +521,23 @@ export async function runFinalOcrIntegrationJob(
 
         throwIfBatchStopped();
 
+        const anchoredBatchPages = attachPageIdsToPages(batchDocResult.pages, input.pageIdsByIndex);
+        for (const page of anchoredBatchPages) {
+          const pageIndex = page.pageIndex ?? page.pageNumber - 1;
+          if (batchPageIndexes.has(pageIndex)) reportedPages.set(pageIndex, page);
+        }
+        if (input.engineId === 'tesseract-js') {
+          const rasters = new Map(pageInputs.map((page) => [page.pageIndex, page]));
+          for (const [index, page] of anchoredBatchPages.entries()) {
+            if (deadline - Date.now() <= 2_000) break;
+            const pageIndex = page.pageIndex ?? page.pageNumber - 1;
+            const reviewed = await inspectOcrRuledTable(page, rasters.get(pageIndex), batchAbort.signal);
+            anchoredBatchPages[index] = reviewed;
+            if (batchPageIndexes.has(pageIndex)) reportedPages.set(pageIndex, reviewed);
+          }
+          throwIfBatchStopped();
+        }
+
         // Release batch raster buffers cleanly BEFORE merging/checkpointing/advancing
         releasePageInputRasters(pageInputs);
         telemetry.currentLiveRasterPages = 0;
@@ -512,10 +546,21 @@ export async function runFinalOcrIntegrationJob(
         telemetry.batchesMeasured.push(measurement);
 
         // Step 3: Result merge & coverage update
-        const anchoredBatchPages = attachPageIdsToPages(
-          batchDocResult.pages,
-          input.pageIdsByIndex,
-        );
+        if (input.pdfBytes && input.engineId === 'tesseract-js') {
+          for (const [index, page] of anchoredBatchPages.entries()) {
+            const recovered = await recoverOcrAnswerGrid({
+              page,
+              pdfBytes: input.pdfBytes,
+              maxCanvasPixels: input.policy.maxCanvasPixels,
+              budgetMs: Math.min(18_000, deadline - Date.now() - 1_000),
+              signal: batchAbort.signal,
+            });
+            anchoredBatchPages[index] = recovered;
+            const pageIndex = recovered.pageIndex ?? recovered.pageNumber - 1;
+            if (batchPageIndexes.has(pageIndex)) reportedPages.set(pageIndex, recovered);
+          }
+          throwIfBatchStopped();
+        }
         const batchOutcomeEntries: OcrPageCoverageEntry[] = task.pageIndexes.map((pageIndex) => {
           const page = anchoredBatchPages.find(
             (p) => (p.pageIndex ?? (p.pageNumber - 1)) === pageIndex,
@@ -591,78 +636,42 @@ export async function runFinalOcrIntegrationJob(
 
         return cleanBatchDoc;
       } catch (error) {
+        batchAbort.abort();
         releasePageInputRasters(pageInputs);
         telemetry.currentLiveRasterPages = 0;
         telemetry.currentLiveRasterBytes = 0;
         measurement.cleanedBeforeNextBatch = true;
         telemetry.batchesMeasured.push(measurement);
 
-        if (schedulerSignal.aborted || input.signal?.aborted) {
-          const cancelEntries: OcrPageCoverageEntry[] = task.pageIndexes.map((pageIndex) =>
-            classifyOcrPageCoverageOutcome({
-              pageIndex,
-              pageId: resolvePageIdForIndex(input.pageIdsByIndex, pageIndex),
-              cancelled: true,
-              previousAttempts: coverage.outcomes.find((o) => o.pageIndex === pageIndex)?.attempts,
-            }),
-          );
-          coverage = applyOutcomesToOcrDocumentCoverage(coverage, cancelEntries, {
-            terminal: false,
-          });
-          throw new OcrBatchSchedulerCancelledError();
-        }
+        const cancelled = Boolean(schedulerSignal.aborted || input.signal?.aborted);
+        let batchError = error;
+        if (cancelled) batchError = new OcrBatchSchedulerCancelledError();
+        else if (timedOut) batchError = new OcrBatchTimeoutError(timeoutMs, task.pageIndexes);
+        const errorMessage = batchError instanceof Error ? batchError.message : 'OCR batch failed.';
 
-        if (timedOut) {
-          const timeoutErr = new OcrBatchTimeoutError(input.policy.timeoutMs, task.pageIndexes);
-          const timeoutEntries: OcrPageCoverageEntry[] = task.pageIndexes.map((pageIndex) =>
-            classifyOcrPageCoverageOutcome({
-              pageIndex,
-              pageId: resolvePageIdForIndex(input.pageIdsByIndex, pageIndex),
-              timedOut: true,
-              failedMessage: timeoutErr.message,
-              previousAttempts: coverage.outcomes.find((o) => o.pageIndex === pageIndex)?.attempts,
-            }),
-          );
-          cumulativeDiagnostics.push({
-            level: 'error',
-            code: 'OCR_BATCH_TIMED_OUT',
-            message: timeoutErr.message,
-            pageIndex: task.pageIndexes[0],
-          });
-          coverage = applyOutcomesToOcrDocumentCoverage(coverage, timeoutEntries, {
-            terminal: false,
-          });
-          input.onIncrementalResult?.(
-            buildMergedDocument({
-              documentFingerprint: input.documentFingerprint,
-              engineId: input.engineId,
-              profileId: input.requestedProfileId,
-              pages: cumulativePages,
-              diagnostics: cumulativeDiagnostics,
-              coverage,
-            }),
-          );
-          throw timeoutErr;
-        }
-
-        const errorMessage =
-          error instanceof Error ? error.message : 'OCR batch failed.';
-        const failedEntries: OcrPageCoverageEntry[] = task.pageIndexes.map((pageIndex) =>
-          classifyOcrPageCoverageOutcome({
+        const outcomes = task.pageIndexes.map((pageIndex) => {
+          const page = reportedPages.get(pageIndex);
+          return classifyOcrPageCoverageOutcome({
             pageIndex,
             pageId: resolvePageIdForIndex(input.pageIdsByIndex, pageIndex),
-            failedMessage: errorMessage,
             previousAttempts: coverage.outcomes.find((o) => o.pageIndex === pageIndex)?.attempts,
-          }),
-        );
+            ...(page
+              ? { page, knownBlank: blankPageIndexes.has(pageIndex) }
+              : { cancelled, timedOut, failedMessage: cancelled ? undefined : errorMessage }),
+          });
+        });
+        cumulativePages = mergeOcrPageResultsByIdentity({
+          existingPages: cumulativePages,
+          incomingPages: [...reportedPages.values()],
+        });
+        coverage = applyOutcomesToOcrDocumentCoverage(coverage, outcomes, { terminal: false });
+        if (cancelled) throw batchError;
+
         cumulativeDiagnostics.push({
           level: 'error',
-          code: 'OCR_ENGINE_FAILED',
+          code: timedOut ? 'OCR_BATCH_TIMED_OUT' : 'OCR_ENGINE_FAILED',
           message: errorMessage,
           pageIndex: task.pageIndexes[0],
-        });
-        coverage = applyOutcomesToOcrDocumentCoverage(coverage, failedEntries, {
-          terminal: false,
         });
         input.onIncrementalResult?.(
           buildMergedDocument({
@@ -674,7 +683,7 @@ export async function runFinalOcrIntegrationJob(
             coverage,
           }),
         );
-        throw error;
+        throw batchError;
       } finally {
         clearTimeout(timeoutId);
         schedulerSignal.removeEventListener('abort', onSchedulerAbort);

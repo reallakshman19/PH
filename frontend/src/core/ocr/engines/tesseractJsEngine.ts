@@ -27,13 +27,13 @@ import {
   determinePrimaryPsm,
   selectBestRecognitionPass,
   shouldTriggerMultiPass,
+  TESSERACT_PSM,
 } from './tesseractPsmStrategy';
 import {
   applyEngineeringDictionaryToTesseractData,
 } from './engineeringDictionary';
-import {
-  detectOcrTables,
-} from '../tables/ocrTableDetector';
+import { structureRecognizedOcrPage } from '../layout/ocrRecognizedStructure';
+import { prepareOcrDeskew } from '../preprocessing/ocrDeskewClient';
 import { OCR_ASSET_DIRECTORY, OCR_LANGUAGE_CODES, OCR_WORKER_FILE } from './ocrAssetLayout';
 
 const STARTUP_TIMEOUT_MS = 30_000;
@@ -121,6 +121,70 @@ export interface TesseractBbox {
   y1?: number;
 }
 
+interface TesseractRectangle {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function recognitionConfidencePercent(words: readonly TesseractTextNode[]): number {
+  return averageConfidence(words.map((word) => normalizeTesseractConfidence(word.confidence))) * 100;
+}
+
+function weakTextBlock(data: TesseractRecognizeData, page: OcrEnginePageInput) {
+  if (!page.rasterWidth || !page.rasterHeight) return undefined;
+  let best: { index: number; rectangle: TesseractRectangle; words: TesseractTextNode[]; confidence: number; score: number } | undefined;
+  for (const [index, block] of (data.blocks ?? []).entries()) {
+    const { x0, y0, x1, y1 } = block.bbox ?? {};
+    if (x0 === undefined || y0 === undefined || x1 === undefined || y1 === undefined) continue;
+    if (![x0, y0, x1, y1].every(Number.isFinite)) continue;
+    const left = Math.max(0, Math.floor(x0));
+    const top = Math.max(0, Math.floor(y0));
+    const width = Math.min(page.rasterWidth, Math.ceil(x1)) - left;
+    const height = Math.min(page.rasterHeight, Math.ceil(y1)) - top;
+    if (width < 20 || height < 10 || width * height > page.rasterWidth * page.rasterHeight * 0.15) continue;
+    const words = collectTesseractWords({ blocks: [block] });
+    if (words.length < 4) continue;
+    const confidence = recognitionConfidencePercent(words);
+    if (confidence >= 60) continue;
+    const score = (60 - confidence) * words.length;
+    if (!best || score > best.score) best = { index, rectangle: { left, top, width, height }, words, confidence, score };
+  }
+  return best;
+}
+
+function replaceWeakTextBlock(
+  primary: TesseractRecognizeData,
+  fallback: TesseractRecognizeData,
+  selected: NonNullable<ReturnType<typeof weakTextBlock>>,
+): TesseractRecognizeData {
+  const fallbackWords = collectTesseractWords(fallback);
+  if (!fallback.blocks?.length || fallbackWords.length < Math.ceil(selected.words.length * 0.75)
+    || fallbackWords.length > selected.words.length * 2) return primary;
+  const { left, top, width, height } = selected.rectangle;
+  const outsideRegion = fallbackWords.some(({ bbox }) => {
+    if (!bbox || bbox.x0 === undefined || bbox.x1 === undefined || bbox.y0 === undefined || bbox.y1 === undefined) return true;
+    const x = (bbox.x0 + bbox.x1) / 2;
+    const y = (bbox.y0 + bbox.y1) / 2;
+    return !(x >= left && x < left + width && y >= top && y < top + height);
+  });
+  if (outsideRegion) return primary;
+  const confidence = recognitionConfidencePercent(fallbackWords);
+  if (confidence <= selected.confidence) return primary;
+  const best = selectBestRecognitionPass(
+    { wordsCount: selected.words.length, averageConfidence: selected.confidence },
+    { wordsCount: fallbackWords.length, averageConfidence: confidence },
+  );
+  if (best !== 'B') return primary;
+
+  const blocks = [...(primary.blocks ?? [])];
+  blocks.splice(selected.index, 1, ...fallback.blocks);
+  const text = blocks.map((block) => block.text ?? collectTesseractLines({ blocks: [block] })
+    .map((line) => line.text).filter(Boolean).join('\n')).join('\n\n');
+  return { ...primary, words: undefined, lines: undefined, paragraphs: undefined, blocks, text };
+}
+
 export function createTesseractJsEngine(
   options: TesseractJsEngineOptions = {},
 ): OcrEngine {
@@ -160,14 +224,17 @@ export function createTesseractJsEngine(
       }
 
       try {
-        for (const page of input.pages) {
-          throwIfAborted(input.abortSignal, `OCR page ${page.pageIndex + 1}`);
+        for (const sourcePage of input.pages) {
+          throwIfAborted(input.abortSignal, `OCR page ${sourcePage.pageIndex + 1}`);
           if (pooledStartupError) {
             pages.push(createFailedTesseractPageResult({
-              page, language, message: getTesseractErrorMessage(pooledStartupError),
+              page: sourcePage, language, message: getTesseractErrorMessage(pooledStartupError),
             }));
             continue;
           }
+          const page = input.profile.deskew
+            ? await prepareOcrDeskew(sourcePage, input.abortSignal)
+            : sourcePage;
           const imageSource = await raceWithAbort(
             imageSourceFactory(page),
             input.abortSignal,
@@ -198,6 +265,7 @@ export function createTesseractJsEngine(
                 page,
                 language,
                 detectTables: input.profile.detectTables,
+                minTableRows: input.profile.id === 'clean-scan' ? 3 : undefined,
               }),
             );
           } catch (error) {
@@ -242,20 +310,32 @@ export function tesseractDataToOcrPageResult(input: {
   page: OcrEnginePageInput;
   language: string;
   detectTables?: boolean;
+  minTableRows?: number;
 }): OcrPageResult {
   const wordNodes = collectTesseractWords(input.data);
   const lineNodes = collectTesseractLines(input.data);
   const blockNodes = collectTesseractBlocks(input.data);
+  const sourceLineByWord = indexTesseractParents(lineNodes, (line) => line.words ?? []);
+  const sourceBlockByLine = indexTesseractParents(blockNodes, (block) =>
+    collectTesseractLines({ blocks: [block] }));
+  const sourceBlockByWord = indexTesseractParents(blockNodes, (block) =>
+    collectTesseractWords({ blocks: [block] }));
+  const blockIndexesByLine = lineNodes.map((line) =>
+    resolveTesseractParent(line, blockNodes, sourceBlockByLine));
 
-  const words = wordNodes.map((node, index) =>
-    tesseractNodeToOcrWord({
+  const words = wordNodes.map((node, index) => {
+    const lineIndex = resolveTesseractParent(node, lineNodes, sourceLineByWord);
+    const blockIndex = sourceBlockByWord.get(node)
+      ?? (lineIndex === undefined ? undefined : blockIndexesByLine[lineIndex])
+      ?? resolveTesseractParent(node, blockNodes, sourceBlockByWord);
+    return tesseractNodeToOcrWord({
       node,
       index,
       page: input.page,
-      lineId: inferParentLineId(node, lineNodes, input.page.pageIndex),
-      blockId: inferParentBlockId(node, blockNodes, input.page.pageIndex),
-    }),
-  );
+      lineId: tesseractParentId('line', input.page.pageIndex, lineIndex),
+      blockId: tesseractParentId('block', input.page.pageIndex, blockIndex),
+    });
+  });
 
   const lines = lineNodes.length > 0
     ? lineNodes.map((node, index) =>
@@ -264,6 +344,7 @@ export function tesseractDataToOcrPageResult(input: {
           index,
           page: input.page,
           words,
+          blockId: tesseractParentId('block', input.page.pageIndex, blockIndexesByLine[index]),
         }),
       )
     : synthesizeLinesFromWords({
@@ -289,44 +370,14 @@ export function tesseractDataToOcrPageResult(input: {
         fallbackConfidence: normalizeTesseractConfidence(input.data.confidence),
       });
 
-  const shouldDetectTables = input.detectTables ?? true;
-  const detectedTables = shouldDetectTables
-    ? detectOcrTables({
-        words,
-        lines,
-        pageWidth: input.page.width,
-        pageHeight: input.page.height,
-        pageIndex: input.page.pageIndex,
-      })
-    : [];
-
-  const filteredBlocks = detectedTables.length > 0
-    ? rawBlocks.filter((block) => {
-        if (!block.bbox) return true;
-        const b = block.bbox;
-        return !detectedTables.some((table) => {
-          if (!table.bbox) return false;
-          const t = table.bbox;
-          const overlapX = Math.max(
-            0,
-            Math.min(b.x + b.width, t.x + t.width) - Math.max(b.x, t.x),
-          );
-          const overlapY = Math.max(
-            0,
-            Math.min(b.y + b.height, t.y + t.height) - Math.max(b.y, t.y),
-          );
-          const overlapArea = overlapX * overlapY;
-          const blockArea = Math.max(1, b.width * b.height);
-          return overlapArea / blockArea >= 0.75;
-        });
-      })
-    : rawBlocks;
-
-  const blocks: OcrAnyBlock[] = [
-    ...(input.page.region ? filteredBlocks.filter((block) => block.text?.trim()) : filteredBlocks),
-    ...detectedTables,
-  ];
   const viewportTransform = cloneOcrAffineTransform(input.page.viewportTransform);
+  const blocks = structureRecognizedOcrPage({
+    pageIndex: input.page.pageIndex, width: input.page.width, height: input.page.height,
+    words, lines,
+    blocks: input.page.region ? rawBlocks.filter((block) => block.text?.trim()) : rawBlocks,
+    detectTables: input.detectTables ?? true, minTableRows: input.minTableRows,
+    viewportTransform: input.page.pixelToPdfTransform ? viewportTransform : undefined,
+  });
 
   return {
     pageIndex: input.page.pageIndex,
@@ -471,25 +522,29 @@ export function createDefaultTesseractRecognizer(input: {
 
         // Check if multi-pass fallback should run
         const words = collectTesseractWords(data);
-        const avgConf = averageConfidence(words.map((w) => w.confidence ?? 0));
+        const avgConf = recognitionConfidencePercent(words);
 
         const isMultiPassActive = multiPass ?? (
           isRegionCrop
           || profileId === 'engineering-drawing'
           || profileId === 'low-quality-scan'
         );
+        const selected = isMultiPassActive && !isRegionCrop && !userPreferredPsm && profileId !== 'engineering-drawing'
+          ? weakTextBlock(data, page)
+          : undefined;
 
         if (
           isMultiPassActive
-          && shouldTriggerMultiPass({
+          && (selected || shouldTriggerMultiPass({
             wordsCount: words.length,
             averageConfidence: avgConf,
             primaryPsm,
             multiPassEnabled: true,
-          })
+          }))
         ) {
           try {
-            const fallbackPsm = determineFallbackPsm(primaryPsm, isRegionCrop);
+            const fallbackPsm = selected ? TESSERACT_PSM.SINGLE_BLOCK
+              : userPreferredPsm ?? determineFallbackPsm(primaryPsm, isRegionCrop);
             if (worker.setParameters) {
               await raceWithAbort(
                 worker.setParameters({
@@ -502,23 +557,27 @@ export function createDefaultTesseractRecognizer(input: {
               );
             }
             const fallbackResult = await raceWithAbort<{ data: TesseractRecognizeData }>(
-              worker.recognize(image, {}, { blocks: true }),
+              worker.recognize(image, selected ? { rectangle: selected.rectangle } : {}, { blocks: true }),
               signal,
               'run Tesseract fallback recognition',
               () => { void terminateOnce(); },
             );
 
             const fallbackData = fallbackResult.data;
-            const fallbackWords = collectTesseractWords(fallbackData);
-            const fallbackAvgConf = averageConfidence(fallbackWords.map((w) => w.confidence ?? 0));
+            if (selected) {
+              data = replaceWeakTextBlock(data, fallbackData, selected);
+            } else {
+              const fallbackWords = collectTesseractWords(fallbackData);
+              const fallbackAvgConf = recognitionConfidencePercent(fallbackWords);
 
-            const best = selectBestRecognitionPass(
-              { wordsCount: words.length, averageConfidence: avgConf, text: data.text },
-              { wordsCount: fallbackWords.length, averageConfidence: fallbackAvgConf, text: fallbackData.text },
-            );
+              const best = selectBestRecognitionPass(
+                { wordsCount: words.length, averageConfidence: avgConf, text: data.text },
+                { wordsCount: fallbackWords.length, averageConfidence: fallbackAvgConf, text: fallbackData.text },
+              );
 
-            if (best === 'B') {
-              data = fallbackData;
+              if (best === 'B') {
+                data = fallbackData;
+              }
             }
           } catch (fallbackError) {
             if (isOperationCancelledError(fallbackError)) throw fallbackError;
@@ -528,8 +587,7 @@ export function createDefaultTesseractRecognizer(input: {
           }
         }
 
-        // Apply domain engineering lexicon if enabled (default true unless explicitly 'none')
-        if (domainLexicon !== 'none') {
+        if (domainLexicon === 'engineering' || (domainLexicon === undefined && profileId === 'engineering-drawing')) {
           data = applyEngineeringDictionaryToTesseractData(data);
         }
 
@@ -727,23 +785,19 @@ function tesseractNodeToOcrLine(input: {
   index: number;
   page: OcrEnginePageInput;
   words: OcrWord[];
+  blockId?: string;
 }): OcrLine {
   const id = `tess-line-${input.page.pageIndex}-${input.index + 1}`;
   const text = sanitizeOcrText(input.node.text ?? '');
+  const lineWords = input.words.filter((word) => word.lineId === id);
   const bbox = tesseractBboxToPdfRect(
     input.node.bbox,
     input.page,
     unionRectsOrFallback(
-      input.words
-        .filter((word) => word.text && text.includes(word.text))
-        .map((word) => word.bbox),
+      lineWords.map((word) => word.bbox),
       createFallbackLineRect(input.index, input.page),
     ),
   );
-
-  const wordIds = input.words
-    .filter((word) => rectsIntersect(word.bbox, bbox))
-    .map((word) => word.id);
 
   return {
     id,
@@ -751,7 +805,8 @@ function tesseractNodeToOcrLine(input: {
     text,
     confidence: normalizeTesseractConfidence(input.node.confidence),
     bbox,
-    wordIds,
+    wordIds: lineWords.map((word) => word.id),
+    blockId: input.blockId,
   };
 }
 
@@ -764,11 +819,13 @@ function tesseractNodeToOcrBlock(input: {
 }): OcrAnyBlock {
   const id = `tess-block-${input.page.pageIndex}-${input.index + 1}`;
   const text = sanitizeOcrText(input.node.text ?? '');
+  const blockLines = input.lines.filter((line) => line.blockId === id);
+  const blockWords = input.words.filter((word) => word.blockId === id);
   const bbox = tesseractBboxToPdfRect(
     input.node.bbox,
     input.page,
     unionRectsOrFallback(
-      input.lines.map((line) => line.bbox),
+      [...blockLines.map((line) => line.bbox), ...blockWords.map((word) => word.bbox)],
       {
         x: 0,
         y: 0,
@@ -786,12 +843,8 @@ function tesseractNodeToOcrBlock(input: {
     rect: bbox,
     text,
     confidence: normalizeTesseractConfidence(input.node.confidence),
-    lineIds: input.lines
-      .filter((line) => rectsIntersect(line.bbox, bbox))
-      .map((line) => line.id),
-    wordIds: input.words
-      .filter((word) => rectsIntersect(word.bbox, bbox))
-      .map((word) => word.id),
+    lineIds: blockLines.map((line) => line.id),
+    wordIds: blockWords.map((word) => word.id),
   };
 }
 
@@ -837,6 +890,7 @@ function synthesizeLinesFromWords(input: {
       confidence: averageConfidence(ordered.map((word) => word.confidence)),
       bbox,
       wordIds: ordered.map((word) => word.id),
+      blockId: ordered.find((word) => word.blockId)?.blockId,
     };
   });
 }
@@ -945,32 +999,69 @@ export function tesseractBboxToPdfRect(
   };
 }
 
-function inferParentLineId(
-  node: TesseractTextNode,
-  lines: TesseractTextNode[],
-  pageIndex: number,
-): string | undefined {
-  const index = lines.findIndex((line) =>
-    line.text && node.text && line.text.includes(node.text),
-  );
-
-  return index >= 0
-    ? `tess-line-${pageIndex}-${index + 1}`
-    : undefined;
+function indexTesseractParents(
+  parents: TesseractTextNode[],
+  childrenOf: (parent: TesseractTextNode) => TesseractTextNode[],
+): Map<TesseractTextNode, number> {
+  const owners = new Map<TesseractTextNode, number>();
+  for (const [index, parent] of parents.entries()) {
+    for (const child of childrenOf(parent)) {
+      if (!owners.has(child)) owners.set(child, index);
+    }
+  }
+  return owners;
 }
 
-function inferParentBlockId(
+function resolveTesseractParent(
   node: TesseractTextNode,
-  blocks: TesseractTextNode[],
-  pageIndex: number,
-): string | undefined {
-  const index = blocks.findIndex((block) =>
-    block.text && node.text && block.text.includes(node.text),
-  );
+  parents: TesseractTextNode[],
+  sourceOwners: ReadonlyMap<TesseractTextNode, number>,
+): number | undefined {
+  const sourceOwner = sourceOwners.get(node);
+  if (sourceOwner !== undefined) return sourceOwner;
 
-  return index >= 0
-    ? `tess-block-${pageIndex}-${index + 1}`
-    : undefined;
+  const child = node.bbox;
+  if (completeTesseractBox(child)) {
+    let hasParentGeometry = false;
+    let bestIndex: number | undefined;
+    let bestOverlap = 0;
+    let bestDistance = Infinity;
+    for (const [index, { bbox }] of parents.entries()) {
+      if (!completeTesseractBox(bbox)) continue;
+      hasParentGeometry = true;
+      const width = Math.min(child.x1, bbox.x1) - Math.max(child.x0, bbox.x0);
+      const height = Math.min(child.y1, bbox.y1) - Math.max(child.y0, bbox.y0);
+      if (width <= 0 || height <= 0) continue;
+      const overlap = width * height;
+      const distance = (child.x0 + child.x1 - bbox.x0 - bbox.x1) ** 2
+        + (child.y0 + child.y1 - bbox.y0 - bbox.y1) ** 2;
+      if (overlap < bestOverlap || (overlap === bestOverlap && distance >= bestDistance)) continue;
+      bestOverlap = overlap;
+      bestDistance = distance;
+      bestIndex = index;
+    }
+    if (hasParentGeometry) return bestIndex;
+  }
+
+  const text = node.text;
+  if (!text) return undefined;
+  let match: number | undefined;
+  for (const [index, parent] of parents.entries()) {
+    if (!parent.text?.includes(text)) continue;
+    if (match !== undefined) return undefined;
+    match = index;
+  }
+  return match;
+}
+
+function completeTesseractBox(box: TesseractBbox | undefined): box is Required<TesseractBbox> {
+  return box?.x0 !== undefined && box.y0 !== undefined && box.x1 !== undefined && box.y1 !== undefined
+    && [box.x0, box.y0, box.x1, box.y1].every(Number.isFinite)
+    && box.x1 > box.x0 && box.y1 > box.y0;
+}
+
+function tesseractParentId(kind: 'line' | 'block', pageIndex: number, index?: number): string | undefined {
+  return index === undefined ? undefined : `tess-${kind}-${pageIndex}-${index + 1}`;
 }
 
 function createFailedTesseractPageResult(input: {
@@ -1072,21 +1163,6 @@ function unionRectsOrFallback(
     width: Math.max(0, maxX - minX),
     height: Math.max(0, maxY - minY),
   };
-}
-
-function rectsIntersect(
-  a: PdfRect,
-  b: PdfRect,
-): boolean {
-  const ax2 = a.x + a.width;
-  const ay2 = a.y + a.height;
-  const bx2 = b.x + b.width;
-  const by2 = b.y + b.height;
-
-  return a.x < bx2
-    && ax2 > b.x
-    && a.y < by2
-    && ay2 > b.y;
 }
 
 function averageConfidence(

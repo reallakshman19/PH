@@ -202,6 +202,12 @@ describe('WP-05 OCR async run owner and cancellation', () => {
     expect(useOcrStore.getState().result?.coverage?.terminalState).toBe('partial');
     expect(useOcrStore.getState().result?.coverage?.counts.cancelled).toBe(1);
     expect(hook.result.current.coverageSummary.downloadMode).toBe('partial');
+    act(() => hook.result.current.setExecutionPolicy({
+      ...hook.result.current.executionPolicy,
+      rasterScale: 4,
+      timeoutMs: 120_000,
+      timeoutPerAdditionalPageMs: 30_000,
+    }));
 
     vi.mocked(runFinalOcrIntegrationJob).mockResolvedValueOnce({
       id: 'retry-job',
@@ -256,6 +262,11 @@ describe('WP-05 OCR async run owner and cancellation', () => {
     const retryCall = vi.mocked(runFinalOcrIntegrationJob).mock.calls[1]?.[0];
     expect(retryCall?.requestedPageIndexes).toEqual([1]);
     expect(retryCall?.engineId).toBe('mock');
+    expect(retryCall?.policy).toMatchObject({
+      rasterScale: firstCall?.policy.rasterScale,
+      timeoutMs: 120_000,
+      timeoutPerAdditionalPageMs: 30_000,
+    });
     expect(hook.result.current.coverageSummary.downloadMode).toBe('complete');
     hook.unmount();
   });

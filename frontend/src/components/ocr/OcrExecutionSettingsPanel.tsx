@@ -8,6 +8,8 @@ import {
   createOcrExecutionPolicy,
   formatBytes,
   OCR_EXECUTION_PRESETS,
+  OCR_MAX_BATCH_TIMEOUT_MS,
+  OCR_MIN_BATCH_TIMEOUT_MS,
   type OcrExecutionPolicy,
   type OcrExecutionScalePreset,
 } from '@/core/ocr/ocrExecutionPolicy';
@@ -189,15 +191,33 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
           />
 
           <NumberField
-            label="Per-batch timeout ms"
-            value={policy.timeoutMs}
-            min={5_000}
-            max={600_000}
-            step={5_000}
+            key={`first-page-${policy.preset}`}
+            label="First page (seconds)"
+            value={policy.timeoutMs / 1000}
+            min={OCR_MIN_BATCH_TIMEOUT_MS / 1000}
+            max={OCR_MAX_BATCH_TIMEOUT_MS / 1000}
+            step={1}
+            validateWholeNumber
             disabled={running}
             testId="ocr-execution-timeout"
-            onChange={(value) => updatePolicy({ timeoutMs: value })}
+            onChange={(value) => updatePolicy({ timeoutMs: value * 1000 })}
           />
+          <NumberField
+            key={`additional-page-${policy.preset}`}
+            label="Each additional page (seconds)"
+            value={(policy.timeoutPerAdditionalPageMs ?? 0) / 1000}
+            min={0}
+            max={OCR_MAX_BATCH_TIMEOUT_MS / 1000}
+            step={1}
+            validateWholeNumber
+            disabled={running}
+            testId="ocr-execution-timeout-per-page"
+            onChange={(value) => updatePolicy({ timeoutPerAdditionalPageMs: value * 1000 })}
+          />
+          <p className="col-span-full text-[11px] text-slate-500 dark:text-slate-400">
+            The deadline uses the number of pages in each batch, up to {OCR_MAX_BATCH_TIMEOUT_MS / 1000} seconds.
+            Set additional time to zero for a fixed deadline.
+          </p>
         </div>
 
         <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
@@ -270,6 +290,7 @@ function NumberField({
   min,
   max,
   step,
+  validateWholeNumber = false,
   disabled,
   testId,
   onChange,
@@ -279,10 +300,13 @@ function NumberField({
   min: number;
   max: number;
   step: number | 'any';
+  validateWholeNumber?: boolean;
   disabled?: boolean;
   testId: string;
   onChange: (value: number) => void;
 }) {
+  const [invalidDraft, setInvalidDraft] = React.useState<string | null>(null);
+  const errorId = `${testId}-error`;
   return (
     <label className="text-xs text-slate-600 dark:text-slate-300">
       {label}
@@ -292,13 +316,23 @@ function NumberField({
         min={min}
         max={max}
         step={step}
-        value={value}
+        value={invalidDraft ?? value}
         disabled={disabled}
+        aria-invalid={invalidDraft !== null || undefined}
+        aria-describedby={invalidDraft !== null ? errorId : undefined}
         data-testid={testId}
-        onChange={(event) =>
-          onChange(Number(event.currentTarget.value))
-        }
+        onChange={(event) => {
+          const draft = event.currentTarget.value;
+          const next = Number(draft);
+          if (validateWholeNumber && (!draft || !Number.isInteger(next) || next < min || next > max)) {
+            setInvalidDraft(draft);
+            return;
+          }
+          setInvalidDraft(null);
+          onChange(next);
+        }}
       />
+      {invalidDraft !== null && <span id={errorId} role="alert">Enter a whole number from {min} to {max}.</span>}
     </label>
   );
 }

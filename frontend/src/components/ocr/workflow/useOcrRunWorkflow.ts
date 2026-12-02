@@ -386,6 +386,10 @@ export function useOcrRunWorkflow({
         signal: controller.signal,
         onDiagnostic: (diagnostic) => {
           if (!isCurrentRun(run)) return;
+          if (diagnostic.code === 'OCR_FINAL_BATCH_TIMEOUT_BUDGET') {
+            setExecutionDiagnostics((current) => [...current, diagnostic.message]);
+            return;
+          }
           setPipelineMessages((current) => [
             ...current.slice(-8),
             diagnostic.message,
@@ -529,7 +533,14 @@ export function useOcrRunWorkflow({
       && frozen.activeRevisionId === session.activeRevisionId;
 
     const request = canReuseFrozen
-      ? frozen
+      ? {
+        ...frozen,
+        policy: {
+          ...frozen.policy,
+          timeoutMs: executionPolicy.timeoutMs,
+          timeoutPerAdditionalPageMs: executionPolicy.timeoutPerAdditionalPageMs,
+        },
+      }
       : buildFrozenRequest(normalizedTargets);
     frozenRequestRef.current = request;
 
@@ -544,6 +555,8 @@ export function useOcrRunWorkflow({
     batchSnapshot,
     buildFrozenRequest,
     effectiveDocumentFingerprint,
+    executionPolicy.timeoutMs,
+    executionPolicy.timeoutPerAdditionalPageMs,
     executeOcrRequest,
     isRunning,
     pageCount,

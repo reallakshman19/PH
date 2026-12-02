@@ -329,6 +329,7 @@ function detectColumnBoundaries(rows: RowCandidate[], minGutterWidth: number): C
   // Find candidate vertical gutters across the entire table width:
   // A vertical gutter [gStart, gEnd] is a region where NO row has any word intersecting [gStart, gEnd].
   const candidateSplitPoints: number[] = [];
+  const minimumSupportingRows = Math.max(2, Math.ceil(rows.length * 0.5));
 
   for (const word of allWords) {
     const afterWordX = word.bbox.x + word.bbox.width;
@@ -351,13 +352,13 @@ function detectColumnBoundaries(rows: RowCandidate[], minGutterWidth: number): C
       );
 
       if (!cutsWord && !candidateSplitPoints.some((p) => Math.abs(p - gutterMid) < minGutterWidth)) {
-        // Also verify that at least one row has words on BOTH sides of this gutter
-        const hasWordsOnBothSides = rows.some((r) =>
+        // A column separator must recur across rows instead of coming from a single wide word gap.
+        const supportingRows = rows.filter((r) =>
           r.words.some((w) => w.bbox.x + w.bbox.width <= gutterMid) &&
           r.words.some((w) => w.bbox.x >= gutterMid),
         );
 
-        if (hasWordsOnBothSides) {
+        if (supportingRows.length >= minimumSupportingRows) {
           candidateSplitPoints.push(gutterMid);
         }
       }
@@ -483,6 +484,7 @@ function buildTableBlock(input: {
     bbox: tableBbox,
     rect: tableBbox,
     confidence: tableConfidence,
+    wordIds: clusterRows.flatMap(({ words }) => words.map(({ id }) => id)),
     rows: tableRows,
     text: tableRows.map((r) => r.cells.map((c) => c.text).join('\t')).join('\n'),
   };

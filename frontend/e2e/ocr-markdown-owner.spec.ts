@@ -55,6 +55,7 @@ interface OwnerRunOutcome {
     maxPagesPerJob: string | null;
     maxCanvasPixels: string;
     timeoutMs: string;
+    timeoutPerAdditionalPageMs?: string;
     multiPass: boolean;
     preserveInterwordSpaces: boolean;
     allowLargeJobs: boolean | null;
@@ -252,6 +253,7 @@ async function runSingleOwnerOcrTrial(input: {
   pkgVersions: { tesseract: string; pdfjs: string };
   source: { bytes: Buffer; sha256: string; fileName: string };
   preset: OwnerPreset;
+  fixedTimeout?: boolean;
   phase: 'cold-startup' | 'warmup' | 'measured';
   cacheState: 'cold' | 'warm';
   label: string;
@@ -327,9 +329,15 @@ async function runSingleOwnerOcrTrial(input: {
     }
     await page.getByTestId('ocr-engine-select').selectOption('tesseract-js');
     await page.getByTestId('ocr-execution-preset').selectOption(input.preset);
+    if (input.fixedTimeout) {
+      await page.getByTestId('ocr-execution-timeout-per-page').fill('0');
+    }
 
     const maxPagesEl = page.getByTestId('ocr-execution-max-pages');
     const allowLargeEl = page.getByTestId('ocr-execution-allow-large');
+    const firstPageTimeout = await page.getByTestId('ocr-execution-timeout').inputValue();
+    const additionalTimeoutEl = page.getByTestId('ocr-execution-timeout-per-page');
+    const additionalTimeout = await additionalTimeoutEl.count() ? await additionalTimeoutEl.inputValue() : undefined;
     const ocrSettings = {
       preset: await page.getByTestId('ocr-execution-preset').inputValue(),
       preprocessing: await page.getByTestId('ocr-execution-preprocessing').inputValue(),
@@ -337,7 +345,8 @@ async function runSingleOwnerOcrTrial(input: {
       rasterScale: await page.getByTestId('ocr-execution-scale').inputValue(),
       maxPagesPerJob: (await maxPagesEl.count()) > 0 ? await maxPagesEl.inputValue() : null,
       maxCanvasPixels: await page.getByTestId('ocr-execution-max-pixels').inputValue(),
-      timeoutMs: await page.getByTestId('ocr-execution-timeout').inputValue(),
+      timeoutMs: additionalTimeout === undefined ? firstPageTimeout : String(Number(firstPageTimeout) * 1000),
+      ...(additionalTimeout === undefined ? {} : { timeoutPerAdditionalPageMs: String(Number(additionalTimeout) * 1000) }),
       multiPass: await page.getByTestId('ocr-execution-multi-pass').isChecked(),
       preserveInterwordSpaces: await page.getByTestId('ocr-execution-preserve-spaces').isChecked(),
       allowLargeJobs: (await allowLargeEl.count()) > 0 ? await allowLargeEl.isChecked() : null,
@@ -760,6 +769,68 @@ test('Phase 0 baseline: compiled-browser Balanced (cutoff) and 10-Page Batch Mod
   }
   process.stdout.write(`OCR_PHASE0_SUMMARY ${JSON.stringify(summary)}\n`);
   expect(results.length).toBeGreaterThan(0);
+});
+
+test('Adaptive OCR deadline benchmark completes all 45 pages in alternating matched runs', async ({ browser, browserName }) => {
+  test.skip(!PRIVATE_PDF_PATH || process.env.OCR_OWNER_SUITE !== 'adaptive-deadline',
+    'Set WP01_PRIVATE_PDF_PATH and OCR_OWNER_SUITE=adaptive-deadline to run this benchmark.');
+  test.setTimeout(90 * 60_000);
+  const source = await readVerifiedSourcePdf();
+  const pkgVersions = await readPackageVersions();
+  const outDir = path.join(PRIVATE_OUTPUT_DIR!, 'adaptive-deadline');
+  await fs.mkdir(outDir, { recursive: true });
+  const viewport = { width: 1440, height: 900 };
+  const contexts = { fixed: await browser.newContext({ viewport }), adaptive: await browser.newContext({ viewport }) };
+  const records: { variant: keyof typeof contexts; pair: number; result: OwnerRunOutcome }[] = [];
+  const expectedPages = Array.from({ length: 45 }, (_, index) => index + 1);
+  try {
+    for (let pair = 0; pair < 5; pair++) {
+      const phase = pair === 0 ? 'cold-startup' : pair === 1 ? 'warmup' : 'measured';
+      const order = pair % 2 ? ['adaptive', 'fixed'] as const : ['fixed', 'adaptive'] as const;
+      for (const variant of order) {
+        const result = await runSingleOwnerOcrTrial({
+          context: contexts[variant], browserName, browserVersion: browser.version(), pkgVersions, source,
+          preset: 'ten-page-batch', fixedTimeout: variant === 'fixed', phase, cacheState: pair === 0 ? 'cold' : 'warm',
+          label: `deadline-${pair}-${variant}`, outDir, maxWaitMs: 720_000,
+        });
+        records.push({ variant, pair, result });
+        expect(result.terminalState, result.label).toBe('completed');
+        expect(result.pageNumbersObserved, result.label).toEqual(expectedPages);
+        expect(result.coverageCounts, result.label).toMatchObject({ requested: 45, completed: 45, usable: 45, timedOut: 0, incomplete: 0 });
+        expect(result.ocrSettings.timeoutMs).toBe('300000');
+        expect(result.ocrSettings.timeoutPerAdditionalPageMs).toBe(variant === 'fixed' ? '0' : '30000');
+        expect(result.peakLiveRasterPages).toBeGreaterThan(0);
+        expect(result.peakLiveRasterPages).toBeLessThanOrEqual(10);
+        const diagnosticsText = result.executionDiagnostics.join('\n');
+        expect(diagnosticsText).toContain(`OCR batch 1 allows ${variant === 'fixed' ? 300 : 570} seconds for 10 page(s).`);
+        expect(diagnosticsText).toContain(`OCR batch 5 allows ${variant === 'fixed' ? 300 : 420} seconds for 5 page(s).`);
+        expect(result.markdownSavedPath, result.label).toBeTruthy();
+        const content = await fs.readFile(result.markdownSavedPath!, 'utf8');
+        for (const pageNumber of expectedPages.slice(40)) {
+          const body = phase2ExtractPageBody(content, pageNumber);
+          expect(body, `${result.label}, page ${pageNumber}`).not.toContain('Incomplete');
+          expect(body.match(/[\p{L}\p{N}]/gu)?.length ?? 0, `${result.label}, page ${pageNumber}`).toBeGreaterThan(10);
+        }
+      }
+    }
+  } finally {
+    await Promise.all(Object.values(contexts).map((context) => context.close()));
+  }
+
+  const warmTimes = (variant: keyof typeof contexts) => records
+    .filter(({ variant: kind, pair }) => kind === variant && pair >= 2)
+    .map(({ result }) => result.elapsedMs).sort((a, b) => a - b);
+  const fixedTimes = warmTimes('fixed');
+  const adaptiveTimes = warmTimes('adaptive');
+  const fixedMedianMs = fixedTimes[1];
+  const adaptiveMedianMs = adaptiveTimes[1];
+  const relativeMad = fixedTimes.map((time) => Math.abs(time - fixedMedianMs)).sort((a, b) => a - b)[1] / fixedMedianMs;
+  await fs.writeFile(path.join(outDir, 'summary.json'), JSON.stringify({
+    sourceSha256: source.sha256, browserVersion: browser.version(), pkgVersions, viewport,
+    fixedMedianMs, adaptiveMedianMs, relativeMad, fixedTimes, adaptiveTimes,
+    runs: records.map(({ variant, pair, result }) => ({ variant, pair, label: result.label, elapsedMs: result.elapsedMs, usable: result.coverageCounts?.usable })),
+  }, null, 2), 'utf8');
+  expect(adaptiveMedianMs).toBeLessThanOrEqual(fixedMedianMs * (1 + Math.max(relativeMad, 0.1)));
 });
 
 async function clickThumbnailByPageNumber(
@@ -2288,6 +2359,7 @@ test('Phase 3 gate: verifies retained presets, preprocessing options, and worker
     'phase3-experiment-summary.json',
   );
   const experiment = JSON.parse(await fs.readFile(experimentPath, 'utf8')) as {
+    sourceSha256: string;
     calibrationBaselineId: string;
     calibrationWinnerId: string;
     promotionGatePassed: boolean;
@@ -2298,18 +2370,35 @@ test('Phase 3 gate: verifies retained presets, preprocessing options, and worker
       everyExcerptUsable: boolean;
       aggregateCer: number;
       aggregateWer: number;
+      medianRecognitionMs: number;
     }>;
     heldOutBaseline: { aggregateCer: number; aggregateWer: number; everyExcerptUsable: boolean };
     heldOutWinner: { aggregateCer: number; aggregateWer: number; everyExcerptUsable: boolean };
   };
-
-  expect(experiment.calibrationWinnerId).toBe('cand-4.1667x-sauvola');
-  expect(experiment.promotionGatePassed).toBe(false);
-  expect(experiment.promotionDecision).toBe('RETAIN_EXISTING_PRESETS');
-  expect(experiment.heldOutWinner.aggregateWer).toBeGreaterThan(experiment.heldOutBaseline.aggregateWer);
-  expect(experiment.calibrationResults.every((c) => c.geometryAllValid && c.everyExcerptUsable)).toBe(true);
-
   const source = await readVerifiedSourcePdf();
+  const witness = JSON.parse(await fs.readFile(path.join(PRIVATE_OUTPUT_DIR!, 'phase0-witness-and-scoring.json'), 'utf8')) as {
+    sourceSha256?: string;
+    goldSha256?: string;
+  };
+  expect(experiment.sourceSha256).toBe(source.sha256);
+  if (witness.goldSha256) {
+    expect(witness.sourceSha256?.toLowerCase()).toBe(source.sha256.toLowerCase());
+    expect(experiment.calibrationResults.every((result) => result.geometryAllValid)).toBe(true);
+    const winner = experiment.calibrationResults.filter(({ id }) => id !== experiment.calibrationBaselineId)
+      .sort((a, b) => a.aggregateCer - b.aggregateCer || a.aggregateWer - b.aggregateWer || a.medianRecognitionMs - b.medianRecognitionMs)[0];
+    expect(experiment.calibrationWinnerId).toBe(winner?.id);
+    const canPromote = experiment.heldOutWinner.aggregateCer < experiment.heldOutBaseline.aggregateCer
+      && experiment.heldOutWinner.aggregateWer <= experiment.heldOutBaseline.aggregateWer
+      && experiment.heldOutWinner.everyExcerptUsable;
+    expect(experiment.promotionGatePassed).toBe(canPromote);
+    expect(experiment.promotionDecision).toBe(canPromote ? 'PROMOTE_BOOK_SCAN_PRESET' : 'RETAIN_EXISTING_PRESETS');
+  } else {
+    expect(experiment.calibrationWinnerId).toBe('cand-4.1667x-sauvola');
+    expect(experiment.promotionGatePassed).toBe(false);
+    expect(experiment.promotionDecision).toBe('RETAIN_EXISTING_PRESETS');
+    expect(experiment.heldOutWinner.aggregateWer).toBeGreaterThan(experiment.heldOutBaseline.aggregateWer);
+    expect(experiment.calibrationResults.every((result) => result.geometryAllValid && result.everyExcerptUsable)).toBe(true);
+  }
 
   async function runPage1WithMode(pipelineMode: 'worker-ocr' | 'worker-raster-worker-ocr') {
     await stubNativeFilePickers(page);
@@ -2368,6 +2457,9 @@ test('Phase 3 gate: verifies retained presets, preprocessing options, and worker
   // Verify live worker-raster vs main-raster parity on Page 1 with 4.1667x unsharp-sauvola
   const { peakBytes: mainPeakBytes, ast: mainAst } = await runPage1WithMode('worker-ocr');
   const { peakBytes: workerPeakBytes, ast: workerAst } = await runPage1WithMode('worker-raster-worker-ocr');
+  await fs.writeFile(path.join(PRIVATE_OUTPUT_DIR!, 'phase3-preprocessing', 'raster-path-parity.json'), JSON.stringify({
+    sourceSha256: source.sha256, mainPeakBytes, workerPeakBytes, mainAst, workerAst,
+  }, null, 2), 'utf8');
 
   expect(mainPeakBytes).toBeGreaterThan(0);
   expect(workerPeakBytes).toBeGreaterThan(0);

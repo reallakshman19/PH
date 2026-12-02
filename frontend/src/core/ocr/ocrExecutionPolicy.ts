@@ -1,5 +1,8 @@
 import type { OcrPreprocessingOptions } from './preprocessing/ocrImagePreprocessor';
 
+export const OCR_MIN_BATCH_TIMEOUT_MS = 5_000;
+export const OCR_MAX_BATCH_TIMEOUT_MS = 1_800_000;
+
 export type OcrExecutionScalePreset =
   | 'fast'
   | 'balanced'
@@ -25,7 +28,9 @@ export interface OcrExecutionPolicy {
   /** @deprecated Truncation is removed from normal workflows; kept only for legacy schema compatibility. */
   maxPagesPerJob: number;
   maxCanvasPixels: number;
+  /** First-page allowance. Older policies with no additional allowance retain a fixed deadline. */
   timeoutMs: number;
+  timeoutPerAdditionalPageMs?: number;
   /** @deprecated Large-job override is removed from normal workflows; kept only for legacy schema compatibility. */
   allowLargeJobs: boolean;
   batchChunkSize?: number;
@@ -42,6 +47,7 @@ export interface OcrExecutionPolicyInput {
   maxPagesPerJob?: number;
   maxCanvasPixels?: number;
   timeoutMs?: number;
+  timeoutPerAdditionalPageMs?: number;
   allowLargeJobs?: boolean;
   batchChunkSize?: number;
   preprocessing?: OcrPreprocessingOptions;
@@ -182,6 +188,8 @@ export function createOcrExecutionPolicy(
     maxPixelsCap,
     Math.max(1_000_000, Math.floor(input.maxCanvasPixels ?? base.maxCanvasPixels)),
   );
+  const presetAdditionalPageMs = Math.round(base.timeoutMs / (base.batchChunkSize ?? 1) / 1000) * 1000;
+  const requestedAdditionalPageMs = input.timeoutPerAdditionalPageMs ?? (input.timeoutMs === undefined ? presetAdditionalPageMs : 0);
 
   return {
     ...base,
@@ -190,7 +198,8 @@ export function createOcrExecutionPolicy(
     rasterScale: clampNumber(input.rasterScale ?? base.rasterScale, 0.5, 5),
     maxPagesPerJob: Math.max(1, Math.floor(input.maxPagesPerJob ?? base.maxPagesPerJob)),
     maxCanvasPixels,
-    timeoutMs: Math.max(5_000, Math.floor(input.timeoutMs ?? base.timeoutMs)),
+    timeoutMs: normalizeOcrTimeout(input.timeoutMs ?? base.timeoutMs, OCR_MIN_BATCH_TIMEOUT_MS, base.timeoutMs),
+    timeoutPerAdditionalPageMs: normalizeOcrTimeout(requestedAdditionalPageMs, 0, 0),
     allowLargeJobs: input.allowLargeJobs ?? base.allowLargeJobs,
     batchChunkSize: input.batchChunkSize ?? base.batchChunkSize,
     preprocessing: input.preprocessing ?? base.preprocessing,
@@ -199,6 +208,24 @@ export function createOcrExecutionPolicy(
     preserveInterwordSpaces: input.preserveInterwordSpaces ?? base.preserveInterwordSpaces,
     languageHints: input.languageHints ?? base.languageHints ?? ['eng'],
   };
+}
+
+function normalizeOcrTimeout(value: number, minimumMs: number, fallbackMs: number): number {
+  return Number.isFinite(value)
+    ? Math.min(OCR_MAX_BATCH_TIMEOUT_MS, Math.max(minimumMs, Math.floor(value)))
+    : fallbackMs;
+}
+
+export function resolveOcrBatchTimeoutMs(
+  policy: Pick<OcrExecutionPolicy, 'timeoutMs' | 'timeoutPerAdditionalPageMs'>,
+  batchPageCount: number,
+): number {
+  if (!Number.isSafeInteger(batchPageCount) || batchPageCount < 1) {
+    throw new RangeError('OCR batch size must be a positive integer.');
+  }
+  const firstPageMs = normalizeOcrTimeout(policy.timeoutMs, 1, OCR_MIN_BATCH_TIMEOUT_MS);
+  const additionalPageMs = normalizeOcrTimeout(policy.timeoutPerAdditionalPageMs ?? 0, 0, 0);
+  return Math.min(OCR_MAX_BATCH_TIMEOUT_MS, firstPageMs + (batchPageCount - 1) * additionalPageMs);
 }
 
 export function createOcrExecutionPlan(
@@ -280,10 +307,14 @@ export function createOcrExecutionPlan(
     });
   }
 
+  const additionalSeconds = (input.policy.timeoutPerAdditionalPageMs ?? 0) / 1000;
+  const firstPageSeconds = input.policy.timeoutMs / 1000;
   diagnostics.push({
     level: 'info',
     code: 'OCR_TIMEOUT_ENABLED',
-    message: `OCR timeout is ${Math.round(input.policy.timeoutMs / 1000)} seconds.`,
+    message: additionalSeconds > 0
+      ? `OCR batch timeout starts at ${firstPageSeconds} seconds, plus ${additionalSeconds} for each additional page (maximum ${OCR_MAX_BATCH_TIMEOUT_MS / 1000} seconds).`
+      : `OCR batch timeout is ${firstPageSeconds} seconds.`,
   });
 
   if (!diagnostics.some((diagnostic) => diagnostic.level === 'error')) {

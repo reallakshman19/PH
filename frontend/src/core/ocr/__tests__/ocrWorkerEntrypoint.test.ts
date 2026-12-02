@@ -188,21 +188,21 @@ describe('ocrWorkerEntrypoint', () => {
   });
 
   it('recognizePagesWithProgress posts page-completed progress', async () => {
-    const progress: string[] = [];
     const engine = createFakeEngine();
+    const postProgress = vi.fn<Parameters<typeof recognizePagesWithProgress>[0]['postProgress']>();
 
     const result = await recognizePagesWithProgress({
       engine,
       payload: makeRecognizeRequest().payload,
       signal: new AbortController().signal,
-      postProgress: (item) => {
-        progress.push(item.status);
-      },
+      postProgress,
     });
 
     expect(result.pages).toHaveLength(2);
-    expect(progress).toContain('running');
-    expect(progress).toContain('page-completed');
+    expect(postProgress).toHaveBeenCalledWith(expect.objectContaining({ status: 'running' }));
+    const pageCompletions = postProgress.mock.calls.flatMap(([progress]) =>
+      progress.status === 'page-completed' ? [progress.completedPage] : []);
+    expect(pageCompletions).toEqual(result.pages);
   });
 
   it('returns ERROR when engine throws non-cancellation failure', async () => {
