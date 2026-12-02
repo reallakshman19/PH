@@ -10,7 +10,8 @@ import { restoreNativeCalloutDecoration } from '@/core/annotations/nativeInterop
 import {
   authorizedEditFields,
   nativeEditableFields,
-  unprovenNativeEditFields,
+  type NativeEditableField,
+  type VerifiedNativeEditField,
   isValidNativeDeletionTombstone,
   type NativeDeletionTombstone,
   type NativeIntegrityState,
@@ -18,6 +19,14 @@ import {
 import { ensureAnnotationHasNormalizedGeometry } from '@/core/annotations/normalized';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { readNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationReader';
+
+function nativeFieldValue(item: PdfAnnotation, field: NativeEditableField): unknown {
+  return field === 'rect' ? item.rect : item.data[field];
+}
+
+function sameNativeValue(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
 
 /** Stable across local edits: a native PDF object belongs to one source page. */
 function nativeSourceKey(annotation: PdfAnnotation): string {
@@ -170,17 +179,28 @@ export function useAnnotationPersistence({
       // BEFORE suppressing any PDF-native root from the user-visible model.
       // Old sidecars without issued history remain recoverable, not writable.
       let journalUnverified = false;
-      const hasSourceEditClaims = Boolean(stored?.some((item) =>
-        item.data.nativeSourceRef && item.data.nativeEditProvenance));
+      const verifiedFields = new Map<string, VerifiedNativeEditField[]>();
+      const hasSourceEditClaims = Boolean(stored?.some((item) => {
+        if (!item.data.nativeSourceRef || !item.data.nativeEditProvenance || item.data.nativeCopySource) return false;
+        const source = sourceByRef.get(`${item.pageNumber}\u0000${item.data.nativeSourceRef}`);
+        return !source || nativeEditableFields.some(field =>
+          !sameNativeValue(nativeFieldValue(item, field), nativeFieldValue(source, field)));
+      }));
       if (validTombstones.length || hasSourceEditClaims) {
         try {
-          await verifiedNativeWriteEvidence({
+          const evidence = await verifiedNativeWriteEvidence({
             sourceRevision: documentKey, baseBytes: workingBytes,
             annotations: stored ?? imported.annotations,
             tombstones: validTombstones,
             journalStoreId: useSessionStore.getState().historyJournalStoreId,
             importedSourceAnnotations: imported.annotations,
           });
+          for (const field of evidence.verifiedEditFields) {
+            const key = JSON.stringify([field.pageNumber, field.sourceRef]);
+            const existing = verifiedFields.get(key);
+            if (existing) existing.push(field);
+            else verifiedFields.set(key, [field]);
+          }
         } catch (err) {
           journalUnverified = true;
           logWarn('annotation', 'Recovered native commands lack issued history; protecting original PDF objects', {
@@ -226,6 +246,10 @@ export function useAnnotationPersistence({
               : undefined);
         if (!source && item.data.nativeSourceRef && !origin) {
           unmatchedCachedNative.push(nativeSourceKey(item));
+          // This cache record claims an original PDF object that no longer
+          // exists under that identity. Preserve it in recovery, but do not
+          // render it as a new app overlay on top of the actual PDF.
+          return null;
         }
         // A copied overlay can reference its original source without
         // representing that native object on the source page.
@@ -259,13 +283,34 @@ export function useAnnotationPersistence({
         if (source) {
           // A sidecar cannot authorize a visual edit without revision-bound,
           // per-field user edit provenance. Source fields win by default.
-          const edited = origin ? new Set<string>() : authorizedEditFields(item, source, documentKey);
+          const edited = new Set<NativeEditableField>();
           if (!origin && item.data.nativeSourceRef) {
-            const unproven = unprovenNativeEditFields(item, source, documentKey).length > 0;
-            if (unproven) unresolvedCachedEdits.push(nativeSourceKey(source));
+            const claimed = authorizedEditFields(item, source, documentKey);
+            const attested = verifiedFields.get(nativeSourceKey(source)) ?? [];
+            let unresolved = false;
+            for (const field of nativeEditableFields) {
+              const value = nativeFieldValue(item, field);
+              if (sameNativeValue(value, nativeFieldValue(source, field))) continue;
+              if (claimed.has(field) && attested.some(proof =>
+                proof.field === field && sameNativeValue(proof.value, value))) {
+                edited.add(field);
+              } else unresolved = true;
+            }
+            if (unresolved) unresolvedCachedEdits.push(nativeSourceKey(source));
           }
-          if (!edited.size) delete data.nativeEditProvenance;
+          if (edited.size && data.nativeEditProvenance) {
+            data.nativeEditProvenance = { ...data.nativeEditProvenance, fields: [...edited] };
+          } else {
+            // A stale claim for identical source content is not a pending edit.
+            delete data.nativeEditProvenance;
+          }
           delete data.nativeMarkupDraft;
+          if (!origin) {
+            // Canonical geometry below is reconciled field by field. Cached
+            // normalized coordinates must not reintroduce a denied edit.
+            delete data.geometryVersion;
+            delete data.normalizedGeometry;
+          }
           // A native copy is a new user-owned overlay. Its original supplies
           // artwork, *not* the authoritative text, position or leader geometry.
           // Restoring source /Rect here teleports pasted stamps/callouts to the
@@ -342,11 +387,7 @@ export function useAnnotationPersistence({
           if (source.data.nativeAppearanceImported) data.nativeAppearanceImported = true;
           // A legacy sidecar can contain edits but no explicit AP dirty marker.
           // Do not show the stale source artwork over an edited text/shape.
-          if (!origin && source.data.nativeAppearanceImported && [
-            ...edited,
-          ].some((field) => field === 'rect'
-            ? JSON.stringify(item.rect) !== JSON.stringify(source.rect)
-            : JSON.stringify(item.data[field]) !== JSON.stringify(source.data[field]))) {
+          if (!origin && source.data.nativeAppearanceImported && edited.size > 0) {
             data.nativeAppearanceDirty = true;
           } else if (!origin) {
             delete data.nativeAppearanceDirty;
@@ -355,7 +396,7 @@ export function useAnnotationPersistence({
           if (source.data.nativeAppearancePageRotation !== undefined) data.nativeAppearancePageRotation = source.data.nativeAppearancePageRotation;
         }
         return { ...item, type: resolvedType, rect: effectiveRect, data };
-      });
+      }).filter((item): item is PdfAnnotation => item !== null);
       // A missing or corrupted cached entry is NOT an explicit deletion.
       // Only source-revision/page-matched deletion commands suppress recovery.
       const missingSource = stored === null ? [] : imported.annotations.filter((item) => {
