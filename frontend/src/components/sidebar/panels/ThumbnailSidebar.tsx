@@ -4,6 +4,12 @@ import { Layers, GripVertical, ZoomIn, ZoomOut } from 'lucide-react';
 import { VList, type VListHandle } from 'virtua';
 import { useShallow } from 'zustand/react/shallow';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
+import {
+  captureDocumentMutationOwner,
+  isDocumentMutationOwnerCurrent,
+  isDocumentSessionOwnerCurrent,
+  type DocumentMutationOwner,
+} from '@/core/session/mutationOwner';
 import { usePdfStore } from '@/core/session/pdfStore';
 import { useEditorStore } from '@/core/editor/store';
 import { useAnnotationStore } from '@/core/annotations/store';
@@ -70,26 +76,44 @@ function rangeInclusive(from: number, to: number): number[] {
   return Array.from({ length: end - start + 1 }, (_, index) => start + index);
 }
 
+type DropPosition = 'before' | 'after';
+type ThumbnailDropTarget = { pageNumber: number; position: DropPosition };
+type ThumbnailPageDrag = {
+  owner: DocumentMutationOwner;
+  // Ordinals are valid only within the captured PageGraph and byte revision.
+  movingPages: readonly number[];
+};
+
+const PAGE_DRAG_TYPE = 'application/x-pdfhub-thumbnail';
+
+function getDropPosition(event: React.DragEvent<HTMLDivElement>): DropPosition {
+  const { top, height } = event.currentTarget.getBoundingClientRect();
+  return event.clientY < top + height / 2 ? 'before' : 'after';
+}
+
 function buildReorderOrder(
   pageCount: number,
-  movingIndices: number[],
-  targetPageIndex: number,
-): number[] {
-  const selected = new Set(movingIndices);
-  const baseOrder = Array.from({ length: pageCount }, (_, index) => index);
-  const remaining = baseOrder.filter((index) => !selected.has(index));
-  const moving = baseOrder.filter((index) => selected.has(index));
+  movingPages: readonly number[],
+  targetPage: number,
+  position: DropPosition,
+): number[] | null {
+  const selected = new Set(movingPages);
+  const remaining: number[] = [];
+  const moving: number[] = [];
+  for (let index = 0; index < pageCount; index += 1) {
+    (selected.has(index + 1) ? moving : remaining).push(index);
+  }
 
-  const targetInRemaining = remaining.indexOf(targetPageIndex);
-  const insertionIndex = targetInRemaining === -1 ? remaining.length : targetInRemaining;
-
-  return [
+  const targetInRemaining = remaining.indexOf(targetPage - 1);
+  if (!moving.length || targetInRemaining === -1) return null;
+  const insertionIndex = targetInRemaining + (position === 'after' ? 1 : 0);
+  const order = [
     ...remaining.slice(0, insertionIndex),
     ...moving,
     ...remaining.slice(insertionIndex),
   ];
+  return order.some((oldIndex, newIndex) => oldIndex !== newIndex) ? order : null;
 }
-
 
 interface ThumbnailImageProps {
   doc: PDFDocumentProxy | null;
@@ -158,6 +182,7 @@ const ThumbnailImage: React.FC<ThumbnailImageProps> = ({
     <img
       src={imageUrl}
       alt={`Thumbnail for page ${pageNumber}`}
+      draggable={false}
       style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'top center' }}
     />
   );
@@ -228,17 +253,9 @@ const ThumbnailSidebar: React.FC = () => {
   const THUMB_MIN = 60;
   const THUMB_MAX = 260;
   const THUMB_STEP = 35;
-  const [dragPage, setDragPage] = React.useState<number | null>(null);
-  const [dragPageGroup, setDragPageGroup] = React.useState<number[]>([]);
-  const [dragOverPage, setDragOverPage] = React.useState<number | null>(null);
-  const [internalDragOver, setInternalDragOver] = React.useState<{
-    pageNumber: number;
-    position: 'before' | 'after';
-  } | null>(null);
-  const [externalDragOver, setExternalDragOver] = React.useState<{
-    pageNumber: number;
-    position: 'before' | 'after';
-  } | null>(null);
+  const pageDrag = React.useRef<ThumbnailPageDrag | null>(null);
+  const [internalDragOver, setInternalDragOver] = React.useState<ThumbnailDropTarget | null>(null);
+  const [externalDragOver, setExternalDragOver] = React.useState<ThumbnailDropTarget | null>(null);
   const [stagedInsert, setStagedInsert] = React.useState<{
     donor: AdmittedDonorPdf;
     admittedSet: AdmittedDonorSet;
@@ -291,8 +308,15 @@ const ThumbnailSidebar: React.FC = () => {
     scrollAnimationRef.current = requestAnimationFrame(scrollLoop);
   }, []);
 
+  const clearDrag = React.useCallback(() => {
+    pageDrag.current = null;
+    setInternalDragOver(null);
+    setExternalDragOver(null);
+    stopAutoScroll();
+  }, [stopAutoScroll]);
+
   React.useEffect(() => {
-    const handleGlobalDragEnd = () => stopAutoScroll();
+    const handleGlobalDragEnd = clearDrag;
     window.addEventListener('dragend', handleGlobalDragEnd);
     window.addEventListener('drop', handleGlobalDragEnd);
     return () => {
@@ -300,7 +324,7 @@ const ThumbnailSidebar: React.FC = () => {
       window.removeEventListener('drop', handleGlobalDragEnd);
       stopAutoScroll();
     };
-  }, [stopAutoScroll]);
+  }, [clearDrag, stopAutoScroll]);
 
   const pageCount = thumbs.length;
 
@@ -506,62 +530,41 @@ const ThumbnailSidebar: React.FC = () => {
     lastSelectedPageRef.current = pageNumber;
   };
 
-  const handleDrop = async (targetPage: number) => {
-    if (!workingBytes || dragPage === null) return;
+  const handleDrop = async (targetPage: number, position: DropPosition) => {
+    const drag = pageDrag.current;
+    clearDrag();
+    if (!drag || !documentKey || thumbnailFilter !== 'all') return;
 
-    if (thumbnailFilter !== 'all') {
+    if (!isDocumentMutationOwnerCurrent(drag.owner) || drag.owner.session.pageGraph !== pageGraph) {
       addToast({
         type: 'info',
-        title: 'Reorder Disabled',
-        message: 'Clear page filter to reorder pages.',
+        title: 'Reorder Cancelled',
+        message: 'The document changed during the drag. Drag the thumbnails again.',
       });
-      setDragPage(null);
-      setDragPageGroup([]);
-      setDragOverPage(null);
-      setInternalDragOver(null);
       return;
     }
 
-    const movingPages = dragPageGroup.length > 0 ? dragPageGroup : [dragPage];
-    if (movingPages.includes(targetPage)) {
-      setDragPage(null);
-      setDragPageGroup([]);
-      setDragOverPage(null);
-      setInternalDragOver(null);
-      return;
-    }
-
-    const movingIndices = movingPages.map((page) => page - 1).sort((left, right) => left - right);
-    const order = buildReorderOrder(pageCount, movingIndices, targetPage - 1);
-
-    if (!documentKey) return;
+    const order = buildReorderOrder(pageCount, drag.movingPages, targetPage, position);
+    if (!order) return;
 
     const result = await commandBus.execute({
       command: materializePdfCommand(
-        {
-          type: 'REORDER_PAGES_BY_ORDER',
-          payload: { order },
-        },
+        { type: 'REORDER_PAGES_BY_ORDER', payload: { order } },
         'thumbnail-menu',
         documentKey,
       ),
     });
 
-    if (result.success) {
-      const movingSet = new Set(movingIndices);
-      const nextSelectedPages = order
-        .map((oldIndex, newIndex) => ({ oldIndex, newIndex }))
-        .filter((entry) => movingSet.has(entry.oldIndex))
-        .map((entry) => entry.newIndex + 1)
-        .sort((left, right) => left - right);
+    if (result.success && isDocumentSessionOwnerCurrent(drag.owner)
+        && result.nextBytes === useSessionStore.getState().workingBytes) {
+      const movingSet = new Set(drag.movingPages);
+      const nextSelectedPages = order.flatMap((oldIndex, newIndex) =>
+        movingSet.has(oldIndex + 1) ? [newIndex + 1] : []);
       setSelectedPages(nextSelectedPages);
-      setPage(nextSelectedPages[0] ?? targetPage);
+      const firstMovedPage = nextSelectedPages[0] ?? targetPage;
+      lastSelectedPageRef.current = firstMovedPage;
+      setPage(firstMovedPage);
     }
-
-    setDragPage(null);
-    setDragPageGroup([]);
-    setDragOverPage(null);
-    setInternalDragOver(null);
   };
 
   React.useEffect(() => {
@@ -830,6 +833,11 @@ const ThumbnailSidebar: React.FC = () => {
 
   const handleListDragOver = (event: React.DragEvent<HTMLDivElement>) => {
     if (!listContainerRef.current) return;
+    if (!event.dataTransfer.types.includes('Files') &&
+        (!pageDrag.current || !event.dataTransfer.types.includes(PAGE_DRAG_TYPE))) {
+      stopAutoScroll();
+      return;
+    }
     const rect = listContainerRef.current.getBoundingClientRect();
     const mouseY = event.clientY;
     const edgeThreshold = 48;
@@ -1183,7 +1191,6 @@ const ThumbnailSidebar: React.FC = () => {
           {(thumb) => {
             const active = thumb.pageNumber === viewState.currentPage;
             const selected = selectedPages.includes(thumb.pageNumber);
-            const dragOver = dragOverPage === thumb.pageNumber;
             const annotationCount = annotationCountByPage[thumb.pageNumber] ?? 0;
             const unresolvedCount = unresolvedCountByPage[thumb.pageNumber] ?? 0;
             const rejectedCount = rejectedCountByPage[thumb.pageNumber] ?? 0;
@@ -1205,25 +1212,12 @@ const ThumbnailSidebar: React.FC = () => {
             const aspectRatio = thumb.pageWidth && thumb.pageHeight ? thumb.pageWidth / thumb.pageHeight : 0.707;
             const calculatedWidth = thumbHeight * aspectRatio;
             const isTargetedByExternal = externalDragOver?.pageNumber === thumb.pageNumber;
-            const isExternalBefore = isTargetedByExternal && externalDragOver?.position === 'before';
-            const isExternalAfter = isTargetedByExternal && externalDragOver?.position === 'after';
-
-            const isTargetedByInternal = internalDragOver?.pageNumber === thumb.pageNumber && dragPage !== null;
-            const isInternalBefore = isTargetedByInternal && internalDragOver?.position === 'before';
-            const isInternalAfter = isTargetedByInternal && internalDragOver?.position === 'after';
-
-            const showIndicatorBefore = isExternalBefore || isInternalBefore;
-            const showIndicatorAfter = isExternalAfter || isInternalAfter;
+            const isTargetedByInternal = internalDragOver?.pageNumber === thumb.pageNumber;
+            const indicator = isTargetedByInternal ? internalDragOver : isTargetedByExternal ? externalDragOver : null;
 
             return (
-              <React.Fragment key={pageNode?.pageId ?? thumb.pageNumber}>
-                {showIndicatorBefore && (
-                  <div
-                    data-testid="drop-indicator-line"
-                    className="h-1.5 w-full bg-blue-600 dark:bg-blue-500 rounded-full my-1 shadow-sm transition-all"
-                  />
-                )}
                 <div
+                  key={pageNode?.pageId ?? thumb.pageNumber}
                   id={`thumbnail-${thumb.pageNumber}`}
                   draggable
                   tabIndex={0}
@@ -1251,14 +1245,20 @@ const ThumbnailSidebar: React.FC = () => {
                       selectedPages.includes(thumb.pageNumber) && selectedPages.length > 1
                         ? selectedPages
                         : [thumb.pageNumber];
-                    setDragPage(thumb.pageNumber);
-                    setDragPageGroup(movingPages);
+                    const owner = captureDocumentMutationOwner();
+                    if (!event.dataTransfer || owner.session.workingBytes !== workingBytes || owner.session.pageGraph !== pageGraph) {
+                      event.preventDefault();
+                      return;
+                    }
+                    pageDrag.current = { owner, movingPages: [...movingPages] };
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData(PAGE_DRAG_TYPE, 'page');
 
-                    if (movingPages.length > 1 && event.dataTransfer && typeof event.dataTransfer.setDragImage === 'function') {
+                    if (movingPages.length > 1 && typeof event.dataTransfer.setDragImage === 'function') {
                       const ghost = document.createElement('div');
                       ghost.setAttribute('data-testid', 'drag-ghost-chip');
                       ghost.className = 'fixed -top-[9999px] -left-[9999px] z-50 flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 text-white font-medium text-xs shadow-xl ring-2 ring-white pointer-events-none';
-                      ghost.innerHTML = `<span>Moving ${movingPages.length} pages</span>`;
+                      ghost.textContent = `Moving ${movingPages.length} pages`;
                       document.body.appendChild(ghost);
                       event.dataTransfer.setDragImage(ghost, 20, 20);
                       requestAnimationFrame(() => {
@@ -1268,78 +1268,58 @@ const ThumbnailSidebar: React.FC = () => {
                       });
                     }
                   }}
-                  onDragEnter={(event) => {
-                    const isFileDrag = event.dataTransfer.types.includes('Files') && dragPage === null;
-                    if (isFileDrag) {
-                      event.preventDefault();
-                    } else {
-                      setDragOverPage(thumb.pageNumber);
-                    }
-                  }}
                   onDragOver={(event) => {
-                    event.preventDefault();
-                    const isFileDrag = event.dataTransfer.types.includes('Files') && dragPage === null;
-                    if (isFileDrag) {
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      const midY = rect.top + rect.height / 2;
-                      const position = event.clientY < midY ? 'before' : 'after';
-                      if (
-                        !externalDragOver ||
-                        externalDragOver.pageNumber !== thumb.pageNumber ||
-                        externalDragOver.position !== position
-                      ) {
-                        setExternalDragOver({ pageNumber: thumb.pageNumber, position });
-                      }
-                    } else if (dragPage !== null) {
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      const midY = rect.top + rect.height / 2;
-                      const position = event.clientY < midY ? 'before' : 'after';
-                      setDragOverPage(thumb.pageNumber);
-                      if (
-                        !internalDragOver ||
-                        internalDragOver.pageNumber !== thumb.pageNumber ||
-                        internalDragOver.position !== position
-                      ) {
-                        setInternalDragOver({ pageNumber: thumb.pageNumber, position });
-                      }
+                    const transfer = event.dataTransfer;
+                    const position = getDropPosition(event);
+                    const mark = (previous: ThumbnailDropTarget | null) =>
+                      previous?.pageNumber === thumb.pageNumber && previous.position === position
+                        ? previous
+                        : { pageNumber: thumb.pageNumber, position };
+
+                    if (transfer.types.includes('Files')) {
+                      event.preventDefault();
+                      setExternalDragOver(mark);
+                      return;
                     }
+
+                    const drag = pageDrag.current;
+                    if (!drag || !transfer.types.includes(PAGE_DRAG_TYPE)) return;
+                    if (thumbnailFilter !== 'all' || !isDocumentMutationOwnerCurrent(drag.owner)
+                        || drag.owner.session.pageGraph !== pageGraph || drag.movingPages.includes(thumb.pageNumber)) {
+                      setInternalDragOver(null);
+                      return;
+                    }
+                    event.preventDefault();
+                    transfer.dropEffect = 'move';
+                    setInternalDragOver(mark);
                   }}
                   onDragLeave={(event) => {
                     const relatedTarget = event.relatedTarget as Node | null;
                     if (!event.currentTarget.contains(relatedTarget)) {
-                      if (externalDragOver?.pageNumber === thumb.pageNumber) {
-                        setExternalDragOver(null);
-                      }
-                      if (internalDragOver?.pageNumber === thumb.pageNumber) {
-                        setInternalDragOver(null);
-                      }
+                      const clearTarget = (previous: ThumbnailDropTarget | null) =>
+                        previous?.pageNumber === thumb.pageNumber ? null : previous;
+                      setExternalDragOver(clearTarget);
+                      setInternalDragOver(clearTarget);
                     }
                   }}
                   onDrop={(event) => {
-                    event.preventDefault();
-                    const isFileDrag = event.dataTransfer.types.includes('Files') && dragPage === null;
-                    if (isFileDrag) {
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      const midY = rect.top + rect.height / 2;
-                      const position = typeof event.clientY === 'number'
-                        ? (event.clientY < midY ? 'before' : 'after')
-                        : (externalDragOver?.position ?? 'after');
-                      setExternalDragOver(null);
-                      if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
-                        void handleExternalFileDrop(event.dataTransfer.files, thumb.pageNumber, position);
+                    const position = getDropPosition(event);
+                    const transfer = event.dataTransfer;
+                    if (transfer.types.includes('Files')) {
+                      event.preventDefault();
+                      const files = transfer.files;
+                      clearDrag();
+                      if (files?.length) {
+                        void handleExternalFileDrop(files, thumb.pageNumber, position);
                       }
                       return;
                     }
-                    void handleDrop(thumb.pageNumber);
+                    if (pageDrag.current && transfer.types.includes(PAGE_DRAG_TYPE)) {
+                      event.preventDefault();
+                      void handleDrop(thumb.pageNumber, position);
+                    }
                   }}
-                  onDragEnd={() => {
-                    stopAutoScroll();
-                    setDragPage(null);
-                    setDragPageGroup([]);
-                    setDragOverPage(null);
-                    setExternalDragOver(null);
-                    setInternalDragOver(null);
-                  }}
+                  onDragEnd={clearDrag}
                   onClick={(event) => applySelection(event, thumb.pageNumber)}
                   onKeyDown={(event) => handleKeyDown(event, thumb.pageNumber)}
                   onContextMenu={(event) => handleContextMenu(event, thumb.pageNumber)}
@@ -1350,13 +1330,21 @@ const ThumbnailSidebar: React.FC = () => {
                       ? 'border-l-4 border-l-amber-500'
                       : 'border-l-4 border-l-transparent'
                   } ${
-                    dragOver
+                    isTargetedByInternal
                       ? 'bg-blue-50 dark:bg-blue-900/20'
                       : isTargetedByExternal
                       ? 'bg-blue-50/70 dark:bg-blue-900/10 ring-1 ring-blue-400'
                       : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                   }`}
                 >
+                {indicator && (
+                  <div
+                    data-testid="drop-indicator-line"
+                    data-drop-position={indicator.position}
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute z-10 left-0 right-0 h-1.5 rounded-full bg-blue-600 shadow-sm dark:bg-blue-500 ${indicator.position === 'before' ? 'top-0' : 'bottom-0'}`}
+                  />
+                )}
                 {reviewHeat && (
                   <div
                     data-testid="review-heat-strip"
@@ -1463,13 +1451,6 @@ const ThumbnailSidebar: React.FC = () => {
                   />
                 </div>
               </div>
-              {showIndicatorAfter && (
-                <div
-                  data-testid="drop-indicator-line"
-                  className="h-1.5 w-full bg-blue-600 dark:bg-blue-500 rounded-full my-1 shadow-sm transition-all"
-                />
-              )}
-            </React.Fragment>
           );
         }}
       </VList>
@@ -1478,7 +1459,7 @@ const ThumbnailSidebar: React.FC = () => {
       <div
         data-testid="thumbnail-bottom-dropzone"
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes('Files') && dragPage === null) {
+          if (event.dataTransfer.types.includes('Files')) {
             event.preventDefault();
             if (externalDragOver?.pageNumber !== thumbs.length || externalDragOver?.position !== 'after') {
               setExternalDragOver({ pageNumber: thumbs.length, position: 'after' });
@@ -1495,7 +1476,7 @@ const ThumbnailSidebar: React.FC = () => {
         }}
         onDrop={(event) => {
           event.preventDefault();
-          if (event.dataTransfer.types.includes('Files') && dragPage === null) {
+          if (event.dataTransfer.types.includes('Files')) {
             setExternalDragOver(null);
             if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
               void handleExternalFileDrop(event.dataTransfer.files, thumbs.length, 'after');

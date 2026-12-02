@@ -63,6 +63,37 @@ describe('sessionRunner slice 12', () => {
     });
   });
 
+  it('cannot commit direct or nested live Split through the queue, even with saveOutputs off', async () => {
+    const split = { op: 'split_pages', selector: { mode: 'current' } } as const;
+    const recipes: MacroRecipe[] = [
+      { id: 'direct', name: 'Direct', steps: [split] },
+      { id: 'nested', name: 'Nested', steps: [
+        ...recipe.steps,
+        { op: 'conditional', condition: { type: 'page_count_gt', value: 1 }, then: [split] },
+      ] },
+    ];
+    for (const dangerous of recipes) {
+      await expect(runMacroRecipeAgainstSession(dangerous, { saveOutputs: false }))
+        .rejects.toThrow(/standalone workflow with a verified save/);
+    }
+    expect(commandExecute).not.toHaveBeenCalled();
+    expect(PdfEditAdapter.rotatePages).not.toHaveBeenCalled();
+    expect(useMacroOutputQueueStore.getState().outputs).toEqual([]);
+  });
+
+  it('keeps explicit Split previews nonmutating even if the caller requests queued outputs', async () => {
+    useSessionStore.setState({ pageCount: 3, selectedPages: [2] });
+    const result = await runMacroRecipeAgainstSession({
+      id: 'dry-split', name: 'Preview split', dryRun: true,
+      steps: [{ op: 'split_pages', selector: { mode: 'selected' } }],
+    }, { saveOutputs: true });
+    expect(result.status).toBe('success');
+    expect(result.dryRunDiff?.outputFiles).toHaveLength(1);
+    expect(commandExecute).not.toHaveBeenCalled();
+    expect(PdfEditAdapter.extractPages).not.toHaveBeenCalled();
+    expect(useMacroOutputQueueStore.getState().outputs).toEqual([]);
+  });
+
   it('dryRun option forces recipe dryRun and does not call adapter mutation', async () => {
     const result = await runMacroRecipeAgainstSession(recipe, {
       dryRun: true,

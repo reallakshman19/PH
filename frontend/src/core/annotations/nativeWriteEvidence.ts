@@ -117,6 +117,7 @@ export async function verifiedNativeWriteEvidence(input: {
   tombstones: readonly NativeDeletionTombstone[];
   journalStoreId: string | null;
   importedSourceAnnotations?: readonly PdfAnnotation[];
+  onNativeSourceRead?: (result: Awaited<ReturnType<typeof readNativePdfAnnotations>>) => void;
 }): Promise<NativeWriteEvidence> {
   // Do not infer that an imported annotation is unchanged merely because
   // a mutable cache omits nativeEditProvenance. Always compare source-native
@@ -126,8 +127,12 @@ export async function verifiedNativeWriteEvidence(input: {
       Boolean(annotation.data.nativeSourceRef && !annotation.data.nativeCopySource));
   if (!hasNativeSource) return { verifiedCommandIds: [], verifiedEditFields: [] };
 
-  const original = input.importedSourceAnnotations
-    ?? (await readNativePdfAnnotations(input.baseBytes)).annotations;
+  let original = input.importedSourceAnnotations;
+  if (!original) {
+    const result = await readNativePdfAnnotations(input.baseBytes);
+    input.onNativeSourceRead?.(result);
+    original = result.annotations;
+  }
   const events: EvidenceEvent[] = [];
   const journal = input.journalStoreId
     ? resolveHistoryJournalStore(input.journalStoreId)

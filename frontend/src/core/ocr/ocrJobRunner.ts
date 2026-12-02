@@ -37,6 +37,7 @@ export interface RunOcrJobInput {
   documentFingerprint: string;
   engineId?: string;
   requestedProfileId?: OcrProfileId;
+  languageHints?: readonly string[];
   forceOcr?: boolean;
   selectedPageIndexes?: number[];
   pages: OcrJobRunnerPageInput[];
@@ -278,6 +279,7 @@ export async function runOcrJob(
                 documentFingerprint: input.documentFingerprint,
                 page,
                 profileId: profile.id,
+                languageHints: input.languageHints,
                 signal: input.signal,
               });
       throwIfCancelled(input.signal);
@@ -395,11 +397,12 @@ async function recognizeSinglePage(input: {
   documentFingerprint: string;
   page: OcrJobRunnerPageInput;
   profileId: OcrProfileId;
+  languageHints?: readonly string[];
   signal?: AbortSignal;
 }): Promise<OcrPageResult> {
   const engineResult = await input.engine.recognize({
     documentFingerprint: input.documentFingerprint,
-    profile: getOcrProfile(input.profileId),
+    profile: getOcrProfile(input.profileId, input.languageHints),
     pages: [input.page],
     abortSignal: input.signal,
   });

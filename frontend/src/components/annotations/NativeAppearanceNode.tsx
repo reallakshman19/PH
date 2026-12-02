@@ -235,6 +235,10 @@ export const NativeAppearanceNode: React.FC<Props> = ({
           touchAction: 'none',
           overflow: isEditing ? 'visible' : 'hidden',
           zIndex: isEditing ? 50 : undefined,
+          // The original /AP image already contains its rotation. Only rotate
+          // the logical body hit target; the editor handles its own rotation.
+          transform: isNativeCallout && !isEditing && annotation.data.rotation
+            ? `rotate(${annotation.data.rotation}deg)` : undefined,
         }}
         onPointerDown={(event) => {
           onSelect(event);

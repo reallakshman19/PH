@@ -123,10 +123,31 @@ export async function runOcrRegion(
     );
   }
 
+  const hasRecognitionResult = ['success', 'complete', 'partial'].includes(pageResult.status);
+  // A geometry/quality diagnostic can accompany recognized text. Only an
+  // engine failure or an unfinished page makes this an execution failure.
+  const failure = [
+    ...(pageResult.diagnostics ?? []),
+    ...(documentResult.diagnostics ?? []),
+  ].find((diagnostic) => diagnostic.level === 'error'
+    && (diagnostic.code === 'OCR_ENGINE_FAILED' || !hasRecognitionResult)
+    && (diagnostic.pageIndex === undefined || diagnostic.pageIndex === input.page.pageIndex));
+
+  if (failure || !hasRecognitionResult) {
+    throw new OcrRegionRunnerError(
+      failure?.message || `OCR recognition did not finish (page status: ${pageResult.status}).`,
+    );
+  }
+
   const regionResult = createOcrRegionResult({
     region: input.region,
     pageResult,
   });
+
+  if (pageResult.status === 'partial' && !regionResult.text
+    && !regionResult.blocks.some((block) => block.type === 'table')) {
+    throw new OcrRegionRunnerError('OCR recognition returned an incomplete result with no usable content.');
+  }
 
   const diagnostics: OcrDiagnostic[] = [
     ...(validation.diagnostics ?? []),

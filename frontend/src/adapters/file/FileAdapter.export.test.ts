@@ -92,3 +92,33 @@ describe('FileAdapter PDF export picker fallback', () => {
     expect(mocks.downloadBlob).not.toHaveBeenCalled();
   });
 });
+
+describe('FileAdapter copy delivery receipts', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(['NotAllowedError', 'SecurityError'])('downloads exactly once for a blocked picker (%s)', async (errorName) => {
+    const download = vi.spyOn(FileAdapter, 'downloadBytes').mockImplementation(() => undefined);
+    const bytes = new Uint8Array([1, 2, 3]);
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal('showSaveFilePicker', vi.fn().mockRejectedValue(new DOMException('Blocked', errorName)));
+    try {
+      await expect(FileAdapter.deliverPdfCopy(bytes, 'copy.pdf')).resolves.toBe('download-started');
+      expect(download).toHaveBeenCalledExactlyOnceWith(bytes, 'copy.pdf');
+    } finally { download.mockRestore(); }
+  });
+
+  it.each(['NotAllowedError', 'AbortError'])('reports a failed close (%s) without any download', async (errorName) => {
+    const download = vi.spyOn(FileAdapter, 'downloadBytes').mockImplementation(() => undefined);
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal('showSaveFilePicker', vi.fn().mockResolvedValue({
+      createWritable: async () => ({
+        write: vi.fn(),
+        close: vi.fn().mockRejectedValue(new DOMException('Write not completed', errorName)),
+      }),
+    }));
+    try {
+      await expect(FileAdapter.deliverPdfCopy(new Uint8Array([1]), 'copy.pdf')).rejects.toMatchObject({ name: errorName });
+      expect(download).not.toHaveBeenCalled();
+    } finally { download.mockRestore(); }
+  });
+});

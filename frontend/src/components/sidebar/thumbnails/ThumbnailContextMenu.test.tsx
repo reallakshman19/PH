@@ -23,6 +23,7 @@ vi.mock('@/adapters/file/FileAdapter', () => ({
   FileAdapter: {
     pickPdfFileSources: mocks.pickPdfFileSources,
     savePdfBytes: vi.fn(),
+    deliverPdfCopy: vi.fn().mockResolvedValue('saved'),
   },
 }));
 
@@ -956,10 +957,9 @@ describe('ThumbnailContextMenu PDF Insertion and Page Replacement', () => {
     fireEvent.click(screen.getByText('Quick Save Page 1 as PDF'));
 
     await waitFor(() => {
-      expect(FileAdapter.savePdfBytes).toHaveBeenCalledWith(
-        expect.any(Uint8Array),
+      expect(FileAdapter.deliverPdfCopy).toHaveBeenCalledWith(
+        new Uint8Array([7, 8, 9]),
         expect.stringContaining('_p1.pdf'),
-        null,
       );
     });
   });

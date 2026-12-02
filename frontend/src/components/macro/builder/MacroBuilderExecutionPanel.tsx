@@ -9,6 +9,7 @@ import {
   type PreflightReport,
 } from '@/core/macro/validation/validator';
 import { runMacroRecipeAgainstSession } from '@/core/macro/sessionRunner';
+import { tryVerifiedSessionSplit } from '@/core/macro/verifiedSessionSplit';
 import { analyzeMacroWorkflowRisk } from '@/core/macro/risk';
 import { sameMacroPreview, snapshotMacroPreview, type MacroPreviewIdentity } from '@/core/macro/previewIdentity';
 
@@ -135,6 +136,21 @@ export function MacroBuilderExecutionPanel({
     setLogs([]);
 
     try {
+      if (riskAnalysis.destructiveOps.includes('split_pages')) {
+        const controller = new AbortController();
+        controllerRef.current?.abort('Superseded by a new workflow run');
+        controllerRef.current = controller;
+        setStatus('running');
+        const split = await tryVerifiedSessionSplit(recipe, () => undefined, {
+          signal: controller.signal,
+          expectedPreview: lastTestedIdentity ?? undefined,
+        });
+        if (!split) throw new Error('Split could not start.');
+        setStatus(split.status === 'saved' ? 'success' : split.status === 'cancelled' ? 'idle' : 'error');
+        setMessage(split.message);
+        setCompletedRunIdentity(snapshotMacroPreview(recipeSignature, useSessionStore.getState()));
+        return;
+      }
       const checked = await buildPreflight();
       if (!checked?.report.isValid) {
         setStatus('error');

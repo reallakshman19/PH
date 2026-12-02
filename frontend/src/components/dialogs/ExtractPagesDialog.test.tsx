@@ -94,7 +94,9 @@ describe('ExtractPagesDialog', () => {
     });
   });
 
-  it('switches between extract and split modes dynamically', () => {
+  it('switches from Extract to verified-save Split and submits the Split request', () => {
+    const handleConfirm = vi.fn();
+
     render(
       <ExtractPagesDialog
         isOpen={true}
@@ -104,20 +106,29 @@ describe('ExtractPagesDialog', () => {
         selectedPages={[1]}
         initialMode="extract"
         onClose={vi.fn()}
-        onConfirm={vi.fn()}
+        onConfirm={handleConfirm}
       />,
     );
 
     expect(screen.getByRole('heading', { name: 'Extract Pages' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Extract & Download' })).toBeEnabled();
 
     // Click split mode
     fireEvent.click(screen.getByTestId('mode-split-button'));
 
     expect(screen.getByRole('heading', { name: 'Split Document' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /split & download/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Extract & Download' })).not.toBeInTheDocument();
+    expect(screen.getByText('Remove after verifying the saved copy')).toBeVisible();
 
     const filenameInput = screen.getByTestId('extract-filename-input') as HTMLInputElement;
     expect(filenameInput.value).toBe('manual_split.pdf');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save and Split' }));
+    expect(handleConfirm).toHaveBeenCalledExactlyOnceWith({
+      pageIndices: [0],
+      mode: 'split',
+      outputFileName: 'manual_split.pdf',
+    });
   });
 
   it('prevents splitting all pages from document in split mode', () => {

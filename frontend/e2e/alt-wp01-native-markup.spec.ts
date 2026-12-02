@@ -170,6 +170,34 @@ for (const mark of ['Highlight', 'Underline', 'Strikeout', 'Squiggly'] as Mark[]
   }
 }
 
+test('ALT WP01 new-scale text is not selectable on an interpolating page after zoom', async ({ page }) => {
+  await open(page, await inputPdf());
+  await zoom(page, 150);
+  const surface = page.locator('[data-page="1"]');
+  await expect(surface.locator('[data-text-item="true"]').first()).toBeVisible();
+  const geometry = await surface.evaluate((root: HTMLElement) => {
+    const text = root.querySelector('[data-text-item="true"]');
+    if (!text) throw new Error('New-scale text did not mount');
+    const rect = root.getBoundingClientRect();
+    return {
+      viewportWidth: rect.width,
+      targetWidth: Number.parseFloat(root.style.width),
+      transitions: getComputedStyle(root).transitionProperty
+        .split(',').map((property) => property.trim()),
+    };
+  });
+  // A centred page's visual width must not interpolate independently of its
+  // freshly projected text layer. Keep hover-only styling out of hit geometry.
+  expect(geometry.transitions).not.toContain('all');
+  expect(geometry.transitions).not.toContain('width');
+  expect(geometry.transitions).not.toContain('min-height');
+  expect(geometry.viewportWidth).toBe(geometry.targetWidth);
+  expect(geometry.targetWidth).toBe(612 * 1.5);
+  await page.getByRole('tab', { name: 'View' }).click();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await mouseSelect(page, 'ALPHA VALVE');
+});
+
 test('ALT WP01 rotated 90deg native markup anchors actual source page text', async ({ page }, info) => {
   await open(page, await inputPdf(90));
   await page.getByRole('tab', { name: 'View' }).click();

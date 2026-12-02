@@ -113,7 +113,7 @@ def font_signature(pdf, page):
             for font in page.get_fonts()]
 
 
-def compare_program(source_path, result_path, expected_text):
+def compare_program(source_path, result_path, expected_text, *, move=False):
     failures = []
     with pymupdf.open(source_path) as source, pymupdf.open(result_path) as result:
         if result.is_repaired or len(source) != len(result):
@@ -126,7 +126,18 @@ def compare_program(source_path, result_path, expected_text):
                 failures.append(f"page-{index + 1}-resources")
             source_streams = [source.xref_stream(ref) for ref in before.get_contents()]
             result_streams = [result.xref_stream(ref) for ref in after.get_contents()]
-            if index == TARGET["pageIndex"] and expected_text != TARGET["sourceText"]:
+            if index == TARGET["pageIndex"] and move and len(source_streams) == len(result_streams):
+                stream = TARGET["streamIndex"]
+                source_streams[stream] = source_streams[stream].replace(b"60 600 Tm", b"72 600 Tm", 1)
+                # Permit the exact equivalent writer form: a second Tm only
+                # for the targeted source show. Do not normalize other bytes.
+                result_streams[stream] = re.sub(
+                    rb"60 600 Tm (/F2\+0 11 Tf 13\.2 TL )\s*1 0 0 1 72 600 Tm\s*"
+                    rb"(\(TAG\.\) Tj)\s*(?:1 0 0 1 60 600 Tm\s*)?(T\*)",
+                    rb"72 600 Tm \1\2 \3",
+                    result_streams[stream],
+                )
+            elif index == TARGET["pageIndex"] and expected_text != TARGET["sourceText"]:
                 stream = TARGET["streamIndex"]
                 literal = f'({TARGET["sourceText"]}) Tj'.encode()
                 hex_run = f'<{expected_text.encode().hex()}> Tj'.encode()
@@ -228,15 +239,44 @@ def fault_controls():
     return reports
 
 
+def verify_row_operation(case, result, operation):
+    source = fixture(case["input"])
+    with TemporaryDirectory() as directory:
+        reference = Path(directory) / "independent-row-reference.pdf"
+        # Independent counterfactual derived only from the pinned fixture,
+        # never from the candidate implementation or resulting PDF.
+        if operation == "edit":
+            inject_fault(source, reference, find=b"(TAG.) Tj", replace=b"(TAG) Tj")
+        elif operation == "move":
+            inject_fault(source, reference, find=b"60 600 Tm", replace=b"72 600 Tm")
+        else:
+            reference = source
+        failures = compare_words(page_words(reference), page_words(result), MANIFEST["positionTolerancePt"])
+        failures.extend(compare_program(source, result, "TAG" if operation == "edit" else TARGET["sourceText"],
+                                        move=operation == "move"))
+        renders = render_report(case, source, reference, result)
+        for check, label in (("outsideMask", "unrelated-pixels"), ("protectedPixels", "protected-pixels"),
+                             ("differentFromReference", "reference-pixels")):
+            if any(report[check] for report in renders):
+                failures.append(label)
+        return {"case": case["id"], "operation": operation, "sha256": digest(result),
+                "issues": failures, "renders": renders}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=[case["id"] for case in MANIFEST["cases"]])
     parser.add_argument("--actual", type=Path)
+    parser.add_argument("--operation", choices=("edit", "move", "blocked-move"))
     args = parser.parse_args()
     if bool(args.case) != bool(args.actual):
         parser.error("--case and --actual must be supplied together")
+    if args.operation and args.case != "TXT-01":
+        parser.error("--operation requires the known clear TXT-01 fixture")
     if args.case:
-        result = verify(next(case for case in MANIFEST["cases"] if case["id"] == args.case), args.actual)
+        case = next(case for case in MANIFEST["cases"] if case["id"] == args.case)
+        result = (verify_row_operation(case, args.actual, args.operation) if args.operation
+                  else verify(case, args.actual))
         print(json.dumps(result, indent=2))
         return int(bool(result["issues"]))
     print(json.dumps({"fixtures": preflight(), "faultControls": fault_controls()}, indent=2))

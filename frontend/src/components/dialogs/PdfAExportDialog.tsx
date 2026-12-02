@@ -88,12 +88,9 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
   const [substituteExternalUnembeddedFonts, setSubstituteExternalUnembeddedFonts] = useState(false);
   const [flattenAnnotations, setFlattenAnnotations] = useState(true);
   const [stripUnsafeActionsAndJs, setStripUnsafeActionsAndJs] = useState(true);
-  const [stripNonCompliantAttachments, setStripNonCompliantAttachments] = useState(
-    initialConformance !== 'PDFA_3B',
-  );
-  const [attachAuditCertificateInPdfA3b, setAttachAuditCertificateInPdfA3b] = useState(true);
+  const [attachAuditSummaryInPdfA3b, setAttachAuditSummaryInPdfA3b] = useState(true);
   const [rasterizeTransparentPagesFor1b, setRasterizeTransparentPagesFor1b] = useState(false);
-  const [downloadCertificate, setDownloadCertificate] = useState(true);
+  const [downloadPreflightReport, setDownloadPreflightReport] = useState(true);
   const [showFontDetails, setShowFontDetails] = useState(false);
 
   const [isExporting, setIsExporting] = useState(false);
@@ -103,10 +100,7 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
     setConformance(nextLevel);
     setExportError(null);
     if (nextLevel === 'PDFA_3B') {
-      setStripNonCompliantAttachments(false);
-      setAttachAuditCertificateInPdfA3b(true);
-    } else {
-      setStripNonCompliantAttachments(true);
+      setAttachAuditSummaryInPdfA3b(true);
     }
     if (nextLevel !== 'PDFA_1B') {
       setRasterizeTransparentPagesFor1b(false);
@@ -174,7 +168,7 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
     if (!report || loadingPreflight || isExporting) return false;
     if (report.isEncrypted) return false;
     if (hasExternalFontBlocker && !substituteExternalUnembeddedFonts) return false;
-    if (has1bTransparencyBlocker && !rasterizeTransparentPagesFor1b) return false;
+    if (has1bTransparencyBlocker && (!rasterizeTransparentPagesFor1b || report.hasEmbeddedFilePayload)) return false;
     const hasHardUnresolvedBlocker = report.checks.some((check) => {
       if (check.severity !== 'blocker') return false;
       if (check.id === 'PDFA-FONTS-EXT' && substituteExternalUnembeddedFonts) return false;
@@ -216,36 +210,41 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
       substituteExternalUnembeddedFonts,
       flattenAnnotations,
       stripUnsafeActionsAndJs,
-      stripNonCompliantAttachments,
-      attachAuditCertificateInPdfA3b,
+      attachAuditSummaryInPdfA3b,
       rasterizeTransparentPagesFor1b,
     };
 
     try {
       const profile = PDFA_PROFILES[conformance];
-      beginExportOperation(`Exporting ${profile.shortLabel} archival copy…`);
+      beginExportOperation(`Preparing ${profile.shortLabel} candidate…`);
       const result = await exportCurrentPdfA({ options, fileName: fileName ?? undefined });
       const baseName = (fileName ?? metadata.title ?? 'document').replace(/\.pdf$/i, '').trim() || 'document';
       const suffix = conformance.toLowerCase().replace('_', '-');
-      const exportName = `${baseName}-${suffix}.pdf`;
+      const exportName = `${baseName}-${suffix}-candidate.pdf`;
 
-      await FileAdapter.savePdfBytes(result.bytes, exportName, null);
-
-      if (downloadCertificate) {
-        const certJson = JSON.stringify(result.certificate, null, 2);
-        const certBytes = new TextEncoder().encode(certJson);
-        FileAdapter.downloadBytes(certBytes, `${baseName}-${suffix}-report.json`, 'application/json');
+      const delivery = await FileAdapter.deliverPdfCopy(result.bytes, exportName);
+      if (delivery === 'cancelled') {
+        completeSaveOperation('PDF/A candidate export cancelled.');
+        addToast({ type: 'info', title: 'Export Cancelled', message: 'No candidate or report was saved.' });
+        return;
       }
 
-      const statusMsg = result.certificate.passed
-        ? `Exported verified ${profile.shortLabel} copy to ${exportName}`
-        : `Exported ${exportName} with ${result.certificate.remainingBlockers.length} blocker notice(s)`;
+      const preflight = result.internalPreflightReport;
+      if (downloadPreflightReport) {
+        const reportBytes = new TextEncoder().encode(JSON.stringify(preflight, null, 2));
+        FileAdapter.downloadBytes(reportBytes, `${baseName}-${suffix}-preflight.json`, 'application/json');
+      }
+
+      const findings = preflight.remainingBlockers.length + preflight.remainingWarnings.length;
+      const statusMsg = `${delivery === 'saved' ? 'Saved' : 'Download started for'} ${exportName}. `
+        + (findings ? `Internal preflight found ${findings} issue(s). ` : 'No issues found by internal preflight. ')
+        + `Validate this file independently as ${profile.shortLabel} before archiving.`;
 
       completeSaveOperation(statusMsg);
       recordSaveExportAction({ type: 'EXPORT_PDFA_ARCHIVE' }, 'success', statusMsg);
       addToast({
-        type: result.certificate.passed ? 'success' : 'info',
-        title: result.certificate.passed ? `${profile.shortLabel} Exported` : 'PDF/A Export Finished with Notices',
+        type: 'info',
+        title: 'PDF/A Candidate Only',
         message: statusMsg,
       });
       onClose();
@@ -271,7 +270,7 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
         {/* Conformance Profile Picker */}
         <div>
           <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-2">
-            ISO 19005 Conformance Level
+            Target PDF/A Profile
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {CONFORMANCE_ORDER.map((level) => {
@@ -306,6 +305,12 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
           </div>
         </div>
 
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          PDF Hub checks selected rules only. Before archiving, validate the exported candidate against the selected profile using a local validator such as{' '}
+          <a href="https://docs.verapdf.org/gui/" target="_blank" rel="noreferrer" className="text-blue-600 underline dark:text-blue-400">veraPDF</a>.
+          A PDF/A label in the file metadata is not a validation result.
+        </p>
+
         {/* Signature Rewrite Warning */}
         {report && report.signatureStatus !== 'UNSIGNED' && (
           <div
@@ -335,12 +340,12 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
               )}
               <span>
                 {loadingPreflight
-                  ? 'Running ISO 19005 Preflight Audit…'
+                  ? 'Running PDF Hub preflight…'
                   : report?.readyWithoutRemediation
-                  ? 'Source Meets Selected PDF/A Profile'
+                  ? 'No issues found by internal preflight'
                   : effectiveCanExport
-                  ? 'Ready for Auto-Remediation & Export'
-                  : 'Compliance Blocker Requires Selection'}
+                  ? 'Candidate export available'
+                  : 'Review preflight findings'}
               </span>
             </div>
 
@@ -520,32 +525,24 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
-                checked={downloadCertificate}
-                onChange={(e) => setDownloadCertificate(e.target.checked)}
+                checked={downloadPreflightReport}
+                onChange={(e) => setDownloadPreflightReport(e.target.checked)}
               />
-              <span>Download JSON compliance certificate</span>
+              <span>Download internal preflight report (JSON)</span>
             </label>
 
-            {conformance === 'PDFA_3B' ? (
+            {conformance === 'PDFA_3B' && (
               <label className="flex items-center gap-2 cursor-pointer sm:col-span-2">
                 <input
                   type="checkbox"
-                  checked={attachAuditCertificateInPdfA3b}
-                  onChange={(e) => setAttachAuditCertificateInPdfA3b(e.target.checked)}
+                  checked={attachAuditSummaryInPdfA3b}
+                  onChange={(e) => setAttachAuditSummaryInPdfA3b(e.target.checked)}
                 />
                 <span>Attach archival summary JSON via Catalog /AF (/AFRelationship Supplement)</span>
               </label>
-            ) : (
-              report && report.attachments.length > 0 && (
-                <label className="flex items-center gap-2 cursor-pointer sm:col-span-2">
-                  <input
-                    type="checkbox"
-                    checked={stripNonCompliantAttachments}
-                    onChange={(e) => setStripNonCompliantAttachments(e.target.checked)}
-                  />
-                  <span>Strip non-archival attachments ({report.attachments.length})</span>
-                </label>
-              )
+            )}
+            {report?.hasEmbeddedFilePayload && (
+              <p className="sm:col-span-2">Embedded files are retained in the candidate. Check the attachment notice above when choosing the target profile.</p>
             )}
           </div>
 
@@ -569,11 +566,12 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
                 <input
                   type="checkbox"
                   checked={rasterizeTransparentPagesFor1b}
+                  disabled={report?.hasEmbeddedFilePayload}
                   onChange={(e) => setRasterizeTransparentPagesFor1b(e.target.checked)}
                   className="mt-0.5"
                 />
                 <span>
-                  Rasterize transparent pages onto opaque white RGB for PDF/A-1b (disables selectable vector text on rasterized export)
+                  Rasterize every page onto opaque white RGB for PDF/A-1b (removes selectable text and is unavailable when embedded files are detected)
                 </span>
               </label>
               <div>
@@ -609,7 +607,7 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
               data-testid="pdfa-export-submit"
               disabled={!effectiveCanExport}
             >
-              {isExporting ? 'Exporting PDF/A…' : `Export ${PDFA_PROFILES[conformance].shortLabel}`}
+              {isExporting ? 'Exporting PDF/A…' : `Export ${PDFA_PROFILES[conformance].shortLabel} candidate`}
             </Button>
           </div>
         </div>

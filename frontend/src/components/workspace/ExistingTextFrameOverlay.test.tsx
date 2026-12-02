@@ -63,7 +63,7 @@ describe('ExistingTextFrameOverlay', () => {
     );
   });
 
-  it('renders frame overlay with dashed boundary and 8 control handles', () => {
+  it('renders a selection outline without paint-over resize handles', () => {
     render(<ExistingTextFrameOverlay {...defaultProps} />);
 
     const overlay = screen.getByTestId('existing-text-frame-overlay');
@@ -75,15 +75,9 @@ describe('ExistingTextFrameOverlay', () => {
       height: '30px',
     });
 
-    expect(screen.getByTestId('frame-handle-nw')).toBeInTheDocument();
-    expect(screen.getByTestId('frame-handle-n')).toBeInTheDocument();
-    expect(screen.getByTestId('frame-handle-ne')).toBeInTheDocument();
-    expect(screen.getByTestId('frame-handle-e')).toBeInTheDocument();
-    expect(screen.getByTestId('frame-handle-se')).toBeInTheDocument();
-    expect(screen.getByTestId('frame-handle-s')).toBeInTheDocument();
-    expect(screen.getByTestId('frame-handle-s')).toHaveClass('pointer-events-none');
-    expect(screen.getByTestId('frame-handle-sw')).toBeInTheDocument();
-    expect(screen.getByTestId('frame-handle-w')).toBeInTheDocument();
+    expect(screen.queryByTestId('frame-handle-e')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('frame-handle-w')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Widen text' })).toBeInTheDocument();
   });
 
   it('triggers onOpenEditor when double clicking the frame body', () => {
@@ -130,27 +124,10 @@ describe('ExistingTextFrameOverlay', () => {
     expect(command.payload.intent.targetPosition).toEqual({ x: 155, y: 739 });
   });
 
-  it('initiates East resize drag and dispatches RESIZE_EXISTING_TEXT_BLOCK command on release', async () => {
+  it('opens clearance-checked Widen mode without dispatching a mutation', async () => {
     await act(async () => { render(<ExistingTextFrameOverlay {...defaultProps} />); });
-
-    const handleE = screen.getByTestId('frame-handle-e');
-    fireEvent.pointerDown(handleE, { clientX: 350, clientY: 215 });
-
-    fireEvent.pointerMove(window, { clientX: 420, clientY: 215 });
-
-    // Live reflow preview visible during resize
-    expect(screen.getByTestId('frame-reflow-preview')).toBeInTheDocument();
-
-    fireEvent.pointerUp(window, { clientX: 420, clientY: 215 });
-
-    expect(commandBus.execute).toHaveBeenCalled();
-    const { command } = vi.mocked(commandBus.execute).mock.calls[0][0];
-    expect(command.type).toBe('RESIZE_EXISTING_TEXT_BLOCK');
-    if (command.type !== 'RESIZE_EXISTING_TEXT_BLOCK') return;
-    expect(command.payload.sourcePageIndex).toBe(0);
-    expect(command.payload.sourcePageId).toBe('page-1');
-    expect(command.payload.intent.newWidthPt).toBeGreaterThan(250);
-    expect(command.payload.intent.handle).toBe('e');
-    expect(command.payload.intent.frame.text).toBe('Drawing note 6');
+    fireEvent.click(screen.getByRole('button', { name: 'Widen text' }));
+    expect(defaultProps.onOpenEditor).toHaveBeenCalledExactlyOnceWith('widen');
+    expect(commandBus.execute).not.toHaveBeenCalled();
   });
 });

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   composeEditablePdf: vi.fn(),
   composeCommittedPdf: vi.fn(),
   savePdfBytes: vi.fn(),
+  downloadBytes: vi.fn(),
   saveAnnotations: vi.fn(),
   addToast: vi.fn(),
   commitWorkingCopy: vi.fn(),
@@ -56,7 +57,7 @@ vi.mock('@/adapters/file/FileAdapter', () => ({
   FileAdapter: {
     pickPdfFileSources: vi.fn(),
     savePdfBytes: mocks.savePdfBytes,
-    downloadBytes: vi.fn(),
+    downloadBytes: mocks.downloadBytes,
   },
 }));
 
@@ -317,6 +318,45 @@ describe('ToolbarFile signed PDF Save preflight', () => {
       { type: 'DOWNLOAD_PROCESSED_PDF' }, 'success',
       expect.stringContaining('cannot be verified'),
     );
+  });
+
+  it('offers an editable download after picker denial without retrying through the restricted picker', async () => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    mocks.savePdfBytes.mockRejectedValueOnce(new DOMException('picker restricted', 'NotAllowedError'));
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Save Failed',
+      message: expect.stringContaining('Download editable copy'),
+    })));
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download editable copy' }));
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledWith(expect.any(Uint8Array), 'signed-editable.pdf'));
+    expect(mocks.savePdfBytes).toHaveBeenCalledTimes(1);
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+  });
+
+  it('treats picker cancellation as a no-op on the file, not a download or a failed save', async () => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    mocks.savePdfBytes.mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'));
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Save Cancelled' })));
+    expect(mocks.failSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+  });
+
+  it('requires confirmation before downloading a rewritten copy of a signed PDF', async () => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'SIGNED', signatureCount: 1 });
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Download editable copy' }));
+    const confirm = await screen.findByRole('button', { name: 'Save Anyway' });
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledOnce());
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
   });
 
   it('shows the underlying flattened PDF export failure', async () => {

@@ -439,3 +439,59 @@ export function proveNativeTextClearance(input: {
 
   return evaluateBoundary(boundary, originX, requiredPt);
 }
+
+/** Reject a new crossing of a known page or clip boundary. This is not a
+ * general placement/paint-clearance proof: an irregular clip's interior
+ * and overlapping artwork are not certified by this guard. */
+export function existingTextMoveBoundaryIssue(input: {
+  content: ExistingTextContentStreamReadResult;
+  target: IndependentTextShow;
+  pageBox: PageRect;
+  fontBoxes: ReadonlyMap<string, FontBox>;
+  dx: number;
+  dy: number;
+}): string | undefined {
+  const { content, target, pageBox, fontBoxes, dx, dy } = input;
+  const ink = fontInk(target.renderMatrix, fontBoxes.get(target.provenance.fontResourceName),
+    target.placement.glyphOriginsPt);
+  // Use the source advance as a fallback for fonts without a verified box.
+  // This catches a moved baseline crossing a known boundary; it does not
+  // claim to measure the glyph outlines of these fonts.
+  const [a, b, , , x, y] = target.renderMatrix;
+  const length = Math.hypot(a, b);
+  const advance = target.placement.advancePt;
+  if (!ink && (!(length > 0) || advance === null || !Number.isFinite(advance))) return;
+  const endX = x + a / length * (advance ?? 0);
+  const endY = y + b / length * (advance ?? 0);
+  const source = ink ?? inflate({
+    left: Math.min(x, endX), right: Math.max(x, endX),
+    bottom: Math.min(y, endY), top: Math.max(y, endY),
+  }, 0.01, 0.01);
+  const destination = {
+    left: source.left + dx, right: source.right + dx,
+    bottom: source.bottom + dy, top: source.top + dy,
+  };
+  if (contains(pageBox, source) && !contains(pageBox, destination)) {
+    return 'Moving this text would cross the visible page boundary.';
+  }
+
+  const program = getExistingTextPageProgram(content);
+  if (!program) return;
+  const shows = new Map<number, ExistingTextPageSpaceCandidate>();
+  for (const show of program.shows) {
+    if (show.placement) shows.set(show.placement.operationIndex, show);
+  }
+  const atTarget = readPaint(program.operations, shows, fontBoxes, pageBox,
+    target.placement.operationIndex)?.atTarget;
+  if (!atTarget) return;
+  for (const clip of atTarget.clips) {
+    const fits = (rect: PageRect) => {
+      if (clip.rectangles === undefined) return contains(clip.bounds, rect);
+      const edge = clipRightEdge(clip, rect);
+      return edge !== undefined && rect.right <= edge;
+    };
+    if (fits(source) && !fits(destination)) {
+      return 'Moving this text would cross its PDF clip boundary.';
+    }
+  }
+}

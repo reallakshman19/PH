@@ -18,6 +18,7 @@ import { attachNativeFreeTextAppearance } from './nativeFreeTextAppearance';
 import { rewriteNativeCalloutLeader } from './nativeCalloutLeaderAppearance';
 import { calloutBodyRect, enclosingCalloutRect, type PdfRect } from './freeTextGeometry';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
+import { nativeSourceForWrite } from './nativeSourceScan';
 import { orderNativeReviewStates } from './nativeReviewStateOrder';
 import { applyNativeStampRotation } from './nativeStampRotation';
 import {
@@ -168,14 +169,15 @@ export async function writeNativePdfAnnotations(
   } = {},
 ): Promise<NativeAnnotationWriteResult> {
   const lib = await pdfLib();
-  const doc = await lib.PDFDocument.load(baseBytes);
+  const source = await nativeSourceForWrite(baseBytes, options.nativeDeletionAuthorization);
+  const doc = await lib.PDFDocument.load(source.bytes);
 
   let annotationCount = 0;
   let replyCount = 0;
   let sourceRevisionPromise: Promise<string> | null = null;
   const exactSourceRevision = () => {
     sourceRevisionPromise ??= FileAdapter.hashBytes(
-      options.sourceBytesForAuthorization ?? baseBytes,
+      options.sourceBytesForAuthorization ?? source.bytes,
     );
     return sourceRevisionPromise;
   };
@@ -196,7 +198,7 @@ export async function writeNativePdfAnnotations(
   const sourceRead = options.replaceManagedAnnotations || copies.length
     || annotations.some((item) => item.id.startsWith('native:p') || item.type === 'stamp'
       || item.type === 'comment' || item.type === 'sticky-note' || markupOrMask(item.type) || item.data.review)
-    ? await readNativePdfAnnotations(baseBytes) : null;
+    ? source.scan ?? await readNativePdfAnnotations(source.bytes) : null;
   const sourceModels = sourceRead?.annotations ?? [];
   const copyOrigins = new Map<PdfAnnotation, NativeCopyOrigin>();
   for (const annotation of copies) {
@@ -250,7 +252,7 @@ export async function writeNativePdfAnnotations(
       }
       // Authenticate the exact bytes from which this PageGraph and its source
       // reference identities were derived, even if Writer first baked content.
-      const sourceHash = await FileAdapter.hashBytes(options.sourceBytesForAuthorization ?? baseBytes);
+      const sourceHash = await FileAdapter.hashBytes(options.sourceBytesForAuthorization ?? source.bytes);
       if (sourceHash !== auth.sourceRevision
         || auth.sourcePageIds.length !== doc.getPageCount()) {
         throw new Error('Cannot safely delete native annotations from a different PDF revision.');

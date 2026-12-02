@@ -18,6 +18,7 @@ import {
   buildExistingTextSpan,
   createExistingTextEditIntent,
 } from '../../existing-text/model';
+import { createFrameFromSpans } from '../../existing-text/frameGeometry';
 import {
   ExistingTextReplacementError,
 } from '../../existing-text/replacementError';
@@ -1251,6 +1252,39 @@ describe('canonical command dispatch', () => {
     ).toHaveLength(0);
   });
 
+  it('refuses a legacy paint-over resize without committing or changing the active revision', async () => {
+    const span = existingTextDraft().payload.span;
+    const frame = createFrameFromSpans([span], 0, span.pageId, span.revisionId);
+    if (!frame) throw new Error("Expected a frame from the selected source span");
+    const before = useSessionStore.getState();
+    const result = await execute({
+      type: 'RESIZE_EXISTING_TEXT_BLOCK',
+      payload: {
+        schemaVersion: 1,
+        sourcePageIndex: 0,
+        sourcePageId: span.pageId,
+        intent: {
+          schemaVersion: 1,
+          sourceRevisionId: span.revisionId,
+          pageIndex: 0,
+          pageId: span.pageId,
+          frame,
+          newWidthPt: 120,
+          handle: 'e',
+        },
+      },
+    });
+    expect(result).toMatchObject({
+      success: false,
+      mutated: false,
+      error: { code: 'VALIDATION_FAILED', message: expect.stringContaining('Use Widen text') },
+    });
+    expect(mutationEngineMocks.commit).not.toHaveBeenCalled();
+    expect(useSessionStore.getState().workingBytes).toBe(before.workingBytes);
+    expect(useSessionStore.getState().activeRevisionId).toBe(before.activeRevisionId);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+  });
+
   it('returns artifact and does not mutate for EXTRACT_PAGES', async () => {
     pdfMocks.extractPages.mockResolvedValue(new Uint8Array([9, 9, 9]));
     const beforeBytes = useSessionStore.getState().workingBytes;
@@ -1271,27 +1305,19 @@ describe('canonical command dispatch', () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(0);
   });
 
-  it('splits pages and returns extracted artifact', async () => {
-    pdfMocks.extractPages.mockResolvedValue(new Uint8Array([7, 7, 7]));
-    pdfMocks.removePages.mockResolvedValue(new Uint8Array([4, 4, 4]));
-    mutationEngineMocks.commit.mockResolvedValueOnce({
-      bytes: new Uint8Array([4, 4, 4]),
-      pageCount: 2,
+  it('refuses legacy Split without verified file custody', async () => {
+    const before = useSessionStore.getState();
+    const result = await execute({ type: 'SPLIT_PAGES', payload: { pageIndices: [0] } });
+    expect(result).toMatchObject({
+      success: false,
+      mutated: false,
+      error: { code: 'VALIDATION_FAILED', message: expect.stringContaining('verified saved file') },
     });
-    const result = await execute({
-      type: 'SPLIT_PAGES',
-      payload: { pageIndices: [0] },
-    });
-
-    expect(result.success).toBe(true);
-    expect(result.mutated).toBe(true);
-    expect(result.artifacts?.[0]?.bytes).toEqual(new Uint8Array([7, 7, 7]));
-    expect(useSessionStore.getState().workingBytes).toEqual(new Uint8Array([4, 4, 4]));
-    expect(useSessionStore.getState().pageGraph?.pages.map((page) => page.pageId)).toEqual([
-      'test-doc::stable::2',
-      'test-doc::stable::3',
-    ]);
-    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(pdfMocks.extractPages).not.toHaveBeenCalled();
+    expect(mutationEngineMocks.commit).not.toHaveBeenCalled();
+    expect(useSessionStore.getState().workingBytes).toBe(before.workingBytes);
+    expect(useSessionStore.getState().pageGraph).toBe(before.pageGraph);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
   });
 
   it('applies macro output through an out-of-band binary resource', async () => {

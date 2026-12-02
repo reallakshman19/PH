@@ -307,7 +307,7 @@ describe('exportWorkerEntrypoint', () => {
     expect(posted[0].type).toBe('PDFA_RESULT');
 
     const response = posted[0] as Extract<ExportWorkerResponse, { type: 'PDFA_RESULT' }>;
-    expect(response.payload.result.certificate.passed).toBe(true);
+    expect(response.payload.result.internalPreflightReport.internalChecksPassed).toBe(true);
     expect(response.payload.result.pageCount).toBe(1);
     expect(response.payload.result.bytes.length).toBeGreaterThan(0);
   });

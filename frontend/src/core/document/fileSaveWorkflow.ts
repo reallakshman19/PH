@@ -6,7 +6,8 @@ import {
 import { openWithPasswordRetry } from '@/core/pdf/passwordPromptBridge';
 import { useSessionStore } from '@/core/session/store';
 import { useAnnotationStore } from '@/core/annotations/store';
-import { verifiedNativeWriteEvidence } from '@/core/annotations/nativeWriteEvidence';
+import { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
+export { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 import { saveAnnotations } from '@/core/annotations/persistence';
 import { loadAppBookmarks } from '@/core/bookmarks/persistence';
 import type { AppBookmark } from '@/core/bookmarks/types';
@@ -65,49 +66,6 @@ export async function openPdfFromPicker(addToast: AddToastFn): Promise<void> {
   }
 }
 
-export async function getVerifiedNativeAuthorization() {
-  const session = useSessionStore.getState();
-  const state = useAnnotationStore.getState();
-  const workingBytes = session.workingBytes;
-  if (!workingBytes) {
-    throw new Error('No working PDF is loaded');
-  }
-  if (session.isEncryptedSource) {
-    throw new Error('Cannot safely rewrite a password-protected source PDF. Print or download the source file instead.');
-  }
-  if (
-    !session.documentKey
-    || state.hydratedDocumentKey !== session.documentKey
-    || state.nativeIntegrity.documentKey !== session.documentKey
-    || state.nativeIntegrity.status !== 'COMPLETE'
-  ) {
-    throw new Error('Cannot safely save: native annotation import integrity is incomplete.');
-  }
-  const sourceAnnotations = state.annotations;
-  const tombstones = state.nativeDeletionTombstones;
-  const evidence = await verifiedNativeWriteEvidence({
-    sourceRevision: session.documentKey,
-    baseBytes: workingBytes,
-    annotations: sourceAnnotations,
-    tombstones,
-    journalStoreId: session.historyJournalStoreId,
-  });
-  if (
-    useSessionStore.getState().documentKey !== session.documentKey
-    || useAnnotationStore.getState().annotations !== sourceAnnotations
-    || useAnnotationStore.getState().nativeDeletionTombstones !== tombstones
-    || useAnnotationStore.getState().nativeIntegrity.status !== 'COMPLETE'
-  ) {
-    throw new Error('Native source or annotations changed during Save authorization.');
-  }
-  return {
-    sourceRevision: session.documentKey,
-    sourcePageIds: session.pageGraph?.pages.map((page) => page.pageId) ?? [],
-    tombstones,
-    ...evidence,
-  };
-}
-
 async function loadCustomBookmarksForSave(
   documentKey: string | null | undefined,
 ): Promise<AppBookmark[]> {
@@ -153,6 +111,7 @@ export async function performEditablePdfSave(
   owner: DocumentMutationOwner,
   addToast: AddToastFn,
   confirmedTarget?: FileSystemFileHandle,
+  delivery: 'save' | 'download-editable' = 'save',
 ): Promise<boolean> {
   if (!isDocumentMutationOwnerCurrent(owner) || !owner.session.workingBytes || !owner.session.fileName) {
     return false;
@@ -160,7 +119,8 @@ export async function performEditablePdfSave(
   const sessionActions = useSessionStore.getState();
 
   try {
-    sessionActions.beginSaveOperation('Saving editable annotations and document content…');
+    sessionActions.beginSaveOperation(delivery === 'download-editable'
+      ? 'Preparing an editable PDF copy…' : 'Saving editable annotations and document content…');
     return await enqueueDocumentOperation(async () => {
       assertDocumentMutationOwner(owner);
       const session = useSessionStore.getState();
@@ -191,18 +151,38 @@ export async function performEditablePdfSave(
         nativeDeletionTombstones: latestAnnotationState.nativeDeletionTombstones,
       });
       assertDocumentMutationOwner(owner);
-      let nextHandle: FileSystemFileHandle | null;
-      try {
-        nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, confirmedTarget ?? session.saveHandle);
-      } catch (error) {
-        if (confirmedTarget || !session.saveHandle || !isFileHandleAccessError(error)) throw error;
-        warn('session', 'Existing save handle became invalid, retrying with Save As flow', { error: String(error) });
-        assertDocumentMutationOwner(owner);
-        nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, null);
+      let nextHandle: FileSystemFileHandle | null = null;
+      let outputName = session.fileName;
+      if (delivery === 'download-editable') {
+        outputName = session.fileName.replace(/\.pdf$/i, '') + '-editable.pdf';
+        FileAdapter.downloadBytes(bytes, outputName);
+      } else {
+        try {
+          try {
+            nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, confirmedTarget ?? session.saveHandle);
+          } catch (error) {
+            if (confirmedTarget || !session.saveHandle || !isFileHandleAccessError(error)) throw error;
+            warn('session', 'Existing save handle became invalid, retrying with Save As flow', { error: String(error) });
+            assertDocumentMutationOwner(owner);
+            nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, null);
+          }
+        } catch (err) {
+          if (!isDocumentMutationOwnerCurrent(owner)) return false;
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            const message = 'Save cancelled. No download started.';
+            useSessionStore.setState({ saveState: { status: 'idle', message } });
+            addToast({ type: 'info', title: 'Save Cancelled', message });
+            return false;
+          }
+          if (isFileHandleAccessError(err) || (err instanceof DOMException && err.name === 'SecurityError')) {
+            throw new Error('Cannot safely save to the chosen file: the browser denied access. Use Download editable copy to keep a separate PDF with editable annotations.', { cause: err });
+          }
+          throw err;
+        }
       }
       if (!isDocumentMutationOwnerCurrent(owner)) return false;
       if (!nextHandle) {
-        const message = `Download started for ${session.fileName}; browser file receipt cannot be verified. Edits remain unsaved.`;
+        const message = `Download started for ${outputName}; browser file receipt cannot be verified. Edits remain unsaved.`;
         useSessionStore.setState({
           saveState: { status: 'idle', completedAt: Date.now(), message },
         });
@@ -235,7 +215,7 @@ export async function performEditablePdfSave(
     sessionActions.recordSaveExportAction({ type: 'SAVE_WORKING_DOCUMENT' }, 'failure', message);
     addToast({
       type: 'error',
-      title: 'Save Failed',
+      title: delivery === 'download-editable' ? 'Editable Download Failed' : 'Save Failed',
       message: message.startsWith('Cannot safely ') || message.startsWith('Cannot render native') || message.startsWith('Cannot fit the annotation text')
         ? message
         : 'Failed to save the document. Please try again.',

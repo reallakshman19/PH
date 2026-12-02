@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 const mocks = vi.hoisted(() => ({
-  savePdfBytes: vi.fn(async () => null),
+  deliverPdfCopy: vi.fn(async (): Promise<'saved' | 'download-started' | 'cancelled'> => 'download-started'),
   downloadBytes: vi.fn(),
   addToast: vi.fn(),
 }));
@@ -13,7 +13,7 @@ vi.mock('@/adapters/file/FileAdapter', () => ({
   FileAdapter: {
     MAX_PDF_SIZE_MB: 100,
     MAX_PDF_SIZE_BYTES: 100 * 1024 * 1024,
-    savePdfBytes: mocks.savePdfBytes,
+    deliverPdfCopy: mocks.deliverPdfCopy,
     downloadBytes: mocks.downloadBytes,
     hashBytes: vi.fn(async () => 'sha256:mock'),
   },
@@ -44,7 +44,7 @@ describe('PdfAExportDialog', () => {
     useWriterV2Store.getState().clearWriterV2();
   });
 
-  it('runs live preflight, edits metadata, and exports verified PDF/A-2b + JSON certificate without mutating session', async () => {
+  it('runs live preflight, edits metadata, and exports a PDF/A-2b candidate and internal JSON without mutating session', async () => {
     const bytes = await makeTestPdf(false);
     useSessionStore.setState({
       workingBytes: bytes,
@@ -70,16 +70,37 @@ describe('PdfAExportDialog', () => {
     fireEvent.click(submit);
 
     await waitFor(() => {
-      expect(mocks.savePdfBytes).toHaveBeenCalledTimes(1);
+      expect(mocks.deliverPdfCopy).toHaveBeenCalledTimes(1);
     });
 
-    const [savedBytes, savedName] = mocks.savePdfBytes.mock.calls[0] as unknown as [Uint8Array, string];
-    expect(savedName).toBe('contract-pdfa-2b.pdf');
+    const [savedBytes, savedName] = mocks.deliverPdfCopy.mock.calls[0] as unknown as [Uint8Array, string];
+    expect(savedName).toBe('contract-pdfa-2b-candidate.pdf');
     expect(savedBytes.length).toBeGreaterThan(0);
     expect(mocks.downloadBytes).toHaveBeenCalledTimes(1);
-    expect(mocks.downloadBytes.mock.calls[0][1]).toBe('contract-pdfa-2b-report.json');
+    expect(mocks.downloadBytes.mock.calls[0][1]).toBe('contract-pdfa-2b-preflight.json');
     expect(useSessionStore.getState().workingBytes).toBe(bytes);
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'info',
+      title: 'PDF/A Candidate Only',
+      message: expect.stringMatching(/^Download started.*Validate this file independently/),
+    }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('does not emit a JSON report or claim export when the save picker is cancelled', async () => {
+    const bytes = await makeTestPdf();
+    useSessionStore.setState({ workingBytes: bytes, originalBytes: bytes, fileName: 'cancel.pdf' });
+    mocks.deliverPdfCopy.mockResolvedValueOnce('cancelled');
+    const onClose = vi.fn();
+    render(<PdfAExportDialog isOpen onClose={onClose} />);
+
+    const submit = screen.getByTestId('pdfa-export-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Export Cancelled' })));
+    expect(screen.getByTestId('pdfa-export-dialog')).toBeVisible();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('blocks PDF/A-1b export when transparency is detected until user switches or opts into rasterization', async () => {

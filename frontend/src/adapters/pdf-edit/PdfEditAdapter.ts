@@ -1,3 +1,4 @@
+import { rebindCopiedPageAnnotationOwners } from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
 import { readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotations/readers';
@@ -341,9 +342,10 @@ export class PdfEditAdapter {
   static async extractPages(
     baseBytes: Uint8Array,
     pageIndices: number[],
-    operationOptions: PdfEditOperationOptions = {},
+    operationOptions: PdfEditOperationOptions & { rebindAnnotationOwners?: boolean } = {},
   ): Promise<Uint8Array> {
-    const { PDFDocument } = await pdfLib();
+    const lib = await pdfLib();
+    const { PDFDocument } = lib;
     const srcDoc = await awaitPdfOperation(
       PDFDocument.load(baseBytes),
       operationOptions.signal,
@@ -363,6 +365,7 @@ export class PdfEditAdapter {
     for (const page of copied) {
       pdfCheckpoint(operationOptions.signal, 'extract pages: add page');
       outDoc.addPage(page);
+      if (operationOptions.rebindAnnotationOwners) rebindCopiedPageAnnotationOwners(page, lib);
     }
     return await awaitPdfOperation(outDoc.save(), operationOptions.signal, 'extract pages: save');
   }

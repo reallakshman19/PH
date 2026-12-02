@@ -16,6 +16,7 @@ import { useCalloutStore } from '@/core/callout/store';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { createBlankDocumentPdfBytes } from '@/core/writer-v2/export/exportCurrentWriterPdf';
 import { flattenWriterElementsIntoDocument } from '@/core/writer-v2/export/flattenedPdfExport';
+import { runPdfAPreflight } from './pdfaPreflight';
 import type { PdfARemediationOptions } from './types';
 
 export interface ArchivalSourceBuildResult {
@@ -162,6 +163,10 @@ export async function composeArchivalSourcePdf(
     options.targetConformance === 'PDFA_1B' &&
     options.rasterizeTransparentPagesFor1b
   ) {
+    const report = await runPdfAPreflight(workingBytes, 'PDFA_1B');
+    if (report.hasEmbeddedFilePayload) {
+      throw new Error('PDF/A-1b rasterization would discard embedded files. Choose another target or start from a separate PDF without attachments.');
+    }
     workingBytes = await rasterizePagesOpaqueForPdfA1b(workingBytes);
   }
 

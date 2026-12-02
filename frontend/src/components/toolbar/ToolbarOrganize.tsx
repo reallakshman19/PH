@@ -23,6 +23,8 @@ import {
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { runVerifiedSplit } from '@/core/document/verifiedSplitWorkflow';
+import { deliverExtractedPdf } from '@/core/document/extractedPdfDelivery';
 import {
   admitDonorPdfFiles,
   assertAdmittedDonorSetDispatchAllowed,
@@ -44,6 +46,7 @@ import { useToastStore } from '@/core/toast/store';
 import { useHistoryStore } from '@/core/document-history/store';
 import { useShallow } from 'zustand/react/shallow';
 import { applyUndo, applyRedo } from '@/core/document-history/transactions';
+import { ExtractPagesDialog } from '../dialogs/ExtractPagesDialog';
 import { InsertBlankPageDialog } from '../dialogs/InsertBlankPageDialog';
 import { ReplacePageDialog } from '../dialogs/ReplacePageDialog';
 import { InsertPdfDialog } from '../dialogs/InsertPdfDialog';
@@ -72,6 +75,7 @@ import type { HeaderFooterTemplate } from '@/core/header-footer/types';
 export type { OrganizeQuickAction };
 
 export const ToolbarOrganize: React.FC = () => {
+  const [isSplitDialogOpen, setIsSplitDialogOpen] = useState(false);
   const [isBlankPageDialogOpen, setIsBlankPageDialogOpen] = useState(false);
   const [isReplacePageDialogOpen, setIsReplacePageDialogOpen] = useState(false);
   const [isInsertPdfDialogOpen, setIsInsertPdfDialogOpen] = useState(false);
@@ -248,7 +252,7 @@ export const ToolbarOrganize: React.FC = () => {
 
   const runMutation = async (
     draft: PdfCommandDraft,
-    successMessage: string,
+    successMessage: string | null,
     nextPage: number | null,
     options?: {
       signal?: AbortSignal;
@@ -296,11 +300,13 @@ export const ToolbarOrganize: React.FC = () => {
       }
     }
 
-    addToast({
-      type: 'success',
-      title: 'Organize Action Complete',
-      message: successMessage,
-    });
+    if (successMessage) {
+      addToast({
+        type: 'success',
+        title: 'Organize Action Complete',
+        message: successMessage,
+      });
+    }
     return result;
   };
 
@@ -392,14 +398,14 @@ export const ToolbarOrganize: React.FC = () => {
           outputName: `extract-pages-${activePages.join('-')}.pdf`,
         },
       },
-      `Prepared extraction for ${activePages.length} page(s).`,
+      null,
       null,
     );
 
     if (!result || !result.artifacts || result.artifacts.length === 0) return;
     for (const artifact of result.artifacts) {
       if (artifact.kind !== 'pdf') continue;
-      await FileAdapter.savePdfBytes(artifact.bytes, artifact.name, null);
+      await deliverExtractedPdf(artifact.bytes, artifact.name, addToast);
     }
   };
 
@@ -460,35 +466,9 @@ export const ToolbarOrganize: React.FC = () => {
     }
   };
 
-  const handleSplitOut = async () => {
-    if (!workingBytes || activeIndices.length === 0) return;
-
-    const n = activeIndices.length;
-    const confirmed = window.confirm(
-      `Split will remove ${n} page${n === 1 ? '' : 's'} from this document ` +
-      `and save ${n === 1 ? 'it' : 'them'} to a new PDF.\n\n` +
-      `This cannot be undone. Continue?`
-    );
-
-    if (!confirmed) return;
-
-    const result = await runMutation(
-      {
-        type: 'SPLIT_PAGES',
-        payload: {
-          pageIndices: activeIndices,
-          outputName: `split-pages-${activePages.join('-')}.pdf`,
-        },
-      },
-      `Split ${activePages.length} page(s) into a new file.`,
-      null,
-    );
-
-    if (!result || !result.artifacts || result.artifacts.length === 0) return;
-    for (const artifact of result.artifacts) {
-      if (artifact.kind !== 'pdf') continue;
-      await FileAdapter.savePdfBytes(artifact.bytes, artifact.name, null);
-    }
+  const handleSplitOut = () => {
+    if (!workingBytes || activeIndices.length === 0 || activeIndices.length >= pageCount) return;
+    setIsSplitDialogOpen(true);
   };
 
   const handleDuplicatePages = async () => {
@@ -844,6 +824,22 @@ export const ToolbarOrganize: React.FC = () => {
         />
       )}
 
+      {isSplitDialogOpen && (
+        <ExtractPagesDialog
+          isOpen
+          initialMode="split"
+          splitOnly
+          documentFileName={useSessionStore.getState().fileName ?? 'document.pdf'}
+          currentPage={viewState.currentPage}
+          totalDocumentPages={pageCount}
+          selectedPages={activePages}
+          onClose={() => setIsSplitDialogOpen(false)}
+          onConfirm={(config) => {
+            setIsSplitDialogOpen(false);
+            if (config.mode === 'split') void runVerifiedSplit({ ...config, source: 'toolbar' }, addToast);
+          }}
+        />
+      )}
       <div className="flex items-center space-x-1">
         <Tooltip content={peekUndo() ? `Undo: ${peekUndo()?.label}` : "Undo"}>
           <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => void applyUndo()} disabled={!canUndo() || !workingBytes}>
@@ -941,7 +937,7 @@ export const ToolbarOrganize: React.FC = () => {
         </Tooltip>
 
         <Tooltip content={activeIndices.length > 0 ? `Split ${activeIndices.length} page(s) — moves to new PDF and removes from this document` : 'Split — select pages in the thumbnail panel first'}>
-          <Button variant="ghost" size="icon" className="h-8 w-8 hover:text-red-500 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950 transition-colors" onClick={handleSplitOut} disabled={!workingBytes || activeIndices.length === 0}>
+          <Button variant="ghost" size="icon" className="h-8 w-8 hover:text-red-500 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950 transition-colors" aria-label="Split selected or current pages" onClick={handleSplitOut} disabled={!workingBytes || activeIndices.length === 0 || activeIndices.length >= pageCount}>
             <Split className="w-4 h-4" />
           </Button>
         </Tooltip>

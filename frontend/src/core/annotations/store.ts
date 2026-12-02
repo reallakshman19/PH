@@ -103,7 +103,7 @@ interface AnnotationActions {
   addAnnotation: (annotation: PdfAnnotation) => void;
   addManyAnnotations: (annotations: PdfAnnotation[], historyLabel?: string) => void;
   replaceAnnotations: (removeIds: string[], insertBatch: PdfAnnotation[], historyLabel?: string) => void;
-  updateAnnotation: (id: string, data: Partial<PdfAnnotation>) => void;
+  updateAnnotation: (id: string, data: Partial<PdfAnnotation>) => void | Promise<void>;
   updateManyAnnotations: (updates: Array<{ id: string; data: Partial<PdfAnnotation> }>) => void;
   deleteAnnotation: (id: string) => void;
   deleteSelection: () => void;
@@ -461,7 +461,7 @@ export const useAnnotationStore =
     const runMutation = (
       derive: AnnotationMutationDeriver,
       label = 'Edit annotations',
-    ): void => {
+    ): void | Promise<void> => {
       if (!usesDurableAnnotationHistory()) {
         set((state) => {
           const next = derive(state);
@@ -486,7 +486,7 @@ export const useAnnotationStore =
         return;
       }
 
-      void commitDurableStateMutation(() => {
+      return commitDurableStateMutation(() => {
         const state = get();
         const next = derive(state);
         if (!next || next === state) return null;
@@ -526,7 +526,7 @@ export const useAnnotationStore =
           'Durable annotation mutation failed',
           { error: String(error), label },
         );
-      });
+      }).then(() => undefined);
     };
 
     return {

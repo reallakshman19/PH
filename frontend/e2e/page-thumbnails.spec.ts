@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -10,25 +11,30 @@ const blue: Color = [0, 0, 255];
 const magenta: Color = [255, 0, 255];
 const yellow: Color = [255, 255, 0];
 
-async function coloredPdf(colors: Color[]) {
+async function coloredPdf(colors: Color[], labels: string[] = []) {
   const { PDFDocument, rgb } = await import('pdf-lib');
   const pdf = await PDFDocument.create();
-  for (const [r, g, b] of colors) {
+  for (const [index, [r, g, b]] of colors.entries()) {
     const sheet = pdf.addPage([360, 480]);
     sheet.drawRectangle({ x: 0, y: 0, width: 360, height: 480, color: rgb(r / 255, g / 255, b / 255) });
+    if (labels[index]) sheet.drawText(labels[index], { x: 40, y: 400, size: 14 });
   }
   return Buffer.from(await pdf.save());
 }
 
-async function openPdf(page: Page, colors = [red, green, blue]) {
+async function openBytes(page: Page, buffer: Buffer, name: string) {
   await stubNativeFilePickers(page);
   await page.goto('./');
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: 'Browse Files' }).click(),
   ]);
-  await chooser.setFiles({ name: 'primary.pdf', mimeType: 'application/pdf', buffer: await coloredPdf(colors) });
+  await chooser.setFiles({ name, mimeType: 'application/pdf', buffer });
   await page.getByRole('button', { name: 'Pages', exact: true }).click();
+}
+
+async function openPdf(page: Page, colors = [red, green, blue]) {
+  await openBytes(page, await coloredPdf(colors), 'primary.pdf');
   await expectThumbnail(page, 1, red);
 }
 
@@ -88,6 +94,60 @@ test('Insert PDF After refreshes the inserted and shifted page thumbnails', asyn
   await expectThumbnail(page, 5, blue);
 });
 
+test('Insert PDF After uses the chosen non-first donor sheet through Save and reopen', async ({ page, browser }) => {
+  await openBytes(page, await coloredPdf([red, green, blue], ['Source first', 'Source target', 'Source last']), 'source.pdf');
+  await expectThumbnail(page, 2, green);
+  await thumbnail(page, 2).click();
+  await expect(pageCounter(page, 3)).toHaveValue('2');
+  await thumbnail(page, 2).click({ button: 'right' });
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByText('Insert PDF After...', { exact: true }).click(),
+  ]);
+  await chooser.setFiles({
+    name: 'range-donor.pdf',
+    mimeType: 'application/pdf',
+    buffer: await coloredPdf([magenta, yellow], ['Excluded donor first', 'Selected donor second']),
+  });
+  const dialog = page.getByRole('dialog', { name: 'Insert Pages from PDF' });
+  await dialog.getByRole('radio', { name: 'Selected pages or range' }).check();
+  await dialog.getByRole('textbox', { name: 'Custom page range' }).fill('2');
+  await dialog.getByRole('button', { name: 'Insert Pages', exact: true }).click();
+  const current = pageCounter(page, 4);
+  await expect(current).toHaveValue('2');
+  await expectThumbnail(page, 1, red);
+  await expectThumbnail(page, 2, green);
+  await expectThumbnail(page, 3, yellow);
+
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+  ]);
+  expect(await download.failure()).toBeNull();
+  await expect(current).toHaveValue('2');
+
+  const fresh = await browser.newContext();
+  try {
+    const reopened = await fresh.newPage();
+    await openBytes(reopened, await readFile(await download.path()), 'reopened-insert.pdf');
+    await expect(pageCounter(reopened, 4)).toBeVisible();
+    await expectThumbnail(reopened, 1, red);
+    await expectThumbnail(reopened, 2, green);
+    await expectThumbnail(reopened, 3, yellow);
+    const counter = pageCounter(reopened, 4);
+    await counter.fill('3');
+    await counter.press('Enter');
+    await expect(reopened.locator('[data-page="3"] [data-text-item]').first()).toHaveText('Selected donor second');
+    await counter.fill('4');
+    await counter.press('Enter');
+    await expectThumbnail(reopened, 4, blue);
+    await expect(reopened.locator('[data-page="4"] [data-text-item]').first()).toHaveText('Source last');
+  } finally {
+    await fresh.close();
+  }
+});
+
 test('Organize Delete confirms the page, cancels cleanly and animates confirmed removal', async ({ page }) => {
   await openPdf(page);
   await page.getByRole('tab', { name: 'Organize', exact: true }).click();
@@ -142,4 +202,177 @@ test('Thumbnail toolbar confirms deletion with reduced motion enabled', async ({
   await expect(pageCounter(page, 2)).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-animated-thumbnails', '');
   await expectThumbnail(page, 2, blue);
+});
+
+async function saveEditableCopy(page: Page) {
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+  ]);
+  expect(await download.failure()).toBeNull();
+  return readFile(await download.path());
+}
+
+async function hoverDropEdge(page: Page, source: number, target: number, edge: 'before' | 'after') {
+  const targetCard = thumbnail(page, target);
+  const sourceCard = thumbnail(page, source);
+  await sourceCard.scrollIntoViewIfNeeded();
+  const origin = await sourceCard.boundingBox();
+  if (!origin) throw new Error('Source thumbnail unavailable');
+  const sourceX = origin.x + origin.width / 2;
+  const sourceY = origin.y + origin.height / 2;
+  await page.mouse.move(sourceX, sourceY);
+  await page.mouse.down();
+  await page.mouse.move(sourceX - 14, sourceY, { steps: 3 });
+  // Focus on drag start can scroll the list. Measure the destination after it settles.
+  await targetCard.scrollIntoViewIfNeeded();
+  const destination = await targetCard.boundingBox();
+  if (!destination) throw new Error('Destination thumbnail unavailable');
+  const targetX = destination.x + destination.width / 2;
+  const targetY = destination.y + destination.height * (edge === 'before' ? 0.4 : 0.6);
+  await page.mouse.move(targetX, targetY);
+  await page.mouse.move(targetX + 1, targetY);
+
+  const marker = targetCard.getByTestId('drop-indicator-line');
+  await expect(marker).toHaveAttribute('data-drop-position', edge);
+  expect(await targetCard.boundingBox()).toEqual(destination);
+  const markerBox = await marker.boundingBox();
+  if (!markerBox) throw new Error('Drop marker unavailable');
+  if (edge === 'before') expect(markerBox.y).toBeLessThan(targetY);
+  else expect(markerBox.y).toBeGreaterThan(targetY);
+}
+
+test('thumbnail drop after matches the marker, survives reopen, and undoes in one step', async ({ page, browser }) => {
+  await openPdf(page);
+  await expectThumbnail(page, 2, green);
+  await hoverDropEdge(page, 1, 2, 'after');
+  await page.mouse.up();
+  await expect(page.getByTestId('drop-indicator-line')).toHaveCount(0);
+  await expectThumbnail(page, 1, green);
+  await expectThumbnail(page, 2, red);
+  await expectThumbnail(page, 3, blue);
+  await expect(pageCounter(page, 3)).toHaveValue('2');
+
+  const saved = await saveEditableCopy(page);
+  const fresh = await browser.newContext();
+  try {
+    const reopened = await fresh.newPage();
+    await openBytes(reopened, saved, 'reordered.pdf');
+    await expectThumbnail(reopened, 1, green);
+    await expectThumbnail(reopened, 2, red);
+    await expectThumbnail(reopened, 3, blue);
+  } finally {
+    await fresh.close();
+  }
+
+  await page.getByRole('tab', { name: 'Organize', exact: true }).click();
+  await page.getByTitle('Undo', { exact: true }).click();
+  await expectThumbnail(page, 1, red);
+  await expectThumbnail(page, 2, green);
+  await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
+  await page.getByTitle('Redo', { exact: true }).click();
+  await expectThumbnail(page, 1, green);
+  await expectThumbnail(page, 2, red);
+});
+
+test('thumbnail drop before moves a later page upward without shifting the hit area', async ({ page }) => {
+  await openPdf(page);
+  await expectThumbnail(page, 3, blue);
+  await hoverDropEdge(page, 3, 1, 'before');
+  await page.mouse.up();
+  await expectThumbnail(page, 1, blue);
+  await expectThumbnail(page, 2, red);
+  await expectThumbnail(page, 3, green);
+});
+
+test('thumbnail block drop after the last page keeps noncontiguous pages in document order', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await openPdf(page, [red, green, blue, magenta, yellow]);
+  await page.getByTitle('Compact density (85px)', { exact: true }).click();
+  await thumbnail(page, 3).click();
+  await thumbnail(page, 1).click({ modifiers: ['Control'] });
+  await hoverDropEdge(page, 1, 5, 'after');
+  await page.mouse.up();
+  for (const [index, color] of [green, magenta, yellow, red, blue].entries()) {
+    await expectThumbnail(page, index + 1, color);
+  }
+  await expect(thumbnail(page, 4)).toHaveAttribute('aria-pressed', 'true');
+  await expect(thumbnail(page, 5)).toHaveAttribute('aria-pressed', 'true');
+  await expect(pageCounter(page, 5)).toHaveValue('4');
+});
+
+test('thumbnail no-op, selected anchor and cancelled drops leave history unchanged', async ({ page }) => {
+  await openPdf(page);
+  await page.getByRole('tab', { name: 'Organize', exact: true }).click();
+  await hoverDropEdge(page, 1, 2, 'before');
+  await page.mouse.up();
+  await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
+
+  await hoverDropEdge(page, 1, 2, 'after');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.getByTestId('drop-indicator-line')).toHaveCount(0);
+  await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
+
+  await thumbnail(page, 1).click();
+  await thumbnail(page, 2).click({ modifiers: ['Control'] });
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await thumbnail(page, 1).dispatchEvent('dragstart', { dataTransfer });
+  await thumbnail(page, 2).dispatchEvent('dragover', { dataTransfer });
+  await expect(page.getByTestId('drop-indicator-line')).toHaveCount(0);
+  await thumbnail(page, 2).dispatchEvent('drop', { dataTransfer });
+  await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
+  await expectThumbnail(page, 1, red);
+  await expectThumbnail(page, 2, green);
+});
+
+test('thumbnail reorder still targets the final page after the source row is virtualized away', async ({ page }) => {
+  const { PDFDocument } = await import('pdf-lib');
+  const source = await PDFDocument.create();
+  const widths = Array.from({ length: 40 }, (_, i) => 300 + i);
+  for (const width of widths) source.addPage([width, 480]);
+  await openBytes(page, Buffer.from(await source.save()), 'virtualized.pdf');
+
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await thumbnail(page, 1).dispatchEvent('dragstart', { dataTransfer });
+  const counter = pageCounter(page, 40);
+  await counter.fill('40');
+  await counter.press('Enter');
+  await expect(thumbnail(page, 1)).toHaveCount(0);
+  const target = thumbnail(page, 40);
+  await target.scrollIntoViewIfNeeded();
+  const bounds = await target.boundingBox();
+  if (!bounds) throw new Error('End thumbnail unavailable');
+  const input = { dataTransfer, clientX: bounds.x + bounds.width / 2, clientY: bounds.y + bounds.height * 0.6 };
+  await target.dispatchEvent('dragover', input);
+  await expect(target.getByTestId('drop-indicator-line')).toHaveAttribute('data-drop-position', 'after');
+  await target.dispatchEvent('drop', input);
+  await expect(target.getByTestId('page-dimension-badge')).toHaveText('300 × 480 pt');
+
+  const saved = await PDFDocument.load(await saveEditableCopy(page));
+  expect(saved.getPages().map((sheet) => sheet.getWidth())).toEqual([...widths.slice(1), widths[0]]);
+});
+
+test('a different PDF revision invalidates a drag before it can reorder', async ({ page }) => {
+  await openPdf(page);
+  await page.getByRole('tab', { name: 'Organize', exact: true }).click();
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await thumbnail(page, 1).dispatchEvent('dragstart', { dataTransfer });
+  await thumbnail(page, 2).click();
+  await page.getByRole('button', { name: 'Rotate selected or current pages', exact: true }).click();
+  await expect(thumbnail(page, 2).getByTestId('page-rotation-badge')).toHaveText('90°');
+
+  const target = thumbnail(page, 2);
+  const bounds = await target.boundingBox();
+  if (!bounds) throw new Error('Target thumbnail unavailable');
+  const input = { dataTransfer, clientX: bounds.x + bounds.width / 2, clientY: bounds.y + bounds.height * 0.6 };
+  await target.dispatchEvent('dragover', input);
+  await expect(target.getByTestId('drop-indicator-line')).toHaveCount(0);
+  await target.dispatchEvent('drop', input);
+  await expect(page.getByText('Reorder Cancelled', { exact: true })).toBeVisible();
+  await page.getByTitle('Undo', { exact: true }).click();
+  await expect(target.getByTestId('page-rotation-badge')).toHaveCount(0);
+  await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
+  await expectThumbnail(page, 1, red);
 });

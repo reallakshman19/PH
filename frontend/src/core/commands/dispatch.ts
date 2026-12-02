@@ -672,7 +672,6 @@ function usesPersistentMutationSession(
     || type === 'INSERT_PAGES'
     || type === 'REPLACE_PAGE'
     || type === 'MERGE_PDF'
-    || type === 'SPLIT_PAGES'
     || type === 'SET_PAGE_LABELS'
     || type === 'DRAW_TEXT_ON_PAGES'
     || type === 'REPLACE_EXISTING_TEXT'
@@ -685,7 +684,6 @@ function usesPersistentMutationSession(
     || type === 'CONVERT_OCR_TO_NATIVE_TEXT'
     || type === 'REFLOW_CROSS_PAGE_TEXT'
     || type === 'MOVE_EXISTING_TEXT_BLOCK'
-    || type === 'RESIZE_EXISTING_TEXT_BLOCK'
     || type === 'DRAW_REDACTION_BOX'
     || type === 'APPLY_HEADER_FOOTER_TEMPLATE'
   );
@@ -758,7 +756,7 @@ export async function dispatchPdfCommand(
     let mutationBytes = context.workingBytes;
     const altersPages = [
       'REORDER_PAGES', 'REORDER_PAGES_BY_ORDER', 'DELETE_PAGES', 'INSERT_BLANK_PAGE',
-      'DUPLICATE_PAGES', 'INSERT_PAGES', 'REPLACE_PAGE', 'MERGE_PDF', 'SPLIT_PAGES',
+      'DUPLICATE_PAGES', 'INSERT_PAGES', 'REPLACE_PAGE', 'MERGE_PDF',
     ].includes(command.type);
     if (altersPages && originalAnnotations.some((annotation) => annotation.data.nativeCopySource)) {
       if (annotationState.hydratedDocumentKey !== context.documentKey) {
@@ -919,64 +917,11 @@ export async function dispatchPdfCommand(
         ]);
       }
 
-      case 'SPLIT_PAGES': {
-        const pageIndices = sanitizePageIndices(command.payload.pageIndices, pageCount);
-        if (pageIndices.length === 0) {
-          return commandError(command, 'VALIDATION_FAILED', 'No pages selected for split.');
-        }
-        const extractedBytes = await PdfEditAdapter.extractPages(context.workingBytes, pageIndices);
-        const pageGraph = await resolveStructuralPageGraph(context, input, pageCount);
-        const nextPageGraph = reconcilePageLabelsAfterStructuralChange(
-          pageGraph,
-          removePagesFromGraph(
-            pageGraph,
-            pageIdsAtIndices(pageGraph, pageIndices),
-          ),
-        );
-        const nextAnnotations = reanchorAnnotationsAfterPageGraphChange(
-          commandAnnotations,
-          pageGraph,
-          nextPageGraph,
-        );
-        const writerElements = activePdfOverlayWriterElements();
-        const nextWriterElements = writerElements
-          ? reanchorWriterElementsAfterPageGraphChange(
-              writerElements,
-              pageGraph,
-              nextPageGraph,
-            )
-          : undefined;
-        const mutationSession =
-          requirePersistentMutationSession(
-            commandMutationSession,
-          );
-        await mutationSession.removePages(pageIndices);
-        const committed =
-          await commitStructuralMutationSession(
-            mutationSession,
-            pageGraph,
-            nextPageGraph,
-          );
-        const result =
-          await applyCommittedSessionMutation(
-            input,
-            context.workingBytes,
-            pageCount,
-            committed,
-          nextAnnotations,
-          nextWriterElements,
-          undefined,
-          undefined,
-          nextPageGraph,
-        );
-        return commandSuccess(command, true, 'Pages split into a new file', result.nextBytes, result.nextPageCount, [
-          {
-            kind: 'pdf',
-            name: outputName('split-pages', pageIndices, command.payload.outputName),
-            bytes: extractedBytes,
-          },
-        ]);
-      }
+      case 'SPLIT_PAGES':
+        // Legacy commands contain no confirmed external receipt. Never allow
+        // this shortcut to remove pages; the UI uses verified save then Delete.
+        return commandError(command, 'VALIDATION_FAILED',
+          'Split requires a verified saved file. Use Split in the toolbar, or Extract before deleting pages.');
 
       case 'DELETE_PAGES': {
         const pageIndices = sanitizePageIndices(command.payload.pageIndices, pageCount);
@@ -2278,64 +2223,12 @@ export async function dispatchPdfCommand(
         );
       }
 
-      case 'RESIZE_EXISTING_TEXT_BLOCK': {
-        const { sourcePageIndex, sourcePageId, intent } = command.payload;
-        if (!Number.isInteger(sourcePageIndex) || sourcePageIndex < 0 || sourcePageIndex >= pageCount) {
-          return commandError(
-            command,
-            'VALIDATION_FAILED',
-            `Invalid sourcePageIndex ${sourcePageIndex} for document with ${pageCount} pages.`,
-          );
-        }
-        const pageGraph = await resolveStructuralPageGraph(context, input, pageCount);
-        const sourcePage = pageGraph.pages[sourcePageIndex];
-        if (!sourcePage || sourcePage.pageId !== sourcePageId) {
-          return commandError(
-            command,
-            'VALIDATION_FAILED',
-            `Resize text block source pageId '${sourcePageId}' does not match PageGraph '${sourcePage?.pageId ?? 'missing'}'`,
-          );
-        }
-
-        const mutationSession = requirePersistentMutationSession(commandMutationSession);
-        const resizeResult = await mutationSession.resizeExistingTextBlock({
-          currentRevisionId: context.documentKey,
-          pageIndex: sourcePageIndex,
-          intent,
-        });
-
-        const committed = await mutationSession.commit();
-        if (committed.pageCount !== pageCount) {
-          throw new Error(
-            `Resize text block unexpectedly modified page count from ${pageCount} to ${committed.pageCount}`,
-          );
-        }
-
-        const result = await applyCommittedSessionMutation(
-          input,
-          context.workingBytes,
-          pageCount,
-          committed,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          pageGraph,
-          {
-            ocrPagePolicy: {
-              invalidatePageIds: [sourcePageId],
-            },
-          },
-        );
-
-        return commandSuccess(
-          command,
-          true,
-          `Resized text frame: reflowed ${resizeResult.lines?.length ?? 0} lines to width ${intent.newWidthPt}pt`,
-          result.nextBytes,
-          result.nextPageCount,
-        );
-      }
+      case 'RESIZE_EXISTING_TEXT_BLOCK':
+        // Imported PDF text has no resizable frame. The old paint-over command
+        // left the original text selectable and could cover drawing content.
+        // Keep its schema for historical checkpoints, not for new mutations.
+        return commandError(command, 'VALIDATION_FAILED',
+          'Imported PDF text cannot be resized as a frame. Use Widen text to check a native replacement.');
 
       case 'DRAW_REDACTION_BOX': {
         const { options } = command.payload;

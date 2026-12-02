@@ -14,7 +14,7 @@ import {
 } from '@/core/document/fileSaveWorkflow';
 import { useSessionStore } from '@/core/session/store';
 import { useAnnotationStore } from '@/core/annotations/store';
-import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { error as logError, warn } from '@/core/logger/service';
 import { useToastStore } from '@/core/toast/store';
 import { useShallow } from 'zustand/react/shallow';
@@ -29,6 +29,7 @@ export const ToolbarFile: React.FC = () => {
     status: Extract<PdfSignatureRiskStatus, 'SIGNED' | 'UNKNOWN'>;
     signatureCount: number;
     owner: DocumentMutationOwner;
+    delivery: 'save' | 'download-editable';
   } | null>(null);
   const [pdfADialogOpen, setPdfADialogOpen] = React.useState(false);
   const savePreflightSequence = React.useRef(0);
@@ -102,10 +103,7 @@ export const ToolbarFile: React.FC = () => {
     document.dispatchEvent(new CustomEvent('pdf-hub:print', { bubbles: true }));
   };
 
-  const performEditableSave = (owner: DocumentMutationOwner) =>
-    performEditablePdfSave(owner, addToast);
-
-  const handleSave = async () => {
+  const handleSave = async (delivery: 'save' | 'download-editable' = 'save') => {
     const owner = captureDocumentMutationOwner();
     const currentWorkingBytes = owner.session.workingBytes;
     if (!currentWorkingBytes || !owner.session.fileName) {
@@ -126,11 +124,12 @@ export const ToolbarFile: React.FC = () => {
         status: risk.status,
         signatureCount: risk.signatureCount,
         owner,
+        delivery,
       });
       return;
     }
 
-    await performEditableSave(owner);
+    await performEditablePdfSave(owner, addToast, undefined, delivery);
   };
 
   const handleSignedSaveCancel = () => {
@@ -139,70 +138,54 @@ export const ToolbarFile: React.FC = () => {
   };
 
   const handleSignedSaveContinue = () => {
-    const owner = signatureWarning?.owner;
+    const warning = signatureWarning;
     savePreflightSequence.current += 1;
     setSignatureWarning(null);
-    if (owner && isDocumentMutationOwnerCurrent(owner)) void performEditableSave(owner);
-  };
-
-  const handleExportReview = async () => {
-    if (!workingBytes || !fileName) {
-      return;
-    }
-    try {
-      beginExportOperation('Building flattened export…');
-      const { bytes } = await buildCurrentFlattenedPdf();
-      const exportName = fileName.replace(/\.pdf$/i, '') + '-review.pdf';
-      await FileAdapter.savePdfBytes(bytes, exportName, null);
-      completeSaveOperation(`Exported ${exportName}`);
-      recordSaveExportAction(
-        { type: 'EXPORT_REVIEW_SNAPSHOT' },
-        'success',
-        `Exported review ${exportName}`,
-      );
-      addToast({
-        type: 'success',
-        title: 'Review Exported',
-        message: `Exported review to ${exportName}`,
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      logError('session', 'Failed to export review PDF', { error: message, fileName });
-      failSaveOperation(message);
-      recordSaveExportAction({ type: 'EXPORT_REVIEW_SNAPSHOT' }, 'failure', message);
-      addToast({
-        type: 'error',
-        title: 'Export Failed',
-        message: 'Failed to export the review document.',
-      });
+    if (warning && isDocumentMutationOwnerCurrent(warning.owner)) {
+      void performEditablePdfSave(warning.owner, addToast, undefined, warning.delivery);
     }
   };
 
-  const handleExport = async () => {
-    if (!workingBytes || !fileName) {
-      return;
-    }
+  const handleFlattenedExport = async (kind: 'annotated' | 'review') => {
+    if (!workingBytes || !fileName) return;
+    const owner = captureDocumentMutationOwner();
+    const command = { type: 'EXPORT_REVIEW_SNAPSHOT' as const };
+    beginExportOperation('Building flattened export…');
+    const operation = useSessionStore.getState().saveState;
+    const ownsStatus = () => isDocumentSessionOwnerCurrent(owner) &&
+      useSessionStore.getState().saveState === operation;
     try {
-      beginExportOperation('Building flattened export…');
       const { bytes } = await buildCurrentFlattenedPdf();
-      const exportName = fileName.replace(/\.pdf$/i, '') + '-annotated.pdf';
-      await FileAdapter.savePdfBytes(bytes, exportName, null);
-      completeSaveOperation(`Exported ${exportName}`);
-      recordSaveExportAction(
-        { type: 'EXPORT_REVIEW_SNAPSHOT' },
-        'success',
-        `Exported ${exportName}`,
-      );
-      addToast({
-        type: 'success',
-        title: 'Exported Successfully',
-        message: `Exported to ${exportName}`,
-      });
+      if (!ownsStatus()) return;
+      if (!isDocumentMutationOwnerCurrent(owner)) {
+        const message = 'The PDF changed during export. Start the export again.';
+        useSessionStore.setState({ saveState: { status: 'idle', message } });
+        addToast({ type: 'info', title: 'Export Cancelled', message });
+        return;
+      }
+      const exportName = fileName.replace(/\.pdf$/i, '') + `-${kind}.pdf`;
+      const delivery = await FileAdapter.deliverPdfCopy(bytes, exportName);
+      if (!ownsStatus()) return;
+      if (delivery === 'saved') {
+        const message = `Exported ${exportName}.`;
+        completeSaveOperation(message);
+        recordSaveExportAction(command, 'success', message);
+        addToast({ type: 'success', title: 'Exported Successfully', message });
+        return;
+      }
+      const cancelled = delivery === 'cancelled';
+      const message = cancelled
+        ? 'Export cancelled. No download started.'
+        : `Download started for ${exportName}; browser file receipt cannot be verified.`;
+      useSessionStore.setState({ saveState: { status: 'idle', message } });
+      if (!cancelled) recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', message);
+      addToast({ type: 'info', title: cancelled ? 'Export Cancelled' : 'Download Started', message });
     } catch (err) {
+      if (!ownsStatus()) return;
       const message = err instanceof Error ? err.message : String(err);
-      logError('session', 'Failed to export annotated PDF', { error: message, fileName });
+      logError('session', 'Failed to export flattened PDF', { error: message, fileName });
       failSaveOperation(message);
-      recordSaveExportAction({ type: 'EXPORT_REVIEW_SNAPSHOT' }, 'failure', message);
+      recordSaveExportAction(command, 'failure', message);
       addToast({
         type: 'error',
         title: 'Export Failed',
@@ -235,7 +218,7 @@ export const ToolbarFile: React.FC = () => {
       </Tooltip>
 
       <Tooltip content="Save">
-        <Button aria-label="Save" variant="ghost" size="icon" className="h-8 w-8 relative" onClick={handleSave} disabled={!canRewriteNative}>
+        <Button aria-label="Save" variant="ghost" size="icon" className="h-8 w-8 relative" onClick={() => void handleSave()} disabled={!canRewriteNative}>
           <Save className="w-4 h-4" />
           {isDirty && (
             <span className="absolute top-1 right-1 w-2 h-2 bg-blue-500 rounded-full border border-white dark:border-slate-900" />
@@ -243,8 +226,15 @@ export const ToolbarFile: React.FC = () => {
         </Button>
       </Tooltip>
 
+      <Tooltip content="Download editable copy">
+        <Button variant="ghost" size="icon" aria-label="Download editable copy" className="h-8 w-8"
+          onClick={() => void handleSave('download-editable')} disabled={!canRewriteNative}>
+          <Download className="w-4 h-4" />
+        </Button>
+      </Tooltip>
+
       <Tooltip content="Export flattened PDF">
-        <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={handleExport} disabled={!canRewriteNative}>
+        <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={() => void handleFlattenedExport('annotated')} disabled={!canRewriteNative}>
           <FileOutput className="w-4 h-4" />
         </Button>
       </Tooltip>
@@ -264,12 +254,12 @@ export const ToolbarFile: React.FC = () => {
       </Tooltip>
 
       <Tooltip content="Export Review">
-        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleExportReview} disabled={!workingBytes}>
+        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => void handleFlattenedExport('review')} disabled={!workingBytes}>
           <FileOutput className="w-4 h-4" />
         </Button>
       </Tooltip>
 
-      <Tooltip content="Download current PDF">
+      <Tooltip content="Download PDF without pending edits">
         <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleDownload} disabled={!workingBytes}>
           <Download className="w-4 h-4" />
         </Button>

@@ -46,7 +46,8 @@ import {
 import {
   resolveExistingTextStandard14BaseFont,
 } from './PdfLibExistingTextFont';
-import { extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { extractAllPageFonts, extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { existingTextMoveBoundaryIssue, type FontBox } from '@/core/existing-text/nativeTextClearance';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
 import {
   projectNativeTextFragmentEdit, resolveIndependentTextRow, resolveIndependentTextShow, type IndependentTextShow,
@@ -569,6 +570,21 @@ export function applyNativeExistingTextMoveToDocument(
   const selection = resolveIndependentTextRow(content, span);
   if ('reason' in selection) throw provenanceDrift(selection.reason);
   const page = document.getPage(span.pageIndex);
+  const media = page.getMediaBox();
+  const crop = page.getCropBox();
+  const pageBox = {
+    left: Math.max(media.x, crop.x), bottom: Math.max(media.y, crop.y),
+    right: Math.min(media.x + media.width, crop.x + crop.width),
+    top: Math.min(media.y + media.height, crop.y + crop.height),
+  };
+  const fontBoxes = new Map<string, FontBox>();
+  for (const [name, font] of extractAllPageFonts(page, lib)) {
+    if (font.descriptor?.fontBBox) fontBoxes.set(name, font.descriptor.fontBBox);
+  }
+  for (const { show } of selection.fragments) {
+    const boundaryIssue = existingTextMoveBoundaryIssue({ content, target: show, pageBox, fontBoxes, dx, dy });
+    if (boundaryIssue) throw provenanceDrift(boundaryIssue);
+  }
   const patches = selection.fragments.map(({ show }) => {
     const located = locateContentStream(document, page, show.provenance, lib);
     rejectSharedTopology(document, located, lib);

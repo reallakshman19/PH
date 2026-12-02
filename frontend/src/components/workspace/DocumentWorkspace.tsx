@@ -1324,9 +1324,7 @@ export const DocumentWorkspace: React.FC = () => {
             setActiveAnnotationId(ids[0] ?? null);
           }}
           onClearSelection={clearSelection}
-          onCommitAnnotation={(id, patch) => {
-            updateAnnotation(id, patch);
-          }}
+          onCommitAnnotation={updateAnnotation}
           onCommitManyAnnotations={(updates) => {
             updateManyAnnotations(updates);
           }}
@@ -1741,7 +1739,7 @@ interface PageSurfaceProps {
   onToggleSelection: (id: string) => void;
   onSetSelection: (ids: string[]) => void;
   onClearSelection: () => void;
-  onCommitAnnotation: (id: string, patch: Partial<PdfAnnotation>) => void;
+  onCommitAnnotation: (id: string, patch: Partial<PdfAnnotation>) => void | Promise<void>;
   onCommitManyAnnotations: (updates: Array<{ id: string; data: Partial<PdfAnnotation> }>) => void;
   drawingLineStart: { pageNumber: number; x: number; y: number } | null;
   drawingPolyline?: { pageNumber: number; vertices: Point2D[] } | null;
@@ -1838,6 +1836,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     pageId: string;
     sourceIndex: number;
     initialText: string;
+    mode?: 'edit' | 'widen';
     bounds: {
       left: number;
       top: number;
@@ -1949,6 +1948,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const textSelectionDraft = selectionState?.identity === pageIdentity ? selectionState.draft : null;
   const transformRef = React.useRef<TransformState>(null);
   const anchorDragRef = React.useRef<AnchorDragState>(null);
+  const pendingCalloutLeaders = React.useRef(new Map<string, object>());
   const draftRectsRef = React.useRef<Record<string, Rect>>({});
   const draftAnchorsRef = React.useRef<Record<string, Point2D | null>>({});
   const draftKneesRef = React.useRef<Record<string, Point2D | null>>({});
@@ -2029,13 +2029,13 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const nativeAnnotationAppearances = useNativeAnnotationAppearances(doc, pageAnnotations);
 
   React.useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
     const render = async () => {
       let page: Awaited<ReturnType<PDFDocumentProxy['getPage']>>;
       try {
         page = await doc.getPage(pageNumber);
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const viewport = page.getViewport({ scale });
         setSize({ width: viewport.width, height: viewport.height });
         const rawRotation = viewport.rotation === undefined ? 0 : viewport.rotation;
@@ -2046,21 +2046,23 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           setViewportBasis({ identity: pageIdentity, rotation: null });
         }
       } catch {
-        if (!cancelled) setViewportBasis({ identity: pageIdentity, rotation: null });
+        if (!controller.signal.aborted) setViewportBasis({ identity: pageIdentity, rotation: null });
         return;
       }
 
-      const items = await PdfRendererAdapter.getPageTextItems(page, scale);
-      if (!cancelled) {
-        setTextLayer({ identity: pageIdentity, scale, items });
+      try {
+        const items = await PdfRendererAdapter.getPageTextItems(page, scale, controller.signal);
+        if (!controller.signal.aborted) setTextLayer({ identity: pageIdentity, scale, items });
+      } catch (err) {
+        if (!isOperationCancelledError(err) && !controller.signal.aborted) {
+          setTextLayer({ identity: pageIdentity, scale, items: [] });
+        }
       }
     };
 
     void render();
 
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [doc, resolvedDocumentKey, pageNumber, scale, pageIdentity]);
 
   // Mouseup can follow mousemove before React commits an effect. Keep the
@@ -2136,13 +2138,14 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   };
 
   const onCommitAnnotation = (id: string, patch: Partial<PdfAnnotation>) => {
-    commitAnnotation(id, patch);
+    const receipt = commitAnnotation(id, patch);
     if (patch.rect) {
       const target = pageAnnotations.find((item) => item.id === id);
       if (target?.type === 'redaction') {
         updateRegionByAnnotationId(id, annotationRectToPdfRect(patch.rect));
       }
     }
+    return receipt;
   };
 
   const onCommitManyAnnotations = (updates: Array<{ id: string; data: Partial<PdfAnnotation> }>) => {
@@ -2240,7 +2243,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     annotation: PdfAnnotation,
     mode: 'move' | 'resize' | 'move-all',
   ) => {
-    if (annotation.data.locked === true || (mode === 'resize' && annotation.data.nativeCalloutResizeReadOnly)) return;
+    if (pendingCalloutLeaders.current.has(annotation.id) || annotation.data.locked === true || (mode === 'resize' && annotation.data.nativeCalloutResizeReadOnly)) return;
     cancelGestureRef.current?.();
 
     event.preventDefault();
@@ -2525,11 +2528,30 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     pageHeight: number;
   } | null>(null);
 
+  // Do not present the old imported /AP between pointer-up and the
+  // annotation journal's publication. The draft is visual only, never a
+  // source of Save authorization. On rejection, release it to show the
+  // unchanged committed annotation.
+  const finishCalloutLeader = (
+    item: PdfAnnotation, patch: Parameters<typeof calloutPointUpdate>[1], clearDraft: () => void,
+  ) => {
+    const handle = {};
+    pendingCalloutLeaders.current.set(item.id, handle);
+    const finish = () => {
+      if (pendingCalloutLeaders.current.get(item.id) !== handle) return;
+      pendingCalloutLeaders.current.delete(item.id);
+      clearDraft();
+    };
+    const receipt = onCommitAnnotation(item.id, { data: calloutPointUpdate(item, patch) });
+    if (receipt) void receipt.then(finish, finish);
+    else finish();
+  };
+
   const startAnchorDrag = (
     event: React.PointerEvent<SVGCircleElement>,
     annotation: PdfAnnotation,
   ) => {
-    if (annotation.data.locked === true) return;
+    if (annotation.data.locked === true || pendingCalloutLeaders.current.has(annotation.id)) return;
     cancelGestureRef.current?.();
 
     const anchor = readAnchor(annotation, draftAnchorsRef.current[annotation.id] ?? null);
@@ -2586,25 +2608,24 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       if (!current) return;
 
       const item = pageAnnotations.find((value) => value.id === current.id);
-      if (item && moved) {
-        onCommitAnnotation(current.id, {
-          data: calloutPointUpdate(item, {
-            anchor: draftAnchorsRef.current[current.id] ?? current.startAnchor,
-          }),
-        });
-      }
-
-      updateDraftAnchors((state) => {
+      anchorDragRef.current = null;
+      const clearDraft = () => updateDraftAnchors((state) => {
         const next = { ...state };
         delete next[current.id];
         return next;
       });
-      anchorDragRef.current = null;
+      if (item && moved) {
+        finishCalloutLeader(item, { anchor: draftAnchorsRef.current[current.id] ?? current.startAnchor }, clearDraft);
+      } else clearDraft();
     };
 
     listenForGesture(onMove, onUp, () => {
       anchorDragRef.current = null;
-      updateDraftAnchors(() => ({}));
+      updateDraftAnchors((state) => {
+        const next = { ...state };
+        delete next[annotation.id];
+        return next;
+      });
     });
   };
 
@@ -2613,7 +2634,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     annotation: PdfAnnotation,
     knee: Point2D,
   ) => {
-    if (annotation.data.locked === true) return;
+    if (annotation.data.locked === true || pendingCalloutLeaders.current.has(annotation.id)) return;
     cancelGestureRef.current?.();
 
     const anchor = readAnchor(annotation, draftAnchorsRef.current[annotation.id] ?? null);
@@ -2671,26 +2692,25 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       if (!current) return;
 
       const item = pageAnnotations.find((value) => value.id === current.id);
-      if (item && moved) {
-        const liveKnees = draftKneesRef.current;
-        const committedKnee = liveKnees[current.id] ?? current.startKnee;
-        onCommitAnnotation(current.id, {
-          data: calloutPointUpdate(item, { knee: committedKnee, leaderStyle: 'elbow' }),
-        });
-      }
-
-      updateDraftKnees((state) => {
+      kneeDragRef.current = null;
+      const clearDraft = () => updateDraftKnees((state) => {
         const next = { ...state };
         delete next[current.id];
         return next;
       });
-
-      kneeDragRef.current = null;
+      if (item && moved) {
+        const committedKnee = draftKneesRef.current[current.id] ?? current.startKnee;
+        finishCalloutLeader(item, { knee: committedKnee, leaderStyle: 'elbow' }, clearDraft);
+      } else clearDraft();
     };
 
     listenForGesture(onMove, onUp, () => {
       kneeDragRef.current = null;
-      updateDraftKnees(() => ({}));
+      updateDraftKnees((state) => {
+        const next = { ...state };
+        delete next[annotation.id];
+        return next;
+      });
     });
   };
 
@@ -3295,7 +3315,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     <div
       ref={pageRef}
       data-page={pageNumber}
-      className="relative bg-white dark:bg-slate-900 shadow-md mb-8 transition-all hover:ring-1 hover:ring-slate-300"
+      className="relative bg-white dark:bg-slate-900 shadow-md mb-8 transition-shadow hover:ring-1 hover:ring-slate-300"
       style={{ width: renderSize?.width || size.width, minHeight: renderSize?.height || size.height }}
       onClick={onActivate}
     >
@@ -3557,6 +3577,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             pageId={inlineEditingTarget.pageId}
             sourceIndex={inlineEditingTarget.sourceIndex}
             initialText={inlineEditingTarget.initialText}
+            mode={inlineEditingTarget.mode}
             bounds={inlineEditingTarget.bounds}
             workingBytes={workingBytes}
             documentKey={resolvedDocumentKey}
@@ -3582,7 +3603,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 ) ?? null
               }
               onDeselect={() => onDeselectExistingText?.()}
-              onOpenEditor={() => {
+              onOpenEditor={(mode) => {
                 const targetItem = textItems.find(
                   (item) => item.sourceIndex === selectedExistingTextSourceIndex,
                 );
@@ -3592,6 +3613,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                   pageId: existingTextPageId,
                   sourceIndex: selectedExistingTextSourceIndex,
                   initialText: targetItem.text,
+                  mode,
                   bounds: {
                     left: targetItem.x,
                     top: targetItem.y,
@@ -3846,7 +3868,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             && annotation.data.nativeAppearanceImported === true
             && annotation.data.nativeAppearanceDirty !== true
             && !calloutDraft
-            && Boolean(sourceAppearance)
+            && (Boolean(sourceAppearance) || (annotation.type === 'callout' && activeEdit?.id === annotation.id))
             && Boolean(annotation.data.nativeAppearanceRect)
             && Boolean(annotation.data.nativeAppearanceBodyRect)
               ? NativeAppearanceNode
@@ -3874,7 +3896,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               }}
               onTransformStart={(event: React.PointerEvent<HTMLDivElement>, mode: 'move' | 'resize' | 'move-all') => startTransform(event, annotation, mode)}
               onDoubleClick={() => {
-                if (!isCurrentPage() || annotation.data?.locked === true) return;
+                if (!isCurrentPage() || annotation.data?.locked === true || pendingCalloutLeaders.current.has(annotation.id)) return;
                 const edit = { identity: pageIdentity, id: annotation.id, value: readText(annotation) };
                 editingRef.current = edit;
                 setEditingState(edit);

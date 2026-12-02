@@ -34,6 +34,19 @@ import {
 import {
   detectOcrTables,
 } from '../tables/ocrTableDetector';
+import { OCR_ASSET_DIRECTORY, OCR_LANGUAGE_CODES, OCR_WORKER_FILE } from './ocrAssetLayout';
+
+const STARTUP_TIMEOUT_MS = 30_000;
+
+function bundledAssetBase(): URL {
+  const base = import.meta.env.BASE_URL;
+  // Relative static builds run their JS chunks (including worker chunks)
+  // one level below the app root. Absolute bases also work from nested routes.
+  const root = base.startsWith('.')
+    ? new URL('../', import.meta.url)
+    : new URL(base, globalThis.location.href);
+  return new URL(`${OCR_ASSET_DIRECTORY}/`, root);
+}
 
 export interface TesseractJsEngineOptions {
   recognizer?: TesseractRecognizer;
@@ -132,17 +145,29 @@ export function createTesseractJsEngine(
       const pages: OcrPageResult[] = [];
 
       let pooledWorker: TesseractWorkerLike | null = null;
+      let pooledStartupError: unknown;
       if (input.pages.length > 1 && !options.recognizer) {
+        const startup = (options.workerFactory ?? createDefaultTesseractWorker)(language);
         try {
-          pooledWorker = await (options.workerFactory ?? createDefaultTesseractWorker)(language);
-        } catch {
-          pooledWorker = null;
+          pooledWorker = await raceWithAbort(startup, input.abortSignal, 'start Tesseract worker', () => {
+            void startup.then((worker) => worker.terminate()).catch(() => undefined);
+          });
+        } catch (error) {
+          if (isOperationCancelledError(error)) throw error;
+          // Do not repeat the same asset startup for every sheet in the job.
+          pooledStartupError = error ?? new Error('The OCR worker did not start.');
         }
       }
 
       try {
         for (const page of input.pages) {
           throwIfAborted(input.abortSignal, `OCR page ${page.pageIndex + 1}`);
+          if (pooledStartupError) {
+            pages.push(createFailedTesseractPageResult({
+              page, language, message: getTesseractErrorMessage(pooledStartupError),
+            }));
+            continue;
+          }
           const imageSource = await raceWithAbort(
             imageSourceFactory(page),
             input.abortSignal,
@@ -180,7 +205,7 @@ export function createTesseractJsEngine(
             pages.push(createFailedTesseractPageResult({
               page,
               language,
-              message: error instanceof Error ? error.message : 'Tesseract.js OCR failed.',
+              message: getTesseractErrorMessage(error),
             }));
           } finally {
             imageSource.dispose?.();
@@ -298,14 +323,16 @@ export function tesseractDataToOcrPageResult(input: {
     : rawBlocks;
 
   const blocks: OcrAnyBlock[] = [
-    ...filteredBlocks,
+    ...(input.page.region ? filteredBlocks.filter((block) => block.text?.trim()) : filteredBlocks),
     ...detectedTables,
   ];
   const viewportTransform = cloneOcrAffineTransform(input.page.viewportTransform);
 
   return {
     pageIndex: input.page.pageIndex,
-    status: words.length > 0 || lines.length > 0 || blocks.length > 0
+    // Reaching this converter means recognition ran. An empty selected
+    // rectangle is a completed crop, unlike an unverified whole scan page.
+    status: input.page.region || words.length > 0 || lines.length > 0 || blocks.length > 0
       ? 'success'
       : 'partial',
     pageType: input.page.region ? 'mixed' : 'scanned',
@@ -495,7 +522,9 @@ export function createDefaultTesseractRecognizer(input: {
             }
           } catch (fallbackError) {
             if (isOperationCancelledError(fallbackError)) throw fallbackError;
-            // Best-effort fallback: keep primary pass data if fallback pass encounters an unexpected worker issue
+            // Keep a usable primary pass, but don't report a verified empty
+            // crop when its empty primary pass could not be followed up.
+            if (isRegionCrop && words.length === 0 && !data.text?.trim()) throw fallbackError;
           }
         }
 
@@ -515,11 +544,54 @@ export function createDefaultTesseractRecognizer(input: {
 export async function createDefaultTesseractWorker(
   language: string,
 ): Promise<TesseractWorkerLike> {
+  const supportedLanguages: readonly string[] = OCR_LANGUAGE_CODES;
+  const unsupported = language.split('+').filter((code) => !supportedLanguages.includes(code));
+  if (unsupported.length) {
+    throw new Error(`OCR language not included in this build: ${unsupported.join(', ')}.`);
+  }
+  const assets = bundledAssetBase();
   const tesseract = await import('tesseract.js');
 
-  const maybeWorker = await tesseract.createWorker(language);
+  // Tesseract rejects the public startup promise for a script load failure,
+  // but language/core initialization failures can reach only errorHandler.
+  // Bridge that callback without throwing a second global error.
+  return new Promise<TesseractWorkerLike>((resolve, reject) => {
+    let settled = false;
+    let ready = false;
+    const failStartup = (cause: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      const detail = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
+      reject(new Error(`Could not start the OCR engine. Reload PDF Hub if retrying does not help.${detail ? ` (${detail})` : ''}`));
+    };
+    const deadline = setTimeout(() => failStartup('Timed out loading the bundled OCR assets'), STARTUP_TIMEOUT_MS);
+    void tesseract.createWorker(language, undefined, {
+      workerPath: new URL(OCR_WORKER_FILE, assets).href,
+      workerBlobURL: false,
+      corePath: new URL('core/', assets).href,
+      langPath: new URL('lang/', assets).href,
+      cachePath: OCR_ASSET_DIRECTORY,
+      errorHandler: (cause) => {
+        // After startup, Tesseract rejects the individual failed job.
+        if (!ready) failStartup(cause);
+      },
+    }).then((worker) => {
+      if (settled) {
+        void worker.terminate().catch(() => undefined);
+        return;
+      }
+      settled = true;
+      ready = true;
+      clearTimeout(deadline);
+      resolve(worker as unknown as TesseractWorkerLike);
+    }, failStartup);
+  });
+}
 
-  return maybeWorker as unknown as TesseractWorkerLike;
+function getTesseractErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return typeof error === 'string' && error.trim() ? error : 'Tesseract.js OCR failed.';
 }
 
 function collectTesseractWords(
