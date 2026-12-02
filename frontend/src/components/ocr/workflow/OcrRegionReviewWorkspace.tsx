@@ -103,19 +103,20 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
         pageInput={selectedRegionPageInput}
         resolvePageInput={
           selectedRegion && (pdfBytes || selectedRegionPageInput)
-            ? async (region, signal) => {
+            ? async (region, signal, structure) => {
                 const resolved = await resolveOcrRegionPageInput({
                   region,
                   pdfBytes,
                   fallbackPageInput: selectedRegionPageInput,
-                  scale: region.exportMark === 'equation' ? 6 : 2,
-                  ...(region.exportMark === 'equation' ? { preprocessing: { mode: 'none' } } : {}),
+                  scale: region.exportMark === 'equation' ? 6 : structure ? 4 : 2,
+                  ...(region.exportMark === 'equation' || structure ? { preprocessing: { mode: 'none' } } : {}),
                   mimeType: 'image/png',
                   signal,
                 });
                 return {
                   pageInput: resolved.pageInput,
                   diagnostics: resolved.diagnostics,
+                  source: resolved.source,
                 };
               }
             : undefined
