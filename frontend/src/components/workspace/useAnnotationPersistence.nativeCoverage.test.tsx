@@ -336,6 +336,13 @@ describe('native PDF annotation source coverage', () => {
       annotations: [stored], nativeSourceKeys: [key(source)],
       nativeDeletionTombstones: [],
     });
+    mocks.verified.mockResolvedValue({
+      verifiedCommandIds: [],
+      verifiedEditFields: (['rect', 'text', 'anchor', 'knee'] as const).map(field => ({
+        pageNumber: 1, sourceRef: '10 0 R', field,
+        value: field === 'rect' ? stored.rect : stored.data[field],
+      })),
+    });
     mocks.read.mockResolvedValue({ annotations: [source] });
     const { unmount } = openHook();
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe(documentKey));
@@ -345,6 +352,66 @@ describe('native PDF annotation source coverage', () => {
     expect(recovered.data.anchor).toEqual({ x: 35, y: 50 });
     expect(recovered.data.knee).toEqual({ x: 40, y: 50 });
     expect(recovered.data.leaderStyle).toBe('elbow');
+    expect(useAnnotationStore.getState().nativeIntegrity.status).toBe('COMPLETE');
+    unmount();
+  });
+
+  it('quarantines plausible but unverified rotated callout edits instead of showing them or arming the move guard', async () => {
+    const source: PdfAnnotation = {
+      ...native('source', '10 0 R'), type: 'callout',
+      data: { ...native('source', '10 0 R').data, anchor: { x: 180, y: 220 },
+        nativeAppearanceImported: true, nativeAppearanceRef: '10R',
+        nativeAppearanceRect: { x: 10, y: 20, width: 180, height: 240 },
+        nativeAppearanceBodyRect: { x: 10, y: 20, width: 80, height: 20 } },
+    };
+    const cached: PdfAnnotation = {
+      ...source, rect: { ...source.rect, width: 20, height: 80 },
+      data: { ...source.data, rotation: 90, nativeAppearanceDirty: true,
+        nativeEditProvenance: { sourceRevision: documentKey, sourceRef: '10 0 R',
+          commandId: 'unverified-command', fields: ['rect', 'rotation'] } },
+    };
+    mocks.load.mockResolvedValue({ annotations: [cached] });
+    mocks.read.mockResolvedValue({ annotations: [source] });
+    mocks.verified.mockRejectedValue(new Error('No issued history'));
+    const { unmount } = openHook();
+    await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe(documentKey));
+    const restored = useAnnotationStore.getState().annotations[0];
+    expect(restored.rect).toEqual(source.rect);
+    expect(restored.data).toMatchObject({ nativeAppearanceImported: true, nativeAppearanceRef: '10R' });
+    expect(restored.data.rotation).toBeUndefined();
+    expect(restored.data.nativeAppearanceDirty).toBeUndefined();
+    expect(restored.data.nativeEditProvenance).toBeUndefined();
+    expect(useAnnotationStore.getState().nativeIntegrity.status).toBe('INCOMPLETE');
+    expect(mocks.save).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('does not display an unmatched cached original as a duplicate overlay', async () => {
+    const source = native('actual-source', '10 0 R');
+    const orphan = native('foreign-cached-object', '99 0 R');
+    mocks.load.mockResolvedValue({ annotations: [orphan] });
+    mocks.read.mockResolvedValue({ annotations: [source] });
+    const { unmount } = openHook();
+    await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe(documentKey));
+    expect(useAnnotationStore.getState().annotations).toEqual([source]);
+    expect(useAnnotationStore.getState().nativeIntegrity.status).toBe('INCOMPLETE');
+    expect(mocks.save).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('drops stale no-op edit flags from an editable PDF already containing the same source values', async () => {
+    const source = native('source', '10 0 R');
+    const cached: PdfAnnotation = { ...source, data: { ...source.data, nativeAppearanceDirty: true,
+      nativeEditProvenance: { sourceRevision: documentKey, sourceRef: '10 0 R',
+        commandId: 'already-written', fields: ['rect', 'text'] } } };
+    mocks.load.mockResolvedValue({ annotations: [cached] });
+    mocks.read.mockResolvedValue({ annotations: [source] });
+    const { unmount } = openHook();
+    await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe(documentKey));
+    const restored = useAnnotationStore.getState().annotations[0];
+    expect(restored.data.nativeEditProvenance).toBeUndefined();
+    expect(restored.data.nativeAppearanceDirty).toBeUndefined();
+    expect(mocks.verified).not.toHaveBeenCalled();
     expect(useAnnotationStore.getState().nativeIntegrity.status).toBe('COMPLETE');
     unmount();
   });

@@ -344,6 +344,95 @@ test('moving the first annotated page keeps native notes attached and editable t
   } finally { await fresh.close(); }
 });
 
+test('reopening a PDF keeps its native artwork and permits reorder despite unverified recovery claims', async ({ page, context }) => {
+  const { PDFDocument, PDFName } = await import('pdf-lib');
+  const doc = await PDFDocument.load(await coloredPdf([red, green, blue]));
+  const first = doc.getPage(0);
+  const appearance = doc.context.register(doc.context.flateStream('1 1 1 rg 0 0 60 24 re f', {
+    Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 60, 24],
+  }));
+  const ref = doc.context.register(doc.context.obj({
+    Type: 'Annot', Subtype: 'Square', Rect: [30, 400, 90, 424], F: 4, AP: { N: appearance }, P: first.ref,
+  }));
+  first.node.set(PDFName.of('Annots'), doc.context.obj([ref]));
+  const bytes = Buffer.from(await doc.save());
+  await openBytes(page, bytes, 'recovery-reorder.pdf');
+  const original = page.locator('[data-page="1"] [data-native-annotation-appearance]');
+  await expect(original).toHaveCount(1);
+  const originalArtwork = await original.getAttribute('src');
+
+  // Seed a prior, unverifiable sidecar in this isolated browser context.
+  // There are no actual edit commands in the journal and no live user edits.
+  const sourceId = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('DocCraftAnnotations');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const read = () => new Promise((resolve, reject) => {
+        const request = db.transaction('annotations').objectStore('annotations').getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      type CachedRoot = { rect: { x: number }; data: { nativeSourceRef?: string; nativeEditProvenance?: object } };
+      type Entry = { id: string; annotations: CachedRoot[] };
+      let entry: Entry | undefined;
+      for (let i = 0; !entry && i < 50; i += 1) {
+        entry = (await read() as Entry[]).find(row => row.annotations.some(a => a.data.nativeSourceRef));
+        if (!entry) await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (!entry) throw new Error('Source annotation was not hydrated');
+      const root = entry.annotations.find(a => a.data.nativeSourceRef)!;
+      root.rect.x += 80;
+      root.data.nativeEditProvenance = {
+        documentKey: entry.id, sourceRevision: entry.id, sourceRef: root.data.nativeSourceRef,
+        commandId: 'unverified-snapshot', fields: ['rect'],
+      };
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('annotations', 'readwrite');
+        tx.objectStore('annotations').put(entry);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      return entry.id;
+    } finally { db.close(); }
+  });
+  await page.close();
+  const reopened = await context.newPage();
+  await openBytes(reopened, bytes, 'recovery-reorder.pdf');
+  await expect(reopened.getByText('Native annotation recovery incomplete', { exact: true })).toBeVisible();
+  await expect(reopened.locator('[data-page="1"] [data-native-annotation-appearance]')).toHaveAttribute('src', originalArtwork!);
+  await hoverDropEdge(reopened, 1, 2, 'after', true);
+  await reopened.mouse.up();
+  await expectThumbnail(reopened, 1, green);
+  await expectThumbnail(reopened, 2, red);
+  await expect(reopened.getByText('Page move blocked', { exact: true })).toHaveCount(0);
+
+  const output = await PDFDocument.load(await saveEditableCopy(reopened));
+  expect(output.getPageCount()).toBe(3);
+  expect(String(output.getPage(1).ref)).toBe(String(first.ref));
+  const oldRecord = await reopened.evaluate(async id => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const r = indexedDB.open('DocCraftAnnotations');
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const r = db.transaction('annotations').objectStore('annotations').get(id);
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+    } finally { db.close(); }
+  }, sourceId);
+  expect(oldRecord).toMatchObject({ annotations: expect.arrayContaining([
+    expect.objectContaining({ data: expect.objectContaining({
+      nativeEditProvenance: expect.objectContaining({ commandId: 'unverified-snapshot' }),
+    }) }),
+  ]) });
+});
+
 test('thumbnail drop before moves a later page upward without shifting the hit area', async ({ page }) => {
   await openPdf(page);
   await expectThumbnail(page, 3, blue);
