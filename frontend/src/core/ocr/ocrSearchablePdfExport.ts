@@ -1,4 +1,5 @@
 import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
+import { orderSearchablePdfItems } from './export/searchablePdfReadingOrder';
 import { resolveEffectiveOcrCoverage } from './ocrCoverage';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import type { PdfRect } from '../writer-v2/types';
@@ -218,9 +219,12 @@ export async function exportSearchableOcrPdf(
       invisibleOpacity,
     };
 
-    const items = layerMode === 'line'
+    const sourceItems = layerMode === 'line'
       ? ocrLinesToTextItems(ocrPage)
       : ocrWordsToTextItems(ocrPage);
+    const items = visibilityMode === 'invisible'
+      ? orderSearchablePdfItems(ocrPage, sourceItems, layerMode)
+      : sourceItems;
 
     for (const item of items) {
       const text = sanitizePdfText(item.text);
