@@ -36,3 +36,11 @@ The optional schematic manifest section stores confirmed page-space symbols and 
 Synthetic tests exercise a visual crossing, explicit junction, shared equipment with separate signal links, unresolved off-page symbols, undo and isolation from PDF annotations. A private BUD-16 page 9 local replay marked a disposal-water link and two safeguarding signals to the same logic block; both signals remained separate and all three off-page connectors stayed unresolved. This validates the reviewed sample only, not full-page automatic conversion.
 
 A compiled Chromium round-trip on BUD-16 page 9 reopened the review in a fresh browser context: one process link, two independently grouped signal links, three unresolved off-page connectors. The original PDF inside the project ZIP matched the original input byte-for-byte.
+
+## Scaled Plan calibration
+
+Open **CAD Shapes → Port Page → Scaled Plan**. Confirm that the selected area is one scaled plan view, not a not-to-scale drawing, inset, or schematic. This confirmation is manual; no title-block or drawing-type detection is implied.
+
+Select the plan area, then capture the witness marks of two separate printed dimensions, entering the printed values in millimetres. The two directions must be at least 75° apart, both click spans at least 10 PDF points, and the two derived scale factors must agree within 2%. The preview reports both factors and the angle. Replacing either witness or redrawing the area invalidates the measurement until it is checked again. Measurements are review-only 2D page-distance previews confined to that area; the tool generates no CAD edges, elevations, centerlines, Takeoff quantities, engineering exports, or persistent calibration.
+
+Private verification on BUD-16 page 131: the **6,485 mm** horizontal dimension and **6,932 mm** vertical dimension each gave about **18.719 mm/PDF pt** from independently inspected source marks. That is about **1:53.06 equivalent in the PDF**, not the printed nominal **1:50**. A third **8,000 mm** dimension not used in the scale fit measured **8,001.2 mm** from the source marks. The Chromium click replay includes pointer placement uncertainty and was checked separately. No private drawing was added to the repository.
