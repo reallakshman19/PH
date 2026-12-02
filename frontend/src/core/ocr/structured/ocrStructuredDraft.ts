@@ -1,0 +1,12 @@
+import type { DraftRect } from './ocrStructuredGeometry';
+
+export type StructureKind = 'table' | 'questions';
+export interface StructuredField { box: DraftRect; text?: string; confidence?: number }
+export interface StructuredQuestion {
+  number: number;
+  anchor: DraftRect;
+  options?: (StructuredField & { label: 'a' | 'b' | 'c' | 'd'; labelBox: DraftRect })[];
+}
+export type StructuredDraft = {
+  width: number; height: number;
+} & ({ kind: 'table'; rows: StructuredField[][] } | { kind: 'questions'; questions: StructuredQuestion[] });

@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
+import type { StructureKind, StructuredDraft } from '@/core/ocr/structured/ocrStructuredDraft';
+import { OcrStructuredDraftPreview } from './OcrStructuredDraftPreview';
 import type { OcrDiagnostic } from '@/core/ocr/types';
 import type { OcrEnginePageInput } from '@/core/ocr/engines/ocrEngineContract';
 import type { OcrRegion, OcrRegionExportMark, OcrRegionResult } from '@/core/ocr/ocrRegionModel';
@@ -40,9 +42,10 @@ export interface OcrRegionActionPanelProps {
   /**
    * Async page-input resolver. Used for real PDF region rasterization.
    */
-  resolvePageInput?: (region: OcrRegion, signal?: AbortSignal) => Promise<{
+  resolvePageInput?: (region: OcrRegion, signal?: AbortSignal, structure?: StructureKind) => Promise<{
     pageInput: OcrEnginePageInput;
     diagnostics?: OcrDiagnostic[];
+    source?: 'pdf-raster' | 'fallback';
   }>;
 
   onRegionResult?: (result: OcrRegionResult) => void;
@@ -65,6 +68,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     upsertOcrRegion: state.upsertOcrRegion,
   })));
   const sessionDocumentKey = useSessionStore((state) => state.documentKey);
+  const sessionRevision = useSessionStore((state) => state.activeRevisionId);
   const runGeneration = React.useRef(0);
   const activeController = React.useRef<AbortController | null>(null);
   const latestRegionRef = React.useRef(region);
@@ -72,6 +76,8 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     latestRegionRef.current = region;
   }, [region]);
 
+  const [structureKind, setStructureKind] = React.useState<StructureKind | ''>('');
+  const [structureCapture, setStructureCapture] = React.useState<{ draft: StructuredDraft; bytes: Uint8Array } | null>(null);
   const [isRunning, setIsRunning] = React.useState(false);
   const [regionResult, setRegionResult] = React.useState<OcrRegionResult | null>(null);
   const [failure, setFailure] = React.useState<string | null>(null);
@@ -108,6 +114,8 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     setIsRunning(false);
     setFailure(null);
     setEquationCapture(null);
+    setStructureCapture(null);
+    setStructureKind('');
     const active = latestRegionRef.current;
     if (!active) {
       setOutputMode('richTextBox');
@@ -129,7 +137,8 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       activeController.current?.abort('OCR region action panel unmounted');
       activeController.current = null;
     };
-  }, [region?.id, store.documentFingerprint, sessionDocumentKey]);
+  }, [region?.id, region?.bbox.x, region?.bbox.y, region?.bbox.width, region?.bbox.height,
+    store.documentFingerprint, sessionDocumentKey, sessionRevision]);
 
   const activeRegionId = region?.id;
   const activeRegionExportMark = region?.exportMark;
@@ -209,10 +218,11 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     setInputDiagnostics([]);
     setRegionResult(null);
     setEquationCapture(null);
+    setStructureCapture(null);
 
     try {
       const resolved = resolvePageInput
-        ? await resolvePageInput(region, controller.signal)
+        ? await resolvePageInput(region, controller.signal, structureKind || undefined)
         : pageInput
           ? { pageInput, diagnostics: [] }
           : null;
@@ -224,6 +234,21 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       }
 
       setInputDiagnostics(resolved.diagnostics ?? []);
+      if (structureKind && region.exportMark !== 'equation') {
+        if (!('source' in resolved) || resolved.source !== 'pdf-raster') {
+          setFailure('The selected PDF could not be used to render this crop.');
+          return;
+        }
+        const bytes = resolved.pageInput.imageBytes;
+        const { readOcrStructuredDraft } = await import('@/core/ocr/structured/ocrStructuredDraftClient');
+        const draft = await readOcrStructuredDraft(bytes, structureKind, controller.signal);
+        if (!isCurrentOwner()) return;
+        if (draft) setStructureCapture({ draft, bytes });
+        else setMessage(structureKind === 'table'
+          ? 'Could not verify a complete ruled grid. Select one table with all outer edges. Merged or missing rules are not inferred.'
+          : 'Could not verify a sequence of at least three numbered questions. Select complete questions, including the left numbers and all four choices.');
+        return;
+      }
       if (region.exportMark === 'equation') {
         if (!resolved.pageInput.imageBytes.byteLength) {
           setFailure('No image was available for this equation selection.');
@@ -350,6 +375,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
           className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
           value={region.exportMark ?? ''}
           data-testid="ocr-region-export-mark"
+          disabled={isRunning}
           onChange={(event) => {
             const rawValue = event.currentTarget.value;
             const nextMark = (rawValue || undefined) as OcrRegionExportMark | undefined;
@@ -358,6 +384,8 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
               ? findOcrEquationDraftForRegion(updated, useOcrStore.getState().result) : undefined;
             persistRegion(draft ? updateOcrRegionLatexDraft(updated, draft) : updated);
             setEquationCapture(null);
+            setStructureKind('');
+            setStructureCapture(null);
             if (nextMark !== 'equation') {
               setEquationSvgHtml('');
             }
@@ -369,6 +397,24 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
           <option value="complex-table">Complex table</option>
         </select>
       </label>
+
+      {region.exportMark !== 'equation' && resolvePageInput ? (
+        <label className="mb-2 block text-xs text-slate-600 dark:text-slate-300">
+          Read region as
+          <select className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:bg-slate-900"
+            data-testid="ocr-structure-kind" value={structureKind} disabled={isRunning}
+            onChange={(event) => {
+              setStructureKind(event.currentTarget.value as StructureKind | '');
+              setStructureCapture(null); setRegionResult(null); setMessage(null); setFailure(null);
+            }}>
+            <option value="">Plain OCR</option>
+            <option value="table">Ruled table draft (experimental)</option>
+            <option value="questions">Numbered questions with (a)–(d) (experimental)</option>
+          </select>
+        </label>
+      ) : null}
+      {structureCapture ? <OcrStructuredDraftPreview draft={structureCapture.draft}
+        bytes={structureCapture.bytes} region={region} /> : null}
 
       {region.exportMark === 'equation' ? (
         <div
@@ -539,7 +585,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
           data-testid="ocr-region-run"
         >
           <Play className="mr-1 h-3.5 w-3.5" />
-          {isRunning ? 'Running' : region.exportMark === 'equation' ? 'Draft equation from crop' : 'Run region OCR'}
+          {isRunning ? 'Running' : region.exportMark === 'equation' ? 'Draft equation from crop' : structureKind ? 'Read structure draft' : 'Run region OCR'}
         </Button>
         {isRunning ? (
           <Button
