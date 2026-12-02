@@ -10,7 +10,7 @@ vi.mock('pdfjs-dist', () => ({ AnnotationMode: { ENABLE: 1 } }));
 vi.mock('./nativeAppearanceFallback', () => ({
   renderIsolatedNativeAppearances: renderMocks.fallback,
 }));
-import { useNativeAnnotationAppearances } from './useNativeStampAppearances';
+import { useNativeAnnotationAppearances, useNativeAppearancePreviews } from './useNativeStampAppearances';
 
 const native = (id: string, ref: string, type: PdfAnnotation['type'] = 'callout'): PdfAnnotation => ({
   id, type, pageNumber: 1,
@@ -69,6 +69,19 @@ describe('PDF.js /AP extraction', () => {
     await waitFor(() => expect(result.current['11R']).toBe('data:image/png;base64,RkFMTEJBQ0s='));
     expect(renderMocks.fallback).toHaveBeenCalledWith(pdf, 1, ['11R']);
     unmount();
+  });
+
+  it('distinguishes original artwork still loading from an unavailable appearance', async () => {
+    let finish!: (images: Map<string, string>) => void;
+    renderMocks.fallback.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const pdf = documentWithImage('data:image/png;base64,AAAA');
+    const { result } = renderHook(() =>
+      useNativeAppearancePreviews(pdf, [native('callout', '11R')]),
+    );
+    expect(result.current).toEqual({ images: {}, state: 'loading' });
+    await waitFor(() => expect(renderMocks.fallback).toHaveBeenCalledTimes(1));
+    finish(new Map());
+    await waitFor(() => expect(result.current).toEqual({ images: {}, state: 'unavailable' }));
   });
 
   it('never flashes a previous PDF image when another file has the same object number', async () => {

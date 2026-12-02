@@ -47,7 +47,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { usePageRenderer } from '@/core/renderer/usePageRenderer';
 import { useIsRapidScrolling } from '@/core/renderer/scrollVelocityStore';
 import { PageThumbnailPlaceholder } from './PageThumbnailPlaceholder';
-import { useNativeAnnotationAppearances } from '@/core/renderer/useNativeStampAppearances';
+import { useNativeAppearancePreviews } from '@/core/renderer/useNativeStampAppearances';
 import { NativeAppearanceNode } from '@/components/annotations/NativeAppearanceNode';
 
 import { useSearchStore, type SearchNavigationRequest } from '@/core/search/store';
@@ -1995,7 +1995,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     canvasRef,
     isRapidScrolling,
   });
-  const nativeAnnotationAppearances = useNativeAnnotationAppearances(doc, pageAnnotations);
+  const nativePreviews = useNativeAppearancePreviews(doc, pageAnnotations);
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -3824,11 +3824,11 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           );
 
           const sourceAppearance = annotation.data.nativeAppearanceRef
-            ? nativeAnnotationAppearances[annotation.data.nativeAppearanceRef]
+            ? nativePreviews.images[annotation.data.nativeAppearanceRef]
             : undefined;
-          // Imported /AP is the visual source of truth. Use the app's normal
-          // annotation renderer for user-authored annotations, edited native
-          // artwork or missing/unavailable appearance streams.
+          // Do not draw substitute text or geometry while original artwork
+          // is loading. A failed original preview also remains selectable
+          // without presenting distorted substitute artwork as PDF contents.
           const calloutDraft = annotation.type === 'callout' && (rawRect !== annotation.rect
             || annotation.id in draftAnchors || annotation.id in draftKnees);
           const PreviewComponent: React.FC<AnnotationRendererProps> =
@@ -3837,7 +3837,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             && annotation.data.nativeAppearanceImported === true
             && annotation.data.nativeAppearanceDirty !== true
             && !calloutDraft
-            && (Boolean(sourceAppearance) || (annotation.type === 'callout' && activeEdit?.id === annotation.id))
+            && typeof annotation.data.nativeAppearanceRef === 'string'
             && Boolean(annotation.data.nativeAppearanceRect)
             && Boolean(annotation.data.nativeAppearanceBodyRect)
               ? NativeAppearanceNode
@@ -3854,6 +3854,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               editingValue={activeEdit?.value ?? ''}
               pageRotation={rotation}
               nativeAppearanceUrl={sourceAppearance}
+              nativeAppearanceState={annotation.data.nativeAppearanceRef && !sourceAppearance
+                ? nativePreviews.state === 'loading' ? 'loading' : 'unavailable'
+                : undefined}
               onSelect={(event: React.PointerEvent<HTMLDivElement>) => {
                 event.stopPropagation();
                 clearTextSelectionDraft();

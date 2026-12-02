@@ -28,6 +28,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
   isEditing = false,
   editingValue,
   nativeAppearanceUrl,
+  nativeAppearanceState,
   onSelect,
   onTransformStart,
   onDoubleClick,
@@ -216,6 +217,9 @@ export const NativeAppearanceNode: React.FC<Props> = ({
       <div
         data-annotation-type={annotation.type}
         data-native-annotation-hit-target
+        data-native-preview-state={nativeAppearanceState}
+        title={nativeAppearanceState === 'loading' ? 'Loading original annotation artwork…'
+          : nativeAppearanceState === 'unavailable' ? 'Original annotation artwork preview unavailable' : undefined}
         style={{
           position: 'absolute',
           left: 0,
@@ -229,7 +233,8 @@ export const NativeAppearanceNode: React.FC<Props> = ({
                 ? 'transparent'
                 : (annotation.data?.backgroundColor ?? 'rgba(255, 255, 255, 0.95)'))
             : 'transparent',
-          border: (isSelected && !isEditing) ? '1px solid rgba(37, 99, 235, 0.65)' : 'none',
+          border: (isSelected && !isEditing) ? '1px solid rgba(37, 99, 235, 0.65)'
+            : nativeAppearanceState === 'unavailable' && !isEditing ? '1px dashed #b45309' : 'none',
           cursor: isLocked ? 'pointer' : isEditing ? 'text' : isSelected ? 'move' : 'pointer',
           pointerEvents: 'all',
           touchAction: 'none',

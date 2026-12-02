@@ -69,10 +69,15 @@ async function sourcePageAppearances(
   return request;
 }
 
-/** Collect native /AP images without drawing them onto the background page canvas.
- * Retain the stamp API name as an alias for existing callers.
+export type NativeAppearancePreviewState = 'loading' | 'ready' | 'unavailable';
+
+/** Keep loading distinct from failure, and bind images to the actual PDF.js
+ * document. A foreign appearance must never flash while a revision changes.
  */
-export function useNativeAnnotationAppearances(doc: PDFDocumentProxy, annotations: PdfAnnotation[]): Record<string, string> {
+export function useNativeAppearancePreviews(doc: PDFDocumentProxy, annotations: PdfAnnotation[]): {
+  images: Record<string, string>;
+  state: NativeAppearancePreviewState;
+} {
   const requests = annotations
     .filter((item) => typeof item.data.nativeAppearanceRef === 'string'
       && (item.type === 'stamp' || (item.data.nativeAppearanceImported === true
@@ -115,8 +120,13 @@ export function useNativeAnnotationAppearances(doc: PDFDocumentProxy, annotation
   }, [doc, requestKey]);
   // PDF.js object IDs are only unique within their document. Never show
   // another file's appearance while the new document's images are loading.
-  return result?.doc === doc && result.requestKey === requestKey
-    ? result.images : {};
+  if (!requests.length) return { images: {}, state: 'unavailable' };
+  if (result?.doc !== doc || result.requestKey !== requestKey) return { images: {}, state: 'loading' };
+  return { images: result.images, state: Object.keys(result.images).length ? 'ready' : 'unavailable' };
+}
+
+export function useNativeAnnotationAppearances(doc: PDFDocumentProxy, annotations: PdfAnnotation[]): Record<string, string> {
+  return useNativeAppearancePreviews(doc, annotations).images;
 }
 
 /** @deprecated Use the generic native annotation preview hook. */
