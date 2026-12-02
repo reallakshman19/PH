@@ -1,3 +1,4 @@
+import { buildVectorCalloutPlan } from '../psIsonote/professional/vectorCalloutPlan';
 import type {
   InsertPosition,
   MacroCondition,
@@ -705,6 +706,15 @@ export function getMacroOpsByCategory(category: MacroOpCategory): MacroOpSchema[
   return OP_SCHEMAS.filter((schema) => schema.category === category);
 }
 
+function buildExampleCallout(id: string) {
+  return buildVectorCalloutPlan(
+    id, 'PS-100', 'Tag', 'Note (C=H)', 'H',
+    { x: 100, y: 100 },
+    { x: 150, y: 50, width: 180, height: 40 },
+    { fontSize: 9 },
+  );
+}
+
 export function buildDefaultStep(op: MacroStep['op']): MacroStep {
   switch (op) {
     case 'select_pages':
@@ -823,39 +833,15 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
       };
 
     case 'place_isonote_batch': {
-      const example = buildDefaultStep('place_professional_callout');
-      if (example.op !== 'place_professional_callout') throw new Error('Missing default callout model.');
       const id = `sha256:${'1'.repeat(64)}`;
       return {
         op,
-        placements: [{ pageNumber: 1, mappingHash: id, callout: { ...example.callout, id, occurrenceId: id } }],
+        placements: [{ pageNumber: 1, mappingHash: id, callout: buildExampleCallout(id) }],
       };
     }
 
     case 'place_professional_callout':
-      return {
-        op,
-        callout: {
-          id: 'callout-default',
-          occurrenceId: 'occ-1',
-          psNo: 'PS-100',
-          tag: 'Tag',
-          note: 'Note (C=H)',
-          targetPoint: { x: 100, y: 100 },
-          box: { x: 150, y: 50, width: 180, height: 40 },
-          leader: { type: 'orthogonal', path: [{ x: 150, y: 70 }, { x: 100, y: 70 }, { x: 100, y: 100 }] },
-          style: {
-            isReview: false,
-            colors: { text: '#0f172a', background: '#ffffff', border: '#334155', leader: '#334155', anchorDot: '#0f172a' },
-            fontFamily: 'Helvetica',
-            fontSize: 9,
-            borderWidth: 1,
-            padding: 6,
-            cornerRadius: 2,
-          },
-          primitives: [],
-        } as unknown as import('../psIsonote/professional/model').ProfessionalCalloutModel,
-      };
+      return { op, callout: buildExampleCallout('callout-default') };
 
     case 'place_table':
       return {

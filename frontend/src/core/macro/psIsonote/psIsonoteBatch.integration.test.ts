@@ -4,6 +4,7 @@ import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { executeMacroRecipe } from '../executor';
+import { buildDefaultStep } from '../schema/opSchema';
 import { parsePsIsonoteTable } from './psIsonoteTable';
 import { buildPsIsonoteAnnotationRecipe, scanPsIsonoteReferences } from './psIsonoteRecipe';
 import { verifyPsIsonoteOutput } from './psIsonoteVerification';
@@ -24,6 +25,34 @@ async function drawing() {
 }
 
 describe('ISO Note batch, real PDF round trip', () => {
+  it('runs the schema default batch with a visible note and matching marker', async () => {
+    const input = await drawing();
+    const step = buildDefaultStep('place_isonote_batch');
+    if (step.op !== 'place_isonote_batch') throw new Error('Expected an ISO Note batch default.');
+    const { callout, mappingHash } = step.placements[0];
+    expect(callout.id).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(callout).not.toHaveProperty('occurrenceId');
+    expect(callout.primitives.some((item) => item.type === 'text' && item.text.includes(callout.note))).toBe(true);
+
+    const result = await executeMacroRecipe(
+      { id: 'schema-default-batch', name: 'Default batch', steps: [step] },
+      { workingBytes: input, pageCount: 3, fileName: 'input.pdf', selectedPages: [] },
+    );
+    expect(result.success, result.logs.join('\n')).toBe(true);
+    const verification = await verifyPsIsonoteOutput({
+      outputBytes: result.finalBytes,
+      outputDocumentKey: null,
+      expectedPageCount: 3,
+      expectedMarkers: [{
+        psNo: callout.psNo, occurrenceId: callout.id, mappingHash, pageNumber: 1,
+        professionalModel: callout, visibleNoteText: callout.note,
+      }],
+      requirePairedNote: true,
+    });
+    expect(verification.verified).toBe(true);
+    expect(verification.verifiedMarkerCount).toBe(1);
+  });
+
   it('uses a single write and finds existing markers without matching generated callout text', async () => {
     const input = await drawing();
     const inputHash = await FileAdapter.hashBytes(input);
