@@ -317,6 +317,8 @@ export const DocumentWorkspace: React.FC = () => {
     && loadedPdf.sessionGeneration === sessionGeneration ? loadedPdf.doc : null;
   const [loading, setLoading] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
+  const browseInFlight = React.useRef(false);
+  const [openingFile, setOpeningFile] = React.useState(false);
   const [restoredCount, setRestoredCount] = React.useState(0);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const vlistRef = React.useRef<VirtualizerHandle>(null);
@@ -664,10 +666,13 @@ export const DocumentWorkspace: React.FC = () => {
   const { openMockPdf, loading: mockLoading } = useMockPdf();
 
   const handleBrowse = async () => {
+    if (browseInFlight.current) return;
+    browseInFlight.current = true;
     setLoadError(null);
     try {
       const [picked] = await FileAdapter.pickPdfFileSources(false);
       if (!picked) return;
+      setOpeningFile(true);
 
       const { result, cancelledByPasswordPrompt } = await openWithPasswordRetry(
         (password) => admitAndOpenPdfFile(picked.file, 'WORKSPACE_PICKER', {
@@ -685,6 +690,9 @@ export const DocumentWorkspace: React.FC = () => {
         return;
       }
       setLoadError(String(err));
+    } finally {
+      browseInFlight.current = false;
+      setOpeningFile(false);
     }
   };
 
@@ -1189,9 +1197,11 @@ export const DocumentWorkspace: React.FC = () => {
                 isMobile ? "w-full h-14 text-base" : "px-5 py-2 text-sm"
               ].join(' ')}
               onClick={handleBrowse}
+              disabled={openingFile}
             >
-              Browse Files
+              {openingFile ? 'Opening PDF…' : 'Browse Files'}
             </button>
+            {openingFile && <span role="status" className="sr-only">Opening the selected PDF.</span>}
             <button
               type="button"
               className={[
@@ -2196,6 +2206,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     if (!isCurrentPage() || !edit || editingRef.current !== edit || edit.id !== annotation.id) return;
     editingRef.current = null;
     setEditingState(null);
+    // Opening an editor, Esc, or clicking away without a change must not
+    // auto-size the annotation or issue a native edit that blocks page moves.
+    const normalized = (text: string) => text.replace(/\r\n?/g, '\n');
+    if (normalized(value) === normalized(edit.value) && !Object.keys(stylePatch ?? {}).length) return;
     // An imported native /RC remains geometry-bound after the first user
     // text edit. Its MUTATED_USER_EDIT state must not make it eligible for
     // HTML auto-sizing on a later refresh/edit confirmation.

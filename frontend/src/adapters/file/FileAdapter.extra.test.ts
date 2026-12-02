@@ -55,6 +55,13 @@ describe('FileAdapter pick/save/hash workflows', () => {
     await expect(FileAdapter.savePdfBytes(new Uint8Array([1, 2, 3]), 'abort.pdf', null)).rejects.toThrow();
   });
 
+  it('settles a cancelled browser file picker without returning a file', async () => {
+    vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+      this.dispatchEvent(new Event('cancel'));
+    });
+    await expect(FileAdapter.pickPdfFileSources(false)).resolves.toEqual([]);
+  });
+
   it('picks files via showOpenFilePicker with permission retry and rejects invalid extension', async () => {
     Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
     const pdfFile = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], 'ok.pdf', { type: 'application/pdf' });

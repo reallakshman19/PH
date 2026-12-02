@@ -48,7 +48,11 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
   const arrowHead = primary?.arrowHead ?? 'open';
   const sourcePageRotation = annotation.data.nativeCopySource
     ? (annotation.data.nativeAppearancePageRotation ?? pageRotation) : pageRotation;
-  const contentRotation = sourcePageRotation + (annotation.data.nativeOrientationAdjustment ?? 0);
+  // The body rectangle is already in displayed page coordinates. Foreign
+  // FreeText /Rotate counter-rotates its glyphs relative to the PDF page.
+  const contentRotation = sourcePageRotation
+    - (annotation.data.nativeAppearanceRotation ?? 0)
+    + (annotation.data.nativeOrientationAdjustment ?? 0);
   const sideways = ((contentRotation % 180) + 180) % 180 === 90;
   const bodyWidth = sideways ? rect.height : rect.width;
   const bodyHeight = sideways ? rect.width : rect.height;

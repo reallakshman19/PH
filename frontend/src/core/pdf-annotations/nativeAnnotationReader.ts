@@ -172,6 +172,14 @@ export async function readNativePdfAnnotations(
       }
       if (parsed.type === 'textbox' || parsed.type === 'callout') {
         parsed.data.nativeAppearancePageRotation = page.getRotation().angle;
+        // Foreign FreeText rotation is relative to the PDF page, not an
+        // application edit. Keep it out of data.rotation and PDF write proof.
+        delete parsed.data.nativeAppearanceRotation;
+        const sourceTurn = readNumber(record.dict, 'Rotate', lib);
+        if (parsed.type === 'callout' && !record.dict.get(lib.PDFName.of('PDFHubType'))
+          && typeof sourceTurn === 'number' && Number.isInteger(sourceTurn / 90)) {
+          parsed.data.nativeAppearanceRotation = sourceTurn;
+        }
       }
 
       // PDF.js can render each annotation's original /AP into an independent

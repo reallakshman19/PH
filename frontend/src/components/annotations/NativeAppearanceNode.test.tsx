@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { NativeAppearanceNode } from './NativeAppearanceNode';
+import { CalloutNode } from './CalloutNode';
 
 const callout: PdfAnnotation = {
   id: 'foreign-callout',
@@ -107,6 +108,25 @@ describe('native appearance visual with interactive overlay', () => {
     );
     expect(container.querySelector('[data-native-annotation-hit-target]')).toHaveStyle({ transform: 'rotate(90deg)' });
     expect((container.querySelector('[data-native-annotation-appearance]') as HTMLImageElement).style.transform).toBe('');
+  });
+
+  it('keeps imported horizontal labels horizontal in both editing renderers on rotated pages', () => {
+    const annotation = {
+      ...callout, type: 'callout' as const,
+      data: { ...callout.data, nativeSourceRef: '10 0 R', nativeAppearanceRotation: 90, nativeAppearancePageRotation: 90 },
+    };
+    const props = {
+      annotation, rect: annotation.rect, scale: 1, pageRotation: 90, isSelected: true,
+      isEditing: true, editingValue: annotation.data.text, ...callbacks(),
+    };
+    const { container, rerender } = render(<NativeAppearanceNode {...props} />);
+    expect(screen.getByTestId('inline-text-editor-container').style.transform).toBe('');
+    rerender(<CalloutNode {...props} />);
+    const body = container.querySelector<HTMLElement>('[data-native-annotation-hit-target]')!;
+    expect(body.style.transform).toBe('rotate(0deg)');
+    expect(body.style.width).toBe(annotation.rect.width + 'px');
+    rerender(<CalloutNode {...props} pageRotation={0} />);
+    expect(body.style.transform).toBe('rotate(-90deg)');
   });
 
   it('hides stale artwork while editing FreeText and commits typed text', () => {
