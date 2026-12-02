@@ -33,6 +33,7 @@ import {
   applyEngineeringDictionaryToTesseractData,
 } from './engineeringDictionary';
 import { structureRecognizedOcrPage } from '../layout/ocrRecognizedStructure';
+import { recognizePhotographedPage } from './tesseractPhotoLayout';
 import { prepareOcrDeskew } from '../preprocessing/ocrDeskewClient';
 import { OCR_ASSET_DIRECTORY, OCR_LANGUAGE_CODES, OCR_WORKER_FILE } from './ocrAssetLayout';
 
@@ -102,6 +103,7 @@ export interface TesseractRecognizeData {
   lines?: TesseractTextNode[];
   paragraphs?: TesseractTextNode[];
   blocks?: TesseractTextNode[];
+  photoLayout?: 'original' | 'rectified' | 'regions';
 }
 
 export interface TesseractTextNode {
@@ -398,7 +400,16 @@ export function tesseractDataToOcrPageResult(input: {
     words,
     lines,
     blocks,
-    diagnostics: [],
+    diagnostics: input.data.photoLayout ? [{
+      level: 'info',
+      code: 'OCR_PHOTO_LAYOUT',
+      pageIndex: input.page.pageIndex,
+      message: {
+        original: 'Photographed-page OCR kept the original recognition pass.',
+        rectified: 'Recognized locally straightened text and mapped boxes back to the scan.',
+        regions: 'Recognized separated regions and kept their original coordinates.',
+      }[input.data.photoLayout],
+    }] : [],
     pageNumber: input.page.pageIndex + 1,
   };
 }
@@ -585,6 +596,14 @@ export function createDefaultTesseractRecognizer(input: {
             // crop when its empty primary pass could not be followed up.
             if (isRegionCrop && words.length === 0 && !data.text?.trim()) throw fallbackError;
           }
+        }
+
+        if (profileId === 'photographed-pages' && !isRegionCrop && !userPreferredPsm
+          && page.pixelToPdfTransform && page.rasterWidth && page.rasterHeight) {
+          data = await recognizePhotographedPage({
+            page, image, primary: data, worker, signal, preserveSpaces: shouldPreserveSpaces,
+            collectWords: collectTesseractWords, collectLines: collectTesseractLines,
+          });
         }
 
         if (domainLexicon === 'engineering' || (domainLexicon === undefined && profileId === 'engineering-drawing')) {
