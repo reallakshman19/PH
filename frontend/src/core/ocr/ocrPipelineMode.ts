@@ -233,6 +233,7 @@ export async function resolveOcrPipelinePageInputs(
     maxCanvasPixels: input.maxCanvasPixels,
     preprocessing: input.preprocessing,
     forceOcr: Boolean(input.forceOcr || input.requestedProfileId === 'force-ocr'),
+    skipNativePageRaster: true,
     useWorker: effectiveMode === 'worker-raster-worker-ocr',
     workerClient: input.rasterWorkerClient,
     disposeClientAfterRun: input.disposeRasterWorkerClientAfterRun ?? false,

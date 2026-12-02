@@ -80,6 +80,8 @@ test('mixed sheet preserves native CAD tags and adds only missing rotated scan t
   expect(data.pages[0].words.filter((item: { source?: string }) => item.source === 'native-pdf')
     .map((item: { text: string }) => item.text).sort()).toEqual(['CAD-427A', 'SLEEVE']);
   expect(data.pages[1].pageType).toBe('bornDigital');
+  expect(data.pages[1].diagnostics.map((item: { code: string }) => item.code)).toContain('OCR_NATIVE_RASTER_SKIPPED');
+  expect(data.pages[0].diagnostics.map((item: { code: string }) => item.code)).not.toContain('OCR_NATIVE_RASTER_SKIPPED');
 
   for (const mode of ['word', 'line'] as const) {
     if (mode === 'line') {

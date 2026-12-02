@@ -27,6 +27,7 @@ export interface RasterizeForOcrWithOptionalWorkerInput {
   quality?: number;
   preprocessing?: OcrPreprocessingOptions;
   forceOcr?: boolean;
+  skipNativePageRaster?: boolean;
   useWorker?: boolean;
   signal?: AbortSignal;
   workerClient?: Pick<OcrRasterWorkerClient, 'rasterizePages' | 'dispose'>;
@@ -71,6 +72,7 @@ export async function rasterizeForOcrWithOptionalWorker(
           quality: input.quality,
           preprocessing: input.preprocessing,
           ...(input.forceOcr ? { forceOcr: true } : {}),
+          ...(input.skipNativePageRaster ? { skipNativePageRaster: true } : {}),
         },
         {
           signal: input.signal,
@@ -94,6 +96,7 @@ export async function rasterizeForOcrWithOptionalWorker(
     quality: input.quality,
     preprocessing: input.preprocessing,
     forceOcr: input.forceOcr,
+    skipNativePageRaster: input.skipNativePageRaster,
     signal: input.signal,
   });
 

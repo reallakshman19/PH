@@ -71,6 +71,7 @@ jobs:
             src/core/commands/__tests__/dispatch.test.ts \
             src/core/ocr/__tests__/ocrViewportGeometry.test.ts \
             src/core/ocr/__tests__/pdfPageRasterizer.test.ts \
+            src/core/ocr/__tests__/ocrRasterPathParity.test.ts \
             src/core/ocr/__tests__/ocrMixedPage.test.ts \
             src/core/ocr/__tests__/ocrRegionRasterBridge.test.ts \
             src/core/ocr/__tests__/tesseractJsEngine.test.ts \
