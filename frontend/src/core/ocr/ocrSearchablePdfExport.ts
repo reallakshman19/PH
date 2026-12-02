@@ -100,6 +100,7 @@ interface DrawOcrTextContext {
     height: number;
   };
   visibilityMode: 'invisible' | 'debug-visible';
+  textRotation: number;
   invisibleOpacity: number;
 }
 
@@ -210,6 +211,10 @@ export async function exportSearchableOcrPdf(
         height: ocrPageHeight,
       },
       visibilityMode,
+      // Recognition ran in the displayed page frame. On mixed sheets match
+      // the scan's reading direction so Search stays over the original image.
+      textRotation: ocrPage.pageType === 'mixed' && usePdfUserSpace
+        ? ((page.getRotation().angle % 360) + 360) % 360 : 0,
       invisibleOpacity,
     };
 
@@ -296,7 +301,7 @@ export async function exportSearchableOcrPdf(
 export function ocrWordsToTextItems(
   page: OcrPageResult,
 ): OcrTextItem[] {
-  return (page.words ?? []).map((word) => ({
+  return (page.words ?? []).filter(({ source }) => source !== 'native-pdf').map((word) => ({
     id: word.id,
     pageIndex: word.pageIndex,
     text: word.text,
@@ -308,7 +313,7 @@ export function ocrWordsToTextItems(
 export function ocrLinesToTextItems(
   page: OcrPageResult,
 ): OcrTextItem[] {
-  return (page.lines ?? []).map((line) => ({
+  return (page.lines ?? []).filter(({ source }) => source !== 'native-pdf').map((line) => ({
     id: line.id,
     pageIndex: line.pageIndex,
     text: line.text,
@@ -352,10 +357,16 @@ function drawOcrTextItem(
     pdfPageSize: context.pageSize,
   });
 
-  const fontSize = Math.max(1, Math.min(rect.height, 36));
+  const angle = context.textRotation;
+  const sideways = angle === 90 || angle === 270;
+  const glyphWidth = sideways ? rect.height : rect.width;
+  const glyphHeight = sideways ? rect.width : rect.height;
+  const baselineX = rect.x + (angle === 90 || angle === 180 ? rect.width : 0);
+  const baselineY = rect.y + (angle === 180 || angle === 270 ? rect.height : 0);
+  const fontSize = Math.max(1, Math.min(glyphHeight, 36));
   const measuredWidth = font.widthOfTextAtSize(text, fontSize);
-  const hScale = (measuredWidth > 0 && rect.width > 0)
-    ? Math.max(10, Math.min(500, (rect.width / measuredWidth) * 100))
+  const hScale = (measuredWidth > 0 && glyphWidth > 0)
+    ? Math.max(10, Math.min(500, (glyphWidth / measuredWidth) * 100))
     : 100;
 
   const encodedText = font.encodeText(text);
@@ -368,7 +379,7 @@ function drawOcrTextItem(
       context.lib.setTextRenderingMode(context.lib.TextRenderingMode.Invisible),
       context.lib.setFontAndSize(fontRefKey, fontSize),
       context.lib.PDFOperator.of('Tz' as unknown as import('pdf-lib').PDFOperatorNames, [context.lib.asPDFNumber(hScale)]),
-      context.lib.rotateAndSkewTextRadiansAndTranslate(0, 0, 0, rect.x, rect.y),
+      context.lib.rotateAndSkewTextRadiansAndTranslate(angle * Math.PI / 180, 0, 0, baselineX, baselineY),
       context.lib.showText(encodedText),
       context.lib.endText(),
       context.lib.popGraphicsState(),
@@ -382,7 +393,7 @@ function drawOcrTextItem(
       context.lib.setFillingColor(context.lib.rgb(1, 0, 0)),
       context.lib.setFontAndSize(fontRefKey, fontSize),
       context.lib.PDFOperator.of('Tz' as unknown as import('pdf-lib').PDFOperatorNames, [context.lib.asPDFNumber(hScale)]),
-      context.lib.rotateAndSkewTextRadiansAndTranslate(0, 0, 0, rect.x, rect.y),
+      context.lib.rotateAndSkewTextRadiansAndTranslate(angle * Math.PI / 180, 0, 0, baselineX, baselineY),
       context.lib.showText(encodedText),
       context.lib.endText(),
       context.lib.popGraphicsState(),

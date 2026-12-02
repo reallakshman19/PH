@@ -3,6 +3,7 @@ import {
   GlobalWorkerOptions,
   OPS,
 } from 'pdfjs-dist';
+import { maskOutsidePaintedImages, readPaintedImageBoxes } from './ocrMixedRasterMask';
 import type {
   OcrAffineTransform,
   OcrDiagnostic,
@@ -55,8 +56,10 @@ export interface PdfRasterizerPageLike {
     canvas: unknown;
     canvasContext: unknown;
     viewport: PdfRasterizerViewport;
+    recordImages?: boolean;
     transform?: [number, number, number, number, number, number];
   }) => PdfRasterizerRenderTask;
+  readonly imageCoordinates?: unknown;
   getTextContent?: () => Promise<{ items: unknown[] }>;
   getOperatorList?: () => Promise<{ fnArray: number[] }>;
 }
@@ -76,6 +79,7 @@ export interface PdfRasterCanvasHandle {
     mimeType: PdfRasterImageMimeType,
     quality?: number,
   ) => Promise<Uint8Array>;
+  maskOutsideImages?: (boxes: readonly PdfRect[]) => void;
   dispose?: () => void;
 }
 
@@ -94,6 +98,7 @@ export interface PdfPageRasterizerOptions {
   canvasFactory?: PdfRasterCanvasFactory;
   preprocessing?: OcrPreprocessingOptions;
   signal?: AbortSignal;
+  forceOcr?: boolean;
 }
 
 export interface RasterizePdfPageInput extends PdfPageRasterizerOptions {
@@ -198,6 +203,57 @@ export async function rasterizePdfPageForOcr(
     const baseViewport = page.getViewport({ scale: 1 });
     const viewportTransform = extractScaleOneViewportTransform(baseViewport);
     const requestedScale = input.scale ?? 2;
+    const diagnostics: OcrDiagnostic[] = [];
+    let embeddedTextLength = 0;
+    let nativePageResult: OcrPageResult | undefined;
+    let isBlank = false;
+    let expectedImages = 0;
+
+    try {
+      if (!input.region && !input.forceOcr && page.getTextContent && page.getOperatorList) {
+        const textContent = await raceWithAbort(page.getTextContent(), input.signal, 'read native PDF text');
+        const items = Array.isArray(textContent.items) ? textContent.items : [];
+        const nativeTextLength = items.reduce(
+          (acc: number, item: unknown) =>
+            acc + (typeof (item as { str?: unknown })?.str === 'string' ? (item as { str: string }).str.trim().length : 0),
+          0,
+        );
+        const operators = await raceWithAbort(page.getOperatorList(), input.signal, 'inspect PDF page operators');
+        if (nativeTextLength > 0 && operators) {
+          embeddedTextLength = nativeTextLength;
+          nativePageResult = convertTextContentToOcrPageResult({
+            pageIndex: input.pageIndex,
+            width: baseViewport.width,
+            height: baseViewport.height,
+            viewportTransform,
+            items: items as PdfNativeTextItem[],
+          });
+          if (!nativePageResult.words?.length) {
+            nativePageResult = undefined;
+          } else if (containsRasterImage(operators.fnArray)) {
+            nativePageResult = { ...nativePageResult, pageType: 'mixed' };
+            // PDF.js records ordinary image footprints; masks and optimized
+            // repeated/grouped images are not safe to assume all recorded.
+            const imageOps = operators.fnArray.filter(isRasterImageOperator);
+            expectedImages = !operators.fnArray.includes(OPS.beginGroup)
+              && imageOps.every((op) => op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject)
+              && imageOps.length <= 64 ? imageOps.length : 0;
+          }
+        } else if (nativeTextLength === 0 && operators && !containsVisiblePageOperators(operators.fnArray)) {
+          isBlank = true;
+          diagnostics.push({
+            level: 'info',
+            code: 'PAGE_KNOWN_BLANK',
+            pageIndex: input.pageIndex,
+            message: 'PDF page has no text, vector, or image content.',
+          });
+        }
+      }
+    } catch {
+      throwIfAborted(input.signal, 'inspect native OCR page content');
+      // Non-fatal if native text extraction is unavailable
+    }
+
     const maxCanvasPixels = input.maxCanvasPixels ?? 16_000_000;
     // Region selections are in unrotated PDF user space including CropBox offsets.
     const pdfBounds = page.view?.length === 4
@@ -226,13 +282,12 @@ export async function rasterizePdfPageForOcr(
       regionPlan?.height ?? Math.max(1, Math.floor(viewport.height)),
     );
 
-    const diagnostics: OcrDiagnostic[] = [];
-
     try {
       const renderTask = page.render({
         canvas: canvas.canvas,
         canvasContext: canvas.context,
         viewport,
+        ...(expectedImages ? { recordImages: true } : {}),
         ...(regionPlan ? { transform: regionPlan.renderTransform } : {}),
       });
 
@@ -242,6 +297,26 @@ export async function rasterizePdfPageForOcr(
         'render selected OCR region',
         () => { renderTask.cancel?.(); },
       );
+
+      if (nativePageResult?.pageType === 'mixed') {
+        const boxes = readPaintedImageBoxes(page.imageCoordinates, expectedImages, canvas.width, canvas.height);
+        const regionMaskApplied = Boolean(boxes && canvas.maskOutsideImages);
+        if (boxes) canvas.maskOutsideImages?.(boxes);
+        nativePageResult = {
+          ...nativePageResult,
+          diagnostics: [
+            ...(nativePageResult.diagnostics ?? []),
+            {
+              level: regionMaskApplied ? 'info' : 'warning',
+              code: regionMaskApplied ? 'OCR_MIXED_IMAGE_REGIONS' : 'OCR_MIXED_FULL_PAGE_FALLBACK',
+              message: regionMaskApplied
+                ? 'Original PDF text was retained; OCR was limited to verified image regions.'
+                : 'Image boundaries could not be verified. Whole-page OCR was used with native-text reconciliation.',
+              pageIndex: input.pageIndex,
+            },
+          ],
+        };
+      }
 
       const mimeType = input.mimeType ?? 'image/png';
       const quality = input.quality ?? 0.92;
@@ -258,44 +333,6 @@ export async function rasterizePdfPageForOcr(
         rasterHeight: canvas.height,
         pdfBounds,
       });
-
-      let embeddedTextLength = 0;
-      let nativePageResult: OcrPageResult | undefined;
-      let isBlank = false;
-
-      try {
-        if (!input.region && page.getTextContent && page.getOperatorList) {
-          const textContent = await raceWithAbort(page.getTextContent(), input.signal, 'read native PDF text');
-          const items = Array.isArray(textContent.items) ? textContent.items : [];
-          const nativeTextLength = items.reduce(
-            (acc: number, item: unknown) =>
-              acc + (typeof (item as { str?: unknown })?.str === 'string' ? (item as { str: string }).str.trim().length : 0),
-            0,
-          );
-          const operators = await raceWithAbort(page.getOperatorList(), input.signal, 'inspect PDF page operators');
-          if (nativeTextLength > 0 && operators && !containsRasterImage(operators.fnArray)) {
-            embeddedTextLength = nativeTextLength;
-            nativePageResult = convertTextContentToOcrPageResult({
-              pageIndex: input.pageIndex,
-              width: baseViewport.width,
-              height: baseViewport.height,
-              viewportTransform,
-              items: items as PdfNativeTextItem[],
-            });
-          } else if (nativeTextLength === 0 && operators && !containsVisiblePageOperators(operators.fnArray)) {
-            isBlank = true;
-            diagnostics.push({
-              level: 'info',
-              code: 'PAGE_KNOWN_BLANK',
-              pageIndex: input.pageIndex,
-              message: 'PDF page has no text, vector, or image content.',
-            });
-          }
-        }
-      } catch {
-        throwIfAborted(input.signal, 'inspect native OCR page content');
-        // Non-fatal if native text extraction is unavailable
-      }
 
       if (input.region) {
         diagnostics.push({
@@ -358,6 +395,7 @@ export async function rasterizePdfPagesForOcr(
           quality: input.quality,
           canvasFactory: input.canvasFactory,
           preprocessing: input.preprocessing,
+          forceOcr: input.forceOcr,
           signal: input.signal,
         }),
       );
@@ -417,8 +455,7 @@ function containsVisiblePageOperators(operators: number[]): boolean {
   return operators.some((op) => visibleOps.has(op));
 }
 
-function containsRasterImage(operators: number[]): boolean {
-  const rasterImageOperators = new Set([
+const rasterImageOperators = new Set([
     OPS.paintImageMaskXObject,
     OPS.paintImageMaskXObjectGroup,
     OPS.paintImageXObject,
@@ -428,7 +465,13 @@ function containsRasterImage(operators: number[]): boolean {
     OPS.paintImageMaskXObjectRepeat,
     OPS.paintSolidColorImageMask,
   ]);
-  return operators.some((op) => rasterImageOperators.has(op));
+
+function isRasterImageOperator(op: number): boolean {
+  return rasterImageOperators.has(op);
+}
+
+function containsRasterImage(operators: number[]): boolean {
+  return operators.some(isRasterImageOperator);
 }
 
 export function rasterizedPdfPagesToOcrEnginePageInputs(
@@ -468,6 +511,7 @@ export function createBrowserPdfRasterCanvasFactory(
         context,
         width,
         height,
+        maskOutsideImages: (boxes) => maskOutsidePaintedImages(context, width, height, boxes),
         toBytes: async (mimeType, quality) => {
           if (options.preprocessing && options.preprocessing.mode !== 'none' && 'getImageData' in context) {
             const imgData = context.getImageData(0, 0, width, height);

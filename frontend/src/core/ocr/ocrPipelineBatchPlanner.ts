@@ -40,6 +40,7 @@ export interface OcrPipelineBatchPlannerInput {
   rasterScale: number;
   maxCanvasPixels: number;
   preprocessing?: OcrPreprocessingOptions;
+  forceOcr?: boolean;
 
   rasterWorkerClient?: Pick<OcrRasterWorkerClient, 'rasterizePages' | 'dispose'>;
   signal?: AbortSignal;
@@ -203,6 +204,7 @@ export async function resolvePipelinePageInputsForBatchPlan(
     scale: input.rasterScale,
     maxCanvasPixels: input.maxCanvasPixels,
     preprocessing: input.preprocessing,
+    forceOcr: input.forceOcr,
     useWorker: useWorkerRaster,
     workerClient: input.rasterWorkerClient,
     disposeClientAfterRun: input.disposeWorkerClientAfterRun ?? !input.rasterWorkerClient,

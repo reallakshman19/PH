@@ -226,7 +226,7 @@ describe('ocrPdfSourceBridge', () => {
     expect(pageResult.viewportTransform).toEqual([0, 1, 1, 0, -100, -70]);
     expect(pageResult.geometryProvenance).toBe('pdf-user-space-v2');
     expect(pageResult.lines?.map((l) => l.text)).toEqual(['TopLine', 'BottomLine']);
-    expect(pageResult.lines?.[0]?.bbox.x).toBe(100);
-    expect(pageResult.lines?.[1]?.bbox.x).toBe(220);
+    expect(pageResult.lines?.[0]?.bbox).toEqual({ x: 88, y: 150, width: 12, height: 60 });
+    expect(pageResult.lines?.[1]?.bbox).toEqual({ x: 208, y: 150, width: 12, height: 80 });
   });
 });

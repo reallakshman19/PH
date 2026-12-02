@@ -410,6 +410,7 @@ export async function runFinalOcrIntegrationJob(
             rasterScale: input.policy.rasterScale,
             maxCanvasPixels: input.policy.maxCanvasPixels,
             preprocessing: input.policy.preprocessing,
+            forceOcr: Boolean(input.forceOcr || input.requestedProfileId === 'force-ocr'),
             rasterWorkerClient: input.rasterWorkerClient,
             disposeWorkerClientAfterRun: ownsRasterClient,
             workerTimeoutMs,

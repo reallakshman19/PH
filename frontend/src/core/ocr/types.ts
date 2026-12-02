@@ -57,6 +57,9 @@ export type OcrDiagnosticCode =
   | 'INVALID_OCR_RESULT'
   | 'MOCK_ENGINE_USED'
   | 'OCR_REGION_RASTERIZED'
+  | 'OCR_MIXED_IMAGE_REGIONS'
+  | 'OCR_MIXED_FULL_PAGE_FALLBACK'
+  | 'OCR_MIXED_SCAN_INCOMPLETE'
   | 'PAGE_KNOWN_BLANK'
   | 'OCR_BATCH_TIMED_OUT'
   | 'OCR_COVERAGE_UNVERIFIED'
@@ -96,6 +99,7 @@ export interface OcrDiagnostic {
 }
 
 export interface OcrWord {
+  source?: 'native-pdf';
   id: string;
   pageId?: PageId;
   pageIndex: number;
@@ -108,6 +112,7 @@ export interface OcrWord {
 }
 
 export interface OcrLine {
+  source?: 'native-pdf';
   id: string;
   pageId?: PageId;
   pageIndex: number;

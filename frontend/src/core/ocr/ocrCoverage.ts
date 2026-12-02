@@ -159,6 +159,19 @@ export function classifyOcrPageCoverageOutcome(input: {
     };
   }
 
+  if (input.page?.diagnostics?.some((item) => item.code === 'OCR_MIXED_SCAN_INCOMPLETE')) {
+    return {
+      ...(pageId ? { pageId } : {}),
+      pageIndex: input.pageIndex,
+      pageNumber,
+      status: 'failed',
+      sourceKind: 'ocr',
+      usableOutput: hasUsableOcrPageText(input.page),
+      errorMessage: 'Image OCR is incomplete; original PDF text was retained.',
+      attempts,
+    };
+  }
+
   if (input.page && input.page.status !== 'failed') {
     if (hasUsableOcrPageText(input.page)) {
       return {

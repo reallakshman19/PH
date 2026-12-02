@@ -21,7 +21,7 @@ export interface OcrEnginePageInput {
   /** Length of native embedded text extracted from digital PDF stream. */
   embeddedTextLength?: number;
 
-  /** Extracted native PDF text for a page verified to contain no raster images. */
+  /** Extracted native PDF text. A mixed page still requires OCR for raster content. */
   nativePageResult?: OcrPageResult;
 
   /** True when the PDF source page was verified to contain no visible text, vector, or image content. */

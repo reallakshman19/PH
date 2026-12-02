@@ -10,6 +10,7 @@ on:
       - "frontend/src/components/workspace/useAnnotationPersistence*"
       - "frontend/e2e/wp05-ocr-area-project.spec.ts"
       - "frontend/e2e/wp05-real-tesseract.spec.ts"
+      - "frontend/e2e/wp05-mixed-sheet-ocr.spec.ts"
       - "frontend/e2e/wp05-original-f03-region.spec.ts"
       - "frontend/e2e/wp05-original-f02-rotated-ocr.spec.ts"
       - "frontend/e2e/fixtures/wp05-source-f01-f08/**"
@@ -70,6 +71,7 @@ jobs:
             src/core/commands/__tests__/dispatch.test.ts \
             src/core/ocr/__tests__/ocrViewportGeometry.test.ts \
             src/core/ocr/__tests__/pdfPageRasterizer.test.ts \
+            src/core/ocr/__tests__/ocrMixedPage.test.ts \
             src/core/ocr/__tests__/ocrRegionRasterBridge.test.ts \
             src/core/ocr/__tests__/tesseractJsEngine.test.ts \
             src/core/ocr/__tests__/ocrPageAnchor.test.ts \
@@ -130,13 +132,13 @@ jobs:
       - name: Combined WP-05 P01–P06 and WP-01 native annotations compiled-browser certification
         env:
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:5173/Pdf-Hub/
-          # These three tests generate only synthetic PDFs. Never set for owner PDFs.
+          # These fixtures are synthetic. Never set this for owner PDFs.
           WP05_EVIDENCE_DIR: wp05-evidence
         run: |
           set +e
           pnpm -C frontend exec playwright test e2e/wp05-native-page-labels.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-native
           native_status=$?
-          pnpm -C frontend exec playwright test e2e/wp05-real-tesseract.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-ocr
+          pnpm -C frontend exec playwright test e2e/wp05-real-tesseract.spec.ts e2e/wp05-mixed-sheet-ocr.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-ocr
           ocr_status=$?
           pnpm -C frontend exec playwright test e2e/wp05-original-f03-region.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-f03
           f03_status=$?

@@ -1,0 +1,119 @@
+import { calculateLevenshteinDistance, unionBoundingBoxes } from './search/ocrSearchIndexEngine';
+import { normalizeOcrText, type OcrPageResult, type OcrWord, type PdfRect } from './types';
+
+function overlap(a: PdfRect, b: PdfRect): number {
+  return Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+    * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+}
+
+function isSamePlacement(ocr: OcrWord, native: OcrWord): boolean {
+  const a = ocr.bbox;
+  const b = native.bbox;
+  const minArea = Math.min(a.width * a.height, b.width * b.height);
+  if (minArea <= 0) return false;
+  const intersection = overlap(a, b) / minArea;
+  // Exact text alone is not enough: the same tag may legitimately be printed
+  // twice. For OCR misreads require strong overlap and similar spans on both axes.
+  const scanned = normalizeOcrText(ocr.text);
+  const embedded = normalizeOcrText(native.text);
+  return scanned === embedded
+    ? intersection >= 0.35
+    : intersection >= 0.72
+      && scanned.length >= 4 && embedded.length >= 4
+      && calculateLevenshteinDistance(scanned, embedded) <= 1
+      && Math.min(a.width, b.width) / Math.max(a.width, b.width) >= 0.65
+      && Math.min(a.height, b.height) / Math.max(a.height, b.height) >= 0.65;
+}
+
+export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult): OcrPageResult {
+  const scan = raster?.geometryProvenance === 'pdf-user-space-v2' ? raster : undefined;
+  const nativeWords = (native.words ?? []).map((word) => ({ ...word, source: 'native-pdf' as const }));
+  const nativeLines = (native.lines ?? []).map((line) => ({ ...line, source: 'native-pdf' as const }));
+  // Fixed-size spatial buckets avoid N×M matching on dense drawing sheets.
+  const step = 48;
+  const buckets = new Map<string, OcrWord[]>();
+  const keys = (r: PdfRect) => {
+    const x0 = Math.floor(r.x / step), x1 = Math.floor((r.x + r.width) / step);
+    const y0 = Math.floor(r.y / step), y1 = Math.floor((r.y + r.height) / step);
+    if (![x0, x1, y0, y1].every(Number.isSafeInteger) || (x1 - x0 + 1) * (y1 - y0 + 1) > 256) return [];
+    const result: string[] = [];
+    for (let x = x0; x <= x1; x += 1) for (let y = y0; y <= y1; y += 1) result.push(`${x}:${y}`);
+    return result;
+  };
+  const oversized: OcrWord[] = [];
+  for (const word of nativeWords) {
+    const wordKeys = keys(word.bbox);
+    if (!wordKeys.length) oversized.push(word);
+    for (const key of wordKeys) {
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(word);
+      else buckets.set(key, [word]);
+    }
+  }
+  const suppressed: OcrWord[] = [];
+  const words = (scan?.words ?? []).filter((word) => {
+    const wordKeys = keys(word.bbox);
+    const candidates = wordKeys.length
+      ? new Set([...oversized, ...wordKeys.flatMap((key) => buckets.get(key) ?? [])])
+      : nativeWords;
+    if (![...candidates].some((item) => isSamePlacement(word, item))) return true;
+    suppressed.push(word);
+    return false;
+  });
+
+  const wordsById = new Map(words.map((word) => [word.id, word]));
+  const suppressedIds = new Set(suppressed.map((word) => word.id));
+  const lines = (scan?.lines ?? []).flatMap((line) => {
+    if (!line.wordIds.some((id) => suppressedIds.has(id))) return [line];
+    const retained = line.wordIds.flatMap((id) => wordsById.get(id) ?? []);
+    if (!retained.length) return [];
+    const bbox = unionBoundingBoxes(retained.map((word) => word.bbox));
+    return [{ ...line, bbox, rect: bbox, text: retained.map((word) => word.text).join(' '), wordIds: retained.map((word) => word.id) }];
+  });
+  const linesById = new Map(lines.map((line) => [line.id, line]));
+  const affectedLineIds = new Set(suppressed.flatMap((word) => word.lineId ?? []));
+  const affectedBlockIds = new Set(suppressed.flatMap((word) => word.blockId ?? []));
+  const blocks = (scan?.blocks ?? []).flatMap((block) => {
+    if (block.type === 'table') {
+      // Table cells are the structured source. Page-level word overlaps
+      // cannot establish ownership of a cell or replace its original text.
+      return [{
+        ...block,
+        wordIds: block.wordIds?.filter((id) => wordsById.has(id)),
+        lineIds: block.lineIds?.filter((id) => linesById.has(id)),
+      }];
+    }
+    if (!affectedBlockIds.has(block.id) && !block.lineIds?.some((id) => affectedLineIds.has(id))) return [block];
+    const keptLines = (block.lineIds ?? []).flatMap((id) => linesById.get(id) ?? []);
+    const keptWords = words.filter((word) => word.blockId === block.id);
+    if (!keptLines.length && !keptWords.length) return [];
+    const bbox = unionBoundingBoxes(keptLines.length ? keptLines.map((line) => line.bbox) : keptWords.map((word) => word.bbox));
+    return [{
+      ...block, bbox, rect: bbox,
+      text: keptLines.length ? keptLines.map((line) => line.text).join('\n') : keptWords.map((word) => word.text).join(' '),
+      lineIds: keptLines.map((line) => line.id),
+      wordIds: keptWords.map((word) => word.id),
+    }];
+  });
+
+  const incomplete = !scan || scan.status === 'failed' || scan.status === 'partial'
+    || (scan.words?.length ?? 0) === 0;
+  return {
+    ...native,
+    pageType: 'mixed',
+    status: incomplete ? 'partial' : 'success',
+    words: [...nativeWords, ...words],
+    lines: [...nativeLines, ...lines],
+    blocks: [...native.blocks, ...blocks],
+    diagnostics: [
+      ...(native.diagnostics ?? []),
+      ...(raster?.diagnostics ?? []),
+      ...(incomplete ? [{
+        level: 'warning' as const,
+        code: 'OCR_MIXED_SCAN_INCOMPLETE' as const,
+        message: 'Native PDF text was retained, but OCR on the image content is incomplete.',
+        pageIndex: native.pageIndex,
+      }] : []),
+    ],
+  };
+}
