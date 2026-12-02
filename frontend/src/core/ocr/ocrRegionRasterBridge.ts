@@ -12,7 +12,11 @@ import {
   rasterizePdfPageForOcr,
   rasterizedPdfPageToOcrEnginePageInput,
 } from './pdfPageRasterizer';
+import { createOcrExecutionPolicy } from './ocrExecutionPolicy';
 import type { OcrPreprocessingOptions } from './preprocessing/ocrImagePreprocessor';
+
+// Bound adaptive magnification for very small or accidental selections.
+const MAX_ADAPTIVE_REGION_SCALE = 12;
 
 export interface ResolveOcrRegionPageInputInput extends PdfPageRasterizerOptions {
   region: OcrRegion;
@@ -73,13 +77,14 @@ export async function resolveOcrRegionPageInput(
 export async function rasterizeOcrRegionToPageInput(
   input: RasterizeOcrRegionToPageInputInput,
 ): Promise<ResolveOcrRegionPageInputResult> {
-  const scale = input.scale ?? calculateAdaptiveOcrScale({
+  const maxCanvasPixels = input.maxCanvasPixels ?? createOcrExecutionPolicy().maxCanvasPixels;
+  const scale = input.scale ?? Math.min(MAX_ADAPTIVE_REGION_SCALE, calculateAdaptiveOcrScale({
     width: input.region.bbox.width,
     height: input.region.bbox.height,
     targetDpi: 300,
-    maxCanvasPixels: input.maxCanvasPixels,
+    maxCanvasPixels,
     isRegionCrop: true,
-  });
+  }));
 
   const rasterizedPage = await rasterizePdfPageForOcr({
     pdfBytes: input.pdfBytes ?? undefined,
@@ -87,7 +92,7 @@ export async function rasterizeOcrRegionToPageInput(
     pageIndex: input.region.pageIndex,
     region: input.region.bbox,
     scale,
-    maxCanvasPixels: input.maxCanvasPixels,
+    maxCanvasPixels,
     mimeType: input.mimeType ?? 'image/png',
     quality: input.quality ?? 0.92,
     canvasFactory: input.canvasFactory,

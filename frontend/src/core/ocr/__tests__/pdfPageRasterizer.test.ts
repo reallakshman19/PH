@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type {
   PdfRasterizerDocumentLike,
   PdfRasterizerPageLike,
@@ -6,7 +6,6 @@ import type {
 import {
   calculateAdaptiveOcrScale,
   createMemoryPdfRasterCanvasFactory,
-  pdfRectToRasterCropRect,
   rasterizePdfPageForOcr,
   rasterizePdfPagesForOcr,
   rasterizedPdfPageToOcrEnginePageInput,
@@ -14,46 +13,43 @@ import {
 } from '../pdfPageRasterizer';
 
 describe('pdfPageRasterizer', () => {
-  it('maps PDF rect to raster crop rect', () => {
-    const crop = pdfRectToRasterCropRect({
-      rect: {
-        x: 100,
-        y: 200,
-        width: 50,
-        height: 20,
-      },
-      pageWidth: 500,
-      pageHeight: 1000,
-      rasterWidth: 250,
-      rasterHeight: 500,
+  it('allocates only the selected pixels, keeping high scale when the sheet would hit the cap', async () => {
+    const createCanvas = vi.fn(createMemoryPdfRasterCanvasFactory().createCanvas);
+    const onRender = vi.fn();
+    const page = await rasterizePdfPageForOcr({
+      document: createFakeDocument({ onRender }),
+      pageIndex: 0,
+      region: { x: 25, y: 620, width: 120, height: 80 },
+      scale: 5,
+      maxCanvasPixels: 240_000,
+      canvasFactory: { createCanvas },
     });
-
-    expect(crop).toEqual({
-      x: 50,
-      y: 390,
-      width: 25,
-      height: 10,
-    });
+    expect(createCanvas).toHaveBeenCalledExactlyOnceWith(600, 400);
+    expect(onRender).toHaveBeenCalledWith(1, [1, 0, 0, 1, -125, -710]);
+    expect(page.scale).toBe(5);
+    expect(page.pixelToPdfTransform).toEqual([0.2, 0, 0, -0.2, 25, 700]);
   });
 
-  it('clamps crop rect to raster bounds', () => {
-    const crop = pdfRectToRasterCropRect({
-      rect: {
-        x: 490,
-        y: 990,
-        width: 50,
-        height: 50,
-      },
-      pageWidth: 500,
-      pageHeight: 1000,
-      rasterWidth: 250,
-      rasterHeight: 500,
-    });
-
-    expect(crop.x).toBe(245);
-    expect(crop.y).toBe(0);
-    expect(crop.width).toBeGreaterThanOrEqual(1);
-    expect(crop.height).toBeGreaterThanOrEqual(1);
+  it('enforces the requested pixel budget for rounded and very thin selections', async () => {
+    for (const region of [
+      { x: 0, y: 0, width: 240.05, height: 290.03 },
+      { x: 0, y: 0, width: 0.01, height: 700 },
+    ]) {
+      const page = await rasterizePdfPageForOcr({
+        document: createFakeDocument(),
+        pageIndex: 0,
+        region,
+        scale: 200,
+        maxCanvasPixels: 999,
+        canvasFactory: createMemoryPdfRasterCanvasFactory(),
+      });
+      expect(page.rasterWidth * page.rasterHeight).toBeLessThanOrEqual(999);
+      const [a, b, c, d, x, y] = page.pixelToPdfTransform!;
+      expect(x).toBeCloseTo(region.x);
+      expect(y).toBeCloseTo(region.y + region.height);
+      expect(a * page.rasterWidth + c * page.rasterHeight + x).toBeCloseTo(region.x + region.width);
+      expect(b * page.rasterWidth + d * page.rasterHeight + y).toBeCloseTo(region.y);
+    }
   });
 
   it('rasterizes a single PDF page using fake document and memory canvas', async () => {
@@ -94,12 +90,6 @@ describe('pdfPageRasterizer', () => {
             return {
               width: 620 * scale,
               height: 470 * scale,
-              convertToViewportRectangle([x0, y0, x1, y1]) {
-                return [
-                  (y0 - 100) * scale, (x0 - 70) * scale,
-                  (y1 - 100) * scale, (x1 - 70) * scale,
-                ];
-              },
               convertToPdfPoint(x, y) {
                 return [70 + y / scale, 100 + x / scale];
               },
@@ -130,12 +120,14 @@ describe('pdfPageRasterizer', () => {
     expect(pageInput.pixelToPdfTransform).toEqual(page.pixelToPdfTransform);
     expect(new TextDecoder().decode(page.imageBytes)).toContain('PDFHUB_RASTER:100x40');
 
+    const createCanvas = vi.fn(createMemoryPdfRasterCanvasFactory().createCanvas);
     await expect(rasterizePdfPageForOcr({
       document,
       pageIndex: 0,
       region: { x: 0, y: 145, width: 20, height: 50 },
-      canvasFactory: createMemoryPdfRasterCanvasFactory(),
+      canvasFactory: { createCanvas },
     })).rejects.toThrow('outside PDF page bounds');
+    expect(createCanvas).not.toHaveBeenCalled();
   });
 
   it('refuses to rasterize after its job has been cancelled', async () => {
@@ -278,7 +270,7 @@ describe('pdfPageRasterizer', () => {
 
 function createFakeDocument(input: {
   numPages?: number;
-  onRender?: (pageNumber: number) => void;
+  onRender?: (pageNumber: number, transform?: number[]) => void;
 } = {}): PdfRasterizerDocumentLike {
   const numPages = input.numPages ?? 3;
 
@@ -293,8 +285,9 @@ function createFakeDocument(input: {
             height: 842 * scale,
           };
         },
-        render() {
-          input.onRender?.(pageNumber);
+        render({ transform }) {
+          if (transform) input.onRender?.(pageNumber, transform);
+          else input.onRender?.(pageNumber);
 
           return {
             promise: Promise.resolve(),
