@@ -4,7 +4,8 @@ import { rgbaToGrayscale } from '../preprocessing/ocrImagePreprocessor';
 import {
   detectRuledTableGrid, interpolateRow, linkQuestionAnchors, type ChoiceAnchor, type DraftPoint, type DraftRect, type StructureRead,
 } from './ocrStructuredGeometry';
-import type { StructureKind, StructuredDraft, StructuredField, StructuredQuestion } from './ocrStructuredDraft';
+import { divideTableCrop, trimBlankSectionMargin, type TableDivider } from './ocrTableDivider';
+import type { DividedTableSection, DividedTableDraft, StructureKind, StructuredDraft, StructuredField, StructuredQuestion } from './ocrStructuredDraft';
 
 function words(data: TesseractRecognizeData): TesseractTextNode[] {
   if (data.words?.length) return data.words;
@@ -50,7 +51,7 @@ function absoluteReads(data: TesseractRecognizeData, crop: DraftRect, factor: nu
   });
 }
 
-async function tableDraft(worker: TesseractWorkerLike, bitmap: ImageBitmap): Promise<StructuredDraft | null> {
+async function tableDraft(worker: TesseractWorkerLike, bitmap: ImageBitmap | OffscreenCanvas): Promise<Extract<StructuredDraft, {kind:'table'}> | null> {
   const scale = Math.min(1, 850 / Math.max(bitmap.width, bitmap.height));
   const w = Math.round(bitmap.width * scale), h = Math.round(bitmap.height * scale);
   const ctx = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
@@ -178,7 +179,36 @@ async function questionDraft(worker: TesseractWorkerLike, bitmap: ImageBitmap): 
   return { kind: 'questions', questions, width: w, height: h };
 }
 
-self.onmessage = async ({ data }: MessageEvent<{ kind: StructureKind; bytes: Uint8Array }>) => {
+async function dividedTable(worker: TesseractWorkerLike, bitmap: ImageBitmap, divider: TableDivider): Promise<DividedTableDraft> {
+  const { width, height } = bitmap;
+  const ctx = new OffscreenCanvas(width, height).getContext('2d');
+  if (!ctx) return { status: 'unsafe-divider' };
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(bitmap, 0, 0);
+  const gray = rgbaToGrayscale(ctx.getImageData(0, 0, width, height).data, width, height);
+  const geometry = divideTableCrop(gray, width, height, divider);
+  if (!geometry) return { status: 'unsafe-divider' };
+  // Each crop must contain its own detected outer edges and consistent inner
+  // rules. The user divider never enters the raster as a synthetic ruling.
+  const read = async (source: DraftRect): Promise<DividedTableSection> => {
+    const trimmed = trimBlankSectionMargin(gray, width, source);
+    const section = new OffscreenCanvas(trimmed.width, trimmed.height);
+    const out = section.getContext('2d');
+    if (!out) return { source, rows: null };
+    out.fillStyle = '#fff';
+    out.fillRect(0, 0, trimmed.width, trimmed.height);
+    out.drawImage(bitmap, trimmed.x, trimmed.y, trimmed.width, trimmed.height, 0, 0, trimmed.width, trimmed.height);
+    const draft = await tableDraft(worker, section);
+    const rows = draft?.rows.map(row => row.map(cell => ({
+      ...cell, box: { ...cell.box, x: cell.box.x + trimmed.x, y: cell.box.y + trimmed.y },
+    }))) ?? null;
+    return { source, rows };
+  };
+  return { status: 'sections', width, height, sections: [await read(geometry[0]), await read(geometry[1])] };
+}
+
+self.onmessage = async ({ data }: MessageEvent<{ kind: StructureKind; bytes: Uint8Array; divider?: TableDivider }>) => {
   let bitmap: ImageBitmap | undefined;
   let worker: TesseractWorkerLike | undefined;
   try {
@@ -187,7 +217,9 @@ self.onmessage = async ({ data }: MessageEvent<{ kind: StructureKind; bytes: Uin
       self.postMessage(null); return;
     }
     worker = await createDefaultTesseractWorker('eng');
-    self.postMessage(data.kind === 'table' ? await tableDraft(worker, bitmap) : await questionDraft(worker, bitmap));
+    self.postMessage(data.divider && data.kind === 'table'
+      ? await dividedTable(worker, bitmap, data.divider)
+      : data.kind === 'table' ? await tableDraft(worker, bitmap) : await questionDraft(worker, bitmap));
   } catch {
     self.postMessage(null);
   } finally {

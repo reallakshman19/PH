@@ -11,3 +11,17 @@ export interface StructuredQuestion {
 export type StructuredDraft = {
   width: number; height: number;
 } & ({ kind: 'table'; rows: StructuredField[][] } | { kind: 'questions'; questions: StructuredQuestion[] });
+
+export interface DividedTableSection {
+  source: DraftRect;
+  rows: StructuredField[][] | null;
+}
+
+export type DividedTableDraft = {
+  status: 'unsafe-divider';
+} | {
+  status: 'sections';
+  width: number;
+  height: number;
+  sections: [DividedTableSection, DividedTableSection];
+};

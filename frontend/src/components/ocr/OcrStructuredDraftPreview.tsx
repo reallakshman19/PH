@@ -14,7 +14,7 @@ function fieldStatus(field: StructuredField) {
   }
 }
 
-export function OcrStructuredDraftPreview({ draft, bytes, region }: { draft: StructuredDraft; bytes: Uint8Array; region: OcrRegion }) {
+export function OcrStructuredDraftPreview({ draft, bytes, region, highlightBounds, hideDownload }: { draft: StructuredDraft; bytes: Uint8Array; region: OcrRegion; highlightBounds?: DraftRect; hideDownload?: boolean }) {
   const pageNumber = region.pageIndex + 1;
   const imageRef = React.useRef<SVGImageElement>(null);
   const detailRef = React.useRef<SVGImageElement>(null);
@@ -66,6 +66,8 @@ export function OcrStructuredDraftPreview({ draft, bytes, region }: { draft: Str
           <svg role="img" aria-label="Original selected crop with field highlight" viewBox={`0 0 ${draft.width} ${draft.height}`}
             className="mx-auto block max-h-52 max-w-full">
             <image ref={imageRef} width={draft.width} height={draft.height} />
+            {highlightBounds ? <rect x={highlightBounds.x} y={highlightBounds.y} width={highlightBounds.width}
+              height={highlightBounds.height} fill="none" stroke="#64748b" strokeDasharray="5 4" vectorEffect="non-scaling-stroke" /> : null}
             {active ? <rect x={active.x} y={active.y} width={active.width} height={active.height}
               fill="#38bdf833" stroke="#0369a1" strokeWidth={Math.max(2, draft.width * .003)} /> : null}
           </svg>
@@ -112,7 +114,7 @@ export function OcrStructuredDraftPreview({ draft, bytes, region }: { draft: Str
           ))}
         </ol>
       )}
-      <Button type="button" size="sm" variant="secondary" onClick={save} data-testid="ocr-structure-download">Download review draft</Button>
+      {hideDownload ? null : <Button type="button" size="sm" variant="secondary" onClick={save} data-testid="ocr-structure-download">Download review draft</Button>}
     </div>
   );
 }
