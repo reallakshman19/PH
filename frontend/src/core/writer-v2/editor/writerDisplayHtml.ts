@@ -52,11 +52,11 @@ function renderNode(node: LexicalNode): string {
       return renderText(node);
 
     case 'paragraph':
-      return `<p style="${blockStyle(node, 'margin:0 0 4px 0')}">${renderChildren(node)}</p>`;
+      return `<p class="writer-v2-editor-paragraph" style="${blockStyle(node, '')}">${renderChildren(node)}</p>`;
 
     case 'heading': {
-      const tag = node.tag ?? 'h3';
-      return `<${tag} style="${blockStyle(node, 'margin:0 0 4px 0')}">${renderChildren(node)}</${tag}>`;
+      const tag = node.tag && /^h[1-6]$/.test(node.tag) ? node.tag : 'h3';
+      return `<${tag} class="writer-v2-editor-${tag}" style="${blockStyle(node, '')}">${renderChildren(node)}</${tag}>`;
     }
 
     case 'quote':
@@ -142,7 +142,10 @@ const BLOCK_STYLE_PROPS = new Set([
 
 /** Build a block element's style attribute: base defaults + safe node styles + indent. */
 function blockStyle(node: LexicalNode, base: string): string {
-  const parts = [base];
+  const parts = base ? [base] : [];
+  if (typeof node.format === 'string' && /^(left|center|right|justify|start|end)$/.test(node.format)) {
+    parts.push(`text-align:${node.format}`);
+  }
   const nodeStyle = sanitizeStyle(node.style, BLOCK_STYLE_PROPS);
   if (nodeStyle) parts.push(nodeStyle);
   if (typeof node.indent === 'number' && node.indent > 0) {
@@ -163,8 +166,14 @@ function sanitizeStyle(style: string | undefined, allowed: Set<string>): string 
     const idx = part.indexOf(':');
     if (idx === -1) continue;
     const prop = part.slice(0, idx).trim().toLowerCase();
-    const value = part.slice(idx + 1).trim();
+    let value = part.slice(idx + 1).trim();
     if (!allowed.has(prop)) continue;
+    if (prop === 'font-family') {
+      // Word and the editor may quote a multiword family. A simple list of
+      // family names is valid CSS without quotes and safe in this attribute.
+      value = value.replace(/['"]/g, '');
+      if (!/^[\p{L}\p{N} _,-]+$/u.test(value)) continue;
+    }
     if (!isSafeStyleValue(value)) continue;
     out.push(`${prop}:${value}`);
   }

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { WriterElementV2, WriterPageViewport } from '@/core/writer-v2/types';
 import { writerDisplayHtml } from '@/core/writer-v2/editor/writerDisplayHtml';
+import { WRITER_HEADING_SIZE } from '@/core/writer-v2/editor/writerHeadingTypography';
 import { WriterSelectionHandles, type ResizeHandle } from './WriterSelectionHandles';
 import { WriterInlineEditor } from './WriterInlineEditor';
 import type { WriterEditorSavePayload } from '@/core/writer-v2/editor/writerEditorState';
@@ -68,6 +69,9 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
       onPointerUp={isEditing ? undefined : onEndDrag}
       onPointerCancel={isEditing ? undefined : onEndDrag}
       style={{
+        '--writer-heading-h1-size': `${WRITER_HEADING_SIZE.h1}px`,
+        '--writer-heading-h2-size': `${WRITER_HEADING_SIZE.h2}px`,
+        '--writer-heading-h3-size': `${WRITER_HEADING_SIZE.h3}px`,
         position: 'absolute',
         left: viewportRect.x,
         top: viewportRect.y,
@@ -93,7 +97,7 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
         lineHeight: 1.35,
         userSelect: isEditing ? 'text' : 'none',
         boxShadow: element.type === 'richNote' ? '2px 2px 6px rgba(0,0,0,0.12)' : undefined,
-      }}
+      } as React.CSSProperties}
     >
       {renderElementContent({
         element,

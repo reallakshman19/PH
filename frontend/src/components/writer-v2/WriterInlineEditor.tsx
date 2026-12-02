@@ -65,6 +65,7 @@ import { useSessionStore } from '@/core/session/store';
 import { WRITER_IMAGE_ADMISSION_LIMITS } from '@/core/admission/image/writerImageAdmission';
 import { useActiveEditorStore } from '@/core/writer-v2/activeEditorStore';
 import './writerEditorTheme.css';
+import { writerInlineStyleImport } from '@/core/writer-v2/clipboard/writerInlineStyleImport';
 
 export interface WriterInlineEditorProps {
   element: WriterElementV2;
@@ -108,6 +109,7 @@ export const WriterInlineEditor: React.FC<WriterInlineEditorProps> = ({
   const initialConfig = React.useMemo(() => {
     return {
       namespace: `writer-v2-inline-${element.id}`,
+      html: { import: writerInlineStyleImport },
       nodes: [
         ListNode,
         ListItemNode,

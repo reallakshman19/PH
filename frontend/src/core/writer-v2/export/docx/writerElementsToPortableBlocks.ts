@@ -1,5 +1,6 @@
 import type { WriterElementV2 } from '../../types';
 import { editorStateToPdfBlocks } from '../richTextRenderer';
+import { WRITER_HEADING_SIZE } from '../../editor/writerHeadingTypography';
 import type {
   PortableExportBlock,
   PortableTextStyle,
@@ -270,7 +271,9 @@ function applyElementDefaultTextStyle(
       ...block,
       children: block.children.map((child) => ({
         ...child,
-        style: applyDefaultRunStyle(child.style, element),
+        style: applyDefaultRunStyle(block.type === 'heading'
+          ? { ...child.style, bold: true, fontSize: child.style.fontSize ?? WRITER_HEADING_SIZE[block.tag] }
+          : child.style, element),
       })),
     };
   }

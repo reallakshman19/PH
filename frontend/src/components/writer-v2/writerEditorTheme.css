@@ -8,6 +8,10 @@
   font-weight: 700;
 }
 
+.writer-v2-editor-paragraph {
+  margin: 0 0 4px;
+}
+
 .writer-v2-editor-italic {
   font-style: italic;
 }
@@ -107,7 +111,7 @@
 /* ─── Headings ──────────────────────────────────────────────────────────────── */
 
 .writer-v2-editor-h1 {
-  font-size: 1.75em;
+  font-size: var(--writer-heading-h1-size, 1.75em);
   font-weight: 700;
   line-height: 1.2;
   margin: 0 0 6px 0;
@@ -115,7 +119,7 @@
 }
 
 .writer-v2-editor-h2 {
-  font-size: 1.35em;
+  font-size: var(--writer-heading-h2-size, 1.35em);
   font-weight: 700;
   line-height: 1.25;
   margin: 0 0 5px 0;
@@ -123,8 +127,8 @@
 }
 
 .writer-v2-editor-h3 {
-  font-size: 1.1em;
-  font-weight: 600;
+  font-size: var(--writer-heading-h3-size, 1.1em);
+  font-weight: 700;
   line-height: 1.3;
   margin: 0 0 4px 0;
   color: inherit;

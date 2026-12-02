@@ -78,4 +78,20 @@ describe('writerDisplayHtml', () => {
     expect(html).toContain('line-height:1.5');
     expect(html).toContain('padding-left:40px');
   });
+
+  it('uses the editor heading theme and preserves alignment and a quoted Word font', () => {
+    const html = writerDisplayHtml(state([{
+      type: 'heading', tag: 'h2', format: 'center',
+      children: [text('Objective', 0, `font-family:'Times New Roman'; background-color:#ffff00`)],
+    }]), '');
+    expect(html).toContain('<h2 class="writer-v2-editor-h2"');
+    expect(html).toContain('text-align:center');
+    expect(html).toContain('font-family:Times New Roman');
+    expect(html).toContain('background-color:#ffff00');
+  });
+
+  it('falls back to a real heading for unknown heading tags', () => {
+    expect(writerDisplayHtml(state([{ type: 'heading', tag: 'unexpected', children: [text('Safe label')] }]), ''))
+      .toContain('<h3 class="writer-v2-editor-h3"');
+  });
 });

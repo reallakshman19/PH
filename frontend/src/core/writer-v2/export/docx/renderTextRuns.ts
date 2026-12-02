@@ -1,5 +1,6 @@
 import {
   ExternalHyperlink,
+  ShadingType,
   TextRun,
   UnderlineType,
 } from 'docx';
@@ -60,6 +61,7 @@ function splitTextRunOnLineBreaks(child: PortableInlineText): TextRun[] {
 function renderTextRun(text: string, child: PortableInlineText): TextRun {
   const style = child.style;
   const color = cssColorToDocxHex(style.color);
+  const background = cssColorToDocxHex(style.backgroundColor);
 
   return new TextRun({
     text,
@@ -74,6 +76,7 @@ function renderTextRun(text: string, child: PortableInlineText): TextRun {
     font: style.fontFamily ?? DEFAULT_DOCX_FONT_FAMILY,
     size: ptToHalfPoints(style.fontSize ?? DEFAULT_DOCX_FONT_SIZE_PT),
     color,
+    shading: background ? { type: ShadingType.CLEAR, fill: background, color: 'auto' } : undefined,
   });
 }
 

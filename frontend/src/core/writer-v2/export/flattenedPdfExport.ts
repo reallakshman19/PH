@@ -1,5 +1,6 @@
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { pickStandard14Font } from './fontFamilyResolver';
+import { WRITER_HEADING_SIZE } from '../editor/writerHeadingTypography';
 import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
 import type { ArchivalFontAssetKey } from '@/core/pdfa/assets/archivalFontBundle';
 import type {
@@ -590,12 +591,7 @@ async function drawRichBlocks(
 
     if (block.type === 'paragraph' || block.type === 'heading') {
       const isHeading = block.type === 'heading';
-      let headingSize = defaultFontSize;
-      if (isHeading) {
-        if (block.tag === 'h1') headingSize = 18;
-        else if (block.tag === 'h2') headingSize = 14;
-        else if (block.tag === 'h3') headingSize = 12;
-      }
+      const headingSize = isHeading ? WRITER_HEADING_SIZE[block.tag] : defaultFontSize;
 
       if (isHeading) {
         y -= 4;
