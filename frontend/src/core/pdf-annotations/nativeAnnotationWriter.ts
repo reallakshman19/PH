@@ -364,6 +364,15 @@ export async function writeNativePdfAnnotations(
         verifiedSourceTextEdit = Boolean(sourceRef && !equal(sourceModel.data.text, annotation.data.text));
       }
       const existingRoot = findManagedRootDict(annots, nativeName, lib, sourceRef);
+      if (options.nativeDeletionAuthorization && existingRoot && sourceModel
+        && unchangedNativeModel(annotation, sourceModel)) {
+        // Retain the existing object in /Annots, including its ordering,
+        // appearance, rich text, and related objects. Page edits have
+        // already moved/copied the source page and its annotation graph.
+        annotationCount += 1;
+        replyCount += annotation.data.review?.replies.length ?? 0;
+        continue;
+      }
       const copyOrigin = existingRoot ? undefined : copyOrigins.get(candidate);
       const markupDraft = annotation.data.nativeMarkupDraft;
       if (markupDraft !== undefined && (!markupDraft || typeof markupDraft !== 'object'
@@ -669,6 +678,20 @@ export async function writeNativePdfAnnotations(
     annotationCount,
     replyCount,
   };
+}
+
+function unchangedNativeModel(candidate: PdfAnnotation, source: PdfAnnotation): boolean {
+  if (!candidate.data.nativeSourceRef || candidate.data.nativeSourceRef !== source.data.nativeSourceRef
+    || source.data.nativeIdentityAmbiguous || candidate.data.nativeCopySource
+    || candidate.pageNumber !== source.pageNumber || candidate.type !== source.type
+    || JSON.stringify(candidate.rect) !== JSON.stringify(source.rect)) return false;
+
+  // Page/view coordinate caches are derived after parsing and do not confer
+  // permission to change PDF objects. Everything else, including the full
+  // review thread and pending rotation/deletion fields, must match.
+  return [...new Set([...Object.keys(candidate.data), ...Object.keys(source.data)])].every((key) =>
+    key === 'geometryVersion' || key === 'normalizedGeometry'
+    || JSON.stringify(candidate.data[key]) === JSON.stringify(source.data[key]));
 }
 
 function assertNativeRichTextRootMutationSupported(
@@ -2706,6 +2729,31 @@ async function registerNativeAnnotation(
     lib,
     sourceModel,
   );
+
+  // An unchanged imported model does not authorize regenerating its PDF
+  // appearance fields. The reader projects vendor defaults (e.g. polygon /BE)
+  // into the editor's smaller vocabulary, which is not a reversible mapping.
+  // Keep the exact source fields, including absent values, on this no-op path.
+  const displayCache = new Set([
+    'geometryVersion', 'normalizedGeometry', 'review',
+    // Recomputed from the source artwork by the caller, not user edits.
+    'nativeBoxShapeGenerated', 'nativeBoxShapeGeneratedOrientation',
+    'nativeStampAppearanceKind', 'nativeStampBasisRotation', 'hasCustomAppearance',
+  ]);
+  const unchangedSourceAppearance = Boolean(verifiedSourceEdit?.geometry
+    && sourceDict?.get(lib.PDFName.of('AP')) && sourceModel
+    && !sourceModel.data.nativeIdentityAmbiguous && annotation.type === sourceModel.type
+    && !annotation.data.nativeCopySource && annotation.data.nativeSourceRef
+    && annotation.data.nativeSourceRef === sourceModel.data.nativeSourceRef
+    && ['rect', ...new Set([...Object.keys(annotation.data), ...Object.keys(sourceModel.data)])]
+      .every((field) => displayCache.has(field) || sameModel(field)));
+  if (unchangedSourceAppearance && sourceDict) {
+    for (const key of ROOT_APPEARANCE_KEYS) {
+      const value = sourceDict.get(lib.PDFName.of(key));
+      if (value) base[key] = value;
+      else delete base[key];
+    }
+  }
 
   // The editor projects defaults from an imported FreeText dictionary (for
   // example, a leader alone identifies a callout). Preserve the original keys

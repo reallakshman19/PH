@@ -54,7 +54,11 @@ describe('native rich text after replacing trailing sheets', () => {
     const editable = await composeEditablePdf(input);
     const reopened = await lib.PDFDocument.load(editable.bytes);
     expect(reopened.getPages().map(p => p.getWidth())).toEqual([300, 200, 230]);
-    const dict = reopened.getPage(0).node.lookup(key('Annots'), lib.PDFArray).lookup(0, lib.PDFDict);
+    const retainedAnnots = reopened.getPage(0).node.lookup(key('Annots'), lib.PDFArray);
+    const priorRevision = await lib.PDFDocument.load(baseBytes);
+    const sourceAnnots = priorRevision.getPage(0).node.lookup(key('Annots'), lib.PDFArray);
+    expect(retainedAnnots.get(0).toString()).toBe(sourceAnnots.get(0).toString());
+    const dict = retainedAnnots.lookup(0, lib.PDFDict);
     expect(dict.lookup(key('RC'), lib.PDFHexString).decodeText()).toBe(rich);
     expect(dict.lookup(key('Contents'), lib.PDFString).decodeText()).toBe('Source note');
     const source = await lib.PDFDocument.load(original);
@@ -92,6 +96,36 @@ describe('native rich text after replacing trailing sheets', () => {
       useSessionStore.getState().clearDocument();
       useAnnotationStore.getState().setAnnotations([]);
     }
+  });
+
+  it('preserves an imported cloud-style polygon without inferring a geometry edit', async () => {
+    const { lib, key } = await replacedSheets();
+    const doc = await lib.PDFDocument.create();
+    const page = doc.addPage([300, 400]);
+    const artwork = doc.context.register(doc.context.flateStream('q 1 0 0 RG 0 0 100 50 re S Q', {
+      Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 100, 50], Resources: {},
+    }));
+    const polygon = doc.context.register(doc.context.obj({
+      Type: 'Annot', Subtype: 'Polygon', Rect: [20, 30, 120, 80], P: page.ref,
+      NM: lib.PDFString.of('cloud-border-polygon'), Vertices: [20, 30, 120, 30, 70, 80],
+      BE: { S: 'C', I: 2 }, AP: { N: artwork },
+    }));
+    page.node.set(key('Annots'), doc.context.obj([polygon]));
+    const baseBytes = await doc.save();
+    const { annotations } = await readNativePdfAnnotations(baseBytes);
+    expect(annotations[0]?.type).toBe('shape-polygon');
+    const auth = { sourceRevision: await FileAdapter.hashBytes(baseBytes), sourcePageIds: ['p1'], tombstones: [] };
+    const input = { baseBytes, annotations, writerElements: [], replaceManagedAnnotations: true, nativeDeletionAuthorization: auth };
+    const exported = await composeEditablePdf(input);
+    const output = await lib.PDFDocument.load(exported.bytes);
+    const root = output.getPage(0).node.lookup(key('Annots'), lib.PDFArray).lookup(0, lib.PDFDict);
+    const outBorder = root.lookup(key('BE'), lib.PDFDict);
+    expect(outBorder.lookup(key('I'), lib.PDFNumber).asNumber()).toBe(2);
+    expect(outBorder.lookup(key('S'), lib.PDFName).decodeText()).toBe('C');
+    expect(root.lookup(key('AP'), lib.PDFDict).lookup(key('N'), lib.PDFStream).getContents())
+      .toEqual(doc.context.lookup(artwork, lib.PDFStream).getContents());
+    const wrong = { ...annotations[0]!, rect: { ...annotations[0]!.rect, x: 88 } };
+    await expect(composeEditablePdf({ ...input, annotations: [wrong] })).rejects.toThrow('without issued user history for: rect');
   });
 
   it('does not allow a stale cache to authorize replacing real source text', async () => {
