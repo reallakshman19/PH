@@ -214,11 +214,14 @@ async function saveEditableCopy(page: Page) {
   return readFile(await download.path());
 }
 
-async function hoverDropEdge(page: Page, source: number, target: number, edge: 'before' | 'after') {
+async function hoverDropEdge(page: Page, source: number, target: number, edge: 'before' | 'after', fromImage = false) {
   const targetCard = thumbnail(page, target);
   const sourceCard = thumbnail(page, source);
   await sourceCard.scrollIntoViewIfNeeded();
-  const origin = await sourceCard.boundingBox();
+  const originSurface = fromImage
+    ? sourceCard.getByRole('img', { name: `Thumbnail for page ${source}` }) : sourceCard;
+  await expect(originSurface).toBeVisible();
+  const origin = await originSurface.boundingBox();
   if (!origin) throw new Error('Source thumbnail unavailable');
   const sourceX = origin.x + origin.width / 2;
   const sourceY = origin.y + origin.height / 2;
@@ -242,6 +245,28 @@ async function hoverDropEdge(page: Page, source: number, target: number, edge: '
   if (edge === 'before') expect(markerBox.y).toBeLessThan(targetY);
   else expect(markerBox.y).toBeGreaterThan(targetY);
 }
+
+test('a rendered thumbnail image starts a page move in Annotate mode', async ({ page }) => {
+  await openPdf(page);
+  await page.getByRole('tab', { name: 'Annotate', exact: true }).click();
+  await expectThumbnail(page, 1, red);
+  // Force Virtua's real scrolling-state style on the virtual content. The
+  // rendered card must still own the image hit area, as it does mid-scroll.
+  const source = thumbnail(page, 1);
+  const hitPage = await source.getByRole('img', { name: 'Thumbnail for page 1' }).evaluate(img => {
+    const content = img.closest('[data-thumbnail-list]')?.firstElementChild?.firstElementChild;
+    if (!(content instanceof HTMLElement)) throw new Error('Thumbnail virtual content is missing');
+    content.style.pointerEvents = 'none';
+    const bounds = img.getBoundingClientRect();
+    return document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+      ?.closest('[id^="thumbnail-"]')?.id;
+  });
+  expect(hitPage).toBe('thumbnail-1');
+  await hoverDropEdge(page, 1, 2, 'after', true);
+  await page.mouse.up();
+  await expectThumbnail(page, 1, green);
+  await expectThumbnail(page, 2, red);
+});
 
 test('thumbnail drop after matches the marker, survives reopen, and undoes in one step', async ({ page, browser }) => {
   await openPdf(page);

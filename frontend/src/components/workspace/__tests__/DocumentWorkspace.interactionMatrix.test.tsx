@@ -23,7 +23,7 @@ vi.mock('@/core/renderer/usePageRenderer', () => ({
 }));
 
 vi.mock('@/core/renderer/useNativeStampAppearances', () => ({
-  useNativeAnnotationAppearances: () => ({}),
+  useNativeAppearancePreviews: () => ({ images: {}, state: 'unavailable' }),
 }));
 
 vi.mock('@/core/annotations/register-all', () => ({}));

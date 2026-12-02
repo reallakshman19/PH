@@ -5,7 +5,7 @@ import { PipingSupportNode } from './PipingSupportNode';
 import { PipingValveNode } from './PipingValveNode';
 
 export const StampNode: React.FC<AnnotationNodeProps<'stamp'>> = ({
-  annotation, rect, scale, isSelected, onSelect, onTransformStart, pageRotation = 0, nativeAppearanceUrl,
+  annotation, rect, scale, isSelected, onSelect, onTransformStart, pageRotation = 0, nativeAppearanceUrl, nativeAppearanceState,
 }) => {
   if (annotation.data?.restraintType) {
     return (
@@ -37,6 +37,8 @@ export const StampNode: React.FC<AnnotationNodeProps<'stamp'>> = ({
   // Generated stamps remain editable after reopening, so their live preview
   // must reflect current text and styles instead of a cached old appearance.
   const displayedAppearance = annotation.data.nativeStampAppearanceKind === 'generated' ? undefined : nativeAppearanceUrl;
+  const awaitingOriginal = annotation.data.nativeStampAppearanceKind !== 'generated'
+    && !displayedAppearance && Boolean(nativeAppearanceState);
   const stampName = annotation.data?.stampName ?? annotation.data?.name;
   const label = isCustom
     ? (stampName ? `[Stamp: ${String(stampName).replace(/^#/, '')}]` : 'Native Stamp')
@@ -81,8 +83,9 @@ export const StampNode: React.FC<AnnotationNodeProps<'stamp'>> = ({
         top: rect.y + (rect.height - baseHeight) / 2,
         width: baseWidth, height: baseHeight,
         opacity: annotation.data?.opacity ?? 1,
-        background: displayedAppearance ? 'transparent' : bg,
-        border: displayedAppearance ? 'none' : `2px ${isCustom ? 'dashed' : 'solid'} ${border}`,
+        background: displayedAppearance || awaitingOriginal ? 'transparent' : bg,
+        border: nativeAppearanceState === 'unavailable' && awaitingOriginal ? '1px dashed #b45309'
+          : displayedAppearance || awaitingOriginal ? 'none' : `2px ${isCustom ? 'dashed' : 'solid'} ${border}`,
         borderRadius: 4,
         color: color,
         fontSize: Math.max(9, (annotation.data?.fontSize ?? 13) * scale),
@@ -95,12 +98,14 @@ export const StampNode: React.FC<AnnotationNodeProps<'stamp'>> = ({
         textAlign: 'center',
         userSelect: 'none',
       }}
-      title={isCustom ? `Native Stamp: ${stampName ?? 'Custom appearance preserved on save'}` : label}
+      data-native-preview-state={awaitingOriginal ? nativeAppearanceState : undefined}
+      title={awaitingOriginal ? nativeAppearanceState === 'loading' ? 'Loading original stamp artwork…' : 'Original stamp artwork preview unavailable'
+        : isCustom ? `Native Stamp: ${stampName ?? 'Custom appearance preserved on save'}` : label}
       onPointerDown={e => { onSelect(e); onTransformStart(e, 'move'); }}
     >
       {displayedAppearance
         ? <img data-native-stamp-appearance src={displayedAppearance} alt="" draggable={false} style={{ position: 'absolute', left: '50%', top: '50%', width: appearanceWidth, height: appearanceHeight, transform: `translate(-50%, -50%) rotate(${-sourceAngle}deg)`, pointerEvents: 'none' }} />
-        : <span className="truncate max-w-full">{label}</span>}
+        : !awaitingOriginal && <span className="truncate max-w-full">{label}</span>}
       {isSelected && <SelectionHandles rect={rect} onTransformStart={onTransformStart} />}
     </div>
   );

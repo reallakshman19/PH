@@ -183,7 +183,9 @@ const ThumbnailImage: React.FC<ThumbnailImageProps> = ({
       src={imageUrl}
       alt={`Thumbnail for page ${pageNumber}`}
       draggable={false}
-      style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'top center' }}
+      // The card owns native drag-and-drop. A hit on a non-draggable img
+      // otherwise prevents Chromium from starting its ancestor's drag.
+      style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'top center', pointerEvents: 'none' }}
     />
   );
 };
@@ -556,7 +558,13 @@ const ThumbnailSidebar: React.FC = () => {
       ),
     });
 
-    if (result.success && isDocumentSessionOwnerCurrent(drag.owner)
+    if (!result.success) {
+      if (result.error?.code !== 'CANCELLED') {
+        addToast({ type: 'error', title: 'Page move blocked', message: result.error?.message ?? result.message });
+      }
+      return;
+    }
+    if (isDocumentSessionOwnerCurrent(drag.owner)
         && result.nextBytes === useSessionStore.getState().workingBytes) {
       const movingSet = new Set(drag.movingPages);
       const nextSelectedPages = order.flatMap((oldIndex, newIndex) =>
@@ -1238,8 +1246,14 @@ const ThumbnailSidebar: React.FC = () => {
                       : `Page ${thumb.pageNumber}`
                   }
                   aria-pressed={selected || active}
-                  onFocus={() => {
-                    vlistRef.current?.scrollToIndex(thumb.pageNumber - 1, { align: 'nearest' });
+                  // Virtua temporarily disables hit testing on its scroll
+                  // contents. Keep live cards drop targets while auto-scrolling.
+                  style={{ pointerEvents: 'auto' }}
+                  onFocus={(event) => {
+                    if (event.currentTarget.matches(':focus-visible')) {
+                      const index = filteredThumbs.findIndex(item => item.pageNumber === thumb.pageNumber);
+                      if (index >= 0) vlistRef.current?.scrollToIndex(index, { align: 'nearest' });
+                    }
                   }}
                   onDragStart={(event) => {
                     if (thumbnailFilter !== 'all') {

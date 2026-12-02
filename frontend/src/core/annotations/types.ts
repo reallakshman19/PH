@@ -245,6 +245,7 @@ export interface AnnotationNodeProps<T extends AnnotationType = AnnotationType> 
   editingValue?: string;
   pageRotation?: number;
   nativeAppearanceUrl?: string;
+  nativeAppearanceState?: 'loading' | 'unavailable';
   onSelect: (e: React.PointerEvent<HTMLDivElement>) => void;
   onTransformStart: (e: React.PointerEvent<HTMLDivElement>, mode: 'move' | 'resize' | 'move-all') => void;
   onDoubleClick?: () => void;
