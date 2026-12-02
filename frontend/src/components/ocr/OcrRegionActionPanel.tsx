@@ -8,6 +8,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import type { StructureKind, StructuredDraft } from '@/core/ocr/structured/ocrStructuredDraft';
+import { OcrTableDividerEditor, type TableDividerSource } from './OcrTableDividerEditor';
 import { OcrStructuredDraftPreview } from './OcrStructuredDraftPreview';
 import type { OcrDiagnostic } from '@/core/ocr/types';
 import type { OcrEnginePageInput } from '@/core/ocr/engines/ocrEngineContract';
@@ -77,6 +78,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
   }, [region]);
 
   const [structureKind, setStructureKind] = React.useState<StructureKind | ''>('');
+  const [tableDividerSource, setTableDividerSource] = React.useState<TableDividerSource | null>(null);
   const [structureCapture, setStructureCapture] = React.useState<{ draft: StructuredDraft; bytes: Uint8Array } | null>(null);
   const [isRunning, setIsRunning] = React.useState(false);
   const [regionResult, setRegionResult] = React.useState<OcrRegionResult | null>(null);
@@ -115,6 +117,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     setFailure(null);
     setEquationCapture(null);
     setStructureCapture(null);
+    setTableDividerSource(null);
     setStructureKind('');
     const active = latestRegionRef.current;
     if (!active) {
@@ -219,6 +222,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     setRegionResult(null);
     setEquationCapture(null);
     setStructureCapture(null);
+    setTableDividerSource(null);
 
     try {
       const resolved = resolvePageInput
@@ -243,6 +247,10 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
         const { readOcrStructuredDraft } = await import('@/core/ocr/structured/ocrStructuredDraftClient');
         const draft = await readOcrStructuredDraft(bytes, structureKind, controller.signal);
         if (!isCurrentOwner()) return;
+        const { rasterWidth, rasterHeight } = resolved.pageInput;
+        if (structureKind === 'table' && bytes.byteLength && rasterWidth && rasterHeight) {
+          setTableDividerSource({ bytes, width: rasterWidth, height: rasterHeight });
+        }
         if (draft) setStructureCapture({ draft, bytes });
         else setMessage(structureKind === 'table'
           ? 'Could not verify a complete ruled grid. Select one table with all outer edges. Merged or missing rules are not inferred.'
@@ -386,6 +394,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
             setEquationCapture(null);
             setStructureKind('');
             setStructureCapture(null);
+            setTableDividerSource(null);
             if (nextMark !== 'equation') {
               setEquationSvgHtml('');
             }
@@ -405,7 +414,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
             data-testid="ocr-structure-kind" value={structureKind} disabled={isRunning}
             onChange={(event) => {
               setStructureKind(event.currentTarget.value as StructureKind | '');
-              setStructureCapture(null); setRegionResult(null); setMessage(null); setFailure(null);
+              setStructureCapture(null); setTableDividerSource(null); setRegionResult(null); setMessage(null); setFailure(null);
             }}>
             <option value="">Plain OCR</option>
             <option value="table">Ruled table draft (experimental)</option>
@@ -413,6 +422,8 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
           </select>
         </label>
       ) : null}
+      {tableDividerSource && structureKind === 'table' && region.exportMark !== 'equation'
+        ? <OcrTableDividerEditor source={tableDividerSource} region={region} /> : null}
       {structureCapture ? <OcrStructuredDraftPreview draft={structureCapture.draft}
         bytes={structureCapture.bytes} region={region} /> : null}
 
