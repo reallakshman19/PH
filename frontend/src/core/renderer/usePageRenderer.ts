@@ -101,7 +101,7 @@ export function usePageRenderer({
                 page,
                 canvas,
                 viewport,
-                { signal },
+                { signal, document: doc },
               );
               tokenRef.current = token;
               try {

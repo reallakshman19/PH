@@ -1,3 +1,4 @@
+import { displayOptionalContent } from '@/adapters/pdf-renderer/displayOptionalContent';
 import { AnnotationMode, getDocument, type PDFDocumentProxy } from 'pdfjs-dist';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 
@@ -92,6 +93,8 @@ export async function renderIsolatedNativeAppearances(
             canvasContext: context,
             viewport,
             annotationMode: AnnotationMode.ENABLE,
+            optionalContentConfigPromise: typeof appearanceDoc.getOptionalContentConfig === 'function'
+              ? displayOptionalContent(appearanceDoc) : undefined,
             background: 'rgba(0,0,0,0)',
           }).promise;
           images.set(item.ref, canvas.toDataURL('image/png'));
