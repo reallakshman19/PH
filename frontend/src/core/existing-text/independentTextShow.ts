@@ -12,6 +12,10 @@ import type { ExistingTextFragmentRange, ExistingTextSpan } from './types';
 
 type PageProgram = NonNullable<ReturnType<typeof getExistingTextPageProgram>>;
 const POSITION_TOLERANCE_PT = 0.05;
+// A PDF producer may round each separately positioned fragment even
+// when PDF.js exposes them together as one row. This bound is only for
+// the joins inside the otherwise exact row; other paint checks stay strict.
+const MAX_ROW_JOIN_OVERLAP_PT = 0.1;
 const MAX_ROW_SHOWS = 64;
 const textShowOperators = new Set(['Tj', 'TJ', "'", '"']);
 
@@ -84,7 +88,7 @@ export function resolveIndependentTextRow(
       const advance = placement?.advancePt;
       if (!placement || !compatible(candidate) || candidate.provenance.fontResourceName !== first.provenance.fontResourceName ||
           typeof advance !== 'number' || !Number.isFinite(advance) || advance <= 0 ||
-          startX < previousRight - POSITION_TOLERANCE_PT || startX - previousRight > sx / 2 ||
+          startX < previousRight - MAX_ROW_JOIN_OVERLAP_PT || startX - previousRight > sx / 2 ||
           !candidate.text || !span.text.startsWith(candidate.text, end)) break;
       if (previousOperatorIndex !== undefined &&
           program.operations.slice(previousOperatorIndex + 1, placement.operationIndex)

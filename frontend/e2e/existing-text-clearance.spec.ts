@@ -216,3 +216,24 @@ for (const operation of ['edit', 'move', 'blocked-move'] as const) {
     await reopened.close();
   });
 }
+
+test('Pan does not steal pointer focus or Enter from the native text editor', async ({ page }, testInfo) => {
+  const fixture = manifest.cases.find(item => item.outcome === 'accept')!;
+  await selectRow(page, path.join(fixtureRoot, fixture.input.file), target.sourceText);
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await page.getByRole('button', { name: 'Pan', exact: true }).click();
+
+  await page.getByTitle('Edit text content', { exact: true }).click();
+  const field = page.getByTestId('inline-existing-text-input');
+  await field.fill(target.replacementText);
+  const badge = page.getByTestId('inline-existing-text-badge');
+  await expect(badge.getByRole('button', { name: 'Apply (Enter)' })).toBeEnabled();
+  await field.click();
+  await expect(field).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(field).toHaveCount(0);
+  await expect(page.getByText('Text replaced natively', { exact: true })).toBeVisible();
+  const output = testInfo.outputPath('pan-native-edit.pdf');
+  await savePdf(page, output);
+  await verifySavedPdf(fixture.id, output, testInfo);
+});

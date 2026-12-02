@@ -20,7 +20,7 @@ const span = buildExistingTextSpan({ revisionId: revision, pageId: 'page-2', pag
   transform: [11, 0, 0, 11, 60, 600], fontName: 'g_d0_f2', hasEol: true,
 });
 
-async function compositeDrawing(paint?: 'edge' | 'form' | 'duplicate') {
+async function compositeDrawing(paint?: 'edge' | 'form' | 'duplicate', joinOverlap = 0) {
   const doc = await pdfLib.PDFDocument.load(await readFixture());
   const page = doc.getPage(1);
   const decoder = readExistingTextPageContentStreamsFromDocument(doc, 1, pdfLib).fontDecoders?.['F2+0'];
@@ -30,7 +30,7 @@ async function compositeDrawing(paint?: 'edge' | 'form' | 'duplicate') {
     if (!entry) throw new Error(`Character ${character} is missing from the fixture`);
     return width + decoder.widths.get(entry[0])! * 11;
   }, 0);
-  const spaceX = 60 + advance('A.');
+  const spaceX = 60 + advance('A.') - joinOverlap;
   const bodyX = spaceX + advance(' ') + 0.75;
   const right = bodyX + advance('TAG.') + 0.77;
   const textShow = (x: number, y: number, show: string) => `BT /F2+0 11 Tf 1 0 0 1 ${x} ${y} Tm ${show} ET`;
@@ -91,6 +91,31 @@ describe('a visible text row composed of multiple PDF text shows', () => {
     expect(decode.decode(after.streams[1].decodedBytes)).toBe(
       decode.decode(before.streams[1].decodedBytes).replace('[(TA) -70 (G.)] TJ', '[(TA) -70 (G.) <2e2e>] TJ'),
     );
+  });
+
+  it('accepts tiny PDF rounding between matched fragments without moving or rewriting the other shows', async () => {
+    const { doc, row } = await compositeDrawing(undefined, 0.08);
+    const before = readPage(doc);
+    const capability = await inspectRow(doc, row, 'A. TAG');
+    if (capability.status !== 'native') throw new Error(`Expected a proved fragment: ${JSON.stringify(capability)}`);
+    expect(capability.intent.sourceFragment).toEqual({ start: 3, end: 7 });
+    await applySimpleExistingTextReplacementToDocument(doc, pdfLib, {
+      currentRevisionId: revision, span: row, intent: capability.intent, provenance: capability.provenance,
+    });
+    const after = readPage(doc);
+    expect(after.streams[0]).toEqual(before.streams[0]);
+    const text = new TextDecoder();
+    expect(text.decode(after.streams[1].decodedBytes)).toBe(
+      text.decode(before.streams[1].decodedBytes).replace('[(TA) -70 (G.)] TJ', '[(TA) -70 <47>] TJ'),
+    );
+  });
+
+  it('still blocks an overlapping join beyond the rounding bound', async () => {
+    const { doc, row } = await compositeDrawing(undefined, 0.3);
+    expect(await inspectRow(doc, row, 'A. TAG')).toMatchObject({
+      status: 'unavailable',
+      reasons: expect.arrayContaining([expect.stringMatching(/unique sequence/)]),
+    });
   });
 
   it.each(['edge', 'form'] as const)('blocks the expansion when a drawing %s intersects it', async (paint) => {

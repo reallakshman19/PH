@@ -94,6 +94,10 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     capability: ExistingTextUiCapability;
   } | null>(null);
   const [committing, setCommitting] = useState(false);
+  const [commitFailure, setCommitFailure] = useState<{
+    draft: ExistingTextUiEvaluationInput;
+    message: string;
+  } | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -241,6 +245,9 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
   const effectiveCapability = draft && completedCheck?.draft === draft ? completedCheck.capability : null;
   const checking = Boolean(draft && !effectiveCapability);
   const widening = mode === 'widen';
+  const currentCommitFailure = commitFailure?.draft === draft ? commitFailure.message : null;
+  const canApply = !committing && effectiveCapability && effectiveCapability.status !== 'unavailable'
+    && (!widening || canWiden(effectiveCapability));
 
   // 4. Delete action
   const handleDeleteText = async () => {
@@ -449,6 +456,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     // Single-span mutation path
     if (!draft) return;
 
+    setCommitFailure(null);
     setCommitting(true);
     try {
       const check = checkDraft(draft);
@@ -477,11 +485,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
       });
 
       if (!result.success) {
-        addToast({
-          type: 'error',
-          title: 'Text edit failed',
-          message: result.error?.message ?? result.message,
-        });
+        setCommitFailure({ draft, message: result.error?.message ?? result.message });
         return;
       }
 
@@ -492,11 +496,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
       });
       onCommitSuccess();
     } catch (error) {
-      addToast({
-        type: 'error',
-        title: 'Text edit failed',
-        message: error instanceof Error ? error.message : String(error),
-      });
+      setCommitFailure({ draft, message: error instanceof Error ? error.message : String(error) });
     } finally {
       setCommitting(false);
     }
@@ -577,7 +577,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
   return (
     <div
       data-testid="inline-existing-text-editor"
-      className={`absolute z-30 ${tableCell ? 'ring-1 ring-dashed ring-indigo-500/80 rounded' : ''}`}
+      className={`pointer-events-auto absolute z-30 ${tableCell ? 'ring-1 ring-dashed ring-indigo-500/80 rounded' : ''}`}
       style={{
         left: isRotated ? bounds.left : bounds.left - 4,
         top: isRotated ? bounds.top : bounds.top - 3,
@@ -586,6 +586,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         transform: isRotated ? `rotate(${-rotationDegrees}deg)` : undefined,
         transformOrigin: isRotated ? '0% 0%' : undefined,
       }}
+      onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
@@ -839,6 +840,11 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
               <Loader2 className="h-3 w-3 animate-spin" />
               <span role="status">{checking ? 'Checking fit…' : 'Applying edit…'}</span>
             </div>
+          ) : currentCommitFailure ? (
+            <div className="flex w-max max-w-[min(24rem,70vw)] items-start gap-1 rounded bg-red-700 px-2 py-1 text-white" role="alert">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+              <span className="whitespace-normal">Edit not applied. {currentCommitFailure}</span>
+            </div>
           ) : isParagraphMode && paragraph ? (
             paragraphLineCountMismatch ? (
               <div className="flex items-start gap-1 rounded bg-amber-600 px-2 py-0.5 text-white" role="status">
@@ -872,7 +878,10 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
                   ? 'Fits with tighter letter spacing'
                   : `${widening ? 'Widening fits' : 'Fits'} (${effectiveCapability.nativeFit.projectedReplacementAdvancePt.toFixed(1)}pt)`}
               </span>
-              <kbd className="ml-1 rounded bg-emerald-800/80 px-1 text-[9px] font-mono">↵ Enter</kbd>
+              <button type="button" onClick={() => void handleCommit()} disabled={!canApply}
+                className="ml-1 rounded bg-emerald-800/80 px-1 text-[10px] hover:bg-emerald-900">
+                Apply (Enter)
+              </button>
             </div>
           ) : effectiveCapability?.status === 'fallback-proved' ? (
             <div className="flex items-center gap-1 rounded bg-amber-600 text-white px-2 py-0.5">
