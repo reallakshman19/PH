@@ -1,5 +1,6 @@
 export type OcrProfileId =
   | 'clean-scan'
+  | 'photographed-pages'
   | 'low-quality-scan'
   | 'table-heavy'
   | 'engineering-drawing'
@@ -27,6 +28,22 @@ export const OCR_PROFILES: Record<OcrProfileId, OcrProfile> = {
     id: 'clean-scan',
     label: 'Clean scan',
     description: 'General OCR profile for clean scanned documents with table detection.',
+    dpi: 300,
+    deskew: true,
+    denoise: false,
+    detectTables: true,
+    detectLayout: true,
+    preservePdfText: true,
+    languageHints: ['eng'],
+    multiPass: false,
+    domainLexicon: 'general',
+    preserveInterwordSpaces: true,
+  },
+
+  'photographed-pages': {
+    id: 'photographed-pages',
+    label: 'Photographed pages (experimental)',
+    description: 'Straighten photographed text and read separated columns locally. Best for book scans; slower than Clean scan.',
     dpi: 300,
     deskew: true,
     denoise: false,
