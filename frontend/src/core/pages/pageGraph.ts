@@ -11,6 +11,18 @@ export interface PageGraphValidationResult {
   errors: string[];
 }
 
+/** Size of the displayed sheet in points. PageGraph stores the unrotated size. */
+export function getPageViewportSize(page: Pick<PageNode, 'width' | 'height' | 'rotation'>) {
+  return page.rotation === 90 || page.rotation === 270
+    ? { width: page.height, height: page.width }
+    : { width: page.width, height: page.height };
+}
+
+export function getPageViewportHeight(graph: PageGraph<PageNode> | null, pageNumber: number): number | undefined {
+  const page = graph?.pages[pageNumber - 1];
+  return page ? getPageViewportSize(page).height : undefined;
+}
+
 /**
  * Creates a normalized immutable-style PageGraph snapshot.
  *

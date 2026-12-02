@@ -59,6 +59,7 @@ export interface CommitMutationPayload {
 
 export interface SessionActions {
   setDocumentKey: (documentKey: string | null) => void;
+  setIsBlankCanvas: (isBlankCanvas: boolean) => void;
   setPageGraph: (pageGraph: PageGraph<PageNode> | null) => void;
   openDocument: (payload: OpenDocumentPayload) => void;
   replaceWorkingCopy: (
@@ -291,6 +292,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
   historyJournalId: null,
   historyJournalPersistent: false,
   isEncryptedSource: false,
+  isBlankCanvas: false,
   fileName: null,
   originalBytes: null,
   workingBytes: null,
@@ -333,6 +335,8 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
             ? state.pageGraph
             : null,
     })),
+
+  setIsBlankCanvas: (isBlankCanvas) => set({ isBlankCanvas }),
 
   setPageGraph: (pageGraph) =>
     set((state) => {
@@ -440,6 +444,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
       historyJournalPersistent,
       isEncryptedSource,
       writerRecoveryBlocked,
+      isBlankCanvas: false,
       fileName,
       originalBytes: bytes,
       workingBytes: bytes,
@@ -836,6 +841,7 @@ export const useSessionStore = create<DocumentSession & SessionActions>((set, ge
       historyJournalPersistent: false,
       isEncryptedSource: false,
       writerRecoveryBlocked: false,
+      isBlankCanvas: false,
       fileName: null,
       originalBytes: null,
       workingBytes: null,

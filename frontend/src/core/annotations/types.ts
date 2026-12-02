@@ -109,6 +109,30 @@ export interface AnnotationData extends Record<string, unknown> {
   dimensionUnit?: 'mm' | 'cm' | 'm' | 'in' | 'ft';
   dimensionPrecision?: number;
   dimensionText?: string;
+  p1?: Point2D;
+  p2?: Point2D;
+  isDimension?: boolean;
+  isPipeRun?: boolean;
+  /** Source geometry or measurement intent used to protect native lines. */
+  nativeLineIntent?: 'geometry' | 'native-measurement' | 'app-measurement';
+
+  // ── piping / CAESAR II metadata ───────────────────────
+  branchName?: string;
+  startNodeNumber?: number;
+  nodeIncrement?: number;
+  elevationZ?: number;
+  nodeElevations?: Record<number, number>;
+  routingMode?: 'plan' | 'isometric';
+  boreMm?: number;
+  outerDiameterMm?: number;
+  wallThickness?: number;
+  pipingP1?: number;
+  t1?: number;
+  t2?: number;
+  t3?: number;
+  fluidDensity?: number;
+  pipingClass?: string;
+  materialName?: string;
 
   // ── cloud ─────────────────────────────────────────────
   cloudArcRadius?: number;

@@ -67,14 +67,18 @@ export function findNearestCoordinateNode(
   const pageCoords = coordinates.filter((c) => c.pageNumber === pageNumber);
   if (pageCoords.length === 0) return null;
 
-  const realX = pdfPointsToRealMm(sheetX, scaleRatio);
-  const realY = pdfPointsToRealMm(sheetY, scaleRatio);
+  const sheetVertices = pageCoords.filter((row) => row.pdfPoint !== undefined);
+  const useSheetSpace = sheetVertices.length > 0;
+  const x = useSheetSpace ? sheetX : pdfPointsToRealMm(sheetX, scaleRatio);
+  const y = useSheetSpace ? sheetY : pdfPointsToRealMm(sheetY, scaleRatio);
 
   let closest: PipelineCoordinateRow | null = null;
   let minDistance = Infinity;
 
-  for (const cr of pageCoords) {
-    const dist = Math.hypot(cr.x - realX, cr.y - realY);
+  // Imported rows without a sheet vertex keep the legacy coordinate fallback.
+  for (const cr of useSheetSpace ? sheetVertices : pageCoords) {
+    const point = cr.pdfPoint ?? cr;
+    const dist = Math.hypot(point.x - x, point.y - y);
     if (dist < minDistance) {
       minDistance = dist;
       closest = cr;

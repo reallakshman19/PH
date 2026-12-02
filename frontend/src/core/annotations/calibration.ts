@@ -1,4 +1,9 @@
-import type { Point2D } from './types';
+import type { AnnotationData, PdfAnnotation, Point2D, Rect } from './types';
+import {
+  computeRectFromPagePoints,
+  getAnnotationPagePoints,
+  resolveAnnotationPointsSpace,
+} from './pointsSpace';
 
 export type DimensionUnit = 'mm' | 'cm' | 'm' | 'in' | 'ft';
 
@@ -196,5 +201,313 @@ export function formatAreaLabel(
   else if (unit === 'ft') unitSuffix = 'sq ft';
 
   return `${rounded.toLocaleString()} ${unitSuffix}`;
+}
+
+function roundCoord(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+/**
+ * Resolves the authoritative calibration for an annotation on a page.
+ * When `pageCalibration` is explicitly calibrated in the store, it governs all
+ * 2D labels, MTO, Coordinates, and 3D simultaneously. Otherwise falls back to
+ * per-annotation calibration fields (preserving isolated unit tests) and defaults.
+ */
+export function resolveEffectiveCalibration(
+  pageCalibration?: ScaleCalibration,
+  annotationData?: Pick<AnnotationData, 'dimensionScale' | 'dimensionUnit' | 'dimensionPrecision'>,
+  fallbackDefaults: ScaleCalibration = DEFAULT_SCALE_CALIBRATION,
+): ScaleCalibration {
+  if (pageCalibration && pageCalibration.scaleRatio > 0) {
+    return pageCalibration;
+  }
+
+  return {
+    scaleRatio:
+      typeof annotationData?.dimensionScale === 'number' && annotationData.dimensionScale > 0
+        ? annotationData.dimensionScale
+        : fallbackDefaults.scaleRatio,
+    unit: annotationData?.dimensionUnit ?? fallbackDefaults.unit,
+    precision:
+      typeof annotationData?.dimensionPrecision === 'number'
+        ? annotationData.dimensionPrecision
+        : fallbackDefaults.precision,
+  };
+}
+
+export function resolvePageDisplayCalibration(
+  pageCalibration: ScaleCalibration | undefined,
+  annotations: PdfAnnotation[],
+  pageNumber: number,
+  fallbackDefaults: ScaleCalibration = DEFAULT_SCALE_CALIBRATION,
+): ScaleCalibration {
+  if (pageCalibration && pageCalibration.scaleRatio > 0) {
+    return pageCalibration;
+  }
+  const measurableAnn = annotations.find(
+    (ann) =>
+      ann.pageNumber === pageNumber &&
+      typeof ann.data?.dimensionScale === 'number' &&
+      ann.data.dimensionScale > 0,
+  );
+  return resolveEffectiveCalibration(pageCalibration, measurableAnn?.data, fallbackDefaults);
+}
+
+export function scalePointAroundAnchor(pt: Point2D, anchor: Point2D, factor: number): Point2D {
+  return {
+    x: roundCoord(anchor.x + (pt.x - anchor.x) * factor),
+    y: roundCoord(anchor.y + (pt.y - anchor.y) * factor),
+  };
+}
+
+function scaleFlatPointsAroundAnchor(flatPts: number[], anchor: Point2D, factor: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i + 1 < flatPts.length; i += 2) {
+    const scaled = scalePointAroundAnchor({ x: flatPts[i], y: flatPts[i + 1] }, anchor, factor);
+    out.push(scaled.x, scaled.y);
+  }
+  return out;
+}
+
+function shouldSyncAnnotationCalibrationFields(annotation: PdfAnnotation): boolean {
+  return (
+    annotation.type === 'perimeter-takeoff' ||
+    annotation.type === 'area-takeoff' ||
+    annotation.data?.isPipeRun === true ||
+    annotation.data?.isDimension === true ||
+    annotation.data?.isAreaTakeoff === true ||
+    typeof annotation.data?.dimensionScale === 'number'
+  );
+}
+
+/**
+ * Rescales an annotation's sheet geometry by `oldScaleRatio / newScaleRatio` around `anchor`
+ * and updates its calibration metadata so real-world dimensions stay invariant when sheet scale changes.
+ */
+export function rescaleAnnotationForScaleChange(
+  annotation: PdfAnnotation,
+  oldScaleRatio: number,
+  newScaleRatio: number,
+  anchor: Point2D,
+  nextCal: ScaleCalibration,
+  rescaleGeometry: boolean = true,
+): Partial<PdfAnnotation> | null {
+  if (annotation.data.nativeLineIntent === 'geometry' || annotation.data.nativeLineIntent === 'native-measurement') {
+    return null;
+  }
+  const safeOld = oldScaleRatio > 0 ? oldScaleRatio : 100;
+  const safeNew = newScaleRatio > 0 ? newScaleRatio : 100;
+  const factor = rescaleGeometry ? safeOld / safeNew : 1;
+  const geometryChanged = rescaleGeometry && Math.abs(factor - 1) > 1e-6;
+  const syncCal = shouldSyncAnnotationCalibrationFields(annotation);
+
+  if (!geometryChanged && !syncCal) {
+    return null;
+  }
+
+  const nextData: AnnotationData = {
+    ...annotation.data,
+    ...(syncCal
+      ? {
+          dimensionScale: nextCal.scaleRatio,
+          dimensionUnit: nextCal.unit,
+          dimensionPrecision: nextCal.precision,
+        }
+      : {}),
+  };
+
+  if (!geometryChanged) {
+    return { data: nextData };
+  }
+
+  // 1. Ink strokes (paths)
+  if (annotation.type === 'ink' && Array.isArray(annotation.data?.paths) && annotation.data.paths.length > 0) {
+    const nextPaths: number[][] = [];
+    const allPts: number[] = [];
+    for (const path of annotation.data.paths) {
+      const scaled = scaleFlatPointsAroundAnchor(path, anchor, factor);
+      nextPaths.push(scaled);
+      allPts.push(...scaled);
+    }
+    const nextRect = allPts.length >= 2 ? computeRectFromPagePoints(allPts, 4) : annotation.rect;
+    return {
+      rect: nextRect,
+      data: {
+        ...nextData,
+        paths: nextPaths,
+      },
+    };
+  }
+
+  // 2. Dimension caliper with explicit p1 / p2
+  if (annotation.data?.p1 && annotation.data?.p2) {
+    const p1 = scalePointAroundAnchor(annotation.data.p1, anchor, factor);
+    const p2 = scalePointAroundAnchor(annotation.data.p2, anchor, factor);
+    const nextRect = computeRectFromPagePoints([p1.x, p1.y, p2.x, p2.y], 8);
+    return {
+      rect: nextRect,
+      data: {
+        ...nextData,
+        p1,
+        p2,
+        ...(Array.isArray(annotation.data?.points) && annotation.data.points.length >= 4
+          ? {
+              points:
+                resolveAnnotationPointsSpace(annotation) === 'page'
+                  ? [p1.x, p1.y, p2.x, p2.y]
+                  : [
+                      roundCoord(p1.x - nextRect.x),
+                      roundCoord(p1.y - nextRect.y),
+                      roundCoord(p2.x - nextRect.x),
+                      roundCoord(p2.y - nextRect.y),
+                    ],
+            }
+          : {}),
+      },
+    };
+  }
+
+  // 3. Linear / polygonal / polyline annotations with data.points
+  const pagePoints = getAnnotationPagePoints(annotation);
+  if (pagePoints.length >= 4) {
+    const scaledPagePts = scaleFlatPointsAroundAnchor(pagePoints, anchor, factor);
+    const space = resolveAnnotationPointsSpace(annotation);
+    const nextRect = computeRectFromPagePoints(scaledPagePts, 8);
+    const nextPoints =
+      space === 'page'
+        ? scaledPagePts
+        : scaledPagePts.map((val, idx) =>
+            roundCoord(val - (idx % 2 === 0 ? nextRect.x : nextRect.y)),
+          );
+    return {
+      rect: nextRect,
+      data: {
+        ...nextData,
+        points: nextPoints,
+        coordinateSpace: space,
+      },
+    };
+  }
+
+  // 4. Lines / arrows without data.points (matches LineNode horizontal centerline fallback)
+  if (annotation.type === 'line' || annotation.type === 'arrow' || annotation.type === 'perimeter-takeoff') {
+    const midY = annotation.rect.y + annotation.rect.height / 2;
+    const scaled = scaleFlatPointsAroundAnchor(
+      [annotation.rect.x, midY, annotation.rect.x + annotation.rect.width, midY],
+      anchor,
+      factor,
+    );
+    const nextRect = computeRectFromPagePoints(scaled, 8);
+    return {
+      rect: nextRect,
+      data: {
+        ...nextData,
+        points: [
+          roundCoord(scaled[0] - nextRect.x),
+          roundCoord(scaled[1] - nextRect.y),
+          roundCoord(scaled[2] - nextRect.x),
+          roundCoord(scaled[3] - nextRect.y),
+        ],
+        coordinateSpace: 'rect-local',
+      },
+    };
+  }
+
+  // 5. Callouts (preserve leader anchor & knee)
+  if (annotation.type === 'callout') {
+    const tl = scalePointAroundAnchor({ x: annotation.rect.x, y: annotation.rect.y }, anchor, factor);
+    const nextRect: Rect = {
+      x: tl.x,
+      y: tl.y,
+      width: Math.max(24, roundCoord(annotation.rect.width * factor)),
+      height: Math.max(16, roundCoord(annotation.rect.height * factor)),
+    };
+    const nextAnchor = annotation.data.anchor
+      ? scalePointAroundAnchor(annotation.data.anchor, anchor, factor)
+      : undefined;
+    const nextKnee = annotation.data.knee
+      ? scalePointAroundAnchor(annotation.data.knee, anchor, factor)
+      : annotation.data.knee;
+    const nextLeaders = Array.isArray(annotation.data.leaders)
+      ? annotation.data.leaders.map((leader) => ({
+          ...leader,
+          anchor: scalePointAroundAnchor(leader.anchor, anchor, factor),
+          ...(leader.knee ? { knee: scalePointAroundAnchor(leader.knee, anchor, factor) } : {}),
+        }))
+      : undefined;
+    return {
+      rect: nextRect,
+      data: {
+        ...nextData,
+        ...(nextAnchor ? { anchor: nextAnchor } : {}),
+        ...(nextKnee !== undefined ? { knee: nextKnee } : {}),
+        ...(nextLeaders ? { leaders: nextLeaders } : {}),
+      },
+    };
+  }
+
+  // 6. Inline piping symbols (supports/valves) & generic box shapes: scale center cleanly
+  const isPipingIcon = annotation.type === 'piping-support' || annotation.type === 'piping-valve';
+  if (isPipingIcon) {
+    const cx = annotation.rect.x + annotation.rect.width / 2;
+    const cy = annotation.rect.y + annotation.rect.height / 2;
+    const scaledCenter = scalePointAroundAnchor({ x: cx, y: cy }, anchor, factor);
+    const w = Math.max(10, Math.min(36, roundCoord(annotation.rect.width * factor)));
+    const h = Math.max(10, Math.min(36, roundCoord(annotation.rect.height * factor)));
+    return {
+      rect: {
+        x: roundCoord(scaledCenter.x - w / 2),
+        y: roundCoord(scaledCenter.y - h / 2),
+        width: w,
+        height: h,
+      },
+      data: nextData,
+    };
+  }
+
+  const tl = scalePointAroundAnchor({ x: annotation.rect.x, y: annotation.rect.y }, anchor, factor);
+  return {
+    rect: {
+      x: tl.x,
+      y: tl.y,
+      width: Math.max(4, roundCoord(annotation.rect.width * factor)),
+      height: Math.max(4, roundCoord(annotation.rect.height * factor)),
+    },
+    data: nextData,
+  };
+}
+
+/**
+ * Generates atomic `updateManyAnnotations` patches for one page or all pages
+ * when page scale calibration changes.
+ */
+export function buildPageScaleUpdatePatches(
+  annotations: PdfAnnotation[],
+  targetPage: number | 'all',
+  getOldScaleRatio: (pageNumber: number, annotation?: PdfAnnotation) => number,
+  nextCal: ScaleCalibration,
+  getAnchorForPage: (pageNumber: number) => Point2D,
+  rescaleGeometry: boolean,
+): Array<{ id: string; data: Partial<PdfAnnotation> }> {
+  const updates: Array<{ id: string; data: Partial<PdfAnnotation> }> = [];
+
+  for (const ann of annotations) {
+    if (targetPage !== 'all' && ann.pageNumber !== targetPage) continue;
+    const oldScale = getOldScaleRatio(ann.pageNumber, ann);
+    const anchor = getAnchorForPage(ann.pageNumber);
+    const patch = rescaleAnnotationForScaleChange(
+      ann,
+      oldScale,
+      nextCal.scaleRatio,
+      anchor,
+      nextCal,
+      rescaleGeometry,
+    );
+    if (patch) {
+      updates.push({ id: ann.id, data: patch });
+    }
+  }
+
+  return updates;
 }
 

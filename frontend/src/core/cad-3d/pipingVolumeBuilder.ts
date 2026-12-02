@@ -328,10 +328,10 @@ function resolvePipeSpec(
   nodeNumber: number,
   defaultBoreMm: number,
   defaultWallMm: number,
-): { boreMm: number; wallThickness: number } {
+): { boreMm: number; outerDiameterMm: number; wallThickness: number } {
   const specs = byBranch.get(branchName);
   if (!specs || specs.length === 0) {
-    return { boreMm: defaultBoreMm, wallThickness: defaultWallMm };
+    return { boreMm: defaultBoreMm, outerDiameterMm: defaultBoreMm, wallThickness: defaultWallMm };
   }
   let active = specs[0];
   for (const s of specs) {
@@ -341,10 +341,38 @@ function resolvePipeSpec(
       break;
     }
   }
+  const boreMm = active.boreMm > 0 ? active.boreMm : defaultBoreMm;
+  const outerDiameterMm =
+    typeof active.outerDiameterMm === 'number' && active.outerDiameterMm > 0
+      ? active.outerDiameterMm
+      : boreMm;
   return {
-    boreMm: active.boreMm > 0 ? active.boreMm : defaultBoreMm,
+    boreMm,
+    outerDiameterMm,
     wallThickness: active.wallThickness >= 0 ? active.wallThickness : defaultWallMm,
   };
+}
+
+function splitContiguousPipingRuns(nodes: PipelineCoordinateRow[]): PipelineCoordinateRow[][] {
+  if (nodes.length === 0) return [];
+  const runs: PipelineCoordinateRow[][] = [[nodes[0]]];
+  for (let i = 1; i < nodes.length; i++) {
+    const prev = nodes[i - 1];
+    const curr = nodes[i];
+    const differentAnnotation =
+      Boolean(prev.annotationId) &&
+      Boolean(curr.annotationId) &&
+      prev.annotationId !== curr.annotationId;
+    const explicitBreak = prev.lengthToNextMm === undefined;
+    const dist = Math.hypot(curr.x - prev.x, curr.y - prev.y, curr.z - prev.z);
+
+    if (differentAnnotation && explicitBreak && dist > 1) {
+      runs.push([curr]);
+    } else {
+      runs[runs.length - 1].push(curr);
+    }
+  }
+  return runs;
 }
 
 const BRANCH_PALETTE = ['#0ea5e9', '#3b82f6', '#14b8a6', '#8b5cf6', '#f97316'] as const;
@@ -376,164 +404,168 @@ export function buildVolumetricPipingScene(
   let hollowSegmentCount = 0;
 
   let branchIdx = 0;
-  for (const [branchName, nodes] of byBranchNodes.entries()) {
+  for (const [branchName, branchNodes] of byBranchNodes.entries()) {
     const color = BRANCH_PALETTE[branchIdx % BRANCH_PALETTE.length];
     branchIdx++;
-    if (nodes.length < 2) continue;
+    const runs = splitContiguousPipingRuns(branchNodes);
 
-    // Precompute elbow tangent setback per interior vertex
-    interface ElbowMeta {
-      tangentIn: Point3D;
-      tangentOut: Point3D;
-      setback: number;
-      uIn: Point3D;
-      uOut: Point3D;
-      angleRad: number;
-      bendRadius: number;
-      outerRadius: number;
-      innerRadius: number;
-    }
+    for (const nodes of runs) {
+      if (nodes.length < 2) continue;
 
-    const elbows = new Map<number, ElbowMeta>();
-    for (let i = 1; i < nodes.length - 1; i++) {
-      const prev = nodes[i - 1];
-      const curr = nodes[i];
-      const next = nodes[i + 1];
+      // Precompute elbow tangent setback per interior vertex
+      interface ElbowMeta {
+        tangentIn: Point3D;
+        tangentOut: Point3D;
+        setback: number;
+        uIn: Point3D;
+        uOut: Point3D;
+        angleRad: number;
+        bendRadius: number;
+        outerRadius: number;
+        innerRadius: number;
+      }
 
-      const vInRaw = sub(curr, prev);
-      const vOutRaw = sub(next, curr);
-      const lenIn = length(vInRaw);
-      const lenOut = length(vOutRaw);
-      if (lenIn < 1e-3 || lenOut < 1e-3) continue;
+      const elbows = new Map<number, ElbowMeta>();
+      for (let i = 1; i < nodes.length - 1; i++) {
+        const prev = nodes[i - 1];
+        const curr = nodes[i];
+        const next = nodes[i + 1];
 
-      const uIn = scaleVec(vInRaw, 1 / lenIn);
-      const uOut = scaleVec(vOutRaw, 1 / lenOut);
-      const cosTheta = Math.max(-1, Math.min(1, dot(uIn, uOut)));
-      const angleRad = Math.acos(cosTheta);
-      const angleDeg = (angleRad * 180) / Math.PI;
+        const vInRaw = sub(curr, prev);
+        const vOutRaw = sub(next, curr);
+        const lenIn = length(vInRaw);
+        const lenOut = length(vOutRaw);
+        if (lenIn < 1e-3 || lenOut < 1e-3) continue;
 
-      // Swept bend if between 12 deg and 168 deg
-      if (angleDeg >= 12 && angleDeg <= 168) {
+        const uIn = scaleVec(vInRaw, 1 / lenIn);
+        const uOut = scaleVec(vOutRaw, 1 / lenOut);
+        const cosTheta = Math.max(-1, Math.min(1, dot(uIn, uOut)));
+        const angleRad = Math.acos(cosTheta);
+        const angleDeg = (angleRad * 180) / Math.PI;
+
+        // Swept bend if between 12 deg and 168 deg
+        if (angleDeg >= 12 && angleDeg <= 168) {
+          const spec = resolvePipeSpec(
+            branchSpecs,
+            branchName,
+            curr.nodeNumber,
+            defaultBoreMm,
+            defaultWallMm,
+          );
+          const outerRadius = spec.outerDiameterMm / 2;
+          const innerRadius =
+            spec.wallThickness > 0 && spec.wallThickness < outerRadius - 0.1
+              ? outerRadius - spec.wallThickness
+              : 0;
+          const idealR = spec.outerDiameterMm * 1.5; // ASME B16.9 Long-Radius 1.5D elbow
+          const tanHalf = Math.tan(angleRad / 2);
+          const maxSetback = Math.min(lenIn, lenOut) * 0.42;
+          const setback = Math.min(maxSetback, idealR * tanHalf);
+          const effectiveR = tanHalf > 1e-6 ? setback / tanHalf : idealR;
+
+          if (setback > outerRadius * 0.15) {
+            elbows.set(i, {
+              tangentIn: sub(curr, scaleVec(uIn, setback)),
+              tangentOut: add(curr, scaleVec(uOut, setback)),
+              setback,
+              uIn,
+              uOut,
+              angleRad,
+              bendRadius: effectiveR,
+              outerRadius,
+              innerRadius,
+            });
+          }
+        }
+      }
+
+      // Build straight cylinder segments trimmed cleanly to elbow tangent points
+      for (let i = 0; i < nodes.length - 1; i++) {
+        const a = nodes[i];
+        const b = nodes[i + 1];
+        const startPt = elbows.get(i)?.tangentOut ?? { x: a.x, y: a.y, z: a.z };
+        const endPt = elbows.get(i + 1)?.tangentIn ?? { x: b.x, y: b.y, z: b.z };
+        const segLen = length(sub(endPt, startPt));
+        if (segLen < 0.5) continue;
+
         const spec = resolvePipeSpec(
           branchSpecs,
           branchName,
-          curr.nodeNumber,
+          a.nodeNumber,
           defaultBoreMm,
           defaultWallMm,
         );
-        const outerRadius = spec.boreMm / 2;
+        const outerRadius = spec.outerDiameterMm / 2;
         const innerRadius =
           spec.wallThickness > 0 && spec.wallThickness < outerRadius - 0.1
             ? outerRadius - spec.wallThickness
             : 0;
-        const idealR = spec.boreMm * 1.5; // ASME B16.9 Long-Radius 1.5D elbow
-        const tanHalf = Math.tan(angleRad / 2);
-        const maxSetback = Math.min(lenIn, lenOut) * 0.42;
-        const setback = Math.min(maxSetback, idealR * tanHalf);
-        const effectiveR = tanHalf > 1e-6 ? setback / tanHalf : idealR;
 
-        if (setback > outerRadius * 0.15) {
-          elbows.set(i, {
-            tangentIn: sub(curr, scaleVec(uIn, setback)),
-            tangentOut: add(curr, scaleVec(uOut, setback)),
-            setback,
-            uIn,
-            uOut,
-            angleRad,
-            bendRadius: effectiveR,
-            outerRadius,
-            innerRadius,
-          });
-        }
+        if (innerRadius > 0) hollowSegmentCount++;
+        totalPipeLengthMm += segLen;
+
+        const id = `pipe_${branchName}_${a.nodeNumber}_${b.nodeNumber}`;
+        const mesh = buildPipeCylinderMesh(
+          id,
+          startPt,
+          endPt,
+          outerRadius,
+          innerRadius,
+          radialSegments,
+        );
+
+        parts.push({
+          id,
+          kind: 'pipe_segment',
+          branchName,
+          fromNode: a.nodeNumber,
+          toNode: b.nodeNumber,
+          startPoint: startPt,
+          endPoint: endPt,
+          outerRadiusMm: outerRadius,
+          innerRadiusMm: innerRadius,
+          color,
+          label: `Pipe ${branchName} (${a.nodeNumber}->${b.nodeNumber}) OD ${Math.round(spec.outerDiameterMm)}mm`,
+          mesh,
+        });
       }
-    }
 
-    // Build straight cylinder segments trimmed cleanly to elbow tangent points
-    for (let i = 0; i < nodes.length - 1; i++) {
-      const a = nodes[i];
-      const b = nodes[i + 1];
-      const startPt = elbows.get(i)?.tangentOut ?? { x: a.x, y: a.y, z: a.z };
-      const endPt = elbows.get(i + 1)?.tangentIn ?? { x: b.x, y: b.y, z: b.z };
-      const segLen = length(sub(endPt, startPt));
-      if (segLen < 0.5) continue;
+      // Build toroid elbows at corners
+      for (const [nodeIdx, elbow] of elbows.entries()) {
+        const node = nodes[nodeIdx];
+        const angleDeg = Math.round((elbow.angleRad * 180) / Math.PI);
+        const id = `elbow_${branchName}_${node.nodeNumber}`;
+        const mesh = buildToroidElbowMesh(
+          id,
+          elbow.tangentIn,
+          elbow.uIn,
+          elbow.uOut,
+          elbow.bendRadius,
+          elbow.angleRad,
+          elbow.outerRadius,
+          elbow.innerRadius,
+          radialSegments,
+          elbowArcSegments,
+        );
+        elbowCount++;
+        totalPipeLengthMm += elbow.bendRadius * elbow.angleRad;
 
-      const spec = resolvePipeSpec(
-        branchSpecs,
-        branchName,
-        a.nodeNumber,
-        defaultBoreMm,
-        defaultWallMm,
-      );
-      const outerRadius = spec.boreMm / 2;
-      const innerRadius =
-        spec.wallThickness > 0 && spec.wallThickness < outerRadius - 0.1
-          ? outerRadius - spec.wallThickness
-          : 0;
-
-      if (innerRadius > 0) hollowSegmentCount++;
-      totalPipeLengthMm += segLen;
-
-      const id = `pipe_${branchName}_${a.nodeNumber}_${b.nodeNumber}`;
-      const mesh = buildPipeCylinderMesh(
-        id,
-        startPt,
-        endPt,
-        outerRadius,
-        innerRadius,
-        radialSegments,
-      );
-
-      parts.push({
-        id,
-        kind: 'pipe_segment',
-        branchName,
-        fromNode: a.nodeNumber,
-        toNode: b.nodeNumber,
-        startPoint: startPt,
-        endPoint: endPt,
-        outerRadiusMm: outerRadius,
-        innerRadiusMm: innerRadius,
-        color,
-        label: `Pipe ${branchName} (${a.nodeNumber}->${b.nodeNumber}) OD ${Math.round(spec.boreMm)}mm`,
-        mesh,
-      });
-    }
-
-    // Build toroid elbows at corners
-    for (const [nodeIdx, elbow] of elbows.entries()) {
-      const node = nodes[nodeIdx];
-      const angleDeg = Math.round((elbow.angleRad * 180) / Math.PI);
-      const id = `elbow_${branchName}_${node.nodeNumber}`;
-      const mesh = buildToroidElbowMesh(
-        id,
-        elbow.tangentIn,
-        elbow.uIn,
-        elbow.uOut,
-        elbow.bendRadius,
-        elbow.angleRad,
-        elbow.outerRadius,
-        elbow.innerRadius,
-        radialSegments,
-        elbowArcSegments,
-      );
-      elbowCount++;
-      totalPipeLengthMm += elbow.bendRadius * elbow.angleRad;
-
-      parts.push({
-        id,
-        kind: 'toroid_elbow',
-        branchName,
-        fromNode: node.nodeNumber,
-        startPoint: elbow.tangentIn,
-        endPoint: elbow.tangentOut,
-        outerRadiusMm: elbow.outerRadius,
-        innerRadiusMm: elbow.innerRadius,
-        bendAngleDeg: angleDeg,
-        bendRadiusMm: Math.round(elbow.bendRadius * 10) / 10,
-        color: '#22d3ee',
-        label: `${angleDeg}° LR Elbow @ Node ${node.nodeNumber} (R=${Math.round(elbow.bendRadius)}mm)`,
-        mesh,
-      });
+        parts.push({
+          id,
+          kind: 'toroid_elbow',
+          branchName,
+          fromNode: node.nodeNumber,
+          startPoint: elbow.tangentIn,
+          endPoint: elbow.tangentOut,
+          outerRadiusMm: elbow.outerRadius,
+          innerRadiusMm: elbow.innerRadius,
+          bendAngleDeg: angleDeg,
+          bendRadiusMm: Math.round(elbow.bendRadius * 10) / 10,
+          color: '#22d3ee',
+          label: `${angleDeg}° LR Elbow @ Node ${node.nodeNumber} (R=${Math.round(elbow.bendRadius)}mm)`,
+          mesh,
+        });
+      }
     }
   }
 

@@ -99,6 +99,8 @@ export interface DocumentSession {
   isEncryptedSource: boolean;
   /** Retain the viewable PDF, but do not overwrite a damaged editable package. */
   writerRecoveryBlocked?: boolean;
+  /** True when the active session was created as a blank CAD canvas. */
+  isBlankCanvas: boolean;
   fileName: string | null;
   /**
    * Copy-on-write: the store holds whatever reference callers pass to

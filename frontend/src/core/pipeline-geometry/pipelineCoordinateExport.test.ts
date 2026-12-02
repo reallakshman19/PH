@@ -148,18 +148,20 @@ describe('pipelineCoordinateExport engine', () => {
 
   it('performs true 3D isometric routing with vertical risers/drops and spatial cut length', () => {
     // Pipe run drawn on isometric sheet:
-    // (72, 72) -> vertical up to (72, 0) -> East to (144, 41.5)
+    // (72, 72) -> vertical up to (72, 0) [dy = -72, +EL riser]
+    // -> -30° CAD (South) to (144, 41.57) and +30° CAD (East) to (216, 0)
     const isoPipeRun: PdfAnnotation = {
       id: 'pipe-iso-1',
       type: 'line',
       pageNumber: 1,
-      rect: { x: 0, y: 0, width: 200, height: 200 },
+      rect: { x: 0, y: 0, width: 240, height: 200 },
       createdAt: 1,
       updatedAt: 1,
       data: {
         branchName: '/ISO-RUN/B1',
-        // Start at (72, 72), draw UP on sheet to (72, 0) [dy = -72, vertical riser], then East
-        points: [72, 72, 72, 0, 144, 41.57],
+        // Start at (72, 72), draw UP on sheet to (72, 0) [dy = -72, vertical riser],
+        // then South (-30° CAD) to (144, 41.57), then East (+30° CAD) to (216, 0)
+        points: [72, 72, 72, 0, 144, 41.57, 216, 0],
       },
     };
 
@@ -170,7 +172,7 @@ describe('pipelineCoordinateExport engine', () => {
       routingMode: 'isometric',
     });
 
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     // Node 100: baseline
     expect(rows[0].nodeNumber).toBe(100);
     expect(rows[0].z).toBe(100000);
@@ -180,10 +182,18 @@ describe('pipelineCoordinateExport engine', () => {
     expect(rows[1].z).toBeCloseTo(102540, 0);
     expect(rows[0].lengthToNextMm).toBeCloseTo(2540, 0);
 
-    // Node 120: horizontal run in elevation plane
+    // Node 120: -30° CAD segment = -North (-Y, South) in elevation plane
     expect(rows[2].nodeNumber).toBe(120);
     expect(rows[2].z).toBeCloseTo(102540, 0);
+    expect(rows[2].x).toBe(rows[1].x);
+    expect(rows[2].y).toBeLessThan(rows[1].y);
     expect(rows[1].lengthToNextMm).toBeGreaterThan(0);
+
+    // Node 130: +30° CAD segment = +East (+X) in elevation plane
+    expect(rows[3].nodeNumber).toBe(130);
+    expect(rows[3].z).toBeCloseTo(102540, 0);
+    expect(rows[3].x).toBeGreaterThan(rows[2].x);
+    expect(rows[3].y).toBe(rows[2].y);
   });
 
   it('respects custom node elevations when provided', () => {

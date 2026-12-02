@@ -13,8 +13,14 @@ export interface ScaleCalibrationDialogProps {
   currentPage: number;
   totalDocumentPages: number;
   currentCalibration?: ScaleCalibration;
+  defaultRescaleGeometry?: boolean;
   onClose: () => void;
-  onApply: (calibration: ScaleCalibration, scope: 'page' | 'all') => void;
+  onApply?: (calibration: ScaleCalibration, scope: 'page' | 'all') => void;
+  onApplyWithMode?: (
+    calibration: ScaleCalibration,
+    scope: 'page' | 'all',
+    options: { rescaleGeometry: boolean },
+  ) => void | Promise<boolean>;
 }
 
 export const ScaleCalibrationDialog: React.FC<ScaleCalibrationDialogProps> = ({
@@ -22,8 +28,10 @@ export const ScaleCalibrationDialog: React.FC<ScaleCalibrationDialogProps> = ({
   currentPage,
   totalDocumentPages,
   currentCalibration = DEFAULT_SCALE_CALIBRATION,
+  defaultRescaleGeometry = false,
   onClose,
   onApply,
+  onApplyWithMode,
 }) => {
   const [selectedPreset, setSelectedPreset] = useState<string>(() => {
     const match = STANDARD_CALIBRATION_PRESETS.find(
@@ -36,6 +44,9 @@ export const ScaleCalibrationDialog: React.FC<ScaleCalibrationDialogProps> = ({
   const [unit, setUnit] = useState<DimensionUnit>(currentCalibration.unit);
   const [precision, setPrecision] = useState<number>(currentCalibration.precision);
   const [scope, setScope] = useState<'page' | 'all'>('page');
+  const [rescaleGeometry, setRescaleGeometry] = useState<boolean>(defaultRescaleGeometry);
+  const [isApplying, setIsApplying] = useState(false);
+  const [applyFailed, setApplyFailed] = useState(false);
 
   // Interactive 2-point calculation sub-panel
   const [showTwoPointCalc, setShowTwoPointCalc] = useState(false);
@@ -74,15 +85,28 @@ export const ScaleCalibrationDialog: React.FC<ScaleCalibrationDialogProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onApply(
-      {
-        scaleRatio: Math.max(1, scaleRatio),
-        unit,
-        precision: Math.max(0, Math.min(3, precision)),
-      },
-      scope,
-    );
-    onClose();
+    if (isApplying) return;
+    const nextCalibration: ScaleCalibration = {
+      scaleRatio: Math.max(1, scaleRatio),
+      unit,
+      precision: Math.max(0, Math.min(3, precision)),
+    };
+    if (!onApplyWithMode) {
+      onApply?.(nextCalibration, scope);
+      onClose();
+      return;
+    }
+    const apply = onApplyWithMode(nextCalibration, scope, { rescaleGeometry });
+    if (!apply) {
+      onClose();
+      return;
+    }
+    setIsApplying(true);
+    setApplyFailed(false);
+    void apply.then((applied) => {
+      if (applied) onClose();
+      else setApplyFailed(true);
+    }, () => setApplyFailed(true)).finally(() => setIsApplying(false));
   };
 
   const scaleDescription = useMemo(() => {
@@ -93,7 +117,7 @@ export const ScaleCalibrationDialog: React.FC<ScaleCalibrationDialogProps> = ({
   }, [scaleRatio, unit]);
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Drawing Scale Calibration">
+    <Modal isOpen={isOpen} onClose={() => { if (!isApplying) onClose(); }} title="Drawing Scale Calibration">
       <form onSubmit={handleSubmit} className="space-y-4" data-testid="scale-calibration-dialog">
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Calibrate drawing scale for engineering calipers, dimension lines, and area takeoffs.
@@ -273,13 +297,57 @@ export const ScaleCalibrationDialog: React.FC<ScaleCalibrationDialogProps> = ({
           </div>
         </div>
 
+        {/* Geometry Rescale Mode */}
+        <div className="pt-1 border-t border-slate-200 dark:border-slate-800" data-testid="scale-geometry-mode-section">
+          <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+            When Scale Ratio Changes
+          </span>
+          <div className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="scale-geometry-mode"
+                value="rescale-geometry"
+                checked={rescaleGeometry}
+                onChange={() => setRescaleGeometry(true)}
+                className="mt-0.5 text-blue-600 focus:ring-blue-500"
+              />
+              <span>
+                <span className="font-medium">Rescale drawn geometry to sheet scale</span>
+                <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                  Resizes drawn pipes and CAD shapes by old/new ratio on paper while preserving real-world lengths.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="scale-geometry-mode"
+                value="recalibrate-only"
+                checked={!rescaleGeometry}
+                onChange={() => setRescaleGeometry(false)}
+                className="mt-0.5 text-blue-600 focus:ring-blue-500"
+              />
+              <span>
+                <span className="font-medium">Recalibrate measurements only</span>
+                <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                  Keeps drawn coordinates fixed on the PDF background and recalculates dimension labels.
+                </span>
+              </span>
+            </label>
+          </div>
+        </div>
+
         {/* Buttons */}
+        {applyFailed && (
+          <p role="alert" className="text-xs text-red-700 dark:text-red-300">Could not save the drawing scale. Try again.</p>
+        )}
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={isApplying}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary">
-            Apply Calibration
+          <Button type="submit" variant="primary" disabled={isApplying}>
+            {isApplying ? 'Applying…' : 'Apply Calibration'}
           </Button>
         </div>
       </form>

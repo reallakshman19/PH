@@ -1,7 +1,9 @@
 import React from 'react';
 import type { AnnotationNodeProps, Point2D } from '../../core/annotations/types';
+import { useAnnotationStore } from '../../core/annotations/store';
 import {
   formatDimensionLabel,
+  resolveEffectiveCalibration,
   type ScaleCalibration,
 } from '../../core/annotations/calibration';
 import { SelectionHandles } from './shared/SelectionHandles';
@@ -20,11 +22,13 @@ export const DimensionNode: React.FC<AnnotationNodeProps<'line'>> = ({
   const strokeColor = annotation.data?.borderColor ?? '#dc2626'; // Red engineering caliper default
   const strokeWidth = (typeof annotation.data?.borderWidth === 'number' ? annotation.data.borderWidth : 1.5) * scale;
 
-  const calibration: ScaleCalibration = {
-    scaleRatio: typeof annotation.data?.dimensionScale === 'number' ? annotation.data.dimensionScale : 100, // 1:100 default
-    unit: annotation.data?.dimensionUnit ?? 'mm',
-    precision: typeof annotation.data?.dimensionPrecision === 'number' ? annotation.data.dimensionPrecision : 0,
-  };
+  const pageCalibration = useAnnotationStore(
+    (state) => state.pageCalibrations[annotation.pageNumber],
+  );
+  const calibration: ScaleCalibration = resolveEffectiveCalibration(
+    pageCalibration,
+    annotation.data,
+  );
 
   const labelText = annotation.data?.dimensionText
     ? String(annotation.data.dimensionText)

@@ -149,6 +149,7 @@ export async function createBlankDocument(request: BlankDocumentRequest, replace
         if (!request.grid) cad.toggleGridVisible();
         if (request.grid && request.snap) cad.toggleGridSnap();
         useAnnotationStore.getState().setPageCalibration(1, request.calibration);
+        useSessionStore.getState().setIsBlankCanvas(true);
       }
       useSessionStore.getState().setDirty(true);
     },

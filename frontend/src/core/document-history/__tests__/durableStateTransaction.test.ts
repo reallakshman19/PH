@@ -21,6 +21,8 @@ import {
   registerWorkingRevisionStore,
 } from '@/core/revision-store/registry';
 import { useSessionStore } from '@/core/session/store';
+import { useAnnotationStore } from '@/core/annotations/store';
+import { applyPageScaleCalibration } from '@/core/annotations/scaleController';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { useHistoryStore } from '../store';
 import type {
@@ -125,6 +127,37 @@ describe('commitDurableStateTransaction', () => {
 
     return journal;
   }
+
+  it('queues scale changes against the latest geometry and journals the final calibration', async () => {
+    const journal = await openJournalAwareSession();
+    const at100 = { scaleRatio: 100, unit: 'mm', precision: 0 } as const;
+    const at200 = { ...at100, scaleRatio: 200 };
+    const at400 = { ...at100, scaleRatio: 400 };
+    const annotations = useAnnotationStore.getState();
+    annotations.setPageCalibration(1, at100);
+    annotations.setAnnotations([{
+      id: 'run', type: 'perimeter-takeoff', pageNumber: 1,
+      rect: { x: 0, y: 0, width: 72, height: 4 },
+      data: { points: [0, 0, 72, 0], coordinateSpace: 'page', isPipeRun: true },
+      createdAt: 1, updatedAt: 1,
+    }]);
+    const options = { rescaleGeometry: true, anchorMode: 'origin' } as const;
+
+    await expect(Promise.all([
+      applyPageScaleCalibration(1, at200, 'page', options),
+      applyPageScaleCalibration(1, at400, 'page', options),
+    ])).resolves.toEqual([true, true]);
+    expect(useAnnotationStore.getState().annotations[0].data.points).toEqual([0, 0, 18, 0]);
+    expect(useAnnotationStore.getState().pageCalibrations[1]).toEqual(at400);
+    const undoStack = useHistoryStore.getState().undoStack;
+    expect(undoStack).toHaveLength(2);
+    expect(undoStack[1].before.pageCalibrations?.[1]).toEqual(at200);
+    const manifest = await journal.load('history-state');
+    expect(manifest?.checkpoints.at(-1)?.statePayload).toMatchObject({
+      pageCalibrations: { 1: at400 },
+      annotations: [{ data: { points: [0, 0, 18, 0] } }],
+    });
+  });
 
   it('commits a same-revision state checkpoint and shared history transaction id', async () => {
     const journal =

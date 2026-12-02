@@ -39,7 +39,9 @@ export const DEFAULT_BRANCH_OPTIONS: Required<BranchExtractionOptions> = {
 /**
  * Attempts to parse nominal pipe size from text strings like '4"', '6"-P-101', 'DN150', '8 INCH'.
  */
-export function parsePipeSizeFromText(text?: string): { boreMm: number; wallThickness: number } | null {
+export function parsePipeSizeFromText(
+  text?: string,
+): { boreMm: number; outerDiameterMm: number; wallThickness: number } | null {
   if (!text) return null;
   const upper = text.toUpperCase();
 
@@ -51,7 +53,11 @@ export function parsePipeSizeFromText(text?: string): { boreMm: number; wallThic
       const closest = Object.values(STANDARD_ASME_PIPE_SPECS).reduce((prev, curr) =>
         Math.abs(curr.dnMm - dn) < Math.abs(prev.dnMm - dn) ? curr : prev,
       );
-      return { boreMm: dn, wallThickness: closest.wallThicknessStdMm };
+      return {
+        boreMm: dn,
+        outerDiameterMm: closest.outerDiameterMm,
+        wallThickness: closest.wallThicknessStdMm,
+      };
     }
   }
 
@@ -65,7 +71,11 @@ export function parsePipeSizeFromText(text?: string): { boreMm: number; wallThic
     const escaped = rawSize.replace('.', '\\.');
     const regex = new RegExp(`(?:^|[^0-9.])${escaped}(?:["”]|\\s*-?\\s*(?:INCH|IN))`, 'i');
     if (regex.test(upper) || upper.includes(`"${rawSize}"`) || upper.includes(`${rawSize}"`)) {
-      return { boreMm: spec.dnMm, wallThickness: spec.wallThicknessStdMm };
+      return {
+        boreMm: spec.dnMm,
+        outerDiameterMm: spec.outerDiameterMm,
+        wallThickness: spec.wallThicknessStdMm,
+      };
     }
   }
 
@@ -83,12 +93,28 @@ export function extractPipelineBranches(
   const opts = { ...DEFAULT_BRANCH_OPTIONS, ...options };
   const rows: PipelineBranchRow[] = [];
 
-  // Group coordinate rows by branchName
-  const byBranch = new Map<string, PipelineCoordinateRow[]>();
+  // Group coordinate rows into contiguous runs per branch so disconnected runs with the
+  // same branch tag (e.g. two separate lines temporarily tagged /B1) remain independently editable.
+  const runs: Array<{ branchName: string; coords: PipelineCoordinateRow[] }> = [];
   for (const cr of coordinateRows) {
-    const existing = byBranch.get(cr.branchName) ?? [];
-    existing.push(cr);
-    byBranch.set(cr.branchName, existing);
+    const lastRun = runs[runs.length - 1];
+    const lastCoord = lastRun?.coords[lastRun.coords.length - 1];
+    const sameBranch = lastRun && lastRun.branchName === cr.branchName;
+    const isContiguous =
+      sameBranch &&
+      lastCoord &&
+      !(
+        lastCoord.annotationId &&
+        cr.annotationId &&
+        lastCoord.annotationId !== cr.annotationId &&
+        lastCoord.lengthToNextMm === undefined &&
+        Math.hypot(cr.x - lastCoord.x, cr.y - lastCoord.y, cr.z - lastCoord.z) > 1
+      );
+    if (isContiguous && lastRun) {
+      lastRun.coords.push(cr);
+    } else {
+      runs.push({ branchName: cr.branchName, coords: [cr] });
+    }
   }
 
   const annMap = new Map<string, PdfAnnotation>();
@@ -96,39 +122,80 @@ export function extractPipelineBranches(
     annMap.set(ann.id, ann);
   }
 
-  for (const [branchName, coords] of byBranch.entries()) {
+  for (const { branchName, coords } of runs) {
     if (coords.length === 0) continue;
     const startNode = coords[0].nodeNumber;
+    const annotationId = coords[0].annotationId;
 
-    // Check if the originating annotation has specific properties
-    const firstAnn = annMap.get(coords[0].annotationId);
-    const annBore = typeof firstAnn?.data?.boreMm === 'number' ? firstAnn.data.boreMm : undefined;
-    const annWall = typeof firstAnn?.data?.wallThickness === 'number' ? firstAnn.data.wallThickness : undefined;
-    const annP1 = typeof firstAnn?.data?.p1 === 'number' ? firstAnn.data.p1 : undefined;
-    const annT1 = typeof firstAnn?.data?.t1 === 'number' ? firstAnn.data.t1 : undefined;
-    const annFluid = typeof firstAnn?.data?.fluidDensity === 'number' ? firstAnn.data.fluidDensity : undefined;
+    // Check if originating annotation(s) on this run carry explicit pipe properties
+    const branchAnns = coords
+      .map((c) => annMap.get(c.annotationId))
+      .filter((a): a is PdfAnnotation => Boolean(a));
+    const firstAnn = branchAnns[0];
+    const findNum = (key: 'boreMm' | 'outerDiameterMm' | 'wallThickness' | 'pipingP1' | 't1' | 't2' | 't3' | 'fluidDensity') => {
+      for (const a of branchAnns) {
+        const val = key === 'pipingP1'
+          ? (a.data?.pipingP1 ?? (typeof a.data?.p1 === 'number' ? a.data.p1 : undefined))
+          : a.data?.[key];
+        if (typeof val === 'number' && Number.isFinite(val)) return val;
+      }
+      return undefined;
+    };
+    const findStr = (key: 'pipingClass' | 'materialName') => {
+      for (const a of branchAnns) {
+        const val = a.data?.[key];
+        if (typeof val === 'string' && val.trim().length > 0) return val.trim();
+      }
+      return undefined;
+    };
 
-    // Infer from branchName text or annotation label
+    const annBore = findNum('boreMm');
+    const annOd = findNum('outerDiameterMm');
+    const annWall = findNum('wallThickness');
+    const annP1 = findNum('pipingP1');
+    const annT1 = findNum('t1');
+    const annT2 = findNum('t2');
+    const annT3 = findNum('t3');
+    const annFluid = findNum('fluidDensity');
+    const pipingClass = findStr('pipingClass');
+    const materialName = findStr('materialName');
+
+    // Infer from branchName text or annotation label only when explicit bore wasn't overridden to a different size
     const parsed = parsePipeSizeFromText(branchName) || parsePipeSizeFromText(firstAnn?.data?.text as string);
+    const parsedMatchesExplicitBore =
+      annBore === undefined || (parsed !== null && Math.abs(parsed.boreMm - annBore) < 0.5);
 
     const boreMm = annBore ?? parsed?.boreMm ?? opts.defaultBoreMm;
-    const wallThickness = annWall ?? parsed?.wallThickness ?? opts.defaultWallThickness;
+    const matchedSpec = Object.values(STANDARD_ASME_PIPE_SPECS).find((s) => Math.abs(s.dnMm - boreMm) < 0.5);
+    const outerDiameterMm =
+      annOd ??
+      (parsedMatchesExplicitBore ? parsed?.outerDiameterMm : undefined) ??
+      matchedSpec?.outerDiameterMm;
+    const wallThickness =
+      annWall ??
+      (parsedMatchesExplicitBore ? parsed?.wallThickness : undefined) ??
+      matchedSpec?.wallThicknessStdMm ??
+      opts.defaultWallThickness;
     const p1 = annP1 ?? opts.defaultP1;
     const t1 = annT1 ?? opts.defaultT1;
-    const t2 = opts.defaultT2;
-    const t3 = opts.defaultT3;
+    const t2 = annT2 ?? opts.defaultT2;
+    const t3 = annT3 ?? opts.defaultT3;
     const fluidDensity = annFluid ?? opts.defaultFluidDensity;
 
     rows.push({
       branchName,
       nodeNumber: startNode,
+      ...(annotationId ? { annotationId } : {}),
       boreMm,
+      ...(outerDiameterMm !== undefined ? { outerDiameterMm } : {}),
       wallThickness,
       p1,
       t1,
       t2,
       t3,
       fluidDensity,
+      ...(pipingClass ? { pipingClass } : {}),
+      ...(materialName ? { materialName } : {}),
     });
   }
 

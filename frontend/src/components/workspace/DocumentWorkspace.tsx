@@ -100,6 +100,17 @@ import { CrossProbeNodeBeacon } from '../cad/CrossProbeNodeBeacon';
 import { ContinuousModelingHud } from '../cad/ContinuousModelingHud';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
+import { usePipingModelSync } from '@/core/pipeline-geometry/table-store/usePipingModelSync';
+import {
+  buildBranchAnnotationData,
+  deriveNextBranchTag,
+  deriveNextStartNodeNumber,
+} from '@/core/pipeline-geometry/branchHelpers';
+import {
+  applyPageScaleCalibration,
+  detectDefaultRescaleGeometry,
+} from '@/core/annotations/scaleController';
+import { resolvePageDisplayCalibration } from '@/core/annotations/calibration';
 import { snapToIsometricGrid, snapToOrthogonalGrid } from '@/core/cad-grid/gridMath';
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import type { ScaleCalibration } from '@/core/annotations/types';
@@ -162,8 +173,6 @@ export const DocumentWorkspace: React.FC = () => {
     clearSelection,
     pageCalibrations,
     getPageCalibration,
-    setPageCalibration,
-    setAllPagesCalibration,
   } = useAnnotationStore(useShallow((state) => ({
     annotations: state.annotations,
     setAnnotations: state.setAnnotations,
@@ -178,8 +187,6 @@ export const DocumentWorkspace: React.FC = () => {
     clearSelection: state.clearSelection,
     pageCalibrations: state.pageCalibrations,
     getPageCalibration: state.getPageCalibration,
-    setPageCalibration: state.setPageCalibration,
-    setAllPagesCalibration: state.setAllPagesCalibration,
   })));
   const isMobile = useIsMobile();
 
@@ -356,6 +363,7 @@ export const DocumentWorkspace: React.FC = () => {
       coordinateRows: state.coordinateRows,
     })),
   );
+  usePipingModelSync();
 
   const pipingNavigation = React.useRef<{
     selectionRevision: number;
@@ -384,14 +392,23 @@ export const DocumentWorkspace: React.FC = () => {
     beacon.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'center' });
   }, [markProgrammaticScroll]);
 
-  // Cross-probe: select corresponding piping node when an annotation is selected on 2D sheet
+  // Cross-probe: select first node only when the 2D annotation selection actually changes,
+  // preventing clicks on downstream nodes (e.g. 110..150) from snapping back to 100.
+  const prevCrossProbeAnnIdRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (selectedAnnotationIds.length === 1) {
-      const annId = selectedAnnotationIds[0];
-      const matchingNode = coordinateRows.find((r) => r.annotationId === annId);
-      if (matchingNode && matchingNode.nodeNumber !== selectedNodeNumber) {
-        usePipingTableStore.getState().setSelectedNodeNumber(matchingNode.nodeNumber);
-      }
+    if (selectedAnnotationIds.length !== 1) {
+      prevCrossProbeAnnIdRef.current = null;
+      return;
+    }
+    const annId = selectedAnnotationIds[0];
+    if (prevCrossProbeAnnIdRef.current === annId) {
+      return;
+    }
+    const matchingNode = coordinateRows.find((r) => r.annotationId === annId);
+    if (!matchingNode) return;
+    prevCrossProbeAnnIdRef.current = annId;
+    if (matchingNode.nodeNumber !== selectedNodeNumber) {
+      usePipingTableStore.getState().setSelectedNodeNumber(matchingNode.nodeNumber);
     }
   }, [selectedAnnotationIds, coordinateRows, selectedNodeNumber]);
 
@@ -853,8 +870,11 @@ export const DocumentWorkspace: React.FC = () => {
       } else if (e.key === 'Enter' && verts.length >= 2) {
         e.preventDefault();
         const cal = getPageCalibration(drawingPolyline.pageNumber);
-        const ann = buildPolylineAnnotation(drawingPolyline.pageNumber, verts, cal);
+        const ann = buildPolylineAnnotation(drawingPolyline.pageNumber, verts, cal, annotations);
         addAnnotation(ann);
+        if (usePipingTableStore.getState().activeBranchDraft) {
+          usePipingTableStore.getState().setActiveBranchDraft(null);
+        }
         setDrawingPolyline(null);
         setDrawingLineCurrent(null);
         setActiveSnapResult(null);
@@ -1651,16 +1671,15 @@ export const DocumentWorkspace: React.FC = () => {
           isOpen={showScaleDialog}
           currentPage={viewState.currentPage}
           totalDocumentPages={pdfDoc.numPages}
-          currentCalibration={getPageCalibration(viewState.currentPage)}
+          currentCalibration={resolvePageDisplayCalibration(
+            pageCalibrations[viewState.currentPage],
+            annotations,
+            viewState.currentPage,
+          )}
+          defaultRescaleGeometry={detectDefaultRescaleGeometry(viewState.currentPage)}
           onClose={() => setShowScaleDialog(false)}
-          onApply={(cal, scope) => {
-            if (scope === 'all') {
-              setAllPagesCalibration(cal);
-            } else {
-              setPageCalibration(viewState.currentPage, cal);
-            }
-            setShowScaleDialog(false);
-          }}
+          onApplyWithMode={(cal, scope, opts) =>
+            applyPageScaleCalibration(viewState.currentPage, cal, scope, opts)}
         />
       )}
 
@@ -3140,6 +3159,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
 
         if (event.detail >= 2 && nextVerts.length >= 2) {
           onCreateAnnotation(buildPolylineAnnotation(pageNumber, nextVerts, calibration));
+          if (usePipingTableStore.getState().activeBranchDraft) {
+            usePipingTableStore.getState().setActiveBranchDraft(null);
+          }
           setDrawingPolyline?.(null);
           setDrawingLineCurrent(null);
           resetInteractionState();
@@ -3197,8 +3219,13 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           y2 - rectY
         ];
 
-        const annotation = buildLineAnnotation(tool, pageNumber,
-          { x: rectX, y: rectY, width: rectWidth, height: rectHeight }, points);
+        const annotation = buildLineAnnotation(
+          tool,
+          pageNumber,
+          { x: rectX, y: rectY, width: rectWidth, height: rectHeight },
+          points,
+          calibration,
+        );
 
         onCreateAnnotation(annotation);
         setDrawingLineStart(null);
@@ -4137,7 +4164,13 @@ function setBodyUserSelect(value: string): void {
   }
 }
 
-function buildLineAnnotation(type: 'line' | 'arrow', pageNumber: number, rect: Rect, points: number[]): PdfAnnotation {
+function buildLineAnnotation(
+  type: 'line' | 'arrow',
+  pageNumber: number,
+  rect: Rect,
+  points: number[],
+  calibration?: ScaleCalibration,
+): PdfAnnotation {
   const timestamp = Date.now();
   return {
     id: uuidv4(), type, pageNumber, rect,
@@ -4146,6 +4179,13 @@ function buildLineAnnotation(type: 'line' | 'arrow', pageNumber: number, rect: R
       points,
       coordinateSpace: 'rect-local',
       ...(type === 'arrow' ? { lineEndCap: 'arrow' } : {}),
+      ...(calibration
+        ? {
+            dimensionScale: calibration.scaleRatio,
+            dimensionUnit: calibration.unit,
+            dimensionPrecision: calibration.precision,
+          }
+        : {}),
     },
     createdAt: timestamp, updatedAt: timestamp,
   };
@@ -4155,6 +4195,7 @@ function buildPolylineAnnotation(
   pageNumber: number,
   vertices: Point2D[],
   calibration?: ScaleCalibration,
+  existingAnnotations: PdfAnnotation[] = useAnnotationStore.getState().annotations,
 ): PdfAnnotation {
   const timestamp = Date.now();
   const flatPoints: number[] = [];
@@ -4162,6 +4203,17 @@ function buildPolylineAnnotation(
     flatPoints.push(v.x, v.y);
   }
   const rect = computeRectFromPagePoints(flatPoints, 8);
+  const tableState = usePipingTableStore.getState();
+  const cadState = useCadModelingStore.getState();
+  const branchDraft = tableState.activeBranchDraft;
+  const branchData = branchDraft
+    ? buildBranchAnnotationData(branchDraft, calibration)
+    : {
+        branchName: deriveNextBranchTag(cadState.pipingBranchName, existingAnnotations),
+        startNodeNumber: deriveNextStartNodeNumber(existingAnnotations),
+        elevationZ: cadState.pipingElevationZ,
+        routingMode: cadState.pipingRoutingMode,
+      };
   return {
     id: uuidv4(),
     type: 'perimeter-takeoff',
@@ -4174,6 +4226,7 @@ function buildPolylineAnnotation(
       points: flatPoints,
       coordinateSpace: 'page',
       isPipeRun: true,
+      ...branchData,
       ...(calibration
         ? {
             dimensionScale: calibration.scaleRatio,

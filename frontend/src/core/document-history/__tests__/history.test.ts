@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAnnotationStore } from '../../annotations/store';
+import { applyPageScaleCalibration } from '../../annotations/scaleController';
 import {
   materializePdfCommand,
   type PdfCommand,
@@ -99,6 +100,71 @@ describe('Document History', () => {
     expect(redoTx?.id).toBe('1');
     expect(useHistoryStore.getState().canUndo()).toBe(true);
     expect(useHistoryStore.getState().canRedo()).toBe(false);
+  });
+
+  it('applies, undoes, and redoes scale calibration together with sheet geometry', async () => {
+    useSessionStore.getState().openDocument({
+      documentKey: 'scale-history',
+      fileName: 'scale.pdf',
+      bytes: new Uint8Array([1, 2, 3]),
+      pageCount: 1,
+    });
+    const original = { scaleRatio: 100, unit: 'mm', precision: 0 } as const;
+    const next = { scaleRatio: 200, unit: 'cm', precision: 2 } as const;
+    useAnnotationStore.getState().setPageCalibration(1, original);
+    useAnnotationStore.getState().setAnnotations([{
+      id: 'scale-run',
+      pageNumber: 1,
+      type: 'perimeter-takeoff',
+      rect: { x: 0, y: 0, width: 72, height: 4 },
+      data: { points: [0, 0, 72, 0], coordinateSpace: 'page', isPipeRun: true },
+      createdAt: 1,
+      updatedAt: 1,
+    }]);
+
+    await applyPageScaleCalibration(1, next, 'page', { rescaleGeometry: true, anchorMode: 'origin' });
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(useAnnotationStore.getState().annotations[0].data.points).toEqual([0, 0, 36, 0]);
+    expect(useAnnotationStore.getState().pageCalibrations[1]).toEqual(next);
+
+    await expect(applyUndo()).resolves.toBe(true);
+    expect(useAnnotationStore.getState().annotations[0].data.points).toEqual([0, 0, 72, 0]);
+    expect(useAnnotationStore.getState().pageCalibrations[1]).toEqual(original);
+
+    await expect(applyRedo()).resolves.toBe(true);
+    expect(useAnnotationStore.getState().annotations[0].data.points).toEqual([0, 0, 36, 0]);
+    expect(useAnnotationStore.getState().pageCalibrations[1]).toEqual(next);
+  });
+
+  it('rescales mixed sheet calibrations and preserves fixed native geometry in All Pages mode', async () => {
+    useSessionStore.getState().openDocument({
+      documentKey: 'scale-mixed',
+      fileName: 'mixed.pdf',
+      bytes: new Uint8Array([1, 2, 3]),
+      pageCount: 2,
+    });
+    const original = { scaleRatio: 100, unit: 'mm', precision: 0 } as const;
+    const next = { ...original, scaleRatio: 200 };
+    const run = {
+      id: 'page-1', pageNumber: 1, type: 'perimeter-takeoff' as const,
+      rect: { x: 0, y: 0, width: 72, height: 4 },
+      data: { points: [0, 0, 72, 0], coordinateSpace: 'page' as const, isPipeRun: true },
+      createdAt: 1, updatedAt: 1,
+    };
+    useAnnotationStore.getState().setPageCalibration(1, original);
+    useAnnotationStore.getState().setAnnotations([
+      run,
+      { ...run, id: 'page-2', pageNumber: 2, data: { ...run.data, dimensionScale: 50 } },
+      { ...run, id: 'fixed', pageNumber: 2, type: 'line', data: { ...run.data, nativeLineIntent: 'geometry' } },
+    ]);
+    const endpoints = () => useAnnotationStore.getState().annotations.map((item) => item.data.points?.[2]);
+
+    await expect(applyPageScaleCalibration(1, next, 'all', { rescaleGeometry: true, anchorMode: 'origin' })).resolves.toBe(true);
+    expect(endpoints()).toEqual([36, 18, 72]);
+    expect(useAnnotationStore.getState().pageCalibrations).toEqual({ 1: next, 2: next });
+    await expect(applyUndo()).resolves.toBe(true);
+    expect(endpoints()).toEqual([72, 72, 72]);
+    expect(useAnnotationStore.getState().pageCalibrations).toEqual({ 1: original });
   });
 
   it('applies undo and redo to session and annotation state', async () => {

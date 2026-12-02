@@ -22,6 +22,11 @@ import { AutomateRibbonControls } from '@/components/shell/AutomateRibbonControl
 import type { ActiveTool } from '@/core/editor/types';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { ScaleCalibrationDialog } from '@/components/dialogs/ScaleCalibrationDialog';
+import {
+  applyPageScaleCalibration,
+  detectDefaultRescaleGeometry,
+} from '@/core/annotations/scaleController';
+import { resolvePageDisplayCalibration } from '@/core/annotations/calibration';
 
 // Primitive building blocks
 const CtxLabel: React.FC<{ children: React.ReactNode; first?: boolean }> = ({ children, first }) => {
@@ -165,15 +170,18 @@ const ScaleCalibrationButton: React.FC = () => {
   const [open, setOpen] = React.useState(false);
   const currentPage = useSessionStore((state) => state.viewState.currentPage);
   const totalPages = useSessionStore((state) => state.pageCount || 1);
-  const { getPageCalibration, setPageCalibration, setAllPagesCalibration } = useAnnotationStore(
+  const { annotations, pageCalibrations } = useAnnotationStore(
     useShallow((s) => ({
-      getPageCalibration: s.getPageCalibration,
-      setPageCalibration: s.setPageCalibration,
-      setAllPagesCalibration: s.setAllPagesCalibration,
+      annotations: s.annotations,
+      pageCalibrations: s.pageCalibrations,
     })),
   );
 
-  const currentCal = getPageCalibration(currentPage);
+  const currentCal = resolvePageDisplayCalibration(
+    pageCalibrations[currentPage],
+    annotations,
+    currentPage,
+  );
 
   return (
     <>
@@ -189,14 +197,9 @@ const ScaleCalibrationButton: React.FC = () => {
           currentPage={currentPage}
           totalDocumentPages={totalPages}
           currentCalibration={currentCal}
+          defaultRescaleGeometry={detectDefaultRescaleGeometry(currentPage)}
           onClose={() => setOpen(false)}
-          onApply={(cal, scope) => {
-            if (scope === 'all') {
-              setAllPagesCalibration(cal);
-            } else {
-              setPageCalibration(currentPage, cal);
-            }
-          }}
+          onApplyWithMode={(cal, scope, opts) => applyPageScaleCalibration(currentPage, cal, scope, opts)}
         />
       )}
     </>

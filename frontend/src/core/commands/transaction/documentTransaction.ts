@@ -465,6 +465,7 @@ export async function commitDocumentMutation(
   assertDocumentMutationOwner(owner);
   const annotationSnapshot = {
     annotations: [...annotationState.annotations],
+    pageCalibrations: { ...annotationState.pageCalibrations },
     nativeDeletionTombstones: [...annotationState.nativeDeletionTombstones],
     nativeIntegrity: annotationState.nativeIntegrity,
     hydratedDocumentKey: annotationState.hydratedDocumentKey,
@@ -629,6 +630,7 @@ export async function commitDocumentMutation(
           currentPageId: sessionSnapshot.viewState.currentPageId,
           currentPage: sessionSnapshot.viewState.currentPage,
           annotations: [...annotationSnapshot.annotations],
+          pageCalibrations: annotationSnapshot.pageCalibrations,
           nativeDeletionTombstones: [...annotationSnapshot.nativeDeletionTombstones],
           writer: writerBefore,
           ocr: cloneOcrPageAnchoredState(ocrBefore),
@@ -645,6 +647,7 @@ export async function commitDocumentMutation(
           currentPageId: sessionAfter.viewState.currentPageId,
           currentPage: sessionAfter.viewState.currentPage,
           annotations: [...annotationAfter.annotations],
+          pageCalibrations: { ...annotationAfter.pageCalibrations },
           nativeDeletionTombstones: [...annotationAfter.nativeDeletionTombstones],
           writer: writerAfter,
           ocr: cloneOcrPageAnchoredState(ocrAfter),

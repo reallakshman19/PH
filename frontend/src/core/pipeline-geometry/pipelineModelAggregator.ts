@@ -44,14 +44,15 @@ export const XML_COMPARE_UTILITIES_BASE_URL =
  */
 export function extractFullXmlBuilderModel(
   annotations: PdfAnnotation[],
-  getCalibration: (page: number) => ScaleCalibration = () => DEFAULT_SCALE_CALIBRATION,
+  getCalibration: (page: number) => ScaleCalibration | undefined = () => undefined,
   options?: PipelineCoordinateExportOptions,
 ): FullXmlBuilderModel {
+  const safeCal = (page: number): ScaleCalibration => getCalibration(page) ?? DEFAULT_SCALE_CALIBRATION;
   const coordinateRows = extractPipelineCoordinates(annotations, getCalibration, options);
   const branchRows = extractPipelineBranches(coordinateRows, annotations);
-  const restraintRows = extractPipelineRestraints(annotations, coordinateRows, getCalibration);
-  const weightRows = extractPipelineWeights(annotations, coordinateRows, getCalibration);
-  const dtxrRows = extractPipelineDtxr(annotations, coordinateRows, getCalibration);
+  const restraintRows = extractPipelineRestraints(annotations, coordinateRows, safeCal);
+  const weightRows = extractPipelineWeights(annotations, coordinateRows, safeCal);
+  const dtxrRows = extractPipelineDtxr(annotations, coordinateRows, safeCal);
 
   return {
     coordinateRows,

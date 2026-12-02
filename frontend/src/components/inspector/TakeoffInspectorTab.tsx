@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { useSessionStore } from '@/core/session/store';
@@ -6,6 +6,8 @@ import { usePdfStore } from '@/core/session/pdfStore';
 import { useEditorStore } from '@/core/editor/store';
 import { useCalloutStore } from '@/core/callout/store';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
+import { usePipingModelSync } from '@/core/pipeline-geometry/table-store/usePipingModelSync';
+import { getPageViewportHeight } from '@/core/pages/pageGraph';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
 import { portPdfPageVectorsToAnnotations, type VectorPortTargetMode } from '@/adapters/pdf-renderer/pdfVectorToCanvasService';
 import { PipingTableGrid } from './PipingTableGrid';
@@ -13,7 +15,18 @@ import {
   computeTakeoffSummary,
   generateTakeoffCsv,
 } from '@/core/annotations/takeoffExport';
-import { DEFAULT_SCALE_CALIBRATION } from '@/core/annotations/calibration';
+import { resolvePageDisplayCalibration } from '@/core/annotations/calibration';
+import {
+  applyPageScaleCalibration,
+  detectDefaultRescaleGeometry,
+} from '@/core/annotations/scaleController';
+import {
+  buildBranchAnnotationData,
+  deriveNextBranchTag,
+  deriveNextStartNodeNumber,
+} from '@/core/pipeline-geometry/branchHelpers';
+import { STANDARD_ASME_PIPE_SPECS, type PipelineRoutingMode } from '@/core/pipeline-geometry/types';
+import type { BranchDraftSpec, TableKind } from '@/core/pipeline-geometry/table-store/types';
 import {
   serializeXmlBuilderTablesToTsv,
   createXmlBuilderLaunchUrl,
@@ -37,13 +50,17 @@ import {
   Wand2,
 } from 'lucide-react';
 import { ScaleCalibrationDialog } from '@/components/dialogs/ScaleCalibrationDialog';
-import type { PipelineRoutingMode } from '@/core/pipeline-geometry/types';
-import type { TableKind } from '@/core/pipeline-geometry/table-store/types';
 
 export const TakeoffInspectorTab: React.FC = () => {
-  const [scope, setScope] = useState<'all' | 'page'>('page');
+  usePipingModelSync();
   const [showCalibrationDialog, setShowCalibrationDialog] = useState(false);
-  const activeTableTab = usePipingTableStore((state) => state.activeTableTab);
+  const [showAddBranchForm, setShowAddBranchForm] = useState(false);
+  const [newBranchTag, setNewBranchTag] = useState('/CUSTOM-4"-PIPE/B2');
+  const [newBranchBoreMm, setNewBranchBoreMm] = useState(100);
+  const [newBranchWallMm, setNewBranchWallMm] = useState(6.02);
+  const [newBranchP1, setNewBranchP1] = useState(16);
+  const [newBranchT1, setNewBranchT1] = useState(150);
+  const [newBranchFluidDensity, setNewBranchFluidDensity] = useState(1000);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [startNode] = useState(100);
   const {
@@ -104,43 +121,81 @@ export const TakeoffInspectorTab: React.FC = () => {
   const [portBusy, setPortBusy] = useState(false);
   const pdfDoc = usePdfStore((state) => state.pdfDoc);
   const pageGraph = useSessionStore((state) => state.pageGraph);
-  const { selectedNode, setSelectedNode } = usePipingTableStore(
+  const {
+    scope,
+    setScope,
+    invertYAxis,
+    setInvertYAxis,
+    activeTableTab,
+    selectedNode,
+    setSelectedNode,
+    coordinateRows,
+    branchRows,
+    restraintRows,
+    weightRows,
+    dtxrRows,
+    syncFromAnnotations,
+    computeAnnotationPatches,
+    clearDirtyCells,
+    setActiveBranchDraft,
+    getFullModel,
+  } = usePipingTableStore(
     useShallow((state) => ({
+      scope: state.scope,
+      setScope: state.setScope,
+      invertYAxis: state.invertYAxis,
+      setInvertYAxis: state.setInvertYAxis,
+      activeTableTab: state.activeTableTab,
       selectedNode: state.selectedNodeNumber,
       setSelectedNode: state.setSelectedNodeNumber,
+      coordinateRows: state.coordinateRows,
+      branchRows: state.branchRows,
+      restraintRows: state.restraintRows,
+      weightRows: state.weightRows,
+      dtxrRows: state.dtxrRows,
+      syncFromAnnotations: state.syncFromAnnotations,
+      computeAnnotationPatches: state.computeAnnotationPatches,
+      clearDirtyCells: state.clearDirtyCells,
+      setActiveBranchDraft: state.setActiveBranchDraft,
+      getFullModel: state.getFullModel,
     })),
   );
   const currentPage = useSessionStore((state) => state.viewState.currentPage);
   const totalPages = useSessionStore((state) => state.pageCount || 1);
 
   const setActiveTool = useEditorStore((state) => state.setActiveTool);
+  const setActiveMode = useEditorStore((state) => state.setActiveMode);
   const setCalloutActiveTool = useCalloutStore((state) => state.setActiveTool);
 
   const {
     annotations,
+    selectedAnnotationIds,
     pageCalibrations,
-    setPageCalibration,
-    setAllPagesCalibration,
     addAnnotation,
     addManyAnnotations,
     updateAnnotation,
+    updateManyAnnotations,
   } = useAnnotationStore(
     useShallow((state) => ({
       annotations: state.annotations,
+      selectedAnnotationIds: state.selectedAnnotationIds,
       pageCalibrations: state.pageCalibrations,
-      setPageCalibration: state.setPageCalibration,
-      setAllPagesCalibration: state.setAllPagesCalibration,
       addAnnotation: state.addAnnotation,
       addManyAnnotations: state.addManyAnnotations,
       updateAnnotation: state.updateAnnotation,
+      updateManyAnnotations: state.updateManyAnnotations,
     })),
   );
 
   const getPageCalibration = useCallback(
-    (page: number) => pageCalibrations[page] ?? DEFAULT_SCALE_CALIBRATION,
+    (page: number) => pageCalibrations[page],
     [pageCalibrations],
   );
-  const currentCalibration = getPageCalibration(currentPage);
+  const currentCalibration = resolvePageDisplayCalibration(
+    pageCalibrations[currentPage],
+    annotations,
+    currentPage,
+  );
 
   const filteredAnnotations = useMemo(() => {
     if (scope === 'page') {
@@ -153,65 +208,93 @@ export const TakeoffInspectorTab: React.FC = () => {
     return computeTakeoffSummary(filteredAnnotations, getPageCalibration);
   }, [filteredAnnotations, getPageCalibration]);
 
-  const {
-    coordinateRows,
-    branchRows,
-    restraintRows,
-    weightRows,
-    dtxrRows,
-    syncFromAnnotations,
-    computeAnnotationPatches,
-    clearDirtyCells,
-    getFullModel,
-  } = usePipingTableStore();
-
-  useEffect(() => {
-    syncFromAnnotations(
-      filteredAnnotations,
-      getPageCalibration,
-      {
-        branchName,
-        startNodeNumber: startNode,
-        defaultElevationZ: elevationZ,
-        routingMode,
-      },
-      currentPage,
-    );
-  }, [
-    filteredAnnotations,
-    getPageCalibration,
-    branchName,
-    startNode,
-    elevationZ,
-    routingMode,
-    currentPage,
-    syncFromAnnotations,
-  ]);
-
   const fullModel = getFullModel();
   void [coordinateRows, branchRows, restraintRows, weightRows, dtxrRows];
 
-  const handleApplyTableToSheet = () => {
-    const patches = computeAnnotationPatches(annotations, getPageCalibration);
-    patches.forEach(({ id, patch }) => {
-      updateAnnotation(id, patch);
-    });
-    clearDirtyCells();
+  const handleApplyTableToSheet = async () => {
+    const { dirtyCells } = usePipingTableStore.getState();
+    const { annotations, pageCalibrations } = useAnnotationStore.getState();
+    const patches = computeAnnotationPatches(annotations, (page) => pageCalibrations[page]);
+    if (patches.length === 0) return;
+    const saved = await updateManyAnnotations(patches.map(({ id, patch }) => ({ id, data: patch })));
+    const table = usePipingTableStore.getState();
+    if (saved && table.dirtyCells === dirtyCells) {
+      clearDirtyCells();
+      const committed = useAnnotationStore.getState();
+      table.syncFromAnnotations(
+        committed.annotations,
+        (page) => committed.pageCalibrations[page],
+        table.lastSyncOptions,
+        useSessionStore.getState().viewState.currentPage,
+      );
+    }
   };
 
   const handleResetFromSheet = () => {
     clearDirtyCells();
     syncFromAnnotations(
-      filteredAnnotations,
+      annotations,
       getPageCalibration,
       {
         branchName,
         startNodeNumber: startNode,
         defaultElevationZ: elevationZ,
         routingMode,
+        invertYAxis,
+        getPageHeightPt: (page) => getPageViewportHeight(pageGraph, page),
       },
       currentPage,
     );
+  };
+
+  const openAddBranchDrawer = () => {
+    setNewBranchTag(deriveNextBranchTag(branchName, annotations));
+    setShowAddBranchForm(true);
+  };
+
+  const buildDraftFromForm = (): BranchDraftSpec => ({
+    branchName: newBranchTag.trim() || deriveNextBranchTag(branchName, annotations),
+    elevationZ,
+    routingMode,
+    startNodeNumber: deriveNextStartNodeNumber(annotations),
+    boreMm: newBranchBoreMm,
+    wallThickness: newBranchWallMm,
+    p1: newBranchP1,
+    t1: newBranchT1,
+    fluidDensity: newBranchFluidDensity,
+  });
+
+  const activatePipeDrawing = () => {
+    cancelVectorRoiCapture();
+    setCalloutActiveTool('select');
+    setActiveMode('draw');
+    setActiveTool('perimeter-takeoff');
+  };
+
+  const handleDrawNewBranchRun = () => {
+    const draft = buildDraftFromForm();
+    setActiveBranchDraft(draft);
+    setBranchName(draft.branchName);
+    activatePipeDrawing();
+    setShowAddBranchForm(false);
+  };
+
+  const handleAssignBranchToSelected = () => {
+    if (selectedAnnotationIds.length === 0) return;
+    const draft = buildDraftFromForm();
+    const patchData = buildBranchAnnotationData(draft, currentCalibration);
+    for (const id of selectedAnnotationIds) {
+      const target = annotations.find((a) => a.id === id);
+      if (!target) continue;
+      updateAnnotation(id, {
+        data: {
+          ...target.data,
+          ...patchData,
+          isPipeRun: true,
+        },
+      });
+    }
+    setShowAddBranchForm(false);
   };
 
   const tsvTables = useMemo(() => {
@@ -704,11 +787,7 @@ export const TakeoffInspectorTab: React.FC = () => {
                     type="button"
                     variant="secondary"
                     data-testid="raster-fallback-trace-btn"
-                    onClick={() => {
-                      cancelVectorRoiCapture();
-                      setCalloutActiveTool('select');
-                      setActiveTool('perimeter-takeoff');
-                    }}
+                    onClick={activatePipeDrawing}
                     className="flex-1 flex items-center justify-center gap-1 text-[10px] py-0.5"
                   >
                     <Waypoints className="w-3 h-3" />
@@ -865,12 +944,151 @@ export const TakeoffInspectorTab: React.FC = () => {
           </div>
         </div>
 
+        {/* CAD North-Up Coordinate Convention & Add Branch Trigger */}
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              data-testid="toggle-invert-y-axis"
+              checked={invertYAxis}
+              onChange={(e) => setInvertYAxis(e.target.checked)}
+              className="rounded border-slate-300 text-purple-600 focus:ring-purple-500"
+            />
+            <span>CAD North-Up (+Y Up)</span>
+          </label>
+          <button
+            type="button"
+            data-testid="takeoff-add-branch-btn"
+            onClick={openAddBranchDrawer}
+            className="px-2 py-0.5 rounded font-medium bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100"
+          >
+            + Add Branch
+          </button>
+        </div>
+
+        {showAddBranchForm && (
+          <div
+            data-testid="takeoff-add-branch-form"
+            className="p-2.5 rounded-md border border-purple-200 dark:border-purple-800 bg-purple-50/50 dark:bg-purple-950/20 space-y-2 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-purple-800 dark:text-purple-200">New Piping Branch</span>
+              <button
+                type="button"
+                onClick={() => setShowAddBranchForm(false)}
+                className="text-[10px] text-slate-500 hover:text-slate-800"
+              >
+                Close
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="col-span-2">
+                <label className="block text-[10px] font-semibold text-slate-500 uppercase">Branch Tag</label>
+                <input
+                  type="text"
+                  aria-label="New Branch Tag"
+                  value={newBranchTag}
+                  onChange={(e) => setNewBranchTag(e.target.value)}
+                  className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-500 uppercase">NPS Size</label>
+                <select
+                  aria-label="New Branch NPS Size"
+                  value={newBranchBoreMm}
+                  onChange={(e) => {
+                    const bore = Number(e.target.value);
+                    setNewBranchBoreMm(bore);
+                    const spec = Object.values(STANDARD_ASME_PIPE_SPECS).find((s) => s.dnMm === bore);
+                    if (spec) setNewBranchWallMm(spec.wallThicknessStdMm);
+                  }}
+                  className="w-full px-1.5 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                >
+                  {Object.values(STANDARD_ASME_PIPE_SPECS).map((spec) => (
+                    <option key={spec.nps} value={spec.dnMm}>
+                      {spec.nps} ({spec.dnMm} mm)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-500 uppercase">Wall (mm)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  aria-label="New Branch Wall Thickness"
+                  value={newBranchWallMm}
+                  onChange={(e) => setNewBranchWallMm(Number(e.target.value))}
+                  className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-500 uppercase">P1 (bar)</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  aria-label="New Branch P1"
+                  value={newBranchP1}
+                  onChange={(e) => setNewBranchP1(Number(e.target.value))}
+                  className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-500 uppercase">T1 (°C)</label>
+                <input
+                  type="number"
+                  aria-label="New Branch T1"
+                  value={newBranchT1}
+                  onChange={(e) => setNewBranchT1(Number(e.target.value))}
+                  className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-[10px] font-semibold text-slate-500 uppercase">Fluid Density (kg/m³)</label>
+                <input
+                  type="number"
+                  step="10"
+                  aria-label="New Branch Fluid Density"
+                  value={newBranchFluidDensity}
+                  onChange={(e) => setNewBranchFluidDensity(Number(e.target.value))}
+                  className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                />
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                data-testid="confirm-draw-new-branch-btn"
+                onClick={handleDrawNewBranchRun}
+                className="flex-1 text-[11px]"
+              >
+                Draw New Run
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                data-testid="assign-branch-selected-btn"
+                disabled={selectedAnnotationIds.length === 0}
+                onClick={handleAssignBranchToSelected}
+                className="flex-1 text-[11px]"
+              >
+                Assign to Selected
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* Bidirectional 5-Table Round-Trip Grid */}
         <PipingTableGrid
           onApplyToSheet={handleApplyTableToSheet}
           onResetFromSheet={handleResetFromSheet}
           selectedNode={selectedNode}
           onSelectNode={setSelectedNode}
+          onAddBranchClick={openAddBranchDrawer}
         />
 
         {/* 1-Click Action Buttons */}
@@ -917,14 +1135,10 @@ export const TakeoffInspectorTab: React.FC = () => {
           currentPage={currentPage}
           totalDocumentPages={totalPages}
           currentCalibration={currentCalibration}
+          defaultRescaleGeometry={detectDefaultRescaleGeometry(currentPage)}
           onClose={() => setShowCalibrationDialog(false)}
-          onApply={(cal, applyScope) => {
-            if (applyScope === 'all') {
-              setAllPagesCalibration(cal);
-            } else {
-              setPageCalibration(currentPage, cal);
-            }
-          }}
+          onApplyWithMode={(cal, applyScope, opts) =>
+            applyPageScaleCalibration(currentPage, cal, applyScope, opts)}
         />
       )}
     </div>

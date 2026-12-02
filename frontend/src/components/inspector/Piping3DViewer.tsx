@@ -259,17 +259,36 @@ export const Piping3DViewer: React.FC<Piping3DViewerProps> = ({
       lengthMm?: number;
     }> = [];
 
+    const branchesWithLength = new Set<string>();
+    for (const p of projectedNodes) {
+      if (typeof p.node.lengthToNextMm === 'number') {
+        branchesWithLength.add(p.node.branchName);
+      }
+    }
+
     for (let i = 0; i < projectedNodes.length - 1; i++) {
       const n1 = projectedNodes[i];
       const n2 = projectedNodes[i + 1];
-      if (n1.node.branchName === n2.node.branchName) {
-        segs.push({
-          p1: n1,
-          p2: n2,
-          branchName: n1.node.branchName,
-          lengthMm: n1.node.lengthToNextMm,
-        });
+      if (n1.node.branchName !== n2.node.branchName) continue;
+      if (
+        n1.node.annotationId &&
+        n2.node.annotationId &&
+        n1.node.annotationId !== n2.node.annotationId
+      ) {
+        continue;
       }
+      if (
+        branchesWithLength.has(n1.node.branchName) &&
+        typeof n1.node.lengthToNextMm !== 'number'
+      ) {
+        continue;
+      }
+      segs.push({
+        p1: n1,
+        p2: n2,
+        branchName: n1.node.branchName,
+        lengthMm: n1.node.lengthToNextMm,
+      });
     }
     return segs;
   }, [projectedNodes]);

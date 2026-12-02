@@ -25,13 +25,33 @@ import type {
 
 export type TableKind = 'coordinates' | 'branches' | 'restraints' | 'weights' | 'dtxr';
 
+export interface BranchDraftSpec {
+  branchName: string;
+  boreMm: number;
+  outerDiameterMm?: number;
+  wallThickness: number;
+  p1: number;
+  t1: number;
+  t2?: number;
+  t3?: number;
+  fluidDensity?: number;
+  elevationZ?: number;
+  startNodeNumber?: number;
+  routingMode?: PipelineRoutingMode;
+  pipingClass?: string;
+  materialName?: string;
+}
+
 export interface PipingTableState {
   // Tab & View Mode
   activeTableTab: TableKind;
   scope: 'page' | 'all';
   routingMode: PipelineRoutingMode;
+  invertYAxis: boolean;
   branchName: string;
   defaultElevationZ: number;
+  activeBranchDraft: BranchDraftSpec | null;
+  lastSyncOptions: PipelineCoordinateExportOptions;
 
   // 5 Data Tables
   coordinateRows: PipelineCoordinateRow[];
@@ -42,6 +62,7 @@ export interface PipingTableState {
 
   // Dirty cell tracking: key is `${tableKind}:${nodeNumber}:${field}`
   dirtyCells: Record<string, boolean>;
+  offPageEdits: (FullXmlBuilderModel & { dirtyCells: Record<string, boolean> }) | null;
 
   // Selection & Telemetry
   selectedNodeNumber: number | null;
@@ -55,8 +76,10 @@ export interface PipingTableActions {
   setActiveTableTab: (tab: TableKind) => void;
   setScope: (scope: 'page' | 'all') => void;
   setRoutingMode: (mode: PipelineRoutingMode) => void;
+  setInvertYAxis: (invert: boolean) => void;
   setBranchName: (name: string) => void;
   setDefaultElevationZ: (z: number) => void;
+  setActiveBranchDraft: (draft: BranchDraftSpec | null) => void;
 
   setSelectedNodeNumber: (nodeNumber: number | null) => void;
   setSelectedRowIndex: (index: number | null) => void;
@@ -74,7 +97,7 @@ export interface PipingTableActions {
   // Forward Sync: Annotations -> Table Store
   syncFromAnnotations: (
     annotations: PdfAnnotation[],
-    getCalibration: (page: number) => ScaleCalibration,
+    getCalibration: (page: number) => ScaleCalibration | undefined,
     options?: Partial<PipelineCoordinateExportOptions>,
     currentPage?: number,
   ) => void;
@@ -82,7 +105,7 @@ export interface PipingTableActions {
   // Reverse Sync calculation: Generates annotation patches for modified cells
   computeAnnotationPatches: (
     annotations: PdfAnnotation[],
-    getCalibration: (page: number) => ScaleCalibration,
+    getCalibration: (page: number) => ScaleCalibration | undefined,
   ) => Array<{ id: string; patch: Partial<PdfAnnotation> }>;
 
   // TSV Export & Paste Import
