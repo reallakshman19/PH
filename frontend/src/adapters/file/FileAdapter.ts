@@ -268,6 +268,9 @@ export class FileAdapter {
         resolve(selectedFiles.map((file) => ({ file })));
       };
 
+      // Closing the picker without selecting a file must release the pending
+      // request as well as a successful selection.
+      input.oncancel = () => resolve([]);
       input.onerror = () => reject(new Error('Unable to open file input'));
       input.click();
     });

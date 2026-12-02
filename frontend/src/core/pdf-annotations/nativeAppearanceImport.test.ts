@@ -3,7 +3,7 @@ import { degrees, PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
 
-async function fixture(rotation: 0 | 90 = 0, authoredInPdfHub = false) {
+async function fixture(rotation: 0 | 90 = 0, authoredInPdfHub = false, sourceTurn?: number) {
   const doc = await PDFDocument.create();
   const page = doc.addPage([300, 400]);
   if (rotation) page.setRotation(degrees(rotation));
@@ -25,6 +25,7 @@ async function fixture(rotation: 0 | 90 = 0, authoredInPdfHub = false) {
     RC: PDFString.of('<body><p>Engineering callout</p></body>'),
     DA: PDFString.of('/Helv 12 Tf 0 g'),
     AP: { N: ap },
+    ...(sourceTurn === undefined ? {} : { Rotate: sourceTurn }),
     ...(authoredInPdfHub ? { PDFHubType: PDFString.of('callout') } : {}),
   }));
   const line = doc.context.register(doc.context.obj({
@@ -65,6 +66,16 @@ describe('imported native annotation /AP preview metadata', () => {
     expect(callout.data.nativeAppearanceRect?.width).toBe(40);
     expect(callout.data.nativeAppearanceRect?.height).toBe(150);
     expect(callout.data.nativeAppearanceBodyRect).toEqual(callout.rect);
+  });
+
+  it('keeps external /Rotate separate from edits and app-created rotation metadata', async () => {
+    const external = (await readNativePdfAnnotations(await fixture(90, false, 90))).annotations[0];
+    const managed = (await readNativePdfAnnotations(await fixture(90, true, 90))).annotations[0];
+    expect(external.data.nativeAppearancePageRotation).toBe(90);
+    expect(external.data.nativeAppearanceRotation).toBe(90);
+    expect(external.data.rotation ?? 0).toBe(0);
+    expect(external.data.nativeEditProvenance).toBeUndefined();
+    expect(managed.data.nativeAppearanceRotation).toBeUndefined();
   });
 
   it('preserves imported AP preview provenance after editable Save/reopen', async () => {

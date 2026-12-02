@@ -29,6 +29,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
   editingValue,
   nativeAppearanceUrl,
   nativeAppearanceState,
+  pageRotation = 0,
   onSelect,
   onTransformStart,
   onDoubleClick,
@@ -52,6 +53,9 @@ export const NativeAppearanceNode: React.FC<Props> = ({
   // Callout visual edits invalidate the source preview, so an unedited callout
   // must always render its /AP at its actual page scale.
   const isNativeCallout = annotation.type === 'callout';
+  const editorRotation = (annotation.data.rotation ?? 0)
+    + (isNativeCallout && annotation.data.nativeAppearanceRotation !== undefined
+      ? pageRotation - annotation.data.nativeAppearanceRotation : 0);
   const widthRatio = isNativeCallout ? 1
     : validSource ? rect.width / (originalBody.width * scale) : 1;
   const heightRatio = isNativeCallout ? 1
@@ -286,7 +290,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
             }}
             bounds={{ width: rect.width, height: rect.height, y: rect.y }}
             scale={scale}
-            rotation={annotation.data?.rotation ?? 0}
+            rotation={editorRotation}
             onCommit={(val, stylePatch) => (stylePatch !== undefined ? onCommitEdit?.(val, stylePatch) : onCommitEdit?.(val))}
             onCancel={() => onCommitEdit?.(editingValue ?? '')}
           />
