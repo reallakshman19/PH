@@ -1,3 +1,4 @@
+import { captureSchematicPages, schematicNeedsOriginalRevision } from '@/core/schematic/schematicProjectStore';
 import { captureCadProjectEdits, cadProjectEditsNeedSourceRevision } from '@/core/cad-modeling/cadProjectEditsStore';
 import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEditor';
 import { WriterDocxOrderDialog } from './WriterDocxOrderDialog';
@@ -302,11 +303,14 @@ export const WriterV2ToolbarControls: React.FC = () => {
 
       const cadPathEdits = captureCadProjectEdits(sourceBytes);
       const cadEditsOmitted = cadProjectEditsNeedSourceRevision(sourceBytes);
+      const schematicPages = captureSchematicPages(sourceBytes);
+      const schematicOmitted = schematicNeedsOriginalRevision(sourceBytes);
       const bytes = await exportCurrentWriterProject({
         originalPdfBytes: sourceBytes,
         documentFingerprint: fingerprint ?? documentKey ?? documentMeta?.documentFingerprint,
         ocrProject,
         ...(cadPathEdits?.length ? { cadPathEdits } : {}),
+        ...(schematicPages?.length ? { schematicPages } : {}),
         // The project-ZIP worker path is not yet certified in static browser
         // builds. Use the deterministic main-thread exporter for editable
         // recovery until worker correctness and timeout fallback are proven.
@@ -319,16 +323,16 @@ export const WriterV2ToolbarControls: React.FC = () => {
         'application/zip',
       );
 
-      if (cadEditsOmitted) useToastStore.getState().addToast({
+      const omitted = [cadEditsOmitted ? 'CAD path edits' : '', schematicOmitted ? 'schematic review' : ''].filter(Boolean).join(' and ');
+      if (omitted) useToastStore.getState().addToast({
         type: 'info', title: 'Project saved with warning',
-        message: 'CAD edits were not included because the PDF revision changed. The old edits were not applied to the changed drawing.',
+        message: `${omitted} not included because the PDF revision changed. The old data was not applied to the changed drawing.`,
         duration: 12000,
       });
-      completeSaveOperation(cadEditsOmitted
-        ? 'Editable PDF Hub project exported with warning: CAD edits belong to an earlier PDF revision and were not included.'
-        : cadPathEdits?.length
-          ? 'Editable PDF Hub project exported with CAD path edits.'
-          : 'Editable PDF Hub project exported.');
+      const included = [cadPathEdits?.length ? 'CAD path edits' : '', schematicPages?.length ? 'schematic review' : ''].filter(Boolean).join(' and ');
+      completeSaveOperation(omitted
+        ? `Editable PDF Hub project exported with warning: not included from an earlier PDF revision: ${omitted}.`
+        : included ? `Editable PDF Hub project exported with ${included}.` : 'Editable PDF Hub project exported.');
     } catch (error) {
       failSaveOperation(error instanceof Error ? error.message : String(error));
     }

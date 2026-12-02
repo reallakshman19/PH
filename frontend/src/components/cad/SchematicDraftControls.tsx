@@ -18,7 +18,7 @@ export function SchematicDraftControls({ draft }: { draft: ReturnType<typeof use
           <option value="valve">Valve</option><option value="instrument">Instrument</option><option value="off-page">Off-page connector</option>
         </select>
         <input className="rounded border px-1 py-0.5" aria-label="Schematic symbol label" placeholder="Symbol label" maxLength={80} value={draft.label} onChange={e => draft.setLabel(e.target.value)} />
-        <button className={btn} type="button" onClick={draft.placeNode}>Place symbol</button>
+        <button className={btn} type="button" onClick={draft.placeNode} disabled={Boolean(draft.blocked)}>Place symbol</button>
         <button className={btn} type="button" onClick={draft.undo} disabled={!draft.canUndo}>Undo schematic action</button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -31,11 +31,13 @@ export function SchematicDraftControls({ draft }: { draft: ReturnType<typeof use
         <select aria-label="Second schematic symbol" value={draft.to} onChange={e => {draft.cancel(); draft.setTo(e.target.value);}}>
           <option value="">Second symbol</option>{draft.graph.nodes.map(n => <option key={n.id} value={n.id}>{n.label} ({n.kind})</option>)}
         </select>
-        <button className={btn} type="button" disabled={!draft.hasEndpoints} onClick={draft.startTrace}>Trace bends</button>
-        <button className={btn} type="button" disabled={!draft.hasEndpoints} onClick={draft.commitLink}>Confirm link</button>
+        <button className={btn} type="button" disabled={!draft.hasEndpoints || Boolean(draft.blocked)} onClick={draft.startTrace}>Trace bends</button>
+        <button className={btn} type="button" disabled={!draft.hasEndpoints || Boolean(draft.blocked)} onClick={draft.commitLink}>Confirm link</button>
         {draft.tool !== 'idle' && <button className={btn} type="button" onClick={draft.cancel}>Cancel action</button>}
       </div>
       {draft.tool !== 'idle' && <div role="status">{draft.tool === 'node' ? 'Click the symbol location on the PDF.' : `Click each bend, then Confirm link. ${draft.waypoints} waypoints.`}</div>}
+      {draft.blocked && <div role="alert">{draft.blocked}</div>}
+      {draft.outside > 0 && <div>{draft.outside} schematic objects are outside this region. Open the full page to review them.</div>}
       {draft.error && <div role="alert">{draft.error}</div>}
       <div data-testid="schematic-summary">{quantity(draft.graph.nodes.length, 'symbol')} · {quantity(processLinks, 'process link')} ({quantity(draft.groups.process, 'group')}) · {quantity(signalLinks, 'signal link')} ({quantity(draft.groups.signal, 'group')}) · {quantity(offPage, 'unresolved off-page connector')}</div>
       <details>
@@ -45,7 +47,7 @@ export function SchematicDraftControls({ draft }: { draft: ReturnType<typeof use
           {draft.graph.links.map(l => <li key={l.id}>{l.kind === 'process' ? 'Process' : 'Signal'}: {names.get(l.from)} ↔ {names.get(l.to)} ({quantity(l.waypoints.length, 'waypoint')})</li>)}
         </ul>
       </details>
-      <div>Session preview only. Not included in Save Project.</div>
+      <div>Use Write → Save Project to keep this schematic review. No PDF annotations are written.</div>
     </div>
   );
 }

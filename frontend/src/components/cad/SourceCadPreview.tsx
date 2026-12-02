@@ -41,7 +41,7 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const { region } = scene;
-  const schematic = useSchematicDraft(region);
+  const schematic = useSchematicDraft(preview);
   const fit = Math.max(.01, Math.min(bounds.width / region.width, bounds.height / region.height));
   const scale = fit * zoom;
   const raster = useMemo(() => {

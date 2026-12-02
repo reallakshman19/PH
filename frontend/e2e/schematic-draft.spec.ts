@@ -61,3 +61,64 @@ test('explicit schematic markings separate crossing process and signal lines',as
   await page.getByRole('button',{name:'Return to 2D'}).click();
   await expect(page.locator('[data-annotation-type="line"]')).toHaveCount(0);
 });
+
+test('Save Project restores reviewed schematic links in an independent browser context', async ({page,browser})=>{
+  const {readFile} = await import('node:fs/promises');
+  const {createHash} = await import('node:crypto');
+  const {default:JSZip} = await import('jszip');
+  const {controls,canvas} = await createPage(page);
+  async function at(x:number,y:number) {
+    const box = await canvas.boundingBox();
+    if(!box) throw new Error('Missing source canvas');
+    const s = Math.min(box.width/500,box.height/400);
+    await canvas.click({position:{x:x*s,y:y*s}});
+  }
+  for (const [kind,label,x,y] of [['off-page','Inlet',60,200],['valve','V-1',440,200]] as const) {
+    await controls.getByRole('combobox',{name:'Schematic symbol type'}).selectOption(kind);
+    await controls.getByRole('textbox',{name:'Schematic symbol label'}).fill(label);
+    await controls.getByRole('button',{name:'Place symbol'}).click();
+    await at(x,y);
+  }
+  await controls.getByRole('combobox',{name:'First schematic symbol'}).selectOption({label:'Inlet (off-page)'});
+  await controls.getByRole('combobox',{name:'Second schematic symbol'}).selectOption({label:'V-1 (valve)'});
+  await controls.getByRole('button',{name:'Confirm link'}).click();
+  const expected = '2 symbols · 1 process link (1 group) · 0 signal links (0 groups) · 1 unresolved off-page connector';
+  await expect(controls.getByTestId('schematic-summary')).toHaveText(expected);
+  await page.getByRole('button',{name:'Return to 2D'}).click();
+  await page.getByRole('tab',{name:'Write'}).click();
+  const [download] = await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
+  const archive = await readFile(await download.path());
+  const zip = await JSZip.loadAsync(archive);
+  const manifest = JSON.parse(await zip.file('manifest.json')!.async('text'));
+  const pdfBytes = await zip.file('original.pdf')!.async('uint8array');
+  const original = await PDFDocument.load(pdfBytes);
+  expect(original.getPage(0).node.Annots()?.size() ?? 0).toBe(0);
+  expect(manifest.schematicProject).toMatchObject({version:1,
+    sourcePdfSha256:'sha256:'+createHash('sha256').update(pdfBytes).digest('hex'),
+    pages:[{pageNumber:1,pageWidth:500,pageHeight:400,graph:{
+      nodes:[{kind:'off-page',label:'Inlet'},{kind:'valve',label:'V-1'}],
+      links:[{kind:'process',waypoints:[]}],
+    }}],
+  });
+  const fresh = await browser.newContext({viewport:page.viewportSize() ?? undefined});
+  try {
+    const restored = await fresh.newPage();
+    await stubNativeFilePickers(restored);
+    await restored.goto(new URL('/Pdf-Hub/',page.url()).href);
+    await restored.getByRole('tab',{name:'Write'}).click();
+    await restored.getByLabel('Import editable Writer project or PDF').setInputFiles({
+      name:'schematic-review.pdfhub.zip',mimeType:'application/zip',buffer:archive,
+    });
+    await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
+    const inspector=restored.getByTestId('pdf-vector-port-panel');
+    if (!(await inspector.isVisible())) await restored.getByTitle('Takeoff',{exact:true}).click();
+    await inspector.getByRole('button',{name:'CAD Shapes',exact:true}).click();
+    await inspector.getByTestId('port-page-vectors-btn').click();
+    const reopened=restored.getByTestId('source-cad-preview');
+    await reopened.getByRole('button',{name:'Schematic',exact:true}).click();
+    await expect(reopened.getByTestId('schematic-summary')).toHaveText(expected);
+    await reopened.getByText('Review logical links').click();
+    await expect(reopened.getByTestId('schematic-link-list')).toHaveText('Process: Inlet ↔ V-1 (0 waypoints)');
+    await expect(reopened.getByRole('button',{name:'Undo schematic action'})).toBeDisabled();
+  } finally { await fresh.close(); }
+});
