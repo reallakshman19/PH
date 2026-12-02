@@ -2740,19 +2740,24 @@ async function registerNativeAnnotation(
     'nativeBoxShapeGenerated', 'nativeBoxShapeGeneratedOrientation',
     'nativeStampAppearanceKind', 'nativeStampBasisRotation', 'hasCustomAppearance',
   ]);
+  const lockChanged = typeof annotation.data.locked === 'boolean' && !sameModel('locked');
   const unchangedSourceAppearance = Boolean(verifiedSourceEdit?.geometry
     && sourceDict?.get(lib.PDFName.of('AP')) && sourceModel
     && !sourceModel.data.nativeIdentityAmbiguous && annotation.type === sourceModel.type
     && !annotation.data.nativeCopySource && annotation.data.nativeSourceRef
     && annotation.data.nativeSourceRef === sourceModel.data.nativeSourceRef
     && ['rect', ...new Set([...Object.keys(annotation.data), ...Object.keys(sourceModel.data)])]
-      .every((field) => displayCache.has(field) || sameModel(field)));
+      .every((field) => displayCache.has(field) || (field === 'locked' && lockChanged) || sameModel(field)));
   if (unchangedSourceAppearance && sourceDict) {
     for (const key of ROOT_APPEARANCE_KEYS) {
+      if (key === 'F' && lockChanged) continue;
       const value = sourceDict.get(lib.PDFName.of(key));
       if (value) base[key] = value;
       else delete base[key];
     }
+    // The lock bit controls editing, not paint. Preserve the original /AP
+    // directly because the full /F word now intentionally compares unequal.
+    if (lockChanged) base.AP = sourceDict.get(lib.PDFName.of('AP'));
   }
 
   // The editor projects defaults from an imported FreeText dictionary (for
@@ -4037,7 +4042,8 @@ function annotationFlagsValue(
   if (sourceDict && !sourceF && typeof annotation.data.locked !== 'boolean') {
     return undefined;
   }
-  const sourceFlags = sourceF?.asNumber() ?? 4;
+  // An absent /F on an imported annotation means no flags, not Print.
+  const sourceFlags = sourceF?.asNumber() ?? (sourceDict ? 0 : 4);
   const flags = Math.max(0, Math.trunc(sourceFlags));
 
   if (typeof annotation.data.locked !== 'boolean') {

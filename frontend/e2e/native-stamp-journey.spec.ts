@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { decodePDFRawStream, degrees, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString } from 'pdf-lib';
+import { decodePDFRawStream, degrees, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFString } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -95,6 +95,27 @@ test('explains which imported stamp artwork cannot be edited', async ({ page }) 
   await page.getByTitle('Style', { exact: true }).click();
   await expect(page.getByText(/colors and wording cannot yet be edited/)).toBeVisible();
   await expect(page.getByLabel('Background', { exact: true })).toBeDisabled();
+});
+
+test('locking an imported stamp preserves its original artwork through Save and Print', async ({ page }) => {
+  await open(page);
+  const stamp = page.locator('[data-page="1"] [data-annotation-type="stamp"]');
+  await stamp.click();
+  const locked = page.getByRole('checkbox', { name: 'Locked', exact: true });
+  await locked.click();
+  await expect(locked).toBeChecked();
+  const saved = await savePdf(page);
+  const annots = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
+  const root = Array.from({ length: annots.size() }, (_, i) => annots.lookup(i, PDFDict))
+    .find(dict => dict.get(PDFName.of('Subtype'))?.toString() === '/Stamp')!;
+  expect(root.lookup(PDFName.of('F'), PDFNumber).asNumber()).toBe(128);
+  const normal = root.lookup(PDFName.of('AP'), PDFDict).lookup(PDFName.of('N'));
+  expect(normal).toBeInstanceOf(PDFRawStream);
+  expect(new TextDecoder().decode(decodePDFRawStream(normal as PDFRawStream).decode()))
+    .toBe('q 1 0 0 rg 0 0 120 30 re f Q');
+
+  await page.getByRole('button', { name: 'Print PDF', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Print PDF' }).getByText(/Print PDF ready/)).toBeVisible();
 });
 
 test('edits a new stamp, saves its native appearance, then reopens and edits it again', async ({ page, browser }) => {

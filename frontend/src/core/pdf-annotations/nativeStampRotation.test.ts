@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream, PDFString } from 'pdf-lib';
+import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFStream, PDFString } from 'pdf-lib';
+import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
 
-async function fixture() {
+async function fixture(flags?: number) {
   const doc = await PDFDocument.create();
   const page = doc.addPage([300, 400]);
   const appearance = doc.context.register(doc.context.flateStream('q 1 0 0 rg 0 0 80 30 re f 0 0 1 rg 0 20 15 10 re f Q', {
@@ -14,6 +15,7 @@ async function fixture() {
   const root = doc.context.register(doc.context.obj({
     Type: 'Annot', Subtype: 'Stamp', Rect: [20, 30, 100, 60],
     NM: PDFString.of('rotating-stamp'), P: page.ref, AP: { N: appearance },
+    ...(flags === undefined ? {} : { F: flags }),
   }));
   page.node.set(PDFName.of('Annots'), doc.context.obj([root]));
   return doc.save();
@@ -47,6 +49,35 @@ describe('native stamp rotation', () => {
     const doc = await PDFDocument.create(); doc.addPage([300, 400]);
     const annotation = { id: 'unsupported', type: 'stamp' as const, pageNumber: 1, rect: { x: 20, y: 40, width: 150, height: 36 }, data: { text: 'CHECK ✓' }, createdAt: 1, updatedAt: 1 };
     await expect(writeNativePdfAnnotations(await doc.save(), [annotation])).rejects.toThrow('unsupported characters');
+  });
+
+  it.each([
+    { flags: undefined, locked: true, expected: 128 },
+    { flags: 4, locked: true, expected: 132 },
+    { flags: 148, locked: false, expected: 20 },
+  ])('writes only the lock bit on a custom stamp: $flags to $expected', async ({ flags, locked, expected }) => {
+    const input = await fixture(flags);
+    const stamp = (await readNativePdfAnnotations(input)).annotations[0];
+    const options = { replaceManagedAnnotations: true, nativeDeletionAuthorization: {
+      sourceRevision: await FileAdapter.hashBytes(input), sourcePageIds: ['p1'], tombstones: [],
+    } };
+    const changed = { ...stamp, data: { ...stamp.data, locked } };
+    const output = await writeNativePdfAnnotations(input, [changed], options);
+    const appearance = (d: PDFDict) => d.lookup(PDFName.of('AP'), PDFDict).lookup(PDFName.of('N'), PDFStream).getContents();
+    const written = await root(output.bytes);
+    expect(appearance(written)).toEqual(appearance(await root(input)));
+    expect(written.lookup(PDFName.of('F'), PDFNumber).asNumber()).toBe(expected);
+    expect(Boolean((await readNativePdfAnnotations(output.bytes)).annotations[0].data.locked)).toBe(locked);
+
+    // A lock change is not permission to preserve stale artwork over a
+    // different style, even when the style field has separate proof.
+    const styled = { ...changed, data: { ...changed.data, borderColor: '#ff0000' } };
+    await expect(writeNativePdfAnnotations(input, [styled], {
+      ...options,
+      nativeDeletionAuthorization: { ...options.nativeDeletionAuthorization, verifiedEditFields: [{
+        sourceRef: stamp.data.nativeSourceRef!, pageNumber: 1, field: 'borderColor', value: '#ff0000',
+      }] },
+    })).rejects.toThrow('Cannot safely replace an imported custom stamp appearance');
   });
 
   it('does not silently replace an imported custom stamp when its style changes', async () => {
