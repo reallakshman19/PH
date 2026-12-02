@@ -22,7 +22,7 @@ const PS_ISONOTE_CSV = [
  */
 test('PS→ISONOTE: paste table, annotate PDF, export evidence package', async ({ page }) => {
   await stubNativeFilePickers(page);
-  await page.goto('/');
+  await page.goto('/Pdf-Hub/');
   await page.getByRole('button', { name: 'Browse Files' }).waitFor({ state: 'visible' });
 
   const pdfBytes = await buildTestPdf({
@@ -39,10 +39,7 @@ test('PS→ISONOTE: paste table, annotate PDF, export evidence package', async (
   });
   await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 15_000 });
 
-  // Switch to the Macros sidebar tab (LeftRail icon-only button; the
-  // "sparkles" icon also appears, at a different size, on the Generate mode
-  // tab, so the class selector must disambiguate by size).
-  await page.locator('button:has(svg.lucide-sparkles[class*="w-[17px]"])').click();
+  await page.getByRole('tab', { name: 'Automate', exact: true }).click();
   // Specialized workflows are intentionally collapsed in the integrated
   // Automate UI; interact through the real user-visible entrypoint.
   await page.getByText('Specialized workflows', { exact: true }).click();
@@ -50,19 +47,19 @@ test('PS→ISONOTE: paste table, annotate PDF, export evidence package', async (
   const recipeBuilder = page.getByTestId('ps-isonote-recipe-builder');
   await expect(recipeBuilder).toBeVisible({ timeout: 15_000 });
 
-  await page.getByLabel('PS No. versus ISONOTE table').fill(PS_ISONOTE_CSV);
+  await page.getByLabel('Find / Label / Callout table').fill(PS_ISONOTE_CSV);
 
   await recipeBuilder.getByRole('button', { name: 'Annotate PDF' }).click();
 
   // A real match must be found — the button's own status text reports the
   // real scan result, not a mocked one.
   await expect(recipeBuilder).toContainText(/target occurrence/i, { timeout: 20_000 });
-  await expect(recipeBuilder).not.toContainText(/no mapped ps numbers were found/i);
+  await expect(recipeBuilder).not.toContainText(/No Find entries matched/i);
   // Scan hits create a PREVIEW audit before annotation finishes.
   // Export only after the real reopened-PDF verification has finished;
   // otherwise Evidence ZIP correctly contains input.pdf, not annotated.pdf.
   await expect(recipeBuilder).toContainText(
-    /Verified 1 of 1 PS marker\(s\) and expected ISONOTE text/i,
+    /Verified 1 of 1 marker\(s\) and expected ISONOTE text/i,
     { timeout: 30_000 },
   );
   await expect(recipeBuilder).toContainText(/verified · 0 warning\(s\) · 0 error\(s\)/i);

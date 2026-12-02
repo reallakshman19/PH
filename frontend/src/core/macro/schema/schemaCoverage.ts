@@ -24,6 +24,7 @@ export const SUPPORTED_MACRO_OPS: MacroStep['op'][] = [
   'inject_rich_text',
   'place_rich_textbox',
   'place_professional_callout',
+  'place_isonote_batch',
   'place_table',
   'adjust_image',
   'draw_redaction_box',

@@ -225,7 +225,7 @@ export async function simulateMacroDryRun(
           || op === 'header_footer_text' || op === 'inject_rich_text'
           || op === 'insert_image' || op === 'adjust_image'
           || op === 'draw_redaction_box' || op === 'place_rich_textbox'
-          || op === 'place_professional_callout' || op === 'place_table'
+          || op === 'place_professional_callout' || op === 'place_isonote_batch' || op === 'place_table'
         ) {
           modifiedBytes = true;
         } else {

@@ -1,7 +1,7 @@
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import type { MacroRecipe, PageSelector } from '@/core/macro/types';
 import type { PsIsonoteMapping } from './psIsonoteTable';
-import { generateV3Marker } from './professional/verificationCore';
+import { computeSha256, generateV3Marker } from './professional/verificationCore';
 
 export const PS_ISONOTE_AUDIT_SCHEMA_VERSION = '3';
 export const PS_ISONOTE_MARKER_SCHEMA_VERSION = 'v2';
@@ -116,6 +116,13 @@ function psSuffix(psNo: string): string {
   return psNo.replace(/^PS-/, '');
 }
 
+export function psIsonoteMarkerSubject(psNo: string): string {
+  return /^PS-[A-Z0-9./-]+$/i.test(psNo) ? psNo.toUpperCase() : `FIND:${computeSha256(psNo).toUpperCase()}`;
+}
+
+/** A short sentinel separates source PDF text from newly generated callout text. */
+export const ISO_NOTE_CONTENT_END = 'PDFHUBISONOTEEND';
+
 export function legacyMarkerForPs(psNo: string): string {
   return `PDFHUBISONOTE[${psSuffix(psNo)}]`;
 }
@@ -142,10 +149,10 @@ export function versionedMarkerForOccurrence(
 }
 
 const VERSIONED_MARKER_PATTERN =
-  /PDFHUBISONOTE\[V2\|([A-Z0-9.-]+)\|(SHA256:[A-F0-9]{64})\|(SHA256:[A-F0-9]{64})\]/gi;
+  /PDFHUBISONOTE\[V2\|([A-Z0-9./-]+)\|(SHA256:[A-F0-9]{64})\|(SHA256:[A-F0-9]{64})\]/gi;
 
 const VERSIONED_MARKER_PATTERN_V3 =
-  /PDFHUBISONOTE\[V3\|([A-Z0-9.-]+)\|(SHA256:[A-F0-9]{64}|[A-F0-9]+)\|(SHA256:[A-F0-9]{64}|[A-F0-9-]+)\|(SHA256:[A-F0-9]{64}|[A-F0-9]+)\|([^\]]+)\]/gi;
+  /PDFHUBISONOTE\[V3\|([A-Z0-9./-]+|FIND:[A-F0-9]{64})\|(SHA256:[A-F0-9]{64}|[A-F0-9]+)\|(SHA256:[A-F0-9]{64}|[A-F0-9-]+)\|(SHA256:[A-F0-9]{64}|[A-F0-9]+)\|([^\]]+)\]/gi;
 
 export function parseVersionedPsIsonoteMarkers(
   pageText: string,
@@ -168,13 +175,37 @@ export function parseVersionedPsIsonoteMarkers(
   while ((match = VERSIONED_MARKER_PATTERN_V3.exec(normalized)) !== null) {
     markers.push({
       raw: match[0],
-      psNo: `PS-${match[1]}`,
+      psNo: match[1].startsWith('FIND:') ? match[1] : `PS-${match[1]}`,
       mappingHash: match[2].toLowerCase(),
       occurrenceId: match[3].toLowerCase(),
     });
   }
 
   return markers;
+}
+
+/**
+ * Batch output writes paired source-order markers. Legacy unpaired markers
+ * are still audited but must never hide any original PDF text on rescan.
+ */
+export function readIsoNoteContentSpans(items: readonly { text: string }[]): Array<{
+  marker: ParsedPsIsonoteMarker;
+  start: number;
+  end: number;
+}> {
+  const spans: Array<{ marker: ParsedPsIsonoteMarker; start: number; end: number }> = [];
+  let open: { marker: ParsedPsIsonoteMarker; start: number } | undefined;
+  items.forEach(({ text }, index) => {
+    const trimmed = text.trim();
+    if (trimmed === ISO_NOTE_CONTENT_END && open) {
+      spans.push({ ...open, end: index });
+      open = undefined;
+    } else if (/^PDFHUBISONOTE\[v3\|/i.test(trimmed)) {
+      const [marker] = parseVersionedPsIsonoteMarkers(trimmed);
+      if (marker) open = { marker, start: index };
+    }
+  });
+  return spans;
 }
 
 export function hasLegacyPsIsonoteMarker(pageText: string, psNo: string): boolean {

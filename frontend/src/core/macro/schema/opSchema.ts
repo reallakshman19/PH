@@ -538,6 +538,13 @@ const OP_SCHEMAS: MacroOpSchema[] = [
     ],
   },
   {
+    op: 'place_isonote_batch',
+    label: 'Place ISO Note Batch',
+    category: 'content',
+    description: 'Place and verify the planned ISO Note callouts in one PDF write.',
+    fields: [{ name: 'placements', label: 'Planned placements', kind: 'json', required: true }],
+  },
+  {
     op: 'place_professional_callout',
     label: 'Place Professional Callout',
     category: 'content',
@@ -814,6 +821,16 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
           color: '#111827',
         },
       };
+
+    case 'place_isonote_batch': {
+      const example = buildDefaultStep('place_professional_callout');
+      if (example.op !== 'place_professional_callout') throw new Error('Missing default callout model.');
+      const id = `sha256:${'1'.repeat(64)}`;
+      return {
+        op,
+        placements: [{ pageNumber: 1, mappingHash: id, callout: { ...example.callout, id, occurrenceId: id } }],
+      };
+    }
 
     case 'place_professional_callout':
       return {

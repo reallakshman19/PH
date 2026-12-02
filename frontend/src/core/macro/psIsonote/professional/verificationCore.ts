@@ -121,7 +121,8 @@ export function generateV3Marker(callout: ProfessionalCalloutModel, mappingHash 
   if (!/^sha256:[a-f0-9]{64}$/i.test(mappingHash)) {
     throw new Error(`Invalid mapping hash format: ${mappingHash}. Expected sha256:<64 hex chars>.`);
   }
-  const psSuffix = callout.psNo.includes('-') ? callout.psNo.split('-').slice(1).join('-') : callout.psNo;
+  const legacyPs = /^PS-[A-Z0-9./-]+$/i.test(callout.psNo);
+  const psSuffix = legacyPs ? callout.psNo.slice(3) : `FIND:${computeSha256(callout.psNo)}`;
   const layoutHash = computeLayoutHash(callout);
   return `PDFHUBISONOTE[v3|${psSuffix}|${mappingHash}|${callout.id}|${layoutHash}|${callout.style.version}]`;
 }

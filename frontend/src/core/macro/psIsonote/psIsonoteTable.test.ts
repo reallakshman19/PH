@@ -16,6 +16,21 @@ describe('psIsonoteTable', () => {
     expect(normalizePsNumber('not-a-support')).toBeNull();
   });
 
+  it('accepts an explicit Find header, non-PS literals and quoted punctuation', () => {
+    const result = parsePsIsonoteTable([
+      'Find,Label,Callout',
+      '42,,Check numeric tag',
+      '"Gauge [A+1]",Group A,"Inspect ""plug"", then reseal"',
+      'VALVE-12,Extra,Unquoted,comma',
+    ].join('\n'));
+
+    expect(result.mappings).toMatchObject([
+      { psNo: '42', literalFind: true, isonote: 'Check numeric tag' },
+      { psNo: 'GAUGE [A+1]', literalFind: true, family: 'Group A', isonote: 'Inspect "plug", then reseal' },
+    ]);
+    expect(result.warnings).toEqual([expect.stringContaining('quote commas')]);
+  });
+
   it('extracts stable line number stems from Navis and CAD pipe line designations', () => {
     expect(extractPipeLineStem('/ASIM-1835-6"-W8810193-33421')).toBe('8810193');
     expect(extractPipeLineStem('ASIM-1835-1/2"-P8810265-31441C4-PP')).toBe('8810265');
