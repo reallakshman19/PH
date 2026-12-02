@@ -16,6 +16,7 @@ import type { ExistingTextSpan } from '@/core/existing-text/types';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
 import type { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { extractAllPageFonts } from './PdfLibFontExtractor';
+import { trueTypeHasEmptySpaceOutline } from './verifiedTrueTypeSpace';
 
 type TextShow = Extract<ReturnType<typeof resolveIndependentTextShow>, { show: unknown }>['show'];
 type Selection = ReturnType<typeof resolveIndependentTextShow>;
@@ -365,7 +366,46 @@ function readPaintResources(page: PdfPage, lib: PdfLibNamespace): NativeTextPain
       xObjects.set(key.decodeText(), { bounds: { left, bottom, right, top }, matrix });
     }
   }
-  return { opaqueGraphicsStates, xObjects };
+  const blankSpace = new Map<string, boolean>();
+  return {
+    opaqueGraphicsStates, xObjects,
+    hasVerifiedBlankWinAnsiSpace(fontResourceName) {
+      const key = fontResourceName.replace(/^\//, '');
+      const cached = blankSpace.get(key);
+      if (cached !== undefined) return cached;
+      const proved = verifyEmbeddedSpace(key);
+      blankSpace.set(key, proved);
+      return proved;
+    },
+  };
+
+  function verifyEmbeddedSpace(key: string): boolean {
+    const fonts = resources?.lookup(name('Font'));
+    const font = fonts instanceof lib.PDFDict ? fonts.lookup(name(key)) : undefined;
+    if (!(font instanceof lib.PDFDict) || font.lookup(name('Subtype')) !== name('TrueType') ||
+        font.lookup(name('Encoding')) !== name('WinAnsiEncoding')) return false;
+    const first = font.lookup(name('FirstChar'));
+    const last = font.lookup(name('LastChar'));
+    if (!(first instanceof lib.PDFNumber) || !(last instanceof lib.PDFNumber) ||
+        first.asNumber() > 32 || last.asNumber() < 32) return false;
+    const descriptor = font.lookup(name('FontDescriptor'));
+    if (!(descriptor instanceof lib.PDFDict) || descriptor.has(name('FontFile')) ||
+        descriptor.has(name('FontFile3'))) return false;
+    const flags = descriptor.lookup(name('Flags'));
+    if (!(flags instanceof lib.PDFNumber) || !Number.isSafeInteger(flags.asNumber()) ||
+        (flags.asNumber() & (4 | 32)) !== 32) return false; // Nonsymbolic, not symbolic.
+    const stream = descriptor.lookup(name('FontFile2'));
+    if (!(stream instanceof lib.PDFRawStream)) return false;
+    const length = stream.dict.lookup(name('Length1'));
+    if (!(length instanceof lib.PDFNumber) || length.asNumber() <= 0 ||
+        length.asNumber() > 4 * 1024 * 1024) return false;
+    try {
+      const bytes = lib.decodePDFRawStream(stream).decode();
+      return bytes.byteLength === length.asNumber() && trueTypeHasEmptySpaceOutline(bytes);
+    } catch {
+      return false;
+    }
+  }
 
   function readNumbers(value: unknown, count: number): number[] | undefined {
     if (!(value instanceof lib.PDFArray) || value.size() !== count) return;
