@@ -8,6 +8,8 @@ import {
 import { Button } from '@/components/ui/Button';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import type { StructureKind, StructuredDraft } from '@/core/ocr/structured/ocrStructuredDraft';
+import { OcrNumericQueue } from './OcrNumericQueue';
+import { addNumericQueueEntry, matchesRegionSource, numericSourceAnchor, recordNumericQueueDecision, type NumericQueueEntry } from '@/core/ocr/numeric/numericReviewQueue';
 import { OcrNumericReviewPreview, type NumericCapture } from './OcrNumericReviewPreview';
 import { OcrStructuredDraftPreview } from './OcrStructuredDraftPreview';
 import type { OcrDiagnostic } from '@/core/ocr/types';
@@ -72,6 +74,51 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
   })));
   const sessionDocumentKey = useSessionStore((state) => state.documentKey);
   const sessionRevision = useSessionStore((state) => state.activeRevisionId);
+  const sessionPageGraph = useSessionStore((state) => state.pageGraph);
+  const savedRegions = useOcrStore((state) => state.regions);
+  const queueScope = JSON.stringify([store.documentFingerprint, sessionDocumentKey, sessionRevision]);
+  const [queue, setQueue] = React.useState<{ scope: string; entries: readonly NumericQueueEntry[] }>({
+    scope: queueScope, entries: [],
+  });
+  const liveEntries = queue.scope === queueScope ? queue.entries.filter((entry) => {
+    const saved = savedRegions.find((item) => item.id === entry.anchor.regionId);
+    return Boolean(saved && matchesRegionSource(entry, saved, sessionPageGraph?.pages[saved.pageIndex]?.pageId));
+  }) : [];
+  React.useEffect(() => {
+    // Permanently discard removed/re-anchored entries, including their private pixels.
+    setQueue((previous) => {
+      if (previous.scope !== queueScope) return { scope: queueScope, entries: [] };
+      const entries = previous.entries.filter((entry) => {
+        const saved = savedRegions.find((item) => item.id === entry.anchor.regionId);
+        return Boolean(saved && matchesRegionSource(entry, saved, sessionPageGraph?.pages[saved.pageIndex]?.pageId));
+      });
+      return entries.length === previous.entries.length ? previous : { scope: queueScope, entries };
+    });
+  }, [queueScope, savedRegions, sessionPageGraph]);
+  const stillOwned = (entry: NumericQueueEntry) => {
+    const session = useSessionStore.getState();
+    const ocr = useOcrStore.getState();
+    const saved = ocr.regions.find((item) => item.id === entry.anchor.regionId);
+    const pageId = saved && session.pageGraph?.pages[saved.pageIndex]?.pageId;
+    return JSON.stringify([ocr.documentFingerprint, session.documentKey, session.activeRevisionId]) === queueScope &&
+      Boolean(saved && matchesRegionSource(entry, saved, pageId));
+  };
+  const numericQueue = enableNumericReview ? (
+    <OcrNumericQueue key={queueScope} entries={liveEntries}
+      onDecide={(entry, source, value) => {
+        if (!stillOwned(entry)) return false;
+        setQueue((previous) => previous.scope === queueScope ? {
+          scope: queueScope, entries: recordNumericQueueDecision(previous.entries, entry.anchor.key, source, value),
+        } : previous);
+        return true;
+      }}
+      onRemove={(entry) => {
+        if (!stillOwned(entry)) return;
+        setQueue((previous) => previous.scope === queueScope ? {
+          scope: queueScope, entries: previous.entries.filter((item) => item.anchor.key !== entry.anchor.key),
+        } : previous);
+      }} />
+  ) : null;
   const runGeneration = React.useRef(0);
   const activeController = React.useRef<AbortController | null>(null);
   const latestRegionRef = React.useRef(region);
@@ -81,7 +128,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
 
   const [structureKind, setStructureKind] = React.useState<StructureKind | 'number' | ''>('');
   const [structureCapture, setStructureCapture] = React.useState<{ draft: StructuredDraft; bytes: Uint8Array } | null>(null);
-  const [numericCapture, setNumericCapture] = React.useState<NumericCapture | null>(null);
+  const [numericCapture, setNumericCapture] = React.useState<(NumericCapture & { anchor?: NumericQueueEntry['anchor'] }) | null>(null);
   const [isRunning, setIsRunning] = React.useState(false);
   const [regionResult, setRegionResult] = React.useState<OcrRegionResult | null>(null);
   const [failure, setFailure] = React.useState<string | null>(null);
@@ -173,12 +220,15 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
 
   if (!region) {
     return (
-      <div
-        className="rounded border border-slate-200 bg-white p-3 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400"
-        data-testid="ocr-region-action-empty"
-      >
-        Select an OCR region to run region OCR.
-      </div>
+      <>
+        {numericQueue}
+        <div
+          className="rounded border border-slate-200 bg-white p-3 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400"
+          data-testid="ocr-region-action-empty"
+        >
+          Select an OCR region to run region OCR.
+        </div>
+      </>
     );
   }
 
@@ -250,7 +300,8 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
         const { readNumericCrop } = await import('@/core/ocr/numeric/numericReadClient');
         if (!isCurrentOwner()) return;
         const review = await readNumericCrop(bytes, controller.signal);
-        if (isCurrentOwner()) setNumericCapture({ bytes, review });
+        if (isCurrentOwner()) setNumericCapture({ bytes, review,
+          ...(startedPageId ? { anchor: numericSourceAnchor(region, startedPageId) } : {}) });
         return;
       }
       if (structureKind && structureKind !== 'number' && region.exportMark !== 'equation') {
@@ -439,7 +490,27 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
           Select one short number with its unit. Runs on this device. First use loads bundled OCR assets.
         </p>
       ) : null}
+      {numericQueue}
       {numericCapture ? <OcrNumericReviewPreview capture={numericCapture} /> : null}
+      {numericCapture?.review && numericCapture.anchor?.regionId === region.id && !isRunning ? (
+        <Button type="button" size="sm" variant="secondary"
+          disabled={liveEntries.some((entry) => entry.anchor.key === numericCapture.anchor?.key)}
+          onClick={() => {
+            const { anchor, bytes, review } = numericCapture;
+            if (!anchor || !review) return;
+            const entry = { anchor, bytes, review };
+            if (!stillOwned(entry)) return;
+            const entries = addNumericQueueEntry(liveEntries, entry);
+            if (entries === liveEntries) {
+              setMessage('Numeric review queue is full. Remove an entry before adding another.');
+              return;
+            }
+            setQueue({ scope: queueScope, entries });
+            setMessage('Added to the numeric review queue. Nothing was applied to the document.');
+          }}>
+          {liveEntries.some((entry) => entry.anchor.key === numericCapture.anchor?.key) ? 'Already queued' : 'Add to numeric review queue'}
+        </Button>
+      ) : null}
       {structureCapture ? <OcrStructuredDraftPreview draft={structureCapture.draft}
         bytes={structureCapture.bytes} region={region} /> : null}
 

@@ -123,13 +123,12 @@ self.onmessage = async ({ data }: MessageEvent<Uint8Array<ArrayBuffer>>) => {
       self.postMessage({ failure: 'Select one short value and its unit, not a whole row or page.' });
       return;
     }
-    const [baseline, paddle] = await Promise.allSettled([tesseractLine(prepared[0]), paddleBoth(...prepared)]);
-    if (baseline.status === 'rejected') {
-      self.postMessage({ failure: 'Tesseract could not read the crop. Reload the preview or retry.' });
-      return;
-    }
-    const reads = paddle.status === 'fulfilled' ? paddle.value : [null, null];
-    self.postMessage({ review: compareNumericReads(baseline.value, reads[0], reads[1]) });
+    // Start both locally. Do not hold a valid baseline hostage to an unavailable model.
+    const paddle = paddleBoth(...prepared).catch(() => null);
+    const baseline = await tesseractLine(prepared[0]);
+    self.postMessage({ baseline });
+    const extra = await paddle;
+    self.postMessage({ review: compareNumericReads(baseline, extra?.[0] ?? null, extra?.[1] ?? null) });
   } catch {
     self.postMessage({ failure: 'The selected crop could not be processed for numeric review.' });
   } finally {
