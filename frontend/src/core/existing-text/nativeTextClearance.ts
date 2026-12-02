@@ -46,11 +46,14 @@ interface Graphics {
   solidFill: boolean;
 }
 
+type Point = readonly [number, number];
+
 interface Path {
   bounds: PageRect | null;
   rectangles: ClipRect[];
   otherSubpaths: boolean;
   segments: number;
+  linear?: { vertices: Point[]; closed: boolean };
 }
 
 interface Paint {
@@ -111,6 +114,30 @@ function addPoints(path: Path, coordinates: readonly number[], [a, b, c, d, e, f
     const y = b * coordinates[index] + d * coordinates[index + 1] + f;
     path.bounds = extend(path.bounds, { left: x, bottom: y, right: x, top: y });
   }
+}
+
+/** A single four-corner rectangle, also commonly emitted as m/l/l/l [h].
+ * Work in page space and accept only exact axis alignment. The clip fill
+ * closes the subpath, but a stroke requires actual closure (h or s).
+ */
+function linearRectangle(path: Path): ClipRect | undefined {
+  const vertices = path.linear?.vertices;
+  if (!vertices || vertices.length !== 4 || !path.bounds || !validRect(path.bounds)) return;
+  const { left, bottom, right, top } = path.bounds;
+  const seen = new Set<number>();
+  let winding = 0;
+  for (let i = 0; i < 4; i += 1) {
+    const [x, y] = vertices[i];
+    const [nx, ny] = vertices[(i + 1) % 4];
+    if ((x !== left && x !== right) || (y !== bottom && y !== top) ||
+        (x === nx) === (y === ny)) return;
+    seen.add((x === right ? 1 : 0) + (y === top ? 2 : 0));
+    // Normalize before computing winding so a large translated origin
+    // cannot cancel the area of a much smaller rectangle.
+    winding += Number(x === right) * Number(ny === top) - Number(nx === right) * Number(y === top);
+  }
+  if (seen.size !== 4 || Math.abs(winding) !== 2) return;
+  return { ...path.bounds, winding: Math.sign(winding) };
 }
 
 function evaluateBoundary(
@@ -204,7 +231,9 @@ function readPaint(
 
   function clipPath() {
     const bounds = path.bounds ? intersection(graphics.bounds, path.bounds) : { left: 0, bottom: 0, right: 0, top: 0 };
-    const rectangles = !path.otherSubpaths && path.rectangles.length <= MAX_CLIP_RECTANGLES ? path.rectangles : undefined;
+    const linear = linearRectangle(path);
+    const rectangles = linear ? [linear]
+      : !path.otherSubpaths && path.rectangles.length <= MAX_CLIP_RECTANGLES ? path.rectangles : undefined;
     graphics = { ...graphics, bounds, clips: [...graphics.clips, { bounds, rectangles, evenOdd: pendingClip === 'W*' }] };
   }
 
@@ -220,8 +249,9 @@ function readPaint(
         const bounds = path.bounds;
         if (strokeOperators.has(operator)) {
           const [a, b, c, d] = graphics.matrix;
-          const rectangle = !path.otherSubpaths && path.rectangles.length === 1 && path.segments === 4 &&
-            b === 0 && c === 0 && a !== 0 && d !== 0;
+          const closedLinear = (path.linear?.closed || operator === 's') && linearRectangle(path);
+          const rectangle = ((!path.otherSubpaths && path.rectangles.length === 1 && path.segments === 4) ||
+            Boolean(closedLinear)) && b === 0 && c === 0 && a !== 0 && d !== 0;
           const [padX, padY] = strokePadding(graphics, path.segments <= 1 || rectangle);
           if (graphics.unknownState) {
             mark(undefined, index, 'Drawing paint');
@@ -266,6 +296,7 @@ function readPaint(
       }
       case 're': {
         if (numbers?.length !== 4) return null;
+        path.linear = undefined;
         const [x, y, width, height] = numbers;
         const [a, b, c, d, e, f] = graphics.matrix;
         addPoints(path, [x, y, x + width, y, x + width, y + height, x, y + height], graphics.matrix);
@@ -289,6 +320,18 @@ function readPaint(
       case 'h': {
         const operandCount = operator === 'h' ? 0 : operator === 'c' ? 6 : ['v', 'y'].includes(operator) ? 4 : 2;
         if (numbers?.length !== operandCount) return null;
+        const [a, b, c, d, e, f] = graphics.matrix;
+        const [x, y] = numbers;
+        const point: Point = [a * x + c * y + e, b * x + d * y + f];
+        if (operator === 'm' && !path.bounds && !path.otherSubpaths) {
+          path.linear = { vertices: [point], closed: false };
+        } else if (operator === 'l' && path.linear && !path.linear.closed && path.linear.vertices.length < 4) {
+          path.linear.vertices.push(point);
+        } else if (operator === 'h' && path.linear && !path.linear.closed) {
+          path.linear.closed = true;
+        } else {
+          path.linear = undefined;
+        }
         addPoints(path, numbers, graphics.matrix);
         path.otherSubpaths = true;
         if (operator !== 'm') path.segments += 1;

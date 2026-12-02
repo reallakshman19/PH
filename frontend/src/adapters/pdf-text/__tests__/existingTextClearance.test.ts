@@ -259,6 +259,50 @@ function updateClip(document: pdfLib.PDFDocument, clip: string) {
 }
 
 describe('native width expansion on clipped drawings', () => {
+  const lineRectangle = '40 560 m 540 560 l 540 650 l 40 650 l';
+  const frame = '40 562 m 540 562 l 540 648 l 40 648 l';
+
+  it.each([
+    `${lineRectangle} W* n`,
+    `${lineRectangle} h W n`,
+    `${sourceClip} 0.75 w ${frame} h S`,
+    `${sourceClip} 0.75 w ${frame} s`,
+  ])('edits a clear row within an exact line-defined rectangle (%s)', async (path) => {
+    const doc = await pdfLib.PDFDocument.load(await readFixture());
+    updateClip(doc, path);
+    const checked = await inspect(await doc.save());
+    if (checked.status !== 'native') throw new Error(`Expected the native edit: ${JSON.stringify(checked)}`);
+    expect(checked.nativeFit.expansionClearance).toBe('proved');
+    expect(checked.nativeFit.letterSpacingReductionPt).toBeUndefined();
+    const before = readPage(doc);
+    await applySimpleExistingTextReplacementToDocument(doc, pdfLib, {
+      currentRevisionId: revision, span, intent: checked.intent, provenance: checked.provenance,
+    });
+    const after = readPage(doc);
+    const decode = new TextDecoder();
+    const streamIndex = checked.provenance.streamIndex;
+    expect(after.streams.filter((entry) => entry.streamIndex !== streamIndex))
+      .toEqual(before.streams.filter((entry) => entry.streamIndex !== streamIndex));
+    const stream = before.streams[streamIndex].decodedBytes;
+    const actual = after.streams[streamIndex].decodedBytes;
+    const { start, end } = checked.provenance.operandRange;
+    expect(decode.decode(actual.slice(0, start))).toBe(decode.decode(stream.slice(0, start)));
+    expect(decode.decode(actual).endsWith(decode.decode(stream.slice(end)))).toBe(true);
+  });
+
+  it.each([
+    ['edge crossing', '40 560 m 87 560 l 87 650 l 40 650 l W* n', /clip boundary/],
+    ['skew edge', '40 560 m 540 560 l 538 650 l 40 650 l W* n', /clip around/],
+    ['crossed corners', '40 560 m 540 650 l 540 560 l 40 650 l h W* n', /clip around/],
+    ['filled frame', `${sourceClip} 0.75 w ${frame} h B`, /Drawing paint/],
+  ])('keeps refusing an unqualified rectangle (%s)', async (_kind, path, message) => {
+    const doc = await pdfLib.PDFDocument.load(await readFixture());
+    updateClip(doc, path);
+    expect(await inspect(await doc.save())).toMatchObject({
+      status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(message)]),
+    });
+  });
+
   it.each([
     ['even-odd hole', '40 560 500 90 re 90 597 20 17 re W* n', 'blocked'],
     ['same-direction winding fill', '40 560 500 90 re 90 597 20 17 re W n', 'native'],
