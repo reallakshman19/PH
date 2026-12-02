@@ -6,13 +6,13 @@ on:
     paths:
       - 'frontend/**'
       - 'validation/existing-text/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.nvmrc'
       - '.github/workflows/frontend-ci.yml'
   push:
-    branches: ['main']
-    paths:
-      - 'frontend/**'
-      - 'validation/existing-text/**'
-      - '.github/workflows/frontend-ci.yml'
+    # Retain the pre-PR branch coverage of the former Frontend Certify.
+    branches: ['main', 'claude/**', 'fix/**', 'chore/**']
   workflow_dispatch:
 
 permissions:
@@ -55,6 +55,10 @@ jobs:
         working-directory: frontend
         run: pnpm run audit:no-mojibake
 
+      - name: Phase 8 static audit
+        working-directory: frontend
+        run: pnpm run audit:phase8
+
       - name: Writer import-boundary audit
         working-directory: frontend
         run: node scripts/writer-v2-boundary-audit.mjs
@@ -68,6 +72,7 @@ jobs:
         run: pnpm exec vitest run --pool=forks --maxWorkers=1
 
       - name: Doc Hub certification
+        if: github.event_name != 'push' || github.ref == 'refs/heads/main'
         working-directory: frontend
         run: pnpm run check:doc-hub
 
@@ -80,11 +85,12 @@ jobs:
         run: pnpm run lint
 
       - name: Static contract checks
+        if: github.event_name != 'push' || github.ref == 'refs/heads/main'
         working-directory: frontend
         run: pnpm run check:static
 
       - name: Upload Doc Hub certification artifacts
-        if: always()
+        if: always() && (github.event_name != 'push' || github.ref == 'refs/heads/main')
         uses: actions/upload-artifact@v4
         with:
           name: doc-hub-certification
@@ -93,6 +99,7 @@ jobs:
 
   e2e-tests:
     name: End-to-end journeys
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     # The locked Playwright version does not support Ubuntu 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
