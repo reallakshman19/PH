@@ -46,7 +46,7 @@ describe('OcrRegionActionPanel', () => {
     rerender(<OcrRegionActionPanel region={region} pageInput={null} resolvePageInput={resolvePageInput}
       enableNumericReview onRegionResult={onRegionResult} />);
     fireEvent.change(screen.getByTestId('ocr-structure-kind'), { target: { value: 'number' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Check number', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check number' }));
     await screen.findByText(/Check number requires the original PDF crop/);
     expect(resolvePageInput.mock.calls).toHaveLength(1);
     expect(onRegionResult).not.toHaveBeenCalled();
