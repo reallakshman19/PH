@@ -81,6 +81,7 @@ jobs:
             src/core/ocr/engines/__tests__/tesseractPhotoLayout.test.ts \
             src/core/ocr/preprocessing/__tests__/ocrPhotoLayout.test.ts \
             src/core/ocr/structured/ocrStructuredGeometry.test.ts \
+            src/core/ocr/structured/ocrFieldEvidence.test.ts \
             src/core/ocr/__tests__/ocrPageAnchor.test.ts \
             src/core/ocr/__tests__/ocrRegionRunner.test.ts \
             src/components/ocr/workflow/useOcrRunWorkflow.test.tsx \

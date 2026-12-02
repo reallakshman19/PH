@@ -1,9 +1,10 @@
 import { createDefaultTesseractWorker, type TesseractRecognizeData, type TesseractTextNode, type TesseractWorkerLike } from '../engines/tesseractJsEngine';
+import { rereadStructuredField } from './ocrFieldReread';
 import { rgbaToGrayscale } from '../preprocessing/ocrImagePreprocessor';
 import {
   detectRuledTableGrid, interpolateRow, linkQuestionAnchors, type ChoiceAnchor, type DraftPoint, type DraftRect, type StructureRead,
 } from './ocrStructuredGeometry';
-import type { StructureKind, StructuredDraft, StructuredField } from './ocrStructuredDraft';
+import type { StructureKind, StructuredDraft, StructuredField, StructuredQuestion } from './ocrStructuredDraft';
 
 function words(data: TesseractRecognizeData): TesseractTextNode[] {
   if (data.words?.length) return data.words;
@@ -62,10 +63,11 @@ async function tableDraft(worker: TesseractWorkerLike, bitmap: ImageBitmap): Pro
   const rows: StructuredField[][] = [];
   // Limit the number of Tesseract calls by accepting a bounded table shape.
   if ((grid.rows.length - 1) * (grid.columns.length - 1) > 36) return null;
+  const deadline = performance.now() + 34_000;
   for (let row = 1; row < grid.rows.length; row++) {
     const cells: StructuredField[] = [];
     for (let col = 1; col < grid.columns.length; col++) {
-      const left = grid.columns[col - 1] + 5, right = grid.columns[col] - 5;
+      const left = grid.columns[col - 1] + 3, right = grid.columns[col] - 3;
       const range = [left, ...grid.rows[row].map(p => p.x).filter(x => x > left && x < right), right];
       const rail = (line: DraftPoint[], shift: number, xs: number[]) =>
         xs.map(x => ({ x: x * sx, y: (interpolateRow(line, x) + shift) * sy }));
@@ -73,6 +75,7 @@ async function tableDraft(worker: TesseractWorkerLike, bitmap: ImageBitmap): Pro
       const lower = rail(grid.rows[row], -3, [...range].reverse());
       const y = Math.min(...top.map(p => p.y)), bottom = Math.max(...lower.map(p => p.y));
       const box = bound({ x: left * sx, y, width: (right - left) * sx, height: bottom - y }, bitmap.width, bitmap.height);
+      if (performance.now() >= deadline) { cells.push({ box, evidence: { outcome: 'unread' } }); continue; }
       // Rectify within the printed cell only. Each output column samples
       // the verified ink interval between the two curved row boundaries.
       const middle = (left + right) / 2;
@@ -88,30 +91,7 @@ async function tableDraft(worker: TesseractWorkerLike, bitmap: ImageBitmap): Pro
         const end = (interpolateRow(grid.rows[row], inputX / sx) - 3) * sy;
         if (end > start) flatCtx.drawImage(bitmap, inputX, start, 1, end - start, x + 6, 6, 1, cellHeight);
       }
-      // Suppress the light reverse-page print without dilating strokes or
-      // merging symbols. Text is still a draft, not a verified formula.
-      const pixels = flatCtx.getImageData(0, 0, flat.width, flat.height);
-      let minX = flat.width, minY = flat.height, maxX = 0, maxY = 0;
-      for (let i = 0; i < pixels.data.length; i += 4) {
-        const gray = (pixels.data[i] * 2 + pixels.data[i + 1] * 5 + pixels.data[i + 2]) / 8;
-        if (gray < 157) {
-          const index = i / 4, x = index % flat.width, y = Math.floor(index / flat.width);
-          minX = Math.min(minX,x); minY = Math.min(minY,y); maxX = Math.max(maxX,x); maxY = Math.max(maxY,y);
-        } else pixels.data.fill(255,i,i+3);
-      }
-      if (maxX - minX < 4 || maxY - minY < 5) { cells.push({ box }); continue; }
-      flatCtx.putImageData(pixels,0,0);
-      const width = maxX - minX + 1, height = maxY - minY + 1;
-      const trim = new OffscreenCanvas(width + 24,height + 24);
-      const trimCtx = trim.getContext('2d');
-      if (!trimCtx) return null;
-      trimCtx.fillStyle = '#fff'; trimCtx.fillRect(0,0,trim.width,trim.height);
-      trimCtx.drawImage(flat,minX,minY,width,height,12,12,width,height);
-      await worker.setParameters?.({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
-      const { data } = await worker.recognize(await trim.convertToBlob({ type: 'image/png' }), {}, { blocks: true });
-      const text = outputText(data.text);
-      const confidence = data.confidence ?? 0;
-      cells.push({ box, ...(text && confidence >= 58 ? { text, confidence } : {}) });
+      cells.push(await rereadStructuredField(worker, flat, box, 'cell'));
     }
     rows.push(cells);
   }
@@ -163,34 +143,37 @@ async function questionDraft(worker: TesseractWorkerLike, bitmap: ImageBitmap): 
   }
   const associations = linkQuestionAnchors(reads, labels, h);
   if (!associations.length) return null;
-  const recognized = absoluteReads(await read(worker, bitmap, { x: 0, y: 0, width: w, height: h }, '11'), { x: 0, y: 0, width: w, height: h }, 1);
-  const questions = associations.map(q => ({
-    number: q.number.n,
-    anchor: q.number.box,
-    ...(q.complete ? {
-      options: q.options.map((marker, index) => {
-        const pairedRows = q.options[0].lane === q.options[2].lane;
-        const sameLine = (!pairedRows || index % 2 === 0) ? q.options[index + 1] : undefined;
-        const nextRow = pairedRows && index < 2 ? q.options[index + 2] : undefined;
-        const startX = marker.box.x + marker.box.width;
-        const endX = sameLine ? sameLine.box.x - 1 : w;
-        const top = Math.max(q.number.box.y + q.number.box.height, marker.box.y - marker.box.height * .9);
-        const bottom = Math.min(q.bottom, nextRow ? nextRow.box.y - 2 : h, marker.box.y + marker.box.height * 2.3);
-        const box = bound({ x: startX, y: top, width: endX - startX, height: bottom - top }, w, h);
-        const content = recognized.filter(({ box: token, confidence }) => {
-          const x = token.x + token.width / 2, y = token.y + token.height / 2;
-          return x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height && confidence >= 58;
-        });
-        // Keep only a raw candidate; structure does not establish the
-        // correctness of symbols, numbers or scientific notation.
-        const text = outputText(content.map(c => c.text).join(' '));
-        return { label: marker.label, labelBox: marker.box, box, ...(text ? { text } : {}) };
-      })
-    } : {}),
-  }));
-  const unique = questions.filter(q => q.options?.every(o => o.box.width > 1 && o.box.height > 1));
-  if (unique.length < questions.filter(q => q.options).length) {
-    for (const q of questions) if (!unique.includes(q)) delete q.options;
+  const questions: StructuredQuestion[] = [];
+  // Preserve associations even when a very large selection outlives the
+  // text budget. Leave the remaining fields explicitly unresolved.
+  const deadline = performance.now() + 34_000;
+  for (const q of associations) {
+    const question: StructuredQuestion = { number: q.number.n, anchor: q.number.box };
+    questions.push(question);
+    if (!q.complete) continue;
+    const options: NonNullable<StructuredQuestion['options']> = [];
+    for (const [index, marker] of q.options.entries()) {
+      const pairedRows = q.options[0].lane === q.options[2].lane;
+      const sameLine = (!pairedRows || index % 2 === 0) ? q.options[index + 1] : undefined;
+      const nextRow = pairedRows && index < 2 ? q.options[index + 2] : undefined;
+      const startX = marker.box.x + marker.box.width;
+      const endX = sameLine ? sameLine.box.x - 1 : w;
+      const top = Math.max(q.number.box.y + q.number.box.height, marker.box.y - marker.box.height * .62);
+      const bottom = Math.min(q.bottom, nextRow ? nextRow.box.y - 2 : h, marker.box.y + marker.box.height * 2.0);
+      if (endX - startX < 4 || bottom - top < 4) break;
+      const box = bound({ x: startX, y: top, width: endX - startX, height: bottom - top }, w, h);
+      let field: StructuredField = { box, evidence: { outcome: 'unread' } };
+      if (performance.now() < deadline) {
+        const canvas = new OffscreenCanvas(box.width, box.height);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(bitmap, box.x, box.y, box.width, box.height, 0, 0, box.width, box.height);
+          field = await rereadStructuredField(worker, canvas, box, 'choice');
+        }
+      }
+      options.push({ label: marker.label, labelBox: marker.box, ...field });
+    }
+    if (options.length === 4) question.options = options;
   }
   return { kind: 'questions', questions, width: w, height: h };
 }
