@@ -15,7 +15,8 @@ import { useSessionStore } from '@/core/session/store';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { OcrPanelWriterConnected } from '../OcrPanelWriterConnected';
 
-vi.mock('pdfjs-dist', () => ({
+vi.mock('pdfjs-dist', async (importOriginal) => ({
+  OPS: (await importOriginal<typeof import('pdfjs-dist')>()).OPS,
   GlobalWorkerOptions: { workerSrc: '' },
   getDocument: vi.fn().mockImplementation(() => ({
     promise: Promise.resolve({
