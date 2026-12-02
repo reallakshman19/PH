@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createReadStream, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -12,7 +13,10 @@ import {
   OCR_WORKER_FILE,
 } from '../src/core/ocr/engines/ocrAssetLayout';
 
+import { NUMERIC_ASSET_DIRECTORY, NUMERIC_MODEL_FILE } from '../src/core/ocr/numeric/numericRead';
+
 const require = createRequire(import.meta.url);
+const NUMERIC_MODEL_SHA256 = 'a3a00067ddacc6e785d3282f0c858ddd284591d2d79bc5aa6cd514e8f6e491bc';
 
 function packageRoot(name: string, expectedVersion: string): string {
   const filename = require.resolve(`${name}/package.json`);
@@ -38,6 +42,13 @@ function assetFiles(): Map<string, string> {
     const model = packageRoot(`@tesseract.js-data/${code}`, OCR_LANGUAGE_DATA_VERSION);
     files.set(`lang/${code}.traineddata.gz`, join(model, '4.0.0_best_int', `${code}.traineddata.gz`));
   }
+  if (process.env.VITE_OCR_NUMERIC_PROTOTYPE === '1') {
+    const model = process.env.PDFHUB_NUMERIC_MODEL_PATH;
+    if (!model || createHash('sha256').update(readFileSync(model)).digest('hex') !== NUMERIC_MODEL_SHA256) {
+      throw new Error('Check number preview needs the pinned English model. See docs/ocr-check-number.md.');
+    }
+    files.set(`${NUMERIC_ASSET_DIRECTORY}/${NUMERIC_MODEL_FILE}`, model);
+  }
   return files;
 }
 
@@ -60,7 +71,8 @@ export function bundledOcrAssets(): Plugin {
         }
         res.setHeader('Content-Type', name.endsWith('.js')
           ? 'text/javascript; charset=utf-8'
-          : name.endsWith('.gz') ? 'application/gzip' : 'text/plain; charset=utf-8');
+          : name.endsWith('.gz') ? 'application/gzip'
+          : name.endsWith('.onnx') ? 'application/octet-stream' : 'text/plain; charset=utf-8');
         if (req.method === 'HEAD') return res.end();
         createReadStream(file).on('error', () => {
           if (!res.headersSent) res.statusCode = 500;

@@ -8,6 +8,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import type { StructureKind, StructuredDraft } from '@/core/ocr/structured/ocrStructuredDraft';
+import { OcrNumericReviewPreview, type NumericCapture } from './OcrNumericReviewPreview';
 import { OcrStructuredDraftPreview } from './OcrStructuredDraftPreview';
 import type { OcrDiagnostic } from '@/core/ocr/types';
 import type { OcrEnginePageInput } from '@/core/ocr/engines/ocrEngineContract';
@@ -42,12 +43,13 @@ export interface OcrRegionActionPanelProps {
   /**
    * Async page-input resolver. Used for real PDF region rasterization.
    */
-  resolvePageInput?: (region: OcrRegion, signal?: AbortSignal, structure?: StructureKind) => Promise<{
+  resolvePageInput?: (region: OcrRegion, signal?: AbortSignal, structure?: StructureKind | 'number') => Promise<{
     pageInput: OcrEnginePageInput;
     diagnostics?: OcrDiagnostic[];
     source?: 'pdf-raster' | 'fallback';
   }>;
 
+  enableNumericReview?: boolean;
   onRegionResult?: (result: OcrRegionResult) => void;
   onUpdateRegion?: (region: OcrRegion) => void;
   onWriterElementCreated?: (element: WriterElementV2) => void;
@@ -57,6 +59,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
   region,
   pageInput,
   resolvePageInput,
+  enableNumericReview = import.meta.env.VITE_OCR_NUMERIC_PROTOTYPE === '1',
   onRegionResult,
   onUpdateRegion,
   onWriterElementCreated,
@@ -76,8 +79,9 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     latestRegionRef.current = region;
   }, [region]);
 
-  const [structureKind, setStructureKind] = React.useState<StructureKind | ''>('');
+  const [structureKind, setStructureKind] = React.useState<StructureKind | 'number' | ''>('');
   const [structureCapture, setStructureCapture] = React.useState<{ draft: StructuredDraft; bytes: Uint8Array } | null>(null);
+  const [numericCapture, setNumericCapture] = React.useState<NumericCapture | null>(null);
   const [isRunning, setIsRunning] = React.useState(false);
   const [regionResult, setRegionResult] = React.useState<OcrRegionResult | null>(null);
   const [failure, setFailure] = React.useState<string | null>(null);
@@ -115,6 +119,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     setFailure(null);
     setEquationCapture(null);
     setStructureCapture(null);
+    setNumericCapture(null);
     setStructureKind('');
     const active = latestRegionRef.current;
     if (!active) {
@@ -137,7 +142,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       activeController.current?.abort('OCR region action panel unmounted');
       activeController.current = null;
     };
-  }, [region?.id, region?.bbox.x, region?.bbox.y, region?.bbox.width, region?.bbox.height,
+  }, [region?.id, region?.exportMark, region?.pageId, region?.pageIndex, region?.bbox.x, region?.bbox.y, region?.bbox.width, region?.bbox.height,
     store.documentFingerprint, sessionDocumentKey, sessionRevision]);
 
   const activeRegionId = region?.id;
@@ -219,6 +224,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     setRegionResult(null);
     setEquationCapture(null);
     setStructureCapture(null);
+    setNumericCapture(null);
 
     try {
       const resolved = resolvePageInput
@@ -234,7 +240,20 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       }
 
       setInputDiagnostics(resolved.diagnostics ?? []);
-      if (structureKind && region.exportMark !== 'equation') {
+      if (structureKind === 'number' && region.exportMark !== 'equation') {
+        if (!enableNumericReview || !('source' in resolved) || resolved.source !== 'pdf-raster') {
+          setFailure('Check number requires the original PDF crop.');
+          return;
+        }
+        const bytes = resolved.pageInput.imageBytes;
+        setNumericCapture({ bytes });
+        const { readNumericCrop } = await import('@/core/ocr/numeric/numericReadClient');
+        if (!isCurrentOwner()) return;
+        const review = await readNumericCrop(bytes, controller.signal);
+        if (isCurrentOwner()) setNumericCapture({ bytes, review });
+        return;
+      }
+      if (structureKind && structureKind !== 'number' && region.exportMark !== 'equation') {
         if (!('source' in resolved) || resolved.source !== 'pdf-raster') {
           setFailure('The selected PDF could not be used to render this crop.');
           return;
@@ -386,6 +405,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
             setEquationCapture(null);
             setStructureKind('');
             setStructureCapture(null);
+            setNumericCapture(null);
             if (nextMark !== 'equation') {
               setEquationSvgHtml('');
             }
@@ -404,15 +424,22 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
           <select className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:bg-slate-900"
             data-testid="ocr-structure-kind" value={structureKind} disabled={isRunning}
             onChange={(event) => {
-              setStructureKind(event.currentTarget.value as StructureKind | '');
-              setStructureCapture(null); setRegionResult(null); setMessage(null); setFailure(null);
+              setStructureKind(event.currentTarget.value as StructureKind | 'number' | '');
+              setStructureCapture(null); setNumericCapture(null); setRegionResult(null); setMessage(null); setFailure(null);
             }}>
             <option value="">Plain OCR</option>
+            {enableNumericReview ? <option value="number">Check number (experimental)</option> : null}
             <option value="table">Ruled table draft (experimental)</option>
             <option value="questions">Numbered questions with (a)–(d) (experimental)</option>
           </select>
         </label>
       ) : null}
+      {structureKind === 'number' && !numericCapture ? (
+        <p className="mb-2 text-xs text-slate-600 dark:text-slate-300">
+          Select one short number with its unit. Runs on this device. First use loads bundled OCR assets.
+        </p>
+      ) : null}
+      {numericCapture ? <OcrNumericReviewPreview capture={numericCapture} /> : null}
       {structureCapture ? <OcrStructuredDraftPreview draft={structureCapture.draft}
         bytes={structureCapture.bytes} region={region} /> : null}
 
@@ -585,7 +612,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
           data-testid="ocr-region-run"
         >
           <Play className="mr-1 h-3.5 w-3.5" />
-          {isRunning ? 'Running' : region.exportMark === 'equation' ? 'Draft equation from crop' : structureKind ? 'Read structure draft' : 'Run region OCR'}
+          {isRunning ? 'Running' : region.exportMark === 'equation' ? 'Draft equation from crop' : structureKind === 'number' ? 'Check number' : structureKind ? 'Read structure draft' : 'Run region OCR'}
         </Button>
         {isRunning ? (
           <Button
@@ -597,6 +624,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
               activeController.current?.abort('OCR region canceled by user');
               activeController.current = null;
               setIsRunning(false);
+              setNumericCapture(null);
               setMessage('Region OCR canceled.');
             }}
             data-testid="ocr-region-cancel"

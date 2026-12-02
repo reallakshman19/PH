@@ -34,6 +34,25 @@ describe('OcrRegionActionPanel', () => {
     expect(screen.getByTestId('ocr-region-action-empty')).toBeTruthy();
   });
 
+  it('does not offer Check number by default and refuses fallback image input', async () => {
+    const region = registerRegion(makeTextRegion());
+    const resolvePageInput = vi.fn(async () => ({
+      pageInput: { pageIndex: 0, imageBytes: new Uint8Array([1]), width: 595, height: 842 },
+      source: 'fallback' as const,
+    }));
+    const onRegionResult = vi.fn();
+    const { rerender } = render(<OcrRegionActionPanel region={region} pageInput={null} resolvePageInput={resolvePageInput} />);
+    expect(screen.queryByRole('option', { name: 'Check number (experimental)' })).toBeNull();
+    rerender(<OcrRegionActionPanel region={region} pageInput={null} resolvePageInput={resolvePageInput}
+      enableNumericReview onRegionResult={onRegionResult} />);
+    fireEvent.change(screen.getByTestId('ocr-structure-kind'), { target: { value: 'number' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check number', exact: true }));
+    await screen.findByText(/Check number requires the original PDF crop/);
+    expect(resolvePageInput.mock.calls).toHaveLength(1);
+    expect(onRegionResult).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('ocr-numeric-review')).toBeNull();
+  });
+
   it('runs region OCR and shows result preview', async () => {
     render(
       <OcrRegionActionPanel

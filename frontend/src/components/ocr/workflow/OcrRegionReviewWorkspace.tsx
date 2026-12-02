@@ -108,7 +108,7 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
                   region,
                   pdfBytes,
                   fallbackPageInput: selectedRegionPageInput,
-                  scale: region.exportMark === 'equation' ? 6 : structure ? 4 : 2,
+                  scale: region.exportMark === 'equation' || structure === 'number' ? 6 : structure ? 4 : 2,
                   ...(region.exportMark === 'equation' || structure ? { preprocessing: { mode: 'none' } } : {}),
                   mimeType: 'image/png',
                   signal,
