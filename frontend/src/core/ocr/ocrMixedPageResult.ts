@@ -75,17 +75,13 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
   const affectedBlockIds = new Set(suppressed.flatMap((word) => word.blockId ?? []));
   const blocks = (scan?.blocks ?? []).flatMap((block) => {
     if (block.type === 'table') {
-      // Keep table structure and remove only duplicate cell text, without
-      // inventing replacement cell values from a neighboring cell.
-      const rows = (block.rows ?? []).map((row) => ({
-        ...row,
-        cells: row.cells.map((cell) => {
-          if (!suppressed.some((word) => overlap(cell.bbox, word.bbox) > 0)) return cell;
-          const inCell = words.filter((word) => overlap(cell.bbox, word.bbox) >= word.bbox.width * word.bbox.height * 0.5);
-          return { ...cell, text: inCell.map((word) => word.text).join(' ') };
-        }),
-      }));
-      return [{ ...block, rows }];
+      // Table cells are the structured source. Page-level word overlaps
+      // cannot establish ownership of a cell or replace its original text.
+      return [{
+        ...block,
+        wordIds: block.wordIds?.filter((id) => wordsById.has(id)),
+        lineIds: block.lineIds?.filter((id) => linesById.has(id)),
+      }];
     }
     if (!affectedBlockIds.has(block.id) && !block.lineIds?.some((id) => affectedLineIds.has(id))) return [block];
     const keptLines = (block.lineIds ?? []).flatMap((id) => linesById.get(id) ?? []);
