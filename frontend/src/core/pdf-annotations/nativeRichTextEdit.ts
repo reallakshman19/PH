@@ -1,3 +1,10 @@
+export class UnsupportedNativeRichTextEdit extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnsupportedNativeRichTextEdit';
+  }
+}
+
 /**
  * Updates text nodes in an existing PDF rich-text XHTML value without
  * discarding its paragraphs, spans, or style attributes. The text field in
@@ -11,12 +18,12 @@ export function editNativeRichText(
 ): string {
   const document = new DOMParser().parseFromString(xml, 'application/xml');
   if (document.getElementsByTagName('parsererror').length > 0) {
-    throw new Error('Cannot safely edit native rich text: invalid XHTML.');
+    throw new UnsupportedNativeRichTextEdit('Cannot safely edit native rich text: invalid XHTML.');
   }
   const body = document.documentElement.localName === 'body'
     ? document.documentElement
     : document.getElementsByTagNameNS('*', 'body')[0];
-  if (!body) throw new Error('Cannot safely edit native rich text: missing body.');
+  if (!body) throw new UnsupportedNativeRichTextEdit('Cannot safely edit native rich text: missing body.');
 
   const nodes: Array<{ node: Text | Element; value: string; lineBreak: boolean }> = [];
   const walk = (node: Node): void => {
@@ -25,25 +32,25 @@ export function editNativeRichText(
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) {
-      throw new Error('Cannot safely edit native rich text: unsupported content.');
+      throw new UnsupportedNativeRichTextEdit('Cannot safely edit native rich text: unsupported content.');
     }
     const element = node as Element;
     if (element.localName === 'br') {
-      if (element.childNodes.length) throw new Error('Cannot safely edit native rich text: invalid line break.');
+      if (element.childNodes.length) throw new UnsupportedNativeRichTextEdit('Cannot safely edit native rich text: invalid line break.');
       nodes.push({ node: element, value: '\n', lineBreak: true });
       return;
     }
     if (!['body', 'p', 'span'].includes(element.localName)) {
-      throw new Error('Cannot safely edit native rich text: unsupported structure.');
+      throw new UnsupportedNativeRichTextEdit('Cannot safely edit native rich text: unsupported structure.');
     }
     for (const child of Array.from(node.childNodes)) walk(child);
   };
   walk(body);
   if (nodes.map((item) => item.value).join('') !== originalText) {
-    throw new Error('Cannot safely edit native rich text: the rich and plain text differ.');
+    throw new UnsupportedNativeRichTextEdit('Cannot safely edit native rich text: the rich and plain text differ.');
   }
   if (originalText === nextText) return xml;
-  if (nextText.includes('\r')) throw new Error('Cannot safely edit native rich text: unsupported line ending.');
+  if (nextText.includes('\r')) throw new UnsupportedNativeRichTextEdit('Cannot safely edit native rich text: unsupported line ending.');
 
   // Compare code points so an inserted/replaced character cannot split a
   // surrogate pair. Node offsets are then converted back to UTF-16 indices.
@@ -105,7 +112,7 @@ export function editNativeRichText(
       }
       offset = end;
     }
-    if (!inserted) throw new Error('Cannot safely edit native rich text: insertion location is unavailable.');
+    if (!inserted) throw new UnsupportedNativeRichTextEdit('Cannot safely edit native rich text: insertion location is unavailable.');
   }
   const readEdited = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
@@ -113,7 +120,7 @@ export function editNativeRichText(
     return Array.from(node.childNodes).map(readEdited).join('');
   };
   if (readEdited(body) !== nextText) {
-    throw new Error('Cannot safely edit native rich text: the edited content did not round-trip.');
+    throw new UnsupportedNativeRichTextEdit('Cannot safely edit native rich text: the edited content did not round-trip.');
   }
   return new XMLSerializer().serializeToString(document);
 }

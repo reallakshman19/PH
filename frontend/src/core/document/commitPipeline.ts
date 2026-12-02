@@ -4,7 +4,7 @@ import { bakeCalloutElementsIntoPdf, type CalloutExportWarning } from '@/core/ca
 import type { PdfAnnotation } from '@/core/annotations/types';
 import type { NativeDeletionAuthorization } from '@/core/annotations/nativeIntegrity';
 import type { PlacedElement } from '@/core/callout/types';
-import { writeNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationWriter';
+import { writeNativePdfAnnotations, type DeferredNativeAnnotationEdit } from '@/core/pdf-annotations/nativeAnnotationWriter';
 import { flattenNativePdfAnnotationsWithPageCount } from '@/core/pdf-annotations/flattenNativePdfAnnotations';
 import { writeCustomBookmarksToPdfOutlines } from '@/core/pdf/pdfOutlines';
 import { applyAcroFormUpdatesToPdf } from '@/core/pdf-forms/acroFormEngine';
@@ -35,6 +35,7 @@ export interface ComposeCommittedPdfResult {
   hadAnnotations: boolean;
   hadWriterElements: boolean;
   writerExportWarnings: CalloutExportWarning[];
+  deferredNativeEdits?: DeferredNativeAnnotationEdit[];
 }
 
 /**
@@ -132,13 +133,14 @@ export async function composeCommittedPdf(
  * serialized as editable native PDF /Annot objects.
  */
 export async function composeEditablePdf(
-  input: ComposeCommittedPdfInput,
+  input: ComposeCommittedPdfInput & { preserveUnsupportedNativeEdits?: boolean },
 ): Promise<ComposeCommittedPdfResult> {
   const annotations = Array.isArray(input.annotations) ? input.annotations : [];
   const writerElements = Array.isArray(input.writerElements) ? input.writerElements : [];
 
   let nextBytes: Uint8Array = new Uint8Array(input.baseBytes);
   let serializedPageCount: number | undefined;
+  let deferredNativeEdits: DeferredNativeAnnotationEdit[] | undefined;
   const writerExportWarnings: CalloutExportWarning[] = [];
 
   if (writerElements.length > 0) {
@@ -159,8 +161,10 @@ export async function composeEditablePdf(
       replaceManagedAnnotations: input.replaceManagedAnnotations,
       nativeDeletionAuthorization: input.nativeDeletionAuthorization,
       sourceBytesForAuthorization: input.baseBytes,
+      preserveUnsupportedNativeEdits: input.preserveUnsupportedNativeEdits,
     });
     nextBytes = native.bytes;
+    deferredNativeEdits = native.deferredNativeEdits;
     serializedPageCount = native.pageCount;
   }
 
@@ -201,11 +205,12 @@ export async function composeEditablePdf(
     ),
     pageCount,
     documentKey,
-    committedAnnotationCount: annotations.length,
+    committedAnnotationCount: annotations.length - (deferredNativeEdits?.length ?? 0),
     committedWriterElementCount: writerElements.length,
     hadAnnotations: annotations.length > 0,
     hadWriterElements: writerElements.length > 0,
     writerExportWarnings,
+    ...(deferredNativeEdits?.length ? { deferredNativeEdits } : {}),
   };
 }
 

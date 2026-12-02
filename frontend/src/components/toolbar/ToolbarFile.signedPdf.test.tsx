@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   session: {
     workingBytes: new Uint8Array([1, 2, 3]),
     fileName: 'signed.pdf',
+    pageCount: 1,
     saveHandle: null as FileSystemFileHandle | null,
     saveFileFingerprint: null as string | null,
     isDirty: true,
@@ -498,6 +499,32 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     }));
     expect(mocks.savePdfBytes).not.toHaveBeenCalled();
     expect(mocks.downloadBytes).not.toHaveBeenCalled();
+  });
+
+  it.each(['Save', 'Download editable copy'])('downloads a warned copy for %s and keeps the original dirty', async (button) => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    const handle = { requestPermission: vi.fn().mockResolvedValue('granted') } as unknown as FileSystemFileHandle;
+    mocks.session.saveHandle = handle;
+    mocks.session.saveFileFingerprint = 'sha256:opened';
+    const bytes = new Uint8Array([9, 9, 9]);
+    mocks.composeEditablePdf.mockResolvedValueOnce({
+      bytes, pageCount: 1,
+      deferredNativeEdits: [
+        { pageNumber: 1, type: 'stamp', annotationId: 'vendor-stamp', reason: 'Imported artwork could not be changed.' },
+      ],
+    });
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: button }));
+
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledWith(bytes, 'signed-editable-with-warnings.pdf'));
+    expect(mocks.composeEditablePdf).toHaveBeenCalledWith(expect.objectContaining({ preserveUnsupportedNativeEdits: true }));
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Saved with warning', message: expect.stringContaining('Page 1, stamp (vendor-stamp)'),
+    }));
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+    expect(mocks.setSaveHandle).not.toHaveBeenCalled();
+    expect(mocks.setSessionState).not.toHaveBeenCalledWith(expect.objectContaining({ isDirty: false }));
+    expect(mocks.setSessionState).toHaveBeenCalledWith(expect.objectContaining({ isDirty: true }));
   });
 
   it('requires confirmation before downloading a rewritten copy of a signed PDF', async () => {
