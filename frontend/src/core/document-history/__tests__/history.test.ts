@@ -102,6 +102,34 @@ describe('Document History', () => {
     expect(useHistoryStore.getState().canRedo()).toBe(false);
   });
 
+  it('cannot use Undo or Redo to replace the model during native annotation import', async () => {
+    const integrity = useAnnotationStore.getState().nativeIntegrity;
+    const before = historyState(new Uint8Array([0]), 'before');
+    const after = historyState(new Uint8Array([1]), 'after');
+    useSessionStore.getState().openDocument({
+      documentKey: 'after', fileName: 'test.pdf', bytes: after.bytes!, pageCount: 1,
+    });
+    useHistoryStore.getState().push({
+      id: '1', command: command(), label: 'Rotate page', timestamp: 0, before, after,
+    });
+    try {
+      useAnnotationStore.setState({ nativeIntegrity: { status: 'LOADING', documentKey: 'after' } });
+      expect(await applyUndo()).toBe(false);
+      expect(useSessionStore.getState().documentKey).toBe('after');
+      expect(useHistoryStore.getState().canUndo()).toBe(true);
+      expect(persistenceMocks.saveAnnotations).not.toHaveBeenCalled();
+
+      useAnnotationStore.setState({ nativeIntegrity: { status: 'COMPLETE', documentKey: 'after' } });
+      expect(await applyUndo()).toBe(true);
+      useAnnotationStore.setState({ nativeIntegrity: { status: 'LOADING', documentKey: 'before' } });
+      expect(await applyRedo()).toBe(false);
+      expect(useSessionStore.getState().documentKey).toBe('before');
+      expect(useHistoryStore.getState().canRedo()).toBe(true);
+    } finally {
+      useAnnotationStore.setState({ nativeIntegrity: integrity });
+    }
+  });
+
   it('applies, undoes, and redoes scale calibration together with sheet geometry', async () => {
     useSessionStore.getState().openDocument({
       documentKey: 'scale-history',

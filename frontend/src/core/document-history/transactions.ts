@@ -1,5 +1,5 @@
 import { saveAnnotations } from '../annotations/persistence';
-import { deletionKey, isValidNativeDeletionTombstone } from '../annotations/nativeIntegrity';
+import { deletionKey, isNativeAnnotationLoadPending, isValidNativeDeletionTombstone } from '../annotations/nativeIntegrity';
 import { normalizeAnnotationPageAnchors } from '../annotations/pageAnchor';
 import { useAnnotationStore } from '../annotations/store';
 import { enqueueDocumentOperation } from '../commands/documentOperationQueue';
@@ -8,6 +8,7 @@ import { materializeDocumentSource } from '../document-source/materialize';
 import { clonePageGraph, physicalIndexForPageId } from '../pages/pageGraph';
 import { resolveWorkingRevisionStore } from '../revision-store/registry';
 import { useSessionStore } from '../session/store';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, isDocumentSessionOwnerCurrent } from '../session/mutationOwner';
 import { useWriterV2Store } from '../writer-v2/writerV2Store';
 import { publishPdfFlowRevision, rekeyPdfFlowWriterRevision } from '../writer-v2/persistence/writerFlowRevision';
 import { normalizeWriterPageAnchors } from '../writer-v2/writerPageAnchor';
@@ -226,7 +227,16 @@ function restoreHistoryRestoreSnapshot(
 async function applyHistoryDirection(
   direction: 'undo' | 'redo',
 ): Promise<boolean> {
+  const owner = captureDocumentMutationOwner();
+  const canRestore = () => isDocumentSessionOwnerCurrent(owner)
+    && !isNativeAnnotationLoadPending(
+      useAnnotationStore.getState().nativeIntegrity,
+      useSessionStore.getState().documentKey,
+    );
+  if (!canRestore()) return false;
   return enqueueDocumentOperation(async () => {
+    if (!canRestore()) return false;
+    const queuedOwner = captureDocumentMutationOwner();
     const history = useHistoryStore.getState();
     const candidate = direction === 'undo'
       ? history.peekUndo()
@@ -259,6 +269,7 @@ async function applyHistoryDirection(
         direction,
         transactionId: candidate.id,
       });
+    if (!canRestore() || !isDocumentMutationOwnerCurrent(queuedOwner)) return false;
     const restoreSnapshot = captureHistoryRestoreSnapshot();
 
     try {

@@ -39,6 +39,7 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import {
   createNativeDeletionTombstone,
+  isNativeAnnotationLoadPending,
   withNativeEditProvenance,
   type NativeDeletionTombstone,
   type NativeIntegrityState,
@@ -520,6 +521,14 @@ export const useAnnotationStore =
       derive: AnnotationMutationDeriver,
       label = 'Edit annotations',
     ): Promise<boolean> => {
+      const loadPending = (state: AnnotationState) => isNativeAnnotationLoadPending(
+        state.nativeIntegrity,
+        useSessionStore.getState().documentKey,
+      );
+      // Reject the intent now, not later: a click made during import must not
+      // turn into a queued edit after a different model becomes authoritative.
+      if (loadPending(get())) return Promise.resolve(false);
+
       if (!usesDurableAnnotationHistory()) {
         let changed = false;
         set((state) => {
@@ -549,6 +558,7 @@ export const useAnnotationStore =
 
       return commitDurableStateMutation(() => {
         const state = get();
+        if (loadPending(state)) return null;
         const next = derive(state);
         if (!next || next === state) return null;
 
@@ -571,15 +581,22 @@ export const useAnnotationStore =
         const beforeState =
           annotationStateSnapshot(state);
 
+        let applied = false;
         return {
           ...transaction,
           apply: () => {
+            const current = get();
+            if (loadPending(current) || current.annotations !== state.annotations
+              || current.nativeIntegrity !== state.nativeIntegrity) {
+              throw new Error('The annotation source changed during edit preparation. Retry the edit.');
+            }
+            applied = true;
             set(next);
             markAnnotationDirty();
             useThumbnailRevisionStore.getState().bumpAllPageRevisions();
           },
           rollback: () => {
-            set(beforeState);
+            if (applied) set(beforeState);
           },
         };
       }).catch((error) => {
