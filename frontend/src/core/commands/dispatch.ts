@@ -752,6 +752,15 @@ export async function dispatchPdfCommand(
 
     const annotationState = useAnnotationStore.getState();
     const originalAnnotations = annotationState.annotations;
+    // Issued native edit/delete proof is tied to the current byte revision.
+    // Do not move the pages and then discover on rehydrate that their pending
+    // changes are no longer authorized against the reordered bytes.
+    if ((command.type === 'REORDER_PAGES' || command.type === 'REORDER_PAGES_BY_ORDER')
+      && (annotationState.nativeDeletionTombstones.length > 0
+        || originalAnnotations.some(a => a.data.nativeSourceRef && !a.data.nativeCopySource && a.data.nativeEditProvenance))) {
+      return commandError(command, 'VALIDATION_FAILED',
+        'Save and reopen an editable copy before moving pages with pending changes to original PDF annotations. The page order was not changed.');
+    }
     let commandAnnotations = originalAnnotations;
     let mutationBytes = context.workingBytes;
     const altersPages = [

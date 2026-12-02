@@ -276,6 +276,49 @@ test('thumbnail drop after matches the marker, survives reopen, and undoes in on
   await expectThumbnail(page, 2, red);
 });
 
+test('moving the first annotated page keeps native notes attached and editable through Save and reopen', async ({ page, browser }) => {
+  const { PDFDocument, PDFDict, PDFHexString, PDFName, PDFString } = await import('pdf-lib');
+  const doc = await PDFDocument.load(await coloredPdf([red, green, blue]));
+  const expected = ['First native note', 'Second native note'];
+  for (const [index, preceding] of expected.entries()) {
+    const sheet = doc.getPage(index);
+    const note = doc.context.register(doc.context.obj({
+      Type: 'Annot', Subtype: 'Text', P: sheet.ref, Rect: [40 + 30 * index, 340, 62 + 30 * index, 362],
+      Contents: PDFString.of(preceding), NM: PDFString.of('reused-name-in-source'),
+    }));
+    sheet.node.set(PDFName.of('Annots'), doc.context.obj([note]));
+  }
+  await openBytes(page, Buffer.from(await doc.save()), 'annotated-first-page.pdf');
+  await expectThumbnail(page, 1, red);
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const editable = page.getByRole('button', { name: 'Download editable copy', exact: true });
+  await expect(editable).toBeEnabled();
+  await page.getByRole('tab', { name: 'Organize', exact: true }).click();
+  await hoverDropEdge(page, 1, 2, 'after');
+  await page.mouse.up();
+  await expectThumbnail(page, 2, red);
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  await expect(editable).toBeEnabled();
+  await expect(page.getByText('Native annotation recovery incomplete', { exact: true })).toHaveCount(0);
+  const bytes = await saveEditableCopy(page);
+  const output = await PDFDocument.load(bytes);
+  const readNotes = (p: number) => output.getPage(p).node.Annots()?.asArray().map(ref => {
+    const note = output.context.lookup(ref, PDFDict);
+    expect(String(note.get(PDFName.of('P')))).toBe(String(output.getPage(p).ref));
+    return note.lookup(PDFName.of('Contents'), PDFString, PDFHexString).decodeText();
+  });
+  expect(readNotes(0)).toEqual([expected[1]]);
+  expect(readNotes(1)).toEqual([expected[0]]);
+  const fresh = await browser.newContext();
+  try {
+    const reopened = await fresh.newPage();
+    await openBytes(reopened, bytes, 'reordered-annotated.pdf');
+    await expectThumbnail(reopened, 2, red);
+    await reopened.getByRole('tab', { name: 'File', exact: true }).click();
+    await expect(reopened.getByRole('button', { name: 'Download editable copy', exact: true })).toBeEnabled();
+  } finally { await fresh.close(); }
+});
+
 test('thumbnail drop before moves a later page upward without shifting the hit area', async ({ page }) => {
   await openPdf(page);
   await expectThumbnail(page, 3, blue);

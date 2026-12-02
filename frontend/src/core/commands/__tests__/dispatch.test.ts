@@ -435,6 +435,7 @@ describe('canonical command dispatch', () => {
     persistenceMocks.saveAnnotations.mockResolvedValue(undefined);
     useHistoryStore.getState().clear();
     useAnnotationStore.getState().setAnnotations([]);
+    useAnnotationStore.setState({ nativeDeletionTombstones: [] });
     useWriterV2Store.getState().clearWriterV2();
     useOcrStore.getState().clearOcr();
     useSessionStore.getState().openDocument({
@@ -1986,6 +1987,25 @@ describe('canonical command dispatch', () => {
       'test-doc::stable::1',
       'test-doc::stable::3',
     ]);
+  });
+
+  it.each([
+    { type: 'REORDER_PAGES', payload: { fromIndex: 0, toIndex: 2 } },
+    { type: 'REORDER_PAGES_BY_ORDER', payload: { order: [1, 0, 2] } },
+  ] satisfies PdfCommandDraft[])('leaves the page order and pending native deletion intact for $type', async (command) => {
+    const state = useSessionStore.getState();
+    const nativeDeletionTombstones = [{
+      sourceRevision: state.documentKey!, sourceRef: '10 0 R', sourceName: 'source-note',
+      pageNumber: 1, pageId: state.pageGraph!.pages[0]!.pageId, commandId: 'confirmed-delete',
+    }];
+    useAnnotationStore.setState({ nativeDeletionTombstones });
+    const result = await execute(command);
+    expect(result.success).toBe(false);
+    expect(result.message).toContain('The page order was not changed.');
+    expect(mutationEngineMocks.reorderPages).not.toHaveBeenCalled();
+    expect(useSessionStore.getState().workingBytes).toBe(state.workingBytes);
+    expect(useSessionStore.getState().pageGraph).toBe(state.pageGraph);
+    expect(useAnnotationStore.getState().nativeDeletionTombstones).toBe(nativeDeletionTombstones);
   });
 
   it('does not apply PDF PageGraph remapping to a blank Writer document', async () => {
