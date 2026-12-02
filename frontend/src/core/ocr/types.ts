@@ -47,6 +47,7 @@ export type OcrDiagnosticLevel =
 
 export type OcrDiagnosticCode =
   | 'PAGE_SKIPPED_BORN_DIGITAL'
+  | 'OCR_NATIVE_RASTER_SKIPPED'
   | 'LOW_CONFIDENCE_WORDS'
   | 'OCR_ENGINE_FAILED'
   | 'OUT_OF_PAGE_BBOX'

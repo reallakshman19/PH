@@ -440,13 +440,14 @@ export async function runFinalOcrIntegrationJob(
           (sum, p) => sum + (p.imageBytes?.byteLength ?? 0),
           0,
         );
-        measurement.liveRasterPages = pageInputs.length;
+        const liveRasterPages = pageInputs.filter((page) => (page.imageBytes?.byteLength ?? 0) > 0).length;
+        measurement.liveRasterPages = liveRasterPages;
         measurement.liveRasterBytes = liveBytes;
-        telemetry.currentLiveRasterPages = pageInputs.length;
+        telemetry.currentLiveRasterPages = liveRasterPages;
         telemetry.currentLiveRasterBytes = liveBytes;
         telemetry.peakSimultaneousRasterPages = Math.max(
           telemetry.peakSimultaneousRasterPages,
-          pageInputs.length,
+          liveRasterPages,
         );
         telemetry.peakSimultaneousRasterBytes = Math.max(
           telemetry.peakSimultaneousRasterBytes,

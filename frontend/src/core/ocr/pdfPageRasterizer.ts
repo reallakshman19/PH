@@ -99,6 +99,8 @@ export interface PdfPageRasterizerOptions {
   preprocessing?: OcrPreprocessingOptions;
   signal?: AbortSignal;
   forceOcr?: boolean;
+  /** Full-document OCR can consume verified native text without a raster. */
+  skipNativePageRaster?: boolean;
 }
 
 export interface RasterizePdfPageInput extends PdfPageRasterizerOptions {
@@ -254,6 +256,32 @@ export async function rasterizePdfPageForOcr(
       // Non-fatal if native text extraction is unavailable
     }
 
+    if (input.skipNativePageRaster && !input.region && !input.forceOcr && nativePageResult?.pageType === 'bornDigital') {
+      const skipped: OcrDiagnostic = {
+        level: 'info',
+        code: 'OCR_NATIVE_RASTER_SKIPPED',
+        pageIndex: input.pageIndex,
+        message: 'Used the original PDF text without rendering this page for OCR.',
+      };
+      return {
+        pageIndex: input.pageIndex,
+        pageNumber,
+        imageBytes: new Uint8Array(),
+        width: baseViewport.width,
+        height: baseViewport.height,
+        rasterWidth: 0,
+        rasterHeight: 0,
+        scale: requestedScale,
+        ...(viewportTransform ? { viewportTransform } : {}),
+        embeddedTextLength,
+        nativePageResult: {
+          ...nativePageResult,
+          diagnostics: [...(nativePageResult.diagnostics ?? []), skipped],
+        },
+        diagnostics: [...diagnostics, skipped],
+      };
+    }
+
     const maxCanvasPixels = input.maxCanvasPixels ?? 16_000_000;
     // Region selections are in unrotated PDF user space including CropBox offsets.
     const pdfBounds = page.view?.length === 4
@@ -396,6 +424,7 @@ export async function rasterizePdfPagesForOcr(
           canvasFactory: input.canvasFactory,
           preprocessing: input.preprocessing,
           forceOcr: input.forceOcr,
+          skipNativePageRaster: input.skipNativePageRaster,
           signal: input.signal,
         }),
       );

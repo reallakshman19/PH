@@ -66,7 +66,7 @@ async function readRecognizedWordsFromEditableProject(page: Page): Promise<strin
   }
   const manifest: unknown = JSON.parse(await manifestFile.async('text'));
   const parsed: unknown = JSON.parse(await file.async('text'));
-  const result = parsed as { pages?: Array<{ words?: Array<{ text?: string }> }> } | null;
+  const result = parsed as { pages?: Array<{ words?: Array<{ text?: string }>; diagnostics?: Array<{ code: string }> }> } | null;
   process.stdout.write('WP05_REAL_OCR_ARCHIVE_PAYLOAD ' + JSON.stringify({
     source: 'native product ZIP',
     hasResult: result !== null,
@@ -77,6 +77,8 @@ async function readRecognizedWordsFromEditableProject(page: Page): Promise<strin
   if (!result || !Array.isArray(result.pages)) {
     throw new Error('Real OCR run did not retain its page result in native project ZIP');
   }
+  expect(result.pages.map((page) => page.diagnostics?.some(({ code }) => code === 'OCR_NATIVE_RASTER_SKIPPED') ?? false))
+    .toEqual([false, false, true]);
   return result.pages.map((item) =>
     (item.words ?? []).map((word) => word.text ?? ''),
   );

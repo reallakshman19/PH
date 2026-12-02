@@ -172,6 +172,7 @@ async function handleRasterizePagesRequest(input: {
       quality: request.payload.quality,
       preprocessing: request.payload.preprocessing,
       forceOcr: request.payload.forceOcr,
+      skipNativePageRaster: request.payload.skipNativePageRaster,
       signal: controller.signal,
     });
 

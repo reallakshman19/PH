@@ -4,6 +4,7 @@ import type { OcrProfile } from '../ocrProfiles';
 
 export interface OcrEnginePageInput {
   pageIndex: number;
+  /** Empty only for native-text passthrough or an unavailable raster. */
   imageBytes: Uint8Array;
   width: number;
   height: number;

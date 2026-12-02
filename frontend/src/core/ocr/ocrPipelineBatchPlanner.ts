@@ -205,6 +205,7 @@ export async function resolvePipelinePageInputsForBatchPlan(
     maxCanvasPixels: input.maxCanvasPixels,
     preprocessing: input.preprocessing,
     forceOcr: input.forceOcr,
+    skipNativePageRaster: true,
     useWorker: useWorkerRaster,
     workerClient: input.rasterWorkerClient,
     disposeClientAfterRun: input.disposeWorkerClientAfterRun ?? !input.rasterWorkerClient,

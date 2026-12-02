@@ -185,6 +185,43 @@ describe('pdfPageRasterizer', () => {
     expect(page.diagnostics.some((item) => item.code === 'OCR_REGION_RASTERIZED')).toBe(true);
   });
 
+  it('does not allocate or render native-only pages, but preserves OCR Area and Force OCR', async () => {
+    const createCanvas = vi.fn(createMemoryPdfRasterCanvasFactory().createCanvas);
+    const render = vi.fn(() => ({ promise: Promise.resolve() }));
+    const nativePage: PdfRasterizerPageLike = {
+      pageNumber: 1,
+      getViewport: ({ scale }) => ({ width: 500 * scale, height: 600 * scale, transform: [scale, 0, 0, -scale, 0, 600 * scale] }),
+      render,
+      async getTextContent() {
+        return { items: [{ str: 'CAD-427A', width: 48, height: 12, transform: [12, 0, 0, 12, 30, 540] }] };
+      },
+      async getOperatorList() { return { fnArray: [] }; },
+    };
+    const document = { numPages: 1, getPage: async () => nativePage };
+    const options = { pageIndex: 0, document, skipNativePageRaster: true, canvasFactory: { createCanvas } };
+    const native = await rasterizePdfPageForOcr(options);
+    expect(createCanvas).not.toHaveBeenCalled();
+    expect(render).not.toHaveBeenCalled();
+    expect(native.imageBytes.byteLength).toBe(0);
+    expect(native.rasterWidth).toBe(0);
+    expect(native.pixelToPdfTransform).toBeUndefined();
+    expect(native.nativePageResult?.words?.[0]).toMatchObject({ text: 'CAD-427A', bbox: { x: 30, y: 540, width: 48, height: 12 } });
+    expect(native.nativePageResult?.diagnostics?.[0].code).toBe('OCR_NATIVE_RASTER_SKIPPED');
+
+    const forced = await rasterizePdfPageForOcr({ ...options, forceOcr: true });
+    const region = await rasterizePdfPageForOcr({ ...options, region: { x: 20, y: 520, width: 80, height: 50 } });
+    expect(forced.imageBytes.byteLength).toBeGreaterThan(0);
+    expect(forced.nativePageResult).toBeUndefined();
+    expect(region.imageBytes.byteLength).toBeGreaterThan(0);
+
+    // An unavailable operator list is not proof that the page lacks images.
+    nativePage.getOperatorList = async () => { throw new Error('unavailable'); };
+    const uncertain = await rasterizePdfPageForOcr(options);
+    expect(uncertain.imageBytes.byteLength).toBeGreaterThan(0);
+    expect(uncertain.nativePageResult).toBeUndefined();
+    expect(render).toHaveBeenCalledTimes(3);
+  });
+
   it('returns error diagnostic for page outside range', async () => {
     const page = await rasterizePdfPageForOcr({
       document: createFakeDocument({

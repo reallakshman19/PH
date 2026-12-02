@@ -55,6 +55,7 @@ export interface OcrRasterizePagesPayload {
   quality?: number;
   preprocessing?: OcrPreprocessingOptions;
   forceOcr?: boolean;
+  skipNativePageRaster?: boolean;
 }
 
 export interface OcrRasterizeRegionPayload {

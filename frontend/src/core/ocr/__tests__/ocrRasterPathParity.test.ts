@@ -346,6 +346,27 @@ describe('Phase 3 raster path parity, crop geometry, cancellation, and native re
     }
   }, 20_000);
 
+  it('passes native text without raster bytes through both main and worker paths', async () => {
+    const canvasMock = installDeterministicCanvasMock();
+    const workerClient = new OcrRasterWorkerClient({ workerFactory: createInProcessRasterWorkerFactory() });
+    try {
+      const pdfBytes = await createPhase3FixturePdfBytes();
+      const options = { pdfBytes, pageIndexes: [0, 1], scale: 1, maxCanvasPixels: 16_000_000 };
+      const reference = await rasterizeForOcrWithOptionalWorker(options);
+      const main = await rasterizeForOcrWithOptionalWorker({ ...options, skipNativePageRaster: true });
+      const worker = await rasterizeForOcrWithOptionalWorker({ ...options, skipNativePageRaster: true, useWorker: true, workerClient });
+      expect(worker).toEqual(main);
+      expect(reference[0].imageBytes.byteLength).toBeGreaterThan(0);
+      expect(main[0].imageBytes.byteLength).toBe(0);
+      expect(main[0].nativePageResult?.words).toEqual(reference[0].nativePageResult?.words);
+      expect(main[0].viewportTransform).toEqual(reference[0].viewportTransform);
+      expect(main[1].imageBytes).toEqual(reference[1].imageBytes);
+    } finally {
+      workerClient.dispose();
+      canvasMock.cleanup();
+    }
+  }, 20_000);
+
   it('aborts cleanly on both main and worker raster paths and keeps native-text pages invariant across preprocessing modes', async () => {
     const canvasMock = installDeterministicCanvasMock();
     try {
