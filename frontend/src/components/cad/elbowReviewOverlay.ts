@@ -1,3 +1,4 @@
+import { arcPoint } from '@/core/scaled-plan/elbowReview';
 import type { useElbowReview } from './useElbowReview';
 
 export function drawElbowReview(ctx:CanvasRenderingContext2D,d:ReturnType<typeof useElbowReview>['draft'],scale:number){
@@ -13,6 +14,19 @@ export function drawElbowReview(ctx:CanvasRenderingContext2D,d:ReturnType<typeof
   for(const e of d.edges){ctx.beginPath();ctx.moveTo(e.span[0].x,e.span[0].y);ctx.lineTo(e.span[1].x,e.span[1].y);ctx.stroke();}
   if(d.pair&&d.receipt?.verified){
     ctx.setLineDash(d.kept?[]:[6/scale,4/scale]);paintArc(d.pair,d.kept?'#047558':'#a34400',2.8);
+  }
+  if(d.pair&&d.receipt&&!d.receipt.verified) {
+    for(const [angle,color] of [[d.pair.start,'#1563ce'],[d.pair.end,'#7132a0']] as const) {
+      const p=arcPoint(d.pair,angle);ctx.beginPath();ctx.arc(p.x,p.y,3/scale,0,2*Math.PI);
+      ctx.fillStyle=color;ctx.fill();
+    }
+  }
+  const f=d.flange,w=f?.assessment.witness;
+  if(w&&f)for(const [i,side] of (['elbow','straight'] as const).entries()){
+    const [a,b]=w[side].face.span;
+    ctx.setLineDash(f.confirmed>i?[]:[3/scale,3/scale]);
+    ctx.strokeStyle=i===0?'#1563ce':'#b45309';ctx.lineWidth=2/scale;
+    ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
   }
   ctx.restore();
 }
