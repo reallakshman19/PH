@@ -49,7 +49,7 @@ export async function composeCommittedPdf(
   const annotations = Array.isArray(input.annotations) ? input.annotations : [];
   const writerElements = Array.isArray(input.writerElements) ? input.writerElements : [];
 
-  let nextBytes = new Uint8Array(input.baseBytes);
+  let nextBytes: Uint8Array = new Uint8Array(input.baseBytes);
   const writerExportWarnings: CalloutExportWarning[] = [];
 
   if (writerElements.length > 0) {
@@ -137,7 +137,7 @@ export async function composeEditablePdf(
   const annotations = Array.isArray(input.annotations) ? input.annotations : [];
   const writerElements = Array.isArray(input.writerElements) ? input.writerElements : [];
 
-  let nextBytes = new Uint8Array(input.baseBytes);
+  let nextBytes: Uint8Array = new Uint8Array(input.baseBytes);
   let serializedPageCount: number | undefined;
   const writerExportWarnings: CalloutExportWarning[] = [];
 
