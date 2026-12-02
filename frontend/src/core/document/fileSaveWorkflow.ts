@@ -1,4 +1,8 @@
 import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEditor';
+// Load these exporters with the app shell. A Pages rollout can remove a
+// previous build's hashed chunks while a tab still holds unsaved Writer edits.
+import { exportCurrentWriterPdf } from '@/core/writer-v2/export/exportCurrentWriterPdf';
+import { exportRoundTripWriterPdf } from '@/core/writer-v2/export/roundTripPdfExport';
 import { captureWriterOutputSnapshot, isWriterOutputSnapshotCurrent } from '@/core/writer-v2/export/writerOutputSnapshot';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
@@ -115,7 +119,6 @@ export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }>
   const writer = blank || writerState.elements.length || writerState.assetRecords.length
     ? captureWriterOutputSnapshot('verified-save') : null;
   if (blank && writer) {
-    const { exportCurrentWriterPdf } = await import('@/core/writer-v2/export/exportCurrentWriterPdf');
     return { bytes: await exportCurrentWriterPdf({ snapshot: writer }) };
   }
 
@@ -159,7 +162,6 @@ export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }>
   if (base.pageCount !== session.pageCount) {
     throw new Error('PDF export changed the page count before drawing the Writer layer.');
   }
-  const { exportCurrentWriterPdf } = await import('@/core/writer-v2/export/exportCurrentWriterPdf');
   const bytes = await exportCurrentWriterPdf({ snapshot: writer, pdfBytes: base.bytes });
   assertCurrent();
   return { bytes };
@@ -241,7 +243,6 @@ export async function performEditablePdfSave(
         stage = 'writer';
         assertSnapshotCurrent();
         if (composed.pageCount !== session.pageCount) throw new Error('Cannot safely save: the native PDF page count changed.');
-        const { exportRoundTripWriterPdf } = await import('@/core/writer-v2/export/roundTripPdfExport');
         const key = composed.documentKey;
         try {
           bytes = (await exportRoundTripWriterPdf({
