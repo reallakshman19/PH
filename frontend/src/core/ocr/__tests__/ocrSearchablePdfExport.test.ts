@@ -52,7 +52,7 @@ describe('ocrSearchablePdfExport', () => {
       for (const expected of ['ORIGINAL ART', 'PIPE', '⌀168.3', 'ΔP', 'L₁', 'TAIL']) {
         expect(text).toContain(expected);
       }
-      expect(text).not.toMatch(/工程|�/u);
+      expect(text).not.toMatch(/工程|\uFFFD/u);
     } finally {
       await document.destroy();
     }

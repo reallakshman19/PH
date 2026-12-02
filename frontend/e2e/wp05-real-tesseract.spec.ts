@@ -214,7 +214,7 @@ test('P01: real Tesseract.js defaults to all scan pages and exports searchable P
     const extraction = await (await reopened.getPage(1)).getTextContent({ disableNormalization: true });
     const recognizedText = extraction.items.map((item) => 'str' in item ? item.str : '').join(' ');
     expect(recognizedText).toMatch(/⌀168\.3\s+ΔP\s+10/u);
-    expect(recognizedText).not.toMatch(/\b(?:ALPHA|VALVE|BAR)\b|工程|�/u);
+    expect(recognizedText).not.toMatch(/\b(?:ALPHA|VALVE|BAR)\b|工程|\uFFFD/u);
   } finally {
     await reopened.destroy();
   }
