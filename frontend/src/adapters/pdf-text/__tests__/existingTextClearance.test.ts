@@ -2,6 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import * as pdfLib from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { validateReplaceExistingTextCommandPayload } from '@/core/existing-text/commandValidation';
 import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
@@ -20,7 +21,7 @@ const span = buildExistingTextSpan({ revisionId: revision, pageId: 'page-2', pag
   transform: [11, 0, 0, 11, 60, 600], fontName: 'g_d0_f2', hasEol: true,
 });
 
-async function compositeDrawing(paint?: 'edge' | 'form' | 'duplicate', joinOverlap = 0) {
+async function compositeDrawing(paint?: 'edge' | 'form' | 'duplicate', joinOverlap = 0, positioningSpace = false, positioningGap?: number) {
   const doc = await pdfLib.PDFDocument.load(await readFixture());
   const page = doc.getPage(1);
   const decoder = readExistingTextPageContentStreamsFromDocument(doc, 1, pdfLib).fontDecoders?.['F2+0'];
@@ -31,7 +32,7 @@ async function compositeDrawing(paint?: 'edge' | 'form' | 'duplicate', joinOverl
     return width + decoder.widths.get(entry[0])! * 11;
   }, 0);
   const spaceX = 60 + advance('A.') - joinOverlap;
-  const bodyX = spaceX + advance(' ') + 0.75;
+  const bodyX = spaceX + (positioningGap ?? advance(' ') + 0.75);
   const right = bodyX + advance('TAG.') + 0.77;
   const textShow = (x: number, y: number, show: string) => `BT /F2+0 11 Tf 1 0 0 1 ${x} ${y} Tm ${show} ET`;
   const body = textShow(bodyX, 600, '[(TA) -70 (G.)] TJ');
@@ -46,7 +47,7 @@ async function compositeDrawing(paint?: 'edge' | 'form' | 'duplicate', joinOverl
   const streamPrograms = [
     ['q', '/Opaque gs', sourceClip, '0.75 w 40 562 500 86 re S',
       textShow(60, 620, '(KEEP ROW ABOVE) Tj'), textShow(60, 600, '(A.) Tj'),
-      textShow(spaceX, 600, '( ) Tj')],
+      ...(positioningSpace ? [] : [textShow(spaceX, 600, '( ) Tj')])],
     [body, ...(paint === 'duplicate' ? [body] : []), textShow(60, 580, '(KEEP ROW BELOW) Tj'),
       ...(paint === 'edge' ? [`${right + 2} 596 250 20 re S`] : []),
       ...(paint === 'form' ? ['/Mark Do'] : []), 'Q'],
@@ -68,6 +69,65 @@ function readPage(doc: pdfLib.PDFDocument) {
 }
 
 describe('a visible text row composed of multiple PDF text shows', () => {
+  it('matches the PDF.js-visible row when a positioned join contributes a space without a PDF glyph', async () => {
+    const { doc } = await compositeDrawing(undefined, 0, true);
+    const before = readPage(doc);
+    const pdf = await getDocument({ data: await doc.save() }).promise;
+    try {
+      const page = await pdf.getPage(2);
+      const items = (await page.getTextContent()).items;
+      const row = items.flatMap((item, sourceIndex) =>
+        'str' in item && item.str === 'A. TAG.'
+          ? [buildExistingTextSpan(span, {
+            sourceIndex, text: item.str, width: item.width, height: item.height,
+            transform: [item.transform[0], item.transform[1], item.transform[2], item.transform[3], item.transform[4], item.transform[5]],
+            direction: item.dir, hasEol: item.hasEOL, fontName: item.fontName,
+          })] : [])[0];
+      expect(row).toBeDefined();
+      const capability = await inspectRow(doc, row, 'A. TAG');
+      if (capability.status !== 'native') throw new Error(`Expected native edit: ${JSON.stringify(capability)}`);
+      expect(capability.intent.sourceFragment).toEqual({ start: 3, end: 7 });
+      expect(capability.provenance.decodedText).toBe('TAG.');
+      await applySimpleExistingTextReplacementToDocument(doc, pdfLib, {
+        currentRevisionId: revision, span: row, intent: capability.intent, provenance: capability.provenance,
+      });
+      expect(readPage(doc).streams[0]).toEqual(before.streams[0]);
+      const decode = new TextDecoder();
+      expect(decode.decode(readPage(doc).streams[1].decodedBytes)).toBe(
+        decode.decode(before.streams[1].decodedBytes).replace('[(TA) -70 (G.)] TJ', '[(TA) -70 <47>] TJ'),
+      );
+      const reopened = await getDocument({ data: await doc.save() }).promise;
+      try {
+        const after = (await (await reopened.getPage(2)).getTextContent()).items;
+        expect(after.flatMap((item) => 'str' in item && item.str ? [item.str] : [])).toEqual([
+          'KEEP ROW ABOVE', 'A. TAG', 'KEEP ROW BELOW',
+        ]);
+      } finally {
+        await reopened.destroy();
+      }
+    } finally {
+      await pdf.destroy();
+    }
+  });
+
+  it.each([0.2, 7])('does not interpret a %.1f pt join as a positioned word space', async (gap) => {
+    const { doc, row } = await compositeDrawing(undefined, 0, true, gap);
+    expect(await inspectRow(doc, row, 'A. TAG')).toMatchObject({
+      status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(/unique sequence/)]),
+    });
+  });
+
+  it('rejects changes to the positioned separator or both fragments without writing bytes', async () => {
+    const { doc, row } = await compositeDrawing(undefined, 0, true);
+    const before = readPage(doc);
+    for (const replacementText of ['A.TAG.', 'T. TAG']) {
+      expect(await inspectRow(doc, row, replacementText)).toMatchObject({
+        status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(/one text fragment/)]),
+      });
+    }
+    expect(readPage(doc).streams).toEqual(before.streams);
+  });
+
   it('widens only the final fragment, keeping its original TJ spacing and the other stream bytes', async () => {
     const { doc, row } = await compositeDrawing();
     const before = readPage(doc);

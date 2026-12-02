@@ -16,6 +16,9 @@ const POSITION_TOLERANCE_PT = 0.05;
 // when PDF.js exposes them together as one row. This bound is only for
 // the joins inside the otherwise exact row; other paint checks stay strict.
 const MAX_ROW_JOIN_OVERLAP_PT = 0.1;
+// A narrow word gap may produce one displayed space without a PDF glyph.
+// Keep this well above tracking adjustments and inside the existing join cap.
+const MIN_POSITIONED_WORD_GAP_EM = 0.2;
 const MAX_ROW_SHOWS = 64;
 const textShowOperators = new Set(['Tj', 'TJ', "'", '"']);
 
@@ -86,17 +89,27 @@ export function resolveIndependentTextRow(
       const startX = candidate.renderMatrix[4];
       const placement = candidate.placement;
       const advance = placement?.advancePt;
+      const gap = startX - previousRight;
       if (!placement || !compatible(candidate) || candidate.provenance.fontResourceName !== first.provenance.fontResourceName ||
           typeof advance !== 'number' || !Number.isFinite(advance) || advance <= 0 ||
-          startX < previousRight - MAX_ROW_JOIN_OVERLAP_PT || startX - previousRight > sx / 2 ||
-          !candidate.text || !span.text.startsWith(candidate.text, end)) break;
+          gap < -MAX_ROW_JOIN_OVERLAP_PT || gap > sx / 2 || !candidate.text) break;
+
+      // Preserve offsets in the displayed row, but never attribute an inferred
+      // separator to either source show. It cannot be edited as a PDF glyph.
+      let start = end;
+      if (!span.text.startsWith(candidate.text, start)) {
+        if (row.length === 0 || span.direction !== 'ltr' || gap < sx * MIN_POSITIONED_WORD_GAP_EM ||
+            span.text[start] !== ' ' || /\s/u.test(span.text[start - 1] ?? '') ||
+            /^\s/u.test(candidate.text) || !span.text.startsWith(candidate.text, start + 1)) break;
+        start += 1;
+      }
       if (previousOperatorIndex !== undefined &&
           program.operations.slice(previousOperatorIndex + 1, placement.operationIndex)
             .some(({ operator, operands }) => textShowOperators.has(operator) &&
               !(operator === 'TJ' && operands.length === 1 && operands[0].kind === 'array' &&
                 operands[0].items.every((item) => item.kind === 'number')))) break;
 
-      const range = { start: end, end: end + candidate.text.length };
+      const range = { start, end: start + candidate.text.length };
       row.push({ candidate, range });
       end = range.end;
       previousRight = startX + advance;
