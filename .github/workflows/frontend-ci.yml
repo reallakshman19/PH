@@ -55,6 +55,14 @@ jobs:
         working-directory: frontend
         run: pnpm run audit:no-mojibake
 
+      - name: Writer import-boundary audit
+        working-directory: frontend
+        run: node scripts/writer-v2-boundary-audit.mjs
+
+      - name: Writer disabled-tool audit
+        working-directory: frontend
+        run: node scripts/writer-v2-disabled-tools-audit.mjs
+
       - name: Portable test suite
         working-directory: frontend
         run: pnpm exec vitest run --pool=forks --maxWorkers=1
