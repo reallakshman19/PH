@@ -4,6 +4,7 @@ import { downloadBlob } from '@/core/document/download';
 import { info } from '@/core/logger/service';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
 import { useSessionStore } from '@/core/session/store';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { useCalloutStore } from '@/core/callout/store';
 import { safeDownloadBaseName } from '@/core/writer-v2/export/downloadWriterFile';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
@@ -27,7 +28,48 @@ export function hasPrintableDocument(): boolean {
     || Boolean(useSessionStore.getState().workingBytes);
 }
 
-export async function resolveDefaultPrintablePdfBytes(): Promise<PrintablePdf | null> {
+export class PrintAnnotationRecoveryError extends Error {}
+
+function waitForNativeAnnotations(owner: DocumentMutationOwner, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const unsubscribe: (() => void)[] = [];
+    const stop = (error?: unknown) => {
+      for (const cleanup of unsubscribe) cleanup();
+      signal?.removeEventListener('abort', abort);
+      if (error !== undefined) reject(error);
+      else resolve();
+    };
+    const abort = () => stop(signal?.reason);
+    const check = () => {
+      if (!isDocumentMutationOwnerCurrent(owner)) {
+        stop(new Error('The document changed during print preparation. Open Print PDF again.'));
+        return;
+      }
+      const { nativeIntegrity } = useAnnotationStore.getState();
+      if (nativeIntegrity.documentKey === owner.session.documentKey && nativeIntegrity.status !== 'LOADING') stop();
+    };
+    if (signal?.aborted) return abort();
+    unsubscribe.push(useAnnotationStore.subscribe(check), useSessionStore.subscribe(check));
+    signal?.addEventListener('abort', abort, { once: true });
+    check();
+  });
+}
+
+function pendingOutput() {
+  const session = useSessionStore.getState();
+  const writer = useWriterV2Store.getState();
+  const annotations = useAnnotationStore.getState();
+  const form = useAcroFormStore.getState();
+  return writer.elements.some(element => !element.hidden)
+    || Boolean(writer.editingId)
+    || useCalloutStore.getState().elements.length > 0
+    || (form.documentKey === session.documentKey && form.dirtyFieldNames.length > 0)
+    || annotations.nativeDeletionTombstones.length > 0
+    || annotations.annotations.some(annotation => !annotation.data.nativeSourceRef
+      || Boolean(annotation.data.nativeEditProvenance || annotation.data.nativeCopySource));
+}
+
+export async function resolveDefaultPrintablePdfBytes(signal?: AbortSignal): Promise<PrintablePdf | null> {
   const writer = useWriterV2Store.getState();
   if (writer.documentMeta?.mode === 'blankDocument') {
     const { bytes } = await buildCurrentFlattenedPdf();
@@ -35,33 +77,47 @@ export async function resolveDefaultPrintablePdfBytes(): Promise<PrintablePdf | 
     return { bytes, fileName: /\.pdf$/i.test(title) ? title : `${title}.pdf` };
   }
 
-  const session = useSessionStore.getState();
+  const owner = captureDocumentMutationOwner();
+  const session = owner.session;
   if (!session.workingBytes) return null;
 
   const fileName = session.fileName || 'document.pdf';
+  if (session.writerRecoveryBlocked) {
+    throw new PrintAnnotationRecoveryError('The embedded Writer layer could not be recovered. Print with current edits is unavailable.');
+  }
+  const integrity = useAnnotationStore.getState().nativeIntegrity;
+  if (session.documentKey && !session.isEncryptedSource
+    && (integrity.documentKey !== session.documentKey || integrity.status === 'LOADING')) {
+    await waitForNativeAnnotations(owner, signal);
+  }
+  signal?.throwIfAborted();
+
   const annotations = useAnnotationStore.getState();
-  const form = useAcroFormStore.getState();
-  const dirtyForm = form.documentKey === session.documentKey && form.dirtyFieldNames.length > 0;
-  const pendingAuthoring = writer.elements.some(element => !element.hidden)
-    || Boolean(writer.editingId)
-    || useCalloutStore.getState().elements.length > 0
-    || dirtyForm
-    || annotations.nativeDeletionTombstones.length > 0;
   const nativeReady = Boolean(session.documentKey)
     && annotations.hydratedDocumentKey === session.documentKey
     && annotations.nativeIntegrity.documentKey === session.documentKey
     && annotations.nativeIntegrity.status === 'COMPLETE';
 
-  // When nothing needs composing, keep the original page boxes, fonts, and
-  // vector streams. Never use this shortcut to silently drop pending edits.
+  const pendingAuthoring = pendingOutput();
+  if (session.isEncryptedSource ? pendingAuthoring || session.isReviewDirty : !nativeReady) {
+    throw new PrintAnnotationRecoveryError(session.isEncryptedSource
+      ? 'Print with current edits is unavailable for this password-protected PDF.'
+      : 'PDF annotation recovery did not complete. Printing with current edits is blocked to protect your markup.');
+  }
   if (pendingAuthoring || (!session.isEncryptedSource && nativeReady && annotations.annotations.length > 0)) {
     const { bytes } = await buildCurrentFlattenedPdf();
     return { bytes, fileName };
   }
-  if (session.isReviewDirty && !nativeReady) {
-    throw new Error('PDF annotations are not ready for printing. Wait for them to load, then retry.');
-  }
+  // Nothing needs composing. Keep native annotations and vector data in the PDF.
   return { bytes: session.workingBytes, fileName };
+}
+
+export function prepareSourceOnlyPrintPdf(owner: DocumentMutationOwner): PreparedPrintPdf | null {
+  if (!isDocumentMutationOwnerCurrent(owner) || !owner.session.workingBytes) return null;
+  return {
+    blob: new Blob([Uint8Array.from(owner.session.workingBytes)], { type: 'application/pdf' }),
+    fileName: `${safeDownloadBaseName(owner.session.fileName || 'document.pdf')}-without-unsaved-markup.pdf`,
+  };
 }
 
 export function openDefaultPrintPdfWindow(): Window | null {
@@ -111,6 +167,7 @@ export function showDefaultPrintPdfInWindow(viewer: Window, pdf: Blob, fileName:
 
 export async function preparePrintPdf(signal: AbortSignal, deps: PrintPreparationDeps = {}): Promise<PreparedPrintPdf> {
   signal.throwIfAborted();
+  const preparation = new AbortController();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let cancel: (() => void) | undefined;
   try {
@@ -123,7 +180,7 @@ export async function preparePrintPdf(signal: AbortSignal, deps: PrintPreparatio
       interrupted,
       Promise.resolve().then(() => {
         signal.throwIfAborted();
-        return (deps.resolvePrintablePdfBytes ?? resolveDefaultPrintablePdfBytes)();
+        return deps.resolvePrintablePdfBytes?.() ?? resolveDefaultPrintablePdfBytes(preparation.signal);
       }),
     ]);
     signal.throwIfAborted();
@@ -133,6 +190,7 @@ export async function preparePrintPdf(signal: AbortSignal, deps: PrintPreparatio
       blob: new Blob([Uint8Array.from(target.bytes)], { type: 'application/pdf' }),
     };
   } finally {
+    preparation.abort();
     clearTimeout(timeout);
     if (cancel) signal.removeEventListener('abort', cancel);
   }

@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { ArrowLeft, Box, UploadCloud } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { VList, type VListHandle } from 'virtua';
+import { Virtualizer, type VirtualizerHandle } from 'virtua';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useMockPdf } from '@/hooks/useMockPdf';
 
@@ -312,9 +312,10 @@ export const DocumentWorkspace: React.FC = () => {
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [restoredCount, setRestoredCount] = React.useState(0);
   const containerRef = React.useRef<HTMLDivElement>(null);
-  const vlistRef = React.useRef<VListHandle>(null);
+  const vlistRef = React.useRef<VirtualizerHandle>(null);
+  const pdfScrollRef = React.useRef<HTMLDivElement>(null);
   const [isPanning, setIsPanning] = React.useState(false);
-  const lastPanPos = React.useRef<{ x: number; y: number } | null>(null);
+  const lastPanPos = React.useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const viewport = useWorkspaceViewport({
     containerRef,
     listRef: vlistRef,
@@ -325,36 +326,11 @@ export const DocumentWorkspace: React.FC = () => {
     viewState,
   });
   const markProgrammaticScroll = viewport.onProgrammaticScroll;
-  // Page pixel width at current zoom — used to activate horizontal scroll on wide CAD drawings
-  const [pagePixelWidth, setPagePixelWidth] = React.useState<number>(0);
-
-  // Compute page pixel width whenever doc or zoom changes, then patch VList's internal scroller
-  React.useEffect(() => {
-    if (!pdfDoc) return;
-    let cancelled = false;
-    pdfDoc.getPage(1).then(page => {
-      if (cancelled) return;
-      const vp = page.getViewport({ scale: viewState.zoom / 100 });
-      setPagePixelWidth(vp.width);
-    }).catch(() => {});
-    return () => {
-      cancelled = true;
-      setPagePixelWidth(0);
-    };
-  }, [pdfDoc, viewState.zoom]);
-
-  // Patch VList's internal scroll container to allow horizontal scroll.
-  // Virtua uses overflow:auto on an inner div that clips horizontal content by default.
-  React.useEffect(() => {
-    if (!containerRef.current) return;
-    const wrapper = containerRef.current.querySelector('[data-vlist-wrapper]');
-    if (!wrapper) return;
-    // VList's internal scroll root is the first child of the wrapper
-    const vlistRoot = wrapper.firstElementChild as HTMLElement | null;
-    if (vlistRoot) {
-      vlistRoot.style.overflowX = 'auto';
-    }
-  }, [pdfDoc, loading, viewState.viewMode, viewState.zoom, pagePixelWidth]);
+  // PageGraph already contains every page's native size. Use the widest
+  // rotated page, not just page 1, to keep the virtual scroll range stable.
+  const widestPage = React.useMemo(() => pageGraph?.pages.reduce((width, page) => (
+    Math.max(width, page.rotation === 90 || page.rotation === 270 ? page.height : page.width)
+  ), 0) ?? 0, [pageGraph]);
 
   const [drawingLineStart, setDrawingLineStart] = React.useState<{
     pageNumber: number;
@@ -978,7 +954,6 @@ export const DocumentWorkspace: React.FC = () => {
 
   useAnnotationPersistence({
     documentKey,
-    pdfDoc,
     workingBytes,
     annotations,
     setAnnotations,
@@ -1256,7 +1231,9 @@ export const DocumentWorkspace: React.FC = () => {
         : null;
 
     return (
-      <div key={pageNumber} style={{ width: 'fit-content', margin: '16px auto', padding: '16px 32px' }}>
+      <div key={pageNumber} style={viewState.viewMode === 'continuous'
+        ? { width: 'max-content', minWidth: '100cqw', display: 'flex', justifyContent: 'center', padding: '16px 32px' }
+        : { width: 'fit-content', margin: '16px auto', padding: '16px 32px' }}>
         <PageSurfaceMemo
           doc={pdfDoc}
           documentKey={documentKey}
@@ -1375,33 +1352,25 @@ export const DocumentWorkspace: React.FC = () => {
   };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (is3DOpen || activeTool !== 'hand') return;
+    if (is3DOpen || activeTool !== 'hand' || !event.isPrimary || event.button !== 0) return;
     setIsPanning(true);
-    lastPanPos.current = { x: event.clientX, y: event.clientY };
-    if (containerRef.current) {
-      containerRef.current.setPointerCapture(event.pointerId);
-    }
+    lastPanPos.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!isPanning || activeTool !== 'hand' || !lastPanPos.current) return;
-    const dx = event.clientX - lastPanPos.current.x;
-    const dy = event.clientY - lastPanPos.current.y;
-    // In continuous mode scroll via the VList handle; otherwise scroll the outer container
-    if (viewState.viewMode === 'continuous' && vlistRef.current) {
-      vlistRef.current.scrollBy(-dy);
-    } else if (containerRef.current) {
-      containerRef.current.scrollBy(-dx, -dy);
-    }
-    lastPanPos.current = { x: event.clientX, y: event.clientY };
+    const origin = lastPanPos.current;
+    if (activeTool !== 'hand' || !origin || event.pointerId !== origin.pointerId) return;
+    event.currentTarget.scrollBy(origin.x - event.clientX, origin.y - event.clientY);
+    lastPanPos.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (activeTool !== 'hand') return;
+    if (lastPanPos.current?.pointerId !== event.pointerId) return;
     setIsPanning(false);
     lastPanPos.current = null;
-    if (containerRef.current && containerRef.current.hasPointerCapture(event.pointerId)) {
-      containerRef.current.releasePointerCapture(event.pointerId);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
     }
   };
 
@@ -1429,10 +1398,6 @@ export const DocumentWorkspace: React.FC = () => {
       className={`relative flex flex-col h-full bg-slate-200 dark:bg-slate-950 overflow-hidden ${
         activeTool === 'hand' ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''
       }`}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
       onDragEnter={(event) => {
         if (event.dataTransfer.types.includes('Files')) {
           event.preventDefault();
@@ -1542,31 +1507,33 @@ export const DocumentWorkspace: React.FC = () => {
 
         {/* Keep the PDF viewport mounted to preserve its scroll and edit state across 3D. */}
         <div
+          ref={pdfScrollRef}
           data-vlist-wrapper="true"
+          role="region"
+          aria-label="PDF viewport"
+          tabIndex={0}
           onPointerDownCapture={viewport.onScrollGesture}
           onWheelCapture={viewport.onScrollGesture}
-          className="flex-1"
-          style={{
-            overflowX: 'auto',
-            overflowY: viewState.viewMode === 'continuous' ? 'hidden' : 'auto',
-            minWidth: 0,
-          }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onLostPointerCapture={handlePointerUp}
+          className="min-h-0 min-w-0 flex-1 overflow-auto"
+          style={{ containerType: 'inline-size', touchAction: activeTool === 'hand' ? 'none' : undefined }}
         >
           {viewState.viewMode === 'continuous' ? (
-            <VList
-              ref={vlistRef}
-              bufferSize={400}
-              onScroll={viewport.onScroll}
-              onScrollEnd={viewport.onScrollEnd}
-              style={{
-                height: '100%',
-                // Explicit width drives the outer overflow-x scrollbar for wide drawings
-                width: pagePixelWidth > 0 ? Math.max(pagePixelWidth + 64, 0) : '100%',
-                minWidth: '100%',
-              }}
-            >
-              {Array.from({ length: pdfDoc.numPages }, (_, index) => renderPage(index))}
-            </VList>
+            <div style={{ minWidth: widestPage > 0 ? Math.ceil(widestPage * viewState.zoom / 100) + 64 : undefined }}>
+              <Virtualizer
+                ref={vlistRef}
+                scrollRef={pdfScrollRef}
+                bufferSize={400}
+                onScroll={viewport.onScroll}
+                onScrollEnd={viewport.onScrollEnd}
+              >
+                {Array.from({ length: pdfDoc.numPages }, (_, index) => renderPage(index))}
+              </Virtualizer>
+            </div>
           ) : viewState.viewMode === 'single' ? (
             renderSingle()
           ) : (

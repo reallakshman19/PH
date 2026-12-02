@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import type { VListHandle } from 'virtua';
+import type { VirtualizerHandle } from 'virtua';
 import type { PageGraph, PageNode } from '@/core/pages/types';
 import { useScrollVelocityStore } from '@/core/renderer/scrollVelocityStore';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
@@ -30,7 +30,7 @@ export function useWorkspaceViewport({
   viewState,
 }: {
   containerRef: RefObject<HTMLDivElement | null>;
-  listRef: RefObject<VListHandle | null>;
+  listRef: RefObject<VirtualizerHandle | null>;
   pdf: PDFDocumentProxy | null;
   documentKey: string | null;
   generation: number;
@@ -79,7 +79,7 @@ export function useWorkspaceViewport({
       if (sameViewport && visibleHeight >= Math.min(pageEnd - pageStart, list.viewportSize) * 0.7) return;
 
       viewport.programmaticScroll = list.scrollOffset !== 0 || pageIndex > 0 || offset > 0;
-      const scrollHost = root.firstElementChild;
+      const scrollHost = root;
       if (!sameViewport && previous?.generation === generation
         && previous.documentKey !== documentKey && scrollHost instanceof HTMLElement) {
         // Virtua's imperative scroll retries as estimated page sizes change,

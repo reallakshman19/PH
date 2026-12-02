@@ -90,7 +90,7 @@ vi.mock('pdfjs-dist', () => ({
 }));
 
 vi.mock('virtua', () => ({
-  VList: ({ children }: { children: ReactNode }) => <div data-testid="vlist">{children}</div>,
+  Virtualizer: ({ children }: { children: ReactNode }) => <div data-testid="vlist">{children}</div>,
 }));
 
 describe('DocumentWorkspace', () => {

@@ -297,6 +297,7 @@ export const TopNav: React.FC = () => {
                 <button
                   key={id}
                   role="tab"
+                  aria-label={label}
                   aria-selected={isActive}
                   onClick={() => {
                     setActiveMode(id);

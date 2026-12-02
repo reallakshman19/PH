@@ -31,7 +31,7 @@ describe('native shape sidecar source binding', () => {
     stale.data.nativeBoxShapeGenerated = true;
     stale.data.nativeBoxShapeGeneratedOrientation = 3;
     mocks.load.mockResolvedValue([stale]); mocks.read.mockResolvedValue({ annotations: [shape(sourceHash)] });
-    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'shape-doc', workingBytes: bytes, pdfDoc: null,
+    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'shape-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations, setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn() }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('shape-doc'));
     const restored = useAnnotationStore.getState().annotations[0];
@@ -48,7 +48,7 @@ describe('native shape sidecar source binding', () => {
     const source = shape('verified-source-hash'); source.data.nativeBoxShapeGenerated = true;
     source.data.nativeBoxShapeGeneratedOrientation = 1;
     mocks.load.mockResolvedValue([stale]); mocks.read.mockResolvedValue({ annotations: [source] });
-    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'shape-doc', workingBytes: bytes, pdfDoc: null,
+    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'shape-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations, setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn() }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('shape-doc'));
     const restored = useAnnotationStore.getState().annotations[0];
@@ -63,7 +63,7 @@ describe('native shape sidecar source binding', () => {
     const source = { ...shape(sourceHash), type: 'shape-cloud' as const };
     source.data.nativeBoxShapeHasAppearance = Boolean(sourceHash);
     mocks.load.mockResolvedValue([stale]); mocks.read.mockResolvedValue({ annotations: [source] });
-    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'shape-doc', workingBytes: bytes, pdfDoc: null,
+    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'shape-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations, setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn() }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('shape-doc'));
     const restored = useAnnotationStore.getState().annotations[0];
@@ -79,7 +79,7 @@ describe('native shape sidecar source binding', () => {
     const source: PdfAnnotation = { ...shape(), type: 'underline', data: sourceHash
       ? { nativeMarkupRotationSourceHash: sourceHash, nativeMarkupPreviewOffset: 2 } : {} };
     mocks.load.mockResolvedValue([stale]); mocks.read.mockResolvedValue({ annotations: [source] });
-    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'shape-doc', workingBytes: bytes, pdfDoc: null,
+    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'shape-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations, setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn() }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('shape-doc'));
     const restored = useAnnotationStore.getState().annotations[0];

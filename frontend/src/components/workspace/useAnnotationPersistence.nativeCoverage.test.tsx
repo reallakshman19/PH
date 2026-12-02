@@ -52,7 +52,6 @@ function openHook() {
   return renderHook(() => useAnnotationPersistence({
     documentKey,
     workingBytes: bytes,
-    pdfDoc: null,
     annotations: useAnnotationStore.getState().annotations,
     setAnnotations: useAnnotationStore.getState().setAnnotations,
     setRestoredCount: vi.fn(),
@@ -75,6 +74,30 @@ describe('native PDF annotation source coverage', () => {
 
   afterEach(() => {
     useSessionStore.getState().clearDocument();
+  });
+
+  it('publishes COMPLETE only after normalizing native geometry in the rotated page viewport', async () => {
+    const annotation = native('normalized-before-print', '10 0 R');
+    useSessionStore.setState({ pageGraph: { pages: [
+      { pageId: 'page-1', documentKey, originalPageNumber: 1, currentIndex: 0,
+        width: 400, height: 800, rotation: 90 },
+    ] } });
+    mocks.load.mockResolvedValue(null);
+    mocks.read.mockResolvedValue({ annotations: [annotation] });
+    const observed = vi.fn();
+    const unsubscribe = useAnnotationStore.subscribe((state) => {
+      if (state.nativeIntegrity.status === 'COMPLETE') observed(state.annotations[0].data);
+    });
+    const { unmount } = openHook();
+    try {
+      await waitFor(() => expect(observed).toHaveBeenCalledWith(expect.objectContaining({
+        geometryVersion: 2,
+        normalizedGeometry: expect.objectContaining({ rect: expect.objectContaining({ x: 10 / 800, y: 20 / 400 }) }),
+      })));
+    } finally {
+      unmount();
+      unsubscribe();
+    }
   });
 
   it('still imports PDF-native annotations when IndexedDB recovery is unavailable', async () => {
