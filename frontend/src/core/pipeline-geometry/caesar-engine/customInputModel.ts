@@ -84,6 +84,54 @@ function hashStr(s: string): number {
  */
 export function buildCustomInputModel(input: Partial<FullXmlBuilderModel>): CustomInputModel {
   const branchMap = new Map<string, ModelBranch & { _nodeMap: Map<string, ModelNode> }>();
+  const coordRows = input.coordinateRows || [];
+
+  // Map each coordinate row by index & compound key so duplicate node numbers
+  // across separate pages/branches never clobber one another, and disconnected
+  // runs sharing a branchName never create phantom skew pipes.
+  const branchDisjointCounters = new Map<string, number>();
+  const coordEffectiveBranchByIndex: string[] = [];
+  const nodeBranchByBranchAndNode = new Map<string, string>();
+  const nodeBranchLookup = new Map<string, string>();
+  for (let i = 0; i < coordRows.length; i++) {
+    const row = coordRows[i];
+    const baseBranch = trim(row.branchName) || '/CUSTOM-UNNAMED/B1';
+    let runIndex = branchDisjointCounters.get(baseBranch) ?? 0;
+
+    if (runIndex === 0) {
+      runIndex = 1;
+      branchDisjointCounters.set(baseBranch, 1);
+    } else {
+      // Find previous row with the same base branchName
+      let prevSame: (typeof coordRows)[number] | null = null;
+      for (let j = i - 1; j >= 0; j--) {
+        if ((trim(coordRows[j].branchName) || '/CUSTOM-UNNAMED/B1') === baseBranch) {
+          prevSame = coordRows[j];
+          break;
+        }
+      }
+      if (prevSame) {
+        const differentAnnotation =
+          Boolean(prevSame.annotationId) &&
+          Boolean(row.annotationId) &&
+          prevSame.annotationId !== row.annotationId;
+        const explicitBreak = prevSame.lengthToNextMm === undefined;
+        const dist = Math.hypot(row.x - prevSame.x, row.y - prevSame.y, row.z - prevSame.z);
+        if (differentAnnotation && explicitBreak && dist > 1) {
+          runIndex += 1;
+          branchDisjointCounters.set(baseBranch, runIndex);
+        }
+      }
+    }
+
+    const effectiveKey = runIndex <= 1 ? baseBranch : `${baseBranch}#${runIndex}`;
+    coordEffectiveBranchByIndex[i] = effectiveKey;
+    const nodeStr = trim(row.nodeNumber);
+    nodeBranchByBranchAndNode.set(`${baseBranch}::${nodeStr}`, effectiveKey);
+    if (!nodeBranchLookup.has(nodeStr)) {
+      nodeBranchLookup.set(nodeStr, effectiveKey);
+    }
+  }
 
   const ensureBranch = (name: string): ModelBranch & { _nodeMap: Map<string, ModelNode> } => {
     const key = trim(name) || '/CUSTOM-UNNAMED/B1';
@@ -122,23 +170,54 @@ export function buildCustomInputModel(input: Partial<FullXmlBuilderModel>): Cust
     return branch._nodeMap.get(no)!;
   };
 
-  // 1. Ingest Branch Rows
+  // 1. Ingest Branch Rows (index by annotationId, node, and base branchName so split runs inherit exact specs)
+  type BranchRowType = NonNullable<typeof input.branchRows>[number];
+  const branchSpecByAnnotation = new Map<string, BranchRowType>();
+  const branchSpecByStartNode = new Map<string, BranchRowType>();
+  const branchSpecTemplate = new Map<string, BranchRowType>();
+  const applyBranchRowSpecs = (target: ModelBranch, row: BranchRowType) => {
+    if (row.boreMm) target.boreMm = trim(row.boreMm);
+    if (row.wallThickness) target.wallThickness = trim(row.wallThickness);
+    if (row.p1) target.p1 = trim(row.p1);
+    if (row.t1) target.t1 = trim(row.t1);
+    if (row.t2) target.t2 = trim(row.t2);
+    if (row.t3) target.t3 = trim(row.t3);
+    if (row.fluidDensity) target.fluidDensity = trim(row.fluidDensity);
+    if (row.pipingClass) target.pipingClass = trim(row.pipingClass);
+    if (row.materialName) target.materialName = trim(row.materialName);
+  };
   for (const row of input.branchRows || []) {
-    const b = ensureBranch(row.branchName);
-    if (row.boreMm) b.boreMm = trim(row.boreMm);
-    if (row.wallThickness) b.wallThickness = trim(row.wallThickness);
-    if (row.p1) b.p1 = trim(row.p1);
-    if (row.t1) b.t1 = trim(row.t1);
-    if (row.t2) b.t2 = trim(row.t2);
-    if (row.t3) b.t3 = trim(row.t3);
-    if (row.fluidDensity) b.fluidDensity = trim(row.fluidDensity);
+    const baseKey = trim(row.branchName) || '/CUSTOM-UNNAMED/B1';
+    if (row.annotationId) branchSpecByAnnotation.set(row.annotationId, row);
+    branchSpecByStartNode.set(`${baseKey}::${trim(row.nodeNumber)}`, row);
+    if (!branchSpecTemplate.has(baseKey)) {
+      branchSpecTemplate.set(baseKey, row);
+    }
+    const targetBranchKey =
+      nodeBranchByBranchAndNode.get(`${baseKey}::${trim(row.nodeNumber)}`) ?? baseKey;
+    const b = ensureBranch(targetBranchKey);
+    applyBranchRowSpecs(b, row);
   }
 
   // 2. Ingest Coordinate Rows
-  for (const row of input.coordinateRows || []) {
-    const b = ensureBranch(row.branchName);
+  for (let i = 0; i < coordRows.length; i++) {
+    const row = coordRows[i];
+    const baseBranch = trim(row.branchName) || '/CUSTOM-UNNAMED/B1';
+    const effectiveBranch = coordEffectiveBranchByIndex[i] ?? baseBranch;
+    const b = ensureBranch(effectiveBranch);
+    const tmpl =
+      (row.annotationId ? branchSpecByAnnotation.get(row.annotationId) : undefined) ??
+      branchSpecByStartNode.get(`${baseBranch}::${trim(row.nodeNumber)}`) ??
+      branchSpecTemplate.get(baseBranch);
+    if (tmpl && !b.boreMm) {
+      applyBranchRowSpecs(b, tmpl);
+    }
+
     const node = ensureNode(b, row.nodeNumber);
     node.position = `${row.x} ${row.y} ${row.z}`;
+    if (tmpl?.outerDiameterMm) {
+      node.outsideDiameter = trim(tmpl.outerDiameterMm);
+    }
     if (typeof row.lengthToNextMm === 'number') {
       node.elementLengthMm = row.lengthToNextMm.toFixed(3);
     }
@@ -146,7 +225,11 @@ export function buildCustomInputModel(input: Partial<FullXmlBuilderModel>): Cust
 
   // 3. Ingest Restraint Rows
   for (const row of input.restraintRows || []) {
-    const b = ensureBranch(row.branchName);
+    const targetBranch =
+      nodeBranchByBranchAndNode.get(`${trim(row.branchName)}::${trim(row.nodeNumber)}`) ??
+      nodeBranchLookup.get(trim(row.nodeNumber)) ??
+      row.branchName;
+    const b = ensureBranch(targetBranch);
     const node = ensureNode(b, row.nodeNumber);
     if (row.nodeName) node.nodeName = trim(row.nodeName);
     node.restraints = node.restraints || [];
@@ -161,7 +244,11 @@ export function buildCustomInputModel(input: Partial<FullXmlBuilderModel>): Cust
 
   // 4. Ingest Weight Rows (Valves & Components)
   for (const row of input.weightRows || []) {
-    const b = ensureBranch(row.branchName);
+    const targetBranch =
+      nodeBranchByBranchAndNode.get(`${trim(row.branchName)}::${trim(row.nodeNumber)}`) ??
+      nodeBranchLookup.get(trim(row.nodeNumber)) ??
+      row.branchName;
+    const b = ensureBranch(targetBranch);
     const node = ensureNode(b, row.nodeNumber, row.componentType || 'VALVE');
     node.componentType = trim(row.componentType || 'VALVE');
     node.rigid = row.rigid ? '1' : '0';
@@ -172,7 +259,11 @@ export function buildCustomInputModel(input: Partial<FullXmlBuilderModel>): Cust
 
   // 5. Ingest DTXR Rows (Displacements)
   for (const row of input.dtxrRows || []) {
-    const b = ensureBranch(row.branchName);
+    const targetBranch =
+      nodeBranchByBranchAndNode.get(`${trim(row.branchName)}::${trim(row.nodeNumber)}`) ??
+      nodeBranchLookup.get(trim(row.nodeNumber)) ??
+      row.branchName;
+    const b = ensureBranch(targetBranch);
     const node = ensureNode(b, row.nodeNumber);
     node.dtxr = trim(row.dtxr);
   }

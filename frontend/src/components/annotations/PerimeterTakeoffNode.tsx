@@ -1,9 +1,17 @@
 import React, { useMemo } from 'react';
 import type { AnnotationNodeProps, Point2D } from '../../core/annotations/types';
-import { getAnnotationLocalPoints } from '../../core/annotations/pointsSpace';
+import {
+  getAnnotationLocalPoints,
+  getAnnotationPageVertices,
+} from '../../core/annotations/pointsSpace';
+import { useAnnotationStore } from '../../core/annotations/store';
+import { usePipingTableStore } from '../../core/pipeline-geometry/table-store/pipingTableStore';
+import { isPipeEligibleAnnotation } from '../../core/pipeline-geometry/pipelineCoordinateExport';
 import { SelectionHandles } from './shared/SelectionHandles';
 import {
+  computeRealWorldDistance,
   formatDimensionLabel,
+  resolveEffectiveCalibration,
   type ScaleCalibration,
 } from '../../core/annotations/calibration';
 
@@ -29,11 +37,16 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
         ? `${scale} ${2 * scale}`
         : undefined;
 
-  const calibration: ScaleCalibration = useMemo(() => ({
-    scaleRatio: typeof annotation.data?.dimensionScale === 'number' ? annotation.data.dimensionScale : 100,
-    unit: annotation.data?.dimensionUnit ?? 'mm',
-    precision: typeof annotation.data?.dimensionPrecision === 'number' ? annotation.data.dimensionPrecision : 0,
-  }), [annotation.data?.dimensionScale, annotation.data?.dimensionUnit, annotation.data?.dimensionPrecision]);
+  const annotations = useAnnotationStore((state) => state.annotations);
+  const pageCalibration = useAnnotationStore(
+    (state) => state.pageCalibrations[annotation.pageNumber],
+  );
+  const coordinateRows = usePipingTableStore((state) => state.coordinateRows);
+
+  const calibration: ScaleCalibration = useMemo(
+    () => resolveEffectiveCalibration(pageCalibration, annotation.data),
+    [pageCalibration, annotation.data],
+  );
 
   // Resolve points relative to annotation.rect and project onto scaled canvas coordinates
   const points = useMemo(() => {
@@ -53,16 +66,47 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
     return pts;
   }, [annotation, rect, scale]);
 
+  const syncedAnnotationNodes = useMemo(() => {
+    const matching = coordinateRows.filter((row) => row.annotationId === annotation.id);
+    return matching.length === points.length ? matching : null;
+  }, [coordinateRows, annotation.id, points.length]);
+
+  const resolvedStartNode = useMemo(() => {
+    if (typeof annotation.data?.startNodeNumber === 'number') {
+      return annotation.data.startNodeNumber;
+    }
+    if (syncedAnnotationNodes) {
+      return syncedAnnotationNodes[0]?.nodeNumber ?? startNode;
+    }
+    let current = 100;
+    for (const candidate of annotations) {
+      if (candidate.pageNumber !== annotation.pageNumber) continue;
+      if (!isPipeEligibleAnnotation(candidate, false)) continue;
+      const candStart =
+        typeof candidate.data?.startNodeNumber === 'number' && Number.isFinite(candidate.data.startNodeNumber)
+          ? Math.max(current, candidate.data.startNodeNumber)
+          : current;
+      if (candidate.id === annotation.id) return candStart;
+      const candVerts = getAnnotationPageVertices(candidate);
+      const vertCount = candVerts.length >= 2 ? candVerts.length : 2;
+      const inc = typeof candidate.data?.nodeIncrement === 'number' ? candidate.data.nodeIncrement : 10;
+      current = candStart + vertCount * inc;
+    }
+    return startNode;
+  }, [annotation, annotations, syncedAnnotationNodes, startNode]);
+
   // Calculate segment lengths and cumulative total
   const segments = useMemo(() => {
-    let totalLengthMm = 0;
+    let totalRealWorld = 0;
+    let total3DMm = 0;
+    let hasVerticalDelta = false;
     const segs: Array<{
       p1: Point2D;
       p2: Point2D;
       midX: number;
       midY: number;
       label: string;
-      lengthMm: number;
+      lengthUnitValue: number;
     }> = [];
 
     for (let i = 0; i < points.length - 1; i++) {
@@ -71,13 +115,21 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
       const unscaledP1 = { x: p1.x / scale, y: p1.y / scale };
       const unscaledP2 = { x: p2.x / scale, y: p2.y / scale };
 
-      const label = formatDimensionLabel(unscaledP1, unscaledP2, calibration);
-      const dx = (unscaledP2.x - unscaledP1.x);
-      const dy = (unscaledP2.y - unscaledP1.y);
-      const distPt = Math.hypot(dx, dy);
-      const sheetMm = (distPt / 72) * 25.4;
-      const lengthMm = sheetMm * calibration.scaleRatio;
-      totalLengthMm += lengthMm;
+      let label = formatDimensionLabel(unscaledP1, unscaledP2, calibration);
+      const lengthUnitValue = computeRealWorldDistance(unscaledP1, unscaledP2, calibration);
+      totalRealWorld += lengthUnitValue;
+
+      if (syncedAnnotationNodes && i + 1 < syncedAnnotationNodes.length) {
+        const dz = syncedAnnotationNodes[i + 1].z - syncedAnnotationNodes[i].z;
+        const seg3dMm = syncedAnnotationNodes[i].lengthToNextMm;
+        if (Math.abs(dz) > 0.5) {
+          hasVerticalDelta = true;
+          label = `${label} (ΔZ ${dz > 0 ? '+' : ''}${Math.round(dz)}mm)`;
+        }
+        if (typeof seg3dMm === 'number') {
+          total3DMm += seg3dMm;
+        }
+      }
 
       segs.push({
         p1,
@@ -85,18 +137,21 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
         midX: (p1.x + p2.x) / 2,
         midY: (p1.y + p2.y) / 2,
         label,
-        lengthMm,
+        lengthUnitValue,
       });
     }
 
-    return { segs, totalLengthMm };
-  }, [points, scale, calibration]);
+    return { segs, totalRealWorld, total3DMm, hasVerticalDelta };
+  }, [points, scale, calibration, syncedAnnotationNodes]);
 
   const polylinePoints = useMemo(() => {
     return points.map((p) => `${p.x},${p.y}`).join(' ');
   }, [points]);
 
-  const totalLabel = `${Math.round(segments.totalLengthMm).toLocaleString()} ${calibration.unit} (${segments.segs.length} segs)`;
+  const formattedTotal = Number(segments.totalRealWorld.toFixed(calibration.precision)).toLocaleString();
+  const totalLabel = segments.hasVerticalDelta
+    ? `${formattedTotal} ${calibration.unit} (3D: ${Math.round(segments.total3DMm).toLocaleString()} mm, ${segments.segs.length} segs)`
+    : `${formattedTotal} ${calibration.unit} (${segments.segs.length} segs)`;
 
   return (
     <div
@@ -138,12 +193,13 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
         {/* Segment Dimension Badges & Selected Midpoint Insert Grips */}
         {segments.segs.map((seg, idx) => {
           const midPagePt = { x: seg.midX / scale, y: seg.midY / scale };
+          const badgeWidth = Math.max(64, seg.label.length * 6.5 + 14);
           return (
             <g key={`seg-${idx}`} transform={`translate(${seg.midX}, ${seg.midY})`}>
               <rect
-                x={-32}
+                x={-badgeWidth / 2}
                 y={-9}
-                width={64}
+                width={badgeWidth}
                 height={18}
                 rx={3}
                 fill="#ffffff"
@@ -184,7 +240,7 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
 
         {/* Vertex Node Markers (CAESAR II Node Numbers + Interactive Vertex Grips) */}
         {points.map((p, idx) => {
-          const nodeNum = startNode + idx * nodeInc;
+          const nodeNum = syncedAnnotationNodes?.[idx]?.nodeNumber ?? (resolvedStartNode + idx * nodeInc);
           const canEditVertices = isSelected && !annotation.data?.locked && Boolean(onVertexDragStart);
           return (
             <g key={`node-${idx}`} transform={`translate(${p.x}, ${p.y})`}>

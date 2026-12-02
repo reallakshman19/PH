@@ -7,8 +7,10 @@
 
 import type { PdfAnnotation, AnnotationType } from './types';
 import { getAnnotationPagePoints } from './pointsSpace';
+import { getLineMeasurementKind } from './lineMeasurement';
 import {
   DEFAULT_SCALE_CALIBRATION,
+  resolveEffectiveCalibration,
   type DimensionUnit,
   type ScaleCalibration,
 } from './calibration';
@@ -139,7 +141,7 @@ export function getAnnotationLabel(annotation: PdfAnnotation): string {
  */
 export function computeTakeoffSummary(
   annotations: PdfAnnotation[],
-  getCalibration: (page: number) => ScaleCalibration = () => DEFAULT_SCALE_CALIBRATION,
+  getCalibration: (page: number) => ScaleCalibration | undefined = () => undefined,
 ): TakeoffSummary {
   const groupMap = new Map<string, TakeoffGroup>();
   let totalItemCount = 0;
@@ -149,14 +151,16 @@ export function computeTakeoffSummary(
 
   for (const ann of annotations) {
     totalItemCount++;
-    const cal = getCalibration(ann.pageNumber);
+    const cal = resolveEffectiveCalibration(getCalibration(ann.pageNumber), ann.data);
     summaryUnit ??= cal.unit;
     if (summaryUnit !== cal.unit) summaryUnit = 'mm';
 
     const label = getAnnotationLabel(ann);
     const key = `${ann.type}::${label}::${cal.unit}`;
 
-    const lengthPt = getAnnotationLinearPoints(ann);
+    const importedLine = (ann.type === 'line' || ann.type === 'arrow' || ann.type === 'perimeter-takeoff')
+      && (ann.data.nativeLineSubtype || ann.data.importedFromPdfVector || ann.data.importedFromRasterTrace);
+    const lengthPt = importedLine && !getLineMeasurementKind(ann) ? 0 : getAnnotationLinearPoints(ann);
     const areaPt = getAnnotationAreaPoints(ann);
 
     const mmCalibration = { ...cal, unit: 'mm' as const };

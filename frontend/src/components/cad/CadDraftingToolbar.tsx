@@ -1,6 +1,12 @@
 import React, { useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditorStore } from '@/core/editor/store';
+import { useAnnotationStore } from '@/core/annotations/store';
+import { useSessionStore } from '@/core/session/store';
+import {
+  computeRealWorldDistance,
+  resolvePageDisplayCalibration,
+} from '@/core/annotations/calibration';
 import { Grid, Magnet, Box } from 'lucide-react';
 import type { CadGridMode } from '@/core/cad-grid/types';
 
@@ -30,6 +36,25 @@ export const CadDraftingToolbar: React.FC<CadDraftingToolbarProps> = ({ classNam
       cycleCadIsoplane: state.cycleCadIsoplane,
     })),
   );
+
+  const currentPage = useSessionStore((state) => state.viewState.currentPage || 1);
+  const { annotations, pageCalibrations } = useAnnotationStore(
+    useShallow((state) => ({
+      annotations: state.annotations,
+      pageCalibrations: state.pageCalibrations,
+    })),
+  );
+  const pageCalibration = resolvePageDisplayCalibration(
+    pageCalibrations[currentPage],
+    annotations,
+    currentPage,
+  );
+  const realWorldGridStep = computeRealWorldDistance(
+    { x: 0, y: 0 },
+    { x: cadGridSpacing, y: 0 },
+    pageCalibration,
+  );
+  const formattedGridStep = `${Number(realWorldGridStep.toFixed(pageCalibration.precision)).toLocaleString()}${pageCalibration.unit}`;
 
   // Keyboard shortcut listener: F5 cycles isoplane, Ctrl+G toggles grid
   useEffect(() => {
@@ -113,17 +138,39 @@ export const CadDraftingToolbar: React.FC<CadDraftingToolbarProps> = ({ classNam
         </div>
       )}
 
-      {/* Grid Spacing Preset */}
+      {/* Grid Spacing & Scale-Aware Readout */}
       {cadGridMode !== 'none' && (
         <div className="flex items-center gap-1 pl-1 border-l border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-500">
           <button
             type="button"
+            data-testid="cad-grid-spacing-btn"
             onClick={() => setCadGridSpacing(cadGridSpacing === 10 ? 20 : cadGridSpacing === 20 ? 40 : 10)}
             className="px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             title="Toggle Grid Spacing (10pt, 20pt, 40pt)"
           >
-            {cadGridSpacing}pt
+            {Math.round(cadGridSpacing * 10) / 10}pt · {formattedGridStep} @ 1:{pageCalibration.scaleRatio}
           </button>
+          <select
+            aria-label="Grid Real-World Step"
+            data-testid="cad-grid-metric-select"
+            value=""
+            onChange={(e) => {
+              const targetRealMm = Number(e.target.value);
+              if (!Number.isFinite(targetRealMm) || targetRealMm <= 0) return;
+              const sheetPt = (targetRealMm / pageCalibration.scaleRatio) * (72 / 25.4);
+              const clampedPt = Math.max(4, Math.min(240, Math.round(sheetPt * 100) / 100));
+              setCadGridSpacing(clampedPt);
+            }}
+            className="bg-transparent text-[10px] text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 border border-slate-200 dark:border-slate-700 rounded px-1 py-0.5 cursor-pointer"
+            title="Snap grid spacing to exact real-world millimeter increment at current scale"
+          >
+            <option value="" disabled>Step</option>
+            <option value="50">50mm</option>
+            <option value="100">100mm</option>
+            <option value="250">250mm</option>
+            <option value="500">500mm</option>
+            <option value="1000">1000mm</option>
+          </select>
         </div>
       )}
     </div>

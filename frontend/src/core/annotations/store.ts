@@ -99,19 +99,26 @@ function clipboardPageSnapshot(graph: PageGraph<PageNode> | null): string | null
   return JSON.stringify(pages);
 }
 
+type AnnotationUpdates = Array<{ id: string; data: Partial<PdfAnnotation> }>;
+
 interface AnnotationActions {
   addAnnotation: (annotation: PdfAnnotation) => void;
   addManyAnnotations: (annotations: PdfAnnotation[], historyLabel?: string) => void;
   replaceAnnotations: (removeIds: string[], insertBatch: PdfAnnotation[], historyLabel?: string) => void;
   updateAnnotation: (id: string, data: Partial<PdfAnnotation>) => void | Promise<void>;
-  updateManyAnnotations: (updates: Array<{ id: string; data: Partial<PdfAnnotation> }>) => void;
+  updateManyAnnotations: (updates: AnnotationUpdates) => Promise<boolean>;
+  applyScaleCalibration: (
+    page: number | 'all',
+    calibration: ScaleCalibration,
+    buildUpdates: (state: Pick<AnnotationState, 'annotations' | 'pageCalibrations'>) => AnnotationUpdates,
+  ) => Promise<boolean>;
   deleteAnnotation: (id: string) => void;
   deleteSelection: () => void;
   setActiveAnnotationId: (id: string | null) => void;
   setSelection: (ids: string[]) => void;
   toggleSelection: (id: string) => void;
   clearSelection: () => void;
-  setAnnotations: (annotations: PdfAnnotation[]) => void;
+  setAnnotations: (annotations: PdfAnnotation[], pageCalibrations?: AnnotationState['pageCalibrations']) => void;
   applyPageRemap: (annotations: PdfAnnotation[]) => void;
   copySelection: () => void;
   pasteClipboard: (targetPage?: number) => void;
@@ -136,6 +143,7 @@ function createAnnotationTransactionInput(
   nextAnnotations: PdfAnnotation[],
   label = 'Edit annotations',
   nextTombstones: NativeDeletionTombstone[] = state.nativeDeletionTombstones,
+  nextCalibrations: AnnotationState['pageCalibrations'] = state.pageCalibrations,
 ): RecordStateTransactionInput | null {
   const session = useSessionStore.getState();
   const hasDurableRevision = Boolean(
@@ -204,11 +212,13 @@ function createAnnotationTransactionInput(
     label,
     before: {
       annotations: state.annotations,
+      pageCalibrations: state.pageCalibrations,
       nativeDeletionTombstones: state.nativeDeletionTombstones,
       writer: writerHistoryState(writer),
     },
     after: {
       annotations: nextAnnotations,
+      pageCalibrations: nextCalibrations,
       nativeDeletionTombstones: nextTombstones,
       writer: writerHistoryState(writer),
     },
@@ -220,12 +230,14 @@ function recordAnnotationMutation(
   nextAnnotations: PdfAnnotation[],
   label = 'Edit annotations',
   nextTombstones: NativeDeletionTombstone[] = state.nativeDeletionTombstones,
+  nextCalibrations: AnnotationState['pageCalibrations'] = state.pageCalibrations,
 ): void {
   const input = createAnnotationTransactionInput(
     state,
     nextAnnotations,
     label,
     nextTombstones,
+    nextCalibrations,
   );
   if (input) recordStateTransaction(input);
 }
@@ -347,6 +359,52 @@ function annotationStateSnapshot(
   };
 }
 
+function patchAnnotations(state: AnnotationState, updates: AnnotationUpdates) {
+  const patchMap = new Map(updates.map((entry) => [entry.id, entry.data]));
+  const session = useSessionStore.getState();
+  const nextAnnotations = state.annotations.map((annotation) => {
+    const patch = patchMap.get(annotation.id);
+    if (!patch) return annotation;
+
+    const guardedPatch = guardNativeInteropAnnotationPatch(annotation, patch);
+    if (Object.keys(guardedPatch).length === 0) return annotation;
+
+    const updated = withNativeEditProvenance(
+      annotation,
+      markNativeAppearanceDirty(annotation, {
+        ...annotation,
+        ...guardedPatch,
+        data: guardedPatch.rect
+          ? remapAnnotationGeometry(annotation, guardedPatch.rect, guardedPatch.data ?? annotation.data)
+          : guardedPatch.data ?? annotation.data,
+        updatedAt: Date.now(),
+      }),
+      session.documentKey,
+      uuidv4(),
+    );
+
+    return typeof guardedPatch.pageNumber === 'number' && guardedPatch.pageId === undefined
+      ? annotationForTargetPage(updated, session.pageGraph, guardedPatch.pageNumber)
+      : updated;
+  });
+
+  if (nextAnnotations.every((annotation, index) => annotation === state.annotations[index])) {
+    return null;
+  }
+  return annotationSnapshot(state, nextAnnotations);
+}
+
+function withPageCalibration(
+  current: AnnotationState['pageCalibrations'],
+  page: number | 'all',
+  calibration: ScaleCalibration,
+): AnnotationState['pageCalibrations'] {
+  if (page !== 'all') return { ...current, [page]: calibration };
+  const { pageGraph, pageCount } = useSessionStore.getState();
+  const count = pageGraph?.pages.length || pageCount || 1;
+  return Object.fromEntries(Array.from({ length: count }, (_, index) => [index + 1, calibration]));
+}
+
 function cloneAnnotationData(
   annotation: PdfAnnotation,
   now: number,
@@ -461,8 +519,9 @@ export const useAnnotationStore =
     const runMutation = (
       derive: AnnotationMutationDeriver,
       label = 'Edit annotations',
-    ): void | Promise<void> => {
+    ): Promise<boolean> => {
       if (!usesDurableAnnotationHistory()) {
+        let changed = false;
         set((state) => {
           const next = derive(state);
           if (!next || next === state) return state;
@@ -479,11 +538,13 @@ export const useAnnotationStore =
             nextAnnotations,
             label,
             next.nativeDeletionTombstones ?? state.nativeDeletionTombstones,
+            next.pageCalibrations,
           );
           useThumbnailRevisionStore.getState().bumpAllPageRevisions();
+          changed = true;
           return next;
         });
-        return;
+        return Promise.resolve(changed);
       }
 
       return commitDurableStateMutation(() => {
@@ -503,6 +564,7 @@ export const useAnnotationStore =
             nextAnnotations,
             label,
             next.nativeDeletionTombstones ?? state.nativeDeletionTombstones,
+            next.pageCalibrations,
           );
         if (!transaction) return null;
 
@@ -526,7 +588,8 @@ export const useAnnotationStore =
           'Durable annotation mutation failed',
           { error: String(error), label },
         );
-      }).then(() => undefined);
+        return false;
+      });
     };
 
     return {
@@ -681,59 +744,16 @@ export const useAnnotationStore =
       }
 
       return annotationSnapshot(state, nextAnnotations);
-    }),
+    }).then(() => undefined),
 
   updateManyAnnotations: (updates) =>
-    runMutation((state) => {
-      const patchMap = new Map(updates.map((entry) => [entry.id, entry.data]));
-      const nextAnnotations = state.annotations.map((annotation) => {
-        const patch = patchMap.get(annotation.id);
-        if (!patch) return annotation;
+    runMutation((state) => patchAnnotations(state, updates)),
 
-        const guardedPatch = guardNativeInteropAnnotationPatch(
-          annotation,
-          patch,
-        );
-        if (Object.keys(guardedPatch).length === 0) {
-          return annotation;
-        }
-
-        const updated: PdfAnnotation = withNativeEditProvenance(
-          annotation,
-          markNativeAppearanceDirty(annotation, {
-            ...annotation,
-            ...guardedPatch,
-            data: guardedPatch.rect
-              ? remapAnnotationGeometry(annotation, guardedPatch.rect, guardedPatch.data ?? annotation.data)
-              : guardedPatch.data ?? annotation.data,
-            updatedAt: Date.now(),
-          }),
-          useSessionStore.getState().documentKey,
-          uuidv4(),
-        );
-
-        return (
-          typeof guardedPatch.pageNumber === 'number'
-          && guardedPatch.pageId === undefined
-        )
-          ? annotationForTargetPage(
-              updated,
-              useSessionStore.getState().pageGraph,
-              guardedPatch.pageNumber,
-            )
-          : updated;
-      });
-
-      if (
-        nextAnnotations.every(
-          (annotation, index) => annotation === state.annotations[index],
-        )
-      ) {
-        return state;
-      }
-
-      return annotationSnapshot(state, nextAnnotations);
-    }),
+  applyScaleCalibration: (page, calibration, buildUpdates) =>
+    runMutation((state) => ({
+      ...patchAnnotations(state, buildUpdates(state)),
+      pageCalibrations: withPageCalibration(state.pageCalibrations, page, calibration),
+    }), 'Calibrate drawing scale'),
 
   deleteAnnotation: (id) =>
     runMutation((state) => {
@@ -809,7 +829,7 @@ export const useAnnotationStore =
       activeAnnotationId: null,
     }),
 
-  setAnnotations: (annotations) =>
+  setAnnotations: (annotations, pageCalibrations) =>
     set((state) => {
       const normalized = normalizeAnnotationPageAnchors(
         normalizeAnnotationReviews(annotations),
@@ -817,6 +837,7 @@ export const useAnnotationStore =
       );
       return {
         annotations: normalized,
+        pageCalibrations: pageCalibrations ?? state.pageCalibrations,
         nativeDeletionTombstones: dropRestoredNativeDeletionCommands(
           state.nativeDeletionTombstones, normalized,
         ),
@@ -1331,15 +1352,9 @@ export const useAnnotationStore =
   },
 
   setAllPagesCalibration: (calibration) => {
-    set(() => {
-      const graph = useSessionStore.getState().pageGraph;
-      const count = graph && graph.pages.length > 0 ? graph.pages.length : 100;
-      const next: Record<number, ScaleCalibration> = {};
-      for (let p = 1; p <= count; p++) {
-        next[p] = calibration;
-      }
-      return { pageCalibrations: next };
-    });
+    set((state) => ({
+      pageCalibrations: withPageCalibration(state.pageCalibrations, 'all', calibration),
+    }));
   },
 
   getPageCalibration: (pageNumber) => {

@@ -1,10 +1,12 @@
 import React from 'react';
 import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { getAnnotationLocalPoints, getAnnotationPageVertices } from '../../core/annotations/pointsSpace';
+import { useAnnotationStore } from '../../core/annotations/store';
 import {
   computePolygonArea,
   computeCentroid,
   formatAreaLabel,
+  resolveEffectiveCalibration,
   type ScaleCalibration,
 } from '../../core/annotations/calibration';
 import { SelectionHandles } from './shared/SelectionHandles';
@@ -31,11 +33,14 @@ export const AreaTakeoffNode: React.FC<AnnotationNodeProps<'shape-polygon' | 'ar
     localVertices.push({ x: localRaw[i], y: localRaw[i + 1] });
   }
 
-  const calibration: ScaleCalibration = {
-    scaleRatio: typeof annotation.data?.dimensionScale === 'number' ? annotation.data.dimensionScale : 100,
-    unit: annotation.data?.dimensionUnit ?? 'm',
-    precision: typeof annotation.data?.dimensionPrecision === 'number' ? annotation.data.dimensionPrecision : 1,
-  };
+  const pageCalibration = useAnnotationStore(
+    (state) => state.pageCalibrations[annotation.pageNumber],
+  );
+  const calibration: ScaleCalibration = resolveEffectiveCalibration(
+    pageCalibration,
+    annotation.data,
+    { scaleRatio: 100, unit: 'm', precision: 1 },
+  );
 
   const area = computePolygonArea(vertices, calibration);
   const areaLabel = annotation.data?.dimensionText

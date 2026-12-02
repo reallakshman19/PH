@@ -2,14 +2,19 @@ import React, { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
 import type { TableKind } from '@/core/pipeline-geometry/table-store/types';
-import { Check, Upload, RotateCcw, Save } from 'lucide-react';
-import type { ComponentType, RestraintType } from '@/core/pipeline-geometry/types';
+import { Check, Pencil, Plus, Upload, RotateCcw, Save } from 'lucide-react';
+import {
+  STANDARD_ASME_PIPE_SPECS,
+  type ComponentType,
+  type RestraintType,
+} from '@/core/pipeline-geometry/types';
 
 export interface PipingTableGridProps {
   onApplyToSheet: () => void;
   onResetFromSheet: () => void;
   selectedNode: number | null;
   onSelectNode: (nodeNumber: number | null) => void;
+  onAddBranchClick?: () => void;
 }
 
 export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
@@ -17,6 +22,7 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
   onResetFromSheet,
   selectedNode,
   onSelectNode,
+  onAddBranchClick,
 }) => {
   const {
     activeTableTab,
@@ -59,6 +65,7 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
     value: string;
   } | null>(null);
 
+  const [expandedBranchNode, setExpandedBranchNode] = useState<number | null>(null);
   const [pasteSuccess, setPasteSuccess] = useState(false);
 
   const dirtyCount = Object.keys(dirtyCells).length;
@@ -86,9 +93,29 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
       const parsedVal = field === 'weight' ? Number(value) : value;
       updateWeightRow(nodeNumber, { [field]: parsedVal as ComponentType });
     } else if (table === 'branches') {
-      const numFields = ['boreMm', 'wallThickness', 'p1', 't1'];
-      const parsedVal = numFields.includes(field) ? Number(value) : value;
-      updateBranchRow(nodeNumber, { [field]: parsedVal });
+      const numFields = ['boreMm', 'outerDiameterMm', 'wallThickness', 'p1', 't1', 't2', 't3', 'fluidDensity'];
+      if (numFields.includes(field)) {
+        const trimmed = value.trim();
+        if (!trimmed && (field === 't2' || field === 't3' || field === 'fluidDensity' || field === 'outerDiameterMm')) {
+          updateBranchRow(nodeNumber, { [field]: undefined });
+        } else {
+          const parsedVal = Number(trimmed);
+          if (Number.isFinite(parsedVal)) {
+            if (field === 'boreMm') {
+              const nps = Object.values(STANDARD_ASME_PIPE_SPECS).find((s) => Math.abs(s.dnMm - parsedVal) < 0.5);
+              updateBranchRow(nodeNumber, {
+                boreMm: parsedVal,
+                outerDiameterMm: nps ? nps.outerDiameterMm : undefined,
+                ...(nps ? { wallThickness: nps.wallThicknessStdMm } : {}),
+              });
+            } else {
+              updateBranchRow(nodeNumber, { [field]: parsedVal });
+            }
+          }
+        }
+      } else {
+        updateBranchRow(nodeNumber, { [field]: value });
+      }
     } else if (table === 'dtxr') {
       updateDtxrRow(nodeNumber, { [field]: value });
     }
@@ -187,8 +214,20 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
           </button>
         </div>
 
-        {/* Action Buttons: Paste TSV, Apply to Sheet, Reset */}
+        {/* Action Buttons: + Add Branch, Paste TSV, Apply to Sheet, Reset */}
         <div className="flex items-center gap-1 shrink-0">
+          {activeTableTab === 'branches' && onAddBranchClick && (
+            <button
+              type="button"
+              data-testid="add-branch-btn"
+              onClick={onAddBranchClick}
+              className="flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100"
+              title="Create or assign a new piping branch"
+            >
+              <Plus className="w-3 h-3" />
+              <span>Add</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="paste-tsv-btn"
@@ -260,7 +299,7 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
                       key={`${r.nodeNumber}-${i}`}
                       ref={(el) => {
                         if (isSelected && el) {
-                          el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                          el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
                         }
                       }}
                       onClick={() => onSelectNode(r.nodeNumber)}
@@ -366,35 +405,347 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
                 <th className="px-2 py-1">Bore</th>
                 <th className="px-2 py-1">Wall</th>
                 <th className="px-2 py-1">P1 / T1</th>
+                <th className="px-1 py-1 text-right">Edit</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
               {branchRows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-3 text-center text-slate-400 italic">No branch data</td>
+                  <td colSpan={6} className="p-3 text-center text-slate-400 italic">No branch data</td>
                 </tr>
               ) : (
                 branchRows.map((r, i) => {
                   const isSelected = selectedNode === r.nodeNumber;
+                  const isBranchNameEditing = editingCell?.table === 'branches' && editingCell?.nodeNumber === r.nodeNumber && editingCell?.field === 'branchName';
+                  const isBoreEditing = editingCell?.table === 'branches' && editingCell?.nodeNumber === r.nodeNumber && editingCell?.field === 'boreMm';
+                  const isWallEditing = editingCell?.table === 'branches' && editingCell?.nodeNumber === r.nodeNumber && editingCell?.field === 'wallThickness';
+                  const isP1Editing = editingCell?.table === 'branches' && editingCell?.nodeNumber === r.nodeNumber && editingCell?.field === 'p1';
+                  const isT1Editing = editingCell?.table === 'branches' && editingCell?.nodeNumber === r.nodeNumber && editingCell?.field === 't1';
+                  const isExpanded = expandedBranchNode === r.nodeNumber;
+
                   return (
-                    <tr
-                      key={`${r.branchName}-${i}`}
-                      ref={(el) => {
-                        if (isSelected && el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-                      }}
-                      onClick={() => onSelectNode(r.nodeNumber)}
-                      className={`cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-cyan-100 dark:bg-cyan-950/70 border-l-4 border-cyan-500 font-semibold text-cyan-900 dark:text-cyan-200'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-900'
-                      }`}
-                    >
-                      <td className="px-2 py-0.5 truncate max-w-[90px]" title={r.branchName}>{r.branchName}</td>
-                      <td className="px-2 py-0.5 font-bold text-blue-600">{r.nodeNumber}</td>
-                      <td className="px-2 py-0.5">{r.boreMm} mm</td>
-                      <td className="px-2 py-0.5">{r.wallThickness} mm</td>
-                      <td className="px-2 py-0.5">{r.p1} bar / {r.t1}°C</td>
-                    </tr>
+                    <React.Fragment key={`${r.branchName}-${r.nodeNumber}-${i}`}>
+                      <tr
+                        ref={(el) => {
+                          if (isSelected && el) el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+                        }}
+                        onClick={() => onSelectNode(r.nodeNumber)}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-cyan-100 dark:bg-cyan-950/70 border-l-4 border-cyan-500 font-semibold text-cyan-900 dark:text-cyan-200'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-900'
+                        }`}
+                      >
+                        {/* Branch Name Cell */}
+                        <td
+                          className={`px-2 py-0.5 truncate max-w-[90px] ${isCellDirty('branches', r.nodeNumber, 'branchName') ? 'text-amber-600 font-bold' : ''}`}
+                          title={`${r.branchName} (double-click to edit)`}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            handleStartEdit('branches', r.nodeNumber, 'branchName', r.branchName);
+                          }}
+                        >
+                          {isBranchNameEditing ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              data-testid={`branch-edit-branchName-${r.nodeNumber}`}
+                              value={editingCell.value}
+                              onChange={(e) => setEditingCell({ ...editingCell, value: e.target.value })}
+                              onBlur={handleCommitEdit}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleCommitEdit();
+                                if (e.key === 'Escape') setEditingCell(null);
+                              }}
+                              className="w-24 px-1 py-0.5 text-xs border rounded bg-white dark:bg-slate-800"
+                            />
+                          ) : (
+                            <span>{r.branchName}</span>
+                          )}
+                        </td>
+
+                        <td className="px-2 py-0.5 font-bold text-blue-600">{r.nodeNumber}</td>
+
+                        {/* Bore Cell */}
+                        <td
+                          className={`px-2 py-0.5 ${isCellDirty('branches', r.nodeNumber, 'boreMm') ? 'text-amber-600 font-bold' : ''}`}
+                          title="Double-click to edit Bore (mm)"
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            handleStartEdit('branches', r.nodeNumber, 'boreMm', r.boreMm);
+                          }}
+                        >
+                          {isBoreEditing ? (
+                            <input
+                              type="number"
+                              autoFocus
+                              data-testid={`branch-edit-boreMm-${r.nodeNumber}`}
+                              value={editingCell.value}
+                              onChange={(e) => setEditingCell({ ...editingCell, value: e.target.value })}
+                              onBlur={handleCommitEdit}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleCommitEdit();
+                                if (e.key === 'Escape') setEditingCell(null);
+                              }}
+                              className="w-16 px-1 py-0.5 text-xs border rounded bg-white dark:bg-slate-800"
+                            />
+                          ) : (
+                            <span>{r.boreMm} mm</span>
+                          )}
+                        </td>
+
+                        {/* Wall Thickness Cell */}
+                        <td
+                          className={`px-2 py-0.5 ${isCellDirty('branches', r.nodeNumber, 'wallThickness') ? 'text-amber-600 font-bold' : ''}`}
+                          title="Double-click to edit Wall Thickness (mm)"
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            handleStartEdit('branches', r.nodeNumber, 'wallThickness', r.wallThickness);
+                          }}
+                        >
+                          {isWallEditing ? (
+                            <input
+                              type="number"
+                              step="0.01"
+                              autoFocus
+                              data-testid={`branch-edit-wallThickness-${r.nodeNumber}`}
+                              value={editingCell.value}
+                              onChange={(e) => setEditingCell({ ...editingCell, value: e.target.value })}
+                              onBlur={handleCommitEdit}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleCommitEdit();
+                                if (e.key === 'Escape') setEditingCell(null);
+                              }}
+                              className="w-14 px-1 py-0.5 text-xs border rounded bg-white dark:bg-slate-800"
+                            />
+                          ) : (
+                            <span>{r.wallThickness} mm</span>
+                          )}
+                        </td>
+
+                        {/* P1 / T1 Cell */}
+                        <td className="px-2 py-0.5 whitespace-nowrap">
+                          {isP1Editing ? (
+                            <input
+                              type="number"
+                              step="0.1"
+                              autoFocus
+                              data-testid={`branch-edit-p1-${r.nodeNumber}`}
+                              value={editingCell.value}
+                              onChange={(e) => setEditingCell({ ...editingCell, value: e.target.value })}
+                              onBlur={handleCommitEdit}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleCommitEdit();
+                                if (e.key === 'Escape') setEditingCell(null);
+                              }}
+                              className="w-12 px-1 py-0.5 text-xs border rounded bg-white dark:bg-slate-800"
+                            />
+                          ) : (
+                            <span
+                              className={isCellDirty('branches', r.nodeNumber, 'p1') ? 'text-amber-600 font-bold' : ''}
+                              title="Double-click to edit Pressure P1 (bar)"
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                handleStartEdit('branches', r.nodeNumber, 'p1', r.p1);
+                              }}
+                            >
+                              {r.p1} bar
+                            </span>
+                          )}
+                          {' / '}
+                          {isT1Editing ? (
+                            <input
+                              type="number"
+                              autoFocus
+                              data-testid={`branch-edit-t1-${r.nodeNumber}`}
+                              value={editingCell.value}
+                              onChange={(e) => setEditingCell({ ...editingCell, value: e.target.value })}
+                              onBlur={handleCommitEdit}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleCommitEdit();
+                                if (e.key === 'Escape') setEditingCell(null);
+                              }}
+                              className="w-12 px-1 py-0.5 text-xs border rounded bg-white dark:bg-slate-800"
+                            />
+                          ) : (
+                            <span
+                              className={isCellDirty('branches', r.nodeNumber, 't1') ? 'text-amber-600 font-bold' : ''}
+                              title="Double-click to edit Temperature T1 (°C)"
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                handleStartEdit('branches', r.nodeNumber, 't1', r.t1);
+                              }}
+                            >
+                              {r.t1}°C
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-1 py-0.5 text-right">
+                          <button
+                            type="button"
+                            data-testid={`edit-branch-btn-${r.nodeNumber}`}
+                            aria-label={`Edit branch ${r.branchName}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedBranchNode((prev) => (prev === r.nodeNumber ? null : r.nodeNumber));
+                            }}
+                            className="p-0.5 rounded text-slate-400 hover:text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-950/50"
+                            title="Edit full branch details (NPS, Bore, Wall, P1, T1-T3, Fluid)"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        </td>
+                      </tr>
+
+                      {isExpanded && (
+                        <tr
+                          data-testid={`branch-detail-editor-${r.nodeNumber}`}
+                          className="bg-purple-50/50 dark:bg-purple-950/20"
+                        >
+                          <td colSpan={6} className="p-2">
+                            <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                              <div className="col-span-2">
+                                <label className="block text-slate-500 uppercase">Branch Tag</label>
+                                <input
+                                  type="text"
+                                  aria-label="Edit Branch Tag"
+                                  value={r.branchName}
+                                  onChange={(e) => updateBranchRow(r.nodeNumber, { branchName: e.target.value })}
+                                  className="w-full px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-500 uppercase">ASME NPS</label>
+                                <select
+                                  aria-label="Edit Branch ASME NPS"
+                                  value={Object.values(STANDARD_ASME_PIPE_SPECS).find((s) => Math.abs(s.dnMm - r.boreMm) < 0.5)?.nps ?? 'custom'}
+                                  onChange={(e) => {
+                                    const spec = Object.values(STANDARD_ASME_PIPE_SPECS).find((s) => s.nps === e.target.value);
+                                    if (spec) {
+                                      updateBranchRow(r.nodeNumber, {
+                                        boreMm: spec.dnMm,
+                                        outerDiameterMm: spec.outerDiameterMm,
+                                        wallThickness: spec.wallThicknessStdMm,
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                                >
+                                  {Object.values(STANDARD_ASME_PIPE_SPECS).map((s) => (
+                                    <option key={s.nps} value={s.nps}>{s.nps}</option>
+                                  ))}
+                                  <option value="custom">Custom</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-slate-500 uppercase">Bore (mm)</label>
+                                <input
+                                  type="number"
+                                  aria-label="Edit Branch Bore (mm)"
+                                  value={r.boreMm}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    if (!Number.isFinite(v) || v <= 0) return;
+                                    const nps = Object.values(STANDARD_ASME_PIPE_SPECS).find(
+                                      (s) => Math.abs(s.dnMm - v) < 0.5,
+                                    );
+                                    updateBranchRow(r.nodeNumber, {
+                                      boreMm: v,
+                                      outerDiameterMm: nps ? nps.outerDiameterMm : undefined,
+                                      ...(nps ? { wallThickness: nps.wallThicknessStdMm } : {}),
+                                    });
+                                  }}
+                                  className="w-full px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-500 uppercase">Wall (mm)</label>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  aria-label="Edit Branch Wall (mm)"
+                                  value={r.wallThickness}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    if (Number.isFinite(v)) updateBranchRow(r.nodeNumber, { wallThickness: v });
+                                  }}
+                                  className="w-full px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-500 uppercase">Fluid (kg/m³)</label>
+                                <input
+                                  type="number"
+                                  step="10"
+                                  aria-label="Edit Branch Fluid Density"
+                                  value={r.fluidDensity ?? 1000}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    if (Number.isFinite(v)) updateBranchRow(r.nodeNumber, { fluidDensity: v });
+                                  }}
+                                  className="w-full px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-500 uppercase">P1 (bar)</label>
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  aria-label="Edit Branch P1"
+                                  value={r.p1}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    if (Number.isFinite(v)) updateBranchRow(r.nodeNumber, { p1: v });
+                                  }}
+                                  className="w-full px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-500 uppercase">T1 (°C)</label>
+                                <input
+                                  type="number"
+                                  aria-label="Edit Branch T1"
+                                  value={r.t1}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    if (Number.isFinite(v)) updateBranchRow(r.nodeNumber, { t1: v });
+                                  }}
+                                  className="w-full px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-slate-500 uppercase">T2 / T3</label>
+                                <div className="flex gap-1">
+                                  <input
+                                    type="number"
+                                    placeholder="T2"
+                                    aria-label="Edit Branch T2"
+                                    value={r.t2 ?? ''}
+                                    onChange={(e) => {
+                                      const v = e.target.value.trim();
+                                      updateBranchRow(r.nodeNumber, { t2: v ? Number(v) : undefined });
+                                    }}
+                                    className="w-1/2 px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                  />
+                                  <input
+                                    type="number"
+                                    placeholder="T3"
+                                    aria-label="Edit Branch T3"
+                                    value={r.t3 ?? ''}
+                                    onChange={(e) => {
+                                      const v = e.target.value.trim();
+                                      updateBranchRow(r.nodeNumber, { t3: v ? Number(v) : undefined });
+                                    }}
+                                    className="w-1/2 px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })
               )}
@@ -425,7 +776,7 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
                     <tr
                       key={`${r.nodeNumber}-${i}`}
                       ref={(el) => {
-                        if (isSelected && el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                        if (isSelected && el) el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
                       }}
                       onClick={() => onSelectNode(r.nodeNumber)}
                       className={`cursor-pointer transition-colors ${
@@ -488,7 +839,7 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
                     <tr
                       key={`${r.nodeNumber}-${i}`}
                       ref={(el) => {
-                        if (isSelected && el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                        if (isSelected && el) el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
                       }}
                       onClick={() => onSelectNode(r.nodeNumber)}
                       className={`cursor-pointer transition-colors ${
@@ -530,7 +881,7 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
                     <tr
                       key={`${r.nodeNumber}-${i}`}
                       ref={(el) => {
-                        if (isSelected && el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                        if (isSelected && el) el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
                       }}
                       onClick={() => onSelectNode(r.nodeNumber)}
                       className={`cursor-pointer transition-colors ${

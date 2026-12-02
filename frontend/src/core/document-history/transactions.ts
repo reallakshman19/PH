@@ -116,6 +116,7 @@ function restoreHistoryState(
 
   useAnnotationStore.getState().setAnnotations(
     normalizeAnnotationPageAnchors(state.annotations, state.pageGraph),
+    state.pageCalibrations,
   );
   // The annotation array alone does not carry permission to delete /Annots.
   // Restore the original, immutable command identity captured by the action

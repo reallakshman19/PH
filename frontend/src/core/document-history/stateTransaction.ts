@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 
 import type { PdfAnnotation } from '../annotations/types';
+import { useAnnotationStore } from '../annotations/store';
 import type { NativeDeletionTombstone } from '../annotations/nativeIntegrity';
 import type { PdfCommand } from '../commands/types';
 import {
@@ -19,6 +20,7 @@ import type {
 
 export interface StateHistorySnapshot {
   annotations: PdfAnnotation[];
+  pageCalibrations?: Transaction['before']['pageCalibrations'];
   nativeDeletionTombstones?: NativeDeletionTombstone[];
   writer: WriterHistoryState;
 }
@@ -107,6 +109,7 @@ export function buildStateHistoryTransaction(
   const ocr = cloneOcrPageAnchoredState(
     currentOcrPageState(),
   );
+  const { pageCalibrations } = useAnnotationStore.getState();
   const baseState = {
     ...pdfBacking,
     pageCount: session.pageCount,
@@ -139,6 +142,7 @@ export function buildStateHistoryTransaction(
       annotations: cloneAnnotations(
         input.before.annotations,
       ),
+      pageCalibrations: { ...(input.before.pageCalibrations ?? pageCalibrations) },
       ...(input.before.nativeDeletionTombstones ? {
         nativeDeletionTombstones: input.before.nativeDeletionTombstones.map((item) => ({ ...item })),
       } : {}),
@@ -152,6 +156,7 @@ export function buildStateHistoryTransaction(
       annotations: cloneAnnotations(
         input.after.annotations,
       ),
+      pageCalibrations: { ...(input.after.pageCalibrations ?? pageCalibrations) },
       ...(input.after.nativeDeletionTombstones ? {
         nativeDeletionTombstones: input.after.nativeDeletionTombstones.map((item) => ({ ...item })),
       } : {}),

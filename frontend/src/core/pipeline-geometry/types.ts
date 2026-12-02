@@ -21,6 +21,7 @@ export interface PipelineCoordinateRow {
 }
 
 export type PipelineRoutingMode = 'plan' | 'isometric';
+export type IsometricLengthMode = 'preserve-sheet-length' | 'axonometric';
 
 export interface PipelineCoordinateExportOptions {
   branchName?: string;
@@ -29,12 +30,20 @@ export interface PipelineCoordinateExportOptions {
   defaultElevationZ?: number;
   origin?: { x: number; y: number }; // custom datum offset in mm
   invertYAxis?: boolean; // match CAD North/South upward axis vs PDF top-down Y
+  pageHeightPt?: number; // when invertYAxis=true, maps Y relative to bottom of page [0..pageHeightMm]
+  getPageHeightPt?: (pageNumber: number) => number | undefined;
   routingMode?: PipelineRoutingMode; // 'plan' (2D layout with manual/badge elevations) or 'isometric' (30/150/90 axes)
+  isometricLengthMode?: IsometricLengthMode; // 'preserve-sheet-length' (default) or 'axonometric'
+  includeUnmarkedLines?: boolean; // include imported/native geometry-only lines (default false)
   nodeElevations?: Record<number, number>; // optional nodeNumber -> custom Z elevation in mm
 }
 
-export const DEFAULT_PIPELINE_EXPORT_OPTIONS: Required<Omit<PipelineCoordinateExportOptions, 'nodeElevations'>> & {
+export const DEFAULT_PIPELINE_EXPORT_OPTIONS: Required<
+  Omit<PipelineCoordinateExportOptions, 'nodeElevations' | 'pageHeightPt' | 'getPageHeightPt'>
+> & {
   nodeElevations?: Record<number, number>;
+  pageHeightPt?: number;
+  getPageHeightPt?: PipelineCoordinateExportOptions['getPageHeightPt'];
 } = {
   branchName: '/CUSTOM-4"-PIPE/B1',
   startNodeNumber: 100,
@@ -42,20 +51,27 @@ export const DEFAULT_PIPELINE_EXPORT_OPTIONS: Required<Omit<PipelineCoordinateEx
   defaultElevationZ: 100000, // 100,000 mm (100 m standard plant elevation)
   origin: { x: 0, y: 0 },
   invertYAxis: false,
+  pageHeightPt: undefined,
   routingMode: 'plan',
+  isometricLengthMode: 'preserve-sheet-length',
+  includeUnmarkedLines: false,
   nodeElevations: undefined,
 };
 
 export interface PipelineBranchRow {
   branchName: string;
   nodeNumber: number;
+  annotationId?: string;
   boreMm: number;
+  outerDiameterMm?: number;
   wallThickness: number;
   p1: number;
   t1: number;
   t2?: number;
   t3?: number;
   fluidDensity?: number;
+  pipingClass?: string;
+  materialName?: string;
 }
 
 export type RestraintType = 'ANC' | 'GUIDE' | 'LINE-STOP' | '+Y' | '-Y' | 'SPR' | 'ROD';

@@ -150,16 +150,16 @@ export function renderSceneMeshesToCanvas2D(
       const gz0 = g * gridStep;
       const p1rx = cosAz * (-gridCount * gridStep) - sinAz * gz0;
       const p1ry = sinAz * (-gridCount * gridStep) + cosAz * gz0;
-      const p1ez = sinEl * p1ry + cosEl * 0 + effectiveDistance;
+      const p1ez = cosEl * p1ry + effectiveDistance;
       const s1 = p1ez > 1 ? fov / p1ez : 1;
 
       const p2rx = cosAz * (gridCount * gridStep) - sinAz * gz0;
       const p2ry = sinAz * (gridCount * gridStep) + cosAz * gz0;
-      const p2ez = sinEl * p2ry + cosEl * 0 + effectiveDistance;
+      const p2ez = cosEl * p2ry + effectiveDistance;
       const s2 = p2ez > 1 ? fov / p2ez : 1;
 
-      ctx.moveTo(cx + p1rx * s1, cy - (cosEl * p1ry) * s1);
-      ctx.lineTo(cx + p2rx * s2, cy - (cosEl * p2ry) * s2);
+      ctx.moveTo(cx + p1rx * s1, cy - (sinEl * p1ry) * s1);
+      ctx.lineTo(cx + p2rx * s2, cy - (sinEl * p2ry) * s2);
     }
     ctx.stroke();
   }
@@ -199,8 +199,8 @@ export function renderSceneMeshesToCanvas2D(
       const ry = sinAz * x + cosAz * y;
       const rz = z;
 
-      const ey = cosEl * rz - sinEl * ry;
-      const ez = sinEl * rz + cosEl * ry + effectiveDistance;
+      const ey = cosEl * rz + sinEl * ry;
+      const ez = -sinEl * rz + cosEl * ry + effectiveDistance;
 
       camZ[i] = ez;
       const scale = ez > 1 ? fov / ez : 1;

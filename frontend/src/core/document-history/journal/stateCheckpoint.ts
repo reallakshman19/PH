@@ -25,6 +25,7 @@ export interface HistoryStateCheckpointPayloadV2 {
   currentPageId: PageId | null;
   currentPage: number;
   annotations: PdfAnnotation[];
+  pageCalibrations?: HistoryState['pageCalibrations'];
   writer: WriterHistoryState;
   ocr: OcrPageAnchoredState;
 }
@@ -75,6 +76,7 @@ export function createHistoryStateCheckpointPayload(
     // Preserve the strict validator for arrays, binary data, cycles and other
     // unsupported values; normalize only ordinary object property absence.
     annotations: omitUndefinedObjectProperties(input.annotations) as PdfAnnotation[],
+    ...(input.pageCalibrations ? { pageCalibrations: input.pageCalibrations } : {}),
     writer: omitUndefinedObjectProperties(input.writer) as WriterHistoryState,
     ocr: omitUndefinedObjectProperties(
       input.ocr,

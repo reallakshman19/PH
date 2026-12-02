@@ -5,6 +5,11 @@ import { useEditorStore } from '@/core/editor/store';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { getAnnotationPageVertices } from '@/core/annotations/pointsSpace';
 import { mergeConnectedPolylines, orthogonalizePolyline, splitPolylineAtVertex } from '@/core/annotations/vertexEditing';
+import {
+  STANDARD_ASME_PIPE_SPECS,
+  type PipelineRoutingMode,
+} from '@/core/pipeline-geometry/types';
+import { deriveNextBranchTag } from '@/core/pipeline-geometry/branchHelpers';
 import type { AnnotationType, CalloutLeaderBranch, PdfAnnotation } from '@/core/annotations/types';
 import { rotateBoxShapeQuarterTurn, rotateInkQuarterTurn, rotateLineQuarterTurn, rotateMarkupQuarterTurn, rotatePolygonQuarterTurn } from '@/core/annotations/geometryTransform';
 import {
@@ -669,6 +674,176 @@ const PropertiesTab: React.FC<{
               });
             }}
           />
+
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                data-testid="inspector-is-pipe-run-checkbox"
+                checked={
+                  annotation.type === 'perimeter-takeoff'
+                    ? annotation.data.isPipeRun !== false
+                    : annotation.data.isPipeRun === true
+                }
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  updateAnnotation(annotation.id, {
+                    data: {
+                      ...annotation.data,
+                      isPipeRun: checked,
+                      ...(checked && !annotation.data.branchName
+                        ? { branchName: deriveNextBranchTag('/CUSTOM-4"-PIPE/B1', useAnnotationStore.getState().annotations) }
+                        : {}),
+                    },
+                  });
+                }}
+                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>Pipe Run (CAESAR II)</span>
+            </label>
+            <button
+              type="button"
+              data-testid="inspector-assign-new-branch-btn"
+              onClick={() => {
+                const nextTag = deriveNextBranchTag(
+                  annotation.data.branchName ?? '/CUSTOM-4"-PIPE/B1',
+                  useAnnotationStore.getState().annotations,
+                );
+                updateAnnotation(annotation.id, {
+                  data: {
+                    ...annotation.data,
+                    branchName: nextTag,
+                    text: nextTag,
+                    isPipeRun: true,
+                  },
+                });
+              }}
+              className="px-2 py-0.5 rounded text-[11px] font-medium bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100"
+            >
+              Assign New Branch
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <LabeledInputShell label="Pipe Size (NPS)">
+              <select
+                aria-label="Pipe Size (NPS)"
+                value={
+                  Object.values(STANDARD_ASME_PIPE_SPECS).find(
+                    (s) => Math.abs(s.dnMm - (annotation.data.boreMm ?? 100)) < 0.5,
+                  )?.nps ?? 'custom'
+                }
+                onChange={(e) => {
+                  const spec = Object.values(STANDARD_ASME_PIPE_SPECS).find((s) => s.nps === e.target.value);
+                  if (!spec) return;
+                  updateAnnotation(annotation.id, {
+                    data: {
+                      ...annotation.data,
+                      boreMm: spec.dnMm,
+                      outerDiameterMm: spec.outerDiameterMm,
+                      wallThickness: spec.wallThicknessStdMm,
+                      isPipeRun: true,
+                    },
+                  });
+                }}
+                className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+              >
+                {Object.values(STANDARD_ASME_PIPE_SPECS).map((s) => (
+                  <option key={s.nps} value={s.nps}>
+                    {s.nps} ({s.dnMm} mm)
+                  </option>
+                ))}
+                <option value="custom">Custom</option>
+              </select>
+            </LabeledInputShell>
+            <LabeledInputShell label="3D Routing">
+              <select
+                aria-label="Run 3D Routing Mode"
+                value={annotation.data.routingMode ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateAnnotation(annotation.id, {
+                    data: {
+                      ...annotation.data,
+                      routingMode: val ? (val as PipelineRoutingMode) : undefined,
+                    },
+                  });
+                }}
+                className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+              >
+                <option value="">Sheet Default</option>
+                <option value="plan">Plan (2D)</option>
+                <option value="isometric">ISO (3D Riser)</option>
+              </select>
+            </LabeledInputShell>
+            <LabeledNumberInput
+              label="Bore (mm)"
+              value={typeof annotation.data.boreMm === 'number' ? annotation.data.boreMm : 100}
+              onChange={(val) => {
+                const next = Number(val);
+                if (!Number.isFinite(next) || next <= 0) return;
+                const spec = Object.values(STANDARD_ASME_PIPE_SPECS).find(
+                  (s) => Math.abs(s.dnMm - next) < 0.5,
+                );
+                updateAnnotation(annotation.id, {
+                  data: {
+                    ...annotation.data,
+                    boreMm: next,
+                    outerDiameterMm: spec ? spec.outerDiameterMm : undefined,
+                    ...(spec ? { wallThickness: spec.wallThicknessStdMm } : {}),
+                  },
+                });
+              }}
+            />
+            <LabeledNumberInput
+              label="Wall (mm)"
+              value={typeof annotation.data.wallThickness === 'number' ? annotation.data.wallThickness : 6.02}
+              onChange={(val) => {
+                const next = Number(val);
+                if (!Number.isFinite(next) || next <= 0) return;
+                updateAnnotation(annotation.id, {
+                  data: { ...annotation.data, wallThickness: next },
+                });
+              }}
+            />
+            <LabeledNumberInput
+              label="P1 (bar)"
+              value={
+                typeof annotation.data.pipingP1 === 'number'
+                  ? annotation.data.pipingP1
+                  : (typeof annotation.data.p1 === 'number' ? annotation.data.p1 : 16)
+              }
+              onChange={(val) => {
+                const next = Number(val);
+                if (!Number.isFinite(next)) return;
+                updateAnnotation(annotation.id, {
+                  data: { ...annotation.data, pipingP1: next },
+                });
+              }}
+            />
+            <LabeledNumberInput
+              label="T1 (°C)"
+              value={typeof annotation.data.t1 === 'number' ? annotation.data.t1 : 150}
+              onChange={(val) => {
+                const next = Number(val);
+                if (!Number.isFinite(next)) return;
+                updateAnnotation(annotation.id, {
+                  data: { ...annotation.data, t1: next },
+                });
+              }}
+            />
+            <LabeledNumberInput
+              label="Fluid (kg/m³)"
+              value={typeof annotation.data.fluidDensity === 'number' ? annotation.data.fluidDensity : 1000}
+              onChange={(val) => {
+                const next = Number(val);
+                if (!Number.isFinite(next) || next < 0) return;
+                updateAnnotation(annotation.id, {
+                  data: { ...annotation.data, fluidDensity: next },
+                });
+              }}
+            />
+          </div>
 
           {typeof annotation.data.cadLayerName === 'string' && annotation.data.cadLayerName && (
             <div className="text-[11px] text-slate-500">

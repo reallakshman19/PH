@@ -9,17 +9,22 @@
  * Pure TypeScript domain implementation (INV-4 compliant).
  */
 
-import type { PdfAnnotation } from '../annotations/types';
+import type { PdfAnnotation, Point2D } from '../annotations/types';
 import { getAnnotationPageVertices } from '../annotations/pointsSpace';
+import { getLineMeasurementKind } from '../annotations/lineMeasurement';
 import {
-  DEFAULT_SCALE_CALIBRATION,
+  resolveEffectiveCalibration,
   type ScaleCalibration,
 } from '../annotations/calibration';
 import {
   DEFAULT_PIPELINE_EXPORT_OPTIONS,
   type PipelineCoordinateExportOptions,
   type PipelineCoordinateRow,
+  type PipelineRoutingMode,
 } from './types';
+
+const SQRT3 = Math.sqrt(3);
+const ISO_AXIS_SNAP_RAD = (12 * Math.PI) / 180; // ±12° snap around ±30° / ±150° CAD axes
 
 /**
  * Converts PDF points (1/72 inch) to real-world millimeters based on drawing scale ratio.
@@ -28,12 +33,60 @@ export function pdfPointsToRealMm(pt: number, scaleRatio: number): number {
   return (pt / 72) * 25.4 * scaleRatio;
 }
 
+function pdfYToExportMm(
+  pdfY: number,
+  scaleRatio: number,
+  opts: Pick<PipelineCoordinateExportOptions, 'invertYAxis' | 'origin'>,
+  pageHeightPt: number | undefined,
+): number {
+  const originY = opts.origin?.y ?? 0;
+  if (!opts.invertYAxis) {
+    return pdfPointsToRealMm(pdfY, scaleRatio) - originY;
+  }
+  const yMm =
+    pageHeightPt !== undefined && pageHeightPt > 0 && Number.isFinite(pageHeightPt)
+      ? pdfPointsToRealMm(pageHeightPt - pdfY, scaleRatio)
+      : -pdfPointsToRealMm(pdfY, scaleRatio);
+  return yMm - originY;
+}
+
+export function isPipeEligibleAnnotation(
+  ann: PdfAnnotation,
+  includeUnmarkedLines: boolean = false,
+): boolean {
+  if (ann.type !== 'line' && ann.type !== 'arrow' && ann.type !== 'perimeter-takeoff') {
+    return false;
+  }
+
+  // Respect native PDF geometry / dimension caliper markers from lineMeasurement.ts
+  if (ann.data?.nativeLineIntent === 'geometry' || ann.data?.nativeLineIntent === 'native-measurement') {
+    return false;
+  }
+
+  if (ann.data?.isDimension === true && ann.data?.isPipeRun !== true) {
+    return false;
+  }
+
+  const isImported = Boolean(ann.data?.importedFromPdfVector || ann.data?.importedFromRasterTrace);
+  if (isImported && !includeUnmarkedLines && !getLineMeasurementKind(ann)) {
+    return false;
+  }
+
+  return true;
+}
+
+function angleDiffRad(a: number, b: number): number {
+  let diff = Math.abs(a - b);
+  if (diff > Math.PI) diff = 2 * Math.PI - diff;
+  return diff;
+}
+
 /**
  * Extracts coordinate rows from drawing annotations (lines, arrows, pipe runs).
  */
 export function extractPipelineCoordinates(
   annotations: PdfAnnotation[],
-  getCalibration: (page: number) => ScaleCalibration = () => DEFAULT_SCALE_CALIBRATION,
+  getCalibration: (page: number) => ScaleCalibration | undefined = () => undefined,
   options?: PipelineCoordinateExportOptions,
 ): PipelineCoordinateRow[] {
   const opts = {
@@ -45,184 +98,157 @@ export function extractPipelineCoordinates(
   let currentNode = opts.startNodeNumber;
 
   for (const ann of annotations) {
-    const cal = getCalibration(ann.pageNumber);
-    const scaleRatio = cal.scaleRatio > 0 ? cal.scaleRatio : 100;
+    if (!isPipeEligibleAnnotation(ann, opts.includeUnmarkedLines)) {
+      continue;
+    }
+
+    const cal = resolveEffectiveCalibration(getCalibration(ann.pageNumber), ann.data);
+    const scaleRatio = cal.scaleRatio;
+    const pageHeightPt = opts.getPageHeightPt?.(ann.pageNumber) ?? opts.pageHeightPt;
     const branch =
       (ann.data?.branchName as string) ||
       (ann.data?.text as string) ||
       (ann.data?.cadLayerName as string) ||
       opts.branchName;
+    const annStartNode =
+      typeof ann.data?.startNodeNumber === 'number' && Number.isFinite(ann.data.startNodeNumber)
+        ? Math.max(currentNode, ann.data.startNodeNumber)
+        : currentNode;
+    currentNode = annStartNode;
     const customElevation = typeof ann.data?.elevationZ === 'number' ? ann.data.elevationZ : opts.defaultElevationZ;
-    const customNodeElevations = (ann.data?.nodeElevations as Record<number, number> | undefined);
+    const customNodeElevations = ann.data?.nodeElevations as Record<number, number> | undefined;
+    const annRoutingMode: PipelineRoutingMode =
+      ann.data?.routingMode === 'plan' || ann.data?.routingMode === 'isometric'
+        ? ann.data.routingMode
+        : opts.routingMode;
 
-    // 1. Multi-vertex line / pipe run (page-space or rect-local via canonical helper)
-    const vertices = getAnnotationPageVertices(ann);
-    if (vertices.length >= 2) {
+    // Resolve linear vertices: explicit vertices or fallback horizontal centerline matching LineNode.tsx
+    const rawVertices = getAnnotationPageVertices(ann);
+    const vertices: Point2D[] =
+      rawVertices.length >= 2
+        ? rawVertices
+        : [
+            { x: ann.rect.x, y: ann.rect.y + ann.rect.height / 2 },
+            { x: ann.rect.x + ann.rect.width, y: ann.rect.y + ann.rect.height / 2 },
+          ];
 
-      if (opts.routingMode === 'isometric') {
-        // Isometric 3D routing: decomposes 2D isometric drawing vectors into true 3D (X East, Y North, Z Elevation)
-        let curX = pdfPointsToRealMm(vertices[0].x, scaleRatio) - opts.origin.x;
-        let curY = pdfPointsToRealMm(vertices[0].y, scaleRatio);
-        if (opts.invertYAxis) curY = -curY;
-        curY -= opts.origin.y;
-        let curZ = customElevation;
+    const intermediateCoords: Array<{ x: number; y: number; z: number; pdfPoint: Point2D }> = [];
 
-        const intermediateCoords: Array<{ x: number; y: number; z: number }> = [];
+    if (annRoutingMode === 'isometric') {
+      // Isometric 3D routing aligned with gridMath.ts (CursorPolarTrackingHud) & Piping3DViewer triad:
+      //   +30° CAD (dx > 0, dy < 0) = +East (+X)
+      //   +150° CAD (dx < 0, dy < 0) = +North (+Y)
+      //   +90° CAD (dy < 0) = +Elevation (+Z)
+      let curX = pdfPointsToRealMm(vertices[0].x, scaleRatio) - (opts.origin?.x ?? 0);
+      let curY = pdfYToExportMm(vertices[0].y, scaleRatio, opts, pageHeightPt);
+      let curZ = customElevation;
 
-        for (let i = 0; i < vertices.length; i++) {
-          if (i === 0) {
-            const zOverride = opts.nodeElevations?.[currentNode] ?? customNodeElevations?.[i] ?? curZ;
-            curZ = zOverride;
-            intermediateCoords.push({ x: curX, y: curY, z: curZ });
+      for (let i = 0; i < vertices.length; i++) {
+        const nodeNo = currentNode + i * opts.nodeIncrement;
+        if (i > 0) {
+          const prevV = vertices[i - 1];
+          const v = vertices[i];
+          const dx = v.x - prevV.x;
+          const dy = v.y - prevV.y;
+          const distPt = Math.hypot(dx, dy);
+          const distMm = pdfPointsToRealMm(distPt, scaleRatio);
+          const screenAngle = Math.atan2(dy, dx); // dy > 0 is down in PDF
+          const isVertical = Math.abs(Math.abs(screenAngle) - Math.PI / 2) < Math.PI / 7;
+
+          if (isVertical) {
+            curZ += dy < 0 ? distMm : -distMm;
           } else {
-            const prevV = vertices[i - 1];
-            const v = vertices[i];
-            const dx = v.x - prevV.x;
-            const dy = v.y - prevV.y;
-            const distPt = Math.hypot(dx, dy);
-            const distMm = pdfPointsToRealMm(distPt, scaleRatio);
-            const angle = Math.atan2(dy, dx); // dy > 0 is down in PDF
-
-            // Check if vertical (near -90° up or +90° down)
-            const isVertical = Math.abs(Math.abs(angle) - Math.PI / 2) < Math.PI / 7; // within ~25°
-
-            if (isVertical) {
-              // Upward on sheet (dy < 0) = Riser UP (+Z), downward (dy > 0) = Drop DOWN (-Z)
-              const dz = dy < 0 ? distMm : -distMm;
-              curZ += dz;
+            const cadAngle = Math.atan2(-dy, dx); // +Y up in CAD
+            if (angleDiffRad(cadAngle, Math.PI / 6) <= ISO_AXIS_SNAP_RAD) {
+              curX += distMm; // +30° CAD = ISO East (+X)
+            } else if (angleDiffRad(cadAngle, (-5 * Math.PI) / 6) <= ISO_AXIS_SNAP_RAD) {
+              curX -= distMm; // -150° CAD = ISO West (-X)
+            } else if (angleDiffRad(cadAngle, (5 * Math.PI) / 6) <= ISO_AXIS_SNAP_RAD) {
+              curY += distMm; // +150° CAD = ISO North (+Y)
+            } else if (angleDiffRad(cadAngle, -Math.PI / 6) <= ISO_AXIS_SNAP_RAD) {
+              curY -= distMm; // -30° CAD = ISO South (-Y)
             } else {
-              // Horizontal plane in isometric: check if East/West (~30° or ~210°) vs North/South (~150° or ~-30°)
-              // 30° is dx > 0, dy > 0 (down-right); -150° is dx < 0, dy < 0 (up-left)
-              const isEastWest = (dx > 0 && dy >= 0) || (dx < 0 && dy <= 0);
-              if (isEastWest) {
-                curX += dx > 0 ? distMm : -distMm;
-              } else {
-                curY += dy < 0 ? distMm : -distMm;
+              // Continuous inverse isometric horizontal projection (no 90° discontinuity at dy=0)
+              const rawEastPt = dx / SQRT3 - dy;
+              const rawNorthPt = -dx / SQRT3 - dy;
+              const rawNorm = Math.hypot(rawEastPt, rawNorthPt);
+              if (opts.isometricLengthMode === 'axonometric') {
+                curX += pdfPointsToRealMm(rawEastPt, scaleRatio);
+                curY += pdfPointsToRealMm(rawNorthPt, scaleRatio);
+              } else if (rawNorm > 1e-6) {
+                curX += (rawEastPt / rawNorm) * distMm;
+                curY += (rawNorthPt / rawNorm) * distMm;
               }
             }
-
-            const zOverride = opts.nodeElevations?.[currentNode + i * opts.nodeIncrement] ?? customNodeElevations?.[i] ?? curZ;
-            curZ = zOverride;
-            intermediateCoords.push({ x: curX, y: curY, z: curZ });
           }
         }
 
-        // Build coordinate rows with accurate 3D spatial cut length
-        for (let i = 0; i < intermediateCoords.length; i++) {
-          const coord = intermediateCoords[i];
-          let lengthToNextMm: number | undefined;
-          if (i < intermediateCoords.length - 1) {
-            const nextCoord = intermediateCoords[i + 1];
-            lengthToNextMm = Math.round(
-              Math.hypot(nextCoord.x - coord.x, nextCoord.y - coord.y, nextCoord.z - coord.z),
-            );
-          }
-
-          rows.push({
-            branchName: branch,
-            nodeNumber: currentNode,
-            x: Math.round(coord.x),
-            y: Math.round(coord.y),
-            z: Math.round(coord.z),
-            pageNumber: ann.pageNumber,
-            annotationId: ann.id,
-            segmentIndex: i,
-            lengthToNextMm,
-            pdfPoint: vertices[i] ? { x: Math.round(vertices[i].x * 10) / 10, y: Math.round(vertices[i].y * 10) / 10 } : undefined,
-          });
-
-          currentNode += opts.nodeIncrement;
-        }
-      } else {
-        // Plan 2D routing (default): maps to horizontal (X, Y) plane with explicit node/line elevations
-        const intermediateCoords: Array<{ x: number; y: number; z: number }> = [];
-
-        for (let i = 0; i < vertices.length; i++) {
-          const v = vertices[i];
-          const realX = pdfPointsToRealMm(v.x, scaleRatio) - opts.origin.x;
-          let realY = pdfPointsToRealMm(v.y, scaleRatio);
-          if (opts.invertYAxis) {
-            realY = -realY;
-          }
-          realY -= opts.origin.y;
-
-          const nodeZ = opts.nodeElevations?.[currentNode + i * opts.nodeIncrement] ?? customNodeElevations?.[i] ?? customElevation;
-          intermediateCoords.push({ x: realX, y: realY, z: nodeZ });
-        }
-
-        for (let i = 0; i < intermediateCoords.length; i++) {
-          const coord = intermediateCoords[i];
-          let lengthToNextMm: number | undefined;
-          if (i < intermediateCoords.length - 1) {
-            const nextCoord = intermediateCoords[i + 1];
-            lengthToNextMm = Math.round(
-              Math.hypot(nextCoord.x - coord.x, nextCoord.y - coord.y, nextCoord.z - coord.z),
-            );
-          }
-
-          rows.push({
-            branchName: branch,
-            nodeNumber: currentNode,
-            x: Math.round(coord.x),
-            y: Math.round(coord.y),
-            z: Math.round(coord.z),
-            pageNumber: ann.pageNumber,
-            annotationId: ann.id,
-            segmentIndex: i,
-            lengthToNextMm,
-            pdfPoint: vertices[i] ? { x: Math.round(vertices[i].x * 10) / 10, y: Math.round(vertices[i].y * 10) / 10 } : undefined,
-          });
-
-          currentNode += opts.nodeIncrement;
-        }
+        const zOverride =
+          opts.nodeElevations?.[nodeNo] ??
+          customNodeElevations?.[nodeNo] ??
+          customNodeElevations?.[i] ??
+          curZ;
+        curZ = zOverride;
+        intermediateCoords.push({
+          x: Math.round(curX),
+          y: Math.round(curY),
+          z: Math.round(curZ),
+          pdfPoint: {
+            x: Math.round(vertices[i].x * 10) / 10,
+            y: Math.round(vertices[i].y * 10) / 10,
+          },
+        });
       }
-    } else if (ann.type === 'line' || ann.type === 'arrow' || ann.type === 'perimeter-takeoff') {
-      // 2. Simple bounding box line (from (rect.x, rect.y) to (rect.x + width, rect.y + height))
-      const rect = ann.rect;
-      const x1 = pdfPointsToRealMm(rect.x, scaleRatio) - opts.origin.x;
-      let y1 = pdfPointsToRealMm(rect.y, scaleRatio);
-      const x2 = pdfPointsToRealMm(rect.x + rect.width, scaleRatio) - opts.origin.x;
-      let y2 = pdfPointsToRealMm(rect.y + rect.height, scaleRatio);
+    } else {
+      // Plan 2D routing: maps to horizontal (X, Y) plane with explicit node/line elevations
+      for (let i = 0; i < vertices.length; i++) {
+        const v = vertices[i];
+        const nodeNo = currentNode + i * opts.nodeIncrement;
+        const realX = pdfPointsToRealMm(v.x, scaleRatio) - (opts.origin?.x ?? 0);
+        const realY = pdfYToExportMm(v.y, scaleRatio, opts, pageHeightPt);
+        const nodeZ =
+          opts.nodeElevations?.[nodeNo] ??
+          customNodeElevations?.[nodeNo] ??
+          customNodeElevations?.[i] ??
+          customElevation;
 
-      if (opts.invertYAxis) {
-        y1 = -y1;
-        y2 = -y2;
+        intermediateCoords.push({
+          x: Math.round(realX),
+          y: Math.round(realY),
+          z: Math.round(nodeZ),
+          pdfPoint: {
+            x: Math.round(v.x * 10) / 10,
+            y: Math.round(v.y * 10) / 10,
+          },
+        });
       }
-      y1 -= opts.origin.y;
-      y2 -= opts.origin.y;
+    }
 
-      const z1 = opts.nodeElevations?.[currentNode] ?? customElevation;
-      const z2 = opts.nodeElevations?.[currentNode + opts.nodeIncrement] ?? customElevation;
+    // Build coordinate rows with segment cut lengths computed directly from exported coordinates
+    // so Coordinate Table deltas and 3D cut lengths always match identically.
+    for (let i = 0; i < intermediateCoords.length; i++) {
+      const coord = intermediateCoords[i];
+      let lengthToNextMm: number | undefined;
+      if (i < intermediateCoords.length - 1) {
+        const nextCoord = intermediateCoords[i + 1];
+        lengthToNextMm = Math.round(
+          Math.hypot(nextCoord.x - coord.x, nextCoord.y - coord.y, nextCoord.z - coord.z),
+        );
+      }
 
-      const lengthMm = Math.round(Math.hypot(x2 - x1, y2 - y1, z2 - z1));
-
-      // Start Node
       rows.push({
         branchName: branch,
         nodeNumber: currentNode,
-        x: Math.round(x1),
-        y: Math.round(y1),
-        z: Math.round(z1),
+        x: coord.x,
+        y: coord.y,
+        z: coord.z,
         pageNumber: ann.pageNumber,
         annotationId: ann.id,
-        segmentIndex: 0,
-        lengthToNextMm: lengthMm,
-        pdfPoint: { x: Math.round(rect.x * 10) / 10, y: Math.round(rect.y * 10) / 10 },
+        segmentIndex: i,
+        lengthToNextMm,
+        pdfPoint: coord.pdfPoint,
       });
-      currentNode += opts.nodeIncrement;
 
-      // End Node
-      rows.push({
-        branchName: branch,
-        nodeNumber: currentNode,
-        x: Math.round(x2),
-        y: Math.round(y2),
-        z: Math.round(z2),
-        pageNumber: ann.pageNumber,
-        annotationId: ann.id,
-        segmentIndex: 1,
-        pdfPoint: { x: Math.round((rect.x + rect.width) * 10) / 10, y: Math.round((rect.y + rect.height) * 10) / 10 },
-      });
       currentNode += opts.nodeIncrement;
     }
   }

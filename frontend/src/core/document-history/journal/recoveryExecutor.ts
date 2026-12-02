@@ -577,6 +577,7 @@ function installRecoveryCheckpoint(
         state.annotations,
         graph,
       ),
+      state.pageCalibrations,
     );
 
   const writerElements =
