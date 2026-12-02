@@ -1353,6 +1353,11 @@ export const DocumentWorkspace: React.FC = () => {
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (is3DOpen || activeTool !== 'hand' || !event.isPrimary || event.button !== 0) return;
+    // A Pan gesture must not capture clicks meant for an editor or command
+    // button. Capturing here retargets pointer-up and prevents that click.
+    if (event.target instanceof Element && event.target.closest(
+      'button, input, textarea, select, a[href], [contenteditable]:not([contenteditable="false"]), [data-testid="inline-existing-text-editor"]',
+    )) return;
     setIsPanning(true);
     lastPanPos.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
     event.currentTarget.setPointerCapture(event.pointerId);

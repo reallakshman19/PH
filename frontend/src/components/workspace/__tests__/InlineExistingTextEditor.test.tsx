@@ -87,6 +87,58 @@ describe('InlineExistingTextEditor', () => {
     expect(input.value).toBe('Original Text');
   });
 
+  it('keeps the typed draft and gives explicit feedback if Apply fails after a green fit', async () => {
+    vi.mocked(checkExistingTextCapability).mockResolvedValue({
+      status: 'native',
+      intent: {
+        schemaVersion: 1,
+        kind: 'direct-replace',
+        pageNumber: 1,
+        pageId: 'page-1',
+        spanId: 'p1-span-0',
+        originalText: 'Original Text',
+        replacementText: 'New Text',
+        replacementFont: 'Helvetica',
+        replacementFontSize: 12,
+        targetBounds: { x: 100, y: 200, width: 80, height: 14 },
+        visualDiffMode: 'strict-advance',
+      },
+      provenance: {
+        pageNumber: 1,
+        streamIndex: 0,
+        operatorIndex: 2,
+        operator: 'Tj',
+        fontResourceName: '/F1',
+        fontSize: 12,
+        originalText: 'Original Text',
+        targetBounds: { x: 100, y: 200, width: 80, height: 14 },
+      },
+      nativeFit: {
+        schemaVersion: 1,
+        status: 'fits',
+        observedAdvancePt: 80,
+        projectedReplacementAdvancePt: 65,
+        deltaAdvancePt: -15,
+        fontSizePt: 12,
+        tolerancePt: 0.25,
+      },
+    } as unknown as ExistingTextUiCapability);
+
+    vi.mocked(commandBus.execute).mockResolvedValue({
+      success: false, mutated: false, message: 'PDF changed before write',
+    } as CommandResult);
+    await act(async () => {
+      render(<InlineExistingTextEditor {...defaultProps} />);
+    });
+    const field = screen.getByTestId('inline-existing-text-input');
+    fireEvent.change(field, { target: { value: 'New Text' } });
+    const apply = await screen.findByRole('button', { name: 'Apply (Enter)' });
+    fireEvent.click(apply);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Edit not applied. PDF changed before write');
+    expect(field).toHaveValue('New Text');
+    expect(mockOnCommitSuccess).not.toHaveBeenCalled();
+  });
+
   it('evaluates capability on edit and displays "Fits" badge when native fit succeeds', async () => {
     vi.mocked(checkExistingTextCapability).mockResolvedValue({
       status: 'native',
