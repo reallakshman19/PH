@@ -66,9 +66,11 @@ interface NativeAnnotationWriteOptions {
 }
 
 class UnsupportedNativeAppearanceEdit extends Error {
-  constructor(readonly annotation: PdfAnnotation, message: string) {
+  readonly annotation: PdfAnnotation;
+  constructor(annotation: PdfAnnotation, message: string) {
     super(message);
     this.name = 'UnsupportedNativeAppearanceEdit';
+    this.annotation = annotation;
   }
 }
 
