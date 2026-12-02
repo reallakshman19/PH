@@ -74,6 +74,11 @@ export function primaryCalloutLeader(data: AnnotationData): CalloutLeaderBranch 
 }
 
 export function calloutAttachmentForBody(data: AnnotationData, body: Rect): Point2D | undefined {
+  const uv = data.calloutAttachmentUV;
+  if (uv && [uv.x, uv.y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1)
+    && (uv.x === 0 || uv.x === 1 || uv.y === 0 || uv.y === 1)) {
+    return { x: body.x + uv.x * body.width, y: body.y + uv.y * body.height };
+  }
   const original = data.nativeAppearanceBodyRect;
   const point = data.nativeCalloutAttachment;
   if (!original || !point || original.width <= 0 || original.height <= 0) return undefined;

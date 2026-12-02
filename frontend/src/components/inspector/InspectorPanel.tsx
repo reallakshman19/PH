@@ -33,6 +33,8 @@ import { ExistingTextInspectorTab } from './ExistingTextInspectorTab';
 import { TakeoffInspectorTab } from './TakeoffInspectorTab';
 import { RedactionInspectorTab } from './RedactionInspectorTab';
 import { ComplianceInspectorTab } from './ComplianceInspectorTab';
+import { EditableCalloutCopyPanel } from './EditableCalloutCopyPanel';
+import { isImportedCallout } from '@/core/annotations/editableCalloutCopy';
 
 
 export const InspectorPanel: React.FC = () => {
@@ -534,6 +536,10 @@ const PropertiesTab: React.FC<{
         <p className="text-xs text-amber-700 dark:text-amber-300">
           This callout’s artwork requires its original text box size.
         </p>
+      )}
+
+      {selection.length === 1 && isImportedCallout(annotation) && (
+        <EditableCalloutCopyPanel key={annotation.id} source={annotation} />
       )}
 
       {annotation.type === 'stamp' ? <LabeledNumberInput
