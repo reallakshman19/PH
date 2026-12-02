@@ -159,3 +159,30 @@ export function computeCssRotationTransform(
     isRotated: true,
   };
 }
+
+/** Exact cardinal rotation with a positive determinant and uniform scale. */
+export function isCardinalRotatedTextMatrix(matrix: unknown): boolean {
+  if (!Array.isArray(matrix) || matrix.length !== 6 ||
+    !matrix.every((value) => typeof value === 'number' && Number.isFinite(value))) return false;
+  const [a, b, c, d] = matrix;
+  return (a === 0 && d === 0 && b !== 0 && b === -c)
+    || (b === 0 && c === 0 && a < 0 && a === d);
+}
+
+/** This only admits a request for proof. The writer still checks the exact
+ * source operator, font, glyph bytes, render mode and cursor isolation.
+ */
+export function isRotatedNativePrefixIntent(
+  span: { transform?: unknown; text?: unknown; editability?: unknown; reasons?: unknown; direction?: unknown },
+  intent: { replacementText?: unknown; styleOverride?: unknown; sourceFragment?: unknown },
+): boolean {
+  const text = span.text;
+  const prefix = intent.replacementText;
+  return span.editability === 'reconstructed-candidate'
+    && Array.isArray(span.reasons) && span.reasons.length === 1 && span.reasons[0] === 'ROTATED_TEXT'
+    && (span.direction === undefined || span.direction === 'ltr')
+    && intent.styleOverride === undefined && intent.sourceFragment === undefined
+    && isCardinalRotatedTextMatrix(span.transform)
+    && typeof text === 'string' && typeof prefix === 'string'
+    && prefix.trim().length > 0 && prefix.length < text.length && text.startsWith(prefix);
+}

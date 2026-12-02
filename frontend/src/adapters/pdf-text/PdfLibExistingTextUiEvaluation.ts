@@ -1,3 +1,4 @@
+import { isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import {
   createExistingTextEditIntent,
 } from '@/core/existing-text/model';
@@ -220,7 +221,8 @@ export async function evaluateExistingTextUiCapability(
 
   if (
     !input.styleOverride &&
-    !isRotated &&
+    (!isRotated || (clearance.fontMetadata?.subtype === 'TrueType' &&
+      isRotatedNativePrefixIntent(input.span, intent))) &&
     clearance.nativeFit
     && clearance.nativeFit.status
       === 'fits'

@@ -1,3 +1,4 @@
+import { isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import {
   raceWithAbort,
   throwIfAborted,
@@ -256,6 +257,9 @@ async function prepareSimpleExistingTextReplacement(
       trueTypePlan.fit?.status === 'overflows' ? 'NATIVE_REPLACEMENT_OVERFLOW' : 'NATIVE_FIT_UNMEASURABLE',
       trueTypePlan.reason,
     );
+  }
+  if (!trueTypePlan && isRotatedNativePrefixIntent(input.span, input.intent)) {
+    throw new ExistingTextReplacementError('NATIVE_FIT_UNMEASURABLE', 'Exact rotated editing requires the source TrueType font.');
   }
   if (trueTypePlan && input.intent.styleOverride) {
     throw new ExistingTextReplacementError('UNSUPPORTED_REPLACEMENT_TEXT', 'Native TrueType edits preserve the original font style.');
@@ -649,12 +653,12 @@ function validateWriteBoundary(
   }
 
   if (
-    input.span.editability
-    !== 'native-replacement-candidate'
+    (input.span.editability !== 'native-replacement-candidate' || Math.abs(input.span.rotationDegrees) > 0.5) &&
+    !(input.provenance.operator === 'Tj' && isRotatedNativePrefixIntent(input.span, input.intent))
   ) {
     throw new ExistingTextReplacementError(
       'SPAN_NOT_NATIVE_REPLACEMENT_CANDIDATE',
-      'Only native-replacement-candidate spans can enter the simple native writer.',
+      'The selection does not qualify for native text replacement.',
     );
   }
 
