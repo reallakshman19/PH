@@ -103,6 +103,7 @@ export interface CadHarvestedPath {
   strokeWidth: number;
   dashArray?: number[];
   dashPhase?: number;
+  layerName?: string;
 }
 
 export interface CadHarvestedPageGeometry {
@@ -181,6 +182,8 @@ export interface CadTextAnchor {
 }
 
 export interface CadVectorExtractOptions {
+  /** Retain painted paths without building duplicate line/curve/rectangle indexes. */
+  pathsOnly?: boolean;
   /** Optional ROI bounding box in view space (points) to scope extraction. */
   regionRect?: { x: number; y: number; width: number; height: number };
   /** Optional OCG CAD layer names to include (if omitted, includes all visible layers). */

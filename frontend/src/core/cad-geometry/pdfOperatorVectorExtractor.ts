@@ -389,7 +389,7 @@ export function extractVectorsFromOperatorList(
     for (const sub of subpathsToEmit) {
       if (sub.operations.length === 0) continue;
 
-      const maybeRect = tryDetectAxisAlignedRect(sub);
+      const maybeRect = extractOpts.pathsOnly ? undefined : tryDetectAxisAlignedRect(sub);
       if (maybeRect) {
         if (
           !extractOpts.regionRect ||
@@ -421,6 +421,8 @@ export function extractVectorsFromOperatorList(
         isClosed: sub.isClosed,
         operations: [...sub.operations],
       });
+
+      if (extractOpts.pathsOnly) continue;
 
       let lastPt = sub.startPoint;
       for (const op of sub.operations) {
@@ -502,6 +504,7 @@ export function extractVectorsFromOperatorList(
         fillColor: gState.fillColor,
         strokeWidth: effStrokeWidth,
         ...(dashArray ? { dashArray, dashPhase: gState.dashPhase } : {}),
+        ...(layerName ? { layerName } : {}),
       });
     }
   };

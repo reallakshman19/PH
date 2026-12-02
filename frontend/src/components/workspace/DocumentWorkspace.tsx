@@ -1,3 +1,4 @@
+import { openSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
 import { ArrowLeft, Box, UploadCloud } from 'lucide-react';
@@ -4048,6 +4049,14 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                   void (async () => {
                     try {
                       const page = await doc.getPage(pageNumber);
+                      if (req.mode === 'cad' && !req.legacyCadAnnotations) {
+                        const scene = await openSourceCadPreview(page, owner, finalRect);
+                        if (scene) {
+                          setLastRasterRegionRect(null);
+                          setVectorRoiStatus('CAD region preview ready. No annotations were added.');
+                        }
+                        return;
+                      }
                       const res = await portPdfPageVectorsToAnnotations(page, {
                         mode: req.mode,
                         pageId: existingTextPageId ?? undefined,
