@@ -59,6 +59,23 @@ describe('Writer image export paths', () => {
     });
   });
 
+  it.each([undefined, 'absent-image'])('keeps an editable caption beside a missing figure (%s)', async (assetId) => {
+    const result = await exportWriterDocx({
+      elements: [{ ...makeImageElement({ imageAssetId: assetId }), imageCaption: 'Figure 7: Editable caption' }],
+      assets: [],
+      title: 'Missing figure with caption',
+    });
+    const zip = await JSZip.loadAsync(result.bytes);
+    const xml = await zip.file('word/document.xml')?.async('string');
+    expect(result.fatal).toBe(false);
+    expect(result.diagnostics.filter(d => d.code === 'MISSING_IMAGE_ASSET')).toHaveLength(1);
+    expect(xml?.match(/\[Missing image\]/g)).toHaveLength(1);
+    expect(xml).toContain('Figure 7: Editable caption');
+    expect(xml).toContain('<w:keepNext');
+    expect(xml).toContain('<w:keepLines');
+    expect(xml).not.toContain('<w:drawing');
+  });
+
   it('embeds imageBox asset during flattened PDF export', async () => {
     const source = await createSinglePagePdfBytes();
     const result = await exportFlattenedWriterPdf({

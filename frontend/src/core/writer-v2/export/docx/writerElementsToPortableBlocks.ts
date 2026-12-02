@@ -141,6 +141,15 @@ function writerElementToPortableBlocks(
 
   if (element.type === 'imageBox') {
     const assetId = element.imageAssetId ?? element.assetIds?.[0];
+    if (!assetId && !element.imageCaption?.trim()) {
+      diagnostics.push(createWriterDocxDiagnostic(
+        'warning', 'MISSING_IMAGE_ASSET', 'Image block has no asset reference for DOCX export.', element,
+      ));
+      return [createFallbackParagraph('[Missing image]', element)];
+    }
+
+    // A captioned figure stays grouped for the renderer, even if its asset
+    // is absent. The renderer will emit a single warning and keep the caption.
 
     return [
       {

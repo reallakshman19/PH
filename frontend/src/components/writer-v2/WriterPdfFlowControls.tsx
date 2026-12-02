@@ -2,7 +2,7 @@ import React from 'react';
 import { useSessionStore } from '@/core/session/store';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { dispatchDurableWriterUiCommand } from '@/core/writer-v2/durableWriterUiDispatch';
-import { pdfRectToViewportRect, viewportRectToPdfRect } from '@/core/writer-v2/coordinateTransform';
+import { getViewportSize, pdfRectToViewportRect, viewportRectToPdfRect } from '@/core/writer-v2/coordinateTransform';
 import type { PdfRect, WriterElementV2, WriterPageViewport, WriterPdfFlowSlot } from '@/core/writer-v2/types';
 import type { ExistingWriterFlowPreview } from '@/core/writer-v2/export/existingPdfWriterFlowPreview';
 
@@ -99,6 +99,15 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
   };
   const box = proposed ?? slot?.rect;
   const visibleBox = box && story && controlsVisible ? pdfRectToViewportRect(box, viewport) : undefined;
+  // An opt-in control must not float on top of the box the user is trying to
+  // select or re-edit. Once enabled, the flow controls are a separate tool.
+  const candidateRect = !story ? pdfRectToViewportRect(source.rect, viewport) : undefined;
+  const candidateBottom = candidateRect ? candidateRect.y + candidateRect.height : 0;
+  const candidateControlsTop = candidateRect
+    ? candidateBottom + 48 <= getViewportSize(viewport).height
+      ? candidateBottom + 8
+      : candidateRect.y - 40
+    : undefined;
   return <>
     {preview && fragment?.painted && <React.Suspense fallback={null}>
       <FlowCanvas flow={preview} pageIndex={pageIndex} viewport={viewport} previewPageIndex={fragment.previewPageIndex} onEditSource={editSource} editEnabled={editEnabled && editable} />
@@ -120,6 +129,7 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
       }}
       onPointerCancel={() => { drag.current = null; setDrawing(false); setProposed(undefined); }} />}
     {controlsVisible && pageIndex >= anchorIndex && <div role="group" aria-label="PDF Auto-flow" className="pointer-events-auto absolute left-2 top-10 z-40 max-w-[calc(100%-1rem)] rounded border border-slate-300 bg-white p-2 text-xs text-slate-900 shadow"
+      style={candidateControlsTop === undefined ? undefined : { top: candidateControlsTop }}
       onPointerDown={event => event.stopPropagation()}>
       {!story && editable && anchorIndex === pageIndex && <button type="button" disabled={busy}
         onClick={() => void mutate(async () => ({ pdfFlowSlots: [], pdfFlowBasis: await getBasis() }))}>Enable PDF Auto-flow</button>}
