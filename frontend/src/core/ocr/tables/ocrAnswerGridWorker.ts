@@ -181,7 +181,7 @@ async function readText(model: TextModel, image: OffscreenCanvas, crop: PdfRect,
   const { session, vocabulary } = model;
   const tensor = new Tensor('float32', input, [1, 3, INPUT_HEIGHT, INPUT_WIDTH]);
   const out = (await session.run({ [session.inputNames[0]]: tensor }))[session.outputNames[0]];
-  const [_, steps, classes] = out.dims;
+  const [, steps, classes] = out.dims;
   if (!(out.data instanceof Float32Array) || classes !== vocabulary.length) throw new Error('Invalid answer model output.');
   const characters: string[] = [];
   const confidence: number[] = [];
