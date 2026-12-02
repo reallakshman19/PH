@@ -103,3 +103,50 @@ test('a missing optional model leaves the source and Tesseract visible', async (
   await expect(review.getByTestId('ocr-numeric-opinion')).toHaveText('Second engine unavailable.');
   await expect(page.getByTestId('ocr-region-convert')).toBeDisabled();
 });
+
+test('queue keeps two source crops separate and advances only after a human decision', async ({ page, context }) => {
+  test.skip(process.env.WP05_NUMERIC_PREVIEW !== '1', 'requires a built numeric preview');
+  test.setTimeout(110_000);
+  await context.route('**/en-ppocrv5-mobile-rec.onnx', route => route.fulfill({ status: 404 }));
+  await openFixture(page);
+
+  await selectField(page, 0);
+  await page.getByRole('button', { name: 'Add to numeric review queue' }).click();
+  await expect(page.getByRole('button', { name: 'Already queued' })).toBeDisabled();
+  await selectField(page, 1);
+  await page.getByRole('button', { name: 'Add to numeric review queue' }).click();
+
+  const queue = page.getByRole('region', { name: 'Numeric review queue' });
+  await expect(queue.getByRole('status')).toHaveText('2 pending · 0 reviewed');
+  await queue.getByRole('button', { name: 'Open numeric review queue' }).click();
+  const crop = queue.getByRole('img', { name: 'Original number crop' });
+  const keyedPixels = () => crop.evaluate(async (img: HTMLImageElement) => {
+    const image = await (await fetch(img.src)).arrayBuffer();
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', image))).join(',');
+  });
+  const firstPixels = await keyedPixels();
+  await expect(queue.getByTestId('ocr-numeric-tesseract')).toHaveText(/62\s*h/u);
+  await queue.getByRole('button', { name: 'Skip for now' }).click();
+  await expect.poll(keyedPixels).not.toBe(firstPixels);
+  await expect(queue.getByRole('status')).toHaveText('2 pending · 0 reviewed');
+  await queue.getByRole('button', { name: 'Skip for now' }).click();
+  await expect.poll(keyedPixels).toBe(firstPixels);
+
+  await queue.getByRole('button', { name: 'Confirm Tesseract and next' }).click();
+  await expect(queue.getByRole('status')).toHaveText('1 pending · 1 reviewed');
+  await expect.poll(keyedPixels).not.toBe(firstPixels);
+  const correction = queue.getByLabel('Corrected value and unit');
+  await correction.fill('−0.7');
+  await expect(queue.getByRole('button', { name: 'Record correction and next' })).toBeDisabled();
+  await correction.fill('−0.7 m');
+  await queue.getByRole('button', { name: 'Record correction and next' }).click();
+  await expect(queue.getByRole('status')).toHaveText('0 pending · 2 reviewed');
+  await queue.getByText('Reviewed values (2)').click();
+  await expect(queue.getByText('Page 1: −0.7 m', { exact: true })).toBeVisible();
+  await expect(queue.getByText(/Page 1: 62\s*h/u)).toBeVisible();
+  await expect(page.getByTestId('ocr-region-result-preview')).toHaveCount(0);
+  await expect(page.getByTestId('ocr-region-convert')).toBeDisabled();
+  await page.getByTestId('ocr-region-delete').first().click();
+  await expect(queue.getByRole('status')).toHaveText('0 pending · 1 reviewed');
+  await expect(queue.getByText(/Page 1: 62\s*h/u)).toHaveCount(0);
+});

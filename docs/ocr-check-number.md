@@ -22,3 +22,9 @@ The document, crop and results stay in the tab. Only static assets are fetched, 
 ## Verification
 
 Run `wp05-numeric-check.spec.ts` against the compiled preview with `WP05_NUMERIC_PREVIEW=1` and `PLAYWRIGHT_BASE_URL` set. It blocks third-party-origin requests, checks that model fetch is lazy, tests signs/decimals/units and a fraction, and checks the Writer conversion stays disabled. Exact-build Windows Chrome on additional real scans is a separate acceptance gate before shipping.
+
+## Numeric review queue
+
+After running Check number for each uncertain field, use **Add to numeric review queue**. Open the queue to compare each original crop with its readings. Choose a reading and move to the next field, or type a corrected value with its unit and record it. **Skip for now** keeps the field pending; **Remove** drops it from the queue. Agreement is not confirmation and no alternative appears without the same two-crop evidence.
+
+Queue entries survive changing the selected OCR area within the active document revision. Changing the PDF or its revision, deleting/re-anchoring a region, or leaving the inspector that owns the queue can discard entries. The queue is temporary and bounded (32 fields / 16 MB of crops). Decisions do not change the source, project, Writer, or exports. Use a new Check number if a crop changes. If the optional second engine stalls, the local Tesseract result remains available on its own.
