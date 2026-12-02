@@ -1,3 +1,5 @@
+import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
+import { resolveEffectiveOcrCoverage } from './ocrCoverage';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import type { PdfRect } from '../writer-v2/types';
 import type {
@@ -61,6 +63,10 @@ export interface OcrSearchablePdfExportResult {
   embeddedTextItemCount: number;
   skippedTextItemCount: number;
   diagnostics: OcrSearchablePdfDiagnostic[];
+  isPartial: boolean;
+  coverageVerified: boolean;
+  incompletePageNumbers: number[];
+  unrequestedPageNumbers: number[];
 }
 
 export interface OcrSearchablePdfDiagnostic {
@@ -72,18 +78,18 @@ export interface OcrSearchablePdfDiagnostic {
     | 'OCR_ITEM_SKIPPED_EMPTY_TEXT'
     | 'OCR_ITEM_SKIPPED_LOW_CONFIDENCE'
     | 'OCR_ITEM_SKIPPED_INVALID_BBOX'
+    | 'OCR_ITEM_SKIPPED_UNSUPPORTED_TEXT'
     | 'OCR_PAGE_SIZE_SCALED'
     | 'OCR_NATIVE_TEXT_PRESERVED'
     | 'NO_OCR_TEXT_EMBEDDED';
   message: string;
   pageIndex?: number;
   targetId?: string;
+  omittedText?: string;
 }
 
 interface DrawOcrTextContext {
   page: import('pdf-lib').PDFPage;
-  font: import('pdf-lib').PDFFont;
-  fontRefKey: import('pdf-lib').PDFName;
   lib: typeof import('pdf-lib');
   pageSize: {
     width: number;
@@ -111,7 +117,23 @@ export async function exportSearchableOcrPdf(
   const lib = await pdfLib();
   const doc = await lib.PDFDocument.load(input.pdfBytes);
   const pages = doc.getPages();
-  const font = await doc.embedFont(lib.StandardFonts.Helvetica);
+  const standardFont = await doc.embedFont(lib.StandardFonts.Helvetica);
+  const standardCoverage = new Set(standardFont.getCharacterSet());
+  let drawingFont: Promise<{ font: import('pdf-lib').PDFFont; coverage: Set<number> }> | undefined;
+
+  const drawingFontForText = async (codePoints: number[]) => {
+    drawingFont ??= (async () => {
+      const [fontkit, { default: dataUrl }] = await Promise.all([
+        loadArchivalFontkit(),
+        import('./assets/drawing-ocr-sans.ttf?inline'),
+      ]);
+      doc.registerFontkit(fontkit);
+      const font = await doc.embedFont(dataUrl, { subset: true });
+      return { font, coverage: new Set(font.getCharacterSet()) };
+    })();
+    const { font, coverage } = await drawingFont;
+    return codePoints.every((point) => coverage.has(point)) ? font : null;
+  };
 
   const ocrDocument = input.useCorrections === false
     ? input.ocrResult
@@ -125,6 +147,12 @@ export async function exportSearchableOcrPdf(
   const visibilityMode = input.visibilityMode ?? 'invisible';
   const invisibleOpacity = input.invisibleOpacity ?? 0;
 
+  const coverage = resolveEffectiveOcrCoverage(ocrDocument);
+  const requestedPages = new Set(
+    ocrDocument.coverage?.requestedPageIndexes ?? ocrDocument.pages.map((page) => page.pageIndex ?? page.pageNumber - 1),
+  );
+  const unrequestedPageNumbers = pages.flatMap((_, index) => requestedPages.has(index) ? [] : [index + 1]);
+  const incompletePages = new Set(coverage.affectedPageNumbers);
   const diagnostics: OcrSearchablePdfDiagnostic[] = [];
   let embeddedTextItemCount = 0;
   let skippedTextItemCount = 0;
@@ -134,6 +162,7 @@ export async function exportSearchableOcrPdf(
     const page = pages[pageIndex];
 
     if (!page) {
+      incompletePages.add(pageIndex + 1);
       diagnostics.push({
         level: 'warning',
         code: 'PDF_PAGE_NOT_FOUND',
@@ -170,12 +199,10 @@ export async function exportSearchableOcrPdf(
       });
     }
 
-    const fontRefKey = page.node.newFontDictionary('Helvetica', font.ref);
+    const fontKeys = new Map<import('pdf-lib').PDFFont, import('pdf-lib').PDFName>();
 
     const context: DrawOcrTextContext = {
       page,
-      font,
-      fontRefKey,
       lib,
       pageSize,
       ocrPageSize: {
@@ -191,8 +218,10 @@ export async function exportSearchableOcrPdf(
       : ocrWordsToTextItems(ocrPage);
 
     for (const item of items) {
+      const text = sanitizePdfText(item.text);
       const skipReason = getOcrTextItemSkipDiagnostic(
         item,
+        text,
         minConfidence,
       );
 
@@ -206,7 +235,29 @@ export async function exportSearchableOcrPdf(
         continue;
       }
 
-      drawOcrTextItem(context, item);
+      const codePoints = Array.from(text, (character) => character.codePointAt(0)!);
+      const font = codePoints.every((point) => standardCoverage.has(point))
+        ? standardFont
+        : await drawingFontForText(codePoints);
+      if (!font) {
+        diagnostics.push({
+          level: 'warning',
+          code: 'OCR_ITEM_SKIPPED_UNSUPPORTED_TEXT',
+          pageIndex,
+          targetId: item.id,
+          omittedText: text,
+          message: 'Text omitted because the export fonts do not cover all of its characters.',
+        });
+        skippedTextItemCount += 1;
+        continue;
+      }
+
+      let fontKey = fontKeys.get(font);
+      if (!fontKey) {
+        fontKey = page.node.newFontDictionary(font.name, font.ref);
+        fontKeys.set(font, fontKey);
+      }
+      drawOcrTextItem(context, item, text, font, fontKey);
       embeddedTextItemCount += 1;
     }
   }
@@ -235,6 +286,10 @@ export async function exportSearchableOcrPdf(
     embeddedTextItemCount,
     skippedTextItemCount,
     diagnostics,
+    isPartial: !coverage.verified || incompletePages.size > 0 || unrequestedPageNumbers.length > 0 || skippedTextItemCount > 0,
+    coverageVerified: coverage.verified,
+    incompletePageNumbers: [...incompletePages].sort((a, b) => a - b),
+    unrequestedPageNumbers,
   };
 }
 
@@ -287,6 +342,9 @@ export function mapOcrRectToPdfPageRect(input: {
 function drawOcrTextItem(
   context: DrawOcrTextContext,
   item: OcrTextItem,
+  text: string,
+  font: import('pdf-lib').PDFFont,
+  fontRefKey: import('pdf-lib').PDFName,
 ): void {
   const rect = mapOcrRectToPdfPageRect({
     rect: item.bbox,
@@ -294,19 +352,13 @@ function drawOcrTextItem(
     pdfPageSize: context.pageSize,
   });
 
-  const sanitizedText = sanitizePdfText(item.text);
-
-  if (!sanitizedText) {
-    return;
-  }
-
   const fontSize = Math.max(1, Math.min(rect.height, 36));
-  const measuredWidth = context.font.widthOfTextAtSize(sanitizedText, fontSize);
+  const measuredWidth = font.widthOfTextAtSize(text, fontSize);
   const hScale = (measuredWidth > 0 && rect.width > 0)
     ? Math.max(10, Math.min(500, (rect.width / measuredWidth) * 100))
     : 100;
 
-  const encodedText = context.font.encodeText(sanitizedText);
+  const encodedText = font.encodeText(text);
 
   if (context.visibilityMode === 'invisible') {
     // ISO 32000-1 §9.3.5: Text rendering mode 3 (neither fill nor stroke text)
@@ -314,7 +366,7 @@ function drawOcrTextItem(
       context.lib.pushGraphicsState(),
       context.lib.beginText(),
       context.lib.setTextRenderingMode(context.lib.TextRenderingMode.Invisible),
-      context.lib.setFontAndSize(context.fontRefKey, fontSize),
+      context.lib.setFontAndSize(fontRefKey, fontSize),
       context.lib.PDFOperator.of('Tz' as unknown as import('pdf-lib').PDFOperatorNames, [context.lib.asPDFNumber(hScale)]),
       context.lib.rotateAndSkewTextRadiansAndTranslate(0, 0, 0, rect.x, rect.y),
       context.lib.showText(encodedText),
@@ -328,7 +380,7 @@ function drawOcrTextItem(
       context.lib.beginText(),
       context.lib.setTextRenderingMode(context.lib.TextRenderingMode.Fill),
       context.lib.setFillingColor(context.lib.rgb(1, 0, 0)),
-      context.lib.setFontAndSize(context.fontRefKey, fontSize),
+      context.lib.setFontAndSize(fontRefKey, fontSize),
       context.lib.PDFOperator.of('Tz' as unknown as import('pdf-lib').PDFOperatorNames, [context.lib.asPDFNumber(hScale)]),
       context.lib.rotateAndSkewTextRadiansAndTranslate(0, 0, 0, rect.x, rect.y),
       context.lib.showText(encodedText),
@@ -340,9 +392,10 @@ function drawOcrTextItem(
 
 function getOcrTextItemSkipDiagnostic(
   item: OcrTextItem,
+  text: string,
   minConfidence: number,
 ): OcrSearchablePdfDiagnostic | null {
-  if (!item.text.trim()) {
+  if (!text) {
     return {
       level: 'warning',
       code: 'OCR_ITEM_SKIPPED_EMPTY_TEXT',
@@ -388,5 +441,5 @@ function sanitizePdfText(text: string): string {
     if (code >= 14 && code <= 31) continue;
     result += text[i];
   }
-  return result.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  return result.normalize('NFC').replace(/\s+/g, ' ').trim();
 }

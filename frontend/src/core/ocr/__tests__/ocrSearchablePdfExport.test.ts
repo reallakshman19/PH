@@ -6,6 +6,11 @@ import {
   PDFRawStream,
 } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
+import {
+  applyOutcomesToOcrDocumentCoverage,
+  classifyOcrPageCoverageOutcome,
+  createInitialOcrDocumentCoverage,
+} from '../ocrCoverage';
 import { getOcrProfile } from '../ocrProfiles';
 import { mockOcrEngine } from '../engines/mockOcrEngine';
 import { createOcrCorrection } from '../ocrCorrections';
@@ -17,6 +22,66 @@ import {
 } from '../ocrSearchablePdfExport';
 
 describe('ocrSearchablePdfExport', () => {
+  it('reopens a mixed OCR text layer with exact engineering symbols and reports missing glyphs', async () => {
+    const source = await PDFDocument.create();
+    source.addPage([595, 842]).drawText('ORIGINAL ART');
+    const pdfBytes = await source.save();
+    const ocrResult = await createMockOcrResult();
+    const page = ocrResult.pages[0]!;
+    const original = pdfBytes.slice();
+    const inputWords = ['PIPE', '⌀168.3', 'ΔP', 'L₁', '工程', 'TAIL'];
+    page.words = inputWords.map((text, index) => ({
+      ...page.words![0]!,
+      id: `ocr-word-${index}`,
+      text,
+      bbox: { x: 40, y: 600 - index * 30, width: 65, height: 16 },
+    }));
+
+    const result = await exportSearchableOcrPdf({ pdfBytes, ocrResult });
+    expect(pdfBytes).toEqual(original);
+    expect(result).toMatchObject({ embeddedTextItemCount: 5, skippedTextItemCount: 1, isPartial: true });
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'OCR_ITEM_SKIPPED_UNSUPPORTED_TEXT', pageIndex: 0, omittedText: '工程',
+    }));
+
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const document = await pdfjs.getDocument({ data: result.bytes.slice(), useSystemFonts: true }).promise;
+    try {
+      const extracted = await (await document.getPage(1)).getTextContent({ disableNormalization: true });
+      const text = extracted.items.map((item) => 'str' in item ? item.str : '').join(' ');
+      for (const expected of ['ORIGINAL ART', 'PIPE', '⌀168.3', 'ΔP', 'L₁', 'TAIL']) {
+        expect(text).toContain(expected);
+      }
+      expect(text).not.toMatch(/工程|\uFFFD/u);
+    } finally {
+      await document.destroy();
+    }
+  });
+
+  it('reports requested OCR failures separately from pages outside the run', async () => {
+    const source = await PDFDocument.create();
+    for (let i = 0; i < 3; i += 1) source.addPage([595, 842]);
+    const ocrResult = await createMockOcrResult();
+    const coverage = createInitialOcrDocumentCoverage({
+      documentFingerprint: ocrResult.documentFingerprint,
+      requestedPageIndexes: [0, 1],
+    });
+    ocrResult.coverage = applyOutcomesToOcrDocumentCoverage(coverage, [
+      classifyOcrPageCoverageOutcome({ pageIndex: 0, page: ocrResult.pages[0] }),
+      classifyOcrPageCoverageOutcome({ pageIndex: 1, timedOut: true }),
+    ]);
+
+    const result = await exportSearchableOcrPdf({ pdfBytes: await source.save(), ocrResult });
+    expect(result).toMatchObject({
+      pageCount: 3,
+      isPartial: true,
+      coverageVerified: true,
+      incompletePageNumbers: [2],
+      unrequestedPageNumbers: [3],
+    });
+    expect((await PDFDocument.load(result.bytes)).getPageCount()).toBe(3);
+  });
+
   it('maps OCR rect to PDF page rect with scaling', () => {
     const rect = mapOcrRectToPdfPageRect({
       rect: {

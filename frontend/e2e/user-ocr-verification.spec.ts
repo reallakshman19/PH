@@ -102,7 +102,7 @@ test('User OCR verification: Select OCR area coordinates match marquee and Full 
 
   // 1. Click 'Create searchable PDF'
   await page.getByTestId('ocr-searchable-pdf-export-button').click();
-  await expect(page.getByTestId('ocr-searchable-pdf-message')).toContainText('Searchable PDF created', {
+  await expect(page.getByTestId('ocr-searchable-pdf-message')).toContainText('Partial searchable PDF created', {
     timeout: 30_000,
   });
 
@@ -112,7 +112,7 @@ test('User OCR verification: Select OCR area coordinates match marquee and Full 
     page.getByTestId('ocr-searchable-pdf-download-button').click(),
   ]);
 
-  expect(download.suggestedFilename()).toBe('searchable-ocr.pdf');
+  expect(download.suggestedFilename()).toBe('searchable-ocr-partial.pdf');
   const downloadStream = await download.createReadStream();
   expect(downloadStream).toBeTruthy();
 
