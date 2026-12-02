@@ -1,6 +1,6 @@
 import { FREE_TEXT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
 import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
-import { primaryCalloutLeader } from '@/core/annotations/callout-geometry';
+import { calloutAttachmentForBody, primaryCalloutLeader } from '@/core/annotations/callout-geometry';
 import { restoreNativeCalloutDecoration } from '@/core/annotations/nativeInteropFidelity';
 import { getAnnotationPagePoints } from '@/core/annotations/pointsSpace';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
@@ -3889,7 +3889,9 @@ function calloutCoordinates(
   if (!anchor) return undefined;
 
   const knee = primaryLeader?.leaderStyle === 'straight' ? null : readPoint(primaryLeader?.knee);
-  const end = closestRectPoint(annotation.rect, knee ?? anchor);
+  const editableAttachment = annotation.data.calloutAttachmentUV
+    ? calloutAttachmentForBody(annotation.data, annotation.rect) : undefined;
+  const end = editableAttachment ?? closestRectPoint(annotation.rect, knee ?? anchor);
 
   const first = annotationPointToPdf(anchor.x, anchor.y, geometry);
   const coordinates = [first.x, first.y];

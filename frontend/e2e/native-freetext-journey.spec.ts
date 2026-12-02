@@ -33,9 +33,9 @@ async function open(page: Page, bytes: Uint8Array) {
   await expect(page.locator('[data-page="1"] canvas')).toBeVisible();
 }
 
-async function save(page: Page) {
+async function save(page: Page, name = 'Save') {
   await page.getByRole('tab', { name: 'File' }).click();
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save', exact: true }).click()]);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name, exact: true }).click()]);
   const stream = await download.createReadStream();
   if (!stream) throw new Error('Download unavailable');
   const chunks: Buffer[] = [];
@@ -234,5 +234,37 @@ test('sets a family and fractional size on an app callout and keeps them through
     const second = await PDFDocument.load(await save(reopened));
     const edited = second.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
     expect(edited.lookup(PDFName.of('DA'), PDFString).decodeText()).toContain('/Times-Roman 17.25 Tf');
+  } finally { await context.close(); }
+});
+
+test('previews and adds a restyled callout without modifying the imported callout', async ({ page, browser }) => {
+  await open(page, await inputPdf());
+  const surface = page.locator('[data-page="1"]');
+  const source = surface.locator('[data-annotation-type="callout"]').first();
+  await source.getByText('Original Body').click();
+  await page.getByRole('button', { name: 'Restyle as editable copy' }).click();
+  await expect(page.getByRole('img', { name: 'Preview of the new callout and its leader' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(surface.locator('[data-annotation-type="callout"]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Restyle as editable copy' }).click();
+  await page.getByLabel('Copy font').selectOption('mono');
+  await page.getByLabel('Copy size (pt)').fill('17.25');
+  await page.getByRole('button', { name: 'Add editable callout' }).click();
+  await expect(surface.locator('[data-annotation-type="callout"]')).toHaveCount(2);
+  const bytes = await save(page, 'Download editable copy');
+  const doc = await PDFDocument.load(bytes);
+  const roots = doc.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
+  expect(roots.size()).toBe(2);
+  expect(roots.lookup(0, PDFDict).lookup(PDFName.of('RC'), PDFHexString).decodeText()).toContain('color:#ff0000');
+  expect(roots.lookup(1, PDFDict).lookup(PDFName.of('DA'), PDFString).decodeText()).toContain('/Courier 17.25 Tf');
+
+  const context = await browser.newContext();
+  try {
+    const reopened = await context.newPage();
+    await open(reopened, bytes);
+    const restored = reopened.locator('[data-page="1"] [data-annotation-type="callout"]').nth(1);
+    await restored.getByText('Original Body', { exact: true }).dblclick();
+    await expect(restored.getByRole('combobox', { name: 'Font Family' })).toHaveValue('mono');
+    await expect(restored.getByRole('combobox', { name: 'Font Size' })).toHaveValue('17.25');
   } finally { await context.close(); }
 });

@@ -103,6 +103,8 @@ export interface AnnotationData extends Record<string, unknown> {
   leaders?: CalloutLeaderBranch[];
   shelfStyle?: CalloutShelfStyle;
   shelfLength?: number;
+  /** Optional edge location on an editable callout body, 0–1 in view coordinates. */
+  calloutAttachmentUV?: Point2D;
 
   // ── dimension / calibration ───────────────────────────
   dimensionScale?: number;
