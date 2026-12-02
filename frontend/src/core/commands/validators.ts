@@ -135,6 +135,9 @@ export function validateCommand(command: PdfCommand): CommandValidationResult {
       break;
 
     case 'MERGE_PDF':
+      if (command.payload.atIndex !== undefined) {
+        requireNonNegativeInteger(command.payload.atIndex, 'payload.atIndex', errors);
+      }
       if (command.payload.donorResourceIds.length === 0) {
         errors.push('payload.donorResourceIds must contain at least one donor resource.');
       }

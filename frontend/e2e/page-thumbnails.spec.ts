@@ -533,3 +533,57 @@ test('a different PDF revision invalidates a drag before it can reorder', async 
   await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
   await expectThumbnail(page, 1, red);
 });
+
+async function dropPdfFiles(page: Page, on: number, files: { name: string; bytes: Buffer }[]) {
+  const dataTransfer = await page.evaluateHandle((entries) => {
+    const transfer = new DataTransfer();
+    for (const { name, bytes } of entries) {
+      transfer.items.add(new File([new Uint8Array(bytes)], name, { type: 'application/pdf' }));
+    }
+    return transfer;
+  }, files.map(({ name, bytes }) => ({ name, bytes: [...bytes] })));
+  try {
+    const target = thumbnail(page, on);
+    const box = (await target.boundingBox())!;
+    const clientY = box.y + box.height * 0.75;
+    await target.dispatchEvent('dragover', { dataTransfer, clientY });
+    await target.dispatchEvent('drop', { dataTransfer, clientY });
+  } finally {
+    await dataTransfer.dispose();
+  }
+}
+
+test('dropping two PDFs on a thumbnail inserts both in order as one undoable edit', async ({ page }) => {
+  await openPdf(page);
+  await expectThumbnail(page, 2, green);
+  await dropPdfFiles(page, 2, [
+    { name: 'first.pdf', bytes: await coloredPdf([magenta, yellow]) },
+    { name: 'second.pdf', bytes: await coloredPdf([red]) },
+  ]);
+  await expect(pageCounter(page, 6)).toBeVisible();
+  await expect(page.getByText('Batch PDFs Inserted', { exact: true })).toBeVisible();
+  await expectThumbnail(page, 2, green);
+  await expectThumbnail(page, 3, magenta);
+  await expectThumbnail(page, 4, yellow);
+  const counter = pageCounter(page, 6);
+  await counter.fill('6');
+  await counter.press('Enter');
+  await expectThumbnail(page, 5, red);
+  await expectThumbnail(page, 6, blue);
+
+  await page.getByRole('button', { name: /^Undo\b/ }).first().click();
+  await expect(pageCounter(page, 3)).toBeVisible();
+  await expectThumbnail(page, 3, blue);
+});
+
+test('a malformed second dropped PDF does not insert the first PDF', async ({ page }) => {
+  await openPdf(page);
+  await expectThumbnail(page, 2, green);
+  await dropPdfFiles(page, 2, [
+    { name: 'valid.pdf', bytes: await coloredPdf([magenta]) },
+    { name: 'invalid.pdf', bytes: Buffer.from('not a PDF') },
+  ]);
+  await expect(page.getByText('Insert PDF Failed', { exact: true })).toBeVisible();
+  await expect(pageCounter(page, 3)).toBeVisible();
+  await expectThumbnail(page, 3, blue);
+});

@@ -1781,6 +1781,55 @@ describe('canonical command dispatch', () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
   });
 
+  it.each([false, true])('inserts an ordered donor batch atomically (second donor fails: %s)', async (rejectSecond) => {
+    pdfMocks.countPages.mockResolvedValueOnce(2).mockResolvedValueOnce(1);
+    pageGraphMocks.buildPageGraphFromPdfBytes
+      .mockResolvedValueOnce(pageGraph(2, 'first-donor', { width: 400, height: 600 }))
+      .mockResolvedValueOnce(pageGraph(1, 'second-donor', { width: 500, height: 700 }));
+
+    const admitted = await admitDonorPdfFiles(
+      ['first.pdf', 'second.pdf'].map((name) => ({ file: new File(['%PDF-1.7 ' + name], name, { type: 'application/pdf' }) })),
+      'THUMBNAIL_DRAG_DROP',
+      'MERGE_PDF',
+      { ownerDocumentKey: 'test-doc' },
+    );
+    if (admitted.outcome !== 'ACCEPTED') throw new Error('Donor setup failed');
+    const prior = useSessionStore.getState();
+    if (rejectSecond) {
+      mutationEngineMocks.insertPdf.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Second donor copy failed'));
+    } else {
+      mutationEngineMocks.commit.mockResolvedValueOnce({ bytes: new Uint8Array([2, 4, 6]), pageCount: 6 });
+    }
+
+    const result = await execute(
+      { type: 'MERGE_PDF', payload: { atIndex: 1, donorResourceIds: ['donor:0', 'donor:1'] } },
+      { source: 'thumbnail-drag-drop', resources: { donors: { 'donor:0': admitted.value.donors[0], 'donor:1': admitted.value.donors[1] } } },
+    );
+
+    expect(mutationEngineMocks.insertPdf.mock.calls.map(([index]) => index)).toEqual([1, 3]);
+    expect(mutationEngineMocks.appendPdfs).not.toHaveBeenCalled();
+    expect(result.success).toBe(!rejectSecond);
+    const session = useSessionStore.getState();
+    if (rejectSecond) {
+      expect(mutationEngineMocks.commit).not.toHaveBeenCalled();
+      expect(session.workingBytes).toBe(prior.workingBytes);
+      expect(session.pageGraph).toBe(prior.pageGraph);
+      expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    } else {
+      expect(mutationEngineMocks.commit).toHaveBeenCalledTimes(1);
+      expect(session.pageGraph?.pages.map((p) => p.pageId)).toEqual([
+        'test-doc::stable::1',
+        expect.stringContaining('::insert::'),
+        expect.stringContaining('::insert::'),
+        expect.stringContaining('::insert::'),
+        'test-doc::stable::2',
+        'test-doc::stable::3',
+      ]);
+      expect(session.pageGraph?.pages.slice(1, 4).map((p) => p.width)).toEqual([400, 400, 500]);
+      expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    }
+  });
+
   it('replaces a page from an admitted donor exactly once', async () => {
     useSessionStore.getState().setPageGraph({
       pages: pageGraph(3).pages.map((page, index) => ({
