@@ -3,6 +3,7 @@ import type { PageId } from '../pages/types';
 import type {
   OcrAnyBlock,
   OcrDiagnostic,
+  OcrDocumentResult,
   OcrPageResult,
 } from './types';
 
@@ -172,6 +173,27 @@ export function isOcrRegionResolvedEquation(region: OcrRegion): boolean {
     && region.latexConfirmed === true
     && Boolean(region.reviewedLatex?.trim())
   );
+}
+
+export function findOcrEquationDraftForRegion(region: OcrRegion, result: OcrDocumentResult | null): string | undefined {
+  if (region.geometryProvenance !== 'pdf-user-space-v2' || result?.documentFingerprint !== region.documentFingerprint) {
+    return undefined;
+  }
+  const page = result.pages.find((candidate) => region.pageId && candidate.pageId
+    ? candidate.pageId === region.pageId : candidate.pageIndex === region.pageIndex);
+  if (page?.geometryProvenance !== 'pdf-user-space-v2') return undefined;
+  const selection = region.bbox;
+  const matches = page.blocks.filter((block) => {
+    if (block.type !== 'equation' || block.latexVerified !== false || block.verificationStatus !== 'draft' || !block.latex?.trim()) {
+      return false;
+    }
+    const bounds = block.bbox ?? block.rect;
+    const overlap = Math.max(0, Math.min(selection.x + selection.width, bounds.x + bounds.width) - Math.max(selection.x, bounds.x))
+      * Math.max(0, Math.min(selection.y + selection.height, bounds.y + bounds.height) - Math.max(selection.y, bounds.y));
+    const union = selection.width * selection.height + bounds.width * bounds.height - overlap;
+    return union > 0 && overlap / union >= 0.5;
+  });
+  return matches.length === 1 ? matches[0].latex?.trim() : undefined;
 }
 
 export function validateOcrRegion(

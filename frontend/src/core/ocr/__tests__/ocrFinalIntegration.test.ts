@@ -2,6 +2,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 import type { OcrDocumentResult } from '../types';
 import type { OcrWorkerClient } from '../workers/ocrWorkerClient';
@@ -89,6 +90,8 @@ describe('ocrFinalIntegration', () => {
     expect(result.result.documentFingerprint).toBe('doc-final');
     expect(result.result.pages.map((page) => page.pageIndex)).toEqual([0, 1, 2]);
     expect(result.batchPlan.batchTasks).toHaveLength(2);
+    expect(result.telemetry.batchesMeasured.map(({ pageIndexes, timeoutMs }) => [pageIndexes, timeoutMs]))
+      .toEqual([[[0, 1], 108_000], [[2], 90_000]]);
     expect(result.batchSnapshot.status).toBe('completed');
     expect(diagnostics).toContain('OCR_FINAL_EXECUTION_PLAN_READY');
     expect(diagnostics).toContain('OCR_FINAL_RESULT_MERGED');
@@ -405,6 +408,134 @@ describe('ocrFinalIntegration', () => {
     expect(result.result.coverage?.counts.cancelled).toBe(2);
   });
 
+  it.each(['rasterization', 'recognition'] as const)('enforces the same deadline during %s and ignores late completions', async (stage) => {
+    vi.useFakeTimers();
+    try {
+      let markSlowStageStarted!: () => void;
+      const slowStageStarted = new Promise<void>((resolve) => { markSlowStageStarted = resolve; });
+      const pause = async () => {
+        markSlowStageStarted();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      };
+      const published = vi.fn();
+      const rasterWorkerClient = {
+        async rasterizePages(payload) {
+          if (stage === 'rasterization' && payload.pageIndexes.length === 2) await pause();
+          return payload.pageIndexes.map((pageIndex) => ({
+            pageIndex, imageBytes: new Uint8Array(64), width: 4, height: 4, imageCount: 1,
+          }));
+        },
+        dispose: vi.fn(),
+      } satisfies Pick<OcrRasterWorkerClient, 'rasterizePages' | 'dispose'>;
+      const baseWorker = makeWorkerClient();
+      const workerClient = {
+        async recognizePages(payload, options) {
+          if (stage === 'recognition' && payload.pages.length === 2) {
+            expect(options?.requestTimeoutMs).toBe(15_030);
+            await pause();
+          }
+          const result = await baseWorker.recognizePages(payload, options);
+          return { ...result, pages: payload.pages.map(({ pageIndex }) => makeUsablePage(pageIndex, 'Recognized text')) };
+        },
+        dispose: vi.fn(),
+      } satisfies Pick<OcrWorkerClient, 'recognizePages' | 'dispose'>;
+      let settled = false;
+      const run = runFinalOcrIntegrationJob({
+        id: 'deadline-test', documentFingerprint: 'deadline-doc', engineId: 'mock',
+        requestedProfileId: 'clean-scan', mode: 'worker-raster-worker-ocr',
+        capabilities: { workerSupported: true, rasterWorkerSupported: true, ocrWorkerSupported: true },
+        pdfBytes: new Uint8Array([1, 2, 3]), requestedPageIndexes: [0, 1, 2], totalPages: 3, batchSize: 2,
+        policy: { ...createOcrExecutionPolicy(), timeoutMs: 20, timeoutPerAdditionalPageMs: 10 },
+        rasterWorkerClient, workerClient, onIncrementalResult: published,
+      }).then((result) => { settled = true; return result; });
+
+      await slowStageStarted;
+      await vi.advanceTimersByTimeAsync(29);
+      expect(settled).toBe(false);
+      expect(published).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await run;
+      expect(result.telemetry.batchesMeasured.map(({ timeoutMs }) => timeoutMs)).toEqual([30, 20]);
+      expect(result.telemetry.batchesMeasured.every(({ cleanedBeforeNextBatch }) => cleanedBeforeNextBatch)).toBe(true);
+      expect(result.telemetry.currentLiveRasterBytes).toBe(0);
+      expect(result.result.coverage?.counts).toMatchObject({ timedOut: 2, usable: 1 });
+      expect(result.result.pages.map(({ pageIndex }) => pageIndex)).toEqual([2]);
+      const publications = published.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(published).toHaveBeenCalledTimes(publications);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves a page completed inside a timed-out batch and retries only the unfinished page', async () => {
+    vi.useFakeTimers();
+    try {
+      const firstPage = makeUsablePage(0, 'Completed before the deadline');
+      const retriedPage = makeUsablePage(1, 'Recognized on retry');
+      let markProgressReported!: () => void;
+      const progressReported = new Promise<void>((resolve) => { markProgressReported = resolve; });
+      const pagesSeen: number[][] = [];
+      const workerClient = {
+        async recognizePages(payload, options) {
+          const pageIndexes = payload.pages.map(({ pageIndex }) => pageIndex);
+          pagesSeen.push(pageIndexes);
+          if (pageIndexes.length === 2) {
+            const progress = {
+              status: 'page-completed', completedPages: 1, totalPages: 2, completedPage: firstPage,
+            } as const;
+            options?.onProgress?.(progress);
+            markProgressReported();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const lateProgress = { ...progress, completedPages: 2, completedPage: retriedPage };
+            options?.onProgress?.(lateProgress);
+          }
+          return {
+            ...makeResult(payload.documentFingerprint, pageIndexes),
+            pages: pageIndexes.map((index) => index === 0 ? firstPage : retriedPage),
+          };
+        },
+        dispose: vi.fn(),
+      } satisfies Pick<OcrWorkerClient, 'recognizePages' | 'dispose'>;
+      const onIncrementalResult = vi.fn();
+      const onProgress = vi.fn();
+      const input = {
+        id: 'partly-completed-batch', documentFingerprint: 'partial-deadline-doc', engineId: 'mock',
+        requestedProfileId: 'clean-scan', mode: 'worker-ocr',
+        capabilities: { workerSupported: true, ocrWorkerSupported: true },
+        explicitPages: createPlaceholderOcrPageInputs([0, 1]), totalPages: 2, batchSize: 2,
+        pageIdsByIndex: ['first', 'second'], requestedPageIndexes: [0, 1],
+        policy: { ...createOcrExecutionPolicy(), timeoutMs: 30, timeoutPerAdditionalPageMs: 0 },
+        workerClient, onIncrementalResult, onProgress,
+      } satisfies Parameters<typeof runFinalOcrIntegrationJob>[0];
+      const run = runFinalOcrIntegrationJob(input);
+      await progressReported;
+      await vi.advanceTimersByTimeAsync(30);
+      const { result } = await run;
+      expect(result.pages).toEqual([{ ...firstPage, pageId: 'first' }]);
+      expect(result.coverage?.outcomes.map(({ pageId, status }) => [pageId, status]))
+        .toEqual([['first', 'completed'], ['second', 'timed-out']]);
+
+      const publications = onIncrementalResult.mock.calls.length;
+      const progressUpdates = onProgress.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(100);
+      expect(onIncrementalResult).toHaveBeenCalledTimes(publications);
+      expect(onProgress).toHaveBeenCalledTimes(progressUpdates);
+
+      const retry = await runFinalOcrIntegrationJob({
+        ...input,
+        existingResult: result,
+        requestedPageIndexes: result.coverage?.outcomes
+          .filter(({ usableOutput }) => !usableOutput).map(({ pageIndex }) => pageIndex) ?? [],
+      });
+      expect(pagesSeen).toEqual([[0, 1], [1]]);
+      expect(retry.result.pages).toEqual([{ ...firstPage, pageId: 'first' }, { ...retriedPage, pageId: 'second' }]);
+      expect(retry.result.coverage?.counts).toMatchObject({ usable: 2, incomplete: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('recovers later batches when one batch hits preset per-batch timeout and retries only incomplete pages', async () => {
     const incrementalSnapshots: number[] = [];
     const baseRun = await runFinalOcrIntegrationJob({
@@ -426,6 +557,7 @@ describe('ocrFinalIntegration', () => {
       policy: {
         ...createOcrExecutionPolicy(),
         timeoutMs: 30,
+        timeoutPerAdditionalPageMs: 0,
       },
       workerClient: {
         async recognizePages(payload) {

@@ -17,9 +17,8 @@ import type {
   OcrPageResult,
   OcrLine,
   OcrWord,
-  OcrTableBlock,
 } from '../types';
-import { detectOcrTables } from '../tables/ocrTableDetector';
+import { structureRecognizedOcrPage } from '../layout/ocrRecognizedStructure';
 import { extractPageKeyValuePairs } from '../forms/ocrFormFieldExtractor';
 import { detectOmrMarksFromText } from '../forms/ocrOmrDetector';
 import { detectPagePiiEntities } from '../forms/ocrPiiDetector';
@@ -156,14 +155,9 @@ export async function runUnifiedOcrPipeline(
     });
 
     const tableStartMs = performance.now();
-    const detectedTables: OcrTableBlock[] = detectTables
-      ? detectOcrTables({
-          words: rawWords,
-          pageIndex,
-          pageWidth: pageInput.widthPt,
-          pageHeight: pageInput.heightPt,
-        })
-      : [];
+    const structuredBlocks = structureRecognizedOcrPage({
+      words: rawWords, lines: rawLines, pageIndex, width: pageInput.widthPt, height: pageInput.heightPt, detectTables,
+    });
     const tableDurationMs = Math.round(performance.now() - tableStartMs);
 
     // 4. Form Intelligence (Key-Values, OMR Checkboxes, Sensitive PII)
@@ -181,7 +175,7 @@ export async function runUnifiedOcrPipeline(
       pageIndex,
       status: 'success',
       confidence: 0.95,
-      blocks: detectedTables,
+      blocks: structuredBlocks,
       lines: rawLines,
       words: rawWords,
     };

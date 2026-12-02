@@ -221,6 +221,7 @@
     "konva": "^10.2.5",
     "lexical": "0.44.0",
     "lucide-react": "^1.8.0",
+    "onnxruntime-web": "1.31.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.6.205",
     "react": "^19.2.4",

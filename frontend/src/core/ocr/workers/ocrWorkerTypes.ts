@@ -1,5 +1,5 @@
 import type { OcrEnginePageInput } from '../engines/ocrEngineContract';
-import type { OcrDocumentResult } from '../types';
+import type { OcrDocumentResult, OcrPageResult } from '../types';
 import type { OcrProfileId } from '../ocrProfiles';
 
 export type OcrWorkerRequestType =
@@ -106,6 +106,7 @@ export interface OcrWorkerProgressPayload {
   completedPages: number;
   totalPages: number;
   activePageIndex?: number;
+  completedPage?: OcrPageResult;
   message?: string;
 }
 

@@ -10,6 +10,7 @@ import {
 import { cloneOcrAffineTransform, projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sortPageBlocksInReadingOrder } from '../layout/readingOrderSorter';
 import { validateRectangularOcrTable } from '../tables/ocrTableDetector';
+import { OCR_RULED_TABLE_REVIEW_SOURCE } from '../tables/ocrRuledTableEvidence';
 import type {
   OcrAffineTransform,
   OcrAnyBlock,
@@ -855,7 +856,16 @@ function buildPageCorrectionMaps(
 function assignPageLinesToBlocks(page: OcrPageResult): Map<string, OcrLine[]> {
   const result = new Map<string, OcrLine[]>();
   const nonTableBlocks = (page.blocks ?? []).filter((b) => b.type !== 'table');
-  const lines = page.lines ?? [];
+  const tableWordIds = new Set((page.blocks ?? []).filter(({ type }) => type === 'table')
+    .flatMap(({ wordIds }) => wordIds ?? []));
+  const wordsById = new Map((page.words ?? []).map((word) => [word.id, word]));
+  const lines = (page.lines ?? []).flatMap((line) => {
+    if (!line.wordIds?.some((id) => tableWordIds.has(id))) return [line];
+    const wordIds = line.wordIds.filter((id) => !tableWordIds.has(id));
+    if (!wordIds.length) return [];
+    const text = wordIds.map((id) => wordsById.get(id)?.text ?? '').filter(Boolean).join(' ');
+    return [{ ...line, wordIds, text }];
+  });
   if (nonTableBlocks.length === 0 || lines.length === 0) {
     return result;
   }
@@ -1089,6 +1099,29 @@ function projectTableBlock(input: {
         correctionIds: Array.from(blockCorrIds),
       },
     ];
+  }
+
+  if (block.source === OCR_RULED_TABLE_REVIEW_SOURCE) {
+    if (!input.includeReviewMarkers) return [];
+    const bbox = block.bbox ?? block.rect;
+    const pageId = block.pageId ?? page.pageId;
+    const correctionIds = [...blockCorrIds];
+    const sourceBlockIds = [block.id];
+    return [{
+      id: block.id,
+      kind: 'complex-table-review',
+      markdown: '> [Complex table crop review needed (Page ' + pageNumber + ', id: ' + block.id + ')]',
+      rawText: '',
+      pageIndex, pageNumber, pageId, bbox, sourceBlockIds, correctionIds,
+      sourceLineIds: [], sourceWordIds: [],
+      cropCandidate: {
+        id: 'crop-' + pageIndex + '-' + block.id,
+        kind: 'complex-table',
+        pageIndex, pageNumber, pageId, bbox, sourceBlockIds, correctionIds,
+        sourceLineIds: [], sourceText: '',
+        reason: 'The visible table contains math and needs a source-crop review.',
+      },
+    }];
   }
 
   const correctedTable: OcrTableBlock = {

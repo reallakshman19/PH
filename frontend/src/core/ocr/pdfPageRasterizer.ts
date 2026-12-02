@@ -518,31 +518,29 @@ export function pdfRectToRasterCropRect(input: {
   );
 }
 
+function createOcrRasterSurface(width: number, height: number) {
+  // Use the same canvas backend on the main thread and in a worker when available.
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (context) return { canvas, context };
+  }
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (context) return { canvas, context };
+  }
+  throw new Error('2D canvas context is unavailable for OCR rasterization.');
+}
+
 export function createBrowserPdfRasterCanvasFactory(
   options: { preprocessing?: OcrPreprocessingOptions } = {},
 ): PdfRasterCanvasFactory {
   return {
     createCanvas(width, height) {
-      let canvas: HTMLCanvasElement | OffscreenCanvas;
-      let context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
-
-      if (typeof document !== 'undefined') {
-        const domCanvas = document.createElement('canvas');
-        domCanvas.width = width;
-        domCanvas.height = height;
-        context = domCanvas.getContext('2d', { willReadFrequently: true });
-        canvas = domCanvas;
-      } else if (typeof OffscreenCanvas !== 'undefined') {
-        const offCanvas = new OffscreenCanvas(width, height);
-        context = offCanvas.getContext('2d', { willReadFrequently: true });
-        canvas = offCanvas;
-      } else {
-        throw new Error('Browser canvas is unavailable in this runtime.');
-      }
-
-      if (!context) {
-        throw new Error('2D canvas context is unavailable for OCR rasterization.');
-      }
+      const { canvas, context } = createOcrRasterSurface(width, height);
 
       return {
         canvas,
@@ -560,26 +558,7 @@ export function createBrowserPdfRasterCanvasFactory(
         cropToBytes: async (crop, mimeType, quality) => {
           const cropW = Math.max(1, Math.floor(crop.width));
           const cropH = Math.max(1, Math.floor(crop.height));
-          let cropped: HTMLCanvasElement | OffscreenCanvas;
-          let croppedContext: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
-
-          if (typeof document !== 'undefined') {
-            const domCropped = document.createElement('canvas');
-            domCropped.width = cropW;
-            domCropped.height = cropH;
-            croppedContext = domCropped.getContext('2d', { willReadFrequently: true });
-            cropped = domCropped;
-          } else if (typeof OffscreenCanvas !== 'undefined') {
-            const offCropped = new OffscreenCanvas(cropW, cropH);
-            croppedContext = offCropped.getContext('2d', { willReadFrequently: true });
-            cropped = offCropped;
-          } else {
-            throw new Error('2D crop canvas context is unavailable for OCR rasterization.');
-          }
-
-          if (!croppedContext) {
-            throw new Error('2D crop canvas context is unavailable for OCR rasterization.');
-          }
+          const { canvas: cropped, context: croppedContext } = createOcrRasterSurface(cropW, cropH);
 
           croppedContext.drawImage(
             canvas as CanvasImageSource,

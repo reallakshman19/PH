@@ -13,12 +13,52 @@ import {
 import { createOcrEngineRegistry } from '../engines/ocrEngineRegistry';
 
 describe('tesseractJsEngine', () => {
+  it.each([true, false])('only replaces a weak block when the alternate words stay in its rectangle (%s)', async (aligned) => {
+    const block = (text: string, top: number, confidence: number) => ({
+      text, confidence, bbox: { x0: 50, y0: top, x1: 220, y1: top + 32 },
+      words: text.split(' ').map((word, index) => ({
+        text: word, confidence, bbox: { x0: 52 + index * 30, x1: 74 + index * 30, y0: top + 5, y1: top + 18 },
+      })),
+    });
+    const strong = block('Clear neighboring passage remains', 25, 98);
+    const weak = block('Poor pass fragment seen', 100, 42);
+    const alternate = block('Better crop text recovered', aligned ? 100 : 200, 92);
+    const recognize = vi.fn().mockResolvedValueOnce({ data: { blocks: [strong, weak] } })
+      .mockResolvedValueOnce({ data: { blocks: [alternate] } });
+    const recognizer = createDefaultTesseractRecognizer({ workerFactory: async () => ({
+      recognize, setParameters: vi.fn().mockResolvedValue(undefined), terminate: vi.fn().mockResolvedValue(undefined),
+    }) });
+    const result = await recognizer.recognize({ image: new Uint8Array(), language: 'eng', multiPass: true, domainLexicon: 'none',
+      page: { pageIndex: 0, width: 500, height: 720, rasterWidth: 500, rasterHeight: 720, imageBytes: new Uint8Array() },
+    });
+    expect(recognize).toHaveBeenNthCalledWith(2, expect.any(Uint8Array), { rectangle: { left: 50, top: 100, width: 170, height: 32 } }, { blocks: true });
+    expect(result.blocks).toEqual([strong, aligned ? alternate : weak]);
+  });
+
   it('normalizes Tesseract confidence values', () => {
     expect(normalizeTesseractConfidence(95)).toBe(0.95);
     expect(normalizeTesseractConfidence(0.95)).toBe(0.95);
     expect(normalizeTesseractConfidence(-10)).toBe(0);
     expect(normalizeTesseractConfidence(200)).toBe(1);
     expect(normalizeTesseractConfidence(undefined)).toBe(0);
+  });
+
+  it('preserves literal scan text when using the general dictionary', async () => {
+    const text = 'The caption says O25 at 10 bar.';
+    const recognizer = createDefaultTesseractRecognizer({
+      workerFactory: async () => ({
+        recognize: async () => ({ data: { text, confidence: 95 } }),
+        terminate: async () => undefined,
+      }),
+    });
+    const result = await recognizer.recognize({
+      image: new Uint8Array([1]),
+      language: 'eng',
+      profileId: 'clean-scan',
+      domainLexicon: 'general',
+      page: { pageIndex: 0, imageBytes: new Uint8Array([1]), width: 200, height: 300 },
+    });
+    expect(result.text).toBe(text);
   });
 
   it('resolves language hints to Tesseract language string', () => {
@@ -116,6 +156,31 @@ describe('tesseractJsEngine', () => {
     expect(result.lines).toHaveLength(1);
     expect(result.blocks).toHaveLength(1);
     expect(result.geometryProvenance).toBe('pdf-user-space-v2');
+  });
+
+  it('keeps repeated words attached to their native lines and blocks when boxes overlap', () => {
+    function makeBlock(y0: number) {
+      const word = { text: 'mass', confidence: 99, bbox: { x0: 20, y0, x1: 60, y1: y0 + 12 } };
+      const line = { text: 'mass', confidence: 99, bbox: { x0: 10, y0: y0 - 6, x1: 70, y1: y0 + 18 }, words: [word] };
+      return { text: 'mass', bbox: line.bbox, paragraphs: [{ lines: [line] }] };
+    }
+    const page = tesseractDataToOcrPageResult({
+      language: 'eng',
+      page: { pageIndex: 0, width: 120, height: 120, imageBytes: new Uint8Array() },
+      data: { blocks: [makeBlock(40), makeBlock(53)] },
+      detectTables: false,
+    });
+
+    const words = page.words ?? [];
+    const lines = page.lines ?? [];
+    expect(words).toHaveLength(2);
+    expect(lines).toHaveLength(2);
+    expect(words.map(({ lineId, blockId }) => [lineId, blockId])).toEqual([
+      [lines[0].id, page.blocks[0].id], [lines[1].id, page.blocks[1].id],
+    ]);
+    expect(lines.map(({ wordIds }) => wordIds)).toEqual(words.map(({ id }) => [id]));
+    expect(page.blocks.map(({ wordIds }) => wordIds)).toEqual(words.map(({ id }) => [id]));
+    expect(page.blocks.map(({ lineIds }) => lineIds)).toEqual(lines.map(({ id }) => [id]));
   });
 
   it('requests v7 native blocks from default Tesseract worker, not text-only fallback', async () => {

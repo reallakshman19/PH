@@ -2,6 +2,7 @@ import type { OcrEnginePageInput } from './engines/ocrEngineContract';
 import type { OcrProfileId } from './ocrProfiles';
 import type {
   OcrDocumentResult,
+  OcrPageResult,
 } from './types';
 import type {
   OcrJob,
@@ -60,6 +61,7 @@ export async function runWorkerOcrJob(
   });
   const shouldDispose = input.disposeClientAfterRun ?? !input.workerClient;
   const snapshots: OcrJobRunnerSnapshot[] = [];
+  const completedPages = new Map<number, OcrPageResult>();
 
   const emit = (snapshot: OcrJobRunnerSnapshot) => {
     snapshots.push(snapshot);
@@ -91,11 +93,15 @@ export async function runWorkerOcrJob(
         signal: input.signal,
         requestTimeoutMs: input.requestTimeoutMs,
         onProgress: (progress) => {
+          if (input.signal?.aborted) return;
+          const page = progress.completedPage;
+          if (page) completedPages.set(page.pageIndex ?? page.pageNumber - 1, page);
           emit(
             workerProgressToOcrJobSnapshot({
               id: input.id,
               documentFingerprint: input.documentFingerprint,
               progress,
+              pages: [...completedPages.values()],
             }),
           );
         },
@@ -147,6 +153,7 @@ export function workerProgressToOcrJobSnapshot(input: {
   id: string;
   documentFingerprint: string;
   progress: OcrWorkerProgressPayload;
+  pages?: OcrPageResult[];
 }): OcrJobRunnerSnapshot {
   const status = workerProgressStatusToJobStatus(input.progress.status);
 
@@ -157,6 +164,7 @@ export function workerProgressToOcrJobSnapshot(input: {
     completedPages: input.progress.completedPages,
     totalPages: input.progress.totalPages,
     message: input.progress.message,
+    pages: input.pages,
   });
 }
 
@@ -178,6 +186,7 @@ function createWorkerOcrJobSnapshot(input: {
   totalPages: number;
   message?: string;
   result?: OcrDocumentResult;
+  pages?: OcrPageResult[];
 }): OcrJobRunnerSnapshot {
   const totalPages = Math.max(1, input.totalPages);
   const completedPages = Math.max(0, Math.min(input.completedPages, totalPages));
@@ -187,7 +196,7 @@ function createWorkerOcrJobSnapshot(input: {
     createdAt: new Date().toISOString(),
     engineId: 'worker',
     profileId: 'clean-scan',
-    pages: [],
+    pages: input.pages ?? [],
     diagnostics: [],
   };
 

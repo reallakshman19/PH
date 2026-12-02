@@ -100,13 +100,21 @@ describe('OcrExecutionSettingsPanel', () => {
 
     expect(policy.rasterScale).toBe(3);
 
-    fireEvent.change(screen.getByTestId('ocr-execution-timeout'), {
+    const timeout = screen.getByTestId('ocr-execution-timeout');
+    fireEvent.change(timeout, { target: { value: '1801' } });
+    expect(timeout).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a whole number from 5 to 1800.');
+    expect(policy.timeoutMs).toBe(90_000);
+    fireEvent.change(timeout, {
       target: {
-        value: '45000',
+        value: '45',
       },
     });
 
     expect(policy.timeoutMs).toBe(45_000);
+    expect(timeout).not.toHaveAttribute('aria-invalid');
+    fireEvent.change(screen.getByTestId('ocr-execution-timeout-per-page'), { target: { value: '0' } });
+    expect(policy.timeoutPerAdditionalPageMs).toBe(0);
   });
 
   it('omits page-count truncation and allow-large override controls', () => {

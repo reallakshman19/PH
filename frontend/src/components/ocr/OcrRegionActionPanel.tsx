@@ -12,6 +12,7 @@ import type { OcrEnginePageInput } from '@/core/ocr/engines/ocrEngineContract';
 import type { OcrRegion, OcrRegionExportMark, OcrRegionResult } from '@/core/ocr/ocrRegionModel';
 import {
   confirmOcrRegionLatex,
+  findOcrEquationDraftForRegion,
   isOcrRegionResolvedEquation,
   updateOcrRegionExportMark,
   updateOcrRegionLatexDraft,
@@ -323,7 +324,9 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
             const rawValue = event.currentTarget.value;
             const nextMark = (rawValue || undefined) as OcrRegionExportMark | undefined;
             const updated = updateOcrRegionExportMark(region, nextMark);
-            persistRegion(updated);
+            const draft = nextMark === 'equation' && !updated.reviewedLatex
+              ? findOcrEquationDraftForRegion(updated, useOcrStore.getState().result) : undefined;
+            persistRegion(draft ? updateOcrRegionLatexDraft(updated, draft) : updated);
             if (nextMark !== 'equation') {
               setEquationSvgHtml('');
             }

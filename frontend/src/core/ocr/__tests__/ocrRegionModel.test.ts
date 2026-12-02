@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getOcrProfile } from '../ocrProfiles';
+import type { OcrDocumentResult } from '../types';
 import { mockOcrEngine } from '../engines/mockOcrEngine';
 import {
   clampOcrRegionToPage,
@@ -7,6 +8,7 @@ import {
   createOcrRegion,
   createOcrRegionResult,
   filterOcrBlocksInsideRegion,
+  findOcrEquationDraftForRegion,
   isOcrRegionResolvedEquation,
   updateOcrRegionExportMark,
   updateOcrRegionLatexDraft,
@@ -14,6 +16,23 @@ import {
 } from '../ocrRegionModel';
 
 describe('ocrRegionModel', () => {
+  it('prefills only an unconfirmed draft from the same source and coordinate system', () => {
+    const bbox = { x: 60, y: 450, width: 100, height: 25 };
+    const region = createOcrRegion({ id: 'review-draft', documentFingerprint: 'doc-1', pageId: 'physical-2',
+      pageIndex: 1, mode: 'review', bbox, geometryProvenance: 'pdf-user-space-v2' });
+    const draft = { id: 'draft', type: 'equation' as const, rect: bbox, latex: 'F = Gm/r^2',
+      latexVerified: false, verificationStatus: 'draft' as const };
+    const result: OcrDocumentResult = { documentFingerprint: 'doc-1', engineId: 'tesseract-js', profileId: 'clean-scan',
+      createdAt: '2026-01-01T00:00:00Z', diagnostics: [], pages: [{ pageId: 'physical-2', pageIndex: 1, pageNumber: 2, status: 'success',
+        geometryProvenance: 'pdf-user-space-v2', words: [], lines: [], blocks: [draft] }] };
+    expect(findOcrEquationDraftForRegion(region, result)).toBe(draft.latex);
+    expect(findOcrEquationDraftForRegion({ ...region, pageId: 'other-page' }, result)).toBeUndefined();
+    expect(findOcrEquationDraftForRegion({ ...region, geometryProvenance: undefined }, result)).toBeUndefined();
+    expect(findOcrEquationDraftForRegion(region, { ...result, documentFingerprint: 'other-file' })).toBeUndefined();
+    result.pages[0].blocks.push({ ...draft, id: 'ambiguous' });
+    expect(findOcrEquationDraftForRegion(region, result)).toBeUndefined();
+  });
+
   it('creates and validates OCR region', () => {
     const region = createOcrRegion({
       id: 'region-1',

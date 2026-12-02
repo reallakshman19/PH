@@ -290,6 +290,8 @@ export async function recognizePagesWithProgress(input: {
       completedPages: pages.length,
       totalPages: input.payload.pages.length,
       activePageIndex: page.pageIndex,
+      completedPage: pageResult.pages.find((result) =>
+        (result.pageIndex ?? result.pageNumber - 1) === page.pageIndex),
       message: `Page ${page.pageIndex + 1} completed.`,
     });
   }

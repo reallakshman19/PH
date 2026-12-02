@@ -14,6 +14,7 @@ import {
   isLowMemoryDevice,
   normalizeRequestedPageIndexes,
   OCR_EXECUTION_PRESETS,
+  resolveOcrBatchTimeoutMs,
   runWithOcrTimeout,
 } from '../ocrExecutionPolicy';
 
@@ -26,6 +27,17 @@ describe('ocrExecutionPolicy', () => {
     expect(policy.preprocessing).toEqual({ mode: 'contrast' });
     expect(policy.maxPagesPerJob).toBe(25);
     expect(policy.timeoutMs).toBe(90_000);
+    expect(policy.timeoutPerAdditionalPageMs).toBe(18_000);
+  });
+
+  it('gives each actual batch a bounded timeout while preserving fixed legacy policies', () => {
+    const policy = createOcrExecutionPolicy({ preset: 'ten-page-batch' });
+    expect([1, 2, 5, 10].map((pages) => resolveOcrBatchTimeoutMs(policy, pages)))
+      .toEqual([300_000, 330_000, 420_000, 570_000]);
+    expect(resolveOcrBatchTimeoutMs({ timeoutMs: 300_000 }, 10)).toBe(300_000);
+    expect(resolveOcrBatchTimeoutMs({ ...policy, timeoutPerAdditionalPageMs: 0 }, 10)).toBe(300_000);
+    expect(resolveOcrBatchTimeoutMs({ ...policy, timeoutMs: 1_790_000 }, 2)).toBe(1_800_000);
+    expect(() => resolveOcrBatchTimeoutMs(policy, 0)).toThrow(RangeError);
   });
 
   it('creates preset policy and clamps custom values', () => {
@@ -43,6 +55,7 @@ describe('ocrExecutionPolicy', () => {
     expect(policy.maxPagesPerJob).toBe(1);
     expect(policy.maxCanvasPixels).toBe(1_000_000);
     expect(policy.timeoutMs).toBe(5_000);
+    expect(policy.timeoutPerAdditionalPageMs).toBe(0);
   });
 
   it('normalizes requested page indexes', () => {

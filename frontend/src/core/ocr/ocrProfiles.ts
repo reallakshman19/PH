@@ -26,11 +26,11 @@ export const OCR_PROFILES: Record<OcrProfileId, OcrProfile> = {
   'clean-scan': {
     id: 'clean-scan',
     label: 'Clean scan',
-    description: 'General OCR profile for clean scanned documents.',
+    description: 'General OCR profile for clean scanned documents with table detection.',
     dpi: 300,
     deskew: true,
     denoise: false,
-    detectTables: false,
+    detectTables: true,
     detectLayout: true,
     preservePdfText: true,
     languageHints: ['eng'],
