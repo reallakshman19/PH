@@ -648,12 +648,11 @@ async function executePlaceProfessionalCallout(
     });
 
     // ⚠️ AD-07: Post-write verification MUST run before reporting success or binding audit manifest.
-    // Uses layout hash as the mapping hash proxy when full mapping hash is not available in the step.
     try {
       const verificationReport = await verifyProfessionalCalloutOutput(
         updatedBytes,
         [step.callout],
-        (step.callout as { mappingHash?: string }).mappingHash ?? `sha256:${'0'.repeat(64)}`,
+        pages,
         ctx.options?.abortSignal,
       );
       if (!verificationReport.passed) {
