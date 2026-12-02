@@ -235,5 +235,5 @@ test('Pan does not steal pointer focus or Enter from the native text editor', as
   await expect(page.getByText('Text replaced natively', { exact: true })).toBeVisible();
   const output = testInfo.outputPath('pan-native-edit.pdf');
   await savePdf(page, output);
-  await verifySavedPdf(fixture.id, output, testInfo, 'edit');
+  await verifySavedPdf(fixture.id, output, testInfo);
 });
