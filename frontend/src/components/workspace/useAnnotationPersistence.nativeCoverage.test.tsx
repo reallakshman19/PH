@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { useAnnotationStore } from '@/core/annotations/store';
@@ -48,6 +48,18 @@ const key = (annotation: PdfAnnotation) => JSON.stringify([
   annotation.pageNumber, annotation.data.nativeSourceRef ?? annotation.id,
 ]);
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const pending = new Promise<T>((done) => { resolve = done; });
+  return { pending, resolve };
+}
+
+const earlyNote = (): PdfAnnotation => ({
+  id: 'early-note', type: 'comment', pageNumber: 1,
+  rect: { x: 20, y: 40, width: 20, height: 20 },
+  data: { text: 'Do not lose this note' }, createdAt: 1, updatedAt: 1,
+});
+
 function openHook() {
   return renderHook(() => useAnnotationPersistence({
     documentKey,
@@ -74,6 +86,85 @@ describe('native PDF annotation source coverage', () => {
 
   afterEach(() => {
     useSessionStore.getState().clearDocument();
+  });
+
+  it('rejects early placement without poisoning the native import or dirtying the PDF', async () => {
+    const source = native('source-note', '10 0 R');
+    const read = deferred<{ annotations: PdfAnnotation[] }>();
+    mocks.load.mockResolvedValue(null);
+    mocks.read.mockReturnValue(read.pending);
+    openHook();
+    await waitFor(() => expect(mocks.read).toHaveBeenCalled());
+
+    await act(async () => { await useAnnotationStore.getState().addAnnotation(earlyNote()); });
+    expect(useAnnotationStore.getState().annotations).toEqual([]);
+    expect(useSessionStore.getState().isDirty).toBe(false);
+    await act(async () => { read.resolve({ annotations: [source] }); });
+    expect(useAnnotationStore.getState().nativeIntegrity.status).toBe('COMPLETE');
+    await act(async () => { await useAnnotationStore.getState().addAnnotation(earlyNote()); });
+    expect(useAnnotationStore.getState().annotations.map((item) => item.id)).toEqual(['source-note', 'early-note']);
+  });
+
+  it.each([false, true])('protects the model while recovered history is pending (external replacement: %s)', async (external) => {
+    useSessionStore.setState({
+      pageGraph: { pages: [
+        { pageId: 'page-original', documentKey, originalPageNumber: 1, currentIndex: 0,
+          width: 300, height: 400, rotation: 0 },
+      ] },
+    });
+    const source = native('a', '10 0 R');
+    const removed = native('b', '11 0 R');
+    const tombstone = { sourceRevision: documentKey, sourceRef: '11 0 R', sourceName: 'b',
+      pageNumber: 1, pageId: 'page-original', commandId: 'explicit-delete' };
+    mocks.load.mockResolvedValue({ annotations: [source], nativeDeletionTombstones: [tombstone] });
+    mocks.read.mockResolvedValue({ annotations: [source, removed] });
+    const verification = deferred<{ verifiedCommandIds: string[]; verifiedEditFields: [] }>();
+    mocks.verified.mockReturnValue(verification.pending);
+    openHook();
+    await waitFor(() => expect(mocks.verified).toHaveBeenCalled());
+
+    if (external) {
+      // Internal restore paths can replace the model without going through
+      // the user-mutation guard. Do not silently overwrite such a snapshot.
+      act(() => useAnnotationStore.getState().setAnnotations([earlyNote()]));
+    } else {
+      await act(async () => { await useAnnotationStore.getState().addAnnotation(earlyNote()); });
+      expect(useAnnotationStore.getState().annotations).toEqual([]);
+    }
+
+    await act(async () => {
+      verification.resolve({ verifiedCommandIds: [tombstone.commandId], verifiedEditFields: [] });
+    });
+    const state = useAnnotationStore.getState();
+    if (external) {
+      expect(state.nativeIntegrity.status).toBe('FAILED');
+      expect(state.annotations.map((item) => item.id)).toEqual(['early-note']);
+      expect(mocks.save).not.toHaveBeenCalled();
+    } else {
+      expect(state.nativeIntegrity.status).toBe('COMPLETE');
+      expect(state.annotations.map((item) => item.id)).toEqual(['a']);
+      expect(state.nativeDeletionTombstones).toEqual([tombstone]);
+    }
+  });
+
+  it('does not let an older import overwrite a reopen of the same file and bytes', async () => {
+    const old = deferred<{ annotations: PdfAnnotation[] }>();
+    const newer = deferred<{ annotations: PdfAnnotation[] }>();
+    mocks.load.mockResolvedValue(null);
+    mocks.read.mockReturnValueOnce(old.pending).mockReturnValueOnce(newer.pending);
+    const reopen = () => useSessionStore.getState().openDocument({
+      documentKey, fileName: 'reopened.pdf', bytes, pageCount: 1,
+    });
+    reopen();
+    openHook();
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(1));
+    act(reopen);
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2));
+    await act(async () => { newer.resolve({ annotations: [native('current', '10 0 R')] }); });
+    await act(async () => { old.resolve({ annotations: [native('stale', '11 0 R')] }); });
+    expect(useAnnotationStore.getState().annotations.map((item) => item.id)).toEqual(['current']);
+    expect(useAnnotationStore.getState().nativeIntegrity.status).toBe('COMPLETE');
+    expect(mocks.save).toHaveBeenCalledTimes(1);
   });
 
   it('publishes COMPLETE only after normalizing native geometry in the rotated page viewport', async () => {

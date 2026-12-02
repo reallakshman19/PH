@@ -1,7 +1,7 @@
 import React from 'react';
 import { loadAnnotationSnapshotOrNull, saveAnnotations } from '@/core/annotations/persistence';
 import { useAnnotationStore } from '@/core/annotations/store';
-import { useSessionStore } from '@/core/session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { useToastStore } from '@/core/toast/store';
 import { debug as logDebug, error as logError, warn as logWarn } from '@/core/logger/service';
 import { summarizeNativeAnnotationCoverage } from '@/core/pdf-annotations/nativeCoverageAudit';
@@ -66,6 +66,7 @@ export function useAnnotationPersistence({
   setAnnotations,
   setRestoredCount,
 }: UseAnnotationPersistenceArgs): void {
+  const generation = useSessionStore(getDocumentSessionGeneration);
   const hydratedDocumentKey = useAnnotationStore((state) => state.hydratedDocumentKey);
   const nativeDeletionTombstones = useAnnotationStore((state) => state.nativeDeletionTombstones);
   const lastPersistedSnapshotRef = React.useRef<{
@@ -79,10 +80,16 @@ export function useAnnotationPersistence({
   React.useLayoutEffect(() => {
     restoredCountCallback.current = setRestoredCount;
   }, [setRestoredCount]);
-  React.useEffect(() => {
+  // Publish the gate before the browser can interact with the new page.
+  // Cache and PDF reads below still run asynchronously.
+  React.useLayoutEffect(() => {
     let cancelled = false;
+    const ownsSource = () => !cancelled
+      && getDocumentSessionGeneration() === generation
+      && useSessionStore.getState().documentKey === documentKey
+      && useSessionStore.getState().workingBytes === workingBytes;
     const loadStored = async () => {
-      if (!documentKey || !workingBytes) return;
+      if (!documentKey || !workingBytes || !ownsSource()) return;
       restoredCountCallback.current(0);
       useAnnotationStore.setState({
         hydratedDocumentKey: null,
@@ -99,16 +106,17 @@ export function useAnnotationPersistence({
         snapshot = await loadAnnotationSnapshotOrNull(documentKey);
       } catch (err) {
         cacheUnavailable = true;
-        if (!cancelled) logError('annotation', 'Native overlay cache unavailable; importing from PDF', {
+        if (ownsSource()) logError('annotation', 'Native overlay cache unavailable; importing from PDF', {
           error: String(err), documentKey,
         });
       }
+      if (!ownsSource()) return;
       const stored = snapshot?.annotations ?? null;
       let imported: Awaited<ReturnType<typeof readNativePdfAnnotations>>;
       try {
         imported = await readNativePdfAnnotations(workingBytes);
       } catch (err) {
-        if (!cancelled) {
+        if (ownsSource()) {
           useAnnotationStore.setState({
             nativeIntegrity: { status: 'FAILED', documentKey, reason: 'Native PDF parser failed' },
           });
@@ -123,11 +131,13 @@ export function useAnnotationPersistence({
         }
         return;
       }
-      if (cancelled || useSessionStore.getState().documentKey !== documentKey
-        || useSessionStore.getState().workingBytes !== workingBytes) return;
-      if (useAnnotationStore.getState().annotations !== before) {
-        throw new Error('Annotations changed before the native document finished loading.');
-      }
+      if (!ownsSource()) return;
+      const assertModelUnchanged = () => {
+        if (useAnnotationStore.getState().annotations !== before) {
+          throw new Error('Annotations changed before the native document finished loading.');
+        }
+      };
+      assertModelUnchanged();
       const sourceByKey = new Map<string, PdfAnnotation>();
       const sourceByRef = new Map<string, PdfAnnotation>();
       const sourceByText = new Map<string, PdfAnnotation>();
@@ -212,8 +222,8 @@ export function useAnnotationPersistence({
           invalidTombstones.push(...validTombstones);
           validTombstones.length = 0;
         }
-        if (cancelled || useSessionStore.getState().documentKey !== documentKey
-          || useSessionStore.getState().workingBytes !== workingBytes) return;
+        if (!ownsSource()) return;
+        assertModelUnchanged();
       }
       const deletedSourceKeys = new Set(validTombstones.map((item) =>
         JSON.stringify([item.pageNumber, item.sourceRef])));
@@ -416,6 +426,8 @@ export function useAnnotationPersistence({
           height: rotated ? page.width : page.height,
         });
       });
+      if (!ownsSource()) return;
+      assertModelUnchanged();
       setAnnotations(model);
       const hydrated = useAnnotationStore.getState().annotations;
       const coverage = summarizeNativeAnnotationCoverage(
@@ -483,7 +495,7 @@ export function useAnnotationPersistence({
         nativeSourceKeys: imported.annotations.map(nativeSourceKey),
         nativeDeletionTombstones: validTombstones,
       }).catch((err) => {
-        if (useSessionStore.getState().documentKey === documentKey) {
+        if (ownsSource()) {
           useAnnotationStore.setState({
             nativeIntegrity: {
               status: 'INCOMPLETE', documentKey,
@@ -498,16 +510,21 @@ export function useAnnotationPersistence({
       });
     };
     void loadStored().catch((err) => {
-      if (cancelled) return;
+      if (!ownsSource()) return;
       useAnnotationStore.setState({
         nativeIntegrity: { status: 'FAILED', documentKey, reason: String(err) },
+      });
+      useToastStore.getState().addToast({
+        type: 'error',
+        title: 'Annotation loading interrupted',
+        message: 'The current annotations were not overwritten. Save and export are paused to protect the original PDF.',
       });
       logError('annotation', 'Failed to hydrate native annotations', {
         error: String(err), documentKey,
       });
     });
     return () => { cancelled = true; };
-  }, [documentKey, workingBytes, setAnnotations]);
+  }, [documentKey, workingBytes, generation, setAnnotations]);
 
   React.useEffect(() => {
     if (!documentKey || hydratedDocumentKey !== documentKey

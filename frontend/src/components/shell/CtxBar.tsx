@@ -12,6 +12,7 @@ import { useEditorStore } from '@/core/editor/store';
 import { useSessionStore } from '@/core/session/store';
 import { useReviewStore } from '@/core/review/store';
 import { useCalloutStore } from '@/core/callout/store';
+import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { isToolDisabled, getToolDisabledReason } from '@/core/tool-policy/disabledTools';
 import { resetInteractionState } from '@/core/editor/resetInteraction';
@@ -233,12 +234,14 @@ const AnnotateSection: React.FC = () => {
   })));
   const currentPage = useSessionStore((state) => state.viewState.currentPage);
   const documentKey = useSessionStore((state) => state.documentKey);
+  const loadingOriginalAnnotations = useAnnotationStore((state) =>
+    isNativeAnnotationLoadPending(state.nativeIntegrity, documentKey));
   const [moreOpen, setMoreOpen] = React.useState(false);
   const moreRef = React.useRef<HTMLDivElement>(null);
   const [menuPosition, setMenuPosition] = React.useState({ top: 0, left: 0 });
 
   const handleToolClick = (tool: ActiveTool) => {
-    if (isToolDisabled(tool)) return;
+    if (loadingOriginalAnnotations || isToolDisabled(tool)) return;
     setCalloutActiveTool('select');
     setActiveTool(activeTool === tool ? 'select' : tool);
     setMoreOpen(false);
@@ -287,31 +290,35 @@ const AnnotateSection: React.FC = () => {
       <CtxBtn
         icon={Highlighter}
         label="Highlight"
+        disabled={loadingOriginalAnnotations}
         active={activeTool === 'highlight'}
         onClick={() => handleToolClick('highlight')}
       />
       <CtxBtn
         icon={MessageCircle}
         label="Comment"
+        disabled={loadingOriginalAnnotations}
         active={activeTool === 'comment'}
         onClick={() => handleToolClick('comment')}
       />
       <CtxBtn
         icon={MessageSquareDot}
         label="Callout"
+        disabled={loadingOriginalAnnotations}
         active={activeTool === 'callout'}
         onClick={() => handleToolClick('callout')}
       />
       <CtxBtn
         icon={Stamp}
         label="Stamp"
+        disabled={loadingOriginalAnnotations}
         active={activeTool === 'stamp'}
         onClick={() => handleToolClick('stamp')}
       />
-      <CtxBtn icon={Copy} label="Copy annotation" disabled={selectedAnnotationIds.length === 0} onClick={copySelection} />
-      <CtxBtn icon={ClipboardPaste} label="Paste annotation" disabled={clipboard.length === 0 || clipboardDocumentKey !== documentKey} onClick={() => pasteClipboard(currentPage)} />
+      <CtxBtn icon={Copy} label="Copy annotation" disabled={loadingOriginalAnnotations || selectedAnnotationIds.length === 0} onClick={copySelection} />
+      <CtxBtn icon={ClipboardPaste} label="Paste annotation" disabled={loadingOriginalAnnotations || clipboard.length === 0 || clipboardDocumentKey !== documentKey} onClick={() => pasteClipboard(currentPage)} />
 
-      {selectedAnnotationIds.length > 0 && (
+      {!loadingOriginalAnnotations && selectedAnnotationIds.length > 0 && (
         <>
           <CtxSep />
           <CtxLabel>Fill</CtxLabel>
@@ -368,10 +375,10 @@ const AnnotateSection: React.FC = () => {
             const active = isOcr
               ? calloutActiveTool === 'ocr-region'
               : activeTool === item.id;
-            const disabled = !isOcr && isToolDisabled(item.id as ActiveTool);
-            const disabledReason = !isOcr
-              ? getToolDisabledReason(item.id as ActiveTool)
-              : null;
+            const disabled = !isOcr && (loadingOriginalAnnotations || isToolDisabled(item.id as ActiveTool));
+            const disabledReason = isOcr ? null
+              : loadingOriginalAnnotations ? 'Wait for the original PDF annotations to load'
+                : getToolDisabledReason(item.id as ActiveTool);
 
             return (
               <button

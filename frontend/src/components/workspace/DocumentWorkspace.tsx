@@ -9,6 +9,7 @@ import { useMockPdf } from '@/hooks/useMockPdf';
 
 import { PdfRendererAdapter, type PdfDocumentLease, type TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { portPdfPageVectorsToAnnotations } from '@/adapters/pdf-renderer/pdfVectorToCanvasService';
+import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { initializeMarkupDraft, remapAnnotationGeometry } from '@/core/annotations/geometryTransform';
 import { computeRectFromPagePoints, getAnnotationPageVertices } from '@/core/annotations/pointsSpace';
@@ -188,6 +189,7 @@ export const DocumentWorkspace: React.FC = () => {
     pageCalibrations: state.pageCalibrations,
     getPageCalibration: state.getPageCalibration,
   })));
+  const nativeIntegrity = useAnnotationStore((state) => state.nativeIntegrity);
   const isMobile = useIsMobile();
 
   const {
@@ -1409,6 +1411,7 @@ export const DocumentWorkspace: React.FC = () => {
     }
   };
 
+  const loadingOriginalAnnotations = isNativeAnnotationLoadPending(nativeIntegrity, documentKey);
   const hasCustomPageCalibration = Boolean(pageCalibrations[viewState.currentPage]);
   const showCadChrome =
     cadToolsOpen
@@ -1485,7 +1488,12 @@ export const DocumentWorkspace: React.FC = () => {
           </div>
         </div>
       )}
-      {restoredCount > 0 && (
+      {loadingOriginalAnnotations && (
+        <div role="status" className="pointer-events-none absolute right-3 top-3 z-40 max-w-[calc(100%-1.5rem)] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+          Loading original PDF annotations… Markup and Save are temporarily paused.
+        </div>
+      )}
+      {restoredCount > 0 && !loadingOriginalAnnotations && (
         <div className="sticky top-0 z-50 flex items-center gap-3 bg-amber-50 border-b border-amber-200 px-4 py-2 text-sm text-amber-800 shadow-sm">
           <span>📋 {restoredCount} annotation{restoredCount !== 1 ? 's' : ''} restored from previous session.</span>
           <button

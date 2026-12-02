@@ -22,6 +22,16 @@ export interface NativeIntegrityState {
   cacheState?: 'EMPTY' | 'VALID' | 'UNAVAILABLE';
 }
 
+/** The initial no-document state is not an active import. */
+export function isNativeAnnotationLoadPending(
+  integrity: NativeIntegrityState,
+  documentKey: string | null,
+): boolean {
+  return documentKey !== null
+    && integrity.documentKey === documentKey
+    && integrity.status === 'LOADING';
+}
+
 export type NativeEditableField =
   | 'rect' | 'text' | 'anchor' | 'knee' | 'leaderStyle' | 'arrowHead'
   | 'rotation' | 'fontSize' | 'fontWeight' | 'fontStyle' | 'fontFamily'
