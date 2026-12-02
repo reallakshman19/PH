@@ -19,6 +19,7 @@ export interface PdfVectorImportOptions {
   promoteClosedPolygons?: boolean;
   defaultPolylineType?: 'line' | 'perimeter-takeoff';
   markPolylinesAsPipeRun?: boolean;
+  markSingleSegmentsAsPipeRun?: boolean;
   snapEpsilon?: number;
   minSegmentLength?: number;
   maxAnnotations?: number;
@@ -266,7 +267,7 @@ function stitchSegmentsByStyle(
 
 function buildChainAnnotation(
   chain: StitchedChain,
-  opts: Required<Pick<PdfVectorImportOptions, 'pageNumber' | 'defaultPolylineType' | 'markPolylinesAsPipeRun' | 'promoteClosedPolygons'>> & {
+  opts: Required<Pick<PdfVectorImportOptions, 'pageNumber' | 'defaultPolylineType' | 'markPolylinesAsPipeRun' | 'markSingleSegmentsAsPipeRun' | 'promoteClosedPolygons'>> & {
     pageId?: PageId;
     calibration?: ScaleCalibration;
     timestamp: number;
@@ -328,7 +329,7 @@ function buildChainAnnotation(
       rect,
       data: {
         ...baseData,
-        ...(isMultiSegment && (opts.markPolylinesAsPipeRun || type === 'perimeter-takeoff')
+        ...((isMultiSegment && (opts.markPolylinesAsPipeRun || type === 'perimeter-takeoff')) || (!isMultiSegment && opts.markSingleSegmentsAsPipeRun)
           ? { isPipeRun: true }
           : {}),
       },
@@ -488,6 +489,7 @@ export function convertPdfVectorsToAnnotations(
       pageId: options.pageId,
       defaultPolylineType,
       markPolylinesAsPipeRun,
+      markSingleSegmentsAsPipeRun: options.markSingleSegmentsAsPipeRun ?? false,
       promoteClosedPolygons,
       calibration: options.calibration,
       timestamp,

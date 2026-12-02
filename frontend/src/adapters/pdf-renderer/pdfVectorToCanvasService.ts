@@ -81,6 +81,7 @@ export async function portPdfPageVectorsToAnnotations(
     ...(options.calibration ? { calibration: options.calibration } : {}),
     defaultPolylineType: mode === 'pipe' ? 'perimeter-takeoff' : 'line',
     markPolylinesAsPipeRun: mode === 'pipe',
+    markSingleSegmentsAsPipeRun: mode === 'pipe',
     promoteClosedPolygons: mode === 'cad',
     importTextLabels: options.import?.importTextLabels ?? true,
     ...options.import,
@@ -90,7 +91,7 @@ export async function portPdfPageVectorsToAnnotations(
   let finalAnnotations = imported.annotations;
   let attachedBranchCount = 0;
 
-  if ((options.attachBranchLabels ?? true) && extractResult.textAnchors.length > 0) {
+  if (mode === 'pipe' && (options.attachBranchLabels ?? true) && extractResult.textAnchors.length > 0) {
     const labeled = attachNearbyBranchLabels(
       finalAnnotations,
       extractResult.textAnchors,
@@ -167,7 +168,7 @@ export async function portPdfPageVectorsToAnnotations(
       rasterTracePolylines = tracedAnnotations.length;
 
       // Run branch-label attachment on the traced annotations if text anchors exist
-      if ((options.attachBranchLabels ?? true) && extractResult.textAnchors.length > 0) {
+      if (mode === 'pipe' && (options.attachBranchLabels ?? true) && extractResult.textAnchors.length > 0) {
         const labeled = attachNearbyBranchLabels(
           tracedAnnotations,
           extractResult.textAnchors,

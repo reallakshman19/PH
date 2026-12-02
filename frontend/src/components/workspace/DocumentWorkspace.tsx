@@ -1,5 +1,5 @@
 import { selectedMarkupTextRects } from './textSelectionGeometry';
-import React, { useState } from 'react';
+import React from 'react';
 import { ArrowLeft, Box, UploadCloud } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
@@ -8,6 +8,9 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useMockPdf } from '@/hooks/useMockPdf';
 
 import { PdfRendererAdapter, type PdfDocumentLease, type TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
+import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
+import { commitVectorPort } from '@/core/cad-modeling/commitVectorPort';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
 import { portPdfPageVectorsToAnnotations } from '@/adapters/pdf-renderer/pdfVectorToCanvasService';
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
@@ -311,8 +314,7 @@ export const DocumentWorkspace: React.FC = () => {
   );
 
   const sessionGeneration = useSessionStore(getDocumentSessionGeneration);
-  const [cad3dSession, setCad3dSession] = useState<number | null>(null);
-  const is3DOpen = cad3dSession === sessionGeneration;
+  const is3DOpen = useCanvasPresentation((state) => state.visible && state.generation === sessionGeneration);
   const cad3dTrigger = React.useRef<HTMLButtonElement>(null);
   const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy }) | null>(null);
   const pdfDoc = loadedPdf?.documentKey === documentKey && loadedPdf.workingBytes === workingBytes
@@ -1425,7 +1427,7 @@ export const DocumentWorkspace: React.FC = () => {
     || ['line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool);
 
   const close3D = () => {
-    setCad3dSession(null);
+    useCanvasPresentation.getState().close();
     requestAnimationFrame(() => cad3dTrigger.current?.focus({ preventScroll: true }));
   };
 
@@ -1590,7 +1592,7 @@ export const DocumentWorkspace: React.FC = () => {
             className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-cyan-950/95 text-cyan-100 border border-cyan-500/60 shadow-lg text-xs"
           >
             <span>
-              Drag a box over PDF vectors to port ({vectorRoiCapture.mode === 'pipe' ? 'Pipe Runs' : 'CAD Polylines'})
+              Drag a box over PDF vectors to port ({vectorRoiCapture.mode === 'pipe' ? 'Pipe Runs' : 'CAD Shapes'})
             </span>
             <button
               type="button"
@@ -1614,7 +1616,7 @@ export const DocumentWorkspace: React.FC = () => {
             type="button"
             aria-label="3D Canvas"
             title="Open 3D Canvas"
-            onClick={() => setCad3dSession(sessionGeneration)}
+            onClick={() => useCanvasPresentation.getState().open()}
             className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 text-xs font-medium text-slate-700 shadow-sm hover:border-blue-300 hover:text-blue-700 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200"
           >
             <Box className="h-4 w-4" aria-hidden="true" />
@@ -4017,6 +4019,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             onMouseDown={(event) => {
               if (event.button !== 0) return;
               const req = vectorRoiCapture;
+              const owner = captureDocumentMutationOwner();
               const hostRect = event.currentTarget.getBoundingClientRect();
               const startX = (event.clientX - hostRect.left) / scale;
               const startY = (event.clientY - hostRect.top) / scale;
@@ -4037,6 +4040,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 () => {
                   const finalRect = latestRect;
                   setRoiDraft(null);
+                  if (useCadModelingStore.getState().vectorRoiCapture !== req) return;
                   cancelVectorRoiCapture();
                   if (finalRect.width < 8 || finalRect.height < 8) {
                     return;
@@ -4051,21 +4055,27 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                         extract: {
                           regionRect: finalRect,
                           includeLayers: req.selectedLayer ? [req.selectedLayer] : undefined,
-                          includeTextAnchors: req.includeTextLabels,
+                          includeTextAnchors: req.includeTextLabels || req.attachBranchLabels,
                         },
                         import: {
                           importTextLabels: req.includeTextLabels,
                         },
                         attachBranchLabels: req.attachBranchLabels,
                       });
+                      if (!isDocumentMutationOwnerCurrent(owner)) return;
                       if (res.layersDetected.length > 0) {
                         setVectorLayersDetected(res.layersDetected);
                       }
                       if (res.annotations.length > 0) {
                         setLastRasterRegionRect(null);
-                        createManyAnnotations(res.annotations);
+                        const result = await commitVectorPort(owner, res.annotations, req.mode, 'Port PDF region vectors');
+                        if (result !== 'committed') {
+                          if (result === 'rejected') setVectorRoiStatus('The port could not be saved. No geometry was loaded.');
+                          if (result === 'no-geometry') setVectorRoiStatus('No geometry for the selected Canvas mode was found.');
+                          return;
+                        }
                         setVectorRoiStatus(
-                          `Ported region: ${res.stats.polylinesCreated} polylines, ${res.stats.linesCreated} lines, ${res.stats.rectsCreated} rects, ${res.attachedBranchCount} tags`,
+                          `Ported region: ${res.stats.polylinesCreated} polylines, ${res.stats.linesCreated} lines, ${res.stats.rectsCreated} rects, ${res.stats.polygonsCreated} polygons, ${res.attachedBranchCount} tags`,
                         );
                       } else if (res.isRasterOnlyLikely) {
                         setLastRasterRegionRect(finalRect);
@@ -4078,7 +4088,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                         setVectorRoiStatus('No vector geometry found inside selected region.');
                       }
                     } catch (err) {
-                      setVectorRoiStatus(err instanceof Error ? err.message : 'Region vector import failed.');
+                      if (isDocumentMutationOwnerCurrent(owner)) setVectorRoiStatus(err instanceof Error ? err.message : 'Region vector import failed.');
                     }
                   })();
                 },

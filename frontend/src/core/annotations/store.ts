@@ -104,7 +104,7 @@ type AnnotationUpdates = Array<{ id: string; data: Partial<PdfAnnotation> }>;
 
 interface AnnotationActions {
   addAnnotation: (annotation: PdfAnnotation) => void;
-  addManyAnnotations: (annotations: PdfAnnotation[], historyLabel?: string) => void;
+  addManyAnnotations: (annotations: PdfAnnotation[], historyLabel?: string) => Promise<boolean>;
   replaceAnnotations: (removeIds: string[], insertBatch: PdfAnnotation[], historyLabel?: string) => void;
   updateAnnotation: (id: string, data: Partial<PdfAnnotation>) => void | Promise<void>;
   updateManyAnnotations: (updates: AnnotationUpdates) => Promise<boolean>;
