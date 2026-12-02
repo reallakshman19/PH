@@ -1,3 +1,4 @@
+import { freeTextFace, type FreeTextFace } from '@/core/annotations/freeTextTypography';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { computeCalloutPath } from '@/core/annotations/callout-geometry';
 import { calloutBodyRect } from './freeTextGeometry';
@@ -11,7 +12,7 @@ type PDFRef = import('pdf-lib').PDFRef;
 type Lib = typeof import('pdf-lib');
 type Color = { r: number; g: number; b: number };
 type Align = 'left' | 'center' | 'right';
-type Face = 'sans' | 'serif' | 'mono';
+type Face = FreeTextFace;
 interface TextStyle { size: number; color: Color; face: Face; bold: boolean; italic: boolean; align: Align }
 interface Run { text: string; style: TextStyle }
 interface Line { runs: Array<Run & { width: number; font: PDFFont; key: string }>; width: number; minX: number; maxX: number; size: number; align: Align }
@@ -76,19 +77,9 @@ function styled(parent: TextStyle, element: Element): TextStyle {
     const property = declaration.slice(0, colon).trim().toLowerCase();
     const value = declaration.slice(colon + 1).trim().toLowerCase();
     switch (property) {
-      case 'font-family': {
-        const family = value.replace(/["']/g, '').split(',')[0].trim().toLowerCase();
-        if (['arial', 'helvetica', 'calibri', 'tahoma', 'verdana', 'roboto', 'segoe ui', 'open sans', 'system-ui', 'sans-serif'].includes(family)) {
-          result.face = 'sans';
-        } else if (['times', 'times new roman', 'georgia', 'cambria', 'serif'].includes(family)) {
-          result.face = 'serif';
-        } else if (['courier', 'courier new', 'consolas', 'monaco', 'monospace'].includes(family)) {
-          result.face = 'mono';
-        } else {
-          result.face = 'sans';
-        }
+      case 'font-family':
+        result.face = freeTextFace(value);
         break;
-      }
       case 'font-size': {
         const match = /^(\d+(?:\.\d+)?)(?:pt)?$/.exec(value);
         const size = match ? Number(match[1]) : NaN;
@@ -221,7 +212,7 @@ export async function attachNativeFreeTextAppearance(
   const fallback: TextStyle = {
     size: typeof annotation.data.fontSize === 'number' ? annotation.data.fontSize : 12,
     color: annotation.data.textColor ? parseColor(annotation.data.textColor) : { r: 0, g: 0, b: 0 },
-    face: 'sans', bold: annotation.data.fontWeight === 'bold', italic: annotation.data.fontStyle === 'italic',
+    face: freeTextFace(annotation.data.fontFamily), bold: annotation.data.fontWeight === 'bold', italic: annotation.data.fontStyle === 'italic',
     align: annotation.data.textAlign ?? 'left',
   };
   const rc = dict.lookup(lib.PDFName.of('RC'));

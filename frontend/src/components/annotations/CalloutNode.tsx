@@ -269,6 +269,8 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
         {isEditing ? (
           <InlineTextEditor
             defaultValue={editingValue ?? ''}
+            typography={annotation.data.nativeInterop?.richText || annotation.data.nativeAppearanceImported
+              || (annotation.data.nativeSourceRef && !annotation.data.nativeAppearanceRef) ? 'protected' : 'standard'}
             style={{
               fontSize: annotation.data?.fontSize ?? 10,
               fontFamily: annotation.data?.fontFamily ?? 'Helvetica, Arial, sans-serif',

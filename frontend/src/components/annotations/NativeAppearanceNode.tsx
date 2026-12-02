@@ -279,6 +279,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
         {editableText && isEditing && (
           <InlineTextEditor
             defaultValue={editingValue ?? ''}
+            typography="protected"
             style={{
               fontSize: annotation.data?.fontSize ?? 12,
               fontFamily: annotation.data?.fontFamily ?? 'Helvetica, Arial, sans-serif',
