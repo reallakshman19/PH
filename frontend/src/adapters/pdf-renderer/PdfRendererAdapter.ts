@@ -31,6 +31,7 @@ import type {
 import type { ExistingTextSourceItem } from '@/core/existing-text/types';
 import type { RenderToken } from './types';
 import { readPageTextItems } from './pageTextContentCache';
+import { displayOptionalContent } from './displayOptionalContent';
 
 export type {
   AcquirePdfDocumentSourceInput,
@@ -232,7 +233,7 @@ export class PdfRendererAdapter {
     page: PDFPageProxy,
     canvas: HTMLCanvasElement,
     viewport: PageViewport,
-    options: { annotationMode?: number; signal?: AbortSignal } = {},
+    options: { annotationMode?: number; signal?: AbortSignal; document?: PDFDocumentProxy } = {},
   ): RenderToken {
     type RenderOptions = Parameters<PDFPageProxy['render']>[0];
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -246,7 +247,9 @@ export class PdfRendererAdapter {
       canvasContext: ctx,
       viewport,
       optionalContentConfigPromise:
-        'getOptionalContentConfig' in page
+        typeof options.document?.getOptionalContentConfig === 'function'
+          ? displayOptionalContent(options.document)
+          : 'getOptionalContentConfig' in page
           ? (
               page as unknown as {
                 getOptionalContentConfig: () => NonNullable<RenderOptions['optionalContentConfigPromise']>;

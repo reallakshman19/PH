@@ -119,8 +119,7 @@ import { snapToIsometricGrid, snapToOrthogonalGrid } from '@/core/cad-grid/gridM
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import type { ScaleCalibration } from '@/core/annotations/types';
 import { useWorkspaceViewport } from './useWorkspaceViewport';
-
-const Cad3DWorkspace = React.lazy(() => import('../cad/Cad3DWorkspace'));
+import { Cad3DWorkspace } from '../cad/LazyCad3DWorkspace';
 
 type TransformState =
   | {

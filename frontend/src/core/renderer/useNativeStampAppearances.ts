@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AnnotationMode, type PDFDocumentProxy } from 'pdfjs-dist';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { renderIsolatedNativeAppearances } from './nativeAppearanceFallback';
+import { displayOptionalContent } from '@/adapters/pdf-renderer/displayOptionalContent';
 import { error as logError } from '@/core/logger/service';
 
 // The cache is scoped to a PDF.js document instance. It is never written into
@@ -30,7 +31,12 @@ async function sourcePageAppearances(
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Cannot render native annotation appearance.');
       const separate = new Map<string, HTMLCanvasElement>();
-      await page.render({ canvas, canvasContext: context, viewport, annotationMode: AnnotationMode.ENABLE, isEditing: true, annotationCanvasMap: separate }).promise;
+      await page.render({
+        canvas, canvasContext: context, viewport, annotationMode: AnnotationMode.ENABLE,
+        isEditing: true, annotationCanvasMap: separate,
+        optionalContentConfigPromise: typeof doc.getOptionalContentConfig === 'function'
+          ? displayOptionalContent(doc) : undefined,
+      }).promise;
       const images = new Map<string, string>();
       for (const [ref, appearance] of separate) {
         if (appearance.width > 0 && appearance.height > 0) images.set(ref, appearance.toDataURL('image/png'));
