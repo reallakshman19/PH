@@ -153,6 +153,15 @@ export async function flattenNativePdfAnnotations(
   pageIndices?: readonly number[],
   options?: { preserveFileAttachments?: boolean },
 ): Promise<Uint8Array> {
+  return (await flattenNativePdfAnnotationsWithPageCount(bytes, pageIndices, options)).bytes;
+}
+
+/** Returns the page count of the same PDF document being serialized. */
+export async function flattenNativePdfAnnotationsWithPageCount(
+  bytes: Uint8Array,
+  pageIndices?: readonly number[],
+  options?: { preserveFileAttachments?: boolean },
+): Promise<{ bytes: Uint8Array; pageCount: number }> {
   const lib = await pdfLib();
   const pdf = await lib.PDFDocument.load(bytes);
 
@@ -242,5 +251,5 @@ export async function flattenNativePdfAnnotations(
     if (links.length) page.node.set(lib.PDFName.of('Annots'), pdf.context.obj(links));
     else page.node.delete(lib.PDFName.of('Annots'));
   }
-  return new Uint8Array(await pdf.save());
+  return { bytes: new Uint8Array(await pdf.save()), pageCount: pdf.getPageCount() };
 }

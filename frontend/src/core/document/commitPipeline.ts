@@ -5,7 +5,7 @@ import type { PdfAnnotation } from '@/core/annotations/types';
 import type { NativeDeletionAuthorization } from '@/core/annotations/nativeIntegrity';
 import type { PlacedElement } from '@/core/callout/types';
 import { writeNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationWriter';
-import { flattenNativePdfAnnotations } from '@/core/pdf-annotations/flattenNativePdfAnnotations';
+import { flattenNativePdfAnnotationsWithPageCount } from '@/core/pdf-annotations/flattenNativePdfAnnotations';
 import { writeCustomBookmarksToPdfOutlines } from '@/core/pdf/pdfOutlines';
 import { applyAcroFormUpdatesToPdf } from '@/core/pdf-forms/acroFormEngine';
 import type { AcroFormFieldValue } from '@/core/pdf-forms/types';
@@ -77,12 +77,9 @@ export async function composeCommittedPdf(
   // substitutes over the native originals and did not remove /Annots. Baking
   // the real appearance Form XObjects preserves CAD vectors and removes
   // editable annotation identities only in this explicit export path.
-  const flattened = await flattenNativePdfAnnotations(nextBytes);
-  nextBytes = new Uint8Array(
-    flattened.buffer as ArrayBuffer,
-    flattened.byteOffset,
-    flattened.byteLength,
-  );
+  const flattened = await flattenNativePdfAnnotationsWithPageCount(nextBytes);
+  nextBytes = flattened.bytes;
+  let serializedPageCount: number | undefined = flattened.pageCount;
 
   if (
     input.flattenFormFields
@@ -93,6 +90,7 @@ export async function composeCommittedPdf(
       input.formFieldValues ?? {},
       { flatten: true },
     );
+    serializedPageCount = undefined;
     nextBytes = new Uint8Array(
       withForm.buffer as ArrayBuffer,
       withForm.byteOffset,
@@ -102,6 +100,7 @@ export async function composeCommittedPdf(
 
   if (input.customBookmarks && input.customBookmarks.length > 0) {
     const outlined = await writeCustomBookmarksToPdfOutlines(nextBytes, input.customBookmarks);
+    if (outlined !== nextBytes) serializedPageCount = undefined;
     nextBytes = new Uint8Array(
       outlined.buffer as ArrayBuffer,
       outlined.byteOffset,
@@ -109,7 +108,9 @@ export async function composeCommittedPdf(
     );
   }
 
-  const pageCount = await PdfEditAdapter.countPages(nextBytes);
+  // Only trust a count from the pass that produced these exact bytes. A
+  // later transform or an untouched input still needs its own count.
+  const pageCount = serializedPageCount ?? await PdfEditAdapter.countPages(nextBytes);
   const documentKey = await FileAdapter.hashBytes(nextBytes);
 
   return {
@@ -137,6 +138,7 @@ export async function composeEditablePdf(
   const writerElements = Array.isArray(input.writerElements) ? input.writerElements : [];
 
   let nextBytes = new Uint8Array(input.baseBytes);
+  let serializedPageCount: number | undefined;
   const writerExportWarnings: CalloutExportWarning[] = [];
 
   if (writerElements.length > 0) {
@@ -158,7 +160,8 @@ export async function composeEditablePdf(
       nativeDeletionAuthorization: input.nativeDeletionAuthorization,
       sourceBytesForAuthorization: input.baseBytes,
     });
-    nextBytes = new Uint8Array(native.bytes);
+    nextBytes = native.bytes;
+    serializedPageCount = native.pageCount;
   }
 
   if (input.formFieldValues && Object.keys(input.formFieldValues).length > 0) {
@@ -167,6 +170,7 @@ export async function composeEditablePdf(
       input.formFieldValues,
       { flatten: false },
     );
+    serializedPageCount = undefined;
     nextBytes = new Uint8Array(
       withForm.buffer as ArrayBuffer,
       withForm.byteOffset,
@@ -176,6 +180,7 @@ export async function composeEditablePdf(
 
   if (input.customBookmarks && input.customBookmarks.length > 0) {
     const outlined = await writeCustomBookmarksToPdfOutlines(nextBytes, input.customBookmarks);
+    if (outlined !== nextBytes) serializedPageCount = undefined;
     nextBytes = new Uint8Array(
       outlined.buffer as ArrayBuffer,
       outlined.byteOffset,
@@ -183,7 +188,9 @@ export async function composeEditablePdf(
     );
   }
 
-  const pageCount = await PdfEditAdapter.countPages(nextBytes);
+  // Only trust a count from the pass that produced these exact bytes. A
+  // later transform or an untouched input still needs its own count.
+  const pageCount = serializedPageCount ?? await PdfEditAdapter.countPages(nextBytes);
   const documentKey = await FileAdapter.hashBytes(nextBytes);
 
   return {
