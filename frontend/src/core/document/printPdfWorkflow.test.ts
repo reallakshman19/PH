@@ -8,7 +8,9 @@ import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import {
   openDefaultPrintPdfWindow,
   showDefaultPrintPdfInWindow,
-  printCurrentDocument,
+  hasPrintableDocument,
+  openPreparedPrintPdf,
+  preparePrintPdf,
   resolveDefaultPrintablePdfBytes,
 } from './printPdfWorkflow';
 
@@ -42,14 +44,9 @@ describe('printPdfWorkflow', () => {
     });
   });
 
-  it('shows an info toast and returns false when no document is open', async () => {
-    const addToast = vi.fn();
-    const ok = await printCurrentDocument(addToast);
-    expect(ok).toBe(false);
-    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'info',
-      title: 'No Document Open',
-    }));
+  it('has no printable document in an empty workspace', async () => {
+    expect(hasPrintableDocument()).toBe(false);
+    await expect(preparePrintPdf(new AbortController().signal)).rejects.toThrow('Open a PDF');
   });
 
   it('resolves workingBytes directly for an unannotated open PDF', async () => {
@@ -66,27 +63,19 @@ describe('printPdfWorkflow', () => {
     expect(resolved?.bytes).toBe(bytes);
   });
 
-  it('reserves the preview before calculating PDF bytes and hands it the PDF rather than images', async () => {
+  it('prepares exact PDF bytes before opening the viewer on a separate action', async () => {
     const bytes = await createSamplePdf();
     const viewer = { closed: false, close: vi.fn() } as unknown as Window;
     const showPdfInWindow = vi.fn();
-    const downloadPdf = vi.fn();
     const openPdfWindow = vi.fn(() => viewer);
-    const addToast = vi.fn();
-    const ok = await printCurrentDocument(addToast, {
-      openPdfWindow, showPdfInWindow, downloadPdf,
-      resolvePrintablePdfBytes: async () => {
-        expect(openPdfWindow).toHaveBeenCalledTimes(1);
-        return { bytes, fileName: 'A4 drawing.pdf' };
-      },
+    const prepared = await preparePrintPdf(new AbortController().signal, {
+      resolvePrintablePdfBytes: async () => ({ bytes, fileName: 'A4 drawing.pdf' }),
     });
-    expect(ok).toBe(true);
-    const [, pdf, filename] = showPdfInWindow.mock.calls[0];
-    expect(pdf.type).toBe('application/pdf');
-    expect(new Uint8Array(await pdf.arrayBuffer())).toEqual(bytes);
-    expect(filename).toBe('A4-drawing-print.pdf');
-    expect(downloadPdf).not.toHaveBeenCalled();
-    expect(addToast).not.toHaveBeenCalled();
+    expect(openPdfWindow).not.toHaveBeenCalled();
+    expect(prepared.blob.type).toBe('application/pdf');
+    expect(new Uint8Array(await prepared.blob.arrayBuffer())).toEqual(bytes);
+    expect(openPreparedPrintPdf(prepared, { openPdfWindow, showPdfInWindow })).toBe(true);
+    expect(showPdfInWindow).toHaveBeenCalledWith(viewer, prepared.blob, 'A4-drawing-print.pdf');
   });
 
   it('navigates a real placeholder document to the PDF Blob and revokes the URL only after close', () => {
@@ -101,7 +90,7 @@ describe('printPdfWorkflow', () => {
       const opened = openDefaultPrintPdfWindow();
       expect(opened).toBe(viewer);
       expect(viewer.opener).toBeNull();
-      expect(doc.body.textContent).toContain('Preparing');
+      expect(doc.title).toBe('PDF print preview');
       showDefaultPrintPdfInWindow(opened!, new Blob(['pdf']), 'test-print.pdf');
       expect(create).toHaveBeenCalledOnce();
       expect(replace).toHaveBeenCalledWith('blob:print-test');
@@ -114,52 +103,55 @@ describe('printPdfWorkflow', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('downloads the same vector PDF if the browser blocks the preview', async () => {
+  it('retains the prepared PDF if the viewer is blocked', async () => {
     const bytes = await createSamplePdf();
-    const downloadPdf = vi.fn();
-    const addToast = vi.fn();
-    expect(await printCurrentDocument(addToast, {
-      openPdfWindow: () => null,
+    const prepared = await preparePrintPdf(new AbortController().signal, {
       resolvePrintablePdfBytes: async () => ({ bytes, fileName: 'fallback.pdf' }),
-      downloadPdf,
-    })).toBe(true);
-    const [pdf, name] = downloadPdf.mock.calls[0];
-    expect(new Uint8Array(await pdf.arrayBuffer())).toEqual(bytes);
-    expect(name).toBe('fallback-print.pdf');
-    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Print PDF prepared' }));
-  });
-
-  it('cancels if the viewer was closed while the PDF was preparing', async () => {
-    const viewer = { closed: false, close: vi.fn() };
-    const downloadPdf = vi.fn();
-    const showPdfInWindow = vi.fn();
-    const bytes = await createSamplePdf();
-    const addToast = vi.fn();
-    expect(await printCurrentDocument(addToast, {
-      openPdfWindow: () => viewer as unknown as Window, showPdfInWindow, downloadPdf,
-      resolvePrintablePdfBytes: async () => {
-        viewer.closed = true;
-        return { bytes, fileName: 'cancelled.pdf' };
-      },
-    })).toBe(false);
-    expect(downloadPdf).not.toHaveBeenCalled();
-    expect(showPdfInWindow).not.toHaveBeenCalled();
-  });
-
-  it('closes the preview and reports preparation failures instead of printing a stale PDF', async () => {
-    const viewer = { closed: false, close: vi.fn() } as unknown as Window;
-    const addToast = vi.fn();
-    const ok = await printCurrentDocument(addToast, {
-      openPdfWindow: () => viewer,
-      resolvePrintablePdfBytes: async () => { throw new Error('Simulated composition error'); },
     });
+    expect(openPreparedPrintPdf(prepared, { openPdfWindow: () => null })).toBe(false);
+    expect(new Uint8Array(await prepared.blob.arrayBuffer())).toEqual(bytes);
+  });
 
-    expect(ok).toBe(false);
-    expect(viewer.close).toHaveBeenCalledOnce();
-    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'error',
-      title: 'Print Failed',
-      message: 'Simulated composition error',
-    }));
+  it('ends a stalled preparation on timeout instead of leaving a preparing tab', async () => {
+    vi.useFakeTimers();
+    try {
+      const result = preparePrintPdf(new AbortController().signal, {
+        resolvePrintablePdfBytes: () => new Promise(() => {}), timeoutMs: 60_000,
+      });
+      const assertions = expect(result).rejects.toThrow('took too long');
+      await vi.advanceTimersByTimeAsync(60_000);
+      await assertions;
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('cancels preparation and never delivers a late result', async () => {
+    const controller = new AbortController();
+    let complete!: () => void;
+    const bytes = await createSamplePdf();
+    const result = preparePrintPdf(controller.signal, {
+      resolvePrintablePdfBytes: () => new Promise(resolve => {
+        complete = () => resolve({ bytes, fileName: 'cancelled.pdf' });
+      }),
+    });
+    await Promise.resolve();
+    const assertions = expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    controller.abort();
+    complete();
+    await assertions;
+  });
+
+  it('does not start composition when already cancelled before it could begin', async () => {
+    const controller = new AbortController();
+    const resolvePrintablePdfBytes = vi.fn(async () => null);
+    const result = preparePrintPdf(controller.signal, { resolvePrintablePdfBytes });
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(resolvePrintablePdfBytes).not.toHaveBeenCalled();
+  });
+
+  it('reports a composition error without replacing it with original bytes', async () => {
+    await expect(preparePrintPdf(new AbortController().signal, {
+      resolvePrintablePdfBytes: async () => { throw new Error('Simulated composition error'); },
+    })).rejects.toThrow('Simulated composition error');
   });
 });

@@ -7,9 +7,11 @@ import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 const a4 = [595.28, 841.89] as const;
 
 async function verifyVectorPrint(page: Page, label: string, pageSizes: ReadonlyArray<readonly [number, number]>, source?: string) {
-  const [output] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+p')]);
+  await page.keyboard.press('Control+p');
+  const dialog = page.getByRole('dialog', { name: 'Print PDF' });
+  await expect(dialog.getByText(/Print PDF ready/)).toBeVisible();
+  const [output] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download print PDF' }).click()]);
   expect(output.suggestedFilename()).toMatch(/-print\.pdf$/);
-  await expect(page.getByText('Print PDF prepared', { exact: true })).toBeVisible();
   expect(await page.locator('iframe[data-pdf-hub-print-frame]').count()).toBe(0);
 
   const pdf = await getDocument({ data: new Uint8Array(await readFile(await output.path())) }).promise;
@@ -74,7 +76,7 @@ test('Ctrl+P includes Writer-only PDF edits without reformatting any PDF page', 
   await verifyVectorPrint(page, 'PRINT-PDF-WRITER-ONLY', [a4, landscape], 'PRINT-SOURCE-CONTROL');
 });
 
-test('Ctrl+P reserves a viewer tab and passes an unmodified source PDF to it', async ({ page, context }) => {
+test('Ctrl+P prepares in place and opens a viewer only on explicit request', async ({ page, context }) => {
   const source = await PDFDocument.create();
   source.addPage([...a4]).drawText('NATIVE-PRINT-HANDOFF');
   const bytes = await source.save();
@@ -93,7 +95,12 @@ test('Ctrl+P reserves a viewer tab and passes an unmodified source PDF to it', a
       return url;
     };
   });
-  const [viewer] = await Promise.all([context.waitForEvent('page'), page.keyboard.press('Control+p')]);
+  const count = context.pages().length;
+  await page.keyboard.press('Control+p');
+  const dialog = page.getByRole('dialog', { name: 'Print PDF' });
+  await expect(dialog.getByText(/Print PDF ready/)).toBeVisible();
+  expect(context.pages()).toHaveLength(count);
+  const [viewer] = await Promise.all([context.waitForEvent('page'), dialog.getByRole('button', { name: 'Open print preview' }).click()]);
   try {
     await page.waitForFunction(() => Boolean(document.body.dataset.printPdfTestUrl));
     const output = await page.evaluate(async () => {

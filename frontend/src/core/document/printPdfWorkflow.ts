@@ -1,25 +1,28 @@
 import { useAnnotationStore } from '@/core/annotations/store';
 import { buildCurrentFlattenedPdf } from '@/core/document/fileSaveWorkflow';
 import { downloadBlob } from '@/core/document/download';
-import { error as logError, info } from '@/core/logger/service';
+import { info } from '@/core/logger/service';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
 import { useSessionStore } from '@/core/session/store';
-import type { Toast } from '@/core/toast/store';
 import { useCalloutStore } from '@/core/callout/store';
 import { safeDownloadBaseName } from '@/core/writer-v2/export/downloadWriterFile';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 
-export type AddPrintToastFn = (toast: Omit<Toast, 'id'>) => void;
 type PrintablePdf = { bytes: Uint8Array; fileName: string };
+export type PreparedPrintPdf = { blob: Blob; fileName: string };
+export const PRINT_PREPARATION_TIMEOUT_MS = 60_000;
 
-export interface PrintWorkflowDeps {
+interface PrintPreparationDeps {
   resolvePrintablePdfBytes?: () => Promise<PrintablePdf | null>;
-  openPdfWindow?: () => Window | null;
-  showPdfInWindow?: (viewer: Window, pdf: Blob, fileName: string) => void;
-  downloadPdf?: (pdf: Blob, fileName: string) => void;
+  timeoutMs?: number;
 }
 
-function hasPrintableDocument(): boolean {
+interface PrintPresentationDeps {
+  openPdfWindow?: () => Window | null;
+  showPdfInWindow?: (viewer: Window, pdf: Blob, fileName: string) => void;
+}
+
+export function hasPrintableDocument(): boolean {
   return useWriterV2Store.getState().documentMeta?.mode === 'blankDocument'
     || Boolean(useSessionStore.getState().workingBytes);
 }
@@ -63,14 +66,12 @@ export async function resolveDefaultPrintablePdfBytes(): Promise<PrintablePdf | 
 
 export function openDefaultPrintPdfWindow(): Window | null {
   if (navigator.pdfViewerEnabled === false) return null;
-  // Do this synchronously in the user's click or keyboard handler, before
-  // any PDF composition, so the browser sees the original user gesture.
+  // Only open after composition, synchronously in the preview-button click.
   const viewer = window.open('about:blank', '_blank');
   if (!viewer) return null;
   try {
     viewer.opener = null;
-    viewer.document.title = 'Preparing PDF to print';
-    viewer.document.body.textContent = 'Preparing a PDF with the current edits…';
+    viewer.document.title = 'PDF print preview';
     return viewer;
   } catch {
     viewer.close();
@@ -108,58 +109,49 @@ export function showDefaultPrintPdfInWindow(viewer: Window, pdf: Blob, fileName:
   }, 5000);
 }
 
-let preparingPrint = false;
-
-export async function printCurrentDocument(
-  addToast: AddPrintToastFn,
-  deps: PrintWorkflowDeps = {},
-): Promise<boolean> {
-  if (preparingPrint) return false;
-  const resolveBytes = deps.resolvePrintablePdfBytes ?? resolveDefaultPrintablePdfBytes;
-  if (!deps.resolvePrintablePdfBytes && !hasPrintableDocument()) {
-    addToast({ type: 'info', title: 'No Document Open', message: 'Open a PDF or start a blank document before printing.' });
-    return false;
+export async function preparePrintPdf(signal: AbortSignal, deps: PrintPreparationDeps = {}): Promise<PreparedPrintPdf> {
+  signal.throwIfAborted();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let cancel: (() => void) | undefined;
+  try {
+    const interrupted = new Promise<never>((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener('abort', cancel, { once: true });
+      timeout = setTimeout(() => reject(new Error('Preparing the print PDF took too long. Close this dialog and try again. Your edits are still open.')), deps.timeoutMs ?? PRINT_PREPARATION_TIMEOUT_MS);
+    });
+    const target = await Promise.race([
+      interrupted,
+      Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return (deps.resolvePrintablePdfBytes ?? resolveDefaultPrintablePdfBytes)();
+      }),
+    ]);
+    signal.throwIfAborted();
+    if (!target) throw new Error('Open a PDF or start a blank document before printing.');
+    return {
+      fileName: `${safeDownloadBaseName(target.fileName)}-print.pdf`,
+      blob: new Blob([Uint8Array.from(target.bytes)], { type: 'application/pdf' }),
+    };
+  } finally {
+    clearTimeout(timeout);
+    if (cancel) signal.removeEventListener('abort', cancel);
   }
+}
 
-  preparingPrint = true;
+export function openPreparedPrintPdf(prepared: PreparedPrintPdf, deps: PrintPresentationDeps = {}): boolean {
   let viewer: Window | null = null;
   try {
-    try { viewer = (deps.openPdfWindow ?? openDefaultPrintPdfWindow)(); } catch { /* Try the PDF download fallback. */ }
-    const target = await resolveBytes();
-    // Closing the preparation tab cancels this print; never start a surprise download.
-    if (viewer?.closed) return false;
-    if (!target) {
-      viewer?.close();
-      addToast({ type: 'info', title: 'No Document Open', message: 'Open a PDF or start a blank document before printing.' });
-      return false;
-    }
-    const fileName = `${safeDownloadBaseName(target.fileName)}-print.pdf`;
-    const blob = new Blob([Uint8Array.from(target.bytes)], { type: 'application/pdf' });
-    if (viewer) {
-      try {
-        (deps.showPdfInWindow ?? showDefaultPrintPdfInWindow)(viewer, blob, fileName);
-        info('session', 'Opened composed PDF for printing', { fileName, byteLength: blob.size });
-        return true;
-      } catch {
-        viewer.close();
-        viewer = null;
-      }
-    }
-    (deps.downloadPdf ?? downloadBlob)(blob, fileName);
-    addToast({
-      type: 'info',
-      title: 'Print PDF prepared',
-      message: 'The browser could not open a print preview. Open the downloaded PDF and print from your PDF viewer.',
-    });
+    viewer = (deps.openPdfWindow ?? openDefaultPrintPdfWindow)();
+    if (!viewer) return false;
+    (deps.showPdfInWindow ?? showDefaultPrintPdfInWindow)(viewer, prepared.blob, prepared.fileName);
+    info('session', 'Opened composed PDF for printing', { fileName: prepared.fileName, byteLength: prepared.blob.size });
     return true;
-  } catch (err) {
-    if (viewer?.closed) return false;
+  } catch {
     viewer?.close();
-    const message = err instanceof Error ? err.message : String(err);
-    logError('session', 'Failed to prepare PDF for printing', { error: message });
-    addToast({ type: 'error', title: 'Print Failed', message: message || 'Unable to prepare this document for printing.' });
     return false;
-  } finally {
-    preparingPrint = false;
   }
+}
+
+export function downloadPreparedPrintPdf(prepared: PreparedPrintPdf): void {
+  downloadBlob(prepared.blob, prepared.fileName);
 }

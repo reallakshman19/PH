@@ -4,7 +4,8 @@ import {
   openPdfFromPicker,
   performEditablePdfSave,
 } from '@/core/document/fileSaveWorkflow';
-import { printCurrentDocument } from '@/core/document/printPdfWorkflow';
+import { hasPrintableDocument } from '@/core/document/printPdfWorkflow';
+import { PrintPdfDialog } from '@/components/dialogs/PrintPdfDialog';
 import {
   queuePendingOrganizeAction,
   type OrganizeQuickAction,
@@ -71,6 +72,8 @@ export const GlobalCommandBridge: React.FC = () => {
     owner: DocumentMutationOwner;
   } | null>(null);
   const savePreflightSequence = React.useRef(0);
+  const [printOwner, setPrintOwner] = React.useState<DocumentMutationOwner | null>(null);
+  const closePrint = React.useCallback(() => setPrintOwner(null), []);
 
   React.useEffect(() => {
     const onOpen = () => {
@@ -186,7 +189,12 @@ export const GlobalCommandBridge: React.FC = () => {
     };
 
     const onPrint = () => {
-      void printCurrentDocument(addToast);
+      if (!hasPrintableDocument()) {
+        addToast({ type: 'info', title: 'No Document Open', message: 'Open a PDF or start a blank document before printing.' });
+        return;
+      }
+      const owner = captureDocumentMutationOwner();
+      setPrintOwner(current => current ?? owner);
     };
 
     const onOrganizeAction = (event: Event) => {
@@ -258,6 +266,7 @@ export const GlobalCommandBridge: React.FC = () => {
 
   return (
     <>
+      {printOwner && <PrintPdfDialog owner={printOwner} onClose={closePrint} />}
       <HelpModal isOpen={helpOpen} onClose={() => setHelpOpen(false)} />
       {blankLauncher && (
         <NewBlankDocumentDialog
