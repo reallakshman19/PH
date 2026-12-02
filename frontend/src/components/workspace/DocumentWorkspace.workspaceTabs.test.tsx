@@ -48,7 +48,7 @@ vi.mock('@/adapters/pdf-renderer/PdfRendererAdapter', () => {
 });
 
 vi.mock('virtua', () => ({
-  VList: ({ children }: { children: ReactNode }) => <div data-testid="vlist">{children}</div>,
+  Virtualizer: ({ children }: { children: ReactNode }) => <div data-testid="vlist">{children}</div>,
 }));
 
 describe('DocumentWorkspace - opt-in 3D Canvas', () => {

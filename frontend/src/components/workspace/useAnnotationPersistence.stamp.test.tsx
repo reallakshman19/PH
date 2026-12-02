@@ -39,7 +39,7 @@ describe('native stamp sidecar hydration', () => {
     mocks.read.mockResolvedValue({ annotations: [stamp('imported', hasAppearance)] });
     const setRestoredCount = vi.fn();
     const { unmount } = renderHook(() => useAnnotationPersistence({
-      documentKey: 'stamp-doc', workingBytes: bytes, pdfDoc: null,
+      documentKey: 'stamp-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations,
       setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount,
     }));
@@ -61,7 +61,7 @@ describe('native stamp sidecar hydration', () => {
     mocks.load.mockResolvedValue([stale]);
     mocks.read.mockResolvedValue({ annotations: [source] });
     const { unmount } = renderHook(() => useAnnotationPersistence({
-      documentKey: 'stamp-doc', workingBytes: bytes, pdfDoc: null,
+      documentKey: 'stamp-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations,
       setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn(),
     }));
@@ -77,7 +77,7 @@ describe('native stamp sidecar hydration', () => {
     source.data.nativeStampRotationReadOnly = true;
     mocks.read.mockResolvedValue({ annotations: [source] });
     const { unmount } = renderHook(() => useAnnotationPersistence({
-      documentKey: 'stamp-doc', workingBytes: bytes, pdfDoc: null,
+      documentKey: 'stamp-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations,
       setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn(),
     }));
@@ -99,7 +99,7 @@ describe('native stamp sidecar hydration', () => {
     mocks.load.mockResolvedValue([stale]);
     mocks.read.mockResolvedValue({ annotations: [source] });
     const { unmount } = renderHook(() => useAnnotationPersistence({
-      documentKey: 'stamp-doc', workingBytes: bytes, pdfDoc: null,
+      documentKey: 'stamp-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations,
       setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn(),
     }));

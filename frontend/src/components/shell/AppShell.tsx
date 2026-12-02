@@ -1,5 +1,6 @@
 import React from 'react';
 import type { ReactNode } from 'react';
+import { ChevronLeft } from 'lucide-react';
 import {
   Panel,
   Group as PanelGroup,
@@ -40,6 +41,8 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
   const boundaryResetKey = documentKey ?? fileName ?? '';
   const leftPanelRef = React.useRef<PanelImperativeHandle | null>(null);
   const rightPanelRef = React.useRef<PanelImperativeHandle | null>(null);
+  const expandedInspectorWidth = React.useRef(rightPanelWidth > 0.1 ? rightPanelWidth : 18);
+  const inspectorCollapsed = rightPanelWidth <= 0.1;
 
   const handleLayoutChanged = React.useCallback(
     (layout: Record<string, number>) => {
@@ -75,6 +78,7 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
   }, [leftPanelWidth]);
 
   React.useEffect(() => {
+    if (rightPanelWidth > 0.1) expandedInspectorWidth.current = rightPanelWidth;
     const panel = rightPanelRef.current;
     if (!panel) return;
 
@@ -108,7 +112,7 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
           orientation="horizontal"
           resizeTargetMinimumSize={{ coarse: 28, fine: 12 }}
           onLayoutChanged={handleLayoutChanged}
-          className="flex-1"
+          className="min-w-0 flex-1"
         >
           <Panel
             panelRef={leftPanelRef}
@@ -129,7 +133,7 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
 
           <PanelResizeHandle className="w-2 shrink-0 bg-slate-200 dark:bg-slate-800 hover:bg-blue-500 dark:hover:bg-blue-500 transition-colors cursor-col-resize" />
 
-          <Panel id="workspace" className="flex flex-col bg-slate-100 dark:bg-slate-950/50">
+          <Panel id="workspace" className="flex min-w-0 flex-col overflow-hidden bg-slate-100 dark:bg-slate-950/50">
             <div data-testid="document-workspace" className="h-full w-full flex flex-col">
               <PreviewModeBanner mode={capabilities.mode} />
               <div className="min-h-0 flex-1">
@@ -150,15 +154,29 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
             collapsible
             collapsedSize="0%"
             id="inspector"
-            className="flex flex-col bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800"
+            className="flex min-w-0 flex-col overflow-hidden bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800"
           >
-            <div data-testid="inspector-panel" className="h-full w-full">
+            <div data-testid="inspector-panel" className="h-full w-full overflow-hidden" inert={inspectorCollapsed}>
               <ErrorBoundary zone="Inspector" resetKey={boundaryResetKey}>
                 {inspector}
               </ErrorBoundary>
             </div>
           </Panel>
         </PanelGroup>
+        {inspectorCollapsed && (
+          <div className="flex w-9 shrink-0 justify-center border-l border-slate-200 pt-2 dark:border-slate-800">
+            <button
+              type="button"
+              data-testid="inspector-collapse-btn"
+              aria-label="Expand inspector"
+              title="Expand inspector"
+              className="flex size-8 items-center justify-center rounded hover:bg-slate-200 dark:hover:bg-slate-800"
+              onClick={() => setRightPanelWidth(expandedInspectorWidth.current)}
+            >
+              <ChevronLeft className="size-4" />
+            </button>
+          </div>
+        )}
       </div>
 
       <div data-testid="status-bar" className="shrink-0">{statusbar}</div>

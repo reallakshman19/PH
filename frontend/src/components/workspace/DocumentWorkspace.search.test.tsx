@@ -58,7 +58,7 @@ vi.mock('pdfjs-dist', () => ({
 }));
 
 vi.mock('virtua', () => ({
-  VList: ({ children }: { children: React.ReactNode }) => <div data-testid="vlist">{children}</div>,
+  Virtualizer: ({ children }: { children: React.ReactNode }) => <div data-testid="vlist">{children}</div>,
 }));
 
 function makeHit(id: string, pageNumber: number): SearchHit {

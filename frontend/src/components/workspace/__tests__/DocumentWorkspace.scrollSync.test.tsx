@@ -39,7 +39,7 @@ vi.mock('../useWriterPersistence', () => ({
 
 vi.mock('virtua', () => {
   return {
-    VList: React.forwardRef<
+    Virtualizer: React.forwardRef<
       {
         scrollOffset: number;
         viewportSize: number;

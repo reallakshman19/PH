@@ -29,7 +29,7 @@ describe('narrow markup provenance hydration', () => {
     const source = item(); source.data.nativeMarkupRotationSourceHash = 'native-hash';
     if (verified) source.data.nativeMarkupGeneratedAppearance = true;
     mocks.load.mockResolvedValue([stored]); mocks.read.mockResolvedValue({ annotations: [source] });
-    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'narrow-doc', workingBytes: bytes, pdfDoc: null,
+    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'narrow-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations, setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn() }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('narrow-doc'));
     expect(useAnnotationStore.getState().annotations[0].data.nativeMarkupGeneratedAppearance).toBe(verified ? true : undefined);
@@ -39,7 +39,7 @@ describe('narrow markup provenance hydration', () => {
   it('does not trust the sidecar classification if no native source exists', async () => {
     const stored = item(); stored.data.nativeMarkupGeneratedAppearance = true; stored.data.nativeMarkupRotationSourceHash = 'forged';
     mocks.load.mockResolvedValue([stored]); mocks.read.mockResolvedValue({ annotations: [] });
-    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'narrow-doc', workingBytes: bytes, pdfDoc: null,
+    const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'narrow-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations, setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn() }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('narrow-doc'));
     expect(useAnnotationStore.getState().annotations[0].data.nativeMarkupGeneratedAppearance).toBeUndefined();

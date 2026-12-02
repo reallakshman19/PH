@@ -1,13 +1,13 @@
 import React from 'react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
-import { downloadPreparedPrintPdf, openPreparedPrintPdf, preparePrintPdf, type PreparedPrintPdf } from '@/core/document/printPdfWorkflow';
+import { downloadPreparedPrintPdf, openPreparedPrintPdf, preparePrintPdf, prepareSourceOnlyPrintPdf, PrintAnnotationRecoveryError, type PreparedPrintPdf } from '@/core/document/printPdfWorkflow';
 import { error as logError } from '@/core/logger/service';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 
 type PrintState = { status: 'preparing' }
   | { status: 'ready'; pdf: PreparedPrintPdf }
-  | { status: 'failed'; message: string };
+  | { status: 'failed'; message: string; canPrintSource?: boolean };
 
 const changedMessage = 'The document changed while the print PDF was being prepared. Close this dialog and try again.';
 
@@ -24,7 +24,7 @@ export function PrintPdfDialog({ owner, onClose }: { owner: DocumentMutationOwne
       if (controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : 'Unable to prepare this document for printing.';
       logError('session', 'Failed to prepare PDF for printing', { error: message });
-      setState({ status: 'failed', message });
+      setState({ status: 'failed', message, canPrintSource: error instanceof PrintAnnotationRecoveryError });
     });
     return () => controller.abort();
   }, [owner]);
@@ -53,6 +53,17 @@ export function PrintPdfDialog({ owner, onClose }: { owner: DocumentMutationOwne
         {notice && <p role="alert">{notice}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          {state.status === 'failed' && state.canPrintSource && (
+            <Button variant="secondary" onClick={() => {
+              const pdf = prepareSourceOnlyPrintPdf(owner);
+              if (!pdf) {
+                setState({ status: 'failed', message: changedMessage });
+                return;
+              }
+              downloadPreparedPrintPdf(pdf);
+              onClose();
+            }}>Download PDF without unsaved markup</Button>
+          )}
           {state.status === 'ready' && <>
             <Button variant="secondary" onClick={() => deliver('download')}>Download print PDF</Button>
             <Button onClick={() => deliver('preview')}>Open print preview</Button>

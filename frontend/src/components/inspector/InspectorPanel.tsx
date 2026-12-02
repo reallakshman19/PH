@@ -15,7 +15,7 @@ import {
   isNativeRichCallout,
 } from '@/core/annotations/nativeInteropFidelity';
 import { ANNOTATION_TYPES } from '@/core/annotations/annotationTypes';
-import { Settings, Palette, Info, ChevronRight, ChevronLeft, ChevronDown, MessageSquare, FileText, Minus, X, Calculator, ShieldAlert, ShieldCheck, Plus, Trash2 } from 'lucide-react';
+import { Settings, Palette, Info, ChevronRight, ChevronDown, MessageSquare, FileText, Minus, X, Calculator, ShieldAlert, ShieldCheck, Plus, Trash2 } from 'lucide-react';
 import { CalloutInspectorPanel } from '@/components/callout/CalloutInspectorPanel';
 import { useCalloutStore } from '@/core/callout/store';
 import { WriterV2Inspector } from '@/components/writer-v2/WriterV2Inspector';
@@ -31,10 +31,9 @@ import { ComplianceInspectorTab } from './ComplianceInspectorTab';
 
 
 export const InspectorPanel: React.FC = () => {
-  const { inspectorTab, setInspectorTab, rightPanelWidth, setRightPanelWidth, activeMode } = useEditorStore(useShallow((state) => ({
+  const { inspectorTab, setInspectorTab, setRightPanelWidth, activeMode } = useEditorStore(useShallow((state) => ({
     inspectorTab: state.inspectorTab,
     setInspectorTab: state.setInspectorTab,
-    rightPanelWidth: state.rightPanelWidth,
     setRightPanelWidth: state.setRightPanelWidth,
     activeMode: state.activeMode,
   })));
@@ -74,9 +73,6 @@ export const InspectorPanel: React.FC = () => {
     (hasWriterV2Selection || (activeMode === 'write' && writerV2HasHidden)) &&
     dismissedWriterV2Key !== writerV2SelectionKey;
 
-  const [previousWidth, setPreviousWidth] = useState(18);
-  const isCollapsed = rightPanelWidth <= 0.1;
-
   const selection = useMemo(
     () => annotations.filter((annotation) => selectedAnnotationIds.includes(annotation.id)),
     [annotations, selectedAnnotationIds],
@@ -85,37 +81,10 @@ export const InspectorPanel: React.FC = () => {
   const activeAnnotation =
     annotations.find((annotation) => annotation.id === activeAnnotationId) ?? selection[0] ?? null;
 
-  const toggleCollapse = () => {
-    if (isCollapsed) {
-      setRightPanelWidth(previousWidth < 10 ? 18 : previousWidth);
-    } else {
-      setPreviousWidth(rightPanelWidth);
-      setRightPanelWidth(0);
-    }
-  };
-
   // Only show the legacy writer inspector in write mode when a legacy writer element is selected and no V2 element is active
   const isCalloutActive = activeMode === 'write' && ['select', 'place-text', 'place-image', 'place-table'].includes(calloutActiveTool);
   if (isCalloutActive && calloutSelectedIds.length > 0 && !hasWriterV2Selection) {
     return <CalloutInspectorPanel />;
-  }
-
-  if (isCollapsed) {
-    return (
-      <div className="absolute top-4 right-4 z-10">
-        <Tooltip content="Expand inspector">
-          <Button
-            data-testid="inspector-collapse-btn"
-            variant="secondary"
-            size="icon"
-            onClick={toggleCollapse}
-            className="shadow-md rounded-full h-8 w-8"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </Button>
-        </Tooltip>
-      </div>
-    );
   }
 
   const tabs = [
@@ -140,8 +109,9 @@ export const InspectorPanel: React.FC = () => {
             data-testid="inspector-collapse-btn"
             variant="ghost"
             size="icon"
-            className="h-6 w-6 -mr-2"
-            onClick={toggleCollapse}
+            aria-label="Collapse inspector"
+            className="hidden h-6 w-6 -mr-2 md:inline-flex"
+            onClick={() => setRightPanelWidth(0)}
           >
             <ChevronRight className="w-4 h-4" />
           </Button>

@@ -1,5 +1,4 @@
 import React from 'react';
-import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { loadAnnotationSnapshotOrNull, saveAnnotations } from '@/core/annotations/persistence';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { useSessionStore } from '@/core/session/store';
@@ -17,7 +16,6 @@ import {
   type NativeIntegrityState,
 } from '@/core/annotations/nativeIntegrity';
 import { ensureAnnotationHasNormalizedGeometry } from '@/core/annotations/normalized';
-import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { readNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationReader';
 
@@ -46,7 +44,6 @@ function addUniqueSourceMatch(
 
 interface UseAnnotationPersistenceArgs {
   documentKey: string | null;
-  pdfDoc: PDFDocumentProxy | null;
   workingBytes: Uint8Array | null;
   annotations: PdfAnnotation[];
   setAnnotations: (annotations: PdfAnnotation[]) => void;
@@ -55,7 +52,6 @@ interface UseAnnotationPersistenceArgs {
 
 export function useAnnotationPersistence({
   documentKey,
-  pdfDoc,
   workingBytes,
   annotations,
   setAnnotations,
@@ -366,7 +362,19 @@ export function useAnnotationPersistence({
         const key = nativeSourceKey(item);
         return !matchedSourceKeys.has(key) && !deletedSourceKeys.has(key);
       });
-      const model = [...restored, ...missingSource];
+      // Admission already measured every page. Normalize geometry before
+      // publishing COMPLETE so a late annotation-array replacement cannot
+      // invalidate a print/export that just obtained the ready snapshot.
+      const graph = useSessionStore.getState().pageGraph;
+      const model = [...restored, ...missingSource].map((annotation) => {
+        const page = graph?.pages[annotation.pageNumber - 1];
+        if (!page || page.width <= 0 || page.height <= 0) return annotation;
+        const rotated = page.rotation === 90 || page.rotation === 270;
+        return ensureAnnotationHasNormalizedGeometry(annotation, {
+          width: rotated ? page.height : page.width,
+          height: rotated ? page.width : page.height,
+        });
+      });
       setAnnotations(model);
       const hydrated = useAnnotationStore.getState().annotations;
       const coverage = summarizeNativeAnnotationCoverage(
@@ -459,54 +467,6 @@ export function useAnnotationPersistence({
     });
     return () => { cancelled = true; };
   }, [documentKey, workingBytes, setAnnotations]);
-
-  React.useEffect(() => {
-    if (!documentKey || !pdfDoc || hydratedDocumentKey !== documentKey
-      || useAnnotationStore.getState().nativeIntegrity.status !== 'COMPLETE') return;
-    let cancelled = false;
-
-    const run = async () => {
-      const current = useAnnotationStore.getState().annotations;
-      if (current.length === 0) return;
-      if (current.every((annotation) => annotation.data.geometryVersion === 2 && annotation.data.normalizedGeometry)) {
-        return;
-      }
-
-      const pageDims = new Map<number, { width: number; height: number }>();
-      for (let pageNumber = 1; pageNumber <= pdfDoc.numPages; pageNumber += 1) {
-        const page = await pdfDoc.getPage(pageNumber);
-        pageDims.set(pageNumber, PdfRendererAdapter.getPageDimensions(page));
-        page.cleanup();
-      }
-
-      const migrated = current.map((annotation) => {
-        const dims = pageDims.get(annotation.pageNumber);
-        if (!dims) return annotation;
-        return ensureAnnotationHasNormalizedGeometry(annotation, dims);
-      });
-
-      if (!cancelled && useSessionStore.getState().documentKey === documentKey
-        && useAnnotationStore.getState().annotations === current
-        && JSON.stringify(migrated) !== JSON.stringify(current)) {
-        setAnnotations(migrated);
-        const committedState = useAnnotationStore.getState();
-        lastPersistedSnapshotRef.current = {
-          documentKey,
-          annotations: committedState.annotations,
-          tombstones: committedState.nativeDeletionTombstones,
-        };
-        void saveAnnotations(documentKey, committedState.annotations).catch((err) => {
-          logError('annotation', 'Failed to persist normalized geometry migration', {
-            documentKey,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        });
-      }
-    };
-
-    void run();
-    return () => { cancelled = true; };
-  }, [documentKey, pdfDoc, setAnnotations, hydratedDocumentKey]);
 
   React.useEffect(() => {
     if (!documentKey || hydratedDocumentKey !== documentKey

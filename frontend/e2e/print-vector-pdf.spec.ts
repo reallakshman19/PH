@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, PDFName } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
@@ -109,4 +109,71 @@ test('Ctrl+P prepares in place and opens a viewer only on explicit request', asy
     });
     expect(Buffer.from(output)).toEqual(Buffer.from(bytes));
   } finally { await viewer.close(); }
+});
+
+test('incomplete annotation recovery offers a separately labelled source-only print copy', async ({ page }) => {
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name, version) {
+      if (name === 'DocCraftAnnotations') throw new DOMException('Annotation storage disabled for test', 'SecurityError');
+      return open.call(this, name, version);
+    };
+  });
+  await page.reload();
+  const source = await PDFDocument.create();
+  source.addPage([...a4]).drawText('SOURCE-ONLY-PRINT-CONTROL');
+  const bytes = Buffer.from(await source.save());
+  const picker = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Browse Files', exact: true }).click();
+  await (await picker).setFiles({ name: 'unrecovered.pdf', mimeType: 'application/pdf', buffer: bytes });
+
+  await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
+  await page.keyboard.press('Control+p');
+  const dialog = page.getByRole('dialog', { name: 'Print PDF' });
+  await expect(dialog.getByRole('alert')).toContainText('PDF annotation recovery did not complete');
+  await expect(dialog.getByRole('button', { name: 'Open print preview' })).toHaveCount(0);
+  const [output] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Download PDF without unsaved markup' }).click(),
+  ]);
+  expect(output.suggestedFilename()).toBe('unrecovered-without-unsaved-markup.pdf');
+  expect(await readFile(await output.path())).toEqual(bytes);
+});
+
+test('Print requested on opening retains imported native artwork while composing', async ({ page }) => {
+  const doc = await PDFDocument.create();
+  const first = doc.addPage([...a4]);
+  first.drawText('NATIVE-ARTWORK-PRINT-CONTROL');
+  const vector = '1 0 0 rg 0 0 60 32 re f';
+  const appearance = doc.context.register(doc.context.flateStream(vector, {
+    Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 60, 32],
+  }));
+  const square = doc.context.register(doc.context.obj({
+    Type: 'Annot', Subtype: 'Square', Rect: [80, 620, 140, 652], F: 4, C: [1, 0, 0],
+    AP: { N: appearance }, P: first.ref,
+  }));
+  first.node.set(PDFName.of('Annots'), doc.context.obj([square]));
+  const picker = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Browse Files', exact: true }).click();
+  await (await picker).setFiles({
+    name: 'native-artwork.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await doc.save()),
+  });
+
+  await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
+  await page.keyboard.press('Control+p');
+  const dialog = page.getByRole('dialog', { name: 'Print PDF' });
+  await expect(dialog.getByText(/Print PDF ready/)).toBeVisible();
+  const [output] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Download print PDF' }).click(),
+  ]);
+  const result = await getDocument({ data: new Uint8Array(await readFile(await output.path())) }).promise;
+  try {
+    const sheet = await result.getPage(1);
+    const ops = await sheet.getOperatorList();
+    // PDF.js emits the paint instruction for the red square even without
+    // interactive annotation painting; the print PDF has baked its artwork.
+    expect(ops.argsArray.map(arg => Array.from(arg ?? []))).toContainEqual(['#ff0000']);
+    expect(await sheet.getAnnotations()).toHaveLength(0);
+  } finally { await result.destroy(); }
 });
