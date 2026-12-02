@@ -16,6 +16,7 @@ export interface OcrSearchablePdfExportPanelProps {
   pdfBytes: Uint8Array | null;
   ocrResult: OcrDocumentResult | null;
   corrections?: OcrCorrection[];
+  isOcrRunning?: boolean;
   onExported?: (result: OcrSearchablePdfExportResult) => void;
 }
 
@@ -25,6 +26,7 @@ interface SearchablePdfExportArtifact {
   objectUrl: string | null;
   sourcePdfBytes: Uint8Array | null;
   sourceOcrResult: OcrDocumentResult | null;
+  result: OcrSearchablePdfExportResult;
 }
 
 const SEARCHABLE_PDF_FILE_NAME = 'searchable-ocr.pdf';
@@ -33,6 +35,7 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
   pdfBytes,
   ocrResult,
   corrections = [],
+  isOcrRunning = false,
   onExported,
 }) => {
   const [minConfidence, setMinConfidence] = React.useState(0);
@@ -43,8 +46,8 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
   const [artifact, setArtifact] = React.useState<SearchablePdfExportArtifact | null>(null);
   const artifactUrlRef = React.useRef<string | null>(null);
 
-  const canExport = Boolean(pdfBytes && ocrResult && !isExporting);
-  const activeArtifact = artifact
+  const canExport = Boolean(pdfBytes && ocrResult && !isExporting && !isOcrRunning);
+  const activeArtifact = !isOcrRunning && artifact
     && artifact.sourcePdfBytes === pdfBytes
     && artifact.sourceOcrResult === ocrResult
     ? artifact
@@ -73,18 +76,19 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
   }, [pdfBytes, ocrResult, revokeCurrentArtifactUrl]);
 
   const publishExportArtifact = React.useCallback((
-    bytes: Uint8Array,
+    result: OcrSearchablePdfExportResult,
     sourcePdfBytes: Uint8Array | null,
     sourceOcrResult: OcrDocumentResult | null,
   ) => {
     revokeCurrentArtifactUrl();
 
-    const objectUrl = createPdfObjectUrl(bytes);
+    const objectUrl = createPdfObjectUrl(result.bytes);
     artifactUrlRef.current = objectUrl;
 
     setArtifact({
-      bytes,
-      fileName: SEARCHABLE_PDF_FILE_NAME,
+      bytes: result.bytes,
+      fileName: result.isPartial ? 'searchable-ocr-partial.pdf' : SEARCHABLE_PDF_FILE_NAME,
+      result,
       objectUrl,
       sourcePdfBytes,
       sourceOcrResult,
@@ -125,12 +129,15 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
   }, [activeArtifact]);
 
   const runExport = async () => {
+    if (isOcrRunning) return;
     if (!pdfBytes || !ocrResult) {
       setMessage('Load a PDF and run OCR before exporting searchable PDF.');
       return;
     }
 
     setIsExporting(true);
+    setArtifact(null);
+    revokeCurrentArtifactUrl();
     setMessage(null);
 
     try {
@@ -145,12 +152,9 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
         invisibleOpacity: debugVisible ? 0.45 : 0,
       });
 
-      publishExportArtifact(result.bytes, pdfBytes, ocrResult);
+      publishExportArtifact(result, pdfBytes, ocrResult);
       onExported?.(result);
 
-      setMessage(
-        `Searchable PDF created: ${result.embeddedTextItemCount} OCR text item(s), ${result.skippedTextItemCount} skipped. Use Download PDF or Open PDF below.`,
-      );
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -235,11 +239,13 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
       {message ? (
         <p
           className="mt-2 rounded bg-slate-50 px-2 py-1 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-300"
-          data-testid="ocr-searchable-pdf-message"
+          data-testid="ocr-searchable-pdf-error"
         >
           {message}
         </p>
       ) : null}
+
+      {activeArtifact ? <SearchablePdfExportSummary result={activeArtifact.result} /> : null}
 
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
@@ -266,7 +272,7 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
               data-testid="ocr-searchable-pdf-download-button"
             >
               <FileDown className="mr-1 h-3.5 w-3.5" />
-              Download PDF
+              {activeArtifact.result.isPartial ? 'Download partial PDF' : 'Download PDF'}
             </Button>
 
             {activeArtifact.objectUrl ? (
@@ -287,6 +293,37 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
     </div>
   );
 };
+
+function SearchablePdfExportSummary({ result }: { result: OcrSearchablePdfExportResult }) {
+  const omissions = result.diagnostics.filter(({ code }) => code === 'OCR_ITEM_SKIPPED_UNSUPPORTED_TEXT');
+  return (
+    <div className="mt-2 rounded bg-slate-50 px-2 py-1 text-xs dark:bg-slate-900" role="status"
+      data-testid="ocr-searchable-pdf-message">
+      <p>
+        {result.isPartial ? 'Partial searchable PDF created' : 'Searchable PDF created'}:
+        {' '}{result.embeddedTextItemCount} OCR text item(s), {result.skippedTextItemCount} skipped.
+        {result.embeddedTextItemCount === 0 ? ' No new OCR text was embedded.' : ''}
+      </p>
+      {result.incompletePageNumbers.length > 0 ? (
+        <p>Incomplete OCR on page(s): {result.incompletePageNumbers.join(', ')}.</p>
+      ) : null}
+      {result.unrequestedPageNumbers.length > 0 ? (
+        <p>Pages outside the OCR request: {result.unrequestedPageNumbers.join(', ')}.</p>
+      ) : null}
+      {!result.coverageVerified ? <p>Full OCR coverage could not be verified.</p> : null}
+      {omissions.length > 0 ? (
+        <details>
+          <summary>Text omitted because the export fonts lack characters ({omissions.length})</summary>
+          <ul>
+            {omissions.map(({ pageIndex, targetId, omittedText }) => (
+              <li key={`${pageIndex}-${targetId}`}>Page {(pageIndex ?? 0) + 1}: <bdi>{omittedText}</bdi></li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
 
 function createPdfObjectUrl(bytes: Uint8Array): string | null {
   if (

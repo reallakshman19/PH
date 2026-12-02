@@ -419,7 +419,7 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
               <OcrSearchablePdfExportPanel
                 pdfBytes={resolvedExportPdfBytes}
                 ocrResult={store.correctedResult}
-                corrections={store.corrections}
+                isOcrRunning={runWorkflow.isRunning}
                 onExported={(result) => {
                   onSearchablePdfExported?.(result.bytes);
                 }}

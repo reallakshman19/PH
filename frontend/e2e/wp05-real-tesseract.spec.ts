@@ -176,4 +176,46 @@ test('P01: real Tesseract.js defaults to all scan pages and exports searchable P
   } finally {
     await native.destroy();
   }
+
+  // Real OCR supplies the text/geometry; the public correction flow makes the
+  // exact Unicode cases deterministic without depending on OCR symbol recall.
+  const correctWord = async (original: string, corrected: string) => {
+    const word = page.locator('[data-page="1"]').getByTestId('ocr-word-span').filter({ hasText: new RegExp(`^${original}$`) });
+    await word.click({ timeout: 6000 });
+    const popover = page.getByTestId('inline-ocr-correction-popover');
+    const input = popover.getByTestId('ocr-correction-input');
+    await input.fill(corrected, { timeout: 6000 });
+    await input.press('Enter', { timeout: 6000 });
+    await expect(popover).toHaveCount(0);
+  };
+  await correctWord('ALPHA', '⌀168.3');
+  await correctWord('VALVE', 'ΔP');
+  await correctWord('BAR', '工程');
+
+  await page.getByTestId('ocr-searchable-pdf-export-button').click();
+  const partialMessage = page.getByTestId('ocr-searchable-pdf-message');
+  await expect(partialMessage).toContainText('Partial searchable PDF created: 7 OCR text item(s), 1 skipped', { timeout: 30_000 });
+  await partialMessage.locator('summary').click();
+  await expect(partialMessage).toContainText('Page 1: 工程');
+  const [partialDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download partial PDF' }).click(),
+  ]);
+  expect(partialDownload.suggestedFilename()).toBe('searchable-ocr-partial.pdf');
+  const partialStream = await partialDownload.createReadStream();
+  if (!partialStream) throw new Error('Partial searchable PDF download did not return bytes');
+  const partialChunks: Buffer[] = [];
+  for await (const chunk of partialStream) partialChunks.push(Buffer.from(chunk));
+  const partialBytes = Buffer.concat(partialChunks);
+  await persistWp05SyntheticEvidence('wp05-synthetic-tesseract-searchable-partial.pdf', partialBytes);
+  const reopened = await getDocument({ data: new Uint8Array(partialBytes) }).promise;
+  try {
+    expect(reopened.numPages).toBe(3);
+    const extraction = await (await reopened.getPage(1)).getTextContent({ disableNormalization: true });
+    const recognizedText = extraction.items.map((item) => 'str' in item ? item.str : '').join(' ');
+    expect(recognizedText).toMatch(/⌀168\.3\s+ΔP\s+10/u);
+    expect(recognizedText).not.toMatch(/\b(?:ALPHA|VALVE|BAR)\b|工程|�/u);
+  } finally {
+    await reopened.destroy();
+  }
 });

@@ -60,6 +60,33 @@ describe('OcrSearchablePdfExportPanel', () => {
     expect(screen.getByTestId('ocr-searchable-pdf-download-button')).toBeTruthy();
   });
 
+  it('labels partial exports with omitted text and pages and blocks export during OCR', async () => {
+    const pdf = await PDFDocument.create();
+    pdf.addPage([595, 842]);
+    pdf.addPage([595, 842]);
+    const pdfBytes = await pdf.save();
+    const ocrResult = await createMockOcrResult();
+    const page = ocrResult.pages[0]!;
+    page.words = [
+      { ...page.words![0]!, text: '⌀168.3' },
+      { ...page.words![1]!, text: '工程' },
+    ];
+    const props = { pdfBytes, ocrResult };
+    const { rerender } = render(<OcrSearchablePdfExportPanel {...props} isOcrRunning />);
+    const create = screen.getByTestId('ocr-searchable-pdf-export-button');
+    expect(create).toBeDisabled();
+
+    rerender(<OcrSearchablePdfExportPanel {...props} />);
+    fireEvent.click(create);
+    await screen.findByText(/Partial searchable PDF created/);
+    expect(screen.getByText('Pages outside the OCR request: 2.')).toBeTruthy();
+    expect(screen.getByText('工程')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Download partial PDF' })).toBeTruthy();
+
+    rerender(<OcrSearchablePdfExportPanel {...props} isOcrRunning />);
+    expect(screen.queryByRole('button', { name: 'Download partial PDF' })).toBeNull();
+  });
+
   it('supports line layer and confidence threshold settings', async () => {
     const pdfBytes = await createBlankPdfBytes();
     const ocrResult = await createMockOcrResult();
