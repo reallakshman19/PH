@@ -1,3 +1,4 @@
+import { isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import {
   isOperationCancelledError,
   raceWithAbort,
@@ -284,9 +285,15 @@ async function analyzeMatchedText(
 
     const isStyleOverridden = Boolean(input.intent.styleOverride);
     const isRotated = Math.abs(input.span.rotationDegrees ?? 0) > 0.5;
-    const trueTypePlan = fontMetadata?.subtype === 'TrueType' && !isStyleOverridden && !isRotated
+    const rotatedPrefix = isRotated && isRotatedNativePrefixIntent(input.span, input.intent);
+    const trueTypePlan = fontMetadata?.subtype === 'TrueType' && !isStyleOverridden && (!isRotated || rotatedPrefix)
       ? planTrueTypeTextReplacement(content, input.span, input.provenance, input.intent.replacementText, fontMetadata, page, lib)
       : null;
+    if (rotatedPrefix && trueTypePlan?.status === 'ready') {
+      // The native operand was proved. Do not route this through the rotated
+      // reconstruction path, whose whiteout would replace nearby paint.
+      return unproved('NATIVE_OVERFLOW_FIT_REQUIRED', [], trueTypePlan.fit, fontMetadata);
+    }
     if (trueTypePlan?.status === 'unavailable' && !trueTypePlan.fit) {
       return unproved('FONT_RESOURCE_UNSUPPORTED', [trueTypePlan.reason], undefined, fontMetadata);
     }

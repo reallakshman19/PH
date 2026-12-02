@@ -1,3 +1,5 @@
+import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
+import { isCardinalRotatedTextMatrix, isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import { decodeExistingTextString } from '@/core/existing-text/fontDecoding';
 import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
 import {
@@ -69,6 +71,16 @@ export function planTrueTypeTextReplacement(
       current.fontResourceName !== provenance.fontResourceName) {
     return { status: 'unavailable', reason: 'The verified font and text show differ from the selected source.' };
   }
+  const sourceRotated = Math.abs(Math.atan2(show.renderMatrix[1], show.renderMatrix[0])) > Math.PI / 360;
+  const rotatedUnsupported = () => ({
+    status: 'unavailable' as const,
+    reason: 'Exact rotated editing only supports removing the end of one isolated, cardinal-rotated TrueType label.',
+  });
+  if (sourceRotated && (!isRotatedNativePrefixIntent(span, { replacementText }) ||
+    !isCardinalRotatedTextMatrix(show.renderMatrix) || current.operator !== 'Tj' ||
+    placement.renderingMode !== 0 || show.restoreLineMatrix ||
+    !isOutsideMarkedContent(content, placement.operationIndex))) return rotatedUnsupported();
+
   const decoder = content.fontDecoders?.[current.fontResourceName];
   const sourceAdvance = placement.advancePt;
   if (decoder?.codeBytes !== 1 || sourceAdvance === null || sourceAdvance <= 0 ||
@@ -157,6 +169,8 @@ export function planTrueTypeTextReplacement(
     if (prefix) return fitWithOriginalSpacing(prefix.operand, prefix.advance);
   }
 
+  if (sourceRotated) return rotatedUnsupported();
+
   const overflow = Math.max(0, replacementAdvance - allowedAdvance);
   const canProveGeometry = overflow > 1e-7 && font.descriptor?.fontBBox;
   let appendClearance: NativeTextClearance | undefined;
@@ -216,6 +230,23 @@ export function planTrueTypeTextReplacement(
       ...(geometry?.status === 'clear' ? { expansionClearance: 'proved' as const } : {}),
     },
   };
+}
+
+// Do not leave an enclosing accessibility/ActualText value referring to
+// the removed characters; this edit only writes the one text-show operand.
+function isOutsideMarkedContent(content: ExistingTextContentStreamReadResult, targetIndex: number): boolean {
+  const program = getExistingTextPageProgram(content);
+  if (!program) return false;
+  let depth = 0;
+  for (let index = 0; index < targetIndex; index += 1) {
+    const { operator } = program.operations[index];
+    if (operator === 'BDC' || operator === 'BMC') depth += 1;
+    else if (operator === 'EMC') {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
 }
 
 function retainSourcePrefix(

@@ -1,3 +1,4 @@
+import { isRotatedNativePrefixIntent } from './rotatedTextGeometry';
 import {
   createExistingTextSpanId,
 } from './model';
@@ -16,6 +17,7 @@ export function validateReconstructExistingTextCommandPayload(
   return validateReplaceExistingTextCommandPayload(
     value,
     documentKey,
+    false,
   );
 }
 
@@ -70,6 +72,7 @@ export function validateReplaceExistingParagraphCommandPayload(value: unknown): 
 export function validateReplaceExistingTextCommandPayload(
   value: unknown,
   documentKey: string,
+  allowRotatedPrefix = true,
 ): string[] {
   const errors: string[] = [];
 
@@ -113,6 +116,8 @@ export function validateReplaceExistingTextCommandPayload(
   ) {
     return errors;
   }
+
+  const rotatedPrefix = allowRotatedPrefix && provenance.operator === 'Tj' && isRotatedNativePrefixIntent(span, intent);
 
   requireNonEmptyString(
     span.revisionId,
@@ -183,8 +188,7 @@ export function validateReplaceExistingTextCommandPayload(
   }
 
   if (
-    span.editability
-    !== 'native-replacement-candidate'
+    !rotatedPrefix && span.editability !== 'native-replacement-candidate'
   ) {
     errors.push(
       'payload.span.editability must be native-replacement-candidate.',
@@ -195,7 +199,7 @@ export function validateReplaceExistingTextCommandPayload(
     errors.push(
       'payload.span.reasons must be an array.',
     );
-  } else if (span.reasons.length > 0) {
+  } else if (!rotatedPrefix && span.reasons.length > 0) {
     errors.push(
       'payload.span.reasons must be empty for a native replacement candidate.',
     );
@@ -395,8 +399,7 @@ export function validateReplaceExistingTextCommandPayload(
   );
 
   if (
-    intent.sourceEditability
-    !== 'native-replacement-candidate'
+    intent.sourceEditability !== (rotatedPrefix ? 'reconstructed-candidate' : 'native-replacement-candidate')
   ) {
     errors.push(
       'payload.intent.sourceEditability must be native-replacement-candidate.',
