@@ -1,5 +1,7 @@
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { verifyProfessionalCalloutOutput } from '../../annotation-verification/output-verifier';
+import { verifyPsIsonoteOutput } from '../psIsonote/psIsonoteVerification';
+import { ISO_NOTE_CONTENT_END, versionedMarkerForOccurrence } from '../psIsonote/psIsonoteIdentity';
 import { macroRegistry } from '../registry';
 import type {
   MacroMutableState,
@@ -146,3 +148,42 @@ export function registerCommittedProfessionalCallout(): void {
 }
 
 registerCommittedProfessionalCallout();
+
+macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
+  if (step.op !== 'place_isonote_batch') throw new Error('Expected an ISO Note batch.');
+  const signal = ctx.options?.abortSignal;
+  try {
+    if (step.placements.some(({ pageNumber }) => pageNumber > state.pageCount)) {
+      throw new Error('An ISO Note target page is no longer in the PDF. Preview again.');
+    }
+    const expectedMarkers = step.placements.map(({ callout, pageNumber, mappingHash }) => ({
+      psNo: callout.psNo,
+      occurrenceId: callout.id,
+      mappingHash,
+      professionalModel: callout,
+      visibleNoteText: callout.note,
+      pageNumber,
+    }));
+    const candidate = await PdfEditAdapter.drawProfessionalCallouts(state.workingBytes,
+      expectedMarkers.map((marker) => ({
+        callout: marker.professionalModel,
+        pages: [marker.pageNumber - 1],
+        marker: versionedMarkerForOccurrence(marker),
+        markerEnd: ISO_NOTE_CONTENT_END,
+      })), signal);
+    const verification = await verifyPsIsonoteOutput({
+      outputBytes: candidate,
+      outputDocumentKey: null,
+      expectedPageCount: state.pageCount,
+      expectedMarkers,
+      requirePairedNote: true,
+      signal,
+    });
+    if (!verification.verified) {
+      throw new Error(`ISO Note candidate rejected: ${verification.diagnostics[0]?.message ?? 'Verification failed.'}`);
+    }
+    return resultWithBytes('success', `Placed and verified ${expectedMarkers.length} ISO Note callout(s).`, candidate);
+  } catch (error) {
+    return { status: 'error', message: error instanceof Error ? error.message : String(error), sideEffects: [] };
+  }
+});

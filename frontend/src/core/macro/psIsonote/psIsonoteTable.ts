@@ -19,7 +19,9 @@ export class PsIsonoteParseError extends Error {
 }
 
 export interface PsIsonoteMapping {
+  /** Legacy field name: holds either a support number or the literal Find text. */
   psNo: string;
+  literalFind?: true;
   isonote: string;
   family?: string;
   tagNo?: string;
@@ -64,6 +66,8 @@ const PS_HEADER_ALIASES = new Set([
   'nameoftheelement',
 ]);
 
+const FIND_HEADER_ALIASES = new Set(['find', 'findtext', 'search', 'searchtext']);
+
 const ISONOTE_HEADER_ALIASES = new Set([
   'isonote',
   'supportisonote',
@@ -73,6 +77,11 @@ const ISONOTE_HEADER_ALIASES = new Set([
   'instruction',
   'supportinstruction',
   'restraintnote',
+  'callout',
+  'calloutannotate',
+  'callouttext',
+  'annotate',
+  'annotation',
 ]);
 
 const FAMILY_HEADER_ALIASES = new Set([
@@ -85,6 +94,8 @@ const FAMILY_HEADER_ALIASES = new Set([
   'tag',
   'supporttag',
   'navistag',
+  'label',
+  'context',
 ]);
 
 const TAG_NO_HEADER_ALIASES = new Set([
@@ -364,9 +375,15 @@ export function parsePsIsonoteTable(text: string, options: PsIsonoteParseOptions
 
   const firstRow = rows[0];
   const normalizedFirst = firstRow.map(normalizeHeader);
-  const hasHeader = normalizedFirst.some((header) =>
-    PS_HEADER_ALIASES.has(header) || ISONOTE_HEADER_ALIASES.has(header),
-  );
+  const hasFindHeader = FIND_HEADER_ALIASES.has(normalizedFirst[0]);
+  const hasLegacyHeader = normalizedFirst.some((header) => PS_HEADER_ALIASES.has(header))
+    && normalizedFirst.some((header) => ISONOTE_HEADER_ALIASES.has(header));
+  const hasHeader = hasLegacyHeader
+    || (hasFindHeader && ISONOTE_HEADER_ALIASES.has(normalizedFirst[2] ?? ''));
+  if (hasFindHeader && !hasHeader) {
+    throw new Error('Use Find, Label, Callout as the three column headings.');
+  }
+  const positional = !hasLegacyHeader && firstRow.length === 3;
 
   const headers = hasHeader
     ? firstRow
@@ -375,13 +392,18 @@ export function parsePsIsonoteTable(text: string, options: PsIsonoteParseOptions
 
   let psColumn = findHeaderIndex(headers, PS_HEADER_ALIASES);
   let isonoteColumn = findHeaderIndex(headers, ISONOTE_HEADER_ALIASES);
-  const familyColumn = findHeaderIndex(headers, FAMILY_HEADER_ALIASES);
+  const familyColumn = positional ? 1 : findHeaderIndex(headers, FAMILY_HEADER_ALIASES);
   const tagNoColumn = findHeaderIndex(headers, TAG_NO_HEADER_ALIASES);
   const confidenceColumn = findHeaderIndex(headers, CONFIDENCE_HEADER_ALIASES);
   const pipeColumn = findHeaderIndex(headers, PIPE_HEADER_ALIASES);
 
-  if (psColumn < 0) psColumn = inferPsColumn(dataRows);
-  if (isonoteColumn < 0) isonoteColumn = inferIsonoteColumn(dataRows, psColumn);
+  if (positional) {
+    psColumn = 0;
+    isonoteColumn = 2;
+  } else {
+    if (psColumn < 0) psColumn = inferPsColumn(dataRows);
+    if (isonoteColumn < 0) isonoteColumn = inferIsonoteColumn(dataRows, psColumn);
+  }
 
   if (psColumn < 0) {
     throw new Error('Could not identify the PS No. column. Use a header such as "PS No." or "Support Number".');
@@ -407,8 +429,16 @@ export function parsePsIsonoteTable(text: string, options: PsIsonoteParseOptions
   dataRows.forEach((row, dataIndex) => {
     throwIfAborted(options.signal, 'parse PS/ISONOTE table');
     const sourceRow = dataIndex + (hasHeader ? 2 : 1);
+    if (positional && row.length !== 3) {
+      pushWarning(`Row ${sourceRow}: expected Find, optional Label, and Callout. Keep the middle cell blank if unused; quote commas within text.`);
+      return;
+    }
     const rawPs = row[psColumn] ?? '';
-    const psNo = normalizePsNumber(rawPs);
+    const legacyPs = normalizePsNumber(rawPs);
+    // Keep positional PS rows backward-compatible when their first field is fully a PS
+    // identifier; a numeric generic identifier or phrase containing 'PS' is not a PS row.
+    const literalFind = positional && (hasFindHeader || !/^PS\s*[-‐‑‒–—−]\s*[A-Z0-9]{2,12}(?:\s*[./]\s*[A-Z0-9]{1,12})*$/i.test(rawPs));
+    const psNo = literalFind ? rawPs.replace(/\s+/g, ' ').toUpperCase() : legacyPs;
     const isonote = cleanIsonote(row[isonoteColumn] ?? '');
     const family = familyColumn >= 0 ? cleanCell(row[familyColumn] ?? '') : '';
     const tagNo = tagNoColumn >= 0 ? cleanCell(row[tagNoColumn] ?? '') : '';
@@ -418,7 +448,7 @@ export function parsePsIsonoteTable(text: string, options: PsIsonoteParseOptions
 
     if (!rawPs.trim() && !isonote) return;
     if (!psNo) {
-      pushWarning(`Row ${sourceRow}: ignored invalid PS No. "${rawPs}".`);
+      pushWarning(`Row ${sourceRow}: ignored empty or invalid Find text "${rawPs}".`);
       return;
     }
     if (!isonote) {
@@ -428,7 +458,7 @@ export function parsePsIsonoteTable(text: string, options: PsIsonoteParseOptions
 
     const existing = byPsNumber.get(psNo);
     if (existing) {
-      if (existing.isonote !== isonote) {
+      if (existing.isonote !== isonote || (existing.family ?? '') !== family) {
         pushWarning(
           `Row ${sourceRow}: conflicting ISONOTE for ${psNo}; kept row ${existing.sourceRow}.`,
         );
@@ -438,6 +468,7 @@ export function parsePsIsonoteTable(text: string, options: PsIsonoteParseOptions
 
     byPsNumber.set(psNo, {
       psNo,
+      literalFind: literalFind ? true : undefined,
       isonote,
       family: family || undefined,
       tagNo: tagNo || undefined,
@@ -450,7 +481,7 @@ export function parsePsIsonoteTable(text: string, options: PsIsonoteParseOptions
 
   const mappings = Array.from(byPsNumber.values());
   if (mappings.length === 0) {
-    throw new Error('No valid PS No. versus ISONOTE rows were found.');
+    throw new Error('No valid Find and Callout rows were found.');
   }
 
   if (mappings.length > PS_ISONOTE_ADMISSION_LIMITS.maxMappingCount) {

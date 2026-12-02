@@ -1,12 +1,13 @@
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { PdfRendererAdapter, type TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
-import type { MacroRecipe, MacroStep, PageSelector } from '@/core/macro/types';
+import type { MacroRecipe, PageSelector } from '@/core/macro/types';
 import {
+  readIsoNoteContentSpans,
   computePsIsonoteMappingHash,
   computePsIsonoteOccurrenceId,
   hasLegacyPsIsonoteMarker,
   parseVersionedPsIsonoteMarkers,
-  versionedMarkerForOccurrence,
+  psIsonoteMarkerSubject,
 } from './psIsonoteIdentity';
 import { extractPipeLineStem, normalizePsNumber, type PsIsonoteMapping } from './psIsonoteTable';
 import { solvePageLayout, buildVectorCalloutPlan, type ProfessionalCalloutModel, type Obstacle } from './professional';
@@ -141,14 +142,136 @@ function unionRects(items: TextLayerItem[]): PsIsonoteTextReference['rect'] | nu
   };
 }
 
+interface LiteralFindNode {
+  ends?: PsIsonoteMapping;
+  next: Map<string, LiteralFindNode>;
+}
+
+function indexLiteralFindMappings(mappings: PsIsonoteMapping[]): LiteralFindNode {
+  const root: LiteralFindNode = { next: new Map() };
+  for (const mapping of mappings) {
+    if (!mapping.literalFind) continue;
+    let node = root;
+    for (const char of mapping.psNo) {
+      let next = node.next.get(char);
+      if (!next) node.next.set(char, next = { next: new Map() });
+      node = next;
+    }
+    node.ends = mapping;
+  }
+  return root;
+}
+
+const FIND_WORD = /[\p{L}\p{N}_]/u;
+
+function findLiteralReferences(
+  root: LiteralFindNode,
+  sourceItems: TextLayerItem[],
+  pageNumber: number,
+  mappingHashes: ReadonlyMap<string, string>,
+): PsIsonoteTextReference[] {
+  if (!root.next.size) return [];
+  const references: PsIsonoteTextReference[] = [];
+  const items = sourceItems.filter((item) => item.text.trim());
+  const lines: TextLayerItem[][] = [];
+  for (const item of items) {
+    const line = lines.at(-1);
+    const previous = line?.at(-1);
+    // Only bridge items that share a baseline and are close in reading order.
+    if (line && previous && Math.abs(previous.y + previous.height - item.y - item.height) <= 3
+      && item.x >= previous.x + previous.width - 3
+      && item.x - previous.x - previous.width <= Math.max(6, item.fontSize ?? 0)) {
+      line.push(item);
+    } else {
+      lines.push([item]);
+    }
+  }
+
+  for (const line of lines) {
+    const chars: string[] = [];
+    const positions: Array<{ item: TextLayerItem; offset: number; length: number }> = [];
+    for (const [index, item] of line.entries()) {
+      const clean = item.text.trim().replace(/\s+/g, ' ');
+      const parts = Array.from(clean);
+      const previous = line[index - 1];
+      const noGap = previous && !/\s$/.test(previous.text) && !/^\s/.test(item.text)
+        && item.x - previous.x - previous.width < 1;
+      if (index > 0 && !noGap) {
+        chars.push(' ');
+        positions.push({ item, offset: 0, length: parts.length });
+      }
+      parts.forEach((char, offset) => {
+        for (const upper of char.toUpperCase()) {
+          chars.push(upper);
+          positions.push({ item, offset, length: parts.length });
+        }
+      });
+    }
+    for (let start = 0; start < chars.length; start++) {
+      if (FIND_WORD.test(chars[start - 1] ?? '')
+        || (/[./-]/.test(chars[start - 1] ?? '') && FIND_WORD.test(chars[start - 2] ?? ''))) continue;
+      let node = root;
+      // If both "Valve" and "Valve 1" are listed, keep the longer literal at
+      // this exact position rather than attaching two callouts to the same text.
+      let match: { mapping: PsIsonoteMapping; end: number } | undefined;
+      for (let end = start; end < chars.length; end++) {
+        const next = node.next.get(chars[end]);
+        if (!next) break;
+        node = next;
+        if (!node.ends || FIND_WORD.test(chars[end + 1] ?? '')
+          || (/[./-]/.test(chars[end + 1] ?? '') && FIND_WORD.test(chars[end + 2] ?? ''))) continue;
+        match = { mapping: node.ends, end };
+      }
+      if (!match) continue;
+      const { mapping, end } = match;
+      const first = positions[start];
+      const last = positions[end];
+      const matchedItems = [...new Set(positions.slice(start, end + 1).map(({ item }) => item))];
+      const rect = unionRects(matchedItems);
+      if (!rect) continue;
+      if (matchedItems.length === 1) {
+        // PDF.js supplies item, not character bounds. Distinguish multiple
+        // matches in one item using proportional offsets on that text run.
+        rect.x += first.item.width * first.offset / first.length;
+        rect.width = Math.max(1, first.item.width * (last.offset - first.offset + 1) / first.length);
+      }
+      references.push({
+        psNo: mapping.psNo, pageNumber, rect, mapping: { ...mapping },
+        mappingHash: mappingHashes.get(mapping.psNo) ?? '',
+        occurrenceId: '', existingMarkerState: 'none',
+        rawMatchedText: chars.slice(start, end + 1).join(''),
+        matchMethod: matchedItems.length > 1 ? 'joined-text-items' : 'exact',
+        textItemCount: matchedItems.length,
+      });
+      start = end;
+    }
+  }
+  return references;
+}
+
+function omitGeneratedCalloutText(items: TextLayerItem[]): TextLayerItem[] {
+  const spans = readIsoNoteContentSpans(items);
+  if (spans.length === 0) return items;
+  const sourceItems: TextLayerItem[] = [];
+  let previousEnd = 0;
+  for (const { start, end } of spans) {
+    for (let index = previousEnd; index < start; index++) sourceItems.push(items[index]);
+    previousEnd = end + 1;
+  }
+  for (let index = previousEnd; index < items.length; index++) sourceItems.push(items[index]);
+  return sourceItems;
+}
+
 export function findPsIsonoteReferencesInTextItems(
   items: TextLayerItem[],
   mappings: PsIsonoteMapping[],
   pageNumber = 1,
   mappingHashes: ReadonlyMap<string, string> = new Map(),
   options: { tolerance?: 'stem' | 'exact' | boolean, pipeLineStemLength?: [number, number] } = {},
+  literalIndex = indexLiteralFindMappings(mappings),
 ): PsIsonoteTextReference[] {
-  const mappingByPs = new Map(mappings.map((mapping) => [mapping.psNo, mapping]));
+  const legacyMappings = mappings.filter((mapping) => !mapping.literalFind);
+  const mappingByPs = new Map(legacyMappings.map((mapping) => [mapping.psNo, mapping]));
   let fullText = '';
   const itemSpans: Array<{ start: number; end: number; item: TextLayerItem }> = [];
 
@@ -160,7 +283,7 @@ export function findPsIsonoteReferencesInTextItems(
     fullText += ' ';
   }
 
-  const references: PsIsonoteTextReference[] = [];
+  const references = findLiteralReferences(literalIndex, items, pageNumber, mappingHashes);
   PS_REFERENCE_PATTERN.lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -171,7 +294,7 @@ export function findPsIsonoteReferencesInTextItems(
     let isStemMatch = false;
     if (!mapping && options.tolerance !== 'exact' && options.tolerance !== false) {
       const stem = psNo.split(/[./]/)[0];
-      mapping = mappings.find((m) => {
+      mapping = legacyMappings.find((m) => {
         const mStem = m.psNo.split(/[./]/)[0];
         return mStem === stem;
       });
@@ -204,7 +327,7 @@ export function findPsIsonoteReferencesInTextItems(
 
   if (options.tolerance !== 'exact' && options.tolerance !== false) {
     const matchedMappingRows = new Set(references.map((r) => r.mapping.sourceRow));
-    const unmatchedMappingsWithPipe = mappings.filter(
+    const unmatchedMappingsWithPipe = legacyMappings.filter(
       (m) => !matchedMappingRows.has(m.sourceRow) && Boolean(m.pipeLineStem),
     );
 
@@ -321,6 +444,7 @@ export async function scanPsIsonoteReferences(
     ]);
     const doc = lease.doc;
     const mappingHashes = new Map(mappingHashEntries);
+    const literalIndex = indexLiteralFindMappings(mappings);
     const scannedPages = resolvePageNumbers(
       options.selector,
       doc.numPages,
@@ -349,11 +473,12 @@ export async function scanPsIsonoteReferences(
         pageScenes[pageNumber] = scene;
         pageObstacles[pageNumber] = pageSceneToObstacles(scene);
         const unresolvedReferences = findPsIsonoteReferencesInTextItems(
-          items,
+          omitGeneratedCalloutText(items),
           mappings,
           pageNumber,
           mappingHashes,
           options,
+          literalIndex,
         );
         const pageReferences = await Promise.all(
           unresolvedReferences.map(async (reference) => ({
@@ -368,13 +493,14 @@ export async function scanPsIsonoteReferences(
         );
 
         for (const reference of pageReferences) {
+          const subject = psIsonoteMarkerSubject(reference.psNo);
           const currentMarker = pageMarkers.find((marker) =>
-            marker.psNo === reference.psNo &&
+            marker.psNo === subject &&
             marker.mappingHash === reference.mappingHash &&
             marker.occurrenceId === reference.occurrenceId,
           );
           const staleMarker = pageMarkers.find((marker) =>
-            marker.psNo === reference.psNo &&
+            marker.psNo === subject &&
             marker.occurrenceId === reference.occurrenceId &&
             marker.mappingHash !== reference.mappingHash,
           );
@@ -382,7 +508,7 @@ export async function scanPsIsonoteReferences(
             ? 'current'
             : staleMarker
               ? 'stale'
-              : hasLegacyPsIsonoteMarker(pageText, reference.psNo)
+              : !reference.mapping.literalFind && hasLegacyPsIsonoteMarker(pageText, reference.psNo)
                 ? 'legacy'
                 : 'none';
           const resolvedReference: PsIsonoteTextReference = {
@@ -449,7 +575,7 @@ function boxesOverlap(
 }
 
 export function formatCalloutTag(mapping: PsIsonoteMapping, includeFamily = true): string {
-  const familyText = includeFamily && mapping.family ? mapping.family : mapping.psNo;
+  const familyText = includeFamily && mapping.family ? mapping.family : mapping.literalFind ? 'Callout' : mapping.psNo;
   if (mapping.tagNo && mapping.tagNo.trim()) {
     const cleanTagNo = mapping.tagNo.trim().replace(/^Tag\s*(No\.?)?\s*/i, '');
     if (includeFamily && mapping.family) {
@@ -623,26 +749,8 @@ export function planPsIsonoteCallouts(
   return planned;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#039;');
-}
-
 export function formatIsonoteWithConfidence(mapping: PsIsonoteMapping): string {
   return mapping.isonote;
-}
-
-function buildCalloutHtml(mapping: PsIsonoteMapping, includeFamily: boolean): string {
-  const tagString = formatCalloutTag(mapping, includeFamily);
-  const noteText = formatIsonoteWithConfidence(mapping);
-  return [
-    `<div><strong>${escapeHtml(tagString)}</strong></div>`,
-    `<div style="margin-top:4px">ISO Note: ${escapeHtml(noteText)}</div>`,
-  ].join('');
 }
 
 export function buildPsIsonoteAnnotationRecipe(
@@ -650,65 +758,21 @@ export function buildPsIsonoteAnnotationRecipe(
   options: PsIsonoteRecipeOptions = {},
 ): { recipe: MacroRecipe; callouts: PlannedPsIsonoteCallout[] } {
   const callouts = planPsIsonoteCallouts(scan, options, scan.pageScenes ?? {});
-  const fontSize = options.fontSize ?? 10;
-  const includeFamily = options.includeFamily ?? true;
-  const steps: MacroStep[] = callouts.map((callout) => {
-    if (callout.professionalModel) {
-      return {
-        op: 'place_professional_callout',
-        selector: { mode: 'list', pages: [callout.pageNumber] },
-        callout: structuredClone(callout.professionalModel),
-        width: callout.box.width,
-      };
+  const placements = callouts.map((callout) => {
+    if (!callout.professionalModel || !callout.mappingHash || !callout.occurrenceId) {
+      throw new Error(`Missing placement or marker identity for ${callout.psNo} on page ${callout.pageNumber}.`);
     }
     return {
-      op: 'place_rich_textbox',
-      selector: { mode: 'list', pages: [callout.pageNumber] },
-      x: callout.box.x,
-      y: callout.box.y,
-      width: callout.box.width,
-      height: callout.box.height,
-      content: buildCalloutHtml(callout.mapping, includeFamily),
-      styles: {
-        fontSize,
-        fontFamily: 'Arial, Helvetica, sans-serif',
-        color: options.textColor ?? '#7c2d12',
-        backgroundColor: options.backgroundColor ?? '#fff7ed',
-        padding: 8,
-        opacity: 0.96,
-        borderWidth: 1,
-        borderColor: options.borderColor ?? '#c2410c',
-        lineHeight: 1.25,
-        textAlign: 'left',
-      },
+      pageNumber: callout.pageNumber,
+      callout: structuredClone(callout.professionalModel),
+      mappingHash: callout.mappingHash,
     };
   });
-
-  callouts.forEach((callout, markerIndex) => {
-    if (!callout.mappingHash || !callout.occurrenceId) {
-      throw new Error(`Missing marker identity for ${callout.psNo} on page ${callout.pageNumber}.`);
-    }
-    steps.push({
-      op: 'draw_text_on_pages',
-      selector: { mode: 'list', pages: [callout.pageNumber] },
-      text: versionedMarkerForOccurrence(callout),
-      x: callout.box.x,
-      y: callout.box.height > 20 ? callout.box.y : 100 + (markerIndex * 5),
-      fontSize: 2,
-      color: '#ffffff',
-      opacity: 0.05,
-      align: 'left',
-      pageNumberToken: false,
-      fileNameToken: false,
-      dateToken: false,
-    });
-  });
-
   return {
     recipe: {
       id: `ps_isonote_annotation_${Date.now()}`,
-      name: 'Annotate PS ISONOTEs',
-      steps,
+      name: 'Annotate ISO Notes',
+      steps: placements.length ? [{ op: 'place_isonote_batch', placements }] : [],
     },
     callouts,
   };

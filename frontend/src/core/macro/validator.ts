@@ -38,6 +38,7 @@ const KNOWN_MACRO_OPS = new Set<MacroStep['op']>([
   'inject_rich_text',
   'place_rich_textbox',
   'place_professional_callout',
+  'place_isonote_batch',
   'place_table',
   'adjust_image',
   'draw_redaction_box',
@@ -259,6 +260,22 @@ export class MacroValidator {
         if (!step.styles || typeof step.styles !== 'object') {
           pushError(errors, stepIndex, step.op, `${path}.styles`, 'styles must be an object.');
         }
+        break;
+
+      case 'place_isonote_batch':
+        if (!Array.isArray(step.placements) || step.placements.length === 0 || step.placements.length > 1000) {
+          pushError(errors, stepIndex, step.op, `${path}.placements`, 'Expected 1 to 1000 callout placements.');
+          break;
+        }
+        step.placements.forEach((entry, index) => {
+          if (!entry || !Number.isSafeInteger(entry.pageNumber) || entry.pageNumber < 1
+            || typeof entry.mappingHash !== 'string' || !/^sha256:[a-f0-9]{64}$/i.test(entry.mappingHash)
+            || !entry.callout || typeof entry.callout.psNo !== 'string' || typeof entry.callout.note !== 'string'
+            || !/^sha256:[a-f0-9]{64}$/i.test(entry.callout.id)
+            || !Array.isArray(entry.callout.primitives) || entry.callout.primitives.length > 256) {
+            pushError(errors, stepIndex, step.op, `${path}.placements[${index}]`, 'Invalid ISO Note callout placement.');
+          }
+        });
         break;
 
       case 'place_professional_callout':

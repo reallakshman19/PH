@@ -18,7 +18,7 @@ const ALL_OPS = [
   'select_pages', 'merge_files', 'insert_pdf',
   'header_footer_text', 'draw_text_on_pages', 'inject_rich_text',
   'insert_image', 'add_content_page', 'add_image_header_page',
-  'place_rich_textbox', 'place_professional_callout', 'place_table', 'adjust_image',
+  'place_rich_textbox', 'place_professional_callout', 'place_isonote_batch', 'place_table', 'adjust_image',
   'draw_redaction_box',
   'conditional', 'apply_template_vars',
 ];

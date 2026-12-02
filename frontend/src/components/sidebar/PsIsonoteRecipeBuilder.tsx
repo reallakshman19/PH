@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/Button';
 import { useShallow } from 'zustand/react/shallow';
 import { useSessionStore } from '@/core/session/store';
 import { downloadBlob } from '@/core/document/download';
+import { snapshotMacroPreview } from '@/core/macro/previewIdentity';
 import { runMacroRecipeAgainstSession } from '@/core/macro/sessionRunner';
 import type { MacroRecipe, PageSelector } from '@/core/macro/types';
 import {
@@ -168,7 +169,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
   const [fontSize, setFontSize] = React.useState(10);
   const [includeFamily, setIncludeFamily] = React.useState(true);
   const [skipExisting, setSkipExisting] = React.useState(true);
-  const [tolerance, setTolerance] = React.useState<'stem' | 'exact'>('stem');
+  const [tolerance, setTolerance] = React.useState<'stem' | 'exact'>('exact');
   const [pipeLineStemMin, setPipeLineStemMin] = React.useState(6);
   const [pipeLineStemMax, setPipeLineStemMax] = React.useState(9);
   const [scanArtifact, setScanArtifact] = React.useState<ScanArtifact | null>(null);
@@ -245,9 +246,9 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
   }), [fontSize, includeFamily, noteWidth, placement, scope, selectedPages, skipExisting, tolerance, viewState.currentPage, pipeLineStemMin, pipeLineStemMax]);
 
   const runScan = React.useCallback(async (): Promise<PsIsonoteScanResult> => {
-    if (!workingBytes) throw new Error('Open a PDF before scanning for PS numbers.');
+    if (!workingBytes) throw new Error('Open a PDF before searching for Find text.');
     if (!parsedState.result) {
-      throw new Error(parsedState.error ?? 'Load or paste a PS No. versus ISONOTE table.');
+      throw new Error(parsedState.error ?? 'Load or paste a Find / Label / Callout table.');
     }
     if (scope === 'selected' && selectedPages.length === 0) {
       throw new Error('Select at least one PDF page, or change the scope.');
@@ -352,7 +353,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
     setError(null);
     setMessage(null);
     try {
-      if (!workingBytes) throw new Error('Open a PDF before scanning for PS numbers.');
+      if (!workingBytes) throw new Error('Open a PDF before searching for Find text.');
       const result = await runScan();
       const { recipe } = buildPsIsonoteAnnotationRecipe(result, recipeOptions);
       recordScanResult(result, workingBytes);
@@ -385,10 +386,11 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
     const inputBytes = workingBytes;
     const inputDocumentKey = documentKey;
     const inputPageCount = pageCount;
+    const inputSnapshot = snapshotMacroPreview('', useSessionStore.getState());
 
     try {
-      if (!inputBytes) throw new Error('Open a PDF before annotating PS numbers.');
-      scanned = await runScan();
+      if (!inputBytes) throw new Error('Open a PDF before annotating.');
+      scanned = scanResult ?? await runScan();
       const built = buildPsIsonoteAnnotationRecipe(scanned, recipeOptions);
       recipe = built.recipe;
       recordScanResult(scanned, inputBytes);
@@ -408,14 +410,17 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
         }
         if (scanned.skippedExisting.length > 0) {
           throw new Error(
-            `${scanned.skippedExisting.length} PS occurrence(s) already have up-to-date ISONOTE annotations and were skipped. ` +
-            `To re-annotate, uncheck "Skip current markers" and run again, or open the original un-annotated PDF.`,
+            `${scanned.skippedExisting.length} target occurrence(s) already have up-to-date ISONOTE annotations and were skipped. ` +
+            `To replace them, start with the original unannotated PDF.`,
           );
         }
-        throw new Error('No mapped PS numbers were found in the searchable PDF text layer. Verify the PDF has a text layer (not a scanned image) and the CSV PS numbers match what appears in the drawing.');
+        throw new Error('No Find entries matched the searchable PDF text. Check the text in column 1 and confirm that the PDF has a text layer (not just a scanned image).');
       }
 
-      const execution = await runMacroRecipeAgainstSession(recipe, { saveOutputs: false });
+      const execution = await runMacroRecipeAgainstSession(recipe, {
+        saveOutputs: false,
+        expectedPreview: { ...inputSnapshot, recipeSignature: JSON.stringify(recipe) },
+      });
       if (execution.success === false) {
         throw new Error(execution.logs.at(-1) ?? 'PS ISONOTE annotation macro failed.');
       }
@@ -429,9 +434,10 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
         outputBytes,
         outputDocumentKey: outputDocumentKey ?? null,
         expectedPageCount: inputPageCount,
+        requirePairedNote: true,
         expectedMarkers: built.callouts.map((callout) => ({
           ...callout,
-          visibleNoteText: `ISO Note: ${callout.mapping.isonote}`,
+          visibleNoteText: callout.professionalModel?.note ?? `ISO Note: ${callout.mapping.isonote}`,
         })),
       });
       if (!verification.verified) {
@@ -452,7 +458,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
         verification,
       });
       setMessage(
-        `Verified ${verification.verifiedMarkerCount} of ${verification.expectedMarkerCount} PS marker(s) and expected ISONOTE text in the reopened output PDF (visual geometry requires separate review).`,
+        `Verified ${verification.verifiedMarkerCount} of ${verification.expectedMarkerCount} marker(s) and expected ISONOTE text in the reopened output PDF (visual geometry requires separate review).`,
       );
     } catch (runError) {
       const failureMessage = runError instanceof Error ? runError.message : String(runError);
@@ -519,11 +525,11 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
     >
       <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-orange-800 dark:text-orange-300">
         <FileSpreadsheet className="h-4 w-4" />
-        PS No. → ISONOTE Annotation
+        Find text → ISO Note annotation
       </div>
 
       <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-        Load a CSV/TSV or paste a PS No. versus ISONOTE table. Versioned markers bind each annotation
+        Use three columns: Find text, optional label, and callout text. Leave column 2 empty for no label. Find is case-insensitive; existing PS tables still work. Versioned markers bind each annotation
         to the source mapping and exact PDF occurrence.
       </p>
 
@@ -556,9 +562,9 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
       {sourceName && <div className="truncate text-[11px] text-slate-500">Source: {sourceName}</div>}
 
       <textarea
-        aria-label="PS No. versus ISONOTE table"
+        aria-label="Find / Label / Callout table"
         className="min-h-28 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-        placeholder={'PS No.,Family,ISONOTE\nPS-1234.5,Guide,"REST(6kN), GUIDE [Gap=10mm] (8kN)"'}
+        placeholder={'Find,Label,Callout\nVALVE-12,Guide,"REST(6kN), GUIDE [Gap=10mm] (8kN)"'}
         value={sourceText}
         onChange={(event) => {
           try {
@@ -581,8 +587,8 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
             {parsed.mappings.length} unique mapping(s) · {delimiterLabel(parsed.delimiter)} delimited
           </div>
           <div className="mt-1 text-emerald-700/80 dark:text-emerald-400/80">
-            PS: {parsed.psColumn} · ISONOTE: {parsed.isonoteColumn}
-            {parsed.familyColumn ? ` · Family: ${parsed.familyColumn}` : ''}
+            Find: {parsed.psColumn} · Callout: {parsed.isonoteColumn}
+            {parsed.familyColumn ? ` · Label: ${parsed.familyColumn}` : ''}
           </div>
         </div>
       )}
@@ -664,7 +670,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
 
       <div className="block text-[11px] text-slate-600 dark:text-slate-400">
         <div className="flex items-center gap-1 mb-1">
-          <label className="font-medium">Matching tolerance</label>
+          <label className="font-medium">Legacy PS matching tolerance</label>
           <Info 
             className="w-3.5 h-3.5 text-slate-400 hover:text-slate-600 cursor-help transition-colors" 
             title={"Examples of Tolerant (Stem) Matching:\n\n1. PS Suffixes: If PDF has 'PS-11167' but CSV has 'PS-11167.4', it will still match.\n\n2. Pipe Line Designations: If PDF has 'LINE NO 6\"-P8810193-33421-PP' but CSV has '/ASIM-1835-6\"-W8810193-33421', it extracts the core '8810193' and matches them."} 
@@ -705,7 +711,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
             clearRunArtifacts();
           }}
         />
-        Include support family when available
+        Include the optional label or support family
       </label>
       <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400">
         <input
@@ -749,7 +755,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
           <div>{scanResult.skippedExisting.length} current marker(s) skipped.</div>
           <div>{scanResult.staleExisting.length} stale marker(s) held for review.</div>
           <div>{scanResult.legacyExisting.length} legacy marker(s) held for review.</div>
-          <div>{scanResult.missingPsNumbers.length} mapped PS number(s) not found in scope.</div>
+          <div>{scanResult.missingPsNumbers.length} Find entries not found in scope.</div>
         </div>
       )}
 
@@ -757,7 +763,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
         <div className="space-y-2 rounded-md border border-slate-300 bg-white p-2 text-[10px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="font-semibold uppercase tracking-wide">PS No.-wise audit</div>
+              <div className="font-semibold uppercase tracking-wide">Find text audit</div>
               <div className="text-slate-500 dark:text-slate-400">
                 {auditReport.phase} · {auditWarningCount} warning(s) · {auditErrorCount} error(s)
               </div>
@@ -820,7 +826,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
             <table className="min-w-[700px] w-full border-collapse text-left">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-700">
-                  <th className="py-1 pr-2">PS No.</th>
+                  <th className="py-1 pr-2">Find text</th>
                   <th className="py-1 pr-2">Found</th>
                   <th className="py-1 pr-2">Occ.</th>
                   <th className="py-1 pr-2">Annotated</th>

@@ -31,7 +31,7 @@ describe('PsIsonoteRecipeBuilder admission', () => {
 
   it('rejects pasted/typed text past the code-unit limit without updating the textarea value', () => {
     render(<PsIsonoteRecipeBuilder />);
-    const textarea = screen.getByLabelText('PS No. versus ISONOTE table') as HTMLTextAreaElement;
+    const textarea = screen.getByLabelText('Find / Label / Callout table') as HTMLTextAreaElement;
 
     const huge = 'x'.repeat(PS_ISONOTE_ADMISSION_LIMITS.maxPastedSourceCodeUnits + 1);
     fireEvent.change(textarea, { target: { value: huge } });

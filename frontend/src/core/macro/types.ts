@@ -140,6 +140,14 @@ export type MacroStep =
       width?: number; // fallback/display helper
     }
   | {
+      op: 'place_isonote_batch';
+      placements: Array<{
+        pageNumber: number;
+        callout: import('./psIsonote/professional/model').ProfessionalCalloutModel;
+        mappingHash: string;
+      }>;
+    }
+  | {
       op: 'place_table';
       selector?: PageSelector;
       x: number;

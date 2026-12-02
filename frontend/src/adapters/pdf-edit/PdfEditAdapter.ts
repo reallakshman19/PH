@@ -707,6 +707,8 @@ export class PdfEditAdapter {
     calloutOps: Array<{
       pages: number[];
       callout: import('@/core/macro/psIsonote/professional/model').ProfessionalCalloutModel;
+      marker?: string;
+      markerEnd?: string;
     }>,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
@@ -722,6 +724,14 @@ export class PdfEditAdapter {
         if (pageIndex < 0 || pageIndex >= pdfDoc.getPageCount()) continue;
         const page = pdfDoc.getPage(pageIndex);
         const pageHeight = page.getHeight();
+
+        if (options.marker) {
+          // An invisible, independently extractable witness, written in the same
+          // transaction as the visible callout. Keep it inside the crop box.
+          const crop = page.getCropBox();
+          const size = Math.min(2, Math.max(1, crop.width - 4) / helvetica.widthOfTextAtSize(options.marker, 1));
+          page.drawText(options.marker, { x: crop.x + 2, y: crop.y + 2, font: helvetica, size, opacity: 0 });
+        }
 
         for (const primitive of options.callout.primitives) {
           if (primitive.type === 'line') {
@@ -780,6 +790,10 @@ export class PdfEditAdapter {
               color: hexToRgb(primitive.color, lib),
             });
           }
+        }
+        if (options.markerEnd) {
+          const crop = page.getCropBox();
+          page.drawText(options.markerEnd, { x: crop.x + 2, y: crop.y + 6, font: helvetica, size: 2, opacity: 0 });
         }
       }
     }

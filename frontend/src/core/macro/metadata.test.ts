@@ -31,7 +31,7 @@ describe('getAvailableOps', () => {
     const caps = createTestCapabilities('static');
     const available = getAvailableOps(caps);
 
-    expect(available.length).toBe(23); // all current ops are client-mode
+    expect(available.length).toBe(Object.keys(MACRO_OP_METADATA).length); // all current ops are client-mode
     expect(available.every((m) => m.mode === 'client')).toBe(true);
   });
 
