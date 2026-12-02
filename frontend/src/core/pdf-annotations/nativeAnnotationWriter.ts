@@ -198,7 +198,7 @@ export async function writeNativePdfAnnotations(
   // source name is page-scoped; identical names on other pages are unrelated.
   const copies = annotations.filter((annotation) => annotation.data.nativeCopySource);
   const sourceRead = options.replaceManagedAnnotations || copies.length
-    || annotations.some((item) => item.id.startsWith('native:p') || item.type === 'stamp'
+    || annotations.some((item) => item.id.startsWith('native:p') || item.data.nativeInterop?.richText || item.type === 'stamp'
       || item.type === 'comment' || item.type === 'sticky-note' || markupOrMask(item.type) || item.data.review)
     ? source.scan ?? await readNativePdfAnnotations(source.bytes) : null;
   const sourceModels = sourceRead?.annotations ?? [];
@@ -320,6 +320,16 @@ export async function writeNativePdfAnnotations(
       if (sourceModel && sourceRef && annotation.data.nativeSourceRef === sourceRef && !annotation.data.nativeCopySource) {
         const restored = restoreNativeCalloutDecoration(annotation.data, sourceModel);
         if (restored !== annotation.data) annotation = { ...annotation, data: restored };
+        // Recovery may have kept an older protected snapshot even after the
+        // current fields were reconciled to this exact source object. The
+        // on-disk /RC snapshot, not cache metadata, defines read-only fields.
+        const interop = sourceModel.data.nativeInterop;
+        if (!sourceModel.data.nativeIdentityAmbiguous
+          && interop?.fidelityClass === 'NATIVE_PRESERVED_READ_ONLY'
+          && interop.reason === 'RICH_TEXT' && interop.protectedSnapshot
+          && annotation.data.nativeInterop?.fidelityClass !== 'MUTATED_USER_EDIT') {
+          annotation = { ...annotation, data: { ...annotation.data, nativeInterop: interop } };
+        }
       }
       let verifiedSourceTextEdit = false;
       if (sourceModel && !annotation.data.nativeCopySource
