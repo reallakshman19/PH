@@ -20,8 +20,6 @@ type PlaceProfessionalCalloutStep = Extract<
   { op: 'place_professional_callout' }
 >;
 
-const FALLBACK_MAPPING_HASH = `sha256:${'0'.repeat(64)}`;
-
 function resultWithBytes(
   status: StepResult['status'],
   message: string,
@@ -98,7 +96,7 @@ export async function executeCommittedProfessionalCallout(
       const verificationReport = await verifyProfessionalCalloutOutput(
         updatedBytes,
         [step.callout],
-        FALLBACK_MAPPING_HASH,
+        pages,
         ctx.options?.abortSignal,
       );
 

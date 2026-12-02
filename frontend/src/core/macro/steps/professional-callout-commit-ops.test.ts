@@ -101,6 +101,9 @@ describe('committed professional callout authority', () => {
         callout: expect.objectContaining({ id: 'occ-ps-11166-8' }),
       }),
     );
+    expect(mocks.verifyProfessionalCalloutOutput).toHaveBeenCalledExactlyOnceWith(
+      new Uint8Array([9, 9, 9]), [expect.objectContaining({ id: 'occ-ps-11166-8' })], [1], undefined,
+    );
     expect(mocks.addAnnotation).not.toHaveBeenCalled();
     expect(result.sideEffects).toEqual(
       expect.arrayContaining([
