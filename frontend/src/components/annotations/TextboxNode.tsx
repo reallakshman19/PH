@@ -69,6 +69,8 @@ export const TextboxNode: React.FC<AnnotationNodeProps<'textbox'>> = ({
       {isEditing ? (
         <InlineTextEditor
           defaultValue={editingValue ?? ''}
+            typography={annotation.data.nativeInterop?.richText || annotation.data.nativeAppearanceImported
+              || (annotation.data.nativeSourceRef && !annotation.data.nativeAppearanceRef) ? 'protected' : 'standard'}
           style={{
             fontSize: annotation.data?.fontSize ?? 12,
             fontFamily: annotation.data?.fontFamily ?? 'Helvetica, Arial, sans-serif',

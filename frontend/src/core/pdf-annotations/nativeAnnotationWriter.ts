@@ -1,3 +1,4 @@
+import { FREE_TEXT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
 import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
 import { primaryCalloutLeader } from '@/core/annotations/callout-geometry';
 import { restoreNativeCalloutDecoration } from '@/core/annotations/nativeInteropFidelity';
@@ -3125,6 +3126,7 @@ function addSubtypeFields(
         fontSize,
         sourceDict,
         lib,
+        sourceModel,
       );
       if (da !== undefined) {
         target.DA = da;
@@ -3518,6 +3520,7 @@ function defaultAppearanceValue(
   fontSize: number,
   sourceDict: PDFDict | null,
   lib: PdfLibModule,
+  sourceModel?: PdfAnnotation,
 ): PdfLiteral | undefined {
   const sourceObject = sourceDict?.get(lib.PDFName.of('DA'));
   const sourceText = sourceDict
@@ -3541,6 +3544,10 @@ function defaultAppearanceValue(
     return sourceObject;
   }
 
+  const requestedFont = FREE_TEXT_FONTS[freeTextFace(annotation.data.fontFamily)].pdf;
+  const changedFont = sourceModel && annotation.data.fontFamily !== sourceModel.data.fontFamily
+    && freeTextFace(annotation.data.fontFamily) !== freeTextFace(sourceModel.data.fontFamily)
+    ? requestedFont : undefined;
   if (sourceObject && sourceText) {
     const parsed = parseDefaultAppearance(sourceText);
     const fontMatches =
@@ -3553,7 +3560,7 @@ function defaultAppearanceValue(
         && colorsEquivalent(parsed.textColor, desiredColor)
       );
 
-    if (fontMatches && colorMatches) {
+    if (fontMatches && colorMatches && !changedFont) {
       return sourceObject;
     }
 
@@ -3563,12 +3570,13 @@ function defaultAppearanceValue(
         fontSize,
         desiredColor,
         hasExplicitTextColor,
+        changedFont,
       ),
     );
   }
 
   return lib.PDFString.of(
-    `/Helvetica ${formatPdfNumber(fontSize)} Tf ${formatPdfColor(desiredColor)} rg`,
+    `/${requestedFont} ${formatPdfNumber(fontSize)} Tf ${formatPdfColor(desiredColor)} rg`,
   );
 }
 
@@ -3633,19 +3641,21 @@ function rewriteDefaultAppearance(
   fontSize: number,
   color: PdfColor,
   rewriteColor: boolean,
+  fontName?: string,
 ): string {
   const tokens = source.trim().split(/\s+/).filter(Boolean);
   let fontUpdated = false;
 
   for (let index = 0; index < tokens.length; index += 1) {
     if (tokens[index] === 'Tf' && index >= 1) {
+      if (fontName && index >= 2) tokens[index - 2] = `/${fontName}`;
       tokens[index - 1] = formatPdfNumber(fontSize);
       fontUpdated = true;
     }
   }
 
   if (!fontUpdated) {
-    tokens.push('/Helvetica', formatPdfNumber(fontSize), 'Tf');
+    tokens.push(`/${fontName ?? 'Helvetica'}`, formatPdfNumber(fontSize), 'Tf');
   }
 
   if (rewriteColor) {

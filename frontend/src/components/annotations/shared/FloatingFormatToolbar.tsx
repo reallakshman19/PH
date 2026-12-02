@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
 import {
+  FREE_TEXT_FONTS, freeTextFace, type FreeTextFace,
+  MIN_FREE_TEXT_FONT_SIZE, MAX_FREE_TEXT_FONT_SIZE,
+} from '@/core/annotations/freeTextTypography';
+import {
   Bold,
   Italic,
   AlignLeft,
@@ -13,6 +17,8 @@ import {
 
 export interface FloatingFormatToolbarProps {
   fontSize: number;
+  fontFamily?: string;
+  typography?: 'standard' | 'protected';
   fontWeight?: string | number;
   fontStyle?: string;
   textColor?: string;
@@ -59,6 +65,8 @@ const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 32];
 
 export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
   fontSize,
+  fontFamily,
+  typography,
   fontWeight = 'normal',
   fontStyle = 'normal',
   textColor = '#111827',
@@ -77,6 +85,18 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
   const [showSymbols, setShowSymbols] = useState(false);
   const [showColorPicker, setShowColorPicker] = useState(false);
 
+  const [customSize, setCustomSize] = useState<string | null>(null);
+  const activeSizes = FONT_SIZES.includes(fontSize) ? FONT_SIZES
+    : [...FONT_SIZES, fontSize].sort((a, b) => a - b);
+  const size = Number(customSize);
+  const validSize = customSize !== null && /^(?:\d+\.?\d{0,2}|\.\d{1,2})$/.test(customSize)
+    && size >= MIN_FREE_TEXT_FONT_SIZE && size <= MAX_FREE_TEXT_FONT_SIZE;
+  const applyCustomSize = () => {
+    if (!validSize) return;
+    onUpdateStyle({ fontSize: size });
+    setCustomSize(null);
+  };
+
   const isBold = fontWeight === 'bold' || fontWeight === 700 || fontWeight === '700';
   const isItalic = fontStyle === 'italic';
   const isTransparentBg = backgroundColor === 'transparent';
@@ -91,30 +111,84 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
       data-testid="floating-format-toolbar"
       className={`${positionClass} flex items-center gap-1 p-1 rounded-lg bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 shadow-xl text-slate-800 dark:text-slate-200 select-none pointer-events-auto`}
       style={{ transform: placement === 'bottom' ? 'none' : 'translateY(-4px)' }}
+      onDoubleClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => {
         // Prevent clicking toolbar items from stealing focus / blurring the textarea
-        e.preventDefault();
+        // Native form controls need mouse focus; ordinary toolbar buttons must
+        // keep the textarea selection for symbol insertion.
+        if (!(e.target instanceof Element && e.target.closest('select, input'))) e.preventDefault();
         e.stopPropagation();
       }}
     >
-      {/* Font Size Selector */}
-      <select
-        value={fontSize}
-        onChange={(e) => onUpdateStyle({ fontSize: Number(e.target.value) })}
-        className="h-6 px-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer focus:outline-none"
-        title="Font Size"
-      >
-        {FONT_SIZES.map((size) => (
-          <option key={size} value={size}>
-            {size}pt
-          </option>
-        ))}
-      </select>
+      {typography === 'standard' && (
+        <select
+          aria-label="Font Family"
+          title="Font Family"
+          value={freeTextFace(fontFamily)}
+          onChange={(e) => onUpdateStyle({ fontFamily: FREE_TEXT_FONTS[e.target.value as FreeTextFace].css })}
+          className="h-6 max-w-32 px-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+        >
+          {Object.entries(FREE_TEXT_FONTS).map(([key, font]) => (
+            <option key={key} value={key}>{font.label}</option>
+          ))}
+        </select>
+      )}
+      {typography === 'protected' ? (
+        <span className="px-1 whitespace-nowrap text-xs" title="Imported PDF artwork: original typography is preserved">
+          {fontSize} pt · original
+        </span>
+      ) : (
+        <div className="relative">
+          <select
+            value={fontSize}
+            onChange={(e) => {
+              if (e.target.value === 'custom') setCustomSize(String(fontSize));
+              else {
+                setCustomSize(null);
+                onUpdateStyle({ fontSize: Number(e.target.value) });
+              }
+            }}
+            className="h-6 px-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+            aria-label="Font Size"
+            title="Font Size"
+          >
+            {activeSizes.map((preset) => (
+              <option key={preset} value={preset}>{preset}pt</option>
+            ))}
+            {typography === 'standard' && <option value="custom">Custom…</option>}
+          </select>
+          {customSize !== null && (
+            <div className="absolute top-8 left-0 z-50 flex items-center gap-2 rounded border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+              <input
+                autoFocus
+                aria-label="Custom font size in points"
+                aria-invalid={!validSize}
+                title="6–144 pt (up to two decimal places)"
+                inputMode="decimal"
+                value={customSize}
+                onChange={(e) => setCustomSize(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    applyCustomSize();
+                  }
+                }}
+                className="w-16 rounded border px-1 text-xs dark:bg-slate-800"
+              />
+              <button type="button" disabled={!validSize} onClick={applyCustomSize}
+                className="rounded bg-blue-600 px-2 py-1 text-xs text-white disabled:opacity-40">
+                Apply
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Bold Toggle */}
       <button
         type="button"
         title="Bold"
+        disabled={typography === 'protected' || undefined}
         onClick={() => onUpdateStyle({ fontWeight: isBold ? 'normal' : 'bold' })}
         className={`w-6 h-6 flex items-center justify-center rounded transition-colors ${
           isBold
@@ -129,6 +203,7 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
       <button
         type="button"
         title="Italic"
+        disabled={typography === 'protected' || undefined}
         onClick={() => onUpdateStyle({ fontStyle: isItalic ? 'normal' : 'italic' })}
         className={`w-6 h-6 flex items-center justify-center rounded transition-colors ${
           isItalic

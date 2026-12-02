@@ -17,6 +17,7 @@ export interface InlineTextEditorProps {
   scale: number;
   rotation?: number;
   allowToolbar?: boolean;
+  typography?: 'standard' | 'protected';
   onCommit: (text: string, stylePatch?: Record<string, unknown>) => void;
   onCancel: () => void;
   onChangeStyle?: (stylePatch: Record<string, unknown>) => void;
@@ -31,6 +32,7 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   scale,
   rotation = 0,
   allowToolbar = true,
+  typography,
   onCommit,
   onCancel,
   onChangeStyle,
@@ -55,6 +57,8 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
 
   // Merged live typography
   const liveFontSize = (typeof stylePatch.fontSize === 'number' ? stylePatch.fontSize : style.fontSize) || 12;
+  const liveFontFamily = (stylePatch.fontFamily as string | undefined)
+    ?? style.fontFamily ?? 'Helvetica, Arial, sans-serif';
   const liveFontWeight = stylePatch.fontWeight !== undefined ? (stylePatch.fontWeight as string | number) : (style.fontWeight ?? 'normal');
   const liveFontStyle = stylePatch.fontStyle !== undefined ? (stylePatch.fontStyle as string) : (style.fontStyle ?? 'normal');
   const liveColor = (stylePatch.textColor as string) || (stylePatch.color as string) || style.color || '#111827';
@@ -73,7 +77,7 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
       setMeasuredHeight(Math.max(bounds.height, scrollH + 8, minTextH));
       setMeasuredWidth(Math.max(bounds.width, Math.min(scrollW + 16, Math.max(bounds.width, 420))));
     }
-  }, [text, liveFontSize, bounds.width, bounds.height, scale]);
+  }, [text, liveFontSize, liveFontFamily, liveFontWeight, liveFontStyle, bounds.width, bounds.height, scale]);
 
   // Initial caret focus to end of text
   useEffect(() => {
@@ -88,6 +92,7 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   const handleUpdateStyle = (patch: Record<string, unknown>) => {
     setStylePatch((prev) => ({ ...prev, ...patch }));
     onChangeStyle?.(patch);
+    if ('fontFamily' in patch || 'fontSize' in patch) textareaRef.current?.focus();
   };
 
   const handleInsertSymbol = (symbol: string) => {
@@ -130,7 +135,7 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
     }
   };
 
-  const handleBlur = (e: React.FocusEvent<HTMLTextAreaElement>) => {
+  const handleBlur = (e: React.FocusEvent<HTMLDivElement>) => {
     // If focus moved to floating toolbar or its popovers, do not commit yet
     if (containerRef.current && containerRef.current.contains(e.relatedTarget as Node)) {
       return;
@@ -143,6 +148,13 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   return (
     <div
       ref={containerRef}
+      onBlur={handleBlur}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && e.target !== textareaRef.current) {
+          e.preventDefault();
+          onCancel();
+        }
+      }}
       data-testid="inline-text-editor-container"
       className="absolute top-0 left-0 z-40"
       style={{
@@ -164,7 +176,7 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
           left: 0,
           width: bounds.width,
           fontSize: liveFontSize * scale,
-          fontFamily: style.fontFamily ?? 'Helvetica, Arial, sans-serif',
+          fontFamily: liveFontFamily,
           fontWeight: liveFontWeight,
           fontStyle: liveFontStyle,
           lineHeight: 1.15,
@@ -190,6 +202,8 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
       {allowToolbar && (
         <FloatingFormatToolbar
           fontSize={liveFontSize}
+          fontFamily={liveFontFamily}
+          typography={typography}
           fontWeight={liveFontWeight}
           fontStyle={liveFontStyle}
           textColor={liveColor}
@@ -221,7 +235,6 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
           isComposingRef.current = false;
         }}
         onKeyDown={handleKeyDown}
-        onBlur={handleBlur}
         style={{
           width: '100%',
           height: measuredHeight,
@@ -239,7 +252,7 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
           margin: 0,
           lineHeight: 1.25,
           fontSize: liveFontSize * scale,
-          fontFamily: style.fontFamily ?? 'Helvetica, Arial, sans-serif',
+          fontFamily: liveFontFamily,
           fontWeight: liveFontWeight,
           fontStyle: liveFontStyle,
           textAlign: liveTextAlign,

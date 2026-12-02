@@ -125,6 +125,48 @@ describe('InlineTextEditor', () => {
     expect(onCommit).toHaveBeenCalledWith('Pipe Ø', expect.objectContaining({ fontWeight: 'bold' }));
   });
 
+  it('previews portable families and applies a valid custom size on commit', () => {
+    const onCommit = vi.fn();
+    render(
+      <InlineTextEditor defaultValue="A callout" style={{ fontSize: 13.5 }}
+        bounds={{ width: 200, height: 60 }} scale={1} typography="standard"
+        onCommit={onCommit} onCancel={vi.fn()} />,
+    );
+    expect(screen.getByLabelText('Font Size')).toHaveValue('13.5');
+    fireEvent.change(screen.getByLabelText('Font Family'), { target: { value: 'mono' } });
+    const editor = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(editor.style.fontFamily).toContain('Courier New');
+    fireEvent.change(screen.getByLabelText('Font Size'), { target: { value: 'custom' } });
+    const size = screen.getByLabelText('Custom font size in points');
+    fireEvent.change(size, { target: { value: '145' } });
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    fireEvent.change(size, { target: { value: '17.25' } });
+    fireEvent.keyDown(size, { key: 'Enter' });
+    expect(editor.style.fontSize).toBe('17.25px');
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTitle('Commit (Enter)'));
+    expect(onCommit).toHaveBeenCalledWith('A callout', {
+      fontFamily: 'Courier New, Courier, monospace', fontSize: 17.25,
+    });
+  });
+
+  it('preserves imported typography without disabling the text editor', () => {
+    const onCommit = vi.fn();
+    render(
+      <InlineTextEditor defaultValue="Original" style={{ fontSize: 14 }}
+        bounds={{ width: 200, height: 60 }} scale={1} typography="protected"
+        onCommit={onCommit} onCancel={vi.fn()} />,
+    );
+    expect(screen.queryByLabelText('Font Family')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Font Size')).not.toBeInTheDocument();
+    expect(screen.getByText('14 pt · original')).toBeVisible();
+    expect(screen.getByTitle('Bold')).toBeDisabled();
+    const editor = screen.getByRole('textbox');
+    fireEvent.change(editor, { target: { value: 'Edited' } });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(onCommit).toHaveBeenCalledWith('Edited');
+  });
+
   it('normalizes carriage returns (\\r) from native PDF callouts and avoids scrollbars', () => {
     const onCommit = vi.fn();
     const onCancel = vi.fn();

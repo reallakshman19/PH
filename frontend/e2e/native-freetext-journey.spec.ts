@@ -51,6 +51,8 @@ test('an imported styled callout remains native and styled after edit, save, and
   await callout.getByText('Original Body').dblclick();
   const editor = callout.locator('textarea');
   await expect(editor).toBeVisible();
+  await expect(callout.getByText('12 pt · original')).toBeVisible();
+  await expect(callout.getByRole('combobox', { name: 'Font Family' })).toHaveCount(0);
   await editor.fill('Original Better');
   await editor.press('Control+Enter');
   await expect(editor).toHaveCount(0);
@@ -190,4 +192,47 @@ test('blocked or cancelled Save does not claim success; an explicit copy retains
     await reopened.locator('[data-annotation-type="callout"]').getByText('Original Better').dblclick();
     await expect(reopened.locator('[data-annotation-type="callout"] textarea')).toHaveValue('Original Better');
   } finally { await fresh.close(); }
+});
+
+test('sets a family and fractional size on an app callout and keeps them through Save and reopen', async ({ page, browser }) => {
+  const input = await PDFDocument.create();
+  input.addPage([612, 792]);
+  await open(page, await input.save());
+  await page.getByRole('tab', { name: 'Annotate', exact: true }).click();
+  await page.getByRole('button', { name: 'Callout', exact: true }).click();
+  await page.getByTestId('annotation-creation-hit-target').click({ position: { x: 200, y: 160 } });
+  const callout = page.locator('[data-annotation-type="callout"]').first();
+  await callout.getByText('New callout', { exact: true }).dblclick();
+  const editor = callout.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Pipe 25');
+  await callout.getByRole('combobox', { name: 'Font Family' }).selectOption('mono');
+  await callout.getByRole('combobox', { name: 'Font Size' }).selectOption('custom');
+  const custom = callout.getByRole('textbox', { name: 'Custom font size in points' });
+  await custom.click();
+  await custom.fill('17.25');
+  await custom.press('Enter');
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveCSS('font-family', /Courier New/);
+  await callout.getByTitle('Commit (Enter)').click();
+  await expect(editor).toHaveCount(0);
+
+  const bytes = await save(page);
+  const pdf = await PDFDocument.load(bytes);
+  const root = pdf.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+  expect(root.lookup(PDFName.of('DA'), PDFString).decodeText()).toContain('/Courier 17.25 Tf');
+  const context = await browser.newContext();
+  try {
+    const reopened = await context.newPage();
+    await open(reopened, bytes);
+    const restored = reopened.locator('[data-annotation-type="callout"]').first();
+    await restored.getByText('Pipe 25', { exact: true }).dblclick();
+    await expect(restored.getByRole('combobox', { name: 'Font Family' })).toHaveValue('mono');
+    await expect(restored.getByRole('combobox', { name: 'Font Size' })).toHaveValue('17.25');
+    await restored.getByRole('combobox', { name: 'Font Family' }).selectOption('serif');
+    await restored.getByTitle('Commit (Enter)').click();
+    const second = await PDFDocument.load(await save(reopened));
+    const edited = second.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+    expect(edited.lookup(PDFName.of('DA'), PDFString).decodeText()).toContain('/Times-Roman 17.25 Tf');
+  } finally { await context.close(); }
 });
