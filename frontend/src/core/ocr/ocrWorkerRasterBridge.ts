@@ -26,6 +26,7 @@ export interface RasterizeForOcrWithOptionalWorkerInput {
   mimeType?: PdfRasterImageMimeType;
   quality?: number;
   preprocessing?: OcrPreprocessingOptions;
+  forceOcr?: boolean;
   useWorker?: boolean;
   signal?: AbortSignal;
   workerClient?: Pick<OcrRasterWorkerClient, 'rasterizePages' | 'dispose'>;
@@ -69,6 +70,7 @@ export async function rasterizeForOcrWithOptionalWorker(
           mimeType: input.mimeType ?? 'image/png',
           quality: input.quality,
           preprocessing: input.preprocessing,
+          ...(input.forceOcr ? { forceOcr: true } : {}),
         },
         {
           signal: input.signal,
@@ -91,6 +93,7 @@ export async function rasterizeForOcrWithOptionalWorker(
     mimeType: input.mimeType ?? 'image/png',
     quality: input.quality,
     preprocessing: input.preprocessing,
+    forceOcr: input.forceOcr,
     signal: input.signal,
   });
 

@@ -333,6 +333,7 @@ export function convertTextContentToOcrPageResult(input: {
       width: number;
       height: number;
       displayX: number;
+      direction: readonly [number, number, number, number];
     }>;
   }> = [];
 
@@ -344,16 +345,21 @@ export function convertTextContentToOcrPageResult(input: {
     const x = Array.isArray(item.transform) && Number.isFinite(item.transform[4]) ? item.transform[4] : 0;
     const y = Array.isArray(item.transform) && Number.isFinite(item.transform[5]) ? item.transform[5] : 0;
     const width = Number.isFinite(item.width) && (item.width ?? 0) > 0 ? item.width! : Math.max(10, str.length * 7);
-    const height = Array.isArray(item.transform) && Number.isFinite(item.transform[0]) && item.transform[0] > 0
-      ? Math.abs(item.transform[0])
+    const [a = 1, b = 0, c = 0, d = 1] = item.transform ?? [];
+    const xLength = Math.hypot(a, b);
+    const yLength = Math.hypot(c, d);
+    const direction = Number.isFinite(xLength * yLength) && xLength > 0 && yLength > 0
+      ? [a / xLength, b / xLength, c / yLength, d / yLength] as const
+      : [1, 0, 0, 1] as const;
+    const height = Array.isArray(item.transform) && Number.isFinite(yLength) && yLength > 0
+      ? yLength
       : (Number.isFinite(item.height) && (item.height ?? 0) > 0 ? item.height! : 12);
-
     const { dx, dy } = projectPoint(x, y);
     const existingGroup = lineGroups.find((g) => Math.abs(g.displayY - dy) <= 4);
     if (existingGroup) {
-      existingGroup.items.push({ str, x, y, width, height, displayX: dx });
+      existingGroup.items.push({ str, x, y, width, height, displayX: dx, direction });
     } else {
-      lineGroups.push({ displayY: dy, items: [{ str, x, y, width, height, displayX: dx }] });
+      lineGroups.push({ displayY: dy, items: [{ str, x, y, width, height, displayX: dx, direction }] });
     }
   }
 
@@ -374,17 +380,25 @@ export function convertTextContentToOcrPageResult(input: {
 
       for (let p = 0; p < parts.length; p++) {
         const wordText = parts[p];
+        const [ux, uy, vx, vy] = item.direction;
+        const startX = item.x + ux * p * partWidth;
+        const startY = item.y + uy * p * partWidth;
+        const endX = startX + ux * Math.max(2, partWidth);
+        const endY = startY + uy * Math.max(2, partWidth);
+        const xs = [startX, endX, startX + vx * item.height, endX + vx * item.height];
+        const ys = [startY, endY, startY + vy * item.height, endY + vy * item.height];
         const wordBbox: PdfRect = {
-          x: item.x + p * partWidth,
-          y: item.y,
-          width: Math.max(2, partWidth),
-          height: item.height,
+          x: Math.min(...xs),
+          y: Math.min(...ys),
+          width: Math.max(...xs) - Math.min(...xs),
+          height: Math.max(...ys) - Math.min(...ys),
         };
         const wordId = `native-word-${input.pageIndex}-${++wordIdx}`;
         const word: OcrWord = {
           id: wordId,
           pageIndex: input.pageIndex,
           text: wordText,
+          source: 'native-pdf',
           normalizedText: normalizeOcrText(wordText),
           confidence: 1.0,
           bbox: wordBbox,
@@ -407,6 +421,7 @@ export function convertTextContentToOcrPageResult(input: {
         id: lineId,
         pageIndex: input.pageIndex,
         text: lineWords.map((w) => w.text).join(' '),
+        source: 'native-pdf',
         confidence: 1.0,
         bbox: { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
         wordIds: lineWordIds,

@@ -54,6 +54,7 @@ export interface OcrRasterizePagesPayload {
   mimeType: PdfRasterImageMimeType;
   quality?: number;
   preprocessing?: OcrPreprocessingOptions;
+  forceOcr?: boolean;
 }
 
 export interface OcrRasterizeRegionPayload {

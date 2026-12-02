@@ -4,6 +4,7 @@ import type {
   OcrPageResult,
   OcrDiagnostic,
 } from './types';
+import { mergeMixedOcrPage } from './ocrMixedPageResult';
 import { cloneOcrAffineTransform } from './ocrViewportGeometry';
 import type {
   OcrEngine,
@@ -78,6 +79,7 @@ export class OcrJobCancelledError extends Error {
 export async function runOcrJob(
   input: RunOcrJobInput,
 ): Promise<OcrJobRunnerResult> {
+  const forceOcr = input.forceOcr || input.requestedProfileId === 'force-ocr';
   const isTest = typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
   const defaultEngine = isTest ? 'mock' : 'tesseract-js';
   const registry = input.registry ?? defaultOcrEngineRegistry;
@@ -92,7 +94,7 @@ export async function runOcrJob(
       height: page.height,
       embeddedTextLength: page.embeddedTextLength,
       nativeTextOnly: page.nativePageResult?.pageType === 'bornDigital',
-      imageCount: page.imageCount,
+      imageCount: page.nativePageResult?.pageType === 'mixed' ? Math.max(1, page.imageCount ?? 0) : page.imageCount,
       vectorObjectCount: page.vectorObjectCount,
       detectedGridLikeRegions: page.detectedGridLikeRegions,
       detectedFormFields: page.detectedFormFields,
@@ -100,7 +102,7 @@ export async function runOcrJob(
       detectedTitleBlockLikeRegions: page.detectedTitleBlockLikeRegions,
     })),
     requestedProfileId: input.requestedProfileId,
-    forceOcr: input.forceOcr,
+    forceOcr,
     selectedPageIndexes: input.selectedPageIndexes,
   });
 
@@ -255,15 +257,16 @@ export async function runOcrJob(
     const profile = decision?.profile ?? getOcrProfile(input.requestedProfileId ?? 'clean-scan');
 
     try {
+      const mixed = !forceOcr && page.nativePageResult?.pageType === 'mixed' ? page.nativePageResult : undefined;
       const pageResult =
-        page.isBlank && !input.forceOcr
+        page.isBlank && !forceOcr
           ? createKnownBlankPageResult({
               pageIndex,
               width: page.width,
               height: page.height,
               viewportTransform: page.viewportTransform,
             })
-          : page.nativePageResult && !input.forceOcr
+          : page.nativePageResult && !mixed && !forceOcr
             ? createSkippedPageResult({
                 pageIndex,
                 width: page.width,
@@ -284,7 +287,7 @@ export async function runOcrJob(
               });
       throwIfCancelled(input.signal);
 
-      completedPages.push(pageResult);
+      completedPages.push(mixed ? mergeMixedOcrPage(mixed, pageResult) : pageResult);
 
       job = updateOcrJobProgress(job, {
         status: 'running',
@@ -317,8 +320,7 @@ export async function runOcrJob(
           : 'Unknown OCR page recognition failure.',
       });
 
-      completedPages.push(
-        createFailedPageResult({
+      const failedPage = createFailedPageResult({
           pageIndex,
           width: page.width,
           height: page.height,
@@ -326,8 +328,10 @@ export async function runOcrJob(
           message: error instanceof Error
             ? error.message
             : 'Unknown OCR page recognition failure.',
-        }),
-      );
+      });
+      completedPages.push(!forceOcr && page.nativePageResult?.pageType === 'mixed'
+        ? mergeMixedOcrPage(page.nativePageResult, failedPage)
+        : failedPage);
 
       job = updateOcrJobProgress(job, {
         status: 'partial',

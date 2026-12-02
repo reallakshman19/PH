@@ -171,6 +171,7 @@ async function handleRasterizePagesRequest(input: {
       mimeType: request.payload.mimeType,
       quality: request.payload.quality,
       preprocessing: request.payload.preprocessing,
+      forceOcr: request.payload.forceOcr,
       signal: controller.signal,
     });
 
