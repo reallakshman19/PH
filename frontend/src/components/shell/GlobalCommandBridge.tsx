@@ -1,4 +1,5 @@
 import React from 'react';
+import { pdfSaveWriteAccessMessage, requestPdfSaveWriteAccess } from '@/adapters/file/pdfSavePermission';
 import {
   openPdfFromPicker,
   performEditablePdfSave,
@@ -76,7 +77,7 @@ export const GlobalCommandBridge: React.FC = () => {
       void openPdfFromPicker(addToast);
     };
 
-    const onSave = () => {
+    const onSave = async () => {
       const writer = useWriterV2Store.getState();
       if (writer.documentMeta?.mode === 'blankDocument') {
         void (async () => {
@@ -114,24 +115,28 @@ export const GlobalCommandBridge: React.FC = () => {
       }
 
       const sequence = ++savePreflightSequence.current;
-      void inspectPdfSignatureRisk(workingBytes).then((risk) => {
-        if (sequence !== savePreflightSequence.current || !isDocumentMutationOwnerCurrent(owner)) return;
-        if (risk.status === 'SIGNED' || risk.status === 'UNKNOWN') {
-          if (risk.status === 'UNKNOWN') {
-            warn('session', 'Unable to determine PDF signature state before Save', {
-              reason: risk.reason,
-              fileName: owner.session.fileName,
-            });
-          }
-          setSignatureWarning({
-            status: risk.status,
-            signatureCount: risk.signatureCount,
-            owner,
-          });
+      const isCurrent = () => sequence === savePreflightSequence.current && isDocumentMutationOwnerCurrent(owner);
+      if (owner.session.saveHandle) {
+        const access = await requestPdfSaveWriteAccess(owner.session.saveHandle);
+        if (!isCurrent()) return;
+        if (access !== 'ready') {
+          addToast({ type: 'info', title: 'Save Not Completed', message: pdfSaveWriteAccessMessage(access) });
           return;
         }
-        void performEditablePdfSave(owner, addToast);
-      });
+      }
+      const risk = await inspectPdfSignatureRisk(workingBytes);
+      if (!isCurrent()) return;
+      if (risk.status === 'SIGNED' || risk.status === 'UNKNOWN') {
+        if (risk.status === 'UNKNOWN') {
+          warn('session', 'Unable to determine PDF signature state before Save', {
+            reason: risk.reason,
+            fileName: owner.session.fileName,
+          });
+        }
+        setSignatureWarning({ status: risk.status, signatureCount: risk.signatureCount, owner });
+        return;
+      }
+      await performEditablePdfSave(owner, addToast);
     };
 
     const onTool = (event: Event) => {

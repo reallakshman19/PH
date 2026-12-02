@@ -1,5 +1,6 @@
 import { v4 as uuid } from 'uuid';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { pdfSaveWriteAccessMessage, requestPdfSaveWriteAccess } from '@/adapters/file/pdfSavePermission';
 import { admitAndOpenPdfFile, firstAdmissionErrorMessage } from '@/core/admission/openPdf';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { useCalloutStore } from '@/core/callout/store';
@@ -76,7 +77,14 @@ export async function saveBeforeBlankReplacement(replacement: BlankReplacement):
     const { workingBytes, fileName, saveHandle } = document.session;
     if (!workingBytes || !fileName) throw new Error('There is no PDF ready to save.');
     // Acquire a target while the click still has transient browser activation.
-    const newTarget = saveHandle ? undefined : await FileAdapter.pickSaveTarget(fileName, 'pdf');
+    let newTarget: FileSystemFileHandle | undefined;
+    if (saveHandle) {
+      const access = await requestPdfSaveWriteAccess(saveHandle);
+      assertReplacementCurrent(replacement);
+      if (access !== 'ready') throw new Error(pdfSaveWriteAccessMessage(access));
+    } else {
+      newTarget = await FileAdapter.pickSaveTarget(fileName, 'pdf');
+    }
     assertReplacementCurrent(replacement);
     if ((await inspectPdfSignatureRisk(workingBytes)).status !== 'UNSIGNED') {
       throw new Error('Use the current PDF’s Save action to review its signature warning before replacing it.');

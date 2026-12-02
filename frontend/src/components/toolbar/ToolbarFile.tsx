@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/Button';
 import { FolderOpen, Save, Download, FileOutput, ShieldCheck, Printer, FilePlus2 } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { pdfSaveWriteAccessMessage, requestPdfSaveWriteAccess } from '@/adapters/file/pdfSavePermission';
 import {
   admitAndOpenPdfFile,
   firstAdmissionErrorMessage,
@@ -128,8 +129,17 @@ export const ToolbarFile: React.FC = () => {
       return;
     }
     const sequence = ++savePreflightSequence.current;
+    const isCurrent = () => sequence === savePreflightSequence.current && isDocumentMutationOwnerCurrent(owner);
+    if (delivery === 'save' && owner.session.saveHandle) {
+      const access = await requestPdfSaveWriteAccess(owner.session.saveHandle);
+      if (!isCurrent()) return;
+      if (access !== 'ready') {
+        addToast({ type: 'info', title: 'Save Not Completed', message: pdfSaveWriteAccessMessage(access) });
+        return;
+      }
+    }
     const risk = await inspectPdfSignatureRisk(currentWorkingBytes);
-    if (sequence !== savePreflightSequence.current || !isDocumentMutationOwnerCurrent(owner)) return;
+    if (!isCurrent()) return;
     if (risk.status === 'SIGNED' || risk.status === 'UNKNOWN') {
       if (risk.status === 'UNKNOWN') {
         warn('session', 'Unable to determine PDF signature state before Save', {

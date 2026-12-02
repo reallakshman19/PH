@@ -191,6 +191,12 @@ export async function performEditablePdfSave(
       if (!session.workingBytes || !session.documentKey || !session.fileName) {
         throw new Error('No working PDF is loaded');
       }
+      const assertSaveTargetCurrent = () => {
+        if (delivery === 'save' && !confirmedTarget && useSessionStore.getState().saveHandle !== owner.session.saveHandle) {
+          throw new Error('Cannot safely save: the destination changed while Save was pending. Click Save again.');
+        }
+      };
+      assertSaveTargetCurrent();
       const writerState = useWriterV2Store.getState();
       const writer = writerState.elements.length || writerState.assetRecords.length ? captureWriterOutputSnapshot('verified-save') : null;
       if (writer && (writer.blank || writer.fingerprint !== session.documentKey)) {
@@ -270,10 +276,14 @@ export async function performEditablePdfSave(
         try {
           const savedFingerprint = await FileAdapter.hashBytes(bytes);
           assertSnapshotCurrent();
+          assertSaveTargetCurrent();
           if (session.saveHandle && (!confirmedTarget || confirmedTarget === session.saveHandle)) {
             nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, session.saveHandle, {
               expectedFingerprint: session.saveFileFingerprint,
-              assertSnapshotCurrent,
+              assertSnapshotCurrent: () => {
+                assertSnapshotCurrent();
+                assertSaveTargetCurrent();
+              },
             });
           } else {
             nextHandle = await FileAdapter.savePdfBytes(bytes, session.fileName, confirmedTarget ?? null);

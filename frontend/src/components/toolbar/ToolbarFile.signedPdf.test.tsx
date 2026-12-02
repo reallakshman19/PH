@@ -379,6 +379,66 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
   });
 
+  it('requests write access during the Save click, then saves through the guarded opened handle', async () => {
+    let grant!: (value: PermissionState) => void;
+    const requestPermission = vi.fn(() => new Promise<PermissionState>(resolve => { grant = resolve; }));
+    const handle = { requestPermission } as unknown as FileSystemFileHandle;
+    mocks.session.saveHandle = handle;
+    mocks.session.saveFileFingerprint = 'sha256:opened';
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    mocks.savePdfBytes.mockResolvedValue(handle);
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(requestPermission).toHaveBeenCalledExactlyOnceWith({ mode: 'readwrite' });
+    expect(mocks.inspectPdfSignatureRisk).not.toHaveBeenCalled();
+    expect(mocks.composeEditablePdf).not.toHaveBeenCalled();
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+    await act(async () => grant('granted'));
+    await waitFor(() => expect(mocks.completeSaveOperation).toHaveBeenCalledWith('Saved signed.pdf'));
+    expect(mocks.savePdfBytes).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), 'signed.pdf', handle, {
+      expectedFingerprint: 'sha256:opened', assertSnapshotCurrent: expect.any(Function),
+    });
+  });
+
+  it.each(['denied', 'prompt', 'AbortError', 'SecurityError'] as const)('keeps edits without writing or downloading when write access returns %s', async (outcome) => {
+    const requestPermission = vi.fn();
+    if (outcome === 'denied' || outcome === 'prompt') requestPermission.mockResolvedValue(outcome);
+    else requestPermission.mockRejectedValue(new DOMException('No write access', outcome));
+    mocks.session.saveHandle = { requestPermission } as unknown as FileSystemFileHandle;
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Save Not Completed', message: expect.stringContaining('Your edits are still open.'),
+    })));
+    expect(mocks.composeEditablePdf).not.toHaveBeenCalled();
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+    expect(mocks.setSessionState).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Download editable copy' }));
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), 'signed-editable.pdf'));
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not transfer a permission grant to a different file handle', async () => {
+    let grant!: (value: PermissionState) => void;
+    const requestPermission = vi.fn(() => new Promise<PermissionState>(resolve => { grant = resolve; }));
+    mocks.session.saveHandle = { requestPermission } as unknown as FileSystemFileHandle;
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    mocks.session.saveHandle = {} as FileSystemFileHandle;
+    await act(async () => grant('granted'));
+
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Save Failed', message: expect.stringContaining('destination changed'),
+    })));
+    expect(mocks.composeEditablePdf).not.toHaveBeenCalled();
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+  });
+
   it('treats picker cancellation as a no-op on the file, not a download or a failed save', async () => {
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
     mocks.savePdfBytes.mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'));
