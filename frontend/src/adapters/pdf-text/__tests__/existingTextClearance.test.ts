@@ -194,6 +194,65 @@ describe('native width expansion on clipped drawings', () => {
     }
   });
 
+  it.each([
+    ['verified space', '( ) Tj', 'plain', 'native'],
+    ['space in a TJ array', '[<20> -10 ( )] TJ', 'plain', 'native'],
+    ['visible glyph', '(A) Tj', 'plain', 'unavailable'],
+    ['encoding can remap space', '( ) Tj', 'remapped', 'unavailable'],
+    ['embedded program paints space', '( ) Tj', 'spaceHasInk', 'unavailable'],
+  ] as const)('distinguishes %s from empty ink', async (_name, neighbor, fontKind, expected) => {
+    const doc = await pdfLib.PDFDocument.load(await readFixture());
+    const page = doc.getPage(1);
+    const name = pdfLib.PDFName.of;
+    const font = page.node.Resources()!.lookup(name('Font'), pdfLib.PDFDict)
+      .lookup(name('F2+0'), pdfLib.PDFDict);
+    const descriptor = font.lookup(name('FontDescriptor'), pdfLib.PDFDict);
+    descriptor.set(name('Flags'), pdfLib.PDFNumber.of(32));
+    font.set(name('Encoding'), fontKind === 'remapped'
+      ? doc.context.obj({ BaseEncoding: 'WinAnsiEncoding', Differences: [32, 'A'] })
+      : name('WinAnsiEncoding'));
+    if (fontKind === 'spaceHasInk') {
+      const original = descriptor.lookup(name('FontFile2'));
+      if (!(original instanceof pdfLib.PDFRawStream)) throw new Error('Expected an embedded TrueType fixture');
+      const bytes = Uint8Array.from(pdfLib.decodePDFRawStream(original).decode());
+      // This authored fixture has a single Macintosh format-6 cmap. Point
+      // code 32 at the visible A outline rather than removing its width.
+      const sfnt = new DataView(bytes.buffer);
+      const entry = Array.from({ length: sfnt.getUint16(4) }, (_, i) => 12 + 16 * i)
+        .find((pos) => String.fromCharCode(...bytes.subarray(pos, pos + 4)) === 'cmap');
+      expect(entry).toBeDefined();
+      const cmap = sfnt.getUint32(entry! + 8);
+      const subtable = cmap + sfnt.getUint32(cmap + 8);
+      expect(sfnt.getUint16(subtable)).toBe(6);
+      const first = sfnt.getUint16(subtable + 6);
+      const glyphs = subtable + 10;
+      const aGlyph = sfnt.getUint16(glyphs + (65 - first) * 2);
+      expect(aGlyph).toBeGreaterThan(0);
+      sfnt.setUint16(glyphs + (32 - first) * 2, aGlyph);
+      descriptor.set(name('FontFile2'), doc.context.register(doc.context.flateStream(bytes, { Length1: bytes.length })));
+    }
+    const content = readPage(doc);
+    const target = content.streams.find((stream) => new TextDecoder().decode(stream.decodedBytes).includes('(TAG.) Tj'))!;
+    const originalProgram = new TextDecoder().decode(target.decodedBytes);
+    const program = originalProgram.replace(/\(TAG\.\) Tj T\* ET/, `(TAG.) Tj T* ET
+BT /F2+0 11 Tf 1 0 0 1 86 600 Tm ${neighbor} ET`);
+    expect(program).not.toBe(originalProgram);
+    const contents = page.node.Contents() as pdfLib.PDFArray;
+    const ref = contents.get(target.streamIndex) as pdfLib.PDFRef;
+    doc.context.assign(ref, doc.context.flateStream(program));
+
+    const result = await inspectRow(doc, span, 'TAG.....');
+    expect(result.status).toBe(expected);
+    if (result.status === 'native') {
+      expect(result.nativeFit.expansionClearance).toBe('proved');
+      await applySimpleExistingTextReplacementToDocument(doc, pdfLib, {
+        currentRevisionId: revision, span, intent: result.intent, provenance: result.provenance,
+      });
+      const written = new TextDecoder().decode(readPage(doc).streams[target.streamIndex].decodedBytes);
+      expect(written).toContain(`86 600 Tm ${neighbor} ET`);
+    }
+  });
+
   it('uses the CropBox when the active PDF clip extends beyond it', async () => {
     const doc = await pdfLib.PDFDocument.load(await readFixture());
     doc.getPage(1).setCropBox(0, 0, 90, 800);

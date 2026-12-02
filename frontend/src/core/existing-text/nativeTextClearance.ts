@@ -15,6 +15,7 @@ export type FontBox = readonly [number, number, number, number];
 
 export interface NativeTextPaintResources {
   opaqueGraphicsStates: ReadonlySet<string>;
+  hasVerifiedBlankWinAnsiSpace?: (fontResourceName: string) => boolean;
   xObjects: ReadonlyMap<string, { bounds: PageRect; matrix: PdfContentTransform }>;
 }
 
@@ -353,6 +354,14 @@ function readPaint(
         if (items.every((value) => value.kind === 'number' ||
             (value.kind === 'literal-string' || value.kind === 'hex-string') && value.bytes.length === 0)) break;
         if (graphics.renderingMode >= 4 || graphics.unknownState) pendingTextClip = true;
+        // A blank glyph still advances the text matrix (the text walker
+        // handles that separately) and qualifies only in normal paint modes.
+        if (!graphics.unknownState && [0, 1, 2].includes(graphics.renderingMode) &&
+            show?.placement?.renderingMode === graphics.renderingMode &&
+            items.every((value) => value.kind === 'number' ||
+              (value.kind === 'literal-string' || value.kind === 'hex-string') &&
+              value.bytes.every((byte) => byte === 0x20)) &&
+            resources?.hasVerifiedBlankWinAnsiSpace?.(show.provenance.fontResourceName)) break;
         if (index !== targetIndex && ![3, 7].includes(graphics.renderingMode)) {
           mark(boundsForText(show, fontBoxes, graphics), index, 'Nearby text');
         }
