@@ -25,6 +25,17 @@ type Frame = { page: PDFPageProxy; doc: PDFDocumentProxy; owner: DocumentMutatio
 type Point = { x: number; y: number };
 type Draft = Omit<SourceRegion, 'rect'> & {rect: SourceRegionRect | null};
 
+function SourcePageRaster({image,pageNumber}:{image:ImageData;pageNumber:number}) {
+  const canvas=useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(()=>{
+    // Entering a review replaces this DOM canvas. Repaint on its own mount
+    // as well as when the source image changes.
+    canvas.current?.getContext('2d')?.putImageData(image,0,0);
+  },[image]);
+  return <canvas ref={canvas} width={image.width} height={image.height} className="block h-auto w-full"
+    aria-label={`Read-only PDF source page ${pageNumber}`} />;
+}
+
 export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf: PDFDocumentProxy | null; initialPage: number; sampleTour?:boolean }) {
   const [targetPage, setTargetPage] = useState(initialPage);
   const pageNumber = Math.min(targetPage, pdf?.numPages ?? targetPage);
@@ -40,7 +51,6 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
   const data = useEngineeringData();
   const stale = !!pdf && engineeringDataStale(captureDocumentMutationOwner().session.workingBytes);
   const current = frame?.doc === pdf && frame?.page.pageNumber === pageNumber && isDocumentMutationOwnerCurrent(frame.owner) ? frame : undefined;
@@ -70,10 +80,6 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
     })();
     return () => { ctl.abort(); previewRequest.current?.abort(); };
   }, [pdf, pageNumber]);
-
-  useLayoutEffect(() => {
-    if (current && !preview) canvas.current?.getContext('2d')?.putImageData(current.image, 0, 0);
-  }, [current, preview]);
 
   function navigate(n:number) {
     setTargetPage(n); setFrame(undefined); setDraft(undefined); setPreview(undefined);
@@ -247,7 +253,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
           setDraft(value=>value?{...value,rect}:value);
         }}
         onPointerCancel={()=>{capture.current=null;setDrawing(false);}}>
-        <canvas ref={canvas} width={current.image.width} height={current.image.height} className="block h-auto w-full" aria-label={`Read-only PDF source page ${pageNumber}`} />
+        <SourcePageRaster image={current.image} pageNumber={pageNumber} />
         <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${current.width} ${current.height}`} preserveAspectRatio="none">
           {rows.filter(region=>region.id!==selectedId).map(region=><rect key={region.id} {...region.rect}
             fill="#0ea5e930" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} />)}
