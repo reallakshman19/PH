@@ -57,12 +57,13 @@ export const OcrProjectRestorePanel: React.FC<OcrProjectRestorePanelProps> = ({
       onWriterInsertionQueueRestored?.(result.writerInsertionQueue);
     }
 
+    const notice = result.diagnostics.find((diagnostic) => diagnostic.code === 'OCR_RESULT_QUARANTINED')?.message;
     const errors = result.diagnostics.filter((diagnostic) => diagnostic.level === 'error');
 
     setLastMessage(
-      result.restored
+      notice ?? (result.restored
         ? `OCR restored: ${result.regions.length} region(s), ${result.corrections.length} correction(s).`
-        : errors[0]?.message ?? 'OCR restore did not run.',
+        : errors[0]?.message ?? 'OCR restore did not run.'),
     );
   };
 
