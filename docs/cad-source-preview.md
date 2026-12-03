@@ -29,6 +29,44 @@ After opening **CAD Shapes → Port Page** or **Port Region**, choose **Schemati
 2. Choose the two confirmed symbols and **Process line** or **Signal line**. For a bent route, choose **Trace bends** and click the intervening corners. Confirm the link when you have reviewed it against the reference.
 3. Review the symbols, link list, and separate process/signal groups. Only an explicitly marked junction can join links of the same kind. A visual crossing, a shared device symbol, or matching off-page labels do not establish an electrical, process, or cross-sheet connection. Off-page destinations are unresolved. Flow direction, device port semantics, mileage, dimensions, and 3D geometry are not inferred.
 
-The graph is session-only and is not stored by Save Project; ordinary CAD path edits still are. The source PDF, annotation list and Takeoff/Pipe Runs do not receive any schematic objects.
+Return to 2D and choose **Write → Save Project** to keep the confirmed schematic graph along with ordinary CAD path edits. After opening that ZIP, select the same page and open **CAD Shapes → Port Page → Schematic** again. Pending clicks and undo history are not saved. Region views show only complete links wholly within the box and report hidden objects without dropping them from the project. The source PDF, annotation list and Takeoff/Pipe Runs do not receive any schematic objects.
+
+The optional schematic manifest section stores confirmed page-space symbols and typed logical links with their waypoints, bound to the exact source PDF SHA-256. Page indices, reference bounds, symbol IDs and endpoints are validated. A view with mismatched page geometry withholds the graph; a changed PDF revision can still be saved as a project, with a warning that its earlier schematic was not included. Old ZIPs without schematic data still open.
 
 Synthetic tests exercise a visual crossing, explicit junction, shared equipment with separate signal links, unresolved off-page symbols, undo and isolation from PDF annotations. A private BUD-16 page 9 local replay marked a disposal-water link and two safeguarding signals to the same logic block; both signals remained separate and all three off-page connectors stayed unresolved. This validates the reviewed sample only, not full-page automatic conversion.
+
+A compiled Chromium round-trip on BUD-16 page 9 reopened the review in a fresh browser context: one process link, two independently grouped signal links, three unresolved off-page connectors. The original PDF inside the project ZIP matched the original input byte-for-byte.
+
+## Scaled Plan calibration
+
+Open **CAD Shapes → Port Page → Scaled Plan**. Confirm that the selected area is one scaled plan view, not a not-to-scale drawing, inset, or schematic. This confirmation is manual; no title-block or drawing-type detection is implied.
+
+Select the plan area, then capture the witness marks of two separate printed dimensions, entering the printed values in millimetres. The two directions must be at least 75° apart, both click spans at least 10 PDF points, and the two derived scale factors must agree within 2%. The preview reports both factors and the angle. Replacing either witness or redrawing the area invalidates the measurement until it is checked again. Measurements are review-only 2D page-distance previews confined to that area; the tool generates no CAD edges, elevations, centerlines, Takeoff quantities, engineering exports, or persistent calibration.
+
+Private verification on BUD-16 page 131: the **6,485 mm** horizontal dimension and **6,932 mm** vertical dimension each gave about **18.719 mm/PDF pt** from independently inspected source marks. That is about **1:53.06 equivalent in the PDF**, not the printed nominal **1:50**. A third **8,000 mm** dimension not used in the scale fit measured **8,001.2 mm** from the source marks. The Chromium click replay includes pointer placement uncertainty and was checked separately. No private drawing was added to the repository.
+
+### Review a straight centerline
+
+After a Scaled Plan region is calibrated, choose **Propose straight centerline**, then select the two opposite drawn edges. Only eligible native solid straight strokes are considered. Near-coincident same-layer strokes may represent one visible edge band; the source evidence lists the pieces retained. Ambiguous picks, incompatible layers, repeated selection of the same outline, crossings, tapers, and insufficient overlap are rejected. The proposal lies midway between the selected outlines over their common interval, clipped to the calibrated area. Review both highlighted outlines and use **Keep centerline preview** only if they are the intended boundaries.
+
+On BUD-16 page 131, the straight leg between two fittings supports an independently checked PDF-axis midpoint at approximately x = 721.70 pt, between y = 413.44 and 706.84 pt. This is a local 2D centerline candidate, not a pipe diameter, elbow, branch, or validated engineering model. The preview is not saved or exported; a changed plan/calibration invalidates it.
+
+### Review an elbow without bridging a fitting gap
+
+Within a calibrated Scaled Plan, choose **Review elbow** and pick the two curved outlines. The preview accepts a bounded native Bézier arc or a sufficiently sampled thin faceted outline; it checks radial residual, angular coverage, common center, and matching end directions. It then asks for both adjoining straight outlines on each side of the bend. A centerline is offered only for one unambiguous assignment of four native straight edges that extend outward, are within 5° of their predicted tangent, and come within 1.5 PDF points of the corresponding arc ends. This is a review threshold, not an engineering tolerance.
+
+The upper elbow on BUD-16 page 131 is drawn as two faceted bands. The fitted centers differ by approximately 0.28 PDF pt and the directions are consistent, but the four visible tangent gaps across the drawn flange details are about 18.84–21.12 PDF pt. The Chromium review keeps this elbow unresolved and does not draw a centerline or invent joining pieces. A synthetic continuous elbow passes; another with aligned gaps is refused. These previews do not infer a fitting radius for engineering use, and are not written to the PDF, the project, or exports.
+
+### Review edge-on flange faces
+
+If an elbow has aligned but separated walls, open **Review drawn flanges** and check the blue or violet end marker. The bounded review accepts only a unique pair of drawn edge-on rims: two opposed mating faces from distinct native paths, closed end caps and back rims, and two actual shoulder strokes on each side reaching the corresponding curved or straight wall terminals. Parallel leaders, a single transverse line, a blank gap, and multiple plausible pairs do not suffice. Near-coincident faceting for a single source rim is grouped; distinct source paths are not merged.
+
+Select the highlighted blue elbow-side face and then the orange straight-side face to confirm that one connector. Zoom in if the strokes are too close to select reliably. The preview exposes the source IDs and page-space separation between the two drawn faces. This evidence is local to the current review/calibration. It creates no centerline across the gap, route, fitting dimension, elevation, annotation, or file write. Curved/projected, incomplete, and unsupported faces remain unresolved.
+
+Private BUD-16 page 131 replay: the west edge-on pair was confirmed with two browser clicks at 2× zoom. Independent source-vector inspection puts the mating faces at x = 664.64 and 662.00 PDF pt (2.64 pt apart); the preview agreed. The projected faces at the other end did not qualify and the elbow centerline remained disabled. This verifies one drawing detail, not a general flange detector.
+
+### Inspect projected outlines without confirming a connector
+
+If the edge-on check is unresolved, select **Check projected outlines** for that end. It highlights local native cubic traces and lists the source paths and their offsets at common transverse stations. Narrow neck curves, nearly flat strokes, closed/folded traces, and curves outside the calibrated region are not accepted as rim evidence. A repeated stroke is not a second face. Separate native paths stay separate even when their silhouettes are very close. The analysis does not identify which surfaces mate or attach to the pipe. Even one consistent pair is evidence only, not permission to draw a connector, centerline, or 3D part.
+
+On the south end of the page 131 elbow, three source traces yield two consistent projected pairings. Independent sampling of the original cubic commands also finds two plausible offsets, about 5.6 and 6.4 PDF points. The app lists both alternatives and withholds the connector. These are projected spacings on the page, not physical flange dimensions. The west edge-on connector still passes.
