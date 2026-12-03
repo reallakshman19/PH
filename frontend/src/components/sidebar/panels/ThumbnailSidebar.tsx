@@ -433,8 +433,10 @@ const ThumbnailSidebar: React.FC = () => {
   }, [viewState.currentPage, filteredThumbs]);
 
   React.useEffect(() => {
-    // Synchronize selectedPages with viewState.currentPage when scrolling or clicking inside the main viewer
-    if (viewState.currentPage && !selectedPages.includes(viewState.currentPage)) {
+    // Single-page actions follow the viewer. A deliberately selected block
+    // belongs to the sidebar; layout/scroll updates must not replace it.
+    if (viewState.currentPage && selectedPages.length <= 1
+        && selectedPages[0] !== viewState.currentPage) {
       setSelectedPages([viewState.currentPage]);
     }
   }, [viewState.currentPage, selectedPages, setSelectedPages]);
@@ -1246,7 +1248,8 @@ const ThumbnailSidebar: React.FC = () => {
                       ? `Page ${thumb.pageNumber}, logical label ${logicalLabel}`
                       : `Page ${thumb.pageNumber}`
                   }
-                  aria-pressed={selected || active}
+                  aria-pressed={selected || (selectedPages.length <= 1 && active)}
+                  aria-current={active ? 'page' : undefined}
                   // Virtua temporarily disables hit testing on its scroll
                   // contents. Keep live cards drop targets while auto-scrolling.
                   style={{ pointerEvents: 'auto' }}
