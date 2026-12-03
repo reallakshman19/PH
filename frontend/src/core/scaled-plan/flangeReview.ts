@@ -4,7 +4,7 @@ import { arcPoint, MAX_TANGENT_ANGLE_DEG, MAX_TANGENT_GAP_PT, type ArcPair } fro
 import { insidePlan, type PlanSpan } from './planCalibration';
 import type { SelectedOutline } from './straightCenterline';
 
-type Frame = { origin:Point2D; axial:Point2D; normal:Point2D };
+export type FlangeFrame = { origin:Point2D; axial:Point2D; normal:Point2D };
 type Edge = { id:string; span:PlanSpan };
 type Half = { pathId:string; face:Edge; shoulderIds:readonly string[]; extents:readonly [number,number] };
 export type FlangeEnd = 'start'|'end';
@@ -20,8 +20,8 @@ const diff=(a:Point2D,b:Point2D)=>({x:a.x-b.x,y:a.y-b.y});
 const dot=(a:Point2D,b:Point2D)=>a.x*b.x+a.y*b.y;
 const distance=(a:Point2D,b:Point2D)=>Math.hypot(a.x-b.x,a.y-b.y);
 const mean=(a:Point2D,b:Point2D)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
-const project=(p:Point2D,f:Frame)=>({x:dot(diff(p,f.origin),f.axial),y:dot(diff(p,f.origin),f.normal)});
-const range=(e:Edge,f:Frame)=>(e.span.map(p=>project(p,f)) as [Point2D,Point2D]).sort((a,b)=>a.y-b.y);
+const project=(p:Point2D,f:FlangeFrame)=>({x:dot(diff(p,f.origin),f.axial),y:dot(diff(p,f.origin),f.normal)});
+const range=(e:Edge,f:FlangeFrame)=>(e.span.map(p=>project(p,f)) as [Point2D,Point2D]).sort((a,b)=>a.y-b.y);
 const numberRange=(a:number,b:number)=>[Math.min(a,b),Math.max(a,b)] as const;
 const pageAngle=(s:PlanSpan,u:Point2D)=>Math.acos(Math.min(1,Math.abs(dot(diff(s[1],s[0]),u))/distance(...s)))*180/Math.PI;
 
@@ -54,7 +54,7 @@ function covered(intervals:(readonly[number,number])[],lo:number,hi:number):bool
   return cursor>=hi-ON_RIM;
 }
 
-function halfCandidates(path:SourceScenePath,lines:Edge[],f:Frame,walls:readonly [Point2D,Point2D],direction:1|-1,bore:number):Half[]{
+function halfCandidates(path:SourceScenePath,lines:Edge[],f:FlangeFrame,walls:readonly [Point2D,Point2D],direction:1|-1,bore:number):Half[]{
   const wall=walls.map(p=>project(p,f)).sort((a,b)=>a.y-b.y);
   const projected=lines.map(e=>({e,s:range(e,f)}));
   const candidates:Half[]=[];
@@ -98,12 +98,12 @@ function halfCandidates(path:SourceScenePath,lines:Edge[],f:Frame,walls:readonly
   return candidates;
 }
 
-export function assessFlangeEnd(paths:readonly SourceScenePath[],pair:ArcPair,edges:readonly SelectedOutline[],box:SceneRect,end:FlangeEnd):FlangeAssessment {
-  const fail=(reason:string)=>({witness:null,reason});
+export function reviewFlangePocket(pair:ArcPair,edges:readonly SelectedOutline[],box:SceneRect,end:FlangeEnd) {
+  const fail=(reason:string)=>({pocket:null,reason} as const);
   if(edges.length!==4)return fail('Select four adjoining pipe outlines first.');
   const sign=end==='start'?1:-1,theta=pair[end];
   const axial={x:sign*Math.sin(theta),y:-sign*Math.cos(theta)};
-  const frame:Frame={origin:arcPoint(pair,theta),axial,normal:{x:-axial.y,y:axial.x}};
+  const frame:FlangeFrame={origin:arcPoint(pair,theta),axial,normal:{x:-axial.y,y:axial.x}};
   const walls=pair.outlines.map(a=>arcPoint(a,a[end])) as [Point2D,Point2D];
   const p=walls.map(x=>project(x,frame)),bore=Math.abs(p[1].y-p[0].y);
   if(!Number.isFinite(bore)||bore<8)return fail('The two wall terminals are too close to verify a connector.');
@@ -115,6 +115,14 @@ export function assessFlangeEnd(paths:readonly SourceScenePath[],pair:ArcPair,ed
   }));
   if(matches.some(x=>x.length!==1)||matches[0][0].edge===matches[1][0].edge)return fail('No unique aligned pair of straight wall terminals.');
   const terminals=matches.map(x=>x[0].pt) as [Point2D,Point2D];
+  return {pocket:{frame,walls,terminals,wallSpan:bore,matchingEdges:matches.map(m=>m[0].edge)},reason:''};
+}
+
+export function assessFlangeEnd(paths:readonly SourceScenePath[],pair:ArcPair,edges:readonly SelectedOutline[],box:SceneRect,end:FlangeEnd):FlangeAssessment {
+  const fail=(reason:string)=>({witness:null,reason});
+  const {pocket,reason}=reviewFlangePocket(pair,edges,box,end);
+  if(!pocket)return fail(reason);
+  const {frame,walls,terminals,wallSpan:bore,matchingEdges}=pocket;
   const excluded=new Set([...pair.outlines.map(x=>x.id.split('/')[0]),...edges.flatMap(x=>x.pieceIds.map(id=>id.split('/')[0]))]);
   const elbow:Half[]=[],straight:Half[]=[];
   const mid=mean(mean(...walls),mean(...terminals));
@@ -138,7 +146,7 @@ export function assessFlangeEnd(paths:readonly SourceScenePath[],pair:ArcPair,ed
       Math.abs(a.extents[1]-b.extents[1])>CONTACT)continue;
     // Duplicate faceting edges with identical endpoints are not separate evidence.
     const key=[a,b].map(h=>h.pathId+':'+h.face.span.map(q=>`${q.x.toFixed(2)},${q.y.toFixed(2)}`).sort().join(';')).join('|');
-    pairs.set(key,{end,elbow:a,straight:b,matingGap:(lo+hi)/2,touchingOutlines:matches.flatMap(m=>[...m[0].edge.pieceIds])});
+    pairs.set(key,{end,elbow:a,straight:b,matingGap:(lo+hi)/2,touchingOutlines:matchingEdges.flatMap(e=>[...e.pieceIds])});
   }
   const supported=[...pairs.values()].sort((a,b)=>a.matingGap-b.matingGap);
   const first=supported[0];

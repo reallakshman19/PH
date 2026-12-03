@@ -24,6 +24,12 @@ test('requires four tangents for an elbow and confirms only a drawn flange', asy
       move(wall,148),line(back,145),move(wall,171),line(back,174),stroke());
   };
   flange(365,361,357);flange(348,351,354);
+  // In the other view, two distinct lower arcs can each match the upper
+  // outline. A stroke match is not permission to draw a connector.
+  for(const y of [203,208,208.7]){
+    p.pushOperators(setLineWidth(.5),moveTo(386.5,400-y),
+      appendBezierCurve(396.5,400-y-12,416.5,400-y-12,426.5,400-y),stroke());
+  }
   await stubNativeFilePickers(page);await page.goto('/');
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'elbow-proofs.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())});
@@ -73,7 +79,12 @@ test('requires four tangents for an elbow and confirms only a drawn flange', asy
   const flangeReceipt=tool.getByTestId('flange-receipt');
   await tool.getByRole('button',{name:'Check flange at violet end'}).click();
   await expect(flangeReceipt).toContainText('Unresolved');
+  await tool.getByRole('button',{name:'Check projected outlines'}).click();
+  const projected=tool.getByTestId('projected-flange-evidence');
+  await expect(projected).toContainText('3 candidate outlines · 2 matching pairs. Connector unresolved.');
+  await expect(keep).toBeDisabled();
   await tool.getByRole('button',{name:'Check flange at blue end'}).click();
+  await expect(projected).toHaveCount(0);
   await expect(flangeReceipt).toContainText('blue elbow-side');
   await at(354,158); // wrong face must not count
   await expect(flangeReceipt).toContainText('blue elbow-side');

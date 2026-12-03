@@ -4,7 +4,7 @@ import type { useElbowReview } from './useElbowReview';
 export function ElbowReviewControls({review,enabled,onBegin}:{
   review:ReturnType<typeof useElbowReview>;enabled:boolean;onBegin:()=>void;
 }){
-  const d=review.draft,r=d?.receipt,f=d?.flange,w=f?.assessment.witness;
+  const d=review.draft,r=d?.receipt,f=d?.flange,w=f?.assessment.witness,p=f?.projected;
   const btn='rounded border px-2 py-1 disabled:opacity-40';
   return <div className="mt-1 space-y-1 border-t border-slate-300 pt-1 dark:border-slate-700" data-testid="elbow-review">
     <div className="flex flex-wrap gap-2">
@@ -35,6 +35,16 @@ export function ElbowReviewControls({review,enabled,onBegin}:{
         {f&&w&&f.confirmed<2&&<>Select the {f.confirmed===0?'blue elbow-side':'orange straight-side'} mating face.</>}
         {f&&w&&f.confirmed===2&&<>Confirmed 2D flange connector · mating faces {w.matingGap.toFixed(2)} PDF pt apart. Elbow centerline remains unresolved.</>}
       </div>
+      {f&&!w&&<button type="button" className={btn} onClick={review.checkProjected}>Check projected outlines</button>}
+      {p&&<div data-testid="projected-flange-evidence" className="max-h-32 overflow-auto">
+        <div role="status">{p.reason} {p.rims.length} candidate outlines · {p.pairs.length} matching pairs. Connector unresolved.</div>
+        {p.rims.length>0&&<details><summary>Projected source evidence</summary>
+          <div>{p.rims.map(r=>r.id).join(' · ')}</div>
+          <ul>{p.pairs.map(({first,second,minOffset,maxOffset})=><li key={first.id+'|'+second.id}>
+            {first.id} / {second.id}: {minOffset.toFixed(2)}–{maxOffset.toFixed(2)} PDF pt projected offset.
+          </li>)}</ul>
+        </details>}
+      </div>}
       {f&&w&&<details className="max-h-24 overflow-auto"><summary>Flange source evidence</summary>
         <div>Elbow-side face: {w.elbow.face.id}</div>
         <div>Straight-side face: {w.straight.face.id}</div>
