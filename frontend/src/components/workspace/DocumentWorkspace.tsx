@@ -1687,7 +1687,10 @@ export const DocumentWorkspace: React.FC = () => {
           </div>
           <ErrorBoundary zone="3D Canvas">
             <React.Suspense fallback={<p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Loading 3D Canvas…</p>}>
-              <Cad3DWorkspace pageNumber={viewState.currentPage} />
+              <Cad3DWorkspace pageNumber={viewState.currentPage} onOpenSaveProject={()=>{
+                useEditorStore.getState().setActiveMode('write');
+                close3D();
+              }} />
             </React.Suspense>
           </ErrorBoundary>
         </section>

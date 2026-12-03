@@ -17,7 +17,7 @@ import { Piping3DViewer } from '../inspector/Piping3DViewer';
 import { CadShapePreview } from './CadShapePreview';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
 
-export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
+export default function Cad3DWorkspace({pageNumber,onOpenSaveProject}:{pageNumber:number;onOpenSaveProject?:()=>void}) {
   const { view, setView, sourceIds, resetSource, history, goBack } = useCanvasPresentation(useShallow((state) => ({
     view: state.view, setView: state.setView, sourceIds: state.sourceIds, resetSource: state.resetSource,
     history: state.history, goBack: state.goBack,
@@ -181,7 +181,7 @@ export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
           />
         </div>
       ) : view === 'shapes' ? (
-        currentSource ? <SourceCadPreview key={currentSource.id} preview={currentSource} /> : <CadShapePreview shapes={shapes} />
+        currentSource ? <SourceCadPreview key={currentSource.id} preview={currentSource} onOpenSaveProject={onOpenSaveProject} /> : <CadShapePreview shapes={shapes} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-wrap content-start items-start gap-3 overflow-auto p-2 sm:p-3">
           <Cad3DInspectorSection className="w-full sm:max-w-xs" />
