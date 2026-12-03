@@ -4,7 +4,7 @@ import { captureDocumentMutationOwner } from '@/core/session/mutationOwner';
 import { useAnnotationStore } from '@/core/annotations/store';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { addEngineeringObjects, captureEngineeringData, editEngineeringObjects, restoreEngineeringProject,
-  undoEngineeringBatch, engineeringDataStale, setEngineeringCalibration } from './store';
+  undoEngineeringBatch, engineeringDataStale, setEngineeringCalibration, saveSourceRegion, saveSourceRegionCalibration } from './store';
 import { parseEngineeringProject, selectLegacyEngineeringCandidates } from './projectCodec';
 
 const bytes = new Uint8Array([30,80]);
@@ -56,6 +56,28 @@ describe('isolated engineering data',()=>{
     const copied=addEngineeringObjects(captureDocumentMutationOwner(),selectLegacyEngineeringCandidates(before),'legacy-copy');
     expect(copied.map(item=>[item.origin,item.data.points])).toEqual([['legacy-copy',appPort.data.points]]);
     expect(useAnnotationStore.getState().annotations).toBe(before);
+  });
+
+
+  it('invalidates witnesses after changing the region and refuses a delayed calibration save',()=>{
+    const owner=captureDocumentMutationOwner();
+    const region=saveSourceRegion(owner,{id:'region-12345678-1234-1234-1234-123456789abc',pageNumber:1,
+      name:'plan',view:'plan',scale:'scaled',lines:'unknown',rect:{x:0,y:0,width:300,height:200}});
+    const witnesses=[
+      {span:[{x:20,y:20},{x:220,y:20}],printedMm:1000},
+      {span:[{x:40,y:80},{x:40,y:180}],printedMm:500},
+    ] as const;
+    const calibrated=saveSourceRegionCalibration(owner,region,witnesses);
+    const renamed=saveSourceRegion(owner,{...calibrated,name:'Renamed'});
+    expect(renamed.calibration).toEqual(witnesses);
+    const moved=saveSourceRegion(owner,{...renamed,rect:{...renamed.rect,x:1}});
+    expect(moved.calibration).toBeUndefined();
+    expect(captureEngineeringData(bytes)?.regions?.[0]).toEqual(moved);
+    expect(()=>saveSourceRegionCalibration(owner,calibrated,witnesses)).toThrow(/changed/);
+    const nextBytes=new Uint8Array([10,11]);
+    useSessionStore.setState({workingBytes:nextBytes});
+    expect(()=>saveSourceRegionCalibration(owner,moved,witnesses)).toThrow(/PDF changed/);
+    expect(captureEngineeringData(nextBytes)).toBeUndefined();
   });
 
   it('stores calibration separately and admits only source-bound, bounded project entries',()=>{

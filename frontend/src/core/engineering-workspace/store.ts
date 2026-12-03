@@ -7,7 +7,7 @@ import {
   type EngineeringData, type EngineeringObject, type EngineeringOrigin, type EngineeringProjectV1,
 } from './projectCodec';
 
-import { MAX_SOURCE_REGIONS, parseSourceRegion, type SourceRegion } from './sourceRegions';
+import { isScaledPlanRegion, MAX_SOURCE_REGIONS, parseSourceRegion, parseSourceRegionCalibration, sameSourceRegionBasis, type SourceRegion, type SourceRegionCalibration } from './sourceRegions';
 
 const EMPTY: EngineeringData = { objects:[], calibrations:{} };
 const INVALID = 'Canvas/MTO data belongs to an earlier PDF revision. It was not attached to the changed drawing.';
@@ -99,17 +99,31 @@ export function setEngineeringCalibration(owner:DocumentMutationOwner, page:numb
 }
 
 export function saveSourceRegion(owner:DocumentMutationOwner, input:SourceRegion) {
-  const region = parseSourceRegion(input);
+  const region = parseSourceRegion({...input,calibration:undefined});
+  let saved=region;
   validPage(owner, region.pageNumber);
   write(owner, prior => {
     const regions = prior.regions ?? [];
-    if (regions.some(item => item.id === region.id)) {
-      return {...prior, regions: regions.map(item => item.id === region.id ? region : item)};
+    const previous=regions.find(item=>item.id===region.id);
+    if (previous) {
+      if (previous.calibration && sameSourceRegionBasis(previous,region)) saved={...region,calibration:previous.calibration};
+      return {...prior, regions: regions.map(item => item.id === region.id ? saved : item)};
     }
     if (regions.length >= MAX_SOURCE_REGIONS) throw new Error('Source region limit reached.');
     return {...prior, regions: [...regions, region]};
   });
-  return region;
+  return saved;
+}
+
+export function saveSourceRegionCalibration(owner:DocumentMutationOwner, current:SourceRegion, input:SourceRegionCalibration) {
+  if (!isScaledPlanRegion(current)) throw new Error('Calibration requires an explicitly scaled plan.');
+  const calibration=parseSourceRegionCalibration(current.rect,input);
+  const saved={...current,calibration};
+  write(owner,prior=>{
+    if (!prior.regions?.includes(current)) throw new Error('The saved region changed. Reopen calibration and capture the dimensions again.');
+    return {...prior,regions:prior.regions.map(item=>item===current?saved:item)};
+  });
+  return saved;
 }
 
 export function removeSourceRegion(owner:DocumentMutationOwner, id:string) {
