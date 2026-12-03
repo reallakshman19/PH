@@ -3,8 +3,13 @@ import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/co
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { checkSchematicBudget, type SchematicPage, type SchematicProjectV1 } from './schematicProjectCodec';
 
-type SchematicState = { generation:number; bytes:Uint8Array|null; pages:readonly SchematicPage[] };
-export const useSchematicProject = create<SchematicState>(() => ({generation:-1,bytes:null,pages:[]}));
+import type { ProjectZipCoverage } from '@/core/cad-modeling/projectZipCoverage';
+
+type SchematicState = {
+  generation:number; bytes:Uint8Array|null; pages:readonly SchematicPage[];
+  zipCoverage: ProjectZipCoverage<SchematicPage> | null;
+};
+export const useSchematicProject = create<SchematicState>(() => ({generation:-1,bytes:null,pages:[],zipCoverage:null}));
 
 const activeBytes = () => {
   const {workingBytes,originalBytes} = useSessionStore.getState();
@@ -12,7 +17,9 @@ const activeBytes = () => {
 };
 
 export function restoreSchematicProject(loaded?: SchematicProjectV1 | null): void {
-  useSchematicProject.setState({generation:getDocumentSessionGeneration(),bytes:activeBytes(),pages:loaded?.pages ?? []});
+  const pages = loaded?.pages ?? [];
+  useSchematicProject.setState({generation:getDocumentSessionGeneration(),bytes:activeBytes(),pages,
+    zipCoverage:loaded ? {kind:'opened',entries:pages} : null});
 }
 
 export function commitSchematicPage(owner: DocumentMutationOwner, page: SchematicPage, previous?: SchematicPage): void {
@@ -31,7 +38,8 @@ export function commitSchematicPage(owner: DocumentMutationOwner, page: Schemati
   if (page.graph.nodes.length) pages.push(page);
   pages.sort((a,b) => a.pageNumber-b.pageNumber);
   checkSchematicBudget(pages);
-  useSchematicProject.setState({generation:owner.generation,bytes,pages});
+  useSchematicProject.setState({generation:owner.generation,bytes,pages,
+    zipCoverage:state.generation===owner.generation && state.bytes===bytes ? state.zipCoverage : null});
 }
 
 export function captureSchematicPages(bytes: Uint8Array|null|undefined): readonly SchematicPage[] | undefined {
@@ -43,4 +51,15 @@ export function captureSchematicPages(bytes: Uint8Array|null|undefined): readonl
 export function schematicNeedsOriginalRevision(bytes: Uint8Array|null|undefined): boolean {
   const state = useSchematicProject.getState();
   return state.generation === getDocumentSessionGeneration() && state.bytes !== bytes && state.pages.length > 0;
+}
+
+
+export function noteSchematicProjectZipHandoff(
+  generation: number, bytes: Uint8Array | null | undefined, entries: readonly SchematicPage[] | undefined,
+): void {
+  const state = useSchematicProject.getState();
+  if (!bytes || generation !== getDocumentSessionGeneration() || state.generation !== generation
+    || state.bytes !== bytes || activeBytes() !== bytes) return;
+  if (!entries?.length && !state.pages.length && !state.zipCoverage) return;
+  useSchematicProject.setState({zipCoverage:{kind:'handed-off',entries:entries ?? []}});
 }

@@ -88,8 +88,9 @@ test('Save Project restores reviewed schematic links in an independent browser c
   await controls.getByRole('button',{name:'Confirm link'}).click();
   const expected = '2 symbols · 1 process link (1 group) · 0 signal links (0 groups) · 1 unresolved off-page connector';
   await expect(controls.getByTestId('schematic-summary')).toHaveText(expected);
-  await page.getByRole('button',{name:'Return to 2D'}).click();
-  await page.getByRole('tab',{name:'Write'}).click();
+  const backup = page.getByRole('region', { name: 'Canvas project backup' });
+  await expect(backup).toContainText('Schematic edits: 1 page changed to back up');
+  await backup.getByRole('button', { name: 'Go to Save Project', exact: true }).click();
   const [download] = await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
   const archive = await readFile(await download.path());
   const zip = await JSZip.loadAsync(archive);
@@ -119,6 +120,7 @@ test('Save Project restores reviewed schematic links in an independent browser c
     await inspector.getByRole('button',{name:'CAD Shapes',exact:true}).click();
     await inspector.getByTestId('port-page-vectors-btn').click();
     const reopened=restored.getByTestId('source-cad-preview');
+    await expect(restored.getByRole('region', { name: 'Canvas project backup' })).toContainText('Schematic edits: match the opened project ZIP');
     await reopened.getByRole('button',{name:'Schematic',exact:true}).click();
     await expect(reopened.getByTestId('schematic-summary')).toHaveText(expected);
     await reopened.getByText('Review logical links').click();

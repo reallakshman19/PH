@@ -28,15 +28,14 @@ function OffsetForm({editor,onEditAction}:{editor:Editor;onEditAction:()=>void})
   </form>;
 }
 
-export function CadPathEditControls({editor,onOpenSaveProject,onEditAction,moveArmed,onToggleMove}:{
-  editor:Editor;onOpenSaveProject?:()=>void;onEditAction:()=>void;moveArmed:boolean;onToggleMove:()=>void;
+export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove}:{
+  editor:Editor;onEditAction:()=>void;moveArmed:boolean;onToggleMove:()=>void;
 }){
   const {selected,current,latestById}=editor;
   return <section aria-label="CAD path editing" className="h-28 space-y-1.5 overflow-auto rounded border border-slate-300 p-1.5 dark:border-slate-700">
     <div className="flex flex-wrap items-center gap-1.5">
       <button type="button" className={button} disabled={!editor.canUndo} onClick={()=>{onEditAction();editor.undo();}}>Undo preview edit</button>
       <button type="button" className={button} disabled={!editor.canRedo} onClick={()=>{onEditAction();editor.redo();}}>Redo preview edit</button>
-      {onOpenSaveProject&&<button type="button" className={button} onClick={onOpenSaveProject} title="Open the existing Write → Save Project controls">Go to Save Project</button>}
       {latestById.size>0&&<label>Edited paths <select aria-label="Edited CAD paths" className="max-w-44 rounded border" value={selected&&latestById.has(selected)?selected:''}
         onChange={event=>{onEditAction();void editor.pickEdited(event.currentTarget.value);}}>
         <option value="">Choose a path</option>
