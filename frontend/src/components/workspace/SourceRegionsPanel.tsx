@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
-import { readGuidedSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
+import { portGuidedSourceCadPreview, readGuidedSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
-import { engineeringDataStale, removeSourceRegion, saveSourceRegion, saveSourceRegionCalibration, useEngineeringData } from '@/core/engineering-workspace/store';
+import { engineeringDataStale, removeSourceRegion, saveSourceRegion, saveSourceRegionCalibration } from '@/core/engineering-workspace/store';
 import { fitsSourcePage, isScaledPlanRegion, rectFromDrag, REGION_LINES, REGION_OCR_PROFILES, REGION_SCALES, REGION_VIEWS, type SourceRegion, type SourceRegionRect } from '@/core/engineering-workspace/sourceRegions';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { SourceCadPreview } from '@/components/cad/SourceCadPreview';
@@ -14,6 +14,9 @@ import { GuidedRegionOcr, guidedOcrLabels } from './GuidedRegionOcr';
 import { applyRegionPreset, captureRegionPresetSettings } from '@/core/engineering-workspace/sourceRegionPresets';
 import { SourceRegionPresetControls } from './SourceRegionPresetControls';
 import { SourceRegionBatchReview } from './SourceRegionBatchReview';
+import { useCadModelingStore, type VectorRegionPortOptions } from '@/core/cad-modeling/store';
+import { useEngineeringInputs } from '@/core/engineering-workspace/inputs';
+import { performSourceRegionOcr } from '@/core/ocr/sourceRegionOcrRequest';
 import { SAMPLE_DRAWING_REGION, SAMPLE_SCAN_REGION } from '@/core/engineering-workspace/sourceRegionSampleDefinition';
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
@@ -36,12 +39,13 @@ function SourcePageRaster({image,pageNumber}:{image:ImageData;pageNumber:number}
     aria-label={`Read-only PDF source page ${pageNumber}`} />;
 }
 
-export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf: PDFDocumentProxy | null; initialPage: number; sampleTour?:boolean }) {
+export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible=true, portOptions, onPorted }: { pdf: PDFDocumentProxy | null; initialPage: number; sampleTour?:boolean; visible?:boolean; portOptions?:VectorRegionPortOptions; onPorted:()=>void }) {
   const [targetPage, setTargetPage] = useState(initialPage);
   const pageNumber = Math.min(targetPage, pdf?.numPages ?? targetPage);
   const [frame, setFrame] = useState<Frame>();
   const [draft, setDraft] = useState<Draft>();
   const [drawing, setDrawing] = useState(false);
+  const [dragRect,setDragRect]=useState<SourceRegionRect>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [previewing, setPreviewing] = useState(false);
@@ -51,13 +55,30 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
-  const data = useEngineeringData();
+  const {annotations,pageCalibrations,data}=useEngineeringInputs();
   const stale = !!pdf && engineeringDataStale(captureDocumentMutationOwner().session.workingBytes);
   const current = frame?.doc === pdf && frame?.page.pageNumber === pageNumber && isDocumentMutationOwnerCurrent(frame.owner) ? frame : undefined;
   const rows = data.regions?.filter(region => region.pageNumber === pageNumber) ?? [];
   const selectedId = draft?.id;
   const savedSelection = rows.find(region=>region===draft);
-  const ntsIssue = savedSelection ? guidedNtsIssue(savedSelection) : null;
+  const selected = !stale && current && draft?.pageNumber===pageNumber && draft.rect
+    && draft.rect.width>=4 && draft.rect.height>=4 && fitsSourcePage(draft.rect,current.width,current.height)
+    ? {...draft,name:draft.name.trim()||`Page ${pageNumber} selection`,rect:draft.rect}
+    : undefined;
+  const ntsIssue = selected ? guidedNtsIssue(selected) : null;
+  const explicitConversion=portOptions?.mode==='pipe' || portOptions?.editableCanvasObjects===true;
+  // Guided NTS is sheet evidence, not generated pipe lengths or a guessed 3D model.
+  const blockNtsPort=portOptions?.mode==='pipe' && selected?.scale==='nts';
+
+  useEffect(()=>{
+    if(!visible) previewRequest.current?.abort();
+  },[visible]);
+
+  function stopDrawing() {
+    capture.current=null;
+    setDragRect(undefined);
+    setDrawing(false);
+  }
 
   useEffect(() => {
     if (!pdf) return;
@@ -83,7 +104,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
 
   function navigate(n:number) {
     setTargetPage(n); setFrame(undefined); setDraft(undefined); setPreview(undefined);
-    setDrawing(false); setError(''); setNotice(''); setPreviewing(false);
+    stopDrawing(); setError(''); setNotice(''); setPreviewing(false);
   }
   function pickSample(id:string) {
     const region=data.regions?.find(region=>region.id===id);
@@ -99,7 +120,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
   }
   function add() {
     setDraft({id:'region-'+crypto.randomUUID(), name:'', pageNumber, rect:null, view:'unknown', scale:'unknown', lines:'unknown'});
-    setDrawing(true);setError('');setNotice('');
+    capture.current=null;setDragRect(undefined);setDrawing(true);setError('');setNotice('');
   }
   function save() {
     if (!current || !draft?.rect) return;
@@ -111,21 +132,71 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
       setNotice('Region saved in this project. Use Save Project to keep a copy.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Region could not be saved.'); }
   }
-  async function run(region:SourceRegion, guidedNts=false) {
-    if (!current || !fitsSourcePage(region.rect,current.width,current.height)) {
+  async function run(region:SourceRegion, action:'preview'|'nts'|'port') {
+    if (!current || stale || !fitsSourcePage(region.rect,current.width,current.height)) {
       setError('Region is outside this source page.'); return;
     }
     previewRequest.current?.abort();
     const ctl = new AbortController();
     previewRequest.current = ctl;
-    setPreviewing(true);setError('');setNotice('');
+    stopDrawing();setPreviewing(true);setError('');setNotice('');
     try {
+      const currentRevision=()=>!ctl.signal.aborted && isDocumentMutationOwnerCurrent(current.owner);
+      if(action==='port' && portOptions && explicitConversion) {
+        const [{portPdfPageVectorsToAnnotations},{commitVectorPort},{resolvePageDisplayCalibration}]=await Promise.all([
+          import('@/adapters/pdf-renderer/pdfVectorToCanvasService'),
+          import('@/core/cad-modeling/commitVectorPort'),
+          import('@/core/annotations/calibration'),
+        ]);
+        if(!currentRevision()) return;
+        const result=await portPdfPageVectorsToAnnotations(current.page,{
+          mode:portOptions.mode,
+          pageId:current.owner.session.pageGraph?.pages[region.pageNumber-1]?.pageId,
+          calibration:resolvePageDisplayCalibration(pageCalibrations[region.pageNumber],annotations,region.pageNumber),
+          extract:{
+            regionRect:region.rect,
+            includeLayers:portOptions.selectedLayer?[portOptions.selectedLayer]:undefined,
+            includeTextAnchors:portOptions.includeTextLabels||portOptions.attachBranchLabels,
+          },
+          import:{importTextLabels:portOptions.includeTextLabels},
+          attachBranchLabels:portOptions.attachBranchLabels,
+        });
+        if(!currentRevision()) return;
+        const cad=useCadModelingStore.getState();
+        if(result.layersDetected.length)cad.setVectorLayersDetected(result.layersDetected);
+        const committed=commitVectorPort(current.owner,result.annotations,portOptions.mode,region.pageNumber);
+        if(committed==='committed') {
+          cad.setVectorRoiStatus(`Ported region: ${result.stats.polylinesCreated} polylines, ${result.stats.linesCreated} lines, ${result.stats.rectsCreated} rects, ${result.stats.polygonsCreated} polygons, ${result.attachedBranchCount} tags`);
+          onPorted();
+        } else if(committed==='no-geometry') {
+          setNotice('No editable vectors found in this rectangle. For scans, use Preview OCR or Perform OCR.');
+        }
+        return;
+      }
       const result=await readGuidedSourceCadPreview(current.page,current.owner,region.rect,current.image,ctl.signal);
-      if (!ctl.signal.aborted && result) setPreview({source:result, ...(guidedNts ? {ntsRegion:region} : {})});
+      if (!currentRevision() || !result) return;
+      if(action==='port') {
+        const layer=portOptions?.selectedLayer;
+        if(!result.scene.paths.some(path=>!layer||path.layerName===layer)) {
+          setNotice(layer?'No paths from the selected layer are fully inside this rectangle.'
+            :'No vector paths are fully inside this rectangle. Enlarge it or use Perform OCR for scans.');
+          return;
+        }
+        const reference=await PdfRendererAdapter.rasterizePageRegion(current.page,{
+          scale:Math.min(1.5,2400/Math.max(current.width,current.height)),signal:ctl.signal,
+        });
+        if(await portGuidedSourceCadPreview({...result,reference,layer},ctl.signal)) {
+          useCadModelingStore.getState().setVectorRoiStatus('CAD region loaded in Canvas. No annotations were added.');
+          onPorted();
+        }
+      } else setPreview({source:result, ...(action==='nts' ? {ntsRegion:region} : {})});
     } catch (reason) {
       if (!ctl.signal.aborted) setError(reason instanceof Error ? reason.message : 'CAD preview could not be prepared.');
     } finally {
-      if (!ctl.signal.aborted) setPreviewing(false);
+      if (previewRequest.current===ctl) {
+        previewRequest.current=null;
+        setPreviewing(false);
+      }
     }
   }
   if (batchReview && pdf) {
@@ -165,7 +236,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
           onClick={()=>pickSample(SAMPLE_SCAN_REGION.id)}>2. Select scanned table</button>
       </div>
     </section>}
-    <p className="mb-2 text-xs">Mark a rectangle on this read-only PDF. CAD Shapes previews only paths fully inside it. Hints select supported previews. No scale or pipe topology is inferred from the whole page.</p>
+    <p className="mb-2 text-xs">Mark a rectangle on this read-only PDF. CAD Shapes previews only paths fully inside it. Preview, port, or run OCR without saving; Save region keeps the selection in the project. No scale or pipe topology is inferred from the whole page.</p>
     {!pdf && <p role="status">Open a PDF to mark source regions.</p>}
     {pdf && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs" aria-label="Source page navigation">
       <button className={button} type="button" disabled={pageNumber<=1 || previewing} onClick={()=>navigate(pageNumber-1)}>Previous source page</button>
@@ -180,6 +251,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
       <button className={button} type="button" disabled={!data.regions?.length||previewing||stale}
         onClick={()=>{setDrawing(false);setError('');setBatchReview(true);}}>Batch OCR review</button>
     </div>}
+    {portOptions && <p role="status">Select a saved region or draw a New rectangle to port {portOptions.mode==='pipe'?'Pipe Runs':'CAD Shapes'}.</p>}
     {stale && <p role="status">Canvas/MTO data belongs to an earlier PDF revision. Reopen the matching project to use its saved regions.</p>}
     {error && <p role="alert" className="text-red-700 dark:text-red-300">{error}</p>}
     {notice && <p role="status">{notice}</p>}
@@ -204,26 +276,36 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
         <label>OCR profile <select aria-label="OCR profile" className={field} value={draft.ocrProfile??'clean-text'} disabled={previewing}
           onChange={e=>setDraft({...draft,ocrProfile:e.target.value as Draft['ocrProfile']})}>
           {REGION_OCR_PROFILES.map(value=><option key={value} value={value}>{guidedOcrLabels[value]}</option>)}</select></label>
-        <button className={button} type="button" disabled={previewing || !savedSelection} onClick={()=>{
-          if(savedSelection){setDrawing(false);setError('');setOcrRegion(savedSelection);}
+        <button className={button} type="button" disabled={previewing || drawing || !selected} onClick={()=>{
+          if(selected){setError('');setOcrRegion(selected);}
         }}>Preview OCR</button>
-        <button className={button} type="button" disabled={previewing} onClick={()=>setDrawing(true)}>Draw rectangle</button>
-        <button className={button} type="button" disabled={previewing || !draft.name.trim() || !draft.rect || draft.rect.width<4 || draft.rect.height<4}
+        <button className={button} type="button" disabled={previewing || drawing || !selected} onClick={()=>{
+          if(selected)performSourceRegionOcr({document:current.doc,page:current.page,owner:current.owner,region:selected});
+        }}>Perform OCR</button>
+        <button className={button} type="button" disabled={previewing || drawing || stale} onClick={()=>setDrawing(true)}>Draw rectangle</button>
+        <button className={button} type="button" disabled={previewing || drawing || !selected || !draft.name.trim()}
           onClick={save}>Save region</button>
-        <button className={button} type="button" disabled={previewing || !savedSelection}
-          onClick={()=>{if(savedSelection)void run(savedSelection);}}>
-          {previewing?'Preparing preview…':'Preview CAD Shapes'}
+        <button className={button} type="button" disabled={previewing || drawing || !selected}
+          onClick={()=>{if(selected)void run(selected,'preview');}}>
+          Preview CAD Shapes
         </button>
-        <button className={button} type="button" disabled={previewing || !savedSelection || Boolean(ntsIssue)}
-          onClick={()=>{if(savedSelection && !ntsIssue)void run(savedSelection,true);}}>Preview NTS Pipe Runs</button>
-        {savedSelection && isScaledPlanRegion(savedSelection) && <button className={button} type="button" disabled={previewing}
+        <button className={button} type="button" disabled={previewing || drawing || !selected || Boolean(blockNtsPort)}
+          onClick={()=>{if(selected)void run(selected,'port');}}>Port selection/region</button>
+        <button className={button} type="button" disabled={previewing || drawing || !selected || Boolean(ntsIssue)}
+          onClick={()=>{if(selected && !ntsIssue)void run(selected,'nts');}}>Preview NTS Pipe Runs</button>
+        {savedSelection && isScaledPlanRegion(savedSelection) && <button className={button} type="button" disabled={previewing || drawing || stale}
           onClick={()=>{
             if (!fitsSourcePage(savedSelection.rect,current.width,current.height)) {setError('Region is outside this source page.');return;}
-            setDrawing(false);setError('');setPlanRegion(savedSelection);
+            stopDrawing();setError('');setPlanRegion(savedSelection);
           }}>{savedSelection.calibration?'Open calibrated plan':'Calibrate scaled plan'}</button>}
-        {ntsIssue && savedSelection && !isScaledPlanRegion(savedSelection) && <span className="self-center">{ntsIssue}</span>}
-        <button className={button} type="button" disabled={previewing || !rows.some(r=>r.id===draft.id)} onClick={()=>{
-          try { removeSourceRegion(current.owner,draft.id);setDraft(undefined);setDrawing(false);setNotice('Region removed.'); }
+        {ntsIssue && selected && !isScaledPlanRegion(selected) && <span className="self-center">{ntsIssue}</span>}
+        {blockNtsPort && <span className="self-center">Use Preview NTS Pipe Runs for sheet evidence. Port this region as CAD Shapes to load its paths in Canvas.</span>}
+        <button className={button} type="button" disabled={previewing || stale} onClick={()=>{
+          try {
+            const persisted=rows.some(r=>r.id===draft.id);
+            if(persisted) removeSourceRegion(current.owner,draft.id);
+            setDraft(undefined);stopDrawing();setError('');setNotice(persisted?'Region removed.':'Rectangle discarded.');
+          }
           catch(reason) { setError(reason instanceof Error ? reason.message : 'Region could not be removed.'); }
         }}>Remove region</button>
         <details className="w-full">
@@ -232,10 +314,14 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
             onApply={preset=>{setDraft(value=>value?applyRegionPreset(value,preset):value);setNotice('');setError('');}} />
         </details>
       </div>}
-      {drawing && <p className="mb-2 text-xs" role="status">Drag a box on the source page. Press Escape to stop drawing.</p>}
-      <div className="relative mx-auto w-full max-w-4xl bg-white shadow" data-testid="source-region-page"
-        style={{touchAction:drawing?'none':undefined,cursor:drawing?'crosshair':'default'}}
-        tabIndex={drawing?0:undefined} onKeyDown={event=>{if(event.key==='Escape'){capture.current=null;setDrawing(false);}}}
+      {drawing && <div className="mb-2 flex items-center gap-2 text-xs">
+        <p role="status">Drag a box on the source page. Press Escape to stop drawing.</p>
+        <button className={button} type="button" onClick={stopDrawing}>Cancel rectangle</button>
+      </div>}
+      <div className="relative mx-auto w-full bg-white shadow" data-testid="source-region-page"
+        style={{maxWidth:`min(56rem, ${60*current.width/current.height}dvh)`,
+          touchAction:drawing?'none':undefined,cursor:drawing?'crosshair':'default'}}
+        tabIndex={drawing?0:undefined} onKeyDown={event=>{if(event.key==='Escape'&&drawing){event.stopPropagation();stopDrawing();}}}
         onPointerDown={event=>{
           if(!drawing || event.button!==0 || capture.current) return;
           event.currentTarget.focus();event.currentTarget.setPointerCapture(event.pointerId);
@@ -244,20 +330,22 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
         onPointerMove={event=>{
           if(capture.current?.pointer!==event.pointerId)return;
           const rect=rectFromDrag(capture.current.start,point(event));
-          setDraft(value=>value?{...value,rect}:value);
+          setDragRect(rect);
         }}
         onPointerUp={event=>{
           if(capture.current?.pointer!==event.pointerId)return;
           const rect=rectFromDrag(capture.current.start,point(event));
-          capture.current=null;setDrawing(false);
+          stopDrawing();
+          if(rect.width<4||rect.height<4) {setError('Draw a larger rectangle (at least 4 × 4 PDF points).');return;}
+          setError('');
           setDraft(value=>value?{...value,rect}:value);
         }}
-        onPointerCancel={()=>{capture.current=null;setDrawing(false);}}>
+        onPointerCancel={stopDrawing} onLostPointerCapture={()=>{if(capture.current)stopDrawing();}}>
         <SourcePageRaster image={current.image} pageNumber={pageNumber} />
         <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${current.width} ${current.height}`} preserveAspectRatio="none">
           {rows.filter(region=>region.id!==selectedId).map(region=><rect key={region.id} {...region.rect}
             fill="#0ea5e930" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} />)}
-          {draft?.rect && <rect {...draft.rect} fill="#0ea5e950" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} strokeDasharray="5 3" />}
+          {(dragRect || draft?.rect) && <rect {...(dragRect ?? draft?.rect)} fill="#0ea5e950" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} strokeDasharray="5 3" />}
         </svg>
       </div>
     </>}

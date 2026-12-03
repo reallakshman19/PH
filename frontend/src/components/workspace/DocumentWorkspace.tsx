@@ -1,4 +1,3 @@
-import { openSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
 import { Box, UploadCloud } from 'lucide-react';
@@ -13,9 +12,7 @@ import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import type { SceneRect } from '@/core/cad-geometry/sourceScene';
 import { useSourceSceneStore, type SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
-import { commitVectorPort } from '@/core/cad-modeling/commitVectorPort';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
-import { portPdfPageVectorsToAnnotations } from '@/adapters/pdf-renderer/pdfVectorToCanvasService';
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { initializeMarkupDraft, remapAnnotationGeometry } from '@/core/annotations/geometryTransform';
@@ -270,10 +267,7 @@ export const DocumentWorkspace: React.FC = () => {
       state.setCadToolsOpen,
   })));
 
-  const { vectorRoiCapture, cancelVectorRoiCapture } = useCadModelingStore(useShallow((state) => ({
-    vectorRoiCapture: state.vectorRoiCapture,
-    cancelVectorRoiCapture: state.cancelVectorRoiCapture,
-  })));
+
 
   const { hideResolved } = useReviewStore(useShallow((state) => ({
     hideResolved: state.hideResolved,
@@ -1000,18 +994,6 @@ export const DocumentWorkspace: React.FC = () => {
     cadGridSnap,
   ]);
 
-  // Allow Escape to cancel active ROI vector porting mode
-  React.useEffect(() => {
-    if (!vectorRoiCapture) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        cancelVectorRoiCapture();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [vectorRoiCapture, cancelVectorRoiCapture]);
-
   useAnnotationPersistence({
     documentKey,
     workingBytes,
@@ -1642,23 +1624,6 @@ export const DocumentWorkspace: React.FC = () => {
           )}
         </div>
 
-        {vectorRoiCapture && (
-          <div
-            data-testid="vector-roi-capture-banner"
-            className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-cyan-950/95 text-cyan-100 border border-cyan-500/60 shadow-lg text-xs"
-          >
-            <span>
-              Drag a box over PDF vectors to port ({vectorRoiCapture.mode === 'pipe' ? 'Pipe Runs' : 'CAD Shapes'})
-            </span>
-            <button
-              type="button"
-              onClick={cancelVectorRoiCapture}
-              className="pointer-events-auto px-2 py-0.5 rounded bg-cyan-800 hover:bg-cyan-700 text-white text-[11px] font-medium cursor-pointer"
-            >
-              Cancel
-            </button>
-          </div>
-        )}
 
         <div
           role="toolbar"
@@ -1774,7 +1739,7 @@ export const DocumentWorkspace: React.FC = () => {
         requestAnimationFrame(() => mtoTrigger.current?.focus({ preventScroll: true }));
       }} />
   );
-  return <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={Boolean(vectorRoiCapture) || tracingEngineering || showPdfOnNarrow} />;
+  return <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow} />;
 
 };
 
@@ -1864,25 +1829,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const sessionDocumentKey = useSessionStore((state) => state.documentKey) ?? '';
   const resolvedDocumentKey = documentKey ?? sessionDocumentKey;
   const workingBytes = useSessionStore((state) => state.workingBytes) ?? null;
-
-  const {
-    vectorRoiCapture,
-    cancelVectorRoiCapture,
-    setVectorRoiStatus,
-    setVectorLayersDetected,
-    setLastRasterRegionRect,
-    setRasterTraceStatus,
-  } = useCadModelingStore(
-    useShallow((state) => ({
-      vectorRoiCapture: state.vectorRoiCapture,
-      cancelVectorRoiCapture: state.cancelVectorRoiCapture,
-      setVectorRoiStatus: state.setVectorRoiStatus,
-      setVectorLayersDetected: state.setVectorLayersDetected,
-      setLastRasterRegionRect: state.setLastRasterRegionRect,
-      setRasterTraceStatus: state.setRasterTraceStatus,
-    })),
-  );
-  const [roiDraft, setRoiDraft] = React.useState<Rect | null>(null);
 
   const [inlineEditingTarget, setInlineEditingTarget] = React.useState<{
     pageNumber: number;
@@ -4058,114 +4004,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 }}
               >{item.text}</span>
             ))}
-          </div>
-        )}
-        {vectorRoiCapture && (
-          <div
-            data-testid="vector-roi-capture-layer"
-            className="absolute inset-0 cursor-crosshair"
-            style={{ pointerEvents: 'auto', zIndex: 120 }}
-            onMouseDown={(event) => {
-              if (event.button !== 0) return;
-              const req = vectorRoiCapture;
-              const owner = captureDocumentMutationOwner();
-              const hostRect = event.currentTarget.getBoundingClientRect();
-              const startX = (event.clientX - hostRect.left) / scale;
-              const startY = (event.clientY - hostRect.top) / scale;
-              let latestRect: Rect = { x: startX, y: startY, width: 0, height: 0 };
-              setRoiDraft(latestRect);
-              listenForGesture(
-                (moveEvent) => {
-                  const mx = (moveEvent.clientX - hostRect.left) / scale;
-                  const my = (moveEvent.clientY - hostRect.top) / scale;
-                  latestRect = {
-                    x: Math.min(startX, mx),
-                    y: Math.min(startY, my),
-                    width: Math.abs(mx - startX),
-                    height: Math.abs(my - startY),
-                  };
-                  setRoiDraft(latestRect);
-                },
-                () => {
-                  const finalRect = latestRect;
-                  setRoiDraft(null);
-                  if (useCadModelingStore.getState().vectorRoiCapture !== req) return;
-                  cancelVectorRoiCapture();
-                  if (finalRect.width < 8 || finalRect.height < 8) {
-                    return;
-                  }
-                  void (async () => {
-                    try {
-                      const page = await doc.getPage(pageNumber);
-                      if (req.mode === 'cad' && !req.editableCanvasObjects) {
-                        const scene = await openSourceCadPreview(doc, page, owner, finalRect);
-                        if (scene) {
-                          setLastRasterRegionRect(null);
-                          setVectorRoiStatus('CAD region preview ready. No annotations were added.');
-                        }
-                        return;
-                      }
-                      const res = await portPdfPageVectorsToAnnotations(page, {
-                        mode: req.mode,
-                        pageId: existingTextPageId ?? undefined,
-                        calibration,
-                        extract: {
-                          regionRect: finalRect,
-                          includeLayers: req.selectedLayer ? [req.selectedLayer] : undefined,
-                          includeTextAnchors: req.includeTextLabels || req.attachBranchLabels,
-                        },
-                        import: {
-                          importTextLabels: req.includeTextLabels,
-                        },
-                        attachBranchLabels: req.attachBranchLabels,
-                      });
-                      if (!isDocumentMutationOwnerCurrent(owner)) return;
-                      if (res.layersDetected.length > 0) {
-                        setVectorLayersDetected(res.layersDetected);
-                      }
-                      if (res.annotations.length > 0) {
-                        setLastRasterRegionRect(null);
-                        const result = commitVectorPort(owner, res.annotations, req.mode);
-                        if (result !== 'committed') {
-                          if (result === 'no-geometry') setVectorRoiStatus('No geometry for the selected Canvas mode was found.');
-                          return;
-                        }
-                        setVectorRoiStatus(
-                          `Ported region: ${res.stats.polylinesCreated} polylines, ${res.stats.linesCreated} lines, ${res.stats.rectsCreated} rects, ${res.stats.polygonsCreated} polygons, ${res.attachedBranchCount} tags`,
-                        );
-                      } else if (res.isRasterOnlyLikely) {
-                        setLastRasterRegionRect(finalRect);
-                        setRasterTraceStatus('idle');
-                        setVectorRoiStatus(
-                          `Scanned/raster region (${res.imageXObjectCount} image(s), 0 vectors). Auto-Trace ready for cropped region.`,
-                        );
-                      } else {
-                        setLastRasterRegionRect(null);
-                        setVectorRoiStatus('No vector geometry found inside selected region.');
-                      }
-                    } catch (err) {
-                      if (isDocumentMutationOwnerCurrent(owner)) setVectorRoiStatus(err instanceof Error ? err.message : 'Region vector import failed.');
-                    }
-                  })();
-                },
-                () => {
-                  setRoiDraft(null);
-                },
-              );
-            }}
-          >
-            {roiDraft && (
-              <div
-                data-testid="vector-roi-draft-box"
-                className="absolute pointer-events-none border-2 border-dashed border-cyan-500 bg-cyan-400/15"
-                style={{
-                  left: roiDraft.x * scale,
-                  top: roiDraft.y * scale,
-                  width: roiDraft.width * scale,
-                  height: roiDraft.height * scale,
-                }}
-              />
-            )}
           </div>
         )}
       </div>

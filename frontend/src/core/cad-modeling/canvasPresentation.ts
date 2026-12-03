@@ -40,12 +40,13 @@ interface CanvasPresentation {
   generation: number | null;
   visible: boolean;
   sourceIds: string[] | null;
+  scopePage: number | undefined;
   view: CanvasView;
   history: readonly CanvasView[];
   open: () => void;
   close: () => void;
   openSourceScene: () => void;
-  showGeometry: (annotationIds: string[], view: CanvasView) => void;
+  showGeometry: (annotationIds: string[], view: CanvasView, scopePage?: number) => void;
   setView: (view: CanvasView) => void;
   goBack: () => boolean;
   resetSource: () => void;
@@ -55,18 +56,19 @@ export const useCanvasPresentation = create<CanvasPresentation>((set,get) => ({
   generation: null,
   visible: false,
   sourceIds: null,
+  scopePage: undefined,
   view: 'piping',
   history: [],
   open: () => set((state) => {
     const generation = getDocumentSessionGeneration();
     return state.generation === generation
       ? { visible: true }
-      : { generation, visible: true, sourceIds: null, view: 'piping', history: [] };
+      : { generation, visible: true, sourceIds: null, scopePage:undefined, view: 'piping', history: [] };
   }),
   close: () => set({ visible: false }),
-  openSourceScene: () => set({ generation: getDocumentSessionGeneration(), visible: true, sourceIds: null, view: 'shapes', history: [] }),
-  showGeometry: (sourceIds, view) => set({
-    generation: getDocumentSessionGeneration(), visible: true, sourceIds, view, history: [],
+  openSourceScene: () => set({ generation: getDocumentSessionGeneration(), visible: true, sourceIds: null, scopePage:undefined, view: 'shapes', history: [] }),
+  showGeometry: (sourceIds, view, scopePage) => set({
+    generation: getDocumentSessionGeneration(), visible: true, sourceIds, scopePage, view, history: [],
   }),
   setView: (view) => set(state=>state.view===view?state:{view,history:[...state.history.slice(-15),state.view]}),
   goBack: () => {
@@ -75,5 +77,5 @@ export const useCanvasPresentation = create<CanvasPresentation>((set,get) => ({
     set({view,history:history.slice(0,-1)});
     return true;
   },
-  resetSource: () => set({ sourceIds: null, history: [] }),
+  resetSource: () => set({ sourceIds: null, scopePage:undefined, history: [] }),
 }));

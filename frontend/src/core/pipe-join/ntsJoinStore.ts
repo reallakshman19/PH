@@ -53,10 +53,10 @@ export function captureNtsJoinPreview(limitMm:number) {
   const source=currentPdfSourceBytes();
   const annotations=geometryFor(source);
   if (!annotations.length) throw new Error('Port or trace Pipe Runs into Canvas/MTO before previewing NTS joins.');
-  const { sourceIds }=useCanvasPresentation.getState();
-  const pageNumber=owner.session.viewState.currentPage;
+  const { sourceIds, scopePage }=useCanvasPresentation.getState();
+  const pageNumber=scopePage ?? owner.session.viewState.currentPage;
   const previous=captureNtsJoins(source) ?? EMPTY;
-  return {owner,state,source,annotations,sourceIds,pageNumber,
+  return {owner,state,source,annotations,sourceIds,pageNumber,limitMm,
     result:previewNtsJoins(annotations,pageNumber,limitMm,sourceIds,previous)};
 }
 export type NtsJoinPreview=ReturnType<typeof captureNtsJoinPreview>;
@@ -66,7 +66,7 @@ export function isNtsJoinPreviewCurrent(preview:NtsJoinPreview):boolean {
   return !!preview.source && isDocumentMutationOwnerCurrent(preview.owner)
     && preview.source===currentPdfSourceBytes() && preview.annotations===geometryFor(preview.source)
     && preview.state===useNtsJoinStore.getState()
-    && preview.pageNumber===useSessionStore.getState().viewState.currentPage
+    && preview.pageNumber===(workspace.scopePage ?? useSessionStore.getState().viewState.currentPage)
     && workspace.visible && workspace.view==='piping' && workspace.sourceIds===preview.sourceIds;
 }
 
@@ -77,7 +77,7 @@ export function applyNtsJoinPreview(preview:NtsJoinPreview,checked:ReadonlySet<s
   if (!allowed.length || allowed.length!==checked.size || preview.result.limited) return;
   const previous=captureNtsJoins(preview.source) ?? EMPTY;
   if (previous.length+allowed.length>MAX_NTS_JOINS) throw new Error('NTS project join limit reached.');
-  const stored=allowed.map(({pageNumber,a,b}):NtsJoin=>({pageNumber,a,b,geometryBasis:'canvas-mto'}));
+  const stored=allowed.map(({pageNumber,a,b}):NtsJoin=>({pageNumber,a,b,geometryBasis:'canvas-mto',sheetToleranceMm:preview.limitMm}));
   useNtsJoinStore.setState({generation:preview.owner.generation,source:preview.source,geometry:preview.annotations,
     joins:[...previous,...stored],previous});
 }

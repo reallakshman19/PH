@@ -53,7 +53,7 @@ test('built-ins and custom presets reuse only settings across browser reload and
   await expect(two.regions.getByLabel('View',{exact:true})).toHaveValue('plan');
   await expect(two.regions.getByLabel('Scale',{exact:true})).toHaveValue('nts');
   await expect(two.regions.getByLabel('OCR profile')).toHaveValue('low-contrast');
-  await expect(two.regions.getByRole('button',{name:'Preview OCR'})).toBeDisabled();
+  await expect(two.regions.getByRole('button',{name:'Preview OCR'})).toBeEnabled();
   await two.regions.getByRole('button',{name:'Save region',exact:true}).click();
   await expect(two.regions.getByRole('button',{name:'Preview OCR'})).toBeEnabled();
   await expect(two.pdf.locator('[data-annotation-type]')).toHaveCount(0);

@@ -1,3 +1,4 @@
+import { drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { test, expect } from '@playwright/test';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -65,18 +66,9 @@ test('Layer 1-4 PDF Vector-to-Canvas Porting, Region Capture, Polyline Split/Edi
 
   const takeoff = page.getByTestId('pdf-vector-port-panel');
   await takeoff.getByRole('button', { name: 'Pipe Runs', exact: true }).click();
-  await takeoff.getByTestId('port-region-vectors-btn').click();
-  await expect(page.getByTestId('vector-roi-capture-banner')).toBeVisible();
-
-  const roiLayer = page.getByTestId('vector-roi-capture-layer');
-  const roiBox = await roiLayer.boundingBox();
-  expect(roiBox).not.toBeNull();
-
-  // Drag a marquee covering (30, 100) -> (260, 290) in viewport space
-  await page.mouse.move(roiBox!.x + 30, roiBox!.y + 100);
-  await page.mouse.down();
-  await page.mouse.move(roiBox!.x + 260, roiBox!.y + 290, { steps: 6 });
-  await page.mouse.up();
+  const regions=await openPortRegion(page,takeoff);
+  await drawSourceRectangle(page,regions,[30,100,260,290]);
+  await regions.getByRole('button',{name:'Port selection/region'}).click();
 
   await expect(page.getByTestId('vector-port-status')).toContainText('Ported region: 1 polylines, 0 lines', {
     timeout: 10_000,

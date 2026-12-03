@@ -1,3 +1,4 @@
+import { drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -103,16 +104,9 @@ async function portRegion(
 ) {
   await takeoff.getByRole('button', { name: mode, exact: true }).click();
   if (mode === 'CAD Shapes') await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
-  await takeoff.getByTestId('port-region-vectors-btn').click();
-  const roi = page.locator('[data-page="1"]').getByTestId('vector-roi-capture-layer');
-  await expect(roi).toBeVisible();
-  const box = await roi.boundingBox();
-  expect(box).not.toBeNull();
-  if (!box) throw new Error('The porting region has no viewport bounds');
-  await page.mouse.move(box.x + box.width * x1 / width, box.y + box.height * y1 / height);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * x2 / width, box.y + box.height * y2 / height, { steps: 6 });
-  await page.mouse.up();
+  const regions=await openPortRegion(page,takeoff);
+  await drawSourceRectangle(page,regions,[x1,y1,x2,y2],[width,height]);
+  await regions.getByRole('button',{name:'Port selection/region'}).click();
   await expect(takeoff.getByTestId('vector-port-status')).toHaveText(status);
   const canvas = page.getByTestId('workspace-3d-canvas-container');
   if (mode === 'Pipe Runs') {
@@ -358,9 +352,11 @@ test('Draw toggles canvas, and checked takeoff geometry excludes unchecked rows 
   await takeoff.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
   await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
   await expect(takeoff.getByRole('checkbox', { name: 'Auto Branch Tags' })).toHaveCount(0);
-  await takeoff.getByTestId('port-region-vectors-btn').click();
-  await page.getByTestId('vector-roi-capture-banner').getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(page.getByTestId('vector-roi-capture-banner')).toHaveCount(0);
+  const regions=await openPortRegion(page,takeoff);
+  await regions.getByRole('button',{name:'New rectangle',exact:true}).click();
+  await regions.getByRole('button',{name:'Cancel rectangle',exact:true}).click();
+  await expect(regions.getByRole('button',{name:'Port selection/region'})).toBeDisabled();
+  await page.getByRole('button',{name:'MTO tools',exact:true}).click();
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
   await takeoff.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)' }).check();
   await takeoff.getByTestId('port-page-vectors-btn').click();

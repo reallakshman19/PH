@@ -23,9 +23,14 @@ describe('NTS Auto Join is measured in sheet millimetres', () => {
       expect(result.candidates[0].reason).toBe('ready');
     }
   });
-  it('honors a lower user tolerance and disallows an over-limit NTS tolerance', () => {
+  it('honors any positive finite NTS tolerance without breaking spatial indexing', () => {
     expect(previewNtsJoins([lead, right(4)], 1, 3, null, []).candidates).toHaveLength(0);
-    expect(validNtsLimit(6.01)).toBe(false);
+    expect(validNtsLimit(6.01)).toBe(true);
+    expect(previewNtsJoins([lead, right(7)], 1, 7.001, null, []).candidates).toHaveLength(1);
+    expect(previewNtsJoins([lead, right(7.1)], 1, 7, null, []).candidates).toHaveLength(0);
+    expect(previewNtsJoins([lead, right(7)], 1, Number.MIN_VALUE, null, []).candidates).toHaveLength(0);
+    expect(previewNtsJoins([lead, right(7)], 1, Number.MAX_VALUE, null, []).limited).toBe(false);
+    expect(validNtsLimit(Number.POSITIVE_INFINITY)).toBe(false);
     expect(validNtsLimit(0)).toBe(false);
     expect(previewNtsJoins([lead, { ...right(1), pageNumber: 2 }], 1, 6, null, []).candidates).toHaveLength(0);
   });
@@ -65,6 +70,10 @@ describe('NTS Auto Join is measured in sheet millimetres', () => {
     const [join] = previewNtsJoins([lead, right(5)], 1, 6, null, []).candidates;
     const value = { version: 1, basis: 'pdf-sheet-only', sourcePdfSha256: source, joins: [join] };
     expect(parseNtsJoinProject(value, source).joins).toEqual([{ pageNumber: 1, a: join.a, b: join.b }]);
+    const [larger] = previewNtsJoins([lead,right(7)],1,8,null,[]).candidates;
+    const read=(sheetToleranceMm?:number)=>parseNtsJoinProject({...value,joins:[{...larger,geometryBasis:'canvas-mto',sheetToleranceMm}]},source);
+    expect(read(8).joins[0].sheetToleranceMm).toBe(8);
+    for (const tolerance of [undefined,6,0,Number.POSITIVE_INFINITY]) expect(()=>read(tolerance)).toThrow('Invalid');
     expect(() => parseNtsJoinProject(value, 'sha256:' + 'b'.repeat(64))).toThrow('different PDF');
     expect(() => parseNtsJoinProject({ ...value, basis: 'physical' }, source)).toThrow('Invalid');
     expect(() => parseNtsJoinProject({ ...value, joins: [join, join] }, source)).toThrow('Invalid');

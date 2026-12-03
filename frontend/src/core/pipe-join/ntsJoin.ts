@@ -14,6 +14,8 @@ export interface NtsJoin {
   pageNumber: number;
   /** Absent on older receipt-only joins; they are never revived as Canvas edges. */
   geometryBasis?: 'canvas-mto';
+  /** Applied tolerance; legacy receipts without it used the 6 mm default. */
+  sheetToleranceMm?: number;
   a: JoinEndpoint;
   b: JoinEndpoint;
 }
@@ -38,11 +40,12 @@ export function ntsGapMm(a: Point2D, b: Point2D): number {
   return Math.hypot(b.x - a.x, b.y - a.y) * MM_PER_POINT;
 }
 export function validNtsLimit(limitMm: number): boolean {
-  return Number.isFinite(limitMm) && limitMm > 0 && limitMm <= DEFAULT_NTS_JOIN_MM;
+  return Number.isFinite(limitMm) && limitMm > 0;
 }
 export function withinNtsLimit(a: Point2D, b: Point2D, limitMm: number): boolean {
   // A few ULPs cover exact-boundary conversion; display rounding is never used.
-  return ntsGapMm(a, b) <= limitMm + Number.EPSILON * 16 * limitMm;
+  const gap = ntsGapMm(a, b);
+  return validNtsLimit(limitMm) && gap - limitMm <= Number.EPSILON * 16 * limitMm;
 }
 function lineTag(value?: string): string {
   const tag = value?.trim().toUpperCase() ?? '';
@@ -56,7 +59,7 @@ export function previewNtsJoins(
   scopeIds: readonly string[] | null,
   saved: readonly NtsJoin[],
 ): { candidates: JoinCandidate[]; limited: boolean } {
-  if (!validNtsLimit(limitMm)) throw new Error('Use a sheet tolerance greater than 0 and no more than 6 mm.');
+  if (!validNtsLimit(limitMm)) throw new Error('Use a sheet tolerance greater than 0 mm.');
   const scope = scopeIds && new Set(scopeIds);
   const used = new Set(saved.filter(j => j.pageNumber === pageNumber).flatMap(j => [endpointKey(j.a), endpointKey(j.b)]));
   const candidates: JoinCandidate[] = [];
@@ -64,7 +67,10 @@ export function previewNtsJoins(
   const componentBoxes = sheet
     .filter(a => a.type === 'piping-valve' || a.type === 'piping-support')
     .map(a => a.rect);
-  const cell = limitMm / MM_PER_POINT;
+  const tolerancePt = limitMm / MM_PER_POINT;
+  // Keep cell indices incrementable for subnormal tolerances; one cell per half
+  // axis already covers every admitted coordinate for huge tolerances.
+  const cell = Math.max(COINCIDENT_PT, Math.min(400_001, tolerancePt));
   const grid = new Map<string, Endpoint[]>();
   const locations = new Map<string, Endpoint>();
   const origin = (value: number) => Math.floor(value / cell);
@@ -122,7 +128,7 @@ export function previewNtsJoins(
   for (const { a, b } of pairs) {
     const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
     const neighbor = (p: Point2D) => componentBoxes.some(r =>
-      p.x >= r.x - cell && p.x <= r.x + r.width + cell && p.y >= r.y - cell && p.y <= r.y + r.height + cell);
+      p.x >= r.x - tolerancePt && p.x <= r.x + r.width + tolerancePt && p.y >= r.y - tolerancePt && p.y <= r.y + r.height + tolerancePt);
     const forward = a.outward.x * dx + a.outward.y * dy;
     const backward = -b.outward.x * dx - b.outward.y * dy;
     let reason: JoinReason = 'ready';

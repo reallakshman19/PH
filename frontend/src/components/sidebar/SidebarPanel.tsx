@@ -1,4 +1,4 @@
-import React, { useState, Suspense } from 'react';
+import React, { useEffect, useState, Suspense } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditorStore } from '@/core/editor/store';
 import { AutomateSidebar } from '@/components/sidebar/AutomateSidebar';
@@ -6,8 +6,25 @@ import OcrPanelWriterConnected from '@/components/ocr/OcrPanelWriterConnected';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 
+import { dismissSourceRegionOcr, useSourceRegionOcrRequest } from '@/core/ocr/sourceRegionOcrRequest';
+import { isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
+
+const GuidedRegionOcr = React.lazy(async () => ({
+  default:(await import('@/components/workspace/GuidedRegionOcr')).GuidedRegionOcr,
+}));
+
 const OcrPanelConnected: React.FC = () => {
-  return <OcrPanelWriterConnected />;
+  const request=useSourceRegionOcrRequest(state=>state.request);
+  useSessionStore(useShallow(state=>[getDocumentSessionGeneration(),state.workingBytes,state.activeRevisionId,state.pageGraph]));
+  const current=request && isDocumentMutationOwnerCurrent(request.owner);
+  useEffect(()=>{
+    if(request&&!current)dismissSourceRegionOcr(request.id);
+  },[request,current]);
+  return current ? <Suspense fallback={<p role="status">Loading source region OCR…</p>}>
+    <GuidedRegionOcr key={request.id} {...request} autoRead backLabel="Back to OCR tools"
+      onBack={()=>dismissSourceRegionOcr(request.id)} />
+  </Suspense> : <OcrPanelWriterConnected />;
 };
 
 const ThumbnailSidebar = React.lazy(() => import('./panels/ThumbnailSidebar'));

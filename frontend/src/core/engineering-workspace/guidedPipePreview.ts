@@ -35,7 +35,7 @@ export function buildGuidedNtsPreview(region: SourceRegion, scene: SourceScene, 
 } {
   const issue=guidedNtsIssue(region);
   if (issue) throw new Error(issue);
-  if (!validNtsLimit(limitMm)) throw new Error('Enter a sheet tolerance greater than 0 and no more than 6 mm.');
+  if (!validNtsLimit(limitMm)) throw new Error('Enter a sheet tolerance greater than 0 mm.');
   if (scene.pageNumber !== region.pageNumber || scene.crossing === undefined
     || (['x','y','width','height'] as const).some(key=>Math.abs(scene.region[key]-region.rect[key])>1e-6)) {
     throw new Error('The bounded CAD preview does not match this source region.');

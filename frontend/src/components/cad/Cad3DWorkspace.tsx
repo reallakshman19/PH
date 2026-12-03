@@ -22,14 +22,15 @@ import { EMPTY_JOIN_GEOMETRY, useNtsJoinStore, visibleNtsJoins } from '@/core/pi
 import type { JoinCandidate } from '@/core/pipe-join/ntsJoin';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
 
-export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSourcePath}:{
+export default function Cad3DWorkspace({pageNumber:normalPdfPage,onOpenSaveProject,onLocateSourcePath}:{
   pageNumber:number;onOpenSaveProject?:()=>void;
   onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
 }) {
-  const { view, setView, sourceIds, resetSource, history, goBack } = useCanvasPresentation(useShallow((state) => ({
-    view: state.view, setView: state.setView, sourceIds: state.sourceIds, resetSource: state.resetSource,
+  const { view, setView, sourceIds, scopePage, resetSource, history, goBack } = useCanvasPresentation(useShallow((state) => ({
+    view: state.view, setView: state.setView, sourceIds: state.sourceIds, scopePage:state.scopePage, resetSource: state.resetSource,
     history: state.history, goBack: state.goBack,
   })));
+  const pageNumber=scopePage ?? normalPdfPage;
   usePipingModelSync();
   useSessionStore(useShallow(state => [state.documentKey, state.activeRevisionId, state.pageGraph, state.workingBytes]));
   const source = useSourceSceneStore(state => state.preview);
@@ -37,7 +38,7 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
   useEffect(() => {
     if (source && !validSource && useSourceSceneStore.getState().preview === source) clearSourceScene();
   }, [source, validSource]);
-  const currentSource = validSource && sourceIds === null && source.scene.pageNumber === pageNumber ? source : null;
+  const currentSource = validSource && sourceIds === null && (source.independentPage || source.scene.pageNumber === pageNumber) ? source : null;
 
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinBasis, setJoinBasis] = useState<'nts' | 'measured'>('nts');
