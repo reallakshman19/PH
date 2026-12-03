@@ -88,6 +88,7 @@ export interface OcrRunActionsProps {
   onClear: () => void;
   onCancel?: () => void;
   runDisabled?: boolean;
+  runLabel?: string;
   clearDisabled?: boolean;
   showClear?: boolean;
 }
@@ -98,6 +99,7 @@ export function OcrRunActions({
   onClear,
   onCancel,
   runDisabled = false,
+  runLabel = 'Recognize text',
   clearDisabled = false,
   showClear = true,
 }: OcrRunActionsProps) {
@@ -108,6 +110,7 @@ export function OcrRunActions({
         size="sm"
         onClick={onRun}
         disabled={running || runDisabled}
+        className="h-auto min-h-11 max-w-full whitespace-normal py-2 text-left md:h-auto md:min-h-8"
         data-testid="run-ocr-button"
       >
         {running ? (
@@ -118,7 +121,7 @@ export function OcrRunActions({
         ) : (
           <>
             <Search className="mr-1 h-3.5 w-3.5" />
-            Recognize text
+            {runLabel}
           </>
         )}
       </Button>

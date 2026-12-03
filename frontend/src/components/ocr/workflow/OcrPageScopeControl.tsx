@@ -1,6 +1,37 @@
 import React from 'react';
+import { create } from 'zustand';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 
 export type OcrPageScope = 'current' | 'selected' | 'all';
+
+const useOcrScopeChoice = create<{choice: {source:string;scope:OcrPageScope} | null}>(()=>({choice:null}));
+
+/** A deliberate choice survives sidebar toggles, but never transfers to a new PDF session. */
+export function useOcrPageScope(fingerprint:string|null|undefined, initialScope:OcrPageScope) {
+  const generation=useSessionStore(getDocumentSessionGeneration);
+  const source=JSON.stringify([generation,fingerprint??null]);
+  const [defaultChoice,setDefaultChoice]=React.useState({source,scope:initialScope});
+  const choice=useOcrScopeChoice(state=>state.choice?.source===source?state.choice.scope:null);
+  if(defaultChoice.source!==source)setDefaultChoice({source,scope:initialScope});
+  const scope=choice??(defaultChoice.source===source?defaultChoice.scope:initialScope);
+  const selectScope=(next:OcrPageScope)=>useOcrScopeChoice.setState({choice:{source,scope:next}});
+  return [scope,selectScope] as const;
+}
+
+/** Show the actual PDF page numbers, including gaps in a selection. */
+export function describeOcrPages(indexes:readonly number[]):string {
+  if(!indexes.length)return 'no pages';
+  const pages=[...new Set(indexes)].sort((a,b)=>a-b).map(index=>index+1);
+  const ranges:string[]=[];
+  let start=pages[0],end=start;
+  const finish=()=>ranges.push(start===end?String(start):`${start}–${end}`);
+  for(const value of pages.slice(1)) {
+    if(value===end+1){end=value;continue;}
+    finish();start=end=value;
+  }
+  finish();
+  return `${pages.length===1?'page':'pages'} ${ranges.join(', ')}`;
+}
 
 export interface OcrPageScopeControlProps {
   value: OcrPageScope;
@@ -39,7 +70,7 @@ export const OcrPageScopeControl: React.FC<OcrPageScopeControlProps> = ({
     {
       value: 'selected',
       label: 'Selected',
-      detail: selectedCount > 0 ? `${selectedCount} page${selectedCount === 1 ? '' : 's'}` : 'No pages selected',
+      detail: selectedCount > 0 ? describeOcrPages(selectedPageIndexes) : 'No pages selected',
       disabled: selectedCount === 0,
     },
     {

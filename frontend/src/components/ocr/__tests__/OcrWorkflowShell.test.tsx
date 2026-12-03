@@ -58,7 +58,7 @@ describe('OCR professional workflow shell', () => {
 
     expect(screen.getAllByTestId('ocr-assistant-shell')).toHaveLength(1);
     expect(screen.getByTestId('ocr-header-summary')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /recognize text/i })).toBeTruthy();
+    expect(within(screen.getByTestId('ocr-run-section')).getByRole('button', { name: 'Recognize all 2 pages' })).toBeEnabled();
 
     const summary = screen.getByTestId('ocr-unified-summary');
     expect(screen.getAllByText('ocr-shell.pdf').length).toBeGreaterThan(0);

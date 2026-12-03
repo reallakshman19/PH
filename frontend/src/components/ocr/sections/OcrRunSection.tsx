@@ -58,6 +58,7 @@ export const OcrRunSection: React.FC<OcrRunSectionProps> = ({
       {statusMessage ? (
         <div
           className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200"
+          role="status"
           data-testid="ocr-run-status"
         >
           {statusMessage}
@@ -71,9 +72,9 @@ export const OcrRunSection: React.FC<OcrRunSectionProps> = ({
         >
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+              {!statusMessage && !errorMessage && <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-200">
                 Ready to recognize
-              </div>
+              </div>}
               <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
                 {engineLabel ? (
                   <span className="font-medium text-emerald-900 dark:text-emerald-300">
@@ -83,7 +84,7 @@ export const OcrRunSection: React.FC<OcrRunSectionProps> = ({
                 Recognition runs locally and keeps the PDF on this device.
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">
+            <div className="flex min-w-0 max-w-full flex-wrap gap-2 sm:justify-end">
               {runControls}
             </div>
           </div>

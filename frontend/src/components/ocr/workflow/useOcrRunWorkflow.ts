@@ -68,6 +68,7 @@ export interface UseOcrRunWorkflowResult {
   effectiveDocumentFingerprint: string;
   selectedPages: number[];
   requestedPageIndexes: number[];
+  activeRequestPageIndexes: readonly number[];
   canRun: boolean;
   canClear: boolean;
   canCancel: boolean;
@@ -168,6 +169,7 @@ export function useOcrRunWorkflow({
   const [executionDiagnostics, setExecutionDiagnostics] = React.useState<string[]>([]);
   const [estimatedMemoryBytes, setEstimatedMemoryBytes] = React.useState(0);
   const [batchSnapshot, setBatchSnapshot] = React.useState<OcrBatchSchedulerSnapshot<unknown> | null>(null);
+  const [activeRequestPageIndexes, setActiveRequestPageIndexes] = React.useState<readonly number[]>([]);
   const [telemetry, setTelemetry] = React.useState<OcrRasterBoundaryTelemetry | null>(null);
   const generationRef = React.useRef(0);
   const activeRunRef = React.useRef<ActiveOcrRunOwner | null>(null);
@@ -333,6 +335,7 @@ export function useOcrRunWorkflow({
       return;
     }
 
+    setActiveRequestPageIndexes(normalizedTargets);
     const plan = createOcrExecutionPlan({
       requestedPageIndexes: normalizedTargets,
       totalPages: request.totalPages,
@@ -609,6 +612,7 @@ export function useOcrRunWorkflow({
     effectiveDocumentFingerprint,
     selectedPages,
     requestedPageIndexes,
+    activeRequestPageIndexes: isRunning ? activeRequestPageIndexes : [],
     canRun,
     canClear,
     canCancel,
