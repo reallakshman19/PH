@@ -483,6 +483,18 @@ test('thumbnail block drop after the last page keeps noncontiguous pages in docu
   await page.getByTitle('Compact density (85px)', { exact: true }).click();
   await thumbnail(page, 3).click();
   await thumbnail(page, 1).click({ modifiers: ['Control'] });
+
+  // Advance the viewer independently before dragging so the selection check
+  // does not depend on when Chromium settles its continuous-page layout.
+  const current = pageCounter(page, 5);
+  await current.fill('4');
+  await current.press('Enter');
+  await expect(current).toHaveValue('4');
+  await expect(page.locator('[id^="thumbnail-"][aria-pressed="true"]')).toHaveCount(2);
+  await expect(thumbnail(page, 4)).toHaveAttribute('aria-current', 'page');
+  for (const selected of [1, 3]) {
+    await expect(thumbnail(page, selected)).toHaveAttribute('aria-pressed', 'true');
+  }
   await hoverDropEdge(page, 1, 5, 'after');
   await page.mouse.up();
   for (const [index, color] of [green, magenta, yellow, red, blue].entries()) {

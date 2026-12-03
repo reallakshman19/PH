@@ -433,8 +433,12 @@ const ThumbnailSidebar: React.FC = () => {
   }, [viewState.currentPage, filteredThumbs]);
 
   React.useEffect(() => {
-    // Synchronize selectedPages with viewState.currentPage when scrolling or clicking inside the main viewer
-    if (viewState.currentPage && !selectedPages.includes(viewState.currentPage)) {
+    // Reader layout can advance the visible page between thumbnail clicks.
+    // Follow it only outside thumbnail interaction and never replace a batch
+    // selection. The visible page and the selected pages are separate states.
+    const interactingWithThumbnails = listContainerRef.current?.contains(document.activeElement);
+    if (!interactingWithThumbnails && !pageDrag.current && selectedPages.length < 2
+        && viewState.currentPage && !selectedPages.includes(viewState.currentPage)) {
       setSelectedPages([viewState.currentPage]);
     }
   }, [viewState.currentPage, selectedPages, setSelectedPages]);
@@ -1246,7 +1250,8 @@ const ThumbnailSidebar: React.FC = () => {
                       ? `Page ${thumb.pageNumber}, logical label ${logicalLabel}`
                       : `Page ${thumb.pageNumber}`
                   }
-                  aria-pressed={selected || active}
+                  aria-pressed={selected}
+                  aria-current={active ? 'page' : undefined}
                   // Virtua temporarily disables hit testing on its scroll
                   // contents. Keep live cards drop targets while auto-scrolling.
                   style={{ pointerEvents: 'auto' }}
