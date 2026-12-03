@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { CtxBar } from '../CtxBar';
+import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
 import { useCalloutStore } from '@/core/callout/store';
 import { useReviewStore } from '@/core/review/store';
@@ -57,6 +58,7 @@ describe('CtxBar annotate mode', () => {
   });
 
   it('routes OCR Area to the writer OCR-region tool', () => {
+    useSessionStore.getState().openDocument({documentKey:'ocr-area-tool',fileName:'ocr-area.pdf',bytes:new Uint8Array([1]),pageCount:1});
     render(<CtxBar />);
 
     fireEvent.click(screen.getByRole('button', { name: 'More' }));

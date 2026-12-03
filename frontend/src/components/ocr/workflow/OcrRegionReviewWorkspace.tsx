@@ -4,8 +4,7 @@ import type { OcrJobRunnerPageInput } from '@/core/ocr/ocrJobRunner';
 import type { OcrTableBlock } from '@/core/ocr/types';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import { useOcrStore } from '@/core/ocr/ocrStore';
-import { useEditorStore } from '@/core/editor/store';
-import { useCalloutStore } from '@/core/callout/store';
+import { beginOcrAreaSelection } from '@/core/ocr/ocrWorkspaceActions';
 import { resolveOcrRegionPageInput } from '@/core/ocr/ocrRegionRasterBridge';
 import { OcrRegionListPanel } from '../OcrRegionListPanel';
 import { OcrRegionActionPanel } from '../OcrRegionActionPanel';
@@ -34,14 +33,19 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
   onWriterElementCreated,
 }) => {
   const [lastWriterElementType, setLastWriterElementType] = React.useState<string | null>(null);
-  const setActiveMode = useEditorStore((state) => state.setActiveMode);
-  const setSidebarTab = useEditorStore((state) => state.setSidebarTab);
-  const setCalloutActiveTool = useCalloutStore((state) => state.setActiveTool);
+  const reviewRef=React.useRef<HTMLDivElement>(null);
 
   const selectedRegion = React.useMemo(() => {
     if (!selectedRegionId) return null;
     return regions.find((region) => region.id === selectedRegionId) ?? null;
   }, [regions, selectedRegionId]);
+
+  const activeRegionId=selectedRegion?.id;
+  React.useEffect(()=>{
+    if(!activeRegionId)return;
+    reviewRef.current?.focus({preventScroll:true});
+    reviewRef.current?.scrollIntoView?.({block:'nearest'});
+  },[activeRegionId]);
 
   const selectedRegionPageInput = React.useMemo(() => {
     if (!selectedRegion) return null;
@@ -52,6 +56,10 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
     <div
       className="space-y-2"
       data-testid="ocr-review-workspace-regions"
+      ref={reviewRef}
+      tabIndex={-1}
+      role="region"
+      aria-label="OCR area review"
     >
       <div
         className="rounded border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-100"
@@ -59,19 +67,15 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
       >
         <div className="font-semibold">Select OCR areas on the PDF itself</div>
         <p className="mt-1 text-[11px] text-blue-700 dark:text-blue-300">
-          Use OCR Area, then drag over the real page. Region coordinates come from the rendered document instead of a synthetic preview.
+          Mark a rectangle on the PDF, then review or read that area here.
         </p>
         <Button
           variant="secondary"
           size="sm"
           className="mt-2 h-7 text-xs"
-          onClick={() => {
-            setActiveMode('annotate');
-            setSidebarTab('ocr');
-            setCalloutActiveTool('ocr-region');
-          }}
+          onClick={()=>beginOcrAreaSelection(documentFingerprint)}
         >
-          Select OCR Area
+          {regions.length?'Mark another OCR area':'Select OCR Area'}
         </Button>
       </div>
 

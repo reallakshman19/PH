@@ -1,3 +1,4 @@
+import { beginOcrAreaSelection } from '@/core/ocr/ocrWorkspaceActions';
 import React from 'react';
 import {
   MousePointer2, Hand, Expand, Maximize, AlignJustify, FileIcon, Columns2,
@@ -251,9 +252,8 @@ const AnnotateSection: React.FC = () => {
   const handleOcrClick = () => {
     if (calloutActiveTool === 'ocr-region') {
       setCalloutActiveTool('select');
-    } else {
-      setActiveTool('select');
-      setCalloutActiveTool('ocr-region');
+    } else if (documentKey) {
+      beginOcrAreaSelection(documentKey);
     }
     setMoreOpen(false);
   };
