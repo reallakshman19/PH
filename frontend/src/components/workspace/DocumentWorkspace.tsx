@@ -330,6 +330,8 @@ export const DocumentWorkspace: React.FC = () => {
     if (traceOwner && (traceOwner.generation !== sessionGeneration || activeTool !== 'perimeter-takeoff')) cancelEngineeringTrace();
   }, [traceOwner, sessionGeneration, activeTool]);
   const takeoffRequest = useTakeoffPresentation(state => state.request);
+  const ocrRegionRequest = useTakeoffPresentation(state =>
+    state.sourceOcr && state.generation===sessionGeneration ? state.request : null);
   const [narrowPdfAt, setNarrowPdfAt] = React.useState<{ request: number; canvas: boolean } | null>(null);
   const showPdfOnNarrow = narrowPdfAt?.request === takeoffRequest && narrowPdfAt.canvas === is3DOpen;
   const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy }) | null>(null);
@@ -1728,7 +1730,7 @@ export const DocumentWorkspace: React.FC = () => {
   );
   const engineeringPane = !is3DOpen && !takeoffOpen ? null : (
     <EngineeringWorkspacePane is3DOpen={is3DOpen} takeoffOpen={takeoffOpen} pageNumber={viewState.currentPage} pdf={pdfDoc ?? null}
-      sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`} sampleTour={sampleGeneration===sessionGeneration}
+      ocrRegionRequest={ocrRegionRequest} sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`} sampleTour={sampleGeneration===sessionGeneration}
       onShowPdf={() => setNarrowPdfAt({ request: takeoffRequest, canvas: is3DOpen })} onReturnToPdf={close3D}
       onLocateSourcePath={locateCadSourcePath}
       onOpenSaveProject={() => { closeTakeoffWorkspace(); useEditorStore.getState().setActiveMode('write'); close3D(); }}

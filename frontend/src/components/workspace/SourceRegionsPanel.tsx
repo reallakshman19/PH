@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { portGuidedSourceCadPreview, readGuidedSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
@@ -26,6 +26,10 @@ const button = 'rounded border px-2 py-1 disabled:opacity-50';
 const field = 'rounded border px-2 py-1 dark:bg-slate-900';
 type Frame = { page: PDFPageProxy; doc: PDFDocumentProxy; owner: DocumentMutationOwner; width: number; height: number; image: ImageData };
 type Point = { x: number; y: number };
+export type SourceRegionMode = 'canvas' | 'mto' | 'ocr';
+const modes: readonly { id: SourceRegionMode; label: string }[] = [
+  {id:'canvas',label:'Canvas'}, {id:'mto',label:'MTO'}, {id:'ocr',label:'OCR'},
+];
 type Draft = Omit<SourceRegion, 'rect'> & {rect: SourceRegionRect | null};
 
 function SourcePageRaster({image,pageNumber}:{image:ImageData;pageNumber:number}) {
@@ -39,7 +43,13 @@ function SourcePageRaster({image,pageNumber}:{image:ImageData;pageNumber:number}
     aria-label={`Read-only PDF source page ${pageNumber}`} />;
 }
 
-export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible=true, portOptions, onPorted }: { pdf: PDFDocumentProxy | null; initialPage: number; sampleTour?:boolean; visible?:boolean; portOptions?:VectorRegionPortOptions; onPorted:()=>void }) {
+export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible=true, portOptions, mode, entry, onModeChange, onPortOptionsChange, onOpenMto, onPorted }: {
+  pdf: PDFDocumentProxy | null; initialPage: number; sampleTour?:boolean; visible?:boolean;
+  portOptions?:VectorRegionPortOptions; mode:SourceRegionMode; entry:number; onModeChange:(mode:SourceRegionMode)=>void;
+  onPortOptionsChange:(options:VectorRegionPortOptions)=>void; onOpenMto:()=>void; onPorted:()=>void;
+}) {
+  const tabsId=useId();
+  const [zoom,setZoom]=useState(1);
   const [targetPage, setTargetPage] = useState(initialPage);
   const pageNumber = Math.min(targetPage, pdf?.numPages ?? targetPage);
   const [frame, setFrame] = useState<Frame>();
@@ -55,6 +65,16 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
+  const [seenEntry,setSeenEntry]=useState(entry);
+  if(seenEntry!==entry) {
+    // A new entry returns to the selector, not a previous mode's review.
+    // Keep the page and draft, which belong to the shared source workspace.
+    setSeenEntry(entry);
+    setPreview(undefined);
+    setPlanRegion(undefined);
+    setOcrRegion(undefined);
+    setBatchReview(false);
+  }
   const {annotations,pageCalibrations,data}=useEngineeringInputs();
   const stale = !!pdf && engineeringDataStale(captureDocumentMutationOwner().session.workingBytes);
   const current = frame?.doc === pdf && frame?.page.pageNumber === pageNumber && isDocumentMutationOwnerCurrent(frame.owner) ? frame : undefined;
@@ -69,6 +89,14 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const explicitConversion=portOptions?.mode==='pipe' || portOptions?.editableCanvasObjects===true;
   // Guided NTS is sheet evidence, not generated pipe lengths or a guessed 3D model.
   const blockNtsPort=portOptions?.mode==='pipe' && selected?.scale==='nts';
+  const canRun=Boolean(selected) && !previewing && !drawing;
+  const putRegionInMode=(next:SourceRegionMode)=>{
+    onModeChange(next);
+    setError('');
+    setNotice('');
+  };
+
+  useLayoutEffect(()=>()=>previewRequest.current?.abort(),[entry]);
 
   useEffect(()=>{
     if(!visible) previewRequest.current?.abort();
@@ -106,11 +134,11 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     setTargetPage(n); setFrame(undefined); setDraft(undefined); setPreview(undefined);
     stopDrawing(); setError(''); setNotice(''); setPreviewing(false);
   }
-  function pickSample(id:string) {
+  function pickSample(id:string, nextMode:SourceRegionMode) {
     const region=data.regions?.find(region=>region.id===id);
     if(!region)return;
     if(region.pageNumber!==pageNumber)navigate(region.pageNumber);
-    setDraft(region);setDrawing(false);setError('');setNotice('');
+    setDraft(region);setDrawing(false);putRegionInMode(nextMode);
   }
   function point(event: PointerEvent<HTMLDivElement>): Point {
     const box=event.currentTarget.getBoundingClientRect();
@@ -231,12 +259,12 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       <p>Open a marked region below. Preview the CAD shapes or NTS gaps on the drawing, then use Preview OCR → Read region on the scanned table.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={!current||previewing||!data.regions?.some(r=>r.id===SAMPLE_DRAWING_REGION.id)}
-          onClick={()=>pickSample(SAMPLE_DRAWING_REGION.id)}>1. Select drawing region</button>
+          onClick={()=>pickSample(SAMPLE_DRAWING_REGION.id,'canvas')}>1. Select drawing region</button>
         <button type="button" className={button} disabled={!current||previewing||!data.regions?.some(r=>r.id===SAMPLE_SCAN_REGION.id)}
-          onClick={()=>pickSample(SAMPLE_SCAN_REGION.id)}>2. Select scanned table</button>
+          onClick={()=>pickSample(SAMPLE_SCAN_REGION.id,'ocr')}>2. Select scanned table</button>
       </div>
     </section>}
-    <p className="mb-2 text-xs">Mark a rectangle on this read-only PDF. CAD Shapes previews only paths fully inside it. Preview, port, or run OCR without saving; Save region keeps the selection in the project. No scale or pipe topology is inferred from the whole page.</p>
+    <p className="mb-2 text-xs">Draw once on this read-only source PDF. Canvas, MTO and OCR share the same rectangle. Normal PDF stays independent.</p>
     {!pdf && <p role="status">Open a PDF to mark source regions.</p>}
     {pdf && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs" aria-label="Source page navigation">
       <button className={button} type="button" disabled={pageNumber<=1 || previewing} onClick={()=>navigate(pageNumber-1)}>Previous source page</button>
@@ -248,10 +276,12 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       <span>of {pdf.numPages}</span>
       <button className={button} type="button" disabled={pageNumber>=pdf.numPages || previewing} onClick={()=>navigate(pageNumber+1)}>Next source page</button>
       <button className={button} type="button" disabled={!current || previewing || stale} onClick={add}>New rectangle</button>
-      <button className={button} type="button" disabled={!data.regions?.length||previewing||stale}
-        onClick={()=>{setDrawing(false);setError('');setBatchReview(true);}}>Batch OCR review</button>
+      <button className={button} type="button" disabled={!current||drawing||zoom===1} onClick={()=>setZoom(1)}>Fit source page</button>
+      <button className={button} type="button" aria-label="Zoom out source PDF" disabled={!current||drawing||zoom===1}
+        onClick={()=>setZoom(value=>Math.max(1,value-.25))}>−</button>
+      <button className={button} type="button" aria-label="Zoom in source PDF" disabled={!current||drawing||zoom===3}
+        onClick={()=>setZoom(value=>Math.min(3,value+.25))}>+</button>
     </div>}
-    {portOptions && <p role="status">Select a saved region or draw a New rectangle to port {portOptions.mode==='pipe'?'Pipe Runs':'CAD Shapes'}.</p>}
     {stale && <p role="status">Canvas/MTO data belongs to an earlier PDF revision. Reopen the matching project to use its saved regions.</p>}
     {error && <p role="alert" className="text-red-700 dark:text-red-300">{error}</p>}
     {notice && <p role="status">{notice}</p>}
@@ -264,42 +294,10 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       {draft && <div className="my-2 flex flex-wrap gap-2 rounded border p-2 text-xs">
         <label>Name <input className={field} maxLength={100} value={draft.name} disabled={previewing}
           onChange={e=>setDraft({...draft,name:e.target.value})} /></label>
-        <label>View <select aria-label="View" className={field} value={draft.view} disabled={previewing}
-          onChange={e=>setDraft({...draft,view:e.target.value as Draft['view']})}>
-          {REGION_VIEWS.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
-        <label>Scale <select aria-label="Scale" className={field} value={draft.scale} disabled={previewing}
-          onChange={e=>setDraft({...draft,scale:e.target.value as Draft['scale']})}>
-          {REGION_SCALES.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
-        <label>Lines represent <select aria-label="Lines represent" className={field} value={draft.lines} disabled={previewing}
-          onChange={e=>setDraft({...draft,lines:e.target.value as Draft['lines']})}>
-          {REGION_LINES.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
-        <label>OCR profile <select aria-label="OCR profile" className={field} value={draft.ocrProfile??'clean-text'} disabled={previewing}
-          onChange={e=>setDraft({...draft,ocrProfile:e.target.value as Draft['ocrProfile']})}>
-          {REGION_OCR_PROFILES.map(value=><option key={value} value={value}>{guidedOcrLabels[value]}</option>)}</select></label>
-        <button className={button} type="button" disabled={previewing || drawing || !selected} onClick={()=>{
-          if(selected){setError('');setOcrRegion(selected);}
-        }}>Preview OCR</button>
-        <button className={button} type="button" disabled={previewing || drawing || !selected} onClick={()=>{
-          if(selected)performSourceRegionOcr({document:current.doc,page:current.page,owner:current.owner,region:selected});
-        }}>Perform OCR</button>
-        <button className={button} type="button" disabled={previewing || drawing || stale} onClick={()=>setDrawing(true)}>Draw rectangle</button>
-        <button className={button} type="button" disabled={previewing || drawing || !selected || !draft.name.trim()}
+        <button className={button} type="button" disabled={previewing || drawing || stale}
+          onClick={()=>setDrawing(true)}>{draft.rect?'Redraw rectangle':'Draw rectangle'}</button>
+        <button className={button} type="button" disabled={!canRun || !draft.name.trim()}
           onClick={save}>Save region</button>
-        <button className={button} type="button" disabled={previewing || drawing || !selected}
-          onClick={()=>{if(selected)void run(selected,'preview');}}>
-          Preview CAD Shapes
-        </button>
-        <button className={button} type="button" disabled={previewing || drawing || !selected || Boolean(blockNtsPort)}
-          onClick={()=>{if(selected)void run(selected,'port');}}>Port selection/region</button>
-        <button className={button} type="button" disabled={previewing || drawing || !selected || Boolean(ntsIssue)}
-          onClick={()=>{if(selected && !ntsIssue)void run(selected,'nts');}}>Preview NTS Pipe Runs</button>
-        {savedSelection && isScaledPlanRegion(savedSelection) && <button className={button} type="button" disabled={previewing || drawing || stale}
-          onClick={()=>{
-            if (!fitsSourcePage(savedSelection.rect,current.width,current.height)) {setError('Region is outside this source page.');return;}
-            stopDrawing();setError('');setPlanRegion(savedSelection);
-          }}>{savedSelection.calibration?'Open calibrated plan':'Calibrate scaled plan'}</button>}
-        {ntsIssue && selected && !isScaledPlanRegion(selected) && <span className="self-center">{ntsIssue}</span>}
-        {blockNtsPort && <span className="self-center">Use Preview NTS Pipe Runs for sheet evidence. Port this region as CAD Shapes to load its paths in Canvas.</span>}
         <button className={button} type="button" disabled={previewing || stale} onClick={()=>{
           try {
             const persisted=rows.some(r=>r.id===draft.id);
@@ -314,39 +312,130 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
             onApply={preset=>{setDraft(value=>value?applyRegionPreset(value,preset):value);setNotice('');setError('');}} />
         </details>
       </div>}
+      <div role="tablist" aria-label="Source region mode" className="mt-2 grid grid-cols-3 gap-1 rounded border p-1 text-xs">
+        {modes.map(({id,label},index)=><button key={id} id={tabsId+'-'+id} type="button" role="tab"
+          aria-selected={mode===id} aria-controls={tabsId+'-panel-'+id} tabIndex={mode===id?0:-1}
+          disabled={previewing}
+          className={button+' aria-selected:border-sky-500 aria-selected:bg-sky-100 dark:aria-selected:bg-sky-900'}
+          onClick={()=>putRegionInMode(id)}
+          onKeyDown={event=>{
+            const delta=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+            const next=event.key==='Home'?0:event.key==='End'?modes.length-1:delta?(index+delta+modes.length)%modes.length:null;
+            if(next===null)return;
+            event.preventDefault();event.stopPropagation();
+            const nextId=modes[next].id;
+            putRegionInMode(nextId);
+            document.getElementById(tabsId+'-'+nextId)?.focus();
+          }}>{label}</button>)}
+      </div>
+      {modes.map(({id})=><div key={id} id={tabsId+'-panel-'+id} role="tabpanel" aria-labelledby={tabsId+'-'+id}
+        hidden={mode!==id} className={mode===id?'mb-2 flex flex-wrap items-center gap-2 rounded border p-2 text-xs':''}>
+        {mode===id && id==='canvas' && <>
+          <label>Canvas output <select className={field} disabled={previewing}
+            value={portOptions?.mode==='pipe'?'pipe':portOptions?.editableCanvasObjects?'editable':'linked'}
+            onChange={event=>{
+              const output=event.target.value;
+              onPortOptionsChange({includeTextLabels:false,attachBranchLabels:false,...portOptions,
+                mode:output==='pipe'?'pipe':'cad',editableCanvasObjects:output==='editable'});
+            }}>
+            <option value="linked">Source-linked CAD Shapes</option>
+            <option value="editable">Editable CAD Shapes</option>
+            <option value="pipe">Pipe Runs</option>
+          </select></label>
+          {portOptions?.selectedLayer && <button className={button} type="button" disabled={previewing}
+            onClick={()=>onPortOptionsChange({...portOptions,selectedLayer:undefined})}>
+            Clear layer filter ({portOptions.selectedLayer})
+          </button>}
+          {!selected && <p className="w-full">Select a saved region or draw a rectangle on the source PDF.</p>}
+          {draft && <>
+            <label>View <select aria-label="View" className={field} value={draft.view} disabled={previewing}
+              onChange={e=>setDraft({...draft,view:e.target.value as Draft['view']})}>
+              {REGION_VIEWS.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
+            <label>Scale <select aria-label="Scale" className={field} value={draft.scale} disabled={previewing}
+              onChange={e=>setDraft({...draft,scale:e.target.value as Draft['scale']})}>
+              {REGION_SCALES.map(value=><option key={value} value={value}>
+                {value==='scaled'&&draft.calibration?'Scaled (calibrated)':optionLabel(value)}
+              </option>)}</select></label>
+            <label>Lines represent <select aria-label="Lines represent" className={field} value={draft.lines} disabled={previewing}
+              onChange={e=>setDraft({...draft,lines:e.target.value as Draft['lines']})}>
+              {REGION_LINES.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
+            <button className={button} type="button" disabled={previewing || drawing || !selected}
+              onClick={()=>{if(selected)void run(selected,'preview');}}>
+              Preview CAD Shapes
+            </button>
+            <button className={button} type="button" disabled={previewing || drawing || !selected || Boolean(blockNtsPort)}
+              onClick={()=>{if(selected)void run(selected,'port');}}>Port selection/region</button>
+            <button className={button} type="button" disabled={previewing || drawing || !selected || Boolean(ntsIssue)}
+              onClick={()=>{if(selected && !ntsIssue)void run(selected,'nts');}}>Preview NTS Pipe Runs</button>
+            {savedSelection && isScaledPlanRegion(savedSelection) && <button className={button} type="button" disabled={previewing || drawing || stale}
+              onClick={()=>{
+                if (!fitsSourcePage(savedSelection.rect,current.width,current.height)) {setError('Region is outside this source page.');return;}
+                stopDrawing();setError('');setPlanRegion(savedSelection);
+              }}>{savedSelection.calibration?'Open calibrated plan':'Calibrate scaled plan'}</button>}
+            {ntsIssue && selected && !isScaledPlanRegion(selected) && <span className="self-center">{ntsIssue}</span>}
+            {blockNtsPort && <span className="self-center">Use Preview NTS Pipe Runs for sheet evidence. Port this region as CAD Shapes to load its paths in Canvas.</span>}
+          </>}
+        </>}
+        {mode===id && id==='mto' && <>
+          <p className="w-full">{selected?'The same rectangle is selected.':'Select a saved region or draw a rectangle on the source PDF.'}
+            {' '}Region-based takeoff tagging is not yet configured. No whole-page takeoff will run from this tab.</p>
+          <button type="button" className={button} onClick={onOpenMto}>Open existing MTO tools</button>
+        </>}
+        {mode===id && id==='ocr' && <>
+          <p className="w-full">OCR reads the marked area only. Perform OCR sends the result to the left pane.
+            {!selected && ' Select a saved region or draw a rectangle on the source PDF.'}</p>
+          {draft && <>
+            <label>OCR profile <select aria-label="OCR profile" className={field} value={draft.ocrProfile??'clean-text'} disabled={previewing}
+              onChange={e=>setDraft({...draft,ocrProfile:e.target.value as Draft['ocrProfile']})}>
+              {REGION_OCR_PROFILES.map(value=><option key={value} value={value}>{guidedOcrLabels[value]}</option>)}
+              <option value="curved-unavailable" disabled>Curved scan (not available yet)</option>
+            </select></label>
+            <button className={button} type="button" disabled={previewing || drawing || !selected} onClick={()=>{
+              if(selected){setError('');setOcrRegion(selected);}
+            }}>Preview OCR</button>
+            <button className={button} type="button" disabled={previewing || drawing || !selected} onClick={()=>{
+              if(selected)performSourceRegionOcr({document:current.doc,page:current.page,owner:current.owner,region:selected});
+            }}>Perform OCR</button>
+          </>}
+          <button className={button} type="button" disabled={!data.regions?.length||previewing||stale||drawing}
+            onClick={()=>{stopDrawing();setError('');setBatchReview(true);}}>Batch OCR review</button>
+        </>}
+      </div>)}
       {drawing && <div className="mb-2 flex items-center gap-2 text-xs">
         <p role="status">Drag a box on the source page. Press Escape to stop drawing.</p>
         <button className={button} type="button" onClick={stopDrawing}>Cancel rectangle</button>
       </div>}
-      <div className="relative mx-auto w-full bg-white shadow" data-testid="source-region-page"
-        style={{maxWidth:`min(56rem, ${60*current.width/current.height}dvh)`,
-          touchAction:drawing?'none':undefined,cursor:drawing?'crosshair':'default'}}
-        tabIndex={drawing?0:undefined} onKeyDown={event=>{if(event.key==='Escape'&&drawing){event.stopPropagation();stopDrawing();}}}
-        onPointerDown={event=>{
-          if(!drawing || event.button!==0 || capture.current) return;
-          event.currentTarget.focus();event.currentTarget.setPointerCapture(event.pointerId);
-          capture.current={pointer:event.pointerId,start:point(event)};
-        }}
-        onPointerMove={event=>{
-          if(capture.current?.pointer!==event.pointerId)return;
-          const rect=rectFromDrag(capture.current.start,point(event));
-          setDragRect(rect);
-        }}
-        onPointerUp={event=>{
-          if(capture.current?.pointer!==event.pointerId)return;
-          const rect=rectFromDrag(capture.current.start,point(event));
-          stopDrawing();
-          if(rect.width<4||rect.height<4) {setError('Draw a larger rectangle (at least 4 × 4 PDF points).');return;}
-          setError('');
-          setDraft(value=>value?{...value,rect}:value);
-        }}
-        onPointerCancel={stopDrawing} onLostPointerCapture={()=>{if(capture.current)stopDrawing();}}>
-        <SourcePageRaster image={current.image} pageNumber={pageNumber} />
-        <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${current.width} ${current.height}`} preserveAspectRatio="none">
-          {rows.filter(region=>region.id!==selectedId).map(region=><rect key={region.id} {...region.rect}
-            fill="#0ea5e930" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} />)}
-          {(dragRect || draft?.rect) && <rect {...(dragRect ?? draft?.rect)} fill="#0ea5e950" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} strokeDasharray="5 3" />}
-        </svg>
+      <div className="overflow-auto" aria-label="Source PDF viewport">
+        <div className="relative mx-auto bg-white shadow" data-testid="source-region-page"
+          style={{width:`min(${100*zoom}%, ${56*zoom}rem, ${60*zoom*current.width/current.height}dvh)`,
+            touchAction:drawing?'none':undefined,cursor:drawing?'crosshair':'default'}}
+          tabIndex={drawing?0:undefined} onKeyDown={event=>{if(event.key==='Escape'&&drawing){event.stopPropagation();stopDrawing();}}}
+          onPointerDown={event=>{
+            if(!drawing || event.button!==0 || capture.current) return;
+            event.currentTarget.focus();event.currentTarget.setPointerCapture(event.pointerId);
+            capture.current={pointer:event.pointerId,start:point(event)};
+          }}
+          onPointerMove={event=>{
+            if(capture.current?.pointer!==event.pointerId)return;
+            const rect=rectFromDrag(capture.current.start,point(event));
+            setDragRect(rect);
+          }}
+          onPointerUp={event=>{
+            if(capture.current?.pointer!==event.pointerId)return;
+            const rect=rectFromDrag(capture.current.start,point(event));
+            stopDrawing();
+            if(rect.width<4||rect.height<4) {setError('Draw a larger rectangle (at least 4 × 4 PDF points).');return;}
+            setError('');
+            setDraft(value=>value?{...value,rect,calibration:undefined}:value);
+          }}
+          onPointerCancel={stopDrawing} onLostPointerCapture={()=>{if(capture.current)stopDrawing();}}>
+          <SourcePageRaster image={current.image} pageNumber={pageNumber} />
+          <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${current.width} ${current.height}`} preserveAspectRatio="none">
+            {rows.filter(region=>region.id!==selectedId).map(region=><rect key={region.id} {...region.rect}
+              fill="#0ea5e930" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} />)}
+            {(dragRect || draft?.rect) && <rect {...(dragRect ?? draft?.rect)} fill="#0ea5e950" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} strokeDasharray="5 3" />}
+          </svg>
+        </div>
       </div>
     </>}
   </section>;

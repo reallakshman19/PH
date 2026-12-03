@@ -4,6 +4,7 @@ import { useEditorStore } from '@/core/editor/store';
 import { AutomateSidebar } from '@/components/sidebar/AutomateSidebar';
 import OcrPanelWriterConnected from '@/components/ocr/OcrPanelWriterConnected';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { openOcrSourceRegions } from '@/core/cad-modeling/takeoffPresentation';
 import { Button } from '@/components/ui/Button';
 
 import { dismissSourceRegionOcr, useSourceRegionOcrRequest } from '@/core/ocr/sourceRegionOcrRequest';
@@ -15,6 +16,7 @@ const GuidedRegionOcr = React.lazy(async () => ({
 }));
 
 const OcrPanelConnected: React.FC = () => {
+  const hasPdf=useSessionStore(state=>Boolean(state.workingBytes));
   const request=useSourceRegionOcrRequest(state=>state.request);
   useSessionStore(useShallow(state=>[getDocumentSessionGeneration(),state.workingBytes,state.activeRevisionId,state.pageGraph]));
   const current=request && isDocumentMutationOwnerCurrent(request.owner);
@@ -24,7 +26,12 @@ const OcrPanelConnected: React.FC = () => {
   return current ? <Suspense fallback={<p role="status">Loading source region OCR…</p>}>
     <GuidedRegionOcr key={request.id} {...request} autoRead backLabel="Back to OCR tools"
       onBack={()=>dismissSourceRegionOcr(request.id)} />
-  </Suspense> : <OcrPanelWriterConnected />;
+  </Suspense> : <>
+    {hasPdf && <Button type="button" variant="secondary" className="m-2 shrink-0" onClick={openOcrSourceRegions}>
+      Mark source region
+    </Button>}
+    <OcrPanelWriterConnected />
+  </>;
 };
 
 const ThumbnailSidebar = React.lazy(() => import('./panels/ThumbnailSidebar'));

@@ -23,6 +23,7 @@ async function pixels(source:Locator){
 
 async function checkDrawing(source:Locator,before:Awaited<ReturnType<typeof pixels>>){
   await expect(source.getByLabel('Name',{exact:true})).toHaveValue('Practice pipe centerline');
+  await source.getByRole('tab',{name:'Canvas',exact:true}).click();
   await expect(source.getByRole('button',{name:'Preview CAD Shapes',exact:true})).toBeEnabled();
   // The SVG region outline and a visible canvas alone do not prove the PDF was painted.
   expect(await pixels(source)).toEqual(before);
@@ -31,6 +32,7 @@ async function checkDrawing(source:Locator,before:Awaited<ReturnType<typeof pixe
 test('the source drawing is repainted after leaving an unstarted batch',async({page})=>{
   const source=await openDrawing(page);
   const before=await pixels(source);expect(before.alpha).toBe(255);
+  await source.getByRole('tab',{name:'OCR',exact:true}).click();
   await source.getByRole('button',{name:'Batch OCR review'}).click();
   await page.getByRole('region',{name:'Batch OCR review',exact:true}).getByRole('button',{name:'Back to Source Regions'}).click();
   await checkDrawing(source,before);
@@ -39,6 +41,7 @@ test('the source drawing is repainted after leaving an unstarted batch',async({p
 test('the same drawing and selected region return after batch cancellation',async({page})=>{
   const source=await openDrawing(page);
   const before=await pixels(source);expect(before.alpha).toBe(255);
+  await source.getByRole('tab',{name:'OCR',exact:true}).click();
   await source.getByRole('button',{name:'Batch OCR review'}).click();
   const batch=page.getByRole('region',{name:'Batch OCR review',exact:true});
   let unblock:()=>void=()=>{};

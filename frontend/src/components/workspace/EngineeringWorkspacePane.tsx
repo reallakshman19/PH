@@ -6,6 +6,7 @@ import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import type { VectorRegionPortOptions } from '@/core/cad-modeling/store';
 import { openTakeoffWorkspace } from '@/core/cad-modeling/takeoffPresentation';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import type { SourceRegionMode } from './SourceRegionsPanel';
 import { Cad3DWorkspace } from '../cad/LazyCad3DWorkspace';
 
 const WorkspaceTakeoff = React.lazy(async () => ({
@@ -17,13 +18,14 @@ const SourceRegions = React.lazy(async () => ({
 }));
 
 export function EngineeringWorkspacePane({
-  is3DOpen, takeoffOpen, pageNumber, pdf, sourceRevision, sampleTour=false, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
+  is3DOpen, takeoffOpen, pageNumber, pdf, sourceRevision, ocrRegionRequest, sampleTour=false, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
 }: {
   is3DOpen: boolean;
   takeoffOpen: boolean;
   pageNumber: number;
   pdf: PDFDocumentProxy | null;
   sourceRevision: string;
+  ocrRegionRequest: number | null;
   sampleTour?: boolean;
   onShowPdf: () => void;
   onClose: () => void;
@@ -31,14 +33,33 @@ export function EngineeringWorkspacePane({
   onLocateSourcePath: (preview: SourceScenePreview, pathId: string) => void;
   onOpenSaveProject: () => void;
 }) {
-  const [showRegions, setShowRegions] = useState(sampleTour);
+  const [showRegions, setShowRegions] = useState(sampleTour || ocrRegionRequest!==null);
+  const [regionMode,setRegionMode] = useState<SourceRegionMode>(ocrRegionRequest===null?'canvas':'ocr');
   const [regionPort,setRegionPort] = useState<{revision:string;options:VectorRegionPortOptions}>();
   // Preserve the drawn selection after a Canvas port without leaving an editable
   // overlay mounted over the ordinary PDF.
-  const [regionsVisited,setRegionsVisited] = useState(sampleTour);
+  const [regionsVisited,setRegionsVisited] = useState(sampleTour || ocrRegionRequest!==null);
+  const [seenOcrRequest,setSeenOcrRequest]=useState(ocrRegionRequest);
+  const [sourceEntry,setSourceEntry]=useState(0);
+  if(seenOcrRequest!==ocrRegionRequest) {
+    setSeenOcrRequest(ocrRegionRequest);
+    if(ocrRegionRequest!==null) {
+      setShowRegions(true);
+      setRegionsVisited(true);
+      setRegionMode('ocr');
+      setSourceEntry(entry=>entry+1);
+    }
+  }
+  function setOutput(options: VectorRegionPortOptions) {
+    setRegionPort({revision:sourceRevision,options});
+  }
   function openRegions(options?:VectorRegionPortOptions) {
     setRegionsVisited(true);
-    setRegionPort(options?{revision:sourceRevision,options}:undefined);
+    setSourceEntry(entry=>entry+1);
+    if(options) {
+      setRegionMode('canvas');
+      setOutput(options);
+    }
     setShowRegions(true);
   }
   return (
@@ -60,6 +81,8 @@ export function EngineeringWorkspacePane({
         <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading Source Regions…</p>}>
           <SourceRegions key={sourceRevision} pdf={pdf} initialPage={pageNumber} sampleTour={sampleTour}
             visible={showRegions} portOptions={regionPort?.revision===sourceRevision?regionPort.options:undefined}
+            mode={regionMode} entry={sourceEntry} onModeChange={setRegionMode} onPortOptionsChange={setOutput}
+            onOpenMto={()=>{setShowRegions(false);openTakeoffWorkspace();}}
             onPorted={() => setShowRegions(false)} />
         </React.Suspense>
         </ErrorBoundary>
