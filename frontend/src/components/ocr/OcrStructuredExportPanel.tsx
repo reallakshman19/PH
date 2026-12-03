@@ -362,11 +362,10 @@ export const OcrStructuredExportPanel: React.FC<OcrStructuredExportPanelProps> =
   const isPartialCoverage =
     effectiveCoverage.downloadMode === 'partial'
     || (isRunning && effectiveCoverage.hasUsableOutput);
-  const isPartialMarkdown = format === 'markdown' && isPartialCoverage;
   const downloadButtonLabel =
     format === 'markdown'
-      ? (isPartialMarkdown ? 'Download partial Markdown' : 'Download Markdown')
-      : `Download ${format.toUpperCase()}`;
+      ? (isPartialCoverage ? 'Download partial Markdown' : 'Download Markdown')
+      : `Download ${isPartialCoverage ? 'partial ' : ''}${format.toUpperCase()}`;
   const downloadZipButtonLabel = isPartialCoverage
     ? 'Download partial Markdown ZIP'
     : 'Download Markdown ZIP';
@@ -391,14 +390,14 @@ export const OcrStructuredExportPanel: React.FC<OcrStructuredExportPanelProps> =
       <div className="flex items-center justify-between border-b border-slate-100 pb-2 dark:border-slate-800">
         <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
           <FileText className="h-4 w-4 text-emerald-600" />
-          <span>Structured Document Export</span>
+          <span>Export text or send to Writer</span>
         </div>
         <div className="flex items-center gap-1.5">
           <span
             className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
             data-testid="ocr-export-coverage-count"
           >
-            {completedCount}/{requestedCount} page(s)
+            {completedCount}/{requestedCount} requested
           </span>
           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
             {lineCount} lines
@@ -423,9 +422,9 @@ export const OcrStructuredExportPanel: React.FC<OcrStructuredExportPanelProps> =
               {isRunning
                 ? `Processing OCR: ${completedCount}/${requestedCount} page(s) completed.`
                 : effectiveCoverage.downloadMode === 'complete'
-                  ? `Complete coverage verified (${completedCount}/${requestedCount} page(s)).`
+                  ? `OCR finished for all requested pages (${completedCount}/${requestedCount}).`
                   : effectiveCoverage.hasUsableOutput
-                    ? `Partial OCR coverage (${completedCount}/${requestedCount} page(s) ready).`
+                    ? `Partial OCR results (${completedCount}/${requestedCount} requested pages ready).`
                     : `No usable OCR text produced (${completedCount}/${requestedCount} page(s)).`}
             </span>
             {!isRunning && effectiveCoverage.incompletePageIndexes.length > 0 && onRetryIncomplete ? (
@@ -458,6 +457,11 @@ export const OcrStructuredExportPanel: React.FC<OcrStructuredExportPanelProps> =
           ) : null}
         </div>
       ) : null}
+
+      <p className="text-slate-500 dark:text-slate-400">
+        Exports OCR results, not the PDF pages. Unprocessed pages do not contribute text.
+        Markdown can also include regions explicitly marked for export.
+      </p>
 
       {/* Format Selector Tabs */}
       <div className="flex gap-1 rounded bg-slate-100 p-1 dark:bg-slate-800">

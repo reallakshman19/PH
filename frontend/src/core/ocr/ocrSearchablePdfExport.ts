@@ -67,6 +67,9 @@ export interface OcrSearchablePdfExportResult {
   coverageVerified: boolean;
   incompletePageNumbers: number[];
   unrequestedPageNumbers: number[];
+  pagesWithAddedOcrText: number[];
+  nativeTextPreservedPageNumbers: number[];
+  noTextAddedPageNumbers: number[];
 }
 
 export interface OcrSearchablePdfDiagnostic {
@@ -155,6 +158,8 @@ export async function exportSearchableOcrPdf(
   const unrequestedPageNumbers = pages.flatMap((_, index) => requestedPages.has(index) ? [] : [index + 1]);
   const incompletePages = new Set(coverage.affectedPageNumbers);
   const diagnostics: OcrSearchablePdfDiagnostic[] = [];
+  const pagesWithAddedText = new Set<number>();
+  const pagesWithKnownNativeText = new Set<number>();
   let embeddedTextItemCount = 0;
   let skippedTextItemCount = 0;
 
@@ -173,7 +178,14 @@ export async function exportSearchableOcrPdf(
       continue;
     }
 
-    if (ocrPage.diagnostics?.some((diagnostic) => diagnostic.code === 'PAGE_SKIPPED_BORN_DIGITAL')) {
+    // Only name existing native text when this OCR run actually observed it.
+    const skippedNativePage = ocrPage.diagnostics?.some(
+      (diagnostic) => diagnostic.code === 'PAGE_SKIPPED_BORN_DIGITAL',
+    );
+    if (skippedNativePage || ocrPage.words?.some(({ source }) => source === 'native-pdf')) {
+      pagesWithKnownNativeText.add(pageIndex + 1);
+    }
+    if (skippedNativePage) {
       diagnostics.push({
         level: 'info',
         code: 'OCR_NATIVE_TEXT_PRESERVED',
@@ -264,6 +276,7 @@ export async function exportSearchableOcrPdf(
       }
       drawOcrTextItem(context, item, text, font, fontKey);
       embeddedTextItemCount += 1;
+      pagesWithAddedText.add(pageIndex + 1);
     }
   }
 
@@ -295,6 +308,14 @@ export async function exportSearchableOcrPdf(
     coverageVerified: coverage.verified,
     incompletePageNumbers: [...incompletePages].sort((a, b) => a - b),
     unrequestedPageNumbers,
+    pagesWithAddedOcrText: [...pagesWithAddedText].sort((a, b) => a - b),
+    nativeTextPreservedPageNumbers: [...pagesWithKnownNativeText].sort((a, b) => a - b),
+    noTextAddedPageNumbers: pages.flatMap((_, index) => {
+      const number = index + 1;
+      return requestedPages.has(index) && !incompletePages.has(number)
+        && !pagesWithAddedText.has(number) && !pagesWithKnownNativeText.has(number)
+        ? [number] : [];
+    }),
   };
 }
 

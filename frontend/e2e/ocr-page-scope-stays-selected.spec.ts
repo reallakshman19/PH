@@ -60,12 +60,25 @@ test('OCR Current stays selected on navigation and the run keeps its exact submi
   await expect(status).toContainText('OCR complete. Last run: page 2.',{timeout:80_000});
   await expect(run).toHaveText('Recognize page 3');
 
+  const search = page.getByRole('textbox', {name: 'Search OCR text'});
+  await expect(search).toHaveCount(1);
+  await search.fill('BRAVO');
+  await expect(page.getByTestId('ocr-search-match')).toContainText('Page 2');
+  await search.press('Escape');
+  await expect(page.getByTestId('ocr-search-match')).toHaveCount(0);
+
   await page.getByTestId('ocr-searchable-pdf-export-button').click();
+  const receipt = page.getByTestId('ocr-searchable-pdf-message');
+  await expect(receipt).toContainText('All 3 pages are included.');
+  await expect(receipt).toContainText('OCR text added: 2.');
+  await expect(receipt).toContainText('Outside the OCR request: 1, 3.');
+
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByTestId('ocr-searchable-pdf-download-button').click()]);
   const output=await getDocument({data:new Uint8Array(await readFile(await download.path()))}).promise;
   try {
     const text=async(n:number)=>(await (await output.getPage(n)).getTextContent()).items
       .map(item=>'str'in item?item.str:'').join(' ').replace(/\s+/g,' ');
+    expect(output.numPages).toBe(3);
     expect(await text(1)).toContain('ORIGINAL NATIVE PAGE ONE');
     expect(await text(2)).toMatch(/SCAN\s+BRAVO\s+274/);
     expect(await text(3)).toBe('');

@@ -139,7 +139,7 @@ describe('OcrPanel primary workflow', () => {
       expect(useOcrStore.getState().searchIndex).not.toBeNull();
     });
 
-    const searchInput = screen.getByPlaceholderText('Search OCR result');
+    const searchInput = screen.getByRole('textbox', { name: 'Search OCR text' });
     fireEvent.change(searchInput, { target: { value: 'writer' } });
 
     await waitFor(() => {

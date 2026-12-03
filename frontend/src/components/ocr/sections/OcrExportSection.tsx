@@ -24,7 +24,7 @@ export const OcrExportSection: React.FC<OcrExportSectionProps> = ({
   return (
     <OcrSectionShell
       title="Export OCR"
-      description="Create searchable PDFs and OCR project outputs."
+      description="Keep the original pages in a searchable PDF, or export OCR results separately."
       icon={<Download className="h-4 w-4 text-sky-600" />}
       testId="ocr-export-section"
     >
@@ -39,15 +39,15 @@ export const OcrExportSection: React.FC<OcrExportSectionProps> = ({
         )
       ) : null}
 
-      {structuredExport ? (
-        <div data-testid="ocr-export-structured">
-          {structuredExport}
-        </div>
-      ) : null}
-
       {searchablePdfExport ? (
         <div data-testid="ocr-export-searchable-pdf">
           {searchablePdfExport}
+        </div>
+      ) : null}
+
+      {structuredExport ? (
+        <div data-testid="ocr-export-structured">
+          {structuredExport}
         </div>
       ) : null}
 

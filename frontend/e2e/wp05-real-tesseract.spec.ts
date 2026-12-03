@@ -138,13 +138,13 @@ test('P01: real Tesseract.js defaults to all scan pages and exports searchable P
     expect(words.join(' ')).toMatch(/ALPHA\s+VALVE\s+10\s+BAR/i);
   }
   expect(transcribed[2].join(' ')).toContain('NATIVE REVIEW SOURCE');
-  const search = page.getByPlaceholder('Search OCR result');
+  const search = page.getByRole('textbox', { name: 'Search OCR text' });
   // Capture real recognized words through the public search interface.
   // Diagnostics distinguish recognition errors from a broken index/UI.
   const probes: Record<string, string[]> = {};
   for (const query of ['a', 'ALPHA', 'VALVE', '10', 'BAR']) {
     await search.fill(query);
-    await expect.poll(async () => page.getByTestId('ocr-search-mini-panel').count()).toBe(1);
+    await expect(page.getByTestId('ocr-search-match').first()).toBeVisible();
     probes[query] = await page.getByTestId('ocr-search-match').allTextContents();
   }
   process.stdout.write(`WP05_REAL_OCR_SEARCH_PROBES ${JSON.stringify(probes)}\n`);
