@@ -180,7 +180,7 @@ export async function exportPdfHubWriterProject(
     assetDirectory: 'assets/',
   };
 
-  if (input.engineering && (input.engineering.objects.length || Object.keys(input.engineering.calibrations).length)) {
+  if (input.engineering && (input.engineering.objects.length || Object.keys(input.engineering.calibrations).length || input.engineering.regions?.length)) {
     if (documentMode !== 'pdfOverlay' || !originalPdfSha256 || input.originalPdfPlacement === 'host-pdf-prefix') {
       throw new Error('Canvas/MTO data requires a standalone PDF-backed project.');
     }

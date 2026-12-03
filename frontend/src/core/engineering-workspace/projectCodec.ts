@@ -1,5 +1,7 @@
 import type { AnnotationData, PdfAnnotation, ScaleCalibration } from '@/core/annotations/types';
 
+import { parseSourceRegions, type SourceRegion } from './sourceRegions';
+
 export const ENGINEERING_PROJECT_BYTE_LIMIT = 16_777_216;
 const MAX_ITEMS = 60_000;
 const MAX_COORDINATES = 600_000;
@@ -21,6 +23,7 @@ export type EngineeringObject = PdfAnnotation & { origin: EngineeringOrigin };
 export type EngineeringData = {
   readonly objects: readonly EngineeringObject[];
   readonly calibrations: Readonly<Record<number, ScaleCalibration>>;
+  readonly regions?: readonly SourceRegion[];
 };
 export type EngineeringProjectV1 = EngineeringData & { version: 1; sourcePdfSha256: string };
 
@@ -122,6 +125,7 @@ export function parseEngineeringProject(raw: unknown, expectedHash?: string): En
   checkEngineeringBudget(objects);
   const calibrationRows = Object.entries(raw.calibrations);
   if (calibrationRows.length > 20_000 || calibrationRows.some(([p]) => !/^[1-9]\d{0,5}$/.test(p))) throw invalid();
-  return { version:1, sourcePdfSha256:raw.sourcePdfSha256, objects,
+  const regions = raw.regions === undefined ? undefined : parseSourceRegions(raw.regions);
+  return { version:1, sourcePdfSha256:raw.sourcePdfSha256, objects, ...(regions?.length ? {regions} : {}),
     calibrations: Object.fromEntries(calibrationRows.map(([p,value]) => [p,validateEngineeringCalibration(value)])) };
 }

@@ -857,7 +857,8 @@ async function reconcileImportedProject(
   }
   const engineering=imported.engineeringProject;
   if (engineering && (mode !== 'pdfOverlay' || engineering.objects.some(item=>item.pageNumber>pageCount)
-    || Object.keys(engineering.calibrations).some(page=>Number(page)>pageCount))) {
+    || Object.keys(engineering.calibrations).some(page=>Number(page)>pageCount)
+    || engineering.regions?.some(region=>region.pageNumber>pageCount))) {
     throw new Error('Canvas/MTO project contains an out-of-range or unsupported page reference.');
   }
   const availablePages = mode === 'pdfOverlay' ? pageCount : imported.documentMeta!.pageCount;

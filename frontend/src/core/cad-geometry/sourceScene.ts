@@ -9,6 +9,7 @@ export interface SourceSceneInput {
   height: number;
   viewportTransform: AffineMatrix2D;
   region?: SceneRect;
+  regionPolicy?: 'contained';
 }
 export interface SourceScenePath extends CadHarvestedPath {
   bounds: SceneRect;
@@ -20,6 +21,7 @@ export interface SourceScene {
   region: SceneRect;
   paths: SourceScenePath[];
   outside: number;
+  crossing?: number;
   imageOps: number;
   clipOps: number;
   layers: string[];
@@ -44,6 +46,7 @@ export function buildSourceScene(input: SourceSceneInput): SourceScene {
   });
   const paths: SourceScenePath[] = [];
   let outside = 0;
+  let crossing = 0;
   for (const path of result.geometry.paths) {
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     const include = (p: { x: number; y: number }) => {
@@ -60,12 +63,16 @@ export function buildSourceScene(input: SourceSceneInput): SourceScene {
     const pad = Math.max(.5, path.strokeWidth * 2);
     const bounds = { x: x1-pad, y: y1-pad, width: x2-x1+2*pad, height: y2-y1+2*pad };
     if (!sceneIntersects(region, bounds)) { outside++; continue; }
+    if (input.regionPolicy === 'contained' && !(bounds.x >= region.x && bounds.y >= region.y
+      && bounds.x + bounds.width <= region.x + region.width && bounds.y + bounds.height <= region.y + region.height)) {
+      crossing++; continue;
+    }
     paths.push({ ...path, bounds });
   }
   let clipOps = 0;
   for (const fn of operatorList.fnArray) {
     if (fn === operatorList.ops.clip || fn === operatorList.ops.eoClip) clipOps++;
   }
-  return { pageNumber, width, height, region, paths, outside, imageOps: result.imageXObjectCount,
+  return { pageNumber, width, height, region, paths, outside, ...(input.regionPolicy === 'contained' ? {crossing} : {}), imageOps: result.imageXObjectCount,
     clipOps, layers: [...new Set(paths.flatMap(p => p.layerName ? [p.layerName] : []))].sort() };
 }
