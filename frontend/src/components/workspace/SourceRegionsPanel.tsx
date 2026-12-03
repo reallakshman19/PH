@@ -7,6 +7,8 @@ import { engineeringDataStale, removeSourceRegion, saveSourceRegion, useEngineer
 import { fitsSourcePage, rectFromDrag, REGION_LINES, REGION_SCALES, REGION_VIEWS, type SourceRegion, type SourceRegionRect } from '@/core/engineering-workspace/sourceRegions';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { SourceCadPreview } from '@/components/cad/SourceCadPreview';
+import { guidedNtsIssue } from '@/core/engineering-workspace/guidedPipePreview';
+import { GuidedNtsPreview } from './GuidedNtsPreview';
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
   'paired-outlines': 'Paired outlines', 'hidden-line': 'Hidden line', drafting: 'Drafting marks' };
@@ -26,7 +28,7 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [previewing, setPreviewing] = useState(false);
-  const [preview, setPreview] = useState<SourceScenePreview>();
+  const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -35,6 +37,8 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
   const current = frame?.doc === pdf && frame?.page.pageNumber === pageNumber && isDocumentMutationOwnerCurrent(frame.owner) ? frame : undefined;
   const rows = data.regions?.filter(region => region.pageNumber === pageNumber) ?? [];
   const selectedId = draft?.id;
+  const savedSelection = rows.find(region=>region===draft);
+  const ntsIssue = savedSelection ? guidedNtsIssue(savedSelection) : null;
 
   useEffect(() => {
     if (!pdf) return;
@@ -86,7 +90,7 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
       setNotice('Region saved in this project. Use Save Project to keep a copy.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Region could not be saved.'); }
   }
-  async function run(region:SourceRegion) {
+  async function run(region:SourceRegion, guidedNts=false) {
     if (!current || !fitsSourcePage(region.rect,current.width,current.height)) {
       setError('Region is outside this source page.'); return;
     }
@@ -96,23 +100,26 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
     setPreviewing(true);setError('');setNotice('');
     try {
       const result=await readGuidedSourceCadPreview(current.page,current.owner,region.rect,current.image,ctl.signal);
-      if (!ctl.signal.aborted && result) setPreview(result);
+      if (!ctl.signal.aborted && result) setPreview({source:result, ...(guidedNts ? {ntsRegion:region} : {})});
     } catch (reason) {
       if (!ctl.signal.aborted) setError(reason instanceof Error ? reason.message : 'CAD preview could not be prepared.');
     } finally {
       if (!ctl.signal.aborted) setPreviewing(false);
     }
   }
+  if (preview?.ntsRegion && current) {
+    return <GuidedNtsPreview region={preview.ntsRegion} preview={preview.source} onBack={()=>setPreview(undefined)} />;
+  }
   if (preview && current) return <section aria-label="Guided CAD preview" className="flex min-h-0 flex-1 flex-col overflow-hidden">
     <div className="flex shrink-0 items-center gap-2 border-b p-2 text-xs">
       <button className={button} type="button" onClick={()=>setPreview(undefined)}>Back to Source Regions</button>
       <strong>Read-only CAD Shapes</strong>
     </div>
-    <SourceCadPreview preview={preview} readOnly />
+    <SourceCadPreview preview={preview.source} readOnly />
   </section>;
   return <section aria-label="Source Regions" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
     <h3 className="font-semibold">Source Regions</h3>
-    <p className="mb-2 text-xs">Mark a rectangle on this read-only PDF. CAD Shapes previews only paths fully inside it. Hints are saved for later routing; this preview does not infer scale or pipe runs.</p>
+    <p className="mb-2 text-xs">Mark a rectangle on this read-only PDF. CAD Shapes previews only paths fully inside it. Hints select supported previews. No scale or pipe topology is inferred from the whole page.</p>
     {!pdf && <p role="status">Open a PDF to mark source regions.</p>}
     {pdf && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs" aria-label="Source page navigation">
       <button className={button} type="button" disabled={pageNumber<=1 || previewing} onClick={()=>navigate(pageNumber-1)}>Previous source page</button>
@@ -149,10 +156,13 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
         <button className={button} type="button" disabled={previewing} onClick={()=>setDrawing(true)}>Draw rectangle</button>
         <button className={button} type="button" disabled={previewing || !draft.name.trim() || !draft.rect || draft.rect.width<4 || draft.rect.height<4}
           onClick={save}>Save region</button>
-        <button className={button} type="button" disabled={previewing || !rows.some(r=>r===draft)}
-          onClick={()=>{const region=rows.find(r=>r===draft);if(region)void run(region);}}>
+        <button className={button} type="button" disabled={previewing || !savedSelection}
+          onClick={()=>{if(savedSelection)void run(savedSelection);}}>
           {previewing?'Preparing preview…':'Preview CAD Shapes'}
         </button>
+        <button className={button} type="button" disabled={previewing || !savedSelection || Boolean(ntsIssue)}
+          onClick={()=>{if(savedSelection && !ntsIssue)void run(savedSelection,true);}}>Preview NTS Pipe Runs</button>
+        {ntsIssue && <span className="self-center">{ntsIssue}</span>}
         <button className={button} type="button" disabled={previewing || !rows.some(r=>r.id===draft.id)} onClick={()=>{
           try { removeSourceRegion(current.owner,draft.id);setDraft(undefined);setDrawing(false);setNotice('Region removed.'); }
           catch(reason) { setError(reason instanceof Error ? reason.message : 'Region could not be removed.'); }

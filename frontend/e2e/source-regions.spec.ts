@@ -13,7 +13,8 @@ test('guided source region excludes crossing/outside paths and restores without 
   const line=(x1:number,x2:number,y:number)=>sheet.drawLine({
     start:{x:x1,y},end:{x:x2,y},color:rgb(0,0,0),thickness:2,
   });
-  line(55,140,350);
+  line(55,100,350);
+  line(110,140,350);
   line(140,315,328);
   line(250,315,350);
   const source=Buffer.from(await document.save());
@@ -45,11 +46,21 @@ test('guided source region excludes crossing/outside paths and restores without 
   await expect(regions.getByRole('button',{name:'North run'})).toBeVisible();
   await regions.getByRole('button',{name:'Preview CAD Shapes'}).click();
   const preview=engineering.getByRole('region',{name:'Guided CAD preview'});
-  await expect(preview.getByTestId('source-cad-count')).toHaveText('Page 2 region: 1 source path');
+  await expect(preview.getByTestId('source-cad-count')).toHaveText('Page 2 region: 2 source paths');
   await expect(preview.getByTestId('source-cad-receipt')).toContainText('1 crossing boundary and withheld');
   await expect(preview.getByRole('button',{name:'Edit paths'})).toHaveCount(0);
   await expect(nav).toHaveValue('1');
   await expect(normal.locator('[data-annotation-type]')).toHaveCount(0);
+  await preview.getByRole('button',{name:'Back to Source Regions'}).click();
+  await regions.getByRole('button',{name:'Preview NTS Pipe Runs'}).click();
+  const nts=engineering.getByRole('region',{name:'Guided NTS pipe preview'});
+  await expect(nts.getByRole('status')).toContainText('1 gap proposal for review at 6 sheet mm');
+  await nts.getByText('Review gaps (1)',{exact:true}).click();
+  await expect(nts).toContainText('3.53 sheet mm (line or bore missing)');
+  await nts.getByLabel('Sheet tolerance (mm)').fill('3');
+  await nts.getByRole('button',{name:'Recheck gaps'}).click();
+  await expect(nts.getByRole('status')).toContainText('0 gap proposals for review at 3 sheet mm');
+  await expect(nav).toHaveValue('1');
   await page.getByRole('tab',{name:'Write'}).click();
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
   const archive=await readFile((await download.path())!);
@@ -74,6 +85,6 @@ test('guided source region excludes crossing/outside paths and restores without 
     await restored.getByRole('button',{name:'North run'}).click();
     await expect(restored.getByLabel('Scale',{exact:true})).toHaveValue('nts');
     await restored.getByRole('button',{name:'Preview CAD Shapes'}).click();
-    await expect(reopened.getByTestId('source-cad-count')).toHaveText('Page 2 region: 1 source path');
+    await expect(reopened.getByTestId('source-cad-count')).toHaveText('Page 2 region: 2 source paths');
   } finally { await fresh.close(); }
 });
