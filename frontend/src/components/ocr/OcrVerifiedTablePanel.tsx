@@ -8,8 +8,10 @@ import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
 import { rasterizeOcrRegionToPageInput } from '@/core/ocr/ocrRegionRasterBridge';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { readVerifiedTable } from '@/core/ocr/verified-table/verifiedTableClient';
+import type { VerifiedTableNativeSource } from '@/core/ocr/verified-table/verifiedTableNativeSource';
 import type { VerifiedTableDraft } from '@/core/ocr/verified-table/verifiedTableClient';
 import { VERIFIED_TABLE_MAX_PIXELS } from '@/core/ocr/verified-table/verifiedTableTypes';
+import { NativeTableFormulaReview } from './NativeTableFormulaReview';
 import { useSessionStore } from '@/core/session/store';
 
 function sourceIdentity(region: OcrRegion) {
@@ -66,7 +68,11 @@ function TableReview({ region, pdfBytes, isCurrent }: {
   pdfBytes: Uint8Array;
   isCurrent: () => boolean;
 }) {
-  const [review, setReview] = React.useState<{ draft: VerifiedTableDraft; cropUrl: string } | null>(null);
+  const [review, setReview] = React.useState<{
+    draft: VerifiedTableDraft;
+    cropUrl: string;
+    nativeSource?: VerifiedTableNativeSource;
+  } | null>(null);
   const [running, setRunning] = React.useState(false);
   const [notice, setNotice] = React.useState<{ message: string; error?: boolean } | null>(null);
   const [comparePaddle, setComparePaddle] = React.useState(false);
@@ -108,7 +114,11 @@ function TableReview({ region, pdfBytes, isCurrent }: {
         setEdits(new Map());
         setConfirmed(new Map());
       }
-      setReview({ draft, cropUrl });
+      const { pixelToPdfTransform, rasterWidth, rasterHeight } = pageInput;
+      const nativeSource = pixelToPdfTransform && rasterWidth === draft.width && rasterHeight === draft.height
+        ? { pdfBytes, pageIndex: region.pageIndex, pixelToPdfTransform, rasterWidth, rasterHeight }
+        : undefined;
+      setReview({ draft, cropUrl, nativeSource });
     } catch (error) {
       if (!controller.signal.aborted && isCurrent()) {
         setNotice({ error: true, message: error instanceof Error ? error.message : 'Table OCR did not finish.' });
@@ -201,6 +211,11 @@ function TableReview({ region, pdfBytes, isCurrent }: {
           {cell && (
             <div className="space-y-2">
               <CellSource cropUrl={review.cropUrl} draft={review.draft} cell={cell} />
+              {review.nativeSource && (
+                <NativeTableFormulaReview key={review.cropUrl + cell.id} source={review.nativeSource}
+                  cellRect={cell.sourceRect} disabled={running} isCurrent={isCurrent}
+                  onApply={value => update(cell.id, value)} />
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <span>Tesseract: {tesseractText || 'No reading'}</span>
                 {tesseractText && tesseractText !== cellValue && (

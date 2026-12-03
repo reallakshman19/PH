@@ -60,8 +60,11 @@ export interface PdfRasterizerPageLike {
     transform?: [number, number, number, number, number, number];
   }) => PdfRasterizerRenderTask;
   readonly imageCoordinates?: unknown;
-  getTextContent?: () => Promise<{ items: unknown[] }>;
-  getOperatorList?: () => Promise<{ fnArray: number[] }>;
+  getTextContent?: (options?: { disableNormalization?: boolean }) => Promise<{
+    items: unknown[];
+    styles?: Record<string, unknown>;
+  }>;
+  getOperatorList?: () => Promise<{ fnArray: number[]; argsArray?: unknown[] }>;
 }
 
 export interface PdfRasterizerDocumentLike {
