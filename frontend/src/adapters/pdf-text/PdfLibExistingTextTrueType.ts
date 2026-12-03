@@ -303,13 +303,15 @@ function hexCodes(codes: Iterable<number>): string {
   return Array.from(codes, (code) => code.toString(16).padStart(2, '0')).join('');
 }
 
-function proveEmbeddedFontExpansion(
+export function proveEmbeddedFontExpansion(
   page: PdfPage,
   lib: PdfLibNamespace,
   content: ExistingTextContentStreamReadResult,
   show: TextShow,
   origins: [number, number],
   advance: number,
+  replacementFontBox?: FontBox,
+  verifiedTextInk?: ReadonlyMap<number, PageRect | null>,
 ): NativeTextClearance {
   const userUnit = page.node.lookup(lib.PDFName.of('UserUnit'));
   if (userUnit !== undefined && (!(userUnit instanceof lib.PDFNumber) || userUnit.asNumber() !== 1)) {
@@ -346,11 +348,11 @@ function proveEmbeddedFontExpansion(
   }
   return proveNativeTextClearance({
     content, target: show, replacementOriginsPt: origins, replacementAdvancePt: advance, pageBox, annotations, fontBoxes,
-    resources: readPaintResources(page, lib),
+    resources: readPaintResources(page, lib), replacementFontBox, verifiedTextInk,
   });
 }
 
-function readPaintResources(page: PdfPage, lib: PdfLibNamespace): NativeTextPaintResources {
+export function readPaintResources(page: PdfPage, lib: PdfLibNamespace): NativeTextPaintResources {
   const name = lib.PDFName.of;
   const resources = page.node.Resources();
   const opaqueGraphicsStates = new Set<string>();

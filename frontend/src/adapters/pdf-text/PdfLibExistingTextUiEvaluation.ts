@@ -2,7 +2,7 @@ import { isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeo
 import {
   createExistingTextEditIntent,
 } from '@/core/existing-text/model';
-import { raceWithAbort, throwIfAborted } from '@/core/cancellation/operationCancellation';
+import { isOperationCancelledError, raceWithAbort, throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { matchExistingTextSpanToContentStream } from '@/core/existing-text/provenanceMatcher';
 import type {
   ExistingTextReconstructedOverlayEvidence,
@@ -15,18 +15,29 @@ import type {
 } from '@/core/existing-text/provenanceTypes';
 import type {
   ExistingTextEditIntent,
+  ExistingTextRegionConstraint,
+  ExistingTextRegionPreview,
   ExistingTextSpan,
   ExistingTextStyleOverride,
 } from '@/core/existing-text/types';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
+import { prepareExistingTextRegionReflow } from './PdfLibExistingTextRegionReflow';
 import { analyzeExistingTextPageEdit } from './PdfLibExistingTextVisualClearance';
 import {
   resolveBestMatchingStandard14Font,
 } from './PdfLibExistingTextFont';
 
 export type ExistingTextUiCapability =
+  | {
+      status: 'reflow-proved';
+      intent: ExistingTextEditIntent;
+      provenance: ExistingTextSimpleTextOperator;
+      preview: ExistingTextRegionPreview;
+      nativeFit?: never;
+      fontMetadata?: PdfFontMetadata | null;
+    }
   | {
       status: 'native';
       intent: ExistingTextEditIntent;
@@ -72,6 +83,7 @@ export interface ExistingTextUiEvaluationInput {
   span: ExistingTextSpan;
   replacementText: string;
   styleOverride?: ExistingTextStyleOverride;
+  regionReflow?: ExistingTextRegionConstraint;
   signal?: AbortSignal;
 }
 
@@ -151,7 +163,23 @@ export async function evaluateExistingTextUiCapability(
   throwIfAborted(input.signal, 'analyze existing-text edit');
   const prepared = await prepareDocument(input);
   const { document, lib } = prepared;
-  const { clearance, provenance, sourceFragment } = await analyzeExistingTextPageEdit(
+  if (input.regionReflow) {
+    try {
+      if (input.span.revisionId !== input.currentRevisionId || input.styleOverride) {
+        throw new Error('The selected text or style does not match this reflow request.');
+      }
+      const content = readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal);
+      const plan = await prepareExistingTextRegionReflow(document, lib, content, input.span, input.replacementText,
+        input.regionReflow, input.signal);
+      return { status: 'reflow-proved', preview: plan.preview, provenance: plan.first.show.provenance,
+        intent: { ...intent, regionReflow: input.regionReflow,
+          ...(plan.first.range.end - plan.first.range.start < input.span.text.length ? { sourceFragment: plan.first.range } : {}) } };
+    } catch (error) {
+      if (isOperationCancelledError(error)) throw error;
+      return { status: 'unavailable', reasons: [error instanceof Error ? error.message : 'Could not check the reflow region.'] };
+    }
+  }
+  const { clearance, provenance, sourceFragment, sourceFragments } = await analyzeExistingTextPageEdit(
     document,
     lib,
     { currentRevisionId: input.currentRevisionId, span: input.span, intent, signal: input.signal },
@@ -177,6 +205,7 @@ export async function evaluateExistingTextUiCapability(
     },
   );
   if (sourceFragment) intent = { ...intent, sourceFragment };
+  if (sourceFragments) intent = { ...intent, sourceFragments };
   if (!provenance) {
     return {
       status: 'unavailable',

@@ -43,6 +43,8 @@ export interface ExistingTextSimpleReplacementInput
 }
 
 export interface ExistingTextSimpleReplacementProof {
+  /** When present, the legacy stream/operand diagnostic is for the first changed slot. */
+  sourceFragments?: readonly import('./types').ExistingTextFragmentRange[];
   originalOperandRange: {
     start: number;
     end: number;

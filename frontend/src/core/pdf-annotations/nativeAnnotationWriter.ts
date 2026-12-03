@@ -756,9 +756,18 @@ function unchangedNativeModel(candidate: PdfAnnotation, source: PdfAnnotation): 
   // Page/view coordinate caches are derived after parsing and do not confer
   // permission to change PDF objects. Everything else, including the full
   // review thread and pending rotation/deletion fields, must match.
-  return [...new Set([...Object.keys(candidate.data), ...Object.keys(source.data)])].every((key) =>
-    key === 'geometryVersion' || key === 'normalizedGeometry'
-    || JSON.stringify(candidate.data[key]) === JSON.stringify(source.data[key]));
+  return [...new Set([...Object.keys(candidate.data), ...Object.keys(source.data)])].every((key) => {
+    if (key === 'geometryVersion' || key === 'normalizedGeometry') return true;
+    const current = candidate.data[key];
+    const original = source.data[key];
+    // The parser records an unlocked capability as false; recovery persists
+    // only true locks. Treat the two unlocked representations identically,
+    // so a text-only edit never rewrites an unrelated native annotation.
+    if ((key === 'nativeCalloutLeaderReadOnly' || key === 'nativeStampRotationReadOnly')
+      && (current === false || current === undefined)
+      && (original === false || original === undefined)) return true;
+    return JSON.stringify(current) === JSON.stringify(original);
+  });
 }
 
 function assertNativeRichTextRootMutationSupported(

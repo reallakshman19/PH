@@ -117,15 +117,56 @@ describe('a visible text row composed of multiple PDF text shows', () => {
     });
   });
 
-  it('rejects changes to the positioned separator or both fragments without writing bytes', async () => {
+  it('rejects insertions and deletions spanning fragments without relocating the slots', async () => {
     const { doc, row } = await compositeDrawing(undefined, 0, true);
     const before = readPage(doc);
     for (const replacementText of ['A.TAG.', 'T. TAG']) {
       expect(await inspectRow(doc, row, replacementText)).toMatchObject({
-        status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(/one text fragment/)]),
+        status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(/original slot/)]),
       });
     }
     expect(readPage(doc).streams).toEqual(before.streams);
+  });
+
+  it('commits two fixed-slot fragments across physical streams as one checked edit', async () => {
+    const { doc, row } = await compositeDrawing(undefined, 0, true);
+    const draft = 'T. TAT.';
+    const capability = await inspectRow(doc, row, draft);
+    if (capability.status !== 'native') throw Error(JSON.stringify(capability));
+    const { intent, provenance } = capability;
+    expect(intent.sourceFragments).toEqual([{ start: 0, end: 2 }, { start: 3, end: 7 }]);
+    expect(capability.nativeFit.atomicFragmentCount).toBe(2);
+    const payload = { schemaVersion: 1, span: row, intent, provenance };
+    expect(validateReplaceExistingTextCommandPayload(payload, revision)).toEqual([]);
+    const before = readPage(doc).streams;
+    const bad = { ...intent, sourceFragments: [{ start: 0, end: 2 }, { start: 2, end: 7 }] };
+    await expect(applySimpleExistingTextReplacementToDocument(doc, pdfLib, {
+      ...payload, intent: bad, currentRevisionId: revision,
+    })).rejects.toThrow();
+    expect(readPage(doc).streams).toEqual(before);
+    // Matching range hints and a valid first fragment do not authorize a
+    // second replacement that changed after analysis or no longer fits.
+    await expect(applySimpleExistingTextReplacementToDocument(doc, pdfLib, {
+      ...payload, intent: { ...intent, replacementText: 'T. WWWW' }, currentRevisionId: revision,
+    })).rejects.toThrow();
+    expect(readPage(doc).streams).toEqual(before);
+    const result = await applySimpleExistingTextReplacementToDocument(doc, pdfLib, { ...payload, currentRevisionId: revision });
+    expect(result.proof.sourceFragments).toEqual(intent.sourceFragments);
+    const saved = await getDocument({ data: await doc.save() }).promise;
+    try {
+      const lines = (await (await saved.getPage(2)).getTextContent()).items.flatMap(i => 'str' in i ? [i.str] : []);
+      expect(lines.join(' ')).toContain(draft);
+      expect(lines).toContain('KEEP ROW ABOVE');
+      expect(lines).toContain('KEEP ROW BELOW');
+    } finally { await saved.destroy(); }
+  });
+
+  it('rejects the entire fixed-slot edit if the second fragment cannot fit its new text', async () => {
+    const { doc, row } = await compositeDrawing(undefined, 0, true);
+    const before = readPage(doc).streams;
+    const draft = 'T. WWWW';
+    expect(await inspectRow(doc, row, draft)).toMatchObject({ status: 'unavailable' });
+    expect(readPage(doc).streams).toEqual(before);
   });
 
   it('widens only the final fragment, keeping its original TJ spacing and the other stream bytes', async () => {

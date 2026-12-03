@@ -96,6 +96,22 @@ export interface ExistingTextFragmentRange {
   end: number;
 }
 
+export interface ExistingTextRegionConstraint {
+  widthPt: number;
+  heightPt: number;
+  /** Explicitly selected lines below the first line. */
+  followingRows?: readonly ExistingTextSpan[];
+}
+
+export interface ExistingTextRegionPreview {
+  widthPt: number;
+  heightPt: number;
+  font: string;
+  fontSizePt: number;
+  lines: Array<{ text: string; leftPt: number; baselineFromTopPt: number }>;
+  spacedAroundPaint?: true;
+}
+
 export interface ExistingTextEditIntent {
   schemaVersion: 1;
   sourceRevisionId: string;
@@ -106,6 +122,9 @@ export interface ExistingTextEditIntent {
   replacementText: string;
   /** UTF-16 range of the changed source show within the fully selected row. */
   sourceFragment?: ExistingTextFragmentRange;
+  /** Ordered changed ranges for an atomic, fixed-slot row edit. */
+  sourceFragments?: readonly ExistingTextFragmentRange[];
+  regionReflow?: ExistingTextRegionConstraint;
   sourceEditability:
     | 'native-replacement-candidate'
     | 'reconstructed-candidate';

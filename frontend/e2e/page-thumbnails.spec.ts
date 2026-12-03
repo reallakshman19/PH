@@ -70,6 +70,40 @@ async function expectThumbnail(page: Page, number: number, color: Color) {
   }), { timeout: 12_000 }).toEqual(color);
 }
 
+test('cross-document clipboard paste commits once when activated twice while pending', async ({ page }) => {
+  await openBytes(page, await coloredPdf([magenta]), 'clipboard-donor.pdf');
+  await expectThumbnail(page, 1, magenta);
+  await thumbnail(page, 1).click({ button: 'right' });
+  await page.getByText('Copy Page', { exact: true }).click();
+  await expect(page.getByText('Pages Copied', { exact: true })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: 'Open PDF', exact: true }).click(),
+  ]);
+  await chooser.setFiles({ name: 'clipboard-target.pdf', mimeType: 'application/pdf', buffer: await coloredPdf([red, green]) });
+  await expect(pageCounter(page, 2)).toBeVisible();
+  await expectThumbnail(page, 1, red);
+  await thumbnail(page, 1).click({ button: 'right' });
+  const paste = page.getByRole('button', { name: 'Paste 1 Page(s) After', exact: true });
+  await paste.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
+
+  await expect(page.getByText('Pages Pasted', { exact: true })).toBeVisible();
+  await expect(pageCounter(page, 3)).toBeVisible();
+  await expectThumbnail(page, 2, magenta);
+  await expectThumbnail(page, 3, green);
+  await expect(page.getByText('Paste Failed', { exact: true })).toHaveCount(0);
+  const { PDFDocument } = await import('pdf-lib');
+  expect((await PDFDocument.load(await saveEditableCopy(page))).getPageCount()).toBe(3);
+  await page.getByTitle('Undo', { exact: true }).click();
+  await expect(pageCounter(page, 2)).toBeVisible();
+  await expectThumbnail(page, 2, green);
+});
+
 test('Insert PDF After refreshes the inserted and shifted page thumbnails', async ({ page }) => {
   await openPdf(page);
   await expectThumbnail(page, 2, green);
