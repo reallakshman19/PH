@@ -157,7 +157,7 @@ describe('OcrPanelWriterConnected', () => {
     render(<OcrPanelWriterConnected />);
 
     expect(screen.queryByTestId('ocr-unified-panel')).toBeNull();
-    expect(screen.getByRole('button', { name: /recognize text/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Recognize all 3 pages' })).toBeTruthy();
     expect(screen.getAllByTestId('ocr-run-section')).toHaveLength(1);
     expect(screen.queryByTestId('ocr-review-section')).toBeNull();
 

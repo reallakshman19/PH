@@ -48,7 +48,7 @@ describe('OcrPanel primary workflow', () => {
 
     expect(screen.getByTestId('ocr-panel')).toBeTruthy();
     expect(screen.getByTestId('ocr-page-scope')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /recognize text/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Recognize page 1' })).toBeTruthy();
     expect(screen.queryByTestId('ocr-review-section')).toBeNull();
     expect(screen.queryByTestId('ocr-export-section')).toBeNull();
 
@@ -178,7 +178,7 @@ describe('OcrPanel primary workflow', () => {
     expect(useOcrStore.getState().correctedResult).toBeNull();
     expect(screen.queryByTestId('ocr-review-section')).toBeNull();
     expect(screen.queryByTestId('ocr-export-section')).toBeNull();
-    expect(screen.getByRole('button', { name: /recognize text/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Recognize page 1' })).toBeTruthy();
   });
 
   it('shows stored real-document regions without exposing a synthetic region tool', () => {

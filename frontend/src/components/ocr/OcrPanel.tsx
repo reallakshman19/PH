@@ -40,6 +40,8 @@ import { useOcrRunWorkflow } from './workflow/useOcrRunWorkflow';
 import { OcrReviewWorkspace } from './workflow/OcrReviewWorkspace';
 import {
   OcrPageScopeControl,
+  describeOcrPages,
+  useOcrPageScope,
   type OcrPageScope,
 } from './workflow/OcrPageScopeControl';
 
@@ -107,14 +109,10 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
     setOcrEngineId: state.setOcrEngineId,
     setOcrProfileId: state.setOcrProfileId,
   })));
-  const [pageScope, setPageScope] = React.useState<OcrPageScope>(
+  const [pageScope, setPageScope] = useOcrPageScope(
+    documentFingerprint,
     initialPageScope ?? (selectedPageIndexes.length > 0 ? 'selected' : 'all'),
   );
-  const selectedPageCountRef = React.useRef(selectedPageIndexes.length);
-
-  React.useEffect(() => {
-    selectedPageCountRef.current = selectedPageIndexes.length;
-  }, [selectedPageIndexes.length]);
 
   React.useEffect(() => {
     // When running in a real browser session, prefer local OCR (tesseract-js) over mock test fixtures
@@ -123,10 +121,6 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
       store.setOcrEngineId('tesseract-js');
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  React.useEffect(() => {
-    setPageScope(initialPageScope ?? (selectedPageCountRef.current > 0 ? 'selected' : 'all'));
-  }, [documentFingerprint, initialPageScope]);
 
   const scopedPageIndexes = React.useMemo(() => {
     const maxPageCount = Math.max(1, pageCount);
@@ -239,6 +233,11 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
   const runControlsNode = (
     <OcrRunActions
       running={runWorkflow.isRunning}
+      runLabel={runWorkflow.requestedPageIndexes.length===0
+        ? 'Select pages to recognize'
+        : pageScope==='all' && runWorkflow.requestedPageIndexes.length>1
+          ? `Recognize all ${runWorkflow.requestedPageIndexes.length} pages`
+          : `Recognize ${describeOcrPages(runWorkflow.requestedPageIndexes)}`}
       runDisabled={!runWorkflow.canRun}
       clearDisabled={!runWorkflow.canClear}
       showClear={runWorkflow.state === 'complete' || runWorkflow.state === 'error'}
@@ -301,16 +300,19 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
         candidate.element.documentFingerprint === runWorkflow.effectiveDocumentFingerprint,
     );
 
-  const completedCount =
-    runWorkflow.coverageSummary.counts.completed + runWorkflow.coverageSummary.counts.blank;
-  const requestedTotal =
-    runWorkflow.coverageSummary.counts.requested || runWorkflow.requestedPageIndexes.length;
-
+  const runCoverage = hasCurrentResult ? store.correctedResult?.coverage : undefined;
+  const activePages = runWorkflow.activeRequestPageIndexes;
+  const completedCount = runCoverage?.outcomes.filter((outcome) =>
+    activePages.includes(outcome.pageIndex) && (outcome.status==='completed'||outcome.status==='blank')).length ?? 0;
+  const requestedTotal = activePages.length;
+  const lastTarget = runCoverage?.requestedPageIndexes.length
+    ? describeOcrPages(runCoverage.requestedPageIndexes) : null;
+  const activeTarget = activePages.length ? describeOcrPages(activePages) : null;
   const runStatusMessage =
     runWorkflow.state === 'running'
-      ? `Recognizing ${completedCount}/${requestedTotal} page${requestedTotal === 1 ? '' : 's'}…`
+      ? `Recognizing ${activeTarget??'pages'}: ${completedCount}/${requestedTotal} complete…`
       : runWorkflow.state === 'complete'
-        ? `OCR complete. ${store.lowConfidenceWords.length} item${store.lowConfidenceWords.length === 1 ? '' : 's'} need review.`
+        ? `OCR complete. ${lastTarget ? `Last run: ${lastTarget}. ` : ''}${store.lowConfidenceWords.length} item${store.lowConfidenceWords.length === 1 ? '' : 's'} need review.`
         : null;
 
   return (
