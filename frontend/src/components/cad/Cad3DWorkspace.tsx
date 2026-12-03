@@ -17,6 +17,7 @@ import { Piping3DViewer } from '../inspector/Piping3DViewer';
 import { CanvasProjectBackup } from './CanvasProjectBackup';
 import { CadShapePreview } from './CadShapePreview';
 import { NtsJoinPanel } from './NtsJoinPanel';
+import { MeasuredJoinPanel } from './MeasuredJoinPanel';
 import { useNtsJoinStore } from '@/core/pipe-join/ntsJoinStore';
 import type { JoinCandidate } from '@/core/pipe-join/ntsJoin';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
@@ -39,6 +40,7 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
   const currentSource = validSource && sourceIds === null && source.scene.pageNumber === pageNumber ? source : null;
 
   const [joinOpen, setJoinOpen] = useState(false);
+  const [joinBasis, setJoinBasis] = useState<'nts' | 'measured'>('nts');
   const [highlight, setHighlight] = useState<{ row: JoinCandidate; annotations: unknown; source: Uint8Array | null; sourceIds: string[] | null } | null>(null);
   const joinState = useNtsJoinStore();
   const bytes = useSessionStore(state => state.workingBytes ?? state.originalBytes);
@@ -192,7 +194,16 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
       </div>
       {view === 'piping' ? (
         <>
-        {joinOpen && <NtsJoinPanel joins={scopedJoins} canUndo={joinState.generation===generation && joinState.source===bytes && !!joinState.previous}
+        {joinOpen && <div role="group" aria-label="Auto Join basis" className="flex shrink-0 flex-wrap gap-1 border-b px-2 py-1">
+          <button type="button" aria-pressed={joinBasis === 'nts'} className={viewButton}
+            onClick={() => setJoinBasis('nts')}>NTS · sheet</button>
+          <button type="button" aria-pressed={joinBasis === 'measured'} className={viewButton}
+            onClick={() => { setJoinBasis('measured'); setHighlight(null); }}>Measured · XYZ</button>
+        </div>}
+        <div hidden={!joinOpen || joinBasis !== 'measured'} className="max-h-[55%] shrink-0 overflow-auto">
+          <MeasuredJoinPanel key={generation} />
+        </div>
+        {joinOpen && joinBasis === 'nts' && <NtsJoinPanel joins={scopedJoins} canUndo={joinState.generation===generation && joinState.source===bytes && !!joinState.previous}
           stale={joinState.generation===generation && joinState.source!==bytes && joinState.joins.length>0}
           onOpenSaveProject={onOpenSaveProject}
           onHighlight={row => setHighlight(row ? {row, annotations, source:bytes, sourceIds} : null)} />}
@@ -200,7 +211,7 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
           <Piping3DViewer
             model={pipingModel}
             ntsJoins={scopedJoins}
-            ntsHighlight={joinOpen && highlight?.row.pageNumber === pageNumber && highlight.annotations === annotations
+            ntsHighlight={joinOpen && joinBasis === 'nts' && highlight?.row.pageNumber === pageNumber && highlight.annotations === annotations
               && highlight.source === bytes && highlight.sourceIds === sourceIds ? highlight.row : undefined}
             isMainCanvas
             className="h-full"
