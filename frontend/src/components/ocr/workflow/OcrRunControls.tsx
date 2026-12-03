@@ -45,7 +45,7 @@ export function OcrEngineControls({
           className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
           value={engineId}
           data-testid="ocr-engine-select"
-          onChange={(event) => onEngineChange(event.currentTarget.value || 'mock')}
+          onChange={(event) => onEngineChange(event.currentTarget.value || 'tesseract-js')}
         >
           {engines.map((engine) => (
             <option key={engine.id} value={engine.id}>

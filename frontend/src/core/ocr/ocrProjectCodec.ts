@@ -1,3 +1,4 @@
+import { isOcrTestRuntime, ocrOutputIssue, UNVERIFIED_OCR_NOTICE } from './ocrOutputPolicy';
 import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
 import { cloneOcrAffineTransform } from './ocrViewportGeometry';
@@ -31,6 +32,8 @@ export interface OcrProjectArchiveV1 {
 }
 
 export interface OcrProjectPayloadV1 {
+  /** In-memory admission diagnostic; never serialized as archive metadata. */
+  admissionNotice?: string;
   manifest: OcrProjectArchiveV1;
   result: OcrDocumentResult | null;
   corrections: OcrCorrection[];
@@ -143,8 +146,14 @@ export function createOcrProjectPayload(
 
 export async function writeOcrProjectPayloadToZip(
   zip: JSZip,
-  payload: OcrProjectPayloadV1,
+  input: OcrProjectPayloadV1,
 ): Promise<void> {
+  const blocked = ocrOutputIssue(input.result) || (!isOcrTestRuntime() && input.result
+    && input.result.documentFingerprint !== input.manifest.documentFingerprint);
+  const payload = blocked ? {
+    ...input, result: null, corrections: [], writerInsertionQueue: { candidates: [] },
+    manifest: { ...input.manifest, counts: { ...input.manifest.counts, pages: 0, corrections: 0, writerInsertionCandidates: 0 } },
+  } : input;
   const validation = validateOcrProjectPayload(payload);
 
   if (!validation.valid) {
@@ -201,15 +210,18 @@ export async function readOcrProjectPayloadFromReader(
     manifest.files.writerInsertionQueue,
   );
 
+  const mismatchedResult = !isOcrTestRuntime() && Boolean(result
+    && result.documentFingerprint !== manifest.documentFingerprint);
   const payload: OcrProjectPayloadV1 = {
+    ...(mismatchedResult ? { admissionNotice: UNVERIFIED_OCR_NOTICE } : {}),
     manifest,
-    result: result
+    result: result && !mismatchedResult
       ? normalizeOcrDocumentResultFingerprint(
           result,
           manifest.documentFingerprint,
         )
       : null,
-    corrections: corrections.map((correction) => ({
+    corrections: (mismatchedResult ? [] : corrections).map((correction) => ({
       ...correction,
       documentFingerprint: manifest.documentFingerprint,
       bbox: { ...correction.bbox },
