@@ -31,7 +31,7 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
 
   await drawSourceRectangle(page,region,[45,64,207,188]);
   await expect(button('Preview CAD Shapes')).toBeEnabled();
-  await expect(button('Preview OCR')).toHaveCount(0);
+  await expect(button('Recognize area')).toHaveCount(0);
   const canvasTab=region.getByRole('tab',{name:'Canvas',exact:true});
   const mtoTab=region.getByRole('tab',{name:'MTO',exact:true});
   const ocrTab=region.getByRole('tab',{name:'OCR',exact:true});
@@ -44,8 +44,9 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   expect(await rect()).toEqual(originalRect);
   await mtoTab.press('ArrowRight');
   await expect(ocrTab).toHaveAttribute('aria-selected','true');
-  await expect(button('Preview OCR')).toBeEnabled();
-  await expect(button('Perform OCR')).toBeEnabled();
+  await expect(button('Recognize area')).toBeEnabled();
+  await expect(button('Preview OCR')).toHaveCount(0);
+  await expect(button('Perform OCR')).toHaveCount(0);
   await expect(button('Port selection/region')).toHaveCount(0);
   await expect(region.getByRole('option',{name:'Curved scan (not available yet)'})).toHaveAttribute('disabled','');
   expect(await rect()).toEqual(originalRect);
@@ -77,13 +78,21 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   await nts.getByRole('button',{name:'Back to Source Regions'}).click();
 
   await ocrTab.click();
-  await button('Perform OCR').click();
+  await button('Recognize area').click();
   const review=page.getByRole('region',{name:'Source region OCR review'});
   await expect(review.getByTestId('guided-region-ocr-text')).toHaveText('READ 18.5 kN',{timeout:20000});
-  await expect(review.getByRole('button',{name:'Back to OCR tools'})).toBeVisible();
-  await expect(region).toBeVisible();
+  await expect(review.getByRole('button',{name:'Back to Source Regions'})).toBeVisible();
+  await expect(region).toHaveCount(0);
   await expect(nav).toHaveValue('1');
+  await review.getByRole('button',{name:'Open result in OCR pane'}).click();
+  await expect(review.getByRole('button',{name:'Back to OCR tools'})).toBeVisible();
+  await expect(review.getByTestId('guided-region-ocr-text')).toHaveText('READ 18.5 kN');
+  await expect(review.getByText('Reading the selected crop…')).toHaveCount(0);
+  await expect(region).toBeVisible();
+  await expect(sourcePage).toHaveValue('131');
+  expect(await rect()).toEqual(originalRect);
   await review.getByRole('button',{name:'Back to OCR tools'}).click();
+  await expect(review).toHaveCount(0);
 
   await page.getByRole('button',{name:'Mark source region',exact:true}).click();
   await expect(ocrTab).toHaveAttribute('aria-selected','true');
@@ -129,7 +138,7 @@ test('on a narrow screen the source rectangle remains usable across region modes
   await region.getByRole('button',{name:'Fit source page'}).click();
   await drawSourceRectangle(page,region,[35,48,211,160]);
   await region.getByRole('tab',{name:'OCR',exact:true}).click();
-  await expect(region.getByRole('button',{name:'Perform OCR',exact:true})).toBeEnabled();
+  await expect(region.getByRole('button',{name:'Recognize area',exact:true})).toBeEnabled();
   await region.getByRole('tab',{name:'MTO',exact:true}).click();
   await expect(region.getByRole('tabpanel',{name:'MTO'})).toContainText('The same rectangle is selected');
   await expect(raster.locator('svg rect')).toHaveCount(1);

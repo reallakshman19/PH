@@ -4,7 +4,7 @@ import { concatTransformationMatrix,degrees,PDFDocument,popGraphicsState,pushGra
 import JSZip from 'jszip';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
-async function start(page:Page,source:Buffer,profile:string,box:[number,number,number,number]) {
+async function start(page:Page,source:Buffer,profile:string,box:[number,number,number,number], beforeRecognize?:()=>Promise<void>) {
   await page.setViewportSize({width:1700,height:1250});
   await stubNativeFilePickers(page);
   await page.goto('./');
@@ -30,9 +30,9 @@ async function start(page:Page,source:Buffer,profile:string,box:[number,number,n
   await regions.getByRole('tab',{name:'OCR',exact:true}).click();
   await regions.getByLabel('OCR profile').selectOption(profile);
   await regions.getByRole('button',{name:'Save region',exact:true}).click();
-  await regions.getByRole('button',{name:'Preview OCR',exact:true}).click();
+  await beforeRecognize?.();
+  await regions.getByRole('button',{name:'Recognize area',exact:true}).click();
   const review=page.getByRole('region',{name:'Source region OCR review'});
-  await review.getByRole('button',{name:'Read region'}).click();
   return {pdf,review};
 }
 
@@ -45,6 +45,15 @@ test('clean region preserves native text only within the marked crop and does no
   await expect(review.getByRole('heading',{name:'Native PDF text'})).toBeVisible({timeout:15000});
   await expect(review.getByTestId('guided-region-ocr-text')).toHaveText('Preserve 14.5 mm');
   await expect(review.getByTestId('guided-region-ocr-text')).not.toContainText('OUTSIDE');
+  await expect(review).toContainText('Page 1 · This is a temporary result');
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await review.getByRole('button',{name:'Copy preview text'}).click();
+  await expect(review.getByRole('status')).toContainText('Preview text copied');
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('Preserve 14.5 mm');
+  await review.getByRole('button',{name:'Back to Source Regions'}).click();
+  const regions=page.getByRole('region',{name:'Source Regions',exact:true});
+  await expect(regions.getByRole('button',{name:'Recognize area'})).toBeEnabled();
+  await expect(regions.getByTestId('source-region-page').locator('svg rect')).toHaveCount(1);
   await expect(pdf.locator('[data-annotation-type]')).toHaveCount(0);
   await page.getByRole('tab',{name:'Write'}).click();
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
@@ -53,6 +62,7 @@ test('clean region preserves native text only within the marked crop and does no
   const engineering=await zip.file('engineering.json')!.async('text');
   expect(JSON.parse(engineering).regions).toMatchObject([{name:'Review crop',ocrProfile:'clean-text'}]);
   expect(engineering).not.toContain('Preserve');
+  expect(zip.file('ocr/result.json')).toBeNull();
 });
 
 test('low-contrast scan uses the local OCR engine and links a number to the original crop',async({page})=>{
@@ -66,7 +76,29 @@ test('low-contrast scan uses the local OCR engine and links a number to the orig
   });
   const doc=await PDFDocument.create(),s=doc.addPage([500,400]);
   s.drawImage(await doc.embedPng(image),{x:50,y:205,width:360,height:104});
-  const {review}=await start(page,Buffer.from(await doc.save()),'low-contrast',[0.07,0.17,0.85,0.55]);
+  // Hold the first language request to prove Cancel hides any late result and
+  // Retry uses the same rectangle instead of asking for another selection.
+  const hold = /eng\.traineddata(?:\.gz)?(?:\?|$)/;
+  let release=()=>{};
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  let languageRequested=false;
+  const {review}=await start(page,Buffer.from(await doc.save()),'low-contrast',[0.07,0.17,0.85,0.55],
+    ()=>page.route(hold,async route=>{
+      languageRequested=true;
+      await held;
+      await route.continue().catch(()=>{ /* Aborted request after cancelling OCR. */ });
+    }));
+  try {
+    await expect(review.getByRole('button',{name:'Cancel OCR'})).toBeVisible();
+    await expect.poll(()=>languageRequested,{timeout:20000}).toBe(true);
+    await review.getByRole('button',{name:'Cancel OCR'}).click();
+    await expect(review.getByRole('status')).toHaveText('Region OCR cancelled.');
+    await expect(review.getByTestId('guided-region-ocr-text')).toHaveCount(0);
+  } finally {
+    release();
+    await page.unroute(hold);
+  }
+  await review.getByRole('button',{name:'Retry recognition'}).click();
   await expect(review.getByTestId('guided-region-ocr-text')).toContainText('18.5',{timeout:85000});
   await expect(review.getByLabel('Original OCR crop')).toBeVisible();
   const token=review.getByRole('button',{name:/^18\.5 \(/});

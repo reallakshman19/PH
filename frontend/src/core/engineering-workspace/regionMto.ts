@@ -1,0 +1,92 @@
+import { getCanvasGeometryKind } from '@/core/cad-modeling/canvasPresentation';
+import type { VerifiedTableDraft } from '@/core/ocr/verified-table/verifiedTableTypes';
+import type { EngineeringObject } from './projectCodec';
+
+export type MtoGrid = { columns: string[]; rows: MtoCell[][] };
+type MtoCell = { native: string; candidate: string };
+export type MtoColumns = { tag: number; description: number; quantity: number };
+export type MtoRow = {
+  rowNumber: number;
+  tag: string;
+  tagEvidence: 'PDF text' | 'OCR candidate' | 'Unread';
+  description: string;
+  quantity: string;
+  link?: { id: string; kind: 'piping' | 'shapes' };
+  status: string;
+};
+
+/** Only a regular verified grid is offered as a material table. Row 1 is the header. */
+export function buildMtoGrid(table: VerifiedTableDraft, nativeByCell: ReadonlyMap<string,string>): MtoGrid {
+  const width=table.rows[0]?.length??0;
+  if(width<2 || table.rows.length<2 || table.rows.some(row=>row.length!==width)) {
+    throw new Error('A material table needs a complete ruled grid and a header row.');
+  }
+  const toCell=(cell:VerifiedTableDraft['rows'][number][number]):MtoCell=>({
+    native:nativeByCell.get(cell.id)?.trim()??'', candidate:cell.text.trim(),
+  });
+  return {
+    columns:table.rows[0].map((cell,index)=>toCell(cell).native||`Column ${index+1}`),
+    rows:table.rows.slice(1).map(row=>row.map(toCell)),
+  };
+}
+
+export function suggestedMtoColumns(columns: readonly string[]): MtoColumns {
+  const find=(labels:readonly string[])=>{
+    const candidates=columns.flatMap((column,index)=>labels.includes(column.toLowerCase().replace(/\s+/g,' ').replace(/\.$/,'').trim())?[index]:[]);
+    return candidates.length===1?candidates[0]:-1;
+  };
+  return {
+    tag:find(['tag','item tag','line tag','line no','line number','part tag','mark']),
+    description:find(['description','material description','item description']),
+    quantity:find(['qty','quantity']),
+  };
+}
+
+function displayCell(cell?:MtoCell) {
+  return cell?.native || (cell?.candidate ? `${cell.candidate} (OCR candidate)` : '');
+}
+
+/** All matches come from current-page Canvas objects, never PDF annotations or table text. */
+export function reviewMtoRows(grid:MtoGrid, columns:MtoColumns, objects: readonly EngineeringObject[], pageNumber:number):MtoRow[] {
+  const groups=new Map<string,NonNullable<MtoRow['link']>[]>();
+  for(const object of objects) {
+    const tag=object.data.branchName?.trim();
+    if(object.pageNumber!==pageNumber||!tag)continue;
+    const kind=getCanvasGeometryKind(object);
+    if(!kind)continue;
+    const group=groups.get(tag)??[];
+    group.push({id:object.id,kind});
+    groups.set(tag,group);
+  }
+  const duplicates=new Map<string,number>();
+  for(const row of grid.rows) {
+    const tag=row[columns.tag]?.native;
+    if(tag)duplicates.set(tag,(duplicates.get(tag)??0)+1);
+  }
+  return grid.rows.flatMap((row,index)=>{
+    if(!row.some(cell=>cell.native||cell.candidate))return [];
+    const cell=row[columns.tag];
+    const native=cell?.native??'';
+    const candidate=cell?.candidate??'';
+    const matches=groups.get(native)??[];
+    const duplicate=(duplicates.get(native)??0)>1;
+    const link=native&&!duplicate&&matches.length===1?matches[0]:undefined;
+    const status=columns.tag<0?'Choose the tag column'
+      :!native?(candidate?'OCR candidate must be verified separately':'No readable tag')
+      :duplicate?'Repeated tag in this table'
+      :matches.length===0?'No matching Canvas object on this page'
+      :matches.length>1?'Multiple matching Canvas objects on this page'
+      :`Linked: ${link?.kind==='piping'?'Pipe Run':'CAD Shape'}`;
+    return [{
+      rowNumber:index+2,tag:native||candidate,tagEvidence:native?'PDF text':candidate?'OCR candidate':'Unread',
+      description:displayCell(row[columns.description]),quantity:displayCell(row[columns.quantity]),link,status,
+    }];
+  });
+}
+
+export function checkedMtoGeometry(rows:readonly MtoRow[],checked:readonly number[]) {
+  const picked=rows.filter(row=>checked.includes(row.rowNumber));
+  const links=picked.flatMap(row=>row.link?[row.link]:[]);
+  if(!checked.length || links.length!==checked.length || new Set(links.map(link=>link.kind)).size!==1) return null;
+  return {ids:[...new Set(links.map(link=>link.id))],view:links[0].kind};
+}
