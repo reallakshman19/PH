@@ -24,7 +24,7 @@ const OcrPanelConnected: React.FC = () => {
     if(request&&!current)dismissSourceRegionOcr(request.id);
   },[request,current]);
   return current ? <Suspense fallback={<p role="status">Loading source region OCR…</p>}>
-    <GuidedRegionOcr key={request.id} {...request} autoRead backLabel="Back to OCR tools"
+    <GuidedRegionOcr key={request.id} {...request} backLabel="Back to OCR tools"
       onBack={()=>dismissSourceRegionOcr(request.id)} />
   </Suspense> : <>
     {hasPdf && <Button type="button" variant="secondary" className="m-2 shrink-0" onClick={openOcrSourceRegions}>

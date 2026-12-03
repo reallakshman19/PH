@@ -37,9 +37,8 @@ test('the practice project opens without upload and guides CAD and scanned-table
   await expect(regions.getByLabel('Read-only PDF source page 2')).toBeVisible();
   await expect(regions.getByLabel('Name',{exact:true})).toHaveValue('Practice scanned readings');
   await expect(regions.getByLabel('OCR profile')).toHaveValue('ruled-table');
-  await regions.getByRole('button',{name:'Preview OCR'}).click();
+  await regions.getByRole('button',{name:'Recognize area'}).click();
   const ocr=engineering.getByRole('region',{name:'Source region OCR review'});
-  await ocr.getByRole('button',{name:'Read region'}).click();
   const grid=ocr.getByRole('table',{name:'Region table candidates'});
   await expect(grid.locator('tr')).toHaveCount(4,{timeout:90000});
   const cell=grid.getByRole('button',{name:'Row 2, column 2'});
@@ -73,6 +72,6 @@ test('phone-width practice guide makes both premarked regions reachable',async({
   await expect(pane.getByLabel('Name',{exact:true})).toHaveValue('Practice pipe centerline');
   await guide.getByRole('button',{name:'2. Select scanned table'}).click();
   await expect(pane.getByLabel('Read-only PDF source page 2')).toBeVisible();
-  await expect(pane.getByRole('button',{name:'Preview OCR'})).toBeEnabled();
+  await expect(pane.getByRole('button',{name:'Recognize area'})).toBeEnabled();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
 });
