@@ -1,3 +1,4 @@
+import { assertOcrOutput, canRunOcrEngine, OCR_ENGINE_UNAVAILABLE } from './ocrOutputPolicy';
 import type { OcrEnginePageInput } from './engines/ocrEngineContract';
 import type { OcrProfileId } from './ocrProfiles';
 import type {
@@ -52,6 +53,7 @@ export class OcrWorkerJobRunnerError extends Error {
 export async function runWorkerOcrJob(
   input: RunWorkerOcrJobInput,
 ): Promise<RunWorkerOcrJobResult> {
+  if (!canRunOcrEngine(input.engineId)) throw new OcrWorkerJobRunnerError(OCR_ENGINE_UNAVAILABLE);
   if (input.pages.length === 0) {
     throw new OcrWorkerJobRunnerError('Worker OCR job requires at least one page input.');
   }
@@ -71,6 +73,7 @@ export async function runWorkerOcrJob(
   emit(
     createWorkerOcrJobSnapshot({
       id: input.id,
+      engineId: input.engineId,
       documentFingerprint: input.documentFingerprint,
       status: 'running',
       completedPages: 0,
@@ -99,6 +102,7 @@ export async function runWorkerOcrJob(
           emit(
             workerProgressToOcrJobSnapshot({
               id: input.id,
+              engineId: input.engineId,
               documentFingerprint: input.documentFingerprint,
               progress,
               pages: [...completedPages.values()],
@@ -107,10 +111,12 @@ export async function runWorkerOcrJob(
         },
       },
     );
+    assertOcrOutput(result);
 
     emit(
       createWorkerOcrJobSnapshot({
         id: input.id,
+        engineId: input.engineId,
         documentFingerprint: input.documentFingerprint,
         status: 'completed',
         completedPages: result.pages.length,
@@ -131,6 +137,7 @@ export async function runWorkerOcrJob(
     emit(
       createWorkerOcrJobSnapshot({
         id: input.id,
+        engineId: input.engineId,
         documentFingerprint: input.documentFingerprint,
         status: cancelled ? 'cancelled' : 'failed',
         completedPages: 0,
@@ -151,6 +158,7 @@ export async function runWorkerOcrJob(
 
 export function workerProgressToOcrJobSnapshot(input: {
   id: string;
+  engineId?: string;
   documentFingerprint: string;
   progress: OcrWorkerProgressPayload;
   pages?: OcrPageResult[];
@@ -159,6 +167,7 @@ export function workerProgressToOcrJobSnapshot(input: {
 
   return createWorkerOcrJobSnapshot({
     id: input.id,
+    engineId: input.engineId,
     documentFingerprint: input.documentFingerprint,
     status,
     completedPages: input.progress.completedPages,
@@ -180,6 +189,7 @@ export function workerProgressStatusToJobStatus(
 
 function createWorkerOcrJobSnapshot(input: {
   id: string;
+  engineId?: string;
   documentFingerprint: string;
   status: OcrJobStatus;
   completedPages: number;
@@ -194,7 +204,7 @@ function createWorkerOcrJobSnapshot(input: {
   const partialResult: OcrDocumentResult = input.result ?? {
     documentFingerprint: input.documentFingerprint,
     createdAt: new Date().toISOString(),
-    engineId: 'worker',
+    engineId: input.engineId ?? 'worker',
     profileId: 'clean-scan',
     pages: input.pages ?? [],
     diagnostics: [],
@@ -205,7 +215,7 @@ function createWorkerOcrJobSnapshot(input: {
   const job: OcrJob = {
     id: input.id,
     documentFingerprint: input.documentFingerprint,
-    engineId: 'worker',
+    engineId: input.engineId ?? 'worker',
     profileId: 'clean-scan',
     pageIndexes: Array.from({ length: totalPages }, (_, i) => i),
     status: input.status,

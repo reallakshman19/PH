@@ -1,3 +1,4 @@
+import { assertOcrOutput } from './ocrOutputPolicy';
 import type {
   WriterElementV2,
   WriterTableData,
@@ -55,6 +56,7 @@ export function convertOcrDocumentToWriterElements(
   result: OcrDocumentResult,
   options: OcrWriterConversionOptions = {},
 ): OcrDocumentToWriterConversionResult {
+  assertOcrOutput(result);
   if (!result || !result.pages || result.pages.length === 0) {
     return {
       elements: [],

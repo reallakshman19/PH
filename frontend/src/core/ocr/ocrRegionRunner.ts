@@ -1,3 +1,5 @@
+
+import { assertOcrOutput, canRunOcrEngine } from './ocrOutputPolicy';
 import type { OcrEnginePageInput, OcrEngineRegistry } from './engines/ocrEngineContract';
 import { defaultOcrEngineRegistry } from './engines/ocrEngineRegistry';
 import type { OcrProfile, OcrProfileId } from './ocrProfiles';
@@ -74,7 +76,7 @@ export async function runOcrRegion(
   const defaultEngine = isTest ? 'mock' : 'tesseract-js';
   const registry = input.registry ?? defaultOcrEngineRegistry;
   const engineId = input.engineId ?? defaultEngine;
-  const engine = registry.getEngine(engineId);
+  const engine = canRunOcrEngine(engineId) ? registry.getEngine(engineId) : null;
 
   if (!engine) {
     throw new OcrRegionRunnerError(`OCR engine not found: ${engineId}`);
@@ -112,6 +114,8 @@ export async function runOcrRegion(
   });
 
   throwIfCancelled(input.signal);
+
+  assertOcrOutput(documentResult);
 
   const pageResult = documentResult.pages.find(
     (page) => page.pageIndex === input.page.pageIndex,
@@ -163,6 +167,7 @@ export async function runOcrRegion(
     documentResult,
     regionResult: {
       ...regionResult,
+      recognitionEngineId:documentResult.engineId,
       diagnostics,
     },
     diagnostics,

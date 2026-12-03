@@ -1,3 +1,4 @@
+import { assertOcrOutput } from '../ocrOutputPolicy';
 /**
  * Accessible Tagged PDF (PDF/UA) & Multi-Format Document Exporter.
  *
@@ -60,6 +61,7 @@ export function buildPdfUaStructureTree(
   doc: OcrDocumentResult,
   options: AccessibleExportOptions = {},
 ): PdfUaStructureTree {
+  assertOcrOutput(doc);
   const title = options.title ?? 'Accessible OCR Document';
   const language = options.language ?? 'en';
   let elementCount = 0;
@@ -181,6 +183,7 @@ export function exportToMarkdown(
   doc: OcrDocumentResult,
   options: AccessibleExportOptions = {},
 ): string {
+  assertOcrOutput(doc);
   const title = options.title ?? 'OCR Document';
   const includeMarkers = options.includePageMarkers ?? true;
   const parts: string[] = [];
@@ -240,6 +243,7 @@ export function exportToMarkdown(
  * Serializes OCR document into clean plain text.
  */
 export function exportToPlainText(doc: OcrDocumentResult): string {
+  assertOcrOutput(doc);
   const pages: string[] = [];
 
   for (let i = 0; i < doc.pages.length; i++) {
@@ -260,6 +264,7 @@ export function exportToEpubXhtml(
   doc: OcrDocumentResult,
   options: AccessibleExportOptions = {},
 ): string {
+  assertOcrOutput(doc);
   const title = options.title ?? 'Accessible Document';
   const lang = options.language ?? 'en';
 

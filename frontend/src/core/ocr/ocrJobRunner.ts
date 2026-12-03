@@ -1,3 +1,5 @@
+
+import { assertOcrOutput, canRunOcrEngine } from './ocrOutputPolicy';
 import type {
   OcrAffineTransform,
   OcrDocumentResult,
@@ -84,7 +86,7 @@ export async function runOcrJob(
   const defaultEngine = isTest ? 'mock' : 'tesseract-js';
   const registry = input.registry ?? defaultOcrEngineRegistry;
   const engineId = input.engineId ?? defaultEngine;
-  const engine = registry.getEngine(engineId);
+  const engine = canRunOcrEngine(engineId) ? registry.getEngine(engineId) : null;
 
   const preflight = runOcrPreflight({
     documentFingerprint: input.documentFingerprint,
@@ -410,6 +412,8 @@ async function recognizeSinglePage(input: {
     pages: [input.page],
     abortSignal: input.signal,
   });
+
+  assertOcrOutput(engineResult);
 
   const pageResult = engineResult.pages.find(
     (page) => page.pageIndex === input.page.pageIndex,
