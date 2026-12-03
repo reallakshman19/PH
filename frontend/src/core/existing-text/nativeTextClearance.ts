@@ -214,6 +214,7 @@ function readPaint(
   pageBox: PageRect,
   targetIndex: number,
   resources?: NativeTextPaintResources,
+  verifiedTextInk?: ReadonlyMap<number, PageRect | null>,
 ) {
   let graphics: Graphics = { matrix: [1, 0, 0, 1, 0, 0], clips: [], bounds: pageBox,
     width: 1, cap: 0, miter: 10, renderingMode: 0, unknownState: false, solidFill: true };
@@ -406,7 +407,10 @@ function readPaint(
               value.bytes.every((byte) => byte === 0x20)) &&
             resources?.hasVerifiedBlankWinAnsiSpace?.(show.provenance.fontResourceName)) break;
         if (index !== targetIndex && ![3, 7].includes(graphics.renderingMode)) {
-          mark(boundsForText(show, fontBoxes, graphics), index, 'Nearby text');
+          const verified = !graphics.unknownState && graphics.renderingMode === 0 &&
+            show?.placement?.renderingMode === 0 ? verifiedTextInk?.get(index) : undefined;
+          if (verified === null) break;
+          mark(verified ?? boundsForText(show, fontBoxes, graphics), index, 'Nearby text');
         }
         break;
       }
@@ -426,6 +430,8 @@ export function proveNativeTextClearance(input: {
   target: IndependentTextShow;
   replacementOriginsPt: [number, number];
   replacementAdvancePt: number;
+  replacementFontBox?: FontBox;
+  verifiedTextInk?: ReadonlyMap<number, PageRect | null>;
   pageBox: PageRect;
   annotations: readonly PageRect[];
   fontBoxes: ReadonlyMap<string, FontBox>;
@@ -433,7 +439,7 @@ export function proveNativeTextClearance(input: {
 }): NativeTextClearance {
   const { content, target, fontBoxes, pageBox } = input;
   const originX = target.renderMatrix[4];
-  const ink = fontInk(target.renderMatrix, fontBoxes.get(target.provenance.fontResourceName), input.replacementOriginsPt);
+  const ink = fontInk(target.renderMatrix, input.replacementFontBox ?? fontBoxes.get(target.provenance.fontResourceName), input.replacementOriginsPt);
   const program = getExistingTextPageProgram(content);
   const [sx, b, c, sy] = target.renderMatrix;
   if (!ink || sx <= 0 || sy <= 0 || b !== 0 || c !== 0 ||
@@ -449,7 +455,7 @@ export function proveNativeTextClearance(input: {
     if (show.placement) shows.set(show.placement.operationIndex, show);
   }
 
-  const geometry = readPaint(program.operations, shows, fontBoxes, pageBox, target.placement.operationIndex, input.resources);
+  const geometry = readPaint(program.operations, shows, fontBoxes, pageBox, target.placement.operationIndex, input.resources, input.verifiedTextInk);
   if (!geometry || geometry.atTarget.unknownState) {
     return { status: 'unproved', reason: 'The selected PDF graphics state could not be verified for this expansion.' };
   }

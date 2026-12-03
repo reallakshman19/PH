@@ -874,7 +874,8 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             <div className="flex items-center gap-1 rounded bg-emerald-600 text-white px-2 py-0.5">
               <CheckCircle2 className="h-3 w-3" />
               <span>
-                {effectiveCapability.nativeFit.letterSpacingReductionPt !== undefined
+                {effectiveCapability.nativeFit.matchingEmbeddedDigit ? 'Fits using a matching embedded digit'
+                  : effectiveCapability.nativeFit.letterSpacingReductionPt !== undefined
                   ? 'Fits with tighter letter spacing'
                   : `${widening ? 'Widening fits' : 'Fits'} (${effectiveCapability.nativeFit.projectedReplacementAdvancePt.toFixed(1)}pt)`}
               </span>

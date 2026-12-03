@@ -34,6 +34,7 @@ export type ExistingTextNativeFitDiagnostic =
         projectedReplacementAdvancePt: number;
         overflowPt: number;
         letterSpacingReductionPt?: number;
+        matchingEmbeddedDigit?: true;
         expansionClearance?: 'proved';
       }
     )

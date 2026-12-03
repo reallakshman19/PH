@@ -50,6 +50,7 @@ import {
 import { extractAllPageFonts, extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { existingTextMoveBoundaryIssue, type FontBox } from '@/core/existing-text/nativeTextClearance';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
+import { planMatchingEmbeddedDigit } from './PdfLibExistingTextDigitFallback';
 import {
   projectNativeTextFragmentEdit, resolveIndependentTextRow, resolveIndependentTextShow, type IndependentTextShow,
 } from '@/core/existing-text/independentTextShow';
@@ -161,11 +162,13 @@ async function prepareSimpleExistingTextReplacement(
   input: ExistingTextSimpleReplacementMutationInput,
   suppliedContent?: ExistingTextContentStreamReadResult,
   sourceLine?: IndependentTextShow,
+  allowMatchingDigit = false,
 ): Promise<{
   patch: ExistingTextStreamPatch;
   baseFont: string;
   replacementRange: { start: number; end: number };
   fit: ExistingTextSimpleReplacementMutationResult['proof']['fit'];
+  matchingFont?: { name: import('pdf-lib').PDFName; ref: PDFRefT };
 }> {
   validateWriteBoundary(input);
 
@@ -188,7 +191,7 @@ async function prepareSimpleExistingTextReplacement(
       ...input,
       span: fragment.span,
       intent: createExistingTextEditIntent(fragment.span, fragment.replacementText),
-    }, currentContent, fragment.show);
+    }, currentContent, fragment.show, allowMatchingDigit);
   }
   const currentMatch =
     sourceLine ? { status: 'matched' as const, provenance: sourceLine.provenance } : matchExistingTextSpanToContentStream({
@@ -252,6 +255,37 @@ async function prepareSimpleExistingTextReplacement(
         currentContent, input.span, input.provenance, input.intent.replacementText, fontMetadata, located.page, lib,
       )
     : null;
+  if (allowMatchingDigit && !input.intent.styleOverride && trueTypePlan?.status === 'unavailable'
+    && trueTypePlan.fit?.status === 'unmeasurable') {
+    const fallback = await planMatchingEmbeddedDigit(document, located.page, lib, currentContent,
+      input.span, input.provenance, trueTypePlan.fit, input.signal);
+    if (fallback) {
+      const fonts = located.page.node.Resources()?.lookupMaybe(lib.PDFName.of('Font'), lib.PDFDict);
+      // Any new alias is private to the destination page, even when the
+      // original resource dictionary is shared or inherited.
+      const fontName = Array.from({ length: 64 }, (_, i) => lib.PDFName.of(`PDFHubDigit${i + 1}`))
+        .find(name => !fonts?.has(name));
+      if (!fontName) throw provenanceDrift('No free resource name for the matching embedded digit.');
+      const prefix = Array.from(fallback.prefix, code => code.toString(16).padStart(2, '0')).join('');
+      const fontSize = lib.PDFNumber.of(input.provenance.fontSizePt);
+      const sourceFont = lib.PDFName.of(input.provenance.fontResourceName);
+      const head = `<${prefix}> Tj
+${fontName} ${fontSize} Tf
+`;
+      const digit = `<${fallback.code.toString(16).padStart(2, '0')}>`;
+      const start = fallback.show.start;
+      const encoded = new TextEncoder();
+      const replacementStart = start + encoded.encode(head).length;
+      return {
+        patch: { located, decoded: fallback.show.stream.decodedBytes, start, end: fallback.show.end,
+          bytes: encoded.encode(`${head}${digit} Tj
+${sourceFont} ${fontSize} Tf
+`) },
+        fit: fallback.fit, baseFont: fallback.fit.baseFont, matchingFont: { name: fontName, ref: fallback.ref },
+        replacementRange: { start: replacementStart, end: replacementStart + digit.length },
+      };
+    }
+  }
   if (trueTypePlan?.status === 'unavailable') {
     throw new ExistingTextReplacementError(
       trueTypePlan.fit?.status === 'overflows' ? 'NATIVE_REPLACEMENT_OVERFLOW' : 'NATIVE_FIT_UNMEASURABLE',
@@ -399,13 +433,25 @@ export async function applySimpleExistingTextReplacementToDocument(
   lib: PdfLibNs,
   input: ExistingTextSimpleReplacementMutationInput,
 ): Promise<ExistingTextSimpleReplacementMutationResult> {
-  const { patch, baseFont, replacementRange, fit } = await prepareSimpleExistingTextReplacement(document, lib, input);
+  const { patch, baseFont, replacementRange, fit, matchingFont } = await prepareSimpleExistingTextReplacement(document, lib, input, undefined, undefined, true);
   const { located, decoded: originalDecoded, start: writeStart, end: writeEnd, bytes: writeBytes } = patch;
   const rewrittenDecoded = replaceByteRange(originalDecoded, writeStart, writeEnd, writeBytes);
   const operandRange = input.provenance.operandRange;
   throwIfAborted(input.signal, 'write existing PDF text');
   const stream = document.context.flateStream(rewrittenDecoded);
   copyPassiveStreamEntries(located.targetStream, stream);
+  if (matchingFont) {
+    const resourcesKey = lib.PDFName.of('Resources');
+    const fontKey = lib.PDFName.of('Font');
+    const resources = located.page.node.Resources()?.clone(document.context);
+    const fonts = resources?.lookupMaybe(fontKey, lib.PDFDict)?.clone(document.context);
+    if (!resources || !fonts || fonts.has(matchingFont.name)) {
+      throw provenanceDrift('The matching font resource cannot be safely registered on this page.');
+    }
+    fonts.set(matchingFont.name, matchingFont.ref);
+    resources.set(fontKey, fonts);
+    located.page.node.set(resourcesKey, resources);
+  }
   installRewrittenStream(document, located, stream, lib);
 
   return {

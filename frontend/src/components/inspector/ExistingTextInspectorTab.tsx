@@ -820,6 +820,11 @@ export const ExistingTextInspectorTab: React.FC = () => {
                 {' / '}
                 observed {formatPt(capability.nativeFit.observedAdvancePt)}.
               </div>
+              {capability.nativeFit.matchingEmbeddedDigit && (
+                <p className="mt-1 text-[11px] opacity-90">
+                  The changed digit uses a matching font subset already embedded in this PDF.
+                </p>
+              )}
               {capability.nativeFit.letterSpacingReductionPt !== undefined && (
                 <p className="mt-1 text-[11px] opacity-90">
                   Letter spacing is reduced by {formatPt(capability.nativeFit.letterSpacingReductionPt)} to fit the original width.

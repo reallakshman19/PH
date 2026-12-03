@@ -50,6 +50,7 @@ import {
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
+import { planMatchingEmbeddedDigit } from './PdfLibExistingTextDigitFallback';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
 
 type PdfLibDocument =
@@ -341,6 +342,11 @@ async function analyzeMatchedText(
         nativeFit,
         fontMetadata,
       );
+    }
+
+    if (trueTypePlan?.status === 'unavailable' && nativeFit.status === 'unmeasurable' && !isStyleOverridden && !isRotated) {
+      const matchedDigit = await planMatchingEmbeddedDigit(document, page, lib, content, input.span, input.provenance, nativeFit, input.signal);
+      if (matchedDigit) return unproved('NATIVE_OVERFLOW_FIT_REQUIRED', [], matchedDigit.fit, fontMetadata);
     }
 
     if (nativeOnly) {
