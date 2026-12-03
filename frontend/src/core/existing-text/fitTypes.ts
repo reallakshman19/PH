@@ -35,6 +35,8 @@ export type ExistingTextNativeFitDiagnostic =
         overflowPt: number;
         letterSpacingReductionPt?: number;
         matchingEmbeddedDigit?: true;
+        bundledDigitFallback?: true;
+        atomicFragmentCount?: number;
         expansionClearance?: 'proved';
       }
     )

@@ -106,6 +106,8 @@ export interface ExistingTextEditIntent {
   replacementText: string;
   /** UTF-16 range of the changed source show within the fully selected row. */
   sourceFragment?: ExistingTextFragmentRange;
+  /** Ordered changed ranges for an atomic, fixed-slot row edit. */
+  sourceFragments?: readonly ExistingTextFragmentRange[];
   sourceEditability:
     | 'native-replacement-candidate'
     | 'reconstructed-candidate';

@@ -11,7 +11,7 @@ export function validateReconstructExistingTextCommandPayload(
   value: unknown,
   documentKey: string,
 ): string[] {
-  if (isRecord(value) && isRecord(value.intent) && value.intent.sourceFragment !== undefined) {
+  if (isRecord(value) && isRecord(value.intent) && (value.intent.sourceFragment !== undefined || value.intent.sourceFragments !== undefined)) {
     return ['A text fragment can only use native replacement.'];
   }
   return validateReplaceExistingTextCommandPayload(
@@ -622,7 +622,12 @@ export function validateReplaceExistingTextCommandPayload(
     errors,
   );
 
-  const range = intent.sourceFragment;
+  const ranges = intent.sourceFragments;
+  if (ranges !== undefined && (intent.sourceFragment !== undefined || intent.styleOverride !== undefined
+    || !isAtomicExistingTextFragmentRanges(ranges, intent.expectedText, intent.replacementText))) {
+    errors.push('payload.intent.sourceFragments must contain two to eight ordered changed slots within the original text.');
+  }
+  const range = Array.isArray(ranges) ? ranges[0] : intent.sourceFragment;
   if (range !== undefined && (!isExistingTextFragmentRange(range, intent.expectedText) || intent.styleOverride !== undefined)) {
     errors.push('payload.intent.sourceFragment must select part of the original text for a native edit.');
   } else if (provenance.decodedText !== (isExistingTextFragmentRange(range, intent.expectedText)
@@ -642,6 +647,21 @@ export function isExistingTextFragmentRange(value: unknown, text: unknown): valu
   return typeof start === 'number' && typeof end === 'number' &&
     Number.isInteger(start) && Number.isInteger(end) &&
     0 <= start && start < end && end <= text.length && end - start < text.length;
+}
+
+export function isAtomicExistingTextFragmentRanges(
+  value: unknown, text: unknown, replacement: unknown,
+): value is readonly ExistingTextFragmentRange[] {
+  if (typeof text !== 'string' || typeof replacement !== 'string' || text.length !== replacement.length
+    || !Array.isArray(value) || value.length < 2 || value.length > 8) return false;
+  let previousEnd = 0;
+  for (const range of value) {
+    if (!isExistingTextFragmentRange(range, text) || range.start < previousEnd
+      || text.slice(previousEnd, range.start) !== replacement.slice(previousEnd, range.start)
+      || text.slice(range.start, range.end) === replacement.slice(range.start, range.end)) return false;
+    previousEnd = range.end;
+  }
+  return text.slice(previousEnd) === replacement.slice(previousEnd);
 }
 
 function isRecord(

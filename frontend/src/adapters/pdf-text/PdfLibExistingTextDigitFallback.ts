@@ -50,20 +50,30 @@ function glyph(font: Font, code: number): Glyph | undefined {
   return result.id > 0 && font.hasGlyphForCodePoint(code) && result.advanceWidth > 0 ? result : undefined;
 }
 
-export interface MatchingDigitPlan {
+type DigitFont =
+  | { kind: 'existing'; ref: PDFRef }
+  | { kind: 'bundled'; dataUrl: string; fontSizePt: number; horizontalScale: number };
+interface DigitPlan {
   show: IndependentTextShow;
-  ref: PDFRef;
+  font: DigitFont;
   fit: ReadyFit;
   prefix: Uint8Array;
   code: number;
 }
 
-/** A missing final digit may use a matching subset already embedded in this
- * document. No overlays, font downloads, name-only matches or line reflow. */
-export async function planMatchingEmbeddedDigit(
+let bundledFontPromise: Promise<{ dataUrl: string; font: Font }> | undefined;
+function loadBundledDigitFont(lib: Lib) {
+  return bundledFontPromise ??= Promise.all([
+    import('@/core/ocr/assets/drawing-ocr-sans.ttf?inline'), loadArchivalFontkit(),
+  ]).then(([{ default: dataUrl }, fontkit]) => ({ dataUrl, font: fontkit.create(lib.decodeFromBase64DataUri(dataUrl)) }));
+}
+
+/** A missing final digit can use a verified document subset or the bundled
+ * substitute. No overlays, font downloads, name-only matches or reflow. */
+export async function planExistingTextDigitFallback(
   document: PDFDocument, page: PDFPage, lib: Lib, content: ExistingTextContentStreamReadResult,
   span: ExistingTextSpan, provenance: ExistingTextSimpleTextOperator, fit: MissingFit, signal?: AbortSignal,
-): Promise<MatchingDigitPlan | undefined> {
+): Promise<DigitPlan | undefined> {
   if (fit.reason !== 'MISSING_SUBSET_GLYPHS' || fit.missingCharacters?.length !== 1
     || !/^\d$/.test(fit.missingCharacters[0]) || !/^\d{2,}$/.test(span.text)
     || fit.replacementText.length !== span.text.length
@@ -150,6 +160,22 @@ export async function planMatchingEmbeddedDigit(
     show.renderMatrix, placement, decoder, original);
   if (!prefixBounds) return;
 
+  const staysInSlot = (box: FontBox) => box.every(Number.isFinite)
+    && box[0] >= 0 && box[2] <= originalWidth * 1000 && box[1] >= bandMin && box[3] <= bandMax
+    && prefixBounds.right <= show.renderMatrix[4] + origin + box[0] * show.renderMatrix[0] / 1000 - 0.1
+    && proveEmbeddedFontExpansion(page, lib, content, show, [origin, origin], 0, box, exactTextInk).status === 'clear';
+  const result = (font: DigitFont): DigitPlan => ({
+    show, font, prefix, code,
+    fit: {
+      schemaVersion: 1, status: 'fits', baseFont: fit.baseFont, sourceText: fit.sourceText,
+      replacementText: fit.replacementText, observedAdvancePt: fit.observedAdvancePt,
+      fontSizePt: fit.fontSizePt, tolerancePt: fit.tolerancePt,
+      measuredSourceWidthPt: advance, measuredReplacementWidthPt: advance,
+      observedToMetricScale: fit.observedAdvancePt / advance, projectedReplacementAdvancePt: advance,
+      overflowPt: 0, ...(font.kind === 'bundled' ? { bundledDigitFallback: true } : { matchingEmbeddedDigit: true }),
+    },
+  });
+
   let examined = 0;
   const seen = new Set<PDFRef>();
   for (const donorPage of document.getPages().slice(0, MAX_SCAN_PAGES)) {
@@ -182,25 +208,34 @@ export async function planMatchingEmbeddedDigit(
         const added = glyph(donor, code);
         if (!added || added.advanceWidth !== glyph(original, oldCode)!.advanceWidth) continue;
         const box = metrics(added, donor);
-        if (!box.every(Number.isFinite) || box[0] < 0 || box[2] > originalWidth * 1000
-          || box[1] < bandMin || box[3] > bandMax
-          || prefixBounds.right > show.renderMatrix[4] + origin + box[0] * show.renderMatrix[0] / 1000 - 0.1) continue;
-        const clearance = proveEmbeddedFontExpansion(page, lib, content, show, [origin, origin], 0, box, exactTextInk);
-        if (clearance.status !== 'clear') continue;
-        return {
-          show, ref, prefix, code,
-          fit: {
-            schemaVersion: 1, status: 'fits', baseFont: fit.baseFont, sourceText: fit.sourceText,
-            replacementText: fit.replacementText, observedAdvancePt: fit.observedAdvancePt,
-            fontSizePt: fit.fontSizePt, tolerancePt: fit.tolerancePt,
-            measuredSourceWidthPt: advance, measuredReplacementWidthPt: advance,
-            observedToMetricScale: fit.observedAdvancePt / advance,
-            projectedReplacementAdvancePt: advance, overflowPt: 0, matchingEmbeddedDigit: true,
-          },
-        };
+        if (staysInSlot(box)) return result({ kind: 'existing', ref });
       } catch { /* Invalid donor resource is not eligible. */ }
     }
   }
+
+  // The app already ships this open font for OCR. Only the changed digit is
+  // embedded, and it is measured against the source slot, not the whole row.
+  if (original.italicAngle !== 0 || !/^(regular|book|normal|roman)$/i.test(original.subfamilyName ?? '')
+    || /bold|black|italic|oblique|condensed/i.test(originalName)) return;
+  throwIfAborted(signal, 'check bundled replacement digit');
+  const { dataUrl, font } = await loadBundledDigitFont(lib);
+  throwIfAborted(signal, 'check bundled replacement digit');
+  const substitute = glyph(font, code);
+  if (!substitute || font.unitsPerEm <= 0) return;
+  const box = metrics(substitute, font);
+  // Preserve the baseline. Fit the substitute within the height actually
+  // used by the source digits; avoid visibly distorted or tiny characters.
+  const sizeRatio = Math.min(1, box[3] > 0 ? bandMax / box[3] : 1, box[1] < 0 ? bandMin / box[1] : 1);
+  const fontSizePt = fit.fontSizePt * sizeRatio;
+  const advanceAtSize = substitute.advanceWidth / font.unitsPerEm * fontSizePt;
+  const sourceCell = originalWidth * fit.fontSizePt + placement.charSpacing;
+  const horizontalScale = sourceCell / (advanceAtSize + placement.charSpacing);
+  if (!(sizeRatio >= 0.8 && horizontalScale >= 0.8 && horizontalScale <= 1.2
+    && [fontSizePt, horizontalScale].every(Number.isFinite))) return;
+  const scaled: FontBox = [box[0] * sizeRatio * horizontalScale, box[1] * sizeRatio,
+    box[2] * sizeRatio * horizontalScale, box[3] * sizeRatio];
+  return staysInSlot(scaled) ? result({ kind: 'bundled', dataUrl, fontSizePt, horizontalScale }) : undefined;
+
 }
 
 function asciiTextInk(

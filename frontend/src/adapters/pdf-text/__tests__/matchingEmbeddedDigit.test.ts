@@ -74,7 +74,32 @@ describe('reuse a verified, matching embedded digit', () => {
     } finally { await out.destroy(); }
   });
 
-  it.each(['no-donor', 'paint', 'actual-text', 'donor-width', 'tail-show'] as const)(
+  it.each(['no-donor', 'donor-width'] as const)(
+    'embeds a searchable substitute for a missing digit when there is no proved donor (%s)',
+    async mode => {
+      const { doc, span } = await fixture(mode);
+      const decision = await evaluateExistingTextUiCapability({
+        pdfBytes: await doc.save(), currentRevisionId: revision, span, replacementText: next,
+      });
+      if (decision.status !== 'native') throw Error(JSON.stringify(decision));
+      expect(decision.nativeFit.bundledDigitFallback).toBe(true);
+      const beforeDonor = doc.getPage(1).node.Resources()!.toString();
+      await applySimpleExistingTextReplacementToDocument(doc, lib, {
+        currentRevisionId: revision, span, intent: decision.intent, provenance: decision.provenance,
+      });
+      const saved = await doc.save();
+      expect(doc.getPage(1).node.Resources()!.toString()).toBe(beforeDonor);
+      const fonts = doc.getPage(0).node.Resources()!.lookup(key('Font'), lib.PDFDict);
+      expect(fonts.lookup(key('PDFHubDigit1'), lib.PDFDict).get(key('ToUnicode'))).toBeDefined();
+      const out = await getDocument({ data: saved }).promise;
+      try {
+        const chars = (await (await out.getPage(1)).getTextContent()).items.flatMap(i => 'str' in i ? [i.str] : []).join('');
+        expect(chars).toBe(next);
+      } finally { await out.destroy(); }
+    },
+  );
+
+  it.each(['paint', 'actual-text', 'tail-show'] as const)(
     'refuses the %s negative control without altering content',
     async mode => {
       const { doc, span } = await fixture(mode);

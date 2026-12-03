@@ -10,7 +10,7 @@ import {
   createExistingTextEditIntent,
   validateExistingTextEditIntentAgainstSpan,
 } from '@/core/existing-text/model';
-import { isExistingTextFragmentRange } from '@/core/existing-text/commandValidation';
+import { isAtomicExistingTextFragmentRanges, isExistingTextFragmentRange } from '@/core/existing-text/commandValidation';
 import {
   matchExistingTextSpanToContentStream,
 } from '@/core/existing-text/provenanceMatcher';
@@ -30,6 +30,7 @@ import type {
   ExistingTextContentStreamReadResult,
   ExistingTextSimpleTextOperator,
 } from '@/core/existing-text/provenanceTypes';
+import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {
   readExistingTextPageContentStreamsFromDocument,
@@ -50,11 +51,11 @@ import {
 import { extractAllPageFonts, extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { existingTextMoveBoundaryIssue, type FontBox } from '@/core/existing-text/nativeTextClearance';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
-import { planMatchingEmbeddedDigit } from './PdfLibExistingTextDigitFallback';
+import { planExistingTextDigitFallback } from './PdfLibExistingTextDigitFallback';
 import {
-  projectNativeTextFragmentEdit, resolveIndependentTextRow, resolveIndependentTextShow, type IndependentTextShow,
+  projectNativeTextFragmentEdit, projectNativeTextFragmentsEdit, resolveIndependentTextRow, resolveIndependentTextShow, type IndependentTextShow,
 } from '@/core/existing-text/independentTextShow';
-import type { ExistingTextSpan } from '@/core/existing-text/types';
+import type { ExistingTextEditIntent, ExistingTextSpan } from '@/core/existing-text/types';
 
 type PdfLibNs =
   Awaited<
@@ -257,7 +258,7 @@ async function prepareSimpleExistingTextReplacement(
     : null;
   if (allowMatchingDigit && !input.intent.styleOverride && trueTypePlan?.status === 'unavailable'
     && trueTypePlan.fit?.status === 'unmeasurable') {
-    const fallback = await planMatchingEmbeddedDigit(document, located.page, lib, currentContent,
+    const fallback = await planExistingTextDigitFallback(document, located.page, lib, currentContent,
       input.span, input.provenance, trueTypePlan.fit, input.signal);
     if (fallback) {
       const fonts = located.page.node.Resources()?.lookupMaybe(lib.PDFName.of('Font'), lib.PDFDict);
@@ -267,21 +268,35 @@ async function prepareSimpleExistingTextReplacement(
         .find(name => !fonts?.has(name));
       if (!fontName) throw provenanceDrift('No free resource name for the matching embedded digit.');
       const prefix = Array.from(fallback.prefix, code => code.toString(16).padStart(2, '0')).join('');
-      const fontSize = lib.PDFNumber.of(input.provenance.fontSizePt);
+      const sourceSize = lib.PDFNumber.of(input.provenance.fontSizePt);
       const sourceFont = lib.PDFName.of(input.provenance.fontResourceName);
-      const head = `<${prefix}> Tj
-${fontName} ${fontSize} Tf
-`;
-      const digit = `<${fallback.code.toString(16).padStart(2, '0')}>`;
+      let ref: PDFRefT;
+      let head: string;
+      let digit: string;
+      let restore: string;
+      if (fallback.font.kind === 'bundled') {
+        document.registerFontkit(await loadArchivalFontkit());
+        throwIfAborted(input.signal, 'embed the proved replacement digit');
+        const font = await document.embedFont(fallback.font.dataUrl, { subset: true });
+        ref = font.ref;
+        digit = font.encodeText(String.fromCharCode(fallback.code)).toString();
+        const size = lib.PDFNumber.of(fallback.font.fontSizePt);
+        const scale = lib.PDFNumber.of(fallback.font.horizontalScale * 100);
+        head = `<${prefix}> Tj\n${fontName} ${size} Tf\n${scale} Tz\n`;
+        restore = `100 Tz\n${sourceFont} ${sourceSize} Tf\n`;
+      } else {
+        ref = fallback.font.ref;
+        digit = `<${fallback.code.toString(16).padStart(2, '0')}>`;
+        head = `<${prefix}> Tj\n${fontName} ${sourceSize} Tf\n`;
+        restore = `${sourceFont} ${sourceSize} Tf\n`;
+      }
       const start = fallback.show.start;
       const encoded = new TextEncoder();
       const replacementStart = start + encoded.encode(head).length;
       return {
         patch: { located, decoded: fallback.show.stream.decodedBytes, start, end: fallback.show.end,
-          bytes: encoded.encode(`${head}${digit} Tj
-${sourceFont} ${fontSize} Tf
-`) },
-        fit: fallback.fit, baseFont: fallback.fit.baseFont, matchingFont: { name: fontName, ref: fallback.ref },
+          bytes: encoded.encode(`${head}${digit} Tj\n${restore}`) },
+        fit: fallback.fit, baseFont: fallback.fit.baseFont, matchingFont: { name: fontName, ref },
         replacementRange: { start: replacementStart, end: replacementStart + digit.length },
       };
     }
@@ -428,11 +443,86 @@ ${sourceFont} ${fontSize} Tf
   };
 }
 
+export async function planAtomicNativeTextFragments(
+  document: PDFDocumentT, lib: PdfLibNs, content: ExistingTextContentStreamReadResult,
+  span: ExistingTextSpan, intent: ExistingTextEditIntent, currentRevisionId: string, signal?: AbortSignal,
+) {
+  if (intent.styleOverride || intent.sourceFragment || span.rotationDegrees !== 0) {
+    throw provenanceDrift('Multi-fragment replacement does not change style or rotate the text.');
+  }
+  const row = projectNativeTextFragmentsEdit(content, span, intent.replacementText);
+  if ('reason' in row) throw provenanceDrift(row.reason);
+  const ranges = row.changes.map(({ range }) => range);
+  if (intent.sourceFragments && (
+    !isAtomicExistingTextFragmentRanges(intent.sourceFragments, intent.expectedText, intent.replacementText)
+    || ranges.length !== intent.sourceFragments.length
+    || ranges.some((range, index) => {
+      const checked = intent.sourceFragments?.[index];
+      return checked?.start !== range.start || checked?.end !== range.end;
+    })
+  )) throw provenanceDrift('The changed PDF fragments no longer match the checked row.');
+
+  const prepared = [];
+  for (const fragment of row.changes) {
+    throwIfAborted(signal, 'check all PDF text fragments');
+    const result = await prepareSimpleExistingTextReplacement(document, lib, {
+      currentRevisionId, signal, span: fragment.span,
+      intent: createExistingTextEditIntent(fragment.span, fragment.replacementText),
+      provenance: fragment.show.provenance,
+    }, content, fragment.show);
+    if (result.fit.expansionClearance || result.fit.letterSpacingReductionPt !== undefined
+      || result.fit.projectedReplacementAdvancePt > fragment.span.advanceWidthPt + 0.01) {
+      throw provenanceDrift('Each changed fragment must fit its own slot without reflow or tighter spacing.');
+    }
+    prepared.push(result);
+  }
+  const first = prepared[0];
+  const provenance = row.changes[0].show.provenance;
+  return {
+    ranges, provenance, prepared, first,
+    fit: {
+      ...first.fit, sourceText: span.text, replacementText: intent.replacementText,
+      fontSizePt: span.fontSizePt, observedAdvancePt: span.advanceWidthPt,
+      measuredSourceWidthPt: span.advanceWidthPt, measuredReplacementWidthPt: span.advanceWidthPt,
+      observedToMetricScale: 1, projectedReplacementAdvancePt: span.advanceWidthPt,
+      atomicFragmentCount: prepared.length,
+    },
+  };
+}
+
 export async function applySimpleExistingTextReplacementToDocument(
   document: PDFDocumentT,
   lib: PdfLibNs,
   input: ExistingTextSimpleReplacementMutationInput,
 ): Promise<ExistingTextSimpleReplacementMutationResult> {
+  if (input.intent.sourceFragments) {
+    validateWriteBoundary(input);
+    const content = readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal);
+    const plan = await planAtomicNativeTextFragments(document, lib, content, input.span, input.intent,
+      input.currentRevisionId, input.signal);
+    if (!sameProvenance(plan.provenance, input.provenance)) {
+      throw provenanceDrift('The first checked PDF fragment no longer matches the current text operator.');
+    }
+    const patches = plan.prepared.map(item => item.patch);
+    installTextStreamPatches(document, lib, patches, input.signal, 'write all checked PDF text fragments');
+    const { patch, replacementRange, baseFont } = plan.first;
+    return {
+      pageIndex: input.span.pageIndex, streamIndex: plan.provenance.streamIndex, streamRef: plan.provenance.streamRef,
+      originalText: input.intent.expectedText, replacementText: input.intent.replacementText,
+      encoding: plan.provenance.encoding, fontResourceName: plan.provenance.fontResourceName, baseFont,
+      proof: {
+        sourceFragments: plan.ranges,
+        originalOperandRange: { ...plan.provenance.operandRange }, replacementOperandRange: replacementRange,
+        originalDecodedLength: patch.decoded.length,
+        rewrittenDecodedLength: patch.decoded.length + patches.filter(p => p.located.streamIndex === patch.located.streamIndex)
+          .reduce((sum, p) => sum + p.bytes.length - (p.end - p.start), 0),
+        prefixBytesPreserved: true,
+        suffixBytesPreserved: patches.filter(p => p.located.streamIndex === patch.located.streamIndex).length === 1,
+        contentTopology: patch.located.topology, targetStreamIndirect: patch.located.targetRef !== null, fit: plan.fit,
+      },
+    };
+  }
+
   const { patch, baseFont, replacementRange, fit, matchingFont } = await prepareSimpleExistingTextReplacement(document, lib, input, undefined, undefined, true);
   const { located, decoded: originalDecoded, start: writeStart, end: writeEnd, bytes: writeBytes } = patch;
   const rewrittenDecoded = replaceByteRange(originalDecoded, writeStart, writeEnd, writeBytes);
@@ -721,10 +811,15 @@ function validateWriteBoundary(
     );
   }
 
-  const { sourceFragment, expectedText, styleOverride } = input.intent;
-  const sourceText = sourceFragment === undefined ? expectedText
-    : !styleOverride && isExistingTextFragmentRange(sourceFragment, expectedText)
-      ? expectedText.slice(sourceFragment.start, sourceFragment.end)
+  const { sourceFragment, sourceFragments, expectedText, styleOverride } = input.intent;
+  if (sourceFragments !== undefined && (sourceFragment || styleOverride
+    || !isAtomicExistingTextFragmentRanges(sourceFragments, expectedText, input.intent.replacementText))) {
+    throw provenanceDrift('The checked change does not identify valid, separate PDF text fragments.');
+  }
+  const firstRange = sourceFragments?.[0] ?? sourceFragment;
+  const sourceText = firstRange === undefined ? expectedText
+    : !styleOverride && isExistingTextFragmentRange(firstRange, expectedText)
+      ? expectedText.slice(firstRange.start, firstRange.end)
       : undefined;
   if (input.provenance.decodedText !== sourceText || input.provenance.streamIndex < 0) {
     throw provenanceDrift(

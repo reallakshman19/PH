@@ -151,7 +151,7 @@ export async function evaluateExistingTextUiCapability(
   throwIfAborted(input.signal, 'analyze existing-text edit');
   const prepared = await prepareDocument(input);
   const { document, lib } = prepared;
-  const { clearance, provenance, sourceFragment } = await analyzeExistingTextPageEdit(
+  const { clearance, provenance, sourceFragment, sourceFragments } = await analyzeExistingTextPageEdit(
     document,
     lib,
     { currentRevisionId: input.currentRevisionId, span: input.span, intent, signal: input.signal },
@@ -177,6 +177,7 @@ export async function evaluateExistingTextUiCapability(
     },
   );
   if (sourceFragment) intent = { ...intent, sourceFragment };
+  if (sourceFragments) intent = { ...intent, sourceFragments };
   if (!provenance) {
     return {
       status: 'unavailable',

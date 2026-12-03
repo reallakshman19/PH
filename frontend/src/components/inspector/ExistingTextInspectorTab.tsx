@@ -820,6 +820,16 @@ export const ExistingTextInspectorTab: React.FC = () => {
                 {' / '}
                 observed {formatPt(capability.nativeFit.observedAdvancePt)}.
               </div>
+              {capability.nativeFit.atomicFragmentCount && (
+                <p className="mt-1 text-[11px] opacity-90">
+                  {capability.nativeFit.atomicFragmentCount} checked fragments will be edited together without moving their slots.
+                </p>
+              )}
+              {capability.nativeFit.bundledDigitFallback && (
+                <p className="mt-1 text-[11px] opacity-90">
+                  Only the changed digit uses the bundled substitute font (DejaVu Sans).
+                </p>
+              )}
               {capability.nativeFit.matchingEmbeddedDigit && (
                 <p className="mt-1 text-[11px] opacity-90">
                   The changed digit uses a matching font subset already embedded in this PDF.
