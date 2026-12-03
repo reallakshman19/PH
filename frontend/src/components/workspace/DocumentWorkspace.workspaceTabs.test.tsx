@@ -6,6 +6,7 @@ import '@/core/annotations/register-all';
 import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
 import { useAnnotationStore } from '@/core/annotations/store';
+import { closeTakeoffWorkspace } from '@/core/cad-modeling/takeoffPresentation';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
 
 class ResizeObserverMock {
@@ -54,6 +55,7 @@ vi.mock('virtua', () => ({
 describe('DocumentWorkspace - opt-in 3D Canvas', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    closeTakeoffWorkspace();
     useCadModelingStore.getState().reset();
     useSessionStore.setState({
       workingBytes: new Uint8Array([1, 2, 3]),
@@ -115,7 +117,16 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
 
     const toolbar = screen.getByRole('toolbar', { name: 'CAD & Scale' });
     expect(within(toolbar).getByRole('button', { name: '3D Canvas' })).toBeVisible();
-    act(() => useEditorStore.getState().setInspectorTab('takeoff'));
+    const pdf = screen.getByRole('region', { name: 'Normal PDF' });
+    const annotations = useAnnotationStore.getState().annotations;
+    const source = useSessionStore.getState().workingBytes;
+    fireEvent.click(screen.getByRole('button', { name: 'Open Canvas & MTO' }));
+    const mto = await screen.findByTestId('takeoff-inspector-tab');
+    expect(within(pdf).queryByTestId('takeoff-inspector-tab')).not.toBeInTheDocument();
+    expect(mto.closest('#engineering-workspace-pane')).not.toBeNull();
+    expect(pdf.querySelector('[data-engineering-label]')).toBeNull();
+    expect(useAnnotationStore.getState().annotations).toBe(annotations);
+    expect(useSessionStore.getState().workingBytes).toBe(source);
     fireEvent.keyDown(window, { key: '3', ctrlKey: true });
     expect(screen.queryByTestId('piping-3d-viewer')).not.toBeInTheDocument();
     expect(screen.queryByTestId('cad-3d-viewport-dock')).not.toBeInTheDocument();
@@ -132,7 +143,7 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
     fireEvent.click(trigger);
     expect(await screen.findByTestId('piping-3d-viewer')).toBeVisible();
     expect(screen.getByTestId('vlist')).toBe(pdfViewport);
-    expect(pdfViewport).not.toBeVisible();
+    expect(pdfViewport).toBeVisible();
 
     fireEvent.click(screen.getByRole('button', { name: 'Return to 2D' }));
     expect(pdfViewport).toBeVisible();

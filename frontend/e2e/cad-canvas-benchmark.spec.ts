@@ -347,7 +347,8 @@ test('Draw toggles canvas, and checked takeoff geometry excludes unchecked rows 
   await takeoff.getByRole('checkbox', { name: 'Import PDF annotations (legacy)' }).check();
   await expect(takeoff.getByRole('checkbox', { name: 'Auto Branch Tags' })).toHaveCount(0);
   await takeoff.getByTestId('port-region-vectors-btn').click();
-  await takeoff.getByTestId('port-region-vectors-btn').click();
+  await page.getByTestId('vector-roi-capture-banner').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByTestId('vector-roi-capture-banner')).toHaveCount(0);
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
   await takeoff.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)' }).check();
   await takeoff.getByTestId('port-page-vectors-btn').click();

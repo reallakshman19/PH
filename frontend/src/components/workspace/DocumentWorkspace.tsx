@@ -1,7 +1,7 @@
 import { openSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
-import { ArrowLeft, Box, UploadCloud } from 'lucide-react';
+import { Box, UploadCloud } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Virtualizer, type VirtualizerHandle } from 'virtua';
@@ -101,7 +101,6 @@ import {
 } from '@/core/annotations/cadSnapping';
 import { DrawingScaleBar } from '../annotations/DrawingScaleBar';
 import { ScaleCalibrationDialog } from '../dialogs/ScaleCalibrationDialog';
-import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { CadGridOverlay } from '../cad/CadGridOverlay';
 import { CursorPolarTrackingHud } from '../cad/CursorPolarTrackingHud';
 import { CadDraftingToolbar } from '../cad/CadDraftingToolbar';
@@ -109,7 +108,6 @@ import { CrossProbeNodeBeacon } from '../cad/CrossProbeNodeBeacon';
 import { ContinuousModelingHud } from '../cad/ContinuousModelingHud';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
-import { usePipingModelSync } from '@/core/pipeline-geometry/table-store/usePipingModelSync';
 import {
   buildBranchAnnotationData,
   deriveNextBranchTag,
@@ -124,7 +122,9 @@ import { snapToIsometricGrid, snapToOrthogonalGrid } from '@/core/cad-grid/gridM
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import type { ScaleCalibration } from '@/core/annotations/types';
 import { useWorkspaceViewport } from './useWorkspaceViewport';
-import { Cad3DWorkspace } from '../cad/LazyCad3DWorkspace';
+import { EngineeringWorkspacePane } from './EngineeringWorkspacePane';
+import { EngineeringSplit } from './EngineeringSplit';
+import { closeTakeoffWorkspace, openTakeoffWorkspace, useTakeoffPresentation } from '@/core/cad-modeling/takeoffPresentation';
 
 type TransformState =
   | {
@@ -233,7 +233,6 @@ export const DocumentWorkspace: React.FC = () => {
     activeTool,
     existingTextSelection,
     setExistingTextSelection,
-    inspectorTab,
     setInspectorTab,
     setRightPanelWidth,
     setMobileSheetOpen,
@@ -249,7 +248,6 @@ export const DocumentWorkspace: React.FC = () => {
       state.existingTextSelection,
     setExistingTextSelection:
       state.setExistingTextSelection,
-    inspectorTab: state.inspectorTab,
     setInspectorTab:
       state.setInspectorTab,
     setRightPanelWidth:
@@ -328,6 +326,11 @@ export const DocumentWorkspace: React.FC = () => {
   const sessionGeneration = useSessionStore(getDocumentSessionGeneration);
   const is3DOpen = useCanvasPresentation((state) => state.visible && state.generation === sessionGeneration);
   const cad3dTrigger = React.useRef<HTMLButtonElement>(null);
+  const mtoTrigger = React.useRef<HTMLButtonElement>(null);
+  const takeoffOpen = useTakeoffPresentation(state => state.generation === sessionGeneration);
+  const takeoffRequest = useTakeoffPresentation(state => state.request);
+  const [narrowPdfAt, setNarrowPdfAt] = React.useState<{ request: number; canvas: boolean } | null>(null);
+  const showPdfOnNarrow = narrowPdfAt?.request === takeoffRequest && narrowPdfAt.canvas === is3DOpen;
   const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy }) | null>(null);
   const pdfDoc = loadedPdf?.documentKey === documentKey && loadedPdf.workingBytes === workingBytes
     && loadedPdf.sessionGeneration === sessionGeneration ? loadedPdf.doc : null;
@@ -381,7 +384,6 @@ export const DocumentWorkspace: React.FC = () => {
       coordinateRows: state.coordinateRows,
     })),
   );
-  usePipingModelSync();
 
   const pipingNavigation = React.useRef<{
     selectionRevision: number;
@@ -1460,7 +1462,6 @@ export const DocumentWorkspace: React.FC = () => {
   const hasCustomPageCalibration = Boolean(pageCalibrations[viewState.currentPage]);
   const showCadChrome =
     cadToolsOpen
-    || inspectorTab === 'takeoff'
     || cadGridMode !== 'none'
     || cadGridSnap
     || ['measure', 'line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool)
@@ -1470,6 +1471,7 @@ export const DocumentWorkspace: React.FC = () => {
     || ['line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool);
 
   const close3D = () => {
+    setNarrowPdfAt({ request: takeoffRequest, canvas: false });
     useCanvasPresentation.getState().close();
     requestAnimationFrame(() => cad3dTrigger.current?.focus({ preventScroll: true }));
   };
@@ -1482,11 +1484,12 @@ export const DocumentWorkspace: React.FC = () => {
     const bounds = path && selectionBounds(path.bounds, scene.region, { x: 0, y: 0 }, path.strokeWidth);
     if (!pageId || !bounds) return;
     setCadLocation({ requestId: Symbol(), owner, pageNumber: scene.pageNumber, pageId, bounds });
+    closeTakeoffWorkspace();
     close3D();
     if (useSessionStore.getState().viewState.currentPage !== scene.pageNumber) setPage(scene.pageNumber);
   };
 
-  return (
+  const pdfPane = (
     <div
       ref={containerRef}
       id="workspace-scroll-container"
@@ -1569,11 +1572,7 @@ export const DocumentWorkspace: React.FC = () => {
         </div>
       )}
 
-      <div
-        className="flex min-h-0 flex-1 flex-col"
-        inert={is3DOpen}
-        style={{ visibility: is3DOpen ? 'hidden' : undefined }}
-      >
+      <div className="flex min-h-0 flex-1 flex-col">
         {acroFormFieldCount > 0 && (
           <div
             data-testid="acroform-status-controls"
@@ -1671,12 +1670,19 @@ export const DocumentWorkspace: React.FC = () => {
             type="button"
             aria-label="3D Canvas"
             title="Open 3D Canvas"
-            onClick={() => useCanvasPresentation.getState().open()}
+            onClick={() => { setNarrowPdfAt(null); useCanvasPresentation.getState().open(); }}
             className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 text-xs font-medium text-slate-700 shadow-sm hover:border-blue-300 hover:text-blue-700 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200"
           >
             <Box className="h-4 w-4" aria-hidden="true" />
             <span>3D Canvas</span>
           </button>
+          <button ref={mtoTrigger} type="button" aria-label="Open Canvas & MTO" aria-expanded={takeoffOpen || is3DOpen}
+            onClick={() => { setNarrowPdfAt(null); openTakeoffWorkspace(); }}
+            className="inline-flex h-8 items-center rounded-full border border-slate-200 bg-white px-2.5 text-xs font-medium dark:border-slate-800 dark:bg-slate-900">
+            MTO
+          </button>
+          {(takeoffOpen || is3DOpen) && <button type="button" onClick={() => setNarrowPdfAt(null)}
+            className="rounded border bg-white px-2 py-1 text-xs dark:bg-slate-900 @[40rem]:hidden">Show engineering pane</button>}
           {showCadChrome ? (
             <>
               <DrawingScaleBar
@@ -1709,46 +1715,11 @@ export const DocumentWorkspace: React.FC = () => {
             </button>
           )}
         </div>
-        {showDraftingHud && !is3DOpen && (
+        {showDraftingHud && (
           <ContinuousModelingHud className="!absolute !bottom-4 !left-1/2 !-translate-x-1/2" />
         )}
-        {!is3DOpen && <SearchFloatingHud />}
+        <SearchFloatingHud />
       </div>
-
-      {is3DOpen && (
-        <section
-          aria-label="3D Canvas"
-          data-testid="workspace-3d-canvas-container"
-          onKeyDown={event=>{
-            if(event.key!=='Escape'||event.defaultPrevented)return;
-            event.preventDefault();event.stopPropagation();
-            if(!useCanvasPresentation.getState().goBack())close3D();
-          }}
-          className="absolute inset-0 z-50 flex flex-col overflow-hidden bg-slate-100 dark:bg-slate-950"
-        >
-          <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">3D Canvas</h2>
-            <button
-              type="button"
-              autoFocus
-              title="Back to PDF"
-              onClick={close3D}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Return to 2D
-            </button>
-          </div>
-          <ErrorBoundary zone="3D Canvas">
-            <React.Suspense fallback={<p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Loading 3D Canvas…</p>}>
-              <Cad3DWorkspace pageNumber={viewState.currentPage} onLocateSourcePath={locateCadSourcePath} onOpenSaveProject={()=>{
-                useEditorStore.getState().setActiveMode('write');
-                close3D();
-              }} />
-            </React.Suspense>
-          </ErrorBoundary>
-        </section>
-      )}
 
       {showScaleDialog && pdfDoc && (
         <ScaleCalibrationDialog
@@ -1788,6 +1759,20 @@ export const DocumentWorkspace: React.FC = () => {
       )}
     </div>
   );
+  const engineeringPane = !is3DOpen && !takeoffOpen ? null : (
+    <EngineeringWorkspacePane is3DOpen={is3DOpen} takeoffOpen={takeoffOpen} pageNumber={viewState.currentPage}
+      onShowPdf={() => setNarrowPdfAt({ request: takeoffRequest, canvas: is3DOpen })} onReturnToPdf={close3D}
+      onLocateSourcePath={locateCadSourcePath}
+      onOpenSaveProject={() => { closeTakeoffWorkspace(); useEditorStore.getState().setActiveMode('write'); close3D(); }}
+      onClose={() => {
+        closeTakeoffWorkspace();
+        useCanvasPresentation.getState().close();
+        setNarrowPdfAt(null);
+        requestAnimationFrame(() => mtoTrigger.current?.focus({ preventScroll: true }));
+      }} />
+  );
+  return <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={Boolean(vectorRoiCapture) || showPdfOnNarrow} />;
+
 };
 
 interface PageSurfaceProps {
@@ -4024,6 +4009,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 editingRef.current = edit;
                 setEditingState(edit);
               }}
+              showEngineeringLabels={false}
               onCommitEdit={(v: string, stylePatch?: Record<string, unknown>) => commitTextEdit(annotation, v, activeEdit, stylePatch)}
               {...(annotation.type === 'callout' ? {
                 anchorPoint: anchor,
