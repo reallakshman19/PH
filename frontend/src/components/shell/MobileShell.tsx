@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { openTakeoffWorkspace } from '@/core/cad-modeling/takeoffPresentation';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { PreviewModeBanner } from '@/components/shell/PreviewModeBanner';
 import { MobileBottomTabBar } from '@/components/shell/MobileBottomTabBar';
@@ -108,8 +109,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
 
   const hasStandaloneInspectorTab =
     inspectorTab === 'compliance'
-    || inspectorTab === 'redaction'
-    || inspectorTab === 'takeoff';
+    || inspectorTab === 'redaction';
 
   const hasInspectorContent =
     hasSelectionDrivenInspector
@@ -267,7 +267,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                 <button
                   type="button"
                   data-testid="mobile-open-takeoff-tab"
-                  onClick={() => setInspectorTab('takeoff')}
+                  onClick={() => { setMobileSheetOpen(false); openTakeoffWorkspace(); }}
                   className="flex items-center gap-2 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 active:bg-slate-200 dark:active:bg-slate-700 select-none border-none text-left cursor-pointer"
                 >
                   <Ruler className="w-4 h-4 text-slate-500 shrink-0" />

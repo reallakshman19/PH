@@ -265,6 +265,8 @@ export interface AnnotationNodeProps<T extends AnnotationType = AnnotationType> 
   rect: Rect;
   scale: number;
   isSelected: boolean;
+  /** Live engineering decorations, never part of the PDF annotation appearance. */
+  showEngineeringLabels?: boolean;
   isEditing?: boolean;
   editingValue?: string;
   pageRotation?: number;

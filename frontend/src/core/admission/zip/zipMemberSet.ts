@@ -130,7 +130,8 @@ export function classifyZipMember(path: string): ZipMemberClassification {
     path === 'original.pdf' ||
     path === 'writer-elements.json' ||
     path === 'writer-assets.json' ||
-    path === 'writer-document-meta.json'
+    path === 'writer-document-meta.json' ||
+    path === 'engineering.json'
   ) {
     return 'KNOWN_PROJECT_MEMBER';
   }

@@ -30,7 +30,7 @@ import { getAnnotationReviewStatus } from '@/core/review/annotationReview';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { ExistingTextInspectorTab } from './ExistingTextInspectorTab';
-import { TakeoffInspectorTab } from './TakeoffInspectorTab';
+import { openTakeoffWorkspace } from '@/core/cad-modeling/takeoffPresentation';
 import { RedactionInspectorTab } from './RedactionInspectorTab';
 import { ComplianceInspectorTab } from './ComplianceInspectorTab';
 
@@ -151,6 +151,11 @@ export const InspectorPanel: React.FC = () => {
                 <Tooltip content={tab.label}>
                   <button
                     onClick={() => {
+                      if (tab.id === 'takeoff') {
+                        openTakeoffWorkspace();
+                        useEditorStore.getState().setMobileSheetOpen(false);
+                        return;
+                      }
                       setDismissedWriterV2Key(writerV2SelectionKey);
                       setInspectorTab(tab.id);
                     }}
@@ -230,10 +235,6 @@ export const InspectorPanel: React.FC = () => {
             updateAnnotation={updateAnnotation}
             updateManyAnnotations={updateManyAnnotations}
           />
-        )}
-
-        {inspectorTab === 'takeoff' && (
-          <TakeoffInspectorTab />
         )}
 
         {inspectorTab === 'redaction' && (

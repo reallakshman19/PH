@@ -1,5 +1,8 @@
+import { ENGINEERING_PROJECT_BYTE_LIMIT, parseEngineeringProject, type EngineeringData, type EngineeringProjectV1 } from '@/core/engineering-workspace/projectCodec';
 import { parseSchematicProject, type SchematicPage, type SchematicProjectV1 } from '@/core/schematic/schematicProjectCodec';
 import { parseCadProject, type CadPathEdit, type CadProjectV1 } from '@/core/cad-geometry/cadProjectCodec';
+import { assertCanvasJoinReferences, parseNtsJoinProject, type NtsJoinProjectV1 } from '@/core/pipe-join/ntsJoinProject';
+import type { NtsJoin } from '@/core/pipe-join/ntsJoin';
 import JSZip from 'jszip';
 import type {
   WriterDocumentMetaV2,
@@ -27,6 +30,7 @@ export interface PdfHubWriterProjectManifestV1 {
   /** Sparse source-bound CAD state for standalone projects; never a PDF annotation. */
   cadProject?: CadProjectV1;
   schematicProject?: SchematicProjectV1;
+  ntsJoinProject?: NtsJoinProjectV1;
   source?: {
     kind: WriterDocumentMode;
     hasOriginalPdf: boolean;
@@ -46,6 +50,7 @@ export interface PdfHubWriterProjectManifestV1 {
     writerDocumentMeta?: 'writer-document-meta.json';
     assetDirectory: 'assets/';
     ocrManifest?: 'ocr/manifest.json';
+    engineering?: 'engineering.json';
   };
   counts: {
     writerElements: number;
@@ -78,6 +83,8 @@ export interface ExportPdfHubProjectInput {
   ocrProject?: OcrProjectPayloadV1 | null;
   cadPathEdits?: readonly CadPathEdit[];
   schematicPages?: readonly SchematicPage[];
+  engineering?: EngineeringData;
+  ntsJoins?: readonly NtsJoin[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -98,6 +105,7 @@ export interface ImportPdfHubProjectResult {
    * manifest.source.hasOriginalPdf is false.
    */
   originalPdfBytes: Uint8Array;
+  engineeringProject?: EngineeringProjectV1;
   documentMeta?: WriterDocumentMetaV2 | null;
   elements: WriterElementV2[];
   assets: WriterAssetRecordV2[];
@@ -156,11 +164,35 @@ export async function exportPdfHubWriterProject(
     );
   }
 
+  let ntsJoinProject: NtsJoinProjectV1 | undefined;
+  if (input.ntsJoins?.length) {
+    if (documentMode !== 'pdfOverlay' || !originalPdfSha256 || input.originalPdfPlacement === 'host-pdf-prefix') {
+      throw new Error('NTS joins require a standalone PDF-backed project.');
+    }
+    ntsJoinProject = parseNtsJoinProject({
+      version: 1, sourcePdfSha256: originalPdfSha256, basis: 'pdf-sheet-only', joins: input.ntsJoins,
+    }, originalPdfSha256);
+  }
+
   const files: PdfHubWriterProjectManifestV1['files'] = {
     writerElements: 'writer-elements.json',
     writerAssets: 'writer-assets.json',
     assetDirectory: 'assets/',
   };
+
+  if (input.engineering && (input.engineering.objects.length || Object.keys(input.engineering.calibrations).length || input.engineering.regions?.length)) {
+    if (documentMode !== 'pdfOverlay' || !originalPdfSha256 || input.originalPdfPlacement === 'host-pdf-prefix') {
+      throw new Error('Canvas/MTO data requires a standalone PDF-backed project.');
+    }
+    const engineering = parseEngineeringProject({
+      version:1, sourcePdfSha256:originalPdfSha256, ...input.engineering,
+    },originalPdfSha256);
+    const json = JSON.stringify(engineering);
+    if (new TextEncoder().encode(json).byteLength > ENGINEERING_PROJECT_BYTE_LIMIT) throw new Error('Canvas/MTO project exceeds its 16 MiB geometry budget.');
+    files.engineering = 'engineering.json';
+    zip.file(files.engineering,json);
+  }
+  if (ntsJoinProject) assertCanvasJoinReferences(ntsJoinProject,input.engineering);
 
   if (hasOriginalPdf) {
     files.originalPdf = 'original.pdf';
@@ -183,6 +215,7 @@ export async function exportPdfHubWriterProject(
     documentMode,
     ...(cadProject ? { cadProject } : {}),
     ...(schematicProject ? { schematicProject } : {}),
+    ...(ntsJoinProject ? { ntsJoinProject } : {}),
     source: {
       kind: documentMode,
       hasOriginalPdf,
@@ -207,7 +240,7 @@ export async function exportPdfHubWriterProject(
     await writeOcrProjectPayloadToZip(zip, input.ocrProject);
   }
 
-  zip.file('manifest.json', JSON.stringify(manifest, null, cadProject || schematicProject ? 0 : 2));
+  zip.file('manifest.json', JSON.stringify(manifest, null, cadProject || schematicProject || ntsJoinProject ? 0 : 2));
 
   if (hasOriginalPdf && input.originalPdfBytes && input.originalPdfPlacement !== 'host-pdf-prefix') {
     zip.file(ORIGINAL_PDF_MEMBER, input.originalPdfBytes);
@@ -324,12 +357,34 @@ export async function importPdfHubWriterProjectFromReader(
     manifest.schematicProject = parseSchematicProject(manifest.schematicProject, manifest.source?.originalPdfSha256);
   }
 
+  if (manifest.ntsJoinProject !== undefined) {
+    if (!originalPdfBytes.byteLength || manifest.source?.originalPdfStorage || manifest.documentMode === 'blankDocument') {
+      throw new Error('NTS joins require a standalone PDF-backed project.');
+    }
+    manifest.ntsJoinProject = parseNtsJoinProject(manifest.ntsJoinProject, manifest.source?.originalPdfSha256);
+  }
+
   const documentMeta = manifest.files.writerDocumentMeta
     ? await readJsonFile<WriterDocumentMetaV2>(
         reader,
         manifest.files.writerDocumentMeta,
       )
     : null;
+
+  let engineeringProject: EngineeringProjectV1 | undefined;
+  if (manifest.files.engineering !== undefined) {
+    if (manifest.files.engineering !== 'engineering.json' || !originalPdfBytes.byteLength
+      || manifest.source?.originalPdfStorage || manifest.documentMode === 'blankDocument') {
+      throw new Error('Invalid Canvas/MTO project member.');
+    }
+    const json = await reader.readText(manifest.files.engineering);
+    if (new TextEncoder().encode(json).byteLength > ENGINEERING_PROJECT_BYTE_LIMIT) throw new Error('Canvas/MTO project exceeds its 16 MiB geometry budget.');
+    engineeringProject=parseEngineeringProject(JSON.parse(json),manifest.source?.originalPdfSha256);
+  } else if (reader.has('engineering.json')) {
+    throw new Error('Canvas/MTO member is not referenced by the project.');
+  }
+
+  if (manifest.ntsJoinProject) assertCanvasJoinReferences(manifest.ntsJoinProject,engineeringProject);
 
   const elements = await readJsonFile<WriterElementV2[]>(
     reader,
@@ -384,6 +439,7 @@ export async function importPdfHubWriterProjectFromReader(
   return {
     manifest,
     originalPdfBytes,
+    engineeringProject,
     documentMeta: documentMeta
       ? {
           ...documentMeta,

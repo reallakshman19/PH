@@ -1,6 +1,6 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useAnnotationStore } from '@/core/annotations/store';
+import { useEngineeringInputs } from '@/core/engineering-workspace/inputs';
 import { harvestLoopsFromAnnotations } from '@/core/cad-modeling/annotationLoops';
 import { CANVAS_VIEW_LABELS, getCanvasGeometryKind, useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
@@ -16,6 +16,10 @@ import { Cad3DInspectorSection } from '../inspector/Cad3DInspectorSection';
 import { Piping3DViewer } from '../inspector/Piping3DViewer';
 import { CanvasProjectBackup } from './CanvasProjectBackup';
 import { CadShapePreview } from './CadShapePreview';
+import { NtsJoinPanel } from './NtsJoinPanel';
+import { MeasuredJoinPanel } from './MeasuredJoinPanel';
+import { EMPTY_JOIN_GEOMETRY, useNtsJoinStore, visibleNtsJoins } from '@/core/pipe-join/ntsJoinStore';
+import type { JoinCandidate } from '@/core/pipe-join/ntsJoin';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
 
 export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSourcePath}:{
@@ -35,7 +39,21 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
   }, [source, validSource]);
   const currentSource = validSource && sourceIds === null && source.scene.pageNumber === pageNumber ? source : null;
 
-  const annotations = useAnnotationStore((state) => state.annotations);
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [joinBasis, setJoinBasis] = useState<'nts' | 'measured'>('nts');
+  const [highlight, setHighlight] = useState<{ row: JoinCandidate; annotations: unknown; source: Uint8Array | null; sourceIds: string[] | null } | null>(null);
+  const joinState = useNtsJoinStore();
+  const bytes = useSessionStore(state => state.workingBytes ?? state.originalBytes);
+  const generation = useSessionStore(getDocumentSessionGeneration);
+  const setPipingRenderMode = useCadModelingStore(s => s.setPipingRenderMode);
+  const { annotations, data:engineeringData } = useEngineeringInputs();
+  const joinGeometry = engineeringData.objects.length ? engineeringData.objects : EMPTY_JOIN_GEOMETRY;
+  const scopedJoins = useMemo(() => {
+    if (joinState.generation !== generation || joinState.source !== bytes) return [];
+    const ids = sourceIds && new Set(sourceIds);
+    return visibleNtsJoins(joinState,joinGeometry).filter(j => j.pageNumber === pageNumber
+      && (!ids || (ids.has(j.a.annotationId) && ids.has(j.b.annotationId))));
+  }, [joinState, joinGeometry, generation, bytes, sourceIds, pageNumber]);
   const hideResolved = useReviewStore((state) => state.hideResolved);
   const {
     scope,
@@ -146,6 +164,12 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
         {sourceIds && (
           <button type="button" onClick={resetSource} className={viewButton}>Show all geometry</button>
         )}
+        {view === 'piping' && <button type="button" aria-expanded={joinOpen} className={viewButton+' border'}
+          onClick={() => {
+            setHighlight(null);
+            setJoinOpen(!joinOpen);
+            if (!joinOpen) setPipingRenderMode('wireframe');
+          }}>Auto Join</button>}
         {view === 'piping' && !sourceIds && (
           <div className="ml-auto flex items-center gap-1 rounded-md bg-slate-100 p-0.5 text-[11px] dark:bg-slate-800" role="group" aria-label="3D piping page scope">
             <button
@@ -170,9 +194,28 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
         )}
       </div>
       {view === 'piping' ? (
+        <>
+        {joinOpen && <div role="group" aria-label="Auto Join basis" className="flex shrink-0 flex-wrap gap-1 border-b px-2 py-1">
+          <button type="button" aria-pressed={joinBasis === 'nts'} className={viewButton}
+            onClick={() => setJoinBasis('nts')}>NTS · sheet</button>
+          <button type="button" aria-pressed={joinBasis === 'measured'} className={viewButton}
+            onClick={() => { setJoinBasis('measured'); setHighlight(null); }}>Measured · XYZ</button>
+        </div>}
+        <div hidden={!joinOpen || joinBasis !== 'measured'} className="max-h-[55%] shrink-0 overflow-auto">
+          <MeasuredJoinPanel key={generation} />
+        </div>
+        {joinOpen && joinBasis === 'nts' && <NtsJoinPanel joins={scopedJoins} canUndo={joinState.generation===generation && joinState.source===bytes && joinState.geometry===joinGeometry && !!joinState.previous}
+          staleGeometry={joinState.generation===generation && joinState.source===bytes && joinState.geometry!==joinGeometry
+            && joinState.joins.some(j=>j.geometryBasis==='canvas-mto')}
+          stale={joinState.generation===generation && joinState.source!==bytes && joinState.joins.length>0}
+          onOpenSaveProject={onOpenSaveProject}
+          onHighlight={row => setHighlight(row ? {row, annotations:joinGeometry, source:bytes, sourceIds} : null)} />}
         <div className="min-h-0 flex-1 p-2 sm:p-3">
           <Piping3DViewer
             model={pipingModel}
+            ntsJoins={scopedJoins.filter(join=>join.geometryBasis==='canvas-mto')}
+            ntsHighlight={joinOpen && joinBasis === 'nts' && highlight?.row.pageNumber === pageNumber && highlight.annotations === joinGeometry
+              && highlight.source === bytes && highlight.sourceIds === sourceIds ? highlight.row : undefined}
             isMainCanvas
             className="h-full"
             selectedNode={selectedNodeNumber}
@@ -184,6 +227,7 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
             }}
           />
         </div>
+        </>
       ) : view === 'shapes' ? (
         <>
           <CanvasProjectBackup onOpenSaveProject={onOpenSaveProject} />

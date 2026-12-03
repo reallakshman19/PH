@@ -17,6 +17,7 @@ describe('WRITER_PROJECT_MEMBER_PROFILE_V1', () => {
       optionalRootFiles: [
         'original.pdf',
         'writer-document-meta.json',
+        'engineering.json',
       ],
       allowedDirectoryMarkers: ['assets/', 'ocr/'],
       assetNamespace: {

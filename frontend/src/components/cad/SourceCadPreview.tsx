@@ -38,15 +38,19 @@ function buildPath(shape: SourceScenePath, dx: number, dy: number) {
   return path;
 }
 
-export function SourceCadPreview({preview,onLocateSourcePath}:{
+const NO_EDITS = new Map<never, never>();
+
+export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   preview:SourceScenePreview;
+  readOnly?:boolean;
   onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
 }) {
   const { scene, reference } = preview;
   const viewport=useSourceCadViewport(preview);
   const {display,setDisplay,layer,setLayer,zoom,hand,setHand,bounds,offset,host,scale,visible,extent}=viewport;
   const editor=useCadPathEditor(preview);
-  const {selected,latestById,clearSelection}=editor;
+  const {selected,clearSelection}=editor;
+  const latestById=readOnly?NO_EDITS:editor.latestById;
   const editing=display==='overlay'||display==='paths';
   const [moveMode,setMoveMode]=useState(false);
   const [moveAxis,setMoveAxis]=useState<CadMoveAxis>('free');
@@ -187,22 +191,22 @@ export function SourceCadPreview({preview,onLocateSourcePath}:{
         else return;
         event.preventDefault();event.stopPropagation();
       }}>
-      <div className="space-y-1 border-b border-slate-300 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+      <div className="max-h-[52%] shrink-0 space-y-1 overflow-auto border-b border-slate-300 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
         <div data-testid="source-cad-count" className="font-medium">Page {scene.pageNumber}{isRegion ? ' region' : ''}: {shown.length.toLocaleString('en-US')} source {shown.length === 1 ? 'path' : 'paths'}</div>
-        <div data-testid="source-cad-receipt">No 2,500-object cutoff. {scene.outside.toLocaleString('en-US')} outside selection; {(scene.paths.length-shown.length).toLocaleString('en-US')} excluded by layer filter. PDF reference shows page content (not annotations). Text, images and clipping remain reference-only; path overlay is approximate ({scene.imageOps} image, {scene.clipOps} clip operations on page).</div>
+        <div data-testid="source-cad-receipt">No 2,500-object cutoff. {scene.outside.toLocaleString('en-US')} outside selection; {(scene.paths.length-shown.length).toLocaleString('en-US')} excluded by layer filter. {readOnly ? 'PDF reference includes native artwork. ' : 'PDF reference shows page content (not annotations). '}{readOnly && <>{(scene.crossing??0).toLocaleString('en-US')} crossing boundary and withheld. </>} Text, images and clipping remain reference-only; path overlay is approximate ({scene.imageOps} image, {scene.clipOps} clip operations on page).</div>
         <div data-testid="source-cad-project-count">{latestById.size} CAD {latestById.size === 1 ? 'edit' : 'edits'} in this view. PDF and Pipe Runs are unchanged.</div>
         {!!preview.withheldEdits && <div role="status">{preview.withheldEdits} saved CAD edits did not match a source path and were not applied.</div>}
         {editor.error && <div role="alert">{editor.error}</div>}
         <div className="flex flex-wrap items-center gap-2">
-          {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).map(([key,label]) =>
+          {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).filter(([key])=>!readOnly || (key!=='schematic' && key!=='plan')).map(([key,label]) =>
             <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { exitMove(); setDisplay(key); if (key==='source' || key==='schematic' || key==='plan') clearSelection(); if (key!=='schematic') schematic.cancel(); if (key!=='plan') plan.cancel(); }}>{label}</button>)}
           {display !== 'schematic' && display !== 'plan' && !!scene.layers.length && <select aria-label="CAD preview layer" value={layer} onChange={e => { exitMove(); setLayer(e.target.value); clearSelection(); setDisplay('overlay'); }}>
             <option value="">All layers</option>{scene.layers.map(name => <option key={name}>{name}</option>)}
           </select>}
-          <button type="button" className="rounded border px-2 py-1 font-semibold" onClick={()=>{
+          {!readOnly && <button type="button" className="rounded border px-2 py-1 font-semibold" onClick={()=>{
             exitMove();if(!editing)setDisplay('paths');
             setHand(false);schematic.cancel();plan.cancel();if(centerline.picking)centerline.cancel();if(elbow.picking)elbow.clear();
-          }}>Edit paths</button>
+          }}>Edit paths</button>}
         </div>
         <div role="toolbar" aria-label="2D Canvas navigation" className="flex flex-wrap items-center gap-1.5">
           <button type="button" className="inline-flex min-h-7 items-center gap-1 rounded border px-1.5 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" onClick={()=>{exitMove();setHand(false);}} aria-pressed={!hand&&!moveArmed}><MousePointer2 size={14} aria-hidden="true" />Select</button>
@@ -224,7 +228,7 @@ export function SourceCadPreview({preview,onLocateSourcePath}:{
               onClick={()=>{if(selectedPath){exitMove();onLocateSourcePath(preview,selectedPath.id);}}}>Locate on PDF</button>}
           </>}
         </div>
-        {editing&&<CadPathEditControls editor={editor}
+        {!readOnly&&editing&&<CadPathEditControls editor={editor}
           moveArmed={moveArmed} onToggleMove={()=>{if(moveArmed)exitMove();else{setHand(false);setMoveMode(true);}}}
           axis={moveAxis} onAxisChange={setMoveAxis} nudgeStep={nudgeStep} onNudgeStepChange={setNudgeStep}
           snapMove={snapMove} onSnapMoveChange={setSnapMove} onEditAction={exitMove} />}

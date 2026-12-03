@@ -16,6 +16,7 @@ export const AreaTakeoffNode: React.FC<AnnotationNodeProps<'shape-polygon' | 'ar
   rect,
   scale,
   isSelected,
+  showEngineeringLabels = true,
   onSelect,
   onTransformStart,
 }) => {
@@ -80,7 +81,7 @@ export const AreaTakeoffNode: React.FC<AnnotationNodeProps<'shape-polygon' | 'ar
         />
       </svg>
 
-      {vertices.length >= 3 && (
+      {vertices.length >= 3 && (showEngineeringLabels || !!annotation.data.dimensionText) && (
         <div
           data-testid="area-takeoff-badge"
           style={{

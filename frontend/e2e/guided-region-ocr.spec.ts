@@ -1,0 +1,96 @@
+import { expect,test,type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { concatTransformationMatrix,degrees,PDFDocument,popGraphicsState,pushGraphicsState,StandardFonts } from 'pdf-lib';
+import JSZip from 'jszip';
+import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+
+async function start(page:Page,source:Buffer,profile:string,box:[number,number,number,number]) {
+  await page.setViewportSize({width:1700,height:1250});
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  const origin=new URL(page.url()).origin;
+  await page.context().route('**/*',route=>{
+    const url=new URL(route.request().url());
+    return url.origin===origin||['blob:','data:'].includes(url.protocol)?route.continue():route.abort();
+  });
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
+  await picker.setFiles({name:'guided-ocr.pdf',mimeType:'application/pdf',buffer:source});
+  const pdf=page.getByRole('region',{name:'Normal PDF'});
+  await expect(pdf.locator('[data-page="1"] canvas').first()).toBeVisible();
+  await pdf.getByRole('button',{name:'Open Canvas & MTO'}).click();
+  await page.getByRole('button',{name:'Source Regions',exact:true}).click();
+  const regions=page.getByRole('region',{name:'Source Regions',exact:true});
+  await regions.getByRole('button',{name:'New rectangle'}).click();
+  const view=regions.getByTestId('source-region-page');
+  const b=(await view.boundingBox())!;
+  await page.mouse.move(b.x+box[0]*b.width,b.y+box[1]*b.height);
+  await page.mouse.down();
+  await page.mouse.move(b.x+box[2]*b.width,b.y+box[3]*b.height,{steps:5});await page.mouse.up();
+  await regions.getByLabel('Name',{exact:true}).fill('Review crop');
+  await regions.getByLabel('OCR profile').selectOption(profile);
+  await regions.getByRole('button',{name:'Save region',exact:true}).click();
+  await regions.getByRole('button',{name:'Preview OCR',exact:true}).click();
+  const review=page.getByRole('region',{name:'Source region OCR review'});
+  await review.getByRole('button',{name:'Read region'}).click();
+  return {pdf,review};
+}
+
+test('clean region preserves native text only within the marked crop and does not persist OCR',async({page})=>{
+  const doc=await PDFDocument.create(),s=doc.addPage([500,400]);
+  s.drawText('Preserve 14.5 mm',{x:70,y:295,size:20});
+  s.drawText('OUTSIDE',{x:380,y:295,size:20});
+  const source=Buffer.from(await doc.save());
+  const {pdf,review}=await start(page,source,'clean-text',[0.08,0.13,0.64,0.48]);
+  await expect(review.getByRole('heading',{name:'Native PDF text'})).toBeVisible({timeout:15000});
+  await expect(review.getByTestId('guided-region-ocr-text')).toHaveText('Preserve 14.5 mm');
+  await expect(review.getByTestId('guided-region-ocr-text')).not.toContainText('OUTSIDE');
+  await expect(pdf.locator('[data-annotation-type]')).toHaveCount(0);
+  await page.getByRole('tab',{name:'Write'}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
+  const zip=await JSZip.loadAsync(await readFile((await download.path())!));
+  expect(await zip.file('original.pdf')!.async('nodebuffer')).toEqual(source);
+  const engineering=await zip.file('engineering.json')!.async('text');
+  expect(JSON.parse(engineering).regions).toMatchObject([{name:'Review crop',ocrProfile:'clean-text'}]);
+  expect(engineering).not.toContain('Preserve');
+});
+
+test('low-contrast scan uses the local OCR engine and links a number to the original crop',async({page})=>{
+  test.setTimeout(105000);
+  const image=await page.evaluate(()=>{
+    const c=document.createElement('canvas');c.width=900;c.height=260;
+    const ctx=c.getContext('2d')!;
+    ctx.fillStyle='#b4b4b4';ctx.fillRect(0,0,900,260);
+    ctx.fillStyle='#8c8c8c';ctx.font='bold 86px Arial';ctx.fillText('Reading 18.5 kN',60,163);
+    return c.toDataURL('image/png');
+  });
+  const doc=await PDFDocument.create(),s=doc.addPage([500,400]);
+  s.drawImage(await doc.embedPng(image),{x:50,y:205,width:360,height:104});
+  const {review}=await start(page,Buffer.from(await doc.save()),'low-contrast',[0.07,0.17,0.85,0.55]);
+  await expect(review.getByTestId('guided-region-ocr-text')).toContainText('18.5',{timeout:85000});
+  await expect(review.getByLabel('Original OCR crop')).toBeVisible();
+  const token=review.getByRole('button',{name:/^18\.5 \(/});
+  await token.click();
+  await expect(review.locator('svg rect')).toHaveCount(1);
+});
+
+test('ruled-table crop keeps native cell text on a rotated CropBox',async({page})=>{
+  test.setTimeout(110000);
+  const doc=await PDFDocument.create(),s=doc.addPage([630,560]);
+  s.setCropBox(20,30,580,500);s.setRotation(degrees(90));
+  s.pushOperators(pushGraphicsState(),concatTransformationMatrix(0,1,-1,0,600,30));
+  const font=await doc.embedFont(StandardFonts.Helvetica);
+  const columns=[72,190,310,428],rows=[252,312,372,432,492];
+  for(const x of columns)s.drawLine({start:{x,y:252},end:{x,y:492},thickness:2});
+  for(const y of rows)s.drawLine({start:{x:72,y},end:{x:428,y},thickness:2});
+  for(const [row,values] of [['Name','Reading','Unit'],['Sample A','-9.77','m/s'],['Sample B','12','m/s'],['Sample C','15','m/s']].entries()){
+    for(const [col,text] of values.entries())s.drawText(text,{x:columns[col]+10,y:454-row*60,size:16,font});
+  }
+  s.pushOperators(popGraphicsState());
+  const {review}=await start(page,Buffer.from(await doc.save()),'ruled-table',[0.128,0.138,0.872,0.58]);
+  const table=review.getByRole('table',{name:'Region table candidates'});
+  await expect(table.locator('tr')).toHaveCount(4,{timeout:90000});
+  const cell=table.getByRole('button',{name:'Row 2, column 2'});
+  await expect(cell).toContainText('PDF: -9.77');
+  await cell.click();
+  await expect(review.locator('svg rect')).toHaveCount(1);
+});

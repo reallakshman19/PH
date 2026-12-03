@@ -1,7 +1,7 @@
 import { openSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
-import { ArrowLeft, Box, UploadCloud } from 'lucide-react';
+import { Box, UploadCloud } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Virtualizer, type VirtualizerHandle } from 'virtua';
@@ -101,15 +101,12 @@ import {
 } from '@/core/annotations/cadSnapping';
 import { DrawingScaleBar } from '../annotations/DrawingScaleBar';
 import { ScaleCalibrationDialog } from '../dialogs/ScaleCalibrationDialog';
-import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { CadGridOverlay } from '../cad/CadGridOverlay';
 import { CursorPolarTrackingHud } from '../cad/CursorPolarTrackingHud';
 import { CadDraftingToolbar } from '../cad/CadDraftingToolbar';
-import { CrossProbeNodeBeacon } from '../cad/CrossProbeNodeBeacon';
 import { ContinuousModelingHud } from '../cad/ContinuousModelingHud';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
-import { usePipingModelSync } from '@/core/pipeline-geometry/table-store/usePipingModelSync';
 import {
   buildBranchAnnotationData,
   deriveNextBranchTag,
@@ -124,7 +121,10 @@ import { snapToIsometricGrid, snapToOrthogonalGrid } from '@/core/cad-grid/gridM
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import type { ScaleCalibration } from '@/core/annotations/types';
 import { useWorkspaceViewport } from './useWorkspaceViewport';
-import { Cad3DWorkspace } from '../cad/LazyCad3DWorkspace';
+import { EngineeringWorkspacePane } from './EngineeringWorkspacePane';
+import { EngineeringSplit } from './EngineeringSplit';
+import { cancelEngineeringTrace, finishEngineeringTrace, useEngineeringStore } from '@/core/engineering-workspace/store';
+import { closeTakeoffWorkspace, openTakeoffWorkspace, useTakeoffPresentation } from '@/core/cad-modeling/takeoffPresentation';
 
 type TransformState =
   | {
@@ -233,7 +233,6 @@ export const DocumentWorkspace: React.FC = () => {
     activeTool,
     existingTextSelection,
     setExistingTextSelection,
-    inspectorTab,
     setInspectorTab,
     setRightPanelWidth,
     setMobileSheetOpen,
@@ -249,7 +248,6 @@ export const DocumentWorkspace: React.FC = () => {
       state.existingTextSelection,
     setExistingTextSelection:
       state.setExistingTextSelection,
-    inspectorTab: state.inspectorTab,
     setInspectorTab:
       state.setInspectorTab,
     setRightPanelWidth:
@@ -328,6 +326,16 @@ export const DocumentWorkspace: React.FC = () => {
   const sessionGeneration = useSessionStore(getDocumentSessionGeneration);
   const is3DOpen = useCanvasPresentation((state) => state.visible && state.generation === sessionGeneration);
   const cad3dTrigger = React.useRef<HTMLButtonElement>(null);
+  const mtoTrigger = React.useRef<HTMLButtonElement>(null);
+  const takeoffOpen = useTakeoffPresentation(state => state.generation === sessionGeneration);
+  const traceOwner = useEngineeringStore(state => state.traceOwner);
+  const tracingEngineering = traceOwner?.generation === sessionGeneration && activeTool==='perimeter-takeoff';
+  React.useEffect(() => {
+    if (traceOwner && (traceOwner.generation !== sessionGeneration || activeTool !== 'perimeter-takeoff')) cancelEngineeringTrace();
+  }, [traceOwner, sessionGeneration, activeTool]);
+  const takeoffRequest = useTakeoffPresentation(state => state.request);
+  const [narrowPdfAt, setNarrowPdfAt] = React.useState<{ request: number; canvas: boolean } | null>(null);
+  const showPdfOnNarrow = narrowPdfAt?.request === takeoffRequest && narrowPdfAt.canvas === is3DOpen;
   const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy }) | null>(null);
   const pdfDoc = loadedPdf?.documentKey === documentKey && loadedPdf.workingBytes === workingBytes
     && loadedPdf.sessionGeneration === sessionGeneration ? loadedPdf.doc : null;
@@ -374,42 +382,6 @@ export const DocumentWorkspace: React.FC = () => {
   const [isAngleConstrained, setIsAngleConstrained] = React.useState(false);
   const [showScaleDialog, setShowScaleDialog] = React.useState(false);
 
-  const { selectedNodeNumber, nodeSelectionRevision, coordinateRows } = usePipingTableStore(
-    useShallow((state) => ({
-      selectedNodeNumber: state.selectedNodeNumber,
-      nodeSelectionRevision: state.nodeSelectionRevision,
-      coordinateRows: state.coordinateRows,
-    })),
-  );
-  usePipingModelSync();
-
-  const pipingNavigation = React.useRef<{
-    selectionRevision: number;
-    generation: number;
-    revealPending: boolean;
-  } | null>(null);
-  React.useLayoutEffect(() => {
-    if (selectedNodeNumber == null) {
-      pipingNavigation.current = null;
-      return;
-    }
-    if (!pdfDoc || loading || is3DOpen || pipingNavigation.current?.selectionRevision === nodeSelectionRevision) return;
-    const target = coordinateRows.find((row) => row.nodeNumber === selectedNodeNumber);
-    if (!target?.pdfPoint || !target.pageNumber) return;
-
-    pipingNavigation.current = { selectionRevision: nodeSelectionRevision, generation: sessionGeneration, revealPending: true };
-    if (useSessionStore.getState().viewState.currentPage !== target.pageNumber) setPage(target.pageNumber);
-  }, [selectedNodeNumber, nodeSelectionRevision, coordinateRows, pdfDoc, loading, is3DOpen, sessionGeneration, setPage]);
-
-  const revealPipingNode = React.useCallback((selectionRevision: number, pageNumber: number, beacon: HTMLElement) => {
-    const request = pipingNavigation.current;
-    if (!request?.revealPending || request.selectionRevision !== selectionRevision || request.generation !== getDocumentSessionGeneration()
-      || useSessionStore.getState().viewState.currentPage !== pageNumber) return;
-    request.revealPending = false;
-    markProgrammaticScroll();
-    beacon.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'center' });
-  }, [markProgrammaticScroll]);
-
   const [cadLocation, setCadLocation] = React.useState<CadSourceLocation | null>(null);
   const revealedCadLocation = React.useRef<symbol | null>(null);
   React.useEffect(() => {
@@ -436,26 +408,6 @@ export const DocumentWorkspace: React.FC = () => {
       behavior: 'instant',
     });
   }, [markProgrammaticScroll]);
-
-  // Cross-probe: select first node only when the 2D annotation selection actually changes,
-  // preventing clicks on downstream nodes (e.g. 110..150) from snapping back to 100.
-  const prevCrossProbeAnnIdRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    if (selectedAnnotationIds.length !== 1) {
-      prevCrossProbeAnnIdRef.current = null;
-      return;
-    }
-    const annId = selectedAnnotationIds[0];
-    if (prevCrossProbeAnnIdRef.current === annId) {
-      return;
-    }
-    const matchingNode = coordinateRows.find((r) => r.annotationId === annId);
-    if (!matchingNode) return;
-    prevCrossProbeAnnIdRef.current = annId;
-    if (matchingNode.nodeNumber !== selectedNodeNumber) {
-      usePipingTableStore.getState().setSelectedNodeNumber(matchingNode.nodeNumber);
-    }
-  }, [selectedAnnotationIds, coordinateRows, selectedNodeNumber]);
 
   const addToast = useToastStore((state) => state.addToast);
   const [stagedInsert, setStagedInsert] = React.useState<{
@@ -1339,7 +1291,6 @@ export const DocumentWorkspace: React.FC = () => {
           onActivate={() => setPage(pageNumber)}
           onRevealSearchHit={revealSearchHit}
           onRevealOcrFocus={revealOcrFocus}
-          onRevealPipingNode={revealPipingNode}
           cadLocation={!is3DOpen && cadLocation && pageNumber === viewState.currentPage
             && pageNumber === cadLocation.pageNumber && pageNode?.pageId === cadLocation.pageId
             && isDocumentMutationOwnerCurrent(cadLocation.owner) ? cadLocation : null}
@@ -1356,6 +1307,16 @@ export const DocumentWorkspace: React.FC = () => {
           }
           onDeselectExistingText={() => setExistingTextSelection(null)}
           onCreateAnnotation={(annotation) => {
+            if (annotation.type === 'perimeter-takeoff' && useEngineeringStore.getState().traceOwner) {
+              try {
+                const item = finishEngineeringTrace(annotation);
+                if (item) useCanvasPresentation.getState().showGeometry([item.id],'piping');
+              } catch (error) {
+                useToastStore.getState().addToast({type:'error',title:'Canvas trace not added',message:error instanceof Error ? error.message : String(error)});
+              }
+              useEditorStore.getState().setActiveTool('select');
+              return;
+            }
             addAnnotation(annotation);
             setSelection([annotation.id]);
             setActiveAnnotationId(annotation.id);
@@ -1460,7 +1421,6 @@ export const DocumentWorkspace: React.FC = () => {
   const hasCustomPageCalibration = Boolean(pageCalibrations[viewState.currentPage]);
   const showCadChrome =
     cadToolsOpen
-    || inspectorTab === 'takeoff'
     || cadGridMode !== 'none'
     || cadGridSnap
     || ['measure', 'line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool)
@@ -1470,6 +1430,7 @@ export const DocumentWorkspace: React.FC = () => {
     || ['line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool);
 
   const close3D = () => {
+    setNarrowPdfAt({ request: takeoffRequest, canvas: false });
     useCanvasPresentation.getState().close();
     requestAnimationFrame(() => cad3dTrigger.current?.focus({ preventScroll: true }));
   };
@@ -1482,11 +1443,12 @@ export const DocumentWorkspace: React.FC = () => {
     const bounds = path && selectionBounds(path.bounds, scene.region, { x: 0, y: 0 }, path.strokeWidth);
     if (!pageId || !bounds) return;
     setCadLocation({ requestId: Symbol(), owner, pageNumber: scene.pageNumber, pageId, bounds });
+    closeTakeoffWorkspace();
     close3D();
     if (useSessionStore.getState().viewState.currentPage !== scene.pageNumber) setPage(scene.pageNumber);
   };
 
-  return (
+  const pdfPane = (
     <div
       ref={containerRef}
       id="workspace-scroll-container"
@@ -1569,11 +1531,7 @@ export const DocumentWorkspace: React.FC = () => {
         </div>
       )}
 
-      <div
-        className="flex min-h-0 flex-1 flex-col"
-        inert={is3DOpen}
-        style={{ visibility: is3DOpen ? 'hidden' : undefined }}
-      >
+      <div className="flex min-h-0 flex-1 flex-col">
         {acroFormFieldCount > 0 && (
           <div
             data-testid="acroform-status-controls"
@@ -1671,12 +1629,19 @@ export const DocumentWorkspace: React.FC = () => {
             type="button"
             aria-label="3D Canvas"
             title="Open 3D Canvas"
-            onClick={() => useCanvasPresentation.getState().open()}
+            onClick={() => { setNarrowPdfAt(null); useCanvasPresentation.getState().open(); }}
             className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 text-xs font-medium text-slate-700 shadow-sm hover:border-blue-300 hover:text-blue-700 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200"
           >
             <Box className="h-4 w-4" aria-hidden="true" />
             <span>3D Canvas</span>
           </button>
+          <button ref={mtoTrigger} type="button" aria-label="Open Canvas & MTO" aria-expanded={takeoffOpen || is3DOpen}
+            onClick={() => { setNarrowPdfAt(null); openTakeoffWorkspace(); }}
+            className="inline-flex h-8 items-center rounded-full border border-slate-200 bg-white px-2.5 text-xs font-medium dark:border-slate-800 dark:bg-slate-900">
+            MTO
+          </button>
+          {(takeoffOpen || is3DOpen) && <button type="button" onClick={() => setNarrowPdfAt(null)}
+            className="rounded border bg-white px-2 py-1 text-xs dark:bg-slate-900 @[40rem]:hidden">Show engineering pane</button>}
           {showCadChrome ? (
             <>
               <DrawingScaleBar
@@ -1709,46 +1674,11 @@ export const DocumentWorkspace: React.FC = () => {
             </button>
           )}
         </div>
-        {showDraftingHud && !is3DOpen && (
+        {showDraftingHud && (
           <ContinuousModelingHud className="!absolute !bottom-4 !left-1/2 !-translate-x-1/2" />
         )}
-        {!is3DOpen && <SearchFloatingHud />}
+        <SearchFloatingHud />
       </div>
-
-      {is3DOpen && (
-        <section
-          aria-label="3D Canvas"
-          data-testid="workspace-3d-canvas-container"
-          onKeyDown={event=>{
-            if(event.key!=='Escape'||event.defaultPrevented)return;
-            event.preventDefault();event.stopPropagation();
-            if(!useCanvasPresentation.getState().goBack())close3D();
-          }}
-          className="absolute inset-0 z-50 flex flex-col overflow-hidden bg-slate-100 dark:bg-slate-950"
-        >
-          <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">3D Canvas</h2>
-            <button
-              type="button"
-              autoFocus
-              title="Back to PDF"
-              onClick={close3D}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Return to 2D
-            </button>
-          </div>
-          <ErrorBoundary zone="3D Canvas">
-            <React.Suspense fallback={<p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Loading 3D Canvas…</p>}>
-              <Cad3DWorkspace pageNumber={viewState.currentPage} onLocateSourcePath={locateCadSourcePath} onOpenSaveProject={()=>{
-                useEditorStore.getState().setActiveMode('write');
-                close3D();
-              }} />
-            </React.Suspense>
-          </ErrorBoundary>
-        </section>
-      )}
 
       {showScaleDialog && pdfDoc && (
         <ScaleCalibrationDialog
@@ -1788,6 +1718,21 @@ export const DocumentWorkspace: React.FC = () => {
       )}
     </div>
   );
+  const engineeringPane = !is3DOpen && !takeoffOpen ? null : (
+    <EngineeringWorkspacePane is3DOpen={is3DOpen} takeoffOpen={takeoffOpen} pageNumber={viewState.currentPage} pdf={pdfDoc ?? null}
+      sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`}
+      onShowPdf={() => setNarrowPdfAt({ request: takeoffRequest, canvas: is3DOpen })} onReturnToPdf={close3D}
+      onLocateSourcePath={locateCadSourcePath}
+      onOpenSaveProject={() => { closeTakeoffWorkspace(); useEditorStore.getState().setActiveMode('write'); close3D(); }}
+      onClose={() => {
+        closeTakeoffWorkspace();
+        useCanvasPresentation.getState().close();
+        setNarrowPdfAt(null);
+        requestAnimationFrame(() => mtoTrigger.current?.focus({ preventScroll: true }));
+      }} />
+  );
+  return <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={Boolean(vectorRoiCapture) || tracingEngineering || showPdfOnNarrow} />;
+
 };
 
 interface PageSurfaceProps {
@@ -1809,7 +1754,6 @@ interface PageSurfaceProps {
   onDeselectExistingText?: () => void;
   onRevealSearchHit?: (request: SearchNavigationRequest) => void;
   onRevealOcrFocus?: (focus: OcrReviewFocus, marker: HTMLElement) => void;
-  onRevealPipingNode?: (selectionRevision: number, pageNumber: number, beacon: HTMLElement) => void;
   cadLocation?: CadSourceLocation | null;
   onRevealCadLocation?: (location: CadSourceLocation, marker: HTMLElement) => void;
   onCreateAnnotation: (annotation: PdfAnnotation) => void;
@@ -1850,7 +1794,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   onDeselectExistingText,
   onRevealSearchHit,
   onRevealOcrFocus,
-  onRevealPipingNode,
   cadLocation,
   onRevealCadLocation,
   onCreateAnnotation: createAnnotation,
@@ -1879,14 +1822,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const resolvedDocumentKey = documentKey ?? sessionDocumentKey;
   const workingBytes = useSessionStore((state) => state.workingBytes) ?? null;
 
-  const { selectedNodeNumber, nodeSelectionRevision, setSelectedNodeNumber, coordinateRows } = usePipingTableStore(
-    useShallow((state) => ({
-      selectedNodeNumber: state.selectedNodeNumber,
-      nodeSelectionRevision: state.nodeSelectionRevision,
-      setSelectedNodeNumber: state.setSelectedNodeNumber,
-      coordinateRows: state.coordinateRows,
-    })),
-  );
   const {
     vectorRoiCapture,
     cancelVectorRoiCapture,
@@ -1906,12 +1841,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   );
   const [roiDraft, setRoiDraft] = React.useState<Rect | null>(null);
 
-  const activeBeaconNode = React.useMemo(() => {
-    if (selectedNodeNumber == null) return null;
-    return coordinateRows.find(
-      (r) => r.nodeNumber === selectedNodeNumber && r.pageNumber === pageNumber && r.pdfPoint != null,
-    );
-  }, [selectedNodeNumber, coordinateRows, pageNumber]);
   const [inlineEditingTarget, setInlineEditingTarget] = React.useState<{
     pageNumber: number;
     pageId: string;
@@ -1929,7 +1858,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const pageRef = React.useRef<HTMLDivElement | null>(null);
   const ocrFocusRef = React.useRef<HTMLDivElement | null>(null);
-  const pipingBeaconRef = React.useRef<HTMLDivElement | null>(null);
   const cadLocationRef = React.useRef<HTMLDivElement | null>(null);
   const searchNavigation = useSearchStore((state) => state.navigationRequest);
   const ocrReviewFocus = useOcrReviewStore((state) => state.reviewFocus);
@@ -2184,14 +2112,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     });
     return () => cancelAnimationFrame(frame);
   }, [pageOcrFocus, onRevealOcrFocus]);
-
-  React.useEffect(() => {
-    if (!activeBeaconNode || !onRevealPipingNode) return;
-    const frame = requestAnimationFrame(() => {
-      if (pipingBeaconRef.current) onRevealPipingNode(nodeSelectionRevision, pageNumber, pipingBeaconRef.current);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [activeBeaconNode, nodeSelectionRevision, onRevealPipingNode, pageNumber]);
 
   React.useEffect(() => {
     if (!cadLocation || !viewportReady || !onRevealCadLocation) return;
@@ -3463,16 +3383,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         />
       )}
 
-      {/* 3-Way Cross-Probe Node Beacon */}
-      {activeBeaconNode && (
-        <CrossProbeNodeBeacon
-          ref={pipingBeaconRef}
-          node={activeBeaconNode}
-          scale={scale}
-          onDismiss={() => setSelectedNodeNumber(null)}
-        />
-      )}
-
       {pageOcrResult && textItems.length === 0 && (
         <OcrCanvasTextLayer
           pageIndex={pageNumber - 1}
@@ -4024,6 +3934,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 editingRef.current = edit;
                 setEditingState(edit);
               }}
+              showEngineeringLabels={false}
               onCommitEdit={(v: string, stylePatch?: Record<string, unknown>) => commitTextEdit(annotation, v, activeEdit, stylePatch)}
               {...(annotation.type === 'callout' ? {
                 anchorPoint: anchor,
@@ -4143,7 +4054,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                   void (async () => {
                     try {
                       const page = await doc.getPage(pageNumber);
-                      if (req.mode === 'cad' && !req.legacyCadAnnotations) {
+                      if (req.mode === 'cad' && !req.editableCanvasObjects) {
                         const scene = await openSourceCadPreview(doc, page, owner, finalRect);
                         if (scene) {
                           setLastRasterRegionRect(null);
@@ -4171,9 +4082,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                       }
                       if (res.annotations.length > 0) {
                         setLastRasterRegionRect(null);
-                        const result = await commitVectorPort(owner, res.annotations, req.mode, 'Port PDF region vectors');
+                        const result = commitVectorPort(owner, res.annotations, req.mode);
                         if (result !== 'committed') {
-                          if (result === 'rejected') setVectorRoiStatus('The port could not be saved. No geometry was loaded.');
                           if (result === 'no-geometry') setVectorRoiStatus('No geometry for the selected Canvas mode was found.');
                           return;
                         }

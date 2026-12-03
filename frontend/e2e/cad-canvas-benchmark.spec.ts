@@ -102,7 +102,7 @@ async function portRegion(
   [width, height] = [500, 400],
 ) {
   await takeoff.getByRole('button', { name: mode, exact: true }).click();
-  if (mode === 'CAD Shapes') await takeoff.getByRole('checkbox', { name: 'Import PDF annotations (legacy)' }).check();
+  if (mode === 'CAD Shapes') await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
   await takeoff.getByTestId('port-region-vectors-btn').click();
   const roi = page.locator('[data-page="1"]').getByTestId('vector-roi-capture-layer');
   await expect(roi).toBeVisible();
@@ -184,6 +184,13 @@ test('R01 porting selects the correct 3D Canvas view and preserves editable CAD 
   await portRegion(page, takeoff, 'CAD Shapes', [280, 122, 414, 199], /^Ported region: 0 polylines, 0 lines, 1 rects/);
   const regionPortMs = performance.now() - portStarted;
 
+  expect(await nativeAnnotations(page)).toHaveLength(0);
+  for (const check of await takeoff.getByRole('checkbox',{name:/^Load /}).all()) {
+    if (await check.isEnabled()) await check.check();
+  }
+  await takeoff.getByRole('button',{name:'Publish checked geometry…'}).click();
+  await takeoff.getByRole('button',{name:'Confirm Publish to PDF'}).click();
+  await expect(takeoff).toContainText('Selected items published to PDF.');
   await record(testInfo, 'sheet 01 canvas vertices', canvasVertices, orderedVertices(await visiblePipeVertices(page), canvasVertices), 'pt');
   await record(testInfo, 'sheet 01 exported takeoff total',
     'TOTAL,All Annotations,2,3810.00,3225800.00,mm,',
@@ -290,6 +297,11 @@ test('R01 rotated CropBox uses the transformed region and preserves physical len
   await openFixture(page, Buffer.from(await doc.save()), 'cad-canvas-basis-r01-cropped-rotated.pdf');
   const takeoff = await openTakeoff(page);
   await portRegion(page, takeoff, 'Pipe Runs', [10, 12, 56, 100], /^Ported region: 1 polylines, 0 lines, 0 rects/, [170, 400]);
+  await expect(page.locator('[data-annotation-type="perimeter-takeoff"]')).toHaveCount(0);
+  await takeoff.getByRole('checkbox',{name:/^Load /}).first().check();
+  await takeoff.getByRole('button',{name:'Publish checked geometry…'}).click();
+  await takeoff.getByRole('button',{name:'Confirm Publish to PDF'}).click();
+  await expect(takeoff).toContainText('Selected items published to PDF.');
   const rotatedVertices = [50, 20, 50, 92, 14, 92];
   await record(testInfo, 'rotated and cropped canvas vertices', rotatedVertices,
     orderedVertices(await visiblePipeVertices(page), rotatedVertices), 'pt');
@@ -344,10 +356,11 @@ test('Draw toggles canvas, and checked takeoff geometry excludes unchecked rows 
 
   const takeoff = await openTakeoff(page);
   await takeoff.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
-  await takeoff.getByRole('checkbox', { name: 'Import PDF annotations (legacy)' }).check();
+  await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
   await expect(takeoff.getByRole('checkbox', { name: 'Auto Branch Tags' })).toHaveCount(0);
   await takeoff.getByTestId('port-region-vectors-btn').click();
-  await takeoff.getByTestId('port-region-vectors-btn').click();
+  await page.getByTestId('vector-roi-capture-banner').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByTestId('vector-roi-capture-banner')).toHaveCount(0);
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
   await takeoff.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)' }).check();
   await takeoff.getByTestId('port-page-vectors-btn').click();
@@ -375,7 +388,7 @@ test('text-only Port Page does not switch to Canvas or create a takeoff item', a
   await openFixture(page, Buffer.from(await input.save()), 'text-only-mto.pdf');
   const takeoff = await openTakeoff(page);
   await takeoff.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
-  await takeoff.getByRole('checkbox', { name: 'Import PDF annotations (legacy)' }).check();
+  await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
   await takeoff.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)' }).check();
   await takeoff.getByTestId('port-page-vectors-btn').click();
   await expect(takeoff.getByTestId('vector-port-status')).toHaveText('No geometry for the selected Canvas mode was found.');

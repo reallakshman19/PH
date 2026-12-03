@@ -10,6 +10,7 @@ export type WriterProjectJsonSourcePath =
   | 'writer-elements.json'
   | 'writer-assets.json'
   | 'writer-document-meta.json'
+  | 'engineering.json'
   | 'ocr/manifest.json'
   | 'ocr/result.json'
   | 'ocr/corrections.json'
@@ -32,6 +33,7 @@ const JSON_SOURCE_CATALOG = [
   'writer-elements.json',
   'writer-assets.json',
   'writer-document-meta.json',
+  'engineering.json',
   'ocr/manifest.json',
   'ocr/result.json',
   'ocr/corrections.json',
@@ -44,6 +46,7 @@ const PATH_BYTE_LIMITS: Record<WriterProjectJsonSourcePath, number> = {
   'writer-elements.json': 33_554_432,
   'writer-assets.json': 16_777_216,
   'writer-document-meta.json': 2_097_152,
+  'engineering.json': 16_777_216,
   'ocr/manifest.json': 1_048_576,
   'ocr/result.json': 67_108_864,
   'ocr/corrections.json': 16_777_216,
@@ -60,7 +63,7 @@ export const WRITER_PROJECT_JSON_SOURCE_POLICY_V1: WriterProjectJsonSourcePolicy
     pathByteLimits: { ...PATH_BYTE_LIMITS },
     maxTotalJsonSourceBytes: 100_663_296,
     utf8DecodeChunkBytes: 262_144,
-    maxJsonSourceCount: 9,
+    maxJsonSourceCount: JSON_SOURCE_CATALOG.length,
   });
 
 export function createWriterProjectJsonSourcePolicyForTest(
@@ -89,7 +92,7 @@ export function createWriterProjectJsonSourcePolicyForTest(
     maxTotalJsonSourceBytes:
       overrides.maxTotalJsonSourceBytes ?? 100_663_296,
     utf8DecodeChunkBytes: overrides.utf8DecodeChunkBytes ?? 262_144,
-    maxJsonSourceCount: overrides.maxJsonSourceCount ?? 9,
+    maxJsonSourceCount: overrides.maxJsonSourceCount ?? JSON_SOURCE_CATALOG.length,
   });
 }
 

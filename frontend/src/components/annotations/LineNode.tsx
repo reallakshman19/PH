@@ -12,6 +12,7 @@ export const LineNode: React.FC<AnnotationNodeProps<'line'>> = ({
   rect,
   scale,
   isSelected,
+  showEngineeringLabels,
   onSelect,
   onTransformStart,
   onVertexDragStart,
@@ -26,6 +27,7 @@ export const LineNode: React.FC<AnnotationNodeProps<'line'>> = ({
         rect={rect}
         scale={scale}
         isSelected={isSelected}
+        showEngineeringLabels={showEngineeringLabels}
         onSelect={onSelect}
         onTransformStart={onTransformStart}
         onVertexDragStart={onVertexDragStart}

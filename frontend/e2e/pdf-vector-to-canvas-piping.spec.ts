@@ -92,6 +92,11 @@ test('Layer 1-4 PDF Vector-to-Canvas Porting, Region Capture, Polyline Split/Edi
 
   // Return to 2D and test Layer 4 CAD Properties + Split Run
   await page.getByRole('button', { name: /return to 2d/i }).click();
+  await expect(page.locator('[data-annotation-type="perimeter-takeoff"]')).toHaveCount(0);
+  const mto=page.getByTestId('takeoff-inspector-tab');
+  await mto.getByRole('checkbox',{name:/^Load /}).first().check();
+  await mto.getByRole('button',{name:'Publish checked geometry…'}).click();
+  await mto.getByRole('button',{name:'Confirm Publish to PDF'}).click();
   await expect(page.locator('[data-annotation-type="perimeter-takeoff"]')).toHaveCount(1);
 
   // Switch Inspector to Properties tab (annotation was auto-selected by addManyAnnotations)

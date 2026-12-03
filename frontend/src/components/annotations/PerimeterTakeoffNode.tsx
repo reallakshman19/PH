@@ -15,11 +15,15 @@ import {
   type ScaleCalibration,
 } from '../../core/annotations/calibration';
 
+const EMPTY_ANNOTATIONS: ReturnType<typeof useAnnotationStore.getState>['annotations'] = [];
+const EMPTY_ROWS: ReturnType<typeof usePipingTableStore.getState>['coordinateRows'] = [];
+
 export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perimeter-takeoff'>> = ({
   annotation,
   rect,
   scale,
   isSelected,
+  showEngineeringLabels = true,
   onSelect,
   onTransformStart,
   onVertexDragStart,
@@ -37,11 +41,11 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
         ? `${scale} ${2 * scale}`
         : undefined;
 
-  const annotations = useAnnotationStore((state) => state.annotations);
+  const annotations = useAnnotationStore((state) => showEngineeringLabels ? state.annotations : EMPTY_ANNOTATIONS);
   const pageCalibration = useAnnotationStore(
-    (state) => state.pageCalibrations[annotation.pageNumber],
+    (state) => showEngineeringLabels ? state.pageCalibrations[annotation.pageNumber] : undefined,
   );
-  const coordinateRows = usePipingTableStore((state) => state.coordinateRows);
+  const coordinateRows = usePipingTableStore((state) => showEngineeringLabels ? state.coordinateRows : EMPTY_ROWS);
 
   const calibration: ScaleCalibration = useMemo(
     () => resolveEffectiveCalibration(pageCalibration, annotation.data),
@@ -115,7 +119,7 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
       const unscaledP1 = { x: p1.x / scale, y: p1.y / scale };
       const unscaledP2 = { x: p2.x / scale, y: p2.y / scale };
 
-      let label = formatDimensionLabel(unscaledP1, unscaledP2, calibration);
+      let label = showEngineeringLabels ? formatDimensionLabel(unscaledP1, unscaledP2, calibration) : '';
       const lengthUnitValue = computeRealWorldDistance(unscaledP1, unscaledP2, calibration);
       totalRealWorld += lengthUnitValue;
 
@@ -142,7 +146,7 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
     }
 
     return { segs, totalRealWorld, total3DMm, hasVerticalDelta };
-  }, [points, scale, calibration, syncedAnnotationNodes]);
+  }, [points, scale, calibration, syncedAnnotationNodes, showEngineeringLabels]);
 
   const polylinePoints = useMemo(() => {
     return points.map((p) => `${p.x},${p.y}`).join(' ');
@@ -191,11 +195,12 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
         />
 
         {/* Segment Dimension Badges & Selected Midpoint Insert Grips */}
-        {segments.segs.map((seg, idx) => {
+        {(showEngineeringLabels || isSelected) && segments.segs.map((seg, idx) => {
           const midPagePt = { x: seg.midX / scale, y: seg.midY / scale };
           const badgeWidth = Math.max(64, seg.label.length * 6.5 + 14);
           return (
             <g key={`seg-${idx}`} transform={`translate(${seg.midX}, ${seg.midY})`}>
+              {showEngineeringLabels && <g data-engineering-label="segment">
               <rect
                 x={-badgeWidth / 2}
                 y={-9}
@@ -215,7 +220,7 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
                 fill="#1e293b"
               >
                 {seg.label}
-              </text>
+              </text></g>}
               {isSelected && !annotation.data?.locked && onInsertMidpointVertex && (
                 <circle
                   data-midpoint-handle={idx}
@@ -239,7 +244,7 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
         })}
 
         {/* Vertex Node Markers (CAESAR II Node Numbers + Interactive Vertex Grips) */}
-        {points.map((p, idx) => {
+        {(showEngineeringLabels || isSelected) && points.map((p, idx) => {
           const nodeNum = syncedAnnotationNodes?.[idx]?.nodeNumber ?? (resolvedStartNode + idx * nodeInc);
           const canEditVertices = isSelected && !annotation.data?.locked && Boolean(onVertexDragStart);
           return (
@@ -269,7 +274,7 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
                   <title>Drag vertex to reshape (Alt+Click to remove)</title>
                 )}
               </circle>
-              <text
+              {showEngineeringLabels && <text data-engineering-label="node"
                 y={-10 * scale}
                 textAnchor="middle"
                 fontSize={9 * scale}
@@ -279,14 +284,14 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
                 strokeWidth={0.5}
               >
                 {nodeNum}
-              </text>
+              </text>}
             </g>
           );
         })}
 
         {/* Total Run Summary Badge at last vertex */}
-        {points.length > 0 && (
-          <g
+        {showEngineeringLabels && points.length > 0 && (
+          <g data-engineering-label="total"
             transform={`translate(${points[points.length - 1].x + 12}, ${
               points[points.length - 1].y + 12
             })`}
