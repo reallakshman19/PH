@@ -1,4 +1,5 @@
 import {
+  AnnotationMode,
   getDocument,
   GlobalWorkerOptions,
   OPS,
@@ -57,6 +58,7 @@ export interface PdfRasterizerPageLike {
     canvasContext: unknown;
     viewport: PdfRasterizerViewport;
     recordImages?: boolean;
+    annotationMode?: number;
     transform?: [number, number, number, number, number, number];
   }) => PdfRasterizerRenderTask;
   readonly imageCoordinates?: unknown;
@@ -102,6 +104,8 @@ export interface PdfPageRasterizerOptions {
   preprocessing?: OcrPreprocessingOptions;
   signal?: AbortSignal;
   forceOcr?: boolean;
+  /** For source-only region review, omit PDF annotation appearances. */
+  suppressAnnotations?: boolean;
   /** Full-document OCR can consume verified native text without a raster. */
   skipNativePageRaster?: boolean;
 }
@@ -319,6 +323,7 @@ export async function rasterizePdfPageForOcr(
         canvasContext: canvas.context,
         viewport,
         ...(expectedImages ? { recordImages: true } : {}),
+        ...(input.suppressAnnotations ? { annotationMode: AnnotationMode.DISABLE } : {}),
         ...(regionPlan ? { transform: regionPlan.renderTransform } : {}),
       });
 
@@ -502,7 +507,7 @@ function isRasterImageOperator(op: number): boolean {
   return rasterImageOperators.has(op);
 }
 
-function containsRasterImage(operators: number[]): boolean {
+export function containsRasterImage(operators: number[]): boolean {
   return operators.some(isRasterImageOperator);
 }
 

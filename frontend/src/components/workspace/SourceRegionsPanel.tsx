@@ -4,12 +4,13 @@ import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { readGuidedSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import { engineeringDataStale, removeSourceRegion, saveSourceRegion, saveSourceRegionCalibration, useEngineeringData } from '@/core/engineering-workspace/store';
-import { fitsSourcePage, isScaledPlanRegion, rectFromDrag, REGION_LINES, REGION_SCALES, REGION_VIEWS, type SourceRegion, type SourceRegionRect } from '@/core/engineering-workspace/sourceRegions';
+import { fitsSourcePage, isScaledPlanRegion, rectFromDrag, REGION_LINES, REGION_OCR_PROFILES, REGION_SCALES, REGION_VIEWS, type SourceRegion, type SourceRegionRect } from '@/core/engineering-workspace/sourceRegions';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { SourceCadPreview } from '@/components/cad/SourceCadPreview';
 import { guidedNtsIssue } from '@/core/engineering-workspace/guidedPipePreview';
 import { GuidedNtsPreview } from './GuidedNtsPreview';
 import { GuidedPlanCalibration } from './GuidedPlanCalibration';
+import { GuidedRegionOcr, guidedOcrLabels } from './GuidedRegionOcr';
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
   'paired-outlines': 'Paired outlines', 'hidden-line': 'Hidden line', drafting: 'Drafting marks' };
@@ -30,6 +31,7 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
   const [notice, setNotice] = useState('');
   const [previewing, setPreviewing] = useState(false);
   const [planRegion,setPlanRegion]=useState<SourceRegion>();
+  const [ocrRegion,setOcrRegion]=useState<SourceRegion>();
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
@@ -109,6 +111,10 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
       if (!ctl.signal.aborted) setPreviewing(false);
     }
   }
+  if (ocrRegion && current) {
+    return <GuidedRegionOcr document={current.doc} page={current.page} region={ocrRegion} owner={current.owner}
+      onBack={()=>setOcrRegion(undefined)} />;
+  }
   if (planRegion && current) {
     return <GuidedPlanCalibration region={planRegion} image={current.image} pageWidth={current.width} pageHeight={current.height}
       onBack={()=>setPlanRegion(undefined)} onSave={(previous,witnesses)=>{
@@ -163,6 +169,12 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
         <label>Lines represent <select aria-label="Lines represent" className={field} value={draft.lines} disabled={previewing}
           onChange={e=>setDraft({...draft,lines:e.target.value as Draft['lines']})}>
           {REGION_LINES.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
+        <label>OCR profile <select aria-label="OCR profile" className={field} value={draft.ocrProfile??'clean-text'} disabled={previewing}
+          onChange={e=>setDraft({...draft,ocrProfile:e.target.value as Draft['ocrProfile']})}>
+          {REGION_OCR_PROFILES.map(value=><option key={value} value={value}>{guidedOcrLabels[value]}</option>)}</select></label>
+        <button className={button} type="button" disabled={previewing || !savedSelection} onClick={()=>{
+          if(savedSelection){setDrawing(false);setError('');setOcrRegion(savedSelection);}
+        }}>Preview OCR</button>
         <button className={button} type="button" disabled={previewing} onClick={()=>setDrawing(true)}>Draw rectangle</button>
         <button className={button} type="button" disabled={previewing || !draft.name.trim() || !draft.rect || draft.rect.width<4 || draft.rect.height<4}
           onClick={save}>Save region</button>
