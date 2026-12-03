@@ -55,9 +55,9 @@ test('built-ins and custom presets reuse only settings across browser reload and
   await expect(two.regions.getByLabel('Scale',{exact:true})).toHaveValue('nts');
   await two.regions.getByRole('tab',{name:'OCR',exact:true}).click();
   await expect(two.regions.getByLabel('OCR profile')).toHaveValue('low-contrast');
-  await expect(two.regions.getByRole('button',{name:'Preview OCR'})).toBeEnabled();
+  await expect(two.regions.getByRole('button',{name:'Recognize area'})).toBeEnabled();
   await two.regions.getByRole('button',{name:'Save region',exact:true}).click();
-  await expect(two.regions.getByRole('button',{name:'Preview OCR'})).toBeEnabled();
+  await expect(two.regions.getByRole('button',{name:'Recognize area'})).toBeEnabled();
   await expect(two.pdf.locator('[data-annotation-type]')).toHaveCount(0);
   await page.getByRole('tab',{name:'Write'}).click();
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);

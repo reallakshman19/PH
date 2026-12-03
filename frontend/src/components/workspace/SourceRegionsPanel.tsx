@@ -10,13 +10,14 @@ import { SourceCadPreview } from '@/components/cad/SourceCadPreview';
 import { guidedNtsIssue } from '@/core/engineering-workspace/guidedPipePreview';
 import { GuidedNtsPreview } from './GuidedNtsPreview';
 import { GuidedPlanCalibration } from './GuidedPlanCalibration';
+import { RegionMtoReview } from './RegionMtoReview';
 import { GuidedRegionOcr, guidedOcrLabels } from './GuidedRegionOcr';
 import { applyRegionPreset, captureRegionPresetSettings } from '@/core/engineering-workspace/sourceRegionPresets';
 import { SourceRegionPresetControls } from './SourceRegionPresetControls';
 import { SourceRegionBatchReview } from './SourceRegionBatchReview';
 import { useCadModelingStore, type VectorRegionPortOptions } from '@/core/cad-modeling/store';
 import { useEngineeringInputs } from '@/core/engineering-workspace/inputs';
-import { performSourceRegionOcr } from '@/core/ocr/sourceRegionOcrRequest';
+import { openCompletedSourceRegionOcr } from '@/core/ocr/sourceRegionOcrRequest';
 import { SAMPLE_DRAWING_REGION, SAMPLE_SCAN_REGION } from '@/core/engineering-workspace/sourceRegionSampleDefinition';
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
@@ -60,19 +61,26 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const [notice, setNotice] = useState('');
   const [previewing, setPreviewing] = useState(false);
   const [planRegion,setPlanRegion]=useState<SourceRegion>();
-  const [ocrRegion,setOcrRegion]=useState<SourceRegion>();
+  const [mtoRegion,setMtoRegion]=useState<SourceRegion>();
+  const [ocrReview,setOcrReview]=useState<{region:SourceRegion;frame:Frame}>();
   const [batchReview,setBatchReview]=useState(false);
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
   const [seenEntry,setSeenEntry]=useState(entry);
+  const [seenOcrSource,setSeenOcrSource]=useState({pdf,visible});
+  if(seenOcrSource.pdf!==pdf || seenOcrSource.visible!==visible) {
+    setSeenOcrSource({pdf,visible});
+    setOcrReview(undefined);
+  }
   if(seenEntry!==entry) {
     // A new entry returns to the selector, not a previous mode's review.
     // Keep the page and draft, which belong to the shared source workspace.
     setSeenEntry(entry);
     setPreview(undefined);
     setPlanRegion(undefined);
-    setOcrRegion(undefined);
+    setOcrReview(undefined);
+    setMtoRegion(undefined);
     setBatchReview(false);
   }
   const {annotations,pageCalibrations,data}=useEngineeringInputs();
@@ -197,7 +205,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           cad.setVectorRoiStatus(`Ported region: ${result.stats.polylinesCreated} polylines, ${result.stats.linesCreated} lines, ${result.stats.rectsCreated} rects, ${result.stats.polygonsCreated} polygons, ${result.attachedBranchCount} tags`);
           onPorted();
         } else if(committed==='no-geometry') {
-          setNotice('No editable vectors found in this rectangle. For scans, use Preview OCR or Perform OCR.');
+          setNotice('No editable vectors found in this rectangle. For scans, select Recognize area under OCR.');
         }
         return;
       }
@@ -207,7 +215,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         const layer=portOptions?.selectedLayer;
         if(!result.scene.paths.some(path=>!layer||path.layerName===layer)) {
           setNotice(layer?'No paths from the selected layer are fully inside this rectangle.'
-            :'No vector paths are fully inside this rectangle. Enlarge it or use Perform OCR for scans.');
+            :'No vector paths are fully inside this rectangle. Enlarge it or select Recognize area under OCR for scans.');
           return;
         }
         const reference=await PdfRendererAdapter.rasterizePageRegion(current.page,{
@@ -230,9 +238,19 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   if (batchReview && pdf) {
     return <SourceRegionBatchReview pdf={pdf} regions={data.regions??[]} onBack={()=>setBatchReview(false)}/>;
   }
-  if (ocrRegion && current) {
-    return <GuidedRegionOcr document={current.doc} page={current.page} region={ocrRegion} owner={current.owner}
-      onBack={()=>setOcrRegion(undefined)} />;
+  if (mtoRegion && current && visible) {
+    return <RegionMtoReview document={current.doc} page={current.page} owner={current.owner} region={mtoRegion}
+      onBack={()=>setMtoRegion(undefined)} onLoaded={()=>{setMtoRegion(undefined);onPorted();}} />;
+  }
+  if (ocrReview && current === ocrReview.frame && visible && !stale && mode==='ocr') {
+    return <GuidedRegionOcr document={current.doc} page={current.page} region={ocrReview.region} owner={current.owner}
+      onBack={()=>setOcrReview(undefined)}
+      onOpenInOcrPane={initialResult=>{
+        openCompletedSourceRegionOcr({
+          document:current.doc,page:current.page,owner:current.owner,region:ocrReview.region,initialResult,
+        });
+        setOcrReview(undefined);
+      }} />;
   }
   if (planRegion && current) {
     return <GuidedPlanCalibration region={planRegion} image={current.image} pageWidth={current.width} pageHeight={current.height}
@@ -256,7 +274,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     <h3 className="font-semibold">Source Regions</h3>
     {sampleTour && <section aria-label="Practice project guide" className="mb-2 space-y-1 rounded border border-sky-300 p-2 text-xs dark:border-sky-800">
       <h4 className="font-semibold">Source Regions practice</h4>
-      <p>Open a marked region below. Preview the CAD shapes or NTS gaps on the drawing, then use Preview OCR → Read region on the scanned table.</p>
+      <p>Open a marked region below. Preview the CAD shapes or NTS gaps on the drawing, then select Recognize area on the scanned table.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={!current||previewing||!data.regions?.some(r=>r.id===SAMPLE_DRAWING_REGION.id)}
           onClick={()=>pickSample(SAMPLE_DRAWING_REGION.id,'canvas')}>1. Select drawing region</button>
@@ -378,11 +396,14 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         </>}
         {mode===id && id==='mto' && <>
           <p className="w-full">{selected?'The same rectangle is selected.':'Select a saved region or draw a rectangle on the source PDF.'}
-            {' '}Region-based takeoff tagging is not yet configured. No whole-page takeoff will run from this tab.</p>
+            {' '}Mark one complete ruled material table. Only checked rows with a verified Canvas link can be loaded.</p>
+          <button type="button" className={button} disabled={!canRun} onClick={()=>{if(selected)setMtoRegion(selected);}}>
+            Preview material table
+          </button>
           <button type="button" className={button} onClick={onOpenMto}>Open existing MTO tools</button>
         </>}
         {mode===id && id==='ocr' && <>
-          <p className="w-full">OCR reads the marked area only. Perform OCR sends the result to the left pane.
+          <p className="w-full">Recognize area reads only the rectangle you marked on this source PDF. Review the result here before copying text or opening it in the OCR pane.
             {!selected && ' Select a saved region or draw a rectangle on the source PDF.'}</p>
           {draft && <>
             <label>OCR profile <select aria-label="OCR profile" className={field} value={draft.ocrProfile??'clean-text'} disabled={previewing}
@@ -390,12 +411,12 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
               {REGION_OCR_PROFILES.map(value=><option key={value} value={value}>{guidedOcrLabels[value]}</option>)}
               <option value="curved-unavailable" disabled>Curved scan (not available yet)</option>
             </select></label>
-            <button className={button} type="button" disabled={previewing || drawing || !selected} onClick={()=>{
-              if(selected){setError('');setOcrRegion(selected);}
-            }}>Preview OCR</button>
-            <button className={button} type="button" disabled={previewing || drawing || !selected} onClick={()=>{
-              if(selected)performSourceRegionOcr({document:current.doc,page:current.page,owner:current.owner,region:selected});
-            }}>Perform OCR</button>
+            <button className={`${button} font-semibold`} type="button" disabled={!canRun} onClick={()=>{
+              if(selected && current) {
+                setError('');setNotice('');
+                setOcrReview({region:selected,frame:current});
+              }
+            }}>Recognize area</button>
           </>}
           <button className={button} type="button" disabled={!data.regions?.length||previewing||stale||drawing}
             onClick={()=>{stopDrawing();setError('');setBatchReview(true);}}>Batch OCR review</button>
