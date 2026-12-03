@@ -347,6 +347,7 @@ function reducedPolicy(
       'writer-elements.json': 1_024,
       'writer-assets.json': 1_024,
       'writer-document-meta.json': 1_024,
+      'engineering.json': 1_024,
       'ocr/manifest.json': 1_024,
       'ocr/result.json': 1_024,
       'ocr/corrections.json': 1_024,
@@ -355,7 +356,7 @@ function reducedPolicy(
     },
     maxTotalJsonSourceBytes: 8_192,
     utf8DecodeChunkBytes: 4,
-    maxJsonSourceCount: 9,
+    maxJsonSourceCount: 10,
     ...overrides,
   });
 }

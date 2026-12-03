@@ -1,3 +1,4 @@
+import { captureEngineeringData, engineeringDataStale } from '@/core/engineering-workspace/store';
 import { captureSchematicPages, noteSchematicProjectZipHandoff, schematicNeedsOriginalRevision } from '@/core/schematic/schematicProjectStore';
 import { captureCadProjectEdits, cadProjectEditsNeedSourceRevision, noteCadProjectZipHandoff } from '@/core/cad-modeling/cadProjectEditsStore';
 import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEditor';
@@ -305,6 +306,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
       const cadPathEdits = captureCadProjectEdits(sourceBytes);
       const cadEditsOmitted = cadProjectEditsNeedSourceRevision(sourceBytes);
       const schematicPages = captureSchematicPages(sourceBytes);
+      const engineering = captureEngineeringData(sourceBytes);
+      const engineeringOmitted = engineeringDataStale(sourceBytes);
       const schematicOmitted = schematicNeedsOriginalRevision(sourceBytes);
       const bytes = await exportCurrentWriterProject({
         originalPdfBytes: sourceBytes,
@@ -312,6 +315,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
         ocrProject,
         ...(cadPathEdits?.length ? { cadPathEdits } : {}),
         ...(schematicPages?.length ? { schematicPages } : {}),
+        ...(engineering ? { engineering } : {}),
         // The project-ZIP worker path is not yet certified in static browser
         // builds. Use the deterministic main-thread exporter for editable
         // recovery until worker correctness and timeout fallback are proven.
@@ -327,13 +331,13 @@ export const WriterV2ToolbarControls: React.FC = () => {
       if (!cadEditsOmitted) noteCadProjectZipHandoff(zipGeneration, sourceBytes, cadPathEdits);
       if (!schematicOmitted) noteSchematicProjectZipHandoff(zipGeneration, sourceBytes, schematicPages);
 
-      const omitted = [cadEditsOmitted ? 'CAD path edits' : '', schematicOmitted ? 'schematic review' : ''].filter(Boolean).join(' and ');
+      const omitted = [cadEditsOmitted ? 'CAD path edits' : '', schematicOmitted ? 'schematic review' : '', engineeringOmitted ? 'Canvas/MTO data' : ''].filter(Boolean).join(' and ');
       if (omitted) useToastStore.getState().addToast({
         type: 'info', title: 'Project saved with warning',
         message: `${omitted} not included because the PDF revision changed. The old data was not applied to the changed drawing.`,
         duration: 12000,
       });
-      const included = [cadPathEdits?.length ? 'CAD path edits' : '', schematicPages?.length ? 'schematic review' : ''].filter(Boolean).join(' and ');
+      const included = [cadPathEdits?.length ? 'CAD path edits' : '', schematicPages?.length ? 'schematic review' : '', engineering ? 'Canvas/MTO data' : ''].filter(Boolean).join(' and ');
       completeSaveOperation(omitted
         ? `Editable PDF Hub project exported with warning: not included from an earlier PDF revision: ${omitted}.`
         : included ? `Editable PDF Hub project exported with ${included}.` : 'Editable PDF Hub project exported.');

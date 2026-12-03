@@ -402,8 +402,8 @@ function assertProfileConsistency(
   const expectedCatalog = [
     ...WRITER_PROJECT_MEMBER_PROFILE_V1.requiredRootFiles,
     ...WRITER_PROJECT_MEMBER_PROFILE_V1.optionalRootFiles.filter(
-      (path): path is 'writer-document-meta.json' =>
-        path === 'writer-document-meta.json',
+      (path): path is 'writer-document-meta.json' | 'engineering.json' =>
+        path === 'writer-document-meta.json' || path === 'engineering.json',
     ),
     ...WRITER_PROJECT_MEMBER_PROFILE_V1.ocrCompatibilityFiles,
   ];
@@ -434,7 +434,7 @@ function classificationPermitsJson(
   if (path.startsWith('ocr/')) {
     return classification === 'OCR_COMPATIBILITY_MEMBER';
   }
-  if (path === 'writer-document-meta.json') {
+  if (path === 'writer-document-meta.json' || path === 'engineering.json') {
     return classification === 'OPTIONAL_ROOT_MEMBER';
   }
   return classification === 'REQUIRED_ROOT_MEMBER';

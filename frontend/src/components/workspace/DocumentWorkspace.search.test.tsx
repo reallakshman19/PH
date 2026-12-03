@@ -193,7 +193,7 @@ describe('DocumentWorkspace focus and navigation', () => {
     expect(useSessionStore.getState().viewState.currentPage).toBe(2);
   });
 
-  it('lets the reader leave a selected CAD node and return by selecting it again', async () => {
+  it('does not navigate or render a PDF overlay when an engineering node is selected', async () => {
     const { container } = render(<DocumentWorkspace />);
     await waitFor(() => expect(container.querySelector('[data-page="1"]')).toBeInTheDocument());
     act(() => {
@@ -203,12 +203,12 @@ describe('DocumentWorkspace focus and navigation', () => {
       }] });
       usePipingTableStore.getState().setSelectedNodeNumber(100);
     });
-    expect(useSessionStore.getState().viewState.currentPage).toBe(2);
-    await screen.findByTestId('cross-probe-node-beacon');
+    expect(useSessionStore.getState().viewState.currentPage).toBe(1);
+    expect(screen.queryByTestId('cross-probe-node-beacon')).not.toBeInTheDocument();
 
     act(() => useSessionStore.getState().setPage(4));
     expect(useSessionStore.getState().viewState.currentPage).toBe(4);
     act(() => usePipingTableStore.getState().setSelectedNodeNumber(100));
-    expect(useSessionStore.getState().viewState.currentPage).toBe(2);
+    expect(useSessionStore.getState().viewState.currentPage).toBe(4);
   });
 });

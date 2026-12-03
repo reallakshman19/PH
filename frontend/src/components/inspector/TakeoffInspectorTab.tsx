@@ -20,10 +20,15 @@ import {
   generateTakeoffCsv,
 } from '@/core/annotations/takeoffExport';
 import { resolvePageDisplayCalibration } from '@/core/annotations/calibration';
+import { useEngineeringInputs } from '@/core/engineering-workspace/inputs';
 import {
-  applyPageScaleCalibration,
-  detectDefaultRescaleGeometry,
-} from '@/core/annotations/scaleController';
+  addEngineeringObjects, beginEngineeringTrace, cancelEngineeringTrace,
+  editEngineeringObjects, engineeringDataStale, setEngineeringCalibration,
+  undoEngineeringBatch, useEngineeringStore,
+} from '@/core/engineering-workspace/store';
+import type { PdfAnnotation } from '@/core/annotations/types';
+import { selectLegacyEngineeringCandidates } from '@/core/engineering-workspace/projectCodec';
+import type { DocumentMutationOwner } from '@/core/session/mutationOwner';
 import {
   buildBranchAnnotationData,
   deriveNextBranchTag,
@@ -118,7 +123,7 @@ export const TakeoffInspectorTab: React.FC = () => {
       setRasterMinLengthPx: state.setRasterMinLengthPx,
     })),
   );
-  const [legacyCadAnnotations, setLegacyCadAnnotations] = useState(false);
+  const [editableCanvasObjects, setEditableCanvasObjects] = useState(false);
   const [portMode, setPortMode] = useState<VectorPortTargetMode>('pipe');
   const [portIncludeLabels, setPortIncludeLabels] = useState(false);
   const generation = useSessionStore(getDocumentSessionGeneration);
@@ -174,25 +179,19 @@ export const TakeoffInspectorTab: React.FC = () => {
   const setActiveMode = useEditorStore((state) => state.setActiveMode);
   const setCalloutActiveTool = useCalloutStore((state) => state.setActiveTool);
 
-  const {
-    annotations,
-    selectedAnnotationIds,
-    pageCalibrations,
-    addAnnotation,
-    addManyAnnotations,
-    updateAnnotation,
-    updateManyAnnotations,
-  } = useAnnotationStore(
-    useShallow((state) => ({
-      annotations: state.annotations,
-      selectedAnnotationIds: state.selectedAnnotationIds,
-      pageCalibrations: state.pageCalibrations,
-      addAnnotation: state.addAnnotation,
-      addManyAnnotations: state.addManyAnnotations,
-      updateAnnotation: state.updateAnnotation,
-      updateManyAnnotations: state.updateManyAnnotations,
-    })),
-  );
+  const { annotations, pageCalibrations, legacy, data:engineeringData } = useEngineeringInputs();
+  const { previous, bytes:boundBytes, generation:storedGeneration } = useEngineeringStore(useShallow(state=>({
+    previous:state.previous, bytes:state.bytes, generation:state.generation,
+  })));
+  const sourceBytes=useSessionStore(state=>state.workingBytes ?? state.originalBytes);
+  const staleEngineering = engineeringDataStale(sourceBytes);
+  const [engineeringStatus,setEngineeringStatus]=useState('');
+  const [publishDraft,setPublishDraft]=useState<{owner:DocumentMutationOwner; data:typeof engineeringData; annotations:PdfAnnotation[]; preview:string}|null>(null);
+  const selectedAnnotationIds=useMemo(()=>{
+    const id=coordinateRows.find(row=>row.nodeNumber===selectedNode)?.annotationId;
+    return id && engineeringData.objects.some(item=>item.id===id) ? [id] : [];
+  },[coordinateRows,selectedNode,engineeringData]);
+  const report=(error:unknown)=>setEngineeringStatus(error instanceof Error ? error.message : String(error));
 
   const getPageCalibration = useCallback(
     (page: number) => pageCalibrations[page],
@@ -227,23 +226,15 @@ export const TakeoffInspectorTab: React.FC = () => {
   const fullModel = getFullModel();
   void [coordinateRows, branchRows, restraintRows, weightRows, dtxrRows];
 
-  const handleApplyTableToSheet = async () => {
-    const { dirtyCells } = usePipingTableStore.getState();
-    const { annotations, pageCalibrations } = useAnnotationStore.getState();
-    const patches = computeAnnotationPatches(annotations, (page) => pageCalibrations[page]);
-    if (patches.length === 0) return;
-    const saved = await updateManyAnnotations(patches.map(({ id, patch }) => ({ id, data: patch })));
-    const table = usePipingTableStore.getState();
-    if (saved && table.dirtyCells === dirtyCells) {
+  const handleApplyTableToSheet = () => {
+    try {
+      if (!engineeringData.objects.length) throw new Error('Existing PDF markup is read-only in MTO. Port geometry to Canvas before editing it.');
+      const patches = computeAnnotationPatches([...engineeringData.objects], getPageCalibration);
+      if (!patches.length) throw new Error('No editable Canvas geometry corresponds to those table cells.');
+      editEngineeringObjects(captureDocumentMutationOwner(), patches);
       clearDirtyCells();
-      const committed = useAnnotationStore.getState();
-      table.syncFromAnnotations(
-        committed.annotations,
-        (page) => committed.pageCalibrations[page],
-        table.lastSyncOptions,
-        useSessionStore.getState().viewState.currentPage,
-      );
-    }
+      setEngineeringStatus('Table edits applied to Canvas/MTO only.');
+    } catch (error) { report(error); }
   };
 
   const handleResetFromSheet = () => {
@@ -282,9 +273,14 @@ export const TakeoffInspectorTab: React.FC = () => {
 
   const activatePipeDrawing = () => {
     cancelVectorRoiCapture();
-    setCalloutActiveTool('select');
-    setActiveMode('draw');
-    setActiveTool('perimeter-takeoff');
+    try {
+      // The annotation draft tool is only a gesture front end: its commit
+      // target is captured before the first point and fenced to this source.
+      if (sourceBytes) beginEngineeringTrace(captureDocumentMutationOwner());
+      setCalloutActiveTool('select');
+      setActiveMode('draw');
+      setActiveTool('perimeter-takeoff');
+    } catch (error) { report(error); }
   };
 
   const handleDrawNewBranchRun = () => {
@@ -296,21 +292,15 @@ export const TakeoffInspectorTab: React.FC = () => {
   };
 
   const handleAssignBranchToSelected = () => {
-    if (selectedAnnotationIds.length === 0) return;
+    if (!selectedAnnotationIds.length) return;
     const draft = buildDraftFromForm();
     const patchData = buildBranchAnnotationData(draft, currentCalibration);
-    for (const id of selectedAnnotationIds) {
-      const target = annotations.find((a) => a.id === id);
-      if (!target) continue;
-      updateAnnotation(id, {
-        data: {
-          ...target.data,
-          ...patchData,
-          isPipeRun: true,
-        },
-      });
-    }
-    setShowAddBranchForm(false);
+    try {
+      editEngineeringObjects(captureDocumentMutationOwner(), selectedAnnotationIds.map(id=>({
+        id, patch:{data:{...patchData,isPipeRun:true}},
+      })));
+      setShowAddBranchForm(false);
+    } catch (error) { report(error); }
   };
 
   const tsvTables = useMemo(() => {
@@ -396,7 +386,7 @@ export const TakeoffInspectorTab: React.FC = () => {
       }`,
     );
 
-    addAnnotation({
+    setPublishDraft({owner:captureDocumentMutationOwner(),data:engineeringData,preview:lines.join('\n'),annotations:[{
       id: tableId,
       type: 'textbox',
       pageNumber: currentPage,
@@ -412,11 +402,54 @@ export const TakeoffInspectorTab: React.FC = () => {
         borderWidth: 1.5,
         opacity: 0.95,
       },
-    });
+    }]});
+  };
+
+  const legacyCandidates = useMemo(()=>selectLegacyEngineeringCandidates(legacy),[legacy]);
+  const checkedIdSet=new Set(checkedAnnotationIds);
+  const checkedObjects = engineeringData.objects.filter(item=>checkedIdSet.has(item.id));
+  const previewGeometryPublish = () => {
+    const owner=captureDocumentMutationOwner();
+    const annotations=checkedObjects.map(item=>({
+      id:crypto.randomUUID(),type:item.type,pageNumber:item.pageNumber,rect:item.rect,
+      createdAt:Date.now(),updatedAt:Date.now(),data:item.data,
+    }));
+    setPublishDraft({owner,data:engineeringData,annotations,
+      preview:checkedObjects.map(item=>`Page ${item.pageNumber} · ${item.type} · ${item.data.branchName ?? item.id}`).join('\n')});
   };
 
   return (
     <div className="flex flex-col h-full overflow-y-auto p-4 space-y-4" data-testid="takeoff-inspector-tab">
+      <div className="space-y-1 rounded border p-2 text-xs dark:border-slate-700">
+        <div data-testid="engineering-object-count">{engineeringData.objects.length} Canvas/MTO objects</div>
+        <p>{engineeringData.objects.length ? 'Totals use Canvas/MTO geometry. Normal PDF markup is not included.'
+          : 'Existing PDF markup is shown for reference only until you port or trace Canvas geometry.'}</p>
+        {staleEngineering && <p role="alert">Canvas/MTO data belongs to an earlier PDF revision and will not be applied here.</p>}
+        <button type="button" className="rounded border px-2 py-1 disabled:opacity-40"
+          disabled={!previous.length || boundBytes!==sourceBytes || storedGeneration!==generation}
+          onClick={()=>{undoEngineeringBatch(); clearDirtyCells(); setEngineeringStatus('Last Canvas/MTO batch undone.');}}>Undo Canvas batch</button>
+        {!engineeringData.objects.length && !staleEngineering && !!legacyCandidates.length && <button type="button"
+          className="rounded border px-2 py-1" onClick={()=>{
+            try {
+              const items=addEngineeringObjects(captureDocumentMutationOwner(),legacyCandidates,'legacy-copy');
+              setEngineeringStatus(`Copied ${items.length} older imported objects. Existing PDF markup was left unchanged.`);
+            } catch (error) { report(error); }
+          }}>Copy {legacyCandidates.length} older ported objects to Canvas</button>}
+        {engineeringStatus && <p role="status">{engineeringStatus}</p>}
+      </div>
+      {publishDraft && <section aria-label="Publish preview" className="space-y-2 rounded border p-2 text-xs dark:border-slate-700">
+        <p>Publish {publishDraft.annotations.length} reviewed item(s) to Normal PDF? This creates separate editable PDF annotations.</p>
+        <pre className="max-h-44 overflow-auto whitespace-pre-wrap">{publishDraft.preview}</pre>
+        <button type="button" className="rounded border px-2 py-1" onClick={()=>setPublishDraft(null)}>Cancel publish</button>
+        <button type="button" className="rounded border px-2 py-1" onClick={()=>{
+          const draft=publishDraft; setPublishDraft(null);
+          if (!isDocumentMutationOwnerCurrent(draft.owner) || draft.data!==engineeringData) {
+            setEngineeringStatus('The PDF or Canvas data changed. Review a fresh publish preview.'); return;
+          }
+          void useAnnotationStore.getState().addManyAnnotations(draft.annotations,'Publish Canvas/MTO items to PDF').then(ok=>
+            setEngineeringStatus(ok ? 'Selected items published to PDF.' : 'No items were published.')).catch(report);
+        }}>Confirm Publish to PDF</button>
+      </section>}
       {/* Header & Scope Filter */}
       <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
         <div>
@@ -523,7 +556,7 @@ export const TakeoffInspectorTab: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => { setPortMode('cad'); setLegacyCadAnnotations(false); }}
+              onClick={() => { setPortMode('cad'); setEditableCanvasObjects(false); }}
               aria-pressed={portMode === 'cad'}
               className={`px-1.5 py-0.5 rounded font-medium ${
                 portMode === 'cad'
@@ -542,7 +575,7 @@ export const TakeoffInspectorTab: React.FC = () => {
             : 'Compare source paths with the PDF. Save CAD edits in the project ZIP. No piping model is generated.'}
         </p>
         <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
-          {(portMode === 'pipe' || legacyCadAnnotations) && <label className="inline-flex items-center gap-1 cursor-pointer">
+          {(portMode === 'pipe' || editableCanvasObjects) && <label className="inline-flex items-center gap-1 cursor-pointer">
             <input
               type="checkbox"
               checked={portIncludeLabels}
@@ -563,11 +596,11 @@ export const TakeoffInspectorTab: React.FC = () => {
         </div>
 
         {portMode === 'cad' && <label className="flex items-center gap-1 text-[11px]">
-          <input type="checkbox" checked={legacyCadAnnotations} onChange={e => setLegacyCadAnnotations(e.target.checked)} />
-          Import PDF annotations (legacy)
+          <input type="checkbox" checked={editableCanvasObjects} onChange={e => setEditableCanvasObjects(e.target.checked)} />
+          Convert to editable Canvas objects
         </label>}
 
-        {(portMode === 'pipe' || legacyCadAnnotations) && vectorLayersDetected.length > 0 && (
+        {(portMode === 'pipe' || editableCanvasObjects) && vectorLayersDetected.length > 0 && (
           <div className="flex items-center gap-1.5 text-[11px]">
             <Layers className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
             <select
@@ -602,7 +635,7 @@ export const TakeoffInspectorTab: React.FC = () => {
               void (async () => {
                 try {
                   const page = await pdfDoc.getPage(currentPage);
-                  if (portMode === 'cad' && !legacyCadAnnotations) {
+                  if (portMode === 'cad' && !editableCanvasObjects) {
                     const scene = await openSourceCadPreview(pdfDoc, page, owner);
                     if (scene) setVectorRoiStatus('CAD preview ready. No annotations were added.');
                     return;
@@ -626,9 +659,8 @@ export const TakeoffInspectorTab: React.FC = () => {
                     setVectorLayersDetected(res.layersDetected);
                   }
                   if (res.annotations.length > 0) {
-                    const result = await commitVectorPort(owner, res.annotations, portMode, 'Port PDF page vectors');
+                    const result = commitVectorPort(owner, res.annotations, portMode);
                     if (result !== 'committed') {
-                      if (result === 'rejected') setVectorRoiStatus('The port could not be saved. No geometry was loaded.');
                       if (result === 'no-geometry') setVectorRoiStatus('No geometry for the selected Canvas mode was found.');
                       return;
                     }
@@ -650,7 +682,7 @@ export const TakeoffInspectorTab: React.FC = () => {
               })();
             }}
             className="flex items-center justify-center gap-1 text-[11px] py-1"
-            title={portMode === 'cad' && !legacyCadAnnotations ? 'Preview source CAD paths without modifying the PDF' : 'Extract editable vector lines, polylines, and tags from this PDF page'}
+            title={portMode === 'cad' && !editableCanvasObjects ? 'Preview source CAD paths without modifying the PDF' : 'Extract editable vector lines, polylines, and tags from this PDF page'}
           >
             <ScanLine className="w-3 h-3" />
             <span>{portBusy ? 'Porting...' : 'Port Page'}</span>
@@ -667,7 +699,7 @@ export const TakeoffInspectorTab: React.FC = () => {
               } else {
                 startVectorRoiCapture({
                   mode: portMode,
-                  legacyCadAnnotations,
+                  editableCanvasObjects,
                   includeTextLabels: portIncludeLabels,
                   attachBranchLabels: autoBranchTags,
                   ...(portSelectedLayer ? { selectedLayer: portSelectedLayer } : {}),
@@ -762,6 +794,7 @@ export const TakeoffInspectorTab: React.FC = () => {
                         ? 'Auto-tracing: Rasterizing cropped region…'
                         : 'Auto-tracing: Rasterizing page…',
                     );
+                    const owner = captureDocumentMutationOwner();
                     void (async () => {
                       try {
                         const page = await pdfDoc.getPage(currentPage);
@@ -790,7 +823,7 @@ export const TakeoffInspectorTab: React.FC = () => {
                         );
                         setRasterTraceStatus('done');
                         if (res.rasterTracePolylines > 0) {
-                          addManyAnnotations(res.annotations, 'Auto-trace raster pipe runs');
+                          addEngineeringObjects(owner,res.annotations.filter(a=>a.data.importedFromRasterTrace),'raster');
                           setVectorRoiStatus(
                             `Auto-traced ${res.rasterTracePolylines} pipe run(s) from ${lastRasterRegionRect ? 'cropped region' : 'scanned image'}.`,
                           );
@@ -841,6 +874,7 @@ export const TakeoffInspectorTab: React.FC = () => {
                     data-testid="raster-fallback-ocr-btn"
                     onClick={() => {
                       cancelVectorRoiCapture();
+                      cancelEngineeringTrace();
                       setActiveTool('select');
                       setCalloutActiveTool('ocr-region');
                     }}
@@ -925,6 +959,9 @@ export const TakeoffInspectorTab: React.FC = () => {
         )}
       </div>
 
+      <button type="button" disabled={!checkedObjects.length || staleEngineering} onClick={previewGeometryPublish}
+        className="rounded border px-2 py-1 text-xs disabled:opacity-40">Publish checked geometry…</button>
+
       {/* Standard Takeoff Actions */}
       <div className="grid grid-cols-2 gap-2 pt-1">
         <Button
@@ -944,10 +981,10 @@ export const TakeoffInspectorTab: React.FC = () => {
           onClick={handleStampScheduleToSheet}
           disabled={summary.groups.length === 0}
           className="flex items-center justify-center gap-1.5 text-xs py-1.5"
-          title="Stamps the Quantity Takeoff BOM table directly onto the active PDF sheet"
+          title="Preview a takeoff schedule before publishing it to the PDF"
         >
           <TableProperties className="w-3.5 h-3.5" />
-          <span>Stamp to Sheet</span>
+          <span>Publish to PDF</span>
         </Button>
       </div>
 
@@ -1201,10 +1238,14 @@ export const TakeoffInspectorTab: React.FC = () => {
           currentPage={currentPage}
           totalDocumentPages={totalPages}
           currentCalibration={currentCalibration}
-          defaultRescaleGeometry={detectDefaultRescaleGeometry(currentPage)}
+          calibrationOnly
           onClose={() => setShowCalibrationDialog(false)}
-          onApplyWithMode={(cal, applyScope, opts) =>
-            applyPageScaleCalibration(currentPage, cal, applyScope, opts)}
+          onApplyWithMode={async (cal, applyScope) => {
+            try {
+              setEngineeringCalibration(captureDocumentMutationOwner(),currentPage,cal,applyScope);
+              setEngineeringStatus('Scale changed in Canvas/MTO only.'); return true;
+            } catch (error) { report(error); return false; }
+          }}
         />
       )}
     </div>

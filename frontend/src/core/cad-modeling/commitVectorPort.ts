@@ -1,23 +1,18 @@
 import type { PdfAnnotation } from '@/core/annotations/types';
-import { useAnnotationStore } from '@/core/annotations/store';
-import { isDocumentMutationOwnerCurrent, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
+import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { getCanvasGeometryKind, useCanvasPresentation } from './canvasPresentation';
+import { addEngineeringObjects } from '@/core/engineering-workspace/store';
+import { isEngineeringType } from '@/core/engineering-workspace/projectCodec';
 
-export async function commitVectorPort(
-  owner: DocumentMutationOwner,
-  annotations: PdfAnnotation[],
-  mode: 'pipe' | 'cad',
-  label: string,
-): Promise<'committed' | 'stale' | 'rejected' | 'no-geometry'> {
+export function commitVectorPort(
+  owner: DocumentMutationOwner, annotations: PdfAnnotation[], mode: 'pipe' | 'cad',
+): 'committed' | 'stale' | 'no-geometry' {
   if (!isDocumentMutationOwnerCurrent(owner)) return 'stale';
-  const view = mode === 'pipe' ? 'piping' : 'shapes';
-  const ids = new Set(annotations.filter((annotation) => getCanvasGeometryKind(annotation) === view).map((annotation) => annotation.id));
-  if (ids.size === 0) return 'no-geometry';
-  const saved = await useAnnotationStore.getState().addManyAnnotations(annotations, label);
-  if (!isDocumentSessionOwnerCurrent(owner)) return 'stale';
-  if (!saved) return 'rejected';
-  const committedGeometryIds = useAnnotationStore.getState().annotations
-    .filter((annotation) => ids.has(annotation.id)).map((annotation) => annotation.id);
-  if (committedGeometryIds.length) useCanvasPresentation.getState().showGeometry(committedGeometryIds, view);
+  const view=mode==='pipe' ? 'piping' : 'shapes';
+  if (!annotations.some(annotation=>getCanvasGeometryKind(annotation)===view)) return 'no-geometry';
+  const candidates=annotations.filter(a=>isEngineeringType(a.type));
+  const origin=candidates.some(a=>a.data.importedFromRasterTrace) ? 'raster' : 'vector';
+  const committed=addEngineeringObjects(owner,candidates,origin);
+  useCanvasPresentation.getState().showGeometry(committed.filter(a=>getCanvasGeometryKind(a)===view).map(a=>a.id),view);
   return 'committed';
 }

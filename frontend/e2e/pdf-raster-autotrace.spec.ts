@@ -70,7 +70,13 @@ test('Layer 5-6 Scanned/Raster PDF Auto-Trace Worker, Tuning Controls, and Snap 
     timeout: 15_000,
   });
   const pipeLocator = page.locator('[data-annotation-type="perimeter-takeoff"]');
-  expect(await pipeLocator.count()).toBeGreaterThan(0);
+  await expect(pipeLocator).toHaveCount(0);
+  const mto=page.getByTestId('takeoff-inspector-tab');
+  await expect(mto.getByTestId('engineering-object-count')).toHaveText(/^[1-9]\d* Canvas/);
+  await mto.getByRole('checkbox',{name:/^Load /}).first().check();
+  await mto.getByRole('button',{name:'Publish checked geometry…'}).click();
+  await mto.getByRole('button',{name:'Confirm Publish to PDF'}).click();
+  await expect(pipeLocator.first()).toBeVisible();
 
   // 5. Switch to Properties tab and apply Layer 6 Snap Ortho (90°) cleanup on the selected traced run
   await page.getByTitle('Properties').click();

@@ -40,14 +40,13 @@ test('desktop MTO is beside the original PDF, not over it, and generated pipe la
   await expect(pdf.locator('[data-engineering-label]')).toHaveCount(0);
   await expect(pdf.locator('[data-annotation-type]')).toHaveCount(0);
 
-  // Explicit legacy port is still available. Its selected geometry can be
-  // edited in PDF, but only Canvas shows the derived engineering details.
+  // The default port is Canvas-only, not a PDF annotation.
   const port = engineering.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button', { name: 'Pipe Runs', exact: true }).click();
   await port.getByTestId('port-page-vectors-btn').click();
   await expect(engineering.getByTestId('piping-3d-viewer')).toBeVisible();
   await expect(viewport).toBeVisible();
-  await expect(pdf.locator('[data-annotation-type="perimeter-takeoff"]').first()).toBeVisible();
+  await expect(pdf.locator('[data-annotation-type="perimeter-takeoff"]')).toHaveCount(0);
   await expect(pdf.locator('[data-engineering-label]')).toHaveCount(0);
   await engineering.getByRole('button', { name: 'Return to 2D' }).click();
   await expect(engineering.getByTestId('piping-3d-viewer')).toHaveCount(0);

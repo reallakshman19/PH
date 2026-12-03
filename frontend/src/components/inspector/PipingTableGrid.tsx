@@ -250,7 +250,7 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
                 data-testid="apply-to-sheet-btn"
                 onClick={onApplyToSheet}
                 className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800"
-                title="Sync table changes back to 2D drawing sheet"
+                title="Apply table edits to Canvas/MTO geometry only"
               >
                 <Save className="w-3 h-3" />
                 <span>Apply ({dirtyCount})</span>
@@ -260,7 +260,7 @@ export const PipingTableGrid: React.FC<PipingTableGridProps> = ({
                 data-testid="reset-from-sheet-btn"
                 onClick={onResetFromSheet}
                 className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-slate-500 hover:text-slate-700"
-                title="Discard manual table changes and reset from drawing sheet"
+                title="Discard uncommitted table edits and reload the geometry"
               >
                 <RotateCcw className="w-3 h-3" />
               </button>

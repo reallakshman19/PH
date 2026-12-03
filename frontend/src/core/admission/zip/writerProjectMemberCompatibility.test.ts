@@ -23,6 +23,7 @@ describe('current Writer project exporter member-profile compatibility', () => {
     expect(evidence.optionalRoleStatus).toEqual([
       { role: 'original.pdf', present: false },
       { role: 'writer-document-meta.json', present: true, ordinal: 1 },
+      { role: 'engineering.json', present: false },
     ]);
   });
 
