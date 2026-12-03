@@ -1,3 +1,4 @@
+import type { NtsJoin } from '@/core/pipe-join/ntsJoin';
 import type { SchematicPage } from '@/core/schematic/schematicProjectCodec';
 import type { CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import { useWriterV2Store } from '../writerV2Store';
@@ -21,6 +22,7 @@ export interface ExportCurrentWriterProjectInput {
   ocrProject?: OcrProjectPayloadV1 | null;
   cadPathEdits?: readonly CadPathEdit[];
   schematicPages?: readonly SchematicPage[];
+  ntsJoins?: readonly NtsJoin[];
   /**
    * Force main-thread (false) or worker (true) execution. Defaults to
    * `typeof Worker !== 'undefined'` — see exportCurrentWriterPdf.ts for the
@@ -82,6 +84,7 @@ export async function exportCurrentWriterProject(
     ocrProject: resolvedOcrProject,
     ...(input.cadPathEdits?.length ? { cadPathEdits: input.cadPathEdits } : {}),
     ...(input.schematicPages?.length ? { schematicPages: input.schematicPages } : {}),
+    ...(input.ntsJoins?.length ? { ntsJoins: input.ntsJoins } : {}),
   };
 
   const shouldUseWorker = input.useWorker ?? typeof Worker !== 'undefined';

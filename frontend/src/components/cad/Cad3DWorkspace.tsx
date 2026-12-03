@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { harvestLoopsFromAnnotations } from '@/core/cad-modeling/annotationLoops';
@@ -16,6 +16,9 @@ import { Cad3DInspectorSection } from '../inspector/Cad3DInspectorSection';
 import { Piping3DViewer } from '../inspector/Piping3DViewer';
 import { CanvasProjectBackup } from './CanvasProjectBackup';
 import { CadShapePreview } from './CadShapePreview';
+import { NtsJoinPanel } from './NtsJoinPanel';
+import { useNtsJoinStore } from '@/core/pipe-join/ntsJoinStore';
+import type { JoinCandidate } from '@/core/pipe-join/ntsJoin';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
 
 export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSourcePath}:{
@@ -35,6 +38,18 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
   }, [source, validSource]);
   const currentSource = validSource && sourceIds === null && source.scene.pageNumber === pageNumber ? source : null;
 
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [highlight, setHighlight] = useState<{ row: JoinCandidate; annotations: unknown; source: Uint8Array | null; sourceIds: string[] | null } | null>(null);
+  const joinState = useNtsJoinStore();
+  const bytes = useSessionStore(state => state.workingBytes ?? state.originalBytes);
+  const generation = useSessionStore(getDocumentSessionGeneration);
+  const setPipingRenderMode = useCadModelingStore(s => s.setPipingRenderMode);
+  const scopedJoins = useMemo(() => {
+    if (joinState.generation !== generation || joinState.source !== bytes) return [];
+    const ids = sourceIds && new Set(sourceIds);
+    return joinState.joins.filter(j => j.pageNumber === pageNumber
+      && (!ids || (ids.has(j.a.annotationId) && ids.has(j.b.annotationId))));
+  }, [joinState, generation, bytes, sourceIds, pageNumber]);
   const annotations = useAnnotationStore((state) => state.annotations);
   const hideResolved = useReviewStore((state) => state.hideResolved);
   const {
@@ -146,6 +161,12 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
         {sourceIds && (
           <button type="button" onClick={resetSource} className={viewButton}>Show all geometry</button>
         )}
+        {view === 'piping' && <button type="button" aria-expanded={joinOpen} className={viewButton+' border'}
+          onClick={() => {
+            setHighlight(null);
+            setJoinOpen(!joinOpen);
+            if (!joinOpen) setPipingRenderMode('wireframe');
+          }}>Auto Join</button>}
         {view === 'piping' && !sourceIds && (
           <div className="ml-auto flex items-center gap-1 rounded-md bg-slate-100 p-0.5 text-[11px] dark:bg-slate-800" role="group" aria-label="3D piping page scope">
             <button
@@ -170,9 +191,17 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
         )}
       </div>
       {view === 'piping' ? (
+        <>
+        {joinOpen && <NtsJoinPanel joins={scopedJoins} canUndo={joinState.generation===generation && joinState.source===bytes && !!joinState.previous}
+          stale={joinState.generation===generation && joinState.source!==bytes && joinState.joins.length>0}
+          onOpenSaveProject={onOpenSaveProject}
+          onHighlight={row => setHighlight(row ? {row, annotations, source:bytes, sourceIds} : null)} />}
         <div className="min-h-0 flex-1 p-2 sm:p-3">
           <Piping3DViewer
             model={pipingModel}
+            ntsJoins={scopedJoins}
+            ntsHighlight={joinOpen && highlight?.row.pageNumber === pageNumber && highlight.annotations === annotations
+              && highlight.source === bytes && highlight.sourceIds === sourceIds ? highlight.row : undefined}
             isMainCanvas
             className="h-full"
             selectedNode={selectedNodeNumber}
@@ -184,6 +213,7 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
             }}
           />
         </div>
+        </>
       ) : view === 'shapes' ? (
         <>
           <CanvasProjectBackup onOpenSaveProject={onOpenSaveProject} />

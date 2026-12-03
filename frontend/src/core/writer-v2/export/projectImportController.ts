@@ -1,3 +1,4 @@
+import { restoreNtsJoins, useNtsJoinStore } from '@/core/pipe-join/ntsJoinStore';
 import { restoreSchematicProject, useSchematicProject } from '@/core/schematic/schematicProjectStore';
 import { restoreCadProjectEdits, useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -437,6 +438,7 @@ export async function commitStagedWriterProjectImport(
   const sourceOwner = captureDocumentMutationOwner();
   const cadSnapshot = useCadProjectEdits.getState();
   const schematicSnapshot = useSchematicProject.getState();
+  const ntsJoinSnapshot = useNtsJoinStore.getState();
   let ocrRestore: PreparedOcrProjectRestore | null = null;
   let legacyPublicationStarted = false;
 
@@ -451,7 +453,8 @@ export async function commitStagedWriterProjectImport(
       useAnnotationStore.getState().annotations !== annotationSnapshot ||
       useCalloutStore.getState().elements !== legacySnapshot ||
       useCadProjectEdits.getState().edits !== cadSnapshot.edits ||
-      useSchematicProject.getState().pages !== schematicSnapshot.pages
+      useSchematicProject.getState().pages !== schematicSnapshot.pages ||
+      useNtsJoinStore.getState().joins !== ntsJoinSnapshot.joins
     ) {
       throw new Error('Writer project import source session changed.');
     }
@@ -531,6 +534,7 @@ export async function commitStagedWriterProjectImport(
         hooks?.afterSessionMutation?.();
         restoreCadProjectEdits(project.manifest.cadProject);
         restoreSchematicProject(project.manifest.schematicProject);
+        restoreNtsJoins(project.manifest.ntsJoinProject);
       };
     };
 
@@ -613,6 +617,7 @@ export async function commitStagedWriterProjectImport(
         useCalloutStore.setState({ elements: legacySnapshot });
         useCadProjectEdits.setState(cadSnapshot);
         useSchematicProject.setState(schematicSnapshot);
+        useNtsJoinStore.setState(ntsJoinSnapshot);
       }
     }
     throw error;
@@ -837,6 +842,9 @@ async function reconcileImportedProject(
 
   if (manifest.cadProject && (mode !== 'pdfOverlay' || manifest.cadProject.edits.some(edit => edit.pageNumber > pageCount))) {
     throw new Error('CAD project contains an out-of-range or unsupported page reference.');
+  }
+  if (manifest.ntsJoinProject && (mode !== 'pdfOverlay' || manifest.ntsJoinProject.joins.some(join => join.pageNumber > pageCount))) {
+    throw new Error('NTS join references a page outside the source PDF.');
   }
   if (manifest.schematicProject && (mode !== 'pdfOverlay' || manifest.schematicProject.pages.some(page => page.pageNumber > pageCount))) {
     throw new Error('Schematic project contains an out-of-range or unsupported page reference.');

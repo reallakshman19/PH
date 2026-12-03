@@ -1,5 +1,7 @@
 import { parseSchematicProject, type SchematicPage, type SchematicProjectV1 } from '@/core/schematic/schematicProjectCodec';
 import { parseCadProject, type CadPathEdit, type CadProjectV1 } from '@/core/cad-geometry/cadProjectCodec';
+import { parseNtsJoinProject, type NtsJoinProjectV1 } from '@/core/pipe-join/ntsJoinProject';
+import type { NtsJoin } from '@/core/pipe-join/ntsJoin';
 import JSZip from 'jszip';
 import type {
   WriterDocumentMetaV2,
@@ -27,6 +29,7 @@ export interface PdfHubWriterProjectManifestV1 {
   /** Sparse source-bound CAD state for standalone projects; never a PDF annotation. */
   cadProject?: CadProjectV1;
   schematicProject?: SchematicProjectV1;
+  ntsJoinProject?: NtsJoinProjectV1;
   source?: {
     kind: WriterDocumentMode;
     hasOriginalPdf: boolean;
@@ -78,6 +81,7 @@ export interface ExportPdfHubProjectInput {
   ocrProject?: OcrProjectPayloadV1 | null;
   cadPathEdits?: readonly CadPathEdit[];
   schematicPages?: readonly SchematicPage[];
+  ntsJoins?: readonly NtsJoin[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -156,6 +160,16 @@ export async function exportPdfHubWriterProject(
     );
   }
 
+  let ntsJoinProject: NtsJoinProjectV1 | undefined;
+  if (input.ntsJoins?.length) {
+    if (documentMode !== 'pdfOverlay' || !originalPdfSha256 || input.originalPdfPlacement === 'host-pdf-prefix') {
+      throw new Error('NTS joins require a standalone PDF-backed project.');
+    }
+    ntsJoinProject = parseNtsJoinProject({
+      version: 1, sourcePdfSha256: originalPdfSha256, basis: 'pdf-sheet-only', joins: input.ntsJoins,
+    }, originalPdfSha256);
+  }
+
   const files: PdfHubWriterProjectManifestV1['files'] = {
     writerElements: 'writer-elements.json',
     writerAssets: 'writer-assets.json',
@@ -183,6 +197,7 @@ export async function exportPdfHubWriterProject(
     documentMode,
     ...(cadProject ? { cadProject } : {}),
     ...(schematicProject ? { schematicProject } : {}),
+    ...(ntsJoinProject ? { ntsJoinProject } : {}),
     source: {
       kind: documentMode,
       hasOriginalPdf,
@@ -207,7 +222,7 @@ export async function exportPdfHubWriterProject(
     await writeOcrProjectPayloadToZip(zip, input.ocrProject);
   }
 
-  zip.file('manifest.json', JSON.stringify(manifest, null, cadProject || schematicProject ? 0 : 2));
+  zip.file('manifest.json', JSON.stringify(manifest, null, cadProject || schematicProject || ntsJoinProject ? 0 : 2));
 
   if (hasOriginalPdf && input.originalPdfBytes && input.originalPdfPlacement !== 'host-pdf-prefix') {
     zip.file(ORIGINAL_PDF_MEMBER, input.originalPdfBytes);
@@ -322,6 +337,13 @@ export async function importPdfHubWriterProjectFromReader(
       throw new Error('Schematic review requires a standalone PDF-backed project.');
     }
     manifest.schematicProject = parseSchematicProject(manifest.schematicProject, manifest.source?.originalPdfSha256);
+  }
+
+  if (manifest.ntsJoinProject !== undefined) {
+    if (!originalPdfBytes.byteLength || manifest.source?.originalPdfStorage || manifest.documentMode === 'blankDocument') {
+      throw new Error('NTS joins require a standalone PDF-backed project.');
+    }
+    manifest.ntsJoinProject = parseNtsJoinProject(manifest.ntsJoinProject, manifest.source?.originalPdfSha256);
   }
 
   const documentMeta = manifest.files.writerDocumentMeta

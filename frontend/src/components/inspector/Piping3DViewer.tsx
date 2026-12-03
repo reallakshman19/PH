@@ -25,6 +25,8 @@ import { WebGl3DRenderer } from '@/core/cad-3d/webgl3dRenderer';
 import { WebGlDisposalManager } from '@/core/cad-3d/webglDisposal';
 import { embedU3DMeshInPdf } from '@/core/cad-3d/pdf3dAnnotation';
 
+import { joinKey, type JoinEndpoint, type NtsJoin } from '@/core/pipe-join/ntsJoin';
+
 export interface Piping3DViewerProps {
   model: FullXmlBuilderModel;
   selectedNode?: number | null;
@@ -34,6 +36,8 @@ export interface Piping3DViewerProps {
   onReturnTo2d?: () => void;
   harvestedLoopCount?: number;
   onOpenExtrusionDock?: () => void;
+  ntsJoins?: readonly NtsJoin[];
+  ntsHighlight?: NtsJoin;
 }
 
 interface Point3D {
@@ -62,6 +66,8 @@ export const Piping3DViewer: React.FC<Piping3DViewerProps> = ({
   onReturnTo2d,
   harvestedLoopCount = 0,
   onOpenExtrusionDock,
+  ntsJoins,
+  ntsHighlight,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportHostRef = useRef<HTMLDivElement>(null);
@@ -243,6 +249,28 @@ export const Piping3DViewer: React.FC<Piping3DViewerProps> = ({
       };
     });
   }, [coordinateRows, project3D, viewWidth, viewHeight]);
+
+  const ntsOverlay = useMemo(() => {
+    if (!ntsJoins?.length && !ntsHighlight) return [];
+    const key = (page: number, id: string, vertex: number) => JSON.stringify([page, id, vertex]);
+    const byEndpoint = new Map<string, ProjectedPoint | null>();
+    for (const p of projectedNodes) {
+      if (p.node.segmentIndex === undefined) continue;
+      const id = key(p.node.pageNumber, p.node.annotationId, p.node.segmentIndex);
+      byEndpoint.set(id, byEndpoint.has(id) ? null : p);
+    }
+    const locate = (page: number, end: JoinEndpoint) => {
+      const row = byEndpoint.get(key(page, end.annotationId, end.vertex));
+      const pdf = row?.node.pdfPoint;
+      // The model rounds its display coordinates. Match the source by identity and
+      // this exact projection, but use unrounded sheet coordinates to admit joins.
+      return pdf && pdf.x === Math.round(end.x * 10) / 10 && pdf.y === Math.round(end.y * 10) / 10 ? row : null;
+    };
+    return [...(ntsJoins ?? []), ...(ntsHighlight ? [ntsHighlight] : [])].flatMap(join => {
+      const a = locate(join.pageNumber, join.a), b = locate(join.pageNumber, join.b);
+      return a && b ? [{ a, b, key: joinKey(join), active: join === ntsHighlight }] : [];
+    });
+  }, [projectedNodes, ntsJoins, ntsHighlight]);
 
   // Map nodeNumber -> ProjectedPoint
   const nodeMap = useMemo(() => {
@@ -780,6 +808,16 @@ export const Piping3DViewer: React.FC<Piping3DViewerProps> = ({
                 </g>
               );
             })}
+
+            {ntsOverlay.map(({ a, b, key, active }) => (
+              <g key={`${key}:${active}`} data-testid={active ? 'nts-join-highlight' : 'nts-join-overlay'}
+                className="pointer-events-none" aria-label={active ? 'NTS preview' : 'NTS review join'}>
+                <line x1={a.screenX} y1={a.screenY} x2={b.screenX} y2={b.screenY}
+                  stroke={active ? '#fbbf24' : '#c084fc'} strokeWidth={active ? 4 : 3} strokeDasharray="4 3" />
+                <circle cx={a.screenX} cy={a.screenY} r={active ? 8 : 5} fill="none" stroke={active ? '#fbbf24' : '#c084fc'} />
+                <circle cx={b.screenX} cy={b.screenY} r={active ? 8 : 5} fill="none" stroke={active ? '#fbbf24' : '#c084fc'} />
+              </g>
+            ))}
 
             {/* 3D Nodes and Restraint / Valve Glyphs */}
             {projectedNodes.map((p) => {
