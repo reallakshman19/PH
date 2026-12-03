@@ -1,3 +1,4 @@
+import { parseSchematicProject, type SchematicPage, type SchematicProjectV1 } from '@/core/schematic/schematicProjectCodec';
 import { parseCadProject, type CadPathEdit, type CadProjectV1 } from '@/core/cad-geometry/cadProjectCodec';
 import JSZip from 'jszip';
 import type {
@@ -25,6 +26,7 @@ export interface PdfHubWriterProjectManifestV1 {
   documentMode?: WriterDocumentMode;
   /** Sparse source-bound CAD state for standalone projects; never a PDF annotation. */
   cadProject?: CadProjectV1;
+  schematicProject?: SchematicProjectV1;
   source?: {
     kind: WriterDocumentMode;
     hasOriginalPdf: boolean;
@@ -75,6 +77,7 @@ export interface ExportPdfHubProjectInput {
   assets?: WriterAssetRecordV2[];
   ocrProject?: OcrProjectPayloadV1 | null;
   cadPathEdits?: readonly CadPathEdit[];
+  schematicPages?: readonly SchematicPage[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -143,6 +146,16 @@ export async function exportPdfHubWriterProject(
     );
   }
 
+  let schematicProject: SchematicProjectV1 | undefined;
+  if (input.schematicPages?.length) {
+    if (documentMode !== 'pdfOverlay' || !originalPdfSha256 || input.originalPdfPlacement === 'host-pdf-prefix') {
+      throw new Error('Schematic review requires a standalone PDF-backed project.');
+    }
+    schematicProject = parseSchematicProject(
+      {version:1, sourcePdfSha256:originalPdfSha256, pages:input.schematicPages}, originalPdfSha256,
+    );
+  }
+
   const files: PdfHubWriterProjectManifestV1['files'] = {
     writerElements: 'writer-elements.json',
     writerAssets: 'writer-assets.json',
@@ -169,6 +182,7 @@ export async function exportPdfHubWriterProject(
     documentFingerprint: input.documentFingerprint,
     documentMode,
     ...(cadProject ? { cadProject } : {}),
+    ...(schematicProject ? { schematicProject } : {}),
     source: {
       kind: documentMode,
       hasOriginalPdf,
@@ -193,7 +207,7 @@ export async function exportPdfHubWriterProject(
     await writeOcrProjectPayloadToZip(zip, input.ocrProject);
   }
 
-  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+  zip.file('manifest.json', JSON.stringify(manifest, null, cadProject || schematicProject ? 0 : 2));
 
   if (hasOriginalPdf && input.originalPdfBytes && input.originalPdfPlacement !== 'host-pdf-prefix') {
     zip.file(ORIGINAL_PDF_MEMBER, input.originalPdfBytes);
@@ -301,6 +315,13 @@ export async function importPdfHubWriterProjectFromReader(
       throw new Error('CAD edits require a standalone PDF-backed project.');
     }
     manifest.cadProject = parseCadProject(manifest.cadProject, manifest.source?.originalPdfSha256);
+  }
+
+  if (manifest.schematicProject !== undefined) {
+    if (!originalPdfBytes.byteLength || manifest.source?.originalPdfStorage || manifest.documentMode === 'blankDocument') {
+      throw new Error('Schematic review requires a standalone PDF-backed project.');
+    }
+    manifest.schematicProject = parseSchematicProject(manifest.schematicProject, manifest.source?.originalPdfSha256);
   }
 
   const documentMeta = manifest.files.writerDocumentMeta

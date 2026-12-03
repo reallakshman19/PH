@@ -1,3 +1,4 @@
+import type { SchematicPage } from '@/core/schematic/schematicProjectCodec';
 import type { CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import { useWriterV2Store } from '../writerV2Store';
 import { validateOcrProjectPayload, type OcrProjectPayloadV1 } from '@/core/ocr/ocrProjectCodec';
@@ -19,6 +20,7 @@ export interface ExportCurrentWriterProjectInput {
   /** Optional same-document OCR snapshot captured by the Save Project caller. */
   ocrProject?: OcrProjectPayloadV1 | null;
   cadPathEdits?: readonly CadPathEdit[];
+  schematicPages?: readonly SchematicPage[];
   /**
    * Force main-thread (false) or worker (true) execution. Defaults to
    * `typeof Worker !== 'undefined'` — see exportCurrentWriterPdf.ts for the
@@ -79,6 +81,7 @@ export async function exportCurrentWriterProject(
     assets: state.assetRecords,
     ocrProject: resolvedOcrProject,
     ...(input.cadPathEdits?.length ? { cadPathEdits: input.cadPathEdits } : {}),
+    ...(input.schematicPages?.length ? { schematicPages: input.schematicPages } : {}),
   };
 
   const shouldUseWorker = input.useWorker ?? typeof Worker !== 'undefined';

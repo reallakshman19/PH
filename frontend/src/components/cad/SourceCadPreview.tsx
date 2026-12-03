@@ -4,7 +4,21 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 
-type Display = 'source' | 'overlay' | 'paths';
+import { useSchematicDraft } from './useSchematicDraft';
+import { SchematicDraftControls } from './SchematicDraftControls';
+import { drawSchematicOverlay } from './schematicOverlay';
+
+import { usePlanCalibration } from './usePlanCalibration';
+import { PlanCalibrationControls } from './PlanCalibrationControls';
+import { drawPlanCalibration } from './planCalibrationOverlay';
+import { useStraightCenterline } from './useStraightCenterline';
+import { StraightCenterlineControls } from './StraightCenterlineControls';
+import { drawStraightCenterline } from './straightCenterlineOverlay';
+import { useElbowReview } from './useElbowReview';
+import { ElbowReviewControls } from './ElbowReviewControls';
+import { drawElbowReview } from './elbowReviewOverlay';
+
+type Display = 'source' | 'overlay' | 'paths' | 'schematic' | 'plan';
 type EditUndo = { id: string; previous?: CadPathEdit };
 
 function buildPath(shape: SourceScenePath, dx: number, dy: number) {
@@ -37,6 +51,13 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const { region } = scene;
+  const schematic = useSchematicDraft(preview);
+  const plan = usePlanCalibration(region);
+  const {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst} = plan;
+  const centerline = useStraightCenterline(scene.paths,plan.fit,planBox);
+  const centerlineAttempt = centerline.attempt;
+  const elbow = useElbowReview(scene.paths,plan.fit,planBox);
+  const elbowDraft = elbow.draft;
   const fit = Math.max(.01, Math.min(bounds.width / region.width, bounds.height / region.height));
   const scale = fit * zoom;
   const raster = useMemo(() => {
@@ -81,12 +102,18 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
     ctx.save();
     ctx.beginPath(); ctx.rect(region.x, region.y, region.width, region.height); ctx.clip();
     if (display !== 'paths') {
-      ctx.globalAlpha = display === 'overlay' ? 0.38 : 1;
+      ctx.globalAlpha = display === 'overlay' ? 0.38 : (display === 'schematic' || display === 'plan') ? 0.65 : 1;
       if (raster.width && raster.height) ctx.drawImage(raster, 0, 0, scene.width, scene.height);
       ctx.globalAlpha = 1;
     }
     frame.current = [];
-    if (display !== 'source') for (const shape of shown) {
+    if (display === 'schematic') drawSchematicOverlay(ctx, schematic.graph, scale, schematic.trace);
+    if (display === 'plan') {
+      drawPlanCalibration(ctx, {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst}, scale);
+      drawStraightCenterline(ctx,centerlineAttempt,scale);
+      drawElbowReview(ctx,elbowDraft,scale);
+    }
+    if (display === 'paths' || display === 'overlay') for (const shape of shown) {
       const edit = latestById.get(shape.id);
       if (edit?.hidden) continue;
       const dx = edit?.x ?? 0, dy = edit?.y ?? 0;
@@ -109,7 +136,7 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
       }
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, display, raster, scene.width, scene.height, shown, latestById, selected]);
+  }, [bounds, scale, visible, region, display, raster, scene.width, scene.height, shown, latestById, selected, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
   function clearSelection() {
     selectionToken.current++;
     setSelected(null);
@@ -168,19 +195,27 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
         {!!preview.withheldEdits && <div role="status">{preview.withheldEdits} saved CAD edits did not match a source path and were not applied.</div>}
         {editError && <div role="alert">{editError}</div>}
         <div className="flex flex-wrap items-center gap-2">
-          {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only']] as const).map(([key,label]) =>
-            <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { setDisplay(key); if (key==='source') clearSelection(); }}>{label}</button>)}
+          {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).map(([key,label]) =>
+            <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { setDisplay(key); if (key==='source' || key==='schematic' || key==='plan') clearSelection(); if (key!=='schematic') schematic.cancel(); if (key!=='plan') plan.cancel(); }}>{label}</button>)}
           <label>Zoom <select aria-label="CAD preview zoom" value={zoom} onChange={e => setZoom(Number(e.target.value))}>
             <option value={1}>Fit</option><option value={2}>2×</option><option value={4}>4×</option>
           </select></label>
-          {!!scene.layers.length && <select aria-label="CAD preview layer" value={layer} onChange={e => { setLayer(e.target.value); clearSelection(); setDisplay('overlay'); }}>
+          {display !== 'schematic' && display !== 'plan' && !!scene.layers.length && <select aria-label="CAD preview layer" value={layer} onChange={e => { setLayer(e.target.value); clearSelection(); setDisplay('overlay'); }}>
             <option value="">All layers</option>{scene.layers.map(name => <option key={name}>{name}</option>)}
           </select>}
+          {display !== 'schematic' && display !== 'plan' && <>
           <button type="button" disabled={!selected} className="disabled:opacity-40" onClick={() => editSelected(4,0)}>Nudge right</button>
           <button type="button" disabled={!selected} className="disabled:opacity-40" onClick={() => editSelected(0,0,true)}>Hide path</button>
           <button type="button" disabled={!undo.length} className="disabled:opacity-40" onClick={undoEdit}>Undo preview edit</button>
           {selected && <span data-testid="source-cad-selected">Selected: {selected}</span>}
+          </>}
         </div>
+        {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
+        {display === 'plan' && <>
+          <PlanCalibrationControls plan={{...plan,start:next=>{centerline.cancel();elbow.clear();plan.start(next);}}} />
+          <StraightCenterlineControls centerline={centerline} enabled={Boolean(plan.fit&&planBox)} onBegin={()=>{plan.cancel();elbow.clear();centerline.begin();}} />
+          <ElbowReviewControls review={elbow} enabled={Boolean(plan.fit&&planBox)} onBegin={()=>{plan.cancel();if(centerline.picking)centerline.cancel();elbow.begin();}} />
+        </>}
       </div>
       <div ref={host} className="min-h-0 flex-1 overflow-auto bg-white [scrollbar-gutter:stable]" onScroll={e => setOffset({ x: e.currentTarget.scrollLeft, y: e.currentTarget.scrollTop })}>
         <div style={{ position: 'relative', width: Math.max(bounds.width,region.width*scale), height: Math.max(bounds.height,region.height*scale) }}>
@@ -190,6 +225,8 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
               if (display==='source') return;
               const rect = e.currentTarget.getBoundingClientRect();
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
+              if (display === 'schematic') { schematic.click({ x, y }); return; }
+              if (display === 'plan') { if (elbow.picking) elbow.click({x,y},scale); else if (centerline.picking) centerline.click({x,y},scale); else plan.click({x,y}); return; }
               const ctx = e.currentTarget.getContext('2d');
               if (!ctx) return;
               ctx.save(); ctx.resetTransform(); ctx.setLineDash([]);
