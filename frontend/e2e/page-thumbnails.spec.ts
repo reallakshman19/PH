@@ -493,6 +493,48 @@ test('thumbnail block drop after the last page keeps noncontiguous pages in docu
   await expect(pageCounter(page, 5)).toHaveValue('4');
 });
 
+test('viewer navigation preserves the thumbnail selection and saved block order', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  const source = await coloredPdf([red, green, blue, magenta, yellow]);
+  await openBytes(page, source, 'five-pages.pdf');
+  await expectThumbnail(page, 1, red);
+  await page.getByTitle('Compact density (85px)', { exact: true }).click();
+  await thumbnail(page, 3).click();
+  await thumbnail(page, 1).click({ modifiers: ['Control'] });
+  const current = pageCounter(page, 5);
+  await current.fill('4');
+  await current.press('Enter');
+  await expect(current).toHaveValue('4');
+  await expect(thumbnail(page, 1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(thumbnail(page, 3)).toHaveAttribute('aria-pressed', 'true');
+  await expect(thumbnail(page, 4)).toHaveAttribute('aria-current', 'page');
+  await expect(thumbnail(page, 4)).toHaveAttribute('aria-pressed', 'false');
+
+  await hoverDropEdge(page, 1, 5, 'after');
+  await page.mouse.up();
+  const expectedColors = [green, magenta, yellow, red, blue];
+  for (const [index, color] of expectedColors.entries()) {
+    await expectThumbnail(page, index + 1, color);
+  }
+  const output = await saveEditableCopy(page);
+  const { PDFDocument } = await import('pdf-lib');
+  const originalPages = (await PDFDocument.load(source)).getPages().map(item => String(item.ref));
+  const savedPages = (await PDFDocument.load(output)).getPages().map(item => String(item.ref));
+  expect(savedPages).toEqual([1, 3, 4, 0, 2].map(index => originalPages[index]));
+
+  const fresh = await browser.newContext({ viewport: { width: 1440, height: 1200 } });
+  try {
+    const reopened = await fresh.newPage();
+    await openBytes(reopened, output, 'reopened-reorder.pdf');
+    await reopened.getByTitle('Compact density (85px)', { exact: true }).click();
+    for (const [index, color] of expectedColors.entries()) {
+      await expectThumbnail(reopened, index + 1, color);
+    }
+  } finally {
+    await fresh.close();
+  }
+});
+
 test('thumbnail no-op, selected anchor and cancelled drops leave history unchanged', async ({ page }) => {
   await openPdf(page);
   await page.getByRole('tab', { name: 'Organize', exact: true }).click();
