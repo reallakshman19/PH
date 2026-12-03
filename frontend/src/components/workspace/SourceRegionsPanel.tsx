@@ -11,6 +11,8 @@ import { guidedNtsIssue } from '@/core/engineering-workspace/guidedPipePreview';
 import { GuidedNtsPreview } from './GuidedNtsPreview';
 import { GuidedPlanCalibration } from './GuidedPlanCalibration';
 import { GuidedRegionOcr, guidedOcrLabels } from './GuidedRegionOcr';
+import { applyRegionPreset, captureRegionPresetSettings } from '@/core/engineering-workspace/sourceRegionPresets';
+import { SourceRegionPresetControls } from './SourceRegionPresetControls';
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
   'paired-outlines': 'Paired outlines', 'hidden-line': 'Hidden line', drafting: 'Drafting marks' };
@@ -194,6 +196,11 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
           try { removeSourceRegion(current.owner,draft.id);setDraft(undefined);setDrawing(false);setNotice('Region removed.'); }
           catch(reason) { setError(reason instanceof Error ? reason.message : 'Region could not be removed.'); }
         }}>Remove region</button>
+        <details className="w-full">
+          <summary>Region presets</summary>
+          <SourceRegionPresetControls disabled={previewing} settings={captureRegionPresetSettings(draft)}
+            onApply={preset=>{setDraft(value=>value?applyRegionPreset(value,preset):value);setNotice('');setError('');}} />
+        </details>
       </div>}
       {drawing && <p className="mb-2 text-xs" role="status">Drag a box on the source page. Press Escape to stop drawing.</p>}
       <div className="relative mx-auto w-full max-w-4xl bg-white shadow" data-testid="source-region-page"
