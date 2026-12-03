@@ -16,6 +16,7 @@ import {
   PdfRendererAdapter,
   type PdfDocumentLease,
 } from '@/adapters/pdf-renderer/PdfRendererAdapter';
+import { ExistingTextRegionReflowPanel } from './ExistingTextRegionReflowPanel';
 import { Button } from '@/components/ui/Button';
 import {
   commandBus,
@@ -946,6 +947,11 @@ export const ExistingTextInspectorTab: React.FC = () => {
             </div>
           </div>
         </StatusCard>
+      )}
+
+      {selectedSpan && workingBytes && (
+        <ExistingTextRegionReflowPanel key={selectedSpan.id} span={selectedSpan} pageSpans={inspection.spans}
+          pdfBytes={workingBytes} draft={replacementText} disabled={replacing} />
       )}
 
       {selectedSpan && (

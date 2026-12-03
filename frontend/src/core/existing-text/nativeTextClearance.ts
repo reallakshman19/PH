@@ -44,6 +44,7 @@ interface Graphics {
   renderingMode: number;
   unknownState: boolean;
   solidFill: boolean;
+  whiteFill: boolean;
 }
 
 type Point = readonly [number, number];
@@ -215,10 +216,12 @@ function readPaint(
   targetIndex: number,
   resources?: NativeTextPaintResources,
   verifiedTextInk?: ReadonlyMap<number, PageRect | null>,
+  regionSources?: ReadonlySet<number>,
 ) {
   let graphics: Graphics = { matrix: [1, 0, 0, 1, 0, 0], clips: [], bounds: pageBox,
-    width: 1, cap: 0, miter: 10, renderingMode: 0, unknownState: false, solidFill: true };
+    width: 1, cap: 0, miter: 10, renderingMode: 0, unknownState: false, solidFill: true, whiteFill: false };
   let atTarget: Graphics | undefined;
+  const sourceStates = new Map<number, Graphics>();
   const stack: Graphics[] = [];
   const paint: Paint[] = [];
   let path = emptyPath();
@@ -244,6 +247,7 @@ function readPaint(
       ? operands.map((value) => value.value) : null;
 
     if (index === targetIndex) atTarget = graphics;
+    if (regionSources?.has(index)) sourceStates.set(index, graphics);
     if (operator === 'n' || fillOperators.has(operator) || strokeOperators.has(operator)) {
       if (path.bounds && !Object.values(path.bounds).every(Number.isFinite)) return null;
       if (operator !== 'n' && path.bounds) {
@@ -374,13 +378,16 @@ function readPaint(
       case 'g':
       case 'rg':
       case 'k':
-        graphics = { ...graphics, solidFill: true };
+        graphics = { ...graphics, solidFill: true,
+          whiteFill: operator === 'g' ? numbers?.length === 1 && numbers[0] === 1
+            : operator === 'rg' ? numbers?.length === 3 && numbers.every(n => n === 1)
+            : numbers?.length === 4 && numbers.every(n => n === 0) };
         break;
       case 'cs':
       case 'CS':
       case 'sc':
       case 'scn':
-        graphics = { ...graphics, solidFill: false };
+        graphics = { ...graphics, solidFill: false, whiteFill: false };
         break;
       case 'BT':
         pendingTextClip = false;
@@ -406,7 +413,7 @@ function readPaint(
               (value.kind === 'literal-string' || value.kind === 'hex-string') &&
               value.bytes.every((byte) => byte === 0x20)) &&
             resources?.hasVerifiedBlankWinAnsiSpace?.(show.provenance.fontResourceName)) break;
-        if (index !== targetIndex && ![3, 7].includes(graphics.renderingMode)) {
+        if (index !== targetIndex && !regionSources?.has(index) && ![3, 7].includes(graphics.renderingMode)) {
           const verified = !graphics.unknownState && graphics.renderingMode === 0 &&
             show?.placement?.renderingMode === 0 ? verifiedTextInk?.get(index) : undefined;
           if (verified === null) break;
@@ -422,7 +429,7 @@ function readPaint(
     }
   }
   if (!atTarget || stack.length !== 0 || pendingClip) return null;
-  return { atTarget, paint };
+  return { atTarget, paint, sourceStates };
 }
 
 export function proveNativeTextClearance(input: {
@@ -551,5 +558,49 @@ export function existingTextMoveBoundaryIssue(input: {
     if (fits(source) && !fits(destination)) {
       return 'Moving this text would cross its PDF clip boundary.';
     }
+  }
+}
+
+
+/** A regional replacement may paint only here. Source glyphs are excised,
+ * so no opaque patch is used to hide content or annotations. */
+export function existingTextReflowRegionIssue(input: {
+  content: ExistingTextContentStreamReadResult;
+  sources: readonly IndependentTextShow[];
+  region: PageRect;
+  pageBox: PageRect;
+  fontBoxes: ReadonlyMap<string, FontBox>;
+  annotations: readonly PageRect[];
+  resources: NativeTextPaintResources;
+}): string | undefined {
+  const { content, sources, region, pageBox, fontBoxes, resources, annotations } = input;
+  const intersects = (a: PageRect, b: PageRect) => validRect(intersection(a, b));
+  if (!validRect(region) || !validRect(pageBox) || !contains(pageBox, region)) return 'The reflow box crosses the page boundary.';
+  if (annotations.some(rect => intersects(rect, region))) return 'The reflow box would touch a PDF annotation.';
+  const program = getExistingTextPageProgram(content);
+  if (!program || sources.length < 1) return 'The page paint order could not be verified.';
+  const targets = new Set(sources.map(s => s.placement.operationIndex));
+  if (targets.size !== sources.length) return 'The same PDF text show is selected more than once.';
+  const shows = new Map(program.shows.flatMap(s => s.placement ? [[s.placement.operationIndex, s] as const] : []));
+  const first = Math.min(...targets);
+  const geometry = readPaint(program.operations, shows, fontBoxes, pageBox, first, resources, undefined, targets);
+  if (!geometry) return 'The page paint order or graphics state could not be verified.';
+  for (const source of sources) {
+    const g = geometry.sourceStates.get(source.placement.operationIndex);
+    if (!g || g.unknownState || g.renderingMode !== 0 || g.clips.some(clip => !clip.rectangles)) {
+      return 'The selected text has clipping or a graphics state that cannot be verified.';
+    }
+    const ink = fontInk(source.renderMatrix, fontBoxes.get(source.provenance.fontResourceName), source.placement.glyphOriginsPt);
+    if (!ink) return 'The original text has no verified glyph bounds.';
+    // Using the clipped bound can only overestimate the source ink. A margin
+    // protects antialiased pixels at the edges of the selected region.
+    const visible = intersection(inflate(ink, INK_MARGIN_PT, INK_MARGIN_PT), g.bounds);
+    if (!validRect(visible) || !contains(region, visible)) return 'The reflow box does not fully enclose the original text. Enlarge it.';
+  }
+  for (const mark of geometry.paint) {
+    if (!intersects(mark.bounds, region)) continue;
+    if (mark.background?.whiteFill && mark.operatorIndex < first && !mark.unknown && contains(mark.bounds, region)
+      && mark.background.clips.every(clip => (clipRightEdge(clip, region) ?? -Infinity) >= region.right)) continue;
+    return `${mark.kind} intersects the reflow box. Choose a smaller clear region.`;
   }
 }

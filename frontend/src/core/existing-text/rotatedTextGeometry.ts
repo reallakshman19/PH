@@ -174,14 +174,14 @@ export function isCardinalRotatedTextMatrix(matrix: unknown): boolean {
  */
 export function isRotatedNativePrefixIntent(
   span: { transform?: unknown; text?: unknown; editability?: unknown; reasons?: unknown; direction?: unknown },
-  intent: { replacementText?: unknown; styleOverride?: unknown; sourceFragment?: unknown; sourceFragments?: unknown },
+  intent: { replacementText?: unknown; styleOverride?: unknown; sourceFragment?: unknown; sourceFragments?: unknown; regionReflow?: unknown },
 ): boolean {
   const text = span.text;
   const prefix = intent.replacementText;
   return span.editability === 'reconstructed-candidate'
     && Array.isArray(span.reasons) && span.reasons.length === 1 && span.reasons[0] === 'ROTATED_TEXT'
     && (span.direction === undefined || span.direction === 'ltr')
-    && intent.styleOverride === undefined && intent.sourceFragment === undefined && intent.sourceFragments === undefined
+    && intent.styleOverride === undefined && intent.sourceFragment === undefined && intent.sourceFragments === undefined && intent.regionReflow === undefined
     && isCardinalRotatedTextMatrix(span.transform)
     && typeof text === 'string' && typeof prefix === 'string'
     && prefix.trim().length > 0 && prefix.length < text.length && text.startsWith(prefix);

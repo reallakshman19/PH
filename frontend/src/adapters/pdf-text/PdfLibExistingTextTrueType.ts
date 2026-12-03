@@ -352,7 +352,7 @@ export function proveEmbeddedFontExpansion(
   });
 }
 
-function readPaintResources(page: PdfPage, lib: PdfLibNamespace): NativeTextPaintResources {
+export function readPaintResources(page: PdfPage, lib: PdfLibNamespace): NativeTextPaintResources {
   const name = lib.PDFName.of;
   const resources = page.node.Resources();
   const opaqueGraphicsStates = new Set<string>();
