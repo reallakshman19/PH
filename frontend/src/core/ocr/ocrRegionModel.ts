@@ -56,6 +56,7 @@ export interface CreateOcrRegionInput {
 }
 
 export interface OcrRegionResult {
+  recognitionEngineId?: string;
   region: OcrRegion;
   pageResult: OcrPageResult;
   blocks: OcrAnyBlock[];

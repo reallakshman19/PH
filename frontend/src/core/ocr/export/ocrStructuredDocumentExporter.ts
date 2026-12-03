@@ -1,3 +1,4 @@
+import { assertOcrOutput } from '../ocrOutputPolicy';
 import type { OcrCorrection } from '../ocrCorrections';
 import type { OcrRegion } from '../ocrRegionModel';
 import type {
@@ -121,6 +122,7 @@ export function exportOcrToJson(
   result: OcrDocumentResult,
   options: OcrJsonExportOptions = {},
 ): string {
+  assertOcrOutput(result);
   if (!result) return '{}';
 
   const sortOrder = options.sortReadingOrder ?? true;
@@ -233,6 +235,7 @@ export function exportOcrToPlainText(
   result: OcrDocumentResult,
   options: OcrTextExportOptions = {},
 ): string {
+  assertOcrOutput(result);
   const entries = buildPhysicalExportEntries(result);
   if (entries.length === 0) {
     return '';
