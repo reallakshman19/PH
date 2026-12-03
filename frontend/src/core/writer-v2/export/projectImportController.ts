@@ -1,3 +1,5 @@
+import { restoreSchematicProject, useSchematicProject } from '@/core/schematic/schematicProjectStore';
+import { restoreCadProjectEdits, useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import type { WriterDocumentMetaV2, WriterElementV2 } from '../types';
 import type { WriterAssetRecordV2 } from '../persistence/indexedDbWriterStore';
@@ -433,6 +435,8 @@ export async function commitStagedWriterProjectImport(
   const annotationSnapshot = useAnnotationStore.getState().annotations;
   const legacySnapshot = useCalloutStore.getState().elements;
   const sourceOwner = captureDocumentMutationOwner();
+  const cadSnapshot = useCadProjectEdits.getState();
+  const schematicSnapshot = useSchematicProject.getState();
   let ocrRestore: PreparedOcrProjectRestore | null = null;
   let legacyPublicationStarted = false;
 
@@ -445,7 +449,9 @@ export async function commitStagedWriterProjectImport(
       useWriterV2Store.getState().assetRecords !== writerSnapshot.assetRecords ||
       useWriterV2Store.getState().documentMeta !== writerSnapshot.documentMeta ||
       useAnnotationStore.getState().annotations !== annotationSnapshot ||
-      useCalloutStore.getState().elements !== legacySnapshot
+      useCalloutStore.getState().elements !== legacySnapshot ||
+      useCadProjectEdits.getState().edits !== cadSnapshot.edits ||
+      useSchematicProject.getState().pages !== schematicSnapshot.pages
     ) {
       throw new Error('Writer project import source session changed.');
     }
@@ -523,6 +529,8 @@ export async function commitStagedWriterProjectImport(
         useEditorStore.getState().setActiveMode('write');
         ocrRestore?.apply();
         hooks?.afterSessionMutation?.();
+        restoreCadProjectEdits(project.manifest.cadProject);
+        restoreSchematicProject(project.manifest.schematicProject);
       };
     };
 
@@ -603,6 +611,8 @@ export async function commitStagedWriterProjectImport(
         useEditorStore.setState(editorSnapshot, true);
         useAnnotationStore.getState().setAnnotations(annotationSnapshot);
         useCalloutStore.setState({ elements: legacySnapshot });
+        useCadProjectEdits.setState(cadSnapshot);
+        useSchematicProject.setState(schematicSnapshot);
       }
     }
     throw error;
@@ -825,6 +835,12 @@ async function reconcileImportedProject(
     }
   }
 
+  if (manifest.cadProject && (mode !== 'pdfOverlay' || manifest.cadProject.edits.some(edit => edit.pageNumber > pageCount))) {
+    throw new Error('CAD project contains an out-of-range or unsupported page reference.');
+  }
+  if (manifest.schematicProject && (mode !== 'pdfOverlay' || manifest.schematicProject.pages.some(page => page.pageNumber > pageCount))) {
+    throw new Error('Schematic project contains an out-of-range or unsupported page reference.');
+  }
   const availablePages = mode === 'pdfOverlay' ? pageCount : imported.documentMeta!.pageCount;
   if (imported.elements.some((element) => !Number.isInteger(element.pageIndex) || element.pageIndex < 0 || element.pageIndex >= availablePages)) {
     throw new Error('Writer project contains an out-of-range element page.');

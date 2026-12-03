@@ -1,3 +1,4 @@
+import { openSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAnnotationStore } from '@/core/annotations/store';
@@ -117,6 +118,7 @@ export const TakeoffInspectorTab: React.FC = () => {
       setRasterMinLengthPx: state.setRasterMinLengthPx,
     })),
   );
+  const [legacyCadAnnotations, setLegacyCadAnnotations] = useState(false);
   const [portMode, setPortMode] = useState<VectorPortTargetMode>('pipe');
   const [portIncludeLabels, setPortIncludeLabels] = useState(false);
   const generation = useSessionStore(getDocumentSessionGeneration);
@@ -521,7 +523,7 @@ export const TakeoffInspectorTab: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setPortMode('cad')}
+              onClick={() => { setPortMode('cad'); setLegacyCadAnnotations(false); }}
               aria-pressed={portMode === 'cad'}
               className={`px-1.5 py-0.5 rounded font-medium ${
                 portMode === 'cad'
@@ -537,10 +539,10 @@ export const TakeoffInspectorTab: React.FC = () => {
         <p className="text-[11px] text-slate-600 dark:text-slate-300">
           {portMode === 'pipe'
             ? 'Build a 3D piping preview from vector paths. Review routing and dimensions before use.'
-            : 'Import editable CAD outlines, including open paths and closed profiles. No piping model is generated.'}
+            : 'Compare source paths with the PDF. Save CAD edits in the project ZIP. No piping model is generated.'}
         </p>
         <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
-          <label className="inline-flex items-center gap-1 cursor-pointer">
+          {(portMode === 'pipe' || legacyCadAnnotations) && <label className="inline-flex items-center gap-1 cursor-pointer">
             <input
               type="checkbox"
               checked={portIncludeLabels}
@@ -548,7 +550,7 @@ export const TakeoffInspectorTab: React.FC = () => {
               className="rounded border-slate-300"
             />
             <span>Copy PDF text labels (2D only)</span>
-          </label>
+          </label>}
           {portMode === 'pipe' && <label className="inline-flex items-center gap-1 cursor-pointer">
             <input
               type="checkbox"
@@ -560,7 +562,12 @@ export const TakeoffInspectorTab: React.FC = () => {
           </label>}
         </div>
 
-        {vectorLayersDetected.length > 0 && (
+        {portMode === 'cad' && <label className="flex items-center gap-1 text-[11px]">
+          <input type="checkbox" checked={legacyCadAnnotations} onChange={e => setLegacyCadAnnotations(e.target.checked)} />
+          Import PDF annotations (legacy)
+        </label>}
+
+        {(portMode === 'pipe' || legacyCadAnnotations) && vectorLayersDetected.length > 0 && (
           <div className="flex items-center gap-1.5 text-[11px]">
             <Layers className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
             <select
@@ -595,6 +602,11 @@ export const TakeoffInspectorTab: React.FC = () => {
               void (async () => {
                 try {
                   const page = await pdfDoc.getPage(currentPage);
+                  if (portMode === 'cad' && !legacyCadAnnotations) {
+                    const scene = await openSourceCadPreview(pdfDoc, page, owner);
+                    if (scene) setVectorRoiStatus('CAD preview ready. No annotations were added.');
+                    return;
+                  }
                   const activePageId = pageGraph?.pages[currentPage - 1]?.pageId;
                   const res = await portPdfPageVectorsToAnnotations(page, {
                     mode: portMode,
@@ -638,7 +650,7 @@ export const TakeoffInspectorTab: React.FC = () => {
               })();
             }}
             className="flex items-center justify-center gap-1 text-[11px] py-1"
-            title="Extract editable vector lines, polylines, and tags from this PDF page"
+            title={portMode === 'cad' && !legacyCadAnnotations ? 'Preview source CAD paths without modifying the PDF' : 'Extract editable vector lines, polylines, and tags from this PDF page'}
           >
             <ScanLine className="w-3 h-3" />
             <span>{portBusy ? 'Porting...' : 'Port Page'}</span>
@@ -655,6 +667,7 @@ export const TakeoffInspectorTab: React.FC = () => {
               } else {
                 startVectorRoiCapture({
                   mode: portMode,
+                  legacyCadAnnotations,
                   includeTextLabels: portIncludeLabels,
                   attachBranchLabels: autoBranchTags,
                   ...(portSelectedLayer ? { selectedLayer: portSelectedLayer } : {}),

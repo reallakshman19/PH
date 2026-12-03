@@ -40,6 +40,7 @@ interface CanvasPresentation {
   view: CanvasView;
   open: () => void;
   close: () => void;
+  openSourceScene: () => void;
   showGeometry: (annotationIds: string[], view: CanvasView) => void;
   setView: (view: CanvasView) => void;
   resetSource: () => void;
@@ -57,6 +58,7 @@ export const useCanvasPresentation = create<CanvasPresentation>((set) => ({
       : { generation, visible: true, sourceIds: null, view: 'piping' };
   }),
   close: () => set({ visible: false }),
+  openSourceScene: () => set({ generation: getDocumentSessionGeneration(), visible: true, sourceIds: null, view: 'shapes' }),
   showGeometry: (sourceIds, view) => set({
     generation: getDocumentSessionGeneration(), visible: true, sourceIds, view,
   }),
