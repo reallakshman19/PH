@@ -44,6 +44,7 @@ interface Graphics {
   renderingMode: number;
   unknownState: boolean;
   solidFill: boolean;
+  whiteFill: boolean;
 }
 
 type Point = readonly [number, number];
@@ -214,10 +215,14 @@ function readPaint(
   pageBox: PageRect,
   targetIndex: number,
   resources?: NativeTextPaintResources,
+  verifiedTextInk?: ReadonlyMap<number, PageRect | null>,
+  regionSources?: ReadonlySet<number>,
+  preciseGlyphInk?: ReadonlyMap<number, readonly PageRect[]>,
 ) {
   let graphics: Graphics = { matrix: [1, 0, 0, 1, 0, 0], clips: [], bounds: pageBox,
-    width: 1, cap: 0, miter: 10, renderingMode: 0, unknownState: false, solidFill: true };
+    width: 1, cap: 0, miter: 10, renderingMode: 0, unknownState: false, solidFill: true, whiteFill: false };
   let atTarget: Graphics | undefined;
+  const sourceStates = new Map<number, Graphics>();
   const stack: Graphics[] = [];
   const paint: Paint[] = [];
   let path = emptyPath();
@@ -243,6 +248,7 @@ function readPaint(
       ? operands.map((value) => value.value) : null;
 
     if (index === targetIndex) atTarget = graphics;
+    if (regionSources?.has(index)) sourceStates.set(index, graphics);
     if (operator === 'n' || fillOperators.has(operator) || strokeOperators.has(operator)) {
       if (path.bounds && !Object.values(path.bounds).every(Number.isFinite)) return null;
       if (operator !== 'n' && path.bounds) {
@@ -373,13 +379,16 @@ function readPaint(
       case 'g':
       case 'rg':
       case 'k':
-        graphics = { ...graphics, solidFill: true };
+        graphics = { ...graphics, solidFill: true,
+          whiteFill: operator === 'g' ? numbers?.length === 1 && numbers[0] === 1
+            : operator === 'rg' ? numbers?.length === 3 && numbers.every(n => n === 1)
+            : numbers?.length === 4 && numbers.every(n => n === 0) };
         break;
       case 'cs':
       case 'CS':
       case 'sc':
       case 'scn':
-        graphics = { ...graphics, solidFill: false };
+        graphics = { ...graphics, solidFill: false, whiteFill: false };
         break;
       case 'BT':
         pendingTextClip = false;
@@ -405,8 +414,17 @@ function readPaint(
               (value.kind === 'literal-string' || value.kind === 'hex-string') &&
               value.bytes.every((byte) => byte === 0x20)) &&
             resources?.hasVerifiedBlankWinAnsiSpace?.(show.provenance.fontResourceName)) break;
-        if (index !== targetIndex && ![3, 7].includes(graphics.renderingMode)) {
-          mark(boundsForText(show, fontBoxes, graphics), index, 'Nearby text');
+        if (index !== targetIndex && !regionSources?.has(index) && ![3, 7].includes(graphics.renderingMode)) {
+          const glyphs = !graphics.unknownState && graphics.renderingMode === 0
+            && show?.placement?.renderingMode === 0 ? preciseGlyphInk?.get(index) : undefined;
+          if (glyphs !== undefined) {
+            for (const glyph of glyphs) mark(inflate(glyph, INK_MARGIN_PT, INK_MARGIN_PT), index, 'Nearby text');
+            break;
+          }
+          const verified = !graphics.unknownState && graphics.renderingMode === 0 &&
+            show?.placement?.renderingMode === 0 ? verifiedTextInk?.get(index) : undefined;
+          if (verified === null) break;
+          mark(verified ?? boundsForText(show, fontBoxes, graphics), index, 'Nearby text');
         }
         break;
       }
@@ -418,7 +436,7 @@ function readPaint(
     }
   }
   if (!atTarget || stack.length !== 0 || pendingClip) return null;
-  return { atTarget, paint };
+  return { atTarget, paint, sourceStates };
 }
 
 export function proveNativeTextClearance(input: {
@@ -426,6 +444,8 @@ export function proveNativeTextClearance(input: {
   target: IndependentTextShow;
   replacementOriginsPt: [number, number];
   replacementAdvancePt: number;
+  replacementFontBox?: FontBox;
+  verifiedTextInk?: ReadonlyMap<number, PageRect | null>;
   pageBox: PageRect;
   annotations: readonly PageRect[];
   fontBoxes: ReadonlyMap<string, FontBox>;
@@ -433,7 +453,7 @@ export function proveNativeTextClearance(input: {
 }): NativeTextClearance {
   const { content, target, fontBoxes, pageBox } = input;
   const originX = target.renderMatrix[4];
-  const ink = fontInk(target.renderMatrix, fontBoxes.get(target.provenance.fontResourceName), input.replacementOriginsPt);
+  const ink = fontInk(target.renderMatrix, input.replacementFontBox ?? fontBoxes.get(target.provenance.fontResourceName), input.replacementOriginsPt);
   const program = getExistingTextPageProgram(content);
   const [sx, b, c, sy] = target.renderMatrix;
   if (!ink || sx <= 0 || sy <= 0 || b !== 0 || c !== 0 ||
@@ -449,7 +469,7 @@ export function proveNativeTextClearance(input: {
     if (show.placement) shows.set(show.placement.operationIndex, show);
   }
 
-  const geometry = readPaint(program.operations, shows, fontBoxes, pageBox, target.placement.operationIndex, input.resources);
+  const geometry = readPaint(program.operations, shows, fontBoxes, pageBox, target.placement.operationIndex, input.resources, input.verifiedTextInk);
   if (!geometry || geometry.atTarget.unknownState) {
     return { status: 'unproved', reason: 'The selected PDF graphics state could not be verified for this expansion.' };
   }
@@ -546,4 +566,82 @@ export function existingTextMoveBoundaryIssue(input: {
       return 'Moving this text would cross its PDF clip boundary.';
     }
   }
+}
+
+
+/** A regional replacement may paint only here. Source glyphs are excised,
+ * so no opaque patch is used to hide content or annotations. */
+export function prepareExistingTextReflowClearance(input: {
+  content: ExistingTextContentStreamReadResult;
+  sources: readonly IndependentTextShow[];
+  region: PageRect;
+  pageBox: PageRect;
+  fontBoxes: ReadonlyMap<string, FontBox>;
+  preciseGlyphInk: ReadonlyMap<number, readonly PageRect[]>;
+  annotations: readonly PageRect[];
+  resources: NativeTextPaintResources;
+}): { issue: string } | { checkLine: (ink: PageRect) => { issue: string; blockingBottom?: number } | undefined } {
+  const { content, sources, region, pageBox, fontBoxes, resources, annotations, preciseGlyphInk } = input;
+  const intersects = (a: PageRect, b: PageRect) => validRect(intersection(a, b));
+  if (!validRect(region) || !validRect(pageBox) || !contains(pageBox, region)) {
+    return { issue: 'The reflow box crosses the page boundary.' };
+  }
+  const program = getExistingTextPageProgram(content);
+  if (!program || sources.length < 1) return { issue: 'The page paint order could not be verified.' };
+  const targets = new Set(sources.map(s => s.placement.operationIndex));
+  if (targets.size !== sources.length) return { issue: 'The same PDF text show is selected more than once.' };
+  const shows = new Map(program.shows.flatMap(s => s.placement ? [[s.placement.operationIndex, s] as const] : []));
+  const first = Math.min(...targets);
+  const geometry = readPaint(program.operations, shows, fontBoxes, pageBox, first, resources, undefined, targets, preciseGlyphInk);
+  if (!geometry) return { issue: 'The page paint order or graphics state could not be verified.' };
+  const oldInk: PageRect[] = [];
+  for (const source of sources) {
+    const index = source.placement.operationIndex;
+    const g = geometry.sourceStates.get(index);
+    if (!g || g.unknownState || g.renderingMode !== 0 || g.clips.some(clip => !clip.rectangles)) {
+      return { issue: 'The selected text has clipping or a graphics state that cannot be verified.' };
+    }
+    let ink = preciseGlyphInk.get(index);
+    if (ink === undefined) {
+      const broad = fontInk(source.renderMatrix, fontBoxes.get(source.provenance.fontResourceName), source.placement.glyphOriginsPt);
+      if (!broad) return { issue: 'The original text has no verified glyph bounds.' };
+      ink = [broad];
+    }
+    // Intersect with the outer clip bound, never assuming that the clip has
+    // removed more paint than can be proved. Blank glyphs contribute no ink.
+    for (const glyph of ink) {
+      const visible = intersection(inflate(glyph, INK_MARGIN_PT, INK_MARGIN_PT), g.bounds);
+      if (!validRect(visible)) continue;
+      if (!contains(region, visible)) return { issue: 'The reflow box does not fully enclose the original text. Enlarge it.' };
+      oldInk.push(visible);
+    }
+  }
+  if (!oldInk.length) return { issue: 'The selected original text has no visible, verified paint.' };
+  if (annotations.some(rect => oldInk.some(box => intersects(rect, box)))) {
+    return { issue: 'The selected source text touches a PDF annotation.' };
+  }
+  const marks: Paint[] = [
+    ...geometry.paint,
+    ...annotations.map(bounds => ({ bounds, operatorIndex: Infinity, kind: 'A PDF annotation' })),
+  ];
+  return {
+    checkLine(ink) {
+      const box = inflate(ink, INK_MARGIN_PT, INK_MARGIN_PT);
+      if (!validRect(box) || !contains(region, box)) {
+        return { issue: 'The proposed text cannot be drawn completely within the reflow box.' };
+      }
+      let blockingBottom = Infinity;
+      let kind: string | undefined;
+      for (const mark of marks) {
+        if (!intersects(mark.bounds, box)) continue;
+        if (mark.background?.whiteFill && mark.operatorIndex < first && !mark.unknown && contains(mark.bounds, box)
+          && mark.background.clips.every(clip => (clipRightEdge(clip, box) ?? -Infinity) >= box.right)) continue;
+        if (mark.bounds.bottom < blockingBottom) {
+          blockingBottom = mark.bounds.bottom;
+          kind = mark.kind;
+        }
+      }
+      return kind === undefined ? undefined : { issue: `${kind} touches the proposed text.`, blockingBottom };
+    },
+  };
 }

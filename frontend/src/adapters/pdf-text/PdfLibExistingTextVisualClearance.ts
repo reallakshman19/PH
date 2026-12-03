@@ -50,6 +50,8 @@ import {
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
+import { planAtomicNativeTextFragments } from './PdfLibExistingTextReplacement';
+import { planExistingTextDigitFallback } from './PdfLibExistingTextDigitFallback';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
 
 type PdfLibDocument =
@@ -72,6 +74,7 @@ interface ExistingTextPageEditAnalysis {
   clearance: ExistingTextVisualClearanceAnalysisResult;
   provenance?: ExistingTextSimpleTextOperator;
   sourceFragment?: ExistingTextFragmentRange;
+  sourceFragments?: readonly ExistingTextFragmentRange[];
 }
 
 interface ExistingTextPageEditSource {
@@ -200,7 +203,17 @@ export async function analyzeExistingTextPageEdit(
         !input.provenance && !input.intent.styleOverride) {
       const fragment = projectNativeTextFragmentEdit(content, input.span, input.intent.replacementText);
       if ('reason' in fragment) {
-        return { clearance: unproved('TARGET_PROVENANCE_MISMATCH', [fragment.reason]) };
+        try {
+          const plan = await planAtomicNativeTextFragments(document, lib, content, input.span, input.intent,
+            input.currentRevisionId, input.signal);
+          return { clearance: unproved('NATIVE_OVERFLOW_FIT_REQUIRED', [], plan.fit),
+            provenance: plan.provenance, sourceFragments: plan.ranges };
+        } catch (error) {
+          if (isOperationCancelledError(error)) throw error;
+          return { clearance: unproved('TARGET_PROVENANCE_MISMATCH', [
+            error instanceof Error ? error.message : fragment.reason,
+          ]) };
+        }
       }
       const { span, show, range, replacementText } = fragment;
       const provenance = show.provenance;
@@ -341,6 +354,11 @@ async function analyzeMatchedText(
         nativeFit,
         fontMetadata,
       );
+    }
+
+    if (trueTypePlan?.status === 'unavailable' && nativeFit.status === 'unmeasurable' && !isStyleOverridden && !isRotated) {
+      const matchedDigit = await planExistingTextDigitFallback(document, page, lib, content, input.span, input.provenance, nativeFit, input.signal);
+      if (matchedDigit) return unproved('NATIVE_OVERFLOW_FIT_REQUIRED', [], matchedDigit.fit, fontMetadata);
     }
 
     if (nativeOnly) {

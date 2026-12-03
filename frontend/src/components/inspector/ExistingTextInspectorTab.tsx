@@ -16,6 +16,7 @@ import {
   PdfRendererAdapter,
   type PdfDocumentLease,
 } from '@/adapters/pdf-renderer/PdfRendererAdapter';
+import { ExistingTextRegionReflowPanel } from './ExistingTextRegionReflowPanel';
 import { Button } from '@/components/ui/Button';
 import {
   commandBus,
@@ -820,6 +821,21 @@ export const ExistingTextInspectorTab: React.FC = () => {
                 {' / '}
                 observed {formatPt(capability.nativeFit.observedAdvancePt)}.
               </div>
+              {capability.nativeFit.atomicFragmentCount && (
+                <p className="mt-1 text-[11px] opacity-90">
+                  {capability.nativeFit.atomicFragmentCount} checked fragments will be edited together without moving their slots.
+                </p>
+              )}
+              {capability.nativeFit.bundledDigitFallback && (
+                <p className="mt-1 text-[11px] opacity-90">
+                  Only the changed digit uses the bundled substitute font (DejaVu Sans).
+                </p>
+              )}
+              {capability.nativeFit.matchingEmbeddedDigit && (
+                <p className="mt-1 text-[11px] opacity-90">
+                  The changed digit uses a matching font subset already embedded in this PDF.
+                </p>
+              )}
               {capability.nativeFit.letterSpacingReductionPt !== undefined && (
                 <p className="mt-1 text-[11px] opacity-90">
                   Letter spacing is reduced by {formatPt(capability.nativeFit.letterSpacingReductionPt)} to fit the original width.
@@ -931,6 +947,11 @@ export const ExistingTextInspectorTab: React.FC = () => {
             </div>
           </div>
         </StatusCard>
+      )}
+
+      {selectedSpan && workingBytes && (
+        <ExistingTextRegionReflowPanel key={selectedSpan.id} span={selectedSpan} pageSpans={inspection.spans}
+          pdfBytes={workingBytes} draft={replacementText} disabled={replacing} />
       )}
 
       {selectedSpan && (
