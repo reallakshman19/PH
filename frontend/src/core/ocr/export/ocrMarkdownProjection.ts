@@ -1,3 +1,4 @@
+import { assertOcrOutput } from '../ocrOutputPolicy';
 import type { PageGraph, PageId, PageNode } from '../../pages/types';
 import type { PdfRect } from '../../writer-v2/types';
 import type { OcrCorrection, OcrCorrectionTargetType } from '../ocrCorrections';
@@ -353,6 +354,7 @@ export function projectOcrToMarkdownDocument(
   result: OcrDocumentResult,
   options: OcrMarkdownProjectionOptions = {},
 ): ProjectedMarkdownDocument {
+  assertOcrOutput(result);
   const assetMode: MarkdownExportAssetMode = options.assetMode ?? 'standalone';
   const regions = options.regions ?? [];
   const markedRegionsByPage = resolveMarkedRegionsByPage(result, regions, options.pageGraph);

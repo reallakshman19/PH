@@ -1,3 +1,4 @@
+import { canRunOcrEngine } from '../ocrOutputPolicy';
 import type {
   OcrEngine,
   OcrEngineInput,
@@ -156,7 +157,8 @@ async function handleRecognizePagesRequest(input: {
   input.state.activeRequests.set(request.requestId, controller);
 
   try {
-    const engine = input.registry.getEngine(request.payload.engineId);
+    const engine = canRunOcrEngine(request.payload.engineId)
+      ? input.registry.getEngine(request.payload.engineId) : null;
 
     if (!engine) {
       throw new Error(`OCR worker engine not found: ${request.payload.engineId}`);

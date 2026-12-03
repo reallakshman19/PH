@@ -1,3 +1,4 @@
+import { canRunOcrEngine, OCR_ENGINE_UNAVAILABLE, ocrOutputIssue } from './ocrOutputPolicy';
 import { create } from 'zustand';
 import type { OcrJob } from './ocrJobTypes';
 import type {
@@ -61,6 +62,7 @@ export interface OcrStoreDerivedState {
 export interface OcrStoreState extends OcrStoreDerivedState {
   documentFingerprint: string | null;
   sourceFingerprintMismatch: boolean;
+  admissionNotice: string | null;
   engineId: string;
   profileId: OcrProfileId;
   forceOcr: boolean;
@@ -80,6 +82,7 @@ export interface OcrStoreState extends OcrStoreDerivedState {
   hydrateOcrSession: (input: {
     documentFingerprint: string;
     sourceFingerprintMismatch?: boolean;
+    admissionNotice?: string | null;
     result?: OcrDocumentResult | null;
     corrections?: OcrCorrection[];
     regions?: OcrRegion[];
@@ -144,7 +147,8 @@ export const useOcrStore = create<OcrStoreState>((set, get) => ({
       ...getInitialOcrDataState(),
       documentFingerprint: input.documentFingerprint,
       sourceFingerprintMismatch: Boolean(input.sourceFingerprintMismatch),
-      engineId: input.engineId ?? defaultEngine,
+      engineId: input.engineId && canRunOcrEngine(input.engineId) ? input.engineId : defaultEngine,
+      admissionNotice: input.admissionNotice ?? null,
       profileId: input.profileId ?? 'clean-scan',
       forceOcr: input.forceOcr ?? false,
       selectedPageIndexes: normalizePageIndexes(input.selectedPageIndexes ?? []),
@@ -160,6 +164,10 @@ export const useOcrStore = create<OcrStoreState>((set, get) => ({
   },
 
   setOcrEngineId: (engineId) => {
+    if (!canRunOcrEngine(engineId)) {
+      set({ admissionNotice: OCR_ENGINE_UNAVAILABLE });
+      return;
+    }
     set({
       engineId,
       dirty: true,
@@ -210,6 +218,7 @@ export const useOcrStore = create<OcrStoreState>((set, get) => ({
       activeJobId: snapshot.job.id,
       jobs,
       result: snapshot.partialResult,
+      admissionNotice: snapshot.partialResult.pages.length ? null : previous.admissionNotice,
       lastUpdatedAt: new Date().toISOString(),
       dirty: true,
     };
@@ -234,6 +243,7 @@ export const useOcrStore = create<OcrStoreState>((set, get) => ({
       documentFingerprint: result?.documentFingerprint ?? previous.documentFingerprint,
       sourceFingerprintMismatch: false,
       result,
+      admissionNotice: result ? null : previous.admissionNotice,
       lastUpdatedAt: new Date().toISOString(),
       dirty: true,
     };
@@ -463,6 +473,7 @@ export function getInitialOcrDataState() {
     lowConfidenceWords: [],
 
     sourceFingerprintMismatch: false,
+    admissionNotice: null,
     lastUpdatedAt: null,
     dirty: false,
   };
@@ -498,11 +509,12 @@ export function createInitialOcrStoreState(): OcrStoreState {
 export function recomputeOcrDerivedState(
   state: OcrStoreState,
 ): OcrStoreState {
+  const issue = ocrOutputIssue(state.result);
   const anchored = normalizeOcrPageAnchoredState(
     {
       documentFingerprint: state.documentFingerprint,
-      result: state.result,
-      corrections: state.corrections,
+      result: issue ? null : state.result,
+      corrections: issue ? [] : state.corrections,
       regions: state.regions,
       selectedPageIndexes: state.selectedPageIndexes,
       reviewFocus: state.reviewFocus,
@@ -532,6 +544,7 @@ export function recomputeOcrDerivedState(
   return {
     ...state,
     ...anchored,
+    admissionNotice: issue ?? state.admissionNotice,
     correctedResult,
     searchIndex,
     confidenceSummary,

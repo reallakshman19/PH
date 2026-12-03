@@ -101,6 +101,7 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
     correctedResult: state.correctedResult,
     corrections: state.corrections,
     engineId: state.engineId,
+    admissionNotice: state.admissionNotice,
     forceOcr: state.forceOcr,
     jobs: state.jobs,
     profileId: state.profileId,
@@ -226,7 +227,7 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
       engineId={store.engineId}
       profileId={store.profileId}
       forceOcr={store.forceOcr}
-      onEngineChange={(engineId) => store.setOcrEngineId(engineId || 'mock')}
+      onEngineChange={(engineId) => store.setOcrEngineId(engineId || 'tesseract-js')}
       onProfileChange={(profileId) => store.setOcrProfileId(profileId)}
       onForceOcrChange={(forceOcr) => store.setForceOcr(forceOcr)}
     />
@@ -324,6 +325,7 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
       data-peak-live-raster-pages={runWorkflow.telemetry?.peakSimultaneousRasterPages ?? undefined}
       data-peak-live-raster-bytes={runWorkflow.telemetry?.peakSimultaneousRasterBytes ?? undefined}
     >
+      {store.admissionNotice && <p role="status" className="rounded border px-2 py-2 text-xs">{store.admissionNotice}</p>}
       <OcrRunSection
         engineLabel={activeEngineLabel}
         pageScopeControls={

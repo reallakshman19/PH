@@ -1,3 +1,4 @@
+import { isOcrTestRuntime, ocrOutputIssue, UNVERIFIED_OCR_NOTICE } from './ocrOutputPolicy';
 import type { OcrDocumentResult } from './types';
 import { createLegacyUnverifiedCoverage } from './ocrCoverage';
 import type { OcrCorrection } from './ocrCorrections';
@@ -30,7 +31,8 @@ export interface OcrHydrationDiagnostics {
     | 'NO_OCR_PROJECT_PAYLOAD'
     | 'INVALID_OCR_PROJECT_PAYLOAD'
     | 'DOCUMENT_FINGERPRINT_MISMATCH'
-    | 'WRITER_INSERTION_QUEUE_RESTORED';
+    | 'WRITER_INSERTION_QUEUE_RESTORED'
+    | 'OCR_RESULT_QUARANTINED';
   message: string;
 }
 
@@ -166,10 +168,19 @@ export function hydrateOcrStoreFromProjectPayload(
   }
 
   const targetFingerprint = expectedDocumentFingerprint ?? payloadDocumentFingerprint;
-  const restoredResult = normalizeResultFingerprint(
-    input.payload.result,
-    targetFingerprint,
-  );
+  // Assess the original identity before any display normalization.
+  const archived = input.payload.result;
+  const sourceInvalid = !isOcrTestRuntime() && Boolean(archived
+    && (hasFingerprintMismatch || archived.documentFingerprint !== payloadDocumentFingerprint));
+  const quarantine = ocrOutputIssue(archived) ?? input.payload.admissionNotice ?? (sourceInvalid ? UNVERIFIED_OCR_NOTICE : null);
+  const queueHeld = !isOcrTestRuntime() && input.payload.writerInsertionQueue.candidates.length > 0;
+  // V1 queues have no per-candidate recognition provenance, even if the page OCR is real.
+  const notice = quarantine ?? (queueHeld
+    ? 'Saved OCR Writer selections could not be verified. Review the OCR result and add them again.'
+    : null);
+  if (notice) diagnostics.push({ level: 'warning', code: 'OCR_RESULT_QUARANTINED', message: notice });
+  const corrections = quarantine ? [] : normalizeCorrectionsFingerprint(input.payload.corrections, targetFingerprint);
+  const restoredResult = normalizeResultFingerprint(quarantine ? null : archived, targetFingerprint);
   const resultWithCoverage =
     restoredResult && !restoredResult.coverage
       ? {
@@ -181,11 +192,9 @@ export function hydrateOcrStoreFromProjectPayload(
   store.hydrateOcrSession({
     documentFingerprint: targetFingerprint,
     sourceFingerprintMismatch: hasFingerprintMismatch,
+    admissionNotice: notice,
     result: resultWithCoverage,
-    corrections: normalizeCorrectionsFingerprint(
-      input.payload.corrections,
-      targetFingerprint,
-    ),
+    corrections,
     regions: normalizeRegionsFingerprint(
       input.payload.regions,
       targetFingerprint,
@@ -207,7 +216,7 @@ export function hydrateOcrStoreFromProjectPayload(
     });
   }
 
-  if (input.payload.writerInsertionQueue.candidates.length > 0) {
+  if (!queueHeld && input.payload.writerInsertionQueue.candidates.length > 0) {
     diagnostics.push({
       level: 'info',
       code: 'WRITER_INSERTION_QUEUE_RESTORED',
@@ -220,15 +229,12 @@ export function hydrateOcrStoreFromProjectPayload(
     documentFingerprint: targetFingerprint,
     sourceFingerprintMatched,
     result: resultWithCoverage,
-    corrections: normalizeCorrectionsFingerprint(
-      input.payload.corrections,
-      targetFingerprint,
-    ),
+    corrections,
     regions: normalizeRegionsFingerprint(
       input.payload.regions,
       targetFingerprint,
     ),
-    writerInsertionQueue: normalizeWriterInsertionQueueFingerprint(
+    writerInsertionQueue: queueHeld ? createOcrWriterInsertionQueue() : normalizeWriterInsertionQueueFingerprint(
       input.payload.writerInsertionQueue,
       targetFingerprint,
     ),
@@ -247,12 +253,14 @@ export function createOcrProjectPayloadFromStore(
     ?? store.result?.documentFingerprint
     ?? 'ocr-project';
 
+  const cannotBundle = ocrOutputIssue(store.result) || (!isOcrTestRuntime() && store.result
+    && (store.sourceFingerprintMismatch || store.result.documentFingerprint !== documentFingerprint));
   const payloadInput: CreateOcrProjectPayloadInput = {
     documentFingerprint,
-    result: store.result,
-    corrections: store.corrections,
+    result: cannotBundle ? null : store.result,
+    corrections: cannotBundle ? [] : store.corrections,
     regions: store.regions,
-    writerInsertionQueue: input.writerInsertionQueue ?? createOcrWriterInsertionQueue(),
+    writerInsertionQueue: cannotBundle ? createOcrWriterInsertionQueue() : input.writerInsertionQueue ?? createOcrWriterInsertionQueue(),
     createdAt: input.createdAt,
     updatedAt: input.updatedAt,
   };

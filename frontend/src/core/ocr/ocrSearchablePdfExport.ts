@@ -1,3 +1,4 @@
+import { assertOcrOutput } from './ocrOutputPolicy';
 import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
 import { resolveEffectiveOcrCoverage } from './ocrCoverage';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -115,6 +116,7 @@ interface OcrTextItem {
 export async function exportSearchableOcrPdf(
   input: OcrSearchablePdfExportInput,
 ): Promise<OcrSearchablePdfExportResult> {
+  assertOcrOutput(input.ocrResult);
   const lib = await pdfLib();
   const doc = await lib.PDFDocument.load(input.pdfBytes);
   const pages = doc.getPages();
