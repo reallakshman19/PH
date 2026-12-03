@@ -7,6 +7,7 @@ import {
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 
 type Selection = { id:string; digest:string };
+export type CadMoveSource = Selection & { before?:CadPathEdit; offset:{x:number;y:number} };
 type EditCommand = { id:string; before?:CadPathEdit; after?:CadPathEdit };
 type History = { undo:EditCommand[]; redo:EditCommand[] };
 const emptyHistory:History = {undo:[],redo:[]};
@@ -54,17 +55,28 @@ export function useCadPathEditor(preview:SourceScenePreview) {
   function report(e:unknown){
     setError(e instanceof Error?e.message:'The CAD edit could not be applied.');
   }
-  function update(x:number,y:number,hidden:boolean){
-    if(!selection)return;
+  function write(base:Selection,before:CadPathEdit|undefined,x:number,y:number,hidden:boolean){
     const next=x||y||hidden
-      ? {pageNumber:scene.pageNumber,pathId:selection.id,pathSha256:selection.digest,x,y,hidden}
+      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden}
       : undefined;
-    if(sameCadPathEdit(current,next)){setError('');return;}
+    if(sameCadPathEdit(before,next)){setError('');return;}
     try{
-      replaceCadPreviewEdit(owner,selection.id,current,next);
-      saveHistory({undo:[...history.undo.slice(1-MAX_HISTORY),{id:selection.id,before:current,after:next}],redo:[]});
+      replaceCadPreviewEdit(owner,base.id,before,next);
+      saveHistory({undo:[...history.undo.slice(1-MAX_HISTORY),{id:base.id,before,after:next}],redo:[]});
       setError('');
     }catch(e){report(e);}
+  }
+  function update(x:number,y:number,hidden:boolean){
+    if(selection)write(selection,current,x,y,hidden);
+  }
+  function captureMove():CadMoveSource|null {
+    return selection&&!current?.hidden
+      ? {...selection,before:current,offset:{x:current?.x??0,y:current?.y??0}}
+      : null;
+  }
+  function commitMove(move:CadMoveSource,x:number,y:number){
+    if(selection?.id!==move.id||selection?.digest!==move.digest)return;
+    write(move,move.before,x,y,false);
   }
   function step(direction:'undo'|'redo'){
     const item=history[direction].at(-1);
@@ -79,7 +91,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     }catch(e){report(e);}
   }
   return {
-    selected:selection?.id??null, current, latestById, error, report, clearSelection, selectPath,
+    selected:selection?.id??null, current, latestById, error, report, clearSelection, selectPath, captureMove, commitMove,
     pickEdited:(id:string)=>selectPath(latestById.has(id)?paths.get(id)??null:null),
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
     nudge:(dx:number,dy:number)=>update((current?.x??0)+dx,(current?.y??0)+dy,current?.hidden??false),
