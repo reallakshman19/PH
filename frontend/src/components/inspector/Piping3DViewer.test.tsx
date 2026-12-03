@@ -96,6 +96,33 @@ describe('Piping3DViewer component', () => {
     expect(screen.getByText('(3 nodes)')).toBeInTheDocument();
   });
 
+  it('hides node and cut-length labels without affecting the geometry or selection', () => {
+    const onSelectNode = vi.fn();
+    render(<Piping3DViewer model={mockModel} onSelectNode={onSelectNode} />);
+
+    const toggle = screen.getByRole('button', { name: 'Pipe labels' });
+    const wireframe = screen.getByTestId('piping-wireframe');
+    const nodeLabel = screen.getByText('120');
+    const nodeGlyph = nodeLabel.parentElement?.querySelector('circle');
+    expect(nodeGlyph).not.toBeNull();
+    expect(wireframe.querySelectorAll('[data-pipe-label="length"]')).toHaveLength(2);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+    const shapeCount = wireframe.querySelectorAll('line, circle, polygon, rect').length;
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(wireframe.querySelectorAll('[data-pipe-label]')).toHaveLength(0);
+    expect(wireframe.querySelectorAll('line, circle, polygon, rect')).toHaveLength(shapeCount);
+    expect(screen.getByText('EL')).toBeInTheDocument();
+    fireEvent.click(nodeGlyph!);
+    expect(onSelectNode).toHaveBeenCalledWith(120);
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(wireframe.querySelectorAll('[data-pipe-label="node"]')).toHaveLength(3);
+    expect(wireframe.querySelectorAll('[data-pipe-label="length"]')).toHaveLength(2);
+  });
+
   it('switches camera presets when clicking view buttons', () => {
     render(<Piping3DViewer model={mockModel} />);
 

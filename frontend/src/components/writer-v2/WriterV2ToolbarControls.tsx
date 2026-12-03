@@ -1,12 +1,12 @@
-import { captureSchematicPages, schematicNeedsOriginalRevision } from '@/core/schematic/schematicProjectStore';
-import { captureCadProjectEdits, cadProjectEditsNeedSourceRevision } from '@/core/cad-modeling/cadProjectEditsStore';
+import { captureSchematicPages, noteSchematicProjectZipHandoff, schematicNeedsOriginalRevision } from '@/core/schematic/schematicProjectStore';
+import { captureCadProjectEdits, cadProjectEditsNeedSourceRevision, noteCadProjectZipHandoff } from '@/core/cad-modeling/cadProjectEditsStore';
 import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEditor';
 import { WriterDocxOrderDialog } from './WriterDocxOrderDialog';
 import React from 'react';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { useWriterV2Store, type WriterV2Tool } from '@/core/writer-v2/writerV2Store';
-import { useSessionStore } from '@/core/session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { createOcrProjectPayloadFromStore, hydrateOcrStoreFromProjectPayload } from '@/core/ocr/ocrHydrationBridge';
 import { recoverStoreOcrViewportsFromMatchingPdf } from '@/core/ocr/ocrViewportRecovery';
@@ -301,6 +301,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
         ? createOcrProjectPayloadFromStore({ documentFingerprint: fingerprint, store: ocrStore })
         : null;
 
+      const zipGeneration = getDocumentSessionGeneration();
       const cadPathEdits = captureCadProjectEdits(sourceBytes);
       const cadEditsOmitted = cadProjectEditsNeedSourceRevision(sourceBytes);
       const schematicPages = captureSchematicPages(sourceBytes);
@@ -322,6 +323,9 @@ export const WriterV2ToolbarControls: React.FC = () => {
         `${baseName}.pdfhub.zip`,
         'application/zip',
       );
+
+      if (!cadEditsOmitted) noteCadProjectZipHandoff(zipGeneration, sourceBytes, cadPathEdits);
+      if (!schematicOmitted) noteSchematicProjectZipHandoff(zipGeneration, sourceBytes, schematicPages);
 
       const omitted = [cadEditsOmitted ? 'CAD path edits' : '', schematicOmitted ? 'schematic review' : ''].filter(Boolean).join(' and ');
       if (omitted) useToastStore.getState().addToast({

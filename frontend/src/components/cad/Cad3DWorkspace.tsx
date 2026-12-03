@@ -2,24 +2,29 @@ import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { harvestLoopsFromAnnotations } from '@/core/cad-modeling/annotationLoops';
-import { getCanvasGeometryKind, useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
+import { CANVAS_VIEW_LABELS, getCanvasGeometryKind, useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
 import { usePipingModelSync } from '@/core/pipeline-geometry/table-store/usePipingModelSync';
 import type { FullXmlBuilderModel } from '@/core/pipeline-geometry/types';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
-import { clearSourceScene, useSourceSceneStore } from '@/core/cad-modeling/sourceSceneStore';
+import { clearSourceScene, useSourceSceneStore, type SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import { SourceCadPreview } from './SourceCadPreview';
 import { useReviewStore } from '@/core/review/store';
 import { Cad3DInspectorSection } from '../inspector/Cad3DInspectorSection';
 import { Piping3DViewer } from '../inspector/Piping3DViewer';
+import { CanvasProjectBackup } from './CanvasProjectBackup';
 import { CadShapePreview } from './CadShapePreview';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
 
-export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
-  const { view, setView, sourceIds, resetSource } = useCanvasPresentation(useShallow((state) => ({
+export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSourcePath}:{
+  pageNumber:number;onOpenSaveProject?:()=>void;
+  onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
+}) {
+  const { view, setView, sourceIds, resetSource, history, goBack } = useCanvasPresentation(useShallow((state) => ({
     view: state.view, setView: state.setView, sourceIds: state.sourceIds, resetSource: state.resetSource,
+    history: state.history, goBack: state.goBack,
   })));
   usePipingModelSync();
   useSessionStore(useShallow(state => [state.documentKey, state.activeRevisionId, state.pageGraph, state.workingBytes]));
@@ -121,6 +126,10 @@ export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
 
   return (
     <>
+      <nav aria-label="Canvas navigation" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
+        <button type="button" onClick={goBack} aria-label="Back" disabled={!history.length} className={viewButton+' border disabled:opacity-40'}>← Back</button>
+        <span aria-current="location">PDF › Canvas › {CANVAS_VIEW_LABELS[view]}</span>
+      </nav>
       <div role="toolbar" aria-label="3D views" className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-3 py-1.5 dark:border-slate-800 dark:bg-slate-900">
         <button type="button" aria-pressed={view === 'piping'} onClick={() => setView('piping')} className={viewButton}>
           {sourceIds ? 'Pipe Runs · Loaded Geometry' : scope === 'all' ? 'Piping · All Pages' : `Piping · Page ${pageNumber}`}
@@ -176,7 +185,10 @@ export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
           />
         </div>
       ) : view === 'shapes' ? (
-        currentSource ? <SourceCadPreview key={currentSource.id} preview={currentSource} /> : <CadShapePreview shapes={shapes} />
+        <>
+          <CanvasProjectBackup onOpenSaveProject={onOpenSaveProject} />
+          {currentSource ? <SourceCadPreview key={currentSource.id} preview={currentSource} onLocateSourcePath={onLocateSourcePath} /> : <CadShapePreview shapes={shapes} />}
+        </>
       ) : (
         <div className="flex min-h-0 flex-1 flex-wrap content-start items-start gap-3 overflow-auto p-2 sm:p-3">
           <Cad3DInspectorSection className="w-full sm:max-w-xs" />

@@ -5,6 +5,9 @@ import { isPipeEligibleAnnotation } from '@/core/pipeline-geometry/pipelineCoord
 import { getDocumentSessionGeneration } from '@/core/session/store';
 
 export type CanvasView = 'piping' | 'shapes' | 'modeling';
+export const CANVAS_VIEW_LABELS:Record<CanvasView,string>={
+  piping:'Pipe Runs',shapes:'CAD Shapes',modeling:'Extrusion & Embedded 3D',
+};
 
 export function getCanvasGeometryKind(annotation: PdfAnnotation): 'piping' | 'shapes' | null {
   if (annotation.data.isPipeRun || (!annotation.data.importedFromPdfVector && !annotation.data.importedFromRasterTrace && isPipeEligibleAnnotation(annotation))) {
@@ -38,30 +41,39 @@ interface CanvasPresentation {
   visible: boolean;
   sourceIds: string[] | null;
   view: CanvasView;
+  history: readonly CanvasView[];
   open: () => void;
   close: () => void;
   openSourceScene: () => void;
   showGeometry: (annotationIds: string[], view: CanvasView) => void;
   setView: (view: CanvasView) => void;
+  goBack: () => boolean;
   resetSource: () => void;
 }
 
-export const useCanvasPresentation = create<CanvasPresentation>((set) => ({
+export const useCanvasPresentation = create<CanvasPresentation>((set,get) => ({
   generation: null,
   visible: false,
   sourceIds: null,
   view: 'piping',
+  history: [],
   open: () => set((state) => {
     const generation = getDocumentSessionGeneration();
     return state.generation === generation
       ? { visible: true }
-      : { generation, visible: true, sourceIds: null, view: 'piping' };
+      : { generation, visible: true, sourceIds: null, view: 'piping', history: [] };
   }),
   close: () => set({ visible: false }),
-  openSourceScene: () => set({ generation: getDocumentSessionGeneration(), visible: true, sourceIds: null, view: 'shapes' }),
+  openSourceScene: () => set({ generation: getDocumentSessionGeneration(), visible: true, sourceIds: null, view: 'shapes', history: [] }),
   showGeometry: (sourceIds, view) => set({
-    generation: getDocumentSessionGeneration(), visible: true, sourceIds, view,
+    generation: getDocumentSessionGeneration(), visible: true, sourceIds, view, history: [],
   }),
-  setView: (view) => set({ view }),
-  resetSource: () => set({ sourceIds: null }),
+  setView: (view) => set(state=>state.view===view?state:{view,history:[...state.history.slice(-15),state.view]}),
+  goBack: () => {
+    const {generation,history}=get(),view=history.at(-1);
+    if(!view||generation!==getDocumentSessionGeneration())return false;
+    set({view,history:history.slice(0,-1)});
+    return true;
+  },
+  resetSource: () => set({ sourceIds: null, history: [] }),
 }));
