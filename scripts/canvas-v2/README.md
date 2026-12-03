@@ -39,3 +39,17 @@ Do not freeze A03. Next feasibility slice: a read-only Form/clip reconciliation 
 
 ## Existing ownership to reuse
 Source selection: `core/engineering-workspace/sourceRegions.ts`. Existing extraction and geometry: `core/cad-geometry` and `core/pdf-content-stream`. History: `core/commands/bus.ts`, `adapters/history-journal/IndexedDbHistoryJournalStore.ts`. Persistence: `adapters/revision-store/OpfsRevisionStore.ts`, `core/writer-v2/export/projectZip.ts`. These are source-tree findings, not frozen V2 interfaces.
+
+## A02 Form/clip spike
+
+A separate, test-only Python probe uses pypdf 6.21.4 for tokenization on the controlled fixture. It records original document digest, page/stream object numbers and generations, paint operator ordinals, and the full sequence of Form invocation sites. It reuses a single definition without conflating its instances, applies each matrix once, captures clip geometry in page space at the point it is set, and keeps the original cubic and stroke path editable in its probe output.
+
+With pypdf and Poppler available, run the same unittest command above. To examine the separated scene and its standalone projection:
+
+```text
+python scripts/canvas-v2/form_clip_probe.py ./canvas-v2-evidence/source.pdf ./canvas-v2-evidence/projection.pdf
+```
+
+The destination must not exist. The projection does not read/replay the original Form stream. In the controlled case it matched every reference raster pixel at 144 and 288 DPI. The clip-removal negative control did not match. An intentional edit to the first stroke matched an independently changed source fixture without replaying the original line. Separate assertions cover a nested Form chain, matrix order, Form BBox and explicit clip scope, exact source locators, and unsupported input rejection. This code is not imported by the app; no production dependency was added.
+
+Only small, uncompressed, one-page fixtures with opaque strokes, bounded Forms and single rectangular clip operations are qualified. Nonrectangular or compound clips, text, fill/stroke combinations, graphics-state changes within a path, transparency, masks, and other unknown constructs remain unsupported. The real BUD sheet did not go through this prototype. The proof supports investigating resource-aware raw extraction for this narrow slice; G0/G1 remain open and A03 stays unfrozen.

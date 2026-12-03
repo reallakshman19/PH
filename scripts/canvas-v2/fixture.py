@@ -41,14 +41,20 @@ PIXELS = [
 def stream(content, dictionary=b""):
     return b"<< /Length %d %s >>\nstream\n" % (len(content), dictionary) + content + b"endstream"
 
-def make_pdf(page=PAGE):
+def make_pdf(page=PAGE, *, form_resources=True, form=FORM, extra_form=None):
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 150] /Contents 4 0 R /Resources << /XObject << /Stamp 5 0 R >> >> >>",
+        (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 150] /Contents 4 0 R"
+         + (b" /Resources << /XObject << /Stamp 5 0 R >> >>" if form_resources else b" /Resources << >>")
+         + b" >>"),
         stream(page),
-        stream(FORM, b"/Type /XObject /Subtype /Form /BBox [-1 -1 11 1] /Matrix [1 0 0 1 3 4] /Resources << >>"),
     ]
+    if form_resources:
+        resources = b"<< /XObject << /Inner 6 0 R >> >>" if extra_form else b"<< >>"
+        objects.append(stream(form, b"/Type /XObject /Subtype /Form /BBox [-1 -1 11 1] /Matrix [1 0 0 1 3 4] /Resources " + resources))
+    if extra_form:
+        objects.append(stream(*extra_form))
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = []
     for n, content in enumerate(objects, 1):
