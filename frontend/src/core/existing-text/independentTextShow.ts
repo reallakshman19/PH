@@ -163,7 +163,43 @@ export function projectNativeTextFragmentEdit(
   if (matching.length !== 1) {
     return { reason: 'Change one text fragment at a time in this row. The surrounding text must stay in place.' };
   }
-  const { show, range, replacementText } = matching[0];
+  return describeFragment(row, matching[0], matching[0].replacementText);
+}
+
+export const MAX_ATOMIC_TEXT_FRAGMENTS = 8;
+
+/** Preserve the logical index-to-show mapping, including separators that
+ * the PDF viewer inferred from positioning rather than from a PDF glyph. */
+export function projectNativeTextFragmentsEdit(
+  content: ExistingTextContentStreamReadResult, row: ExistingTextSpan, draft: string,
+) {
+  const source = resolveIndependentTextRow(content, row);
+  if ('reason' in source) return source;
+  if (row.text.length !== draft.length) {
+    return { reason: 'Edits across multiple text fragments must keep each fragment in its original slot.' };
+  }
+  const changes = [];
+  let previousEnd = 0;
+  for (const fragment of source.fragments) {
+    const { start, end } = fragment.range;
+    if (row.text.slice(previousEnd, start) !== draft.slice(previousEnd, start)) {
+      return { reason: 'The space between PDF text fragments is not an editable glyph.' };
+    }
+    previousEnd = end;
+    const replacement = draft.slice(start, end);
+    if (replacement === row.text.slice(start, end)) continue;
+    if (!replacement.trim() || !fragment.show.provenance.decodedText.trim()) {
+      return { reason: 'A multi-fragment edit cannot replace an entire text slot with whitespace.' };
+    }
+    changes.push(describeFragment(row, fragment, replacement));
+  }
+  if (row.text.slice(previousEnd) !== draft.slice(previousEnd) || changes.length < 2 || changes.length > MAX_ATOMIC_TEXT_FRAGMENTS) {
+    return { reason: 'The edit does not map to two to eight independently positioned fragments.' };
+  }
+  return { changes };
+}
+
+function describeFragment(row: ExistingTextSpan, { show, range }: ExistingTextRowFragment, replacementText: string) {
   const span = buildExistingTextSpan(row, {
     sourceIndex: row.sourceIndex,
     text: show.provenance.decodedText,

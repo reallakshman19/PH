@@ -11,6 +11,10 @@ import { guidedNtsIssue } from '@/core/engineering-workspace/guidedPipePreview';
 import { GuidedNtsPreview } from './GuidedNtsPreview';
 import { GuidedPlanCalibration } from './GuidedPlanCalibration';
 import { GuidedRegionOcr, guidedOcrLabels } from './GuidedRegionOcr';
+import { applyRegionPreset, captureRegionPresetSettings } from '@/core/engineering-workspace/sourceRegionPresets';
+import { SourceRegionPresetControls } from './SourceRegionPresetControls';
+import { SourceRegionBatchReview } from './SourceRegionBatchReview';
+import { SAMPLE_DRAWING_REGION, SAMPLE_SCAN_REGION } from '@/core/engineering-workspace/sourceRegionSampleDefinition';
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
   'paired-outlines': 'Paired outlines', 'hidden-line': 'Hidden line', drafting: 'Drafting marks' };
@@ -21,7 +25,18 @@ type Frame = { page: PDFPageProxy; doc: PDFDocumentProxy; owner: DocumentMutatio
 type Point = { x: number; y: number };
 type Draft = Omit<SourceRegion, 'rect'> & {rect: SourceRegionRect | null};
 
-export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy | null; initialPage: number }) {
+function SourcePageRaster({image,pageNumber}:{image:ImageData;pageNumber:number}) {
+  const canvas=useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(()=>{
+    // Entering a review replaces this DOM canvas. Repaint on its own mount
+    // as well as when the source image changes.
+    canvas.current?.getContext('2d')?.putImageData(image,0,0);
+  },[image]);
+  return <canvas ref={canvas} width={image.width} height={image.height} className="block h-auto w-full"
+    aria-label={`Read-only PDF source page ${pageNumber}`} />;
+}
+
+export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf: PDFDocumentProxy | null; initialPage: number; sampleTour?:boolean }) {
   const [targetPage, setTargetPage] = useState(initialPage);
   const pageNumber = Math.min(targetPage, pdf?.numPages ?? targetPage);
   const [frame, setFrame] = useState<Frame>();
@@ -32,10 +47,10 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
   const [previewing, setPreviewing] = useState(false);
   const [planRegion,setPlanRegion]=useState<SourceRegion>();
   const [ocrRegion,setOcrRegion]=useState<SourceRegion>();
+  const [batchReview,setBatchReview]=useState(false);
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
   const data = useEngineeringData();
   const stale = !!pdf && engineeringDataStale(captureDocumentMutationOwner().session.workingBytes);
   const current = frame?.doc === pdf && frame?.page.pageNumber === pageNumber && isDocumentMutationOwnerCurrent(frame.owner) ? frame : undefined;
@@ -66,13 +81,15 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
     return () => { ctl.abort(); previewRequest.current?.abort(); };
   }, [pdf, pageNumber]);
 
-  useLayoutEffect(() => {
-    if (current && !preview) canvas.current?.getContext('2d')?.putImageData(current.image, 0, 0);
-  }, [current, preview]);
-
   function navigate(n:number) {
     setTargetPage(n); setFrame(undefined); setDraft(undefined); setPreview(undefined);
     setDrawing(false); setError(''); setNotice(''); setPreviewing(false);
+  }
+  function pickSample(id:string) {
+    const region=data.regions?.find(region=>region.id===id);
+    if(!region)return;
+    if(region.pageNumber!==pageNumber)navigate(region.pageNumber);
+    setDraft(region);setDrawing(false);setError('');setNotice('');
   }
   function point(event: PointerEvent<HTMLDivElement>): Point {
     const box=event.currentTarget.getBoundingClientRect();
@@ -111,6 +128,9 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
       if (!ctl.signal.aborted) setPreviewing(false);
     }
   }
+  if (batchReview && pdf) {
+    return <SourceRegionBatchReview pdf={pdf} regions={data.regions??[]} onBack={()=>setBatchReview(false)}/>;
+  }
   if (ocrRegion && current) {
     return <GuidedRegionOcr document={current.doc} page={current.page} region={ocrRegion} owner={current.owner}
       onBack={()=>setOcrRegion(undefined)} />;
@@ -135,6 +155,16 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
   </section>;
   return <section aria-label="Source Regions" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
     <h3 className="font-semibold">Source Regions</h3>
+    {sampleTour && <section aria-label="Practice project guide" className="mb-2 space-y-1 rounded border border-sky-300 p-2 text-xs dark:border-sky-800">
+      <h4 className="font-semibold">Source Regions practice</h4>
+      <p>Open a marked region below. Preview the CAD shapes or NTS gaps on the drawing, then use Preview OCR → Read region on the scanned table.</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={!current||previewing||!data.regions?.some(r=>r.id===SAMPLE_DRAWING_REGION.id)}
+          onClick={()=>pickSample(SAMPLE_DRAWING_REGION.id)}>1. Select drawing region</button>
+        <button type="button" className={button} disabled={!current||previewing||!data.regions?.some(r=>r.id===SAMPLE_SCAN_REGION.id)}
+          onClick={()=>pickSample(SAMPLE_SCAN_REGION.id)}>2. Select scanned table</button>
+      </div>
+    </section>}
     <p className="mb-2 text-xs">Mark a rectangle on this read-only PDF. CAD Shapes previews only paths fully inside it. Hints select supported previews. No scale or pipe topology is inferred from the whole page.</p>
     {!pdf && <p role="status">Open a PDF to mark source regions.</p>}
     {pdf && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs" aria-label="Source page navigation">
@@ -147,6 +177,8 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
       <span>of {pdf.numPages}</span>
       <button className={button} type="button" disabled={pageNumber>=pdf.numPages || previewing} onClick={()=>navigate(pageNumber+1)}>Next source page</button>
       <button className={button} type="button" disabled={!current || previewing || stale} onClick={add}>New rectangle</button>
+      <button className={button} type="button" disabled={!data.regions?.length||previewing||stale}
+        onClick={()=>{setDrawing(false);setError('');setBatchReview(true);}}>Batch OCR review</button>
     </div>}
     {stale && <p role="status">Canvas/MTO data belongs to an earlier PDF revision. Reopen the matching project to use its saved regions.</p>}
     {error && <p role="alert" className="text-red-700 dark:text-red-300">{error}</p>}
@@ -194,6 +226,11 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
           try { removeSourceRegion(current.owner,draft.id);setDraft(undefined);setDrawing(false);setNotice('Region removed.'); }
           catch(reason) { setError(reason instanceof Error ? reason.message : 'Region could not be removed.'); }
         }}>Remove region</button>
+        <details className="w-full">
+          <summary>Region presets</summary>
+          <SourceRegionPresetControls disabled={previewing} settings={captureRegionPresetSettings(draft)}
+            onApply={preset=>{setDraft(value=>value?applyRegionPreset(value,preset):value);setNotice('');setError('');}} />
+        </details>
       </div>}
       {drawing && <p className="mb-2 text-xs" role="status">Drag a box on the source page. Press Escape to stop drawing.</p>}
       <div className="relative mx-auto w-full max-w-4xl bg-white shadow" data-testid="source-region-page"
@@ -216,7 +253,7 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
           setDraft(value=>value?{...value,rect}:value);
         }}
         onPointerCancel={()=>{capture.current=null;setDrawing(false);}}>
-        <canvas ref={canvas} width={current.image.width} height={current.image.height} className="block h-auto w-full" aria-label={`Read-only PDF source page ${pageNumber}`} />
+        <SourcePageRaster image={current.image} pageNumber={pageNumber} />
         <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${current.width} ${current.height}`} preserveAspectRatio="none">
           {rows.filter(region=>region.id!==selectedId).map(region=><rect key={region.id} {...region.rect}
             fill="#0ea5e930" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} />)}

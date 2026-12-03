@@ -16,20 +16,21 @@ const SourceRegions = React.lazy(async () => ({
 }));
 
 export function EngineeringWorkspacePane({
-  is3DOpen, takeoffOpen, pageNumber, pdf, sourceRevision, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
+  is3DOpen, takeoffOpen, pageNumber, pdf, sourceRevision, sampleTour=false, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
 }: {
   is3DOpen: boolean;
   takeoffOpen: boolean;
   pageNumber: number;
   pdf: PDFDocumentProxy | null;
   sourceRevision: string;
+  sampleTour?: boolean;
   onShowPdf: () => void;
   onClose: () => void;
   onReturnToPdf: () => void;
   onLocateSourcePath: (preview: SourceScenePreview, pathId: string) => void;
   onOpenSaveProject: () => void;
 }) {
-  const [showRegions, setShowRegions] = useState(false);
+  const [showRegions, setShowRegions] = useState(sampleTour);
   return (
     <section className="flex h-full min-h-0 flex-col bg-white dark:bg-slate-950" aria-label="Canvas and MTO">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs dark:border-slate-800">
@@ -46,7 +47,7 @@ export function EngineeringWorkspacePane({
       </div>
       {showRegions && <ErrorBoundary zone="Source Regions">
         <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading Source Regions…</p>}>
-          <SourceRegions key={sourceRevision} pdf={pdf} initialPage={pageNumber} />
+          <SourceRegions key={sourceRevision} pdf={pdf} initialPage={pageNumber} sampleTour={sampleTour} />
         </React.Suspense>
       </ErrorBoundary>}
       {is3DOpen && !showRegions ? (

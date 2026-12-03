@@ -31,6 +31,35 @@ function array(dict: PDFDict, key: string) {
 }
 
 describe('native stamp rotation', () => {
+  it('preserves the original annotation object and stacking order when recovery omits an unlocked capability', async () => {
+    const doc = await PDFDocument.load(await fixture());
+    const page = doc.getPage(0);
+    const annots = page.node.lookup(PDFName.of('Annots'), PDFArray);
+    const name = PDFName.of;
+    const stampRef = annots.get(0);
+    // An unsupported viewer-owned annotation still has its original slot.
+    const widget = doc.context.register(doc.context.obj({
+      Type: 'Annot', Subtype: 'Widget', Rect: [20, 30, 100, 60], P: page.ref,
+    }));
+    annots.push(widget);
+    const input = await doc.save();
+    const original = (await readNativePdfAnnotations(input)).annotations[0];
+    expect(original.data.nativeStampRotationReadOnly).toBe(false);
+    const recovered = { ...original, data: { ...original.data } };
+    delete recovered.data.nativeStampRotationReadOnly;
+
+    const output = await writeNativePdfAnnotations(input, [recovered], {
+      replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: {
+        sourceRevision: await FileAdapter.hashBytes(input), sourcePageIds: ['p1'], tombstones: [],
+      },
+    });
+    const saved = await PDFDocument.load(output.bytes);
+    const savedAnnots = saved.getPage(0).node.lookup(name('Annots'), PDFArray);
+    expect(savedAnnots.asArray().map(String)).toEqual([String(stampRef), String(widget)]);
+    expect(savedAnnots.lookup(0, PDFDict).toString()).toBe(annots.lookup(0, PDFDict).toString());
+  });
+
   it('creates a legible native text stamp with its requested case and colors', async () => {
     const doc = await PDFDocument.create();
     doc.addPage([300, 400]);

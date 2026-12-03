@@ -5,6 +5,7 @@ import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/co
 import { invertAffineMatrix } from '@/core/cad-geometry/matrix';
 import type { GuidedRegionOcrResult } from '@/core/ocr/guidedRegionOcr';
 import { requiresRegionWordReview } from '@/core/ocr/guidedRegionGeometry';
+import { guidedTableCellNeedsReview } from '@/core/ocr/guidedRegionBatch';
 import { projectRectWithAffineTransform } from '@/core/ocr/ocrViewportGeometry';
 import type { PdfRect } from '@/core/ocr/types';
 
@@ -17,28 +18,18 @@ export function GuidedRegionOcr({document,page,region,owner,onBack}:{
   document:PDFDocumentProxy;page:PDFPageProxy;region:SourceRegion;owner:DocumentMutationOwner;onBack:()=>void;
 }) {
   const active=useRef<AbortController|null>(null);
-  const canvas=useRef<HTMLCanvasElement>(null);
   const [result,setResult]=useState<GuidedRegionOcrResult>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
-  const [highlight,setHighlight]=useState<PdfRect|null>(null);
   useEffect(()=>()=>active.current?.abort(),[]);
 
-  useEffect(()=>{
-    if(!result)return;
-    let done=false;
-    void createImageBitmap(new Blob([result.sourceImage.slice().buffer],{type:'image/png'})).then(bitmap=>{
-      try{if(!done)canvas.current?.getContext('2d')?.drawImage(bitmap,0,0);}
-      finally{bitmap.close();}
-    }).catch(()=>{if(!done)setError('The original crop could not be displayed.');});
-    return ()=>{done=true;};
-  },[result]);
+
 
   async function run() {
     if(active.current||!isDocumentMutationOwnerCurrent(owner))return;
     const controller=new AbortController();active.current=controller;
-    setBusy(true);setResult(undefined);setError('');setNotice('');setHighlight(null);
+    setBusy(true);setResult(undefined);setError('');setNotice('');
     try {
       const {reviewGuidedOcrRegion}=await import('@/core/ocr/guidedRegionOcr');
       controller.signal.throwIfAborted();
@@ -52,8 +43,6 @@ export function GuidedRegionOcr({document,page,region,owner,onBack}:{
   }
 
   const profile=region.ocrProfile??'clean-text';
-  const words=result?.kind==='text'?result.words:[];
-  const inReview=words.filter(requiresRegionWordReview);
   return <section aria-label="Source region OCR review" className="flex min-h-0 flex-1 flex-col overflow-auto p-3 text-xs">
     <div className="mb-2 flex flex-wrap items-center gap-2">
       <button className={button} type="button" onClick={onBack}>Back to Source Regions</button>
@@ -69,7 +58,27 @@ export function GuidedRegionOcr({document,page,region,owner,onBack}:{
     {busy&&<p role="status">Reading the selected crop…</p>}
     {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}
-    {result&&<div className="grid gap-3 lg:grid-cols-2">
+    {result&&<GuidedRegionOcrResultView result={result}/>}
+  </section>;
+}
+
+export function GuidedRegionOcrResultView({result}:{result:GuidedRegionOcrResult}) {
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const [highlight,setHighlight]=useState<PdfRect|null>(null);
+  const [cropError,setCropError]=useState('');
+  useEffect(()=>{
+    let done=false;
+    void createImageBitmap(new Blob([result.sourceImage.slice().buffer],{type:'image/png'})).then(bitmap=>{
+      try{if(!done)canvas.current?.getContext('2d')?.drawImage(bitmap,0,0);}
+      finally{bitmap.close();}
+    }).catch(()=>{if(!done)setCropError('The original crop could not be displayed.');});
+    return ()=>{done=true;};
+  },[result]);
+  const words=result.kind==='text'?result.words:[];
+  const inReview=words.filter(requiresRegionWordReview);
+  return <>
+    {cropError&&<p role="alert">{cropError}</p>}
+<div className="grid gap-3 lg:grid-cols-2">
       <figure className="min-w-0">
         <figcaption className="font-semibold">Original crop (without PDF annotations)</figcaption>
         <div className="relative border bg-white">
@@ -120,7 +129,7 @@ export function GuidedRegionOcr({document,page,region,owner,onBack}:{
                       onClick={()=>setHighlight(cell.sourceRect)}>
                       {native&&<span className="block"><strong>PDF:</strong> {native}</span>}
                       {(!native||cell.text.trim()!==native.trim())&&<span className="block">OCR: {cell.text||'No reading'}</span>}
-                      {(cell.status==='review-required'||cell.status==='unread'||(native&&cell.text.trim()!==native.trim())||/\d/.test(cell.text))
+                      {guidedTableCellNeedsReview(cell,native)
                         &&<span className="block text-amber-700 dark:text-amber-300">Review</span>}
                     </button>
                   </td>;
@@ -130,6 +139,6 @@ export function GuidedRegionOcr({document,page,region,owner,onBack}:{
           </>}
         </>}
       </div>
-    </div>}
-  </section>;
+    </div>
+  </>;
 }
