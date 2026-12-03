@@ -13,6 +13,7 @@ import { GuidedPlanCalibration } from './GuidedPlanCalibration';
 import { GuidedRegionOcr, guidedOcrLabels } from './GuidedRegionOcr';
 import { applyRegionPreset, captureRegionPresetSettings } from '@/core/engineering-workspace/sourceRegionPresets';
 import { SourceRegionPresetControls } from './SourceRegionPresetControls';
+import { SourceRegionBatchReview } from './SourceRegionBatchReview';
 import { SAMPLE_DRAWING_REGION, SAMPLE_SCAN_REGION } from '@/core/engineering-workspace/sourceRegionSampleDefinition';
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
@@ -35,6 +36,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
   const [previewing, setPreviewing] = useState(false);
   const [planRegion,setPlanRegion]=useState<SourceRegion>();
   const [ocrRegion,setOcrRegion]=useState<SourceRegion>();
+  const [batchReview,setBatchReview]=useState(false);
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
@@ -120,6 +122,9 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
       if (!ctl.signal.aborted) setPreviewing(false);
     }
   }
+  if (batchReview && pdf) {
+    return <SourceRegionBatchReview pdf={pdf} regions={data.regions??[]} onBack={()=>setBatchReview(false)}/>;
+  }
   if (ocrRegion && current) {
     return <GuidedRegionOcr document={current.doc} page={current.page} region={ocrRegion} owner={current.owner}
       onBack={()=>setOcrRegion(undefined)} />;
@@ -166,6 +171,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf
       <span>of {pdf.numPages}</span>
       <button className={button} type="button" disabled={pageNumber>=pdf.numPages || previewing} onClick={()=>navigate(pageNumber+1)}>Next source page</button>
       <button className={button} type="button" disabled={!current || previewing || stale} onClick={add}>New rectangle</button>
+      <button className={button} type="button" disabled={!data.regions?.length||previewing||stale}
+        onClick={()=>{setDrawing(false);setError('');setBatchReview(true);}}>Batch OCR review</button>
     </div>}
     {stale && <p role="status">Canvas/MTO data belongs to an earlier PDF revision. Reopen the matching project to use its saved regions.</p>}
     {error && <p role="alert" className="text-red-700 dark:text-red-300">{error}</p>}
