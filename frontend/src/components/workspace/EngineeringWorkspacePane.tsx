@@ -3,8 +3,10 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ArrowLeft } from 'lucide-react';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
+import type { VectorRegionPortOptions } from '@/core/cad-modeling/store';
 import { openTakeoffWorkspace } from '@/core/cad-modeling/takeoffPresentation';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import type { SourceRegionMode } from './SourceRegionsPanel';
 import { Cad3DWorkspace } from '../cad/LazyCad3DWorkspace';
 
 const WorkspaceTakeoff = React.lazy(async () => ({
@@ -16,13 +18,14 @@ const SourceRegions = React.lazy(async () => ({
 }));
 
 export function EngineeringWorkspacePane({
-  is3DOpen, takeoffOpen, pageNumber, pdf, sourceRevision, sampleTour=false, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
+  is3DOpen, takeoffOpen, pageNumber, pdf, sourceRevision, ocrRegionRequest, sampleTour=false, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
 }: {
   is3DOpen: boolean;
   takeoffOpen: boolean;
   pageNumber: number;
   pdf: PDFDocumentProxy | null;
   sourceRevision: string;
+  ocrRegionRequest: number | null;
   sampleTour?: boolean;
   onShowPdf: () => void;
   onClose: () => void;
@@ -30,7 +33,35 @@ export function EngineeringWorkspacePane({
   onLocateSourcePath: (preview: SourceScenePreview, pathId: string) => void;
   onOpenSaveProject: () => void;
 }) {
-  const [showRegions, setShowRegions] = useState(sampleTour);
+  const [showRegions, setShowRegions] = useState(sampleTour || ocrRegionRequest!==null);
+  const [regionMode,setRegionMode] = useState<SourceRegionMode>(ocrRegionRequest===null?'canvas':'ocr');
+  const [regionPort,setRegionPort] = useState<{revision:string;options:VectorRegionPortOptions}>();
+  // Preserve the drawn selection after a Canvas port without leaving an editable
+  // overlay mounted over the ordinary PDF.
+  const [regionsVisited,setRegionsVisited] = useState(sampleTour || ocrRegionRequest!==null);
+  const [seenOcrRequest,setSeenOcrRequest]=useState(ocrRegionRequest);
+  const [sourceEntry,setSourceEntry]=useState(0);
+  if(seenOcrRequest!==ocrRegionRequest) {
+    setSeenOcrRequest(ocrRegionRequest);
+    if(ocrRegionRequest!==null) {
+      setShowRegions(true);
+      setRegionsVisited(true);
+      setRegionMode('ocr');
+      setSourceEntry(entry=>entry+1);
+    }
+  }
+  function setOutput(options: VectorRegionPortOptions) {
+    setRegionPort({revision:sourceRevision,options});
+  }
+  function openRegions(options?:VectorRegionPortOptions) {
+    setRegionsVisited(true);
+    setSourceEntry(entry=>entry+1);
+    if(options) {
+      setRegionMode('canvas');
+      setOutput(options);
+    }
+    setShowRegions(true);
+  }
   return (
     <section className="flex h-full min-h-0 flex-col bg-white dark:bg-slate-950" aria-label="Canvas and MTO">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs dark:border-slate-800">
@@ -39,17 +70,23 @@ export function EngineeringWorkspacePane({
           className="rounded border px-2 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950">MTO tools</button>
         <button type="button" aria-pressed={!showRegions && is3DOpen} onClick={() => { setShowRegions(false); useCanvasPresentation.getState().open(); }}
           className="rounded border px-2 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950">Canvas view</button>
-        <button type="button" aria-pressed={showRegions} onClick={() => setShowRegions(true)}
+        <button type="button" aria-pressed={showRegions} onClick={() => openRegions()}
           className="rounded border px-2 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950">Source Regions</button>
         <button type="button" onClick={onShowPdf}
           className="rounded border px-2 py-1 @[40rem]:hidden">Show Normal PDF</button>
         <button type="button" aria-label="Close Canvas & MTO" className="rounded border px-2 py-1" onClick={onClose}>Close</button>
       </div>
-      {showRegions && <ErrorBoundary zone="Source Regions">
+      {regionsVisited && <div hidden={!showRegions} className="min-h-0 flex-1 flex-col" style={{display:showRegions?'flex':undefined}}>
+        <ErrorBoundary zone="Source Regions">
         <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading Source Regions…</p>}>
-          <SourceRegions key={sourceRevision} pdf={pdf} initialPage={pageNumber} sampleTour={sampleTour} />
+          <SourceRegions key={sourceRevision} pdf={pdf} initialPage={pageNumber} sampleTour={sampleTour}
+            visible={showRegions} portOptions={regionPort?.revision===sourceRevision?regionPort.options:undefined}
+            mode={regionMode} entry={sourceEntry} onModeChange={setRegionMode} onPortOptionsChange={setOutput}
+            onOpenMto={()=>{setShowRegions(false);openTakeoffWorkspace();}}
+            onPorted={() => setShowRegions(false)} />
         </React.Suspense>
-      </ErrorBoundary>}
+        </ErrorBoundary>
+      </div>}
       {is3DOpen && !showRegions ? (
         <section
           aria-label="3D Canvas"
@@ -84,7 +121,7 @@ export function EngineeringWorkspacePane({
       {takeoffOpen && <div hidden={is3DOpen || showRegions} className="min-h-0 flex-1 overflow-hidden">
           <ErrorBoundary zone="Canvas & MTO">
             <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading MTO…</p>}>
-              <WorkspaceTakeoff />
+              <WorkspaceTakeoff onPortRegion={openRegions} />
             </React.Suspense>
           </ErrorBoundary>
         </div>}

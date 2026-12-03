@@ -12,7 +12,7 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
   await stubNativeFilePickers(page);
   const pdf = await PDFDocument.create();
   const sheet = pdf.addPage([500, 400]);
-  for (const [left, right] of [[40, 150], [162, 270]]) {
+  for (const [left, right] of [[40, 150], [170, 270]]) {
     sheet.drawLine({ start: { x: left, y: 260 }, end: { x: right, y: 260 }, color: rgb(0, 0, 0), thickness: 2 });
   }
   await page.goto('./');
@@ -48,16 +48,16 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
   await canvas(page).getByRole('button', { name: 'Auto Join', exact: true }).click();
   const feature = panel(page), tolerance = feature.getByLabel('Sheet tolerance in millimetres');
   await expect(tolerance).toHaveValue('6');
-  await tolerance.fill('7');
+  await tolerance.fill('0');
   const preview = feature.getByRole('button', { name: 'Preview joins' });
   await expect(preview).toBeDisabled();
-  await tolerance.fill('4');
-  await preview.click();
-  await expect(feature).toContainText('No eligible gaps');
   await tolerance.fill('6');
   await preview.click();
+  await expect(feature).toContainText('No eligible gaps');
+  await tolerance.fill('7.1');
+  await preview.click();
   await expect(feature).toContainText('1 ready; 0 held');
-  await expect(feature.getByTestId('nts-join-candidate')).toContainText('4.233 mm');
+  await expect(feature.getByTestId('nts-join-candidate')).toContainText('7.056 mm');
   await feature.getByRole('button', { name: 'Highlight 1' }).click();
   await expect(canvas(page).getByTestId('nts-join-highlight')).toHaveCount(1);
   const apply = async () => {
@@ -77,9 +77,9 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
   const manifest = JSON.parse(await zip.file('manifest.json')!.async('text'));
   expect(manifest.ntsJoinProject.basis).toBe('pdf-sheet-only');
   expect(manifest.ntsJoinProject.joins).toHaveLength(1);
-  expect(manifest.ntsJoinProject.joins[0].geometryBasis).toBe('canvas-mto');
+  expect(manifest.ntsJoinProject.joins[0]).toMatchObject({geometryBasis:'canvas-mto',sheetToleranceMm:7.1});
   const geometry=JSON.parse(await zip.file('engineering.json')!.async('text'));
-  expect(geometry.objects.map((o:{data:{points:number[]}})=>o.data.points)).toEqual([[40,140,150,140],[162,140,270,140]]);
+  expect(geometry.objects.map((o:{data:{points:number[]}})=>o.data.points)).toEqual([[40,140,150,140],[170,140,270,140]]);
   expect(Buffer.from(await zip.file('original.pdf')!.async('uint8array'))).toEqual(original);
   const packagedPdf = await PDFDocument.load(await zip.file('original.pdf')!.async('uint8array'));
   expect(packagedPdf.getPage(0).node.Annots()?.size() ?? 0).toBe(0); // Review evidence is separate from the packaged PDF.

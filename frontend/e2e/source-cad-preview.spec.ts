@@ -1,3 +1,4 @@
+import { drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { expect, test, type Page } from '@playwright/test';
 import { degrees, PDFDocument, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -53,14 +54,9 @@ test('reference and editable paths are separate and preview edits can be undone'
 });
 
 async function selectCadRegion(page:Page,port:ReturnType<Page['getByTestId']>){
-  await port.getByTestId('port-region-vectors-btn').click();
-  const roi = page.locator('[data-page="1"]').getByTestId('vector-roi-capture-layer');
-  const box = await roi.boundingBox();
-  if (!box) throw new Error('No selection overlay');
-  await page.mouse.move(box.x + box.width*20/500, box.y+box.height*70/400);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width*270/500, box.y+box.height*135/400, { steps: 5 });
-  await page.mouse.up();
+  const regions=await openPortRegion(page,port);
+  await drawSourceRectangle(page,regions,[20,70,270,135]);
+  await regions.getByRole('button',{name:'Port selection/region'}).click();
 }
 
 test('Port Region reports geometry outside the selection and adds no annotations', async ({ page }) => {

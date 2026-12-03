@@ -27,6 +27,7 @@ async function start(page:Page,source:Buffer,profile:string,box:[number,number,n
   await page.mouse.down();
   await page.mouse.move(b.x+box[2]*b.width,b.y+box[3]*b.height,{steps:5});await page.mouse.up();
   await regions.getByLabel('Name',{exact:true}).fill('Review crop');
+  await regions.getByRole('tab',{name:'OCR',exact:true}).click();
   await regions.getByLabel('OCR profile').selectOption(profile);
   await regions.getByRole('button',{name:'Save region',exact:true}).click();
   await regions.getByRole('button',{name:'Preview OCR',exact:true}).click();

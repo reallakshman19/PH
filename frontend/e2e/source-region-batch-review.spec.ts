@@ -9,6 +9,7 @@ async function chooseBoth(page:Page){
   await page.goto('./');
   await page.getByRole('button',{name:'Try Source Regions sample'}).click();
   const pane=page.getByRole('region',{name:'Source Regions',exact:true});
+  await pane.getByRole('tab',{name:'OCR',exact:true}).click();
   await pane.getByRole('button',{name:'Batch OCR review'}).click({timeout:20000});
   const batch=page.getByRole('region',{name:'Batch OCR review',exact:true});
   await batch.getByRole('checkbox',{name:/Practice scanned readings/}).check();

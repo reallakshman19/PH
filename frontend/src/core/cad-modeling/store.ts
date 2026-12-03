@@ -15,7 +15,7 @@ import type {
 } from './types';
 import { computeDraftingTelemetry } from './draftingMath';
 
-export interface VectorPortRoiCaptureRequest {
+export interface VectorRegionPortOptions {
   editableCanvasObjects?: boolean;
   mode: 'pipe' | 'cad';
   includeTextLabels: boolean;
@@ -39,7 +39,6 @@ export interface CadModelingState {
   clashMinClearanceMm: number;
   clashReport: ClashAuditReport | null;
   selectedClashId: string | null;
-  vectorRoiCapture: VectorPortRoiCaptureRequest | null;
   vectorRoiStatus: string | null;
   vectorLayersDetected: string[];
   /** Progress state of the Layer 5/6 raster auto-trace pipeline. */
@@ -85,8 +84,6 @@ export interface CadModelingActions {
   setClashMinClearanceMm: (mm: number) => void;
   setClashReport: (report: ClashAuditReport | null) => void;
   setSelectedClashId: (id: string | null) => void;
-  startVectorRoiCapture: (req: VectorPortRoiCaptureRequest) => void;
-  cancelVectorRoiCapture: () => void;
   setVectorRoiStatus: (status: string | null) => void;
   setVectorLayersDetected: (layers: string[]) => void;
   setRasterTraceStatus: (status: CadModelingState['rasterTraceStatus']) => void;
@@ -146,7 +143,6 @@ export const useCadModelingStore = create<CadModelingStore>((set, get) => ({
   clashMinClearanceMm: 25,
   clashReport: null,
   selectedClashId: null,
-  vectorRoiCapture: null,
   vectorRoiStatus: null,
   vectorLayersDetected: [],
   rasterTraceStatus: 'idle',
@@ -341,16 +337,6 @@ export const useCadModelingStore = create<CadModelingStore>((set, get) => ({
 
   setSelectedClashId: (id) => set({ selectedClashId: id }),
 
-  startVectorRoiCapture: (req) =>
-    set({
-      vectorRoiCapture: req,
-      vectorRoiStatus: null,
-      lastRasterRegionRect: null,
-      rasterTraceStatus: 'idle',
-    }),
-
-  cancelVectorRoiCapture: () => set({ vectorRoiCapture: null }),
-
   setVectorRoiStatus: (status) => set({ vectorRoiStatus: status }),
 
   setVectorLayersDetected: (layers) => set({ vectorLayersDetected: layers }),
@@ -384,7 +370,6 @@ export const useCadModelingStore = create<CadModelingStore>((set, get) => ({
       clashMinClearanceMm: 25,
       clashReport: null,
       selectedClashId: null,
-      vectorRoiCapture: null,
       vectorRoiStatus: null,
       vectorLayersDetected: [],
       rasterTraceStatus: 'idle',

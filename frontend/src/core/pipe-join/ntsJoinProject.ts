@@ -1,6 +1,6 @@
 import { getAnnotationPageVertices } from '@/core/annotations/pointsSpace';
 import type { EngineeringData } from '@/core/engineering-workspace/projectCodec';
-import { DEFAULT_NTS_JOIN_MM, MAX_NTS_JOINS, endpointKey, withinNtsLimit, ntsGapMm, type JoinEndpoint, type NtsJoin } from './ntsJoin';
+import { DEFAULT_NTS_JOIN_MM, MAX_NTS_JOINS, endpointKey, validNtsLimit, withinNtsLimit, ntsGapMm, type JoinEndpoint, type NtsJoin } from './ntsJoin';
 
 export interface NtsJoinProjectV1 {
   version: 1;
@@ -36,10 +36,13 @@ export function parseNtsJoinProject(value: unknown, sourceSha: string | undefine
     const row = value as Partial<NtsJoin>;
     if (typeof row.pageNumber !== 'number' || !Number.isSafeInteger(row.pageNumber) || row.pageNumber < 1) return invalid();
     const a = parseEndpoint(row.a, row.pageNumber), b = parseEndpoint(row.b, row.pageNumber);
+    const tolerance = row.sheetToleranceMm === undefined ? DEFAULT_NTS_JOIN_MM : row.sheetToleranceMm;
+    if (!validNtsLimit(tolerance)) return invalid();
     if (a.annotationId === b.annotationId || endpointKey(a) >= endpointKey(b)
-      || ntsGapMm(a, b) <= 1e-8 || !withinNtsLimit(a, b, DEFAULT_NTS_JOIN_MM)) return invalid();
+      || ntsGapMm(a, b) <= 1e-8 || !withinNtsLimit(a, b, tolerance)) return invalid();
     if (row.geometryBasis !== undefined && row.geometryBasis !== 'canvas-mto') return invalid();
-    return { pageNumber: row.pageNumber, a, b, ...(row.geometryBasis ? {geometryBasis:row.geometryBasis} : {}) };
+    return { pageNumber: row.pageNumber, a, b, ...(row.geometryBasis ? {geometryBasis:row.geometryBasis} : {}),
+      ...(row.sheetToleranceMm === undefined ? {} : {sheetToleranceMm:tolerance}) };
   });
   return { version: 1, sourcePdfSha256: p.sourcePdfSha256, basis: 'pdf-sheet-only', joins };
 }

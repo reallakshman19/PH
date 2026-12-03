@@ -4,7 +4,7 @@ import { AnnotationMode, OPS, type PDFDocumentProxy, type PDFPageProxy } from 'p
 import type { AffineMatrix2D } from '@/core/cad-geometry/types';
 import { buildSourceScene, type SceneRect, type SourceScene, type SourceSceneInput } from '@/core/cad-geometry/sourceScene';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
-import { publishSourceScene } from '@/core/cad-modeling/sourceSceneStore';
+import { publishSourceScene, type SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import { usePdfStore } from '@/core/session/pdfStore';
 import { useSessionStore } from '@/core/session/store';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
@@ -30,6 +30,29 @@ function extract(input: SourceSceneInput, signal: AbortSignal): Promise<SourceSc
     try { worker.postMessage(input); }
     catch (error) { finish(() => reject(error)); }
   });
+}
+
+async function withCadPathEdits(preview: SourceScenePreview, wholePage=false): Promise<SourceScenePreview> {
+  const {owner,scene}=preview;
+  const pending = editsForCadPreview(owner).filter(edit => edit.pageNumber === scene.pageNumber);
+  const paths = pending.length ? new Map(scene.paths.map(path => [path.id, path])) : new Map();
+  const verifiedPathHashes = new Map<string, string>();
+  let withheldEdits = 0;
+  await Promise.all(pending.map(async edit => {
+    const path = paths.get(edit.pathId);
+    if (!path) { if (wholePage) withheldEdits++; return; }
+    const hash = await cadPathSha256(path);
+    if (hash === edit.pathSha256) verifiedPathHashes.set(edit.pathId, hash);
+    else withheldEdits++;
+  }));
+  return {...preview,verifiedPathHashes,withheldEdits};
+}
+
+export async function portGuidedSourceCadPreview(preview: SourceScenePreview, signal: AbortSignal) {
+  const ported=await withCadPathEdits({...preview,independentPage:true});
+  if(signal.aborted || !publishSourceScene(ported)) return false;
+  useCanvasPresentation.getState().openSourceScene();
+  return true;
 }
 
 let latest: AbortController | undefined;
@@ -67,20 +90,10 @@ export async function openSourceCadPreview(
       }),
     ]);
     if (signal.aborted || !unchanged()) return null;
-    const pending = editsForCadPreview(owner).filter(edit => edit.pageNumber === page.pageNumber);
-    const paths = pending.length ? new Map(scene.paths.map(path => [path.id, path])) : new Map();
-    const verifiedPathHashes = new Map<string, string>();
-    let withheldEdits = 0;
-    await Promise.all(pending.map(async edit => {
-      const path = paths.get(edit.pathId);
-      if (!path) { if (!region) withheldEdits++; return; }
-      const hash = await cadPathSha256(path);
-      if (hash === edit.pathSha256) verifiedPathHashes.set(edit.pathId, hash);
-      else withheldEdits++;
-    }));
-    if (signal.aborted || !unchanged() || !publishSourceScene({
-      id: crypto.randomUUID(), scene, reference, owner, layer, verifiedPathHashes, withheldEdits,
-    })) return null;
+    const preview=await withCadPathEdits({
+      id:crypto.randomUUID(),scene,reference,owner,layer,verifiedPathHashes:new Map(),withheldEdits:0,
+    },!region);
+    if (signal.aborted || !unchanged() || !publishSourceScene(preview)) return null;
     if (page.pageNumber !== session.viewState.currentPage) useSessionStore.getState().setPage(page.pageNumber);
     useCanvasPresentation.getState().openSourceScene();
     return scene;

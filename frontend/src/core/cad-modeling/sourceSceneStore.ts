@@ -8,6 +8,8 @@ export interface SourceScenePreview {
   reference: ImageData;
   owner: DocumentMutationOwner;
   layer?: string;
+  /** Source Regions picks its page without changing normal PDF navigation. */
+  independentPage?: boolean;
   verifiedPathHashes: ReadonlyMap<string, string>;
   withheldEdits: number;
 }

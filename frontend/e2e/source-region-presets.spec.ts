@@ -38,6 +38,7 @@ test('built-ins and custom presets reuse only settings across browser reload and
   await one.regions.getByLabel('Region preset').selectOption({label:'Low-contrast text'});
   await one.regions.getByRole('button',{name:'Apply preset'}).click();
   await expect(one.regions.getByLabel('Scale',{exact:true})).toHaveValue('nts');
+  await one.regions.getByRole('tab',{name:'OCR',exact:true}).click();
   await expect(one.regions.getByLabel('OCR profile')).toHaveValue('low-contrast');
   await one.regions.getByText('Save current settings as a preset',{exact:true}).click();
   await one.regions.getByLabel('Preset name').fill('My pipe scan');
@@ -52,8 +53,9 @@ test('built-ins and custom presets reuse only settings across browser reload and
   await expect(two.regions.getByLabel('Name',{exact:true})).toHaveValue('Second source');
   await expect(two.regions.getByLabel('View',{exact:true})).toHaveValue('plan');
   await expect(two.regions.getByLabel('Scale',{exact:true})).toHaveValue('nts');
+  await two.regions.getByRole('tab',{name:'OCR',exact:true}).click();
   await expect(two.regions.getByLabel('OCR profile')).toHaveValue('low-contrast');
-  await expect(two.regions.getByRole('button',{name:'Preview OCR'})).toBeDisabled();
+  await expect(two.regions.getByRole('button',{name:'Preview OCR'})).toBeEnabled();
   await two.regions.getByRole('button',{name:'Save region',exact:true}).click();
   await expect(two.regions.getByRole('button',{name:'Preview OCR'})).toBeEnabled();
   await expect(two.pdf.locator('[data-annotation-type]')).toHaveCount(0);

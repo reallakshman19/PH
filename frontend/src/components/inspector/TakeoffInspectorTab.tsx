@@ -12,7 +12,7 @@ import { useCalloutStore } from '@/core/callout/store';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
 import { usePipingModelSync } from '@/core/pipeline-geometry/table-store/usePipingModelSync';
 import { getPageViewportHeight } from '@/core/pages/pageGraph';
-import { useCadModelingStore } from '@/core/cad-modeling/store';
+import { useCadModelingStore, type VectorRegionPortOptions } from '@/core/cad-modeling/store';
 import { portPdfPageVectorsToAnnotations, type VectorPortTargetMode } from '@/adapters/pdf-renderer/pdfVectorToCanvasService';
 import { PipingTableGrid } from './PipingTableGrid';
 import {
@@ -60,7 +60,7 @@ import {
 } from 'lucide-react';
 import { ScaleCalibrationDialog } from '@/components/dialogs/ScaleCalibrationDialog';
 
-export const TakeoffInspectorTab: React.FC = () => {
+export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegionPortOptions)=>void}> = ({onPortRegion}) => {
   usePipingModelSync();
   const [showCalibrationDialog, setShowCalibrationDialog] = useState(false);
   const [showAddBranchForm, setShowAddBranchForm] = useState(false);
@@ -79,11 +79,8 @@ export const TakeoffInspectorTab: React.FC = () => {
     setPipingBranchName: setBranchName,
     setPipingElevationZ: setElevationZ,
     setPipingRoutingMode: setRoutingMode,
-    vectorRoiCapture,
     vectorRoiStatus,
     vectorLayersDetected,
-    startVectorRoiCapture,
-    cancelVectorRoiCapture,
     setVectorRoiStatus,
     setVectorLayersDetected,
     rasterTraceStatus,
@@ -104,11 +101,8 @@ export const TakeoffInspectorTab: React.FC = () => {
       setPipingBranchName: state.setPipingBranchName,
       setPipingElevationZ: state.setPipingElevationZ,
       setPipingRoutingMode: state.setPipingRoutingMode,
-      vectorRoiCapture: state.vectorRoiCapture,
       vectorRoiStatus: state.vectorRoiStatus,
       vectorLayersDetected: state.vectorLayersDetected,
-      startVectorRoiCapture: state.startVectorRoiCapture,
-      cancelVectorRoiCapture: state.cancelVectorRoiCapture,
       setVectorRoiStatus: state.setVectorRoiStatus,
       setVectorLayersDetected: state.setVectorLayersDetected,
       rasterTraceStatus: state.rasterTraceStatus,
@@ -272,7 +266,6 @@ export const TakeoffInspectorTab: React.FC = () => {
   });
 
   const activatePipeDrawing = () => {
-    cancelVectorRoiCapture();
     try {
       // The annotation draft tool is only a gesture front end: its commit
       // target is captured before the first point and fenced to this source.
@@ -690,27 +683,21 @@ export const TakeoffInspectorTab: React.FC = () => {
 
           <Button
             type="button"
-            variant={vectorRoiCapture ? 'primary' : 'secondary'}
+            variant="secondary"
             data-testid="port-region-vectors-btn"
-            disabled={!pdfDoc || portBusy}
-            onClick={() => {
-              if (vectorRoiCapture) {
-                cancelVectorRoiCapture();
-              } else {
-                startVectorRoiCapture({
-                  mode: portMode,
-                  editableCanvasObjects,
-                  includeTextLabels: portIncludeLabels,
-                  attachBranchLabels: autoBranchTags,
-                  ...(portSelectedLayer ? { selectedLayer: portSelectedLayer } : {}),
-                });
-              }
-            }}
+            disabled={!pdfDoc || portBusy || !onPortRegion}
+            onClick={() => onPortRegion?.({
+              mode:portMode,
+              editableCanvasObjects,
+              includeTextLabels:portIncludeLabels,
+              attachBranchLabels:autoBranchTags,
+              ...(portSelectedLayer ? {selectedLayer:portSelectedLayer} : {}),
+            })}
             className="flex items-center justify-center gap-1 text-[11px] py-1"
-            title="Drag a bounding box on the PDF page to port only selected vectors"
+            title="Select or draw a rectangle in Canvas & MTO → Source Regions"
           >
             <Crop className="w-3 h-3" />
-            <span>{vectorRoiCapture ? 'Cancel Box' : 'Port Region'}</span>
+            <span>Port Region</span>
           </Button>
         </div>
 
@@ -873,7 +860,6 @@ export const TakeoffInspectorTab: React.FC = () => {
                     variant="secondary"
                     data-testid="raster-fallback-ocr-btn"
                     onClick={() => {
-                      cancelVectorRoiCapture();
                       cancelEngineeringTrace();
                       setActiveTool('select');
                       setCalloutActiveTool('ocr-region');

@@ -30,11 +30,11 @@ export function NtsJoinPanel({ joins, canUndo, stale, staleGeometry, onHighlight
   return (
     <section aria-label="NTS Auto Join" className="max-h-[42%] shrink-0 overflow-auto border-b bg-white p-2 text-xs text-slate-800 dark:bg-slate-900 dark:text-slate-100">
       <div className="font-semibold">NTS Auto Join · sheet review only</div>
-      <p>Same-page open ends in Canvas/MTO only. Sheet millimetres, not model distance. Joins are dashed review marks, not pipe or export geometry.</p>
+      <p>Same-page open ends in Canvas/MTO only. Sheet millimetres, not model distance. Default: 6 mm. Joins are dashed review marks, not pipe or export geometry.</p>
       {staleGeometry && <p role="alert">Canvas geometry changed. Previous joins are withheld. Run a fresh preview.</p>}
       {stale && <p role="alert">Existing joins belong to an earlier PDF revision and won’t be included in its replacement ZIP.</p>}
       <div className="flex flex-wrap items-center gap-2 py-1">
-        <label>Sheet tolerance (mm) <input aria-label="Sheet tolerance in millimetres" type="number" min="0.01" max="6" step="any"
+        <label>Sheet tolerance (mm) <input aria-label="Sheet tolerance in millimetres" type="number" step="any"
           value={limit} className="w-20 rounded border px-1"
           onChange={event => { setLimit(event.target.value); reset(); setMessage(''); }} /></label>
         <button type="button" className={button} disabled={!validNtsLimit(Number(limit))}

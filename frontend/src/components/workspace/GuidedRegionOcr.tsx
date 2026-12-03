@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion, SourceRegionOcrProfile } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
@@ -14,19 +14,15 @@ export const guidedOcrLabels:Record<SourceRegionOcrProfile,string>={
 };
 const button='rounded border px-2 py-1 disabled:opacity-50';
 
-export function GuidedRegionOcr({document,page,region,owner,onBack}:{
-  document:PDFDocumentProxy;page:PDFPageProxy;region:SourceRegion;owner:DocumentMutationOwner;onBack:()=>void;
+export function GuidedRegionOcr({document,page,region,owner,onBack,autoRead=false,backLabel='Back to Source Regions'}:{
+  document:PDFDocumentProxy;page:PDFPageProxy;region:SourceRegion;owner:DocumentMutationOwner;onBack:()=>void;autoRead?:boolean;backLabel?:string;
 }) {
   const active=useRef<AbortController|null>(null);
   const [result,setResult]=useState<GuidedRegionOcrResult>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
-  useEffect(()=>()=>active.current?.abort(),[]);
-
-
-
-  async function run() {
+  const run = useCallback(async () => {
     if(active.current||!isDocumentMutationOwnerCurrent(owner))return;
     const controller=new AbortController();active.current=controller;
     setBusy(true);setResult(undefined);setError('');setNotice('');
@@ -40,15 +36,19 @@ export function GuidedRegionOcr({document,page,region,owner,onBack}:{
     } finally {
       if(active.current===controller){active.current=null;setBusy(false);}
     }
-  }
+  },[document,page,region,owner]);
+  useEffect(()=>{
+    const start=autoRead ? window.setTimeout(()=>void run(),0) : undefined;
+    return ()=>{window.clearTimeout(start);active.current?.abort();active.current=null;};
+  },[autoRead,run]);
 
   const profile=region.ocrProfile??'clean-text';
   return <section aria-label="Source region OCR review" className="flex min-h-0 flex-1 flex-col overflow-auto p-3 text-xs">
     <div className="mb-2 flex flex-wrap items-center gap-2">
-      <button className={button} type="button" onClick={onBack}>Back to Source Regions</button>
+      <button className={button} type="button" onClick={onBack}>{backLabel}</button>
       <strong>{region.name} · {guidedOcrLabels[profile]}</strong>
     </div>
-    <p>Only this saved rectangle is read. Results are a review preview and are not written to the PDF or saved with the project.</p>
+    <p>Only the selected rectangle is read. Results are a review preview and are not written to the PDF or saved with the project.</p>
     <div className="my-2 flex items-center gap-2">
       <button type="button" className={button} disabled={busy} onClick={()=>void run()}>Read region</button>
       {busy&&<button type="button" className={button} onClick={()=>{

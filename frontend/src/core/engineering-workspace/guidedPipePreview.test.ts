@@ -29,6 +29,9 @@ describe('guided NTS pipe preview', ()=>{
     expect(guidedNtsIssue({...region,lines:'paired-outlines'})).toMatch(/centerlines/);
     expect(guidedNtsIssue({...region,scale:'scaled'})).toMatch(/calibration/);
     expect(()=>buildGuidedNtsPreview(region,{...scene([]),crossing:undefined},6)).toThrow(/does not match/);
-    expect(()=>buildGuidedNtsPreview(region,scene([]),6.1)).toThrow(/no more than 6/);
+    expect(()=>buildGuidedNtsPreview(region,scene([]),0)).toThrow(/greater than 0/);
+    const larger=scene([line('a',20,50),line('b',70,100)]);
+    expect(buildGuidedNtsPreview(region,larger,6).candidates).toHaveLength(0);
+    expect(buildGuidedNtsPreview(region,larger,7.1).candidates[0]?.gapMm).toBeCloseTo(20*25.4/72);
   });
 });

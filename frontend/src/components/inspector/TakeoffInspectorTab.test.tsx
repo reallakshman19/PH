@@ -294,7 +294,8 @@ describe('TakeoffInspectorTab', () => {
     });
     useCadModelingStore.getState().reset();
 
-    render(<TakeoffInspectorTab />);
+    const onPortRegion=vi.fn();
+    render(<TakeoffInspectorTab onPortRegion={onPortRegion} />);
 
     const portBtn = screen.getByTestId('port-page-vectors-btn');
     await act(async () => {
@@ -312,11 +313,11 @@ describe('TakeoffInspectorTab', () => {
 
     const regionBtn = screen.getByTestId('port-region-vectors-btn');
     fireEvent.click(regionBtn);
-    expect(useCadModelingStore.getState().vectorRoiCapture).toMatchObject({
+    expect(onPortRegion).toHaveBeenCalledWith(expect.objectContaining({
       mode: 'pipe',
       includeTextLabels: false,
       attachBranchLabels: true,
-    });
+    }));
   });
 
   it('offers Trace Polyline and OCR Region fallback controls when a scanned/raster PDF is detected', async () => {
