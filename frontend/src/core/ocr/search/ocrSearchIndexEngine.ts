@@ -9,6 +9,7 @@
  */
 
 import type { OcrDocumentResult, OcrWord, PdfRect } from '../types';
+import type { OcrSearchIndex } from '../ocrSearchIndex';
 
 export interface OcrSearchHighlightMatch {
   id: string;
@@ -27,6 +28,7 @@ export interface OcrSearchOptions {
   fuzzy?: boolean;
   maxEditDistance?: number;
   minConfidence?: number;
+  supplementalIndex?: OcrSearchIndex | null;
   pageScope?: number[]; // If specified, limits search to these pageIndices
 }
 
@@ -115,6 +117,7 @@ export function searchOcrDocument(
     maxEditDistance = 1,
     minConfidence = 0.2,
     pageScope,
+    supplementalIndex,
   } = options;
 
   const targetQuery = caseSensitive ? cleanQuery : cleanQuery.toLowerCase();
@@ -158,11 +161,11 @@ export function searchOcrDocument(
         // Match character offsets to word boundaries if words are available
         let charCursor = 0;
         for (const w of lineWords) {
-          const wStart = compText.indexOf(w.text.toLowerCase(), charCursor);
+          const wStart = compText.indexOf(caseSensitive ? w.text : w.text.toLowerCase(), charCursor);
           const wEnd = wStart !== -1 ? wStart + w.text.length : charCursor + w.text.length;
-          if (wStart !== -1) charCursor = wStart;
+          if (wStart !== -1) charCursor = wEnd;
 
-          if (wStart < foundIdx + targetQuery.length && wEnd > foundIdx) {
+          if (wStart >= 0 && wStart < foundIdx + targetQuery.length && wEnd > foundIdx) {
             matchedWords.push(w);
           }
         }
@@ -196,7 +199,7 @@ export function searchOcrDocument(
       }
 
       // 2. Fuzzy Token Search (when enabled and no exact line match)
-      if (fuzzy && matches.every((m) => m.lineId !== line.id)) {
+      if (fuzzy && !compText.includes(targetQuery)) {
         const lineWords = wordsByLineId.get(line.id) ?? [];
         for (const w of lineWords) {
           const wordText = caseSensitive ? w.text : w.text.toLowerCase();
@@ -219,6 +222,49 @@ export function searchOcrDocument(
         }
       }
     }
+  }
+
+  // Retain searchable cells, corrected blocks and standalone words that have no
+  // matching line geometry. Do not list the same text at each hierarchy level.
+  if (supplementalIndex?.documentFingerprint === doc.documentFingerprint) {
+    const byPage = new Map<number, OcrSearchHighlightMatch[]>();
+    for (const match of matches) {
+      const pageMatches = byPage.get(match.pageIndex) ?? [];
+      pageMatches.push(match);
+      byPage.set(match.pageIndex, pageMatches);
+    }
+
+    for (const item of supplementalIndex.items) {
+      if (!item.bbox || item.bbox.width <= 0 || item.bbox.height <= 0
+        || (pageScope && !pageScope.includes(item.pageIndex))) continue;
+      if (item.source === 'ocrLine') continue;
+
+      const text = caseSensitive ? item.text : item.text.toLowerCase();
+      const offset = text.indexOf(targetQuery);
+      if (offset < 0) continue;
+
+      const b = item.bbox;
+      const pageMatches = byPage.get(item.pageIndex) ?? [];
+      if (pageMatches.some(({ bbox: a }) =>
+        Math.min(a.x + a.width, b.x + b.width) > Math.max(a.x, b.x)
+        && Math.min(a.y + a.height, b.y + b.height) > Math.max(a.y, b.y))) continue;
+
+      const supplementalMatch = {
+        id: item.id,
+        pageIndex: item.pageIndex,
+        lineId: item.targetId,
+        wordIds: item.source === 'ocrWord' ? [item.targetId] : [],
+        matchedText: item.text.slice(offset, offset + cleanQuery.length),
+        contextSnippet: item.text.slice(Math.max(0, offset - 20), offset + cleanQuery.length + 20),
+        bbox: b,
+        score: 1,
+        isFuzzy: false,
+      };
+      pageMatches.push(supplementalMatch);
+      byPage.set(item.pageIndex, pageMatches);
+      matches.push(supplementalMatch);
+    }
+    matches.sort((a, b) => a.pageIndex - b.pageIndex);
   }
 
   return matches;

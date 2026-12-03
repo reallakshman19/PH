@@ -45,7 +45,7 @@ export function OcrEngineControls({
           className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
           value={engineId}
           data-testid="ocr-engine-select"
-          onChange={(event) => onEngineChange(event.currentTarget.value || 'mock')}
+          onChange={(event) => onEngineChange(event.currentTarget.value || 'tesseract-js')}
         >
           {engines.map((engine) => (
             <option key={engine.id} value={engine.id}>
@@ -88,6 +88,7 @@ export interface OcrRunActionsProps {
   onClear: () => void;
   onCancel?: () => void;
   runDisabled?: boolean;
+  runLabel?: string;
   clearDisabled?: boolean;
   showClear?: boolean;
 }
@@ -98,6 +99,7 @@ export function OcrRunActions({
   onClear,
   onCancel,
   runDisabled = false,
+  runLabel = 'Recognize text',
   clearDisabled = false,
   showClear = true,
 }: OcrRunActionsProps) {
@@ -108,6 +110,7 @@ export function OcrRunActions({
         size="sm"
         onClick={onRun}
         disabled={running || runDisabled}
+        className="h-auto min-h-11 max-w-full whitespace-normal py-2 text-left md:h-auto md:min-h-8"
         data-testid="run-ocr-button"
       >
         {running ? (
@@ -118,7 +121,7 @@ export function OcrRunActions({
         ) : (
           <>
             <Search className="mr-1 h-3.5 w-3.5" />
-            Recognize text
+            {runLabel}
           </>
         )}
       </Button>

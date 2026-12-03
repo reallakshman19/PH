@@ -79,7 +79,9 @@ describe('OcrSearchablePdfExportPanel', () => {
     rerender(<OcrSearchablePdfExportPanel {...props} />);
     fireEvent.click(create);
     await screen.findByText(/Partial searchable PDF created/);
-    expect(screen.getByText('Pages outside the OCR request: 2.')).toBeTruthy();
+    expect(screen.getByText('All 2 pages are included.')).toBeTruthy();
+    expect(screen.getByText('OCR text added: 1.')).toBeTruthy();
+    expect(screen.getByText('Outside the OCR request: 2. These pages are included without adding OCR text.')).toBeTruthy();
     expect(screen.getByText('工程')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Download partial PDF' })).toBeTruthy();
 

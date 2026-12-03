@@ -1,12 +1,16 @@
 import React from 'react';
-import { Layers, Highlighter, PenTool, MousePointer2, MoreHorizontal } from 'lucide-react';
+import { Layers, Highlighter, PenTool, MousePointer2, MoreHorizontal, ScanText } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditorStore } from '@/core/editor/store';
+import { useSessionStore } from '@/core/session/store';
 
 export const MobileBottomTabBar: React.FC = () => {
+  const hasPdf=useSessionStore(state=>Boolean(state.documentKey && (state.workingBytes?.byteLength || state.originalBytes?.byteLength)));
   const {
     activeMode,
     setActiveMode,
+    sidebarTab,
+    setSidebarTab,
     mobileDrawerOpen,
     setMobileDrawerOpen,
     mobileSheetOpen,
@@ -14,15 +18,20 @@ export const MobileBottomTabBar: React.FC = () => {
   } = useEditorStore(useShallow((state) => ({
     activeMode: state.activeMode,
     setActiveMode: state.setActiveMode,
+    sidebarTab: state.sidebarTab,
+    setSidebarTab: state.setSidebarTab,
     mobileDrawerOpen: state.mobileDrawerOpen,
     setMobileDrawerOpen: state.setMobileDrawerOpen,
     mobileSheetOpen: state.mobileSheetOpen,
     setMobileSheetOpen: state.setMobileSheetOpen,
   })));
 
-  const handleTabClick = (tab: 'pages' | 'annotate' | 'draw' | 'view' | 'more') => {
-    if (tab === 'pages') {
-      setMobileDrawerOpen(!mobileDrawerOpen);
+  const handleTabClick = (tab: 'pages' | 'ocr' | 'annotate' | 'draw' | 'view' | 'more') => {
+    if (tab === 'pages' || tab === 'ocr') {
+      const next=tab==='pages'?'thumbnails':'ocr';
+      const alreadyOpen=mobileDrawerOpen&&sidebarTab===next;
+      setSidebarTab(next);
+      setMobileDrawerOpen(!alreadyOpen);
       if (mobileSheetOpen) setMobileSheetOpen(false);
     } else if (tab === 'more') {
       setMobileSheetOpen(!mobileSheetOpen);
@@ -56,9 +65,9 @@ export const MobileBottomTabBar: React.FC = () => {
     >
       <button
         role="tab"
-        aria-selected={mobileDrawerOpen}
+        aria-selected={mobileDrawerOpen && sidebarTab==='thumbnails'}
         onClick={() => handleTabClick('pages')}
-        className={getButtonClass(mobileDrawerOpen)}
+        className={getButtonClass(mobileDrawerOpen && sidebarTab==='thumbnails')}
       >
         <Layers className="w-5 h-5" />
         <span className="text-[10px] font-medium">Pages</span>
@@ -93,6 +102,17 @@ export const MobileBottomTabBar: React.FC = () => {
         <MousePointer2 className="w-5 h-5" />
         <span className="text-[10px] font-medium">View</span>
       </button>
+
+      {hasPdf && <button
+        type="button"
+        role="tab"
+        aria-selected={mobileDrawerOpen && sidebarTab==='ocr'}
+        onClick={()=>handleTabClick('ocr')}
+        className={getButtonClass(mobileDrawerOpen && sidebarTab==='ocr')}
+      >
+        <ScanText className="w-5 h-5" />
+        <span className="text-[10px] font-medium">OCR</span>
+      </button>}
 
       <button
         role="tab"

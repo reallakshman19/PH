@@ -4,7 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { OcrPageScopeControl } from '../workflow/OcrPageScopeControl';
 
 describe('OcrPageScopeControl', () => {
-  it('shows current selected and all scopes with human page counts', () => {
+  it('shows the exact current and selected page numbers and the full count', () => {
     render(
       <OcrPageScopeControl
         value="selected"
@@ -15,9 +15,9 @@ describe('OcrPageScopeControl', () => {
       />,
     );
 
-    expect(screen.getByText('Page 3')).toBeTruthy();
-    expect(screen.getByText('2 pages')).toBeTruthy();
-    expect(screen.getByText('6 pages')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /^Current\s*Page 3$/ })).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: /^Selected\s*pages 1, 3$/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /^All\s*6 pages$/ })).not.toBeChecked();
   });
 
   it('disables Selected when there is no page selection', () => {

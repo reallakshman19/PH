@@ -1,3 +1,4 @@
+import { assertOcrOutput } from '../ocrOutputPolicy';
 import JSZip from 'jszip';
 import type { PageGraph, PageNode } from '../../pages/types';
 import type { PdfRect } from '../../writer-v2/types';
@@ -186,6 +187,7 @@ export async function exportOcrMarkdownZip(
   const markedRegions = regions.filter((r) => Boolean(r.exportMark));
 
   let isPartial = false;
+  assertOcrOutput(input.ocrResult);
   let effectiveOcrResult: OcrDocumentResult | null = input.ocrResult ?? null;
 
   if (effectiveOcrResult) {

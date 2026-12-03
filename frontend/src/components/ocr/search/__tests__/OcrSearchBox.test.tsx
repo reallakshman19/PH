@@ -101,4 +101,38 @@ describe('OcrSearchBox', () => {
     expect(input.value).toBe('');
     expect(screen.queryByTestId('ocr-search-match-count')).toBeNull();
   });
+  it('focuses an explicitly chosen occurrence and clears only the search selection', () => {
+    const onActiveMatchChange = vi.fn();
+    render(<OcrSearchBox document={mockDoc} onActiveMatchChange={onActiveMatchChange} />);
+    const input = screen.getByRole('textbox', { name: 'Search OCR text' });
+    fireEvent.change(input, { target: { value: 'confidential' } });
+    const second = screen.getAllByTestId('ocr-search-match')[1];
+    fireEvent.click(second);
+    expect(second).toHaveAttribute('aria-current', 'true');
+    expect(onActiveMatchChange.mock.lastCall?.[0]).toMatchObject({ lineId: 'l-2' });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onActiveMatchChange).toHaveBeenLastCalledWith(null, []);
+  });
+
+  it('keeps indexed structured text discoverable with the same field', () => {
+    const onActiveMatchChange = vi.fn();
+    const cell = { x: 5, y: 50, width: 40, height: 15 };
+    render(<OcrSearchBox document={mockDoc} onActiveMatchChange={onActiveMatchChange}
+      supplementalIndex={{
+        documentFingerprint: mockDoc.documentFingerprint,
+        builtAt: mockDoc.createdAt,
+        items: [{
+          documentFingerprint: mockDoc.documentFingerprint,
+          id: 'table-cell', targetId: 'cell-1', pageIndex: 0, source: 'ocrTableCell',
+          text: 'Table-only reference', normalizedText: 'table-only reference', bbox: cell,
+        }],
+      }}
+    />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search OCR text' }), {
+      target: { value: 'table-only' },
+    });
+    expect(screen.getByTestId('ocr-search-match')).toHaveTextContent('Table-only reference');
+    expect(onActiveMatchChange.mock.lastCall?.[0]).toMatchObject({ bbox: cell });
+  });
+
 });

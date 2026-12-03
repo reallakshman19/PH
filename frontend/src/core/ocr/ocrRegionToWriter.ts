@@ -1,3 +1,4 @@
+import { assertOcrOutput } from './ocrOutputPolicy';
 import type {
   WriterElementV2,
   WriterTableCell,
@@ -52,6 +53,7 @@ export function ocrRegionResultToWriterElement(
   regionResult: OcrRegionResult,
   options: OcrRegionToWriterOptions,
 ): OcrRegionToWriterResult {
+  assertOcrOutput({engineId:regionResult.recognitionEngineId??'',diagnostics:regionResult.diagnostics,pages:[regionResult.pageResult]});
   if (options.outputMode === 'tableBox') {
     return ocrRegionResultToTableBox(regionResult, options);
   }

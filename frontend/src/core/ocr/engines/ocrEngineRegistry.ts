@@ -1,3 +1,4 @@
+import { isOcrTestRuntime } from '../ocrOutputPolicy';
 import type {
   OcrEngine,
   OcrEngineRegistry,
@@ -6,10 +7,9 @@ import { mockOcrEngine } from './mockOcrEngine';
 import { tesseractJsEngine } from './tesseractJsEngine';
 
 export function createOcrEngineRegistry(
-  engines: OcrEngine[] = [
-    mockOcrEngine,
-    tesseractJsEngine,
-  ],
+  engines: OcrEngine[] = import.meta.env.MODE === 'test' && isOcrTestRuntime()
+    ? [mockOcrEngine, tesseractJsEngine]
+    : [tesseractJsEngine],
 ): OcrEngineRegistry {
   const byId = new Map(engines.map((engine) => [engine.id, engine]));
 
