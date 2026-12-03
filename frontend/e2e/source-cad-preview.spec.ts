@@ -1,14 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
-import { PDFDocument, rgb } from 'pdf-lib';
+import { degrees, PDFDocument, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
-async function open(page: Page, onSource?: (bytes:Buffer)=>void) {
+async function open(page: Page, onSource?: (bytes:Buffer)=>void, croppedAndRotated = false) {
   await stubNativeFilePickers(page);
   const pdf = await PDFDocument.create();
   const p = pdf.addPage([500, 400]);
   p.drawLine({ start: { x: 40, y: 300 }, end: { x: 250, y: 300 }, thickness: 5, color: rgb(0, 0, 0) });
   p.drawLine({ start: { x: 350, y: 90 }, end: { x: 450, y: 90 }, thickness: 5, color: rgb(0, 0, 0) });
   p.drawText('REFERENCE LABEL ONLY', { x: 40, y: 220, size: 13 });
+  if (croppedAndRotated) { p.setCropBox(20, 30, 450, 340); p.setRotation(degrees(90)); }
   await page.goto('/');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Browse Files' }).click()]);
   const source=Buffer.from(await pdf.save());
@@ -392,4 +393,80 @@ test('CAD path edits survive Save Project and reopen in an independent browser c
       await expect.poll(()=>drawingSamples(unchanged.getByTestId('source-cad-canvas'))).toEqual([0,0]);
     } finally { await negativeContext.close(); }
   } finally { await fresh.close(); }
+});
+
+test('Fit Selection frames moved ink; Locate on PDF marks only its original position', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const port = await open(page);
+  await port.getByTestId('port-page-vectors-btn').click();
+  const preview = page.getByTestId('source-cad-preview'), canvas = preview.getByTestId('source-cad-canvas');
+  await preview.getByRole('button', { name: 'Edit paths', exact: true }).click();
+  const fit = preview.getByRole('button', { name: 'Fit Selection', exact: true });
+  const locate = preview.getByRole('button', { name: 'Locate on PDF', exact: true });
+  await expect(fit).toBeDisabled();
+  await expect(locate).toBeDisabled();
+  await canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('No source canvas');
+  const scale = Math.min(box.width / 500, box.height / 400);
+  await canvas.click({ position: { x: 400 * scale, y: 310 * scale } });
+  const editor = preview.getByRole('region', { name: 'CAD path editing' });
+  await expect(fit).toBeEnabled();
+  await editor.getByLabel('CAD X offset in PDF points').fill('-170');
+  await editor.getByLabel('CAD Y offset in PDF points').fill('-110');
+  await editor.getByRole('button', { name: 'Apply offsets' }).click();
+  await fit.click();
+  await expect.poll(async () => Number(await preview.getByLabel('CAD preview zoom').inputValue())).toBeGreaterThan(2);
+  // The selected (rose) pixels should be centered, not merely enlarged near the pre-edit source.
+  await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) => {
+    const ctx = node.getContext('2d')!;
+    const center = ctx.getImageData(Math.floor(node.width / 2) - 4, Math.floor(node.height / 2) - 4, 9, 9).data;
+    for (let i = 0; i < center.length; i += 4) if (center[i] === 190 && center[i+1] === 18 && center[i+2] === 60) return true;
+    return false;
+  })).toBe(true);
+  await editor.getByRole('button', { name: 'Undo preview edit' }).click();
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
+  await editor.getByRole('button', { name: 'Redo preview edit' }).click();
+  await editor.getByRole('button', { name: 'Hide path' }).click();
+  await expect(fit).toBeDisabled();
+  await expect(locate).toBeEnabled();
+  await locate.click();
+  const sourcePage = page.locator('[data-page="1"]');
+  const marker = sourcePage.getByTestId('cad-source-location');
+  await expect(preview).toHaveCount(0);
+  await expect(marker).toHaveText('Original CAD path');
+  await expect(marker).toBeInViewport();
+  const bounds = await sourcePage.boundingBox(), marked = await marker.boundingBox();
+  if (!bounds || !marked) throw new Error('Source page or marker missing');
+  expect((marked.x + marked.width/2 - bounds.x) / bounds.width).toBeCloseTo(400/500, 2);
+  expect((marked.y + marked.height/2 - bounds.y) / bounds.height).toBeCloseTo(310/400, 2);
+  await expect(sourcePage.locator('[data-annotation-type]')).toHaveCount(0);
+});
+
+test('Locate on PDF uses the crop and rotation basis and reveals the area inside the PDF viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  const port = await open(page, undefined, true);
+  const zoomIn = page.getByRole('button', { name: 'Zoom in', exact: true });
+  for (let i=0; i<10 && await zoomIn.isEnabled(); i++) await zoomIn.click();
+  const pdfViewport = page.getByRole('region', { name: 'PDF viewport' });
+  await expect.poll(() => pdfViewport.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await pdfViewport.evaluate(el => el.scrollTo(0, 0));
+  await port.getByTestId('port-page-vectors-btn').click();
+  const preview = page.getByTestId('source-cad-preview'), canvas = preview.getByTestId('source-cad-canvas');
+  await preview.getByRole('button', { name: 'Edit paths', exact: true }).click();
+  await canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('No source canvas');
+  // In a +90-degree view the cropped (400,90) midpoint maps to (60,380).
+  const scale = Math.min(box.width / 340, box.height / 450);
+  await canvas.click({ position: { x: 60 * scale, y: 380 * scale } });
+  await preview.getByRole('button', { name: 'Locate on PDF', exact: true }).click();
+  const source = page.locator('[data-page="1"]');
+  const marker = source.getByTestId('cad-source-location');
+  await expect(marker).toBeInViewport();
+  await expect.poll(() => pdfViewport.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  const bounds = await source.boundingBox(), marked = await marker.boundingBox();
+  if (!bounds || !marked) throw new Error('Source page or marker missing');
+  expect((marked.x + marked.width/2 - bounds.x) / bounds.width).toBeCloseTo(60/340, 2);
+  expect((marked.y + marked.height/2 - bounds.y) / bounds.height).toBeCloseTo(380/450, 2);
 });

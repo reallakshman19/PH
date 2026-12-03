@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 
@@ -36,7 +37,10 @@ function buildPath(shape: SourceScenePath, dx: number, dy: number) {
   return path;
 }
 
-export function SourceCadPreview({preview,onOpenSaveProject}:{preview:SourceScenePreview;onOpenSaveProject?:()=>void}) {
+export function SourceCadPreview({preview,onOpenSaveProject,onLocateSourcePath}:{
+  preview:SourceScenePreview;onOpenSaveProject?:()=>void;
+  onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
+}) {
   const { scene, reference } = preview;
   const viewport=useSourceCadViewport(preview);
   const {display,setDisplay,layer,setLayer,zoom,hand,setHand,bounds,offset,host,scale,visible,extent}=viewport;
@@ -62,6 +66,10 @@ export function SourceCadPreview({preview,onOpenSaveProject}:{preview:SourceScen
     return source;
   }, [reference]);
   const shown = useMemo(() => scene.paths.filter(p => !layer || p.layerName === layer), [scene.paths, layer]);
+  const selectedPath = editing && selected ? shown.find(path=>path.id===selected) : undefined;
+  const selectedBounds = selectedPath && !editor.current?.hidden
+    ? selectionBounds(selectedPath.bounds,region,{x:editor.current?.x??0,y:editor.current?.y??0},selectedPath.strokeWidth)
+    : null;
   const frame = useRef<{ shape: SourceScenePath; path: Path2D }[]>([]);
   function hitPath(x:number,y:number){
     const ctx=canvas.current?.getContext('2d');
@@ -203,6 +211,14 @@ export function SourceCadPreview({preview,onOpenSaveProject}:{preview:SourceScen
           </select></label>
           <button type="button" className="rounded border px-1.5 py-1" onClick={()=>viewport.fit('page')}>Fit Page</button>
           {isRegion&&<button type="button" className="rounded border px-1.5 py-1" onClick={()=>viewport.fit('region')}>Fit Region</button>}
+          {editing&&<>
+            <button type="button" className="rounded border px-1.5 py-1 disabled:opacity-40"
+              disabled={!selectedBounds} title="Fit the visible portion of the selected path"
+              onClick={()=>{if(selectedBounds){exitMove();viewport.cancelGesture();viewport.fitSelection(selectedBounds);}}}>Fit Selection</button>
+            {onLocateSourcePath&&<button type="button" className="rounded border px-1.5 py-1 disabled:opacity-40"
+              disabled={!selectedPath} title="Show where this path came from in the PDF"
+              onClick={()=>{if(selectedPath){exitMove();onLocateSourcePath(preview,selectedPath.id);}}}>Locate on PDF</button>}
+          </>}
         </div>
         {editing&&<CadPathEditControls editor={editor} onOpenSaveProject={onOpenSaveProject}
           moveArmed={moveArmed} onToggleMove={()=>{if(moveArmed)exitMove();else{setHand(false);setMoveMode(true);}}}

@@ -10,8 +10,11 @@ import { useMockPdf } from '@/hooks/useMockPdf';
 
 import { PdfRendererAdapter, type PdfDocumentLease, type TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
+import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
+import type { SceneRect } from '@/core/cad-geometry/sourceScene';
+import { useSourceSceneStore, type SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import { commitVectorPort } from '@/core/cad-modeling/commitVectorPort';
-import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { portPdfPageVectorsToAnnotations } from '@/adapters/pdf-renderer/pdfVectorToCanvasService';
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
@@ -161,6 +164,14 @@ type AnnotationRendererProps = AnnotationNodeProps<AnnotationType> & {
   kneePoint?: Point2D | null;
   onAnchorDragStart?: (event: React.PointerEvent<SVGCircleElement>) => void;
   onKneeDragStart?: (event: React.PointerEvent<SVGElement>, knee: Point2D) => void;
+};
+
+type CadSourceLocation = {
+  requestId: symbol;
+  owner: DocumentMutationOwner;
+  pageNumber: number;
+  pageId: string;
+  bounds: SceneRect;
 };
 
 export const DocumentWorkspace: React.FC = () => {
@@ -397,6 +408,33 @@ export const DocumentWorkspace: React.FC = () => {
     request.revealPending = false;
     markProgrammaticScroll();
     beacon.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'center' });
+  }, [markProgrammaticScroll]);
+
+  const [cadLocation, setCadLocation] = React.useState<CadSourceLocation | null>(null);
+  const revealedCadLocation = React.useRef<symbol | null>(null);
+  React.useEffect(() => {
+    if (!cadLocation) return;
+    const timer = window.setTimeout(() => setCadLocation(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [cadLocation]);
+
+  const revealCadLocation = React.useCallback((target: CadSourceLocation, marker: HTMLElement) => {
+    const { owner, pageNumber } = target;
+    const state = useSessionStore.getState();
+    if (revealedCadLocation.current === target.requestId || !isDocumentMutationOwnerCurrent(owner)
+      || useCanvasPresentation.getState().visible
+      || state.viewState.currentPage !== pageNumber
+      || state.pageGraph?.pages[pageNumber - 1]?.pageId !== target.pageId) return;
+    const scroller = pdfScrollRef.current;
+    if (!scroller || !scroller.contains(marker)) return;
+    const a = scroller.getBoundingClientRect(), b = marker.getBoundingClientRect();
+    revealedCadLocation.current = target.requestId;
+    markProgrammaticScroll();
+    scroller.scrollTo({
+      left: scroller.scrollLeft + b.left + b.width / 2 - a.left - scroller.clientWidth / 2,
+      top: scroller.scrollTop + b.top + b.height / 2 - a.top - scroller.clientHeight / 2,
+      behavior: 'instant',
+    });
   }, [markProgrammaticScroll]);
 
   // Cross-probe: select first node only when the 2D annotation selection actually changes,
@@ -1302,6 +1340,10 @@ export const DocumentWorkspace: React.FC = () => {
           onRevealSearchHit={revealSearchHit}
           onRevealOcrFocus={revealOcrFocus}
           onRevealPipingNode={revealPipingNode}
+          cadLocation={!is3DOpen && cadLocation && pageNumber === viewState.currentPage
+            && pageNumber === cadLocation.pageNumber && pageNode?.pageId === cadLocation.pageId
+            && isDocumentMutationOwnerCurrent(cadLocation.owner) ? cadLocation : null}
+          onRevealCadLocation={revealCadLocation}
           existingTextPageId={
             pageNode?.pageId
             ?? null
@@ -1430,6 +1472,18 @@ export const DocumentWorkspace: React.FC = () => {
   const close3D = () => {
     useCanvasPresentation.getState().close();
     requestAnimationFrame(() => cad3dTrigger.current?.focus({ preventScroll: true }));
+  };
+
+  const locateCadSourcePath = (preview: SourceScenePreview, pathId: string) => {
+    if (useSourceSceneStore.getState().preview !== preview || !isDocumentMutationOwnerCurrent(preview.owner)) return;
+    const { scene, owner } = preview;
+    const path = scene.paths.find(candidate => candidate.id === pathId);
+    const pageId = owner.session.pageGraph?.pages[scene.pageNumber - 1]?.pageId;
+    const bounds = path && selectionBounds(path.bounds, scene.region, { x: 0, y: 0 }, path.strokeWidth);
+    if (!pageId || !bounds) return;
+    setCadLocation({ requestId: Symbol(), owner, pageNumber: scene.pageNumber, pageId, bounds });
+    close3D();
+    if (useSessionStore.getState().viewState.currentPage !== scene.pageNumber) setPage(scene.pageNumber);
   };
 
   return (
@@ -1687,7 +1741,7 @@ export const DocumentWorkspace: React.FC = () => {
           </div>
           <ErrorBoundary zone="3D Canvas">
             <React.Suspense fallback={<p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Loading 3D Canvas…</p>}>
-              <Cad3DWorkspace pageNumber={viewState.currentPage} onOpenSaveProject={()=>{
+              <Cad3DWorkspace pageNumber={viewState.currentPage} onLocateSourcePath={locateCadSourcePath} onOpenSaveProject={()=>{
                 useEditorStore.getState().setActiveMode('write');
                 close3D();
               }} />
@@ -1756,6 +1810,8 @@ interface PageSurfaceProps {
   onRevealSearchHit?: (request: SearchNavigationRequest) => void;
   onRevealOcrFocus?: (focus: OcrReviewFocus, marker: HTMLElement) => void;
   onRevealPipingNode?: (selectionRevision: number, pageNumber: number, beacon: HTMLElement) => void;
+  cadLocation?: CadSourceLocation | null;
+  onRevealCadLocation?: (location: CadSourceLocation, marker: HTMLElement) => void;
   onCreateAnnotation: (annotation: PdfAnnotation) => void;
   onCreateManyAnnotations: (annotations: PdfAnnotation[]) => void;
   onSetSingleSelection: (id: string) => void;
@@ -1795,6 +1851,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   onRevealSearchHit,
   onRevealOcrFocus,
   onRevealPipingNode,
+  cadLocation,
+  onRevealCadLocation,
   onCreateAnnotation: createAnnotation,
   onCreateManyAnnotations: createManyAnnotations,
   onSetSingleSelection,
@@ -1872,6 +1930,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const pageRef = React.useRef<HTMLDivElement | null>(null);
   const ocrFocusRef = React.useRef<HTMLDivElement | null>(null);
   const pipingBeaconRef = React.useRef<HTMLDivElement | null>(null);
+  const cadLocationRef = React.useRef<HTMLDivElement | null>(null);
   const searchNavigation = useSearchStore((state) => state.navigationRequest);
   const ocrReviewFocus = useOcrReviewStore((state) => state.reviewFocus);
   const ocrDocumentResult = useOcrReviewStore((state) => state.correctedResult);
@@ -2133,6 +2192,14 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     });
     return () => cancelAnimationFrame(frame);
   }, [activeBeaconNode, nodeSelectionRevision, onRevealPipingNode, pageNumber]);
+
+  React.useEffect(() => {
+    if (!cadLocation || !viewportReady || !onRevealCadLocation) return;
+    const frame = requestAnimationFrame(() => {
+      if (cadLocationRef.current) onRevealCadLocation(cadLocation, cadLocationRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [cadLocation, viewportReady, onRevealCadLocation]);
 
   const pageWidth = (renderSize?.width || size.width) / scale;
   const pageHeight = (renderSize?.height || size.height) / scale;
@@ -3366,6 +3433,22 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         />
       )}
 
+      {cadLocation && viewportReady && (
+        <div ref={cadLocationRef} role="status" data-testid="cad-source-location"
+          className="pointer-events-none absolute z-40 rounded border-2 border-sky-600"
+          style={{
+            left: (cadLocation.bounds.x + cadLocation.bounds.width / 2) * scale,
+            top: (cadLocation.bounds.y + cadLocation.bounds.height / 2) * scale,
+            transform: 'translate(-50%, -50%)',
+            width: Math.max(12, cadLocation.bounds.width * scale + 6),
+            height: Math.max(12, cadLocation.bounds.height * scale + 6),
+          }}>
+          <span className="absolute left-1/2 top-0 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded bg-sky-800 px-1.5 py-0.5 text-xs text-white">
+            Original CAD path
+          </span>
+        </div>
+      )}
+
       {/* CAD Grid Overlay (Orthogonal / Isometric) */}
       {cadGridMode !== 'none' && (
         <CadGridOverlay
@@ -4192,6 +4275,8 @@ const PageSurfaceMemo = React.memo(
     prev.cadIsoplane === next.cadIsoplane &&
     prev.cadGridSpacing === next.cadGridSpacing &&
     prev.cadGridSnap === next.cadGridSnap &&
+    prev.cadLocation === next.cadLocation &&
+    prev.onRevealCadLocation === next.onRevealCadLocation &&
     prev.calibration === next.calibration,
 );
 
