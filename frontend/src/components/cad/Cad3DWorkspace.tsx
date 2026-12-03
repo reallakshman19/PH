@@ -14,6 +14,7 @@ import { SourceCadPreview } from './SourceCadPreview';
 import { useReviewStore } from '@/core/review/store';
 import { Cad3DInspectorSection } from '../inspector/Cad3DInspectorSection';
 import { Piping3DViewer } from '../inspector/Piping3DViewer';
+import { CanvasProjectBackup } from './CanvasProjectBackup';
 import { CadShapePreview } from './CadShapePreview';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
 
@@ -184,7 +185,10 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
           />
         </div>
       ) : view === 'shapes' ? (
-        currentSource ? <SourceCadPreview key={currentSource.id} preview={currentSource} onOpenSaveProject={onOpenSaveProject} onLocateSourcePath={onLocateSourcePath} /> : <CadShapePreview shapes={shapes} />
+        <>
+          <CanvasProjectBackup onOpenSaveProject={onOpenSaveProject} />
+          {currentSource ? <SourceCadPreview key={currentSource.id} preview={currentSource} onLocateSourcePath={onLocateSourcePath} /> : <CadShapePreview shapes={shapes} />}
+        </>
       ) : (
         <div className="flex min-h-0 flex-1 flex-wrap content-start items-start gap-3 overflow-auto p-2 sm:p-3">
           <Cad3DInspectorSection className="w-full sm:max-w-xs" />

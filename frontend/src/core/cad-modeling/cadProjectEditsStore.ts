@@ -3,8 +3,15 @@ import { MAX_CAD_PROJECT_EDITS, MAX_OFFSET_PT, type CadPathEdit, type CadProject
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 
-type State = { generation: number; source: Uint8Array | null; edits: readonly CadPathEdit[] };
-export const useCadProjectEdits = create<State>(() => ({ generation: -1, source: null, edits: [] }));
+import type { ProjectZipCoverage } from './projectZipCoverage';
+
+type State = {
+  generation: number;
+  source: Uint8Array | null;
+  edits: readonly CadPathEdit[];
+  zipCoverage: ProjectZipCoverage<CadPathEdit> | null;
+};
+export const useCadProjectEdits = create<State>(() => ({ generation: -1, source: null, edits: [], zipCoverage: null }));
 
 const activeBytes = () => {
   const { workingBytes, originalBytes } = useSessionStore.getState();
@@ -13,7 +20,8 @@ const activeBytes = () => {
 
 export function restoreCadProjectEdits(project?: CadProjectV1 | null): void {
   const edits = project?.edits.map(e => ({ ...e })) ?? [];
-  useCadProjectEdits.setState({ generation: getDocumentSessionGeneration(), source: activeBytes(), edits });
+  useCadProjectEdits.setState({ generation: getDocumentSessionGeneration(), source: activeBytes(), edits,
+    zipCoverage: project ? { kind: 'opened', entries: edits } : null });
 }
 
 export function editsForCadPreview(owner: DocumentMutationOwner): readonly CadPathEdit[] {
@@ -52,7 +60,8 @@ export function replaceCadPreviewEdit(
   }
   const edits = current.filter(e => e.pathId !== pathId);
   if (next) edits.push(next);
-  useCadProjectEdits.setState({ generation: owner.generation, source, edits });
+  useCadProjectEdits.setState({ generation: owner.generation, source, edits,
+    zipCoverage: sameSession && state.source === source ? state.zipCoverage : null });
 }
 
 export function captureCadProjectEdits(bytes: Uint8Array | null | undefined): readonly CadPathEdit[] | undefined {
@@ -67,4 +76,16 @@ export function captureCadProjectEdits(bytes: Uint8Array | null | undefined): re
 export function cadProjectEditsNeedSourceRevision(bytes: Uint8Array | null | undefined): boolean {
   const s = useCadProjectEdits.getState();
   return s.generation === getDocumentSessionGeneration() && s.edits.length > 0 && s.source !== bytes;
+}
+
+
+/** Receipt for the immutable exported payload, never for edits made while packing the ZIP. */
+export function noteCadProjectZipHandoff(
+  generation: number, source: Uint8Array | null | undefined, entries: readonly CadPathEdit[] | undefined,
+): void {
+  const state = useCadProjectEdits.getState();
+  if (!source || generation !== getDocumentSessionGeneration() || state.generation !== generation
+    || state.source !== source || activeBytes() !== source) return;
+  if (!entries?.length && !state.edits.length && !state.zipCoverage) return;
+  useCadProjectEdits.setState({ zipCoverage: { kind: 'handed-off', entries: entries ?? [] } });
 }

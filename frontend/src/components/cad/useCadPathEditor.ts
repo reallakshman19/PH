@@ -12,6 +12,8 @@ type EditCommand = { id:string; before?:CadPathEdit; after?:CadPathEdit };
 type History = { undo:EditCommand[]; redo:EditCommand[] };
 const emptyHistory:History = {undo:[],redo:[]};
 const previewHistory = new WeakMap<SourceScenePreview,History>();
+// Retain checked hashes when the same immutable source preview is closed and reopened.
+const previewHashes = new WeakMap<SourceScenePreview,ReadonlyMap<string,string>>();
 const MAX_HISTORY=64;
 
 export function useCadPathEditor(preview:SourceScenePreview) {
@@ -19,7 +21,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
   const edits=useCadProjectEdits(s=>s.edits);
   const [selection,setSelection]=useState<Selection|null>(null);
   const [error,setError]=useState('');
-  const [hashes,setHashes]=useState(()=>new Map(preview.verifiedPathHashes));
+  const [hashes,setHashes]=useState(()=>previewHashes.get(preview)??preview.verifiedPathHashes);
   const [history,setHistory]=useState(()=>previewHistory.get(preview)??emptyHistory);
   const request=useRef(0);
   const paths=useMemo(()=>new Map(scene.paths.map(path=>[path.id,path])),[scene.paths]);
@@ -43,7 +45,10 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       if(request.current!==token)return;
       const saved=editsForCadPreview(owner).find(edit=>edit.pathId===path.id);
       if(saved&&saved.pathSha256!==hash)throw new Error('A saved edit no longer matches this source path. It was not applied or overwritten.');
-      setHashes(prev=>prev.get(path.id)===hash?prev:new Map(prev).set(path.id,hash));
+      const existing=previewHashes.get(preview)??preview.verifiedPathHashes;
+      const verified=existing.get(path.id)===hash?existing:new Map(existing).set(path.id,hash);
+      previewHashes.set(preview,verified);
+      setHashes(verified);
       setSelection({id:path.id,digest:hash});
     }catch(e){
       if(request.current===token)setError(e instanceof Error?e.message:'The selected source path could not be verified.');

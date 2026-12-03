@@ -268,15 +268,41 @@ test('explicit path edits undo, redo and reopen through the existing Save Projec
   await btn('Hide path').click();
   await expect(btn('Redo preview edit')).toBeDisabled();
 
-  await btn('Go to Save Project').click();
+  const backup = page.getByRole('region', { name: 'Canvas project backup' });
+  await expect(backup).toContainText('CAD path edits: 1 change to back up');
+  await backup.getByRole('button', { name: 'Go to Save Project', exact: true }).click();
   await expect(preview).toHaveCount(0);
   await expect(page.getByRole('tab',{name:'Write',exact:true})).toHaveAttribute('aria-selected','true');
+
+  // A failed browser handoff must not advance the snapshot even if the ZIP bytes were built.
+  await page.evaluate(() => {
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (!this.download.endsWith('.pdfhub.zip')) return click.call(this);
+      HTMLAnchorElement.prototype.click = click;
+      document.documentElement.dataset.zipHandoffFailed = 'true';
+      throw new Error('Simulated ZIP handoff failure');
+    };
+  });
+  await page.getByRole('button', { name: 'Save Project', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-zip-handoff-failed', 'true');
+  await page.getByRole('button', { name: '3D Canvas', exact: true }).click();
+  await expect(backup).toContainText('CAD path edits: 1 change to back up');
+  await backup.getByRole('button', { name: 'Go to Save Project', exact: true }).click();
+
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
   const archive=await readFile(await download.path()),zip=await JSZip.loadAsync(archive);
   expect(Buffer.from(await zip.file('original.pdf')!.async('uint8array')).equals(original!)).toBe(true);
   const manifest=JSON.parse(await zip.file('manifest.json')!.async('text'));
   expect(manifest.cadProject.edits).toMatchObject([{pageNumber:1,pathId,x:12.5,y:-8.25,hidden:true}]);
   expect(manifest.cadProject.edits).toHaveLength(1);
+  await page.getByRole('button', { name: '3D Canvas', exact: true }).click();
+  await expect(backup).toContainText('match the ZIP last sent to your browser');
+  await preview.getByLabel('Edited CAD paths').selectOption(pathId);
+  await btn('Reset to source').click();
+  await expect(backup).toContainText('CAD path edits: 1 change to back up');
+  await btn('Undo preview edit').click();
+  await expect(backup).toContainText('match the ZIP last sent to your browser');
 
   const fresh=await browser.newContext({viewport:page.viewportSize()??undefined});
   try{
@@ -290,6 +316,7 @@ test('explicit path edits undo, redo and reopen through the existing Save Projec
     await panel.getByRole('button',{name:'CAD Shapes',exact:true}).click();
     await panel.getByTestId('port-page-vectors-btn').click();
     const restoredPreview=restored.getByTestId('source-cad-preview');
+    await expect(restored.getByRole('region', { name: 'Canvas project backup' })).toContainText('CAD path edits: match the opened project ZIP');
     await restoredPreview.getByRole('button',{name:'Edit paths',exact:true}).click();
     await restoredPreview.getByLabel('Edited CAD paths').selectOption(pathId);
     await expect(restoredPreview.getByLabel('CAD X offset in PDF points')).toHaveValue('12.5');
