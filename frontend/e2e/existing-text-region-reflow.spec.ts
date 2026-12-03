@@ -4,7 +4,7 @@ import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, StandardFonts, d
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 const replacement = 'The new header has several more words for the drawing';
-async function pdf(blocker: boolean) {
+async function pdf(blocker: boolean | 'rule') {
   const doc = await PDFDocument.create();
   const page = doc.addPage([360, 480]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -14,7 +14,7 @@ async function pdf(blocker: boolean) {
   ));
   const nearby = doc.context.register(doc.context.flateStream(
     '0 0 1 rg 220 300 20 15 re f\nBT /F 12 Tf 1 0 0 1 225 330 Tm (UNRELATED) Tj ET\n'
-    + (blocker ? '100 325 20 20 re f\n' : ''),
+    + (blocker === 'rule' ? '45 372 150 1 re f\n' : blocker ? '140 381 10 5 re f\n' : ''),
   ));
   page.node.set(PDFName.of('Contents'), doc.context.obj([source, nearby]));
   return { bytes: Buffer.from(await doc.save()), nearby: nearby.toString() };
@@ -94,7 +94,19 @@ test('explicit reflow preview becomes a single native edit and reopens without t
 test('reflow refuses overlapping drawing paint and leaves Apply and Undo unavailable', async ({ page }) => {
   const input = await pdf(true);
   const panel = await inspectPreview(page, 'blocked-reflow.pdf', input.bytes);
-  await expect(panel.getByRole('alert')).toContainText('Drawing paint intersects the reflow box');
+  await expect(panel.getByRole('alert')).toContainText('Drawing paint touches the proposed text');
   await expect(panel.getByRole('button', { name: 'Apply reflow' })).toHaveCount(0);
   await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
+});
+
+
+test('reflow reserves clear baselines around a printed rule', async ({ page }) => {
+  const input = await pdf('rule');
+  const panel = await inspectPreview(page, 'ruled-reflow.pdf', input.bytes);
+  await expect(panel.getByText('Line spacing increased to keep nearby PDF marks in place.')).toBeVisible();
+  const lines = await panel.locator('svg text').evaluateAll(nodes => nodes.map(n => Number(n.getAttribute('y'))));
+  expect(lines.length).toBeGreaterThan(1);
+  expect(lines[1] - lines[0]).toBeGreaterThan(15);
+  await panel.getByRole('button', { name: 'Apply reflow' }).click();
+  await expect(page.getByText('Text region reflowed', { exact: true })).toBeVisible();
 });

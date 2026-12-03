@@ -10,7 +10,7 @@ import { applySimpleExistingTextReplacementToDocument } from '../PdfLibExistingT
 const revision = 'reflow-test';
 const replacementText = 'The new header has several more words for the drawing';
 const key = lib.PDFName.of;
-type Mode = 'clear' | 'drawing' | 'annotation' | 'text' | 'actual-text' | 'dark' | 'multiline';
+type Mode = 'clear' | 'drawing' | 'annotation' | 'text' | 'actual-text' | 'dark' | 'multiline' | 'rule' | 'margin';
 async function fixture(mode: Mode = 'clear') {
   const doc = await lib.PDFDocument.create();
   const page = doc.addPage([360, 480]);
@@ -21,8 +21,10 @@ async function fixture(mode: Mode = 'clear') {
   second.node.set(key('Resources'), resources);
   const source = 'BT /F 12 Tf 1 0 0 1 60 380 Tm (OLD HEADER) Tj ET';
   const tagged = '/Span <</ActualText (OLD HEADER)>> BDC\n' + source + '\nEMC';
-  const withObstacle = mode === 'drawing' ? '120 330 10 5 re f'
-    : mode === 'text' ? 'BT /F 12 Tf 1 0 0 1 85 340 Tm (KEEP NEARBY) Tj ET' : '';
+  const withObstacle = mode === 'drawing' ? '140 381 10 5 re f'
+    : mode === 'rule' ? '45 372 150 1 re f'
+    : mode === 'margin' ? '177 382 4 2 re f'
+    : mode === 'text' ? 'BT /F 12 Tf 1 0 0 1 100 380 Tm (KEEP NEARBY) Tj ET' : '';
   const initial = mode === 'dark' ? '0.2 g 0 0 360 480 re f 1 g' : '1 g 0 0 360 480 re f 0 g';
   const lines = mode === 'multiline' ? 'BT /F 12 Tf 1 0 0 1 60 365 Tm (OLD SECOND LINE) Tj ET' : '';
   const content = [initial, mode === 'actual-text' ? tagged : source, lines].join('\n');
@@ -33,7 +35,7 @@ async function fixture(mode: Mode = 'clear') {
   second.node.set(key('Contents'), doc.context.register(doc.context.flateStream(
     'BT /F 12 Tf 1 0 0 1 60 380 Tm (SECOND PAGE) Tj ET')));
   if (mode === 'annotation') {
-    const ref = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Text', Rect: [100, 330, 115, 350] }));
+    const ref = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Text', Rect: [100, 378, 115, 390] }));
     page.node.set(key('Annots'), doc.context.obj([ref]));
   }
   const bytes = await doc.save();
@@ -96,11 +98,30 @@ describe('explicit native-text region reflow', () => {
     expect(cap).toMatchObject({ status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(/height/)]) });
   });
 
+  it('keeps the first baseline and moves subsequent lines to clear space below a protected rule', async () => {
+    const { cap } = await check('rule');
+    if (cap.status !== 'reflow-proved') throw Error(JSON.stringify(cap));
+    const { cap: normal } = await check('clear');
+    if (normal.status !== 'reflow-proved') throw Error(JSON.stringify(normal));
+    expect(cap.preview.spacedAroundPaint).toBe(true);
+    expect(cap.preview.lines[0]).toEqual(normal.preview.lines[0]);
+    expect(cap.preview.lines[1].baselineFromTopPt).toBeGreaterThan(normal.preview.lines[1].baselineFromTopPt);
+  });
+
+  it('allows an unrelated mark in a part of the selection that the replacement never paints', async () => {
+    expect((await check('margin')).cap.status).toBe('reflow-proved');
+  });
+
+  it('refuses to wrap around the rule if the necessary clear height is not available', async () => {
+    const { cap } = await check('rule', 128, 46);
+    expect(cap).toMatchObject({ status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(/height/)]) });
+  });
+
   it('checks new paint again on Apply and does not erase any source text', async () => {
     const { doc, span, cap, firstStream } = await check();
     if (cap.status !== 'reflow-proved') throw Error(JSON.stringify(cap));
     const page = doc.getPage(0);
-    const overlap = doc.context.register(doc.context.flateStream('120 330 10 5 re f'));
+    const overlap = doc.context.register(doc.context.flateStream('140 381 10 5 re f'));
     page.node.lookup(key('Contents'), lib.PDFArray).push(overlap);
     const before = doc.context.lookup(firstStream);
     await expect(applySimpleExistingTextReplacementToDocument(doc, lib, {

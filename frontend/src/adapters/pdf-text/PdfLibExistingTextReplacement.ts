@@ -604,13 +604,13 @@ export async function applySimpleExistingTextReplacementToDocument(
   };
 }
 
-function applyBoundedReflow(
+async function applyBoundedReflow(
   document: PDFDocumentT, lib: PdfLibNs, input: ExistingTextSimpleReplacementMutationInput,
-): ExistingTextSimpleReplacementMutationResult {
+): Promise<ExistingTextSimpleReplacementMutationResult> {
   const constraint = input.intent.regionReflow;
   if (!constraint) throw provenanceDrift('The edit has no checked region.');
   const content = readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal);
-  const plan = prepareExistingTextRegionReflow(document, lib, content, input.span, input.intent.replacementText, constraint, input.signal);
+  const plan = await prepareExistingTextRegionReflow(document, lib, content, input.span, input.intent.replacementText, constraint, input.signal);
   const { page, selected, first, embedder, region, preview } = plan;
   if (!sameProvenance(first.show.provenance, input.provenance)) {
     throw provenanceDrift('The checked source text no longer matches the current reflow region.');

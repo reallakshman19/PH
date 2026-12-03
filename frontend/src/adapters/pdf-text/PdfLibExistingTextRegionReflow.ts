@@ -2,18 +2,19 @@ import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { isExistingTextRegionConstraint } from '@/core/existing-text/commandValidation';
 import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
 import { resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
-import { existingTextReflowRegionIssue, type FontBox, type PageRect } from '@/core/existing-text/nativeTextClearance';
+import { prepareExistingTextReflowClearance, type FontBox, type PageRect } from '@/core/existing-text/nativeTextClearance';
 import type { ExistingTextContentStreamReadResult } from '@/core/existing-text/provenanceTypes';
 import type { ExistingTextRegionConstraint, ExistingTextRegionPreview, ExistingTextSpan } from '@/core/existing-text/types';
 import type { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { resolveBestMatchingStandard14Font, standardFontForBaseFont } from './PdfLibExistingTextFont';
 import { extractAllPageFonts } from './PdfLibFontExtractor';
+import { readVerifiedGlyphPaint } from './PdfLibExistingTextGlyphPaint';
 import { readPaintResources } from './PdfLibExistingTextTrueType';
 
 type Lib = Awaited<ReturnType<typeof pdfLib>>;
 type Doc = import('pdf-lib').PDFDocument;
 
-export function prepareExistingTextRegionReflow(
+export async function prepareExistingTextRegionReflow(
   document: Doc, lib: Lib, content: ExistingTextContentStreamReadResult,
   firstSpan: ExistingTextSpan, replacement: string, dimensions: ExistingTextRegionConstraint,
   signal?: AbortSignal,
@@ -131,9 +132,42 @@ export function prepareExistingTextRegionReflow(
     if (![x1, y1, x2, y2].every(Number.isFinite)) return fail('An annotation rectangle is invalid.');
     annotations.push({ left: Math.min(x1, x2), bottom: Math.min(y1, y2), right: Math.max(x1, x2), top: Math.max(y1, y2) });
   }
-  const issue = existingTextReflowRegionIssue({ content, sources: selected.map(f => f.show), region, pageBox,
-    annotations, fontBoxes, resources: readPaintResources(page, lib) });
-  if (issue) return fail(issue);
+  const preciseGlyphInk = await readVerifiedGlyphPaint(page, lib, content, signal);
+  const clearance = prepareExistingTextReflowClearance({ content, sources: selected.map(f => f.show), region, pageBox,
+    annotations, fontBoxes, preciseGlyphInk, resources: readPaintResources(page, lib) });
+  if ('issue' in clearance) return fail(clearance.issue);
+
+  // Keep the first baseline anchored. For later lines, reserve the nearest
+  // safe baseline below the previous line and any crossed obstacle. Each jump
+  // is to a verified obstacle boundary, not a pixel-by-pixel trial or a
+  // change to the protected content. The box and original font size stay fixed.
+  let previousBaseline = 0;
+  let spacedAroundPaint = false;
+  for (const [index, line] of lines.entries()) {
+    const intended = index === 0 ? ascent : previousBaseline + leading;
+    line.baselineFromTopPt = intended;
+    if (line.text) {
+      const x = region.left + line.leftPt;
+      const beforeLast = width(line.text.slice(0, -1));
+      const lineTop = fontBox[3] * size / 1000;
+      for (let steps = 0; ; steps++) {
+        throwIfAborted(signal, 'place the next clear PDF text line');
+        const y = region.top - line.baselineFromTopPt;
+        if (line.baselineFromTopPt + descent > heightPt) {
+          return fail('There is not enough clear height around protected content. Enlarge the box or shorten the text.');
+        }
+        const blocked = clearance.checkLine({
+          left: x + Math.min(0, fontBox[0]) * size / 1000, bottom: y + fontBox[1] * size / 1000,
+          right: x + beforeLast + fontBox[2] * size / 1000, top: y + lineTop,
+        });
+        if (!blocked) break;
+        if (index === 0 || blocked.blockingBottom === undefined || steps >= 31) return fail(blocked.issue);
+        line.baselineFromTopPt = Math.max(line.baselineFromTopPt + 0.25, region.top - blocked.blockingBottom + lineTop + 0.25);
+        spacedAroundPaint = true;
+      }
+    }
+    previousBaseline = line.baselineFromTopPt;
+  }
   const first = selected[0];
-  return { page, region, selected, first, embedder, preview: { widthPt, heightPt, font: fontName, fontSizePt: size, lines } };
+  return { page, region, selected, first, embedder, preview: { widthPt, heightPt, font: fontName, fontSizePt: size, lines, ...(spacedAroundPaint ? { spacedAroundPaint: true as const } : {}) } };
 }

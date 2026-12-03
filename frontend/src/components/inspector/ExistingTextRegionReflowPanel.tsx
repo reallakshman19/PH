@@ -112,6 +112,7 @@ export function ExistingTextRegionReflowPanel({ span, pageSpans, pdfBytes, draft
           {proof && (
             <div className="space-y-2" data-testid="explicit-reflow-preview">
               <p>{proof.preview.lines.length} lines · {proof.preview.font} · {proof.preview.fontSizePt.toFixed(1)} pt · black</p>
+              {proof.preview.spacedAroundPaint && <p>Line spacing increased to keep nearby PDF marks in place.</p>}
               <svg className="w-full max-h-52 border bg-white" viewBox={`0 0 ${proof.preview.widthPt} ${proof.preview.heightPt}`} aria-label="Preview of the wrapped text">
                 {proof.preview.lines.map((line, i) => (
                   <text key={i} x={line.leftPt} y={line.baselineFromTopPt} fill="black" fontSize={proof.preview.fontSizePt}

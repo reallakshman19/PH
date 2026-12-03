@@ -109,6 +109,7 @@ export interface ExistingTextRegionPreview {
   font: string;
   fontSizePt: number;
   lines: Array<{ text: string; leftPt: number; baselineFromTopPt: number }>;
+  spacedAroundPaint?: true;
 }
 
 export interface ExistingTextEditIntent {

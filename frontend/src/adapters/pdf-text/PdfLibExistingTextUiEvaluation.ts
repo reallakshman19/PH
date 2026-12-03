@@ -169,7 +169,7 @@ export async function evaluateExistingTextUiCapability(
         throw new Error('The selected text or style does not match this reflow request.');
       }
       const content = readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal);
-      const plan = prepareExistingTextRegionReflow(document, lib, content, input.span, input.replacementText,
+      const plan = await prepareExistingTextRegionReflow(document, lib, content, input.span, input.replacementText,
         input.regionReflow, input.signal);
       return { status: 'reflow-proved', preview: plan.preview, provenance: plan.first.show.provenance,
         intent: { ...intent, regionReflow: input.regionReflow,
