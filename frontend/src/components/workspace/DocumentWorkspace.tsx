@@ -3249,7 +3249,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           pageNumber,
           { x: rectX, y: rectY, width: rectWidth, height: rectHeight },
           points,
-          calibration,
+          // The page's fallback ruler scale is not an explicit measurement.
+          // Plain Line/Arrow must not be serialized with a LineDimension intent.
+          useAnnotationStore.getState().pageCalibrations[pageNumber],
         );
 
         onCreateAnnotation(annotation);

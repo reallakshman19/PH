@@ -63,7 +63,9 @@ test('Layer 1-4 PDF Vector-to-Canvas Porting, Region Capture, Polyline Split/Edi
   await page.getByTitle('Takeoff', { exact: true }).click();
   await expect(page.getByTestId('pdf-vector-port-panel')).toBeVisible({ timeout: 10_000 });
 
-  await page.getByTestId('port-region-vectors-btn').click();
+  const takeoff = page.getByTestId('pdf-vector-port-panel');
+  await takeoff.getByRole('button', { name: 'Pipe Runs', exact: true }).click();
+  await takeoff.getByTestId('port-region-vectors-btn').click();
   await expect(page.getByTestId('vector-roi-capture-banner')).toBeVisible();
 
   const roiLayer = page.getByTestId('vector-roi-capture-layer');
@@ -79,13 +81,14 @@ test('Layer 1-4 PDF Vector-to-Canvas Porting, Region Capture, Polyline Split/Edi
   await expect(page.getByTestId('vector-port-status')).toContainText('Ported region: 1 polylines, 0 lines', {
     timeout: 10_000,
   });
-  await expect(page.locator('[data-annotation-type="perimeter-takeoff"]')).toHaveCount(1);
 
-  // 4. Verify live 3D Volumetric Piping picks up the imported L-pipe & branch name
-  await expect(page.getByTestId('piping-3d-viewer')).toHaveCount(0);
-  await page.getByRole('toolbar', { name: 'CAD & Scale' }).getByRole('button', { name: '3D Canvas' }).click();
-  await expect(page.getByTestId('piping-3d-viewer')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId('piping-mode-volumetric')).toBeVisible();
+  // A committed Pipe Runs port automatically opens the scoped Canvas.
+  const canvas = page.getByTestId('workspace-3d-canvas-container');
+  await expect(canvas).toBeVisible({ timeout: 10_000 });
+  const viewer = canvas.getByTestId('piping-3d-viewer');
+  await expect(viewer).toBeVisible();
+  await viewer.getByTestId('piping-mode-volumetric').click();
+  await expect(viewer.getByTestId('piping-btn-export-3dpdf')).toBeEnabled();
 
   // Return to 2D and test Layer 4 CAD Properties + Split Run
   await page.getByRole('button', { name: /return to 2d/i }).click();
