@@ -1,10 +1,17 @@
 import { create } from 'zustand';
-import { MAX_CAD_PROJECT_EDITS, type CadPathEdit, type CadProjectV1 } from '@/core/cad-geometry/cadProjectCodec';
+import { MAX_CAD_PROJECT_EDITS, MAX_OFFSET_PT, type CadPathEdit, type CadProjectV1 } from '@/core/cad-geometry/cadProjectCodec';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 
-type State = { generation: number; source: Uint8Array | null; edits: readonly CadPathEdit[] };
-export const useCadProjectEdits = create<State>(() => ({ generation: -1, source: null, edits: [] }));
+import type { ProjectZipCoverage } from './projectZipCoverage';
+
+type State = {
+  generation: number;
+  source: Uint8Array | null;
+  edits: readonly CadPathEdit[];
+  zipCoverage: ProjectZipCoverage<CadPathEdit> | null;
+};
+export const useCadProjectEdits = create<State>(() => ({ generation: -1, source: null, edits: [], zipCoverage: null }));
 
 const activeBytes = () => {
   const { workingBytes, originalBytes } = useSessionStore.getState();
@@ -13,7 +20,8 @@ const activeBytes = () => {
 
 export function restoreCadProjectEdits(project?: CadProjectV1 | null): void {
   const edits = project?.edits.map(e => ({ ...e })) ?? [];
-  useCadProjectEdits.setState({ generation: getDocumentSessionGeneration(), source: activeBytes(), edits });
+  useCadProjectEdits.setState({ generation: getDocumentSessionGeneration(), source: activeBytes(), edits,
+    zipCoverage: project ? { kind: 'opened', entries: edits } : null });
 }
 
 export function editsForCadPreview(owner: DocumentMutationOwner): readonly CadPathEdit[] {
@@ -22,7 +30,14 @@ export function editsForCadPreview(owner: DocumentMutationOwner): readonly CadPa
     ? state.edits : [];
 }
 
-export function replaceCadPreviewEdit(owner: DocumentMutationOwner, pathId: string, next?: CadPathEdit): void {
+export function sameCadPathEdit(a?: CadPathEdit, b?: CadPathEdit): boolean {
+  return a === b || Boolean(a && b && a.pathId === b.pathId && a.pageNumber === b.pageNumber
+    && a.pathSha256 === b.pathSha256 && a.x === b.x && a.y === b.y && a.hidden === b.hidden);
+}
+
+export function replaceCadPreviewEdit(
+  owner: DocumentMutationOwner, pathId: string, expected: CadPathEdit | undefined, next?: CadPathEdit,
+): void {
   if (!isDocumentMutationOwnerCurrent(owner)) throw new Error('The PDF changed. Open the CAD preview again.');
   const state = useCadProjectEdits.getState();
   const source = activeBytes();
@@ -33,7 +48,11 @@ export function replaceCadPreviewEdit(owner: DocumentMutationOwner, pathId: stri
   }
   const current = sameSession && state.source === source ? state.edits : [];
   const index = current.findIndex(edit => edit.pathId === pathId);
-  if (next && (Math.abs(next.x) > 14400 || Math.abs(next.y) > 14400 || (!Number.isFinite(next.x) || !Number.isFinite(next.y)))) {
+  if (!sameCadPathEdit(current[index], expected)) {
+    throw new Error('This path edit changed. Select the path again before editing it.');
+  }
+  if (next && (next.pathId !== pathId || Math.abs(next.x) > MAX_OFFSET_PT || Math.abs(next.y) > MAX_OFFSET_PT
+    || !Number.isFinite(next.x) || !Number.isFinite(next.y))) {
     throw new Error('The CAD path move is outside the supported preview range.');
   }
   if (next && index === -1 && current.length >= MAX_CAD_PROJECT_EDITS) {
@@ -41,7 +60,8 @@ export function replaceCadPreviewEdit(owner: DocumentMutationOwner, pathId: stri
   }
   const edits = current.filter(e => e.pathId !== pathId);
   if (next) edits.push(next);
-  useCadProjectEdits.setState({ generation: owner.generation, source, edits });
+  useCadProjectEdits.setState({ generation: owner.generation, source, edits,
+    zipCoverage: sameSession && state.source === source ? state.zipCoverage : null });
 }
 
 export function captureCadProjectEdits(bytes: Uint8Array | null | undefined): readonly CadPathEdit[] | undefined {
@@ -56,4 +76,16 @@ export function captureCadProjectEdits(bytes: Uint8Array | null | undefined): re
 export function cadProjectEditsNeedSourceRevision(bytes: Uint8Array | null | undefined): boolean {
   const s = useCadProjectEdits.getState();
   return s.generation === getDocumentSessionGeneration() && s.edits.length > 0 && s.source !== bytes;
+}
+
+
+/** Receipt for the immutable exported payload, never for edits made while packing the ZIP. */
+export function noteCadProjectZipHandoff(
+  generation: number, source: Uint8Array | null | undefined, entries: readonly CadPathEdit[] | undefined,
+): void {
+  const state = useCadProjectEdits.getState();
+  if (!source || generation !== getDocumentSessionGeneration() || state.generation !== generation
+    || state.source !== source || activeBytes() !== source) return;
+  if (!entries?.length && !state.edits.length && !state.zipCoverage) return;
+  useCadProjectEdits.setState({ zipCoverage: { kind: 'handed-off', entries: entries ?? [] } });
 }

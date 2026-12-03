@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PDFDocument } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { bindNativeSourceScan, nativeSourceForWrite } from './nativeSourceScan';
 import * as reader from './nativeAnnotationReader';
@@ -10,7 +10,9 @@ async function sourceFixture() {
   const page = doc.addPage([300, 400]);
   const dict = doc.context.obj({
     Type: 'Annot', Subtype: 'Text', Rect: [10, 10, 30, 30],
-    Contents: doc.context.obj('Example'), NM: doc.context.obj('note-1'),
+    Contents: PDFString.of('Example'), NM: PDFString.of('note-1'),
+    T: PDFString.of('Fixture author'),
+    CreationDate: PDFString.of('D:20260102030405Z'), M: PDFString.of('D:20260102040506Z'),
   });
   page.node.set(doc.context.obj('Annots'), doc.context.obj([doc.context.register(dict)]));
   const bytes = await doc.save();
@@ -53,11 +55,26 @@ describe('operation-bound native source scan', () => {
     const { bytes, authorization, scan } = await sourceFixture();
     const read = vi.spyOn(reader, 'readNativePdfAnnotations');
     try {
-      const original = await writeNativePdfAnnotations(bytes, scan.annotations, { replaceManagedAnnotations: true });
+      // Both calls exercise the authenticated save path. A fresh authorization
+      // object with the same revision evidence has no bound scan to reuse.
+      const original = await writeNativePdfAnnotations(bytes, scan.annotations, {
+        replaceManagedAnnotations: true, nativeDeletionAuthorization: { ...authorization },
+      });
       expect(read).toHaveBeenCalledTimes(1);
       const fast = await writeNativePdfAnnotations(bytes, scan.annotations, { replaceManagedAnnotations: true, nativeDeletionAuthorization: authorization });
       expect(read).toHaveBeenCalledTimes(1);
-      expect(await reader.readNativePdfAnnotations(fast.bytes)).toEqual(await reader.readNativePdfAnnotations(original.bytes));
+      const fastRead = await reader.readNativePdfAnnotations(fast.bytes);
+      expect(fastRead).toEqual(await reader.readNativePdfAnnotations(original.bytes));
+      expect(fastRead).toEqual(scan);
+
+      // Check the saved PDF record independently of the native reader's model.
+      const saved = await PDFDocument.load(fast.bytes, { updateMetadata: false });
+      const roots = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
+      expect(roots.size()).toBe(1);
+      expect(roots.get(0).toString()).toBe(scan.sourceRoots![0].sourceRef);
+      const note = roots.lookup(0, PDFDict);
+      expect(note.lookup(PDFName.of('NM'), PDFString).decodeText()).toBe('note-1');
+      expect(note.lookup(PDFName.of('Contents'), PDFString).decodeText()).toBe('Example');
 
       // Simulates a caller that serialized content before native annotation writing.
       const altered = await PDFDocument.load(bytes);

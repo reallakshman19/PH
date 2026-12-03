@@ -27,6 +27,25 @@ class ResizeObserverMock {
 (globalThis as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver =
   ResizeObserverMock as unknown as typeof ResizeObserver;
 
+const inlineText = vi.hoisted(() => ({
+  commit: null as null | ((value: string, style?: Record<string, unknown>) => void),
+}));
+function requireInlineCommit() {
+  const commit = inlineText.commit;
+  if (!commit) throw new Error('Expected a mounted inline annotation editor.');
+  return commit;
+}
+vi.mock('@/components/annotations/shared/InlineTextEditor', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/annotations/shared/InlineTextEditor')>();
+  return {
+    ...actual,
+    InlineTextEditor: (props: Parameters<typeof actual.InlineTextEditor>[0]) => {
+      inlineText.commit = props.onCommit;
+      return <actual.InlineTextEditor {...props} />;
+    },
+  };
+});
+
 vi.mock('@/core/annotations/persistence', () => ({
   loadAnnotations: vi.fn().mockResolvedValue([]),
   loadAnnotationsOrNull: vi.fn().mockResolvedValue(null),
@@ -538,6 +557,7 @@ describe('PageSurface gesture consistency', () => {
   });
 
   it('never carries an inline edit to the same annotation ID in a replacement document', async () => {
+    inlineText.commit = null;
     const firstDoc = makeDoc(makePage(0));
     const secondDoc = makeDoc(makePage(0));
     const props = makeProps(firstDoc);
@@ -550,11 +570,10 @@ describe('PageSurface gesture consistency', () => {
     fireEvent.doubleClick(view.container.querySelector('[data-annotation-type="comment"]')!);
     const editor = view.getByRole('textbox');
     fireEvent.change(editor, { target: { value: 'old draft' } });
-    const reactPropsKey = Object.keys(editor).find((key) => key.startsWith('__reactProps$'))!;
-    const staleBlur = (editor as unknown as Record<string, { onBlur: (event: { currentTarget: { value: string } }) => void }>)[reactPropsKey].onBlur;
+    const staleCommit = requireInlineCommit();
     view.rerender(<PageSurface {...props} doc={secondDoc} pageAnnotations={[second]} />);
     expect(view.queryByRole('textbox')).toBeNull();
-    act(() => staleBlur({ currentTarget: { value: 'old draft' } }));
+    act(() => staleCommit('old draft'));
     expect(props.onCommitAnnotation).not.toHaveBeenCalled();
     fireEvent.doubleClick(view.container.querySelector('[data-annotation-type="comment"]')!);
     const nextEditor = view.getByRole('textbox');
@@ -566,7 +585,8 @@ describe('PageSurface gesture consistency', () => {
     expect(view.queryByRole('textbox')).toBeNull();
   });
 
-  it('rejects a retained inline-edit blur after the page unmounts', async () => {
+  it('rejects an inline editor commit received after the page unmounts', async () => {
+    inlineText.commit = null;
     const props = makeProps(makeDoc(makePage(0)));
     const note = { id: 'note', type: 'comment' as const, pageNumber: 1,
       rect: { x: 60, y: 80, width: 40, height: 20 }, data: { text: 'note' },
@@ -574,11 +594,10 @@ describe('PageSurface gesture consistency', () => {
     const view = render(<PageSurface {...props} pageAnnotations={[note]} />);
     await act(async () => {});
     fireEvent.doubleClick(view.container.querySelector('[data-annotation-type="comment"]')!);
-    const editor = view.getByRole('textbox');
-    const key = Object.keys(editor).find((value) => value.startsWith('__reactProps$'))!;
-    const staleBlur = (editor as unknown as Record<string, { onBlur: (event: { currentTarget: { value: string } }) => void }>)[key].onBlur;
+    expect(view.getByRole('textbox')).toBeVisible();
+    const staleCommit = requireInlineCommit();
     view.unmount();
-    act(() => staleBlur({ currentTarget: { value: 'old draft' } }));
+    act(() => staleCommit('old draft'));
     expect(props.onCommitAnnotation).not.toHaveBeenCalled();
   });
 

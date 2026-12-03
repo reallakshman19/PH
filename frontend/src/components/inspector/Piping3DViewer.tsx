@@ -9,6 +9,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   FileBox,
+  EyeOff,
+  Tags,
 } from 'lucide-react';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
 import { useSessionStore } from '@/core/session/store';
@@ -115,6 +117,7 @@ export const Piping3DViewer: React.FC<Piping3DViewerProps> = ({
   const [elevation, setElevation] = useState<number>(DEFAULT_ELEVATION);
   const [zoom, setZoom] = useState<number>(1.0);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [showPipeLabels, setShowPipeLabels] = useState(true);
   const [hoveredNode, setHoveredNode] = useState<number | null>(null);
   const [exporting3dPdf, setExporting3dPdf] = useState(false);
 
@@ -632,6 +635,19 @@ export const Piping3DViewer: React.FC<Piping3DViewerProps> = ({
           </button>
           <button
             type="button"
+            aria-label="Pipe labels"
+            aria-pressed={showPipeLabels}
+            title={showPipeLabels ? 'Hide pipe labels' : 'Show pipe labels'}
+            onClick={() => setShowPipeLabels((visible) => !visible)}
+            className={`p-1 rounded hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${
+              showPipeLabels ? 'bg-slate-700 text-cyan-300' : 'bg-slate-800 text-slate-400'
+            }`}
+          >
+            {showPipeLabels ? <Tags className="w-3.5 h-3.5" aria-hidden="true" />
+              : <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
             onClick={() => handleSetView('reset')}
             className="p-1 rounded bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700"
             title="Reset Zoom & Pan"
@@ -707,6 +723,7 @@ export const Piping3DViewer: React.FC<Piping3DViewerProps> = ({
           />
         ) : (
           <svg
+            data-testid="piping-wireframe"
             width="100%"
             height="100%"
             viewBox={`0 0 ${viewWidth} ${viewHeight}`}
@@ -746,8 +763,9 @@ export const Piping3DViewer: React.FC<Piping3DViewerProps> = ({
                     strokeLinecap="round"
                   />
                   {/* Cut length tag at segment midpoint */}
-                  {typeof seg.lengthMm === 'number' && seg.lengthMm > 0 && (
+                  {showPipeLabels && typeof seg.lengthMm === 'number' && seg.lengthMm > 0 && (
                     <text
+                      data-pipe-label="length"
                       x={(seg.p1.screenX + seg.p2.screenX) / 2}
                       y={(seg.p1.screenY + seg.p2.screenY) / 2 - 4}
                       textAnchor="middle"
@@ -841,19 +859,22 @@ export const Piping3DViewer: React.FC<Piping3DViewerProps> = ({
                   />
 
                   {/* Node Number Label */}
-                  <text
-                    x={0}
-                    y={-7}
-                    textAnchor="middle"
-                    fontSize={8.5}
-                    fontWeight={isSelected ? 'bold' : '600'}
-                    fill={isSelected ? '#38bdf8' : '#e2e8f0'}
-                    className="select-none font-mono"
-                    stroke="#020617"
-                    strokeWidth={0.6}
-                  >
-                    {p.node.nodeNumber}
-                  </text>
+                  {showPipeLabels && (
+                    <text
+                      data-pipe-label="node"
+                      x={0}
+                      y={-7}
+                      textAnchor="middle"
+                      fontSize={8.5}
+                      fontWeight={isSelected ? 'bold' : '600'}
+                      fill={isSelected ? '#38bdf8' : '#e2e8f0'}
+                      className="select-none font-mono"
+                      stroke="#020617"
+                      strokeWidth={0.6}
+                    >
+                      {p.node.nodeNumber}
+                    </text>
+                  )}
                 </g>
               );
             })}

@@ -34,7 +34,7 @@ export function CadShapePreview({ shapes }: { shapes: PdfAnnotation[] }) {
       {!pages.length && <p role="status">No CAD outlines in the loaded geometry.</p>}
       {pages.map(({ page, items, bounds }) => (
         <figure key={page} className="mb-3 rounded border border-slate-300 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
-          <figcaption>Page {page} · {items.length} CAD {items.length === 1 ? 'shape' : 'shapes'}</figcaption>
+          <figcaption>Page {page} · {items.length} CAD {items.length === 1 ? 'outline' : 'outlines'}</figcaption>
           <svg role="img" aria-label={`CAD outlines from page ${page}`} viewBox={bounds} className="h-[min(50vh,420px)] w-full text-sky-700 dark:text-sky-300">
             {items.map(({ id, points }) => (
               <polyline key={id} points={points.map(({ x, y }) => `${x},${y}`).join(' ')} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />

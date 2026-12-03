@@ -1,0 +1,86 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { captureDocumentMutationOwner } from '@/core/session/mutationOwner';
+import { useSessionStore } from '@/core/session/store';
+import type { CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
+import { captureCadProjectEdits, editsForCadPreview, noteCadProjectZipHandoff, replaceCadPreviewEdit, sameCadPathEdit, restoreCadProjectEdits, useCadProjectEdits } from './cadProjectEditsStore';
+
+import { countProjectZipChanges } from './projectZipCoverage';
+
+const first='cad-op-path-1-1', other='cad-op-path-1-2';
+const edit=(pathId:string,x:number,hidden=false):CadPathEdit=>({
+  pathId,pageNumber:1,pathSha256:'sha256:'+'a'.repeat(64),x,y:-8.25,hidden,
+});
+
+describe('source-path scoped edits',()=>{
+  const savedSession=useSessionStore.getState(),savedEdits=useCadProjectEdits.getState();
+  beforeEach(()=>{
+    useSessionStore.setState({workingBytes:new Uint8Array([1])});
+    restoreCadProjectEdits(null);
+  });
+  afterEach(()=>{
+    useSessionStore.setState(savedSession);
+    useCadProjectEdits.setState(savedEdits);
+  });
+
+  it('replays reversible edits without changing a neighboring path',()=>{
+    const owner=captureDocumentMutationOwner(),a=edit(first,12.5),b=edit(other,4),h={...a,hidden:true};
+    replaceCadPreviewEdit(owner,first,undefined,a);
+    replaceCadPreviewEdit(owner,other,undefined,b);
+    replaceCadPreviewEdit(owner,first,a,h);
+    replaceCadPreviewEdit(owner,first,h,a);
+    expect(editsForCadPreview(owner)).toEqual(expect.arrayContaining([a,b]));
+    replaceCadPreviewEdit(owner,first,a,undefined);
+    expect(editsForCadPreview(owner)).toEqual([b]);
+  });
+  it('rejects a stale command, changed PDF or out-of-range move without touching state',()=>{
+    const owner=captureDocumentMutationOwner(),a=edit(first,6);
+    replaceCadPreviewEdit(owner,first,undefined,a);
+    expect(()=>replaceCadPreviewEdit(owner,first,undefined,edit(first,22))).toThrow('This path edit changed');
+    expect(()=>replaceCadPreviewEdit(owner,first,a,edit(first,15000))).toThrow('outside');
+    expect(editsForCadPreview(owner)).toEqual([a]);
+    useSessionStore.setState({workingBytes:new Uint8Array([2])});
+    expect(()=>replaceCadPreviewEdit(owner,first,a,undefined)).toThrow('The PDF changed');
+    expect(useCadProjectEdits.getState().edits).toEqual([a]);
+  });
+});
+
+describe('project ZIP download coverage', () => {
+  const savedSession = useSessionStore.getState(), savedEdits = useCadProjectEdits.getState();
+  beforeEach(() => {
+    useSessionStore.setState({ workingBytes: new Uint8Array([10]) });
+    restoreCadProjectEdits(null);
+  });
+  afterEach(() => {
+    useSessionStore.setState(savedSession);
+    useCadProjectEdits.setState(savedEdits);
+  });
+
+  it('does not mark a later edit or removal as included in an in-flight ZIP', () => {
+    const owner = captureDocumentMutationOwner(), source = owner.session.workingBytes;
+    const original = edit(first, 12.5), added = edit(other, 9);
+    replaceCadPreviewEdit(owner, first, undefined, original);
+    const captured = captureCadProjectEdits(source);
+    replaceCadPreviewEdit(owner, first, original, undefined);
+    replaceCadPreviewEdit(owner, other, undefined, added);
+    noteCadProjectZipHandoff(owner.generation, source, captured);
+    const { edits, zipCoverage } = useCadProjectEdits.getState();
+    expect(zipCoverage).toEqual({ kind:'handed-off', entries: [original] });
+    expect(countProjectZipChanges(edits, zipCoverage, e => e.pathId, sameCadPathEdit)).toBe(2);
+  });
+
+  it('compares by path identity across undo reordering and invalidates stale handoffs', () => {
+    const owner = captureDocumentMutationOwner(), source = owner.session.workingBytes;
+    const a = edit(first, 2), b = edit(other, 9), edited = edit(first, 7);
+    restoreCadProjectEdits({ version: 1, sourcePdfSha256: 'sha256:'+'a'.repeat(64), edits: [a,b] });
+    replaceCadPreviewEdit(owner, first, a, edited);
+    replaceCadPreviewEdit(owner, first, edited, a);
+    const state = useCadProjectEdits.getState();
+    expect(state.edits).toEqual([b,a]); // Undo changes list order, not the persisted edits.
+    expect(countProjectZipChanges(state.edits, state.zipCoverage, e => e.pathId, sameCadPathEdit)).toBe(0);
+    const sameBytesNewBasis = new Uint8Array([10]);
+    useSessionStore.setState({ workingBytes: sameBytesNewBasis });
+    noteCadProjectZipHandoff(owner.generation, source, [a,b]);
+    expect(useCadProjectEdits.getState().zipCoverage?.kind).toBe('opened');
+    expect(captureCadProjectEdits(sameBytesNewBasis)).toBeUndefined();
+  });
+});
