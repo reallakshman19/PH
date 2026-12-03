@@ -46,8 +46,7 @@ test('reference and editable paths are separate and preview edits can be undone'
   await expect(page.locator('[data-annotation-type="line"]')).toHaveCount(0);
 });
 
-test('Port Region reports geometry outside the selection and adds no annotations', async ({ page }) => {
-  const port = await open(page);
+async function selectCadRegion(page:Page,port:ReturnType<Page['getByTestId']>){
   await port.getByTestId('port-region-vectors-btn').click();
   const roi = page.locator('[data-page="1"]').getByTestId('vector-roi-capture-layer');
   const box = await roi.boundingBox();
@@ -56,9 +55,104 @@ test('Port Region reports geometry outside the selection and adds no annotations
   await page.mouse.down();
   await page.mouse.move(box.x + box.width*270/500, box.y+box.height*135/400, { steps: 5 });
   await page.mouse.up();
+}
+
+test('Port Region reports geometry outside the selection and adds no annotations', async ({ page }) => {
+  const port = await open(page);
+  await selectCadRegion(page,port);
   await expect(page.getByTestId('source-cad-count')).toHaveText('Page 1 region: 1 source path');
   await expect(page.getByTestId('source-cad-receipt')).toContainText('1 outside selection');
   await expect(port.getByTestId('vector-port-status')).toContainText('No annotations were added');
+});
+
+test('Back restores the source view and zoom after panning a ported region', async ({page})=>{
+  await page.setViewportSize({width:1440,height:1050});
+  const port=await open(page);
+  const pdfViewport=page.getByRole('region',{name:'PDF viewport'});
+  const pdfScroll=await pdfViewport.evaluate(el=>[el.scrollLeft,el.scrollTop]);
+  await selectCadRegion(page,port);
+  const preview=page.getByTestId('source-cad-preview'),canvas=preview.getByTestId('source-cad-canvas');
+  const nav=page.getByRole('navigation',{name:'Canvas navigation'});
+  const back=nav.getByRole('button',{name:'Back',exact:true});
+  await expect(back).toBeDisabled();
+  await preview.getByRole('button',{name:'Fit Page',exact:true}).click();
+  await expect(preview.getByTestId('source-cad-count')).toHaveText('Page 1 region: 1 source path');
+  await preview.getByRole('button',{name:'Fit Region',exact:true}).click();
+  await preview.getByRole('button',{name:'Paths only',exact:true}).click();
+  const zoom=preview.getByLabel('CAD preview zoom');
+  await preview.getByRole('button',{name:'Zoom in',exact:true}).click();
+  await expect(zoom).toHaveValue('1.5');
+  await preview.getByRole('button',{name:'Zoom out',exact:true}).click();
+  await expect(zoom).toHaveValue('1');
+  await zoom.selectOption('4');
+  const viewport=preview.getByTestId('source-cad-viewport');
+  const scroll=()=>viewport.evaluate(el=>[el.scrollLeft,el.scrollTop]);
+  const before=await scroll();
+  await preview.getByRole('button',{name:'Pan',exact:true}).click();
+  const bounds=await canvas.boundingBox();
+  if(!bounds)throw new Error('CAD viewport unavailable');
+  const x=bounds.x+bounds.width*.6,y=bounds.y+bounds.height*.55;
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x-95,y,{steps:7});await page.mouse.up();
+  await expect.poll(async()=>(await scroll())[0]).toBeGreaterThan(before[0]);
+  await expect(preview.getByTestId('source-cad-selected')).toHaveCount(0);
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
+  const panned=await scroll();
+
+  await page.getByRole('button',{name:/Extrusion & Embedded 3D/}).click();
+  await expect(nav).toContainText('PDF › Canvas › Extrusion');
+  await back.click();
+  await expect(preview.getByRole('button',{name:'Paths only',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(zoom).toHaveValue('4');
+  await expect.poll(scroll).toEqual(panned);
+
+  await preview.getByRole('button',{name:'Scaled Plan',exact:true}).click();
+  const cal=preview.getByTestId('scaled-plan-calibration');
+  await cal.getByRole('checkbox').check();
+  const capture=cal.getByRole('button',{name:'Select plan area',exact:true});
+  await capture.click();
+  await canvas.click({position:{x:18,y:18}});
+  await expect(canvas).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(cal.getByRole('button',{name:'Cancel capture',exact:true})).toBeDisabled();
+  await expect(preview).toBeVisible();
+  await preview.getByRole('button',{name:'Paths only',exact:true}).click();
+  const reopenOrigin=await scroll();
+
+  await page.getByRole('button',{name:'Return to 2D',exact:true}).click();
+  await expect.poll(()=>pdfViewport.evaluate(el=>[el.scrollLeft,el.scrollTop])).toEqual(pdfScroll);
+  const trigger=page.getByRole('button',{name:'3D Canvas',exact:true});
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(preview.getByRole('button',{name:'Paths only',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(zoom).toHaveValue('4');
+  await expect.poll(scroll).toEqual(reopenOrigin);
+});
+
+test.describe('touch navigation',()=>{
+  test.use({hasTouch:true});
+  test('pinch zooms the CAD viewport at mobile width without selecting a path',async({page,context})=>{
+    const port=await open(page);
+    await port.getByTestId('port-page-vectors-btn').click();
+    const preview=page.getByTestId('source-cad-preview');
+    await expect(preview).toBeVisible();
+    await page.setViewportSize({width:430,height:900});
+    await preview.getByRole('button',{name:'Paths only',exact:true}).click();
+    const nav=preview.getByRole('toolbar',{name:'2D Canvas navigation'});
+    await expect(nav.getByRole('button',{name:'Fit Page',exact:true})).toBeVisible();
+    const canvas=preview.getByTestId('source-cad-canvas'),box=await canvas.boundingBox();
+    if(!box)throw new Error('No touch viewport');
+    const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2);
+    const cdp=await context.newCDPSession(page);
+    const points=(d:number)=>[{x:x-d,y,id:1},{x:x+d,y,id:2}];
+    try {
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points(22)});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points(55)});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await expect.poll(async()=>Number(await preview.getByLabel('CAD preview zoom').inputValue())).toBeGreaterThan(1);
+      await expect(preview.getByTestId('source-cad-selected')).toHaveCount(0);
+      await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
+    } finally {await cdp.detach();}
+  });
 });
 
 test('CAD path edits survive Save Project and reopen in an independent browser context', async ({ page, browser }) => {

@@ -17,8 +17,9 @@ import { drawStraightCenterline } from './straightCenterlineOverlay';
 import { useElbowReview } from './useElbowReview';
 import { ElbowReviewControls } from './ElbowReviewControls';
 import { drawElbowReview } from './elbowReviewOverlay';
+import { Hand, MousePointer2, ZoomIn, ZoomOut } from 'lucide-react';
+import { useSourceCadViewport } from './useSourceCadViewport';
 
-type Display = 'source' | 'overlay' | 'paths' | 'schematic' | 'plan';
 type EditUndo = { id: string; previous?: CadPathEdit };
 
 function buildPath(shape: SourceScenePath, dx: number, dy: number) {
@@ -36,9 +37,8 @@ function buildPath(shape: SourceScenePath, dx: number, dy: number) {
 
 export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
   const { scene, reference } = preview;
-  const [display, setDisplay] = useState<Display>('source');
-  const [zoom, setZoom] = useState(1);
-  const [layer, setLayer] = useState(preview.layer ?? '');
+  const viewport=useSourceCadViewport(preview);
+  const {display,setDisplay,layer,setLayer,zoom,hand,setHand,bounds,offset,host,scale,visible,extent}=viewport;
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedDigest, setSelectedDigest] = useState<string | null>(null);
   const [undo, setUndo] = useState<EditUndo[]>([]);
@@ -46,9 +46,6 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
   const [pathHashes, setPathHashes] = useState(() => new Map(preview.verifiedPathHashes));
   const selectionToken = useRef(0);
   const edits = useCadProjectEdits(state => state.edits);
-  const [bounds, setBounds] = useState({ width: 0, height: 0 });
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const { region } = scene;
   const schematic = useSchematicDraft(preview);
@@ -58,23 +55,12 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
   const centerlineAttempt = centerline.attempt;
   const elbow = useElbowReview(scene.paths,plan.fit,planBox);
   const elbowDraft = elbow.draft;
-  const fit = Math.max(.01, Math.min(bounds.width / region.width, bounds.height / region.height));
-  const scale = fit * zoom;
   const raster = useMemo(() => {
     const source = document.createElement('canvas');
     source.width = reference.width; source.height = reference.height;
     source.getContext('2d')?.putImageData(reference, 0, 0);
     return source;
   }, [reference]);
-  useLayoutEffect(() => {
-    if (!host.current) return;
-    const element = host.current;
-    const measure = () => setBounds({ width: element.clientWidth, height: element.clientHeight });
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
   const latestById = useMemo(() => new Map(
     (edits === editsForCadPreview(preview.owner) ? edits : [])
       .filter(edit => edit.pageNumber === scene.pageNumber && pathHashes.get(edit.pathId) === edit.pathSha256)
@@ -82,13 +68,6 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
   ), [edits, pathHashes, preview.owner, scene.pageNumber]);
   const shown = useMemo(() => scene.paths.filter(p => !layer || p.layerName === layer), [scene.paths, layer]);
   const frame = useRef<{ shape: SourceScenePath; path: Path2D }[]>([]);
-  const visible = useMemo(() => ({
-    x: region.x + offset.x / scale,
-    y: region.y + offset.y / scale,
-    width: bounds.width / scale,
-    height: bounds.height / scale,
-  }), [region, offset.x, offset.y, bounds, scale]);
-
   useLayoutEffect(() => {
     const node = canvas.current;
     const ctx = node?.getContext('2d');
@@ -100,12 +79,17 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
     ctx.fillStyle = '#fff';
     ctx.fillRect(visible.x, visible.y, visible.width, visible.height);
     ctx.save();
-    ctx.beginPath(); ctx.rect(region.x, region.y, region.width, region.height); ctx.clip();
+    ctx.beginPath(); ctx.rect(extent.x, extent.y, extent.width, extent.height); ctx.clip();
     if (display !== 'paths') {
       ctx.globalAlpha = display === 'overlay' ? 0.38 : (display === 'schematic' || display === 'plan') ? 0.65 : 1;
       if (raster.width && raster.height) ctx.drawImage(raster, 0, 0, scene.width, scene.height);
       ctx.globalAlpha = 1;
     }
+    if(viewport.mode==='page'&&extent!==region){
+      ctx.setLineDash([5/scale,3/scale]);ctx.strokeStyle='#0369a1';ctx.lineWidth=1.5/scale;
+      ctx.strokeRect(region.x,region.y,region.width,region.height);ctx.setLineDash([]);
+    }
+    ctx.beginPath();ctx.rect(region.x,region.y,region.width,region.height);ctx.clip();
     frame.current = [];
     if (display === 'schematic') drawSchematicOverlay(ctx, schematic.graph, scale, schematic.trace);
     if (display === 'plan') {
@@ -136,7 +120,7 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
       }
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, display, raster, scene.width, scene.height, shown, latestById, selected, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, shown, latestById, selected, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
   function clearSelection() {
     selectionToken.current++;
     setSelected(null);
@@ -187,7 +171,18 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
   }
   const isRegion = region.x > 0 || region.y > 0 || region.width < scene.width || region.height < scene.height;
   return (
-    <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview">
+    <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
+      onKeyDown={event=>{
+        if(event.key!=='Escape')return;
+        if(viewport.cancelGesture()) { /* stay in this view */ }
+        else if(display==='schematic'&&schematic.tool!=='idle')schematic.cancel();
+        else if(display==='plan'&&elbow.picking)elbow.clear();
+        else if(display==='plan'&&centerline.picking)centerline.cancel();
+        else if(display==='plan'&&plan.target)plan.cancel();
+        else if(hand)setHand(false);
+        else return;
+        event.preventDefault();event.stopPropagation();
+      }}>
       <div className="space-y-1 border-b border-slate-300 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
         <div data-testid="source-cad-count" className="font-medium">Page {scene.pageNumber}{isRegion ? ' region' : ''}: {shown.length.toLocaleString('en-US')} source {shown.length === 1 ? 'path' : 'paths'}</div>
         <div data-testid="source-cad-receipt">No 2,500-object cutoff. {scene.outside.toLocaleString('en-US')} outside selection; {(scene.paths.length-shown.length).toLocaleString('en-US')} excluded by layer filter. PDF reference shows page content (not annotations). Text, images and clipping remain reference-only; path overlay is approximate ({scene.imageOps} image, {scene.clipOps} clip operations on page).</div>
@@ -197,9 +192,6 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
         <div className="flex flex-wrap items-center gap-2">
           {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).map(([key,label]) =>
             <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { setDisplay(key); if (key==='source' || key==='schematic' || key==='plan') clearSelection(); if (key!=='schematic') schematic.cancel(); if (key!=='plan') plan.cancel(); }}>{label}</button>)}
-          <label>Zoom <select aria-label="CAD preview zoom" value={zoom} onChange={e => setZoom(Number(e.target.value))}>
-            <option value={1}>Fit</option><option value={2}>2×</option><option value={4}>4×</option>
-          </select></label>
           {display !== 'schematic' && display !== 'plan' && !!scene.layers.length && <select aria-label="CAD preview layer" value={layer} onChange={e => { setLayer(e.target.value); clearSelection(); setDisplay('overlay'); }}>
             <option value="">All layers</option>{scene.layers.map(name => <option key={name}>{name}</option>)}
           </select>}
@@ -210,6 +202,18 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
           {selected && <span data-testid="source-cad-selected">Selected: {selected}</span>}
           </>}
         </div>
+        <div role="toolbar" aria-label="2D Canvas navigation" className="flex flex-wrap items-center gap-1.5">
+          <button type="button" className="inline-flex min-h-7 items-center gap-1 rounded border px-1.5 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" onClick={()=>setHand(false)} aria-pressed={!hand}><MousePointer2 size={14} aria-hidden="true" />Select</button>
+          <button type="button" className="inline-flex min-h-7 items-center gap-1 rounded border px-1.5 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" onClick={()=>setHand(true)} aria-pressed={hand}><Hand size={14} aria-hidden="true" />Pan</button>
+          <button type="button" className="rounded border p-1 disabled:opacity-40" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>viewport.zoomTo(zoom/1.5)}><ZoomOut size={16} aria-hidden="true" /></button>
+          <button type="button" className="rounded border p-1 disabled:opacity-40" aria-label="Zoom in" disabled={zoom>=8} onClick={()=>viewport.zoomTo(zoom*1.5)}><ZoomIn size={16} aria-hidden="true" /></button>
+          <label>Zoom <select aria-label="CAD preview zoom" value={zoom} onChange={e=>viewport.zoomTo(Number(e.target.value))}>
+            <option value={1}>Fit</option><option value={2}>2×</option><option value={4}>4×</option>
+            {![1,2,4].includes(zoom)&&<option value={zoom}>{Math.round(zoom*100)}%</option>}
+          </select></label>
+          <button type="button" className="rounded border px-1.5 py-1" onClick={()=>viewport.fit('page')}>Fit Page</button>
+          {isRegion&&<button type="button" className="rounded border px-1.5 py-1" onClick={()=>viewport.fit('region')}>Fit Region</button>}
+        </div>
         {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
         {display === 'plan' && <>
           <PlanCalibrationControls plan={{...plan,start:next=>{centerline.cancel();elbow.clear();plan.start(next);}}} />
@@ -217,12 +221,13 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
           <ElbowReviewControls review={elbow} enabled={Boolean(plan.fit&&planBox)} onBegin={()=>{plan.cancel();if(centerline.picking)centerline.cancel();elbow.begin();}} />
         </>}
       </div>
-      <div ref={host} className="min-h-0 flex-1 overflow-auto bg-white [scrollbar-gutter:stable]" onScroll={e => setOffset({ x: e.currentTarget.scrollLeft, y: e.currentTarget.scrollTop })}>
-        <div style={{ position: 'relative', width: Math.max(bounds.width,region.width*scale), height: Math.max(bounds.height,region.height*scale) }}>
-          <canvas ref={canvas} data-testid="source-cad-canvas" aria-label="Source-linked PDF CAD preview" role="img"
-            style={{ position:'absolute', left:offset.x, top:offset.y, width:bounds.width, height:bounds.height, cursor:display==='source'?'default':'crosshair' }}
+      <div ref={host} data-testid="source-cad-viewport" className="min-h-0 flex-1 overflow-auto bg-white [scrollbar-gutter:stable]" onScroll={viewport.syncScroll}>
+        <div style={{ position: 'relative', width: Math.max(bounds.width,extent.width*scale), height: Math.max(bounds.height,extent.height*scale) }}>
+          <canvas ref={canvas} data-testid="source-cad-canvas" aria-label="Source-linked PDF CAD preview" role="img" tabIndex={0} className="focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-600"
+            {...viewport.handlers}
+            style={{ position:'absolute', left:offset.x, top:offset.y, width:bounds.width, height:bounds.height, touchAction:'none', cursor:hand?'grab':display==='source'?'default':'crosshair' }}
             onClick={e => {
-              if (display==='source') return;
+              if (!viewport.canPick()||display==='source') return;
               const rect = e.currentTarget.getBoundingClientRect();
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
               if (display === 'schematic') { schematic.click({ x, y }); return; }

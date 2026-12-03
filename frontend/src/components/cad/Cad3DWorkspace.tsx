@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { harvestLoopsFromAnnotations } from '@/core/cad-modeling/annotationLoops';
-import { getCanvasGeometryKind, useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
+import { CANVAS_VIEW_LABELS, getCanvasGeometryKind, useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
 import { usePipingModelSync } from '@/core/pipeline-geometry/table-store/usePipingModelSync';
@@ -18,8 +18,9 @@ import { CadShapePreview } from './CadShapePreview';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
 
 export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
-  const { view, setView, sourceIds, resetSource } = useCanvasPresentation(useShallow((state) => ({
+  const { view, setView, sourceIds, resetSource, history, goBack } = useCanvasPresentation(useShallow((state) => ({
     view: state.view, setView: state.setView, sourceIds: state.sourceIds, resetSource: state.resetSource,
+    history: state.history, goBack: state.goBack,
   })));
   usePipingModelSync();
   useSessionStore(useShallow(state => [state.documentKey, state.activeRevisionId, state.pageGraph, state.workingBytes]));
@@ -121,6 +122,10 @@ export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
 
   return (
     <>
+      <nav aria-label="Canvas navigation" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
+        <button type="button" onClick={goBack} aria-label="Back" disabled={!history.length} className={viewButton+' border disabled:opacity-40'}>← Back</button>
+        <span aria-current="location">PDF › Canvas › {CANVAS_VIEW_LABELS[view]}</span>
+      </nav>
       <div role="toolbar" aria-label="3D views" className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-3 py-1.5 dark:border-slate-800 dark:bg-slate-900">
         <button type="button" aria-pressed={view === 'piping'} onClick={() => setView('piping')} className={viewButton}>
           {sourceIds ? 'Pipe Runs · Loaded Geometry' : scope === 'all' ? 'Piping · All Pages' : `Piping · Page ${pageNumber}`}

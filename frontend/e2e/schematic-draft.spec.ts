@@ -25,6 +25,8 @@ async function createPage(page: Page) {
 test('explicit schematic markings separate crossing process and signal lines',async({page})=>{
   const {preview,controls,canvas} = await createPage(page);
   const click = async (x:number,y:number) => {
+    // Tool prompts resize the viewport; measure after the canvas catches up.
+    await canvas.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const box = await canvas.boundingBox();
     if (!box) throw new Error('Missing schematic reference viewport');
     const s = Math.min(box.width/500,box.height/400);
@@ -68,6 +70,8 @@ test('Save Project restores reviewed schematic links in an independent browser c
   const {default:JSZip} = await import('jszip');
   const {controls,canvas} = await createPage(page);
   async function at(x:number,y:number) {
+    // Tool prompts resize the viewport; measure after the canvas catches up.
+    await canvas.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const box = await canvas.boundingBox();
     if(!box) throw new Error('Missing source canvas');
     const s = Math.min(box.width/500,box.height/400);
