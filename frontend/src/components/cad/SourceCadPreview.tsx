@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 
@@ -19,6 +19,8 @@ import { Hand, MousePointer2, ZoomIn, ZoomOut } from 'lucide-react';
 import { useSourceCadViewport } from './useSourceCadViewport';
 import { useCadPathEditor } from './useCadPathEditor';
 import { CadPathEditControls } from './CadPathEditControls';
+import { useCadPathDrag } from './useCadPathDrag';
+import { insidePlan } from '@/core/scaled-plan/planCalibration';
 
 
 function buildPath(shape: SourceScenePath, dx: number, dy: number) {
@@ -41,7 +43,10 @@ export function SourceCadPreview({preview,onOpenSaveProject}:{preview:SourceScen
   const editor=useCadPathEditor(preview);
   const {selected,latestById,clearSelection}=editor;
   const editing=display==='overlay'||display==='paths';
+  const [moveMode,setMoveMode]=useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const ghostCanvas=useRef<HTMLCanvasElement>(null);
+  const moveArmed=moveMode&&editing&&!hand&&Boolean(selected)&&!editor.current?.hidden;
   const { region } = scene;
   const schematic = useSchematicDraft(preview);
   const plan = usePlanCalibration(region);
@@ -58,6 +63,49 @@ export function SourceCadPreview({preview,onOpenSaveProject}:{preview:SourceScen
   }, [reference]);
   const shown = useMemo(() => scene.paths.filter(p => !layer || p.layerName === layer), [scene.paths, layer]);
   const frame = useRef<{ shape: SourceScenePath; path: Path2D }[]>([]);
+  function hitPath(x:number,y:number){
+    const ctx=canvas.current?.getContext('2d');
+    if(!ctx||!insidePlan({x,y},region))return null;
+    ctx.save();ctx.resetTransform();ctx.setLineDash([]);
+    let hit:typeof frame.current[number]|null=null;
+    for(let i=frame.current.length-1;i>=0;i--){
+      const item=frame.current[i],{shape,path}=item;
+      ctx.lineWidth=Math.max(shape.strokeWidth,4/scale);
+      if((shape.paintingOp.includes('fill')&&ctx.isPointInPath(path,x,y,shape.paintingOp.includes('even-odd')?'evenodd':'nonzero'))
+        ||(shape.paintingOp.includes('stroke')&&ctx.isPointInStroke(path,x,y))){
+        hit=item;break;
+      }
+    }
+    ctx.restore();
+    return hit;
+  }
+  function pointerPoint(event:ReactPointerEvent<HTMLCanvasElement>){
+    const rect=event.currentTarget.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
+    return {page:{x:visible.x+x/scale,y:visible.y+y/scale},inViewport:x>=0&&y>=0&&x<rect.width&&y<rect.height};
+  }
+  const drag=useCadPathDrag(moveArmed,scale,visible.x,visible.y,event=>{
+    const p=pointerPoint(event),source=editor.captureMove(),hit=hitPath(p.page.x,p.page.y);
+    return p.inViewport&&source&&hit?.shape.id===source.id
+      ? {source,path:hit.path,strokeWidth:hit.shape.strokeWidth}:null;
+  },event=>{
+    const p=pointerPoint(event);
+    return p.inViewport&&insidePlan(p.page,region);
+  },editor.commitMove);
+  function exitMove(){
+    drag.cancel();setMoveMode(false);
+  }
+  const ghost=drag.ghost;
+  useLayoutEffect(()=>{
+    const node=ghostCanvas.current,ctx=node?.getContext('2d');
+    if(!node||!ctx||!ghost)return;
+    const dpr=Math.min(2,window.devicePixelRatio||1);
+    node.width=Math.ceil(bounds.width*dpr);node.height=Math.ceil(bounds.height*dpr);
+    ctx.setTransform(scale*dpr,0,0,scale*dpr,-visible.x*scale*dpr,-visible.y*scale*dpr);
+    ctx.beginPath();ctx.rect(region.x,region.y,region.width,region.height);ctx.clip();
+    ctx.translate(ghost.dx,ghost.dy);
+    ctx.strokeStyle='#0284c7';ctx.lineWidth=Math.max(2/scale,ghost.strokeWidth);
+    ctx.setLineDash([4/scale,3/scale]);ctx.stroke(ghost.path);
+  },[ghost,bounds,scale,visible,region]);
   useLayoutEffect(() => {
     const node = canvas.current;
     const ctx = node?.getContext('2d');
@@ -116,7 +164,8 @@ export function SourceCadPreview({preview,onOpenSaveProject}:{preview:SourceScen
     <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
       onKeyDown={event=>{
         if(event.key!=='Escape')return;
-        if(viewport.cancelGesture()) { /* stay in this view */ }
+        if(moveMode)exitMove();
+        else if(viewport.cancelGesture()) { /* stay in this view */ }
         else if(display==='schematic'&&schematic.tool!=='idle')schematic.cancel();
         else if(display==='plan'&&elbow.picking)elbow.clear();
         else if(display==='plan'&&centerline.picking)centerline.cancel();
@@ -134,18 +183,18 @@ export function SourceCadPreview({preview,onOpenSaveProject}:{preview:SourceScen
         {editor.error && <div role="alert">{editor.error}</div>}
         <div className="flex flex-wrap items-center gap-2">
           {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).map(([key,label]) =>
-            <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { setDisplay(key); if (key==='source' || key==='schematic' || key==='plan') clearSelection(); if (key!=='schematic') schematic.cancel(); if (key!=='plan') plan.cancel(); }}>{label}</button>)}
-          {display !== 'schematic' && display !== 'plan' && !!scene.layers.length && <select aria-label="CAD preview layer" value={layer} onChange={e => { setLayer(e.target.value); clearSelection(); setDisplay('overlay'); }}>
+            <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { exitMove(); setDisplay(key); if (key==='source' || key==='schematic' || key==='plan') clearSelection(); if (key!=='schematic') schematic.cancel(); if (key!=='plan') plan.cancel(); }}>{label}</button>)}
+          {display !== 'schematic' && display !== 'plan' && !!scene.layers.length && <select aria-label="CAD preview layer" value={layer} onChange={e => { exitMove(); setLayer(e.target.value); clearSelection(); setDisplay('overlay'); }}>
             <option value="">All layers</option>{scene.layers.map(name => <option key={name}>{name}</option>)}
           </select>}
           <button type="button" className="rounded border px-2 py-1 font-semibold" onClick={()=>{
-            if(!editing)setDisplay('paths');
+            exitMove();if(!editing)setDisplay('paths');
             setHand(false);schematic.cancel();plan.cancel();if(centerline.picking)centerline.cancel();if(elbow.picking)elbow.clear();
           }}>Edit paths</button>
         </div>
         <div role="toolbar" aria-label="2D Canvas navigation" className="flex flex-wrap items-center gap-1.5">
-          <button type="button" className="inline-flex min-h-7 items-center gap-1 rounded border px-1.5 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" onClick={()=>setHand(false)} aria-pressed={!hand}><MousePointer2 size={14} aria-hidden="true" />Select</button>
-          <button type="button" className="inline-flex min-h-7 items-center gap-1 rounded border px-1.5 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" onClick={()=>setHand(true)} aria-pressed={hand}><Hand size={14} aria-hidden="true" />Pan</button>
+          <button type="button" className="inline-flex min-h-7 items-center gap-1 rounded border px-1.5 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" onClick={()=>{exitMove();setHand(false);}} aria-pressed={!hand&&!moveArmed}><MousePointer2 size={14} aria-hidden="true" />Select</button>
+          <button type="button" className="inline-flex min-h-7 items-center gap-1 rounded border px-1.5 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" onClick={()=>{exitMove();setHand(true);}} aria-pressed={hand}><Hand size={14} aria-hidden="true" />Pan</button>
           <button type="button" className="rounded border p-1 disabled:opacity-40" aria-label="Zoom out" disabled={zoom<=1} onClick={()=>viewport.zoomTo(zoom/1.5)}><ZoomOut size={16} aria-hidden="true" /></button>
           <button type="button" className="rounded border p-1 disabled:opacity-40" aria-label="Zoom in" disabled={zoom>=8} onClick={()=>viewport.zoomTo(zoom*1.5)}><ZoomIn size={16} aria-hidden="true" /></button>
           <label>Zoom <select aria-label="CAD preview zoom" value={zoom} onChange={e=>viewport.zoomTo(Number(e.target.value))}>
@@ -155,7 +204,9 @@ export function SourceCadPreview({preview,onOpenSaveProject}:{preview:SourceScen
           <button type="button" className="rounded border px-1.5 py-1" onClick={()=>viewport.fit('page')}>Fit Page</button>
           {isRegion&&<button type="button" className="rounded border px-1.5 py-1" onClick={()=>viewport.fit('region')}>Fit Region</button>}
         </div>
-        {editing&&<CadPathEditControls editor={editor} onOpenSaveProject={onOpenSaveProject} />}
+        {editing&&<CadPathEditControls editor={editor} onOpenSaveProject={onOpenSaveProject}
+          moveArmed={moveArmed} onToggleMove={()=>{if(moveArmed)exitMove();else{setHand(false);setMoveMode(true);}}}
+          onEditAction={exitMove} />}
         {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
         {display === 'plan' && <>
           <PlanCalibrationControls plan={{...plan,start:next=>{centerline.cancel();elbow.clear();plan.start(next);}}} />
@@ -166,26 +217,22 @@ export function SourceCadPreview({preview,onOpenSaveProject}:{preview:SourceScen
       <div ref={host} data-testid="source-cad-viewport" className="min-h-0 flex-1 overflow-auto bg-white [scrollbar-gutter:stable]" onScroll={viewport.syncScroll}>
         <div style={{ position: 'relative', width: Math.max(bounds.width,extent.width*scale), height: Math.max(bounds.height,extent.height*scale) }}>
           <canvas ref={canvas} data-testid="source-cad-canvas" aria-label="Source-linked PDF CAD preview" role="img" tabIndex={0} className="focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-600"
-            {...viewport.handlers}
-            style={{ position:'absolute', left:offset.x, top:offset.y, width:bounds.width, height:bounds.height, touchAction:'none', cursor:hand?'grab':display==='source'?'default':'crosshair' }}
+            {...(moveArmed?drag.handlers:viewport.handlers)}
+            onPointerDown={event=>{
+              if(moveArmed)drag.handlers.onPointerDown(event);
+              else{drag.allowNextPick();viewport.handlers.onPointerDown(event);}
+            }}
+            style={{ position:'absolute', left:offset.x, top:offset.y, width:bounds.width, height:bounds.height, touchAction:'none', cursor:ghost?'grabbing':moveArmed?'move':hand?'grab':display==='source'?'default':'crosshair' }}
             onClick={e => {
-              if (!viewport.canPick()||display==='source') return;
+              if (moveArmed||!drag.canPick()||!viewport.canPick()||display==='source') return;
               const rect = e.currentTarget.getBoundingClientRect();
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
               if (display === 'schematic') { schematic.click({ x, y }); return; }
               if (display === 'plan') { if (elbow.picking) elbow.click({x,y},scale); else if (centerline.picking) centerline.click({x,y},scale); else plan.click({x,y}); return; }
-              const ctx = e.currentTarget.getContext('2d');
-              if (!ctx) return;
-              ctx.save(); ctx.resetTransform(); ctx.setLineDash([]);
-              let hit: SourceScenePath | null = null;
-              for (let i=frame.current.length-1;i>=0;i--) {
-                const { shape,path } = frame.current[i];
-                ctx.lineWidth = Math.max(shape.strokeWidth, 4/scale);
-                if ((shape.paintingOp.includes('fill') && ctx.isPointInPath(path,x,y,shape.paintingOp.includes('even-odd')?'evenodd':'nonzero')) || (shape.paintingOp.includes('stroke') && ctx.isPointInStroke(path,x,y))) { hit=shape; break; }
-              }
-              ctx.restore();
-              void editor.selectPath(hit);
+              void editor.selectPath(hitPath(x,y)?.shape??null);
             }} />
+          {ghost&&<canvas ref={ghostCanvas} data-testid="cad-move-ghost" aria-hidden="true"
+            className="pointer-events-none absolute" style={{left:offset.x,top:offset.y,width:bounds.width,height:bounds.height}} />}
         </div>
       </div>
     </section>

@@ -160,6 +160,63 @@ test.describe('touch navigation',()=>{
   });
 });
 
+test('Move path previews a single drag, cancels safely and records one undo step',async({page})=>{
+  await page.setViewportSize({width:1440,height:1000});
+  const port=await open(page);
+  await port.getByTestId('port-page-vectors-btn').click();
+  const preview=page.getByTestId('source-cad-preview'),canvas=preview.getByTestId('source-cad-canvas');
+  await preview.getByRole('button',{name:'Edit paths',exact:true}).click();
+  const editor=preview.getByRole('region',{name:'CAD path editing'});
+  await canvas.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const box=await canvas.boundingBox();if(!box)throw new Error('No source canvas');
+  const scale=Math.min(box.width/500,box.height/400);
+  const source={x:Math.round(box.x+100*scale),y:Math.round(box.y+100*scale)};
+  const neighbor={x:Math.round(box.x+400*scale),y:Math.round(box.y+310*scale)};
+  await page.mouse.click(source.x,source.y);
+  const path=await editor.getByTestId('source-cad-selected').innerText();
+  const move=editor.getByRole('button',{name:'Move path',exact:true});
+  const ghost=preview.getByTestId('cad-move-ghost'),count=preview.getByTestId('source-cad-project-count');
+  const x=editor.getByLabel('CAD X offset in PDF points'),y=editor.getByLabel('CAD Y offset in PDF points');
+
+  await move.click();await expect(move).toHaveAttribute('aria-pressed','true');
+  // Another visible path is not the selected target.
+  await page.mouse.move(neighbor.x,neighbor.y);await page.mouse.down();
+  await page.mouse.move(neighbor.x+35,neighbor.y-18,{steps:4});await page.mouse.up();
+  await expect(count).toContainText('0 CAD edits');
+  await expect(editor.getByTestId('source-cad-selected')).toHaveText(path);
+
+  const begin=async()=>{
+    await page.mouse.move(source.x,source.y);await page.mouse.down();
+    await page.mouse.move(source.x+36,source.y-28,{steps:6});
+    await expect(ghost).toBeVisible();
+    await expect(count).toContainText('0 CAD edits');
+  };
+  await begin();
+  await page.keyboard.press('Escape');await page.mouse.up();
+  await expect(ghost).toHaveCount(0);
+  await expect(count).toContainText('0 CAD edits');
+  await expect(move).toHaveAttribute('aria-pressed','false');
+  await expect(editor.getByTestId('source-cad-selected')).toHaveText(path);
+
+  await move.click();
+  await begin();
+  await page.mouse.move(source.x,box.y-8,{steps:4});await page.mouse.up();
+  await expect(count).toContainText('0 CAD edits');
+  await expect(ghost).toHaveCount(0);
+
+  await begin();await page.mouse.up();
+  await expect(count).toContainText('1 CAD edit');
+  await expect(ghost).toHaveCount(0);
+  const dx=Number(await x.inputValue()),dy=Number(await y.inputValue());
+  expect(dx).toBeCloseTo(36/scale,1);expect(dy).toBeCloseTo(-28/scale,1);
+  await editor.getByRole('button',{name:'Undo preview edit',exact:true}).click();
+  await expect(count).toContainText('0 CAD edits');
+  await expect(editor.getByRole('button',{name:'Undo preview edit',exact:true})).toBeDisabled();
+  await editor.getByRole('button',{name:'Redo preview edit',exact:true}).click();
+  await expect(x).toHaveValue(String(dx));await expect(y).toHaveValue(String(dy));
+  await expect(count).toContainText('1 CAD edit');
+});
+
 test('explicit path edits undo, redo and reopen through the existing Save Project route', async({page,browser})=>{
   const {readFile}=await import('node:fs/promises');
   const {default:JSZip}=await import('jszip');
