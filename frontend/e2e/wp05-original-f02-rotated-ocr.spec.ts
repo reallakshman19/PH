@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { test, expect } from '@playwright/test';
-import { PDFDocument } from 'pdf-lib';
+import { degrees, PDFDocument, StandardFonts } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 import { jumpToPhase8gPage } from './phase8gBrowserBenchmarkSupport';
 
@@ -67,4 +67,61 @@ test('P05 F02: rotated source page 2 OCR Area recognizes ANCHOR from the real ra
     body: await page.screenshot(), contentType: 'image/png',
   });
   expect(recognized).toMatch(/ANCHOR/i);
+});
+
+test('OCR Area resolves a tiny tag on an A0-class page with rotation and a shifted CropBox', async ({ page }) => {
+  test.setTimeout(120_000);
+  const pdf = await PDFDocument.create();
+  const sheet = pdf.addPage([3370, 2384]);
+  const font = await pdf.embedFont(StandardFonts.HelveticaBold);
+  sheet.setCropBox(32, 40, 3190, 2220);
+  sheet.setRotation(degrees(90));
+  // +Y becomes right on the rotated viewport. A nearby decoy is just outside
+  // the selected box and must not be recognized as part of the tag.
+  sheet.drawText('PS-85174', { x: 423, y: 559, size: 3.8, font, rotate: degrees(90) });
+  sheet.drawText('DECOY', { x: 423, y: 644, size: 7, font, rotate: degrees(90) });
+
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  const [picker] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: 'Browse Files' }).click(),
+  ]);
+  await picker.setFiles({
+    name: 'synthetic-A0-rotated.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()),
+  });
+  await expect(page.locator('[data-page="1"] canvas')).toBeVisible();
+  await page.getByRole('button', { name: 'OCR', exact: true }).click();
+  await page.getByTestId('ocr-run-advanced-settings').locator('summary').click();
+  await page.getByTestId('ocr-engine-select').selectOption('tesseract-js');
+  await page.getByRole('tab', { name: 'Annotate' }).click();
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: /OCR Area/ }).click();
+  const capture = page.locator('[data-page="1"]').getByTestId('writer-overlay-capture');
+  await expect(capture).toBeVisible();
+  const box = await capture.boundingBox();
+  if (!box) throw new Error('A0 OCR capture unavailable');
+  // Independent 90° CropBox oracle: viewport x = Y - 40, y = X - 32.
+  const start = { x: box.x + box.width * (553 - 40) / 2220, y: box.y + box.height * (407 - 32) / 3190 };
+  const end = { x: box.x + box.width * (619 - 40) / 2220, y: box.y + box.height * (436 - 32) / 3190 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 7 });
+  await page.mouse.up();
+
+  const mode = page.getByTestId('ocr-document-region-mode-picker');
+  await mode.getByRole('button', { name: 'text', exact: true }).click();
+  await expect(page.getByTestId('ocr-region-row')).toHaveCount(1);
+  await page.getByTestId('ocr-region-select').click();
+  await page.getByTestId('ocr-region-run').click();
+  await expect(page.getByTestId('ocr-region-action-message')).toContainText(/Region OCR (?:completed|returned partial results)/, { timeout: 15_000 });
+  const recognized = (await page.getByTestId('ocr-region-result-preview').locator('pre').textContent()) ?? '';
+  const diagnostic = await page.getByTestId('ocr-region-input-diagnostics').textContent();
+  const dimensions = diagnostic?.match(/rendered directly at (\d+) × (\d+) pixels/);
+  process.stdout.write(`WP05_LARGE_ROTATED_AREA ${JSON.stringify({ recognized: recognized.trim(), diagnostic })}\n`);
+  expect(recognized.trim()).toBe('PS-85174');
+  expect(dimensions).not.toBeNull();
+  expect(Number(dimensions?.[1])).toBeGreaterThan(200);
+  expect(Number(dimensions?.[2])).toBeGreaterThan(90);
+  expect(Number(dimensions?.[1]) * Number(dimensions?.[2])).toBeLessThan(60_000);
 });

@@ -80,17 +80,6 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
   const [outputMode, setOutputMode] = React.useState<OcrRegionToWriterOptions['outputMode']>('richTextBox');
   const [latexDraft, setLatexDraft] = React.useState<string>('');
   const [equationSvgHtml, setEquationSvgHtml] = React.useState<string>('');
-  const [equationCapture, setEquationCapture] = React.useState<{ bytes: Uint8Array; suggestion?: string } | null>(null);
-  const [equationSourceUrl, setEquationSourceUrl] = React.useState<string>();
-  React.useEffect(() => {
-    if (!equationCapture || typeof URL.createObjectURL !== 'function') {
-      setEquationSourceUrl(undefined);
-      return;
-    }
-    const url = URL.createObjectURL(new Blob([Uint8Array.from(equationCapture.bytes)], { type: 'image/png' }));
-    setEquationSourceUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [equationCapture]);
 
   const persistRegion = React.useCallback((nextRegion: OcrRegion) => {
     if (onUpdateRegion) {
@@ -107,7 +96,6 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     activeController.current = null;
     setIsRunning(false);
     setFailure(null);
-    setEquationCapture(null);
     const active = latestRegionRef.current;
     if (!active) {
       setOutputMode('richTextBox');
@@ -197,7 +185,6 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
         && currentRegion.pageIndex === region.pageIndex
         && currentRegion.pageId === region.pageId
         && currentRegion.geometryProvenance === region.geometryProvenance
-        && currentRegion.exportMark === region.exportMark
         && currentRegion.bbox.x === region.bbox.x
         && currentRegion.bbox.y === region.bbox.y
         && currentRegion.bbox.width === region.bbox.width
@@ -208,7 +195,6 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     setMessage(null);
     setInputDiagnostics([]);
     setRegionResult(null);
-    setEquationCapture(null);
 
     try {
       const resolved = resolvePageInput
@@ -224,22 +210,6 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       }
 
       setInputDiagnostics(resolved.diagnostics ?? []);
-      if (region.exportMark === 'equation') {
-        if (!resolved.pageInput.imageBytes.byteLength) {
-          setFailure('No image was available for this equation selection.');
-          return;
-        }
-        const bytes = resolved.pageInput.imageBytes;
-        setEquationCapture({ bytes });
-        const { recognizeOcrFormulaCrop } = await import('@/core/ocr/layout/recognizeOcrFormulaCrop');
-        const suggestion = await recognizeOcrFormulaCrop(bytes, controller.signal);
-        if (!isCurrentOwner()) return;
-        setEquationCapture({ bytes, suggestion });
-        setMessage(suggestion
-          ? 'Formula draft ready. Compare it with the source crop before confirming.'
-          : 'Could not read the formula reliably. Tighten the selection or enter LaTeX from the source crop.');
-        return;
-      }
       const result = await runOcrRegion({
         documentFingerprint: region.documentFingerprint,
         region,
@@ -357,7 +327,6 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
             const draft = nextMark === 'equation' && !updated.reviewedLatex
               ? findOcrEquationDraftForRegion(updated, useOcrStore.getState().result) : undefined;
             persistRegion(draft ? updateOcrRegionLatexDraft(updated, draft) : updated);
-            setEquationCapture(null);
             if (nextMark !== 'equation') {
               setEquationSvgHtml('');
             }
@@ -393,26 +362,6 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
                 : 'Unresolved (exports crop)'}
             </span>
           </div>
-
-          {equationSourceUrl && equationCapture ? (
-            <figure className="mb-1 rounded border bg-white p-2 text-xs text-slate-700">
-              <figcaption>Original equation crop</figcaption>
-              <img src={equationSourceUrl} alt="Original selected equation"
-                className="mx-auto max-h-36 max-w-full object-contain" />
-            </figure>
-          ) : null}
-          {equationCapture?.suggestion ? (
-            <div className="space-y-1">
-              <code className="block break-all text-xs" data-testid="ocr-formula-suggestion">{equationCapture.suggestion}</code>
-              <Button type="button" size="sm" onClick={() => {
-                const next = equationCapture.suggestion!;
-                setLatexDraft(next);
-                persistRegion(updateOcrRegionLatexDraft(region, next));
-              }} disabled={isRunning} data-testid="ocr-formula-use-draft">
-                Use suggested draft
-              </Button>
-            </div>
-          ) : null}
 
           <EquationEditor
             initialValue={region.reviewedLatex ?? ''}
@@ -539,7 +488,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
           data-testid="ocr-region-run"
         >
           <Play className="mr-1 h-3.5 w-3.5" />
-          {isRunning ? 'Running' : region.exportMark === 'equation' ? 'Draft equation from crop' : 'Run region OCR'}
+          {isRunning ? 'Running' : 'Run region OCR'}
         </Button>
         {isRunning ? (
           <Button

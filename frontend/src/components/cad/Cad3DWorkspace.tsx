@@ -7,7 +7,10 @@ import { useCadModelingStore } from '@/core/cad-modeling/store';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
 import { usePipingModelSync } from '@/core/pipeline-geometry/table-store/usePipingModelSync';
 import type { FullXmlBuilderModel } from '@/core/pipeline-geometry/types';
-import { getDocumentSessionGeneration } from '@/core/session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
+import { isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
+import { clearSourceScene, useSourceSceneStore } from '@/core/cad-modeling/sourceSceneStore';
+import { SourceCadPreview } from './SourceCadPreview';
 import { useReviewStore } from '@/core/review/store';
 import { Cad3DInspectorSection } from '../inspector/Cad3DInspectorSection';
 import { Piping3DViewer } from '../inspector/Piping3DViewer';
@@ -19,6 +22,13 @@ export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
     view: state.view, setView: state.setView, sourceIds: state.sourceIds, resetSource: state.resetSource,
   })));
   usePipingModelSync();
+  useSessionStore(useShallow(state => [state.documentKey, state.activeRevisionId, state.pageGraph, state.workingBytes]));
+  const source = useSourceSceneStore(state => state.preview);
+  const validSource = source && isDocumentMutationOwnerCurrent(source.owner);
+  useEffect(() => {
+    if (source && !validSource && useSourceSceneStore.getState().preview === source) clearSourceScene();
+  }, [source, validSource]);
+  const currentSource = validSource && sourceIds === null && source.scene.pageNumber === pageNumber ? source : null;
 
   const annotations = useAnnotationStore((state) => state.annotations);
   const hideResolved = useReviewStore((state) => state.hideResolved);
@@ -121,6 +131,9 @@ export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
         <button type="button" aria-pressed={view === 'modeling'} onClick={() => setView('modeling')} className={viewButton}>
           Extrusion &amp; Embedded 3D
         </button>
+        {view === 'shapes' && currentSource && (
+          <button type="button" onClick={clearSourceScene} className={viewButton}>Show existing CAD annotations</button>
+        )}
         {sourceIds && (
           <button type="button" onClick={resetSource} className={viewButton}>Show all geometry</button>
         )}
@@ -163,7 +176,7 @@ export default function Cad3DWorkspace({ pageNumber }: { pageNumber: number }) {
           />
         </div>
       ) : view === 'shapes' ? (
-        <CadShapePreview shapes={shapes} />
+        currentSource ? <SourceCadPreview key={currentSource.id} preview={currentSource} /> : <CadShapePreview shapes={shapes} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-wrap content-start items-start gap-3 overflow-auto p-2 sm:p-3">
           <Cad3DInspectorSection className="w-full sm:max-w-xs" />

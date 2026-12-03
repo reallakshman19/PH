@@ -9,6 +9,7 @@ import { useCalloutStore } from '@/core/callout/store';
 import { resolveOcrRegionPageInput } from '@/core/ocr/ocrRegionRasterBridge';
 import { OcrRegionListPanel } from '../OcrRegionListPanel';
 import { OcrRegionActionPanel } from '../OcrRegionActionPanel';
+import { OcrVerifiedTablePanel } from '../OcrVerifiedTablePanel';
 import { Button } from '@/components/ui/Button';
 
 export interface OcrRegionReviewWorkspaceProps {
@@ -108,8 +109,6 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
                   region,
                   pdfBytes,
                   fallbackPageInput: selectedRegionPageInput,
-                  scale: region.exportMark === 'equation' ? 6 : 2,
-                  ...(region.exportMark === 'equation' ? { preprocessing: { mode: 'none' } } : {}),
                   mimeType: 'image/png',
                   signal,
                 });
@@ -131,6 +130,10 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
           onWriterElementCreated?.(element);
         }}
       />
+
+      {selectedRegion && pdfBytes && (
+        <OcrVerifiedTablePanel region={selectedRegion} pdfBytes={pdfBytes} />
+      )}
 
       {lastWriterElementType ? (
         <p

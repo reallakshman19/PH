@@ -1,0 +1,25 @@
+import { create } from 'zustand';
+import type { SourceScene } from '@/core/cad-geometry/sourceScene';
+import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
+
+export interface SourceScenePreview {
+  id: string;
+  scene: SourceScene;
+  reference: ImageData;
+  owner: DocumentMutationOwner;
+  layer?: string;
+  verifiedPathHashes: ReadonlyMap<string, string>;
+  withheldEdits: number;
+}
+
+export const useSourceSceneStore = create<{ preview: SourceScenePreview | null }>(() => ({ preview: null }));
+
+export function publishSourceScene(preview: SourceScenePreview): boolean {
+  if (!isDocumentMutationOwnerCurrent(preview.owner)) return false;
+  useSourceSceneStore.setState({ preview });
+  return true;
+}
+
+export function clearSourceScene() {
+  useSourceSceneStore.setState({ preview: null });
+}

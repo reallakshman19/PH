@@ -102,6 +102,7 @@ async function portRegion(
   [width, height] = [500, 400],
 ) {
   await takeoff.getByRole('button', { name: mode, exact: true }).click();
+  if (mode === 'CAD Shapes') await takeoff.getByRole('checkbox', { name: 'Import PDF annotations (legacy)' }).check();
   await takeoff.getByTestId('port-region-vectors-btn').click();
   const roi = page.locator('[data-page="1"]').getByTestId('vector-roi-capture-layer');
   await expect(roi).toBeVisible();
@@ -326,6 +327,7 @@ test('Draw toggles canvas, and checked takeoff geometry excludes unchecked rows 
 
   const takeoff = await openTakeoff(page);
   await takeoff.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
+  await takeoff.getByRole('checkbox', { name: 'Import PDF annotations (legacy)' }).check();
   await expect(takeoff.getByRole('checkbox', { name: 'Auto Branch Tags' })).toHaveCount(0);
   await takeoff.getByTestId('port-region-vectors-btn').click();
   await takeoff.getByTestId('port-region-vectors-btn').click();
@@ -356,6 +358,7 @@ test('text-only Port Page does not switch to Canvas or create a takeoff item', a
   await openFixture(page, Buffer.from(await input.save()), 'text-only-mto.pdf');
   const takeoff = await openTakeoff(page);
   await takeoff.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
+  await takeoff.getByRole('checkbox', { name: 'Import PDF annotations (legacy)' }).check();
   await takeoff.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)' }).check();
   await takeoff.getByTestId('port-page-vectors-btn').click();
   await expect(takeoff.getByTestId('vector-port-status')).toHaveText('No geometry for the selected Canvas mode was found.');
