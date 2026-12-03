@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OPS, type PDFDocumentProxy } from 'pdfjs-dist';
 import { TakeoffInspectorTab } from './TakeoffInspectorTab';
+import { restoreEngineeringProject, useEngineeringStore } from '@/core/engineering-workspace/store';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
@@ -23,8 +24,11 @@ describe('TakeoffInspectorTab', () => {
         viewMode: 'single',
       },
       pageCount: 3,
+      pageGraph: null,
+      workingBytes: new Uint8Array([37,80,68,70]),
     });
 
+    restoreEngineeringProject();
     useAnnotationStore.setState({
       annotations: [
         {
@@ -225,16 +229,18 @@ describe('TakeoffInspectorTab', () => {
     expect(url).toContain('tool=xml-builder#customInput=');
   });
 
-  it('stamps takeoff schedule directly onto the drawing sheet as a table textbox', async () => {
+  it('publishes the takeoff schedule as a PDF textbox only after confirmation', async () => {
     render(<TakeoffInspectorTab />);
 
-    const stampBtn = screen.getByRole('button', { name: /stamp to sheet/i });
+    const stampBtn = screen.getByRole('button', { name: 'Publish to PDF' });
     expect(stampBtn).toBeEnabled();
 
     await act(async () => {
       fireEvent.click(stampBtn);
     });
 
+    expect(useAnnotationStore.getState().annotations.some(a=>a.type==='textbox')).toBe(false);
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Confirm Publish to PDF'}));});
     const annotations = useAnnotationStore.getState().annotations;
     const tableAnnot = annotations.find((a) => String(a.data?.text).includes('QUANTITY TAKEOFF / BILL OF MATERIALS'));
     expect(tableAnnot).toBeDefined();
@@ -297,9 +303,8 @@ describe('TakeoffInspectorTab', () => {
       await Promise.resolve();
     });
 
-    const portedAnn = useAnnotationStore
-      .getState()
-      .annotations.find((a) => a.type === 'perimeter-takeoff');
+    const portedAnn = useEngineeringStore.getState().current.objects.find(a=>a.type==='perimeter-takeoff');
+    expect(useAnnotationStore.getState().annotations.some(a=>a.type==='perimeter-takeoff')).toBe(false);
     expect(portedAnn).toBeDefined();
     expect(portedAnn?.data.coordinateSpace).toBe('page');
     expect(portedAnn?.data.importedFromPdfVector).toBe(true);
@@ -408,9 +413,8 @@ describe('TakeoffInspectorTab', () => {
     });
 
     expect(rasterSpy).toHaveBeenCalledTimes(1);
-    const tracedAnns = useAnnotationStore
-      .getState()
-      .annotations.filter((a) => a.data.importedFromRasterTrace === true);
+    const tracedAnns = useEngineeringStore.getState().current.objects.filter(a=>a.data.importedFromRasterTrace);
+    expect(useAnnotationStore.getState().annotations).toHaveLength(0);
     expect(tracedAnns.length).toBeGreaterThan(0);
     expect(tracedAnns[0].type).toBe('perimeter-takeoff');
     rasterSpy.mockRestore();

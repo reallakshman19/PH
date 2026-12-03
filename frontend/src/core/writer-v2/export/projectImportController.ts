@@ -1,3 +1,4 @@
+import { restoreEngineeringProject, useEngineeringStore } from '@/core/engineering-workspace/store';
 import { restoreSchematicProject, useSchematicProject } from '@/core/schematic/schematicProjectStore';
 import { restoreCadProjectEdits, useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -161,6 +162,7 @@ interface ProtectedProject {
   readonly elements: readonly WriterElementV2[];
   readonly assets: readonly WriterAssetRecordV2[];
   readonly ocrProject: ImportPdfHubProjectResult['ocrProject'];
+  readonly engineeringProject?: ImportPdfHubProjectResult['engineeringProject'];
 }
 
 interface RegisteredStage {
@@ -437,6 +439,7 @@ export async function commitStagedWriterProjectImport(
   const sourceOwner = captureDocumentMutationOwner();
   const cadSnapshot = useCadProjectEdits.getState();
   const schematicSnapshot = useSchematicProject.getState();
+  const engineeringSnapshot = useEngineeringStore.getState();
   let ocrRestore: PreparedOcrProjectRestore | null = null;
   let legacyPublicationStarted = false;
 
@@ -451,7 +454,8 @@ export async function commitStagedWriterProjectImport(
       useAnnotationStore.getState().annotations !== annotationSnapshot ||
       useCalloutStore.getState().elements !== legacySnapshot ||
       useCadProjectEdits.getState().edits !== cadSnapshot.edits ||
-      useSchematicProject.getState().pages !== schematicSnapshot.pages
+      useSchematicProject.getState().pages !== schematicSnapshot.pages ||
+      useEngineeringStore.getState().current !== engineeringSnapshot.current
     ) {
       throw new Error('Writer project import source session changed.');
     }
@@ -531,6 +535,7 @@ export async function commitStagedWriterProjectImport(
         hooks?.afterSessionMutation?.();
         restoreCadProjectEdits(project.manifest.cadProject);
         restoreSchematicProject(project.manifest.schematicProject);
+        restoreEngineeringProject(project.engineeringProject);
       };
     };
 
@@ -613,6 +618,7 @@ export async function commitStagedWriterProjectImport(
         useCalloutStore.setState({ elements: legacySnapshot });
         useCadProjectEdits.setState(cadSnapshot);
         useSchematicProject.setState(schematicSnapshot);
+        useEngineeringStore.setState(engineeringSnapshot);
       }
     }
     throw error;
@@ -841,6 +847,11 @@ async function reconcileImportedProject(
   if (manifest.schematicProject && (mode !== 'pdfOverlay' || manifest.schematicProject.pages.some(page => page.pageNumber > pageCount))) {
     throw new Error('Schematic project contains an out-of-range or unsupported page reference.');
   }
+  const engineering=imported.engineeringProject;
+  if (engineering && (mode !== 'pdfOverlay' || engineering.objects.some(item=>item.pageNumber>pageCount)
+    || Object.keys(engineering.calibrations).some(page=>Number(page)>pageCount))) {
+    throw new Error('Canvas/MTO project contains an out-of-range or unsupported page reference.');
+  }
   const availablePages = mode === 'pdfOverlay' ? pageCount : imported.documentMeta!.pageCount;
   if (imported.elements.some((element) => !Number.isInteger(element.pageIndex) || element.pageIndex < 0 || element.pageIndex >= availablePages)) {
     throw new Error('Writer project contains an out-of-range element page.');
@@ -856,6 +867,7 @@ async function reconcileImportedProject(
     elements: imported.elements.map(cloneElement),
     assets: imported.assets.map(cloneAsset),
     ocrProject: imported.ocrProject,
+    engineeringProject: engineering ? structuredClone(engineering) : undefined,
   });
 }
 

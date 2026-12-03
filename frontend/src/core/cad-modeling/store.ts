@@ -16,7 +16,7 @@ import type {
 import { computeDraftingTelemetry } from './draftingMath';
 
 export interface VectorPortRoiCaptureRequest {
-  legacyCadAnnotations?: boolean;
+  editableCanvasObjects?: boolean;
   mode: 'pipe' | 'cad';
   includeTextLabels: boolean;
   attachBranchLabels: boolean;

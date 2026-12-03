@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useAnnotationStore } from '@/core/annotations/store';
+import { useEngineeringInputs } from '@/core/engineering-workspace/inputs';
 import { harvestLoopsFromAnnotations } from '@/core/cad-modeling/annotationLoops';
 import { CANVAS_VIEW_LABELS, getCanvasGeometryKind, useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
@@ -35,7 +35,7 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSou
   }, [source, validSource]);
   const currentSource = validSource && sourceIds === null && source.scene.pageNumber === pageNumber ? source : null;
 
-  const annotations = useAnnotationStore((state) => state.annotations);
+  const { annotations } = useEngineeringInputs();
   const hideResolved = useReviewStore((state) => state.hideResolved);
   const {
     scope,

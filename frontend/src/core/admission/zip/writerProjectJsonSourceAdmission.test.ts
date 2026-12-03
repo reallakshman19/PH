@@ -398,7 +398,7 @@ function makeFixture(
 
 function classificationFor(path: string): WriterProjectMemberAdmissionRecord['classification'] {
   if (path.startsWith('ocr/')) return 'OCR_COMPATIBILITY_MEMBER';
-  if (path === 'writer-document-meta.json' || path === 'original.pdf') {
+  if (path === 'writer-document-meta.json' || path === 'engineering.json' || path === 'original.pdf') {
     return 'OPTIONAL_ROOT_MEMBER';
   }
   if (path.startsWith('assets/')) return 'ASSET_MEMBER';

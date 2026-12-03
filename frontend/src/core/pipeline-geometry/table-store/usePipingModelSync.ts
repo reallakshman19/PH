@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useAnnotationStore } from '../../annotations/store';
+import { useEngineeringInputs } from '@/core/engineering-workspace/inputs';
 import { useCadModelingStore } from '../../cad-modeling/store';
 import { useSessionStore } from '../../session/store';
 import { getPageViewportHeight } from '../../pages/pageGraph';
@@ -41,17 +41,12 @@ function signaturesEqual(a: SyncSignature | null, b: SyncSignature): boolean {
 }
 
 /**
- * Keeps `usePipingTableStore` synchronized with `useAnnotationStore` annotations,
+ * Keeps `usePipingTableStore` synchronized with isolated Canvas/MTO objects (or read-only legacy PDF annotations),
  * `pageCalibrations`, and active piping options regardless of which panel or 3D canvas is open.
  * Deduplicates identical triggers across multiple mounted panels (`DocumentWorkspace`, `TakeoffInspectorTab`, `Cad3DWorkspace`).
  */
 export function usePipingModelSync(): void {
-  const { annotations, pageCalibrations } = useAnnotationStore(
-    useShallow((state) => ({
-      annotations: state.annotations,
-      pageCalibrations: state.pageCalibrations,
-    })),
-  );
+  const { annotations, pageCalibrations } = useEngineeringInputs();
   const currentPage = useSessionStore((state) => state.viewState.currentPage);
   const pageGraph = useSessionStore((state) => state.pageGraph);
 

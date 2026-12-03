@@ -79,6 +79,7 @@ describe('static Writer project member admission', () => {
     expect(withoutOptional.evidence.optionalRoleStatus).toEqual([
       { role: 'original.pdf', present: false },
       { role: 'writer-document-meta.json', present: false },
+      { role: 'engineering.json', present: false },
     ]);
     expect(withOriginal.evidence.optionalRoleStatus[0]).toMatchObject({
       present: true,

@@ -1,3 +1,4 @@
+import { ENGINEERING_PROJECT_BYTE_LIMIT, parseEngineeringProject, type EngineeringData, type EngineeringProjectV1 } from '@/core/engineering-workspace/projectCodec';
 import { parseSchematicProject, type SchematicPage, type SchematicProjectV1 } from '@/core/schematic/schematicProjectCodec';
 import { parseCadProject, type CadPathEdit, type CadProjectV1 } from '@/core/cad-geometry/cadProjectCodec';
 import JSZip from 'jszip';
@@ -46,6 +47,7 @@ export interface PdfHubWriterProjectManifestV1 {
     writerDocumentMeta?: 'writer-document-meta.json';
     assetDirectory: 'assets/';
     ocrManifest?: 'ocr/manifest.json';
+    engineering?: 'engineering.json';
   };
   counts: {
     writerElements: number;
@@ -78,6 +80,7 @@ export interface ExportPdfHubProjectInput {
   ocrProject?: OcrProjectPayloadV1 | null;
   cadPathEdits?: readonly CadPathEdit[];
   schematicPages?: readonly SchematicPage[];
+  engineering?: EngineeringData;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -98,6 +101,7 @@ export interface ImportPdfHubProjectResult {
    * manifest.source.hasOriginalPdf is false.
    */
   originalPdfBytes: Uint8Array;
+  engineeringProject?: EngineeringProjectV1;
   documentMeta?: WriterDocumentMetaV2 | null;
   elements: WriterElementV2[];
   assets: WriterAssetRecordV2[];
@@ -162,6 +166,18 @@ export async function exportPdfHubWriterProject(
     assetDirectory: 'assets/',
   };
 
+  if (input.engineering && (input.engineering.objects.length || Object.keys(input.engineering.calibrations).length)) {
+    if (documentMode !== 'pdfOverlay' || !originalPdfSha256 || input.originalPdfPlacement === 'host-pdf-prefix') {
+      throw new Error('Canvas/MTO data requires a standalone PDF-backed project.');
+    }
+    const engineering = parseEngineeringProject({
+      version:1, sourcePdfSha256:originalPdfSha256, ...input.engineering,
+    },originalPdfSha256);
+    const json = JSON.stringify(engineering);
+    if (new TextEncoder().encode(json).byteLength > ENGINEERING_PROJECT_BYTE_LIMIT) throw new Error('Canvas/MTO project exceeds its 16 MiB geometry budget.');
+    files.engineering = 'engineering.json';
+    zip.file(files.engineering,json);
+  }
   if (hasOriginalPdf) {
     files.originalPdf = 'original.pdf';
   }
@@ -331,6 +347,19 @@ export async function importPdfHubWriterProjectFromReader(
       )
     : null;
 
+  let engineeringProject: EngineeringProjectV1 | undefined;
+  if (manifest.files.engineering !== undefined) {
+    if (manifest.files.engineering !== 'engineering.json' || !originalPdfBytes.byteLength
+      || manifest.source?.originalPdfStorage || manifest.documentMode === 'blankDocument') {
+      throw new Error('Invalid Canvas/MTO project member.');
+    }
+    const json = await reader.readText(manifest.files.engineering);
+    if (new TextEncoder().encode(json).byteLength > ENGINEERING_PROJECT_BYTE_LIMIT) throw new Error('Canvas/MTO project exceeds its 16 MiB geometry budget.');
+    engineeringProject=parseEngineeringProject(JSON.parse(json),manifest.source?.originalPdfSha256);
+  } else if (reader.has('engineering.json')) {
+    throw new Error('Canvas/MTO member is not referenced by the project.');
+  }
+
   const elements = await readJsonFile<WriterElementV2[]>(
     reader,
     manifest.files.writerElements,
@@ -384,6 +413,7 @@ export async function importPdfHubWriterProjectFromReader(
   return {
     manifest,
     originalPdfBytes,
+    engineeringProject,
     documentMeta: documentMeta
       ? {
           ...documentMeta,

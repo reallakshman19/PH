@@ -14,6 +14,7 @@ export interface ScaleCalibrationDialogProps {
   totalDocumentPages: number;
   currentCalibration?: ScaleCalibration;
   defaultRescaleGeometry?: boolean;
+  calibrationOnly?: boolean;
   onClose: () => void;
   onApply?: (calibration: ScaleCalibration, scope: 'page' | 'all') => void;
   onApplyWithMode?: (
@@ -29,6 +30,7 @@ export const ScaleCalibrationDialog: React.FC<ScaleCalibrationDialogProps> = ({
   totalDocumentPages,
   currentCalibration = DEFAULT_SCALE_CALIBRATION,
   defaultRescaleGeometry = false,
+  calibrationOnly = false,
   onClose,
   onApply,
   onApplyWithMode,
@@ -298,6 +300,7 @@ export const ScaleCalibrationDialog: React.FC<ScaleCalibrationDialogProps> = ({
         </div>
 
         {/* Geometry Rescale Mode */}
+        {calibrationOnly ? <p className="text-xs">This scale applies to Canvas/MTO only. PDF geometry stays fixed.</p> :
         <div className="pt-1 border-t border-slate-200 dark:border-slate-800" data-testid="scale-geometry-mode-section">
           <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
             When Scale Ratio Changes
@@ -336,7 +339,7 @@ export const ScaleCalibrationDialog: React.FC<ScaleCalibrationDialogProps> = ({
               </span>
             </label>
           </div>
-        </div>
+        </div>}
 
         {/* Buttons */}
         {applyFailed && (
