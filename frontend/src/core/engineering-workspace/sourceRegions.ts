@@ -4,12 +4,15 @@ import { fitPlanCalibration, type PlanWitness } from '@/core/scaled-plan/planCal
 export const REGION_VIEWS = ['unknown', 'plan', 'elevation', 'section', 'isometric', 'schematic'] as const;
 export const REGION_SCALES = ['unknown', 'nts', 'scaled'] as const;
 export const REGION_LINES = ['unknown', 'centerline', 'paired-outlines', 'hidden-line', 'drafting'] as const;
+export const REGION_OCR_PROFILES = ['clean-text','low-contrast','ruled-table'] as const;
+export type SourceRegionOcrProfile = typeof REGION_OCR_PROFILES[number];
 export const MAX_SOURCE_REGIONS = 1_000;
 export type SourceRegionRect = { x: number; y: number; width: number; height: number };
 export type SourceRegion = {
   id: string; pageNumber: number; name: string; rect: SourceRegionRect;
   view: typeof REGION_VIEWS[number]; scale: typeof REGION_SCALES[number]; lines: typeof REGION_LINES[number];
   calibration?: SourceRegionCalibration;
+  ocrProfile?: SourceRegionOcrProfile;
 };
 
 export type SourceRegionCalibration = readonly [PlanWitness,PlanWitness];
@@ -59,6 +62,10 @@ export function parseSourceRegion(raw: unknown): SourceRegion {
   const rect={x,y,width,height};
   const region:SourceRegion={id:raw.id,pageNumber:raw.pageNumber,name:raw.name.trim(),rect,
     view:raw.view,scale:raw.scale,lines:raw.lines};
+  if (raw.ocrProfile!==undefined) {
+    if (!member(REGION_OCR_PROFILES,raw.ocrProfile)) throw new Error('Invalid source OCR profile.');
+    region.ocrProfile=raw.ocrProfile;
+  }
   if (raw.calibration!==undefined) {
     if(!isScaledPlanRegion(region)) throw new Error('Only an explicitly scaled plan can retain calibration.');
     region.calibration=parseSourceRegionCalibration(rect,raw.calibration);
