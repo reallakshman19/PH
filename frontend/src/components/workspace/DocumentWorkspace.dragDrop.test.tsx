@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { PDFDocument } from 'pdf-lib';
 import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { DocumentWorkspace } from './DocumentWorkspace';
@@ -258,85 +259,44 @@ describe('DocumentWorkspace drag-and-drop & shortcut insertion', () => {
     expect(screen.queryByText('Insert Pages from PDF')).not.toBeInTheDocument();
   });
 
-  it('admits multiple dropped PDF files in batch and sequentially inserts all donors at current page', async () => {
-    const donor1 = {
-      inputIndex: 0,
-      fileName: 'doc_a.pdf',
-      sourceBytes: 1024,
-      pageCount: 2,
-      ownerDocumentKey: 'test-doc-key',
-      commandTarget: 'INSERT_PAGES' as const,
-      handle: null,
+  it('admits two real PDFs and dispatches one ordered merge after the current page', async () => {
+    const realAdmission = await vi.importActual<typeof import('@/core/admission/donorPdf')>('@/core/admission/donorPdf');
+    vi.mocked(admitDonorPdfFiles).mockImplementationOnce(realAdmission.admitDonorPdfFiles);
+    const makeDonor = async (name: string, sizes: number[]) => {
+      const pdf = await PDFDocument.create();
+      sizes.forEach(width => pdf.addPage([width, 400]));
+      return new File([Uint8Array.from(await pdf.save())], name, { type: 'application/pdf' });
     };
-    const donor2 = {
-      inputIndex: 1,
-      fileName: 'doc_b.pdf',
-      sourceBytes: 3072,
-      pageCount: 1,
-      ownerDocumentKey: 'test-doc-key',
-      commandTarget: 'INSERT_PAGES' as const,
-      handle: null,
-    };
+    const fileA = await makeDonor('doc_a.pdf', [310, 320]);
+    const fileB = await makeDonor('doc_b.pdf', [330]);
 
-    vi.mocked(admitDonorPdfFiles).mockResolvedValue({
-      outcome: 'ACCEPTED',
-      value: {
-        source: 'DOCUMENT_VIEWPORT',
-        commandTarget: 'INSERT_PAGES',
-        ownerDocumentKey: 'test-doc-key',
-        generation: 2,
-        donors: [donor1 as never, donor2 as never],
-        aggregateSourceBytes: 4096,
-      },
-    } as never);
-
+    await act(async () => { render(<DocumentWorkspace />); });
     await act(async () => {
-      render(<DocumentWorkspace />);
-    });
-
-    const scrollContainer = document.getElementById('workspace-scroll-container');
-    const fileA = new File(['%PDF-1.4 a'], 'doc_a.pdf', { type: 'application/pdf' });
-    const fileB = new File(['%PDF-1.4 b'], 'doc_b.pdf', { type: 'application/pdf' });
-
-    await act(async () => {
-      fireEvent.drop(scrollContainer!, {
-        dataTransfer: {
-          types: ['Files'],
-          files: [fileA, fileB],
-        },
+      fireEvent.drop(document.getElementById('workspace-scroll-container')!, {
+        dataTransfer: { types: ['Files'], files: [fileA, fileB] },
       });
     });
 
+    expect(admitDonorPdfFiles).toHaveBeenCalledWith(
+      [expect.objectContaining({ file: fileA }), expect.objectContaining({ file: fileB })],
+      'DOCUMENT_VIEWPORT', 'MERGE_PDF', expect.objectContaining({ ownerDocumentKey: 'test-doc-key' }),
+    );
     await waitFor(() => {
-      expect(commandBus.execute).toHaveBeenCalledWith(
-        expect.objectContaining({
-          command: expect.objectContaining({
-            type: 'INSERT_PAGES',
-            payload: expect.objectContaining({
-              atIndex: 2,
-              donorResourceId: 'donor:0',
-            }),
-          }),
+      expect(commandBus.execute).toHaveBeenCalledTimes(1);
+      expect(commandBus.execute).toHaveBeenCalledWith(expect.objectContaining({
+        command: expect.objectContaining({
+          type: 'MERGE_PDF',
+          payload: { atIndex: 2, donorResourceIds: ['donor:0', 'donor:1'] },
         }),
-      );
-      expect(commandBus.execute).toHaveBeenCalledWith(
-        expect.objectContaining({
-          command: expect.objectContaining({
-            type: 'INSERT_PAGES',
-            payload: expect.objectContaining({
-              atIndex: 4, // 2 + donor1.pageCount(2)
-              donorResourceId: 'donor:1',
-            }),
-          }),
-        }),
-      );
-      expect(mockAddToast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'success',
-          title: 'Batch PDFs Inserted',
-          message: expect.stringContaining('Inserted 3 pages from 2 PDF files.'),
-        }),
-      );
+        resources: { donors: {
+          'donor:0': expect.objectContaining({ fileName: 'doc_a.pdf', pageCount: 2 }),
+          'donor:1': expect.objectContaining({ fileName: 'doc_b.pdf', pageCount: 1 }),
+        } },
+      }));
+      expect(mockAddToast).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'success', title: 'Batch PDFs Inserted',
+        message: 'Inserted 3 pages from 2 PDF files.',
+      }));
     });
   });
 
