@@ -39,7 +39,7 @@ describe('OcrRegionReviewWorkspace', () => {
 
     expect(screen.getByTestId('ocr-review-workspace-regions')).toBeTruthy();
     expect(screen.getByTestId('ocr-region-document-guidance')).toBeTruthy();
-    expect(screen.getByText('Select OCR Area')).toBeTruthy();
+    expect(screen.getByText('Mark another OCR area')).toBeTruthy();
 
     const regionItem = screen.getByText('table');
     fireEvent.click(regionItem);

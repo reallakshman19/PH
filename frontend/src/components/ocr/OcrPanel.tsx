@@ -1,4 +1,6 @@
 import React from 'react';
+import { beginOcrAreaSelection } from '@/core/ocr/ocrWorkspaceActions';
+import { Button } from '@/components/ui/Button';
 import type {
   OcrJobRunnerPageInput,
 } from '@/core/ocr/ocrJobRunner';
@@ -327,14 +329,22 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
       <OcrRunSection
         engineLabel={activeEngineLabel}
         pageScopeControls={
-          <OcrPageScopeControl
-            value={pageScope}
-            currentPageIndex={currentPageIndex}
-            selectedPageIndexes={selectedPageIndexes}
-            pageCount={pageCount}
-            disabled={runWorkflow.isRunning}
-            onChange={setPageScope}
-          />
+          <div className="space-y-2">
+            <OcrPageScopeControl
+              value={pageScope}
+              currentPageIndex={currentPageIndex}
+              selectedPageIndexes={selectedPageIndexes}
+              pageCount={pageCount}
+              disabled={runWorkflow.isRunning}
+              onChange={setPageScope}
+            />
+            {sessionSnapshot.documentKey && sessionSnapshot.documentKey===runWorkflow.effectiveDocumentFingerprint
+              && resolvedExportPdfBytes?.byteLength ? <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" size="sm" disabled={runWorkflow.isRunning}
+                  onClick={()=>beginOcrAreaSelection(sessionSnapshot.documentKey!)}>Mark OCR area</Button>
+                <span className="text-xs text-slate-600 dark:text-slate-300">Read a rectangle instead of a whole page.</span>
+              </div> : null}
+          </div>
         }
         engineControls={engineControlsNode}
         pipelineMode={

@@ -12,7 +12,8 @@ import {
   viewportSelectionToPdfRect,
   type OcrPdfViewport,
 } from '@/core/ocr/ocrViewportGeometry';
-import { useEditorStore } from '@/core/editor/store';
+import { revealOcrWorkspace } from '@/core/ocr/ocrWorkspaceActions';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSessionStore } from '@/core/session/store';
 
 interface Props {
@@ -53,7 +54,8 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
   const ocrDocumentFingerprint = useOcrStore((state) => state.documentFingerprint);
   const addOcrRegion = useOcrStore((state) => state.addOcrRegion);
   const focusOcrTarget = useOcrStore((state) => state.focusOcrTarget);
-  const setSidebarTab = useEditorStore((state) => state.setSidebarTab);
+  const mobile = useIsMobile();
+  const currentPage = useSessionStore(state=>state.viewState.currentPage);
 
   // Marquee selection state
   const [marqueeStart, setMarqueeStart] = useState<{ x: number, y: number } | null>(null);
@@ -90,7 +92,7 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
     if (isPlacing && !isOcr) return;
 
     // Only capture if clicking directly on the overlay, not on a child CalloutElementNode
-    if (e.target !== e.currentTarget) return;
+    if (e.target !== e.currentTarget || (isOcr && e.pointerType==='touch' && !e.isPrimary)) return;
 
     // Clear selection if we click empty space (unless holding modifier)
     if (!e.metaKey && !e.ctrlKey) {
@@ -279,9 +281,11 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
       source: 'region',
       label: `OCR ${markLabel} area`,
     });
-    setSidebarTab('ocr');
+    revealOcrWorkspace(mobile);
     setPendingOcrRegion(null);
-    addToast({
+    // The mobile drawer already hands off to the area, so no toast should
+    // cover the bottom navigation as the user returns to the PDF.
+    if (!mobile) addToast({
       type: 'success',
       title: 'OCR Area Added',
       message: `Added page ${pageNumber} as a ${markLabel} OCR area.`,
@@ -310,6 +314,16 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
         overflow:      'visible',
       }}
     >
+      {isOcr && currentPage===pageNumber && <div
+        className="pointer-events-none absolute inset-x-0 top-1 z-20 flex justify-center px-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-sky-300 bg-white px-2 py-1 text-xs text-slate-800 shadow dark:bg-slate-900 dark:text-slate-100">
+          <span role="status">Drag on the PDF to mark an OCR area.</span>
+          <button type="button" className="pointer-events-auto rounded border px-2 py-1"
+            onClick={()=>{setActiveTool('select');setPendingOcrRegion(null);setMarqueeStart(null);setMarqueeCurrent(null);}}>
+            Cancel area selection
+          </button>
+        </div>
+      </div>}
       <div
         data-testid="writer-overlay-capture"
         style={{
@@ -317,11 +331,12 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
           inset: 0,
           pointerEvents: captureLayerEnabled ? 'all' : 'none',
           cursor: captureCursor,
+          touchAction: isOcr ? 'none' : undefined,
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onPointerCancel={()=>{setMarqueeStart(null);setMarqueeCurrent(null);}}
         onClick={handleOverlayClick}
       >
         {/* Grid hint when in placement mode */}
@@ -371,7 +386,8 @@ export const CalloutOverlay: React.FC<Props> = ({ pageNumber, scale, pageDimensi
           <div
             className="absolute z-20 flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
             style={{
-              left: Math.max(4, pendingOcrViewportRect.x),
+              left: mobile ? 8 : Math.max(4, pendingOcrViewportRect.x),
+              width: mobile ? 'min(22rem, calc(100vw - 24px))' : undefined,
               top: Math.max(4, pendingOcrViewportRect.y - 38),
               pointerEvents: 'auto',
             }}

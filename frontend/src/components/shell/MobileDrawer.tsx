@@ -109,6 +109,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose, chi
           <span className="font-semibold text-sm text-slate-800 dark:text-slate-200">Navigation</span>
           <Button
             data-testid="drawer-close"
+            aria-label="Close sidebar"
             variant="ghost"
             size="icon"
             onClick={onClose}
