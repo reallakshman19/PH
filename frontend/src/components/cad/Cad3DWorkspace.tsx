@@ -9,7 +9,7 @@ import { usePipingModelSync } from '@/core/pipeline-geometry/table-store/usePipi
 import type { FullXmlBuilderModel } from '@/core/pipeline-geometry/types';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
-import { clearSourceScene, useSourceSceneStore } from '@/core/cad-modeling/sourceSceneStore';
+import { clearSourceScene, useSourceSceneStore, type SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import { SourceCadPreview } from './SourceCadPreview';
 import { useReviewStore } from '@/core/review/store';
 import { Cad3DInspectorSection } from '../inspector/Cad3DInspectorSection';
@@ -17,7 +17,10 @@ import { Piping3DViewer } from '../inspector/Piping3DViewer';
 import { CadShapePreview } from './CadShapePreview';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
 
-export default function Cad3DWorkspace({pageNumber,onOpenSaveProject}:{pageNumber:number;onOpenSaveProject?:()=>void}) {
+export default function Cad3DWorkspace({pageNumber,onOpenSaveProject,onLocateSourcePath}:{
+  pageNumber:number;onOpenSaveProject?:()=>void;
+  onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
+}) {
   const { view, setView, sourceIds, resetSource, history, goBack } = useCanvasPresentation(useShallow((state) => ({
     view: state.view, setView: state.setView, sourceIds: state.sourceIds, resetSource: state.resetSource,
     history: state.history, goBack: state.goBack,
@@ -181,7 +184,7 @@ export default function Cad3DWorkspace({pageNumber,onOpenSaveProject}:{pageNumbe
           />
         </div>
       ) : view === 'shapes' ? (
-        currentSource ? <SourceCadPreview key={currentSource.id} preview={currentSource} onOpenSaveProject={onOpenSaveProject} /> : <CadShapePreview shapes={shapes} />
+        currentSource ? <SourceCadPreview key={currentSource.id} preview={currentSource} onOpenSaveProject={onOpenSaveProject} onLocateSourcePath={onLocateSourcePath} /> : <CadShapePreview shapes={shapes} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-wrap content-start items-start gap-3 overflow-auto p-2 sm:p-3">
           <Cad3DInspectorSection className="w-full sm:max-w-xs" />

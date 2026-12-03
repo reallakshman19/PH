@@ -1,4 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { fitCadSelection } from '@/core/cad-geometry/cadSelectionNavigation';
+import type { SceneRect } from '@/core/cad-geometry/sourceScene';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 
 type Point = { x:number; y:number };
@@ -89,6 +91,10 @@ export function useSourceCadViewport(preview:SourceScenePreview) {
     }
     pending.current=start;setMode(next);setZoom(1);
   }
+  function fitSelection(target:SceneRect){
+    const fit=fitCadSelection(target,extent,bounds,scale/zoom);
+    if(fit)zoomAt(fit.zoom,fit.focus,fit.anchor);
+  }
   function local(e:PointerEvent<HTMLCanvasElement>):Point{
     const rect=e.currentTarget.getBoundingClientRect();
     return {x:e.clientX-rect.left,y:e.clientY-rect.top};
@@ -143,7 +149,7 @@ export function useSourceCadViewport(preview:SourceScenePreview) {
   }
   return {
     zoom,mode,hand,setHand,display,setDisplay,layer,setLayer,bounds,offset,extent,scale,visible,host,
-    zoomTo,fit,cancelGesture,syncScroll,
+    zoomTo,fit,fitSelection,cancelGesture,syncScroll,
     canPick:()=>!hand&&!ignoreClick.current,
     handlers:{onPointerDown:down,onPointerMove:move,onPointerUp:end,onPointerCancel:end,onLostPointerCapture:end},
   };
