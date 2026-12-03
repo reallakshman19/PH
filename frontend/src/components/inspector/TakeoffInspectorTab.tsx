@@ -539,7 +539,7 @@ export const TakeoffInspectorTab: React.FC = () => {
         <p className="text-[11px] text-slate-600 dark:text-slate-300">
           {portMode === 'pipe'
             ? 'Build a 3D piping preview from vector paths. Review routing and dimensions before use.'
-            : 'Compare source paths with the PDF. Preview edits are temporary and produce no piping model.'}
+            : 'Compare source paths with the PDF. Save CAD edits in the project ZIP. No piping model is generated.'}
         </p>
         <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
           {(portMode === 'pipe' || legacyCadAnnotations) && <label className="inline-flex items-center gap-1 cursor-pointer">
@@ -603,7 +603,7 @@ export const TakeoffInspectorTab: React.FC = () => {
                 try {
                   const page = await pdfDoc.getPage(currentPage);
                   if (portMode === 'cad' && !legacyCadAnnotations) {
-                    const scene = await openSourceCadPreview(page, owner);
+                    const scene = await openSourceCadPreview(pdfDoc, page, owner);
                     if (scene) setVectorRoiStatus('CAD preview ready. No annotations were added.');
                     return;
                   }

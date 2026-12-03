@@ -1,9 +1,25 @@
+import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
+import { editsForCadPreview, replaceCadPreviewEdit, useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 
-type Display = 'source' | 'overlay' | 'paths';
-type Edit = { id: string; x: number; y: number; hide?: boolean };
+import { useSchematicDraft } from './useSchematicDraft';
+import { SchematicDraftControls } from './SchematicDraftControls';
+import { drawSchematicOverlay } from './schematicOverlay';
+
+import { usePlanCalibration } from './usePlanCalibration';
+import { PlanCalibrationControls } from './PlanCalibrationControls';
+import { drawPlanCalibration } from './planCalibrationOverlay';
+import { useStraightCenterline } from './useStraightCenterline';
+import { StraightCenterlineControls } from './StraightCenterlineControls';
+import { drawStraightCenterline } from './straightCenterlineOverlay';
+import { useElbowReview } from './useElbowReview';
+import { ElbowReviewControls } from './ElbowReviewControls';
+import { drawElbowReview } from './elbowReviewOverlay';
+
+type Display = 'source' | 'overlay' | 'paths' | 'schematic' | 'plan';
+type EditUndo = { id: string; previous?: CadPathEdit };
 
 function buildPath(shape: SourceScenePath, dx: number, dy: number) {
   const path = new Path2D();
@@ -24,12 +40,24 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
   const [zoom, setZoom] = useState(1);
   const [layer, setLayer] = useState(preview.layer ?? '');
   const [selected, setSelected] = useState<string | null>(null);
-  const [edits, setEdits] = useState<Edit[]>([]);
+  const [selectedDigest, setSelectedDigest] = useState<string | null>(null);
+  const [undo, setUndo] = useState<EditUndo[]>([]);
+  const [editError, setEditError] = useState('');
+  const [pathHashes, setPathHashes] = useState(() => new Map(preview.verifiedPathHashes));
+  const selectionToken = useRef(0);
+  const edits = useCadProjectEdits(state => state.edits);
   const [bounds, setBounds] = useState({ width: 0, height: 0 });
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const { region } = scene;
+  const schematic = useSchematicDraft(preview);
+  const plan = usePlanCalibration(region);
+  const {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst} = plan;
+  const centerline = useStraightCenterline(scene.paths,plan.fit,planBox);
+  const centerlineAttempt = centerline.attempt;
+  const elbow = useElbowReview(scene.paths,plan.fit,planBox);
+  const elbowDraft = elbow.draft;
   const fit = Math.max(.01, Math.min(bounds.width / region.width, bounds.height / region.height));
   const scale = fit * zoom;
   const raster = useMemo(() => {
@@ -47,7 +75,11 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const latestById = useMemo(() => new Map(edits.map(edit => [edit.id, edit])), [edits]);
+  const latestById = useMemo(() => new Map(
+    (edits === editsForCadPreview(preview.owner) ? edits : [])
+      .filter(edit => edit.pageNumber === scene.pageNumber && pathHashes.get(edit.pathId) === edit.pathSha256)
+      .map(edit => [edit.pathId, edit]),
+  ), [edits, pathHashes, preview.owner, scene.pageNumber]);
   const shown = useMemo(() => scene.paths.filter(p => !layer || p.layerName === layer), [scene.paths, layer]);
   const frame = useRef<{ shape: SourceScenePath; path: Path2D }[]>([]);
   const visible = useMemo(() => ({
@@ -70,14 +102,20 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
     ctx.save();
     ctx.beginPath(); ctx.rect(region.x, region.y, region.width, region.height); ctx.clip();
     if (display !== 'paths') {
-      ctx.globalAlpha = display === 'overlay' ? 0.38 : 1;
+      ctx.globalAlpha = display === 'overlay' ? 0.38 : (display === 'schematic' || display === 'plan') ? 0.65 : 1;
       if (raster.width && raster.height) ctx.drawImage(raster, 0, 0, scene.width, scene.height);
       ctx.globalAlpha = 1;
     }
     frame.current = [];
-    if (display !== 'source') for (const shape of shown) {
+    if (display === 'schematic') drawSchematicOverlay(ctx, schematic.graph, scale, schematic.trace);
+    if (display === 'plan') {
+      drawPlanCalibration(ctx, {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst}, scale);
+      drawStraightCenterline(ctx,centerlineAttempt,scale);
+      drawElbowReview(ctx,elbowDraft,scale);
+    }
+    if (display === 'paths' || display === 'overlay') for (const shape of shown) {
       const edit = latestById.get(shape.id);
-      if (edit?.hide) continue;
+      if (edit?.hidden) continue;
       const dx = edit?.x ?? 0, dy = edit?.y ?? 0;
       const box = { ...shape.bounds, x: shape.bounds.x + dx, y: shape.bounds.y + dy };
       if (!sceneIntersects(visible, box) || !sceneIntersects(region, box)) continue;
@@ -98,12 +136,54 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
       }
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, display, raster, scene.width, scene.height, shown, latestById, selected]);
-  function editSelected(dx: number, dy: number, hide = false) {
-    if (!selected) return;
+  }, [bounds, scale, visible, region, display, raster, scene.width, scene.height, shown, latestById, selected, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  function clearSelection() {
+    selectionToken.current++;
+    setSelected(null);
+    setSelectedDigest(null);
+  }
+  async function selectPath(path: SourceScenePath | null) {
+    clearSelection();
+    setEditError('');
+    if (!path) return;
+    const token = selectionToken.current;
+    try {
+      const hash = pathHashes.get(path.id) ?? await cadPathSha256(path);
+      if (selectionToken.current !== token) return;
+      // A stale saved edit must not be silently retargeted or overwritten.
+      const saved = editsForCadPreview(preview.owner).find(edit => edit.pathId === path.id);
+      if (saved && saved.pathSha256 !== hash) {
+        setEditError('A saved edit no longer matches this source path. It was not applied or overwritten.');
+        return;
+      }
+      setPathHashes(previous => previous.get(path.id) === hash ? previous : new Map(previous).set(path.id, hash));
+      setSelected(path.id);
+      setSelectedDigest(hash);
+    } catch {
+      if (selectionToken.current === token) setEditError('The selected source path could not be verified.');
+    }
+  }
+  function editSelected(dx: number, dy: number, hidden = false) {
+    if (!selected || !selectedDigest) return;
     const previous = latestById.get(selected);
-    setEdits([...edits, { id: selected, x: (previous?.x ?? 0) + dx, y: (previous?.y ?? 0) + dy, hide }]);
-    if (hide) setSelected(null);
+    const { x, y } = { x: (previous?.x ?? 0) + dx, y: (previous?.y ?? 0) + dy };
+    try {
+      replaceCadPreviewEdit(preview.owner, selected, hidden || x || y
+        ? { pageNumber: scene.pageNumber, pathId: selected, pathSha256: selectedDigest, x, y, hidden }
+        : undefined);
+      setUndo([...undo.slice(-63), { id: selected, previous }]);
+      setEditError('');
+      if (hidden) clearSelection();
+    } catch (error) { setEditError(error instanceof Error ? error.message : 'CAD path edit failed.'); }
+  }
+  function undoEdit() {
+    const record = undo.at(-1);
+    if (!record) return;
+    try {
+      replaceCadPreviewEdit(preview.owner, record.id, record.previous);
+      setUndo(undo.slice(0,-1));
+      setEditError('');
+    } catch (error) { setEditError(error instanceof Error ? error.message : 'CAD path undo failed.'); }
   }
   const isRegion = region.x > 0 || region.y > 0 || region.width < scene.width || region.height < scene.height;
   return (
@@ -111,21 +191,31 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
       <div className="space-y-1 border-b border-slate-300 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
         <div data-testid="source-cad-count" className="font-medium">Page {scene.pageNumber}{isRegion ? ' region' : ''}: {shown.length.toLocaleString('en-US')} source {shown.length === 1 ? 'path' : 'paths'}</div>
         <div data-testid="source-cad-receipt">No 2,500-object cutoff. {scene.outside.toLocaleString('en-US')} outside selection; {(scene.paths.length-shown.length).toLocaleString('en-US')} excluded by layer filter. PDF reference shows page content (not annotations). Text, images and clipping remain reference-only; path overlay is approximate ({scene.imageOps} image, {scene.clipOps} clip operations on page).</div>
-        <div>Preview edits are temporary and do not change the PDF, project, or Pipe Runs.</div>
+        <div data-testid="source-cad-project-count">{latestById.size} CAD {latestById.size === 1 ? 'edit' : 'edits'} in this view. Use Write → Save Project to keep them. PDF and Pipe Runs are unchanged.</div>
+        {!!preview.withheldEdits && <div role="status">{preview.withheldEdits} saved CAD edits did not match a source path and were not applied.</div>}
+        {editError && <div role="alert">{editError}</div>}
         <div className="flex flex-wrap items-center gap-2">
-          {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only']] as const).map(([key,label]) =>
-            <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { setDisplay(key); if (key==='source') setSelected(null); }}>{label}</button>)}
+          {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).map(([key,label]) =>
+            <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { setDisplay(key); if (key==='source' || key==='schematic' || key==='plan') clearSelection(); if (key!=='schematic') schematic.cancel(); if (key!=='plan') plan.cancel(); }}>{label}</button>)}
           <label>Zoom <select aria-label="CAD preview zoom" value={zoom} onChange={e => setZoom(Number(e.target.value))}>
             <option value={1}>Fit</option><option value={2}>2×</option><option value={4}>4×</option>
           </select></label>
-          {!!scene.layers.length && <select aria-label="CAD preview layer" value={layer} onChange={e => { setLayer(e.target.value); setSelected(null); setDisplay('overlay'); }}>
+          {display !== 'schematic' && display !== 'plan' && !!scene.layers.length && <select aria-label="CAD preview layer" value={layer} onChange={e => { setLayer(e.target.value); clearSelection(); setDisplay('overlay'); }}>
             <option value="">All layers</option>{scene.layers.map(name => <option key={name}>{name}</option>)}
           </select>}
+          {display !== 'schematic' && display !== 'plan' && <>
           <button type="button" disabled={!selected} className="disabled:opacity-40" onClick={() => editSelected(4,0)}>Nudge right</button>
           <button type="button" disabled={!selected} className="disabled:opacity-40" onClick={() => editSelected(0,0,true)}>Hide path</button>
-          <button type="button" disabled={!edits.length} className="disabled:opacity-40" onClick={() => setEdits(edits.slice(0,-1))}>Undo preview edit</button>
+          <button type="button" disabled={!undo.length} className="disabled:opacity-40" onClick={undoEdit}>Undo preview edit</button>
           {selected && <span data-testid="source-cad-selected">Selected: {selected}</span>}
+          </>}
         </div>
+        {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
+        {display === 'plan' && <>
+          <PlanCalibrationControls plan={{...plan,start:next=>{centerline.cancel();elbow.clear();plan.start(next);}}} />
+          <StraightCenterlineControls centerline={centerline} enabled={Boolean(plan.fit&&planBox)} onBegin={()=>{plan.cancel();elbow.clear();centerline.begin();}} />
+          <ElbowReviewControls review={elbow} enabled={Boolean(plan.fit&&planBox)} onBegin={()=>{plan.cancel();if(centerline.picking)centerline.cancel();elbow.begin();}} />
+        </>}
       </div>
       <div ref={host} className="min-h-0 flex-1 overflow-auto bg-white [scrollbar-gutter:stable]" onScroll={e => setOffset({ x: e.currentTarget.scrollLeft, y: e.currentTarget.scrollTop })}>
         <div style={{ position: 'relative', width: Math.max(bounds.width,region.width*scale), height: Math.max(bounds.height,region.height*scale) }}>
@@ -135,17 +225,19 @@ export function SourceCadPreview({ preview }: { preview: SourceScenePreview }) {
               if (display==='source') return;
               const rect = e.currentTarget.getBoundingClientRect();
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
+              if (display === 'schematic') { schematic.click({ x, y }); return; }
+              if (display === 'plan') { if (elbow.picking) elbow.click({x,y},scale); else if (centerline.picking) centerline.click({x,y},scale); else plan.click({x,y}); return; }
               const ctx = e.currentTarget.getContext('2d');
               if (!ctx) return;
               ctx.save(); ctx.resetTransform(); ctx.setLineDash([]);
-              let hit: string|null = null;
+              let hit: SourceScenePath | null = null;
               for (let i=frame.current.length-1;i>=0;i--) {
                 const { shape,path } = frame.current[i];
                 ctx.lineWidth = Math.max(shape.strokeWidth, 4/scale);
-                if ((shape.paintingOp.includes('fill') && ctx.isPointInPath(path,x,y,shape.paintingOp.includes('even-odd')?'evenodd':'nonzero')) || (shape.paintingOp.includes('stroke') && ctx.isPointInStroke(path,x,y))) { hit=shape.id; break; }
+                if ((shape.paintingOp.includes('fill') && ctx.isPointInPath(path,x,y,shape.paintingOp.includes('even-odd')?'evenodd':'nonzero')) || (shape.paintingOp.includes('stroke') && ctx.isPointInStroke(path,x,y))) { hit=shape; break; }
               }
               ctx.restore();
-              setSelected(hit);
+              void selectPath(hit);
             }} />
         </div>
       </div>
