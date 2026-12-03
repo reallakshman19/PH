@@ -15,3 +15,26 @@ describe('CAD drag coordinates',()=>{
     expect(cadDragTarget({x:1,y:1},{x:12,y:2},1,{x:14400,y:0})).toBeNull();
   });
 });
+
+describe('precision CAD moves', () => {
+  const start = { x: 100, y: 100 }, offset = { x: 12.2532, y: -8.125 };
+  it('snaps the displacement, leaving the locked offset untouched at different zooms', () => {
+    for (const scale of [1, 2, 3.25]) {
+      expect(cadDragTarget(start, { x: 100 + 27 * scale, y: 100 - 17 * scale }, scale, offset, {
+        axis: 'x', snapStep: 10,
+      })).toEqual({ x: offset.x + 30, y: offset.y });
+    }
+  });
+  it('rounds both signs symmetrically on an exact half step and handles fractional step sizes', () => {
+    expect(cadDragTarget(start, { x: 115, y: 85 }, 1, offset, { axis: 'free', snapStep: 10 }))
+      .toEqual({ x: offset.x + 20, y: offset.y - 20 });
+    expect(cadDragTarget(start, { x: 112, y: 85 }, 10, offset, { axis: 'y', snapStep: 0.25 }))
+      .toEqual({ x: offset.x, y: offset.y - 1.5 });
+  });
+  it('does not create a move for off-axis motion, sub-step motion or overshoot', () => {
+    const precision = { axis: 'x', snapStep: 10 } as const;
+    expect(cadDragTarget(start, { x: 100, y: 160 }, 1, offset, precision)).toBeNull();
+    expect(cadDragTarget(start, { x: 104, y: 160 }, 1, offset, precision)).toBeNull();
+    expect(cadDragTarget(start, { x: 106, y: 120 }, 1, { x: 14395, y: 0 }, precision)).toBeNull();
+  });
+});

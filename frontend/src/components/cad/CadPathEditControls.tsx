@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CAD_NUDGE_STEPS, type CadMoveAxis, type CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { MAX_OFFSET_PT } from '@/core/cad-geometry/cadProjectCodec';
 import type { useCadPathEditor } from './useCadPathEditor';
 
@@ -28,8 +29,11 @@ function OffsetForm({editor,onEditAction}:{editor:Editor;onEditAction:()=>void})
   </form>;
 }
 
-export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove}:{
+export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,axis,onAxisChange,nudgeStep,onNudgeStepChange,snapMove,onSnapMoveChange}:{
   editor:Editor;onEditAction:()=>void;moveArmed:boolean;onToggleMove:()=>void;
+  axis:CadMoveAxis;onAxisChange:(axis:CadMoveAxis)=>void;
+  nudgeStep:CadNudgeStep;onNudgeStepChange:(step:CadNudgeStep)=>void;
+  snapMove:boolean;onSnapMoveChange:(snap:boolean)=>void;
 }){
   const {selected,current,latestById}=editor;
   return <section aria-label="CAD path editing" className="h-28 space-y-1.5 overflow-auto rounded border border-slate-300 p-1.5 dark:border-slate-700">
@@ -53,9 +57,27 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove}
         <button type="button" className={button} disabled={!current} onClick={()=>{onEditAction();editor.reset();}}>Reset to source</button>
       </div>
       <OffsetForm key={JSON.stringify([selected,current?.x,current?.y])} editor={editor} onEditAction={onEditAction} />
-      <div role="group" aria-label="Nudge path by 4 PDF points" className="flex flex-wrap items-center gap-1.5">
-        {([['left',-4,0],['right',4,0],['up',0,-4],['down',0,4]] as const).map(([label,dx,dy])=>
-          <button key={label} type="button" className={button} onClick={()=>{onEditAction();editor.nudge(dx,dy);}}>Nudge {label}</button>)}
+      <div className="flex flex-wrap items-center gap-2">
+        <label>Move axis <select aria-label="CAD move axis" className="rounded border" value={axis} onChange={event=>{
+          const value=event.currentTarget.value;
+          if(value==='free'||value==='x'||value==='y')onAxisChange(value);
+        }}>
+          <option value="free">Free</option><option value="x">Horizontal only (X)</option><option value="y">Vertical only (Y)</option>
+        </select></label>
+        <label>Nudge step <select aria-label="CAD nudge step in PDF points" className="rounded border" value={nudgeStep} onChange={event=>{
+          const value=CAD_NUDGE_STEPS.find(step=>String(step)===event.currentTarget.value);
+          if(value)onNudgeStepChange(value);
+        }}>
+          {CAD_NUDGE_STEPS.map(step=><option key={step} value={step}>{step} pt</option>)}
+        </select></label>
+        <label className="inline-flex items-center gap-1" title="Snap drag displacement to the nudge step, measured from where the drag started">
+          <input type="checkbox" checked={snapMove} onChange={event=>onSnapMoveChange(event.currentTarget.checked)} />Snap drag
+        </label>
+      </div>
+      <div role="group" aria-label={`Nudge path by ${nudgeStep} PDF points`} className="flex flex-wrap items-center gap-1.5">
+        {([['left',-1,0],['right',1,0],['up',0,-1],['down',0,1]] as const).map(([label,dx,dy])=>
+          <button key={label} type="button" className={button} disabled={axis==='x'&&dy!==0||axis==='y'&&dx!==0}
+            onClick={()=>{onEditAction();editor.nudge(dx*nudgeStep,dy*nudgeStep);}}>Nudge {label}</button>)}
       </div>
     </>}
   </section>;
