@@ -40,6 +40,8 @@ import { TextSelectionActionBubble } from './TextSelectionActionBubble';
 import { useEditorStore } from '@/core/editor/store';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { usePdfStore, type PdfRenderBasis } from '@/core/session/pdfStore';
+import { beginDocumentOpenIntent, isDocumentOpenIntentCurrent } from '@/core/session/documentOpenIntent';
+import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import {
   resolveActivePdfRendererInput,
 } from '@/core/session/activePdfRendererInput';
@@ -343,6 +345,11 @@ export const DocumentWorkspace: React.FC = () => {
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const browseInFlight = React.useRef(false);
   const [openingFile, setOpeningFile] = React.useState(false);
+  const [sampleLoading,setSampleLoading]=React.useState(false);
+  const [sampleGeneration,setSampleGeneration]=React.useState<number|null>(null);
+  const sampleOpen=React.useRef<AbortController|null>(null);
+  React.useEffect(()=>()=>sampleOpen.current?.abort(),[]);
+
   const [restoredCount, setRestoredCount] = React.useState(0);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const vlistRef = React.useRef<VirtualizerHandle>(null);
@@ -660,8 +667,38 @@ export const DocumentWorkspace: React.FC = () => {
 
   const { openMockPdf, loading: mockLoading } = useMockPdf();
 
+  const openRegionSample=async()=>{
+    if(browseInFlight.current||sampleOpen.current||mockLoading)return;
+    const owner=captureDocumentMutationOwner();
+    if(owner.session.workingBytes||owner.session.activeRevisionId)return;
+    const writerBefore=useWriterV2Store.getState();
+    const openIntent=beginDocumentOpenIntent();
+    const controller=new AbortController();
+    sampleOpen.current=controller;
+    setSampleLoading(true);setLoadError(null);
+    try {
+      const {openSourceRegionSample}=await import('@/core/engineering-workspace/openSourceRegionSample');
+      await openSourceRegionSample({owner,writerBefore,openIntent,signal:controller.signal});
+      if(!controller.signal.aborted && isDocumentOpenIntentCurrent(openIntent)){
+        setSampleGeneration(getDocumentSessionGeneration());
+        setNarrowPdfAt(null);
+        openTakeoffWorkspace();
+      }
+    } catch(error) {
+      if(!controller.signal.aborted&&isDocumentOpenIntentCurrent(openIntent)&&isDocumentMutationOwnerCurrent(owner)){
+        setLoadError(error instanceof Error?error.message:'Could not open the practice project.');
+      }
+    } finally {
+      if(sampleOpen.current===controller){
+        sampleOpen.current=null;
+        if(!controller.signal.aborted)setSampleLoading(false);
+      }
+    }
+  };
+
+
   const handleBrowse = async () => {
-    if (browseInFlight.current) return;
+    if (browseInFlight.current || sampleOpen.current) return;
     browseInFlight.current = true;
     setLoadError(null);
     try {
@@ -1192,7 +1229,7 @@ export const DocumentWorkspace: React.FC = () => {
                 isMobile ? "w-full h-14 text-base" : "px-5 py-2 text-sm"
               ].join(' ')}
               onClick={handleBrowse}
-              disabled={openingFile}
+              disabled={openingFile||sampleLoading}
             >
               {openingFile ? 'Opening PDF…' : 'Browse Files'}
             </button>
@@ -1203,13 +1240,14 @@ export const DocumentWorkspace: React.FC = () => {
                 "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md font-medium transition-colors cursor-pointer",
                 isMobile ? "w-full h-12 text-sm" : "px-4 py-2 text-sm"
               ].join(' ')}
+              disabled={sampleLoading}
               onClick={(event) => openBlankDocumentDialog('pdf', event.currentTarget)}
             >
               New Blank Document
             </button>
             <button
               type="button"
-              disabled={mockLoading}
+              disabled={mockLoading||sampleLoading}
               className={[
                 "bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-md font-medium transition-colors cursor-pointer disabled:opacity-50",
                 isMobile ? "w-full h-12 text-sm" : "px-4 py-2 text-sm"
@@ -1218,7 +1256,12 @@ export const DocumentWorkspace: React.FC = () => {
             >
               {mockLoading ? 'Loading Sample…' : 'Try Sample PDF'}
             </button>
+            <button type="button" onClick={()=>void openRegionSample()} disabled={sampleLoading||openingFile||mockLoading}
+              className="rounded-md border border-sky-300 px-4 py-2 text-sm font-medium text-sky-800 disabled:opacity-50 dark:border-sky-800 dark:text-sky-200">
+              {sampleLoading?'Opening practice project…':'Try Source Regions sample'}
+            </button>
           </div>
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Practice CAD and OCR with a synthetic drawing and scanned table. No upload needed.</p>
           {!isMobile && (
             <p className="text-xs text-slate-400 dark:text-slate-500 mt-3">
               or paste a file with <kbd className="font-mono bg-slate-100 dark:bg-slate-800 px-1 rounded">⌘V</kbd>
@@ -1720,7 +1763,7 @@ export const DocumentWorkspace: React.FC = () => {
   );
   const engineeringPane = !is3DOpen && !takeoffOpen ? null : (
     <EngineeringWorkspacePane is3DOpen={is3DOpen} takeoffOpen={takeoffOpen} pageNumber={viewState.currentPage} pdf={pdfDoc ?? null}
-      sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`}
+      sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`} sampleTour={sampleGeneration===sessionGeneration}
       onShowPdf={() => setNarrowPdfAt({ request: takeoffRequest, canvas: is3DOpen })} onReturnToPdf={close3D}
       onLocateSourcePath={locateCadSourcePath}
       onOpenSaveProject={() => { closeTakeoffWorkspace(); useEditorStore.getState().setActiveMode('write'); close3D(); }}

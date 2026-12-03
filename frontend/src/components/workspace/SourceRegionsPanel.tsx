@@ -13,6 +13,7 @@ import { GuidedPlanCalibration } from './GuidedPlanCalibration';
 import { GuidedRegionOcr, guidedOcrLabels } from './GuidedRegionOcr';
 import { applyRegionPreset, captureRegionPresetSettings } from '@/core/engineering-workspace/sourceRegionPresets';
 import { SourceRegionPresetControls } from './SourceRegionPresetControls';
+import { SAMPLE_DRAWING_REGION, SAMPLE_SCAN_REGION } from '@/core/engineering-workspace/sourceRegionSampleDefinition';
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
   'paired-outlines': 'Paired outlines', 'hidden-line': 'Hidden line', drafting: 'Drafting marks' };
@@ -23,7 +24,7 @@ type Frame = { page: PDFPageProxy; doc: PDFDocumentProxy; owner: DocumentMutatio
 type Point = { x: number; y: number };
 type Draft = Omit<SourceRegion, 'rect'> & {rect: SourceRegionRect | null};
 
-export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy | null; initialPage: number }) {
+export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false }: { pdf: PDFDocumentProxy | null; initialPage: number; sampleTour?:boolean }) {
   const [targetPage, setTargetPage] = useState(initialPage);
   const pageNumber = Math.min(targetPage, pdf?.numPages ?? targetPage);
   const [frame, setFrame] = useState<Frame>();
@@ -75,6 +76,12 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
   function navigate(n:number) {
     setTargetPage(n); setFrame(undefined); setDraft(undefined); setPreview(undefined);
     setDrawing(false); setError(''); setNotice(''); setPreviewing(false);
+  }
+  function pickSample(id:string) {
+    const region=data.regions?.find(region=>region.id===id);
+    if(!region)return;
+    if(region.pageNumber!==pageNumber)navigate(region.pageNumber);
+    setDraft(region);setDrawing(false);setError('');setNotice('');
   }
   function point(event: PointerEvent<HTMLDivElement>): Point {
     const box=event.currentTarget.getBoundingClientRect();
@@ -137,6 +144,16 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
   </section>;
   return <section aria-label="Source Regions" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
     <h3 className="font-semibold">Source Regions</h3>
+    {sampleTour && <section aria-label="Practice project guide" className="mb-2 space-y-1 rounded border border-sky-300 p-2 text-xs dark:border-sky-800">
+      <h4 className="font-semibold">Source Regions practice</h4>
+      <p>Open a marked region below. Preview the CAD shapes or NTS gaps on the drawing, then use Preview OCR → Read region on the scanned table.</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={!current||previewing||!data.regions?.some(r=>r.id===SAMPLE_DRAWING_REGION.id)}
+          onClick={()=>pickSample(SAMPLE_DRAWING_REGION.id)}>1. Select drawing region</button>
+        <button type="button" className={button} disabled={!current||previewing||!data.regions?.some(r=>r.id===SAMPLE_SCAN_REGION.id)}
+          onClick={()=>pickSample(SAMPLE_SCAN_REGION.id)}>2. Select scanned table</button>
+      </div>
+    </section>}
     <p className="mb-2 text-xs">Mark a rectangle on this read-only PDF. CAD Shapes previews only paths fully inside it. Hints select supported previews. No scale or pipe topology is inferred from the whole page.</p>
     {!pdf && <p role="status">Open a PDF to mark source regions.</p>}
     {pdf && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs" aria-label="Source page navigation">
