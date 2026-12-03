@@ -10,7 +10,6 @@ import {
   type OcrWriterInsertionQueueState,
 } from '@/core/ocr/ocrWriterInsertion';
 import { OcrResultSummary } from '../OcrResultSummary';
-import { OcrSearchMiniPanel } from '../OcrSearchMiniPanel';
 import { OcrConfidenceLegend } from '../OcrConfidenceLegend';
 import { OcrLowConfidencePanel } from '../OcrLowConfidencePanel';
 import { OcrCorrectionPanel } from '../OcrCorrectionPanel';
@@ -98,10 +97,6 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
     () => (currentResult ? store.lowConfidenceWords : []),
     [currentResult, store.lowConfidenceWords],
   );
-
-  const currentSearchIndex = currentResult
-    ? store.searchIndex
-    : null;
 
   const currentConfidenceSummary = currentResult
     ? store.confidenceSummary
@@ -208,9 +203,18 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
           />
           <OcrConfidenceLegend compact />
           <OcrSearchBox
+            key={documentFingerprint}
             document={currentResult}
+            supplementalIndex={store.searchIndex}
             onActiveMatchChange={(activeMatch) => {
-              if (!activeMatch) return;
+              if (!activeMatch) {
+                const state = useOcrStore.getState();
+                if (state.reviewFocus?.source === 'search'
+                  && state.reviewFocus.documentFingerprint === documentFingerprint) {
+                  state.clearOcrFocus();
+                }
+                return;
+              }
               useOcrStore.getState().focusOcrTarget({
                 documentFingerprint,
                 pageIndex: activeMatch.pageIndex,
@@ -222,29 +226,6 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
             }}
           />
         </div>
-      ) : null}
-
-      {currentSearchIndex ? (
-        <OcrSearchMiniPanel
-          disabled={!currentSearchIndex}
-          onSearch={(query) =>
-            useOcrStore.getState().searchOcr({
-              text: query,
-              limit: 8,
-            })
-          }
-          onSelectMatch={(match) => {
-            if (!match.item.bbox) return;
-            useOcrStore.getState().focusOcrTarget({
-              documentFingerprint,
-              pageIndex: match.item.pageIndex,
-              bbox: match.item.bbox,
-              targetId: match.item.targetId,
-              source: 'search',
-              label: match.item.text,
-            });
-          }}
-        />
       ) : null}
 
       {currentLowConfidenceWords.length > 0 || selectedLowConfidenceWord ? (

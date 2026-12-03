@@ -161,7 +161,7 @@ describe('OcrStructuredExportPanel', () => {
     );
 
     expect(screen.getByTestId('ocr-export-download-btn')).toBeDisabled();
-    expect(screen.getByTestId('ocr-export-coverage-count')).toHaveTextContent('1/2 page(s)');
+    expect(screen.getByTestId('ocr-export-coverage-count')).toHaveTextContent('1/2 requested');
 
     rerender(
       <OcrStructuredExportPanel

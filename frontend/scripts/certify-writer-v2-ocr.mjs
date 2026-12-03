@@ -469,7 +469,7 @@ function assertRunWorkflowReady() {
 function assertReviewWorkspaceReady() {
   assertContains(
     'src/components/ocr/workflow/OcrReviewWorkspace.tsx',
-    ['OcrResultSummary', 'OcrSearchMiniPanel', 'OcrLowConfidencePanel', 'OcrCorrectionPanel', 'ocr-region-document-guidance', 'focusOcrTarget', 'OcrRegionActionPanel', 'OcrTableReviewPanel', 'OcrWriterInsertPanel'],
+    ['OcrResultSummary', 'OcrSearchBox', 'OcrLowConfidencePanel', 'OcrCorrectionPanel', 'ocr-region-document-guidance', 'focusOcrTarget', 'OcrRegionActionPanel', 'OcrTableReviewPanel', 'OcrWriterInsertPanel'],
     'OCR_REVIEW_WORKSPACE_READY',
   );
 

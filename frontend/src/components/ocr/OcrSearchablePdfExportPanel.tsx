@@ -46,6 +46,9 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
   const [artifact, setArtifact] = React.useState<SearchablePdfExportArtifact | null>(null);
   const artifactUrlRef = React.useRef<string | null>(null);
 
+  const plannedPages = ocrResult?.coverage?.verified
+    ? [...ocrResult.coverage.requestedPageIndexes].sort((a, b) => a - b).map((index) => index + 1)
+    : [];
   const canExport = Boolean(pdfBytes && ocrResult && !isExporting && !isOcrRunning);
   const activeArtifact = !isOcrRunning && artifact
     && artifact.sourcePdfBytes === pdfBytes
@@ -178,10 +181,17 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
             Searchable OCR PDF
           </h4>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Embed OCR text as a searchable PDF text layer.
+            Makes a copy of all pages. Keeps existing text and adds OCR text from page recognition only.
           </p>
         </div>
       </div>
+
+      {plannedPages.length > 0 && !isOcrRunning ? (
+        <p className="mb-2 text-[11px] text-slate-500 dark:text-slate-400">
+          OCR was requested for {plannedPages.length === 1 ? 'page' : 'pages'} {formatPageRanges(plannedPages)}.
+          The export summary shows where text was actually added.
+        </p>
+      ) : null}
 
       <details
         className="rounded border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900"
@@ -296,21 +306,29 @@ export const OcrSearchablePdfExportPanel: React.FC<OcrSearchablePdfExportPanelPr
 
 function SearchablePdfExportSummary({ result }: { result: OcrSearchablePdfExportResult }) {
   const omissions = result.diagnostics.filter(({ code }) => code === 'OCR_ITEM_SKIPPED_UNSUPPORTED_TEXT');
+  const added = new Set(result.pagesWithAddedOcrText);
+  const outsideWithoutNewText = result.unrequestedPageNumbers.filter((number) => !added.has(number));
+  const outsideWithNewText = result.unrequestedPageNumbers.filter((number) => added.has(number));
   return (
     <div className="mt-2 rounded bg-slate-50 px-2 py-1 text-xs dark:bg-slate-900" role="status"
       data-testid="ocr-searchable-pdf-message">
+      <p className="font-semibold">{result.pageCount === 1 ? 'The full page is included.' : `All ${result.pageCount} pages are included.`}</p>
       <p>
         {result.isPartial ? 'Partial searchable PDF created' : 'Searchable PDF created'}:
         {' '}{result.embeddedTextItemCount} OCR text item(s), {result.skippedTextItemCount} skipped.
         {result.embeddedTextItemCount === 0 ? ' No new OCR text was embedded.' : ''}
       </p>
+      <ExportPageGroup label="OCR text added" pages={result.pagesWithAddedOcrText} />
+      <ExportPageGroup label="Existing searchable text kept (confirmed)" pages={result.nativeTextPreservedPageNumbers} />
+      <ExportPageGroup label="Processed, no new searchable text added" pages={result.noTextAddedPageNumbers} />
       {result.incompletePageNumbers.length > 0 ? (
-        <p>Incomplete OCR on page(s): {result.incompletePageNumbers.join(', ')}.</p>
+        <ExportPageGroup label="Incomplete OCR" pages={result.incompletePageNumbers} />
       ) : null}
-      {result.unrequestedPageNumbers.length > 0 ? (
-        <p>Pages outside the OCR request: {result.unrequestedPageNumbers.join(', ')}.</p>
+      {outsideWithoutNewText.length > 0 ? (
+        <p>Outside the OCR request: {formatPageRanges(outsideWithoutNewText)}. These pages are included without adding OCR text.</p>
       ) : null}
-      {!result.coverageVerified ? <p>Full OCR coverage could not be verified.</p> : null}
+      <ExportPageGroup label="OCR text added from results outside the recorded request" pages={outsideWithNewText} />
+      {!result.coverageVerified ? <p>OCR coverage for the requested pages could not be verified.</p> : null}
       {omissions.length > 0 ? (
         <details>
           <summary>Text omitted because the export fonts lack characters ({omissions.length})</summary>
@@ -323,6 +341,20 @@ function SearchablePdfExportSummary({ result }: { result: OcrSearchablePdfExport
       ) : null}
     </div>
   );
+}
+
+function ExportPageGroup({ label, pages }: { label: string; pages: number[] }) {
+  return pages.length ? <p>{label}: {formatPageRanges(pages)}.</p> : null;
+}
+
+function formatPageRanges(pages: number[]): string {
+  const ranges: string[] = [];
+  for (let i = 0; i < pages.length; i += 1) {
+    const start = pages[i];
+    while (i + 1 < pages.length && pages[i + 1] === pages[i] + 1) i += 1;
+    ranges.push(start === pages[i] ? String(start) : `${start}–${pages[i]}`);
+  }
+  return ranges.join(', ');
 }
 
 function createPdfObjectUrl(bytes: Uint8Array): string | null {

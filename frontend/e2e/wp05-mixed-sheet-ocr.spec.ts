@@ -57,7 +57,7 @@ test('mixed sheet preserves native CAD tags and adds only missing rotated scan t
   await expect(page.getByRole('radio', { name: /all/i })).toBeChecked();
   await page.getByTestId('run-ocr-button').click();
   await expect(page.getByTestId('ocr-run-status')).toContainText('OCR complete.', { timeout: 90_000 });
-  const search = page.getByPlaceholder('Search OCR result');
+  const search = page.getByRole('textbox', { name: 'Search OCR text' });
   await search.fill('CAD-427A');
   await expect(page.getByTestId('ocr-search-match').first()).toContainText('CAD-427A');
   await search.fill('ACTUATOR');
@@ -89,7 +89,10 @@ test('mixed sheet preserves native CAD tags and adds only missing rotated scan t
       await page.getByTestId('ocr-searchable-layer-mode').selectOption('line');
     }
     await page.getByTestId('ocr-searchable-pdf-export-button').click();
-    await expect(page.getByTestId('ocr-searchable-pdf-message')).toContainText('Searchable PDF created');
+    const receipt = page.getByTestId('ocr-searchable-pdf-message');
+    await expect(receipt).toContainText('Searchable PDF created');
+    await expect(receipt).toContainText('OCR text added: 1.');
+    await expect(receipt).toContainText('Existing searchable text kept (confirmed): 1–2.');
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('ocr-searchable-pdf-download-button').click(),
