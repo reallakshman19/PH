@@ -89,6 +89,7 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
     const pageId = pageGraph?.pages[pageNumber - 1]?.pageId;
     return pageId ? [pageId] : [];
   });
+  const [isPasting, setIsPasting] = React.useState(false);
   const [configKind, setConfigKind] = React.useState<ThumbnailMacroKind | null>(null);
   const [stagedReplace, setStagedReplace] = React.useState<{
     donor: AdmittedDonorPdf;
@@ -746,10 +747,13 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
   };
 
   const handlePastePages = async (placement: 'before' | 'after') => {
-    if (!workingBytes || !documentKey || !clipboard) return;
+    // A second click can arrive before React disables the buttons. Do not
+    // replace the controller or start a competing donor admission.
+    if (donorOperationRef.current || !workingBytes || !documentKey || !clipboard) return;
     const atIndex = placement === 'before' ? targetPages[0] - 1 : targetPages[targetPages.length - 1];
     const controller = new AbortController();
     donorOperationRef.current = controller;
+    setIsPasting(true);
     const expectedDocumentKey = documentKey;
 
     try {
@@ -860,8 +864,9 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
     } finally {
       if (donorOperationRef.current === controller) {
         donorOperationRef.current = null;
+        setIsPasting(false);
+        onClose();
       }
-      onClose();
     }
   };
 
@@ -1304,12 +1309,14 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
         <>
           <button
             className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+            disabled={isPasting}
             onClick={() => void handlePastePages('before')}
           >
             Paste {clipboard.pageIndices.length} Page(s) Before
           </button>
           <button
             className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+            disabled={isPasting}
             onClick={() => void handlePastePages('after')}
           >
             Paste {clipboard.pageIndices.length} Page(s) After
