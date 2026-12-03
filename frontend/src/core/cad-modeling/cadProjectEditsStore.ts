@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { MAX_CAD_PROJECT_EDITS, type CadPathEdit, type CadProjectV1 } from '@/core/cad-geometry/cadProjectCodec';
+import { MAX_CAD_PROJECT_EDITS, MAX_OFFSET_PT, type CadPathEdit, type CadProjectV1 } from '@/core/cad-geometry/cadProjectCodec';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 
@@ -22,7 +22,14 @@ export function editsForCadPreview(owner: DocumentMutationOwner): readonly CadPa
     ? state.edits : [];
 }
 
-export function replaceCadPreviewEdit(owner: DocumentMutationOwner, pathId: string, next?: CadPathEdit): void {
+export function sameCadPathEdit(a?: CadPathEdit, b?: CadPathEdit): boolean {
+  return a === b || Boolean(a && b && a.pathId === b.pathId && a.pageNumber === b.pageNumber
+    && a.pathSha256 === b.pathSha256 && a.x === b.x && a.y === b.y && a.hidden === b.hidden);
+}
+
+export function replaceCadPreviewEdit(
+  owner: DocumentMutationOwner, pathId: string, expected: CadPathEdit | undefined, next?: CadPathEdit,
+): void {
   if (!isDocumentMutationOwnerCurrent(owner)) throw new Error('The PDF changed. Open the CAD preview again.');
   const state = useCadProjectEdits.getState();
   const source = activeBytes();
@@ -33,7 +40,11 @@ export function replaceCadPreviewEdit(owner: DocumentMutationOwner, pathId: stri
   }
   const current = sameSession && state.source === source ? state.edits : [];
   const index = current.findIndex(edit => edit.pathId === pathId);
-  if (next && (Math.abs(next.x) > 14400 || Math.abs(next.y) > 14400 || (!Number.isFinite(next.x) || !Number.isFinite(next.y)))) {
+  if (!sameCadPathEdit(current[index], expected)) {
+    throw new Error('This path edit changed. Select the path again before editing it.');
+  }
+  if (next && (next.pathId !== pathId || Math.abs(next.x) > MAX_OFFSET_PT || Math.abs(next.y) > MAX_OFFSET_PT
+    || !Number.isFinite(next.x) || !Number.isFinite(next.y))) {
     throw new Error('The CAD path move is outside the supported preview range.');
   }
   if (next && index === -1 && current.length >= MAX_CAD_PROJECT_EDITS) {

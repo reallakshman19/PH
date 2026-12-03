@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
-async function open(page: Page) {
+async function open(page: Page, onSource?: (bytes:Buffer)=>void) {
   await stubNativeFilePickers(page);
   const pdf = await PDFDocument.create();
   const p = pdf.addPage([500, 400]);
@@ -11,7 +11,9 @@ async function open(page: Page) {
   p.drawText('REFERENCE LABEL ONLY', { x: 40, y: 220, size: 13 });
   await page.goto('/');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Browse Files' }).click()]);
-  await chooser.setFiles({ name: 'source-scene.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) });
+  const source=Buffer.from(await pdf.save());
+  onSource?.(source);
+  await chooser.setFiles({ name: 'source-scene.pdf', mimeType: 'application/pdf', buffer: source });
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
   await page.getByTitle('Takeoff', { exact: true }).click();
   const port = page.getByTestId('pdf-vector-port-panel');
@@ -26,11 +28,12 @@ test('reference and editable paths are separate and preview edits can be undone'
   await expect(preview.getByTestId('source-cad-count')).toHaveText('Page 1: 2 source paths');
   await expect(preview.getByRole('button', { name: 'PDF reference' })).toHaveAttribute('aria-pressed', 'true');
   const canvas = preview.getByTestId('source-cad-canvas');
-  const dims = await canvas.evaluate((n: HTMLCanvasElement) => ({ w: n.clientWidth, h: n.clientHeight }));
-  const scale = Math.min(dims.w/500, dims.h/400);
   const pixels = () => canvas.evaluate((n: HTMLCanvasElement) => n.toDataURL());
   const source = await pixels();
   await preview.getByRole('button', { name: 'Paths only' }).click();
+  await canvas.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const dims = await canvas.evaluate((n: HTMLCanvasElement) => ({ w: n.clientWidth, h: n.clientHeight }));
+  const scale = Math.min(dims.w/500, dims.h/400);
   const before = await pixels();
   expect(before).not.toBe(source);
   await canvas.click({ position: { x: 100*scale, y: 100*scale } });
@@ -38,9 +41,11 @@ test('reference and editable paths are separate and preview edits can be undone'
   await preview.getByRole('button', { name: 'Hide path' }).click();
   expect(await pixels()).not.toBe(before);
   await preview.getByRole('button', { name: 'Undo preview edit' }).click();
-  expect(await pixels()).toBe(before);
+  await canvas.click({position:{x:20*scale,y:20*scale}});
+  await expect(preview.getByTestId('source-cad-selected')).toHaveCount(0);
+  await expect.poll(pixels).toBe(before);
   await preview.getByRole('button', { name: 'PDF reference' }).click();
-  expect(await pixels()).toBe(source);
+  await expect.poll(pixels).toBe(source);
   await expect(port.getByTestId('vector-port-status')).toHaveText('CAD preview ready. No annotations were added.');
   await page.getByRole('button', { name: 'Return to 2D' }).click();
   await expect(page.locator('[data-annotation-type="line"]')).toHaveCount(0);
@@ -155,6 +160,88 @@ test.describe('touch navigation',()=>{
   });
 });
 
+test('explicit path edits undo, redo and reopen through the existing Save Project route', async({page,browser})=>{
+  const {readFile}=await import('node:fs/promises');
+  const {default:JSZip}=await import('jszip');
+  let original:Buffer|undefined;
+  const port=await open(page,bytes=>{original=bytes;});
+  await port.getByTestId('port-page-vectors-btn').click();
+  const preview=page.getByTestId('source-cad-preview');
+  await preview.getByRole('button',{name:'Edit paths',exact:true}).click();
+  const editor=preview.getByRole('region',{name:'CAD path editing'});
+  const canvas=preview.getByTestId('source-cad-canvas');
+  await canvas.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const box=await canvas.boundingBox();if(!box)throw new Error('No edit viewport');
+  const scale=Math.min(box.width/500,box.height/400);
+  await canvas.click({position:{x:110*scale,y:100*scale}});
+  const selected=editor.getByTestId('source-cad-selected');
+  await expect(selected).toHaveText(/Selected: cad-op-path-1-/);
+  const ink=()=>canvas.evaluate((node:HTMLCanvasElement)=>{
+    const s=Math.min(node.width/500,node.height/400),ctx=node.getContext('2d')!;
+    return [[110,100],[122.5,91.75],[400,310]].map(([px,py])=>{
+      const data=ctx.getImageData(Math.round(px*s),Math.floor(py*s)-1,1,3).data;
+      return data.some((v,i)=>i%4===1&&v<150);
+    });
+  });
+  await expect.poll(ink).toEqual([true,false,true]);
+  const pathId=(await selected.innerText()).replace('Selected: ','');
+  const x=editor.getByLabel('CAD X offset in PDF points'),y=editor.getByLabel('CAD Y offset in PDF points');
+  const btn=(name:string)=>editor.getByRole('button',{name,exact:true});
+  await x.fill('15000');await btn('Apply offsets').click();
+  await expect(preview.getByRole('alert')).toContainText('PDF points');
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
+  await x.fill('12.5');await y.fill('-8.25');await btn('Apply offsets').click();
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+  await expect.poll(ink).toEqual([false,true,true]);
+  await btn('Hide path').click();
+  await expect.poll(ink).toEqual([false,false,true]);
+  await expect(btn('Restore visibility')).toBeVisible();
+  await btn('Restore visibility').click();
+  await btn('Undo preview edit').click();
+  await expect(btn('Restore visibility')).toBeVisible();
+  await btn('Redo preview edit').click();
+  await expect(btn('Hide path')).toBeVisible();
+  await expect(x).toHaveValue('12.5');await expect(y).toHaveValue('-8.25');
+
+  await btn('Reset to source').click();
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
+  await btn('Undo preview edit').click();
+  await expect(x).toHaveValue('12.5');await expect(y).toHaveValue('-8.25');
+  await btn('Hide path').click();
+  await expect(btn('Redo preview edit')).toBeDisabled();
+
+  await btn('Go to Save Project').click();
+  await expect(preview).toHaveCount(0);
+  await expect(page.getByRole('tab',{name:'Write',exact:true})).toHaveAttribute('aria-selected','true');
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
+  const archive=await readFile(await download.path()),zip=await JSZip.loadAsync(archive);
+  expect(Buffer.from(await zip.file('original.pdf')!.async('uint8array')).equals(original!)).toBe(true);
+  const manifest=JSON.parse(await zip.file('manifest.json')!.async('text'));
+  expect(manifest.cadProject.edits).toMatchObject([{pageNumber:1,pathId,x:12.5,y:-8.25,hidden:true}]);
+  expect(manifest.cadProject.edits).toHaveLength(1);
+
+  const fresh=await browser.newContext({viewport:page.viewportSize()??undefined});
+  try{
+    const restored=await fresh.newPage();await stubNativeFilePickers(restored);
+    await restored.goto(new URL('/Pdf-Hub/',page.url()).href);
+    await restored.getByRole('tab',{name:'Write',exact:true}).click();
+    await restored.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'cad-edits.pdfhub.zip',mimeType:'application/zip',buffer:archive});
+    await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
+    await restored.getByTitle('Takeoff',{exact:true}).click();
+    const panel=restored.getByTestId('pdf-vector-port-panel');
+    await panel.getByRole('button',{name:'CAD Shapes',exact:true}).click();
+    await panel.getByTestId('port-page-vectors-btn').click();
+    const restoredPreview=restored.getByTestId('source-cad-preview');
+    await restoredPreview.getByRole('button',{name:'Edit paths',exact:true}).click();
+    await restoredPreview.getByLabel('Edited CAD paths').selectOption(pathId);
+    await expect(restoredPreview.getByLabel('CAD X offset in PDF points')).toHaveValue('12.5');
+    await expect(restoredPreview.getByLabel('CAD Y offset in PDF points')).toHaveValue('-8.25');
+    await restoredPreview.getByRole('button',{name:'Restore visibility',exact:true}).click();
+    await expect(restoredPreview.getByRole('button',{name:'Hide path',exact:true})).toBeVisible();
+    await expect(restoredPreview.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+  }finally{await fresh.close();}
+});
+
 test('CAD path edits survive Save Project and reopen in an independent browser context', async ({ page, browser }) => {
   const { readFile } = await import('node:fs/promises');
   const { createHash } = await import('node:crypto');
@@ -164,6 +251,7 @@ test('CAD path edits survive Save Project and reopen in an independent browser c
   const preview = page.getByTestId('source-cad-preview');
   await preview.getByRole('button', { name: 'Paths only' }).click();
   const canvas = preview.getByTestId('source-cad-canvas');
+  await canvas.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const dims = await canvas.evaluate((n: HTMLCanvasElement) => ({ w: n.clientWidth, h: n.clientHeight }));
   const scale = Math.min(dims.w/500, dims.h/400);
   const reference = await canvas.evaluate((node: HTMLCanvasElement) => node.toDataURL());
@@ -177,7 +265,12 @@ test('CAD path edits survive Save Project and reopen in an independent browser c
   const drawingSamples = (target: typeof canvas) => target.evaluate((node: HTMLCanvasElement) => {
     const s = Math.min(node.width / 500, node.height / 400);
     const ctx = node.getContext('2d')!;
-    return [[100,100],[400,310]].map(([x,y]) => ctx.getImageData(Math.round(x*s), Math.round(y*s), 1, 1).data[0]);
+    // Pixel centers shift with the editor panel height. Score the local
+    // ink, not one antialiased edge sample.
+    return [[100,100],[400,310]].map(([x,y]) => {
+      const data=ctx.getImageData(Math.round(x*s)-1,Math.round(y*s)-1,3,3).data;
+      return data.some((v,i)=>i%4===0&&v<128)?0:255;
+    });
   });
   const samples = await drawingSamples(canvas);
   expect(samples).toEqual([255, 0]); // hidden path is white; untouched line is still black.
@@ -217,7 +310,7 @@ test('CAD path edits survive Save Project and reopen in an independent browser c
     await expect(reopened.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
     await reopened.getByRole('button', { name:'Paths only' }).click();
     const reopenedCanvas = reopened.getByTestId('source-cad-canvas');
-    expect(await drawingSamples(reopenedCanvas)).toEqual(samples);
+    await expect.poll(()=>drawingSamples(reopenedCanvas)).toEqual(samples);
 
     // Ordinals alone aren't authority. A validly shaped edit with the wrong geometry hash stays unapplied.
     manifest.cadProject.edits[0].pathSha256 = 'sha256:' + 'e'.repeat(64);
@@ -239,7 +332,7 @@ test('CAD path edits survive Save Project and reopen in an independent browser c
       const unchanged = mismatch.getByTestId('source-cad-preview');
       await expect(unchanged.getByText('1 saved CAD edits did not match a source path and were not applied.')).toBeVisible();
       await unchanged.getByRole('button', { name:'Paths only' }).click();
-      expect(await drawingSamples(unchanged.getByTestId('source-cad-canvas'))).toEqual([0,0]);
+      await expect.poll(()=>drawingSamples(unchanged.getByTestId('source-cad-canvas'))).toEqual([0,0]);
     } finally { await negativeContext.close(); }
   } finally { await fresh.close(); }
 });

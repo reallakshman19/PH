@@ -1,6 +1,6 @@
 # PDF source CAD preview
 
-In Takeoff → PDF Vector Port → CAD Shapes, Port Page and Port Region now open a review-only 2D scene. The default view is the PDF page-content reference (excluding PDF annotations). Overlay and Paths only show the independent path extraction. Use Fit / 2× / 4× and scroll to inspect. Where marked layers are identifiable, filtering applies to the paths, not to the reference. A path can be selected, nudged, hidden, or restored with Undo preview edit. To keep the edits, return to the PDF and choose **Write → Save Project**. After opening the ZIP, open CAD Shapes on the same page again. No CAD changes are written into the PDF or exported to Pipe Runs. The checkbox **Import PDF annotations (legacy)** retains the former annotation-writing workflow separately.
+In Takeoff → PDF Vector Port → CAD Shapes, Port Page and Port Region now open a review-only 2D scene. The default view is the PDF page-content reference (excluding PDF annotations). Overlay and Paths only show the independent path extraction. Use Fit / 2× / 4× and scroll to inspect. Where marked layers are identifiable, filtering applies to the paths, not to the reference. Use **Edit paths** for numeric moves, visibility and undo/redo. Keep edits with the existing **Write → Save Project** command. After opening the ZIP, open CAD Shapes on the same page again. No CAD changes are written into the PDF or exported to Pipe Runs. The checkbox **Import PDF annotations (legacy)** retains the former annotation-writing workflow separately.
 
 ## Boundaries
 
@@ -76,3 +76,9 @@ On the south end of the page 131 elbow, three source traces yield two consistent
 The Canvas header shows the current view. **Back** returns to the previous Canvas tab without discarding the current source. **Return to 2D** leaves the PDF page and scroll in place; reopening the same source Canvas view restores its display, layer and zoom/pan position. New port operations, source revisions or document sessions do not reuse another source's viewport.
 
 In a ported CAD Shapes view, use **Select** for object and tool clicks, **Pan** to drag the view, and **Zoom in/out** or a two-finger pinch to zoom. **Fit Page** reveals the reference outside a ported region with the region marked; source selection and review are still confined to the ported region. **Fit Region** returns to the ported area. Escape cancels the active capture/gesture before going Back. Camera changes are not edits and are not written into the project. Existing annotation-only CAD outlines and 3D camera tools are unchanged.
+
+### Edit paths and save a project
+
+Choose **Edit paths** and select an outline. Apply signed X/Y offsets in PDF points or nudge by 4 points. Right and down are positive. **Hide path** retains the offsets; **Restore visibility** reveals it at the moved location. Use the **Edited paths** list to reselect hidden or off-screen paths. **Reset to source** removes the offset and hidden flag together. Undo/Redo tracks path edits, not camera moves, and remains available while revisiting the same live preview; the stack is not serialized in the ZIP.
+
+**Go to Save Project** returns to the Write toolbar. Use its existing **Save Project** command to write the ZIP. On reopen, select the same CAD Shapes source and open Edit paths again. The original PDF and Pipe Runs remain unchanged, and only source-matched edits are restored.

@@ -1,7 +1,7 @@
 import type { SourceScenePath } from './sourceScene';
 
 export const MAX_CAD_PROJECT_EDITS = 2048;
-const MAX_OFFSET_PT = 14400;
+export const MAX_OFFSET_PT = 14400;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
 const PATH = /^cad-op-path-(\d+)-[1-9]\d*$/;
 
