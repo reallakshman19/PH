@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import type { CadMoveAxis, CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
@@ -48,6 +49,9 @@ export function SourceCadPreview({preview,onLocateSourcePath}:{
   const {selected,latestById,clearSelection}=editor;
   const editing=display==='overlay'||display==='paths';
   const [moveMode,setMoveMode]=useState(false);
+  const [moveAxis,setMoveAxis]=useState<CadMoveAxis>('free');
+  const [nudgeStep,setNudgeStep]=useState<CadNudgeStep>(4);
+  const [snapMove,setSnapMove]=useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ghostCanvas=useRef<HTMLCanvasElement>(null);
   const moveArmed=moveMode&&editing&&!hand&&Boolean(selected)&&!editor.current?.hidden;
@@ -91,13 +95,13 @@ export function SourceCadPreview({preview,onLocateSourcePath}:{
     const rect=event.currentTarget.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
     return {page:{x:visible.x+x/scale,y:visible.y+y/scale},inViewport:x>=0&&y>=0&&x<rect.width&&y<rect.height};
   }
-  const drag=useCadPathDrag(moveArmed,scale,visible.x,visible.y,event=>{
+  const drag=useCadPathDrag(moveArmed,scale,visible.x,visible.y,{axis:moveAxis,snapStep:snapMove?nudgeStep:null},event=>{
     const p=pointerPoint(event),source=editor.captureMove(),hit=hitPath(p.page.x,p.page.y);
     return p.inViewport&&source&&hit?.shape.id===source.id
-      ? {source,path:hit.path,strokeWidth:hit.shape.strokeWidth}:null;
-  },event=>{
+      ? {source,path:hit.path,strokeWidth:hit.shape.strokeWidth,pageStart:p.page}:null;
+  },(event,projected)=>{
     const p=pointerPoint(event);
-    return p.inViewport&&insidePlan(p.page,region);
+    return p.inViewport&&insidePlan(p.page,region)&&insidePlan(projected,region)&&insidePlan(projected,visible);
   },editor.commitMove);
   function exitMove(){
     drag.cancel();setMoveMode(false);
@@ -222,7 +226,8 @@ export function SourceCadPreview({preview,onLocateSourcePath}:{
         </div>
         {editing&&<CadPathEditControls editor={editor}
           moveArmed={moveArmed} onToggleMove={()=>{if(moveArmed)exitMove();else{setHand(false);setMoveMode(true);}}}
-          onEditAction={exitMove} />}
+          axis={moveAxis} onAxisChange={setMoveAxis} nudgeStep={nudgeStep} onNudgeStepChange={setNudgeStep}
+          snapMove={snapMove} onSnapMoveChange={setSnapMove} onEditAction={exitMove} />}
         {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
         {display === 'plan' && <>
           <PlanCalibrationControls plan={{...plan,start:next=>{centerline.cancel();elbow.clear();plan.start(next);}}} />

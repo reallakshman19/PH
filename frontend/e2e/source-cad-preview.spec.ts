@@ -497,3 +497,53 @@ test('Locate on PDF uses the crop and rotation basis and reveals the area inside
   expect((marked.x + marked.width/2 - bounds.x) / bounds.width).toBeCloseTo(60/340, 2);
   expect((marked.y + marked.height/2 - bounds.y) / bounds.height).toBeCloseTo(380/450, 2);
 });
+
+test('precision moves lock an axis, snap relative to the drag start and keep exact offsets', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const port = await open(page);
+  await port.getByTestId('port-page-vectors-btn').click();
+  const preview = page.getByTestId('source-cad-preview'), canvas = preview.getByTestId('source-cad-canvas');
+  await preview.getByRole('button', { name: 'Edit paths', exact: true }).click();
+  const editor = preview.getByRole('region', { name: 'CAD path editing' });
+  const x = editor.getByLabel('CAD X offset in PDF points'), y = editor.getByLabel('CAD Y offset in PDF points');
+  const place = async (p: { x: number; y: number }) => {
+    await canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const box = await canvas.boundingBox();
+    if (!box) throw new Error('Missing canvas');
+    const zoom = Number(await preview.getByLabel('CAD preview zoom').inputValue());
+    const scale = Math.min(box.width / 500, box.height / 400) * zoom;
+    const scroll = await preview.getByTestId('source-cad-viewport').evaluate(el => [el.scrollLeft, el.scrollTop]);
+    return { x: box.x + p.x * scale - scroll[0], y: box.y + p.y * scale - scroll[1], scale };
+  };
+  const source = await place({ x: 190, y: 100 });
+  await page.mouse.click(source.x, source.y);
+  const axis = editor.getByLabel('CAD move axis'), step = editor.getByLabel('CAD nudge step in PDF points');
+  await axis.selectOption('x');
+  // Axis lock applies to interactive move/nudge, not explicit numeric entry.
+  await x.fill('12.25'); await y.fill('6.5');
+  await editor.getByRole('button', { name: 'Apply offsets', exact: true }).click();
+  await step.selectOption('10');
+  await editor.getByRole('checkbox', { name: 'Snap drag' }).check();
+  await expect(editor.getByRole('button', { name: 'Nudge down', exact: true })).toBeDisabled();
+  await preview.getByLabel('CAD preview zoom').selectOption('2');
+  await editor.getByRole('button', { name: 'Move path', exact: true }).click();
+  const start = await place({ x: 202.25, y: 106.5 });
+  await page.mouse.move(start.x, start.y); await page.mouse.down();
+  await page.mouse.move(start.x, start.y + 17 * start.scale, { steps: 3 });
+  await expect(preview.getByTestId('cad-move-ghost')).toHaveCount(0);
+  await page.mouse.move(start.x + 27 * start.scale, start.y + 17 * start.scale, { steps: 4 });
+  await expect(preview.getByTestId('cad-move-ghost')).toBeVisible();
+  await expect(x).toHaveValue('12.25');
+  await page.mouse.up();
+  await expect(x).toHaveValue('42.25');
+  await expect(y).toHaveValue('6.5');
+  await editor.getByRole('button', { name: 'Undo preview edit', exact: true }).click();
+  await expect(x).toHaveValue('12.25');
+  await expect(y).toHaveValue('6.5');
+  await axis.selectOption('y');
+  await expect(editor.getByRole('button', { name: 'Nudge right', exact: true })).toBeDisabled();
+  await step.selectOption('0.25');
+  await editor.getByRole('button', { name: 'Nudge up', exact: true }).click();
+  await expect(x).toHaveValue('12.25');
+  await expect(y).toHaveValue('6.25');
+});
