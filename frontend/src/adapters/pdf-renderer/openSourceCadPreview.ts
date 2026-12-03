@@ -92,3 +92,20 @@ export async function openSourceCadPreview(
     if (latest === request) latest = undefined;
   }
 }
+
+/** Guided preview is isolated from the global Canvas, normal PDF navigation, and CAD edits. */
+export async function readGuidedSourceCadPreview(
+  page: PDFPageProxy, owner: DocumentMutationOwner, region: SceneRect, reference: ImageData, signal: AbortSignal,
+): Promise<import('@/core/cad-modeling/sourceSceneStore').SourceScenePreview | null> {
+  if (signal.aborted || !isDocumentMutationOwnerCurrent(owner)) return null;
+  const viewport = page.getViewport({ scale: 1 });
+  const ops = await page.getOperatorList({ annotationMode: AnnotationMode.DISABLE });
+  if (signal.aborted || !isDocumentMutationOwnerCurrent(owner)) return null;
+  const scene = await extract({
+    operatorList: { fnArray: ops.fnArray, argsArray: ops.argsArray, ops: { ...OPS } },
+    pageNumber: page.pageNumber, width: viewport.width, height: viewport.height,
+    viewportTransform: viewport.transform as AffineMatrix2D, region, regionPolicy: 'contained',
+  }, signal);
+  if (signal.aborted || !isDocumentMutationOwnerCurrent(owner)) return null;
+  return { id: crypto.randomUUID(), scene, reference, owner, verifiedPathHashes: new Map(), withheldEdits: 0 };
+}

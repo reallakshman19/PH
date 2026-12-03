@@ -7,6 +7,8 @@ import {
   type EngineeringData, type EngineeringObject, type EngineeringOrigin, type EngineeringProjectV1,
 } from './projectCodec';
 
+import { MAX_SOURCE_REGIONS, parseSourceRegion, type SourceRegion } from './sourceRegions';
+
 const EMPTY: EngineeringData = { objects:[], calibrations:{} };
 const INVALID = 'Canvas/MTO data belongs to an earlier PDF revision. It was not attached to the changed drawing.';
 const HISTORY_LIMIT = 8;
@@ -28,7 +30,7 @@ export function captureEngineeringData(bytes:Uint8Array|null|undefined): Enginee
   const s=useEngineeringStore.getState();
   return matches(s, bytes) && hasData(s.current) ? s.current : undefined;
 }
-function hasData(data:EngineeringData) { return data.objects.length > 0 || Object.keys(data.calibrations).length > 0; }
+function hasData(data:EngineeringData) { return data.objects.length > 0 || Object.keys(data.calibrations).length > 0 || Boolean(data.regions?.length); }
 export function engineeringDataStale(bytes:Uint8Array|null|undefined) {
   const s=useEngineeringStore.getState();
   return s.generation===getDocumentSessionGeneration() && !matches(s, bytes) && hasData(s.current);
@@ -40,7 +42,7 @@ export function useEngineeringData(): EngineeringData {
 }
 export function restoreEngineeringProject(project?:EngineeringProjectV1) {
   useEngineeringStore.setState({generation:getDocumentSessionGeneration(),bytes:currentPdfSourceBytes(),
-    current:project ? { objects:project.objects, calibrations:project.calibrations } : EMPTY,previous:[],traceOwner:null});
+    current:project ? { objects:project.objects, calibrations:project.calibrations, ...(project.regions?.length ? {regions:project.regions} : {}) } : EMPTY,previous:[],traceOwner:null});
 }
 
 function base(owner:DocumentMutationOwner) {
@@ -94,6 +96,25 @@ export function setEngineeringCalibration(owner:DocumentMutationOwner, page:numb
   if (scope==='all' && count>20_000) throw new Error('Use page-specific calibration for this document.');
   write(owner,prior=>({...prior,calibrations:{...prior.calibrations,...(scope==='all'
     ? Object.fromEntries(Array.from({length:count},(_,i)=>[i+1,data])) : {[page]:data})}}));
+}
+
+export function saveSourceRegion(owner:DocumentMutationOwner, input:SourceRegion) {
+  const region = parseSourceRegion(input);
+  validPage(owner, region.pageNumber);
+  write(owner, prior => {
+    const regions = prior.regions ?? [];
+    if (regions.some(item => item.id === region.id)) {
+      return {...prior, regions: regions.map(item => item.id === region.id ? region : item)};
+    }
+    if (regions.length >= MAX_SOURCE_REGIONS) throw new Error('Source region limit reached.');
+    return {...prior, regions: [...regions, region]};
+  });
+  return region;
+}
+
+export function removeSourceRegion(owner:DocumentMutationOwner, id:string) {
+  write(owner, prior => prior.regions?.some(item => item.id === id)
+    ? {...prior, regions: prior.regions.filter(item => item.id !== id)} : prior);
 }
 
 export function undoEngineeringBatch() {

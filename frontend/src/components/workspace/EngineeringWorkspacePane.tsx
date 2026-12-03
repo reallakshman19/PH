@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ArrowLeft } from 'lucide-react';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
@@ -10,31 +11,45 @@ const WorkspaceTakeoff = React.lazy(async () => ({
   default: (await import('../inspector/TakeoffInspectorTab')).TakeoffInspectorTab,
 }));
 
+const SourceRegions = React.lazy(async () => ({
+  default: (await import('./SourceRegionsPanel')).SourceRegionsPanel,
+}));
+
 export function EngineeringWorkspacePane({
-  is3DOpen, takeoffOpen, pageNumber, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
+  is3DOpen, takeoffOpen, pageNumber, pdf, sourceRevision, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
 }: {
   is3DOpen: boolean;
   takeoffOpen: boolean;
   pageNumber: number;
+  pdf: PDFDocumentProxy | null;
+  sourceRevision: string;
   onShowPdf: () => void;
   onClose: () => void;
   onReturnToPdf: () => void;
   onLocateSourcePath: (preview: SourceScenePreview, pathId: string) => void;
   onOpenSaveProject: () => void;
 }) {
+  const [showRegions, setShowRegions] = useState(false);
   return (
     <section className="flex h-full min-h-0 flex-col bg-white dark:bg-slate-950" aria-label="Canvas and MTO">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs dark:border-slate-800">
         <h2 className="mr-auto font-semibold">Canvas &amp; MTO</h2>
-        <button type="button" aria-pressed={!is3DOpen} onClick={() => openTakeoffWorkspace()}
+        <button type="button" aria-pressed={!showRegions && !is3DOpen} onClick={() => { setShowRegions(false); openTakeoffWorkspace(); }}
           className="rounded border px-2 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950">MTO tools</button>
-        <button type="button" aria-pressed={is3DOpen} onClick={() => useCanvasPresentation.getState().open()}
+        <button type="button" aria-pressed={!showRegions && is3DOpen} onClick={() => { setShowRegions(false); useCanvasPresentation.getState().open(); }}
           className="rounded border px-2 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950">Canvas view</button>
+        <button type="button" aria-pressed={showRegions} onClick={() => setShowRegions(true)}
+          className="rounded border px-2 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950">Source Regions</button>
         <button type="button" onClick={onShowPdf}
           className="rounded border px-2 py-1 @[40rem]:hidden">Show Normal PDF</button>
         <button type="button" aria-label="Close Canvas & MTO" className="rounded border px-2 py-1" onClick={onClose}>Close</button>
       </div>
-      {is3DOpen ? (
+      {showRegions && <ErrorBoundary zone="Source Regions">
+        <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading Source Regions…</p>}>
+          <SourceRegions key={sourceRevision} pdf={pdf} initialPage={pageNumber} />
+        </React.Suspense>
+      </ErrorBoundary>}
+      {is3DOpen && !showRegions ? (
         <section
           aria-label="3D Canvas"
           data-testid="workspace-3d-canvas-container"
@@ -65,7 +80,7 @@ export function EngineeringWorkspacePane({
           </ErrorBoundary>
         </section>
       ) : null}
-      {takeoffOpen && <div hidden={is3DOpen} className="min-h-0 flex-1 overflow-hidden">
+      {takeoffOpen && <div hidden={is3DOpen || showRegions} className="min-h-0 flex-1 overflow-hidden">
           <ErrorBoundary zone="Canvas & MTO">
             <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading MTO…</p>}>
               <WorkspaceTakeoff />

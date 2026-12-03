@@ -1719,7 +1719,8 @@ export const DocumentWorkspace: React.FC = () => {
     </div>
   );
   const engineeringPane = !is3DOpen && !takeoffOpen ? null : (
-    <EngineeringWorkspacePane is3DOpen={is3DOpen} takeoffOpen={takeoffOpen} pageNumber={viewState.currentPage}
+    <EngineeringWorkspacePane is3DOpen={is3DOpen} takeoffOpen={takeoffOpen} pageNumber={viewState.currentPage} pdf={pdfDoc ?? null}
+      sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`}
       onShowPdf={() => setNarrowPdfAt({ request: takeoffRequest, canvas: is3DOpen })} onReturnToPdf={close3D}
       onLocateSourcePath={locateCadSourcePath}
       onOpenSaveProject={() => { closeTakeoffWorkspace(); useEditorStore.getState().setActiveMode('write'); close3D(); }}

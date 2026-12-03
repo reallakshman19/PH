@@ -862,6 +862,7 @@ export class PdfRendererAdapter {
       scale?: number;
       regionRect?: { x: number; y: number; width: number; height: number };
       signal?: AbortSignal;
+      includeNativeAnnotations?: boolean;
     } = {},
   ): Promise<ImageData> {
     const scale = options.scale ?? 1;
@@ -897,7 +898,7 @@ export class PdfRendererAdapter {
       canvas: canvas as unknown as HTMLCanvasElement,
       canvasContext: ctx as unknown as CanvasRenderingContext2D,
       viewport,
-      annotationMode: AnnotationMode.DISABLE,
+      annotationMode: options.includeNativeAnnotations ? AnnotationMode.ENABLE : AnnotationMode.DISABLE,
     });
 
     await raceWithAbort(
