@@ -10,6 +10,7 @@ import { SourceCadPreview } from '@/components/cad/SourceCadPreview';
 import { guidedNtsIssue } from '@/core/engineering-workspace/guidedPipePreview';
 import { GuidedNtsPreview } from './GuidedNtsPreview';
 import { GuidedPlanCalibration } from './GuidedPlanCalibration';
+import { RegionMtoReview } from './RegionMtoReview';
 import { GuidedRegionOcr, guidedOcrLabels } from './GuidedRegionOcr';
 import { applyRegionPreset, captureRegionPresetSettings } from '@/core/engineering-workspace/sourceRegionPresets';
 import { SourceRegionPresetControls } from './SourceRegionPresetControls';
@@ -60,6 +61,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const [notice, setNotice] = useState('');
   const [previewing, setPreviewing] = useState(false);
   const [planRegion,setPlanRegion]=useState<SourceRegion>();
+  const [mtoRegion,setMtoRegion]=useState<SourceRegion>();
   const [ocrRegion,setOcrRegion]=useState<SourceRegion>();
   const [batchReview,setBatchReview]=useState(false);
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
@@ -73,6 +75,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     setPreview(undefined);
     setPlanRegion(undefined);
     setOcrRegion(undefined);
+    setMtoRegion(undefined);
     setBatchReview(false);
   }
   const {annotations,pageCalibrations,data}=useEngineeringInputs();
@@ -230,6 +233,10 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   if (batchReview && pdf) {
     return <SourceRegionBatchReview pdf={pdf} regions={data.regions??[]} onBack={()=>setBatchReview(false)}/>;
   }
+  if (mtoRegion && current && visible) {
+    return <RegionMtoReview document={current.doc} page={current.page} owner={current.owner} region={mtoRegion}
+      onBack={()=>setMtoRegion(undefined)} onLoaded={()=>{setMtoRegion(undefined);onPorted();}} />;
+  }
   if (ocrRegion && current) {
     return <GuidedRegionOcr document={current.doc} page={current.page} region={ocrRegion} owner={current.owner}
       onBack={()=>setOcrRegion(undefined)} />;
@@ -378,7 +385,10 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         </>}
         {mode===id && id==='mto' && <>
           <p className="w-full">{selected?'The same rectangle is selected.':'Select a saved region or draw a rectangle on the source PDF.'}
-            {' '}Region-based takeoff tagging is not yet configured. No whole-page takeoff will run from this tab.</p>
+            {' '}Mark one complete ruled material table. Only checked rows with a verified Canvas link can be loaded.</p>
+          <button type="button" className={button} disabled={!canRun} onClick={()=>{if(selected)setMtoRegion(selected);}}>
+            Preview material table
+          </button>
           <button type="button" className={button} onClick={onOpenMto}>Open existing MTO tools</button>
         </>}
         {mode===id && id==='ocr' && <>
