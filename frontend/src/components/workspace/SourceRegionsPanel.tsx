@@ -3,12 +3,13 @@ import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { readGuidedSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
-import { engineeringDataStale, removeSourceRegion, saveSourceRegion, useEngineeringData } from '@/core/engineering-workspace/store';
-import { fitsSourcePage, rectFromDrag, REGION_LINES, REGION_SCALES, REGION_VIEWS, type SourceRegion, type SourceRegionRect } from '@/core/engineering-workspace/sourceRegions';
+import { engineeringDataStale, removeSourceRegion, saveSourceRegion, saveSourceRegionCalibration, useEngineeringData } from '@/core/engineering-workspace/store';
+import { fitsSourcePage, isScaledPlanRegion, rectFromDrag, REGION_LINES, REGION_SCALES, REGION_VIEWS, type SourceRegion, type SourceRegionRect } from '@/core/engineering-workspace/sourceRegions';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { SourceCadPreview } from '@/components/cad/SourceCadPreview';
 import { guidedNtsIssue } from '@/core/engineering-workspace/guidedPipePreview';
 import { GuidedNtsPreview } from './GuidedNtsPreview';
+import { GuidedPlanCalibration } from './GuidedPlanCalibration';
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
   'paired-outlines': 'Paired outlines', 'hidden-line': 'Hidden line', drafting: 'Drafting marks' };
@@ -28,6 +29,7 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [previewing, setPreviewing] = useState(false);
+  const [planRegion,setPlanRegion]=useState<SourceRegion>();
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
@@ -107,6 +109,14 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
       if (!ctl.signal.aborted) setPreviewing(false);
     }
   }
+  if (planRegion && current) {
+    return <GuidedPlanCalibration region={planRegion} image={current.image} pageWidth={current.width} pageHeight={current.height}
+      onBack={()=>setPlanRegion(undefined)} onSave={(previous,witnesses)=>{
+        const updated=saveSourceRegionCalibration(current.owner,previous,witnesses);
+        setDraft(updated);setNotice('Calibration saved. Use Save Project to keep it.');
+        return updated;
+      }} />;
+  }
   if (preview?.ntsRegion && current) {
     return <GuidedNtsPreview region={preview.ntsRegion} preview={preview.source} onBack={()=>setPreview(undefined)} />;
   }
@@ -162,7 +172,12 @@ export function SourceRegionsPanel({ pdf, initialPage }: { pdf: PDFDocumentProxy
         </button>
         <button className={button} type="button" disabled={previewing || !savedSelection || Boolean(ntsIssue)}
           onClick={()=>{if(savedSelection && !ntsIssue)void run(savedSelection,true);}}>Preview NTS Pipe Runs</button>
-        {ntsIssue && <span className="self-center">{ntsIssue}</span>}
+        {savedSelection && isScaledPlanRegion(savedSelection) && <button className={button} type="button" disabled={previewing}
+          onClick={()=>{
+            if (!fitsSourcePage(savedSelection.rect,current.width,current.height)) {setError('Region is outside this source page.');return;}
+            setDrawing(false);setError('');setPlanRegion(savedSelection);
+          }}>{savedSelection.calibration?'Open calibrated plan':'Calibrate scaled plan'}</button>}
+        {ntsIssue && savedSelection && !isScaledPlanRegion(savedSelection) && <span className="self-center">{ntsIssue}</span>}
         <button className={button} type="button" disabled={previewing || !rows.some(r=>r.id===draft.id)} onClick={()=>{
           try { removeSourceRegion(current.owner,draft.id);setDraft(undefined);setDrawing(false);setNotice('Region removed.'); }
           catch(reason) { setError(reason instanceof Error ? reason.message : 'Region could not be removed.'); }

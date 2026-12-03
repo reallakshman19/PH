@@ -8,11 +8,12 @@ import {
 
 type Target = 'area'|'A'|'B'|'check';
 
-export function usePlanCalibration(view: SceneRect) {
-  const [declared,setDeclared] = useState(false);
-  const [box,setBox] = useState<SceneRect|null>(null);
-  const [a,setA] = useState<PlanWitness|null>(null),[b,setB] = useState<PlanWitness|null>(null);
-  const [fit,setFit] = useState<PlanCalibration|null>(null);
+export function usePlanCalibration(view: SceneRect, region?:{witnesses?:readonly [PlanWitness,PlanWitness]}) {
+  const fixed=Boolean(region);
+  const [declared,setDeclared] = useState(fixed);
+  const [box,setBox] = useState<SceneRect|null>(fixed?view:null);
+  const [a,setA] = useState<PlanWitness|null>(region?.witnesses?.[0]??null),[b,setB] = useState<PlanWitness|null>(region?.witnesses?.[1]??null);
+  const [fit,setFit] = useState<PlanCalibration|null>(()=>region?.witnesses?fitPlanCalibration(view,...region.witnesses):null);
   const [measurement,setMeasurement] = useState<{span:PlanSpan; mm:number}|null>(null);
   const [printedMm,setPrintedMm] = useState('');
   const [target,setTarget] = useState<Target|null>(null);
@@ -23,7 +24,7 @@ export function usePlanCalibration(view: SceneRect) {
   function cancel() { setTarget(null);setFirst(null);setError('');setPendingMm(null); }
   function start(next:Target) {
     cancel();
-    if (!declared) return;
+    if (!declared || (fixed && next==='area')) return;
     if (next==='area') {
       setBox(null);setA(null);setB(null);setFit(null);setMeasurement(null);
     } else if (!box) {setError('Select the plan area first.');return;}
@@ -62,9 +63,10 @@ export function usePlanCalibration(view: SceneRect) {
     catch(e){setError(e instanceof Error ? e.message : 'Calibration was not accepted.');}
   }
   function declare(value: boolean){
+    if(fixed)return;
     setDeclared(value);
     if(!value){cancel();setFit(null);setMeasurement(null);setA(null);setB(null);setBox(null);setPrintedMm('');}
   }
 
-  return {declared,declare,box,a,b,fit,measurement,printedMm,setPrintedMm,target,first,error,start,click,cancel,verify};
+  return {fixed,declared,declare,box,a,b,fit,measurement,printedMm,setPrintedMm,target,first,error,start,click,cancel,verify};
 }

@@ -1,0 +1,93 @@
+import { expect, test, type Locator } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import JSZip from 'jszip';
+import { PDFDocument } from 'pdf-lib';
+import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+
+test('marked plan accepts agreeing printed dimensions and reopens them without changing the PDF',async({page,browser})=>{
+  await page.setViewportSize({width:1700,height:1200});
+  await stubNativeFilePickers(page);
+  const drawing=await PDFDocument.create();
+  const sheet=drawing.addPage([500,400]);
+  sheet.drawLine({start:{x:80,y:320},end:{x:280,y:320}});
+  sheet.drawText('1000',{x:170,y:330,size:12});
+  sheet.drawLine({start:{x:180,y:270},end:{x:180,y:170}});
+  sheet.drawText('500',{x:190,y:220,size:12});
+  sheet.drawLine({start:{x:90,y:130},end:{x:150,y:130}});
+  const source=Buffer.from(await drawing.save());
+  await page.goto('./');
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
+  await chooser.setFiles({name:'printed-dimensions.pdf',mimeType:'application/pdf',buffer:source});
+  const pdf=page.getByRole('region',{name:'Normal PDF'});
+  await expect(pdf.locator('[data-page="1"] canvas').first()).toBeVisible();
+  await pdf.getByRole('button',{name:'Open Canvas & MTO'}).click();
+  await page.getByRole('button',{name:'Source Regions',exact:true}).click();
+  const regions=page.getByRole('region',{name:'Source Regions',exact:true});
+  await regions.getByRole('button',{name:'New rectangle'}).click();
+  const box=(await regions.getByTestId('source-region-page').boundingBox())!;
+  // This inner rectangle covers page-space x=40..440 and y=40..340.
+  await page.mouse.move(box.x+box.width*0.08,box.y+box.height*0.10);
+  await page.mouse.down();
+  await page.mouse.move(box.x+box.width*0.88,box.y+box.height*0.85,{steps:5});
+  await page.mouse.up();
+  await regions.getByLabel('Name',{exact:true}).fill('Pump plan');
+  await regions.getByLabel('View',{exact:true}).selectOption('plan');
+  await regions.getByLabel('Scale',{exact:true}).selectOption('scaled');
+  await regions.getByRole('button',{name:'Save region',exact:true}).click();
+  await regions.getByRole('button',{name:'Calibrate scaled plan'}).click();
+  const cal=page.getByRole('region',{name:'Calibrate scaled source region'});
+  const ctl=cal.getByTestId('scaled-plan-calibration');
+  async function pick(container:Locator,x:number,y:number) {
+    const raster=container.getByTestId('scaled-region-reference');
+    const b=(await raster.boundingBox())!;
+    await raster.click({position:{x:(x-40)*b.width/400,y:(y-40)*b.height/300}});
+  }
+  const capture=async(id:'A'|'B',mm:string,a:[number,number],b:[number,number])=>{
+    await ctl.getByLabel('Printed dimension in mm').fill(mm);
+    await ctl.getByRole('button',{name:'Capture dimension '+id}).click();
+    await pick(cal,...a);await pick(cal,...b);
+  };
+  const measure=ctl.getByRole('button',{name:'Measure 2D distance'});
+  await expect(measure).toBeDisabled();
+  await capture('A','1000',[80,80],[280,80]);
+  await expect(ctl.getByRole('button',{name:'Check calibration'})).toBeDisabled();
+  await capture('B','650',[180,130],[180,230]);
+  await ctl.getByRole('button',{name:'Check calibration'}).click();
+  await expect(ctl.getByRole('alert')).toContainText('disagree');
+  await expect(measure).toBeDisabled();
+  await capture('B','500',[180,130],[180,230]);
+  await ctl.getByRole('button',{name:'Check calibration'}).click();
+  await expect(ctl.getByTestId('plan-calibration-result')).toContainText('Calibrated region');
+  await measure.click();
+  await pick(cal,90,270); await pick(cal,150,270);
+  const report=await ctl.getByTestId('plan-distance-result').innerText();
+  expect(Number(report.match(/([\d.]+) mm/)?.[1])).toBeGreaterThan(295);
+  expect(Number(report.match(/([\d.]+) mm/)?.[1])).toBeLessThan(305);
+  await ctl.getByRole('button',{name:'Save calibration'}).click();
+  await expect(ctl.getByRole('button',{name:'Calibration saved'})).toBeDisabled();
+  await expect(pdf.locator('[data-annotation-type]')).toHaveCount(0);
+  await page.getByRole('tab',{name:'Write'}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
+  const zipBytes=await readFile((await download.path())!);
+  const zip=await JSZip.loadAsync(zipBytes);
+  expect(await zip.file('original.pdf')!.async('nodebuffer')).toEqual(source);
+  const stored=JSON.parse(await zip.file('engineering.json')!.async('text'));
+  expect(stored.objects).toEqual([]);
+  expect(stored.calibrations).toEqual({});
+  expect(stored.regions).toMatchObject([{name:'Pump plan',calibration:[{printedMm:1000},{printedMm:500}]}]);
+  const fresh=await browser.newContext({viewport:{width:1700,height:1200}});
+  try{
+    const reopened=await fresh.newPage(); await stubNativeFilePickers(reopened);
+    await reopened.goto(new URL('./',page.url()).href);
+    await reopened.getByRole('tab',{name:'Write'}).click();
+    await reopened.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'calibrated.pdfhub.zip',mimeType:'application/zip',buffer:zipBytes});
+    await reopened.getByRole('region',{name:'Normal PDF'}).locator('[data-page="1"] canvas').first().waitFor();
+    await reopened.getByRole('button',{name:'Open Canvas & MTO'}).click();
+    await reopened.getByRole('button',{name:'Source Regions',exact:true}).click();
+    await reopened.getByRole('button',{name:'Pump plan',exact:true}).click();
+    await reopened.getByRole('button',{name:'Open calibrated plan'}).click();
+    await expect(reopened.getByTestId('plan-calibration-witnesses')).toContainText('A: 1000 mm · B: 500 mm');
+    await expect(reopened.getByRole('button',{name:'Measure 2D distance'})).toBeEnabled();
+    await expect(reopened.getByTestId('plan-distance-result')).toHaveCount(0);
+  } finally {await fresh.close();}
+});

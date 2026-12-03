@@ -1,3 +1,5 @@
+import { fitPlanCalibration, type PlanWitness } from '@/core/scaled-plan/planCalibration';
+
 // Coordinates are PDF.js page view-space points at scale 1, including intrinsic rotation.
 export const REGION_VIEWS = ['unknown', 'plan', 'elevation', 'section', 'isometric', 'schematic'] as const;
 export const REGION_SCALES = ['unknown', 'nts', 'scaled'] as const;
@@ -7,12 +9,43 @@ export type SourceRegionRect = { x: number; y: number; width: number; height: nu
 export type SourceRegion = {
   id: string; pageNumber: number; name: string; rect: SourceRegionRect;
   view: typeof REGION_VIEWS[number]; scale: typeof REGION_SCALES[number]; lines: typeof REGION_LINES[number];
+  calibration?: SourceRegionCalibration;
 };
+
+export type SourceRegionCalibration = readonly [PlanWitness,PlanWitness];
+
+export function isScaledPlanRegion(region: Pick<SourceRegion, 'scale'|'view'>) {
+  return region.scale==='scaled' && region.view==='plan';
+}
 
 const record = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const coordinate = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 1_000_000;
 const member = <T extends string>(values: readonly T[], value: unknown): value is T =>
   typeof value === 'string' && values.some(item => item === value);
+
+function parseWitness(raw: unknown): PlanWitness {
+  if (!record(raw) || !Array.isArray(raw.span) || raw.span.length!==2 || typeof raw.printedMm!=='number') {
+    throw new Error('Invalid printed dimension witness.');
+  }
+  const point=(value:unknown)=>{
+    if(!record(value)||!coordinate(value.x)||!coordinate(value.y)) throw new Error('Invalid dimension endpoint.');
+    return {x:value.x,y:value.y};
+  };
+  return {span:[point(raw.span[0]),point(raw.span[1])],printedMm:raw.printedMm};
+}
+
+export function parseSourceRegionCalibration(rect:SourceRegionRect, value:unknown): SourceRegionCalibration {
+  if (!Array.isArray(value) || value.length!==2) throw new Error('Calibration needs exactly two printed dimensions.');
+  const witnesses=[parseWitness(value[0]),parseWitness(value[1])] as const;
+  // Recompute and validate on import, not from a persisted result or title scale.
+  fitPlanCalibration(rect,...witnesses);
+  return witnesses;
+}
+
+export function sameSourceRegionBasis(a:SourceRegion,b:SourceRegion) {
+  return a.id===b.id && a.pageNumber===b.pageNumber && a.view===b.view && a.scale===b.scale
+    && a.rect.x===b.rect.x && a.rect.y===b.rect.y && a.rect.width===b.rect.width && a.rect.height===b.rect.height;
+}
 
 export function parseSourceRegion(raw: unknown): SourceRegion {
   if (!record(raw) || typeof raw.id !== 'string' || !/^region-[a-f0-9-]{36}$/.test(raw.id)
@@ -23,8 +56,14 @@ export function parseSourceRegion(raw: unknown): SourceRegion {
   const { x, y, width, height } = raw.rect;
   if (!coordinate(x) || !coordinate(y) || !coordinate(width) || !coordinate(height) || width < 4 || height < 4
     || x + width > 1_000_000 || y + height > 1_000_000) throw new Error('Invalid source region bounds.');
-  return { id: raw.id, pageNumber: raw.pageNumber, name: raw.name.trim(), rect: { x, y, width, height },
-    view: raw.view, scale: raw.scale, lines: raw.lines };
+  const rect={x,y,width,height};
+  const region:SourceRegion={id:raw.id,pageNumber:raw.pageNumber,name:raw.name.trim(),rect,
+    view:raw.view,scale:raw.scale,lines:raw.lines};
+  if (raw.calibration!==undefined) {
+    if(!isScaledPlanRegion(region)) throw new Error('Only an explicitly scaled plan can retain calibration.');
+    region.calibration=parseSourceRegionCalibration(rect,raw.calibration);
+  }
+  return region;
 }
 
 export function parseSourceRegions(raw: unknown): SourceRegion[] {
