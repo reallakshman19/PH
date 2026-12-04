@@ -25,7 +25,7 @@ import { useCadPathDrag } from './useCadPathDrag';
 import { insidePlan } from '@/core/scaled-plan/planCalibration';
 
 
-function buildPath(shape: SourceScenePath, dx: number, dy: number) {
+function buildPath(shape: Pick<SourceScenePath, 'subpaths'>, dx: number, dy: number) {
   const path = new Path2D();
   for (const sub of shape.subpaths) for (const op of sub.operations) {
     switch (op.type) {
@@ -36,6 +36,24 @@ function buildPath(shape: SourceScenePath, dx: number, dy: number) {
     }
   }
   return path;
+}
+
+// Clip coordinates belong to the source page, not to a moved CAD entity.
+const clipCache = new WeakMap<NonNullable<SourceScenePath['clips']>[number], Path2D>();
+function clipPath(clip: NonNullable<SourceScenePath['clips']>[number]): Path2D {
+  let path = clipCache.get(clip);
+  if (!path) {
+    path = buildPath(clip, 0, 0);
+    clipCache.set(clip, path);
+  }
+  return path;
+}
+function applyStrokeState(ctx: CanvasRenderingContext2D, shape: SourceScenePath) {
+  ctx.lineCap = shape.lineCap ?? 'butt';
+  ctx.lineJoin = shape.lineJoin ?? 'miter';
+  ctx.miterLimit = shape.miterLimit ?? 10;
+  ctx.setLineDash(shape.dashArray ?? []);
+  ctx.lineDashOffset = shape.dashPhase ?? 0;
 }
 
 const NO_EDITS = new Map<never, never>();
@@ -86,9 +104,11 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     let hit:typeof frame.current[number]|null=null;
     for(let i=frame.current.length-1;i>=0;i--){
       const item=frame.current[i],{shape,path}=item;
+      if (shape.clips?.some(clip => !ctx.isPointInPath(clipPath(clip), x, y, clip.rule))) continue;
+      applyStrokeState(ctx, shape);
       ctx.lineWidth=Math.max(shape.strokeWidth,4/scale);
-      if((shape.paintingOp.includes('fill')&&ctx.isPointInPath(path,x,y,shape.paintingOp.includes('even-odd')?'evenodd':'nonzero'))
-        ||(shape.paintingOp.includes('stroke')&&ctx.isPointInStroke(path,x,y))){
+      if((shape.paintingOp.includes('fill')&&(shape.fillAlpha??1)>0&&ctx.isPointInPath(path,x,y,shape.paintingOp.includes('even-odd')?'evenodd':'nonzero'))
+        ||(shape.paintingOp.includes('stroke')&&(shape.strokeAlpha??1)>0&&ctx.isPointInStroke(path,x,y))){
         hit=item;break;
       }
     }
@@ -159,19 +179,23 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       if (!sceneIntersects(visible, box) || !sceneIntersects(region, box)) continue;
       const path = buildPath(shape, dx, dy);
       frame.current.push({ shape, path });
+      ctx.save();
+      for (const clip of shape.clips ?? []) ctx.clip(clipPath(clip), clip.rule);
       const op = shape.paintingOp;
       const color = shape.id === selected ? '#be123c' : display === 'overlay' ? '#0369a1' : undefined;
       if (op.includes('fill')) {
+        ctx.globalAlpha = shape.fillAlpha ?? 1;
         ctx.fillStyle = color ?? shape.fillColor ?? '#111';
         ctx.fill(path, op.includes('even-odd') ? 'evenodd' : 'nonzero');
       }
       if (op.includes('stroke') || shape.id === selected) {
         ctx.strokeStyle = color ?? shape.strokeColor ?? '#111';
         ctx.lineWidth = shape.id === selected ? Math.max(2/scale, shape.strokeWidth) : Math.max(.2/scale, shape.strokeWidth);
-        ctx.setLineDash(shape.dashArray ?? []);
-        ctx.lineDashOffset = shape.dashPhase ?? 0;
+        ctx.globalAlpha = shape.id === selected ? 1 : shape.strokeAlpha ?? 1;
+        applyStrokeState(ctx, shape);
         ctx.stroke(path);
       }
+      ctx.restore();
     }
     ctx.restore();
   }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, shown, latestById, selected, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
@@ -193,7 +217,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       }}>
       <div className="max-h-[52%] shrink-0 space-y-1 overflow-auto border-b border-slate-300 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
         <div data-testid="source-cad-count" className="font-medium">Page {scene.pageNumber}{isRegion ? ' region' : ''}: {shown.length.toLocaleString('en-US')} source {shown.length === 1 ? 'path' : 'paths'}</div>
-        <div data-testid="source-cad-receipt">No 2,500-object cutoff. {scene.outside.toLocaleString('en-US')} outside selection; {(scene.paths.length-shown.length).toLocaleString('en-US')} excluded by layer filter. {readOnly ? 'PDF reference includes native artwork. ' : 'PDF reference shows page content (not annotations). '}{scene.crossing !== undefined && <>{scene.crossing.toLocaleString('en-US')} crossing boundary and withheld. </>} Text, images and clipping remain reference-only; path overlay is approximate ({scene.imageOps} image, {scene.clipOps} clip operations on page).</div>
+        <div data-testid="source-cad-receipt">No 2,500-object cutoff. {scene.outside.toLocaleString('en-US')} outside selection; {(scene.paths.length-shown.length).toLocaleString('en-US')} excluded by layer filter. {readOnly ? 'PDF reference includes native artwork. ' : 'PDF reference shows page content (not annotations). '}{scene.crossing !== undefined && <>{scene.crossing.toLocaleString('en-US')} crossing boundary and withheld. </>} Text, images and complex compositing remain available in the PDF reference; vector paths retain supported source clips. Path overlay is approximate ({scene.imageOps} image, {scene.clipOps} clip operations on page).</div>
         <div data-testid="source-cad-project-count">{latestById.size} CAD {latestById.size === 1 ? 'edit' : 'edits'} in this view. PDF and Pipe Runs are unchanged.</div>
         {!!preview.withheldEdits && <div role="status">{preview.withheldEdits} saved CAD edits did not match a source path and were not applied.</div>}
         {editor.error && <div role="alert">{editor.error}</div>}
