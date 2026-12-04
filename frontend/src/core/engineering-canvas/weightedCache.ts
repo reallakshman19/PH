@@ -2,7 +2,9 @@
 export class WeightedCache<K,V>{
   private readonly entries=new Map<K,{value:V;weight:number}>();
   private used=0;
-  constructor(private readonly maxEntries:number,private readonly maxWeight:number){}
+  private readonly maxEntries:number;
+  private readonly maxWeight:number;
+  constructor(maxEntries:number,maxWeight:number){this.maxEntries=maxEntries;this.maxWeight=maxWeight;}
   get(key:K):V|undefined{
     const entry=this.entries.get(key);
     if(!entry)return undefined;
