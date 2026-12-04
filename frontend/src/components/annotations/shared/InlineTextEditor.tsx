@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { normalizeCalloutTextRuns, normalizeFreeTextNewlines, type CalloutTextRun } from '@/core/annotations/calloutTextRuns';
 import { FloatingFormatToolbar } from './FloatingFormatToolbar';
+import { CalloutTextInput, CalloutTextSpans, type CalloutSelectionTypography, type CalloutTextInputHandle } from './CalloutTextInput';
 
 export interface InlineTextEditorProps {
   defaultValue: string;
@@ -18,12 +20,11 @@ export interface InlineTextEditorProps {
   rotation?: number;
   allowToolbar?: boolean;
   typography?: 'standard' | 'protected';
+  calloutRuns?: readonly CalloutTextRun[];
   onCommit: (text: string, stylePatch?: Record<string, unknown>) => void;
   onCancel: () => void;
   onChangeStyle?: (stylePatch: Record<string, unknown>) => void;
 }
-
-const normalizeNewlines = (str: string) => (str ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
 export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   defaultValue,
@@ -33,24 +34,29 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   rotation = 0,
   allowToolbar = true,
   typography,
+  calloutRuns,
   onCommit,
   onCancel,
   onChangeStyle,
 }) => {
-  const normalizedInitial = normalizeNewlines(defaultValue);
+  const normalizedInitial = normalizeFreeTextNewlines(defaultValue);
   const initialLines = normalizedInitial.split('\n').length || 1;
   const initialLineH = Math.max(16, Math.round(((typeof style.fontSize === 'number' ? style.fontSize : 12) * scale * 1.25)));
   const initialMinH = initialLines * initialLineH + 8;
   const initialH = Math.max(bounds.height, initialMinH);
   const initialW = Math.max(bounds.width, 120);
 
-  const [text, setText] = useState(() => normalizedInitial);
+  const [body, setBody] = useState<{ text: string; runs?: readonly CalloutTextRun[] }>(
+    () => ({ text: normalizedInitial, runs: calloutRuns }),
+  );
+  const [selectionTypography, setSelectionTypography] = useState<CalloutSelectionTypography>();
   const [stylePatch, setStylePatch] = useState<Record<string, unknown>>({});
   const [isUnrotated, setIsUnrotated] = useState(false);
   const [measuredHeight, setMeasuredHeight] = useState(initialH);
   const [measuredWidth, setMeasuredWidth] = useState(initialW);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const calloutInput = useRef<CalloutTextInputHandle>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
@@ -71,13 +77,13 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
     if (measureRef.current) {
       const scrollH = measureRef.current.scrollHeight;
       const scrollW = measureRef.current.scrollWidth;
-      const lineCount = text.split('\n').length || 1;
+      const lineCount = body.text.split('\n').length || 1;
       const lineH = Math.max(16, Math.round(liveFontSize * scale * 1.25));
       const minTextH = lineCount * lineH + 8;
       setMeasuredHeight(Math.max(bounds.height, scrollH + 8, minTextH));
       setMeasuredWidth(Math.max(bounds.width, Math.min(scrollW + 16, Math.max(bounds.width, 420))));
     }
-  }, [text, liveFontSize, liveFontFamily, liveFontWeight, liveFontStyle, bounds.width, bounds.height, scale]);
+  }, [body, liveFontSize, liveFontFamily, liveFontWeight, liveFontStyle, bounds.width, bounds.height, scale]);
 
   // Initial caret focus to end of text
   useEffect(() => {
@@ -90,21 +96,29 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   }, []);
 
   const handleUpdateStyle = (patch: Record<string, unknown>) => {
+    const fontFamily = typeof patch.fontFamily === 'string' ? patch.fontFamily : undefined;
+    const fontSize = typeof patch.fontSize === 'number' ? patch.fontSize : undefined;
+    if (calloutInput.current && (fontFamily !== undefined || fontSize !== undefined)
+      && calloutInput.current.applyTypography({ fontFamily, fontSize })) return;
     setStylePatch((prev) => ({ ...prev, ...patch }));
     onChangeStyle?.(patch);
     if ('fontFamily' in patch || 'fontSize' in patch) textareaRef.current?.focus();
   };
 
   const handleInsertSymbol = (symbol: string) => {
+    if (calloutInput.current) {
+      calloutInput.current.insertSymbol(symbol);
+      return;
+    }
     const el = textareaRef.current;
     if (!el) {
-      setText((prev) => prev + symbol);
+      setBody(({ text }) => ({ text: text + symbol }));
       return;
     }
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? el.value.length;
     const nextText = el.value.substring(0, start) + symbol + el.value.substring(end);
-    setText(nextText);
+    setBody({ text: nextText });
     setTimeout(() => {
       if (textareaRef.current) {
         textareaRef.current.focus();
@@ -115,9 +129,14 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   };
 
   const handleCommit = () => {
-    const cleanText = normalizeNewlines(text);
-    if (Object.keys(stylePatch).length > 0) {
-      onCommit(cleanText, stylePatch);
+    const richBody = calloutInput.current?.read();
+    const cleanText = normalizeFreeTextNewlines(richBody?.text ?? body.text);
+    const patch = { ...stylePatch };
+    if (richBody && JSON.stringify(richBody.runs) !== JSON.stringify(normalizeCalloutTextRuns(calloutRuns, normalizedInitial))) {
+      patch.calloutTextRuns = richBody.runs;
+    }
+    if (Object.keys(patch).length > 0) {
+      onCommit(cleanText, patch);
     } else {
       onCommit(cleanText);
     }
@@ -144,11 +163,36 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   };
 
   const effectiveRotation = isUnrotated ? 0 : rotation;
+  const editorStyle: React.CSSProperties = {
+    width: '100%',
+    height: measuredHeight,
+    boxSizing: 'border-box',
+    resize: 'none',
+    overflow: 'hidden',
+    scrollbarWidth: 'none',
+    border: 'none',
+    outline: '1.5px solid #2563eb',
+    outlineOffset: '0px',
+    padding: '2px 4px',
+    margin: 0,
+    lineHeight: 1.25,
+    fontSize: liveFontSize * scale,
+    fontFamily: liveFontFamily,
+    fontWeight: liveFontWeight,
+    fontStyle: liveFontStyle,
+    textAlign: liveTextAlign,
+    color: liveColor,
+    background: isTransparentBg ? 'rgba(255, 255, 255, 0.45)' : (liveBg ?? 'rgba(255, 255, 255, 0.95)'),
+    backdropFilter: isTransparentBg ? 'blur(4px)' : 'blur(2px)',
+    borderRadius: 2,
+  };
 
   return (
     <div
       ref={containerRef}
       onBlur={handleBlur}
+      onPointerDown={calloutRuns ? (e) => e.stopPropagation() : undefined}
+      onDoubleClick={calloutRuns ? (e) => e.stopPropagation() : undefined}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && e.target !== textareaRef.current) {
           e.preventDefault();
@@ -186,7 +230,7 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
           wordBreak: 'break-word',
         }}
       >
-        {text || ' '}
+        {body.runs?.length ? <CalloutTextSpans runs={body.runs} scale={scale} /> : (body.text || ' ')}
       </div>
 
       {/* Scoped scrollbar suppression for Windows Chromium chevrons */}
@@ -201,8 +245,10 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
       {/* Floating Formatting Mini-Toolbar */}
       {allowToolbar && (
         <FloatingFormatToolbar
-          fontSize={liveFontSize}
-          fontFamily={liveFontFamily}
+          fontSize={selectionTypography?.fontSize ?? liveFontSize}
+          fontFamily={selectionTypography?.fontFamily ?? liveFontFamily}
+          fontFamilyMixed={selectionTypography?.fontFamily === null}
+          fontSizeMixed={selectionTypography?.fontSize === null}
           typography={typography}
           fontWeight={liveFontWeight}
           fontStyle={liveFontStyle}
@@ -221,51 +267,33 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
         />
       )}
 
-      {/* Active Polished Textarea */}
-      <textarea
-        ref={textareaRef}
-        autoFocus
-        className="inline-text-editor-textarea"
-        value={text}
-        onChange={(e) => setText(normalizeNewlines(e.target.value))}
-        onCompositionStart={() => {
-          isComposingRef.current = true;
-        }}
-        onCompositionEnd={() => {
-          isComposingRef.current = false;
-        }}
-        onKeyDown={handleKeyDown}
-        style={{
-          width: '100%',
-          height: measuredHeight,
-          boxSizing: 'border-box',
-          resize: 'none',
-          overflow: 'hidden',
-          overflowX: 'hidden',
-          overflowY: 'hidden',
-          scrollbarWidth: 'none',
-          msOverflowStyle: 'none',
-          border: 'none',
-          outline: '1.5px solid #2563eb',
-          outlineOffset: '0px',
-          padding: '2px 4px',
-          margin: 0,
-          lineHeight: 1.25,
-          fontSize: liveFontSize * scale,
-          fontFamily: liveFontFamily,
-          fontWeight: liveFontWeight,
-          fontStyle: liveFontStyle,
-          textAlign: liveTextAlign,
-          color: liveColor,
-          background: isTransparentBg
-            ? 'rgba(255, 255, 255, 0.45)'
-            : (liveBg === 'transparent'
-                ? 'rgba(255, 255, 255, 0.45)'
-                : (liveBg ?? 'rgba(255, 255, 255, 0.95)')),
-          backdropFilter: (isTransparentBg || liveBg === 'transparent') ? 'blur(4px)' : 'blur(2px)',
-          borderRadius: 2,
-        }}
-      />
+      {calloutRuns ? (
+        <CalloutTextInput
+          ref={calloutInput}
+          initialText={normalizedInitial}
+          initialRuns={calloutRuns}
+          fontFamily={liveFontFamily}
+          fontSize={liveFontSize}
+          scale={scale}
+          style={editorStyle}
+          onChange={setBody}
+          onSelectionChange={setSelectionTypography}
+          onCommit={handleCommit}
+          onCancel={onCancel}
+        />
+      ) : (
+        <textarea
+          ref={textareaRef}
+          autoFocus
+          className="inline-text-editor-textarea"
+          value={body.text}
+          onChange={(e) => setBody({ text: normalizeFreeTextNewlines(e.target.value) })}
+          onCompositionStart={() => { isComposingRef.current = true; }}
+          onCompositionEnd={() => { isComposingRef.current = false; }}
+          onKeyDown={handleKeyDown}
+          style={editorStyle}
+        />
+      )}
     </div>
   );
 };

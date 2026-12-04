@@ -33,7 +33,7 @@ export function isNativeAnnotationLoadPending(
 }
 
 export type NativeEditableField =
-  | 'rect' | 'text' | 'anchor' | 'knee' | 'leaderStyle' | 'arrowHead'
+  | 'rect' | 'text' | 'calloutTextRuns' | 'anchor' | 'knee' | 'leaderStyle' | 'arrowHead'
   | 'rotation' | 'fontSize' | 'fontWeight' | 'fontStyle' | 'fontFamily'
   | 'textColor' | 'textAlign' | 'borderColor' | 'backgroundColor'
   | 'borderWidth' | 'borderStyle' | 'opacity';
@@ -67,7 +67,7 @@ export interface NativeDeletionAuthorization {
 }
 
 export const nativeEditableFields: readonly NativeEditableField[] = [
-  'rect', 'text', 'anchor', 'knee', 'leaderStyle', 'arrowHead',
+  'rect', 'text', 'calloutTextRuns', 'anchor', 'knee', 'leaderStyle', 'arrowHead',
   'rotation', 'fontSize', 'fontWeight', 'fontStyle', 'fontFamily',
   'textColor', 'textAlign', 'borderColor', 'backgroundColor',
   'borderWidth', 'borderStyle', 'opacity',

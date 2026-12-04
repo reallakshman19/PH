@@ -18,8 +18,9 @@ import type {
   ExistingTextRegionConstraint,
   ExistingTextRegionPreview,
   ExistingTextSpan,
-  ExistingTextStyleOverride,
+  ExistingTextSpanStyleOverride,
 } from '@/core/existing-text/types';
+import { FREE_TEXT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
@@ -82,7 +83,7 @@ export interface ExistingTextUiEvaluationInput {
   currentRevisionId: string;
   span: ExistingTextSpan;
   replacementText: string;
-  styleOverride?: ExistingTextStyleOverride;
+  styleOverride?: ExistingTextSpanStyleOverride;
   regionReflow?: ExistingTextRegionConstraint;
   signal?: AbortSignal;
 }
@@ -220,12 +221,13 @@ export async function evaluateExistingTextUiCapability(
     clearance.status
       === 'proved'
   ) {
-    const isSubsetSubstitution =
+    const family = input.styleOverride?.fontFamily;
+    const isSubsetSubstitution = !family &&
       clearance.nativeFit?.status === 'unmeasurable' &&
       clearance.nativeFit.reason === 'MISSING_SUBSET_GLYPHS';
     const isStyleOverridden = Boolean(input.styleOverride);
 
-    const substituteFontName = resolveBestMatchingStandard14Font(
+    const substituteFontName = family ? FREE_TEXT_FONTS[freeTextFace(family)].label : resolveBestMatchingStandard14Font(
       clearance.fontMetadata,
       provenance.fontResourceName,
     );
