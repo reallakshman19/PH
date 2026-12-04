@@ -1,3 +1,6 @@
+import { editRuns } from '../../../packages/table-pro/src/content.js';
+import { executeWriterStructure, writerCellOwner, type WriterKernelStructureCommand } from './table-pro/writerTableKernelBridge';
+import { normalizeWriterTableData } from './table-pro/writerTableStructureActions';
 import type {
   WriterElementV2,
   WriterTableCell,
@@ -32,17 +35,13 @@ export async function updateActiveTableCell(
   return commitTableMutation(
     table.id,
     (tableData) => {
-      const row = tableData.rows.find(
-        (item) => item.id === rowId,
-      );
-      const cell = row?.cells.find(
-        (item) => item.id === cellId,
-      );
-
-      if (!cell || cell.text === text) {
-        return false;
-      }
-
+      const rowIndex = tableData.rows.findIndex(row => row.id === rowId);
+      const columnIndex = tableData.rows[rowIndex]?.cells.findIndex(cell => cell.id === cellId) ?? -1;
+      const owner = writerCellOwner(tableData,rowIndex,columnIndex);
+      if (!owner) return false;
+      const cell = tableData.rows[owner.rowIndex].cells[owner.columnIndex];
+      if (cell.text === text) return false;
+      if (cell.runs) cell.runs = editRuns(cell.text,cell.runs,text);
       cell.text = text;
       return true;
     },
@@ -60,14 +59,7 @@ export async function addActiveTableRow(): Promise<WriterTableActionResult> {
   return commitTableMutation(
     table.id,
     (tableData) => {
-      tableData.rows.push({
-        id: createTableId('row'),
-        cells: tableData.columns.map(() => ({
-          id: createTableId('cell'),
-          text: '',
-        })),
-      });
-      return true;
+      return applyStructure(tableData,{type:'insertRow',index:tableData.rows.length});
     },
     'Added Writer table row.',
   );
@@ -87,8 +79,7 @@ export async function removeActiveTableRow(): Promise<WriterTableActionResult> {
         return false;
       }
 
-      tableData.rows.pop();
-      return true;
+      return applyStructure(tableData,{type:'deleteRow',index:tableData.rows.length-1});
     },
     'Removed Writer table row.',
   );
@@ -104,29 +95,7 @@ export async function addActiveTableColumn(): Promise<WriterTableActionResult> {
   return commitTableMutation(
     table.id,
     (tableData) => {
-      const nextIndex =
-        tableData.columns.length + 1;
-
-      tableData.columns.push({
-        id: createTableId('col'),
-        label: `Column ${nextIndex}`,
-        width: 1,
-      });
-
-      tableData.rows = tableData.rows.map(
-        (row) => ({
-          ...row,
-          cells: [
-            ...row.cells,
-            {
-              id: createTableId('cell'),
-              text: '',
-            },
-          ],
-        }),
-      );
-
-      return true;
+      return applyStructure(tableData,{type:'insertColumn',index:tableData.columns.length});
     },
     'Added Writer table column.',
   );
@@ -146,21 +115,7 @@ export async function removeActiveTableColumn(): Promise<WriterTableActionResult
         return false;
       }
 
-      tableData.columns.pop();
-      tableData.rows = tableData.rows.map(
-        (row) => ({
-          ...row,
-          cells: row.cells.slice(
-            0,
-            Math.max(
-              1,
-              row.cells.length - 1,
-            ),
-          ),
-        }),
-      );
-
-      return true;
+      return applyStructure(tableData,{type:'deleteColumn',index:tableData.columns.length-1});
     },
     'Removed Writer table column.',
   );
@@ -317,12 +272,11 @@ function cloneTableData(
   };
 }
 
-function createTableId(prefix: string): string {
-  if (globalThis.crypto?.randomUUID) {
-    return `${prefix}-${globalThis.crypto.randomUUID()}`;
-  }
-
-  return `${prefix}-${Date.now().toString(36)}-${Math.random()
-    .toString(36)
-    .slice(2)}`;
+function applyStructure(data: WriterTableData, command: WriterKernelStructureCommand): boolean {
+  const normalized = normalizeWriterTableData(data);
+  if (!normalized) return false;
+  const result = executeWriterStructure(normalized,command);
+  if (!result.changed) return false;
+  Object.assign(data,result.data);
+  return true;
 }

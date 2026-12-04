@@ -1,3 +1,5 @@
+import { exportRoundTripWriterPdf } from '../export/roundTripPdfExport';
+import { extractWriterProjectFromPdf } from '../export/roundTripPdfImport';
 import { describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { Document, Packer } from 'docx';
@@ -82,5 +84,15 @@ describe('Writer Table Pro rich cell content', () => {
     expect(result.flattenedElementCount).toBe(1);
     expect((await PDFDocument.load(result.bytes)).getPageCount()).toBe(1);
     expect(c.runs.map(r=>r.text).join('')).toBe(c.text);
+  });
+  it('reopens an actual editable PDF with the original rich cell runs',async()=>{
+    const e=fixture();
+    const pdf=await PDFDocument.create();pdf.addPage([400,600]);
+    const original=await pdf.save();
+    const result=await exportRoundTripWriterPdf({pdfBytes:original,documentFingerprint:'doc',elements:[e]});
+    const reopened=await extractWriterProjectFromPdf(result.bytes);
+    expect(reopened).not.toBeNull();
+    expect(reopened!.elements[0].tableData).toEqual(e.tableData);
+    expect(reopened!.originalPdfBytes).toEqual(original);
   });
 });
