@@ -1,0 +1,39 @@
+name: Chart benchmark regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/src/core/chart/**'
+      - 'frontend/src/components/ocr/chart/**'
+      - 'frontend/e2e/chart-*.spec.ts'
+      - 'frontend/e2e/fixtures/chart-benchmark/**'
+      - '.github/workflows/chart-benchmark.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: chart-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  chart-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - run: corepack enable && corepack prepare pnpm@10.23.0 --activate
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run src/core/chart --pool=forks --maxWorkers=1
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright test e2e/chart-to-table.spec.ts e2e/chart-flange-benchmark.spec.ts --reporter=line
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chart-browser-results
+          path: frontend/test-results/
+          if-no-files-found: ignore

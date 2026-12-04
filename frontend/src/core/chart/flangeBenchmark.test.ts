@@ -6,7 +6,7 @@ import { intersectCurve } from './vectorChart';
 // Bit-exact neutral-pixel mask derived from the supplied 438x272 source
 // (SHA256 4a665a8ff5b7c41e93b38f1adbb6ac0b23a491e5c859aabfd8f85b278c72f441).
 // Not a redrawn fixture. Predicate: max(R,G,B)<175 && max-min<40.
-import { flangeNeutralMask as mask,flangePlot } from '../../../e2e/fixtures/chart-benchmark/flangeNeutralMask';
+import { flangeNeutralMask as mask,flangePlot } from './fixtures/flangeNeutralMask';
 describe('CT-B09 source-derived neutral mask',()=>{
  it.each([438,657,876,1314,1800])('keeps five branches when source is rendered at %i px',width=>{
   const height=Math.round(272*width/438),bits=inflateSync(Buffer.from(mask,'base64')),data=new Uint8ClampedArray(width*height*4).fill(255);

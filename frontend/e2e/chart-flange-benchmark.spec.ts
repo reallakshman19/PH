@@ -1,0 +1,69 @@
+import { test,expect } from '@playwright/test';
+import { PDFDocument } from 'pdf-lib';
+import { readFile } from 'node:fs/promises';
+import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { flangeBenchmarkPng } from './fixtures/chart-benchmark/flangeBenchmarkPng';
+
+test.use({viewport:{width:1440,height:1000}});
+test('CT-B09 PDF crop, five engineering curves, physical units and wide CSV',async({page})=>{
+ test.setTimeout(180_000);
+ const pdf=await PDFDocument.create(),w=438/.84,h=272/.84;
+ const p=pdf.addPage([w,h]),png=await pdf.embedPng(await flangeBenchmarkPng());
+ expect(png.width).toBe(438);expect(png.height).toBe(272);
+ p.drawImage(png,{x:w*.08,y:h*.08,width:438,height:272});
+ await stubNativeFilePickers(page);await page.goto('./');
+ const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
+ await picker.setFiles({name:'CT-B09-flange.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())});
+ await expect(page.locator('[data-page="1"] canvas')).toBeVisible({timeout:20000});
+ await page.getByRole('button',{name:'OCR',exact:true}).click();
+ await page.getByRole('tab',{name:'Annotate'}).click();
+ await page.getByRole('button',{name:'More',exact:true}).click();
+ await page.getByRole('menuitem',{name:/OCR Area/}).click();
+ const capture=page.getByTestId('writer-overlay-capture').first();
+ await expect(capture).toBeVisible();const box=await capture.boundingBox();if(!box)throw Error('No capture box');
+ await page.mouse.move(box.x+box.width*.08,box.y+box.height*.08);await page.mouse.down();
+ await page.mouse.move(box.x+box.width*.92,box.y+box.height*.92,{steps:8});await page.mouse.up();
+ await page.getByTestId('ocr-document-region-mode-picker').getByRole('button',{name:'text',exact:true}).click();
+ await page.getByTestId('ocr-region-select').first().click();
+ await page.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
+ const panel=page.getByTestId('chart-to-table-workspace').filter({visible:true}).first();
+ await expect(panel.getByAltText('Original chart crop')).toBeVisible({timeout:30000});
+ const svg=panel.locator('svg[aria-label="Chart point selection"]');
+ for(const [button,x,y,label,value] of [['Pick X1',64.8,223.5,'X anchor 1 value','0'],['Pick X2',406,221.7,'X anchor 2 value','100'],['Pick Y1',64.8,223.5,'Y anchor 1 value','0'],['Pick Y2',64.8,63.5,'Y anchor 2 value','10']] as const){
+  await panel.getByRole('button',{name:button,exact:true}).click();
+  await svg.scrollIntoViewIfNeeded();const b=await svg.boundingBox();if(!b)throw Error('No chart crop');
+  await svg.click({position:{x:x/438*b.width,y:y/272*b.height}});
+  await panel.getByLabel(label,{exact:true}).fill(value);
+ }
+ const factors=panel.getByLabel('Axis multiplier',{exact:true});
+ await expect(factors).toHaveCount(2);await factors.nth(0).selectOption('1000');await factors.nth(1).selectOption('1000');
+ await panel.getByRole('button',{name:'Recover straight lines',exact:true}).click();
+ await expect(panel.getByRole('status').filter({hasText:'5 estimated straight-line candidates'})).toBeVisible({timeout:60000});
+ await panel.getByText('Batch curve selection (0)',{exact:true}).click();
+ await panel.getByRole('button',{name:'Select all nonduplicate curves',exact:true}).click();
+ await expect(panel.getByText('Batch curve selection (5)',{exact:true})).toBeVisible();
+ await panel.getByLabel('Start',{exact:true}).fill('0');
+ await panel.getByLabel('End',{exact:true}).fill('70000');
+ await panel.getByLabel('Step',{exact:true}).fill('5000');
+ await panel.getByRole('button',{name:'Sample selected curves',exact:true}).click();
+ const [download]=await Promise.all([page.waitForEvent('download'),panel.getByRole('button',{name:'Wide batch CSV',exact:true}).click()]);
+ const file=await download.path();if(!file)throw Error('Missing CSV');
+ const lines=(await readFile(file,'utf8')).trimEnd().split(/\r?\n/);
+ expect(lines[0].split(',')).toHaveLength(6);
+ const rows=lines.slice(1).map(line=>line.split(',').map(v=>v===''?null:Number(v)));
+ expect(rows).toHaveLength(15);
+ expect(rows.at(-1)).toEqual([70000,null,null,null,null,null]);
+ const ref=[{start:15000,y:[9250,8200,7150,6150,5100,4050,3000,2000,950]},
+  {start:5000,y:[9700,8650,7600,6550,5550,4500,3450,2450,1400,350]},
+  {start:0,y:[9050,8000,6950,5950,4900,3850,2850,1800,750]},
+  {start:0,y:[7350,6350,5300,4300,3250,2250,1200,200]},
+  {start:0,y:[5700,4700,3650,2600,1600,550]}];
+ const errors:number[]=[];
+ ref.forEach((r,i)=>r.y.forEach((expected,j)=>{const row=rows.find(v=>v[0]===r.start+j*5000);expect(row?.[i+1]).not.toBeNull();expect(row?.[i+1]).toBeDefined();errors.push(Math.abs(row![i+1]!-expected));}));
+ expect(errors).toHaveLength(42);
+ console.log('CT-B09 browser MAE psi',errors.reduce((a,b)=>a+b,0)/errors.length,'max psi',Math.max(...errors));
+ expect(Math.max(...errors)).toBeLessThan(200);
+ await page.getByRole('button',{name:'Close Chart to Table',exact:true}).filter({visible:true}).first().click();
+ await page.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
+ await expect(panel.getByRole('button',{name:'Wide batch CSV',exact:true})).toBeVisible();
+});
