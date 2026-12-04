@@ -100,11 +100,22 @@ export interface CadPathClip {
   rule: 'nonzero' | 'evenodd';
 }
 
+/** Authoritative ellipse parameters; positive sweep follows page-space clockwise angles. */
+export interface CadAnalyticEllipse {
+  center: Point2D;
+  rx: number;
+  ry: number;
+  rotation: number;
+  start: number;
+  sweep: number;
+}
+
 export interface CadHarvestedPath {
   id: string;
   subpaths: CadPathSubpath[];
   paintingOp: CadPathPaintingOp;
   clips?: readonly CadPathClip[];
+  analytic?: CadAnalyticEllipse;
   lineCap?: 'butt' | 'round' | 'square';
   lineJoin?: 'miter' | 'round' | 'bevel';
   miterLimit?: number;
