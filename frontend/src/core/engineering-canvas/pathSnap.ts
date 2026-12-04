@@ -1,10 +1,11 @@
 import type { Point2D } from '../cad-geometry/types';
 import type { NativePathEntity } from './pathScene';
+import { ellipsePoint, ellipseTangents, TAU } from './analyticEllipse';
 import { cubicPoint } from './pathBounds';
 
 export interface PathSnap {
   point:Point2D;
-  kind:'endpoint'|'midpoint'|'intersection'|'perpendicular';
+  kind:'endpoint'|'midpoint'|'intersection'|'perpendicular'|'center'|'tangent';
   entityId:string;
   distance:number;
 }
@@ -31,7 +32,7 @@ export function perpendicularFoot(a:Point2D,b:Point2D,origin:Point2D):Point2D|un
   return {x:a.x+t*u.x,y:a.y+t*u.y};
 }
 
-const priority:Record<PathSnap['kind'],number>={endpoint:0,intersection:1,midpoint:2,perpendicular:3};
+const priority:Record<PathSnap['kind'],number>={endpoint:0,intersection:1,center:2,tangent:3,midpoint:4,perpendicular:5};
 
 /** Native endpoints, parametric cubic midpoints and exact straight-segment constraints. */
 export function snapPathPoint(
@@ -63,6 +64,17 @@ export function snapPathPoint(
         Math.min(p.y,q.y)<=target.y+tolerance&&Math.max(p.y,q.y)>=target.y-tolerance)
         segments.push({a:p,b:q,entity});
     };
+    if(renderShape.analytic){
+      const e=renderShape.analytic;
+      emit(e.center,'center');
+      if(Math.abs(e.sweep)<TAU-1e-12){
+        emit(ellipsePoint(e,e.start),'endpoint');
+        emit(ellipsePoint(e,e.start+e.sweep),'endpoint');
+      }
+      emit(ellipsePoint(e,e.start+e.sweep/2),'midpoint');
+      if(origin)for(const p of ellipseTangents(e,{x:origin.x-dx,y:origin.y-dy}))emit(p,'tangent');
+      continue;
+    }
     for(const sub of renderShape.subpaths){
       let current:Point2D|undefined,start:Point2D|undefined;
       for(const op of sub.operations){
