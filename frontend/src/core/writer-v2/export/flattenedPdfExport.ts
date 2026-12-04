@@ -1,7 +1,8 @@
+import { fitFrameTracks } from '../../../../packages/table-pro/src/fixed-frame.js';
 import { layoutWriterCellText, resolvedWriterRuns } from '../table-pro/writerTableRichText';
 import type { TextRun } from '../../../../packages/table-pro/src/content.js';
 import { buildWriterTableVisualModel } from '../table-pro/writerTableVisualStyles';
-import { allocateApprovedWriterTableFrames, allocateWriterTableFrames, getWriterTableFlowGroups } from './writerTableFlowAllocator';
+import { allocateRecoveringTableRegion, getWriterTableFlowGroups } from './writerTableFlowAllocator';
 import { allocateApprovedWriterFlowFrames, allocateWriterFlowFrames, type FlowFrame, type FlowMeasuredBlock } from './writerFlowAllocator';
 import { flowDisplayMatrix, readPdfFlowPageBasis, sameFlowBasis, transformFlowRect, type PdfFlowPageBasis } from './pdfFlowPageBasis';
 import { WRITER_HEADER_RULE_Y, normalizeWriterRunningHeader } from '../writerRunningHeader';
@@ -182,7 +183,7 @@ export async function flattenWriterElementsIntoDocument(
   }
 
   return {
-    pageCount: pages.length,
+    pageCount: doc.getPageCount(),
     flattenedElementCount: elements.length,
     embeddedAssetCount: embeddedAssetIds.size,
   };
@@ -636,7 +637,7 @@ export interface BlankWriterFlowFragment {
   pageIndex: number;
   rect: PdfRect;
   parts: Array<{ block: PdfBlock; slice: FlowBlockSlice }>;
-  table?: { start: number; end: number; data: MeasuredFlowTable };
+  table?: { start: number; end: number; data: MeasuredFlowTable; fitted?: boolean };
 }
 
 export interface BlankWriterFlowPlan {
@@ -679,19 +680,23 @@ export async function planBlankWriterFlow(meta: WriterDocumentMetaV2, elements: 
     throw new Error('The Auto-flow box is outside the printable page. Adjust its position or page setup.');
   }
   if (story.type === 'tableBox') {
-    const data = await measureFlowTable(story);
-    const firstHeight = Math.max(0, rect.y + rect.height - Math.max(rect.y, setup.marginBottom));
-    const frames = allocateWriterTableFrames(data.groups, data.heights, data.headerHeight, firstHeight, continuation.height);
-    if (frames.length > 1 && continuation.x + continuation.width > setup.width - setup.marginRight + .025) {
-      throw new Error('The Auto-flow table is wider than the continuation page margins. Narrow the table or adjust the margins.');
+    const width = Math.min(rect.width, setup.width - setup.marginLeft - setup.marginRight);
+    if (!(width > 0)) throw new Error('Continuation page has no printable width.');
+    const firstData = await measureFlowTable(story, rect.width);
+    const continuationData = width === rect.width ? firstData : await measureFlowTable(story, width);
+    const fragments: BlankWriterFlowFragment[] = [];
+    let cursor = 0;
+    for (let i=0; cursor < firstData.groups.length; i++) {
+      const slot = i ? {...continuation,width} : rect;
+      const data = i ? continuationData : firstData;
+      const firstHeight = Math.max(0, rect.y + rect.height - Math.max(rect.y, setup.marginBottom));
+      const frame = allocateRecoveringTableRegion(data.groups,data.heights,data.headerHeight,i?slot.height:firstHeight,cursor,i>0);
+      fragments.push({pageIndex:story.pageIndex+i,rect:{...slot,height:frame.height||slot.height,
+        y:frame.height?slot.y+slot.height-frame.height:slot.y},parts:[],
+        table:frame.end>frame.start?{start:frame.start,end:frame.end,data:fitMeasuredFlowFrame(data,frame.scale),fitted:frame.scale<1}:undefined});
+      cursor=frame.next;
     }
-    const fragments = frames.map((frame, i) => {
-      const slot = i ? continuation : rect;
-      return { pageIndex: story.pageIndex + i, rect: { ...slot, height: frame.height || slot.height,
-        y: frame.height ? slot.y + slot.height - frame.height : slot.y }, parts: [],
-        table: frame.end > frame.start ? { start: frame.start, end: frame.end, data } : undefined };
-    });
-    return { story, fragments, pageCount: meta.pageCount + frames.length - 1 };
+    return {story,fragments,pageCount:meta.pageCount+fragments.length-1};
   }
   const data = await measureFlowStory(story, rect.width, padding, fontSize);
   const frames = allocateWriterFlowFrames(data.map(unit => unit.measure), rect.height - 2 * padding, continuation.height - 2 * padding);
@@ -762,7 +767,9 @@ export interface ExistingPdfWriterFlowPlan {
   story: WriterElementV2;
   remainingLines: number;
   unplacedRows?: { first: number; last: number } | null;
-  fragments: Array<BlankWriterFlowFragment & { approved: PdfRect; basis: PdfFlowPageBasis }>;
+  fragments: Array<BlankWriterFlowFragment & { approved: PdfRect; basis: PdfFlowPageBasis; appended?: boolean }>;
+  warnings?: string[];
+  continuationPageCount?: number;
 }
 
 export function pdfFlowOverflowMessage(remainingLines: number): string {
@@ -793,42 +800,64 @@ export async function planExistingPdfWriterFlow(doc: PDFDocumentT, elements: rea
   const pages = doc.getPages();
   const targets = [{ pageIndex: story.pageIndex, rect: story.rect, basis: story.pdfFlowBasis }, ...slots];
   const validated: Array<{ pageIndex: number; rect: PdfRect; basis: PdfFlowPageBasis }> = [];
+  const warnings: string[] = [];
+  const skipTableRegion = (message: string) => { if (!isTable) throw new Error(message); warnings.push(message + ' Table content will continue in available space or on new pages.'); };
   let previousPage = -1;
   for (const target of targets) {
     if (!target || !Number.isInteger(target.pageIndex) || target.pageIndex < 0 || target.pageIndex >= pages.length) {
-      throw new Error('An approved continuation page was removed. Remove its box and approve a new one.');
+      skipTableRegion('A continuation page is unavailable.'); continue;
     }
-    if (target.pageIndex <= previousPage) throw new Error('Place one continuation box per later PDF page. Remove or replace boxes after reordering pages.');
+    if (target.pageIndex <= previousPage) { skipTableRegion('Continuation boxes are no longer in page order.'); continue; }
     previousPage = target.pageIndex;
     const basis = await readPdfFlowPageBasis(pages[target.pageIndex]);
     if (!target.basis || !sameFlowBasis(basis, target.basis)) {
-      throw new Error(`Page ${target.pageIndex + 1} geometry changed. Reapprove the source or continuation box before exporting.`);
+      skipTableRegion(`Page ${target.pageIndex + 1} geometry changed.`); continue;
     }
     const rect = target.rect;
     if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)
       || rect.x < 0 || rect.y < 0 || rect.x + rect.width > basis.width + .025 || rect.y + rect.height > basis.height + .025
       || rect.width <= 2 * padding || rect.height <= 2 * padding) {
-      throw new Error(`The Auto-flow box on page ${target.pageIndex + 1} is outside the page or too small.`);
+      skipTableRegion(`The Auto-flow box on page ${target.pageIndex + 1} is outside the page or too small.`); continue;
     }
     if (elements.some(element => element.id !== story.id && !element.hidden && element.pageIndex === target.pageIndex
-      && intersectsFlowRect(element.rect, rect))) throw new Error(`The Auto-flow box on page ${target.pageIndex + 1} overlaps another Writer element. Move or replace the box.`);
+      && intersectsFlowRect(element.rect, rect))) { skipTableRegion(`The Auto-flow box on page ${target.pageIndex + 1} overlaps another Writer element.`); continue; }
     validated.push({ ...target, basis });
   }
-  // Keep a common text width across the linked boxes so tab stops and line
-  // breaks stay consistent. Each page still has its own independent height.
-  const width = Math.min(...validated.map(target => target.rect.width));
   if (isTable) {
-    const data = await measureFlowTable(story, width, archivalFontMode);
-    const { frames, unplacedRows } = allocateApprovedWriterTableFrames(data.groups, data.heights, data.headerHeight, validated.map(target => target.rect.height));
-    const fragments = frames.map((frame, index) => {
-      const { pageIndex, basis, rect: approved } = validated[index];
-      return { pageIndex, basis, approved,
-        rect: { ...approved, width, y: approved.y + approved.height - frame.height, height: frame.height },
-        parts: [], table: frame.height ? { start: frame.start, end: frame.end, data } : undefined,
-      };
-    });
-    return { story, remainingLines: 0, unplacedRows, fragments };
+    const cache = new Map<number, Promise<MeasuredFlowTable>>();
+    const measured = (width:number) => {
+      let result=cache.get(width);
+      if(!result){result=measureFlowTable(story,width,archivalFontMode);cache.set(width,result);}
+      return result;
+    };
+    const fragments: ExistingPdfWriterFlowPlan['fragments'] = [];
+    let cursor=0;
+    let continuationPageCount=0;
+    const appendBasis = await readPdfFlowPageBasis(pages[story.pageIndex] ?? pages[0]);
+    // A fresh page uses the source's displayed physical dimensions and no
+    // rotation/UserUnit. Existing source content and page indices stay intact.
+    const basis: PdfFlowPageBasis={x:0,y:0,width:appendBasis.width,height:appendBasis.height,rotation:0,userUnit:1};
+    const mx=Math.min(36,basis.width*.08), my=Math.min(36,basis.height*.08);
+    const freshRect={x:mx,y:my,width:Math.min(story.rect.width,basis.width-2*mx),height:basis.height-2*my};
+    if (!(freshRect.width>0 && freshRect.height>0)) throw new Error('No printable continuation page area.');
+    for (let i=0;;i++) {
+      const existing=validated[i];
+      const appended=!existing;
+      const target=existing ?? {pageIndex:pages.length+continuationPageCount,rect:freshRect,basis};
+      const data=await measured(target.rect.width);
+      if(cursor>=data.groups.length)break;
+      const frame=allocateRecoveringTableRegion(data.groups,data.heights,data.headerHeight,target.rect.height,cursor,appended);
+      if(appended)continuationPageCount++;
+      if(frame.scale<1)warnings.push(`Rows ${frame.start+1}–${frame.end} fitted on a continuation page. Original cell text and font settings retained.`);
+      fragments.push({pageIndex:target.pageIndex,basis:target.basis,approved:target.rect,appended,
+        rect:{...target.rect,y:target.rect.y+target.rect.height-frame.height,height:frame.height},
+        parts:[],table:frame.height?{start:frame.start,end:frame.end,data:fitMeasuredFlowFrame(data,frame.scale),fitted:frame.scale<1}:undefined});
+      cursor=frame.next;
+    }
+    return {story,remainingLines:0,unplacedRows:null,fragments,warnings,continuationPageCount};
   }
+  // Text and notes retain their existing finite-region policy.
+  const width = Math.min(...validated.map(target => target.rect.width));
   const data = await measureFlowStory(story, width, padding, fontSize, archivalFontMode);
   const { frames, remainingLines } = allocateApprovedWriterFlowFrames(data.map(unit => unit.measure), validated.map(target => target.rect.height - 2 * padding));
   const fragments = frames.map((frame, index) => {
@@ -851,6 +880,13 @@ export async function drawExistingPdfWriterFlow(doc: PDFDocumentT, plan: Existin
   const { story } = plan;
   const padding = story.style.padding ?? 8;
   const fontSize = story.style.fontSize ?? DEFAULT_FONT_SIZE;
+  if (!preview) {
+    for (const frame of plan.fragments) {
+      if (!frame.appended) continue;
+      if(frame.pageIndex!==doc.getPageCount())throw new Error('Continuation page order changed.');
+      doc.addPage([frame.basis.width,frame.basis.height]);
+    }
+  }
   const pages = doc.getPages();
   const main = createFlowDrawContext(doc, preview ? pages[0] : pages[story.pageIndex], story, lib);
   main.archivalFontMode = archivalFontMode;
@@ -1489,7 +1525,7 @@ async function measureFlowTable(story: WriterElementV2, width = story.rect.width
   const fallbackFontSize = story.style.fontSize ?? 9;
   let chars = 0;
   async function measureCell(column: number, rowSpan: number, colSpan: number, text: string, style: WriterTableCellStyle,
-    location: string, runs?: TextRun[]): Promise<MeasuredFlowCell> {
+    _location: string, runs?: TextRun[]): Promise<MeasuredFlowCell> {
     chars += text.length;
     if (chars > 240000) throw new Error('This Auto-flow table has too much text. Divide it into smaller tables.');
     const width = sumFlattenedTableSpan(widths, column, colSpan);
@@ -1500,7 +1536,10 @@ async function measureFlowTable(story: WriterElementV2, width = story.rect.width
     const { padding, fontSize, lines, font } = await measureStyledTableCell(context, { text, style, fallbackPadding, fallbackFontSize }, width);
     if (![padding, fontSize].every(Number.isFinite) || width <= padding * 2 ||
       lines.some(line => measureText(font, line, fontSize) > width - padding * 2 + .025)) {
-      throw new Error(`${location} contains text that cannot fit between the column edges. Widen the column, reduce padding, or add a line break.`);
+      // Use the same glyph-aware narrow-cell layout as the fixed overlay.
+      const recoveredRuns: TextRun[] = [{text}];
+      const {layout}=await measureRichTableCell(context,{text,runs:recoveredRuns,style,fallbackPadding,fallbackFontSize},width);
+      return {column,rowSpan,colSpan,text,style,runs:recoveredRuns,lines:[],neededHeight:layout.heightPt+.5};
     }
     return { column, rowSpan, colSpan, text, style, lines, neededHeight: lines.length * fontSize * 1.25 + padding * 2 + .5 };
   }
@@ -1535,8 +1574,12 @@ async function measureFlowTable(story: WriterElementV2, width = story.rect.width
   return { groups, widths, heights, rows, header, headerHeight: header.length ? Math.max(...header.map(c => c.neededHeight), 18) : 0 };
 }
 
+function fitMeasuredFlowFrame(data: MeasuredFlowTable, scale: number): MeasuredFlowTable {
+  return scale >= 1 ? data : {...data, heights:data.heights.map(h=>h*scale),headerHeight:data.headerHeight*scale};
+}
+
 async function drawFlowTableFrame(context: DrawContext, story: WriterElementV2, rect: PdfRect,
-  { start, end, data }: NonNullable<BlankWriterFlowFragment['table']>) {
+  { start, end, data, fitted }: NonNullable<BlankWriterFlowFragment['table']>) {
   drawBoxBackground(context.page, story, rect);
   const columnX = buildFlattenedTableColumnPositions({ startX: rect.x, columnWidths: data.widths });
   const bodyTop = rect.y + rect.height - data.headerHeight;
@@ -1545,7 +1588,7 @@ async function drawFlowTableFrame(context: DrawContext, story: WriterElementV2, 
     await drawStyledTableCell(context, { rect: { x: columnX[cell.column], y, height,
       width: sumFlattenedTableSpan(data.widths, cell.column, cell.colSpan) },
       text: cell.text, style: cell.style, fallbackPadding: story.style.padding ?? 4,
-      fallbackFontSize: story.style.fontSize ?? 9, runs: cell.runs, plannedLines: cell.lines });
+      fallbackFontSize: story.style.fontSize ?? 9, runs: cell.runs, fitFrame:fitted, plannedLines: cell.lines });
   }
   for (const cell of data.header) await draw(cell, bodyTop, data.headerHeight);
   for (let row = start; row < end; row++) {
@@ -2047,23 +2090,7 @@ function normalizeWriterTableColumnWidths(input: {
   totalWidth: number;
   minColumnWidth: number;
 }): number[] {
-  const fallbackWidth = input.totalWidth / Math.max(1, input.columns.length);
-
-  const rawWidths = input.columns.map((column) =>
-    Math.max(input.minColumnWidth, column.width ?? fallbackWidth),
-  );
-
-  const rawTotal = rawWidths.reduce((sum, width) => sum + width, 0);
-
-  if (rawTotal <= 0) {
-    return input.columns.map(() => fallbackWidth);
-  }
-
-  const scale = input.totalWidth / rawTotal;
-
-  return rawWidths.map((width) =>
-    Math.max(input.minColumnWidth, width * scale),
-  );
+  return fitFrameTracks(input.columns.map(column=>column.width),input.totalWidth,input.minColumnWidth);
 }
 
 function isValidWriterTableData(

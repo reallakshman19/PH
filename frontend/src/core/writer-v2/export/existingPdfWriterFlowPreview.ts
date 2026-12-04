@@ -29,7 +29,7 @@ async function buildPreview(bytes: Uint8Array, elements: WriterElementV2[], grap
   const doc = await PDFDocument.create();
   for (const { basis } of plan.fragments) doc.addPage([basis.width, basis.height]);
   await drawExistingPdfWriterFlow(doc, plan, true);
-  return { story: plan.story, remainingLines: plan.remainingLines, unplacedRows: plan.unplacedRows, bytes: await doc.save(),
+  return { story: plan.story, remainingLines: plan.remainingLines, unplacedRows: plan.unplacedRows, warnings:plan.warnings, continuationPageCount:plan.continuationPageCount, bytes: await doc.save(),
     fragments: plan.fragments.map(({ pageIndex, approved, parts, table }, index) => ({
       pageIndex, rect: approved, previewPageIndex: index, painted: Boolean(parts.length || table),
     })),

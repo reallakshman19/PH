@@ -167,8 +167,9 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
           Draw a larger box or approve another on a later page.
         </div>}
         {preview && !preview.unplacedRows && preview.remainingLines === 0 && <div role="status">
-          {isTable ? 'All rows fit.' : 'All text fits.'} {fragment?.painted ? 'Review the preview on this page.' : 'No flow content on this page.'}
+          {isTable ? (preview.continuationPageCount ? `All rows included; ${preview.continuationPageCount} continuation page(s) will be appended on export.` : 'All rows fit.') : 'All text fits.'} {fragment?.painted ? 'Review the preview on this page.' : 'No flow content on this page.'}
         </div>}
+        {preview?.warnings?.map((warning,index)=><div key={index} role="status">{warning}</div>)}
         {!drawing && proposed && <div>Approval allows PDF Hub to paint in the marked area. Choose clear space so nothing underneath is covered.</div>}
       </>}
       {busy && <div role="status">Updating Auto-flow…</div>}
