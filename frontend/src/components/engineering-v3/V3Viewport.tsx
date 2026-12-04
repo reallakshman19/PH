@@ -1,4 +1,7 @@
 import {useLayoutEffect,useMemo,useRef,useState,type PointerEvent} from 'react';
+import type {CadPathEdit} from '@/core/cad-geometry/cadProjectCodec';
+import {materializeNativePath} from '@/core/engineering-canvas/nativePaths';
+import {transformNativePath} from '@/core/engineering-canvas/pathTransforms';
 import type {Route} from '@/core/engineering-v3/contracts';
 import type {SceneRect} from '@/core/cad-geometry/sourceScene';
 import type {CadHarvestedPath,Point2D} from '@/core/cad-geometry/types';
@@ -10,13 +13,15 @@ import {pointAt} from '@/core/engineering-v3/geometry';
 import {NativePathScene} from '@/core/engineering-canvas/pathScene';
 import {WeightedCache} from '@/core/engineering-canvas/weightedCache';
 const noPlacements=new Map<string,import('@/core/engineering-canvas/pathScene').PathPlacement>();
-export default function V3Viewport({routes,remainingPaths,remainingPathIds,region,reference,pageWidth,pageHeight,selected,onSelect,onMove,onDraw}:{routes:readonly Route[];remainingPaths:readonly CadHarvestedPath[];remainingPathIds:readonly string[];region:SceneRect;reference:ImageData;pageWidth:number;pageHeight:number;selected:readonly string[];onSelect:(id:string,add:boolean)=>void;onMove:(delta:Point2D)=>void;onDraw:(a:Point2D,b:Point2D)=>void}){
+export default function V3Viewport({routes,nativeEdits,remainingPaths,remainingPathIds,region,reference,pageWidth,pageHeight,selected,onSelect,onMove,onDraw}:{routes:readonly Route[];nativeEdits:readonly CadPathEdit[];remainingPaths:readonly CadHarvestedPath[];remainingPathIds:readonly string[];region:SceneRect;reference:ImageData;pageWidth:number;pageHeight:number;selected:readonly string[];onSelect:(id:string,add:boolean)=>void;onMove:(delta:Point2D)=>void;onDraw:(a:Point2D,b:Point2D)=>void}){
   const host=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null);
   const source=useMemo(()=>{const c=document.createElement('canvas');c.width=reference.width;c.height=reference.height;c.getContext('2d')?.putImageData(reference,0,0);return c;},[reference]);
   const {paths,index}=useMemo(()=>{const paths=routes.map(routeToNativePath);return {paths,index:new NativePathScene(paths)};},[routes]);
+  const authored=useMemo(()=>nativeEdits.flatMap(e=>{if(!e.native||e.hidden||e.native.content)return [];try{let p=materializeNativePath(e.pathId,e.native);if(e.transform)p=transformNativePath(p,e.transform);if(e.x||e.y)p=transformNativePath(p,[1,0,0,1,e.x,e.y]);return [p];}catch{return [];}}),[nativeEdits]);
+  const authoredIndex=useMemo(()=>new NativePathScene(authored),[authored]);
   const originals=useMemo(()=>{const ids=new Set(remainingPathIds);return remainingPaths.filter(p=>ids.has(p.id)&&!p.content&&p.paintingOp!=='clip-only').flatMap(p=>{const bounds=pathGeometryBounds(p);return bounds?[{...p,bounds:expandBounds(bounds,Math.max(.5,p.strokeWidth))}]:[];});},[remainingPaths,remainingPathIds]);
   const originalIndex=useMemo(()=>new NativePathScene(originals),[originals]);
-  const extent=useMemo(()=>extentForPaths(region,paths),[region,paths]);
+  const extent=useMemo(()=>extentForPaths(region,[...paths,...authored]),[region,paths,authored]);
   const cache=useMemo(()=>new WeightedCache<ReturnType<typeof routeToNativePath>,Path2D>(10000,200000),[]);
   const [showRemaining,setShowRemaining]=useState(true);
   const [size,setSize]=useState({w:640,h:460}),[zoom,setZoom]=useState(1),[pan,setPan]=useState({x:0,y:0}),[display,setDisplay]=useState<'overlay'|'source'|'paths'>('overlay'),[tool,setTool]=useState<'select'|'move'|'pan'|'line'>('select');
@@ -40,6 +45,7 @@ export default function V3Viewport({routes,remainingPaths,remainingPathIds,regio
           ctx.globalAlpha=.65;ctx.strokeStyle=p.strokeColor??'#64748b';ctx.fillStyle=p.fillColor??'#94a3b8';ctx.lineWidth=Math.max(.5/scale,p.strokeWidth);ctx.setLineDash(p.dashArray??[]);
           const native=getPath(p);if(p.paintingOp.includes('fill'))ctx.fill(native,p.paintingOp.includes('even-odd')?'evenodd':'nonzero');if(p.paintingOp.includes('stroke'))ctx.stroke(native);ctx.restore();
         }ctx.restore();}
+      for(const e of authoredIndex.query(visible,noPlacements)){const p=e.shape;ctx.save();ctx.strokeStyle=p.strokeColor??'#475569';ctx.fillStyle=p.fillColor??'#94a3b8';ctx.lineWidth=Math.max(.5/scale,p.strokeWidth);ctx.setLineDash(p.dashArray??[]);const path=getPath(p);if(p.paintingOp.includes('fill'))ctx.fill(path,p.paintingOp.includes('even-odd')?'evenodd':'nonzero');if(p.paintingOp.includes('stroke'))ctx.stroke(path);ctx.restore();}
       for(const e of index.query(visible,noPlacements)){ctx.strokeStyle=chosen.has(e.shape.id)?'#dc2626':'#0369a1';ctx.lineWidth=(chosen.has(e.shape.id)?3:1.5)/scale;ctx.stroke(getPath(e.shape));}
     }
     if(draft&&display!=='source'){ctx.fillStyle='#dc2626';ctx.beginPath();ctx.arc(draft.x,draft.y,4/scale,0,Math.PI*2);ctx.fill();}
@@ -47,7 +53,7 @@ export default function V3Viewport({routes,remainingPaths,remainingPathIds,regio
   function snapAt(target:Point2D,exclude:ReadonlySet<string>=new Set(),start?:Point2D){
     if(!snap)return target;
     const tol=8/scale,box={x:target.x-tol,y:target.y-tol,width:2*tol,height:2*tol};
-    return snapPathPoint(target,tol,index.query(box,noPlacements).filter(e=>!exclude.has(e.shape.id)),undefined,start)?.point??target;
+    return snapPathPoint(target,tol,[...index.query(box,noPlacements),...authoredIndex.query(box,noPlacements)].filter(e=>!exclude.has(e.shape.id)),undefined,start)?.point??target;
   }
   function down(e:PointerEvent<HTMLCanvasElement>){if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,pan};}
   function move(e:PointerEvent<HTMLCanvasElement>){if(drag.current&&tool==='pan')setPan({x:drag.current.pan.x+e.clientX-drag.current.x,y:drag.current.pan.y+e.clientY-drag.current.y});}

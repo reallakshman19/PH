@@ -46,9 +46,9 @@ async function nativeContentForPage(page:PDFPageProxy,scene:SourceScene,owner:Do
   }catch(e){if(signal.aborted)throw e;return [];}
 }
 
-async function withCadPathEdits(preview: SourceScenePreview, wholePage=false): Promise<SourceScenePreview> {
+async function withCadPathEdits(preview: SourceScenePreview, wholePage=false, entries?:readonly import('@/core/cad-geometry/cadProjectCodec').CadPathEdit[]): Promise<SourceScenePreview> {
   const {owner,scene}=preview;
-  const pending = editsForCadPreview(owner).filter(edit => edit.pageNumber === scene.pageNumber);
+  const pending = (entries??editsForCadPreview(owner)).filter(edit => edit.pageNumber === scene.pageNumber);
   const paths = pending.length ? new Map(scene.paths.map(path => [path.id, path])) : new Map();
   const verifiedPathHashes = new Map<string, string>();
   let withheldEdits = 0;
@@ -146,10 +146,10 @@ export async function readGuidedSourceCadPreview(
  * project edits, without opening a different global workspace or changing the PDF page. */
 export async function readEngineeringNativeCadPreview(
   page:PDFPageProxy,owner:DocumentMutationOwner,region:import('@/core/engineering-workspace/sourceRegions').SourceRegion,
-  reference:ImageData,signal:AbortSignal,
+  reference:ImageData,signal:AbortSignal,entries?:readonly import('@/core/cad-geometry/cadProjectCodec').CadPathEdit[],
 ):Promise<SourceScenePreview|null>{
   const preview=await readGuidedSourceCadPreview(page,owner,region.rect,reference,signal);
   if(!preview||signal.aborted||!isDocumentMutationOwnerCurrent(owner))return null;
-  const editable=await withCadPathEdits({...preview,sourceRegion:region,fullPageReference:true,independentPage:true});
+  const editable=await withCadPathEdits({...preview,sourceRegion:region,fullPageReference:true,independentPage:true},false,entries);
   return signal.aborted||!isDocumentMutationOwnerCurrent(owner)?null:editable;
 }

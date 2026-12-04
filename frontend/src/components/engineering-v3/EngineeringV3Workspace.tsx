@@ -1,4 +1,4 @@
-import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
+import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {PDFDocumentProxy,PDFPageProxy} from 'pdfjs-dist';
 import type {SourceRegion} from '@/core/engineering-workspace/sourceRegions';
 import type {DocumentMutationOwner} from '@/core/session/mutationOwner';
@@ -7,7 +7,7 @@ import {projectRectWithAffineTransform} from '@/core/ocr/ocrViewportGeometry';
 import {acquireRegion} from '@/core/engineering-v3/acquisition';
 import {profileForRegion,type RegionProfile} from '@/core/engineering-v3/contracts';
 import {reconstructInWorker} from '@/core/engineering-v3/workerClient';
-import {createEditSession,dispatchEngineering,editedModel,undoEngineering,redoEngineering,type EngineeringCommand} from '@/core/engineering-v3/editing';
+import {createEditSession,dispatchEngineering,editedModel,undoEngineering,redoEngineering,type EngineeringCommand,type EditSession} from '@/core/engineering-v3/editing';
 import {deriveQuantities,quantitiesCsv,QuantityIndex} from '@/core/engineering-v3/quantities';
 import type {RouteAttributes} from '@/core/engineering-v3/topology';
 import type {ComponentKind} from '@/core/engineering-v3/components';
@@ -16,6 +16,8 @@ import {loadProject,persistProject,restoreSessions} from '@/core/engineering-v3/
 import {makeArchive,exportProjectZip,importProjectFile} from '@/core/engineering-v3/projectArchive';
 import {editsForCadPreview,executeCadTransaction} from '@/core/cad-modeling/cadProjectEditsStore';
 import {nativeEditsToRoutes,routeCadEdits} from '@/core/engineering-v3/nativeInterop';
+import {projectUnifiedCad} from '@/core/engineering-v3/unifiedCad';
+import type {CadEditBackend} from '@/core/engineering-canvas/cadEditBackend';
 import {engineeringSessions} from '@/core/engineering-v3/sharedProject';
 import V3Viewport from './V3Viewport';
 const V3ThreeD=lazy(()=>import('./V3ThreeD'));
@@ -31,11 +33,13 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const [profile,setProfile]=useState<RegionProfile>(()=>engineeringSessions(docId).get(key)?.present.base.profile??profileForRegion(region));
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[selected,setSelected]=useState<string[]>([]),[readOcr,setReadOcr]=useState(false);
   const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>('canvas');
+  const [nativeRefresh,setNativeRefresh]=useState(0);
   const [storageNotice,setStorageNotice]=useState(''),[allRegions,setAllRegions]=useState(false),[projectTick,setProjectTick]=useState(0);
   const importInput=useRef<HTMLInputElement>(null);
   const publishedRoutes=useRef<Record<string,string>>({});
   const job=useRef<AbortController|null>(null);
   const corrected=useOcrStore(s=>s.correctedResult);
+  const updateSelection=useCallback((ids:readonly string[])=>setSelected(old=>old.length===ids.length&&old.every((id,i)=>id===ids[i])?old:[...ids]),[]);
   const model=useMemo(()=>session?editedModel(session.present):undefined,[session]);
   const quantities=useMemo(()=>{
     void projectTick;
@@ -89,10 +93,40 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       setNotice('Restored '+archive.regions.length+' regions. '+notes.join(' '));
     }catch(e){setNotice(String(e));}
   }
-  function command(c:EngineeringCommand){if(!session)return;try{const next=dispatchEngineering(session,c);engineeringSessions(docId).set(key,next);setSession(next);setNotice('');}catch(e){setNotice(e instanceof Error?e.message:String(e));}}
+  function currentSession(){return engineeringSessions(docId).get(key)??session;}
+  function commitSession(next:EditSession){engineeringSessions(docId).set(key,next);setSession(next);}
+  function ensureSession(){
+    const current=currentSession();if(current)return current;
+    const empty=createEditSession({acquired:{input:{documentId:docId,revision,region},paths:[],text:[],ocr:[],raster:[],notes:['Source not acquired']},profile,routes:[],remainingPathIds:[],notes:[]});
+    commitSession(empty);return empty;
+  }
+  function command(c:EngineeringCommand){
+    try{const next=dispatchEngineering(ensureSession(),c);commitSession(next);setNotice('');}
+    catch(e){setNotice(e instanceof Error?e.message:String(e));}
+  }
+  function step(direction:'undo'|'redo'){
+    const current=currentSession();if(current)commitSession(direction==='undo'?undoEngineering(current):redoEngineering(current));
+  }
+  const projection=session?projectUnifiedCad(session.present):undefined;
+  const editBackend:CadEditBackend|undefined=session&&projection?{
+    edits:projection.edits,getEdits:()=>{const current=currentSession();return current?projectUnifiedCad(current.present).edits:[];},
+    execute:(commands,intent)=>{const next=dispatchEngineering(ensureSession(),{type:'native-transaction',commands,intent});commitSession(next);},
+    step,canUndo:session.past.length>0,canRedo:session.future.length>0,
+    initialSelection:selected,onSelection:updateSelection,
+  }:undefined;
+  function importLegacyCad(){
+    try{
+      const current=ensureSession(),existing=projectUnifiedCad(current.present).edits,byId=new Map(existing.map(e=>[e.pathId,e]));
+      const entries=editsForCadPreview(owner).filter(e=>e.pageNumber===region.pageNumber&&!byId.has(e.pathId));
+      if(entries.length)commitSession(dispatchEngineering(current,{type:'native-transaction',commands:entries.map(after=>({id:after.pathId,after}))}));
+      setNativeRefresh(v=>v+1);setTab('native');setNotice(entries.length+' existing CAD objects copied into the V3 project.');
+    }catch(e){setNotice(String(e));}
+  }
   function importNativeRoutes(){
     try{
-      const routes=nativeEditsToRoutes(editsForCadPreview(owner),region.pageNumber,region.rect);
+      const current=currentSession();
+      const entries=Object.values(current?.present.cadEdits??{});
+      const routes=nativeEditsToRoutes(entries,region.pageNumber,region.rect);
       if(!routes.length){setNotice('No authored native linework in this region.');return;}
       command({type:'import-native',routes});setNotice('Imported '+routes.length+' native route segments. Original CAD objects retained.');
     }catch(e){setNotice(String(e));}
@@ -112,9 +146,9 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     job.current?.abort();const ctl=new AbortController();job.current=ctl;setBusy(true);setNotice('');
     try{
       const prior=session?.present;
-      if(prior&&prior.base.profile.source===profile.source&&!readOcr){
+      if(prior&&!prior.base.acquired.notes.includes('Source not acquired')&&prior.base.profile.source===profile.source&&!readOcr){
         const result=await reconstructInWorker(prior.base.acquired,profile,ctl.signal);ctl.signal.throwIfAborted();
-        setSession(s=>s?dispatchEngineering(s,{type:'replace-reconstruction',result}):createEditSession(result));
+        const current=currentSession();commitSession(current?dispatchEngineering(current,{type:'replace-reconstruction',result}):createEditSession(result));
         setNotice(result.routes.length+' reconstructed routes');return;
       }
       const ocr=corrected?.documentFingerprint===docId?corrected.pages.find(p=>p.pageIndex===page.pageNumber-1&&p.geometryProvenance==='pdf-user-space-v2'&&(!p.pageId||p.pageId===owner.session.pageGraph?.pages[page.pageNumber-1]?.pageId)):undefined;
@@ -130,7 +164,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         }catch(e){ctl.signal.throwIfAborted();acquired={...acquired,notes:[...acquired.notes,'OCR: '+String(e)]};}
       }
       const result=await reconstructInWorker(acquired,profile,ctl.signal);ctl.signal.throwIfAborted();
-      setSession(s=>s?dispatchEngineering(s,{type:'replace-reconstruction',result}):createEditSession(result));
+      const current=currentSession();commitSession(current?dispatchEngineering(current,{type:'replace-reconstruction',result}):createEditSession(result));
       setTab('canvas');setNotice(result.routes.length+' reconstructed routes');
     }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
     finally{if(job.current===ctl){job.current=null;setBusy(false);}}
@@ -157,17 +191,18 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       {busy&&<button className={btn} onClick={()=>job.current?.abort()}>Cancel</button>}
     </div>
     {notice&&<p role="status">{notice}</p>}
+    <div className="flex gap-1"><button className={btn} onClick={importLegacyCad}>Import existing CAD edits</button><button className={btn} onClick={()=>step('undo')}>Undo project edit</button><button className={btn} onClick={()=>step('redo')}>Redo project edit</button></div>
     <div className="flex flex-wrap gap-1 items-center" role="group" aria-label="Canvas workspace tools">
-      {([['canvas','Engineering routes'],['native','Native CAD'],['mto','MTO'],['3d','3D']] as const).map(([t,label])=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{label}</button>)}
+      {([['canvas','Engineering routes'],['native','Native CAD'],['mto','MTO'],['3d','3D']] as const).map(([t,label])=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>{if(t==='native')ensureSession();setTab(t);}}>{label}</button>)}
     </div>
-    {tab==='native'&&<Suspense fallback={<p>Loading native CAD…</p>}><V3NativeCad page={page} owner={owner} region={region} reference={reference}/></Suspense>}
+    {tab==='native'&&editBackend&&<Suspense fallback={<p>Loading native CAD…</p>}><V3NativeCad key={nativeRefresh} page={page} owner={owner} region={region} reference={reference} backend={editBackend}/></Suspense>}
     {tab!=='native'&&!model&&<p>Reconstruct this region to display engineering routes, quantities and 3D.</p>}
     {model&&session&&tab!=='native'&&<>
       <div className="flex flex-wrap gap-1 items-center">
         
-        <button className={btn} onClick={()=>setSession(s=>s?undoEngineering(s):s)}>Undo</button><button className={btn} onClick={()=>setSession(s=>s?redoEngineering(s):s)}>Redo</button>
+        <button className={btn} onClick={()=>step('undo')}>Undo</button><button className={btn} onClick={()=>step('redo')}>Redo</button>
         
-        <button className={btn} onClick={importNativeRoutes}>Import authored CAD routes</button><button className={btn} onClick={()=>void publishNativeRoutes()}>Copy selected to Native CAD</button><span>{model.result.routes.length} routes · {model.components.length} components</span>
+        <button className={btn} onClick={importNativeRoutes}>Import authored CAD routes</button><button className={btn} onClick={()=>void publishNativeRoutes()}>Export selected to legacy CAD</button><span>{model.result.routes.length} routes · {model.components.length} components</span>
       </div>
       <div className="flex flex-wrap items-center gap-2 border rounded p-2">
         <label>Scale mm/pt <input className={field+' w-24'} type="number" min="0" key={options?.spatial?.mmPerPt} defaultValue={options?.spatial?.mmPerPt??''} onBlur={e=>updateSpatial({mmPerPt:numeric(e.target.value)})}/></label>
@@ -176,7 +211,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         {model.result.profile.view==='isometric'&&<button className={btn} onClick={()=>updateSpatial({isoAxes:{x:{x:Math.sqrt(3)/2,y:.5},y:{x:-Math.sqrt(3)/2,y:.5},z:{x:0,y:-1}}})}>Use standard ISO axes</button>}
       </div>
       {tab==='canvas'&&<div className="flex flex-wrap lg:flex-nowrap gap-2 min-h-[450px]">
-        <V3Viewport routes={model.result.routes} remainingPaths={model.result.acquired.paths} remainingPathIds={model.result.remainingPathIds} region={region.rect} reference={reference} pageWidth={viewport.width} pageHeight={viewport.height} selected={selectedIds} onSelect={(id,add)=>setSelected(old=>!id?[]:add?old.includes(id)?old.filter(x=>x!==id):[...old,id]:[id])} onMove={delta=>command({type:'transform',routeIds:selectedIds,delta,connected:true})} onDraw={(a,b)=>{const id='manual/'+crypto.randomUUID();command({type:'add',route:{id,kind:'centerline',sourceIds:[],curve:{kind:'line',line:{a,b}}}});setSelected([id]);}}/>
+        <V3Viewport routes={model.result.routes.filter(r=>!session.present.hiddenRoutes?.includes(r.id))} nativeEdits={Object.values(session.present.cadEdits??{})} remainingPaths={model.result.acquired.paths} remainingPathIds={model.result.remainingPathIds} region={region.rect} reference={reference} pageWidth={viewport.width} pageHeight={viewport.height} selected={selectedIds} onSelect={(id,add)=>setSelected(old=>!id?[]:add?old.includes(id)?old.filter(x=>x!==id):[...old,id]:[id])} onMove={delta=>command({type:'transform',routeIds:selectedIds,delta,connected:true})} onDraw={(a,b)=>{const id='manual/'+crypto.randomUUID();command({type:'add',route:{id,kind:'centerline',sourceIds:[],curve:{kind:'line',line:{a,b}}}});setSelected([id]);}}/>
         <aside className="w-full lg:w-64 shrink-0 border rounded p-2 space-y-2">
           <label>Route <select className={field+' w-full'} value={route?.id??''} onChange={e=>setSelected(e.target.value?[e.target.value]:[])}><option value="">Select route</option>{model.result.routes.map((r,i)=><option key={r.id} value={r.id}>{i+1} · {r.kind}</option>)}</select></label>
           {route&&<div key={route.id} className="space-y-1">

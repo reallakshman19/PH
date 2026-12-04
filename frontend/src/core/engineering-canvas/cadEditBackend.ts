@@ -10,6 +10,8 @@ export interface CadEditBackend {
   getEdits():readonly CadPathEdit[];
   execute(commands:CadEditTransaction,intent?:CadEditIntent):void;
   step(direction:'undo'|'redo'):void;
+  initialSelection?:readonly string[];
+  onSelection?:(ids:readonly string[])=>void;
   canUndo:boolean;
   canRedo:boolean;
 }

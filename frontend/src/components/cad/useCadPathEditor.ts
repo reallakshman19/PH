@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {CadEditBackend,CadEditIntent} from '@/core/engineering-canvas/cadEditBackend';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import type { CadContent } from '@/core/engineering-canvas/cadContent';
@@ -35,8 +35,9 @@ export function useCadPathEditor(preview:SourceScenePreview,backend?:CadEditBack
   const getEdits=()=>backend?backend.getEdits():editsForCadPreview(owner);
   const execute=(commands:readonly CadEditCommand[],intent?:CadEditIntent)=>backend?backend.execute(commands,intent):executeCadTransaction(owner,commands);
   const writeOne=(command:CadEditCommand,intent?:CadEditIntent)=>backend?backend.execute([command],intent):executeCadEdit(owner,command);
-  const [selection,setSelection]=useState<Selection|null>(null);
-  const [additional,setAdditional]=useState<Selection[]>([]);
+  const initial=()=>{const selected=backend?.initialSelection??[];return selected.flatMap(id=>{const e=edits.find(e=>e.pathId===id&&e.native);return e?[{id,digest:e.pathSha256}]:[];});};
+  const [selection,setSelection]=useState<Selection|null>(()=>initial()[0]??null);
+  const [additional,setAdditional]=useState<Selection[]>(()=>initial().slice(1));
   const [error,setError]=useState('');
   const [hashes,setHashes]=useState(()=>previewHashes.get(preview)??preview.verifiedPathHashes);
   const undo=useCadProjectEdits(s=>s.undo);
@@ -58,6 +59,9 @@ export function useCadPathEditor(preview:SourceScenePreview,backend?:CadEditBack
   const current=activeSelection?latestById.get(activeSelection.id):undefined;
   const selections=activeSelection?[activeSelection,...additional.filter(s=>s.id!==activeSelection.id&&paths.has(s.id))]:[];
   const selectedIds=useMemo(()=>new Set(activeSelection?[activeSelection.id,...additional.filter(s=>s.id!==activeSelection.id&&paths.has(s.id)).map(s=>s.id)]:[]),[activeSelection,additional,paths]);
+
+  const onSelection=backend?.onSelection;
+  useEffect(()=>{onSelection?.([...selectedIds]);},[onSelection,selectedIds]);
 
   function clearSelection(){
     request.current++;
