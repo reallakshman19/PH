@@ -37,9 +37,9 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     if(!model)return undefined;
     if(!allRegions)return deriveQuantities(model);
     const index=new QuantityIndex();
-    for(const [k,s] of cache(pdf))if(k!==key&&s.present.base.acquired.input.documentId===docId)index.update(k,editedModel(s.present));
+    for(const [k,s] of cache(pdf))if(k!==key&&s.present.base.acquired.input.documentId===docId&&s.present.base.acquired.input.revision===revision)index.update(k,editedModel(s.present));
     index.update(key,model);return index.summary();
-  },[model,allRegions,pdf,key,docId,projectTick]);
+  },[model,allRegions,pdf,key,docId,revision,projectTick]);
   const viewport=page.getViewport({scale:1});
   useEffect(()=>()=>{job.current?.abort();},[]);
   useEffect(()=>{
@@ -48,7 +48,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       if(!live||!project)return;
       restoreSessions(project,cache(pdf));
       const saved=cache(pdf).get(key);
-      if(saved){setSession(current=>current??saved);setProfile(current=>cache(pdf).get(key)?.present.base.profile??current);}
+      if(saved){setSession(current=>current??saved);if(!job.current)setProfile(current=>cache(pdf).get(key)?.present.base.profile??current);}
       setProjectTick(t=>t+1);
     }).catch(()=>{if(live)setStorageNotice('Local recovery unavailable. Project ZIP export remains available.');});
     return()=>{live=false;};
@@ -63,6 +63,8 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   async function saveZip(){
     try{
       if(session)cache(pdf).set(key,session);
+      const recovered=await loadProject(docId).catch(()=>undefined);
+      if(recovered)restoreSessions(recovered,cache(pdf));
       const blob=await exportProjectZip(makeArchive(docId,cache(pdf))),url=URL.createObjectURL(blob),a=document.createElement('a');
       a.href=url;a.download='engineering-v3-project.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }catch(e){setNotice(String(e));}

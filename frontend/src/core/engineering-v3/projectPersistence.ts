@@ -22,9 +22,23 @@ export async function loadProject(documentId:string):Promise<EngineeringProjectA
 /** Serialized per-document writes prevent older autosaves from replacing later edits. */
 const pending=new Map<string,Promise<void>>();
 export function persistProject(documentId:string,regions:ReadonlyMap<string,EditSession>):Promise<void>{
-  const snapshot=encodeArchive(makeArchive(documentId,regions));
+  const snapshot=makeArchive(documentId,regions);
   const prior=pending.get(documentId)??Promise.resolve();
-  const task=prior.catch(()=>{}).then(async()=>{await access('readwrite',s=>s.put(snapshot,documentId));});
+  const task=prior.catch(()=>{}).then(async()=>{
+    const db=await open();
+    try{await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(STORE,'readwrite'),store=tx.objectStore(STORE),read=store.get(documentId);
+      read.onsuccess=()=>{
+        const map=new Map(snapshot.regions.map(r=>[r.key,r]));
+        try{
+          const previous=typeof read.result==='string'?decodeArchive(read.result).archive:undefined;
+          for(const r of previous?.regions??[])if(!map.has(r.key))map.set(r.key,r);
+        }catch{/* A damaged old copy must not prevent saving the current project. */}
+        store.put(encodeArchive({...snapshot,regions:[...map.values()]}),documentId);
+      };
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??Error('Local save interrupted.'));
+    });}finally{db.close();}
+  });
   pending.set(documentId,task);
   void task.finally(()=>{if(pending.get(documentId)===task)pending.delete(documentId);}).catch(()=>{});
   return task;
