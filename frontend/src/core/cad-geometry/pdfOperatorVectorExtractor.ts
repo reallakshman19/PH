@@ -6,6 +6,7 @@ import type {
   CadLineSegment,
   CadOperatorListInput,
   CadPathPaintingOp,
+  CadPathClip,
   CadPathSubpath,
   CadRectPrimitive,
   CadVectorExtractOptions,
@@ -27,6 +28,12 @@ interface InterpreterGState {
   dashArray: number[];
   dashPhase: number;
   layerStackLenAtSave: number;
+  clips: readonly CadPathClip[];
+  lineCap: NonNullable<CadHarvestedPath['lineCap']>;
+  lineJoin: NonNullable<CadHarvestedPath['lineJoin']>;
+  miterLimit: number;
+  strokeAlpha: number;
+  fillAlpha: number;
 }
 
 interface SubpathDraft {
@@ -43,6 +50,21 @@ export interface OperatorListExtractSummary {
   imageXObjectCount: number;
   skippedOutOfRegionCount: number;
 }
+
+function numericArray(value: unknown): number[] | undefined {
+  if (!Array.isArray(value) && !ArrayBuffer.isView(value)) return undefined;
+  if (value instanceof DataView) return undefined;
+  const values = Array.from(value as ArrayLike<unknown>);
+  return values.every((v): v is number => typeof v === 'number' && Number.isFinite(v)) ? values : undefined;
+}
+
+function matrixArg(value: unknown): AffineMatrix2D | undefined {
+  const m = numericArray(value);
+  return m?.length === 6 ? [m[0], m[1], m[2], m[3], m[4], m[5]] : undefined;
+}
+
+const CAPS = ['butt', 'round', 'square'] as const;
+const JOINS = ['miter', 'round', 'bevel'] as const;
 
 function clampByteHex(v: number): string {
   return Math.min(255, Math.max(0, Math.round(v * 255)))
@@ -332,10 +354,13 @@ export function extractVectorsFromOperatorList(
     dashArray: [],
     dashPhase: 0,
     layerStackLenAtSave: 0,
+    clips: [], lineCap: 'butt', lineJoin: 'miter', miterLimit: 10,
+    strokeAlpha: 1, fillAlpha: 1,
   };
 
   let pendingSubpaths: SubpathDraft[] = [];
   let activeSubpath: SubpathDraft | null = null;
+  let pendingClip: CadPathClip['rule'] | undefined;
   let segmentCounter = 0;
   let pathCounter = 0;
   let imageXObjectCount = 0;
@@ -346,6 +371,7 @@ export function extractVectorsFromOperatorList(
 
   const saveState = () => {
     stack.push({
+      ...gState,
       ctm: [...gState.ctm] as AffineMatrix2D,
       strokeColor: gState.strokeColor,
       fillColor: gState.fillColor,
@@ -363,6 +389,16 @@ export function extractVectorsFromOperatorList(
     }
   };
 
+  const appendClip = (subpaths: CadPathSubpath[], rule: CadPathClip['rule']) => {
+    gState.clips = [...gState.clips, { subpaths, rule }];
+  };
+  const applyPendingClip = (subpaths: SubpathDraft[]) => {
+    if (!pendingClip) return;
+    appendClip(subpaths.map(({ points, operations, isClosed }) => ({
+      points: [...points], operations: [...operations], isClosed,
+    })), pendingClip);
+    pendingClip = undefined;
+  };
   const commitPathSubpaths = (subpathsToEmit: SubpathDraft[], paintingOp: CadPathPaintingOp) => {
     if (subpathsToEmit.length === 0) return;
 
@@ -500,6 +536,12 @@ export function extractVectorsFromOperatorList(
         id: `cad-op-path-${pageNumber}-${pathCounter}`,
         subpaths: keptSubpaths,
         paintingOp,
+        ...(gState.clips.length ? { clips: gState.clips } : {}),
+        ...(gState.lineCap !== 'butt' ? { lineCap: gState.lineCap } : {}),
+        ...(gState.lineJoin !== 'miter' ? { lineJoin: gState.lineJoin } : {}),
+        ...(gState.miterLimit !== 10 ? { miterLimit: gState.miterLimit } : {}),
+        ...(gState.strokeAlpha !== 1 ? { strokeAlpha: gState.strokeAlpha } : {}),
+        ...(gState.fillAlpha !== 1 ? { fillAlpha: gState.fillAlpha } : {}),
         strokeColor: gState.strokeColor,
         fillColor: gState.fillColor,
         strokeWidth: effStrokeWidth,
@@ -521,31 +563,27 @@ export function extractVectorsFromOperatorList(
       restoreState();
       continue;
     }
-    if (fn === ops.transform && Array.isArray(args) && args.length >= 6) {
-      const m: AffineMatrix2D = [
-        Number(args[0]) || 0,
-        Number(args[1]) || 0,
-        Number(args[2]) || 0,
-        Number(args[3]) || 0,
-        Number(args[4]) || 0,
-        Number(args[5]) || 0,
-      ];
-      gState.ctm = multiplyAffineMatrices(m, gState.ctm);
+    if (fn === ops.transform) {
+      const matrix = matrixArg(args);
+      if (matrix) gState.ctm = multiplyAffineMatrices(matrix, gState.ctm);
       continue;
     }
     if (fn === ops.paintFormXObjectBegin) {
       saveState();
-      if (Array.isArray(args) && Array.isArray(args[0]) && args[0].length >= 6) {
-        const mRaw = args[0] as number[];
-        const m: AffineMatrix2D = [
-          Number(mRaw[0]) || 0,
-          Number(mRaw[1]) || 0,
-          Number(mRaw[2]) || 0,
-          Number(mRaw[3]) || 0,
-          Number(mRaw[4]) || 0,
-          Number(mRaw[5]) || 0,
-        ];
-        gState.ctm = multiplyAffineMatrices(m, gState.ctm);
+      const matrix = Array.isArray(args) ? matrixArg(args[0]) : undefined;
+      if (matrix) gState.ctm = multiplyAffineMatrices(matrix, gState.ctm);
+      const bbox = Array.isArray(args) ? numericArray(args[1]) : undefined;
+      if (bbox?.length === 4) {
+        const [x0, y0, x1, y1] = bbox;
+        const points = [
+          { x: x0, y: y0 }, { x: x1, y: y0 },
+          { x: x1, y: y1 }, { x: x0, y: y1 },
+        ].map(p => transformPoint(p, gState.ctm));
+        const [a,b,c,d] = points;
+        appendClip([{ points, isClosed: true, operations: [
+          { type: 'move', point: a }, { type: 'line', point: b },
+          { type: 'line', point: c }, { type: 'line', point: d }, { type: 'close' },
+        ] }], 'nonzero');
       }
       continue;
     }
@@ -571,10 +609,44 @@ export function extractVectorsFromOperatorList(
       gState.lineWidth = args[0];
       continue;
     }
+    if (fn === ops.clip || fn === ops.eoClip) {
+      pendingClip = fn === ops.eoClip ? 'evenodd' : 'nonzero';
+      continue;
+    }
+    if (fn === ops.setLineCap && Array.isArray(args)) {
+      gState.lineCap = CAPS[Number(args[0])] ?? gState.lineCap;
+      continue;
+    }
+    if (fn === ops.setLineJoin && Array.isArray(args)) {
+      gState.lineJoin = JOINS[Number(args[0])] ?? gState.lineJoin;
+      continue;
+    }
+    if (fn === ops.setMiterLimit && Array.isArray(args)) {
+      if (typeof args[0] === 'number' && Number.isFinite(args[0]) && args[0] >= 1) gState.miterLimit = args[0];
+      continue;
+    }
+    if (fn === ops.setGState && Array.isArray(args) && Array.isArray(args[0])) {
+      for (const item of args[0]) {
+        if (!Array.isArray(item)) continue;
+        const [key, value] = item;
+        if (key === 'LW' && typeof value === 'number' && Number.isFinite(value) && value >= 0) gState.lineWidth = value;
+        if (key === 'LC') gState.lineCap = CAPS[Number(value)] ?? gState.lineCap;
+        if (key === 'LJ') gState.lineJoin = JOINS[Number(value)] ?? gState.lineJoin;
+        if (key === 'ML' && typeof value === 'number' && Number.isFinite(value) && value >= 1) gState.miterLimit = value;
+        if (key === 'D' && Array.isArray(value)) {
+          const dash = numericArray(value[0]);
+          if (dash?.every(n => n >= 0)) gState.dashArray = dash;
+          if (typeof value[1] === 'number' && Number.isFinite(value[1])) gState.dashPhase = value[1];
+        }
+        if ((key === 'CA' || key === 'ca') && typeof value === 'number' && Number.isFinite(value)) {
+          if (key === 'CA') gState.strokeAlpha = Math.max(0, Math.min(1, value));
+          else gState.fillAlpha = Math.max(0, Math.min(1, value));
+        }
+      }
+      continue;
+    }
     if (fn === ops.setDash && Array.isArray(args)) {
-      gState.dashArray = Array.isArray(args[0])
-        ? args[0].filter((n): n is number => typeof n === 'number')
-        : [];
+      gState.dashArray = numericArray(args[0])?.filter(n => n >= 0) ?? [];
       gState.dashPhase = typeof args[1] === 'number' ? args[1] : 0;
       continue;
     }
@@ -627,6 +699,7 @@ export function extractVectorsFromOperatorList(
       const parsed = cloneSubpathDraftsFromPackedOps(dataArr, gState.ctm);
       if (paintOp) {
         commitPathSubpaths(parsed, paintOp);
+        applyPendingClip(parsed);
       }
       continue;
     }
@@ -699,6 +772,7 @@ export function extractVectorsFromOperatorList(
         activeSubpath = null;
       }
       commitPathSubpaths(pendingSubpaths, directPaint);
+      applyPendingClip(pendingSubpaths);
       pendingSubpaths = [];
     }
   }
