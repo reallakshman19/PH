@@ -67,6 +67,32 @@ describe('Writer commands use shared table topology kernel',()=>{
     expect(d.rows[0].cells[0]).toMatchObject({text:'New value',style:{backgroundColor:'#abcdef'}});
     expect(d.rows[1].cells[1].text).toBe('');
   });
+  it('does not recycle a deleted row, column or cell identity',()=>{
+    let next=insertWriterTableRow([fixture()],'t',0,'below').elements;
+    const removed=next[0].tableData!.rows[1];
+    next=deleteWriterTableRow(next,'t',1).elements;
+    next=insertWriterTableRow(next,'t',0,'below').elements;
+    const inserted=next[0].tableData!.rows[1];
+    expect(inserted.id).not.toBe(removed.id);
+    expect(inserted.cells.every(c=>!removed.cells.some(old=>old.id===c.id))).toBe(true);
+    next=insertWriterTableColumn(next,'t',0,'right').elements;
+    const oldCol=next[0].tableData!.columns[1].id;
+    next=deleteWriterTableColumn(next,'t',1).elements;
+    next=insertWriterTableColumn(next,'t',0,'right').elements;
+    expect(next[0].tableData!.columns[1].id).not.toBe(oldCol);
+    check(next[0].tableData!);
+  });
+  it('retains nonempty legacy follower text when rebuilding a valid merged range',()=>{
+    const e=fixture(), d=e.tableData!;
+    d.rows[0].cells[0].colSpan=2;
+    d.rows[0].cells[1].mergedInto={rowIndex:0,columnIndex:0};
+    const result=insertWriterTableRow([e],'t',1,'below');
+    expect(result.changed).toBe(true);
+    const out=result.elements[0].tableData!;
+    expect(out.rows[0].cells[0].text).toBe('A1\nB1');
+    expect(out.rows[0].cells[1].text).toBe('');
+    check(out);
+  });
   it('recovers conflicting spans without discarding independent text or extra cells',()=>{
     const e=fixture();const d=e.tableData!;
     d.rows[0].cells[0].rowSpan=2;d.rows[0].cells[0].colSpan=2; // no follower references, other cells have their own content

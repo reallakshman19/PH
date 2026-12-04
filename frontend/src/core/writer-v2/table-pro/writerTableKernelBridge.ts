@@ -85,14 +85,18 @@ function importBody(data: WriterTableData) {
 function uniqueIds(source: readonly string[], prefix: string) {
   const reserved = new Set(source);
   const assigned = new Set<string>();
-  let serial = 0;
   return (preferred?: string): string => {
     if (preferred && !assigned.has(preferred)) {
       assigned.add(preferred);
       return preferred;
     }
     let id: string;
-    do { id = prefix + (++serial); } while (reserved.has(id) || assigned.has(id));
+    do {
+      // A new ID must not alias a deleted row/column/cell referenced by an
+      // older gesture or an undo snapshot. Do not recycle local counters.
+      const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+      id = prefix + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    } while (reserved.has(id) || assigned.has(id));
     assigned.add(id);
     return id;
   };
