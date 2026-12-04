@@ -39,6 +39,7 @@ async function withCadPathEdits(preview: SourceScenePreview, wholePage=false): P
   const verifiedPathHashes = new Map<string, string>();
   let withheldEdits = 0;
   await Promise.all(pending.map(async edit => {
+    if (edit.native) return; // Authored geometry is restored directly, not matched to PDF paths.
     const path = paths.get(edit.pathId);
     if (!path) { if (wholePage) withheldEdits++; return; }
     const hash = await cadPathSha256(path);
