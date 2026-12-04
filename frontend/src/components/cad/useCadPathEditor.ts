@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
-import { copyNativeGeometry, draftNativePath, materializeNativePath, nativePathId, type DraftKind, type NativePathData } from '@/core/engineering-canvas/nativePaths';
+import { copyNativeGeometry, draftNativePath, materializeNativePath, modifyNativeControlPoint, nativePathId, type NativeControlPoint, type DraftKind, type NativePathData } from '@/core/engineering-canvas/nativePaths';
 import type { Point2D, AffineMatrix2D } from '@/core/cad-geometry/types';
 import { composePathTransform, transformNativePath, type PathTransformCommand } from '@/core/engineering-canvas/pathTransforms';
 import { pathGeometryBounds } from '@/core/engineering-canvas/pathBounds';
@@ -130,6 +130,16 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       await createNative(copyNativeGeometry(shape),(current?.x??0)+10,(current?.y??0)+10);
     }catch(e){report(e);}
   }
+  function modifyPoint(handle:NativeControlPoint,next:Point2D){
+    if(!activeSelection||!current?.native)return;
+    try{
+      const native=modifyNativeControlPoint(current.native,handle,next);
+      const shape=materializeNativePath(current.pathId,native);
+      if(current.transform)transformNativePath(shape,current.transform);
+      executeCadEdit(owner,{id:activeSelection.id,before:current,after:{...current,native}});
+      setError('');
+    }catch(e){report(e);}
+  }
   function remove(){
     if(!activeSelection)return;
     if(current?.native){
@@ -142,7 +152,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     catch(e){report(e);}
   }
   return {
-    selected:activeSelection?.id??null, current, latestById, nativePaths, draw, copy, remove, error, report, clearSelection, selectPath, captureMove, commitMove,
+    selected:activeSelection?.id??null, current, latestById, nativePaths, draw, copy, remove, modifyPoint, error, report, clearSelection, selectPath, captureMove, commitMove,
     pickEdited:(id:string)=>selectPath(latestById.has(id)?paths.get(id)??null:null),
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
     nudge:(dx:number,dy:number)=>update((current?.x??0)+dx,(current?.y??0)+dy,current?.hidden??false),
