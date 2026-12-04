@@ -12,13 +12,14 @@ export function selectPipeStrokeFamily(pieces:readonly CurvePiece[],profile:Regi
   const open=pieces.filter(p=>p.paint.includes('stroke')&&!p.closed&&!p.clipped&&!p.dashed&&Number.isFinite(p.strokeWidth)&&p.strokeWidth>0);
   const heavy=open.filter(p=>p.strokeWidth>=profile.thickStrokePt),light=open.filter(p=>p.strokeWidth<profile.thickStrokePt);
   if(heavy.length<3||light.length<heavy.length*2)return undefined;
-  const minHeavy=Math.min(...heavy.map(p=>p.strokeWidth)),maxLight=Math.max(...light.map(p=>p.strokeWidth));
-  if(minHeavy<maxLight*2.5)return undefined;
+  const minHeavy=heavy.reduce((m,p)=>Math.min(m,p.strokeWidth),Infinity),lightWidths=light.map(p=>p.strokeWidth).sort((a,b)=>a-b);
+  const typicalLight=lightWidths[Math.floor((lightWidths.length-1)*.95)];
+  if(minHeavy<typicalLight*2.5)return undefined;
   const routes=centerlines(heavy,profile,true),graph=buildRouteGraph(routes,profile.tolerancePt),byId=new Map(routes.map(r=>[r.id,r]));
   const neighbors=new Map<string,string[]>();
   for(const e of graph.edges)for(const n of [e.start,e.end]){const a=neighbors.get(n)??[];a.push(e.routeId);neighbors.set(n,a);}
   const routeNodes=new Map(graph.edges.map(e=>[e.routeId,[e.start,e.end]])),seen=new Set<string>();
-  let maxLength=0,maxCount=0,total=0;
+  let connectedLength=0,maxCount=0,total=0;
   for(const route of routes){
     const length=curveLength(route.curve);total+=length;if(seen.has(route.id))continue;
     const queue=[route.id];seen.add(route.id);let size=0;
@@ -26,10 +27,12 @@ export function selectPipeStrokeFamily(pieces:readonly CurvePiece[],profile:Regi
       const id=queue[i];size+=curveLength(byId.get(id)!.curve);
       for(const n of routeNodes.get(id)??[])for(const next of neighbors.get(n)??[])if(!seen.has(next)){seen.add(next);queue.push(next);}
     }
-    if(size>maxLength){maxLength=size;maxCount=queue.length;}
+    if(queue.length>=2)connectedLength+=size;
+    maxCount=Math.max(maxCount,queue.length);
   }
-  if(maxCount<3||maxLength<total*.5)return undefined;
-  return {thresholdPt:profile.thickStrokePt,pieces:heavy,excludedIds:new Set(light.flatMap(p=>p.memberIds??[p.id]))};
+  // Valves, flanges and reducers may interrupt an otherwise coherent plotted network.
+  if(maxCount<3||connectedLength<total*.6)return undefined;
+  return {thresholdPt:profile.thickStrokePt,pieces:heavy};
 }
 const eligible=(r:Route)=>r.curve.kind==='line'&&!r.componentHint&&!r.graphicalEndWidthsPt;
 const sameStyle=(a:Route,b:Route)=>a.kind===b.kind&&a.layer===b.layer&&a.graphicalWidthPt===b.graphicalWidthPt;
@@ -68,10 +71,10 @@ export function consolidateStraightRoutes(routes:readonly Route[],tol:number):Ro
 export function splitUniqueBranches(routes:readonly Route[],tol:number):Route[]{
   const graph=buildRouteGraph(routes,tol),candidates=findBranches(graph,routes,tol),byNode=new Map<string,typeof candidates>();
   for(const c of candidates){const a=byNode.get(c.nodeId)??[];a.push(c);byNode.set(c.nodeId,a);}
-  const splits=new Map<string,number[]>();
+  const splits=new Map<string,number[]>(),byRoute=new Map(routes.map(r=>[r.id,r]));
   for(const list of byNode.values()){
     if(list.length!==1)continue;
-    const c=list[0],r=routes.find(r=>r.id===c.headerRouteId);
+    const c=list[0],r=byRoute.get(c.headerRouteId);
     if(!r||!eligible(r))continue;
     const a=splits.get(r.id)??[];a.push(c.t);splits.set(r.id,a);
   }

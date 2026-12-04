@@ -26,7 +26,7 @@ export function matchSymbols(shape:SymbolShape,templates:readonly SymbolTemplate
   }).sort((a,b)=>a.error-b.error||a.templateId.localeCompare(b.templateId));
 }
 export function recognizeComponents(routes:readonly Route[],topology:EngineeringTopology,attributes:Readonly<Record<string,RouteAttributes>>={}):Component[]{
-  const components:Component[]=[],byId=new Map(routes.map(r=>[r.id,r]));
+  const components:Component[]=[],byId=new Map(routes.map(r=>[r.id,r])),edges=new Map(topology.graph.edges.map(e=>[e.routeId,e]));
   for(const r of routes){
     let kind:ComponentKind=r.componentHint??'pipe',angleDeg:number|undefined;
     if(r.curve.kind==='ellipse'){
@@ -39,7 +39,7 @@ export function recognizeComponents(routes:readonly Route[],topology:Engineering
         if(Number.isFinite(turn)&&turn>5&&turn<179.9){kind='elbow';angleDeg=turn;}
       }
     }
-    const edge=topology.graph.edges.find(e=>e.routeId===r.id);
+    const edge=edges.get(r.id);
     components.push({id:JSON.stringify(['component',r.id]),kind,routeIds:[r.id],nodeIds:edge?[edge.start,edge.end]:[],projectedAngleDeg:angleDeg,angleDeg,attributes:{...attributes[r.id]},graphicalEndWidthsPt:r.graphicalEndWidthsPt});
   }
   for(const n of topology.graph.nodes){

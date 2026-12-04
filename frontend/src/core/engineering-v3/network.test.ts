@@ -19,6 +19,12 @@ describe('network-aware engineering reconstruction',()=>{
   expect(thin.every(t=>r.remainingPathIds.includes(t.id))).toBe(true);
   expect(reconstructRegion(s,{...profile,strokeFocus:'all'}).routes.length).toBeGreaterThan(2);
  });
+ it('allows multiple connected chains separated by fitting gaps and sparse intermediate strokes',()=>{
+  const heavy=Array.from({length:3},(_,j)=>Array.from({length:3},(_,i)=>line('p'+j+i,p(10+i*10,20+j*20),p(20+i*10,20+j*20),2.16))).flat();
+  const thin=Array.from({length:30},(_,i)=>line('d'+i,p(100,10+i*3),p(150,10+i*3),.31));
+  const s=scene([...heavy,...thin,line('medium',p(100,120),p(150,120),1)]);
+  const r=reconstructRegion(s,profileForRegion(s.input.region));expect(r.routes).toHaveLength(3);expect(r.remainingPathIds).toContain('medium');
+ });
  it('consolidates uninterrupted lines but preserves a three-port junction',()=>{
   const a=route('a',p(0,0),p(10,0)),b=route('b',p(10,0),p(20,0)),c=route('c',p(10,0),p(10,10));
   expect(consolidateStraightRoutes([a,b],.35)).toHaveLength(1);

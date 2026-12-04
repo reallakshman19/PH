@@ -1,4 +1,6 @@
 import type {Point2D} from '../cad-geometry/types';
+import {NativePathScene,type PathPlacement} from '../engineering-canvas/pathScene';
+import {pathGeometryBounds} from '../engineering-canvas/pathBounds';
 import {pathSegments} from '../engineering-canvas/curveIntersections';
 import {transformPoint} from '../cad-geometry/matrix';
 import type {RegionResult} from './contracts';
@@ -27,13 +29,19 @@ export function dimensionTexts(result:RegionResult):DimensionText[]{
   }
   return rows;
 }
+function bounds(a:Point2D,b:Point2D,padding=0){return {x:Math.min(a.x,b.x)-padding,y:Math.min(a.y,b.y)-padding,width:Math.abs(a.x-b.x)+2*padding,height:Math.abs(a.y-b.y)+2*padding};}
 export interface DimensionOptions {unit?:'mm'|'cm'|'m'|'in';maxOffsetPt?:number;labelDistancePt?:number;endpointTolerancePt?:number}
 /** Rank written dimension candidates using a parallel witness line, extension geometry
  * at both ends, and projected endpoint correspondence. Candidate output never overwrites edits.
  */
 export function findDimensionCandidates(result:RegionResult,options:DimensionOptions={}):DimensionCandidate[]{
   const labels=dimensionTexts(result).flatMap(t=>{const value=parseLengthMm(t.text,options.unit);return value===undefined?[]:[{...t,value}];});
-  const lines=result.acquired.paths.flatMap(p=>pathSegments(p).flatMap((s,i)=>s.kind==='line'?[{id:p.id+'/'+i,a:s.line.a,b:s.line.b}]:[]));
+  const paths=result.acquired.paths.flatMap(p=>{const b=pathGeometryBounds(p);return b?[{...p,bounds:b}]:[];});
+  const scene=new NativePathScene(paths),placements=new Map<string,PathPlacement>();
+  const cache=new Map<string,{id:string;a:Point2D;b:Point2D}[]>();
+  const linesIn=(rect:ReturnType<typeof bounds>)=>scene.query(rect,placements).flatMap(({shape:p})=>{
+    let lines=cache.get(p.id);if(!lines){lines=pathSegments(p).flatMap((s,i)=>s.kind==='line'?[{id:p.id+'/'+i,a:s.line.a,b:s.line.b}]:[]);cache.set(p.id,lines);}return lines;
+  }).filter(l=>Math.max(l.a.x,l.b.x)>=rect.x&&Math.min(l.a.x,l.b.x)<=rect.x+rect.width&&Math.max(l.a.y,l.b.y)>=rect.y&&Math.min(l.a.y,l.b.y)<=rect.y+rect.height);
   const maxOffset=options.maxOffsetPt??50,labelDistance=options.labelDistancePt??12,tol=options.endpointTolerancePt??2;
   const out:DimensionCandidate[]=[];
   for(const r of result.routes){
@@ -41,6 +49,7 @@ export function findDimensionCandidates(result:RegionResult,options:DimensionOpt
     const {a,b}=r.curve.line,d=sub(b,a),length=dist(a,b);
     if(length<1e-8)continue;
     const u={x:d.x/length,y:d.y/length},n={x:-u.y,y:u.x};
+    const lines=linesIn(bounds(a,b,maxOffset+tol));
     for(const l of lines){
       const v=sub(l.b,l.a),len=dist(l.a,l.b);
       if(len<1e-8||Math.abs(dot(v,u)/len)<Math.cos(3*Math.PI/180))continue;
@@ -48,14 +57,14 @@ export function findDimensionCandidates(result:RegionResult,options:DimensionOpt
       const [lo,hi]=[ax,bx].sort((x,y)=>x-y);
       const offset=(dot(sub(l.a,a),n)+dot(sub(l.b,a),n))/2;
       if(Math.abs(offset)<tol||Math.abs(offset)>maxOffset||Math.abs(lo)>tol||Math.abs(hi-length)>tol)continue;
-      const witness=(t:number)=>lines.some(w=>{
+      const witness=(t:number)=>{const base={x:a.x+u.x*t,y:a.y+u.y*t},end={x:base.x+n.x*offset,y:base.y+n.y*offset};return linesIn(bounds(base,end,tol)).some(w=>{
         const wv=sub(w.b,w.a),wl=dist(w.a,w.b);
         if(wl<1e-8||Math.abs(dot(wv,n)/wl)<Math.cos(8*Math.PI/180))return false;
         const x1=dot(sub(w.a,a),u),x2=dot(sub(w.b,a),u);
         if(Math.abs(x1-t)>tol||Math.abs(x2-t)>tol)return false;
         const [y1,y2]=[dot(sub(w.a,a),n),dot(sub(w.b,a),n)].sort((x,y)=>x-y);
         return y1<=Math.min(0,offset)+tol&&y2>=Math.max(0,offset)-tol;
-      });
+      });};
       if(!witness(0)||!witness(length))continue;
       for(const label of labels){
         const q=dot(sub(label.center,a),u),normal=dot(sub(label.center,a),n);
