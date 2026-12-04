@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
-import { PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
+import { pdfLib } from '../../src/core/pdf/lazyPdfLib';
 import { getDocument, OPS, version } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractVectorsFromOperatorList } from '../../src/core/cad-geometry/pdfOperatorVectorExtractor';
 import { parseContentStreamVectors } from '../../src/core/cad-geometry/pdfVectorStreamParser';
@@ -29,6 +29,7 @@ const pageNumber = Number(pageArg);
 const bytes = await readFile(file);
 if (bytes.length > 24 * 1024 ** 2) throw new Error('Feasibility probe input limit: 24 MiB');
 const sha = createHash('sha256').update(bytes).digest('hex');
+const { PDFDocument, PDFRawStream, decodePDFRawStream } = await pdfLib();
 const oldDoc = await PDFDocument.load(bytes);
 const rawPage = oldDoc.getPage(pageNumber - 1);
 const contents = rawPage.node.Contents();
@@ -58,14 +59,14 @@ try {
   const legacyWithoutStitching = convertPdfVectorsToAnnotations(geometry, {
     pageNumber, timestamp: 0, stitchPolylines: false,
   });
-  console.log(JSON.stringify({
+  process.stdout.write(JSON.stringify({
     mode, pageNumber, sha256: sha, bytes: bytes.length, pdfjs: version,
     comparisonSpace: 'unrotated native PDF user units (not screen coordinates)',
     raw: raw ? summarise(raw, mode === 'synthetic') : null, rawMs,
     pdfjsOperatorList: { total: fnArray.length, ...present, ...summarise(geometry, mode === 'synthetic') },
     pdfjsMs, legacyAnnotations: legacy.annotations.length, legacyStats: legacy.stats,
     legacyWithoutStitching: { annotations: legacyWithoutStitching.annotations.length, ...legacyWithoutStitching.stats },
-  }, null, 2));
+  }, null, 2) + '\n');
 } finally {
   await doc.destroy();
 }

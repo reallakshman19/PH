@@ -52,4 +52,11 @@ python scripts/canvas-v2/form_clip_probe.py ./canvas-v2-evidence/source.pdf ./ca
 
 The destination must not exist. The projection does not read/replay the original Form stream. In the controlled case it matched every reference raster pixel at 144 and 288 DPI. The clip-removal negative control did not match. An intentional edit to the first stroke matched an independently changed source fixture without replaying the original line. Separate assertions cover a nested Form chain, matrix order, Form BBox and explicit clip scope, exact source locators, and unsupported input rejection. This code is not imported by the app; no production dependency was added.
 
-Only small, uncompressed, one-page fixtures with opaque strokes, bounded Forms and single rectangular clip operations are qualified. Nonrectangular or compound clips, text, fill/stroke combinations, graphics-state changes within a path, transparency, masks, and other unknown constructs remain unsupported. The real BUD sheet did not go through this prototype. The proof supports investigating resource-aware raw extraction for this narrow slice; G0/G1 remain open and A03 stays unfrozen.
+This remains a small, uncompressed, one-page fixture profile with opaque strokes and bounded Forms. Text, fill/stroke combinations, graphics-state changes within a path, transparency, masks, and other unknown constructs remain unsupported. The real BUD sheet did not go through this prototype. The proof supports investigating resource-aware raw extraction for this narrow slice; G0/G1 remain open and A03 stays unfrozen.
+
+
+### Compound clips (B04 controlled checkpoint)
+
+Each graphics-state clip preserves its own fill rule and full compound path in page space. Successive clips intersect in order; subpaths within a single clip are not intersected individually. Signed rectangles preserve winding as ordered edges, cubic controls move with their clip, and each Form invocation inherits and extends the clip chain independently. A per-chain and per-scene segment budget prevents unbounded expansion in this prototype.
+
+Poppler raster comparisons at 144 and 288 DPI cover same-winding nonzero versus even-odd containment, reverse winding, a separate curved intersection with graphics-state restore, and repeated Form instances. Substituting the wrong fill rule or dropping either clip changes the pixels. These are controlled fixtures, not BUD-sheet fidelity or Canvas/browser acceptance. G0/G1 are still open; next: B05 glyph mapping, B06 compositing, and real Windows browser replay.

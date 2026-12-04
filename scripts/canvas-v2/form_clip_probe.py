@@ -4,6 +4,7 @@ Not a production parser or a fallback for unknown drawing operators.
 """
 import argparse
 from dataclasses import dataclass, replace
+from decimal import Decimal
 import hashlib
 from io import BytesIO
 import json
@@ -19,6 +20,8 @@ IDENTITY = (1., 0., 0., 1., 0., 0.)
 MAX_BYTES = 256_000
 MAX_OPERATIONS = 16_000
 MAX_DEPTH = 12
+MAX_CLIP_SEGMENTS_PER_PAINT = 4096
+MAX_SCENE_CLIP_SEGMENTS = 64_000
 
 
 class Unqualified(ValueError):
@@ -51,12 +54,47 @@ def xy(matrix, x, y):
     return values((a*x+c*y+e, b*x+d*y+f), 2)
 
 
-def rectangle(matrix, x, y, width, height):
-    if width <= 0 or height <= 0:
-        raise Unqualified("only positive clip rectangles")
-    return tuple(xy(matrix, px, py) for px, py in (
+def rectangle_path(matrix, x, y, width, height):
+    if width == 0 or height == 0:
+        raise Unqualified("degenerate clip rectangle")
+    corners = tuple(xy(matrix, px, py) for px, py in (
         (x, y), (x + width, y), (x + width, y + height), (x, y + height)
     ))
+    return (("m", corners[0]), *(("l", point) for point in corners[1:]), ("h", ()))
+
+
+def freeze_clip(matrix, path, rule):
+    # The entire compound path participates in one fill-rule test. A new
+    # intersecting clip is a separate entry, never merged with this one.
+    frozen = []
+    has_area_candidate = False
+    lines = 0
+    for kind, args in path:
+        if kind == "re":
+            frozen.extend(rectangle_path(matrix, *args))
+            has_area_candidate = True
+            lines = 0
+        else:
+            frozen.append((kind, tuple(
+                coord for x, y in zip(args[::2], args[1::2]) for coord in xy(matrix, x, y)
+            )))
+            if kind == "m":
+                lines = 0
+            elif kind == "l":
+                lines += 1
+                has_area_candidate |= lines >= 2
+            elif kind == "c":
+                has_area_candidate = True
+    if not has_area_candidate:
+        raise Unqualified("unsupported empty or single-segment clip")
+    return {"rule": rule, "path": tuple(frozen)}
+
+
+def append_clip(clips, clip):
+    result = (*clips, clip)
+    if sum(len(part["path"]) for part in result) > MAX_CLIP_SEGMENTS_PER_PAINT:
+        raise Unqualified("clip chain segment budget")
+    return result
 
 
 @dataclass(frozen=True)
@@ -85,9 +123,10 @@ def read_scene(data):
         raise Unqualified("page boxes, rotation, group, annotations or unit outside this fixture profile")
     paints = []
     remaining = MAX_OPERATIONS
+    scene_clip_segments = 0
 
     def walk(ref, resources, state, chain, active):
-        nonlocal remaining
+        nonlocal remaining, scene_clip_segments
         key = ref_key(ref)
         if key in active or len(active) >= MAX_DEPTH:
             raise Unqualified("recursive or overly deep Form")
@@ -127,16 +166,17 @@ def read_scene(data):
                 path.append((op.decode(), values(args, {b"m":2,b"l":2,b"c":6,b"h":0,b"re":4}[op])))
                 cursor_open = True
             elif op in (b"W", b"W*"):
-                if len(path) != 1 or path[0][0] != "re":
-                    raise Unqualified("only a single rectangular clip is supported")
-                pending_clip = rectangle(state.matrix, *path[0][1])
+                pending_clip = freeze_clip(state.matrix, path, op.decode())
             elif op == b"n":
                 if pending_clip is not None:
-                    state = replace(state, clips=state.clips + (pending_clip,))
+                    state = replace(state, clips=append_clip(state.clips, pending_clip))
                 path, cursor_open, pending_clip = [], False, None
             elif op == b"S":
                 if not path:
                     raise Unqualified("stroke without path")
+                scene_clip_segments += sum(len(clip["path"]) for clip in state.clips)
+                if scene_clip_segments > MAX_SCENE_CLIP_SEGMENTS:
+                    raise Unqualified("scene clip expansion budget")
                 paints.append({"stream": key, "ordinal": ordinal, "invocations": chain,
                                "matrix": state.matrix, "width": state.width, "clips": state.clips,
                                "path": tuple(path)})
@@ -155,8 +195,11 @@ def read_scene(data):
                     raise Unqualified("nonlocal or unsupported Form semantics")
                 child_matrix = compose(state.matrix, values(child.get("/Matrix", IDENTITY), 6))
                 x0, y0, x1, y1 = values(child.get("/BBox", ()), 4)
+                if x1 <= x0 or y1 <= y0:
+                    raise Unqualified("invalid Form BBox")
+                bbox_clip = freeze_clip(child_matrix, [("re", (x0, y0, x1-x0, y1-y0))], "W")
                 child_state = replace(state, matrix=child_matrix,
-                                      clips=state.clips + (rectangle(child_matrix, x0, y0, x1-x0, y1-y0),))
+                                      clips=append_clip(state.clips, bbox_clip))
                 walk(child_ref, child["/Resources"], child_state,
                      chain + ((key, ordinal, ref_key(child_ref)),), active + (key,))
             else:
@@ -172,14 +215,13 @@ def read_scene(data):
 def render_projection(scene):
     """Emit standalone synthetic geometry projection; no source stream is copied."""
     def op(nums, name):
-        return (" ".join(format(x, ".10g") for x in nums) + " " + name).strip()
+        return (" ".join(format(Decimal(str(x)), "f") for x in nums) + " " + name).strip()
     commands = []
     for paint in scene["paint"]:
         commands.append("q")
-        for corners in paint["clips"]:
-            commands.append(op(corners[0], "m"))
-            commands.extend(op(point, "l") for point in corners[1:])
-            commands.append("h W n")
+        for clip in paint["clips"]:
+            commands.extend(op(nums, kind) for kind, nums in clip["path"])
+            commands.append(clip["rule"] + " n")
         commands.extend((op(paint["matrix"], "cm"), op((paint["width"],), "w")))
         commands.extend(op(nums, kind) for kind, nums in paint["path"])
         commands.append("S Q")
