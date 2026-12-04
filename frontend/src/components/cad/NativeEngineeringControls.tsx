@@ -4,6 +4,7 @@ import type {SourceRegion} from '@/core/engineering-workspace/sourceRegions';
 import type {SourceScenePreview} from '@/core/cad-modeling/sourceSceneStore';
 import {calibrationForRegion} from '@/core/engineering-canvas/cadMeasurement';
 import {nativeEngineeringSnapshot,reviewNativeNts} from '@/core/engineering-canvas/engineeringBridge';
+import {useCanvasPresentation} from '@/core/cad-modeling/canvasPresentation';
 import {transferCadSnapshot} from '@/core/engineering-workspace/store';
 import {DEFAULT_NTS_JOIN_MM,joinKey,type JoinCandidate} from '@/core/pipe-join/ntsJoin';
 import {guidedNtsIssue} from '@/core/engineering-workspace/guidedPipePreview';
@@ -29,13 +30,14 @@ export function NativeEngineeringControls({preview,region,entities,onEditAction}
       setReview({...data,basis:entities});setNotice('');
     }catch(e){setReview(undefined);setNotice(e instanceof Error?e.message:String(e));}
   }
-  function transfer(pipe:boolean){
+  function transfer(pipe:boolean,show3d=false){
     try{
       if(entities.length!==1)throw Error('Select one visible path.');
       if(pipe&&(!cal||!bore.trim()||!elevation.trim()))throw Error('Use a calibrated region and enter bore and elevation.');
       const input=nativeEngineeringSnapshot(entities[0],scope,preview.scene.pageNumber,tag,pipe&&cal?{calibration:cal,boreMm:Number(bore),elevationZ:Number(elevation)}:undefined);
       const saved=transferCadSnapshot(preview.owner,input);
       onEditAction();setNotice('Transferred editable snapshot '+saved.id+'. Re-transfer after geometry changes.');
+      if(pipe&&show3d)useCanvasPresentation.getState().showGeometry([saved.id],'piping',preview.scene.pageNumber);
     }catch(e){setNotice(e instanceof Error?e.message:String(e));}
   }
   if(!entities.length)return null;
@@ -56,7 +58,8 @@ export function NativeEngineeringControls({preview,region,entities,onEditAction}
       {cal&&region?.lines==='centerline'&&<>
         <label>Bore (mm) <input className="w-16 rounded border" type="number" step="any" value={bore} onChange={e=>setBore(e.target.value)}/></label>
         <label>Elevation Z (mm) <input className="w-20 rounded border" type="number" step="any" value={elevation} onChange={e=>setElevation(e.target.value)}/></label>
-        <button type="button" className={button} onClick={()=>transfer(true)}>Transfer calibrated pipe run</button>
+        <button type="button" className={button} onClick={()=>transfer(true)} >Transfer calibrated pipe run</button>
+        <button type="button" className={button} onClick={()=>transfer(true,true)}>Transfer &amp; view pipe in 3D</button>
       </>}
       <span>Explicit snapshot; repeat transfer to update the same path. MTO uses the existing engineering store.</span>
     </div>}
