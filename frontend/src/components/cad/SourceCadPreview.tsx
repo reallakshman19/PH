@@ -184,7 +184,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     try{
       const result=snapPathPoint(p,tolerance,[...nativeScene.query(target,latestById,layer),
         ...localScene.query(target,latestById,layer)],(entity,point)=>
-          insidePlan(point,region)&&!(entity.renderShape.clips?.some(clip=>!ctx.isPointInPath(clipPath(clip),point.x,point.y,clip.rule))));
+          insidePlan(point,region)&&!(entity.renderShape.clips?.some(clip=>!ctx.isPointInPath(clipPath(clip),point.x,point.y,clip.rule))),draftPoints.at(-1));
       return result?.point??p;
     }finally{ctx.restore();}
   }
