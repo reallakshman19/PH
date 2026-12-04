@@ -22,6 +22,11 @@ import {exportV3Coordinates} from '@/core/engineering-v3/coordinateExport';
 import {fitPlanCalibration} from '@/core/scaled-plan/planCalibration';
 import {engineeringSessions} from '@/core/engineering-v3/sharedProject';
 import V3Viewport from './V3Viewport';
+import MaterialSchedulePanel from './MaterialSchedulePanel';
+import {useEngineeringData} from '@/core/engineering-workspace/store';
+import {contentFromOcrPage} from '@/core/engineering-canvas/ocrCanvasBridge';
+import {scheduleFromCadTable,scheduleFromGuidedTable,type MaterialSchedule} from '@/core/engineering-v3/materialSchedule';
+import {nearbyCallouts} from '@/core/engineering-v3/callouts';
 const V3ThreeD=lazy(()=>import('./V3ThreeD'));
 const V3NativeCad=lazy(()=>import('./V3NativeCad'));
 const btn='rounded border px-2 py-1 disabled:opacity-50',field='rounded border px-2 py-1 dark:bg-slate-900';
@@ -42,6 +47,9 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const publishedRoutes=useRef<Record<string,string>>({});
   const job=useRef<AbortController|null>(null);
   const corrected=useOcrStore(s=>s.correctedResult);
+  const sourceRegions=useEngineeringData().regions??[];
+  const [readingTable,setReadingTable]=useState(false);
+  const tableJob=useRef<AbortController|null>(null);
   const updateSelection=useCallback((ids:readonly string[])=>setSelected(old=>old.length===ids.length&&old.every((id,i)=>id===ids[i])?old:[...ids]),[]);
   const model=useMemo(()=>session?editedModel(session.present):undefined,[session]);
   const quantities=useMemo(()=>{
@@ -53,7 +61,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     index.update(key,model);return index.summary();
   },[model,allRegions,key,docId,revision,projectTick]);
   const viewport=page.getViewport({scale:1});
-  useEffect(()=>()=>{job.current?.abort();},[]);
+  useEffect(()=>()=>{job.current?.abort();tableJob.current?.abort();},[]);
   useEffect(()=>{
     let live=true;
     void loadProject(docId).then(project=>{
@@ -145,6 +153,33 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       setNotice('Copied '+result.entries.length+' routes into Native CAD. Original engineering routes retained.');
     }catch(e){setNotice(String(e));}
   }
+  function installSchedules(schedules:readonly MaterialSchedule[]){
+    const current=ensureSession(),map=new Map((current.present.options.materialSchedules??[]).map(s=>[s.id,s]));
+    for(const schedule of schedules)if(schedule.rows.length)map.set(schedule.id,schedule);
+    command({type:'options',options:{...current.present.options,materialSchedules:[...map.values()]}});
+    setNotice(schedules.reduce((n,s)=>n+s.rows.length,0)+' material rows read. Original OCR results unchanged.');
+  }
+  function readCorrectedSchedule(){
+    try{
+      const ocr=corrected?.documentFingerprint===docId?corrected.pages.find(p=>p.pageIndex===page.pageNumber-1&&p.geometryProvenance==='pdf-user-space-v2'&&(!p.pageId||p.pageId===owner.session.pageGraph?.pages[page.pageNumber-1]?.pageId)):undefined;
+      if(!ocr){setNotice('No corrected OCR table for this page. Select a saved material-table region or add rows.');return;}
+      const content=contentFromOcrPage(ocr,docId,viewport.transform as [number,number,number,number,number,number],{x:0,y:0,width:viewport.width,height:viewport.height});
+      installSchedules(content.flatMap((c,i)=>c.kind==='table'?[scheduleFromCadTable(c,'ocr/'+(c.source?.targetId??i),'Page '+page.pageNumber+' table '+(i+1))]:[]));
+    }catch(e){setNotice(String(e));}
+  }
+  async function readMaterialRegion(id:string){
+    const selected=sourceRegions.find(r=>r.id===id&&r.pageNumber===page.pageNumber);
+    if(!selected)return;
+    tableJob.current?.abort();const ctl=new AbortController();tableJob.current=ctl;setReadingTable(true);
+    try{
+      const {reviewGuidedOcrRegion}=await import('@/core/ocr/guidedRegionOcr');
+      const read=await reviewGuidedOcrRegion({document:pdf,page,owner,region:{...selected,ocrProfile:'ruled-table'},signal:ctl.signal});
+      ctl.signal.throwIfAborted();
+      if(read.kind==='table'&&read.table)installSchedules([scheduleFromGuidedTable('region/'+id,selected.name,read.table,read.nativeByCell)]);
+      else setNotice('No structured material table returned. Manual material rows remain available.');
+    }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
+    finally{if(tableJob.current===ctl){tableJob.current=null;setReadingTable(false);}}
+  }
   async function run(){
     job.current?.abort();const ctl=new AbortController();job.current=ctl;setBusy(true);setNotice('');
     try{
@@ -190,6 +225,8 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       <label>Scale <select className={field} value={profile.scale} onChange={e=>setProfile({...profile,scale:e.target.value as RegionProfile['scale']})}>{['nts','scaled','dimension-driven','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>
       <label>Source <select className={field} value={profile.source} onChange={e=>setProfile({...profile,source:e.target.value as RegionProfile['source']})}>{['auto','native','raster','hybrid'].map(v=><option key={v}>{v}</option>)}</select></label>
       <label><input type="checkbox" checked={profile.drafting!=='include'} onChange={e=>setProfile({...profile,drafting:e.target.checked?'separate':'include'})}/> Separate drafting lines</label>
+      <label><input type="checkbox" checked={profile.strokeFocus==='all'} onChange={e=>setProfile({...profile,strokeFocus:e.target.checked?'all':'auto'})}/> All stroke families</label>
+      <label><input type="checkbox" checked={profile.connectBranches!==false} onChange={e=>setProfile({...profile,connectBranches:e.target.checked})}/> Connect unique terminal branches</label>
       <label><input type="checkbox" checked={profile.recognizeFittings!==false} onChange={e=>setProfile({...profile,recognizeFittings:e.target.checked})}/> Recognize fittings</label>
       <label><input type="checkbox" checked={readOcr} onChange={e=>setReadOcr(e.target.checked)}/> Read region text with existing OCR</label>
       <button className={btn+' font-semibold'} onClick={()=>void run()} disabled={busy}>{session?'Reconstruct again':'Reconstruct'}</button>
@@ -234,13 +271,14 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
               {(['trim','extend'] as const).map(kind=><button className={btn} key={kind} onClick={()=>command({type:'construct',routeIds:selectedIds,operation:{kind,end:constructionEnd}})}>{kind} to boundary</button>)}
             </div>
             <div className="flex flex-wrap gap-1"><label>E / X <input className={field+' w-20'} value={anchorX} onChange={e=>setAnchorX(e.target.value)}/></label><label>N / Y <input className={field+' w-20'} value={anchorY} onChange={e=>setAnchorY(e.target.value)}/></label><label>EL / Z <input className={field+' w-20'} value={anchorZ} onChange={e=>setAnchorZ(e.target.value)}/></label></div>
-            {model.topology.graph.nodes.filter(n=>n.ports.some(p=>p.routeId===route.id)).map(n=><div key={n.id}>Node ({n.point.x.toFixed(1)}, {n.point.y.toFixed(1)}) <button className={btn} onClick={()=>{if(options)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{x:0,y:0,z:0}}}});}}>Set local XYZ origin</button><button className={btn} onClick={()=>{if(options)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{x:numeric(anchorX),y:numeric(anchorY),z:numeric(anchorZ)}}}});}}>Set E/N/EL anchor</button></div>)}
+            {model.topology.graph.nodes.filter(n=>n.ports.some(p=>p.routeId===route.id)).map(n=><div key={n.id}>Node ({n.point.x.toFixed(1)}, {n.point.y.toFixed(1)}) <button className={btn} onClick={()=>{if(options)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{x:0,y:0,z:0}}}});}}>Set local XYZ origin</button><button className={btn} onClick={()=>{if(options)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{x:numeric(anchorX),y:numeric(anchorY),z:numeric(anchorZ)}}}});}}>Set E/N/EL anchor</button>{model.callouts.length>0&&<select className={field+' w-full'} value="" onChange={e=>{const callout=model.callouts.find(c=>c.id===e.target.value);if(options&&callout)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{...options.anchors?.[n.id],...callout.coordinates}}}});}}><option value="">Associate printed coordinate</option>{nearbyCallouts(model.callouts,n.point).map(c=><option key={c.id} value={c.id}>{c.text}</option>)}</select>}</div>)}
           </div>}
           {model.topology.branchCandidates.map((b,i)=><button className={btn+' block'} key={b.id} onClick={()=>command({type:'connect-branch',candidate:b})}>Connect branch {i+1}</button>)}
           <p>{model.topology.joins.length} sheet-gap connections</p>
         </aside>
       </div>}
       {tab==='mto'&&quantities&&<div className="overflow-auto space-y-2"><label><input type="checkbox" checked={allRegions} onChange={e=>setAllRegions(e.target.checked)}/> All saved regions (shared physical IDs consolidated)</label><button className={btn} onClick={()=>download('engineering-v3-mto.csv',quantitiesCsv(quantities),'text/csv')}>Export CSV</button><p>Known pipe length {quantities.knownPipeLengthMm.toFixed(1)} mm · Projected {quantities.projectedPipeLengthMm.toFixed(1)} mm · Unknown {quantities.unknownPipeLengthCount}</p>{quantities.mergedViewCount!==undefined&&<p>{quantities.mergedViewCount} duplicate view observations consolidated.</p>}{quantities.identityNotes?.map((n,i)=><p key={i} role="status">{n}</p>)}<table className="w-full text-left border-collapse"><thead><tr>{['Type','Line tag','Bore','Material','Count','Known length mm','Projected mm','Unknown'].map(v=><th className="border p-1" key={v}>{v}</th>)}</tr></thead><tbody>{quantities.groups.map(g=><tr key={g.key}>{[g.kind,g.attributes.lineTag??'',g.attributes.boreMm??'',g.attributes.material??'',g.count,g.kind==='pipe'&&g.unknownLengthCount===g.count?'':g.lengthMm,g.projectedLengthMm||'',g.unknownLengthCount].map((v,i)=><td key={i} className="border p-1">{v}</td>)}</tr>)}</tbody></table></div>}
+      {tab==='mto'&&<MaterialSchedulePanel model={model} options={session.present.options} onChange={options=>command({type:'options',options})} onReadCorrected={readCorrectedSchedule} onReadRegion={id=>void readMaterialRegion(id)} regions={sourceRegions.filter(r=>r.pageNumber===page.pageNumber)} busy={readingTable}/>}
       {tab==='3d'&&<Suspense fallback={<p>Loading 3D…</p>}><V3ThreeD model={model}/></Suspense>}
       {model.result.notes.length>0&&<details><summary>Reconstruction notes</summary>{model.result.notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
     </>}

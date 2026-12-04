@@ -1,12 +1,15 @@
 import type {RegionResult} from './contracts';
-import {associateLengths,findDimensionCandidates,type DimensionOptions} from './dimensions';
+import {coordinateCallouts,slopeCallouts} from './callouts';
+import type {MaterialSchedule} from './materialSchedule';
+import {dimensionTexts,associateLengths,findDimensionCandidates,type DimensionOptions} from './dimensions';
 import {interpretSpatial,dominantDirections,type SpatialOptions, type PartialPoint3} from './spatial';
 import {reconstructTopology,type TopologyOptions} from './topology';
 import {recognizeComponents} from './components';
 import {solveCoordinates,type DeltaConstraint,type PositionConstraint} from './solver';
-export interface EngineeringOptions {spatial?:SpatialOptions;dimensions?:DimensionOptions;topology?:TopologyOptions;anchors?:Readonly<Record<string,PartialPoint3>>}
+export interface EngineeringOptions {materialSchedules?:readonly MaterialSchedule[];materialLinks?:Readonly<Record<string,string>>;spatial?:SpatialOptions;dimensions?:DimensionOptions;topology?:TopologyOptions;anchors?:Readonly<Record<string,PartialPoint3>>}
 /** Common downstream engineering model for each representation and view. */
 export function buildEngineeringModel(result:RegionResult,options:EngineeringOptions={}){
+  const labels=dimensionTexts(result),callouts=coordinateCallouts(labels),slopes=slopeCallouts(labels);
   const dimensions=findDimensionCandidates(result,options.dimensions);
   const associated=associateLengths(dimensions,options.spatial?.routeLengthsMm);
   const spatial=interpretSpatial(result,{...options.spatial,routeLengthsMm:associated.lengths});
@@ -22,6 +25,6 @@ export function buildEngineeringModel(result:RegionResult,options:EngineeringOpt
   }
   // Sheet joins deliberately do not introduce a physical length or zero-displacement constraint.
   const solved=solveCoordinates({nodeIds:topology.graph.nodes.map(n=>n.id),fixed:options.anchors,deltas,positions});
-  return {result,dimensions,associated,spatial,topology,components,solved,directions:dominantDirections(result.routes)};
+  return {result,dimensions,callouts,slopes,associated,spatial,topology,components,solved,directions:dominantDirections(result.routes)};
 }
 export type EngineeringModel=ReturnType<typeof buildEngineeringModel>;
