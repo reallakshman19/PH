@@ -105,6 +105,7 @@ function PathOperationsForm({editor,data,onEditAction}:{editor:Editor;data:Nativ
 
 function ConstructionControls({editor,onEditAction}:{editor:Editor;onEditAction:()=>void}){
   const [distance,setDistance]=useState('5');
+  const [boundaryEnd,setBoundaryEnd]=useState<'start'|'end'>('end');
   const count=editor.selectedIds.size;
   if(!editor.canConstruct||(count!==1&&count!==2))return null;
   const perform=(kind:'join'|'offset'|'fillet'|'chamfer')=>{
@@ -125,6 +126,10 @@ function ConstructionControls({editor,onEditAction}:{editor:Editor;onEditAction:
       <button type="button" className={button} onClick={()=>perform('fillet')}>Fillet</button>
       <button type="button" className={button} onClick={()=>perform('chamfer')}>Chamfer</button>
       <span>Matching solid paths; join at shared ends, fillet/chamfer two lines.</span>
+      <label>Target endpoint <select aria-label="Boundary target endpoint" className="rounded border" value={boundaryEnd} onChange={e=>setBoundaryEnd(e.currentTarget.value==='start'?'start':'end')}><option value="start">Start</option><option value="end">End</option></select></label>
+      <button type="button" className={button} onClick={()=>{onEditAction();editor.resizeBoundary('trim',boundaryEnd);}}>Trim to boundary</button>
+      <button type="button" className={button} onClick={()=>{onEditAction();editor.resizeBoundary('extend',boundaryEnd);}}>Extend to boundary</button>
+      <span>Select target line first, then boundary path.</span>
     </>}
   </div>;
 }
