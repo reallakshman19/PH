@@ -1,0 +1,106 @@
+import type { SceneRect, SourceScenePath } from '../cad-geometry/sourceScene';
+import { sceneIntersects } from '../cad-geometry/sourceScene';
+import { pathPaintBounds } from './pathBounds';
+
+export interface PathPlacement {
+  readonly x: number;
+  readonly y: number;
+  readonly hidden: boolean;
+}
+
+interface IndexedPath {
+  readonly shape: SourceScenePath;
+  readonly order: number;
+  readonly bounds: SceneRect;
+}
+
+export interface NativePathEntity extends IndexedPath {
+  readonly dx: number;
+  readonly dy: number;
+}
+
+interface Node {
+  bounds: SceneRect;
+  left?: Node;
+  right?: Node;
+  entries?: IndexedPath[];
+}
+
+function union(a: SceneRect, b: SceneRect): SceneRect {
+  const x = Math.min(a.x,b.x), y = Math.min(a.y,b.y);
+  return { x,y,width:Math.max(a.x+a.width,b.x+b.width)-x,
+    height:Math.max(a.y+a.height,b.y+b.height)-y };
+}
+
+const LEAF_SIZE = 16;
+
+function build(entries: IndexedPath[]): Node | undefined {
+  if (!entries.length) return undefined;
+  let bounds = entries[0].bounds;
+  for (let i=1;i<entries.length;i++) bounds = union(bounds,entries[i].bounds);
+  if (entries.length <= LEAF_SIZE) return { bounds,entries };
+  const horizontal = bounds.width >= bounds.height;
+  const center = (e: IndexedPath) => horizontal
+    ? e.bounds.x + e.bounds.width/2 : e.bounds.y + e.bounds.height/2;
+  entries.sort((a,b) => center(a)-center(b) || a.order-b.order);
+  const mid = entries.length >>> 1;
+  return { bounds,left:build(entries.slice(0,mid)),right:build(entries.slice(mid)) };
+}
+
+function visit(node: Node | undefined, rect: SceneRect, result: IndexedPath[]): void {
+  if (!node || !sceneIntersects(rect,node.bounds)) return;
+  if (node.entries) {
+    for (const entry of node.entries) if (sceneIntersects(rect,entry.bounds)) result.push(entry);
+  } else {
+    visit(node.left,rect,result);
+    visit(node.right,rect,result);
+  }
+}
+
+function translated(entry: IndexedPath, dx=0, dy=0): NativePathEntity {
+  return { ...entry,dx,dy,bounds:{ ...entry.bounds,x:entry.bounds.x+dx,y:entry.bounds.y+dy } };
+}
+
+/**
+ * Native path scene for the current source revision. The existing document edit
+ * store remains the writer; the immutable source index is a derived cache.
+ * Changed placements are queried separately so moving outside an old bound
+ * never causes a stale spatial-index result. Original paint order is retained.
+ */
+export class NativePathScene {
+  private readonly root: Node | undefined;
+  private readonly byId: ReadonlyMap<string,IndexedPath>;
+
+  constructor(paths: readonly SourceScenePath[]) {
+    const entries = paths.map((shape,order): IndexedPath => {
+      const bounds = pathPaintBounds(shape);
+      // Keep the original import cushion as well as the conservative stroke envelope.
+      return { shape,order,bounds:bounds ? union(shape.bounds,bounds) : shape.bounds };
+    });
+    this.byId = new Map(entries.map(entry => [entry.shape.id,entry]));
+    this.root = build(entries);
+  }
+
+  get(id: string, placements: ReadonlyMap<string,PathPlacement>): NativePathEntity | undefined {
+    const entry = this.byId.get(id), edit = placements.get(id);
+    return entry && !edit?.hidden ? translated(entry,edit?.x,edit?.y) : undefined;
+  }
+
+  query(rect: SceneRect, placements: ReadonlyMap<string,PathPlacement>, layer?: string): NativePathEntity[] {
+    const base: IndexedPath[] = [];
+    visit(this.root,rect,base);
+    const result: NativePathEntity[] = [];
+    for (const entry of base) {
+      if (placements.has(entry.shape.id) || (layer && entry.shape.layerName !== layer)) continue;
+      result.push(translated(entry));
+    }
+    for (const [id,edit] of placements) {
+      if (edit.hidden) continue;
+      const entry = this.byId.get(id);
+      if (!entry || (layer && entry.shape.layerName !== layer)) continue;
+      const moved = translated(entry,edit.x,edit.y);
+      if (sceneIntersects(rect,moved.bounds)) result.push(moved);
+    }
+    return result.sort((a,b) => a.order-b.order);
+  }
+}
