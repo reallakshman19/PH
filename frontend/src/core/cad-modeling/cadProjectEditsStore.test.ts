@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { captureDocumentMutationOwner } from '@/core/session/mutationOwner';
 import { useSessionStore } from '@/core/session/store';
+import { draftNativePath } from '@/core/engineering-canvas/nativePaths';
 import type { CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import { captureCadProjectEdits, editsForCadPreview, executeCadEdit, stepCadEditHistory, noteCadProjectZipHandoff, replaceCadPreviewEdit, sameCadPathEdit, restoreCadProjectEdits, useCadProjectEdits } from './cadProjectEditsStore';
 
@@ -50,6 +51,23 @@ describe('source-path scoped edits',()=>{
     expect(editsForCadPreview(owner)).toEqual([a]);
     restoreCadProjectEdits(null);
     expect(useCadProjectEdits.getState().undo).toEqual([]);
+  });
+  it('creates and deletes independent native geometry with undo and redo',()=>{
+    const owner=captureDocumentMutationOwner(),id='cad-local-path-1-'+'a'.repeat(32);
+    const native:CadPathEdit={...edit(id,0),y:0,nativeOrder:0,
+      native:draftNativePath('line',[{x:0,y:0},{x:10,y:10}])};
+    executeCadEdit(owner,{id,after:native});
+    expect(editsForCadPreview(owner)).toEqual([native]);
+    executeCadEdit(owner,{id,before:native});
+    expect(editsForCadPreview(owner)).toEqual([]);
+    stepCadEditHistory(owner,'undo');
+    expect(editsForCadPreview(owner)).toEqual([native]);
+    stepCadEditHistory(owner,'undo');
+    expect(editsForCadPreview(owner)).toEqual([]);
+    stepCadEditHistory(owner,'redo');
+    expect(editsForCadPreview(owner)).toEqual([native]);
+    stepCadEditHistory(owner,'redo');
+    expect(editsForCadPreview(owner)).toEqual([]);
   });
   it('rejects a stale command, changed PDF or out-of-range move without touching state',()=>{
     const owner=captureDocumentMutationOwner(),a=edit(first,6);
