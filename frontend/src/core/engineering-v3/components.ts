@@ -28,7 +28,7 @@ export function matchSymbols(shape:SymbolShape,templates:readonly SymbolTemplate
 export function recognizeComponents(routes:readonly Route[],topology:EngineeringTopology,attributes:Readonly<Record<string,RouteAttributes>>={}):Component[]{
   const components:Component[]=[],byId=new Map(routes.map(r=>[r.id,r]));
   for(const r of routes){
-    let kind:ComponentKind=r.componentHint==='reducer'?'reducer':'pipe',angleDeg:number|undefined;
+    let kind:ComponentKind=r.componentHint??'pipe',angleDeg:number|undefined;
     if(r.curve.kind==='ellipse'){
       const sweep=Math.abs(r.curve.ellipse.sweep)*180/Math.PI;
       if(sweep>5&&sweep<180.1){kind='elbow';angleDeg=sweep;}

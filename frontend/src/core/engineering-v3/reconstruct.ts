@@ -1,3 +1,4 @@
+import {discoverFittings} from './fittingDiscovery';
 import {separateDrafting} from './drafting';
 import {medialRoutes} from './medial';
 import {extractPieces} from './geometry';
@@ -6,7 +7,8 @@ import type {AcquiredRegion,RegionProfile,RegionResult,Route,CurvePiece} from '.
 
 /** The acquisition snapshot is reusable when the representation or view profile changes. */
 export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile):RegionResult{
-  const allPieces=extractPieces(acquired,profile),drafting=separateDrafting(acquired,allPieces,profile),pieces=allPieces.filter(p=>!drafting.has(p.id)),rect=acquired.input.region.rect;
+  const allPieces=extractPieces(acquired,profile),drafting=separateDrafting(acquired,allPieces,profile),eligible=allPieces.filter(p=>!drafting.has(p.id)),rect=acquired.input.region.rect;
+  const fittings=discoverFittings(acquired,eligible,profile),pieces=eligible.filter(p=>!fittings.consumed.has(p.id));
   let routes:Route[]=[];
   if(profile.representation==='pipe-od')routes=pairBoundaries(pieces,profile,rect);
   else if(profile.representation==='centerline')routes=centerlines(pieces,profile);
@@ -31,8 +33,9 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
       strokeWidth:0,style:'raster',paint:'stroke',closed:false,clipped:false,dashed:false}));
     routes=reconcile(routes,pairBoundaries(rasterPieces,profile,rect),profile.tolerancePt);
   }else routes=reconcile(routes,raster,profile.tolerancePt);
+  routes.push(...fittings.routes);
   const used=new Set(routes.flatMap(r=>r.sourceIds));
-  const remainingPathIds=[...new Set(allPieces.filter(p=>!used.has(p.id)).map(p=>p.pathId))];
+  const remainingPathIds=[...new Set(allPieces.filter(p=>!used.has(p.id)||fittings.consumed.has(p.id)).map(p=>p.pathId))];
   const representedPaths=new Set(allPieces.map(p=>p.pathId));
   for(const path of acquired.paths)if(!representedPaths.has(path.id))remainingPathIds.push(path.id);
   const notes=[...acquired.notes];

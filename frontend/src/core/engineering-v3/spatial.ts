@@ -22,7 +22,7 @@ export interface SpatialRoute {
   axisCandidate?:Axis; directionSign?:1|-1;
   deltaMm?:PartialPoint3;lengthMm?:number;
 }
-export interface SpatialResult {routes:SpatialRoute[];axes?:AxisProjection;notes:string[]}
+export interface SpatialResult {routes:SpatialRoute[];axes?:AxisProjection;notes:string[];planeBasis?:{x:{x:number;y:number;z:number};y:{x:number;y:number;z:number};mmPerPt:number}}
 const axes=['x','y','z'] as const;
 const unit=(p:Point2D)=>{const n=Math.hypot(p.x,p.y);return n>1e-10?{x:p.x/n,y:p.y/n}:undefined;};
 const valid=(n:number|undefined):n is number=>n!==undefined&&Number.isFinite(n)&&n>0;
@@ -92,5 +92,7 @@ export function interpretSpatial(result:RegionResult,options:SpatialOptions={}):
     }
     return out;
   });
-  return {routes,axes:options.isoAxes,notes};
+  const direction=(h:number,v:number)=>view==='plan'?{x:h,y:v,z:0}:options.horizontalAxis==='y'?{x:0,y:h,z:v}:{x:h,y:0,z:v};
+  const planeBasis=scale?{x:direction(c*scale,s*scale),y:direction(s*scale,-c*scale),mmPerPt:scale}:undefined;
+  return {routes,axes:options.isoAxes,notes,planeBasis};
 }

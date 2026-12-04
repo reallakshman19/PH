@@ -151,6 +151,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       <label>Scale <select className={field} value={profile.scale} onChange={e=>setProfile({...profile,scale:e.target.value as RegionProfile['scale']})}>{['nts','scaled','dimension-driven','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>
       <label>Source <select className={field} value={profile.source} onChange={e=>setProfile({...profile,source:e.target.value as RegionProfile['source']})}>{['auto','native','raster','hybrid'].map(v=><option key={v}>{v}</option>)}</select></label>
       <label><input type="checkbox" checked={profile.drafting!=='include'} onChange={e=>setProfile({...profile,drafting:e.target.checked?'separate':'include'})}/> Separate drafting lines</label>
+      <label><input type="checkbox" checked={profile.recognizeFittings!==false} onChange={e=>setProfile({...profile,recognizeFittings:e.target.checked})}/> Recognize fittings</label>
       <label><input type="checkbox" checked={readOcr} onChange={e=>setReadOcr(e.target.checked)}/> Read region text with existing OCR</label>
       <button className={btn+' font-semibold'} onClick={()=>void run()} disabled={busy}>{session?'Reconstruct again':'Reconstruct'}</button>
       {busy&&<button className={btn} onClick={()=>job.current?.abort()}>Cancel</button>}

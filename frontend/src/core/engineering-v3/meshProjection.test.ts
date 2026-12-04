@@ -13,6 +13,13 @@ describe('V3 mesh projection',()=>{
   expect(drawingMeshProjection(m).items).toHaveLength(1);
   expect(m.associated.lengths.a).toBeUndefined();
  });
+ it('projects a calibrated circular elbow with the existing toroid builder',()=>{
+  const r=result();r.profile={...r.profile,scale:'scaled'};
+  r.routes=[{id:'a',kind:'paired-boundary',sourceIds:['a'],curve:{kind:'ellipse',ellipse:{center:{x:50,y:50},rx:20,ry:20,rotation:0,start:0,sweep:Math.PI/2}}}];
+  const m=buildEngineeringModel(r,{spatial:{mmPerPt:10,modelOrigin:{z:0}},topology:{attributes:{a:{outsideDiameterMm:100,wallThicknessMm:5}}}});
+  const p=physicalMeshProjection(m);expect(p.items).toHaveLength(1);expect(p.items[0].mesh.triangleCount).toBeGreaterThan(0);
+  expect(p.solidPreviewCount).toBe(0);
+ });
  it('uses existing pipe mesh geometry for complete physical routes',()=>{
   const r=result();r.profile={...r.profile,scale:'scaled'};
   const m=buildEngineeringModel(r,{spatial:{mmPerPt:10,modelOrigin:{z:0}},topology:{attributes:{a:{outsideDiameterMm:100,wallThicknessMm:5}}}});

@@ -1,4 +1,4 @@
-import {buildPipeCylinderMesh} from '../cad-3d/pipingVolumeBuilder';
+import {buildPipeCylinderMesh,buildToroidElbowMesh} from '../cad-3d/pipingVolumeBuilder';
 import type {SceneRenderMeshItem} from '../cad-3d/software3dRenderer';
 import type {Point3D} from '../cad-3d/types';
 import type {EngineeringModel} from './engineering';
@@ -11,12 +11,29 @@ export function physicalMeshProjection(model:EngineeringModel):MeshProjection{
   const items:SceneRenderMeshItem[]=[],missing:string[]=[];let solidPreviewCount=0;
   const routes=new Map(model.result.routes.map(r=>[r.id,r])),edges=new Map(model.topology.graph.edges.map(e=>[e.routeId,e]));
   for(const c of model.components){
-    if(c.kind!=='pipe'||c.routeIds.length!==1)continue;
+    if(c.routeIds.length!==1||!['pipe','elbow'].includes(c.kind))continue;
     const id=c.routeIds[0],route=routes.get(id),edge=edges.get(id);
     const a=edge?model.solved.coordinates[edge.start]:undefined,b=edge?model.solved.coordinates[edge.end]:undefined,od=c.attributes.outsideDiameterMm,wt=c.attributes.wallThicknessMm;
-    if(route?.curve.kind!=='line'||!complete(a)||!complete(b)||!positive(od)||Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)<1e-6){missing.push(id);continue;}
-    const inner=positive(wt)&&wt<od/2?od/2-wt:0;if(!inner)solidPreviewCount++;
-    items.push({id,mesh:buildPipeCylinderMesh(id,a,b,od/2,inner),color:'#38bdf8'});
+    if(!route||!complete(a)||!complete(b)||!positive(od)||Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)<1e-6){missing.push(id);continue;}
+    const inner=positive(wt)&&wt<od/2?od/2-wt:0;
+    if(c.kind==='pipe'&&route.curve.kind==='line'){
+      items.push({id,mesh:buildPipeCylinderMesh(id,a,b,od/2,inner),color:'#38bdf8'});if(!inner)solidPreviewCount++;continue;
+    }
+    const basis=model.spatial.planeBasis;
+    if(c.kind==='elbow'&&route.curve.kind==='ellipse'&&basis){
+      const e=route.curve.ellipse,radius=e.rx*basis.mmPerPt,turn=Math.abs(e.sweep);
+      // Only a circular calibrated orthographic bend supplies a physical radius.
+      const d=(v:{x:number;y:number})=>({x:v.x*basis.x.x+v.y*basis.y.x,y:v.x*basis.x.y+v.y*basis.y.y,z:v.x*basis.x.z+v.y*basis.y.z});
+      const start=pointAt(route.curve,0),end=pointAt(route.curve,1),delta=d({x:end.x-start.x,y:end.y-start.y});
+      const tangent=(t:number)=>{
+        const angle=e.start+e.sweep*t+e.rotation,sign=Math.sign(e.sweep),v=d({x:-Math.sin(angle)*sign,y:Math.cos(angle)*sign}),n=Math.hypot(v.x,v.y,v.z);
+        return {x:v.x/n,y:v.y/n,z:v.z/n};
+      };
+      if(Math.abs(e.rx-e.ry)<=Math.max(1e-6,e.rx*.0001)&&turn>1e-4&&turn<Math.PI-1e-4&&radius>od/2&&Math.hypot(b.x-a.x-delta.x,b.y-a.y-delta.y,b.z-a.z-delta.z)<=Math.max(.01,radius*.0001)){
+        items.push({id,mesh:buildToroidElbowMesh(id,a,tangent(0),tangent(1),radius,turn,od/2,inner),color:'#0ea5e9'});if(!inner)solidPreviewCount++;continue;
+      }
+    }
+    missing.push(id);
   }
   return {items,missing,mode:'physical',solidPreviewCount};
 }

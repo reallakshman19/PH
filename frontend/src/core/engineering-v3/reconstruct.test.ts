@@ -64,6 +64,22 @@ describe('V3 isolated representation reconstruction',()=>{
     expect(result.routes[0].curve).toMatchObject({kind:'ellipse',ellipse:{rx:25,ry:25}});
     expect(result.routes[0].graphicalWidthPt).toBe(10);
   });
+  it('discovers a connected bow-tie valve from two native triangles',()=>{
+    const triangle=(id:string,points:Point2D[]):CadHarvestedPath=>({id,strokeWidth:.5,paintingOp:'stroke',subpaths:[{points,isClosed:true,operations:[{type:'move',point:points[0]},...points.slice(1).map(point=>({type:'line' as const,point})),{type:'close'}]}]});
+    const a=scene([line('pipe1',pt(10,50),pt(40,50)),line('pipe2',pt(60,50),pt(90,50)),
+      triangle('valve1',[pt(50,50),pt(40,45),pt(40,55)]),triangle('valve2',[pt(50,50),pt(60,45),pt(60,55)])]);
+    const r=reconstructRegion(a,profileForRegion(a.input.region));
+    expect(r.routes.filter(r=>r.componentHint==='valve')).toHaveLength(1);
+    expect(r.routes).toHaveLength(3);
+    expect(r.remainingPathIds).toContain('valve1');
+  });
+  it('discovers transverse flange bars only with adjacent pipes and a named flange layer',()=>{
+    const a=scene([line('pipe1',pt(10,50),pt(40,50)),line('pipe2',pt(44,50),pt(90,50)),
+      {...line('flange1',pt(40,45),pt(40,55)),layerName:'P-FLANGE'},{...line('flange2',pt(44,45),pt(44,55)),layerName:'P-FLANGE'}]);
+    const r=reconstructRegion(a,profileForRegion(a.input.region));
+    expect(r.routes.filter(r=>r.componentHint==='flange')).toHaveLength(1);
+    expect(r.routes).toHaveLength(3);
+  });
   it('retains cubic curve type when clipping',()=>{
     const pieces=clipCurve({kind:'cubic',cubic:{p0:pt(-10,50),p1:pt(20,20),p2:pt(80,20),p3:pt(110,50)}},{x:0,y:0,width:100,height:100});
     expect(pieces).toHaveLength(1);

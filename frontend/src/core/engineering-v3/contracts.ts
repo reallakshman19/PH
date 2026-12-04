@@ -17,6 +17,7 @@ export interface RegionProfile {
   thickStrokePt:number;
   layers?:readonly string[];
   drafting?:'separate'|'include';
+  recognizeFittings?:boolean;
 }
 export function profileForRegion(region:SourceRegion):RegionProfile{
   return {view:region.view==='isometric'?'isometric':region.view==='elevation'?'elevation':'plan',
@@ -47,7 +48,7 @@ export interface Route {
   sourceIds:readonly string[];
   graphicalWidthPt?:number;
   graphicalEndWidthsPt?:readonly [number,number];
-  componentHint?:'reducer';
+  componentHint?:'reducer'|'valve'|'flange';
   layer?:string;
   /** Engineering OD/length are intentionally not derived from graphical widths. */
 }
