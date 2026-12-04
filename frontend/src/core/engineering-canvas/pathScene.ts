@@ -23,11 +23,11 @@ export interface NativePathEntity extends IndexedPath {
   readonly dy: number;
 }
 
-interface Node {
+interface Node<T extends IndexedPath=IndexedPath> {
   bounds: SceneRect;
-  left?: Node;
-  right?: Node;
-  entries?: IndexedPath[];
+  left?: Node<T>;
+  right?: Node<T>;
+  entries?: T[];
 }
 
 function union(a: SceneRect, b: SceneRect): SceneRect {
@@ -44,7 +44,7 @@ function withSnapCenter(shape:SourceScenePath,bounds:SceneRect):SceneRect {
 
 const LEAF_SIZE = 16;
 
-function build(entries: IndexedPath[]): Node | undefined {
+function build<T extends IndexedPath>(entries: T[]): Node<T> | undefined {
   if (!entries.length) return undefined;
   let bounds = entries[0].bounds;
   for (let i=1;i<entries.length;i++) bounds = union(bounds,entries[i].bounds);
@@ -57,7 +57,7 @@ function build(entries: IndexedPath[]): Node | undefined {
   return { bounds,left:build(entries.slice(0,mid)),right:build(entries.slice(mid)) };
 }
 
-function visit(node: Node | undefined, rect: SceneRect, result: IndexedPath[]): void {
+function visit<T extends IndexedPath>(node: Node<T> | undefined, rect: SceneRect, result: T[]): void {
   if (!node || !sceneIntersects(rect,node.bounds)) return;
   if (node.entries) {
     for (const entry of node.entries) if (sceneIntersects(rect,entry.bounds)) result.push(entry);
@@ -81,6 +81,8 @@ function translated(entry: IndexedPath, dx=0, dy=0, renderShape=entry.shape): Na
 export class NativePathScene {
   private readonly root: Node | undefined;
   private readonly byId: ReadonlyMap<string,IndexedPath>;
+  private readonly originalEntities = new WeakMap<IndexedPath,NativePathEntity>();
+  private prepared?: {placements:ReadonlyMap<string,PathPlacement>;root:Node<NativePathEntity>|undefined;overrides:ReadonlySet<string>};
   private readonly transformed = new WeakMap<PathPlacement, {source:SourceScenePath; rendered:SourceScenePath}>();
 
   constructor(paths: readonly SourceScenePath[]) {
@@ -97,7 +99,12 @@ export class NativePathScene {
   }
 
   private placed(entry:IndexedPath,edit?:PathPlacement):NativePathEntity {
-    if (!edit?.transform) return translated(entry,edit?.x,edit?.y);
+    if(!edit?.transform&&!(edit?.x||edit?.y)){
+      let entity=this.originalEntities.get(entry);
+      if(!entity){entity=translated(entry);this.originalEntities.set(entry,entity);}
+      return entity;
+    }
+    if (!edit?.transform) return translated(entry,edit.x,edit.y);
     let cached=this.transformed.get(edit);
     if (cached?.source!==entry.shape) {
       cached={source:entry.shape,rendered:transformNativePath(entry.shape,edit.transform)};
@@ -111,21 +118,31 @@ export class NativePathScene {
     return entry && !edit?.hidden ? this.placed(entry,edit) : undefined;
   }
 
-  query(rect: SceneRect, placements: ReadonlyMap<string,PathPlacement>, layer?: string): NativePathEntity[] {
-    const base: IndexedPath[] = [];
-    visit(this.root,rect,base);
-    const result: NativePathEntity[] = [];
-    for (const entry of base) {
-      if (placements.has(entry.shape.id) || (layer && entry.shape.layerName !== layer)) continue;
-      result.push(translated(entry));
+  /** Call with an immutable placement snapshot. Only displaced/hidden paths need an override. */
+  preparePlacements(placements:ReadonlyMap<string,PathPlacement>){
+    if(this.prepared?.placements===placements)return this.prepared;
+    const entries:NativePathEntity[]=[],overrides=new Set<string>();
+    for(const [id,edit] of placements){
+      const entry=this.byId.get(id);
+      if(!entry||(!edit.hidden&&!edit.transform&&!edit.x&&!edit.y))continue;
+      overrides.add(id);
+      if(!edit.hidden)entries.push(this.placed(entry,edit));
     }
-    for (const [id,edit] of placements) {
-      if (edit.hidden) continue;
-      const entry = this.byId.get(id);
-      if (!entry || (layer && entry.shape.layerName !== layer)) continue;
-      const moved = this.placed(entry,edit);
-      if (sceneIntersects(rect,moved.bounds)) result.push(moved);
-    }
-    return result.sort((a,b) => a.order-b.order);
+    return this.prepared={placements,root:build(entries),overrides};
   }
+
+  query(rect: SceneRect, placements: ReadonlyMap<string,PathPlacement>, layer?: string): NativePathEntity[] {
+    const {root,overrides}=this.preparePlacements(placements);
+    const base:IndexedPath[]=[],moved:NativePathEntity[]=[];
+    visit(this.root,rect,base);
+    visit(root,rect,moved);
+    const result:NativePathEntity[]=[];
+    for(const entry of base){
+      if(overrides.has(entry.shape.id)||(layer&&entry.shape.layerName!==layer))continue;
+      result.push(this.placed(entry));
+    }
+    for(const entry of moved)if(!layer||entry.shape.layerName===layer)result.push(entry);
+    return result.sort((a,b)=>a.order-b.order);
+  }
+
 }
