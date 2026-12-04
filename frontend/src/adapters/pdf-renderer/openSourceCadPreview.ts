@@ -1,3 +1,6 @@
+import { readPageTextItems } from './pageTextContentCache';
+import { convertTextContentToOcrPageResult } from '@/core/ocr/ocrPdfSourceBridge';
+import { contentFromOcrPage } from '@/core/engineering-canvas/ocrCanvasBridge';
 import { cadPathSha256 } from '@/core/cad-geometry/cadProjectCodec';
 import { editsForCadPreview } from '@/core/cad-modeling/cadProjectEditsStore';
 import { AnnotationMode, OPS, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
@@ -32,6 +35,17 @@ function extract(input: SourceSceneInput, signal: AbortSignal): Promise<SourceSc
   });
 }
 
+async function nativeContentForPage(page:PDFPageProxy,scene:SourceScene,owner:DocumentMutationOwner,signal:AbortSignal){
+  const viewport=page.getViewport({scale:1});
+  const viewportTransform=viewport.transform as AffineMatrix2D;
+  try{
+    const items=await readPageTextItems(page,signal,'read Canvas text from shared PDF cache');
+    const result=convertTextContentToOcrPageResult({pageIndex:page.pageNumber-1,width:viewport.width,height:viewport.height,
+      viewportTransform,items:items.flatMap(item=>'str'in item?[item]:[])});
+    return contentFromOcrPage(result,owner.session.documentKey??'',viewportTransform,scene.region);
+  }catch(e){if(signal.aborted)throw e;return [];}
+}
+
 async function withCadPathEdits(preview: SourceScenePreview, wholePage=false): Promise<SourceScenePreview> {
   const {owner,scene}=preview;
   const pending = editsForCadPreview(owner).filter(edit => edit.pageNumber === scene.pageNumber);
@@ -39,6 +53,7 @@ async function withCadPathEdits(preview: SourceScenePreview, wholePage=false): P
   const verifiedPathHashes = new Map<string, string>();
   let withheldEdits = 0;
   await Promise.all(pending.map(async edit => {
+    if (edit.native) return; // Authored geometry is restored directly, not matched to PDF paths.
     const path = paths.get(edit.pathId);
     if (!path) { if (wholePage) withheldEdits++; return; }
     const hash = await cadPathSha256(path);
@@ -90,8 +105,10 @@ export async function openSourceCadPreview(
       }),
     ]);
     if (signal.aborted || !unchanged()) return null;
+    const nativeContent=await nativeContentForPage(page,scene,owner,signal);
     const preview=await withCadPathEdits({
       id:crypto.randomUUID(),scene,reference,owner,layer,verifiedPathHashes:new Map(),withheldEdits:0,
+      nativeContent,viewportTransform:viewport.transform as AffineMatrix2D,fullPageReference:true,
     },!region);
     if (signal.aborted || !unchanged() || !publishSourceScene(preview)) return null;
     if (page.pageNumber !== session.viewState.currentPage) useSessionStore.getState().setPage(page.pageNumber);
@@ -120,5 +137,7 @@ export async function readGuidedSourceCadPreview(
     viewportTransform: viewport.transform as AffineMatrix2D, region, regionPolicy: 'contained',
   }, signal);
   if (signal.aborted || !isDocumentMutationOwnerCurrent(owner)) return null;
-  return { id: crypto.randomUUID(), scene, reference, owner, verifiedPathHashes: new Map(), withheldEdits: 0 };
+  const nativeContent=await nativeContentForPage(page,scene,owner,signal);
+  if(signal.aborted||!isDocumentMutationOwnerCurrent(owner))return null;
+  return { id: crypto.randomUUID(), scene, reference, owner, verifiedPathHashes: new Map(), withheldEdits: 0,nativeContent,viewportTransform:viewport.transform as AffineMatrix2D };
 }

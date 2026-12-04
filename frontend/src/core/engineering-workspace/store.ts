@@ -16,9 +16,10 @@ const HISTORY_LIMIT = 8;
 type State = {
   generation:number; bytes:Uint8Array|null;
   current:EngineeringData; previous:readonly EngineeringData[];
+  zipSnapshot:EngineeringData;
   traceOwner:DocumentMutationOwner|null;
 };
-export const useEngineeringStore = create<State>(() => ({ generation:-1, bytes:null, current:EMPTY, previous:[], traceOwner:null }));
+export const useEngineeringStore = create<State>(() => ({ generation:-1, bytes:null, current:EMPTY, previous:[], zipSnapshot:EMPTY, traceOwner:null }));
 export const currentPdfSourceBytes = () => {
   const { workingBytes, originalBytes } = useSessionStore.getState();
   return workingBytes ?? originalBytes;
@@ -40,9 +41,25 @@ export function useEngineeringData(): EngineeringData {
   const generation=useSessionStore(getDocumentSessionGeneration);
   return useEngineeringStore(state=>matches(state,bytes,generation) ? state.current : EMPTY);
 }
+export function hasEngineeringProjectChanges(state:State,generation:number):boolean {
+  return state.generation===generation && state.current!==state.zipSnapshot
+    && (hasData(state.current) || hasData(state.zipSnapshot));
+}
+
+/** Mark exactly the serialized version, not edits made while packing the ZIP. */
+export function noteEngineeringProjectZipHandoff(
+  generation:number,bytes:Uint8Array|null|undefined,snapshot:EngineeringData|undefined,
+):void {
+  const state=useEngineeringStore.getState();
+  if (generation!==getDocumentSessionGeneration() || bytes!==currentPdfSourceBytes() || !matches(state,bytes,generation)) return;
+  useEngineeringStore.setState({zipSnapshot:snapshot??EMPTY});
+}
+
 export function restoreEngineeringProject(project?:EngineeringProjectV1) {
+  const current=project ? { objects:project.objects, calibrations:project.calibrations,
+    ...(project.regions?.length ? {regions:project.regions} : {}) } : EMPTY;
   useEngineeringStore.setState({generation:getDocumentSessionGeneration(),bytes:currentPdfSourceBytes(),
-    current:project ? { objects:project.objects, calibrations:project.calibrations, ...(project.regions?.length ? {regions:project.regions} : {}) } : EMPTY,previous:[],traceOwner:null});
+    current,previous:[],zipSnapshot:current,traceOwner:null});
 }
 
 function base(owner:DocumentMutationOwner) {
@@ -58,7 +75,10 @@ function write(owner:DocumentMutationOwner, updater:(prior:EngineeringData)=>Eng
   if (next===current) return;
   checkEngineeringBudget(next.objects);
   checkEngineeringProjectSize(next);
-  useEngineeringStore.setState({generation:owner.generation,bytes,current:next,previous:[...previous.slice(1-HISTORY_LIMIT),current]});
+  const state=useEngineeringStore.getState();
+  useEngineeringStore.setState({generation:owner.generation,bytes,current:next,
+    zipSnapshot:matches(state,bytes,owner.generation)?state.zipSnapshot:EMPTY,
+    previous:[...previous.slice(1-HISTORY_LIMIT),current]});
 }
 function validPage(owner:DocumentMutationOwner,page:number) {
   const count=owner.session.pageGraph?.pages.length ?? owner.session.pageCount;
@@ -72,6 +92,26 @@ export function addEngineeringObjects(owner:DocumentMutationOwner, input:readonl
   });
   write(owner,prior=>added.length ? {...prior,objects:[...prior.objects,...added]} : prior);
   return added;
+}
+
+/** Explicit snapshot transfer; update existing lineage instead of counting a second copy. */
+export function transferCadSnapshot(owner:DocumentMutationOwner,input:PdfAnnotation):EngineeringObject{
+  validPage(owner,input.pageNumber);
+  const pathId=input.data.cadSourcePathId;
+  if(typeof pathId!=='string'||!pathId)throw Error('Missing native CAD lineage.');
+  let saved:EngineeringObject|undefined;
+  write(owner,prior=>{
+    const matches=prior.objects.filter(o=>o.pageNumber===input.pageNumber&&o.data.cadSourcePathId===pathId);
+    if(matches.length>1)throw Error('Multiple existing transfers of this path.');
+    const old=matches[0];
+    // Page calibration takes precedence in existing coordinate/quantity consumers.
+    const scale=prior.calibrations[input.pageNumber];
+    if(input.data.isPipeRun&&scale&&Math.abs(scale.scaleRatio-Number(input.data.dimensionScale))>1e-8*Math.max(1,scale.scaleRatio))
+      throw Error('Page and region scales differ. Keep this region as 2D geometry until the scale basis is consistent.');
+    saved=toEngineeringObject({...input,createdAt:old?.createdAt??Date.now(),updatedAt:Date.now()},old?.id??'eng-'+crypto.randomUUID(),'trace');
+    return {...prior,objects:old?prior.objects.map(o=>o.id===old.id?saved!:o):[...prior.objects,saved]};
+  });
+  return saved!;
 }
 
 export function editEngineeringObjects(owner:DocumentMutationOwner, patches:readonly {id:string; patch:Partial<PdfAnnotation>}[]) {

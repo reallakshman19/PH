@@ -7,7 +7,7 @@ import {
   extractClosedLoops,
 } from '@/core/cad-geometry/planarGraph';
 
-function buildLoopFromPolygon(id: string, rawPoints: Point2D[]): CadClosedLoop | null {
+export function buildLoopFromPolygon(id: string, rawPoints: Point2D[]): CadClosedLoop | null {
   if (rawPoints.length < 3) return null;
 
   const signedArea = computeSignedPolygonArea(rawPoints);

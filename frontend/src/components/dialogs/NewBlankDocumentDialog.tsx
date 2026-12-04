@@ -38,6 +38,7 @@ type Draft = {
   scale: string;
   grid: boolean;
   snap: boolean;
+  pdfBacked: boolean;
 };
 
 export interface BlankReplacementConfirmation {
@@ -63,7 +64,7 @@ function createDraft(mode: BlankDocumentMode): Draft {
     size: 'A4', orientation: mode === 'canvas' ? 'landscape' : 'portrait', pages: '1',
     dimensionUnit: isWriter ? 'pt' : 'mm', width: isWriter ? '595.28' : '210', height: isWriter ? '841.89' : '297',
     template: 'blank', spacing: '', margins: 'normal', customMargin: '72',
-    unit: 'mm', scale: '1', grid: true, snap: false,
+    unit: 'mm', scale: '1', grid: true, snap: false, pdfBacked: false,
   };
 }
 
@@ -120,7 +121,7 @@ function setupRequest(mode: BlankDocumentMode, d: Draft) {
       }),
     };
   } else if (mode === 'canvas') {
-    request = { mode, title, ...size, grid: d.grid, snap: d.snap, calibration: { unit: d.unit, scaleRatio: Number(d.scale), precision: d.unit === 'mm' ? 1 : 2 } };
+    request = { mode, title, ...size, grid: d.grid, snap: d.snap, ...(d.pdfBacked?{pdfBacked:true}:{}), calibration: { unit: d.unit, scaleRatio: Number(d.scale), precision: d.unit === 'mm' ? 1 : 2 } };
   } else {
     request = { mode, title, ...size, pageCount };
   }
@@ -311,6 +312,7 @@ export function NewBlankDocumentDialog({
                       </select>
                     </label>
                     {customScale && <div className="col-span-2">{textField('Scale denominator (1 : x)', 'scale')}</div>}
+                    <label className="col-span-2 flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={d.pdfBacked} onChange={e=>update('pdfBacked',e.target.checked)}/>PDF-backed drawing (legacy annotation / 3D tools)</label>
                     <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={d.grid} onChange={(e) => update('grid', e.target.checked)} /> Show grid</label>
                     <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={d.grid && d.snap} disabled={!d.grid} onChange={(e) => update('snap', e.target.checked)} /> Snap to grid</label>
                   </>}
@@ -336,7 +338,7 @@ export function NewBlankDocumentDialog({
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300">{d.size} {d.orientation} · {sizeLabel}{isCanvas ? ` · 1:${d.scale} · ${d.unit}` : ` · ${d.pages || '–'} page${d.pages === '1' ? '' : 's'}`}</p>
                   {isWriter && <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{template.label} · {margin} pt margins</p>}
-                  {isCanvas && <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Open 3D from <strong>CAD &amp; Scale → 3D Canvas</strong>. PDF saves supported drawing marks. Scale and model settings apply to this session.</p>}
+                  {isCanvas && <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">{d.pdfBacked?<>Open 3D from <strong>CAD &amp; Scale → 3D Canvas</strong>. PDF saves supported drawing marks.</>:<>Create a native 2D drawing without a PDF. Save CAD drawing preserves editable geometry, sheet scale and grid settings.</>}</p>}
                 </aside>
               </div>
             </fieldset>

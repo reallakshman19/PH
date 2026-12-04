@@ -9,6 +9,7 @@ import {
   Search,
   Sliders,
 } from 'lucide-react';
+import type { CadClosedLoop } from '../../core/cad-geometry/types';
 import { useCadModelingStore } from '../../core/cad-modeling/store';
 import { useSessionStore } from '../../core/session/store';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '../../core/session/mutationOwner';
@@ -19,6 +20,8 @@ import { embedU3DMeshInPdf, extractPdf3DAnnotations } from '../../core/cad-3d/pd
 
 export interface Cad3DInspectorSectionProps {
   className?: string;
+  nativeProfile?: CadClosedLoop;
+  onCloseNative?: () => void;
 }
 
 const SHADED_COLOR_PRESETS = [
@@ -38,12 +41,14 @@ const WIREFRAME_COLOR_PRESETS = [
 
 export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
   className = '',
+  nativeProfile,
+  onCloseNative,
 }) => {
   const {
     dock3d,
     harvestedLoops,
     pdf3dAnnotations,
-    activeLoadedU3DMesh,
+    activeLoadedU3DMesh: loadedMesh,
     setExtrudeDepth,
     setBevelSize,
     setViewMode,
@@ -54,6 +59,7 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
     setPdf3dAnnotations,
     setActiveLoadedU3DMesh,
   } = useCadModelingStore();
+  const activeLoadedU3DMesh=nativeProfile?null:loadedMesh;
   const workingBytes = useSessionStore((s) => s.workingBytes);
   const [pdf3dStatus, setPdf3dStatus] = useState<string | null>(null);
   const [pdf3dBusy, setPdf3dBusy] = useState(false);
@@ -61,12 +67,13 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
   useEffect(() => () => scanRequest.current?.abort(), []);
 
   const selectedLoop = useMemo(() => {
+    if(nativeProfile)return nativeProfile;
     if (harvestedLoops.length === 0) return null;
     return (
       harvestedLoops.find((l) => l.id === dock3d.selectedLoopId) ??
       harvestedLoops[0]
     );
-  }, [harvestedLoops, dock3d.selectedLoopId]);
+  }, [nativeProfile,harvestedLoops, dock3d.selectedLoopId]);
 
   const mesh3d = useMemo(() => {
     if (activeLoadedU3DMesh) return activeLoadedU3DMesh;
@@ -171,14 +178,14 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
         <button
           type="button"
           data-testid="inspector-btn-toggle-viewport"
-          onClick={() => set3DDockOpen(!dock3d.isOpen)}
+          onClick={() => nativeProfile?onCloseNative?.():set3DDockOpen(!dock3d.isOpen)}
           className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
             dock3d.isOpen
               ? 'bg-cyan-600 text-white'
               : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
           }`}
         >
-          {dock3d.isOpen ? 'Dock Active' : 'Open 3D Dock'}
+          {nativeProfile?'Close native 3D':dock3d.isOpen ? 'Dock Active' : 'Open 3D Dock'}
         </button>
       </div>
 
@@ -188,7 +195,7 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
           <Layers className="w-3.5 h-3.5 text-slate-400" />
           <span>Target 2D Profile:</span>
         </label>
-        {harvestedLoops.length > 0 ? (
+        {nativeProfile?<p>Selected native CAD profile · {nativeProfile.vertices.length} vertices</p>:harvestedLoops.length > 0 ? (
           <select
             data-testid="inspector-loop-select"
             value={dock3d.selectedLoopId ?? ''}
@@ -241,7 +248,7 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
       </div>
 
       {/* Bevel Size Slider */}
-      <div className="space-y-1.5">
+      {!nativeProfile&&<div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px]">
           <span className="font-medium text-slate-400">Bevel Offset:</span>
           <span className="font-mono text-cyan-300 font-semibold">{dock3d.bevelSize} pt</span>
@@ -270,6 +277,7 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
         </div>
       </div>
 
+      }
       {/* Shaded Material Color Swatches */}
       <div className="space-y-1.5">
         <label className="text-[11px] font-medium text-slate-400 flex items-center gap-1">
@@ -417,7 +425,7 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
       </div>
 
       {/* Native 3D PDF (U3D / PRC) Stream Scanner */}
-      <div
+      {!nativeProfile&&<div
         data-testid="inspector-pdf3d-engine"
         className="pt-2 border-t border-slate-700/60 space-y-2"
       >
@@ -486,7 +494,7 @@ export const Cad3DInspectorSection: React.FC<Cad3DInspectorSectionProps> = ({
             ))}
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 };

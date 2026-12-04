@@ -9,7 +9,7 @@ const supportedTypes = new Set(['line','arrow','perimeter-takeoff','area-takeoff
 const numeric = ['borderWidth','opacity','dimensionScale','dimensionPrecision','startNodeNumber','nodeIncrement','elevationZ','boreMm',
   'outerDiameterMm','wallThickness','pipingP1','t1','t2','t3','fluidDensity','fontSize','x1','y1','x2','y2','width','height','nominalSizeMm'];
 const strings = ['borderColor','backgroundColor','borderStyle','dimensionUnit','dimensionText','branchName','routingMode','pipingClass',
-  'materialName','lineStartCap','lineEndCap','coordinateSpace','cadLayerName','text','content','fontFamily','textColor','systemType','nominalSize'];
+  'materialName','lineStartCap','lineEndCap','coordinateSpace','cadLayerName','cadSourcePathId','text','content','fontFamily','textColor','systemType','nominalSize'];
 const flags = ['isDimension','isPipeRun','isAreaTakeoff','importedFromPdfVector','importedFromRasterTrace','locked'];
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const bounded = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= 1e9;

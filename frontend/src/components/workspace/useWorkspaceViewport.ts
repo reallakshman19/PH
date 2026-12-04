@@ -72,12 +72,9 @@ export function useWorkspaceViewport({
 
     if (viewMode === 'continuous' && list) {
       const pageIndex = currentPage - 1;
-      const pageStart = list.getItemOffset(pageIndex);
-      const pageEnd = pageStart + list.getItemSize(pageIndex);
-      const viewportEnd = list.scrollOffset + list.viewportSize;
-      const visibleHeight = Math.min(pageEnd, viewportEnd) - Math.max(pageStart, list.scrollOffset);
-      if (sameViewport && visibleHeight >= Math.min(pageEnd - pageStart, list.viewportSize) * 0.7) return;
-
+      // Natural scrolling updates the tracked page before setting session state
+      // and exits above. An explicit jump must settle even if most of its page
+      // is already visible: visibility alone does not make it the active page.
       viewport.programmaticScroll = list.scrollOffset !== 0 || pageIndex > 0 || offset > 0;
       const scrollHost = root;
       if (!sameViewport && previous?.generation === generation
