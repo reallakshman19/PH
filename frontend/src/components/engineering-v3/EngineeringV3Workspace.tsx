@@ -16,19 +16,19 @@ import {loadProject,persistProject,restoreSessions} from '@/core/engineering-v3/
 import {makeArchive,exportProjectZip,importProjectFile} from '@/core/engineering-v3/projectArchive';
 import {editsForCadPreview,executeCadTransaction} from '@/core/cad-modeling/cadProjectEditsStore';
 import {nativeEditsToRoutes,routeCadEdits} from '@/core/engineering-v3/nativeInterop';
+import {engineeringSessions} from '@/core/engineering-v3/sharedProject';
 import V3Viewport from './V3Viewport';
 const V3ThreeD=lazy(()=>import('./V3ThreeD'));
 const V3NativeCad=lazy(()=>import('./V3NativeCad'));
 const btn='rounded border px-2 py-1 disabled:opacity-50',field='rounded border px-2 py-1 dark:bg-slate-900';
-const sessions=new WeakMap<PDFDocumentProxy,Map<string,EditSession>>();
-function cache(doc:PDFDocumentProxy){let map=sessions.get(doc);if(!map){map=new Map();sessions.set(doc,map);}return map;}
+
 const numeric=(s:string):number|undefined=>s.trim()&&Number.isFinite(Number(s))?Number(s):undefined;
 function download(name:string,content:string,mime:string){const url=URL.createObjectURL(new Blob([content],{type:mime}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;onBack:()=>void}){
   const docId=owner.session.documentKey??region.id,revision=owner.session.activeRevisionId??docId;
   const key=JSON.stringify([revision,region.id,region.rect]);
-  const [session,setSession]=useState(()=>cache(pdf).get(key));
-  const [profile,setProfile]=useState<RegionProfile>(()=>cache(pdf).get(key)?.present.base.profile??profileForRegion(region));
+  const [session,setSession]=useState(()=>engineeringSessions(docId).get(key));
+  const [profile,setProfile]=useState<RegionProfile>(()=>engineeringSessions(docId).get(key)?.present.base.profile??profileForRegion(region));
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[selected,setSelected]=useState<string[]>([]),[readOcr,setReadOcr]=useState(false);
   const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>('canvas');
   const [storageNotice,setStorageNotice]=useState(''),[allRegions,setAllRegions]=useState(false),[projectTick,setProjectTick]=useState(0);
@@ -42,35 +42,35 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     if(!model)return undefined;
     if(!allRegions)return deriveQuantities(model);
     const index=new QuantityIndex();
-    for(const [k,s] of cache(pdf))if(k!==key&&s.present.base.acquired.input.documentId===docId&&s.present.base.acquired.input.revision===revision)index.update(k,editedModel(s.present));
+    for(const [k,s] of engineeringSessions(docId))if(k!==key&&s.present.base.acquired.input.documentId===docId&&s.present.base.acquired.input.revision===revision)index.update(k,editedModel(s.present));
     index.update(key,model);return index.summary();
-  },[model,allRegions,pdf,key,docId,revision,projectTick]);
+  },[model,allRegions,key,docId,revision,projectTick]);
   const viewport=page.getViewport({scale:1});
   useEffect(()=>()=>{job.current?.abort();},[]);
   useEffect(()=>{
     let live=true;
     void loadProject(docId).then(project=>{
       if(!live||!project)return;
-      restoreSessions(project,cache(pdf));
-      const saved=cache(pdf).get(key);
-      if(saved){setSession(current=>current??saved);if(!job.current)setProfile(current=>cache(pdf).get(key)?.present.base.profile??current);}
+      restoreSessions(project,engineeringSessions(docId));
+      const saved=engineeringSessions(docId).get(key);
+      if(saved){setSession(current=>current??saved);if(!job.current)setProfile(current=>engineeringSessions(docId).get(key)?.present.base.profile??current);}
       setProjectTick(t=>t+1);
     }).catch(()=>{if(live)setStorageNotice('Local recovery unavailable. Project ZIP export remains available.');});
     return()=>{live=false;};
-  },[pdf,key,docId]);
+  },[key,docId]);
   useEffect(()=>{
     if(!session)return;
-    cache(pdf).set(key,session);
+    engineeringSessions(docId).set(key,session);
     let live=true;
-    void persistProject(docId,cache(pdf)).then(()=>{if(live)setStorageNotice('Saved locally');}).catch(()=>{if(live)setStorageNotice('Local save unavailable. Export a project ZIP to retain changes.');});
+    void persistProject(docId,engineeringSessions(docId)).then(()=>{if(live)setStorageNotice('Saved locally');}).catch(()=>{if(live)setStorageNotice('Local save unavailable. Export a project ZIP to retain changes.');});
     return()=>{live=false;};
-  },[pdf,key,session,docId]);
+  },[key,session,docId]);
   async function saveZip(){
     try{
-      if(session)cache(pdf).set(key,session);
+      if(session)engineeringSessions(docId).set(key,session);
       const recovered=await loadProject(docId).catch(()=>undefined);
-      if(recovered)restoreSessions(recovered,cache(pdf));
-      const blob=await exportProjectZip(makeArchive(docId,cache(pdf))),url=URL.createObjectURL(blob),a=document.createElement('a');
+      if(recovered)restoreSessions(recovered,engineeringSessions(docId));
+      const blob=await exportProjectZip(makeArchive(docId,engineeringSessions(docId))),url=URL.createObjectURL(blob),a=document.createElement('a');
       a.href=url;a.download='engineering-v3-project.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }catch(e){setNotice(String(e));}
   }
@@ -81,15 +81,15 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         // Do not silently align a different PDF's geometry to the current source.
         setNotice('This project belongs to another PDF. Open its source PDF to restore the drawing.');return;
       }
-      restoreSessions(archive,cache(pdf),true);
-      const restored=cache(pdf).get(key);
+      restoreSessions(archive,engineeringSessions(docId),true);
+      const restored=engineeringSessions(docId).get(key);
       if(restored){setSession(restored);setProfile(restored.present.base.profile);setSelected([]);}
       setProjectTick(t=>t+1);
-      void persistProject(docId,cache(pdf)).catch(()=>setStorageNotice('Local save unavailable. Export a project ZIP.'));
+      void persistProject(docId,engineeringSessions(docId)).catch(()=>setStorageNotice('Local save unavailable. Export a project ZIP.'));
       setNotice('Restored '+archive.regions.length+' regions. '+notes.join(' '));
     }catch(e){setNotice(String(e));}
   }
-  function command(c:EngineeringCommand){if(!session)return;try{setSession(dispatchEngineering(session,c));setNotice('');}catch(e){setNotice(e instanceof Error?e.message:String(e));}}
+  function command(c:EngineeringCommand){if(!session)return;try{const next=dispatchEngineering(session,c);engineeringSessions(docId).set(key,next);setSession(next);setNotice('');}catch(e){setNotice(e instanceof Error?e.message:String(e));}}
   function importNativeRoutes(){
     try{
       const routes=nativeEditsToRoutes(editsForCadPreview(owner),region.pageNumber,region.rect);
