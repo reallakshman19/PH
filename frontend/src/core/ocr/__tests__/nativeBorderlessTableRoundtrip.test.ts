@@ -8,7 +8,7 @@ import { guidedRegionTableToWriter } from '../guidedRegionTableToWriter';
 import { createOcrRegion } from '../ocrRegionModel';
 import { exportRoundTripWriterPdf } from '../../writer-v2/export/roundTripPdfExport';
 import { extractWriterProjectFromPdf } from '../../writer-v2/export/roundTripPdfImport';
-import type { OcrAffineTransform } from '../types';
+import { extractScaleOneViewportTransform } from '../ocrViewportGeometry';
 
 const expected=[['Line','Qty','Spec'],['P101','002','A1A'],['P102','003','B2B']];
 const rect={x:20,y:60,width:320,height:160};
@@ -24,7 +24,8 @@ async function fixture(withNote=false){
  const pdf=await getDocument({data:bytes.slice(),useSystemFonts:true}).promise;
  try{
   const source=await pdf.getPage(1),viewport=source.getViewport({scale:1});
-  const transform=viewport.transform as OcrAffineTransform;
+  const transform=extractScaleOneViewportTransform(viewport);
+  if(!transform)throw new Error('Fixture viewport transform unavailable');
   const text=await source.getTextContent();
   const ocr=convertTextContentToOcrPageResult({pageIndex:0,width:viewport.width,height:viewport.height,
    viewportTransform:transform,items:text.items.flatMap(item=>'str'in item?[item]:[])});
