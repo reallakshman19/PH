@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
-import type { AffineMatrix2D } from '@/core/cad-geometry/types';
+import { copyNativeGeometry, draftNativePath, materializeNativePath, nativePathId, type DraftKind, type NativePathData } from '@/core/engineering-canvas/nativePaths';
+import type { Point2D, AffineMatrix2D } from '@/core/cad-geometry/types';
 import { composePathTransform, transformNativePath, type PathTransformCommand } from '@/core/engineering-canvas/pathTransforms';
 import { pathGeometryBounds } from '@/core/engineering-canvas/pathBounds';
 import type { SourceScenePath } from '@/core/cad-geometry/sourceScene';
@@ -12,6 +13,15 @@ import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 type Selection = { id:string; digest:string };
 export type CadMoveSource = Selection & { before?:CadPathEdit; offset:{x:number;y:number} };
 // Retain checked hashes when the same immutable source preview is closed and reopened.
+const nativeCache=new WeakMap<NativePathData,SourceScenePath>();
+function nativeShape(edit:CadPathEdit):SourceScenePath {
+  const data=edit.native!;
+  const existing=nativeCache.get(data);
+  if(existing?.id===edit.pathId)return existing;
+  const shape=materializeNativePath(edit.pathId,data);
+  nativeCache.set(data,shape);
+  return shape;
+}
 const previewHashes = new WeakMap<SourceScenePreview,ReadonlyMap<string,string>>();
 
 export function useCadPathEditor(preview:SourceScenePreview) {
@@ -24,13 +34,17 @@ export function useCadPathEditor(preview:SourceScenePreview) {
   const redo=useCadProjectEdits(s=>s.redo);
   const activeHistory=edits===editsForCadPreview(owner);
   const request=useRef(0);
-  const paths=useMemo(()=>new Map(scene.paths.map(path=>[path.id,path])),[scene.paths]);
+
   const latestById=useMemo(()=>new Map(
     (edits===editsForCadPreview(owner)?edits:[])
-      .filter(edit=>edit.pageNumber===scene.pageNumber&&hashes.get(edit.pathId)===edit.pathSha256)
+      .filter(edit=>edit.pageNumber===scene.pageNumber&&(edit.native||hashes.get(edit.pathId)===edit.pathSha256))
       .map(edit=>[edit.pathId,edit]),
   ),[edits,hashes,owner,scene.pageNumber]);
-  const current=selection?latestById.get(selection.id):undefined;
+  const nativePaths=useMemo(()=>[...latestById.values()].filter(e=>e.native).map(nativeShape),[latestById]);
+  const allPaths=useMemo(()=>[...scene.paths,...nativePaths],[scene.paths,nativePaths]);
+  const paths=useMemo(()=>new Map(allPaths.map(path=>[path.id,path])),[allPaths]);
+  const activeSelection=selection&&paths.has(selection.id)?selection:null;
+  const current=activeSelection?latestById.get(activeSelection.id):undefined;
 
   function clearSelection(){
     request.current++;
@@ -39,6 +53,8 @@ export function useCadPathEditor(preview:SourceScenePreview) {
   async function selectPath(path:SourceScenePath|null){
     clearSelection();
     if(!path)return;
+    const local=latestById.get(path.id);
+    if(local?.native){setSelection({id:path.id,digest:local.pathSha256});return;}
     const token=request.current;
     try{
       const hash=hashes.get(path.id)??await cadPathSha256(path);
@@ -58,8 +74,8 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     setError(e instanceof Error?e.message:'The CAD edit could not be applied.');
   }
   function write(base:Selection,before:CadPathEdit|undefined,x:number,y:number,hidden:boolean,transform?:AffineMatrix2D){
-    const next=x||y||hidden||transform
-      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden,...(transform?{transform}:{})}
+    const next=x||y||hidden||transform||before?.native
+      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden,...(transform?{transform}:{}),...(before?.native?{native:before.native}:{})}
       : undefined;
     if(sameCadPathEdit(before,next)){setError('');return;}
     try{
@@ -68,11 +84,11 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     }catch(e){report(e);}
   }
   function update(x:number,y:number,hidden:boolean){
-    if(selection)write(selection,current,x,y,hidden,current?.transform);
+    if(activeSelection)write(activeSelection,current,x,y,hidden,current?.transform);
   }
   function captureMove():CadMoveSource|null {
-    return selection&&!current?.hidden
-      ? {...selection,before:current,offset:{x:current?.x??0,y:current?.y??0}}
+    return activeSelection&&!current?.hidden
+      ? {...activeSelection,before:current,offset:{x:current?.x??0,y:current?.y??0}}
       : null;
   }
   function commitMove(move:CadMoveSource,x:number,y:number){
@@ -80,8 +96,8 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     write(move,move.before,x,y,false,move.before?.transform);
   }
   function transform(command:PathTransformCommand){
-    if(!selection)return;
-    const source=paths.get(selection.id);
+    if(!activeSelection)return;
+    const source=paths.get(activeSelection.id);
     if(!source)return;
     try{
       const shape=current?.transform?transformNativePath(source,current.transform):source;
@@ -90,20 +106,47 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       const matrix=composePathTransform(current?.transform,
         {x:box.x+box.width/2,y:box.y+box.height/2},command);
       transformNativePath(source,matrix);
-      write(selection,current,current?.x??0,current?.y??0,current?.hidden??false,matrix);
+      write(activeSelection,current,current?.x??0,current?.y??0,current?.hidden??false,matrix);
     }catch(e){report(e);}
+  }
+  async function createNative(data:NativePathData,x=0,y=0){
+    const id=nativePathId(scene.pageNumber);
+    const shape=materializeNativePath(id,data);
+    const digest=await cadPathSha256(shape);
+    const next:CadPathEdit={pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x,y,hidden:false,native:data};
+    executeCadEdit(owner,{id,after:next});
+    setSelection({id,digest});setError('');
+  }
+  async function draw(kind:DraftKind,points:readonly Point2D[],layerName?:string){
+    try{await createNative(draftNativePath(kind,points,layerName));}catch(e){report(e);}
+  }
+  async function copy(){
+    if(!activeSelection)return;
+    const source=paths.get(activeSelection.id);
+    if(!source)return;
+    try{
+      const shape=current?.transform?transformNativePath(source,current.transform):source;
+      await createNative(copyNativeGeometry(shape),(current?.x??0)+10,(current?.y??0)+10);
+    }catch(e){report(e);}
+  }
+  function remove(){
+    if(!activeSelection)return;
+    if(current?.native){
+      try{executeCadEdit(owner,{id:activeSelection.id,before:current});clearSelection();}
+      catch(e){report(e);}
+    }else{write(activeSelection,current,current?.x??0,current?.y??0,true,current?.transform);clearSelection();}
   }
   function step(direction:'undo'|'redo'){
     try{stepCadEditHistory(owner,direction);setError('');}
     catch(e){report(e);}
   }
   return {
-    selected:selection?.id??null, current, latestById, error, report, clearSelection, selectPath, captureMove, commitMove,
+    selected:activeSelection?.id??null, current, latestById, nativePaths, draw, copy, remove, error, report, clearSelection, selectPath, captureMove, commitMove,
     pickEdited:(id:string)=>selectPath(latestById.has(id)?paths.get(id)??null:null),
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
     nudge:(dx:number,dy:number)=>update((current?.x??0)+dx,(current?.y??0)+dy,current?.hidden??false),
     toggleHidden:()=>update(current?.x??0,current?.y??0,!current?.hidden),
-    reset:()=>{if(selection)write(selection,current,0,0,false);}, transform,
+    reset:()=>{if(activeSelection)write(activeSelection,current,0,0,false);}, transform,
     canUndo:activeHistory&&undo.length>0, canRedo:activeHistory&&redo.length>0,
     undo:()=>step('undo'), redo:()=>step('redo'),
   };
