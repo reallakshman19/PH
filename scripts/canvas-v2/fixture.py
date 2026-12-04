@@ -55,6 +55,10 @@ def make_pdf(page=PAGE, *, form_resources=True, form=FORM, extra_form=None):
         objects.append(stream(form, b"/Type /XObject /Subtype /Form /BBox [-1 -1 11 1] /Matrix [1 0 0 1 3 4] /Resources " + resources))
     if extra_form:
         objects.append(stream(*extra_form))
+    return encode_objects(objects)
+
+
+def encode_objects(objects):
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = []
     for n, content in enumerate(objects, 1):

@@ -60,3 +60,11 @@ This remains a small, uncompressed, one-page fixture profile with opaque strokes
 Each graphics-state clip preserves its own fill rule and full compound path in page space. Successive clips intersect in order; subpaths within a single clip are not intersected individually. Signed rectangles preserve winding as ordered edges, cubic controls move with their clip, and each Form invocation inherits and extends the clip chain independently. A per-chain and per-scene segment budget prevents unbounded expansion in this prototype.
 
 Poppler raster comparisons at 144 and 288 DPI cover same-winding nonzero versus even-odd containment, reverse winding, a separate curved intersection with graphics-state restore, and repeated Form instances. Substituting the wrong fill rule or dropping either clip changes the pixels. These are controlled fixtures, not BUD-sheet fidelity or Canvas/browser acceptance. G0/G1 are still open; next: B05 glyph mapping, B06 compositing, and real Windows browser replay.
+
+### B05 glyph provenance (controlled Type 3 witness)
+
+The separate benchmark-only `glyph_probe.py` reads the original byte code and explicit font encoding for each painted occurrence. The receipt records the source stream/show/array item/byte ordinal, font and glyph-program references, glyph name, position and advance. It applies explicit font width, character spacing, horizontal scaling, text matrix, and signed `TJ` adjustments. It does not guess Unicode from the original byte or substitute a system font. Fixture glyphs are single filled rectangles, reconstructed as geometry in a standalone PDF with no font objects or replayed text streams.
+
+Six independently specified positions and advances, including a rotated and horizontally scaled run, reconcile to the source. The standalone projection is pixel-identical at 144 and 288 DPI; dropping an inter-glyph adjustment changes the reference pixels. Unmapped codes, conflicting widths, unsupported glyph drawing and text paint modes are refused without a partial scene.
+
+This does not qualify real drawing fonts, CMaps/ToUnicode, composite/subset fonts, general glyph programs, font hinting, text search, clipping text, or editing. B05 coverage is partial; B06 transparency and the Windows replay remain open. No production changes.
