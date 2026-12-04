@@ -44,13 +44,20 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       .filter(edit=>edit.pageNumber===scene.pageNumber&&(edit.native||hashes.get(edit.pathId)===edit.pathSha256))
       .map(edit=>[edit.pathId,edit]),
   ),[edits,hashes,owner,scene.pageNumber]);
-  const nativePaths=useMemo(()=>[...latestById.values()].filter(e=>e.native).sort((a,b)=>(a.nativeOrder??0)-(b.nativeOrder??0)||a.pathId.localeCompare(b.pathId)).map(nativeShape),[latestById]);
+  const nativePathsRef=useRef<SourceScenePath[]>([]);
+  const nativePaths=useMemo(()=>{
+    const next=[...latestById.values()].filter(e=>e.native).sort((a,b)=>(a.nativeOrder??0)-(b.nativeOrder??0)||a.pathId.localeCompare(b.pathId)).map(nativeShape);
+    const prior=nativePathsRef.current;
+    // Moving/hiding an entity changes placements, not its immutable geometry index.
+    if(prior.length===next.length&&prior.every((p,i)=>p===next[i]))return prior;
+    nativePathsRef.current=next;return next;
+  },[latestById]);
   const allPaths=useMemo(()=>[...scene.paths,...nativePaths],[scene.paths,nativePaths]);
   const paths=useMemo(()=>new Map(allPaths.map(path=>[path.id,path])),[allPaths]);
   const activeSelection=selection&&paths.has(selection.id)?selection:null;
   const current=activeSelection?latestById.get(activeSelection.id):undefined;
   const selections=activeSelection?[activeSelection,...additional.filter(s=>s.id!==activeSelection.id&&paths.has(s.id))]:[];
-  const selectedIds=new Set(selections.map(s=>s.id));
+  const selectedIds=useMemo(()=>new Set(activeSelection?[activeSelection.id,...additional.filter(s=>s.id!==activeSelection.id&&paths.has(s.id)).map(s=>s.id)]:[]),[activeSelection,additional,paths]);
 
   function clearSelection(){
     request.current++;
