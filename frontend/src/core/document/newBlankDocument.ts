@@ -127,7 +127,7 @@ export async function createBlankDocument(request: BlankDocumentRequest, replace
     return;
   }
 
-  if(request.mode==='canvas'){
+  if(request.mode==='canvas'&&!request.pdfBacked){
     const {title,width,height,calibration,grid,snap}=request;
     const file=makeStandaloneCad({id:uuid(),title,width,height,calibration,grid,snap},[]);
     openStandaloneCad(file,replacement,false);
@@ -138,7 +138,7 @@ export async function createBlankDocument(request: BlankDocumentRequest, replace
   pdf.setTitle(request.title);
   // Identical sizes and titles must still produce separate session/draft keys.
   pdf.catalog.set(PDFName.of('PDFHubCreationId'), PDFString.of(uuid()));
-  const count = request.pageCount;
+  const count = request.mode==='pdf'?request.pageCount:1;
   for (let index = 0; index < count; index += 1) pdf.addPage([request.width, request.height]);
   const bytes = await pdf.save();
   assertReplacementCurrent(replacement);
@@ -155,6 +155,14 @@ export async function createBlankDocument(request: BlankDocumentRequest, replace
       useWriterV2Store.getState().clearWriterV2();
       resetDrafting();
       editor.setActiveMode('view');
+      if(request.mode==='canvas'){
+        const cad=useCadModelingStore.getState();
+        cad.setGridSpacing(useEditorStore.getState().cadGridSpacing);
+        if(!request.grid)cad.toggleGridVisible();
+        if(request.grid&&request.snap)cad.toggleGridSnap();
+        useAnnotationStore.getState().setPageCalibration(1,request.calibration);
+        useSessionStore.getState().setIsBlankCanvas(true);
+      }
       useSessionStore.getState().setDirty(true);
     },
   });
