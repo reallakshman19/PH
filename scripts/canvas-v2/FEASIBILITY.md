@@ -25,13 +25,13 @@ The source-linked UI did not hit a 2,500-path limit in this replay. Prior Window
 
 | Construct | Candidate authority | Evidence now | Missing proof / disposition |
 | --- | --- | --- | --- |
-| Paths, curves and explicit closure | Original stream and CTM, reconciled to PDF.js paint | Controlled path/curve/closure and negative controls | Short strokes, legacy curve flattening, real occurrence identities |
+| Paths, curves and explicit closure | Original stream and CTM, reconciled to PDF.js paint | Controlled path/curve/closure and negative controls | Short strokes below the import threshold; stable real occurrence identities |
 | Repeated Forms and clipping | Original resource walk and invocation chain; effective scoped clip path | Controlled nested/repeated Forms, transformed clips, alternate fill rules | Real object-to-paint correspondence, additional coordinate/page variations |
 | Text | Original byte code, font resource, verified glyph matrix and advance; PDF.js for independent assistance | Controlled Type 3 witness | Real subset/composite fonts, CMaps, Unicode reliability and editable coverage |
 | Transparency | Ordered groups, state and paint; resolved PDF rendering as comparator | Controlled isolated DeviceRGB group | Masks, dependent backdrop and blend handling not qualified; no validated reference fallback |
-| Real sheet vs existing conversion | Windows Chrome and independent source receipts | Real file opened, ported, reference restored; legacy cap reproduced separately | Whole occurrence ledger, paired geometry reference, snap and auto-pipe falsifiers, broader drawing mix |
+| Real sheet vs existing conversion | Windows Chrome and independent source receipts | Real file opened, ported, reference restored; legacy cap reproduced separately | Whole occurrence ledger, paired geometry reference, broader drawing mix |
 
-**G0 is partial:** the baseline, local source, real legacy cap and Windows UI replay are verified; the listed baseline failure modes are not all reproduced here. **G1 stays open:** independent controlled witnesses prove bounded mechanisms, not a single browser extraction path or sufficient real-drawing coverage. Next: add bounded baseline negatives for curve flattening, snap and auto-pipe, then reconcile broader source-to-preview occurrences beyond this annotation exclusion. Keep private drawing material on Windows. No A03 freeze, merge, or deployment is supported by this checkpoint.
+**G0 is partial:** the baseline, local source, real legacy cap and Windows UI replay are verified; the listed baseline failure modes are not all reproduced here. **G1 stays open:** independent controlled witnesses prove bounded mechanisms, not a single browser extraction path or sufficient real-drawing coverage. The controlled legacy baseline falsifiers below are now in place. Next: reconcile broader source-to-preview occurrences beyond the annotation exclusion. Keep private drawing material on Windows. No A03 freeze, merge, or deployment is supported by this checkpoint.
 
 ## Follow-up: baseline path-count difference reconciled
 
@@ -51,3 +51,31 @@ node scripts/canvas-v2/run-probe.mjs --annotation-audit --fixture
 ```
 
 For an approved private sample, substitute the local file and its pinned SHA-256 for `--fixture`. Run only on the computer holding that sample. The script returns aggregate counts and comparison flags, not source geometry or identities.
+
+## A00 baseline: legacy editable port loses geometry and guesses semantics
+
+Replay the built-in three-page fixture with pinned frontend dependencies:
+
+```sh
+node scripts/canvas-v2/run-probe.mjs --legacy-geometry-audit
+```
+
+The audit invokes the production `portPdfPageVectorsToAnnotations` adapter in
+Node, using the pinned PDF.js package’s Node-compatible entry. It makes no
+document or persistent app changes. Its
+curve and endpoint expectations are specified independently of the converter.
+It separately checks the existing, non-annotation `buildSourceScene` path.
+Verified on Linux with Node 22.23.2 and PDF.js 5.6.205; the synthetic PDF SHA-256
+was `d2ccdd390548bf584d1d7658e2dcb350886dece696cbbae167c0e5084a128d0d`.
+
+| Controlled case | Legacy editable port | Control |
+| --- | --- | --- |
+| One native cubic | Four straight chords, with a 3.75 pt vertical deviation at each chord midpoint for this fixture | Source-linked scene retains one cubic and both original control points |
+| Four disconnected drafting strokes | Default stitching bridges the 1.25 pt gap and drops one endpoint; the 1.75 pt gap stays open | Turning off stitching preserves both endpoints; source-linked scene retains all four distinct paths |
+| Two unrelated drafting underlines and nearby “NOTES” text | Pipe mode classifies both strokes as pipe runs; with auto branch labels enabled, one receives “NOTES” as its branch name | CAD mode marks neither as a pipe; disabling auto branch labels alone still leaves both strokes marked as pipes |
+
+These are bounded baseline failures, not tests of the newer NTS review-only Auto
+Join or a claim that all source-linked drawing paint is faithful. Do not derive
+source path identity from the four editable chords, snap authoring geometry
+during extraction, or accept a pipe solely because a stroke and text are nearby.
+No UI, CAD/pipe conversion, or publishing behavior changed.

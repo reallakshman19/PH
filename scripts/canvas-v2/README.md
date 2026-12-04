@@ -12,6 +12,8 @@ python scripts/canvas-v2/fixture.py ./canvas-v2-evidence
 python scripts/canvas-v2/oracle.py ./canvas-v2-evidence
 node scripts/canvas-v2/run-probe.mjs ./canvas-v2-evidence/source.pdf 1 synthetic
 node scripts/canvas-v2/run-probe.mjs ./canvas-v2-evidence/dense.pdf 1 local-real
+node scripts/canvas-v2/run-probe.mjs --annotation-audit --fixture
+node scripts/canvas-v2/run-probe.mjs --legacy-geometry-audit
 ```
 For approved real drawings, use `local-real` mode on the computer holding the drawing. It prints aggregate geometry and operator data, not sheet content. This diagnostic probe is for trusted fixtures only; its input size guard does not bound PDF decompression.
 
@@ -24,7 +26,7 @@ For approved real drawings, use `local-real` mode on the computer holding the dr
 - Initial feasibility direction: retain PDF.js for reference rendering and keep investigating a structural/raw mapping for source identities, Form transforms, and clip chains. Do not call either current extractor exact or freeze A03.
 - A real two-sheet engineering extract was evaluated on Windows (Node 22.23.2, pnpm 10.23.0 frozen install, PDF.js 5.6.205). The existing default legacy annotation converter produced exactly 2,500 annotations and reported truncation on each sheet. Output counts remained 2,500 with stitching disabled. On the denser sheet the operator-list extraction emitted 49,552 paths before annotation conversion; MuPDF 1.26.12 independently observed 49,552 stroke/fill/fill-and-stroke drawing records excluding clip/group entries. These happen to have equal totals and are not proven to be the same observations. The other sheet contained more than 3,000 clip events.
 - The source PDF, filename, raw page content, render hashes and screenshots are intentionally not published here. Only aggregate diagnostic counts are reported. This was a Windows extraction/annotation-conversion probe, not browser UI acceptance. The separate source-linked preview is not claimed to be capped.
-- B20-D browser comparison, a complete occurrence reconciliation, glyphs/text, compositing/fallback, snapping and auto-pipe replay remain open. Accordingly A00–A02 is staged here as a draft checkpoint, not a G0/G1 pass.
+- For later Windows, annotation and legacy-port findings, see [the current feasibility checkpoint](FEASIBILITY.md). A00–A02 remains a draft checkpoint, not a G0/G1 pass.
 
 ## A02 interim ruling
 

@@ -5,9 +5,13 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const audit = process.argv[2] === '--annotation-audit';
-const args = process.argv.slice(audit ? 3 : 2);
-const entry = audit ? 'annotation-mode-audit.ts' : 'probe.ts';
+const entries = new Map([
+  ['--annotation-audit', 'annotation-mode-audit.ts'],
+  ['--legacy-geometry-audit', 'legacy-geometry-audit.ts'],
+]);
+const selected = entries.get(process.argv[2]);
+const args = process.argv.slice(selected ? 3 : 2);
+const entry = selected ?? 'probe.ts';
 const frontend = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const fd = createRequire(join(frontend, 'package.json'));
 const runner = createRequire(fd.resolve('vitest/package.json'));
@@ -19,6 +23,16 @@ try {
   await esbuild.build({
     entryPoints: [join(frontend, 'benchmarks', 'canvas-v2', entry)],
     outfile, bundle: true, platform: 'node', format: 'esm', packages: 'external',
+    tsconfig: join(frontend, 'tsconfig.app.json'),
+    // Use the same pinned PDF.js package's Node-compatible entry in the app adapter.
+    plugins: [{
+      name: 'canvas-v2-node-pdfjs',
+      setup(build) {
+        build.onResolve({ filter: /^pdfjs-dist$/ }, () => ({
+          path: 'pdfjs-dist/legacy/build/pdf.mjs', external: true,
+        }));
+      },
+    }],
   });
   const child = spawnSync(process.execPath, [outfile, ...args], { stdio: 'inherit' });
   if (child.error) throw child.error;
