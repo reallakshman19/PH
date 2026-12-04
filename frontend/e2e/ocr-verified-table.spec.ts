@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { WriterElementV2 } from '../src/core/writer-v2/types';
@@ -123,6 +124,16 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
   await page.getByRole('tab',{name:'Write',exact:true}).click();
   const tableBox=page.locator('[data-writer-table-box-root]');
   await expect(tableBox).toHaveCount(1);
+  // Exercise the actual document-wide history, not a second table-local stack.
+  await page.getByRole('tab',{name:'Annotate',exact:true}).click();
+  const history=page.getByRole('toolbar',{name:'Annotation tools'});
+  await history.getByRole('button',{name:'Undo',exact:true}).click();
+  await page.getByRole('tab',{name:'Write',exact:true}).click();
+  await expect(tableBox).toHaveCount(0);
+  await page.getByRole('tab',{name:'Annotate',exact:true}).click();
+  await history.getByRole('button',{name:'Redo',exact:true}).click();
+  await page.getByRole('tab',{name:'Write',exact:true}).click();
+  await expect(tableBox).toHaveCount(1);
   await page.getByRole('tab',{name:'File',exact:true}).click();
   const [saved]=await Promise.all([page.waitForEvent('download'),
     page.getByRole('button',{name:'Download editable copy',exact:true}).click()]);
@@ -142,7 +153,21 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
     expect(model.tableData?.rows[0].cells[0].text).toBe('');
     expect(model.tableData?.rows[1].cells[1].text).toBe('-9.77');
     expect(model.tableData?.rows[3].cells[1].text).toBe(latex);
-    expect(await zip.file('original.pdf')!.async('nodebuffer')).toEqual(original);
+    // Independent byte-level oracle for both supported source storage forms.
+    // Incremental editable export stores the source as the host PDF prefix.
+    const manifest=JSON.parse(await zip.file('manifest.json')!.async('text'));
+    const storage=manifest.source.originalPdfStorage;
+    let restored:Buffer;
+    if(storage){
+      expect(storage.kind).toBe('host-pdf-prefix');
+      expect(storage.byteLength).toBe(original.length);
+      expect(zip.file('original.pdf')).toBeNull();
+      restored=bytes.subarray(0,storage.byteLength);
+    }else{
+      restored=await zip.file('original.pdf')!.async('nodebuffer');
+    }
+    expect(restored).toEqual(original);
+    expect(createHash('sha256').update(restored).digest('hex')).toBe(manifest.source.originalPdfSha256);
   }finally{await output.destroy();}
   const fresh=await browser.newPage();
   try{
@@ -152,6 +177,34 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
     await fresh.getByRole('button',{name:'Browse Files'}).click();
     await (await chooser).setFiles({name:'table-editable.pdf',mimeType:'application/pdf',buffer:bytes});
     await fresh.getByRole('tab',{name:'Write',exact:true}).click();
-    await expect(fresh.locator('[data-writer-table-box-root]')).toHaveCount(1);
+    const reopenedTable=fresh.locator('[data-writer-table-box-root]');
+    await expect(reopenedTable).toHaveCount(1);
+    await reopenedTable.click({position:{x:12,y:12}});
+    const properties=fresh.locator('[data-writer-table-properties-dock]');
+    await expect(properties).toBeVisible();
+    await properties.getByRole('combobox',{name:'Row',exact:true}).selectOption('1');
+    await properties.getByRole('combobox',{name:'Column',exact:true}).selectOption('1');
+    const cell=properties.getByLabel('Selected table cell text');
+    await expect(cell).toHaveValue('-9.77');
+    await cell.fill('-9.78');
+    await cell.blur();
+    await fresh.getByRole('tab',{name:'File',exact:true}).click();
+    const [second]=await Promise.all([fresh.waitForEvent('download'),
+      fresh.getByRole('button',{name:'Download editable copy',exact:true}).click()]);
+    const again=await readFile(await second.path());
+    const secondPdf=await getDocument({data:Uint8Array.from(again)}).promise;
+    try{
+      const attachments=await secondPdf.getAttachments();
+      const zip=await JSZip.loadAsync(attachments!['pdfhub-project.pdfhub.zip'].content);
+      const elements=JSON.parse(await zip.file('writer-elements.json')!.async('text')) as WriterElementV2[];
+      const model=elements.find(e=>e.type==='tableBox')!;
+      expect(model.tableData?.rows[1].cells[1].text).toBe('-9.78');
+      expect(model.tableData?.rows[3].cells[1].text).toBe(latex);
+      const manifest=JSON.parse(await zip.file('manifest.json')!.async('text'));
+      const source=manifest.source.originalPdfStorage
+        ? again.subarray(0,manifest.source.originalPdfStorage.byteLength)
+        : await zip.file('original.pdf')!.async('nodebuffer');
+      expect(source).toEqual(original);
+    }finally{await secondPdf.destroy();}
   }finally{await fresh.close();}
 });
