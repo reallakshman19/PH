@@ -117,6 +117,7 @@ test('blank Canvas calibrates a 72 pt run and loads 3D only from the toolbar', a
   await page.goto('/');
   const dialog = await openChooser(page);
   await dialog.getByRole('tab', { name: 'Canvas / 3D Canvas' }).click();
+  await dialog.getByLabel('PDF-backed drawing (legacy annotation / 3D tools)').check();
   await dialog.getByRole('button', { name: 'Create Canvas' }).click();
   const canvas = page.locator('[data-page="1"] canvas').first();
   await expect(canvas).toBeVisible();
@@ -182,9 +183,43 @@ test('mobile chooser keeps Canvas creation visible at 390 px', async ({ page }) 
   const dialog = await openChooser(page);
   await dialog.getByRole('tab', { name: 'Canvas / 3D Canvas' }).click();
   await expect(dialog.getByRole('button', { name: 'Create Canvas' })).toBeInViewport();
-  await expect(dialog.getByText(/Open 3D from/)).toBeVisible();
+  await expect(dialog.getByText(/Create a native 2D drawing without a PDF/)).toBeVisible();
   expect(await dialog.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(390);
   await dialog.getByRole('button', { name: 'Create Canvas' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
+});
+
+test('standalone native CAD creates, edits, saves and reopens without PDF pages', async ({page,browser})=>{
+  await page.setViewportSize({width:1440,height:960});
+  await page.goto('/');
+  const dialog=await openChooser(page);
+  await dialog.getByRole('tab',{name:'Canvas / 3D Canvas'}).click();
+  await dialog.getByLabel('Drawing name').fill('Native CAD roundtrip');
+  await dialog.getByRole('button',{name:'Create Canvas'}).click();
+  const workspace=page.getByRole('region',{name:'Standalone CAD workspace'});
+  await expect(workspace).toBeVisible();
+  await expect(page.locator('[data-page="1"]')).toHaveCount(0);
+  await workspace.getByRole('button',{name:'line',exact:true}).click();
+  const canvas=workspace.getByTestId('source-cad-canvas');
+  const bounds=await canvas.boundingBox();
+  if(!bounds)throw Error('Missing native canvas.');
+  await canvas.click({position:{x:bounds.width*.15,y:bounds.height*.15}});
+  await canvas.click({position:{x:bounds.width*.3,y:bounds.height*.25}});
+  await expect(workspace.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+  const [download]=await Promise.all([page.waitForEvent('download'),workspace.getByRole('button',{name:'Save CAD drawing'}).click()]);
+  const bytes=await readFile(await download.path());
+  const saved=JSON.parse(bytes.toString('utf8'));
+  expect(saved.format).toBe('pdfhub-cad');
+  expect(saved.entities).toHaveLength(1);
+  expect(saved.entities[0].native).toBeTruthy();
+  expect(saved.sheet.calibration.unit).toBe('mm');
+  const fresh=await browser.newContext();
+  try{
+    const reopened=await fresh.newPage();await reopened.goto('/');
+    await reopened.getByLabel('Open CAD drawing file').setInputFiles({name:'native.pdfhub.cad.json',mimeType:'application/json',buffer:bytes});
+    await expect(reopened.getByRole('region',{name:'Standalone CAD workspace'})).toBeVisible();
+    await expect(reopened.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+    await expect(reopened.locator('[data-page="1"]')).toHaveCount(0);
+  }finally{await fresh.close();}
 });
