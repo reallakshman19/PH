@@ -14,3 +14,4 @@ export * from './solver';
 export * from './engineering';
 export * from './crossView';
 export * from './editing';
+export * from './quantities';

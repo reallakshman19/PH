@@ -10,7 +10,7 @@ export function buildEngineeringModel(result:RegionResult,options:EngineeringOpt
   const dimensions=findDimensionCandidates(result,options.dimensions);
   const associated=associateLengths(dimensions,options.spatial?.routeLengthsMm);
   const spatial=interpretSpatial(result,{...options.spatial,routeLengthsMm:associated.lengths});
-  const topology=reconstructTopology(result.routes,options.topology);
+  const topology=reconstructTopology(result.routes,{tolerancePt:result.profile.tolerancePt,...options.topology});
   const components=recognizeComponents(result.routes,topology,options.topology?.attributes);
   const deltas:DeltaConstraint[]=[],positions:PositionConstraint[]=[];
   const byRoute=new Map(spatial.routes.map(r=>[r.routeId,r]));

@@ -15,7 +15,7 @@ export interface SpatialOptions {
   rotationRad?:number;
   isoAxes?:AxisProjection;
   /** Written physical lengths associated with stable route IDs. */
-  routeLengthsMm?:Readonly<Record<string,number>>;
+  routeLengthsMm?:Readonly<Record<string,number|undefined>>;
 }
 export interface SpatialRoute {
   routeId:string; start:PartialPoint3;end:PartialPoint3;

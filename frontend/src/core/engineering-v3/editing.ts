@@ -76,7 +76,8 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
       put({...route,id:ids[i],curve,graphicalEndWidthsPt});
       overlay.attributes[ids[i]]=attrs(route.id);
       // Do not apportion a written NTS dimension by sheet proportions.
-      overlay.lengths[ids[i]]=lengths&&Number.isFinite(lengths[i])&&lengths[i]>0?lengths[i]:undefined;
+      if(lengths&&Number.isFinite(lengths[i])&&lengths[i]>0)overlay.lengths[ids[i]]=lengths[i];
+      else if(base.profile.scale!=='scaled'||knownLength(doc,route.id)!==undefined)overlay.lengths[ids[i]]=undefined;
     });
     return ids;
   }
