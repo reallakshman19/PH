@@ -18,6 +18,7 @@ export interface CadPathEdit {
   transform?: AffineMatrix2D;
   /** Independent authored geometry, rather than a source-path delta. */
   native?: NativePathData;
+  nativeOrder?: number;
 }
 
 export interface CadProjectV1 {
@@ -60,7 +61,7 @@ export function parseCadProject(value: unknown, sourceSha256: string | undefined
       || typeof edit.y !== 'number' || !Number.isFinite(edit.y) || Math.abs(edit.y) > MAX_OFFSET_PT
       || typeof edit.hidden !== 'boolean'
       || (edit.transform !== undefined && (row.version === 1 || !isPathTransform(edit.transform)))
-      || (nativeId ? row.version !== 3 || edit.native === undefined : edit.native !== undefined)
+      || (nativeId ? row.version !== 3 || edit.native === undefined || typeof edit.nativeOrder !== 'number' || !Number.isSafeInteger(edit.nativeOrder) || edit.nativeOrder < 0 : edit.native !== undefined || edit.nativeOrder !== undefined)
       || (!nativeId && !edit.hidden && edit.x === 0 && edit.y === 0 && !edit.transform)) return invalid();
     let native:NativePathData|undefined;
     if(nativeId){
@@ -73,7 +74,7 @@ export function parseCadProject(value: unknown, sourceSha256: string | undefined
     seen.add(edit.pathId);
     return { pageNumber: edit.pageNumber, pathId: edit.pathId, pathSha256: edit.pathSha256, x: edit.x, y: edit.y, hidden: edit.hidden,
       ...(edit.transform ? { transform: [...edit.transform] as AffineMatrix2D } : {}),
-      ...(native ? {native} : {}) };
+      ...(native ? {native,nativeOrder:edit.nativeOrder} : {}) };
   });
   return { version: row.version, sourcePdfSha256: row.sourcePdfSha256, edits };
 }
