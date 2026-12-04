@@ -1,10 +1,14 @@
+import { createHash } from 'node:crypto';
+import JSZip from 'jszip';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import type { WriterElementV2 } from '../src/core/writer-v2/types';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { concatTransformationMatrix, degrees, PDFDocument, popGraphicsState, pushGraphicsState, StandardFonts } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
-test('reviews a ruled PDF table and confirms a source formula on a rotated CropBox', async ({ page }) => {
-  test.setTimeout(130_000);
+test('reviews a ruled PDF table and confirms a source formula on a rotated CropBox', async ({ page, browser }) => {
+  test.setTimeout(210_000);
   const pdf = await PDFDocument.create();
   const sheet = pdf.addPage([630, 560]);
   sheet.setCropBox(20, 30, 580, 500);
@@ -39,7 +43,8 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: 'Browse Files' }).click(),
   ]);
-  await picker.setFiles({ name: 'ruled-readings.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) });
+  const original=Buffer.from(await pdf.save());
+  await picker.setFiles({ name: 'ruled-readings.pdf', mimeType: 'application/pdf', buffer: original });
   await expect(page.locator('[data-page="1"] canvas')).toBeVisible();
   await page.getByRole('button', { name: 'OCR', exact: true }).click();
   await page.getByRole('tab', { name: 'Annotate' }).click();
@@ -111,4 +116,100 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
   expect(csv).toContain('"","[unresolved]","[unresolved]"\r\n"[unresolved]","-9.77","[unresolved]"');
   expect(csv).toContain('"[unresolved]","' + latex + '","[unresolved]"');
   expect(compareRequests).toEqual([]);
+
+  // Real OCR results and manual corrections must survive direct insertion
+  // even though only three of twelve cells were explicitly confirmed.
+  await review.getByRole('button',{name:'Insert Table',exact:true}).click();
+  await expect(review.getByText(/Table inserted into Writer/)).toBeVisible();
+  await page.getByRole('tab',{name:'Write',exact:true}).click();
+  const tableBox=page.locator('[data-writer-table-box-root]');
+  await expect(tableBox).toHaveCount(1);
+  // Exercise the actual document-wide history, not a second table-local stack.
+  const undo=page.getByTitle('Undo',{exact:true});
+  const redo=page.getByTitle('Redo',{exact:true});
+  await expect(undo).toBeEnabled();
+  await undo.click({timeout:10000});
+  await expect(tableBox).toHaveCount(0);
+  await expect(redo).toBeEnabled();
+  await redo.click({timeout:10000});
+  await expect(tableBox).toHaveCount(1);
+  await page.getByRole('tab',{name:'File',exact:true}).click();
+  const [saved]=await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Download editable copy',exact:true}).click()]);
+  const bytes=await readFile(await saved.path());
+  const output=await getDocument({data:Uint8Array.from(bytes)}).promise;
+  try{
+    expect(output.numPages).toBe(1);
+    const attachments=await output.getAttachments();
+    const attached=attachments?.['pdfhub-project.pdfhub.zip'];
+    expect(attached).toBeDefined();
+    const zip=await JSZip.loadAsync(attached!.content);
+    const elements=JSON.parse(await zip.file('writer-elements.json')!.async('text')) as WriterElementV2[];
+    const model=elements.find(e=>e.type==='tableBox')!;
+    expect(model).toBeDefined();
+    expect(model.tableData?.columns).toHaveLength(3);
+    expect(model.tableData?.rows).toHaveLength(4);
+    expect(model.tableData?.rows[0].cells[0].text).toBe('');
+    expect(model.tableData?.rows[1].cells[1].text).toBe('-9.77');
+    expect(model.tableData?.rows[3].cells[1].text).toBe(latex);
+    // Independent byte-level oracle for both supported source storage forms.
+    // Incremental editable export stores the source as the host PDF prefix.
+    const manifest=JSON.parse(await zip.file('manifest.json')!.async('text'));
+    const storage=manifest.source.originalPdfStorage;
+    let restored:Buffer;
+    if(storage){
+      expect(storage.kind).toBe('host-pdf-prefix');
+      expect(storage.byteLength).toBe(original.length);
+      expect(zip.file('original.pdf')).toBeNull();
+      restored=bytes.subarray(0,storage.byteLength);
+    }else{
+      restored=await zip.file('original.pdf')!.async('nodebuffer');
+    }
+    expect(restored).toEqual(original);
+    expect('sha256:' + createHash('sha256').update(restored).digest('hex')).toBe(manifest.source.originalPdfSha256);
+  }finally{await output.destroy();}
+  const fresh=await browser.newPage();
+  try{
+    await stubNativeFilePickers(fresh);
+    await fresh.goto(page.url());
+    const chooser=fresh.waitForEvent('filechooser');
+    await fresh.getByRole('button',{name:'Browse Files'}).click();
+    await (await chooser).setFiles({name:'table-editable.pdf',mimeType:'application/pdf',buffer:bytes});
+    await fresh.getByRole('tab',{name:'Write',exact:true}).click();
+    const reopenedTable=fresh.locator('[data-writer-table-box-root]');
+    await expect(reopenedTable).toHaveCount(1);
+    await reopenedTable.click({position:{x:12,y:12}});
+    const properties=fresh.locator('[data-writer-table-properties-dock]');
+    await expect(properties).toBeVisible();
+    const row = properties.getByRole('combobox',{name:'Row',exact:true});
+    const column = properties.getByRole('combobox',{name:'Column',exact:true});
+    await row.selectOption({ label: '2' });
+    await expect(row).toHaveValue('1');
+    await column.selectOption('1');
+    await expect(column).toHaveValue('1');
+    await expect(row).toHaveValue('1');
+    const cell=properties.getByLabel('Selected table cell text');
+    await expect(cell).toHaveValue('-9.77');
+    await cell.fill('-9.78');
+    await cell.blur();
+    await fresh.getByRole('tab',{name:'File',exact:true}).click();
+    const [second]=await Promise.all([fresh.waitForEvent('download'),
+      fresh.getByRole('button',{name:'Download editable copy',exact:true}).click()]);
+    const again=await readFile(await second.path());
+    const secondPdf=await getDocument({data:Uint8Array.from(again)}).promise;
+    try{
+      const attachments=await secondPdf.getAttachments();
+      const zip=await JSZip.loadAsync(attachments!['pdfhub-project.pdfhub.zip'].content);
+      const elements=JSON.parse(await zip.file('writer-elements.json')!.async('text')) as WriterElementV2[];
+      const model=elements.find(e=>e.type==='tableBox')!;
+      expect(model.tableData?.rows[1].cells[1].text).toBe('-9.78');
+      expect(model.tableData?.rows[3].cells[1].text).toBe(latex);
+      const manifest=JSON.parse(await zip.file('manifest.json')!.async('text'));
+      const source=manifest.source.originalPdfStorage
+        ? again.subarray(0,manifest.source.originalPdfStorage.byteLength)
+        : await zip.file('original.pdf')!.async('nodebuffer');
+      expect(source).toEqual(original);
+      expect('sha256:' + createHash('sha256').update(source).digest('hex')).toBe(manifest.source.originalPdfSha256);
+    }finally{await secondPdf.destroy();}
+  }finally{await fresh.close();}
 });

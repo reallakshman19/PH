@@ -267,6 +267,8 @@ export interface WriterTableColumn {
 export interface WriterTableCell {
   id: string;
   text: string;
+  /** Optional canonical rich text. Concatenated runs equal text; run sizes use CSS px (Table Pro units). */
+  runs?: import('../../../packages/table-pro/src/content.js').TextRun[];
   colSpan?: number;
   rowSpan?: number;
   style?: WriterTableCellStyle;

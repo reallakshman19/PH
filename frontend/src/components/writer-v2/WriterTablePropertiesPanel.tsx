@@ -1,3 +1,5 @@
+import { editRuns, formatRuns, runsFor, type RunStyle, type TextRun } from '../../../packages/table-pro/src/content.js';
+import { writerCellOwner } from '@/core/writer-v2/table-pro/writerTableKernelBridge';
 import React from 'react';
 import {
   AlignCenter,
@@ -63,76 +65,73 @@ interface TableDraftCommitResult {
 }
 
 function TableDraftTextInput({
-  value,
-  onCommit,
-  resetKey,
-  ariaLabel,
+  value, runs, onCommit, resetKey, ariaLabel,
 }: {
-  value: string;
-  onCommit: (
-    value: string,
-  ) => Promise<TableDraftCommitResult>;
-  resetKey: string;
-  ariaLabel: string;
+  value: string; runs?: TextRun[];
+  onCommit: (value: string, runs?: TextRun[]) => Promise<TableDraftCommitResult>;
+  resetKey: string; ariaLabel: string;
 }) {
-  const [draft, setDraft] =
-    React.useState(value);
-  const [prevSyncKey, setPrevSyncKey] =
-    React.useState(`${resetKey}::${value}`);
-  const syncKey = `${resetKey}::${value}`;
+  const [draft, setDraft] = React.useState(value);
+  const [draftRuns, setDraftRuns] = React.useState<TextRun[] | undefined>(runs);
+  const syncKey = JSON.stringify([resetKey, value, runs]);
+  const [prevSyncKey, setPrevSyncKey] = React.useState(syncKey);
   if (syncKey !== prevSyncKey) {
     setPrevSyncKey(syncKey);
     setDraft(value);
+    setDraftRuns(runs);
   }
+  const field = React.useRef<HTMLTextAreaElement>(null);
   const cancelBlurRef = React.useRef(false);
-
-  React.useEffect(() => {
-    cancelBlurRef.current = false;
-  }, [resetKey, value]);
-
+  const [message, setMessage] = React.useState('');
   const commit = () => {
-    if (cancelBlurRef.current) {
-      cancelBlurRef.current = false;
-      setDraft(value);
-      return;
-    }
-
-    if (draft === value) return;
-
-    void onCommit(draft)
-      .then((result) => {
-        if (!result.changed) {
-          setDraft(value);
-        }
-      })
-      .catch(() => {
-        setDraft(value);
-      });
+    if (cancelBlurRef.current) { cancelBlurRef.current = false; setDraft(value); setDraftRuns(runs); return; }
+    if (draft === value && JSON.stringify(draftRuns) === JSON.stringify(runs)) return;
+    void onCommit(draft, draftRuns).then(result => {
+      if (!result.changed) setMessage('Text not applied. Copy your draft or retry.');
+      else setMessage('');
+    }).catch(() => setMessage('Text not applied. Copy your draft or retry.'));
   };
-
-  return (
-    <input
-      className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-      value={draft}
-      onChange={(event) =>
-        setDraft(event.currentTarget.value)
-      }
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') {
-          event.currentTarget.blur();
-          return;
-        }
-
-        if (event.key === 'Escape') {
-          cancelBlurRef.current = true;
-          setDraft(value);
-          event.currentTarget.blur();
-        }
+  const format = (style: RunStyle) => {
+    const input = field.current;
+    if (!input) return;
+    const a = input.selectionStart, b = input.selectionEnd;
+    const start = a === b ? 0 : a, end = a === b ? draft.length : b;
+    setDraftRuns(formatRuns(draft, draftRuns, start, end, style));
+    input.focus();
+    input.setSelectionRange(a,b);
+  };
+  const tools: { label:string; style:RunStyle }[] = [
+    {label:'Bold',style:{bold:true}}, {label:'Italic',style:{italic:true}},
+    {label:'Underline',style:{underline:true}}, {label:'Strike',style:{strikethrough:true}},
+    {label:'Super',style:{script:'super'}}, {label:'Sub',style:{script:'sub'}},
+    {label:'Clear',style:{bold:false,italic:false,underline:false,strikethrough:false,script:'normal'}},
+  ];
+  return <div>
+    <div className="flex flex-wrap gap-1 mb-1">
+      {tools.map(tool=><button key={tool.label} type="button" className="rounded border px-1 text-xs"
+        aria-label={'Cell text '+tool.label} onMouseDown={e=>e.preventDefault()} onClick={()=>format(tool.style)}>{tool.label}</button>)}
+    </div>
+    <textarea ref={field} rows={3} className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+      value={draft} onChange={event=>{
+        const next=event.currentTarget.value;
+        if (draftRuns) setDraftRuns(editRuns(draft,draftRuns,next));
+        setDraft(next);
       }}
-      aria-label={ariaLabel}
-    />
-  );
+      onBlur={commit}
+      onKeyDown={event=>{
+        if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();event.currentTarget.blur();}
+        if(event.key==='Escape'){event.preventDefault();cancelBlurRef.current=true;setDraft(value);setDraftRuns(runs);setMessage('');event.currentTarget.blur();cancelBlurRef.current=false;}
+      }} aria-label={ariaLabel}/>
+    <div className="text-xs whitespace-pre-wrap break-words" aria-label="Cell formatting preview">
+      {runsFor(draft,draftRuns).map((r,i)=><span key={i} style={{
+        fontWeight:r.bold?700:400,fontStyle:r.italic?'italic':'normal',
+        textDecoration:[r.underline?'underline':'',r.strikethrough?'line-through':''].filter(Boolean).join(' '),
+        verticalAlign:r.script==='super'?'super':r.script==='sub'?'sub':undefined,
+        fontSize:r.script&&r.script!=='normal'?'75%':undefined,
+      }}>{r.text}</span>)}
+    </div>
+    {message && <p role="status" className="text-xs">{message}</p>}
+  </div>;
 }
 
 function TableDraftNumberInput({
@@ -432,7 +431,8 @@ export const WriterTablePropertiesPanel: React.FC<
   }
 
   const tableData = table.tableData;
-  const currentCell = tableData.rows[selectedCell.rowIndex]?.cells[selectedCell.columnIndex];
+  const cellOwner = writerCellOwner(tableData, selectedCell.rowIndex, selectedCell.columnIndex) ?? selectedCell;
+  const currentCell = tableData.rows[cellOwner.rowIndex]?.cells[cellOwner.columnIndex];
   const currentColumn = tableData.columns[selectedCell.columnIndex];
   const currentStyle = currentCell?.style ?? {};
 
@@ -624,26 +624,20 @@ export const WriterTablePropertiesPanel: React.FC<
     );
   };
 
-  const updateCellText = (
-    text: string,
-  ): Promise<TableDraftCommitResult> => {
-    const tableId = table.id;
-    const rowIndex =
-      selectedCell.rowIndex;
-    const columnIndex =
-      selectedCell.columnIndex;
-
-    return runCommand(
-      'WriterTableProperties cell text',
-      (latestElements) =>
-        buildUpdateTableCellTextCommand(
-          latestElements,
-          tableId,
-          rowIndex,
-          columnIndex,
-          text,
-        ),
-    );
+  const updateCellText = (text: string, richRuns?: TextRun[]): Promise<TableDraftCommitResult> => {
+    const tableId = table.id, fingerprint = table.documentFingerprint, expectedCellId = currentCell?.id;
+    const originalText = currentCell?.text, originalRuns = JSON.stringify(currentCell?.runs);
+    return runCommand('WriterTableProperties cell text', latestElements => {
+      const latest = latestElements.find(e=>e.id===tableId&&e.documentFingerprint===fingerprint);
+      const data = latest?.tableData;
+      const rowIndex = data?.rows.findIndex(row=>row.cells.some(cell=>cell.id===expectedCellId)) ?? -1;
+      const columnIndex = data?.rows[rowIndex]?.cells.findIndex(cell=>cell.id===expectedCellId) ?? -1;
+      const cell = data?.rows[rowIndex]?.cells[columnIndex];
+      if (!cell || cell.text!==originalText || JSON.stringify(cell.runs)!==originalRuns) {
+        return {command:null,changed:false,message:'Cell changed; draft retained.'};
+      }
+      return buildUpdateTableCellTextCommand(latestElements,tableId,rowIndex,columnIndex,text,richRuns);
+    });
   };
 
   const insertRowAbove = () => {
@@ -953,7 +947,8 @@ export const WriterTablePropertiesPanel: React.FC<
       <PanelSection title="Cell text" icon={CaseSensitive}>
         <TableDraftTextInput
           value={currentCell?.text ?? ''}
-          resetKey={`${table.id}:${selectedCell.rowIndex}:${selectedCell.columnIndex}`}
+          runs={currentCell?.runs}
+          resetKey={`${table.documentFingerprint}:${table.id}:${currentCell?.id}`}
           onCommit={updateCellText}
           ariaLabel="Selected table cell text"
         />

@@ -111,3 +111,30 @@ export function allocateApprovedWriterTableFrames(
   const first = measured[next]?.start;
   return { frames, unplacedRows: first === undefined ? null : { first: first + 1, last: rowHeights.length } };
 }
+
+/** Allocate one placement region at its own measured width. Existing PDF
+ * regions never shrink groups to consume them. A fresh full continuation page
+ * may fit a single oversized group so the cursor always advances.
+ * No rows are consumed by empty regions, and headers never stand alone. */
+export function allocateRecoveringTableRegion(
+  groups: readonly {start:number;end:number}[], heights: readonly number[],
+  headerHeight:number, capacity:number, cursor:number, fitOversized = false,
+) {
+  const start = groups[cursor]?.start ?? heights.length;
+  let end = start, height = 0, scale = 1, next = cursor;
+  if (!Number.isFinite(capacity) || capacity <= 0) return {start,end,height,scale,next};
+  while (next < groups.length) {
+    const group = groups[next];
+    const natural = heights.slice(group.start,group.end).reduce((sum,h)=>sum+h,0);
+    const total = (height || headerHeight) + natural;
+    if (!Number.isFinite(total) || natural <= 0) throw new Error('Invalid measured table row height.');
+    if (total <= capacity + 1e-8) {
+      end=group.end; height=Math.min(capacity,total); next++; continue;
+    }
+    if (!height && fitOversized) {
+      scale=capacity/total; height=capacity; end=group.end; next++;
+    }
+    break;
+  }
+  return {start,end,height,scale,next};
+}

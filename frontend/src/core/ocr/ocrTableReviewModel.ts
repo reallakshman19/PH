@@ -1,3 +1,5 @@
+import { importOcrTable } from './ocrTableImport';
+import { recoverWriterTableDataForLayout } from '../writer-v2/table-pro/writerTableStructureActions';
 import type { PdfRect } from '../writer-v2/types';
 import type {
   WriterTableCell,
@@ -6,8 +8,6 @@ import type {
 } from '../writer-v2/types';
 import type {
   OcrTableBlock,
-  OcrTableCell,
-  OcrTableRow,
 } from './types';
 
 export interface OcrTableReviewColumn {
@@ -29,6 +29,7 @@ export interface OcrTableReviewCell {
   rowSpan?: number;
   colSpan?: number;
   edited: boolean;
+  mergedInto?: {rowIndex:number;columnIndex:number};
 }
 
 export interface OcrTableReviewRow {
@@ -44,6 +45,8 @@ export interface OcrTableReviewModel {
   bbox: PdfRect;
   confidence: number;
   hasHeaderRow: boolean;
+  /** True when the first source row was projected to legacy labels. */
+  sourceHeaderInLabels?: boolean;
   columns: OcrTableReviewColumn[];
   rows: OcrTableReviewRow[];
   sourceBlockId: string;
@@ -59,60 +62,21 @@ export function createOcrTableReviewModel(
   tableBlock: OcrTableBlock,
   options: CreateOcrTableReviewModelOptions = {},
 ): OcrTableReviewModel {
-  const useFirstRowAsHeader = options.useFirstRowAsHeader ?? true;
-  const fallbackColumnWidth = options.fallbackColumnWidth ?? 120;
-  const maxColumnCount = getMaxColumnCount(tableBlock.rows);
-  const headerRow = useFirstRowAsHeader ? tableBlock.rows[0] : undefined;
-  const bodyRows = useFirstRowAsHeader
-    ? tableBlock.rows.slice(1)
-    : tableBlock.rows;
-
-  const columns: OcrTableReviewColumn[] = Array.from(
-    { length: Math.max(1, maxColumnCount) },
-    (_, columnIndex) => {
-      const headerCell = headerRow?.cells[columnIndex];
-
-      return {
-        id: `ocr-review-col-${columnIndex + 1}`,
-        label: headerCell?.text || `Column ${columnIndex + 1}`,
-        width: estimateReviewColumnWidth(
-          tableBlock,
-          columnIndex,
-          fallbackColumnWidth,
-        ),
-        sourceCellId: headerCell?.id,
-      };
-    },
-  );
-
-  const rows: OcrTableReviewRow[] = bodyRows.map((row, rowIndex) =>
-    createReviewRow({
-      row,
-      rowIndex,
-      columnCount: columns.length,
-    }),
-  );
-
+  const {data,sources}=importOcrTable(tableBlock,{
+    useFirstRowAsHeader:options.useFirstRowAsHeader??true,fallbackColumnWidth:options.fallbackColumnWidth,
+  });
   return {
-    id: `ocr-table-review-${tableBlock.id}`,
-    pageIndex: tableBlock.pageIndex ?? 0,
-    bbox: tableBlock.bbox ?? tableBlock.rect,
-    confidence: tableBlock.confidence ?? 0,
-    hasHeaderRow: useFirstRowAsHeader,
-    columns,
-    rows: rows.length > 0
-      ? rows
-      : [
-          {
-            id: 'ocr-review-row-empty',
-            rowIndex: 0,
-            cells: columns.map((_, columnIndex) =>
-              createEmptyReviewCell(0, columnIndex),
-            ),
-          },
-        ],
-    sourceBlockId: tableBlock.id,
-    sourceText: tableBlock.text ?? '',
+    id:`ocr-table-review-${tableBlock.id}`,pageIndex:tableBlock.pageIndex??0,
+    bbox:tableBlock.bbox??tableBlock.rect,confidence:tableBlock.confidence??0,
+    hasHeaderRow:data.hasHeaderRow===true,sourceHeaderInLabels:data.hasHeaderRow===true,
+    columns:data.columns.map((c,i)=>({id:c.id,label:c.label??'',width:c.width??120,
+      sourceCellId:data.hasHeaderRow?tableBlock.rows[0]?.cells[i]?.id:undefined})),
+    rows:data.rows.map((row,r)=>({id:row.id,sourceRowId:row.id,rowIndex:r,cells:row.cells.map((cell,c)=>{
+      const source=sources.get(cell.id);
+      return {id:cell.id,sourceCellId:source?.id,rowIndex:r,columnIndex:c,originalText:cell.text,text:cell.text,
+        confidence:source?.confidence??1,bbox:source?.bbox,rowSpan:cell.rowSpan,colSpan:cell.colSpan,mergedInto:cell.mergedInto,edited:false};
+    })})),
+    sourceBlockId:tableBlock.id,sourceText:tableBlock.text??'',
   };
 }
 
@@ -124,17 +88,19 @@ export function updateOcrTableReviewCellText(
     text: string;
   },
 ): OcrTableReviewModel {
+  const owner=model.rows[input.rowIndex]?.cells[input.columnIndex]?.mergedInto;
+  const target=owner?{...input,...owner}:input;
   return {
     ...model,
     rows: model.rows.map((row) => {
-      if (row.rowIndex !== input.rowIndex) {
+      if (row.rowIndex !== target.rowIndex) {
         return row;
       }
 
       return {
         ...row,
         cells: row.cells.map((cell) => {
-          if (cell.columnIndex !== input.columnIndex) {
+          if (cell.columnIndex !== target.columnIndex) {
             return cell;
           }
 
@@ -211,7 +177,12 @@ export function ocrTableReviewModelToWriterTableData(
     }),
   }));
 
-  return {
+  const restoreHeader=model.sourceHeaderInLabels&&!model.hasHeaderRow;
+  if(restoreHeader){
+    for(const row of rows)for(const cell of row.cells)if(cell.mergedInto)cell.mergedInto={...cell.mergedInto,rowIndex:cell.mergedInto.rowIndex+1};
+    rows.unshift({id:'ocr-source-header',cells:columns.map((column,c)=>({id:'ocr-source-header-'+c,text:column.label,style:{bold:true}}))});
+  }
+  return recoverWriterTableDataForLayout({
     hasHeaderRow: model.hasHeaderRow,
     columns,
     rows,
@@ -237,13 +208,13 @@ export function ocrTableReviewModelToWriterTableData(
           backgroundColor: '#E2E8F0',
         }
       : undefined,
-  };
+  });
 }
 
 export function ocrTableReviewModelToPlainText(
   model: OcrTableReviewModel,
 ): string {
-  const header = model.hasHeaderRow
+  const header = model.hasHeaderRow || model.sourceHeaderInLabels
     ? `${model.columns.map((column) => column.label).join('\t')}\n`
     : '';
 
@@ -252,49 +223,6 @@ export function ocrTableReviewModelToPlainText(
     .join('\n');
 
   return `${header}${body}`.trim();
-}
-
-function createReviewRow(input: {
-  row: OcrTableRow;
-  rowIndex: number;
-  columnCount: number;
-}): OcrTableReviewRow {
-  return {
-    id: `ocr-review-row-${input.rowIndex + 1}`,
-    sourceRowId: input.row.id,
-    rowIndex: input.rowIndex,
-    cells: Array.from({ length: input.columnCount }, (_, columnIndex) =>
-      ocrCellToReviewCell(
-        input.row.cells[columnIndex],
-        input.rowIndex,
-        columnIndex,
-      ),
-    ),
-  };
-}
-
-function ocrCellToReviewCell(
-  cell: OcrTableCell | undefined,
-  rowIndex: number,
-  columnIndex: number,
-): OcrTableReviewCell {
-  if (!cell) {
-    return createEmptyReviewCell(rowIndex, columnIndex);
-  }
-
-  return {
-    id: `ocr-review-cell-${rowIndex + 1}-${columnIndex + 1}`,
-    sourceCellId: cell.id,
-    rowIndex,
-    columnIndex,
-    originalText: cell.text,
-    text: cell.text,
-    confidence: cell.confidence,
-    bbox: cell.bbox,
-    rowSpan: cell.rowSpan,
-    colSpan: cell.colSpan,
-    edited: false,
-  };
 }
 
 function createEmptyReviewCell(
@@ -320,6 +248,7 @@ function reviewCellToWriterCell(
     text: cell.text,
     colSpan: cell.colSpan,
     rowSpan: cell.rowSpan,
+    mergedInto:cell.mergedInto,
     style: {
       backgroundColor: cell.confidence < 0.7
         ? '#FEF3C7'
@@ -328,32 +257,3 @@ function reviewCellToWriterCell(
   };
 }
 
-function getMaxColumnCount(rows: OcrTableRow[]): number {
-  return Math.max(
-    1,
-    ...rows.map((row) => row.cells.length),
-  );
-}
-
-function estimateReviewColumnWidth(
-  tableBlock: OcrTableBlock,
-  columnIndex: number,
-  fallbackColumnWidth: number,
-): number {
-  const widths = tableBlock.rows
-    .map((row) => row.cells[columnIndex]?.bbox.width)
-    .filter((width): width is number =>
-      typeof width === 'number'
-      && Number.isFinite(width)
-      && width > 0,
-    );
-
-  if (widths.length === 0) {
-    return fallbackColumnWidth;
-  }
-
-  return Math.max(
-    48,
-    Math.round(widths.reduce((sum, width) => sum + width, 0) / widths.length),
-  );
-}

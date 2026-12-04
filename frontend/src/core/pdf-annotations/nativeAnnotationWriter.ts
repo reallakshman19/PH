@@ -244,6 +244,7 @@ async function writeNativePdfAnnotationsStrict(
 
   let annotationCount = 0;
   let replyCount = 0;
+  let modified = false;
   let sourceRevisionPromise: Promise<string> | null = null;
   const exactSourceRevision = () => {
     sourceRevisionPromise ??= FileAdapter.hashBytes(
@@ -361,7 +362,10 @@ async function writeNativePdfAnnotationsStrict(
       }
       const page = doc.getPage(source.pageNumber - 1);
       const annots = page.node.lookupMaybe(lib.PDFName.of('Annots'), lib.PDFArray);
-      if (annots) removeDeletedNativeFamily(annots, sourceName, ref, lib);
+      if (annots) {
+        removeDeletedNativeFamily(annots, sourceName, ref, lib);
+        modified = true;
+      }
     }
   }
 
@@ -374,6 +378,7 @@ async function writeNativePdfAnnotationsStrict(
     );
     if (scaleAnnot && typeof scaleAnnot.data?.dimensionScale === 'number') {
       attachPageViewportScale(doc, page, scaleAnnot.data.dimensionScale, (scaleAnnot.data.dimensionUnit as string) ?? 'mm', lib);
+      modified = true;
     }
 
     for (const candidate of pageAnnotations) {
@@ -548,6 +553,7 @@ async function writeNativePdfAnnotationsStrict(
         deletedReplyIds,
       );
       const representedReplyIds = new Set(replies.map((reply) => reply.id));
+      modified = true;
       removeManagedAnnotationFamily(
         annots,
         nativeName,
@@ -740,8 +746,12 @@ async function writeNativePdfAnnotationsStrict(
     }
   }
 
+  // A no-op must not rebuild the page tree, cross-reference table or streams.
+  // The Writer layer uses these unflattened bytes as its editable source.
+  // Keep the legacy default-page recovery for a genuinely empty page tree.
+  const bytes = modified || doc.getPageCount() === 0 ? await doc.save() : source.bytes;
   return {
-    bytes: new Uint8Array(await doc.save()),
+    bytes: new Uint8Array(bytes),
     pageCount: doc.getPageCount(),
     annotationCount,
     replyCount,

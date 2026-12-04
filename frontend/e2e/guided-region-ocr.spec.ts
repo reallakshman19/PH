@@ -198,3 +198,62 @@ test('a mixed source page runs paragraph, equation, and ruled-table plans indepe
   await expect(batch.getByTestId('source-ocr-processing')).toContainText('Original pixels');
   await expect(batch.getByRole('textbox',{name:'Source equation LaTeX'})).toHaveValue('');
 });
+
+// Image-only PDF: there is no native text layer that can accidentally satisfy
+// the recognition assertions. Use the same Source Region workflow as above.
+test('degraded scanned ruled table inserts editable OCR values and preserves source bytes',async({page})=>{
+  test.setTimeout(150000);
+  const image=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=900;canvas.height=540;
+    const ctx=canvas.getContext('2d')!;
+    const paper=ctx.createLinearGradient(0,0,900,540);
+    paper.addColorStop(0,'#d3d3d3');paper.addColorStop(1,'#fafafa');
+    ctx.fillStyle=paper;ctx.fillRect(0,0,900,540);
+    const columns=[25,315,605,875],rows=[18,188,358,508];
+    const bend=(x:number)=>10*(1-x/900)**2;
+    ctx.strokeStyle='#777';ctx.lineWidth=4;
+    for(const y of rows){
+      ctx.beginPath();ctx.moveTo(columns[0],y+bend(columns[0]));
+      for(let x=columns[0]+1;x<=columns[3];x++)ctx.lineTo(x,y+bend(x));
+      ctx.stroke();
+    }
+    for(const x of columns){
+      ctx.beginPath();ctx.moveTo(x,rows[0]+bend(x));ctx.lineTo(x,rows[3]+bend(x));ctx.stroke();
+    }
+    ctx.font='bold 54px Arial';ctx.fillStyle='#686868';
+    for(const [r,values] of [['Item','Load','Unit'],['Pump','18.5','kN'],['Valve','42','kN']].entries())
+      for(const [c,value] of values.entries())ctx.fillText(value,columns[c]+22,rows[r]+106+bend(columns[c]));
+    // Deterministic sparse paper speckles; no randomized test variability.
+    for(let i=0;i<1600;i++){
+      const x=(i*173+19)%900,y=(i*233+41)%540;
+      ctx.fillStyle=i%3?'#c5c5c5':'#e8e8e8';ctx.fillRect(x,y,1,1);
+    }
+    return canvas.toDataURL('image/png');
+  });
+  const doc=await PDFDocument.create(),sheet=doc.addPage([500,400]);
+  sheet.drawImage(await doc.embedPng(image),{x:50,y:84,width:400,height:240});
+  const original=Buffer.from(await doc.save());
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const source=await getDocument({data:Uint8Array.from(original)}).promise;
+  try{expect((await (await source.getPage(1)).getTextContent()).items).toHaveLength(0);}
+  finally{await source.destroy();}
+  const {review}=await start(page,original,'ruled-table',[.10,.19,.90,.79]);
+  const table=review.getByRole('table',{name:'Region table candidates'});
+  await expect(table.locator('tr')).toHaveCount(3,{timeout:90000});
+  await expect(table.locator('td')).toHaveCount(9);
+  await expect(table.getByRole('button',{name:'Row 2, column 2'})).toContainText('18.5');
+  await expect(table.getByRole('button',{name:'Row 3, column 2'})).toContainText('42');
+  await review.getByRole('button',{name:'Insert Table',exact:true}).click();
+  await expect(review.getByRole('status').filter({hasText:'Table inserted into Writer'})).toBeVisible();
+  await review.getByRole('button',{name:'Back to Source Regions'}).click();
+  await page.getByRole('tab',{name:'Write',exact:true}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
+  const zip=await JSZip.loadAsync(await readFile((await download.path())!));
+  expect(await zip.file('original.pdf')!.async('nodebuffer')).toEqual(original);
+  const elements=JSON.parse(await zip.file('writer-elements.json')!.async('text'));
+  const model=elements.find((e:{type:string})=>e.type==='tableBox');
+  expect(model?.tableData?.columns).toHaveLength(3);
+  expect(model?.tableData?.rows).toHaveLength(3);
+  expect(model?.tableData?.rows[1].cells[1].text).toBe('18.5');
+  expect(model?.tableData?.rows[2].cells[1].text).toBe('42');
+});

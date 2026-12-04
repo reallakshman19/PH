@@ -59,7 +59,7 @@ describe('table flow allocation', () => {
     data.rows[1].cells[0].mergedInto = { rowIndex: 0, columnIndex: 1 };
     expect(() => getWriterTableFlowGroups(data)).toThrow(/invalid merged cell/);
   });
-  it('grows a multiline row from measured text and names the row if its content is too tall', async () => {
+  it('grows a multiline row and fits an oversized row on a fresh continuation page', async () => {
     const data = table(2);
     data.rows[0].cells[0].text = 'LINE-A\nLINE-B\nLINE-C';
     const source: WriterElementV2 = { id: 'table', documentFingerprint: 'test', type: 'tableBox', pageIndex: 0,
@@ -70,7 +70,9 @@ describe('table flow allocation', () => {
     const flow = await planBlankWriterFlow(meta, [source]);
     expect(flow?.fragments[0].table?.data.heights[0]).toBeGreaterThan(53);
     data.rows[0].cells[0].text = Array.from({ length: 100 }, () => 'ROW-KEEP').join('\n');
-    await expect(planBlankWriterFlow(meta, [source])).rejects.toThrow(/Row 1 cannot fit on a full continuation page/);
+    const recovered = await planBlankWriterFlow(meta,[source]);
+    expect(recovered?.fragments.some(frame=>frame.table?.fitted)).toBe(true);
+    expect(recovered?.fragments.flatMap(frame=>frame.table?Array.from({length:frame.table.end-frame.table.start},(_,i)=>frame.table!.start+i):[])).toEqual([0,1]);
     expect(source.tableData?.rows[0].cells[0].text.match(/ROW-KEEP/g)).toHaveLength(100);
   });
 

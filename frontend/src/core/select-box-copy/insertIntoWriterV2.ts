@@ -1,3 +1,4 @@
+import { explicitSelectBoxTable } from './tableReconstruction';
 import { v4 as uuidv4 } from 'uuid';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import { createRichTextBoxElement } from '@/core/writer-v2/writerElementFactory';
@@ -17,7 +18,6 @@ export function createWriterElementFromSelectBoxCopy(input: {
   const mode = requested === 'auto' ? resolveRecommendedMode(result) : requested;
   if (mode !== 'image' && result.partialTextItems) throw new Error('Selection cuts native text runs. Expand selection or use image mode.');
   if (mode === 'text' && !result.plainText.trim()) throw new Error('No native text to insert. Use image mode.');
-  if (mode === 'table' && !result.table) throw new Error('No table detected in this selection.');
 
   if (mode === 'image') {
     if (!input.imageAssetId) {
@@ -32,10 +32,8 @@ export function createWriterElementFromSelectBoxCopy(input: {
     });
   }
 
-  if (
-    mode === 'table' && result.table
-  ) {
-    return createTableBoxFromSelection(input);
+  if (mode === 'table') {
+    return createTableBoxFromSelection({...input,result:{...result,table:explicitSelectBoxTable(result)}});
   }
 
   return createRichTextBoxElement({

@@ -1,5 +1,5 @@
 import { rgbaToGrayscale } from '../preprocessing/ocrImagePreprocessor';
-import { detectRuledTableGrid, interpolateRow, type DraftPoint, type TableGrid } from './verifiedTableGeometry';
+import { detectRuledTableGrid, interpolateRow, type DraftPoint, type DraftRect, type TableGrid } from './verifiedTableGeometry';
 import { sampleVerifiedTableGray } from './verifiedTableSampling';
 import type { VerifiedTableCell } from './verifiedTableTypes';
 
@@ -78,22 +78,50 @@ export function locateVerifiedTable(bitmap: ImageBitmap): VerifiedTableCellSourc
 }
 
 /** Rectify only within the two printed row boundaries, keeping the original crop rect alongside it. */
-export function rectifyVerifiedTableCell(bitmap: ImageBitmap, source: VerifiedTableCellSource): OffscreenCanvas {
+export function rectifyVerifiedTableCell(
+  bitmap: ImageBitmap,
+  source: VerifiedTableCellSource,
+  recoverRuleBleed = false,
+): OffscreenCanvas {
   const { upper, lower, xScale, yScale } = source;
   const box = source.cell.sourceRect;
+  // Rule detection is allowed to locate the near side of a thick line. A
+  // failed read may retry a little farther inside, without moving the source
+  // highlight or changing any reading that already has evidence.
+  const extra = recoverRuleBleed ? Math.min(4, box.width / xScale * .08, box.height / yScale * .08) : 0;
+  const insetX = Math.floor(extra * xScale);
+  const width = box.width - insetX * 2;
+  const rowInset = RULE_INSET + extra;
   const middle = (box.x + box.width / 2) / xScale;
   const height = Math.max(1, Math.ceil((interpolateRow(lower, middle)
-    - interpolateRow(upper, middle) - 2 * RULE_INSET) * yScale));
-  const canvas = new OffscreenCanvas(box.width + 12, height + 12);
+    - interpolateRow(upper, middle) - 2 * rowInset) * yScale));
+  const canvas = new OffscreenCanvas(width + 12, height + 12);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('The browser could not allocate a table cell canvas.');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  for (let x = 0; x < box.width; x++) {
-    const inputX = box.x + x;
-    const start = (interpolateRow(upper, inputX / xScale) + RULE_INSET) * yScale;
-    const end = (interpolateRow(lower, inputX / xScale) - RULE_INSET) * yScale;
+  for (let x = 0; x < width; x++) {
+    const inputX = box.x + insetX + x;
+    const start = (interpolateRow(upper, inputX / xScale) + rowInset) * yScale;
+    const end = (interpolateRow(lower, inputX / xScale) - rowInset) * yScale;
     if (end > start) ctx.drawImage(bitmap, inputX, start, 1, end - start, x + 6, 6, 1, height);
   }
   return canvas;
+}
+
+/** Explicit rectangular source correction. Reuse the original rectification
+ * function and its rule inset convention; do not change any original cell.
+ * The corrected rectangle is a content crop in original raster pixels. */
+export function correctedVerifiedTableCellSource(cell:VerifiedTableCell,box:DraftRect,width:number,height:number):VerifiedTableCellSource {
+  const {x,y,width:w,height:h}=box;
+  if(![x,y,w,h].every(Number.isFinite)||x<0||y<0||w<3||h<4||x+w>width||y+h>height)
+    throw new RangeError('Cell crop must be inside the original image.');
+  const left=Math.floor(x),top=Math.floor(y),right=Math.ceil(x+w),bottom=Math.ceil(y+h);
+  const sourceRect={x:left,y:top,width:right-left,height:bottom-top};
+  return {
+    cell:{id:cell.id,text:'',status:'unread',sourceRect},
+    upper:[{x:left,y:top-RULE_INSET},{x:right,y:top-RULE_INSET}],
+    lower:[{x:left,y:bottom+RULE_INSET},{x:right,y:bottom+RULE_INSET}],
+    xScale:1,yScale:1,
+  };
 }

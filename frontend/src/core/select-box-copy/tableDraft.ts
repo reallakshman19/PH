@@ -1,4 +1,5 @@
-import { v4 as uuidv4 } from 'uuid';
+import { executeWriterStructure, writerCellOwner, type WriterKernelStructureCommand } from '../writer-v2/table-pro/writerTableKernelBridge';
+import { editRuns } from '../../../packages/table-pro/src/content.js';
 import type { WriterTableData } from '@/core/writer-v2/types';
 import type { SelectBoxTableResult } from './types';
 import {
@@ -28,14 +29,16 @@ export function updateTableDraftCell(
 ): SelectBoxTableDraft {
   const tableData = cloneTableData(draft.tableData);
 
-  const row = tableData.rows[rowIndex];
-  const cell = row?.cells[cellIndex];
+  const owner=writerCellOwner(tableData,rowIndex,cellIndex);
+  const row=owner?tableData.rows[owner.rowIndex]:undefined;
+  const cell=owner?row?.cells[owner.columnIndex]:undefined;
 
-  if (!row || !cell) return draft;
+  if (!row || !cell || !owner) return draft;
 
-  row.cells[cellIndex] = {
+  row.cells[owner.columnIndex] = {
     ...cell,
     text,
+    runs:cell.runs?editRuns(cell.text,cell.runs,text):undefined,
   };
 
   return {
@@ -44,84 +47,21 @@ export function updateTableDraftCell(
   };
 }
 
-export function addTableDraftRow(
-  draft: SelectBoxTableDraft,
-): SelectBoxTableDraft {
-  const tableData = cloneTableData(draft.tableData);
-  const columnCount = Math.max(1, tableData.columns.length);
-
-  tableData.rows.push({
-    id: `row-${uuidv4()}`,
-    cells: Array.from({ length: columnCount }, () => ({
-      id: `cell-${uuidv4()}`,
-      text: '',
-    })),
-  });
-
-  return {
-    ...draft,
-    tableData,
-  };
+function structure(draft:SelectBoxTableDraft,command:WriterKernelStructureCommand):SelectBoxTableDraft {
+  const result=executeWriterStructure(draft.tableData,command);
+  return result.changed?{...draft,tableData:result.data}:draft;
 }
-
-export function removeTableDraftRow(
-  draft: SelectBoxTableDraft,
-  rowIndex: number,
-): SelectBoxTableDraft {
-  const tableData = cloneTableData(draft.tableData);
-
-  if (tableData.rows.length <= 1) return draft;
-
-  tableData.rows.splice(rowIndex, 1);
-
-  return {
-    ...draft,
-    tableData,
-  };
+export function addTableDraftRow(draft:SelectBoxTableDraft):SelectBoxTableDraft {
+  return structure(draft,{type:'insertRow',index:draft.tableData.rows.length});
 }
-
-export function addTableDraftColumn(
-  draft: SelectBoxTableDraft,
-): SelectBoxTableDraft {
-  const tableData = cloneTableData(draft.tableData);
-  const columnNumber = tableData.columns.length + 1;
-
-  tableData.columns.push({
-    id: `col-${uuidv4()}`,
-    label: `Column ${columnNumber}`,
-  });
-
-  for (const row of tableData.rows) {
-    row.cells.push({
-      id: `cell-${uuidv4()}`,
-      text: '',
-    });
-  }
-
-  return {
-    ...draft,
-    tableData,
-  };
+export function removeTableDraftRow(draft:SelectBoxTableDraft,rowIndex:number):SelectBoxTableDraft {
+  return draft.tableData.rows.length<=1?draft:structure(draft,{type:'deleteRow',index:rowIndex});
 }
-
-export function removeTableDraftColumn(
-  draft: SelectBoxTableDraft,
-  columnIndex: number,
-): SelectBoxTableDraft {
-  const tableData = cloneTableData(draft.tableData);
-
-  if (tableData.columns.length <= 1) return draft;
-
-  tableData.columns.splice(columnIndex, 1);
-
-  for (const row of tableData.rows) {
-    row.cells.splice(columnIndex, 1);
-  }
-
-  return {
-    ...draft,
-    tableData,
-  };
+export function addTableDraftColumn(draft:SelectBoxTableDraft):SelectBoxTableDraft {
+  return structure(draft,{type:'insertColumn',index:draft.tableData.columns.length});
+}
+export function removeTableDraftColumn(draft:SelectBoxTableDraft,columnIndex:number):SelectBoxTableDraft {
+  return draft.tableData.columns.length<=1?draft:structure(draft,{type:'deleteColumn',index:columnIndex});
 }
 
 export function tableDraftToResult(

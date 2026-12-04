@@ -1,3 +1,4 @@
+import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
 import React from 'react';
 import type { OcrJobRunnerPageInput } from '@/core/ocr/ocrJobRunner';
 import { useShallow } from 'zustand/react/shallow';
@@ -72,7 +73,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
   })));
   const [selectedLowConfidenceWordId, setSelectedLowConfidenceWordId] = React.useState<string | null>(null);
   const [selectedRegionId, setSelectedRegionId] = React.useState<string | null>(null);
-  const [lastRegionTableBlock, setLastRegionTableBlock] = React.useState<OcrTableBlock | null>(null);
+  const [lastRegionTableBlock, setLastRegionTableBlock] = React.useState<{region:OcrRegion;block:OcrTableBlock} | null>(null);
 
   React.useEffect(() => {
     /* eslint-disable react-hooks/set-state-in-effect -- document switches must reset document-scoped review state before stale selections remain actionable. */
@@ -120,9 +121,9 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
     );
   }, [currentResult]);
 
-  const activeTableBlock = (showAreaReview ? lastRegionTableBlock : null)
-    ?? (showPageReview ? documentTableBlocks[0] : null)
-    ?? null;
+  const currentRegion = currentRegions.find(region=>region.id===selectedRegionId);
+  const regionTableBlock=showAreaReview&&lastRegionTableBlock?.region===currentRegion?lastRegionTableBlock?.block:null;
+  const activeTableBlock=regionTableBlock??(showPageReview?documentTableBlocks[0]:null)??null;
 
   const currentWriterInsertionQueue = React.useMemo<OcrWriterInsertionQueueState>(() => ({
     candidates: writerInsertionQueue.candidates.filter(
@@ -282,7 +283,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
           onSelectRegionId={setSelectedRegionId}
           pages={pages}
           pdfBytes={pdfBytes}
-          onRegionTableFound={(tableBlock) => setLastRegionTableBlock(tableBlock)}
+          onRegionTableFound={(tableBlock) => setLastRegionTableBlock(tableBlock&&selectedRegion?{region:selectedRegion,block:tableBlock}:null)}
           onWriterElementCreated={(element) => queueWriterElement(element, 'ocrRegion')}
           onInsertWriterElements={onInsertWriterElements}
         />
@@ -292,8 +293,11 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
         <OcrTableReviewWorkspace
           documentFingerprint={documentFingerprint}
           tableBlock={activeTableBlock}
-          selectedRegion={showAreaReview ? selectedRegion : null}
-          onAcceptTableElement={(element) => queueWriterElement(element, 'ocrTableReview')}
+          selectedRegion={regionTableBlock ? selectedRegion : null}
+          onAcceptTableElement={(element) => onInsertWriterElements
+            ? onInsertWriterElements([{...element,id:element.id+'-'+globalThis.crypto.randomUUID()}])
+            : queueWriterElement(element, 'ocrTableReview')}
+          directInsertion={!!onInsertWriterElements}
         />
       ) : null}
 

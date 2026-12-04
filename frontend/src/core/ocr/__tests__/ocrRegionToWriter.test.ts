@@ -213,7 +213,7 @@ describe('ocrRegionToWriter', () => {
     expect(converted.diagnostics[0].code).toBe('OCR_REGION_CONVERTED');
   });
 
-  it('returns warning when tableBox conversion has no OCR table', async () => {
+  it('retains recognized text as an editable table when no OCR grid is detected', async () => {
     const document = await mockOcrEngine.recognize({
       documentFingerprint: 'doc-no-table',
       profile: getOcrProfile('clean-scan'),
@@ -249,7 +249,8 @@ describe('ocrRegionToWriter', () => {
       outputMode: 'tableBox',
     });
 
-    expect(converted.element).toBeNull();
-    expect(converted.diagnostics[0].code).toBe('NO_OCR_TABLE');
+    expect(converted.element?.type).toBe('tableBox');
+    expect(converted.element?.tableData?.rows.length).toBeGreaterThan(0);
+    expect(converted.diagnostics.some(d=>d.level==='warning'&&d.code==='NO_OCR_TABLE')).toBe(true);
   });
 });

@@ -1,15 +1,14 @@
+import { recoverOcrTableForInsertion } from './ocrTableFallback';
+import { importOcrTable } from './ocrTableImport';
 import { assertOcrOutput } from './ocrOutputPolicy';
 import type {
   WriterElementV2,
-  WriterTableCell,
   WriterTableData,
-  WriterTableRow,
   WriterReviewMetadata,
 } from '../writer-v2/types';
 import type {
   OcrAnyBlock,
   OcrTableBlock,
-  OcrTableCell,
 } from './types';
 import type {
   OcrRegionResult,
@@ -67,76 +66,7 @@ export function ocrTableBlockToWriterTableData(
     useFirstRowAsHeader?: boolean;
   } = {},
 ): WriterTableData {
-  const useHeader = options.useFirstRowAsHeader ?? true;
-  const maxColumnCount = Math.max(
-    1,
-    ...tableBlock.rows.map((row) => row.cells.length),
-  );
-
-  const headerRow = useHeader ? tableBlock.rows[0] : undefined;
-  const bodyRows = useHeader
-    ? tableBlock.rows.slice(1)
-    : tableBlock.rows;
-
-  const columns = Array.from({ length: maxColumnCount }, (_, columnIndex) => {
-    const headerCell = headerRow?.cells[columnIndex];
-
-    return {
-      id: `ocr-col-${columnIndex + 1}`,
-      label: headerCell?.text || `Column ${columnIndex + 1}`,
-      width: estimateColumnWidth(tableBlock, columnIndex),
-      style: {
-        alignment: 'left' as const,
-      },
-    };
-  });
-
-  const rows: WriterTableRow[] = bodyRows.map((row, rowIndex) => ({
-    id: `ocr-row-${rowIndex + 1}`,
-    cells: columns.map((_, columnIndex) =>
-      ocrTableCellToWriterCell(
-        row.cells[columnIndex],
-        rowIndex,
-        columnIndex,
-      ),
-    ),
-  }));
-
-  return {
-    hasHeaderRow: true,
-    columns,
-    rows: rows.length > 0
-      ? rows
-      : [
-          {
-            id: 'ocr-row-empty',
-            cells: columns.map((_, columnIndex) => ({
-              id: `ocr-empty-cell-${columnIndex + 1}`,
-              text: '',
-            })),
-          },
-        ],
-    defaultCellStyle: {
-      fontFamily: 'Aptos',
-      fontSize: 10,
-      textColor: '#111827',
-      padding: 6,
-      alignment: 'left',
-      verticalAlign: 'top',
-      borders: {
-        top: { style: 'single', color: '#CBD5E1', width: 0.5 },
-        right: { style: 'single', color: '#CBD5E1', width: 0.5 },
-        bottom: { style: 'single', color: '#CBD5E1', width: 0.5 },
-        left: { style: 'single', color: '#CBD5E1', width: 0.5 },
-      },
-    },
-    headerCellStyle: {
-      bold: true,
-      alignment: 'center',
-      verticalAlign: 'middle',
-      backgroundColor: '#E2E8F0',
-    },
-  };
+  return importOcrTable(tableBlock,{useFirstRowAsHeader:options.useFirstRowAsHeader??true}).data;
 }
 
 function ocrRegionResultToTextElement(
@@ -228,32 +158,28 @@ function ocrRegionResultToTableBox(
   options: OcrRegionToWriterOptions,
 ): OcrRegionToWriterResult {
   const tableBlock = findBestTableBlock(regionResult.blocks);
-
-  if (!tableBlock) {
-    return {
-      element: null,
-      diagnostics: [
-        {
-          level: 'warning',
-          code: 'NO_OCR_TABLE',
-          message: 'OCR region did not contain a table block.',
-        },
-      ],
-    };
-  }
+  const fallback = !tableBlock?.rows?.some(row=>row.cells.length) ? recoverOcrTableForInsertion({
+    id:regionResult.region.id,pageIndex:regionResult.region.pageIndex,rect:regionResult.region.bbox,
+    words:regionResult.pageResult.words??[],viewportTransform:regionResult.pageResult.viewportTransform,
+    text:tableBlock?.text??regionResult.text,
+  }) : undefined;
+  const source= fallback?.block ?? tableBlock!;
+  const imported=importOcrTable(source,{
+    useFirstRowAsHeader:!fallback&&(options.useFirstRowAsHeader??true),
+    viewportTransform:fallback?undefined:regionResult.pageResult.viewportTransform,
+  });
 
   const now = options.now ?? new Date().toISOString();
 
   const element: WriterElementV2 = {
     id: `ocr-tableBox-${regionResult.region.id}`,
     documentFingerprint: regionResult.region.documentFingerprint,
+    ...(regionResult.region.pageId ? {pageId:regionResult.region.pageId}:{}),
     pageIndex: regionResult.region.pageIndex,
     type: 'tableBox',
     rect: regionResult.region.bbox,
-    plainText: tableBlock.text,
-    tableData: ocrTableBlockToWriterTableData(tableBlock, {
-      useFirstRowAsHeader: options.useFirstRowAsHeader,
-    }),
+    plainText: source.text,
+    tableData: imported.data,
     style: createDefaultWriterStyle('tableBox'),
     createdAt: now,
     updatedAt: now,
@@ -269,6 +195,7 @@ function ocrRegionResultToTableBox(
         code: 'OCR_REGION_CONVERTED',
         message: 'OCR region converted to tableBox.',
       },
+      ...[...(fallback?.warnings??[]),...imported.warnings].map(message=>({level:'warning' as const,code:'NO_OCR_TABLE' as const,message})),
     ],
   };
 }
@@ -290,44 +217,6 @@ function findBestTableBlock(
 
     return b.rows.length - a.rows.length;
   })[0];
-}
-
-function ocrTableCellToWriterCell(
-  cell: OcrTableCell | undefined,
-  rowIndex: number,
-  columnIndex: number,
-): WriterTableCell {
-  return {
-    id: `ocr-cell-${rowIndex + 1}-${columnIndex + 1}`,
-    text: cell?.text ?? '',
-    colSpan: cell?.colSpan,
-    rowSpan: cell?.rowSpan,
-    style: cell && cell.confidence < 0.7
-      ? {
-          backgroundColor: '#FEF3C7',
-        }
-      : undefined,
-  };
-}
-
-function estimateColumnWidth(
-  tableBlock: OcrTableBlock,
-  columnIndex: number,
-): number {
-  const widths = tableBlock.rows
-    .map((row) => row.cells[columnIndex]?.bbox.width)
-    .filter((value): value is number =>
-      typeof value === 'number' && Number.isFinite(value) && value > 0,
-    );
-
-  if (widths.length === 0) {
-    return 120;
-  }
-
-  return Math.max(
-    48,
-    Math.round(widths.reduce((sum, width) => sum + width, 0) / widths.length),
-  );
 }
 
 function createDefaultWriterStyle(
