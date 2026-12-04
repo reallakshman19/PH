@@ -182,7 +182,7 @@ export async function evaluateExistingTextUiCapability(
       return { status: 'unavailable', reasons: [error instanceof Error ? error.message : 'Could not check the reflow region.'] };
     }
   }
-  if (isAffineNativeTextSpan(input.span)) {
+  if (isAffineNativeTextSpan(input.span) && !isRotatedNativePrefixIntent(input.span, intent)) {
     const content = readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal);
     const source = matchExistingTextSpanToContentStream({ span: input.span, content });
     if (source.status === 'matched') {

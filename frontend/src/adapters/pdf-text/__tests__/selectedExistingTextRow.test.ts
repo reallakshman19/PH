@@ -173,12 +173,12 @@ describe('selected existing text on a clipped drawing', () => {
     expect(resolveIndependentTextShow(decoded, spanFor(1, 'NEXT'))).toHaveProperty('show');
   });
 
-  it('continues editing when a long replacement exceeds the clipped line', async () => {
+  it('does not claim a clipped native replacement is visible', async () => {
     const pdfBytes = await clippedDrawing();
     const result = await evaluateExistingTextUiCapability({
       pdfBytes, currentRevisionId: revisionId, span: spanFor(4), replacementText: selected.repeat(2),
     });
-    expect(result).toMatchObject({ status: 'native', nativeFit: { layoutAdvisory: expect.any(String) } });
+    expect(result).toMatchObject({ status: 'unavailable', nativeFit: { status: 'overflows' } });
   });
 
   it('rewrites only edited paragraph lines at their original positions in a clipped stream', async () => {

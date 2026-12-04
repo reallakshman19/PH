@@ -16,6 +16,13 @@ vi.mock('@/core/commands/bus', () => ({
   },
 }));
 
+vi.mock('@/core/session/mutationOwner', () => ({
+  captureDocumentMutationOwner: () => ({
+    session: { documentKey: 'doc-rev-1', pageGraph: { pages: [{ pageId: 'page-1', currentIndex: 0 }] } },
+  }),
+  isDocumentSessionOwnerCurrent: () => true,
+}));
+
 const mockAddToast = vi.fn();
 vi.mock('@/core/toast/store', () => ({
   useToastStore: (selector: (state: unknown) => unknown) =>

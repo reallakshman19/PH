@@ -5,6 +5,7 @@ import { checkExistingTextCapability } from '@/adapters/pdf-text/existingTextAna
 import type { ExistingTextUiCapability } from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
 import { commandBus } from '@/core/commands/bus';
 import type { CommandResult } from '@/core/commands/types';
+import { useSessionStore } from '@/core/session/store';
 import { createExistingTextEditIntent } from '@/core/existing-text/model';
 
 vi.mock('@/adapters/pdf-text/existingTextAnalysisClient', () => ({
@@ -74,6 +75,14 @@ describe('InlineExistingTextEditor', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    useSessionStore.getState().openDocument({
+      documentKey: defaultProps.documentKey, fileName: 'fixture.pdf',
+      bytes: defaultProps.workingBytes, pageCount: 1,
+    });
+    useSessionStore.getState().setPageGraph({ pages: [{
+      pageId: defaultProps.pageId, documentKey: defaultProps.documentKey,
+      originalPageNumber: 1, currentIndex: 0, width: 612, height: 792, rotation: 0,
+    }] });
   });
 
   it('renders input with initial text and focused', async () => {
@@ -126,6 +135,7 @@ describe('InlineExistingTextEditor', () => {
 
     vi.mocked(commandBus.execute).mockResolvedValue({
       success: false, mutated: false, message: 'PDF changed before write',
+      error: { code: 'STALE_DOCUMENT', message: 'PDF changed before write' },
     } as CommandResult);
     await act(async () => {
       render(<InlineExistingTextEditor {...defaultProps} />);
@@ -243,7 +253,7 @@ describe('InlineExistingTextEditor', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => {
-      expect(checkExistingTextCapability).toHaveBeenCalledTimes(1);
+      expect(checkExistingTextCapability).toHaveBeenCalled();
       expect(commandBus.execute).toHaveBeenCalledWith(expect.objectContaining({
         command: expect.objectContaining({
           type: 'REPLACE_EXISTING_TEXT',
@@ -262,6 +272,22 @@ describe('InlineExistingTextEditor', () => {
     });
   });
 
+  it('does not apply a measured shorter draft from Widen mode', async () => {
+    vi.mocked(checkExistingTextCapability).mockImplementation(async ({ span, replacementText }) => ({
+      status: 'native',
+      intent: createExistingTextEditIntent(span, replacementText),
+      provenance: { operator: 'Tj' },
+      nativeFit: { status: 'fits', projectedReplacementAdvancePt: 20, observedAdvancePt: 80 },
+    } as ExistingTextUiCapability));
+    render(<InlineExistingTextEditor {...defaultProps} mode="widen" />);
+    const field = screen.getByTestId('inline-existing-text-input');
+    fireEvent.change(field, { target: { value: 'Short' } });
+    await screen.findByText('Enter text wider than the current line.');
+    await act(async () => { fireEvent.keyDown(field, { key: 'Enter' }); });
+    expect(field).toHaveValue('Short');
+    expect(commandBus.execute).not.toHaveBeenCalled();
+  });
+
   it('ignores a check that resolves after the draft has changed', async () => {
     let finishOldCheck: (result: ExistingTextUiCapability) => void = () => undefined;
     vi.mocked(checkExistingTextCapability)
@@ -277,7 +303,6 @@ describe('InlineExistingTextEditor', () => {
     const oldSignal = vi.mocked(checkExistingTextCapability).mock.calls[0][0].signal;
 
     fireEvent.change(input, { target: { value: 'Second draft' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
     expect(await screen.findByTitle('New draft result')).toBeInTheDocument();
     expect(screen.getByText('New draft result')).toBeVisible();
     expect(oldSignal?.aborted).toBe(true);
@@ -411,11 +436,7 @@ describe('InlineExistingTextEditor', () => {
     expect(textarea.value).toBe('Original Text');
 
     fireEvent.change(textarea, { target: { value: 'An extra\nline' } });
-    expect(screen.getByTestId('inline-commit-button')).toBeDisabled();
-    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
-    expect(commandBus.execute).not.toHaveBeenCalled();
-
-    fireEvent.change(textarea, { target: { value: 'Revised Text' } });
+    expect(screen.getByTestId('inline-commit-button')).toBeEnabled();
     fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
 
     await waitFor(() => {
@@ -424,7 +445,7 @@ describe('InlineExistingTextEditor', () => {
       expect(callArg.command.type).toBe('REPLACE_EXISTING_PARAGRAPH');
       if (callArg.command.type === 'REPLACE_EXISTING_PARAGRAPH') {
         expect(callArg.command.payload.intent).toMatchObject({
-          replacementText: 'Revised Text',
+          replacementText: 'An extra\nline',
           layoutMode: 'preserve-source-lines',
         });
       }

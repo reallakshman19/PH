@@ -210,6 +210,7 @@ export function planExistingTextObjectRewrite(
   // A known clip/page edge can hide the new text. Try another editing
   // strategy instead of committing a result that only exists in extraction.
   if (clearance.status === 'blocked' && clearance.visibilityBoundary) return;
+  if (clearance.status === 'unproved' && /clip around/.test(clearance.reason) && end > advancePt) return;
   const layoutAdvisory = [
     font ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
     clearance.status === 'clear' ? 'Original positioning preserved.' : 'Review the edited text against nearby content.',

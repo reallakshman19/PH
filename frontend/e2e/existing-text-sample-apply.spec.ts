@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -64,3 +65,41 @@ for (const scenario of scenarios) {
     await expect(after.locator('option').filter({ hasText: scenario.adjacent })).not.toHaveCount(0);
   });
 }
+
+
+test('native font limitation keeps a durable, editable correction and does not remove the original', async ({ page }) => {
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Try Sample PDF', exact: true }).click();
+  const select = await inspectPage(page, 6);
+  const sourceText = scenarios[0].text;
+  const source = select.locator('option').filter({ hasText: sourceText.slice(0, 40) });
+  await expect(source).toHaveCount(1);
+  await select.selectOption((await source.getAttribute('value'))!);
+  const draft = 'Correction retained: 漢字';
+  await page.getByTestId('existing-text-replacement-input').fill(draft);
+  await page.getByTestId('existing-text-apply-btn').click();
+  await expect(page.getByText('Editable correction saved', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Original PDF text remains visible and searchable/)).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  const [saved] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Save Project', exact: true }).click(),
+  ]);
+  const zip = await JSZip.loadAsync(await readFile((await saved.path())!));
+  const elements = JSON.parse(await zip.file('writer-elements.json')!.async('string'));
+  expect(elements).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'textCallout', pageIndex: 5, plainText: draft }),
+  ]));
+  const sourcePdf = Buffer.from(await zip.file('original.pdf')!.async('uint8array'));
+  const reopened = await page.context().newPage();
+  await stubNativeFilePickers(reopened);
+  await reopened.goto('./');
+  const [chooser] = await Promise.all([
+    reopened.waitForEvent('filechooser'), reopened.getByRole('button', { name: 'Browse Files', exact: true }).click(),
+  ]);
+  await chooser.setFiles({ name: 'unchanged-native-source.pdf', mimeType: 'application/pdf', buffer: sourcePdf });
+  const after = await inspectPage(reopened, 6);
+  await expect(after.locator('option').filter({ hasText: sourceText.slice(0, 40) })).toHaveCount(1);
+});

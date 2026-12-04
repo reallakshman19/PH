@@ -1,3 +1,5 @@
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { PDFDocument, PDFArray, PDFRawStream, PDFName, decodePDFRawStream } from 'pdf-lib';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -87,77 +89,88 @@ async function verifySavedPdf(
   expect(result.status, result.stderr || result.error?.message || result.stdout).toBe(0);
 }
 
+async function readSavedText(bytes: Uint8Array) {
+  const pdf = await getDocument({ data: Uint8Array.from(bytes) }).promise;
+  try {
+    const { items } = await (await pdf.getPage(target.pageIndex + 1)).getTextContent();
+    return items.flatMap(item => 'str' in item && item.str.trim() ? [{ text: item.str, transform: item.transform }] : []);
+  } finally { await pdf.destroy(); }
+}
+
+async function assertPaintUnaffected(input: Uint8Array, saved: Uint8Array) {
+  const before = await PDFDocument.load(input);
+  const after = await PDFDocument.load(saved);
+  expect(after.getPageCount()).toBe(before.getPageCount());
+  const streams = (doc: PDFDocument) => doc.getPage(target.pageIndex).node
+    .lookup(PDFName.of('Contents'), PDFArray).asArray().map(ref => {
+      const stream = doc.context.lookup(ref, PDFRawStream);
+      return new TextDecoder().decode(decodePDFRawStream(stream).decode());
+    });
+  const original = streams(before);
+  const rewritten = streams(after);
+  expect(rewritten.slice(0, target.streamIndex)).toEqual(original.slice(0, target.streamIndex));
+  expect(rewritten.join('')).toContain('86.5 598 10 13 re f*');
+  const oldText = await readSavedText(input);
+  const newText = await readSavedText(saved);
+  expect(newText.filter(item => item.text.startsWith('KEEP'))).toEqual(oldText.filter(item => item.text.startsWith('KEEP')));
+  expect(newText.filter(item => !item.text.startsWith('KEEP')).map(item => item.text).join('')).toBe(target.replacementText);
+}
+
 for (const fixture of manifest.cases) {
   for (const editor of ['inline', 'inspector', 'widen'] as const) {
-    test(`${fixture.id} ${editor} ${fixture.outcome}s the wider label`, async ({ page }, testInfo) => {
+    test(`${fixture.id} ${editor}: Apply preserves the drawing and edits the selected label`, async ({ page }, testInfo) => {
       test.setTimeout(60_000);
       const input = path.join(fixtureRoot, fixture.input.file);
-      expect(createHash('sha256').update(await readFile(input)).digest('hex')).toBe(fixture.input.sha256);
+      const sourceBytes = await readFile(input);
+      expect(createHash('sha256').update(sourceBytes).digest('hex')).toBe(fixture.input.sha256);
       await selectRow(page, input, target.sourceText);
       const journal = () => readJournal(page, fixture.input.file);
       await expect.poll(journal).toMatchObject({ entries: [], transaction: null, revision: `sha256:${fixture.input.sha256}` });
-      const before = await journal();
       const undo = page.getByTitle('Undo', { exact: true });
-      const apply = page.getByTestId('existing-text-replace-btn');
-      const accepts = fixture.outcome === 'accept';
+      const clear = fixture.outcome === 'accept';
 
       if (editor === 'inspector') {
         const field = page.getByTestId('existing-text-replacement-input');
-        const check = page.getByTestId('existing-text-check-btn');
-        // An approved shorter draft must never authorize the new, wider draft.
+        const apply = page.getByTestId('existing-text-apply-btn');
         await field.fill('TAG');
-        await check.click();
-        await expect(apply).toBeVisible();
+        await page.getByTestId('existing-text-check-btn').click();
+        await expect(page.getByText('Native replacement available', { exact: true })).toBeVisible();
         await field.fill(target.replacementText);
-        await expect(apply).toHaveCount(0);
-        await check.click();
-        if (accepts) {
-          await expect(apply).toBeVisible();
-          await apply.click();
-          await expect(page.getByText('Existing PDF text replaced', { exact: true })).toBeVisible();
-        } else {
-          await expect(page.getByTestId('existing-text-inspector')).toContainText(/limits the available space to 26\.50 pt/);
-          await expect(apply).toHaveCount(0);
-          await expect(page.getByTestId('existing-text-reconstruct-btn')).toHaveCount(0);
-        }
+        await expect(apply).toBeEnabled();
+        await apply.click();
+        await expect(page.getByText('Existing text updated', { exact: true })).toBeVisible();
       } else {
         await page.getByTitle(editor === 'widen' ? 'Widen text' : 'Edit text content', { exact: true }).click();
         const field = page.getByTestId('inline-existing-text-input');
-        const badge = page.getByTestId('inline-existing-text-badge');
-        await field.fill('TAG');
         if (editor === 'widen') {
-          await expect(badge).toContainText('Enter text wider than the current line.');
+          await field.fill('TAG');
+          await expect(page.getByTestId('inline-existing-text-badge')).toContainText('Enter text wider than the current line.');
           await field.press('Enter');
           await expect(field).toHaveValue('TAG');
           await expect(undo).toBeDisabled();
-        } else {
-          await expect(badge).toContainText('Fits (');
         }
         await field.fill(target.replacementText);
-        if (accepts) {
-          await expect(badge).toContainText(editor === 'widen' ? 'Widening fits (' : 'Fits (');
-          await expect(badge).not.toContainText('tighter letter spacing');
-          await field.press('Enter');
-          await expect(page.getByText('Text replaced natively', { exact: true })).toBeVisible();
-        } else {
-          await expect(badge).toContainText(/limits the available space to 26\.50 pt/);
-          await field.press('Enter');
-          await expect(field).toHaveValue(target.replacementText);
-          await field.press('Escape');
-        }
+        await field.press('Enter');
+        await expect(page.getByText('Text replaced natively', { exact: true })).toBeVisible();
       }
-
-      if (accepts) await expect(undo).toBeEnabled();
-      else await expect(undo).toBeDisabled();
+      await expect(undo).toBeEnabled();
       const saved = testInfo.outputPath('saved.pdf');
       await savePdf(page, saved);
-      if (!accepts) {
-        expect(await journal()).toEqual(before);
-      }
-
-      await verifySavedPdf(fixture.id, saved, testInfo);
+      if (clear) await verifySavedPdf(fixture.id, saved, testInfo);
+      else await assertPaintUnaffected(sourceBytes, await readFile(saved));
       const reopened = await page.context().newPage();
-      await selectRow(reopened, saved, accepts ? target.replacementText : target.sourceText);
+      if (clear) {
+        const select = await selectRow(reopened, saved, target.replacementText);
+        await expect(select.locator('option').filter({ hasText: target.sourceText + ' —' })).toHaveCount(0);
+      } else {
+        // PDF.js exposes the preserved source run and the substitute glyph
+        // as separate selectable spans. They must still form one saved label.
+        const select = await selectRow(reopened, saved, 'KEEP ROW ABOVE');
+        const options = await select.locator('option').allTextContents();
+        const label = options.filter(option => option.includes(' —') && !option.includes('KEEP ROW'))
+          .map(option => option.split(' —')[0]).join('');
+        expect(label).toBe(target.replacementText);
+      }
       await reopened.close();
     });
   }

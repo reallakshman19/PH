@@ -55,6 +55,11 @@ export interface InlineExistingTextEditorProps {
   onNavigateToSpan?: (span: ExistingTextSpan) => void;
 }
 
+function isKnownNotWider(capability: ExistingTextUiCapability | null | undefined): boolean {
+  return capability?.status === 'native' && capability.nativeFit.letterSpacingReductionPt === undefined &&
+    capability.nativeFit.projectedReplacementAdvancePt <= capability.nativeFit.observedAdvancePt + 0.01;
+}
+
 // Widen changes the selected native run, not a synthetic white-backed frame.
 function canWiden(capability: ExistingTextUiCapability): boolean {
   return capability.status === 'native' &&
@@ -326,7 +331,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     if (committing) return;
     if (!isDirty) {
       onCancel();
-      return;
+      return true;
     }
     if (!workingBytes || !documentKey || !span || span.revisionId !== documentKey) {
       return;
@@ -394,7 +399,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
           message: 'Converted OCR text to native vector PDF text.',
         });
         onCommitSuccess();
-        return;
+        return true;
       } catch (err) {
         addToast({
           type: 'error',
@@ -442,7 +447,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
           const saved = await saveExistingTextCorrection(owner, paragraph.lines[0].span, text, styleOverride, result.error?.message ?? result.message);
           addToast({ type: 'info', title: 'Editable paragraph correction saved', message: saved.message });
           onCommitSuccess();
-          return;
+          return true;
         }
 
         addToast({
@@ -472,7 +477,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
       const owner = captureDocumentMutationOwner();
       const check = checkDraft(draft);
       const capability = await check.result;
-      if (check.controller.signal.aborted) return;
+      if (check.controller.signal.aborted || (widening && isKnownNotWider(capability))) return;
       const result = await commitExistingTextDraft({ ...draft, signal: check.controller.signal }, capability, owner);
       addToast({
         type: result.strategy === 'editable-correction' ? 'info' : 'success',
@@ -481,6 +486,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         message: result.message,
       });
       onCommitSuccess();
+      return true;
     } catch (error) {
       setCommitFailure({ draft, message: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -512,8 +518,8 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         if (targetCell && targetCell.spanIds.length > 0) {
           const targetSpan = pageSpans.find((s) => s.id === targetCell.spanIds[0]);
           if (targetSpan) {
-            void handleCommit().then(() => {
-              onNavigateToSpan(targetSpan);
+            void handleCommit().then(applied => {
+              if (applied) onNavigateToSpan(targetSpan);
             });
             return;
           }
@@ -870,8 +876,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             <div className="flex w-max max-w-[min(24rem,70vw)] items-start gap-1 rounded bg-amber-700 px-2 py-0.5 text-white" role="status">
               <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
               <span className="whitespace-normal">
-                {effectiveCapability.status === 'native' && effectiveCapability.nativeFit.letterSpacingReductionPt === undefined &&
-                  effectiveCapability.nativeFit.projectedReplacementAdvancePt <= effectiveCapability.nativeFit.observedAdvancePt + 0.01
+                {isKnownNotWider(effectiveCapability)
                   ? 'Enter text wider than the current line.'
                   : 'Review width and surrounding content; Apply remains available.'}
               </span>

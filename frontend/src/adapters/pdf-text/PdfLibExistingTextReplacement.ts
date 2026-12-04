@@ -685,9 +685,9 @@ async function applyExistingTextRowRewrite(document: PDFDocumentT, lib: PdfLibNs
     patches.push({ located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
       bytes: new TextEncoder().encode(`[${advance}] TJ\n`) });
   }
-  throwIfAborted(input.signal, 'apply selected PDF row');
-  if (first.matchingFont) registerTextEditFont(document, lib, page, first.matchingFont);
-  installTextStreamPatches(document, lib, patches, input.signal, 'replace selected PDF row');
+  installTextStreamPatches(document, lib, patches, input.signal, 'replace selected PDF row', () => {
+    if (first.matchingFont) registerTextEditFont(document, lib, page, first.matchingFont);
+  });
   const patch = first.patch;
   return {
     pageIndex: input.span.pageIndex, streamIndex: input.provenance.streamIndex, streamRef: input.provenance.streamRef,
@@ -873,10 +873,11 @@ function prepareTextStreamPatches(
 
 function installTextStreamPatches(
   document: PDFDocumentT, lib: PdfLibNs, patches: readonly ExistingTextStreamPatch[],
-  signal: AbortSignal | undefined, operation: string,
+  signal: AbortSignal | undefined, operation: string, beforeInstall?: () => void,
 ): void {
   const streams = prepareTextStreamPatches(document, patches);
   throwIfAborted(signal, operation);
+  beforeInstall?.();
   for (const { located, stream } of streams) installRewrittenStream(document, located, stream, lib);
 }
 

@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   FileText,
   Loader2,
-  ShieldCheck,
   Trash2,
   Type,
 } from 'lucide-react';
@@ -743,63 +742,24 @@ export const ExistingTextInspectorTab: React.FC = () => {
               )}
             </div>
           </div>
-          <Button
-            data-testid="existing-text-replace-btn"
-            size="sm"
-            className="mt-3 w-full"
-            disabled={replacing}
-            onClick={() =>
-              void applyEdit()
-            }
-          >
-            {replacing
-              ? 'Replacing…'
-              : 'Replace existing text'}
-          </Button>
         </StatusCard>
       )}
 
-      {capability?.status
-        === 'fallback-proved' && (
+      {capability?.status === 'fallback-proved' && (
         <StatusCard tone="warning">
           <div className="flex items-start gap-2">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
-              <div className="font-semibold">
-                {capability.fallbackReason === 'SUBSET_GLYPH_SUBSTITUTION'
-                  ? `Subset font fallback (${capability.substituteFontName ?? 'Helvetica'})`
-                  : capability.fallbackReason === 'STYLE_OVERRIDE'
-                  ? 'Style override reconstruction'
-                  : 'Replacement is too wide; fallback evidence is proved'}
-              </div>
-              <div className="mt-1 text-[11px] opacity-90">
-                {capability.fallbackReason === 'SUBSET_GLYPH_SUBSTITUTION'
-                  ? `Characters outside the embedded font subset will be rendered cleanly using the closest matching standard font (${capability.substituteFontName ?? 'Helvetica'}) over a proved solid background.`
-                  : capability.fallbackReason === 'STYLE_OVERRIDE'
-                  ? 'Custom typography and styling overrides will be applied over a proved solid background.'
-                  : 'A solid background and foreign-paint-free clearance region were proved for this revision. Applying this action masks the proved source appearance and redraws the replacement; it does not rewrite the original text operator.'}
-              </div>
+              <div className="font-semibold">Apply may use a different editing strategy</div>
+              <p className="mt-1 text-[11px]">The current font or layout may not fit. Apply will try to preserve the source position, or keep an editable correction if needed.</p>
             </div>
           </div>
-          <Button
-            data-testid="existing-text-reconstruct-btn"
-            size="sm"
-            className="mt-3 w-full"
-            disabled={replacing}
-            onClick={() =>
-              void applyEdit()
-            }
-          >
-            {replacing
-              ? 'Applying…'
-              : 'Apply reconstructed replacement'}
-          </Button>
         </StatusCard>
       )}
 
       {capability?.status
         === 'unavailable' && (
-        <StatusCard tone="danger">
+        <StatusCard tone="warning">
           <div className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="w-full">

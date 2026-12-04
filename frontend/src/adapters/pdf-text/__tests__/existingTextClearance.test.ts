@@ -117,15 +117,34 @@ describe('a visible text row composed of multiple PDF text shows', () => {
     });
   });
 
-  it('rejects insertions and deletions spanning fragments without relocating the slots', async () => {
+  async function applyRowAndCheckNonTargets(doc: pdfLib.PDFDocument, row: typeof span, replacementText: string) {
+    const capability = await inspectRow(doc, row, replacementText);
+    if (capability.status !== 'native') throw new Error(JSON.stringify(capability));
+    const before = getExistingTextPageProgram(readPage(doc))!;
+    await applySimpleExistingTextReplacementToDocument(doc, pdfLib, {
+      currentRevisionId: revision, span: row, intent: capability.intent, provenance: capability.provenance,
+    });
+    const saved = await pdfLib.PDFDocument.load(await doc.save());
+    const after = getExistingTextPageProgram(readPage(saved))!;
+    const nearby = (program: typeof before) => program.shows.filter(item => item.text.startsWith('KEEP ROW'))
+      .map(item => [item.text, item.renderMatrix]);
+    expect(nearby(after)).toEqual(nearby(before));
+    const raw = readPage(saved).streams.map(entry => new TextDecoder().decode(entry.decodedBytes)).join('');
+    expect(raw).toContain(sourceClip);
+    expect(raw).toContain('0.75 w 40 562 500 86 re S');
+    const pdf = await getDocument({ data: await saved.save() }).promise;
+    try {
+      const { items } = await (await pdf.getPage(2)).getTextContent();
+      const edited = items.flatMap(item => 'str' in item ? [item.str] : []).join('').replace(/\s/g, '');
+      expect(edited).toBe(`KEEPROWABOVE${replacementText.replace(/\s/g, '')}KEEPROWBELOW`);
+    } finally { await pdf.destroy(); }
+    return { capability, raw };
+  }
+
+  it.each(['A.TAG.', 'T. TAG'])('rewrites an edit spanning fragments without displacing adjacent rows (%s)', async (replacementText) => {
     const { doc, row } = await compositeDrawing(undefined, 0, true);
-    const before = readPage(doc);
-    for (const replacementText of ['A.TAG.', 'T. TAG']) {
-      expect(await inspectRow(doc, row, replacementText)).toMatchObject({
-        status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(/original slot/)]),
-      });
-    }
-    expect(readPage(doc).streams).toEqual(before.streams);
+    const { capability } = await applyRowAndCheckNonTargets(doc, row, replacementText);
+    expect(capability.intent.rowRewrite).toBeDefined();
   });
 
   it('commits two fixed-slot fragments across physical streams as one checked edit', async () => {
@@ -161,12 +180,11 @@ describe('a visible text row composed of multiple PDF text shows', () => {
     } finally { await saved.destroy(); }
   });
 
-  it('rejects the entire fixed-slot edit if the second fragment cannot fit its new text', async () => {
+  it('uses a source-row rewrite when the second fragment cannot fit its original slot', async () => {
     const { doc, row } = await compositeDrawing(undefined, 0, true);
-    const before = readPage(doc).streams;
-    const draft = 'T. WWWW';
-    expect(await inspectRow(doc, row, draft)).toMatchObject({ status: 'unavailable' });
-    expect(readPage(doc).streams).toEqual(before);
+    const { capability } = await applyRowAndCheckNonTargets(doc, row, 'T. WWWW');
+    expect(capability.intent.rowRewrite).toBeDefined();
+    expect(capability.intent.sourceFragments).toBeUndefined();
   });
 
   it('widens only the final fragment, keeping its original TJ spacing and the other stream bytes', async () => {
@@ -219,12 +237,13 @@ describe('a visible text row composed of multiple PDF text shows', () => {
     });
   });
 
-  it.each(['edge', 'form'] as const)('blocks the expansion when a drawing %s intersects it', async (paint) => {
+  it.each(['edge', 'form'] as const)('preserves a nearby drawing %s during advisory expansion', async (paint) => {
     const { doc, row } = await compositeDrawing(paint);
-    const result = await inspectRow(doc, row, 'A. TAG...');
-    expect(result).toMatchObject({ status: 'unavailable', reasons: expect.arrayContaining([
-      expect.stringMatching(/Drawing (?:paint|object) limits/),
-    ]) });
+    const before = readPage(doc).streams.map(entry => new TextDecoder().decode(entry.decodedBytes)).join('');
+    const { capability, raw } = await applyRowAndCheckNonTargets(doc, row, 'A. TAG...');
+    expect(capability.nativeFit.layoutAdvisory).toBeDefined();
+    const drawing = paint === 'form' ? '/Mark Do' : before.match(/[^\n]+596 250 20 re S/)![0];
+    expect(raw).toContain(drawing);
   });
 
   it('preserves paragraph line placement and declines a draft spanning two fragments atomically', async () => {
@@ -335,13 +354,27 @@ describe('native width expansion on clipped drawings', () => {
     ['edge crossing', '40 560 m 87 560 l 87 650 l 40 650 l W* n', /clip boundary/],
     ['skew edge', '40 560 m 540 560 l 538 650 l 40 650 l W* n', /clip around/],
     ['crossed corners', '40 560 m 540 650 l 540 560 l 40 650 l h W* n', /clip around/],
-    ['filled frame', `${sourceClip} 0.75 w ${frame} h B`, /Drawing paint/],
-  ])('keeps refusing an unqualified rectangle (%s)', async (_kind, path, message) => {
+  ])('routes a clipped expansion away from the native writer (%s)', async (_kind, path, message) => {
     const doc = await pdfLib.PDFDocument.load(await readFixture());
     updateClip(doc, path);
     expect(await inspect(await doc.save())).toMatchObject({
       status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(message)]),
     });
+  });
+
+  it('retains filled frame paint while allowing an advisory native edit', async () => {
+    const doc = await pdfLib.PDFDocument.load(await readFixture());
+    const path = `${sourceClip} 0.75 w ${frame} h B`;
+    updateClip(doc, path);
+    const checked = await inspect(await doc.save());
+    if (checked.status !== 'native') throw new Error(JSON.stringify(checked));
+    expect(checked.nativeFit.expansionClearance).toBeUndefined();
+    await applySimpleExistingTextReplacementToDocument(doc, pdfLib, {
+      currentRevisionId: revision, span, intent: checked.intent, provenance: checked.provenance,
+    });
+    const decoded = readPage(doc).streams.map(entry => new TextDecoder().decode(entry.decodedBytes)).join('');
+    expect(decoded).toContain(path);
+    expect(decoded).not.toContain('(TAG.) Tj');
   });
 
   it.each([
@@ -367,9 +400,9 @@ describe('native width expansion on clipped drawings', () => {
   it.each([
     ['verified space', '( ) Tj', 'plain', 'native'],
     ['space in a TJ array', '[<20> -10 ( )] TJ', 'plain', 'native'],
-    ['visible glyph', '(A) Tj', 'plain', 'unavailable'],
-    ['encoding can remap space', '( ) Tj', 'remapped', 'unavailable'],
-    ['embedded program paints space', '( ) Tj', 'spaceHasInk', 'unavailable'],
+    ['visible glyph', '(A) Tj', 'plain', 'advisory'],
+    ['encoding can remap space', '( ) Tj', 'remapped', 'advisory'],
+    ['embedded program paints space', '( ) Tj', 'spaceHasInk', 'advisory'],
   ] as const)('distinguishes %s from empty ink', async (_name, neighbor, fontKind, expected) => {
     const doc = await pdfLib.PDFDocument.load(await readFixture());
     const page = doc.getPage(1);
@@ -412,9 +445,10 @@ BT /F2+0 11 Tf 1 0 0 1 86 600 Tm ${neighbor} ET`);
     doc.context.assign(ref, doc.context.flateStream(program));
 
     const result = await inspectRow(doc, span, 'TAG.....');
-    expect(result.status).toBe(expected);
+    expect(result.status).toBe('native');
     if (result.status === 'native') {
-      expect(result.nativeFit.expansionClearance).toBe('proved');
+      expect(result.nativeFit.expansionClearance).toBe(expected === 'native' ? 'proved' : undefined);
+      if (expected === 'advisory') expect(result.nativeFit.layoutAdvisory).toBeTruthy();
       await applySimpleExistingTextReplacementToDocument(doc, pdfLib, {
         currentRevisionId: revision, span, intent: result.intent, provenance: result.provenance,
       });

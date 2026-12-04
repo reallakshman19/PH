@@ -7,7 +7,12 @@ import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
 import { groupSelectedFindReplaceMatches, scanDocumentForFindReplaceMatches } from '@/core/existing-text/batchFindReplace';
 import type { BatchTextReplaceFailure, FindReplaceMatch } from '@/core/existing-text/batchFindReplaceTypes';
+import { captureDocumentMutationOwner, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
+import { saveExistingTextCorrection } from '@/core/existing-text/commitExistingTextDraft';
+import type { ExistingTextSpan } from '@/core/existing-text/types';
 import { Search, Replace, Loader2 } from 'lucide-react';
+
+type UnresolvedDraft = BatchTextReplaceFailure & { span?: ExistingTextSpan; owner: DocumentMutationOwner };
 
 interface Props {
   isOpen: boolean;
@@ -23,7 +28,8 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
 
   const [matches, setMatches] = useState<FindReplaceMatch[]>([]);
   const [scannedSearchKey, setScannedSearchKey] = useState<string | null>(null);
-  const [unresolved, setUnresolved] = useState<BatchTextReplaceFailure[]>([]);
+  const [unresolved, setUnresolved] = useState<UnresolvedDraft[]>([]);
+  const [savingCorrection, setSavingCorrection] = useState(false);
   const [searching, setSearching] = useState(false);
   const [replacing, setReplacing] = useState(false);
 
@@ -91,6 +97,8 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
 
     setReplacing(true);
     try {
+      const owner = captureDocumentMutationOwner();
+      const picked = groupSelectedFindReplaceMatches(selectedMatches);
       const result = await commandBus.execute({
         workingBytes,
         command: materializePdfCommand(
@@ -98,7 +106,7 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
             type: 'BATCH_REPLACE_EXISTING_TEXT',
             payload: {
               schemaVersion: 1,
-              items: groupSelectedFindReplaceMatches(selectedMatches),
+              items: picked,
             },
           },
           'toolbar',
@@ -107,7 +115,9 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
       });
 
       if (result.batchTextFailures?.length) {
-        setUnresolved(result.batchTextFailures);
+        setUnresolved(result.batchTextFailures.map(failure => ({
+          ...failure, owner, span: picked.find(item => item.span.id === failure.spanId)?.span,
+        })));
         if (result.mutated) setMatches([]); // prior matches refer to the old revision
         addToast({ type: 'info', title: 'Some replacements need attention', message: result.message });
         return;
@@ -138,6 +148,27 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
       });
     } finally {
       setReplacing(false);
+    }
+  };
+
+  const retainCorrection = async (draft: UnresolvedDraft) => {
+    if (savingCorrection || !draft.span || !draft.replacementText.trim()) return;
+    setSavingCorrection(true);
+    try {
+      const owner = captureDocumentMutationOwner();
+      const page = owner.session.pageGraph?.pages.find(candidate => candidate.pageId === draft.span!.pageId);
+      if (!page || !owner.session.documentKey || !isDocumentSessionOwnerCurrent(draft.owner)) {
+        throw new Error('Open the original document again and rerun Find All. This draft was not applied.');
+      }
+      const result = await saveExistingTextCorrection(owner,
+        { ...draft.span, pageIndex: page.currentIndex, revisionId: owner.session.documentKey },
+        draft.replacementText, undefined, draft.reason);
+      setUnresolved(current => current.filter(item => item.spanId !== draft.spanId));
+      addToast({ type: 'info', title: 'Editable correction saved', message: result.message });
+    } catch (error) {
+      addToast({ type: 'error', title: 'Replacement draft retained', message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setSavingCorrection(false);
     }
   };
 
@@ -302,6 +333,10 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
                 <p>Page {item.pageIndex + 1}: {item.reason}</p>
                 <p>Original: {item.sourceText}</p>
                 <p>Draft: {item.replacementText || '(delete text)'}</p>
+                {item.span && item.replacementText.trim() && (
+                  <Button size="sm" variant="ghost" disabled={savingCorrection || replacing}
+                    onClick={() => void retainCorrection(item)}>Keep as editable correction</Button>
+                )}
               </div>
             ))}
           </div>

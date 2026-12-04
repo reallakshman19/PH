@@ -110,11 +110,23 @@ export async function applyExistingTextParagraphReplacementToDocument(
     }
   };
 
+  const media = page.getMediaBox();
+  const crop = page.getCropBox();
+  const visiblePage = {
+    left: Math.max(media.x, crop.x), right: Math.min(media.x + media.width, crop.x + crop.width),
+    bottom: Math.max(media.y, crop.y), top: Math.min(media.y + media.height, crop.y + crop.height),
+  };
+  const availableWidth = visiblePage.right - paragraph.boundsPt.x - 1;
+  if (!Number.isFinite(availableWidth) || availableWidth < 1) {
+    throw new Error('The source paragraph starts outside the visible page.');
+  }
+  const requestedWidth = input.intent.reflowOptions?.columnWidthPt ?? input.paragraph.columnWidthPt;
+
   const reflowResult = reflowParagraphText(
     input.paragraph,
     input.intent.replacementText,
     {
-      columnWidthPt: input.intent.reflowOptions?.columnWidthPt ?? input.paragraph.columnWidthPt,
+      columnWidthPt: Math.min(requestedWidth, availableWidth),
       leadingPt: finalLeadingPt,
       fontSizePt: finalFontSizePt,
       align: style?.align ?? input.intent.reflowOptions?.align,
@@ -123,6 +135,14 @@ export async function applyExistingTextParagraphReplacementToDocument(
     },
     measureFn,
   );
+
+  const outsidePage = reflowResult.lines.some(line => {
+    if (!line.text.trim()) return false;
+    const width = line.alignmentLayout?.effectiveLineWidthPt ?? line.advanceWidthPt;
+    return line.baselinePt.x < visiblePage.left || line.baselinePt.x + width > visiblePage.right + 0.1 ||
+      line.baselinePt.y + finalFontSizePt > visiblePage.top || line.baselinePt.y - finalFontSizePt * 0.3 < visiblePage.bottom;
+  });
+  if (outsidePage) throw new Error('The reflowed text would extend off the visible page. Use an editable correction.');
 
   // Compute union bounding box covering both original paragraph and reflowed text
   const origBounds = input.paragraph.boundsPt;

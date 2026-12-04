@@ -13,16 +13,23 @@ export type ExistingTextCommitOutcome = {
 };
 
 /** Place a correction adjacent to the source rather than masking unknown paint. */
-export function correctionRect(span: ExistingTextSpan, text: string, page: {width: number; height: number}, fontSize = span.fontSizePt) {
+export function correctionRect(span: ExistingTextSpan, text: string,
+  page: { width: number; height: number; x?: number; y?: number }, fontSize = span.fontSizePt) {
   const size = Math.max(6, Number.isFinite(fontSize) ? fontSize : 12);
-  const width = Math.min(page.width, Math.max(80, span.advanceWidthPt, Math.min(280, text.length * size * 0.55 + 12)));
+  const x0 = page.x ?? 0, y0 = page.y ?? 0;
+  const width = Math.min(page.width, Math.max(80, span.advanceWidthPt, Math.min(340, text.length * size * 0.62 + 12)));
   const lineCount = text.split(/\r\n?|\n/u).reduce((sum, line) =>
     sum + Math.max(1, Math.ceil(line.length * size * 0.55 / Math.max(1, width - 12))), 0);
-  const height = Math.min(page.height, Math.max(28, lineCount * size * 1.35 + 12));
+  const preferredHeight = Math.max(28, lineCount * size * 1.35 + 12);
+  const height = Math.min(page.height, preferredHeight);
   const clamp = (v: number, max: number) => Math.max(0, Math.min(v, Math.max(0, max)));
   const below = span.originPt.y - height - Math.max(6, size * 0.4);
   const above = span.originPt.y + Math.max(size, span.sourceHeightPt) + 6;
-  return { x: clamp(span.originPt.x, page.width-width), y: clamp(below >= 0 ? below : above, page.height-height), width, height };
+  return {
+    x: x0 + clamp(span.originPt.x - x0, page.width - width),
+    y: y0 + clamp((below >= y0 ? below : above) - y0, page.height - height),
+    width, height, mayClip: preferredHeight > page.height,
+  };
 }
 
 /** Reuse Writer's durable command/history/export model. The original PDF
@@ -38,17 +45,38 @@ export async function saveExistingTextCorrection(
       !replacementText.trim() || ![span.originPt.x, span.originPt.y, page.width, page.height].every(Number.isFinite)) {
     throw new Error('The correction draft is retained in the editor; the selected page is no longer available.');
   }
-  const [{ useWriterV2Store }, { createTextCalloutElement }] = await Promise.all([
+  const [{ useWriterV2Store }, { createTextCalloutElement }, { pdfLib }] = await Promise.all([
     import('@/core/writer-v2/writerV2Store'), import('@/core/writer-v2/writerElementFactory'),
+    import('@/core/pdf/lazyPdfLib'),
   ]);
+  let bounds: { width: number; height: number; x?: number; y?: number } = page;
+  if (owner.session.workingBytes) {
+    try {
+      const { PDFDocument } = await pdfLib();
+      const document = await PDFDocument.load(owner.session.workingBytes, { updateMetadata: false });
+      const pdfPage = document.getPage(span.pageIndex);
+      const media = pdfPage.getMediaBox(), crop = pdfPage.getCropBox();
+      const x = Math.max(crop.x, media.x), y = Math.max(crop.y, media.y);
+      const width = Math.min(crop.x + crop.width, media.x + media.width) - x;
+      const height = Math.min(crop.y + crop.height, media.y + media.height) - y;
+      if (width > 0 && height > 0) bounds = { x, y, width, height };
+    } catch {
+      // The current page graph still gives a usable fallback placement.
+    }
+  }
+  throwIfAborted(signal, 'retain PDF text correction');
   assertDocumentMutationOwner(owner);
+  const { mayClip, ...rect } = correctionRect(span, replacementText, bounds, style?.fontSizePt);
   const result = await useWriterV2Store.getState().dispatchWriterCommandDurableLatest(state => {
     throwIfAborted(signal, 'retain PDF text correction');
     assertDocumentMutationOwner(owner);
+    if (state.currentDocumentFingerprint && state.currentDocumentFingerprint !== span.revisionId) {
+      throw new Error('The Writer document changed. The correction draft was retained.');
+    }
     const element = createTextCalloutElement({
-      documentFingerprint: state.currentDocumentFingerprint ?? span.revisionId,
+      documentFingerprint: span.revisionId,
       pageIndex: span.pageIndex, anchorPoint: span.originPt,
-      rect: correctionRect(span, replacementText, page, style?.fontSizePt), text: replacementText,
+      rect, text: replacementText,
       zIndex: state.elements.reduce((z, e) => Math.max(z, e.style.zIndex + 1), 100),
     });
     element.pageId = span.pageId;
@@ -59,6 +87,7 @@ export async function saveExistingTextCorrection(
   if (!result.changed) throw new Error(result.reason || 'Could not retain the editable correction.');
   return { strategy: 'editable-correction',
     message: 'Saved as an editable Writer correction. Original PDF text remains visible and searchable.' +
+      (mayClip ? ' The full draft is editable; it may not all fit inside this page.' : '') +
       (reason ? ' ' + reason : '') };
 }
 
@@ -144,7 +173,7 @@ export async function commitExistingTextDraft(
 
   // This source-layout writer is horizontal. Do not rotate an original
   // selection by silently routing non-horizontal edits through it.
-  if (!input.regionReflow && Math.abs(input.span.rotationDegrees) <= 0.5 && input.span.direction !== 'ttb') {
+  if (!input.regionReflow && Math.abs(input.span.rotationDegrees) <= 0.5 && input.span.skewCosine <= 0.01 && input.span.direction !== 'ttb') {
     const paragraph = findParagraphForSpan(input.span, [input.span]);
     const outcome = await tryNative(materializePdfCommand({ type: 'REPLACE_EXISTING_PARAGRAPH', payload: {
       schemaVersion: 1, paragraph, intent: { schemaVersion: 1, paragraphId: paragraph.paragraphId,
