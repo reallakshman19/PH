@@ -66,7 +66,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
   const [bridgeGaps,setBridgeGaps]=React.useState(false);
   const [labels,setLabels]=React.useState<Label[]>([]);
   const [legendNames,setLegendNames]=React.useState<Record<string,string>>({});
-  const candidates=React.useMemo(()=>fuseCandidates(curves,rasterCurves).map(c=>({...c,name:legendNames[c.id]??c.name})),[curves,rasterCurves,legendNames]);
+  const candidates=React.useMemo<VectorCurve[]>(()=>fuseCandidates(curves,rasterCurves).map(c=>({...c,name:legendNames[c.id]??c.name})),[curves,rasterCurves,legendNames]);
   const chosen=candidates.find(c=>c.id===curveId);
   async function discrete(kind:'scatter'|'bar'|'stacked'){
     if(!crop){setAutoMessage('Render the crop first.');return;}
@@ -188,7 +188,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
     if(!box.width||!box.height)return;
     const p:Point={x:(event.clientX-box.left)/box.width,y:(event.clientY-box.top)/box.height};
     if(pick==='baseline'){setBaseline(p.y);setPick('point');return;}
-    if(pick==='curve'){const c=nearestCurve(candidates,p,box.width,box.height);if(c){setCurveId(c.id);setSeries(c.name??'Series '+(candidates.indexOf(c)+1));setVectorMessage('Selected '+(c.name??c.id));}else setVectorMessage('No curve near that point.');return;}
+    if(pick==='curve'){const c=nearestCurve(candidates,p,box.width,box.height);if(c){setCurveId(c.id);setSeries(c.name??'Series '+(candidates.findIndex(v=>v.id===c.id)+1));setVectorMessage('Selected '+(c.name??c.id));}else setVectorMessage('No curve near that point.');return;}
     if(pick==='color'){void automatic('raster',p);setPick('point');return;}
     if(pick==='point'){
       onChange(prev=>({...prev,samples:[...prev.samples,{id:prev.samples.reduce((max,s)=>Math.max(max,s.id),0)+1,point:p,series:series.trim()||'Series 1',yAxis:activeY}]}));
