@@ -40,7 +40,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       .filter(edit=>edit.pageNumber===scene.pageNumber&&(edit.native||hashes.get(edit.pathId)===edit.pathSha256))
       .map(edit=>[edit.pathId,edit]),
   ),[edits,hashes,owner,scene.pageNumber]);
-  const nativePaths=useMemo(()=>[...latestById.values()].filter(e=>e.native).map(nativeShape),[latestById]);
+  const nativePaths=useMemo(()=>[...latestById.values()].filter(e=>e.native).sort((a,b)=>(a.nativeOrder??0)-(b.nativeOrder??0)||a.pathId.localeCompare(b.pathId)).map(nativeShape),[latestById]);
   const allPaths=useMemo(()=>[...scene.paths,...nativePaths],[scene.paths,nativePaths]);
   const paths=useMemo(()=>new Map(allPaths.map(path=>[path.id,path])),[allPaths]);
   const activeSelection=selection&&paths.has(selection.id)?selection:null;
@@ -75,7 +75,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
   }
   function write(base:Selection,before:CadPathEdit|undefined,x:number,y:number,hidden:boolean,transform?:AffineMatrix2D){
     const next=x||y||hidden||transform||before?.native
-      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden,...(transform?{transform}:{}),...(before?.native?{native:before.native}:{})}
+      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden,...(transform?{transform}:{}),...(before?.native?{native:before.native,nativeOrder:before.nativeOrder}:{})}
       : undefined;
     if(sameCadPathEdit(before,next)){setError('');return;}
     try{
@@ -113,7 +113,8 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     const id=nativePathId(scene.pageNumber);
     const shape=materializeNativePath(id,data);
     const digest=await cadPathSha256(shape);
-    const next:CadPathEdit={pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x,y,hidden:false,native:data};
+    const nativeOrder=editsForCadPreview(owner).reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
+    const next:CadPathEdit={pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x,y,hidden:false,native:data,nativeOrder};
     executeCadEdit(owner,{id,after:next});
     setSelection({id,digest});setError('');
   }
