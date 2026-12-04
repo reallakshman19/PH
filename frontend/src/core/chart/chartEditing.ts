@@ -2,7 +2,7 @@ import { type ChartDraft, type Sample } from './manualChart';
 import { evaluate,type VectorCurve } from './vectorChart';
 import type { Point } from './manualChart';
 export function appendPastedRows(d:ChartDraft,text:string,series:string,yAxis:'left'|'right'):ChartDraft{
- const rows=text.trim().split(/\r?\n/).map(line=>line.split('\t'));
+ const rows=text.split(/\r?\n/).map(line=>line.split('\t'));
  let id=d.samples.reduce((max,s)=>Math.max(max,s.id),0);
  const parse=(s:string)=>s.trim()===''||Number.isFinite(Number(s));
  const added:Sample[]=[];
