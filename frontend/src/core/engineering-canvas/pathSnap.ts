@@ -1,6 +1,7 @@
 import type { Point2D } from '../cad-geometry/types';
 import type { NativePathEntity } from './pathScene';
 import { ellipsePoint, ellipseTangents, TAU } from './analyticEllipse';
+import { pathSegments,segmentEnvelope,isolatedIntersections,type PathSegment } from './curveIntersections';
 import { cubicPoint } from './pathBounds';
 
 export interface PathSnap {
@@ -10,7 +11,7 @@ export interface PathSnap {
   distance:number;
 }
 
-interface Segment {a:Point2D;b:Point2D;entity:NativePathEntity}
+interface Segment {geometry:PathSegment;box:ReturnType<typeof segmentEnvelope>;entity:NativePathEntity}
 const subtract=(a:Point2D,b:Point2D)=>({x:a.x-b.x,y:a.y-b.y});
 const cross=(a:Point2D,b:Point2D)=>a.x*b.y-a.y*b.x;
 const dot=(a:Point2D,b:Point2D)=>a.x*b.x+a.y*b.y;
@@ -52,6 +53,11 @@ export function snapPathPoint(
   };
   for(const entity of entities){
     const {renderShape,dx,dy}=entity;
+    for(const geometry of pathSegments(renderShape,dx,dy)){
+      const box=segmentEnvelope(geometry);
+      if(box.x<=target.x+tolerance&&box.x+box.width>=target.x-tolerance&&box.y<=target.y+tolerance&&box.y+box.height>=target.y-tolerance)
+        segments.push({geometry,box,entity});
+    }
     const world=(p:Point2D)=>({x:p.x+dx,y:p.y+dy});
     const emit=(p:Point2D,kind:PathSnap['kind'])=>consider(entity,world(p),kind);
     const mid=(a:Point2D,b:Point2D)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
@@ -59,10 +65,7 @@ export function snapPathPoint(
       emit(mid(a,b),'midpoint');
       const p=world(a),q=world(b);
       if(origin){const foot=perpendicularFoot(p,q,origin);if(foot)consider(entity,foot,'perpendicular');}
-      // Only segments crossing the pointer neighbourhood can generate a nearby intersection.
-      if(Math.min(p.x,q.x)<=target.x+tolerance&&Math.max(p.x,q.x)>=target.x-tolerance&&
-        Math.min(p.y,q.y)<=target.y+tolerance&&Math.max(p.y,q.y)>=target.y-tolerance)
-        segments.push({a:p,b:q,entity});
+
     };
     if(renderShape.analytic){
       const e=renderShape.analytic;
@@ -89,16 +92,17 @@ export function snapPathPoint(
       }
     }
   }
-  // Sweep by minimum X to avoid pairing segments with disjoint envelopes.
-  segments.sort((a,b)=>Math.min(a.a.x,a.b.x)-Math.min(b.a.x,b.b.x));
+  // Sweep nearby segment envelopes, then evaluate native curves rather than chords.
+  segments.sort((a,b)=>a.box.x-b.box.x);
   for(let i=0;i<segments.length;i++){
-    const a=segments[i],maxX=Math.max(a.a.x,a.b.x);
+    const a=segments[i],maxX=a.box.x+a.box.width;
     for(let j=i+1;j<segments.length;j++){
       const b=segments[j];
-      if(Math.min(b.a.x,b.b.x)>maxX)break;
-      if(Math.min(a.a.y,a.b.y)>Math.max(b.a.y,b.b.y)||Math.min(b.a.y,b.b.y)>Math.max(a.a.y,a.b.y))continue;
-      const p=segmentIntersection(a.a,a.b,b.a,b.b);
-      if(p&&(!admitted||admitted(b.entity,p)))consider(a.entity,p,'intersection');
+      if(b.box.x>maxX)break;
+      if(a.box.y>b.box.y+b.box.height||b.box.y>a.box.y+a.box.height)continue;
+      for(const p of isolatedIntersections(a.geometry,b.geometry)){
+        if(!admitted||admitted(b.entity,p))consider(a.entity,p,'intersection');
+      }
     }
   }
   return best;
