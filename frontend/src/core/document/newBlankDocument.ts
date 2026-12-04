@@ -10,7 +10,9 @@ import { useEditorStore } from '@/core/editor/store';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
 import { inspectPdfSignatureRisk } from '@/core/pdf-signatures/signatureRisk';
 import { beginDocumentOpenIntent, isDocumentOpenIntentCurrent } from '@/core/session/documentOpenIntent';
-import { useSessionStore } from '@/core/session/store';
+import { activeCadSheet,useStandaloneCad,makeStandaloneCad,type StandaloneCadFile } from '@/core/engineering-canvas/standaloneDocument';
+import { restoreStandaloneCadEdits,useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
+import { getDocumentSessionGeneration,useSessionStore } from '@/core/session/store';
 import { useToastStore } from '@/core/toast/store';
 import { exportCurrentWriterProject } from '@/core/writer-v2/export/exportCurrentWriterProject';
 import { safeDownloadBaseName } from '@/core/writer-v2/export/downloadWriterFile';
@@ -26,6 +28,8 @@ export function captureBlankReplacement() {
     callouts: useCalloutStore.getState().elements,
     formValues: useAcroFormStore.getState().values,
     pipingEdits: usePipingTableStore.getState().dirtyCells,
+    cadSheet: activeCadSheet(),
+    cadEdits: useCadProjectEdits.getState().edits,
   };
 }
 
@@ -36,12 +40,14 @@ function assertReplacementCurrent(replacement: BlankReplacement) {
     || useAnnotationStore.getState().annotations !== replacement.annotations
     || useCalloutStore.getState().elements !== replacement.callouts
     || useAcroFormStore.getState().values !== replacement.formValues
-    || usePipingTableStore.getState().dirtyCells !== replacement.pipingEdits) {
+    || usePipingTableStore.getState().dirtyCells !== replacement.pipingEdits
+    || activeCadSheet() !== replacement.cadSheet || useCadProjectEdits.getState().edits !== replacement.cadEdits) {
     throw new Error('The current document or its edits changed. Review the workspace and try again.');
   }
 }
 
 export function getBlankReplacementConfirmation(replacement: BlankReplacement) {
+  if(replacement.cadSheet)return {saveUnavailable:'Use Save CAD drawing before replacing this drawing, or discard it explicitly.'};
   const { document, writer } = replacement.owner;
   const standalone = writer.documentMeta?.mode === 'blankDocument';
   const hasPipingEdits = Object.keys(replacement.pipingEdits).length > 0;
@@ -121,12 +127,18 @@ export async function createBlankDocument(request: BlankDocumentRequest, replace
     return;
   }
 
+  if(request.mode==='canvas'){
+    const {title,width,height,calibration,grid,snap}=request;
+    const file=makeStandaloneCad({id:uuid(),title,width,height,calibration,grid,snap},[]);
+    openStandaloneCad(file,replacement,false);
+    return;
+  }
   const { PDFDocument, PDFName, PDFString } = await import('pdf-lib');
   const pdf = await PDFDocument.create();
   pdf.setTitle(request.title);
   // Identical sizes and titles must still produce separate session/draft keys.
   pdf.catalog.set(PDFName.of('PDFHubCreationId'), PDFString.of(uuid()));
-  const count = request.mode === 'pdf' ? request.pageCount : 1;
+  const count = request.pageCount;
   for (let index = 0; index < count; index += 1) pdf.addPage([request.width, request.height]);
   const bytes = await pdf.save();
   assertReplacementCurrent(replacement);
@@ -143,18 +155,28 @@ export async function createBlankDocument(request: BlankDocumentRequest, replace
       useWriterV2Store.getState().clearWriterV2();
       resetDrafting();
       editor.setActiveMode('view');
-      if (request.mode === 'canvas') {
-        const cad = useCadModelingStore.getState();
-        cad.setGridSpacing(useEditorStore.getState().cadGridSpacing);
-        if (!request.grid) cad.toggleGridVisible();
-        if (request.grid && request.snap) cad.toggleGridSnap();
-        useAnnotationStore.getState().setPageCalibration(1, request.calibration);
-        useSessionStore.getState().setIsBlankCanvas(true);
-      }
       useSessionStore.getState().setDirty(true);
     },
   });
   if (result.outcome !== 'ACCEPTED') {
     throw new Error(firstAdmissionErrorMessage(result) ?? 'Blank document creation was interrupted. Try again.');
   }
+}
+
+/** Validate before replacing the active document. No PDF bytes or revision are fabricated. */
+export function openStandaloneCad(file:StandaloneCadFile,replacement:BlankReplacement,opened=true):void{
+  assertReplacementCurrent(replacement);
+  const validated=makeStandaloneCad(file.sheet,file.entities);
+  beginDocumentOpenIntent();
+  useWriterV2Store.getState().clearWriterV2();
+  useSessionStore.getState().clearDocument();
+  useCadModelingStore.getState().reset();
+  usePipingTableStore.setState(usePipingTableStore.getInitialState());
+  useCalloutStore.getState().clearElementsAfterCommit();
+  useAnnotationStore.getState().setAnnotations([]);
+  useStandaloneCad.setState({generation:getDocumentSessionGeneration(),sheet:validated.sheet});
+  restoreStandaloneCadEdits(validated.entities,opened);
+  const editor=useEditorStore.getState();
+  editor.setActiveMode('view');editor.setActiveTool('select');
+  editor.setCadToolsOpen(false);
 }
