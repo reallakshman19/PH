@@ -85,6 +85,7 @@ const mutationEngineMocks = vi.hoisted(() => ({
   drawVisualMasks: vi.fn(),
   applyHeaderFooter: vi.fn(),
   replaceExistingText: vi.fn(),
+  resizeExistingTextBlock: vi.fn(),
   reconstructExistingText: vi.fn(),
   replaceExistingParagraph: vi.fn(),
   batchReplaceExistingText: vi.fn(),
@@ -493,6 +494,7 @@ describe('canonical command dispatch', () => {
         drawVisualMasks: mutationEngineMocks.drawVisualMasks,
         applyHeaderFooter: mutationEngineMocks.applyHeaderFooter,
         replaceExistingText: mutationEngineMocks.replaceExistingText,
+        resizeExistingTextBlock: mutationEngineMocks.resizeExistingTextBlock,
         reconstructExistingText: mutationEngineMocks.reconstructExistingText,
         replaceExistingParagraph: mutationEngineMocks.replaceExistingParagraph,
         batchReplaceExistingText: mutationEngineMocks.batchReplaceExistingText,
@@ -1253,33 +1255,58 @@ describe('canonical command dispatch', () => {
     ).toHaveLength(0);
   });
 
-  it('refuses a legacy paint-over resize without committing or changing the active revision', async () => {
+  function resizeDraft(withSource: boolean) {
     const span = existingTextDraft().payload.span;
     const frame = createFrameFromSpans([span], 0, span.pageId, span.revisionId);
-    if (!frame) throw new Error("Expected a frame from the selected source span");
-    const before = useSessionStore.getState();
-    const result = await execute({
-      type: 'RESIZE_EXISTING_TEXT_BLOCK',
+    if (!frame) throw new Error('Expected a frame from the selected source span');
+    return {
+      type: 'RESIZE_EXISTING_TEXT_BLOCK' as const,
       payload: {
-        schemaVersion: 1,
+        schemaVersion: 1 as const,
         sourcePageIndex: 0,
         sourcePageId: span.pageId,
         intent: {
-          schemaVersion: 1,
+          schemaVersion: 1 as const,
           sourceRevisionId: span.revisionId,
           pageIndex: 0,
           pageId: span.pageId,
-          frame,
+          frame: withSource ? frame : { ...frame, sourceSpans: undefined },
           newWidthPt: 120,
-          handle: 'e',
+          handle: 'e' as const,
         },
       },
+    };
+  }
+
+  it('commits a source-backed resize through canonical PDF history', async () => {
+    const draft = resizeDraft(true);
+    const before = useSessionStore.getState();
+    mutationEngineMocks.resizeExistingTextBlock.mockResolvedValueOnce({
+      newBounds: { width: 120, height: 16 },
+      lines: ['Hello'],
     });
+
+    const result = await execute(draft);
+
+    expect(result).toMatchObject({ success: true, mutated: true });
+    expect(mutationEngineMocks.resizeExistingTextBlock).toHaveBeenCalledWith({
+      currentRevisionId: before.documentKey, pageIndex: 0, intent: draft.payload.intent,
+    });
+    expect(mutationEngineMocks.commit).toHaveBeenCalledTimes(1);
+    expect(useSessionStore.getState().workingBytes).toEqual(new Uint8Array([2, 2, 2]));
+    expect(useSessionStore.getState().documentKey).not.toBe(before.documentKey);
+    expect(useHistoryStore.getState().undoStack.at(-1)?.command.type).toBe('RESIZE_EXISTING_TEXT_BLOCK');
+  });
+
+  it('refuses a legacy paint-over resize without committing or changing the active revision', async () => {
+    const before = useSessionStore.getState();
+    const result = await execute(resizeDraft(false));
     expect(result).toMatchObject({
       success: false,
       mutated: false,
-      error: { code: 'VALIDATION_FAILED', message: expect.stringContaining('Use Widen text') },
+      error: { code: 'VALIDATION_FAILED', message: expect.stringContaining('Select the original PDF text frame again') },
     });
+    expect(mutationEngineMocks.resizeExistingTextBlock).not.toHaveBeenCalled();
     expect(mutationEngineMocks.commit).not.toHaveBeenCalled();
     expect(useSessionStore.getState().workingBytes).toBe(before.workingBytes);
     expect(useSessionStore.getState().activeRevisionId).toBe(before.activeRevisionId);

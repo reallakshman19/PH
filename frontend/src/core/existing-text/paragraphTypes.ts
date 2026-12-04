@@ -1,6 +1,6 @@
 import type {
   ExistingTextSpan,
-  ExistingTextStyleOverride,
+  ExistingTextSpanStyleOverride,
 } from './types';
 import type { ExistingTextFitRect } from './fitTypes';
 
@@ -37,7 +37,7 @@ export interface ExistingTextParagraphReflowOptions {
   align?: import('./alignmentTypes').ExistingTextAlign;
   horizontalScalePercent?: number;
   letterSpacingPt?: number;
-  styleOverride?: ExistingTextStyleOverride;
+  styleOverride?: ExistingTextSpanStyleOverride;
 }
 
 export interface ExistingTextReflowLine {
@@ -68,7 +68,7 @@ export interface ExistingTextParagraphEditIntent {
   originalText: string;
   replacementText: string;
   layoutMode?: 'preserve-source-lines';
-  styleOverride?: ExistingTextStyleOverride;
+  styleOverride?: ExistingTextSpanStyleOverride;
   reflowOptions?: ExistingTextParagraphReflowOptions;
 }
 

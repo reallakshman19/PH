@@ -5,6 +5,8 @@ import type {
   ExistingTextUiEvaluationInput,
 } from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
 import { checkExistingTextCapability } from '@/adapters/pdf-text/existingTextAnalysisClient';
+import { commitExistingTextDraft, saveExistingTextCorrection } from '@/core/existing-text/commitExistingTextDraft';
+import { captureDocumentMutationOwner } from '@/core/session/mutationOwner';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import {
   buildExistingTextPageInspection,
@@ -53,10 +55,15 @@ export interface InlineExistingTextEditorProps {
   onNavigateToSpan?: (span: ExistingTextSpan) => void;
 }
 
+function isKnownNotWider(capability: ExistingTextUiCapability | null | undefined): boolean {
+  return capability?.status === 'native' && capability.nativeFit.letterSpacingReductionPt === undefined &&
+    capability.nativeFit.projectedReplacementAdvancePt <= capability.nativeFit.observedAdvancePt + 0.01;
+}
+
 // Widen changes the selected native run, not a synthetic white-backed frame.
 function canWiden(capability: ExistingTextUiCapability): boolean {
   return capability.status === 'native' &&
-    capability.nativeFit.expansionClearance === 'proved' &&
+    (capability.nativeFit.expansionClearance === 'proved' || Boolean(capability.nativeFit.layoutAdvisory)) &&
     capability.nativeFit.letterSpacingReductionPt === undefined &&
     capability.nativeFit.projectedReplacementAdvancePt > capability.nativeFit.observedAdvancePt + 0.01;
 }
@@ -254,8 +261,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
   const checking = Boolean(draft && !effectiveCapability);
   const widening = mode === 'widen';
   const currentCommitFailure = commitFailure?.draft === draft ? commitFailure.message : null;
-  const canApply = !committing && effectiveCapability && effectiveCapability.status !== 'unavailable'
-    && (!widening || canWiden(effectiveCapability));
+  const canApply = !committing && Boolean(draft);
 
   // 4. Delete action
   const handleDeleteText = async () => {
@@ -325,7 +331,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     if (committing) return;
     if (!isDirty) {
       onCancel();
-      return;
+      return true;
     }
     if (!workingBytes || !documentKey || !span || span.revisionId !== documentKey) {
       return;
@@ -393,7 +399,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
           message: 'Converted OCR text to native vector PDF text.',
         });
         onCommitSuccess();
-        return;
+        return true;
       } catch (err) {
         addToast({
           type: 'error',
@@ -408,7 +414,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
 
     // Keep each original line at its current position and font.
     if (isParagraphMode && paragraph) {
-      if (paragraphLineCountMismatch) return;
+      const owner = captureDocumentMutationOwner();
       setCommitting(true);
       try {
         const result = await commandBus.execute({
@@ -435,12 +441,13 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         });
 
         if (!result.success) {
-          addToast({
-            type: 'error',
-            title: 'Paragraph edit failed',
-            message: result.error?.message ?? result.message,
-          });
-          return;
+          if (result.error?.code === 'CANCELLED' || result.error?.code === 'STALE_DOCUMENT' || result.mutated) {
+            throw new Error(result.error?.message ?? result.message);
+          }
+          const saved = await saveExistingTextCorrection(owner, paragraph.lines[0].span, text, styleOverride, result.error?.message ?? result.message);
+          addToast({ type: 'info', title: 'Editable paragraph correction saved', message: saved.message });
+          onCommitSuccess();
+          return true;
         }
 
         addToast({
@@ -467,42 +474,19 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     setCommitFailure(null);
     setCommitting(true);
     try {
+      const owner = captureDocumentMutationOwner();
       const check = checkDraft(draft);
       const capability = await check.result;
-      if (!capability || check.controller.signal.aborted || capability.status === 'unavailable' ||
-          (widening && !canWiden(capability))) return;
-
-      const isNative = capability.status === 'native';
-      const commandType = isNative ? 'REPLACE_EXISTING_TEXT' : 'RECONSTRUCT_EXISTING_TEXT';
-
-      const result = await commandBus.execute({
-        workingBytes,
-        command: materializePdfCommand(
-          {
-            type: commandType,
-            payload: {
-              schemaVersion: 1,
-              span,
-              intent: capability.intent,
-              provenance: capability.provenance,
-            },
-          },
-          'toolbar',
-          documentKey,
-        ),
-      });
-
-      if (!result.success) {
-        setCommitFailure({ draft, message: result.error?.message ?? result.message });
-        return;
-      }
-
+      if (check.controller.signal.aborted || (widening && isKnownNotWider(capability))) return;
+      const result = await commitExistingTextDraft({ ...draft, signal: check.controller.signal }, capability, owner);
       addToast({
-        type: 'success',
-        title: isNative ? 'Text replaced natively' : 'Text reconstructed',
+        type: result.strategy === 'editable-correction' ? 'info' : 'success',
+        title: result.strategy === 'editable-correction' ? 'Editable correction saved' :
+          result.strategy === 'native' ? 'Text replaced natively' : 'Text reconstructed',
         message: result.message,
       });
       onCommitSuccess();
+      return true;
     } catch (error) {
       setCommitFailure({ draft, message: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -534,8 +518,8 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         if (targetCell && targetCell.spanIds.length > 0) {
           const targetSpan = pageSpans.find((s) => s.id === targetCell.spanIds[0]);
           if (targetSpan) {
-            void handleCommit().then(() => {
-              onNavigateToSpan(targetSpan);
+            void handleCommit().then(applied => {
+              if (applied) onNavigateToSpan(targetSpan);
             });
             return;
           }
@@ -635,7 +619,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             title="Commit Paragraph (Ctrl+Enter)"
             className="h-5 px-1.5 rounded flex items-center justify-center bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
             onClick={() => void handleCommit()}
-            disabled={committing || !isDirty || paragraphLineCountMismatch}
+            disabled={committing || !isDirty}
           >
             ✓
           </button>
@@ -878,7 +862,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
               <div className="flex items-start gap-1 rounded bg-amber-600 px-2 py-0.5 text-white" role="status">
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                 <span className="w-max max-w-[min(24rem,70vw)] whitespace-normal">
-                  Keep {paragraph.lines.length} line entries. Leave an entry blank to clear its text.
+                  Paragraph will reflow within its column. Review the surrounding layout after applying.
                 </span>
               </div>
             ) : (
@@ -892,17 +876,17 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             <div className="flex w-max max-w-[min(24rem,70vw)] items-start gap-1 rounded bg-amber-700 px-2 py-0.5 text-white" role="status">
               <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
               <span className="whitespace-normal">
-                {effectiveCapability.status === 'native' && effectiveCapability.nativeFit.letterSpacingReductionPt === undefined &&
-                  effectiveCapability.nativeFit.projectedReplacementAdvancePt <= effectiveCapability.nativeFit.observedAdvancePt + 0.01
+                {isKnownNotWider(effectiveCapability)
                   ? 'Enter text wider than the current line.'
-                  : 'Widening needs verified room at the original spacing. This draft does not qualify.'}
+                  : 'Review width and surrounding content; Apply remains available.'}
               </span>
             </div>
           ) : effectiveCapability?.status === 'native' ? (
             <div className="flex items-center gap-1 rounded bg-emerald-600 text-white px-2 py-0.5">
               <CheckCircle2 className="h-3 w-3" />
               <span>
-                {effectiveCapability.nativeFit.atomicFragmentCount ? `Fits across ${effectiveCapability.nativeFit.atomicFragmentCount} fragments`
+                {effectiveCapability.nativeFit.layoutAdvisory ? effectiveCapability.nativeFit.layoutAdvisory
+                   : effectiveCapability.nativeFit.atomicFragmentCount ? `Fits across ${effectiveCapability.nativeFit.atomicFragmentCount} fragments`
                   : effectiveCapability.nativeFit.bundledDigitFallback ? 'Fits using a substitute font for this digit'
                   : effectiveCapability.nativeFit.matchingEmbeddedDigit ? 'Fits using a matching embedded digit'
                   : effectiveCapability.nativeFit.letterSpacingReductionPt !== undefined
@@ -941,14 +925,15 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
                   ? `Missing glyph: ${effectiveCapability.nativeFit.missingCharacters.join(', ')}`
                   : (
                     <>
-                      {selectedFont ? 'Font change unavailable' : 'Editing unavailable'}
+                      Native rewrite not resolved. Apply retains an editable correction.
                       {effectiveCapability.reasons.at(-1) && (
                         <span className="block">{effectiveCapability.reasons.at(-1)}</span>
                       )}
                     </>
                   )}
               </span>
-              <kbd className="ml-1 rounded bg-rose-800/80 px-1 text-[9px] font-mono">Esc to cancel</kbd>
+              <button type="button" disabled={!canApply} onClick={() => void handleCommit()}
+                className="ml-1 rounded bg-rose-800/80 px-1 text-[10px]">Apply correction</button>
             </div>
           ) : null}
         </div>

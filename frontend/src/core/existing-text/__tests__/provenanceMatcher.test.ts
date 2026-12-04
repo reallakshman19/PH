@@ -216,7 +216,7 @@ describe('existing-text provenance matcher', () => {
       });
   });
 
-  it('rejects spans whose PDF.js transform is outside the simple horizontal subset', () => {
+  it('matches nonuniform scale only when the source has the same transform', () => {
     const stretched =
       buildExistingTextSpan(
         {
@@ -262,8 +262,13 @@ describe('existing-text provenance matcher', () => {
       .toMatchObject({
         status: 'unmapped',
         reason:
-          'SPAN_OUTSIDE_SIMPLE_TEXT_SUBSET',
+          'NO_SIMPLE_TEXT_OPERATOR_MATCH',
       });
+    const matching = matchExistingTextSpanToContentStream({
+      span: stretched,
+      content: content(['BT /F1 12 Tf 1 0 0 1 72 700 Tm 83.333333 Tz (Hello) Tj ET']),
+    });
+    expect(matching).toMatchObject({ status: 'matched', provenance: { decodedText: 'Hello' } });
   });
 
   it('maps a native candidate positioned by Tm followed by Td to Tj', () => {

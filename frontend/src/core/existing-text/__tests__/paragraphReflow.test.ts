@@ -5,6 +5,7 @@ import {
 } from '../paragraphClusterer';
 import {
   reflowParagraphText,
+  wrapMeasuredText,
   defaultApproximateTextWidth,
 } from '../paragraphReflowEngine';
 import { buildExistingTextSpan } from '../model';
@@ -73,6 +74,14 @@ describe('Paragraph Clusterer', () => {
 });
 
 describe('Paragraph Reflow Engine', () => {
+  it('wraps long identifiers without truncation and preserves hard line breaks', () => {
+    expect(wrapMeasuredText('ABCDEFGHIJ\n\nEND', 4, s => s.length)).toEqual(['ABCD', 'EFGH', 'IJ', '', 'END']);
+  });
+  it('accounts for horizontal scaling and tracking when wrapping', () => {
+    const p = findParagraphForSpan(makeSpan(0, 'Source', 72, 700, 12), []);
+    const result = reflowParagraphText(p, 'AAAA BBBB CCCC', { columnWidthPt: 60, horizontalScalePercent: 150, letterSpacingPt: 1 }, s => s.length * 6);
+    expect(result.lines.map(line => line.text)).toEqual(['AAAA', 'BBBB', 'CCCC']);
+  });
   it('wraps text onto multiple lines when replacement exceeds column width', () => {
     const span1 = makeSpan(0, 'Short line.', 72, 700, 12);
     const p = findParagraphForSpan(span1, [span1]);

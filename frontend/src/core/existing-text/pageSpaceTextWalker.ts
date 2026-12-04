@@ -40,19 +40,27 @@ export interface ExistingTextPageSpaceCandidate {
   placement?: ExistingTextShowPlacement;
 }
 
+export interface ExistingTextFillPaint {
+  operator: 'g' | 'rg' | 'k';
+  components: readonly number[];
+}
+
 export interface ExistingTextShowPlacement {
   operationIndex: number;
   textMatrix: PdfContentTransform;
   textLineMatrix: PdfContentTransform;
   ctm: PdfContentTransform;
   renderingMode: number | null;
+  fillPaint: ExistingTextFillPaint | null;
   charSpacing: number;
   wordSpacing: number;
   advanceScale: number;
   advancePt: number | null;
   textSpaceAdvance: number | null;
+  textSpaceFontSize: number;
   horizontalFontSize: number;
   glyphOriginsPt: [number, number] | null;
+  formEffectsUnresolved?: boolean;
 }
 
 interface GraphicsTextState {
@@ -66,7 +74,9 @@ interface GraphicsTextState {
   leading: number;
   rise: number;
   renderingMode: number | null;
+  fillPaint: ExistingTextFillPaint | null;
   fontBindingKnown: boolean;
+  formEffectsUnresolved: boolean;
 }
 
 interface StringPiece {
@@ -81,11 +91,30 @@ interface AdjustPiece {
 
 type ShowPiece = StringPiece | AdjustPiece;
 
+export interface ExistingTextFormState {
+  ctm: PdfContentTransform;
+  ctmKnown: boolean;
+  charSpacing: number;
+  wordSpacing: number;
+  horizontalScale: number;
+  leading: number;
+  rise: number;
+  renderingMode: number | null;
+  fillPaint: ExistingTextFillPaint | null;
+  formEffectsUnresolved: boolean;
+}
+
+export interface ExistingTextFormInvocation {
+  operation: PdfContentOperation;
+  state: ExistingTextFormState;
+}
+
 export function walkExistingTextPageSpaceShows(
   ast: PdfContentStreamAST,
   streamRefs: ReadonlyMap<number, string | null>,
   fontDecoders?: ExistingTextFontDecoders,
   includePlacement = false,
+  formOptions?: { initialState?: ExistingTextFormState; onInvoke: (invocation: ExistingTextFormInvocation) => void },
 ): ExistingTextPageSpaceCandidate[] {
   const candidates: ExistingTextPageSpaceCandidate[] = [];
   const stack: GraphicsTextState[] = [];
@@ -100,9 +129,14 @@ export function walkExistingTextPageSpaceShows(
     leading: 0,
     rise: 0,
     renderingMode: 0,
+    fillPaint: { operator: 'g', components: [0] },
     fontBindingKnown: false,
+    formEffectsUnresolved: false,
+    ...formOptions?.initialState,
+
   };
   let inText = false;
+  let markedContentDepth = 0;
   let tm: PdfContentTransform = [...IDENTITY];
   let tlm: PdfContentTransform = [...IDENTITY];
   let tmKnown = true;
@@ -120,6 +154,27 @@ export function walkExistingTextPageSpaceShows(
     const nums = numericOperands(op.operands);
 
     switch (op.operator) {
+      case 'BMC':
+      case 'BDC':
+        markedContentDepth += 1;
+        break;
+      case 'EMC':
+        markedContentDepth -= 1;
+        break;
+      case 'W':
+      case 'W*':
+        state.formEffectsUnresolved = true;
+        break;
+      case 'Do': {
+        if (formOptions) {
+          const { ctm, ctmKnown, charSpacing, wordSpacing, horizontalScale, leading, rise, renderingMode, fillPaint } = state;
+          formOptions.onInvoke({ operation: op, state: {
+            ctm: [...ctm], ctmKnown, charSpacing, wordSpacing, horizontalScale, leading, rise, renderingMode, fillPaint,
+            formEffectsUnresolved: state.formEffectsUnresolved || markedContentDepth !== 0 || inText,
+          } });
+        }
+        break;
+      }
       case 'q':
         stack.push({ ...state, ctm: [...state.ctm] });
         break;
@@ -137,6 +192,19 @@ export function walkExistingTextPageSpaceShows(
         }
         break;
       }
+      case 'g':
+      case 'rg':
+      case 'k': {
+        const expected = op.operator === 'g' ? 1 : op.operator === 'rg' ? 3 : 4;
+        state.fillPaint = nums?.length === expected && nums.every(n => Number.isFinite(n) && n >= 0 && n <= 1)
+          ? { operator: op.operator, components: nums } : null;
+        break;
+      }
+      case 'cs':
+      case 'sc':
+      case 'scn':
+        state.fillPaint = null;
+        break;
       case 'BT':
         inText = true;
         tm = [...IDENTITY];
@@ -162,10 +230,12 @@ export function walkExistingTextPageSpaceShows(
       }
       case 'gs':
         // ExtGState can set the font by indirect reference.
+        state.formEffectsUnresolved = true;
         state.fontBindingKnown = false;
         break;
       case 'Tr':
         state.renderingMode = nums?.length === 1 ? nums[0] : null;
+        if (state.renderingMode === null || state.renderingMode >= 4) state.formEffectsUnresolved = true;
         break;
       case 'Tc':
         if (nums?.length === 1) state.charSpacing = nums[0];
@@ -212,20 +282,26 @@ export function walkExistingTextPageSpaceShows(
         break;
       case "'":
       case '"': {
-        if (op.operator === '"') {
-          if (nums === null && op.operands.length === 3) {
-            const [aw, ac] = op.operands;
-            if (aw.kind === 'number' && ac.kind === 'number') {
-              state.wordSpacing = aw.value;
-              state.charSpacing = ac.value;
-            }
-          }
+        const spaced = op.operator === '"';
+        const operand = op.operands[spaced ? 2 : 0];
+        const [aw, ac] = op.operands;
+        const valid = op.operands.length === (spaced ? 3 : 1) &&
+          operand && isStringOperand(operand) && (!spaced ||
+            (aw?.kind === 'number' && ac?.kind === 'number' && Number.isFinite(aw.value) && Number.isFinite(ac.value)));
+        if (!valid || !operand || !isStringOperand(operand)) {
+          tmKnown = false;
+          break;
+        }
+        if (spaced && aw?.kind === 'number' && ac?.kind === 'number') {
+          state.wordSpacing = aw.value;
+          state.charSpacing = ac.value;
         }
         moveLine(0, -state.leading);
-        const operand = op.operands[op.operands.length - 1];
-        const pieces = operand && isStringOperand(operand)
-          ? [{ kind: 'string', operand } as StringPiece]
-          : null;
+        const pieces: StringPiece[] = [{ kind: 'string', operand }];
+        if (inText) {
+          const candidate = buildCandidate(op, operatorIndex, pieces, operationIndex);
+          if (candidate) candidates.push(candidate);
+        }
         advanceAfterShow(pieces);
         break;
       }
@@ -343,12 +419,16 @@ export function walkExistingTextPageSpaceShows(
           textLineMatrix: [...tlm],
           ctm: [...state.ctm],
           renderingMode: state.renderingMode,
+          fillPaint: state.fillPaint,
           charSpacing: state.charSpacing,
           wordSpacing: state.wordSpacing,
           advanceScale: horizontalScale,
           advancePt: decoded.advance === null ? null : decoded.advance * Math.hypot(pageMatrix[0], pageMatrix[1]),
           textSpaceAdvance: decoded.advance,
+          textSpaceFontSize: fontSize,
           horizontalFontSize: fontSize * state.horizontalScale,
+          ...(formOptions && (state.formEffectsUnresolved || markedContentDepth !== 0)
+            ? { formEffectsUnresolved: true } : {}),
           glyphOriginsPt: decoded.advance === null ? null : [
             (decoded.firstOrigin - leadingAdjust) * Math.hypot(pageMatrix[0], pageMatrix[1]),
             (decoded.lastOrigin - leadingAdjust) * Math.hypot(pageMatrix[0], pageMatrix[1]),
@@ -387,9 +467,9 @@ export function walkExistingTextPageSpaceShows(
       },
     };
 
-    if (op.operator === 'Tj') {
+    if (op.operator === 'Tj' || op.operator === "'" || op.operator === '"') {
       return {
-        provenance: { ...base, operator: 'Tj' },
+        provenance: { ...base, operator: op.operator },
         text: decoded.text,
         renderMatrix,
         placement,

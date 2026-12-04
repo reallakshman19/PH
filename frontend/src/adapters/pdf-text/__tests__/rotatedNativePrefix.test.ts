@@ -90,11 +90,25 @@ describe('exact edit of a cardinal-rotated PDF label', () => {
       .streams[0].decodedBytes)).toBe(d.source);
   });
 
-  it('only admits an unstyled, strictly shorter retained prefix', async () => {
+  it.each(['TAGS.', 'AG.', 'TAX.'])('supports a non-prefix edit at the original rotated baseline (%s)', async replacementText => {
     const d = await makeDrawing();
-    for (const text of ['TAGS.', 'AG.', 'TAX.', '']) {
-      expect((await check(d, text)).status).not.toBe('native');
-    }
+    const capability = await check(d, replacementText);
+    if (capability.status !== 'native') throw new Error(JSON.stringify(capability));
+    expect(capability.intent.nativeFontEdit).toBe(true);
+    await applySimpleExistingTextReplacementToDocument(d.doc, lib, {
+      span: d.row, intent: capability.intent, provenance: capability.provenance, currentRevisionId: basis.revisionId,
+    });
+    const reopened = await extract(await d.doc.save());
+    const changed = reopened.filter(item => item.text && !item.text.startsWith('KEEP'));
+    expect(changed.map(item => item.text).join('')).toBe(replacementText);
+    expect(changed[0].transform).toEqual(d.row.transform);
+    expect(reopened.filter(item => item.text.startsWith('KEEP')).map(item => item.transform))
+      .toEqual(d.items.filter(item => item.text.startsWith('KEEP')).map(item => item.transform));
+  });
+
+  it('does not claim native style or deletion support through an affine font substitution', async () => {
+    const d = await makeDrawing();
+    expect((await check(d, '')).status).not.toBe('native');
     expect((await evaluateExistingTextUiCapability({
       pdfBytes: d.pdfBytes, currentRevisionId: basis.revisionId, span: d.row,
       replacementText: 'TAG', styleOverride: { fontSizePt: 16 },
@@ -107,10 +121,9 @@ describe('exact edit of a cardinal-rotated PDF label', () => {
   });
 
   it.each([
-    ['0.6 0.8 -0.8 0.6', 'ET', '(TAG.) Tj'],
     ['0 1 -1 0', '[-3000 (KEEP)] TJ ET', '(TAG.) Tj'],
     ['0 1 -1 0', 'ET', '[(TAG.)] TJ'],
-  ])('declines a non-qualified source (%s; %s; %s)', async (matrix, tail, operand) => {
+  ])('does not apply the retained-prefix optimization to a different source show (%s; %s; %s)', async (matrix, tail, operand) => {
     expect((await check(await makeDrawing(matrix, tail, operand), 'TAG')).status).not.toBe('native');
   });
 });

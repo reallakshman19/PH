@@ -1,4 +1,6 @@
-import { isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
+import { planExistingFormTextEdit } from './PdfLibExistingTextForms';
+import { extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import {
   createExistingTextEditIntent,
 } from '@/core/existing-text/model';
@@ -25,6 +27,7 @@ import type { PdfFontMetadata } from '@/core/pdf-fonts';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 import { prepareExistingTextRegionReflow } from './PdfLibExistingTextRegionReflow';
+import { nativeReplacementFont, planExistingTextNativeFontEdit, planExistingTextObjectRewrite, planExistingTextRowRewrite } from './PdfLibExistingTextNativeFontEdit';
 import { analyzeExistingTextPageEdit } from './PdfLibExistingTextVisualClearance';
 import {
   resolveBestMatchingStandard14Font,
@@ -70,6 +73,7 @@ export type ExistingTextUiCapability =
   | {
       status: 'unavailable';
       reasons: string[];
+      onlyEditableCorrection?: boolean;
       intent?: ExistingTextEditIntent;
       provenance?:
         ExistingTextSimpleTextOperator;
@@ -164,6 +168,20 @@ export async function evaluateExistingTextUiCapability(
   throwIfAborted(input.signal, 'analyze existing-text edit');
   const prepared = await prepareDocument(input);
   const { document, lib } = prepared;
+  if (prepared.page?.content.pageIndex !== input.span.pageIndex) {
+    prepared.page = { content: readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal) };
+  }
+  const form = planExistingFormTextEdit(document, lib, prepared.page.content, input.span, intent, input.signal);
+  if (form.kind === 'editable' && input.regionReflow) return {
+    status: 'unavailable', intent, onlyEditableCorrection: true,
+    reasons: ['Native region reflow cannot change the contents of this shared PDF object.'],
+  };
+  if (form.kind === 'editable') return {
+    status: 'native', intent: { ...intent, nativeFontEdit: true },
+    provenance: form.plan.provenance, nativeFit: form.plan.fit, fontMetadata: form.plan.metadata,
+  };
+  if (form.kind === 'unsafe') return { status: 'unavailable', intent, reasons: [form.reason], onlyEditableCorrection: true };
+
   if (input.regionReflow) {
     try {
       if (input.span.revisionId !== input.currentRevisionId || input.styleOverride) {
@@ -180,6 +198,20 @@ export async function evaluateExistingTextUiCapability(
       return { status: 'unavailable', reasons: [error instanceof Error ? error.message : 'Could not check the reflow region.'] };
     }
   }
+  if (isAffineNativeTextSpan(input.span) && !isRotatedNativePrefixIntent(input.span, intent)) {
+    const content = readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal);
+    const source = matchExistingTextSpanToContentStream({ span: input.span, content });
+    if (source.status === 'matched') {
+      const page = document.getPage(input.span.pageIndex);
+      const fontMetadata = extractPdfFontFromPage(page, source.provenance.fontResourceName, lib);
+      if (fontMetadata) {
+        const edit = await planExistingTextObjectRewrite(content, input.span, source.provenance, intent, fontMetadata, page, lib);
+        if (edit) return { status: 'native', intent: { ...intent, nativeFontEdit: true },
+          provenance: source.provenance, nativeFit: edit.fit, fontMetadata };
+      }
+    }
+  }
+
   const { clearance, provenance, sourceFragment, sourceFragments } = await analyzeExistingTextPageEdit(
     document,
     lib,
@@ -208,6 +240,11 @@ export async function evaluateExistingTextUiCapability(
   if (sourceFragment) intent = { ...intent, sourceFragment };
   if (sourceFragments) intent = { ...intent, sourceFragments };
   if (!provenance) {
+    if (prepared.page && input.span.editability === 'native-replacement-candidate') {
+      const row = await planExistingTextRowRewrite(prepared.page.content, input.span, intent, document.getPage(input.span.pageIndex), lib);
+      if (row) return { status: 'native', intent: { ...intent, sourceFragment: undefined, sourceFragments: undefined, rowRewrite: row.first.range },
+        provenance: row.first.show.provenance, nativeFit: row.fit };
+    }
     return {
       status: 'unavailable',
       intent,
@@ -216,6 +253,51 @@ export async function evaluateExistingTextUiCapability(
   }
 
   const isRotated = Math.abs(input.span.rotationDegrees ?? 0) > 0.5;
+
+  if (!sourceFragment && !sourceFragments && prepared.page && clearance.fontMetadata
+    && (nativeReplacementFont(input.styleOverride) || (!input.styleOverride && clearance.nativeFit?.status === 'overflows'))) {
+    const direct = planExistingTextNativeFontEdit(prepared.page.content, input.span, provenance, intent,
+      clearance.fontMetadata, document.getPage(input.span.pageIndex), lib);
+    if (direct) return {
+      status: 'native', intent: { ...intent, nativeFontEdit: true }, provenance,
+      nativeFit: direct.fit, fontMetadata: clearance.fontMetadata,
+    };
+  }
+
+  if (
+    !input.styleOverride &&
+    (!isRotated || (clearance.fontMetadata?.subtype === 'TrueType' &&
+      isRotatedNativePrefixIntent(input.span, intent))) &&
+    clearance.nativeFit
+    && clearance.nativeFit.status
+      === 'fits'
+  ) {
+    return {
+      status: 'native',
+      intent,
+      provenance,
+      nativeFit:
+        clearance.nativeFit,
+      fontMetadata: clearance.fontMetadata,
+    };
+  }
+
+  // A failed clearance assessment is not an editing prohibition.
+  if (!sourceFragment && !sourceFragments && prepared.page && clearance.fontMetadata &&
+      input.span.editability === 'native-replacement-candidate') {
+    const rewrite = await planExistingTextObjectRewrite(prepared.page.content, input.span, provenance, intent,
+      clearance.fontMetadata, document.getPage(input.span.pageIndex), lib);
+    if (rewrite) return {
+      status: 'native', intent: { ...intent, nativeFontEdit: true }, provenance,
+      nativeFit: rewrite.fit, fontMetadata: clearance.fontMetadata,
+    };
+  }
+
+  if (prepared.page && input.span.editability === 'native-replacement-candidate') {
+    const row = await planExistingTextRowRewrite(prepared.page.content, input.span, intent, document.getPage(input.span.pageIndex), lib);
+    if (row) return { status: 'native', intent: { ...intent, sourceFragment: undefined, sourceFragments: undefined, rowRewrite: row.first.range },
+      provenance: row.first.show.provenance, nativeFit: row.fit };
+  }
 
   if (
     clearance.status
@@ -247,24 +329,6 @@ export async function evaluateExistingTextUiCapability(
         ? 'ROTATED_TEXT'
         : 'VISUAL_OVERFLOW',
       substituteFontName,
-    };
-  }
-
-  if (
-    !input.styleOverride &&
-    (!isRotated || (clearance.fontMetadata?.subtype === 'TrueType' &&
-      isRotatedNativePrefixIntent(input.span, intent))) &&
-    clearance.nativeFit
-    && clearance.nativeFit.status
-      === 'fits'
-  ) {
-    return {
-      status: 'native',
-      intent,
-      provenance,
-      nativeFit:
-        clearance.nativeFit,
-      fontMetadata: clearance.fontMetadata,
     };
   }
 

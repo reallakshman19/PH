@@ -4,10 +4,15 @@ import { Button } from '@/components/ui/Button';
 import { useSessionStore } from '@/core/session/store';
 import { useToastStore } from '@/core/toast/store';
 import { commandBus } from '@/core/commands/bus';
-import { materializePdfCommand } from '@/core/commands/types';
-import { scanDocumentForFindReplaceMatches } from '@/core/existing-text/batchFindReplace';
-import type { FindReplaceMatch } from '@/core/existing-text/batchFindReplaceTypes';
+import { materializePdfCommand, type BatchReplaceExistingTextCommandItem } from '@/core/commands/types';
+import { groupSelectedFindReplaceMatches, resolveRetainedFindReplaceSpan, scanDocumentForFindReplaceMatches } from '@/core/existing-text/batchFindReplace';
+import type { BatchTextReplaceFailure, FindReplaceMatch } from '@/core/existing-text/batchFindReplaceTypes';
+import { assertDocumentMutationOwner, captureDocumentMutationOwner, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
+import { saveExistingTextCorrection } from '@/core/existing-text/commitExistingTextDraft';
+import type { ExistingTextSpan } from '@/core/existing-text/types';
 import { Search, Replace, Loader2 } from 'lucide-react';
+
+type UnresolvedDraft = BatchTextReplaceFailure & { span?: ExistingTextSpan; owner: DocumentMutationOwner };
 
 interface Props {
   isOpen: boolean;
@@ -22,6 +27,9 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
   const [useRegex, setUseRegex] = useState(false);
 
   const [matches, setMatches] = useState<FindReplaceMatch[]>([]);
+  const [scannedSearchKey, setScannedSearchKey] = useState<string | null>(null);
+  const [unresolved, setUnresolved] = useState<UnresolvedDraft[]>([]);
+  const [savingCorrection, setSavingCorrection] = useState(false);
   const [searching, setSearching] = useState(false);
   const [replacing, setReplacing] = useState(false);
 
@@ -29,6 +37,20 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
   const documentKey = useSessionStore((state) => state.documentKey);
   const pageGraph = useSessionStore((state) => state.pageGraph);
   const addToast = useToastStore((state) => state.addToast);
+  const searchKey = JSON.stringify([documentKey, query, replacement, caseSensitive, matchWholeWord, useRegex]);
+  const matchesCurrentDraft = scannedSearchKey === searchKey;
+  const currentUnresolved = unresolved.filter(item => isDocumentSessionOwnerCurrent(item.owner));
+
+  const runReplacement = (owner: DocumentMutationOwner, items: BatchReplaceExistingTextCommandItem[]) => {
+    assertDocumentMutationOwner(owner);
+    const { workingBytes, documentKey } = owner.session;
+    if (!workingBytes || !documentKey) throw new Error('No active PDF document.');
+    return commandBus.execute({
+      workingBytes,
+      command: materializePdfCommand({ type: 'BATCH_REPLACE_EXISTING_TEXT',
+        payload: { schemaVersion: 1, items } }, 'toolbar', documentKey),
+    });
+  };
 
   const handleSearch = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -47,10 +69,11 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
           matchWholeWord,
           useRegex,
         },
-        true, // evaluate capabilities
+        false, // inspect only selected objects at write time
       );
 
       setMatches(result.allMatches);
+      setScannedSearchKey(searchKey);
       if (result.allMatches.length === 0) {
         addToast({
           type: 'info',
@@ -82,30 +105,35 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
 
   const handleReplaceAll = async () => {
     const selectedMatches = matches.filter((m) => m.selected);
-    if (selectedMatches.length === 0 || !workingBytes || !documentKey) return;
+    if (selectedMatches.length === 0 || !workingBytes || !documentKey || !matchesCurrentDraft) return;
 
     setReplacing(true);
     try {
-      const result = await commandBus.execute({
-        workingBytes,
-        command: materializePdfCommand(
-          {
-            type: 'BATCH_REPLACE_EXISTING_TEXT',
-            payload: {
-              schemaVersion: 1,
-              items: selectedMatches.map((m) => ({
-                pageIndex: m.pageIndex,
-                pageId: m.pageId,
-                span: m.span,
-                replacementText: m.replacementSpanText,
-                capability: m.capability,
-              })),
-            },
-          },
-          'toolbar',
-          documentKey,
-        ),
-      });
+      const owner = captureDocumentMutationOwner();
+      const picked = groupSelectedFindReplaceMatches(selectedMatches).filter(item => item.span.text !== item.replacementText);
+      if (!picked.length) {
+        addToast({ type: 'info', title: 'No replacement needed', message: 'The selected matches already contain this text.' });
+        return;
+      }
+      const result = await runReplacement(owner, picked);
+      if (!isDocumentSessionOwnerCurrent(owner)) return;
+      const pickedIds = new Set(picked.map(item => item.span.id));
+      const failures = new Set(result.batchTextFailures?.map(failure => failure.spanId));
+      const rewrittenOccurrences = picked.reduce((count, item) =>
+        count + (failures.has(item.span.id) ? 0 : item.occurrenceCount), 0);
+
+      if (result.batchTextFailures?.length) {
+        setUnresolved(current => [
+          ...current.filter(item => isDocumentSessionOwnerCurrent(item.owner) && !pickedIds.has(item.spanId)),
+          ...result.batchTextFailures!.map(failure => ({
+            ...failure, owner, span: picked.find(item => item.span.id === failure.spanId)?.span,
+          })),
+        ]);
+        if (result.mutated) setMatches([]); // prior matches refer to the old revision
+        addToast({ type: 'info', title: 'Some replacements need attention',
+          message: `${result.success ? rewrittenOccurrences : 0} selected matches changed. ${result.message}` });
+        return;
+      }
 
       if (!result.success) {
         addToast({
@@ -119,10 +147,11 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
       addToast({
         type: 'success',
         title: 'Batch replacement complete',
-        message: result.message,
+        message: `${rewrittenOccurrences} selected matches changed. ${result.message}`,
       });
 
-      onClose();
+      setUnresolved(current => current.filter(item => !pickedIds.has(item.spanId)));
+      if (!currentUnresolved.some(item => !pickedIds.has(item.spanId))) onClose();
     } catch (error) {
       addToast({
         type: 'error',
@@ -131,6 +160,39 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
       });
     } finally {
       setReplacing(false);
+    }
+  };
+
+  const recoverDraft = async (draft: UnresolvedDraft, strategy: 'retry' | 'correction') => {
+    if (savingCorrection || !draft.span || (strategy === 'correction' && !draft.replacementText.trim())) return;
+    setSavingCorrection(true);
+    try {
+      const owner = captureDocumentMutationOwner();
+      const page = owner.session.pageGraph?.pages.find(candidate => candidate.pageId === draft.span!.pageId);
+      const { workingBytes, documentKey } = owner.session;
+      if (!page || !workingBytes || !documentKey || !isDocumentSessionOwnerCurrent(draft.owner)) {
+        throw new Error('The original page is no longer open. This draft was not applied.');
+      }
+      const span = await resolveRetainedFindReplaceSpan(workingBytes, documentKey, page, draft.span);
+      assertDocumentMutationOwner(owner);
+      if (strategy === 'retry') {
+        const result = await runReplacement(owner, [{
+          pageId: page.pageId, pageIndex: page.currentIndex, span, replacementText: draft.replacementText,
+        }]);
+        if (!result.success || result.batchTextFailures?.length) {
+          throw new Error(result.batchTextFailures?.[0]?.reason ?? result.error?.message ?? result.message);
+        }
+        setMatches([]);
+        addToast({ type: 'success', title: 'Replacement applied', message: result.message });
+      } else {
+        const result = await saveExistingTextCorrection(owner, span, draft.replacementText, undefined, draft.reason);
+        addToast({ type: 'info', title: 'Editable correction saved', message: result.message });
+      }
+      setUnresolved(current => current.filter(item => item !== draft));
+    } catch (error) {
+      addToast({ type: 'error', title: 'Replacement draft retained', message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setSavingCorrection(false);
     }
   };
 
@@ -269,19 +331,7 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
                     <span className="rounded bg-slate-200 px-1 py-0.2 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                       Page {m.pageIndex + 1}
                     </span>
-                    {m.capability?.status === 'native' ? (
-                      <span className="rounded bg-emerald-100 px-1 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                        Native in-place
-                      </span>
-                    ) : m.capability?.status === 'fallback-proved' ? (
-                      <span className="rounded bg-amber-100 px-1 text-[10px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-                        Proved clearance
-                      </span>
-                    ) : (
-                      <span className="rounded bg-blue-100 px-1 text-[10px] font-medium text-blue-800 dark:bg-blue-950 dark:text-blue-300">
-                        Reconstructed
-                      </span>
-                    )}
+
                   </div>
                   <div className="font-mono text-slate-800 dark:text-slate-200 truncate">
                     {m.originalSpanText.slice(0, m.matchStartIndex)}
@@ -299,6 +349,27 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
           </div>
         )}
 
+        {currentUnresolved.length > 0 && (
+          <div data-testid="unresolved-text-replacements" className="max-h-48 space-y-2 overflow-y-auto text-xs">
+            <p>Unapplied replacements. The original text was kept.</p>
+            {currentUnresolved.map(item => (
+              <div key={item.spanId}>
+                <p>Page {item.pageIndex + 1}: {item.reason}</p>
+                <p>Original: {item.sourceText}</p>
+                <p>Draft: {item.replacementText || '(delete text)'}</p>
+                {item.span && <div className="flex flex-wrap gap-1">
+                  <Button size="sm" variant="ghost" disabled={savingCorrection || replacing}
+                    onClick={() => void recoverDraft(item, 'retry')}>Retry replacement</Button>
+                  {item.replacementText.trim() && <Button size="sm" variant="ghost" disabled={savingCorrection || replacing}
+                    onClick={() => void recoverDraft(item, 'correction')}>Keep as editable correction</Button>}
+                </div>}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {matches.length > 0 && !matchesCurrentDraft && <p className="text-xs">Run Find All again to refresh these matches.</p>}
+
         {/* Footer Actions */}
         <div className="mt-4 flex justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
           <Button variant="ghost" type="button" onClick={onClose} disabled={replacing}>
@@ -308,7 +379,7 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
             data-testid="replace-all-button"
             variant="primary"
             onClick={() => void handleReplaceAll()}
-            disabled={replacing || selectedCount === 0}
+            disabled={replacing || savingCorrection || searching || !matchesCurrentDraft || selectedCount === 0}
           >
             {replacing ? (
               <span className="flex items-center gap-1.5">

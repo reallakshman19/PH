@@ -36,7 +36,7 @@ async function prepareRealF03Region(page: Page, bytes: Buffer) {
   await chooser.setFiles({ name: 'F03-scan-only.pdf', mimeType: 'application/pdf', buffer: bytes });
   await expect(page.locator('[data-page="1"] canvas')).toBeVisible({ timeout: 20_000 });
   await page.getByRole('button', { name: 'OCR', exact: true }).click();
-  await page.getByTestId('ocr-run-advanced-settings').locator('summary').click();
+  await page.getByTestId('ocr-run-advanced-settings').getByText('Advanced OCR settings', { exact: true }).click();
   await page.getByTestId('ocr-engine-select').selectOption('tesseract-js');
   await page.getByRole('tab', { name: 'Annotate' }).click();
   await page.getByRole('button', { name: 'More', exact: true }).click();
