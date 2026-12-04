@@ -35,6 +35,8 @@ import {
   downloadWriterBytes,
   safeDownloadBaseName,
 } from '@/core/writer-v2/export/downloadWriterFile';
+import { activeCadSheet } from '@/core/engineering-canvas/standaloneDocument';
+import { downloadStandaloneCad } from '@/core/engineering-canvas/standalonePersistence';
 import { HelpModal } from './HelpModal';
 import type { ActiveMode, ActiveTool } from '@/core/editor/types';
 
@@ -81,6 +83,10 @@ export const GlobalCommandBridge: React.FC = () => {
     };
 
     const onSave = async () => {
+      if(activeCadSheet()){
+        try{downloadStandaloneCad();}catch(e){addToast({type:'error',title:'CAD save failed',message:e instanceof Error?e.message:String(e)});}
+        return;
+      }
       const writer = useWriterV2Store.getState();
       if (writer.documentMeta?.mode === 'blankDocument') {
         void (async () => {
