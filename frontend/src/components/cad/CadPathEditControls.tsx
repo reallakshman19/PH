@@ -134,6 +134,22 @@ function ConstructionControls({editor,onEditAction}:{editor:Editor;onEditAction:
   </div>;
 }
 
+function ContentEditForm({editor,onEditAction}:{editor:Editor;onEditAction:()=>void}){
+  const content=editor.current?.native?.content;
+  const [cellId,setCellId]=useState('');
+  const [draft,setDraft]=useState<string|null>(null);
+  if(!content||content.kind==='image')return null;
+  const cell=content.kind==='table'?(content.cells.find(c=>c.id===cellId)??content.cells[0]):undefined;
+  const value=draft??(content.kind==='text'?content.text:cell?.text??'');
+  return <form className="flex flex-wrap items-center gap-1.5" onSubmit={e=>{e.preventDefault();onEditAction();editor.editContentText(value,cell?.id);setDraft(null);}}>
+    {content.kind==='table'&&<label>Cell <select value={cell?.id??''} onChange={e=>{setCellId(e.currentTarget.value);setDraft(null);}}>
+      {content.cells.map((c,i)=><option key={c.id} value={c.id}>{i+1} · {c.text.slice(0,24)}</option>)}
+    </select></label>}
+    <label>{content.kind==='table'?'Cell text':'Text'} <textarea className="rounded border px-1" value={value} onChange={e=>setDraft(e.currentTarget.value)}/></label>
+    <button className={button} type="submit">Apply content</button>
+    <span>Editable reconstruction; original PDF is unchanged.</span>
+  </form>;
+}
 export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,axis,onAxisChange,nudgeStep,onNudgeStepChange,snapMove,onSnapMoveChange}:{
   editor:Editor;onEditAction:()=>void;moveArmed:boolean;onToggleMove:()=>void;
   axis:CadMoveAxis;onAxisChange:(axis:CadMoveAxis)=>void;
@@ -167,7 +183,8 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
       {!multiple&&<OffsetForm key={JSON.stringify([selected,current?.x,current?.y])} editor={editor} onEditAction={onEditAction} />}
       <TransformForm key={selected} editor={editor} onEditAction={onEditAction} />
       <ConstructionControls key={selectedIds.size} editor={editor} onEditAction={onEditAction}/>
-      {!multiple&&current?.native&&<ControlPointForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
+      {!multiple&&current?.native&&!current.native.content&&<ControlPointForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
+      {!multiple&&current?.native?.content&&<ContentEditForm key={selected} editor={editor} onEditAction={onEditAction}/>}
       {!multiple&&current?.native&&<PathOperationsForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
       <div className="flex flex-wrap items-center gap-2">
         <label>Move axis <select aria-label="CAD move axis" className="rounded border" value={axis} onChange={event=>{
