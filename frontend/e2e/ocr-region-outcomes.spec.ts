@@ -19,7 +19,7 @@ async function openOcrSource(page: Page, scanned: boolean) {
   });
   await expect(page.locator('[data-page="1"] canvas')).toBeVisible();
   await page.getByRole('button', { name: 'OCR', exact: true }).click();
-  await page.getByTestId('ocr-run-advanced-settings').locator('summary').click();
+  await page.getByTestId('ocr-run-advanced-settings').getByText('Advanced OCR settings', { exact: true }).click();
   await page.getByTestId('ocr-engine-select').selectOption('tesseract-js');
 }
 
