@@ -2,7 +2,10 @@ import { create } from 'zustand';
 import type { SourceScene } from '@/core/cad-geometry/sourceScene';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 
+import type { CadSheet } from '@/core/engineering-canvas/standaloneDocument';
+
 export interface SourceScenePreview {
+  standalone?: CadSheet;
   id: string;
   scene: SourceScene;
   reference: ImageData;
