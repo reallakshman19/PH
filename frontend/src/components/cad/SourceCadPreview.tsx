@@ -22,6 +22,10 @@ import { useSchematicDraft } from './useSchematicDraft';
 import { SchematicDraftControls } from './SchematicDraftControls';
 import { drawSchematicOverlay } from './schematicOverlay';
 
+import { useEngineeringData, saveSourceRegionCalibration } from '@/core/engineering-workspace/store';
+import { isScaledPlanRegion, sameSourceRegionBasis } from '@/core/engineering-workspace/sourceRegions';
+import { measureCadEntity } from '@/core/engineering-canvas/cadMeasurement';
+import { computeRealWorldDistance, formatAreaLabel, type ScaleCalibration } from '@/core/annotations/calibration';
 import { usePlanCalibration } from './usePlanCalibration';
 import { PlanCalibrationControls } from './PlanCalibrationControls';
 import { drawPlanCalibration } from './planCalibrationOverlay';
@@ -159,7 +163,25 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const ocrPage=corrected?.documentFingerprint===preview.owner.session.documentKey?corrected?.pages.find(p=>p.pageIndex===scene.pageNumber-1&&p.geometryProvenance==='pdf-user-space-v2'&&(!p.pageId||p.pageId===preview.owner.session.pageGraph?.pages[scene.pageNumber-1]?.pageId)):undefined;
   const importable=useMemo(()=>ocrPage&&preview.viewportTransform&&corrected?contentFromOcrPage(ocrPage,corrected.documentFingerprint,preview.viewportTransform,region):preview.nativeContent??[],[ocrPage,corrected,preview,region]);
   const schematic = useSchematicDraft(preview);
-  const plan = usePlanCalibration(region);
+  const engineering=useEngineeringData();
+  const savedRegion=engineering.regions?.find(r=>r.id===preview.sourceRegion?.id);
+  const regionCurrent=Boolean(savedRegion&&preview.sourceRegion&&sameSourceRegionBasis(savedRegion,preview.sourceRegion));
+  const scaledRegion=regionCurrent&&savedRegion&&isScaledPlanRegion(savedRegion)?savedRegion:undefined;
+  const allowPlan=!preview.sourceRegion||Boolean(scaledRegion);
+  const plan = usePlanCalibration(region,scaledRegion?{witnesses:scaledRegion.calibration}:undefined);
+  const [measuring,setMeasuring]=useState(false);
+  const [measurePoints,setMeasurePoints]=useState<Point2D[]>([]);
+  const [saveScaleError,setSaveScaleError]=useState('');
+  const calibration:ScaleCalibration|undefined=standalone?.calibration??(allowPlan&&plan.fit?{scaleRatio:plan.fit.scaleDenominator,unit:'mm',precision:1}:undefined);
+  const measureScope=standalone?region:allowPlan?plan.box:null;
+  const spanValue=calibration&&measureScope&&measurePoints.length===2&&measurePoints.every(p=>insidePlan(p,measureScope))
+    ?computeRealWorldDistance(measurePoints[0],measurePoints[1],calibration):undefined;
+  const savedCalibration=Boolean(scaledRegion?.calibration&&plan.a&&plan.b&&JSON.stringify(scaledRegion.calibration)===JSON.stringify([plan.a,plan.b]));
+  function saveCalibration(){
+    if(!scaledRegion||!plan.fit||!plan.a||!plan.b||plan.target)return;
+    try{saveSourceRegionCalibration(preview.owner,scaledRegion,[plan.a,plan.b]);setSaveScaleError('');}
+    catch(e){setSaveScaleError(e instanceof Error?e.message:'Unable to save calibration.');}
+  }
   const {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst} = plan;
   const centerline = useStraightCenterline(scene.paths,plan.fit,planBox);
   const centerlineAttempt = centerline.attempt;
@@ -193,6 +215,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     localPaths.find(path=>path.id===selected&&(!layer||path.layerName===layer))) : undefined;
   const selectedEntity = selectedPath ? (nativeScene.get(selectedPath.id,latestById) ??
     localScene.get(selectedPath.id,latestById)) : undefined;
+  const entityMeasurement=calibration&&measureScope&&selectedEntity&&editor.selectedIds.size===1?measureCadEntity(selectedEntity,measureScope,calibration):undefined;
   const selectedBounds = selectedEntity
     ? selectionBounds(selectedEntity.bounds,region,{x:0,y:0},selectedEntity.renderShape.strokeWidth)
     : null;
@@ -236,6 +259,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     if(active?.node.hasPointerCapture(active.pointerId))active.node.releasePointerCapture(active.pointerId);
   }
   function exitMove(){
+    setMeasuring(false);setMeasurePoints([]);
     cancelPointDrag();setPointMode(false);
     drag.cancel();setMoveMode(false);setDrawKind(null);setDraftPoints([]);
   }
@@ -412,6 +436,12 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       }
       ctx.restore();
     }
+    if(editing&&measurePoints.length){
+      ctx.save();ctx.strokeStyle='#047857';ctx.fillStyle='#047857';ctx.lineWidth=1.5/scale;
+      for(const p of measurePoints){ctx.beginPath();ctx.arc(p.x,p.y,3/scale,0,Math.PI*2);ctx.fill();}
+      if(measurePoints.length===2){ctx.beginPath();ctx.moveTo(measurePoints[0].x,measurePoints[0].y);ctx.lineTo(measurePoints[1].x,measurePoints[1].y);ctx.stroke();}
+      ctx.restore();
+    }
     if(editing&&draftPoints.length){
       ctx.save();ctx.strokeStyle='#0284c7';ctx.fillStyle='#0284c7';ctx.lineWidth=1.5/scale;
       ctx.beginPath();ctx.moveTo(draftPoints[0].x,draftPoints[0].y);
@@ -427,7 +457,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
       onKeyDown={event=>{
         if(event.key!=='Escape')return;
-        if(drawKind||moveMode||pointMode)exitMove();
+        if(drawKind||moveMode||pointMode||measuring||measurePoints.length)exitMove();
         else if(viewport.cancelGesture()) { /* stay in this view */ }
         else if(display==='schematic'&&schematic.tool!=='idle')schematic.cancel();
         else if(display==='plan'&&elbow.picking)elbow.clear();
@@ -445,7 +475,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
         {!!preview.withheldEdits && <div role="status">{preview.withheldEdits} saved CAD edits did not match a source path and were not applied.</div>}
         {editor.error && <div role="alert">{editor.error}</div>}
         <div className="flex flex-wrap items-center gap-2">
-          {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).filter(([key])=>standalone?key==='paths':!readOnly || (key!=='schematic' && key!=='plan')).map(([key,label]) =>
+          {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).filter(([key])=>standalone?key==='paths':(key!=='plan'||allowPlan)&&(!readOnly || (key!=='schematic' && key!=='plan'))).map(([key,label]) =>
             <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { exitMove(); setDisplay(key); if (key==='source' || key==='schematic' || key==='plan') clearSelection(); if (key!=='schematic') schematic.cancel(); if (key!=='plan') plan.cancel(); }}>{label}</button>)}
           {display !== 'schematic' && display !== 'plan' && !!scene.layers.length && <select aria-label="CAD preview layer" value={layer} onChange={e => { exitMove(); setLayer(e.target.value); clearSelection(); setDisplay('overlay'); }}>
             <option value="">All layers</option>{scene.layers.map(name => <option key={name}>{name}</option>)}
@@ -484,10 +514,19 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           {!standalone&&<><button type="button" className="rounded border px-1.5 py-1" disabled={!importable.length} onClick={()=>{exitMove();void editor.importContent(importable);}}>Import existing text / tables ({importable.length})</button>{preview.fullPageReference&&<button type="button" className="rounded border px-1.5 py-1" onClick={()=>{exitMove();importReferenceCrop();}}>Import reference crop as image</button>}</>}
           {standalone&&<><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid} onChange={e=>updateGrid(e.currentTarget.checked,gridSnap)}/>5 mm grid</label><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid&&gridSnap} disabled={!showGrid} onChange={e=>updateGrid(showGrid,e.currentTarget.checked)}/>Grid snap</label></>}
           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={objectSnap} onChange={e=>setObjectSnap(e.currentTarget.checked)}/>Object snap</label>
+          {calibration&&measureScope&&<button type="button" className="rounded border px-1.5 py-1" aria-pressed={measuring} onClick={()=>{exitMove();setHand(false);setMeasuring(true);}}>Measure distance</button>}
+          {measuring&&<span role="status">Pick two points in the calibrated area ({measurePoints.length}/2).</span>}
+          {spanValue!==undefined&&calibration&&<span data-testid="cad-measured-distance">{spanValue.toFixed(calibration.precision)} {calibration.unit}</span>}
           {drawKind&&<span role="status">{drawKind==='polyline'?`${draftPoints.length} points · click to add`:drawKind==='arc'?['Pick arc center','Pick arc start / radius','Pick end direction'][draftPoints.length]:draftPoints.length?'Pick second point':'Pick first point (center for circle/ellipse)'}</span>}
           {drawKind==='polyline'&&<button type="button" className="rounded border px-1.5 py-1" disabled={draftPoints.length<2}
             onClick={()=>finishDraft('polyline',draftPoints)}>Finish polyline</button>}
           {drawKind&&<button type="button" className="rounded border px-1.5 py-1" onClick={exitMove}>Cancel drawing</button>}
+        </div>}
+        {editing&&calibration&&measureScope&&<div data-testid="cad-measurement" className="flex flex-wrap gap-2">
+          <span>{standalone?'Declared sheet scale':savedCalibration?'Saved region calibration':'Session calibration'} 1:{calibration.scaleRatio.toFixed(2)}</span>
+          {entityMeasurement?.length!==undefined&&<span>Path length: {entityMeasurement.length.toFixed(calibration.precision)} {calibration.unit}</span>}
+          {entityMeasurement?.area!==undefined&&<span>{entityMeasurement.kind==='straight-path'?'Polygon shoelace area':'Area'}: {formatAreaLabel(entityMeasurement.area,calibration.unit,calibration.precision)}</span>}
+          {selectedEntity&&!entityMeasurement&&<span>Selected geometry has no supported complete measurement in this area.</span>}
         </div>}
         {!readOnly&&editing&&<CadPathEditControls editor={editor}
           moveArmed={moveArmed} onToggleMove={()=>{if(moveArmed)exitMove();else{exitMove();setHand(false);setMoveMode(true);}}}
@@ -495,7 +534,8 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           snapMove={snapMove} onSnapMoveChange={setSnapMove} onEditAction={exitMove} />}
         {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
         {display === 'plan' && <>
-          <PlanCalibrationControls plan={{...plan,start:next=>{centerline.cancel();elbow.clear();plan.start(next);}}} />
+          <PlanCalibrationControls plan={{...plan,start:next=>{centerline.cancel();elbow.clear();plan.start(next);}}} onSave={scaledRegion?saveCalibration:undefined} saved={savedCalibration}/>
+          {saveScaleError&&<div role="alert">{saveScaleError}</div>}
           <StraightCenterlineControls centerline={centerline} enabled={Boolean(plan.fit&&planBox)} onBegin={()=>{plan.cancel();elbow.clear();centerline.begin();}} />
           <ElbowReviewControls review={elbow} enabled={Boolean(plan.fit&&planBox)} onBegin={()=>{plan.cancel();if(centerline.picking)centerline.cancel();elbow.begin();}} />
         </>}
@@ -522,6 +562,13 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
               if (display === 'schematic') { schematic.click({ x, y }); return; }
               if (display === 'plan') { if (elbow.picking) elbow.click({x,y},scale); else if (centerline.picking) centerline.click({x,y},scale); else plan.click({x,y}); return; }
+              if(!readOnly&&measuring&&editing&&calibration&&measureScope){
+                const p=drawingPoint({x,y});
+                if(!insidePlan(p,measureScope)){editor.report(new Error('Pick inside the calibrated area.'));return;}
+                const next=[...measurePoints,p];setMeasurePoints(next);
+                if(next.length===2)setMeasuring(false);
+                return;
+              }
               if(!readOnly&&drawKind&&editing&&insidePlan({x,y},region)){
                 const points=[...draftPoints,drawingPoint({x,y})];
                 if(drawKind!=='polyline'&&points.length===(drawKind==='arc'?3:2))finishDraft(drawKind,points);
@@ -530,7 +577,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
               }
               void editor.selectPath(hitPath(x,y)?.shape??null,e.shiftKey||e.ctrlKey||e.metaKey);
             }} />
-          {(handles.length>0||draftPoints.length>0||pointGhost)&&<canvas ref={interactionCanvas} aria-hidden="true" className="pointer-events-none absolute" style={{left:offset.x,top:offset.y,width:bounds.width,height:bounds.height}}/>}
+          {(handles.length>0||draftPoints.length>0||pointGhost||measurePoints.length>0)&&<canvas ref={interactionCanvas} aria-hidden="true" className="pointer-events-none absolute" style={{left:offset.x,top:offset.y,width:bounds.width,height:bounds.height}}/>}
           {ghost&&<canvas ref={ghostCanvas} data-testid="cad-move-ghost" aria-hidden="true"
             className="pointer-events-none absolute" style={{left:offset.x,top:offset.y,width:bounds.width,height:bounds.height}} />}
         </div>
