@@ -1,4 +1,4 @@
-import { evaluate, type VectorCurve } from './vectorChart';
+import { controlPoints, evaluate, type VectorCurve } from './vectorChart';
 import type { Point } from './manualChart';
 import type { Label } from './autoCalibration';
 import type { Pixels, Plot, RGB } from './rasterChart';
@@ -8,9 +8,9 @@ function color(s:string):RGB|null{const m=/^#([0-9a-f]{6})$/i.exec(s);if(!m)retu
 const colorDistance=(a:RGB,b:RGB)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
 function points(c:VectorCurve,limit=3000):Point[]{
  const stride=Math.max(1,Math.ceil(c.segments.length/limit));
- return c.segments.flatMap((s,i)=>i%stride?[]:Array.from({length:s.kind==='cubic'?13:3},(_,j)=>evaluate(s,j/(s.kind==='cubic'?12:2)))).filter(p=>p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1);
+ return c.segments.flatMap((s,i)=>{if(i%stride)return [];const cp=controlPoints(s);const length=cp.slice(1).reduce((sum,p,j)=>sum+Math.hypot(p.x-cp[j].x,p.y-cp[j].y),0);const count=Math.min(512,Math.max(2,Math.ceil(length/.004)));return Array.from({length:count+1},(_,j)=>evaluate(s,j/count));}).filter(p=>p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1);
 }
-/** Identify raster replicas of native geometry using color and bidirectional
+/** Identify raster replicas of native geometry using color and raster-to-vector
  * spatial coverage. Retain both representations; only mark likely duplicates. */
 export function fuseCandidates(vectors:VectorCurve[],rasters:VectorCurve[]):VectorCurve[]{
  const cell=.008;
@@ -22,8 +22,7 @@ export function fuseCandidates(vectors:VectorCurve[],rasters:VectorCurve[]):Vect
   let best:{id:string;score:number}|undefined;
   for(const g of grids){
    if(!g.rgb||colorDistance(rgb,g.rgb)>90||g.samples.length<3)continue;
-   // Native straight segments may be long: use original curve segments
-   // via bounded point-to-segment distance in the local sampling grid.
+   // Compare against densely sampled original vector geometry.
    const matches=rp.filter(p=>{const [x,y]=index(p);for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)if(g.grid.get([x+dx,y+dy].join(','))?.some(q=>Math.hypot(p.x-q.x,p.y-q.y)<cell))return true;return false;}).length/rp.length;
    if(matches>.85&&(!best||matches>best.score))best={id:g.v.id,score:matches};
   }

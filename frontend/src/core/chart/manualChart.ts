@@ -49,7 +49,7 @@ function csvText(value: string): string {
   return '"' + safe.replace(/"/g,'""') + '"';
 }
 export function chartCsv(draft: ChartDraft): string {
-  return [[csvText('Series'),csvText(draft.x.label || 'X'),csvText(draft.y.label || 'Y')].join(','),
-    ...draft.samples.map(s => { const v=sampleValues(draft,s); return [csvText(s.series),formatValue(v.x),formatValue(v.y)].join(','); })
+  return [[csvText('Series'),csvText(draft.x.label || 'X'),csvText(draft.y.label || 'Y'),csvText('Method')].join(','),
+    ...draft.samples.map(s => { const v=sampleValues(draft,s); return [csvText(s.series),formatValue(v.x),formatValue(v.y),csvText(s.method??'manual')].join(','); })
   ].join('\r\n')+'\r\n';
 }
