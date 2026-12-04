@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { MAX_OFFSET_PT, type CadPathEdit, type CadProject } from '@/core/cad-geometry/cadProjectCodec';
+import { activeCadSheet } from '@/core/engineering-canvas/standaloneDocument';
 import { isPathTransform, samePathTransform } from '@/core/engineering-canvas/pathTransforms';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
@@ -33,6 +34,13 @@ export function restoreCadProjectEdits(project?: CadProject | null): void {
     zipCoverage: project ? { kind: 'opened', entries: edits } : null });
 }
 
+export function restoreStandaloneCadEdits(entries:readonly CadPathEdit[],opened:boolean):void {
+  if(!activeCadSheet())throw Error('No standalone drawing is active.');
+  const edits=[...entries];
+  useCadProjectEdits.setState({generation:getDocumentSessionGeneration(),source:null,edits,undo:[],redo:[],
+    zipCoverage:opened?{kind:'opened',entries:edits}:null});
+}
+
 export function editsForCadPreview(owner: DocumentMutationOwner): readonly CadPathEdit[] {
   const state = useCadProjectEdits.getState();
   return state.generation === owner.generation && state.source === activeBytes() && isDocumentMutationOwnerCurrent(owner)
@@ -51,7 +59,7 @@ export function sameCadPathEdit(a?: CadPathEdit, b?: CadPathEdit): boolean {
 function prepareCadTransaction(owner:DocumentMutationOwner,commands:CadEditTransaction):Partial<State> {
   if (!isDocumentMutationOwnerCurrent(owner)) throw new Error('The PDF changed. Open the CAD preview again.');
   const state=useCadProjectEdits.getState(), source=activeBytes();
-  if (!source) throw new Error('There is no PDF source for this edit.');
+  if (!source && !activeCadSheet()) throw new Error('There is no active drawing for this edit.');
   const sameSession=state.generation===owner.generation;
   if(sameSession&&state.source!==source&&state.edits.length)
     throw new Error('These CAD edits belong to an earlier PDF revision. They cannot be applied to the changed drawing.');
@@ -63,6 +71,7 @@ function prepareCadTransaction(owner:DocumentMutationOwner,commands:CadEditTrans
     seen.add(id);
     if(!sameCadPathEdit(current.get(id),before))
       throw new Error('This path edit changed. Select the path again before editing it.');
+    if(!source&&after&&(!after.native||after.pageNumber!==1))throw Error('Standalone drawings accept only authored native entities.');
     if(after&&(after.pathId!==id||!Number.isFinite(after.x)||!Number.isFinite(after.y)||
       Math.abs(after.x)>MAX_OFFSET_PT||Math.abs(after.y)>MAX_OFFSET_PT||
       (after.transform!==undefined&&!isPathTransform(after.transform))))
