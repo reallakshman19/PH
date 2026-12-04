@@ -108,9 +108,10 @@ function drawContent(ctx:CanvasRenderingContext2D,c:CadContent,dx:number,dy:numb
 
 const NativeExtrusionPanel=lazy(()=>import('./NativeExtrusionPanel'));
 
-export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
+export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,editBackend}:{
   preview:SourceScenePreview;
   readOnly?:boolean;
+  editBackend?:import('@/core/engineering-canvas/cadEditBackend').CadEditBackend;
   onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
 }) {
   const { scene, reference, standalone } = preview;
@@ -122,7 +123,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const gridStep=72/25.4*5;
   const viewport=useSourceCadViewport(preview);
   const {display,setDisplay,layer,setLayer,zoom,hand,setHand,bounds,offset,host,scale,visible,extent}=viewport;
-  const editor=useCadPathEditor(preview);
+  const editor=useCadPathEditor(preview,editBackend);
   const {selected,clearSelection}=editor;
   const corrected=useOcrStore(s=>s.correctedResult);
   const [imageRevision,setImageRevision]=useState(0);

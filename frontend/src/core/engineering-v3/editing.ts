@@ -7,6 +7,9 @@ import type {ComponentKind} from './components';
 import type {EngineeringOptions} from './engineering';
 import {buildEngineeringModel} from './engineering';
 import {pointAt,dist,dot,sub,reverse} from './geometry';
+import {applyUnifiedCad,type UnifiedCadData} from './unifiedCad';
+import type {CadEditTransaction} from '../cad-modeling/cadProjectEditsStore';
+import type {CadEditIntent} from '../engineering-canvas/cadEditBackend';
 import {constructRoutes,type RouteConstruction} from './routeConstruction';
 import {composePathTransform} from '../engineering-canvas/pathTransforms';
 import {reshapeEndpoints,rotationMatrix,splitCurve,transformCurve} from './editingGeometry';
@@ -18,9 +21,10 @@ export interface EditOverlay {
   lengths:Readonly<Record<string,number|undefined>>;
   componentKinds:Readonly<Record<string,ComponentKind>>;
 }
-export interface EditDocument {base:RegionResult;overlay:EditOverlay;options:EngineeringOptions;serial:number}
+export interface EditDocument extends UnifiedCadData {base:RegionResult;overlay:EditOverlay;options:EngineeringOptions;serial:number}
 export interface EditSession {present:EditDocument;past:readonly EditDocument[];future:readonly EditDocument[]}
 export type EngineeringCommand=
+  |{type:'native-transaction';commands:CadEditTransaction;intent?:CadEditIntent}
   |{type:'move-node';nodeId:string;point:Point2D}
   |{type:'transform';routeIds:readonly string[];delta?:Point2D;pivot?:Point2D;degrees?:number;factor?:number;mirror?:'x'|'y';connected?:boolean}
   |{type:'copy';routeIds:readonly string[];delta:Point2D}
@@ -56,6 +60,7 @@ export function editedModel(doc:EditDocument){
 const finitePoint=(p:Point2D)=>Number.isFinite(p.x)&&Number.isFinite(p.y);
 const knownLength=(doc:EditDocument,id:string)=>Object.hasOwn(doc.overlay.lengths,id)?doc.overlay.lengths[id]:doc.options.spatial?.routeLengthsMm?.[id];
 function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
+  if(command.type==='native-transaction')return applyUnifiedCad(doc,command.commands,command.intent);
   const current=editableRoutes(doc),byId=new Map(current.map(r=>[r.id,r]));
   const overlay={...doc.overlay,replacements:{...doc.overlay.replacements},removed:[...doc.overlay.removed],attributes:{...doc.overlay.attributes},lengths:{...doc.overlay.lengths},componentKinds:{...doc.overlay.componentKinds}};
   let base=doc.base,options=doc.options,serial=doc.serial;

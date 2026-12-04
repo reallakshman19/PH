@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import {parseNativePathData} from '../engineering-canvas/nativePaths';
 import type {EditDocument,EditSession} from './editing';
 import type {Route,RegionResult} from './contracts';
 export interface ProjectRegion {key:string;document:EditDocument}
@@ -41,6 +42,15 @@ function reviveDocument(x:unknown):EditDocument{
   if(!object(x)||!result(x.base)||!object(x.overlay)||!object(x.options)||!finite(x.serial))throw Error('Unreadable V3 region.');
   const o=x.overlay;
   if(!object(o.replacements)||!Object.values(o.replacements).every(route)||!strings(o.removed)||!object(o.attributes)||!object(o.lengths)||!object(o.componentKinds))throw Error('Unreadable V3 edits.');
+  if(x.cadEdits!==undefined){
+    if(!object(x.cadEdits))throw Error('Unreadable native CAD entities.');
+    for(const [id,e] of Object.entries(x.cadEdits)){
+      if(!object(e)||e.pathId!==id||!finite(e.pageNumber)||!finite(e.x)||!finite(e.y)||typeof e.hidden!=='boolean'||typeof e.pathSha256!=='string')throw Error('Unreadable native CAD entry.');
+      if(e.native!==undefined)e.native=parseNativePathData(e.native);
+    }
+  }
+  if(x.cadGroups!==undefined&&(!object(x.cadGroups)||!Object.values(x.cadGroups).every(strings)))throw Error('Unreadable CAD groups.');
+  if(x.hiddenRoutes!==undefined&&!strings(x.hiddenRoutes))throw Error('Unreadable hidden routes.');
   return x as unknown as EditDocument;
 }
 /** Read our own archive schema; malformed regions can be skipped while usable regions are recovered. */
