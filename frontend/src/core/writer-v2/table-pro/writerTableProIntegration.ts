@@ -51,7 +51,7 @@ export async function prepareWriterTableProPdf(element: TableProWriterElement, r
     // Resolve all destinations before painting; callers can supply continuation pages.
     const pages = flow.fragments.map(f => pageById(f.region.pageId));
     if (flow.remainingFromPt !== null || pages.some(p => !p)) return { drawn: false, remainingFromPt: flow.remainingFromPt, warnings: [...flow.warnings, 'Remaining table content can be placed on continuation pages; editable model retained.'] };
-    flow.fragments.forEach((f, i) => renderPdfFragment(f, registry, pdfLibSink(pages[i]!, lib)));
+    flow.fragments.forEach((f, i) => renderPdfFragment(f, registry, pdfLibSink<PDFFont>(pages[i]!, lib)));
     return { drawn: true, remainingFromPt: null, warnings: flow.warnings };
   } };
 }

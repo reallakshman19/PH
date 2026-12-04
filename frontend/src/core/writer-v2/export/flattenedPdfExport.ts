@@ -1,3 +1,4 @@
+import { buildWriterTableVisualModel } from '../table-pro/writerTableVisualStyles';
 import { allocateApprovedWriterTableFrames, allocateWriterTableFrames, getWriterTableFlowGroups } from './writerTableFlowAllocator';
 import { allocateApprovedWriterFlowFrames, allocateWriterFlowFrames, type FlowFrame, type FlowMeasuredBlock } from './writerFlowAllocator';
 import { flowDisplayMatrix, readPdfFlowPageBasis, sameFlowBasis, transformFlowRect, type PdfFlowPageBasis } from './pdfFlowPageBasis';
@@ -298,120 +299,19 @@ async function drawTableBox(
 ): Promise<void> {
   drawBoxBackground(context.page, element, rect);
 
-  const tableData = element.tableData;
-
-  if (!isValidWriterTableData(tableData)) {
-    return;
-  }
-
-  const hasHeaderRow = tableData.hasHeaderRow !== false;
-  const columns = tableData.columns;
-
-  const paddingFallback = element.style.padding ?? 4;
-  const headerHeight = hasHeaderRow ? Math.min(28, Math.max(18, rect.height * 0.18)) : 0;
-  const bodyHeight = Math.max(1, rect.height - headerHeight);
-
-  const columnWidths = normalizeWriterTableColumnWidths({
-    columns,
-    totalWidth: rect.width,
-    minColumnWidth: 8,
-  });
-
-  const bodyRowHeights = normalizeWriterTableRowHeights({
-    tableData,
-    totalHeight: bodyHeight,
-    minRowHeight: 10,
-  });
-
-  if (hasHeaderRow) {
-    let x = rect.x;
-    const y = rect.y + rect.height - headerHeight;
-
-    for (let columnIndex = 0; columnIndex < columns.length; columnIndex += 1) {
-      const column = columns[columnIndex];
-      const width = columnWidths[columnIndex] ?? rect.width / columns.length;
-
-      const style = resolveFlattenedHeaderCellStyle(
-        element,
-        tableData,
-        column,
-      );
-
-      await drawStyledTableCell(context, {
-        rect: {
-          x,
-          y,
-          width,
-          height: headerHeight,
-        },
-        text: column.label ?? column.id,
-        style,
-        fallbackPadding: paddingFallback,
-        fallbackFontSize: element.style.fontSize ?? 9,
-      });
-
-      x += width;
-    }
-  }
-
-  const rowBottomY = buildFlattenedTableRowBottomPositions({
-    bodyTopY: rect.y + bodyHeight,
-    rowHeights: bodyRowHeights,
-  });
-
-  const columnX = buildFlattenedTableColumnPositions({
-    startX: rect.x,
-    columnWidths,
-  });
-
-  for (let rowIndex = 0; rowIndex < tableData.rows.length; rowIndex += 1) {
-    const row = tableData.rows[rowIndex];
-
-    for (let columnIndex = 0; columnIndex < columns.length; columnIndex += 1) {
-      const column = columns[columnIndex];
-      const cell = row.cells[columnIndex];
-
-      if (cell?.mergedInto) {
-        continue;
-      }
-
-      const colSpan = clampFlattenedTableSpan(
-        cell?.colSpan,
-        columnIndex,
-        columns.length,
-      );
-
-      const rowSpan = clampFlattenedTableSpan(
-        cell?.rowSpan,
-        rowIndex,
-        tableData.rows.length,
-      );
-
-      const x = columnX[columnIndex] ?? rect.x;
-      const y = rowBottomY[rowIndex + rowSpan - 1] ?? rect.y;
-      const width = sumFlattenedTableSpan(columnWidths, columnIndex, colSpan);
-      const height = sumFlattenedTableSpan(bodyRowHeights, rowIndex, rowSpan);
-
-      const style = resolveFlattenedBodyCellStyle(
-        element,
-        tableData,
-        column,
-        cell,
-      );
-
-      await drawStyledTableCell(context, {
-        rect: {
-          x,
-          y,
-          width,
-          height,
-        },
-        text: cell?.text ?? '',
-        style,
-        fallbackPadding: paddingFallback,
-        fallbackFontSize: element.style.fontSize ?? 9,
-      });
-    }
+  const model = buildWriterTableVisualModel({ element, width: rect.width, height: rect.height });
+  if (!model) return;
+  for (const cell of [...model.headerCells, ...model.bodyCells]) {
+    await drawStyledTableCell(context, {
+      rect: {
+        x: rect.x + cell.x,
+        y: rect.y + rect.height - cell.y - cell.height,
+        width: cell.width, height: cell.height,
+      },
+      text: cell.text, style: cell.style,
+      fallbackPadding: element.style.padding ?? 4,
+      fallbackFontSize: element.style.fontSize ?? 9,
+    });
   }
 }
 
@@ -2110,30 +2010,6 @@ function normalizeWriterTableColumnWidths(input: {
   );
 }
 
-function normalizeWriterTableRowHeights(input: {
-  tableData: WriterTableData;
-  totalHeight: number;
-  minRowHeight: number;
-}): number[] {
-  const fallbackHeight = input.totalHeight / Math.max(1, input.tableData.rows.length);
-
-  const rawHeights = input.tableData.rows.map((row) =>
-    Math.max(input.minRowHeight, row.height ?? fallbackHeight),
-  );
-
-  const rawTotal = rawHeights.reduce((sum, height) => sum + height, 0);
-
-  if (rawTotal <= 0) {
-    return input.tableData.rows.map(() => fallbackHeight);
-  }
-
-  const scale = input.totalHeight / rawTotal;
-
-  return rawHeights.map((height) =>
-    Math.max(input.minRowHeight, height * scale),
-  );
-}
-
 function isValidWriterTableData(
   tableData: WriterTableData | undefined,
 ): tableData is WriterTableData {
@@ -2248,15 +2124,6 @@ function buildFlattenedTableRowBottomPositions(input: {
   }
 
   return positions;
-}
-
-function clampFlattenedTableSpan(
-  span: number | undefined,
-  startIndex: number,
-  count: number,
-): number {
-  const raw = span && span > 1 ? Math.trunc(span) : 1;
-  return Math.max(1, Math.min(raw, count - startIndex));
 }
 
 function sumFlattenedTableSpan(

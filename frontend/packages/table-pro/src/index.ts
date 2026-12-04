@@ -17,3 +17,5 @@ export * from './overlay-renderer.js';
 export * from './region-flow.js';
 export * from './pdf-vector.js';
 export * from './writer-host.js';
+
+export * from './fixed-frame.js';

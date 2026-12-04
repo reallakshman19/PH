@@ -1,3 +1,4 @@
+import { fitFrameTracks } from '../../../../packages/table-pro/src/fixed-frame.js';
 import type {
   WriterElementV2,
   WriterTableBorder,
@@ -62,25 +63,29 @@ export function buildWriterTableVisualModel(input: {
     return null;
   }
 
-  const minColumnWidth = input.minColumnWidth ?? 16;
-  const minRowHeight = input.minRowHeight ?? 16;
+  if (!Number.isFinite(input.width) || !Number.isFinite(input.height) || input.width <= 0 || input.height <= 0) return null;
+  // Model sizes are physical points. Scale the entire geometry for the viewport,
+  // not the authored weights. PDF export calls this with physical point sizes.
+  const scaleX = input.element.rect.width > 0 ? input.width / input.element.rect.width : 1;
+  const scaleY = input.element.rect.height > 0 ? input.height / input.element.rect.height : 1;
+  const minColumnWidth = input.minColumnWidth ?? 16 * scaleX;
+  const minRowHeight = input.minRowHeight ?? 16 * scaleY;
   const hasHeaderRow = tableData.hasHeaderRow !== false;
   const headerHeight = hasHeaderRow
-    ? Math.max(minRowHeight, input.defaultHeaderHeight ?? 24)
+    ? tableData.rows.length === 0 ? input.height : Math.min(
+        Math.max(0, input.height - Math.min(minRowHeight * tableData.rows.length, input.height / 2)),
+        Math.max(minRowHeight, input.defaultHeaderHeight ?? 24 * scaleY),
+      )
     : 0;
-
-  const columnWidths = normalizeColumnWidths({
-    columns: tableData.columns,
-    totalWidth: input.width,
-    minColumnWidth,
-  });
-
-  const bodyHeight = Math.max(minRowHeight, input.height - headerHeight);
-  const bodyRowHeights = normalizeRowHeights({
-    rows: tableData.rows,
-    totalHeight: bodyHeight,
-    minRowHeight,
-  });
+  const columnWidths = fitFrameTracks(
+    tableData.columns.map(column => column.width === undefined ? undefined : column.width * scaleX),
+    input.width, minColumnWidth,
+  );
+  const bodyHeight = Math.max(0, input.height - headerHeight);
+  const bodyRowHeights = fitFrameTracks(
+    tableData.rows.map(row => row.height === undefined ? undefined : row.height * scaleY),
+    bodyHeight, minRowHeight,
+  );
 
   const headerCells: WriterTableResolvedCell[] = [];
   const bodyCells: WriterTableResolvedCell[] = [];
@@ -119,8 +124,8 @@ export function buildWriterTableVisualModel(input: {
       const width = columnWidths[columnIndex] ?? minColumnWidth;
 
       if (!cell?.mergedInto) {
-        const colSpan = cell?.colSpan ?? 1;
-        const rowSpan = cell?.rowSpan ?? 1;
+        const colSpan = clampSpan(cell?.colSpan, columnIndex, tableData.columns.length);
+        const rowSpan = clampSpan(cell?.rowSpan, rowIndex, tableData.rows.length);
 
         const spannedWidth = sumSpan(columnWidths, columnIndex, colSpan);
         const spannedHeight = sumSpan(bodyRowHeights, rowIndex, rowSpan);
@@ -136,8 +141,8 @@ export function buildWriterTableVisualModel(input: {
           x,
           y,
           style: resolveBodyCellStyle(tableData, column, cell, input.element),
-          colSpan: cell?.colSpan,
-          rowSpan: cell?.rowSpan,
+          colSpan,
+          rowSpan,
         });
       }
 
@@ -161,23 +166,24 @@ export function buildWriterTableVisualModel(input: {
 
 export function writerTableCellStyleToCss(
   style: WriterTableResolvedCellStyle,
+  scale = 1,
 ): React.CSSProperties {
   return {
     fontFamily: style.fontFamily,
-    fontSize: style.fontSize,
+    fontSize: style.fontSize === undefined ? undefined : style.fontSize * scale,
     color: style.textColor,
     fontWeight: style.bold ? 700 : undefined,
     fontStyle: style.italic ? 'italic' : undefined,
     textDecoration: textDecorationFromStyle(style),
     backgroundColor: style.backgroundColor,
-    padding: `${style.padding ?? 4}px`,
+    padding: `${(style.padding ?? 4) * scale}px`,
     textAlign: style.alignment ?? 'left',
     alignItems: verticalAlignToFlex(style.verticalAlign),
     justifyContent: horizontalAlignToFlex(style.alignment),
-    borderTop: borderToCss(style.borders?.top),
-    borderRight: borderToCss(style.borders?.right),
-    borderBottom: borderToCss(style.borders?.bottom),
-    borderLeft: borderToCss(style.borders?.left),
+    borderTop: borderToCss(style.borders?.top, scale),
+    borderRight: borderToCss(style.borders?.right, scale),
+    borderBottom: borderToCss(style.borders?.bottom, scale),
+    borderLeft: borderToCss(style.borders?.left, scale),
     overflow: 'hidden',
     boxSizing: 'border-box',
     display: 'flex',
@@ -264,52 +270,8 @@ function mergeResolvedStyles(
   return result;
 }
 
-function normalizeColumnWidths(input: {
-  columns: WriterTableColumn[];
-  totalWidth: number;
-  minColumnWidth: number;
-}): number[] {
-  const fallbackWidth = input.totalWidth / Math.max(1, input.columns.length);
-
-  const rawWidths = input.columns.map((column) =>
-    Math.max(input.minColumnWidth, column.width ?? fallbackWidth),
-  );
-
-  const rawTotal = rawWidths.reduce((sum, width) => sum + width, 0);
-
-  if (rawTotal <= 0) {
-    return input.columns.map(() => fallbackWidth);
-  }
-
-  const scale = input.totalWidth / rawTotal;
-
-  return rawWidths.map((width) =>
-    Math.max(input.minColumnWidth, width * scale),
-  );
-}
-
-function normalizeRowHeights(input: {
-  rows: Array<{ height?: number }>;
-  totalHeight: number;
-  minRowHeight: number;
-}): number[] {
-  const fallbackHeight = input.totalHeight / Math.max(1, input.rows.length);
-
-  const rawHeights = input.rows.map((row) =>
-    Math.max(input.minRowHeight, row.height ?? fallbackHeight),
-  );
-
-  const rawTotal = rawHeights.reduce((sum, height) => sum + height, 0);
-
-  if (rawTotal <= 0) {
-    return input.rows.map(() => fallbackHeight);
-  }
-
-  const scale = input.totalHeight / rawTotal;
-
-  return rawHeights.map((height) =>
-    Math.max(input.minRowHeight, height * scale),
-  );
+function clampSpan(span: number | undefined, index: number, count: number): number {
+  return Math.max(1, Math.min(Number.isFinite(span) ? Math.trunc(span!) : 1, count - index));
 }
 
 function mergeBorders(
@@ -341,15 +303,15 @@ function defaultBorders(): WriterTableCellStyle['borders'] {
   };
 }
 
-function borderToCss(border: WriterTableBorder | undefined): string {
-  if (!border) return defaultTableBorderCss();
+function borderToCss(border: WriterTableBorder | undefined, scale = 1): string {
+  if (!border) return scale === 1 ? defaultTableBorderCss() : `${scale}px solid #CBD5E1`;
 
   if (border.style === 'none' || border.width === 0) {
     return '0 solid transparent';
   }
 
   const cssStyle = borderStyleToCss(border.style);
-  const width = Math.max(0, border.width ?? 0.5);
+  const width = Math.max(0, border.width ?? 0.5) * scale;
   const color = border.color ?? '#CBD5E1';
 
   return `${width}px ${cssStyle} ${color}`;

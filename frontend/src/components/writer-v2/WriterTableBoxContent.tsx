@@ -38,6 +38,7 @@ export const WriterTableBoxContent: React.FC<WriterTableBoxContentProps> = ({
     );
   }
 
+  const zoom = element.rect.width > 0 ? width / element.rect.width : 1;
   const selectedKeys = new Set(
     selection?.elementId === element.id
       ? selection.cells.map((cell) => `${cell.rowIndex}:${cell.columnIndex}`)
@@ -73,10 +74,10 @@ export const WriterTableBoxContent: React.FC<WriterTableBoxContentProps> = ({
             top: cell.y,
             width: cell.width,
             height: cell.height,
-            ...writerTableCellStyleToCss(cell.style),
+            ...writerTableCellStyleToCss(cell.style, zoom),
           }}
         >
-          <span className="min-w-0 truncate">
+          <span className="min-w-0" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
             {cell.text}
           </span>
         </div>
@@ -97,7 +98,7 @@ export const WriterTableBoxContent: React.FC<WriterTableBoxContentProps> = ({
               top: cell.y,
               width: cell.width,
               height: cell.height,
-              ...writerTableCellStyleToCss(cell.style),
+              ...writerTableCellStyleToCss(cell.style, zoom),
               outline: selected ? '2px solid #3B82F6' : undefined,
               outlineOffset: selected ? '-2px' : undefined,
             }}
