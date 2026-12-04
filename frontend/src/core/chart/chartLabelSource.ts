@@ -24,12 +24,13 @@ export async function autoChartAxes(bytes:Uint8Array,crop:RasterizedPdfPage,regi
  }finally{await doc.destroy?.();}
  signal.throwIfAborted();
  const initial=calibrateLabels(native,plot);
- if(initial.x&&initial.y&&!initial.x.ambiguous&&!initial.y.ambiguous)return initial;
+ if(initial.x&&initial.y&&!initial.x.ambiguous&&!initial.y.ambiguous)return {...initial,labels:native};
  try{
   const ocr=await runOcrRegion({documentFingerprint:region.documentFingerprint,region:{...region,mode:'text'},page:rasterizedPdfPageToOcrEnginePageInput(crop),engineId:'tesseract-js',profileId:'region-only',signal});
   signal.throwIfAborted();
-  if(ocr.pageResult.geometryProvenance!=='pdf-user-space-v2')return initial;
-  const scanned=calibrateLabels(labels(ocr.pageResult.words??[]),plot);
-  return {x:!initial.x||(scanned.x&&scanned.x.count>initial.x.count)?scanned.x:initial.x,y:!initial.y||(scanned.y&&scanned.y.count>initial.y.count)?scanned.y:initial.y};
- }catch(error){signal.throwIfAborted();if(initial.x||initial.y)return initial;throw error;}
+  if(ocr.pageResult.geometryProvenance!=='pdf-user-space-v2')return {...initial,labels:native};
+  const scannedLabels=labels(ocr.pageResult.words??[]);
+  const scanned=calibrateLabels(scannedLabels,plot);
+  return {x:!initial.x||(scanned.x&&scanned.x.count>initial.x.count)?scanned.x:initial.x,y:!initial.y||(scanned.y&&scanned.y.count>initial.y.count)?scanned.y:initial.y,labels:[...native,...scannedLabels.filter(l=>!native.some(n=>n.text===l.text&&Math.hypot(n.x-l.x,n.y-l.y)<.02))]};
+ }catch(error){signal.throwIfAborted();if(initial.x||initial.y||native.length)return {...initial,labels:native};throw error;}
 }

@@ -1,8 +1,8 @@
 import { recoverPoint, type Axis, type ChartDraft, type Point } from './manualChart';
 
-export type Segment = { kind:'line'; a:Point; b:Point } | { kind:'cubic'; a:Point; b:Point; c:Point; d:Point };
-export type VectorCurve = { id:string; color:string; segments:Segment[]; dash?:number[] };
-export type Hit = { point:Point; coincident:boolean };
+export type Segment = { kind:'line'; a:Point; b:Point; estimated?:boolean } | { kind:'cubic'; a:Point; b:Point; c:Point; d:Point };
+export type VectorCurve = { id:string; color:string; segments:Segment[]; dash?:number[]; source?:'vector'|'raster'; name?:string; gaps?:number; duplicateOf?:string };
+export type Hit = { point:Point; coincident:boolean; estimated?:boolean };
 const mix=(a:Point,b:Point,t:number):Point=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
 export function evaluate(s:Segment,t:number):Point {
  if(s.kind==='line')return mix(s.a,s.b,t);
@@ -68,7 +68,7 @@ export function intersectCurve(curve:VectorCurve,d:ChartDraft,axis:'x'|'y',value
    const point=evaluate(s,t);
    if(point.x< -1e-8||point.x>1+1e-8||point.y< -1e-8||point.y>1+1e-8)continue;
    const prior=hits.find(h=>Math.hypot(h.point.x-point.x,h.point.y-point.y)<1e-8);
-   if(prior)prior.coincident ||= coincident;else hits.push({point,coincident});
+   if(prior){prior.coincident ||= coincident;prior.estimated = Boolean(prior.estimated && s.kind==='line' && s.estimated);}else hits.push({point,coincident,estimated:s.kind==='line'&&s.estimated});
   }
  }
  return hits.sort((a,b)=>{const other=axis==='x'?'y':'x';return (recoverPoint(d,a.point)[other]??0)-(recoverPoint(d,b.point)[other]??0);});

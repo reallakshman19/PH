@@ -2,7 +2,7 @@ export type Point = { x: number; y: number };
 export type Scale = 'linear' | 'log';
 export type Anchor = { point: Point; value: string };
 export type Axis = { label: string; scale: Scale; anchors: [Anchor | null, Anchor | null] };
-export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string; method?: 'vector' | 'raster' | 'manual'; curveId?: string };
+export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string; method?: 'vector' | 'raster' | 'manual' | 'interpolated'; curveId?: string };
 export type ChartDraft = { x: Axis; y: Axis; samples: Sample[] };
 export function newChartDraft(): ChartDraft {
   return { x: { label: 'X', scale: 'linear', anchors: [null, null] }, y: { label: 'Y', scale: 'linear', anchors: [null, null] }, samples: [] };

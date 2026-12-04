@@ -33,7 +33,7 @@ export async function loadChartCurves(bytes:Uint8Array,crop:RasterizedPdfPage,si
      else if(op.type==='close'&&current&&first){segments.push({kind:'line',a:current,b:first});current=first;}
     }
     const within=segments.filter(s=>{const points=controlPoints(s);return points.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y))&&Math.max(...points.map(p=>p.x))>=0&&Math.min(...points.map(p=>p.x))<=1&&Math.max(...points.map(p=>p.y))>=0&&Math.min(...points.map(p=>p.y))<=1;});
-    if(within.length)curves.push({id:path.id+'-'+i,color:path.strokeColor??'#000000',segments:within,dash:path.dashArray});
+    if(within.length)curves.push({id:path.id+'-'+i,color:path.strokeColor??'#000000',segments:within,dash:path.dashArray,source:'vector'});
    }
   }
   return curves;

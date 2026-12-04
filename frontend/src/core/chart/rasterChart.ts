@@ -1,5 +1,6 @@
 import type { Point } from './manualChart';
-import type { Segment, VectorCurve } from './vectorChart';
+import type { VectorCurve } from './vectorChart';
+import { associateTracks, tracksToCurves, type TraceOptions } from './curveTracking';
 export type Pixels={width:number;height:number;data:Uint8ClampedArray};
 export type Plot={left:number;right:number;top:number;bottom:number};
 export type RGB=[number,number,number];
@@ -50,16 +51,14 @@ export function detectColors(p:Pixels,plot:Plot):RGB[]{
 /** Extract weighted vertical stroke centers and connect adjacent columns only.
  * Mutual-nearest association avoids inventing links at ambiguous crossings.
  * For monochrome, suppress long axis/grid strokes, not colored curves. */
-export function traceColor(p:Pixels,plot:Plot,color:RGB,tolerance=75):VectorCurve|null{
+export function traceColorTracks(p:Pixels,plot:Plot,color:RGB,tolerance=75,options:TraceOptions={}):VectorCurve[]{
  const w=p.width,h=p.height,mono=Math.max(...color)-Math.min(...color)<30;
  const rows=mono?longLines(p,true):[],cols=mono?longLines(p,false):[];
  const blockedRows=new Set(rows.flatMap(r=>[-2,-1,0,1,2].map(i=>Math.round(r)+i)));
  const blockedCols=new Set(cols.flatMap(c=>[-2,-1,0,1,2].map(i=>Math.round(c)+i)));
  const minX=Math.max(0,Math.ceil(plot.left*(w-1))),maxX=Math.min(w-1,Math.floor(plot.right*(w-1)));
  const minY=Math.max(0,Math.ceil(plot.top*(h-1))),maxY=Math.min(h-1,Math.floor(plot.bottom*(h-1)));
- const segments:Segment[]=[];
- let prev:Point[]=[];
- const nearest=(a:Point,items:Point[])=>{let index=-1,best=Infinity;for(let i=0;i<items.length;i++){const d=Math.abs(items[i].y-a.y);if(d<best){best=d;index=i;}}return {index,best};};
+ const columns:Point[][]=[];
  for(let x=minX;x<=maxX;x++){
   const points:Point[]=[];let total=0,sum=0,start=-1;
   const flush=()=>{if(total&&start>=0)points.push({x:(x+.5)/w,y:(sum/total+.5)/h});total=0;sum=0;start=-1;};
@@ -70,8 +69,12 @@ export function traceColor(p:Pixels,plot:Plot,color:RGB,tolerance=75):VectorCurv
    }else flush();
   }
   flush();
-  for(const a of prev){const n=nearest(a,points);if(n.index<0||n.best>Math.max(4/h,.008))continue;const b=points[n.index];const back=nearest(b,prev);if(back.index>=0&&prev[back.index]===a)segments.push({kind:'line',a,b});}
-  prev=points;
+  columns.push(points);
  }
- return segments.length?{id:'raster-'+hex(color),color:hex(color),segments}:null;
+ return tracksToCurves(associateTracks(columns,w,h,options),hex(color));
+}
+/** Compatibility: combined disconnected segments for older callers. */
+export function traceColor(p:Pixels,plot:Plot,color:RGB,tolerance=75):VectorCurve|null{
+ const traces=traceColorTracks(p,plot,color,tolerance);
+ return traces.length?{id:'raster-'+hex(color),color:hex(color),segments:traces.flatMap(t=>t.segments),source:'raster'}:null;
 }
