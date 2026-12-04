@@ -287,7 +287,8 @@ const AnnotateSection: React.FC = () => {
     isNativeAnnotationLoadPending(state.nativeIntegrity, documentKey));
   const [moreOpen, setMoreOpen] = React.useState(false);
   const moreRef = React.useRef<HTMLDivElement>(null);
-  const [menuPosition, setMenuPosition] = React.useState({ top: 0, left: 0, maxHeight: 300 });
+  const menuRef = React.useRef<HTMLDivElement>(null);
+  const [menuPosition, setMenuPosition] = React.useState({ top: 0, left: 0, maxHeight: 0 });
 
   const handleToolClick = (tool: ActiveTool) => {
     if (loadingOriginalAnnotations || isToolDisabled(tool)) return;
@@ -307,20 +308,27 @@ const AnnotateSection: React.FC = () => {
 
   React.useLayoutEffect(() => {
     if (!moreOpen || !moreRef.current) return;
-    const reposition=()=>{
-      const rect=moreRef.current?.getBoundingClientRect();
-      if(!rect)return;
-      const width=Math.min(238,window.innerWidth-16);
-      const below=Math.max(0,window.innerHeight-rect.bottom-12),above=Math.max(0,rect.top-12);
-      const upward=below<200&&above>below;
-      const maxHeight=Math.min(480,upward?above:below);
-      setMenuPosition({top:upward?Math.max(8,rect.top-4-maxHeight):rect.bottom+4,
-        left:Math.max(8,Math.min(rect.left,window.innerWidth-width-8)),maxHeight});
+    const reposition = () => {
+      const rect = moreRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const width = Math.min(238, window.innerWidth - 16);
+      const below = Math.max(0, window.innerHeight - rect.bottom - 12);
+      const above = Math.max(0, rect.top - 12);
+      const height = Math.min(menuRef.current?.scrollHeight ?? 440, Math.max(below, above));
+      const opensAbove = below < Math.min(280, height) && above > below;
+      setMenuPosition({
+        top: opensAbove ? Math.max(8, rect.top - height - 4) : rect.bottom + 4,
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+        maxHeight: opensAbove ? above : below,
+      });
     };
     reposition();
-    window.addEventListener('resize',reposition);
-    window.addEventListener('scroll',reposition,true);
-    return ()=>{window.removeEventListener('resize',reposition);window.removeEventListener('scroll',reposition,true);};
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
+    return () => {
+      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', reposition, true);
+    };
   }, [moreOpen]);
 
   React.useEffect(() => {
@@ -328,13 +336,21 @@ const AnnotateSection: React.FC = () => {
     const close = (event: MouseEvent) => {
       const target = event.target as Node;
       if (moreRef.current?.contains(target)) return;
-      const menu = document.querySelector('[data-annotate-more-menu="true"]');
-      if (menu?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
       setMoreOpen(false);
     };
-    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){setMoreOpen(false);moreRef.current?.querySelector('button')?.focus();}};
-    document.addEventListener('mousedown', close);document.addEventListener('keydown',escape);
-    return () => {document.removeEventListener('mousedown', close);document.removeEventListener('keydown',escape);};
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMoreOpen(false);
+        moreRef.current?.querySelector('button')?.focus();
+      }
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [moreOpen]);
 
   const secondaryActive =
@@ -428,11 +444,12 @@ const AnnotateSection: React.FC = () => {
 
       {moreOpen && createPortal(
         <div
+          ref={menuRef}
           data-annotate-more-menu="true"
           role="menu"
           aria-label="More annotation tools"
           className="fixed z-[10000] w-[238px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
-          style={{ top: menuPosition.top, left: menuPosition.left,maxHeight:menuPosition.maxHeight }}
+          style={menuPosition}
         >
           {ANNOTATE_MORE_TOOLS.map((item) => {
             const Icon = item.icon;
@@ -475,7 +492,8 @@ const AnnotateSection: React.FC = () => {
               </button>
             );
           })}
-        </div>,document.body
+        </div>,
+        document.body,
       )}
 
       <CtxSep />

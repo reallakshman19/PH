@@ -37,12 +37,15 @@ test('open PDF, annotate, save, reopen, annotation persists', async ({ page }) =
 
   // Wait for the document to actually render before switching tools.
   const pageSurface = page.locator('[data-page="1"]');
-  await expect(pageSurface).toBeVisible({ timeout: 15_000 });
+  await expect(pageSurface.locator('canvas').first()).toBeVisible({ timeout: 15_000 });
 
   // The app defaults to the Annotate mode tab; place Sticky Note with a
   // single click (it's a placement-only tool, no text-selection drag needed).
   await page.getByRole('tab', { name: 'Annotate' }).click();
-  await page.getByRole('button', { name: 'Sticky Note', exact: true }).click();
+  // Sticky Note is a primary annotation toolbar action on current main.
+  const stickyNote = page.getByRole('button', { name: 'Sticky Note', exact: true });
+  await expect(stickyNote).toBeEnabled({ timeout: 15_000 });
+  await stickyNote.click();
   await pageSurface.click({ position: { x: 120, y: 160 } });
 
   // Prove that placement committed and rendered before switching tools or saving.

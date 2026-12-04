@@ -49,16 +49,21 @@ describe('CtxBar annotate mode', () => {
     expect(screen.queryByText(/^Redact$/)).toBeNull();
   });
 
-  it('renders More outside the scrollable ribbon and dismisses on Escape',()=>{
-    const {container}=render(<CtxBar/>);
-    const trigger=screen.getByRole('button',{name:'More'});
-    fireEvent.click(trigger);
-    const menu=screen.getByRole('menu',{name:'More annotation tools'});
-    expect(document.body.contains(menu)).toBe(true);
+  it('renders More outside the scrolling toolbar and preserves outside-click and Escape dismissal', () => {
+    const { container } = render(<CtxBar />);
+    const more = screen.getByRole('button', { name: 'More' });
+    fireEvent.click(more);
+    const menu = screen.getByRole('menu', { name: 'More annotation tools' });
+    expect(menu.parentElement).toBe(document.body);
     expect(container.contains(menu)).toBe(false);
-    fireEvent.keyDown(document,{key:'Escape'});
-    expect(screen.queryByRole('menu',{name:'More annotation tools'})).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    fireEvent.mouseDown(screen.getByRole('menuitem', { name: /Underline/ }));
+    expect(screen.getByRole('menu', { name: 'More annotation tools' })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'More annotation tools' })).toBeNull();
+    expect(document.activeElement).toBe(more);
+    fireEvent.click(more);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu', { name: 'More annotation tools' })).toBeNull();
   });
 
   it('activates a secondary annotation tool from More', () => {

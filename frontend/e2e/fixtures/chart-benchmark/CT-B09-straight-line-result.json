@@ -1,0 +1,19 @@
+{
+  "fixture": "CT-B09",
+  "originalSha256": "4a665a8ff5b7c41e93b38f1adbb6ac0b23a491e5c859aabfd8f85b278c72f441",
+  "testedModuleGitBlob": "a157cc92c86c5719b6abef75faf4c7bf493e3ae6",
+  "execution": "Standalone strict TypeScript compilation using structural type stubs; Node execution on original RGBA pixels, detected plot coordinates from baseline; independent manual affine conversion and matching by visible line order. Not browser execution.",
+  "expectedCurves": 5,
+  "recoveredCurves": 5,
+  "referenceRows": 42,
+  "matchedRows": 42,
+  "meanAbsoluteErrorPsi": 16.84131018365974,
+  "maxAbsoluteErrorPsi": 53.50434663197484,
+  "elapsedMs": 224.645279,
+  "limitations": [
+    "Reference points are manual image estimates",
+    "Marker symbol classification and automatic physical unit scaling not implemented",
+    "Original image remains in owner benchmark package",
+    "Straight-line mode explicit, all fitted geometry estimated"
+  ]
+}

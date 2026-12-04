@@ -1,0 +1,37 @@
+{
+  "sourceSha256": "4a665a8ff5b7c41e93b38f1adbb6ac0b23a491e5c859aabfd8f85b278c72f441",
+  "execution": "Local Python reproduction of grid tick crop geometry on original WebP, CLI Tesseract 7 with numeric whitelist; browser Tesseract.js not yet executed.",
+  "xCandidates": [
+    64.5,
+    134,
+    201.5,
+    270,
+    339.5,
+    405.5
+  ],
+  "yCandidates": [
+    63,
+    94,
+    127,
+    159,
+    191.50877,
+    223.4486
+  ],
+  "xText": [
+    "-",
+    "20",
+    "40",
+    "60",
+    "80",
+    "100"
+  ],
+  "yText": [
+    "10",
+    "",
+    "6",
+    "4",
+    "2",
+    ""
+  ],
+  "markers": "Repeated template experiment on original source produced ambiguous fill matches; production classifier unchanged."
+}
