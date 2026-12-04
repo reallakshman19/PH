@@ -35,6 +35,19 @@ describe('V3 isolated representation reconstruction',()=>{
     expect(r.routes).toHaveLength(1);
     expect(r.routes[0].sourceIds).toHaveLength(3);
   });
+  it('pairs a fragmented OD wall against a continuous wall',()=>{
+    const a=scene([line('a',pt(10,20),pt(50,20)),line('b',pt(50,20),pt(90,20)),line('c',pt(10,30),pt(90,30))]);
+    const r=reconstructRegion(a,{...profileForRegion(a.input.region),representation:'pipe-od'});
+    expect(r.routes).toHaveLength(1);
+    expect(r.routes[0].sourceIds).toHaveLength(3);
+    expect(r.routes[0].curve).toEqual({kind:'line',line:{a:pt(10,25),b:pt(90,25)}});
+  });
+  it('pairs raster OD traces rather than counting each wall as a pipe',()=>{
+    const a={...scene([]),raster:[{id:'r1',points:[pt(10,20),pt(90,20)]},{id:'r2',points:[pt(10,30),pt(90,30)]}]};
+    const r=reconstructRegion(a,{...profileForRegion(a.input.region),representation:'pipe-od'});
+    expect(r.routes).toHaveLength(1);
+    expect(r.routes[0].graphicalWidthPt).toBe(10);
+  });
   it('retains cubic curve type when clipping',()=>{
     const pieces=clipCurve({kind:'cubic',cubic:{p0:pt(-10,50),p1:pt(20,20),p2:pt(80,20),p3:pt(110,50)}},{x:0,y:0,width:100,height:100});
     expect(pieces).toHaveLength(1);

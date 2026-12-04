@@ -1,11 +1,12 @@
+import {consolidateBoundaries} from './boundaryChains';
 import {proposeStraightCenterline} from '../scaled-plan/straightCenterline';
 import {segmentEnvelope,type PathSegment} from '../engineering-canvas/curveIntersections';
 import {dist,dot,sub,lerp,pointAt,reverse,curveLength} from './geometry';
 import type {CurvePiece,RegionProfile,Route,Box,RasterTrace} from './contracts';
 type Pair={a:CurvePiece;b:CurvePiece;curve:PathSegment;width:number;score:number};
 const finite=(n:number)=>Number.isFinite(n)&&n>0;
-const route=(kind:Route['kind'],curve:PathSegment,ids:readonly string[],width?:number):Route=>({
-  id:JSON.stringify([kind,...[...ids].sort()]),kind,curve,sourceIds:ids,graphicalWidthPt:width});
+const route=(kind:Route['kind'],curve:PathSegment,ids:readonly string[],width?:number,layer?:string):Route=>({
+  id:JSON.stringify([kind,...[...ids].sort()]),kind,curve,sourceIds:ids,graphicalWidthPt:width,layer});
 const stroked=(p:CurvePiece)=>p.paint.includes('stroke');
 const filled=(p:CurvePiece)=>p.paint.includes('fill');
 function widthAllowed(n:number,p:RegionProfile){return finite(n)&&n>=p.minPairWidthPt&&n<=p.maxPairWidthPt;}
@@ -47,7 +48,8 @@ function cubicPair(a:CurvePiece,b:CurvePiece,p:RegionProfile):Pair|undefined{
 }
 /** Sweep local envelopes, then deterministic best-first pairing. Competing sources remain in the scene. */
 export function pairBoundaries(pieces:readonly CurvePiece[],p:RegionProfile,box:Box,fillOnly=false):Route[]{
-  const ordered=pieces.filter(x=>!x.clipped&&!x.dashed&&(fillOnly?filled(x):stroked(x)))
+  const eligible=pieces.filter(x=>!x.clipped&&!x.dashed&&(fillOnly?filled(x):stroked(x)));
+  const ordered=(fillOnly?eligible:consolidateBoundaries(eligible,p.tolerancePt))
     .map(x=>({x,b:segmentEnvelope(x.curve)})).sort((a,b)=>a.b.x-b.b.x||a.x.id.localeCompare(b.x.id));
   const pairs:Pair[]=[];
   for(let i=0;i<ordered.length;i++){
@@ -67,13 +69,13 @@ export function pairBoundaries(pieces:readonly CurvePiece[],p:RegionProfile,box:
   for(const q of pairs){
     if(used.has(q.a.id)||used.has(q.b.id))continue;
     used.add(q.a.id);used.add(q.b.id);
-    result.push(route(fillOnly?'filled-outline':'paired-boundary',q.curve,[q.a.id,q.b.id],q.width));
+    result.push(route(fillOnly?'filled-outline':'paired-boundary',q.curve,[...(q.a.memberIds??[q.a.id]),...(q.b.memberIds??[q.b.id])],q.width,q.a.layer));
   }
   return result;
 }
 export function centerlines(pieces:readonly CurvePiece[],p:RegionProfile,thick=false):Route[]{
   return pieces.filter(x=>stroked(x)&&!x.clipped&&!x.closed&&(!thick||x.strokeWidth>=p.thickStrokePt))
-    .map(x=>route(thick?'thick-stroke':'centerline',x.curve,[x.id],thick?x.strokeWidth:undefined));
+    .map(x=>route(thick?'thick-stroke':'centerline',x.curve,[x.id],thick?x.strokeWidth:undefined,x.layer));
 }
 export function rasterRoutes(traces:readonly RasterTrace[]):Route[]{
   return traces.flatMap(t=>t.points.slice(1).flatMap((b,i)=>{
@@ -82,6 +84,7 @@ export function rasterRoutes(traces:readonly RasterTrace[]):Route[]{
 }
 /** Only full-shape geometric overlap suppresses a secondary route; retain partial overlaps for editing. */
 export function sameRoute(a:Route,b:Route,tol:number):boolean{
+  if(a.layer!==undefined&&b.layer!==undefined&&a.layer!==b.layer)return false;
   const direct=dist(pointAt(a.curve,0),pointAt(b.curve,0))+dist(pointAt(a.curve,1),pointAt(b.curve,1))<=
     dist(pointAt(a.curve,0),pointAt(b.curve,1))+dist(pointAt(a.curve,1),pointAt(b.curve,0));
   return [0,.25,.5,.75,1].every(t=>dist(pointAt(a.curve,t),pointAt(b.curve,direct?t:1-t))<=tol);

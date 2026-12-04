@@ -1,6 +1,6 @@
 import {extractPieces} from './geometry';
 import {centerlines,pairBoundaries,rasterRoutes,reconcile} from './representation';
-import type {AcquiredRegion,RegionProfile,RegionResult,Route} from './contracts';
+import type {AcquiredRegion,RegionProfile,RegionResult,Route,CurvePiece} from './contracts';
 
 /** The acquisition snapshot is reusable when the representation or view profile changes. */
 export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile):RegionResult{
@@ -17,14 +17,19 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
     const thick=centerlines(rest,profile,true),thickIds=new Set(thick.flatMap(r=>r.sourceIds));
     routes=reconcile(routes,[...thick,...centerlines(rest.filter(p=>!thickIds.has(p.id)),profile)],profile.tolerancePt);
   }
-  // Raster linework is not automatically treated as a centerline in OD mode.
+  // Scanned OD uses traced boundaries, not one pipe per traced wall.
   const raster=rasterRoutes(acquired.raster);
-  if(profile.representation!=='pipe-od')routes=reconcile(routes,raster,profile.tolerancePt);
+  if(profile.representation==='pipe-od'){
+    const rasterPieces:CurvePiece[]=raster.map(r=>({id:r.sourceIds[0],pathId:r.sourceIds[0],curve:r.curve,
+      strokeWidth:0,style:'raster',paint:'stroke',closed:false,clipped:false,dashed:false}));
+    routes=reconcile(routes,pairBoundaries(rasterPieces,profile,rect),profile.tolerancePt);
+  }else routes=reconcile(routes,raster,profile.tolerancePt);
   const used=new Set(routes.flatMap(r=>r.sourceIds));
   const remainingPathIds=[...new Set(pieces.filter(p=>!used.has(p.id)).map(p=>p.pathId))];
-  for(const path of acquired.paths)if(!pieces.some(p=>p.pathId===path.id))remainingPathIds.push(path.id);
+  const representedPaths=new Set(pieces.map(p=>p.pathId));
+  for(const path of acquired.paths)if(!representedPaths.has(path.id))remainingPathIds.push(path.id);
   const notes=[...acquired.notes];
   if(pieces.some(p=>p.clipped))notes.push('Source-clipped paths retained in the source scene.');
-  if(profile.representation==='pipe-od'&&raster.length)notes.push('Raster boundary pairing is not yet implemented; original raster traces retained.');
+  if(profile.representation==='pipe-od'&&raster.some(r=>r.sourceIds.some(id=>!used.has(id))))notes.push('Unpaired raster boundaries remain in the acquisition snapshot.');
   return {acquired,profile,routes,remainingPathIds,notes};
 }

@@ -1,4 +1,6 @@
 import type {PDFPageProxy} from 'pdfjs-dist';
+import {pathSegments,segmentEnvelope} from '../engineering-canvas/curveIntersections';
+import {sceneIntersects} from '../cad-geometry/sourceScene';
 import type {AffineMatrix2D} from '../cad-geometry/types';
 import type {OcrPageResult} from '../ocr/types';
 import {PdfRendererAdapter} from '../../adapters/pdf-renderer/PdfRendererAdapter';
@@ -14,8 +16,10 @@ export async function acquireRegion(page:PDFPageProxy,input:RegionInput,profile:
   let images=0;
   if(profile.source!=='raster'){
     try{
-      const result=await PdfRendererAdapter.extractPageVectors(page,{regionRect:input.region.rect,includeTextAnchors:true,includeLayers:profile.layers?[...profile.layers]:undefined,minSegmentLength:0},signal);
-      paths=result.geometry.paths;text=result.textAnchors;images=result.imageXObjectCount;
+      const result=await PdfRendererAdapter.extractPageVectors(page,{pathsOnly:true,regionRect:input.region.rect,includeTextAnchors:true,minSegmentLength:0},signal);
+      // Scope complete native paths after harvest; retain paint order and original IDs.
+      paths=result.geometry.paths.filter(p=>pathSegments(p).some(s=>sceneIntersects(segmentEnvelope(s),input.region.rect)));
+      text=result.textAnchors;images=result.imageXObjectCount;
     }catch(e){signal?.throwIfAborted();notes.push('Native acquisition: '+String(e));}
   }
   if(ocrPage&&ocrPage.pageNumber===input.region.pageNumber){

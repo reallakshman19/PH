@@ -35,7 +35,7 @@ export interface AcquiredRegion {
   notes:readonly string[];
 }
 export interface CurvePiece {
-  id:string; pathId:string; curve:PathSegment;
+  id:string; pathId:string; curve:PathSegment; memberIds?:readonly string[];
   layer?:string; strokeWidth:number; style:string;
   paint:CadHarvestedPath['paintingOp']; closed:boolean; clipped:boolean; dashed:boolean; 
 }
@@ -45,6 +45,7 @@ export interface Route {
   curve:PathSegment;
   sourceIds:readonly string[];
   graphicalWidthPt?:number;
+  layer?:string;
   /** Engineering OD/length are intentionally not derived from graphical widths. */
 }
 export interface RegionResult {
