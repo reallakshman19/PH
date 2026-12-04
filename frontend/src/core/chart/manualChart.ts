@@ -2,7 +2,7 @@ export type Point = { x: number; y: number };
 export type Scale = 'linear' | 'log';
 export type Anchor = { point: Point; value: string };
 export type Axis = { label: string; scale: Scale; anchors: [Anchor | null, Anchor | null] };
-export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string; method?: 'vector' | 'raster' | 'manual' | 'interpolated'; curveId?: string; yAxis?: 'left'|'right'; located?: boolean; category?: string };
+export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string; method?: 'vector' | 'raster' | 'manual' | 'interpolated'; curveId?: string; yAxis?: 'left'|'right'; located?: boolean; category?: string; basePoint?: Point };
 export type ChartDraft = { x: Axis; y: Axis; yRight?: Axis; samples: Sample[] };
 export function newChartDraft(): ChartDraft {
   return { x: { label: 'X', scale: 'linear', anchors: [null, null] }, y: { label: 'Y', scale: 'linear', anchors: [null, null] }, samples: [] };
@@ -39,6 +39,7 @@ export function recoverPoint(draft: ChartDraft, p: Point): { x: number | null; y
 export function sampleValues(draft: ChartDraft, s: Sample) {
   const active=s.yAxis==='right'?{...draft,y:draft.yRight??{label:'Y right',scale:'linear' as const,anchors:[null,null] as [null,null]}}:draft;
   const v = s.located===false?{x:null,y:null}:recoverPoint(active,s.point);
+  if(s.basePoint&&s.located!==false){const base=recoverPoint(active,s.basePoint);v.y=v.y!==null&&base.y!==null?v.y-base.y:null;}
   return { x: s.overrideX === undefined ? v.x : finite(s.overrideX), y: s.overrideY === undefined ? v.y : finite(s.overrideY) };
 }
 export function formatValue(v: number | null): string {

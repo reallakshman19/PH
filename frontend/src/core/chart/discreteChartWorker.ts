@@ -1,6 +1,6 @@
 import { detectDiscrete,type DiscreteMark } from './discreteChart';
 import { detectColors,detectPlot,type Pixels,type Plot,type RGB } from './rasterChart';
-type Job={pixels:Pixels;kind:'scatter'|'bar';plot?:Plot;color?:RGB;baseline?:number};
+type Job={pixels:Pixels;kind:'scatter'|'bar'|'stacked';plot?:Plot;color?:RGB;baseline?:number};
 self.onmessage=(event:MessageEvent<Job>)=>{
  try{
  const {pixels,kind,plot,color,baseline}=event.data;

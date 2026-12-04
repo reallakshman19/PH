@@ -15,6 +15,7 @@ import { fuseCandidates, associateLegends } from '@/core/chart/curveFusion';
 import type { Label } from '@/core/chart/autoCalibration';
 
 import { appendPastedRows,bulkRows,nearestCurve } from '@/core/chart/chartEditing';
+import { categoryForMark } from '@/core/chart/chartCategories';
 import { runDiscrete } from '@/core/chart/discreteChartClient';
 
 import { readChartJson } from '@/core/chart/chartCodec';
@@ -67,7 +68,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
   const [legendNames,setLegendNames]=React.useState<Record<string,string>>({});
   const candidates=React.useMemo(()=>fuseCandidates(curves,rasterCurves).map(c=>({...c,name:legendNames[c.id]??c.name})),[curves,rasterCurves,legendNames]);
   const chosen=candidates.find(c=>c.id===curveId);
-  async function discrete(kind:'scatter'|'bar'){
+  async function discrete(kind:'scatter'|'bar'|'stacked'){
     if(!crop){setAutoMessage('Render the crop first.');return;}
     job.current?.abort();const controller=new AbortController();job.current=controller;
     setAutoMessage('Detecting '+kind+' marks…');
@@ -77,7 +78,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
       controller.signal.throwIfAborted();
       const count=result.groups.reduce((n,g)=>n+g.marks.length,0);
       if(!count){setAutoMessage('No matching marks. Adjust the crop or collect points manually.');return;}
-      onChange(prev=>{let id=prev.samples.reduce((n,s)=>Math.max(n,s.id),0);return {...prev,samples:[...prev.samples,...result.groups.flatMap((g,i)=>g.marks.map(mark=>({id:++id,point:mark.point,series:result.groups.length===1?series:series+' '+(i+1),method:'raster' as const,yAxis:activeY,...(kind==='bar'?{category:''}:{})}))) ]};});
+      onChange(prev=>{let id=prev.samples.reduce((n,s)=>Math.max(n,s.id),0);return {...prev,samples:[...prev.samples,...result.groups.flatMap((g,i)=>g.marks.map(mark=>({id:++id,point:mark.point,series:result.groups.length===1?series:series+' '+(i+1),method:'raster' as const,yAxis:activeY,...(kind!=='scatter'?{category:categoryForMark(mark.point,result.plot,labels)}:{}),...(mark.basePoint?{basePoint:mark.basePoint}:{})}))) ]};});
       setAutoMessage(count+' '+kind+' candidates added. Review or edit values and categories as needed.');
     }catch(error){if(!controller.signal.aborted)setAutoMessage(error instanceof Error?error.message:String(error));}
   }
@@ -217,7 +218,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
     <div className="flex flex-wrap items-center gap-2 text-xs"><button type="button" className={'rounded border p-1 '+(pick==='point'?'bg-blue-600 text-white':'')} onClick={()=>setPick('point')}>Add data points</button><label>Series <input className="rounded border bg-transparent p-1" value={series} onChange={e=>setSeries(e.target.value)}/></label><label>Zoom <select value={zoom} onChange={e=>setZoom(Number(e.target.value))}><option value={100}>100%</option><option value={150}>150%</option><option value={200}>200%</option><option value={300}>300%</option></select></label></div>
     <fieldset className="space-y-2 rounded border p-2 text-xs"><legend>Automatic extraction</legend>
       <div className="flex flex-wrap gap-2"><button type="button" className="rounded border p-1" onClick={()=>void automatic('axes')}>Auto calibrate</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('raster')}>Trace raster curves</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('hybrid')}>Find vector + raster</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('legend')}>Read legend</button><label><input type="checkbox" checked={bridgeGaps} onChange={e=>setBridgeGaps(e.target.checked)}/> Interpolate short gaps</label><button type="button" className="rounded border p-1" onClick={()=>setPick('color')}>Pick curve colour</button><button type="button" className="rounded border p-1" onClick={()=>{job.current?.abort();setAutoMessage('Cancelled. Existing data retained.');}}>Cancel</button></div>
-      <div className="flex flex-wrap gap-2"><button type="button" className="rounded border p-1" onClick={()=>void discrete('scatter')}>Detect scatter points</button><button type="button" className="rounded border p-1" onClick={()=>void discrete('bar')}>Detect filled bars</button><button type="button" className="rounded border p-1" onClick={()=>setPick('baseline')}>Pick bar baseline</button><button type="button" className="rounded border p-1" onClick={()=>setBaseline(undefined)}>Use plot bottom</button></div>
+      <div className="flex flex-wrap gap-2"><button type="button" className="rounded border p-1" onClick={()=>void discrete('scatter')}>Detect scatter points</button><button type="button" className="rounded border p-1" onClick={()=>void discrete('bar')}>Detect filled bars</button><button type="button" className="rounded border p-1" onClick={()=>void discrete('stacked')}>Detect stacked segments</button><button type="button" className="rounded border p-1" onClick={()=>setPick('baseline')}>Pick bar baseline</button><button type="button" className="rounded border p-1" onClick={()=>setBaseline(undefined)}>Use plot bottom</button></div>
       {pick==='baseline'&&<p>Click the bar baseline in the source chart.</p>}
       {pick==='color'&&<p>Click the centre of the intended curve on the crop.</p>}
       {autoMessage&&<p role="status">{autoMessage}</p>}

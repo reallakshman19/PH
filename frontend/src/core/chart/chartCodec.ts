@@ -23,6 +23,7 @@ export function decodeChartDraft(v:unknown):ChartDraft|null{
   const s:Sample={id:row.id,series:row.series,point:p};
   for(const k of ['overrideX','overrideY','curveId','category'] as const)if(str(row[k]))s[k]=row[k];
   if(row.yAxis==='left'||row.yAxis==='right')s.yAxis=row.yAxis;
+  if(row.basePoint!==undefined){const base=point(row.basePoint);if(!base)return null;s.basePoint=base;}
   if(typeof row.located==='boolean')s.located=row.located;
   if(row.method==='manual'||row.method==='vector'||row.method==='raster'||row.method==='interpolated')s.method=row.method;
   ids.add(s.id);samples.push(s);

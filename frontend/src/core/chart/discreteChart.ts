@@ -1,7 +1,7 @@
 import type { Pixels,Plot,RGB } from './rasterChart';
 import type { Point } from './manualChart';
-export type DiscreteMark={point:Point;category?:string;kind:'scatter'|'bar';bounds:Plot};
-export function detectDiscrete(p:Pixels,plot:Plot,color:RGB,kind:'scatter'|'bar',baseline=plot.bottom):DiscreteMark[]{
+export type DiscreteMark={point:Point;category?:string;kind:'scatter'|'bar'|'stacked';bounds:Plot;basePoint?:Point};
+export function detectDiscrete(p:Pixels,plot:Plot,color:RGB,kind:'scatter'|'bar'|'stacked',baseline=plot.bottom):DiscreteMark[]{
  const {width:w,height:h,data}=p;
  const x0=Math.max(0,Math.ceil(plot.left*w)),x1=Math.min(w-1,Math.floor(plot.right*w));
  const y0=Math.max(0,Math.ceil(plot.top*h)),y1=Math.min(h-1,Math.floor(plot.bottom*h));
@@ -28,9 +28,11 @@ export function detectDiscrete(p:Pixels,plot:Plot,color:RGB,kind:'scatter'|'bar'
   }else{
    if(n<12||bw<3||bh<3||fill<.78||bw>rw*.6||bh<rh*.015)continue;
    const touches=Math.min(Math.abs(bounds.bottom-baseline),Math.abs(bounds.top-baseline))<=Math.max(3/h,.025);
-   if(!touches)continue;
+   if(kind==='bar'&&!touches)continue;
+   if(kind==='stacked'&&bounds.top<baseline-.025&&bounds.bottom>baseline+.025)continue;
    const top=Math.abs(bounds.top-baseline)>Math.abs(bounds.bottom-baseline);
-   out.push({point:{x:(bounds.left+bounds.right)/2,y:top?bounds.top:bounds.bottom},kind,bounds});
+   const x=(bounds.left+bounds.right)/2;
+   out.push({point:{x,y:top?bounds.top:bounds.bottom},kind,bounds,...(kind==='stacked'?{basePoint:{x,y:top?bounds.bottom:bounds.top}}:{})});
   }
  }
  return out.sort((a,b)=>a.point.x-b.point.x||a.point.y-b.point.y);
