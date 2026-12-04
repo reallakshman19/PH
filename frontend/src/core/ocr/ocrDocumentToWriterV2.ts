@@ -1,10 +1,7 @@
+import { importOcrTable } from './ocrTableImport';
 import { assertOcrOutput } from './ocrOutputPolicy';
 import type {
   WriterElementV2,
-  WriterTableData,
-  WriterTableColumn,
-  WriterTableRow,
-  WriterTableCell,
 } from '../writer-v2/types';
 import type { OcrDocumentResult, OcrTableBlock } from './types';
 import { sortPageBlocksInReadingOrder } from './layout/readingOrderSorter';
@@ -84,7 +81,7 @@ export function convertOcrDocumentToWriterElements(
 
     blocks.forEach((block, bIdx) => {
       const confidence = block.confidence ?? 1.0;
-      if (confidence < minConfidence) {
+      if (block.type !== 'table' && confidence < minConfidence) {
         return;
       }
 
@@ -95,11 +92,12 @@ export function convertOcrDocumentToWriterElements(
         if (!includeTables) return;
 
         const tableBlock = block as OcrTableBlock;
-        const tableData = convertOcrTableToWriterTableData(tableBlock);
+        const tableData = importOcrTable(tableBlock,{viewportTransform:page.viewportTransform}).data;
 
         elements.push({
           id: baseId,
           documentFingerprint: fingerprint,
+          ...(page.pageId ? {pageId:page.pageId}:{}),
           pageIndex,
           type: 'tableBox',
           rect: {
@@ -180,38 +178,3 @@ export function convertOcrDocumentToWriterElements(
   };
 }
 
-/**
- * Converts an OcrTableBlock into a compliant WriterTableData structure.
- */
-function convertOcrTableToWriterTableData(tableBlock: OcrTableBlock): WriterTableData {
-  const ocrRows = tableBlock.rows ?? [];
-  const colCount = Math.max(1, ...ocrRows.map((r) => r.cells?.length ?? 0));
-
-  const columns: WriterTableColumn[] = Array.from({ length: colCount }, (_, idx) => ({
-    id: `col-${idx}`,
-    label: idx === 0 ? 'Column 1' : `Column ${idx + 1}`,
-  }));
-
-  const rows: WriterTableRow[] = ocrRows.map((row, rIdx) => {
-    const cells: WriterTableCell[] = Array.from({ length: colCount }, (_, cIdx) => {
-      const ocrCell = row.cells?.[cIdx];
-      return {
-        id: ocrCell?.id ?? `cell-${rIdx}-${cIdx}`,
-        text: ocrCell?.text ?? '',
-        colSpan: ocrCell?.colSpan,
-        rowSpan: ocrCell?.rowSpan,
-      };
-    });
-
-    return {
-      id: row.id ?? `row-${rIdx}`,
-      cells,
-    };
-  });
-
-  return {
-    columns,
-    rows,
-    hasHeaderRow: true,
-  };
-}
