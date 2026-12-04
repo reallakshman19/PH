@@ -16,7 +16,7 @@ export function chartWriterTable(d:ChartDraft,width:number):WriterTableData{
 const xml=(s:string)=>s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 /** Minimal standards-based XLSX with numeric cells and inline strings.
  * No macros, external links, formulas or new packages. */
-export async function chartXlsx(d:ChartDraft):Promise<Blob>{
+export async function chartXlsx(d:ChartDraft):Promise<Uint8Array>{
  const {headers,rows}=chartMatrix(d),zip=new JSZip();
  const sheet=[headers,...rows].map((row,i)=>'<row r="'+(i+1)+'">'+row.map((v,j)=>{
   const r=String.fromCharCode(65+j)+(i+1);
@@ -29,5 +29,5 @@ export async function chartXlsx(d:ChartDraft):Promise<Blob>{
  zip.file('xl/workbook.xml','<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Chart Data" sheetId="1" r:id="rId1"/></sheets></workbook>');
  zip.file('xl/_rels/workbook.xml.rels','<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>');
  zip.file('xl/worksheets/sheet1.xml','<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'+sheet+'</sheetData></worksheet>');
- return zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',compression:'DEFLATE'});
+ return zip.generateAsync({type:'uint8array',compression:'DEFLATE'});
 }
