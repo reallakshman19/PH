@@ -1,8 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { CadMoveAxis, CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
 import type { Point2D } from '@/core/cad-geometry/types';
+import { useOcrStore } from '@/core/ocr/ocrStore';
+import { contentFromOcrPage } from '@/core/engineering-canvas/ocrCanvasBridge';
+import { frameForRect,type CadContent } from '@/core/engineering-canvas/cadContent';
 import { activeCadSheet,useStandaloneCad } from '@/core/engineering-canvas/standaloneDocument';
 import { nativeControlPoints, modifyNativeControlPoint, materializeNativePath, type NativeControlPoint, type DraftKind } from '@/core/engineering-canvas/nativePaths';
 import { worldToPathPoint } from '@/core/engineering-canvas/pathOperations';
@@ -94,6 +97,28 @@ function cachedPath(cache: Map<SourceScenePath, CachedPath>, shape: SourceSceneP
   return path;
 }
 
+function drawContent(ctx:CanvasRenderingContext2D,c:CadContent,dx:number,dy:number,images:ReadonlyMap<string,HTMLImageElement>){
+  ctx.save();ctx.translate(dx,dy);ctx.transform(...c.matrix);
+  ctx.beginPath();ctx.rect(0,0,c.width,c.height);ctx.clip();
+  ctx.fillStyle='#111111';ctx.textBaseline='middle';
+  const text=(value:string,x:number,y:number,w:number,h:number)=>{
+    ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
+    const lines=value.split(/\r?\n/),size=Math.max(.1,h/Math.max(1,lines.length)*.75);
+    ctx.font=`${size}px sans-serif`;
+    lines.forEach((line,i)=>ctx.fillText(line,x+w*.02,y+(i+.5)*h/lines.length,w*.96));ctx.restore();
+  };
+  if(c.kind==='text')text(c.text,0,0,c.width,c.height);
+  else if(c.kind==='table'){
+    ctx.strokeStyle='#555555';ctx.lineWidth=.5;
+    for(const cell of c.cells){const r=cell.rect;ctx.strokeRect(r.x,r.y,r.width,r.height);text(cell.text,r.x,r.y,r.width,r.height);}
+  }else{
+    const image=images.get(c.png);
+    if(image?.complete&&image.naturalWidth)ctx.drawImage(image,0,0,c.width,c.height);
+    else{ctx.fillStyle='#eeeeee';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#555555';text('Image',0,0,c.width,c.height);}
+  }
+  ctx.restore();
+}
+
 export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   preview:SourceScenePreview;
   readOnly?:boolean;
@@ -110,6 +135,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const {display,setDisplay,layer,setLayer,zoom,hand,setHand,bounds,offset,host,scale,visible,extent}=viewport;
   const editor=useCadPathEditor(preview);
   const {selected,clearSelection}=editor;
+  const corrected=useOcrStore(s=>s.correctedResult);
+  const [imageRevision,setImageRevision]=useState(0);
+  const images=useRef(new Map<string,HTMLImageElement>());
   const latestById=readOnly?NO_EDITS:editor.latestById;
   const editing=display==='overlay'||display==='paths';
   const [moveMode,setMoveMode]=useState(false);
@@ -127,6 +155,8 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const ghostCanvas=useRef<HTMLCanvasElement>(null);
   const moveArmed=moveMode&&editing&&!hand&&Boolean(selected)&&editor.selectedIds.size===1&&!editor.current?.hidden;
   const { region } = scene;
+  const ocrPage=corrected?.documentFingerprint===preview.owner.session.documentKey?corrected?.pages.find(p=>p.pageIndex===scene.pageNumber-1&&p.geometryProvenance==='pdf-user-space-v2'&&(!p.pageId||p.pageId===preview.owner.session.pageGraph?.pages[scene.pageNumber-1]?.pageId)):undefined;
+  const importable=useMemo(()=>ocrPage&&preview.viewportTransform&&corrected?contentFromOcrPage(ocrPage,corrected.documentFingerprint,preview.viewportTransform,region):preview.nativeContent??[],[ocrPage,corrected,preview,region]);
   const schematic = useSchematicDraft(preview);
   const plan = usePlanCalibration(region);
   const {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst} = plan;
@@ -146,6 +176,17 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const pickMiter = useMemo(() => scene.paths.reduce((max, shape) =>
     Math.max(max, (shape.lineJoin ?? 'miter') === 'miter' ? shape.miterLimit ?? 10 : 1), 1), [scene.paths]);
   const localPaths=readOnly?NO_PATHS:editor.nativePaths;
+  useEffect(()=>{
+    const wanted=new Set(localPaths.flatMap(p=>p.content?.kind==='image'?[p.content.png]:[]));
+    for(const key of images.current.keys())if(!wanted.has(key))images.current.delete(key);
+    const pending:HTMLImageElement[]=[];
+    for(const key of wanted){
+      let img=images.current.get(key);
+      if(!img){img=new Image();images.current.set(key,img);img.src=key;}
+      if(!img.complete){img.onload=()=>setImageRevision(n=>n+1);img.onerror=()=>setImageRevision(n=>n+1);pending.push(img);}
+    }
+    return ()=>{pending.forEach(img=>{img.onload=null;img.onerror=null;});};
+  },[localPaths]);
   const localScene=useMemo(()=>new NativePathScene(localPaths),[localPaths]);
   const selectedPath = editing && selected ? (shown.find(path=>path.id===selected) ??
     localPaths.find(path=>path.id===selected&&(!layer||path.layerName===layer))) : undefined;
@@ -238,6 +279,16 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     }else setPointGhost({handle:active.handle,before:active.before,world});
     event.preventDefault();return true;
   }
+  function importReferenceCrop(){
+    try{
+      if(!preview.fullPageReference||!preview.owner.session.documentKey)throw Error('Full-page reference is unavailable.');
+      const sx=reference.width/scene.width,sy=reference.height/scene.height;
+      const crop=document.createElement('canvas');crop.width=Math.max(1,Math.round(region.width*sx));crop.height=Math.max(1,Math.round(region.height*sy));
+      const ctx=crop.getContext('2d');if(!ctx)throw Error('Image resource unavailable.');
+      ctx.drawImage(raster,region.x*sx,region.y*sy,region.width*sx,region.height*sy,0,0,crop.width,crop.height);
+      void editor.importContent([{...frameForRect(region),kind:'image',png:crop.toDataURL('image/png'),source:{documentFingerprint:preview.owner.session.documentKey,pageNumber:scene.pageNumber,targetId:JSON.stringify(region),kind:'reference-crop'}}]);
+    }catch(e){editor.report(e);}
+  }
   function finishDraft(kind:DraftKind,points:Point2D[]){
     if(!readOnly)void editor.draw(kind,points,layer||undefined);
     setDraftPoints([]);setDrawKind(null);
@@ -314,6 +365,11 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       frame.current.set(shape.id, { shape:sourceShape, renderShape:shape, path });
       ctx.save();
       for (const clip of shape.clips ?? []) ctx.clip(clipPath(clip), clip.rule);
+      if(shape.content){
+        drawContent(ctx,shape.content,dx,dy,images.current);
+        if(editor.selectedIds.has(shape.id)){ctx.strokeStyle='#be123c';ctx.lineWidth=1.5/scale;ctx.stroke(path);}
+        ctx.restore();continue;
+      }
       const op = shape.paintingOp;
       const color = editor.selectedIds.has(shape.id) ? '#be123c' : display === 'overlay' ? '#0369a1' : undefined;
       if (op.includes('fill')) {
@@ -359,7 +415,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.restore();
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, editing, draftPoints, handles, editor.current, pointGhost, standalone,showGrid,gridStep, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, editing, draftPoints, handles, editor.current, pointGhost, standalone,showGrid,gridStep,imageRevision, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
   const isRegion = region.x > 0 || region.y > 0 || region.width < scene.width || region.height < scene.height;
   return (
     <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
@@ -417,8 +473,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           {(['line','polyline','rectangle','circle','ellipse','arc'] as const).map(kind=><button key={kind} type="button"
             className="rounded border px-1.5 py-1 capitalize aria-pressed:bg-sky-100 aria-pressed:text-slate-900"
             aria-pressed={drawKind===kind} onClick={()=>{exitMove();setHand(false);clearSelection();setDrawKind(kind);}}>{kind}</button>)}
-          <button type="button" className="rounded border px-1.5 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" disabled={!editor.current?.native||editor.current.hidden||editor.selectedIds.size!==1} aria-pressed={pointMode} onClick={()=>{const next=!pointMode;exitMove();setHand(false);setPointMode(next);}}>Edit vertices</button>
+          <button type="button" className="rounded border px-1.5 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" disabled={!editor.current?.native||Boolean(editor.current.native.content)||editor.current.hidden||editor.selectedIds.size!==1} aria-pressed={pointMode} onClick={()=>{const next=!pointMode;exitMove();setHand(false);setPointMode(next);}}>Edit vertices</button>
           {pointMode&&editor.current?.native?.analytic&&<span>Dragging a handle converts the analytic curve to a free Bézier path.</span>}
+          {!standalone&&<><button type="button" className="rounded border px-1.5 py-1" disabled={!importable.length} onClick={()=>{exitMove();void editor.importContent(importable);}}>Import existing text / tables ({importable.length})</button>{preview.fullPageReference&&<button type="button" className="rounded border px-1.5 py-1" onClick={()=>{exitMove();importReferenceCrop();}}>Import reference crop as image</button>}</>}
           {standalone&&<><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid} onChange={e=>updateGrid(e.currentTarget.checked,gridSnap)}/>5 mm grid</label><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid&&gridSnap} disabled={!showGrid} onChange={e=>updateGrid(showGrid,e.currentTarget.checked)}/>Grid snap</label></>}
           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={objectSnap} onChange={e=>setObjectSnap(e.currentTarget.checked)}/>Object snap</label>
           {drawKind&&<span role="status">{drawKind==='polyline'?`${draftPoints.length} points · click to add`:drawKind==='arc'?['Pick arc center','Pick arc start / radius','Pick end direction'][draftPoints.length]:draftPoints.length?'Pick second point':'Pick first point (center for circle/ellipse)'}</span>}
