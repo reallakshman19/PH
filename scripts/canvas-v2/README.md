@@ -14,6 +14,7 @@ node scripts/canvas-v2/run-probe.mjs ./canvas-v2-evidence/source.pdf 1 synthetic
 node scripts/canvas-v2/run-probe.mjs ./canvas-v2-evidence/dense.pdf 1 local-real
 node scripts/canvas-v2/run-probe.mjs --annotation-audit --fixture
 node scripts/canvas-v2/run-probe.mjs --legacy-geometry-audit
+node scripts/canvas-v2/run-probe.mjs --viewport-audit
 python scripts/canvas-v2/occurrence_ledger.py
 ```
 For approved real drawings, use `local-real` mode on the computer holding the drawing. It prints aggregate geometry and operator data, not sheet content. This diagnostic probe is for trusted fixtures only; its input size guard does not bound PDF decompression.

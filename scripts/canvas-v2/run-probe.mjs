@@ -9,6 +9,7 @@ const entries = new Map([
   ['--annotation-audit', 'annotation-mode-audit.ts'],
   ['--legacy-geometry-audit', 'legacy-geometry-audit.ts'],
   ['--occurrence-paths', 'occurrence-paths.ts'],
+  ['--viewport-audit', 'viewport-audit.ts'],
 ]);
 const selected = entries.get(process.argv[2]);
 const args = process.argv.slice(selected ? 3 : 2);

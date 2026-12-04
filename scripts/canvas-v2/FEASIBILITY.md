@@ -128,3 +128,32 @@ identities. G0/G1 remain open.
 Next: exercise crop/rotation and source-to-viewport round trips on fixtures,
 then test whether individual occurrences can be reconciled on an approved real
 source without promoting ambiguous or renderer-only paint to exact geometry.
+
+## A02 viewport anchors: shifted CropBox and four page rotations
+
+```sh
+node scripts/canvas-v2/run-probe.mjs --viewport-audit
+```
+
+A deterministic four-page fixture uses a nonzero MediaBox origin, a distinct
+CropBox inset on all sides, and an extra affine transform on a fully contained
+stroke. Hand-authored endpoints and viewport sizes matched the current
+source-linked CAD extraction at 0°, 90°, 180°, and 270°, at scales 1 and 1.75.
+Inverse conversion returned both known source points to within 1e-9 pt.
+Substituting MediaBox-only placement or ignoring a nonzero rotation failed
+the anchor comparison. Independent Poppler renders of the original PDF at
+144 DPI agreed with the expected crop dimensions and 12 sampled pixels.
+
+At all eight rotation/scale combinations, the full preview discarded the
+wholly off-page stroke but retained the crop-crossing stroke's full original
+coordinates. The existing contained-region policy withheld that stroke and
+reported one crossing. This demonstrates coordinate alignment and the
+difference between omission, containment, and actual clipping. It does not
+establish that the extracted path is safe to edit, reconstruct, or export as
+a clipped painting.
+
+Verified on Linux, Node 22.23.2, PDF.js 5.6.205 and Poppler 26.05.0; fixture SHA-256
+`4216390e19cf3a1fdd9c4e4d6f1bfce146cfa9088ce778d455255c0b53a5a8e7`.
+No production behavior changed. Next: inventory source paint and coverage
+blockers on the approved real Windows sample, keeping details local and
+reporting only aggregate categories. G0/G1 remain open.
