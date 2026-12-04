@@ -1,5 +1,6 @@
 import { beginOcrAreaSelection } from '@/core/ocr/ocrWorkspaceActions';
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   MousePointer2, Hand, Expand, Maximize, AlignJustify, FileIcon, Columns2,
   Highlighter, UnderlineIcon, Strikethrough, Activity, MessageSquare, MessageCircle,
@@ -240,7 +241,7 @@ const AnnotateSection: React.FC = () => {
     isNativeAnnotationLoadPending(state.nativeIntegrity, documentKey));
   const [moreOpen, setMoreOpen] = React.useState(false);
   const moreRef = React.useRef<HTMLDivElement>(null);
-  const [menuPosition, setMenuPosition] = React.useState({ top: 0, left: 0 });
+  const [menuPosition, setMenuPosition] = React.useState({ top: 0, left: 0, maxHeight: 300 });
 
   const handleToolClick = (tool: ActiveTool) => {
     if (loadingOriginalAnnotations || isToolDisabled(tool)) return;
@@ -260,12 +261,20 @@ const AnnotateSection: React.FC = () => {
 
   React.useLayoutEffect(() => {
     if (!moreOpen || !moreRef.current) return;
-    const rect = moreRef.current.getBoundingClientRect();
-    const width = 238;
-    setMenuPosition({
-      top: rect.bottom + 4,
-      left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-    });
+    const reposition=()=>{
+      const rect=moreRef.current?.getBoundingClientRect();
+      if(!rect)return;
+      const width=Math.min(238,window.innerWidth-16);
+      const below=Math.max(0,window.innerHeight-rect.bottom-12),above=Math.max(0,rect.top-12);
+      const upward=below<200&&above>below;
+      const maxHeight=Math.min(480,upward?above:below);
+      setMenuPosition({top:upward?Math.max(8,rect.top-4-maxHeight):rect.bottom+4,
+        left:Math.max(8,Math.min(rect.left,window.innerWidth-width-8)),maxHeight});
+    };
+    reposition();
+    window.addEventListener('resize',reposition);
+    window.addEventListener('scroll',reposition,true);
+    return ()=>{window.removeEventListener('resize',reposition);window.removeEventListener('scroll',reposition,true);};
   }, [moreOpen]);
 
   React.useEffect(() => {
@@ -277,8 +286,9 @@ const AnnotateSection: React.FC = () => {
       if (menu?.contains(target)) return;
       setMoreOpen(false);
     };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){setMoreOpen(false);moreRef.current?.querySelector('button')?.focus();}};
+    document.addEventListener('mousedown', close);document.addEventListener('keydown',escape);
+    return () => {document.removeEventListener('mousedown', close);document.removeEventListener('keydown',escape);};
   }, [moreOpen]);
 
   const secondaryActive =
@@ -362,13 +372,13 @@ const AnnotateSection: React.FC = () => {
         />
       </div>
 
-      {moreOpen && (
+      {moreOpen && createPortal(
         <div
           data-annotate-more-menu="true"
           role="menu"
           aria-label="More annotation tools"
-          className="fixed z-[10000] w-[238px] rounded-lg border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
-          style={{ top: menuPosition.top, left: menuPosition.left }}
+          className="fixed z-[10000] w-[238px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+          style={{ top: menuPosition.top, left: menuPosition.left,maxHeight:menuPosition.maxHeight }}
         >
           {ANNOTATE_MORE_TOOLS.map((item) => {
             const Icon = item.icon;
@@ -411,7 +421,7 @@ const AnnotateSection: React.FC = () => {
               </button>
             );
           })}
-        </div>
+        </div>,document.body
       )}
 
       <CtxSep />
