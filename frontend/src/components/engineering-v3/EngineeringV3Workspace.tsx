@@ -8,10 +8,12 @@ import {acquireRegion} from '@/core/engineering-v3/acquisition';
 import {profileForRegion,type RegionProfile} from '@/core/engineering-v3/contracts';
 import {reconstructInWorker} from '@/core/engineering-v3/workerClient';
 import {createEditSession,dispatchEngineering,editedModel,undoEngineering,redoEngineering,type EditSession,type EngineeringCommand} from '@/core/engineering-v3/editing';
-import {deriveQuantities,quantitiesCsv} from '@/core/engineering-v3/quantities';
+import {deriveQuantities,quantitiesCsv,QuantityIndex} from '@/core/engineering-v3/quantities';
 import type {RouteAttributes} from '@/core/engineering-v3/topology';
 import type {ComponentKind} from '@/core/engineering-v3/components';
 import {pointAt} from '@/core/engineering-v3/geometry';
+import {loadProject,persistProject,restoreSessions} from '@/core/engineering-v3/projectPersistence';
+import {makeArchive,exportProjectZip,importProjectFile} from '@/core/engineering-v3/projectArchive';
 import V3Viewport from './V3Viewport';
 const V3ThreeD=lazy(()=>import('./V3ThreeD'));
 const btn='rounded border px-2 py-1 disabled:opacity-50',field='rounded border px-2 py-1 dark:bg-slate-900';
@@ -26,13 +28,60 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const [profile,setProfile]=useState<RegionProfile>(()=>cache(pdf).get(key)?.present.base.profile??profileForRegion(region));
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[selected,setSelected]=useState<string[]>([]),[readOcr,setReadOcr]=useState(false);
   const [tab,setTab]=useState<'canvas'|'mto'|'3d'>('canvas');
+  const [storageNotice,setStorageNotice]=useState(''),[allRegions,setAllRegions]=useState(false),[projectTick,setProjectTick]=useState(0);
+  const importInput=useRef<HTMLInputElement>(null);
   const job=useRef<AbortController|null>(null);
   const corrected=useOcrStore(s=>s.correctedResult);
   const model=useMemo(()=>session?editedModel(session.present):undefined,[session]);
-  const quantities=useMemo(()=>model?deriveQuantities(model):undefined,[model]);
+  const quantities=useMemo(()=>{
+    if(!model)return undefined;
+    if(!allRegions)return deriveQuantities(model);
+    const index=new QuantityIndex();
+    for(const [k,s] of cache(pdf))if(k!==key&&s.present.base.acquired.input.documentId===docId)index.update(k,editedModel(s.present));
+    index.update(key,model);return index.summary();
+  },[model,allRegions,pdf,key,docId,projectTick]);
   const viewport=page.getViewport({scale:1});
   useEffect(()=>()=>{job.current?.abort();},[]);
-  useEffect(()=>{if(session)cache(pdf).set(key,session);},[pdf,key,session]);
+  useEffect(()=>{
+    let live=true;
+    void loadProject(docId).then(project=>{
+      if(!live||!project)return;
+      restoreSessions(project,cache(pdf));
+      const saved=cache(pdf).get(key);
+      if(saved){setSession(current=>current??saved);setProfile(current=>cache(pdf).get(key)?.present.base.profile??current);}
+      setProjectTick(t=>t+1);
+    }).catch(()=>{if(live)setStorageNotice('Local recovery unavailable. Project ZIP export remains available.');});
+    return()=>{live=false;};
+  },[pdf,key,docId]);
+  useEffect(()=>{
+    if(!session)return;
+    cache(pdf).set(key,session);
+    let live=true;
+    void persistProject(docId,cache(pdf)).then(()=>{if(live)setStorageNotice('Saved locally');}).catch(()=>{if(live)setStorageNotice('Local save unavailable. Export a project ZIP to retain changes.');});
+    return()=>{live=false;};
+  },[pdf,key,session,docId]);
+  async function saveZip(){
+    try{
+      if(session)cache(pdf).set(key,session);
+      const blob=await exportProjectZip(makeArchive(docId,cache(pdf))),url=URL.createObjectURL(blob),a=document.createElement('a');
+      a.href=url;a.download='engineering-v3-project.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(e){setNotice(String(e));}
+  }
+  async function importFile(file:File){
+    try{
+      const {archive,notes}=await importProjectFile(file);
+      if(archive.documentId!==docId){
+        // Do not silently align a different PDF's geometry to the current source.
+        setNotice('This project belongs to another PDF. Open its source PDF to restore the drawing.');return;
+      }
+      restoreSessions(archive,cache(pdf),true);
+      const restored=cache(pdf).get(key);
+      if(restored){setSession(restored);setProfile(restored.present.base.profile);setSelected([]);}
+      setProjectTick(t=>t+1);
+      void persistProject(docId,cache(pdf)).catch(()=>setStorageNotice('Local save unavailable. Export a project ZIP.'));
+      setNotice('Restored '+archive.regions.length+' regions. '+notes.join(' '));
+    }catch(e){setNotice(String(e));}
+  }
   function command(c:EngineeringCommand){setSession(s=>s?dispatchEngineering(s,c):s);}
   async function run(){
     job.current?.abort();const ctl=new AbortController();job.current=ctl;setBusy(true);setNotice('');
@@ -68,7 +117,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const setAttribute=(name:keyof RouteAttributes,value:string)=>{if(route)command({type:'attributes',routeId:route.id,patch:{[name]:['boreMm','outsideDiameterMm','wallThicknessMm'].includes(name)?numeric(value):value||undefined}});};
   const selectedIds=selected.filter(id=>model?.result.routes.some(r=>r.id===id));
   return <section aria-label="Engineering V3 workspace" className="flex min-h-0 flex-1 flex-col overflow-auto p-2 text-xs gap-2">
-    <div className="flex flex-wrap gap-2 items-center"><button className={btn} onClick={onBack}>Back to Source Regions</button><strong>Engineering V3 · {region.name} · Page {region.pageNumber}</strong></div>
+    <div className="flex flex-wrap gap-2 items-center"><button className={btn} onClick={onBack}>Back to Source Regions</button><strong>Engineering V3 · {region.name} · Page {region.pageNumber}</strong><button className={btn} onClick={()=>void saveZip()}>Save V3 project ZIP</button><button className={btn} onClick={()=>importInput.current?.click()}>Open V3 project</button><input ref={importInput} type="file" accept=".zip,.json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void importFile(f);}}/><span role="status">{storageNotice}</span></div>
     <div className="flex flex-wrap gap-2 items-end border rounded p-2">
       <label>View <select className={field} value={profile.view} onChange={e=>setProfile({...profile,view:e.target.value as RegionProfile['view']})}>{['isometric','plan','elevation'].map(v=><option key={v}>{v}</option>)}</select></label>
       <label>Representation <select className={field} value={profile.representation} onChange={e=>setProfile({...profile,representation:e.target.value as RegionProfile['representation']})}>{[['centerline','Centerline'],['pipe-od','Pipe OD'],['thick-line','Thick line'],['mixed','Mixed']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
@@ -83,7 +132,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       <div className="flex flex-wrap gap-1 items-center">
         {(['canvas','mto','3d'] as const).map(t=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t.toUpperCase()}</button>)}
         <button className={btn} onClick={()=>setSession(s=>s?undoEngineering(s):s)}>Undo</button><button className={btn} onClick={()=>setSession(s=>s?redoEngineering(s):s)}>Redo</button>
-        <button className={btn} onClick={()=>download('engineering-v3.json',JSON.stringify(session.present,null,2),'application/json')}>Export V3 project</button>
+        
         <span>{model.result.routes.length} routes · {model.components.length} components</span>
       </div>
       <div className="flex flex-wrap items-center gap-2 border rounded p-2">
@@ -107,7 +156,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
           <p>{model.topology.joins.length} sheet-gap connections</p>
         </aside>
       </div>}
-      {tab==='mto'&&quantities&&<div className="overflow-auto space-y-2"><button className={btn} onClick={()=>download('engineering-v3-mto.csv',quantitiesCsv(quantities),'text/csv')}>Export CSV</button><p>Known pipe length {quantities.knownPipeLengthMm.toFixed(1)} mm · Projected {quantities.projectedPipeLengthMm.toFixed(1)} mm · Unknown {quantities.unknownPipeLengthCount}</p><table className="w-full text-left border-collapse"><thead><tr>{['Type','Line tag','Bore','Material','Count','Known length mm','Projected mm','Unknown'].map(v=><th className="border p-1" key={v}>{v}</th>)}</tr></thead><tbody>{quantities.groups.map(g=><tr key={g.key}>{[g.kind,g.attributes.lineTag??'',g.attributes.boreMm??'',g.attributes.material??'',g.count,g.kind==='pipe'&&g.unknownLengthCount===g.count?'':g.lengthMm,g.projectedLengthMm||'',g.unknownLengthCount].map((v,i)=><td key={i} className="border p-1">{v}</td>)}</tr>)}</tbody></table></div>}
+      {tab==='mto'&&quantities&&<div className="overflow-auto space-y-2"><label><input type="checkbox" checked={allRegions} onChange={e=>setAllRegions(e.target.checked)}/> All saved regions (not cross-view deduplicated)</label><button className={btn} onClick={()=>download('engineering-v3-mto.csv',quantitiesCsv(quantities),'text/csv')}>Export CSV</button><p>Known pipe length {quantities.knownPipeLengthMm.toFixed(1)} mm · Projected {quantities.projectedPipeLengthMm.toFixed(1)} mm · Unknown {quantities.unknownPipeLengthCount}</p><table className="w-full text-left border-collapse"><thead><tr>{['Type','Line tag','Bore','Material','Count','Known length mm','Projected mm','Unknown'].map(v=><th className="border p-1" key={v}>{v}</th>)}</tr></thead><tbody>{quantities.groups.map(g=><tr key={g.key}>{[g.kind,g.attributes.lineTag??'',g.attributes.boreMm??'',g.attributes.material??'',g.count,g.kind==='pipe'&&g.unknownLengthCount===g.count?'':g.lengthMm,g.projectedLengthMm||'',g.unknownLengthCount].map((v,i)=><td key={i} className="border p-1">{v}</td>)}</tr>)}</tbody></table></div>}
       {tab==='3d'&&<Suspense fallback={<p>Loading 3D…</p>}><V3ThreeD model={model}/></Suspense>}
       {model.result.notes.length>0&&<details><summary>Reconstruction notes</summary>{model.result.notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
     </>}

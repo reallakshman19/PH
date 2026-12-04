@@ -109,7 +109,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const ntsIssue = selected ? guidedNtsIssue(selected) : null;
   const explicitConversion=portOptions?.mode==='pipe' || portOptions?.editableCanvasObjects===true;
   // Guided NTS is sheet evidence, not generated pipe lengths or a guessed 3D model.
-  const blockNtsPort=portOptions?.mode==='pipe' && selected?.scale==='nts';
+  const pipeV3=portOptions?.mode==='pipe';
   const canRun=Boolean(selected) && !previewing && !drawing;
   const putRegionInMode=(next:SourceRegionMode)=>{
     onModeChange(next);
@@ -372,7 +372,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
             }}>
             <option value="linked">Source-linked CAD Shapes</option>
             <option value="editable">Editable CAD Shapes</option>
-            <option value="pipe">Pipe Runs</option>
+            <option value="pipe">Pipe Runs · Engineering V3</option>
           </select></label>
           {portOptions?.selectedLayer && <button className={button} type="button" disabled={previewing}
             onClick={()=>onPortOptionsChange({...portOptions,selectedLayer:undefined})}>
@@ -395,8 +395,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
               onClick={()=>{if(selected)void run(selected,'preview');}}>
               Preview CAD Shapes
             </button>
-            <button className={button} type="button" disabled={previewing || drawing || !selected || Boolean(blockNtsPort)}
-              onClick={()=>{if(selected)void run(selected,'port');}}>Port selection/region</button>
+            <button className={button} type="button" disabled={previewing || drawing || !selected}
+              onClick={()=>{if(selected&&current&&pipeV3){stopDrawing();setV3Region({region:selected,frame:current});}else if(selected)void run(selected,'port');}}>Port selection/region</button>
             <button className={button} type="button" disabled={previewing || drawing || !selected || Boolean(ntsIssue)}
               onClick={()=>{if(selected && !ntsIssue)void run(selected,'nts');}}>Preview NTS Pipe Runs</button>
             {savedSelection && isScaledPlanRegion(savedSelection) && <button className={button} type="button" disabled={previewing || drawing || stale}
@@ -405,7 +405,6 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
                 stopDrawing();setError('');setPlanRegion(savedSelection);
               }}>{savedSelection.calibration?'Open calibrated plan':'Calibrate scaled plan'}</button>}
             {ntsIssue && selected && !isScaledPlanRegion(selected) && <span className="self-center">{ntsIssue}</span>}
-            {blockNtsPort && <span className="self-center">Use Preview NTS Pipe Runs for sheet evidence. Port this region as CAD Shapes to load its paths in Canvas.</span>}
           </>}
         </>}
         {mode===id && id==='mto' && <>
