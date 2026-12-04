@@ -7,3 +7,8 @@ export * from './spatial';
 export * from './dimensions';
 export * from './routeGraph';
 export {distanceToBackground,fillMask,medialRoutes} from './medial';
+
+export * from './topology';
+export * from './components';
+export * from './solver';
+export * from './engineering';

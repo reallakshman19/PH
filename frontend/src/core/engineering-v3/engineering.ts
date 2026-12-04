@@ -1,0 +1,27 @@
+import type {RegionResult} from './contracts';
+import {findDimensionCandidates,type DimensionOptions} from './dimensions';
+import {interpretSpatial,dominantDirections,type SpatialOptions, type PartialPoint3} from './spatial';
+import {reconstructTopology,type TopologyOptions} from './topology';
+import {recognizeComponents} from './components';
+import {solveCoordinates,type DeltaConstraint,type PositionConstraint} from './solver';
+export interface EngineeringOptions {spatial?:SpatialOptions;dimensions?:DimensionOptions;topology?:TopologyOptions;anchors?:Readonly<Record<string,PartialPoint3>>}
+/** Common downstream engineering model for each representation and view. */
+export function buildEngineeringModel(result:RegionResult,options:EngineeringOptions={}){
+  const dimensions=findDimensionCandidates(result,options.dimensions);
+  // Written dimensions remain available for association; explicit user lengths take precedence.
+  const spatial=interpretSpatial(result,options.spatial);
+  const topology=reconstructTopology(result.routes,options.topology);
+  const components=recognizeComponents(result.routes,topology,options.topology?.attributes);
+  const deltas:DeltaConstraint[]=[],positions:PositionConstraint[]=[];
+  const byRoute=new Map(spatial.routes.map(r=>[r.routeId,r]));
+  for(const edge of topology.graph.edges){
+    const route=byRoute.get(edge.routeId);if(!route)continue;
+    if(route.deltaMm)deltas.push({id:edge.routeId,from:edge.start,to:edge.end,deltaMm:route.deltaMm});
+    if(Object.keys(route.start).length)positions.push({id:edge.routeId+'/start',nodeId:edge.start,position:route.start});
+    if(Object.keys(route.end).length)positions.push({id:edge.routeId+'/end',nodeId:edge.end,position:route.end});
+  }
+  // Sheet joins deliberately do not introduce a physical length or zero-displacement constraint.
+  const solved=solveCoordinates({nodeIds:topology.graph.nodes.map(n=>n.id),fixed:options.anchors,deltas,positions});
+  return {result,dimensions,spatial,topology,components,solved,directions:dominantDirections(result.routes)};
+}
+export type EngineeringModel=ReturnType<typeof buildEngineeringModel>;
