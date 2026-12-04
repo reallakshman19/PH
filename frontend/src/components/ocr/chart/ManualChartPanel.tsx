@@ -7,8 +7,12 @@ import { curveSvg, intersectCurve, intervalValues, projection, type VectorCurve 
 import { loadChartCurves } from '@/core/chart/pdfChartSource';
 import type { RasterizedPdfPage } from '@/core/ocr/pdfPageRasterizer';
 
+import { chartPixels, runRasterChart } from '@/core/chart/rasterChartClient';
+import { autoChartAxes } from '@/core/chart/chartLabelSource';
+import { pickRgb, type Plot } from '@/core/chart/rasterChart';
+
 type Props = { region: OcrRegion; pdfBytes: Uint8Array; draft: ChartDraft; onChange: React.Dispatch<React.SetStateAction<ChartDraft>> };
-type Pick = 'x0' | 'x1' | 'y0' | 'y1' | 'point';
+type Pick = 'x0' | 'x1' | 'y0' | 'y1' | 'point' | 'color';
 function download(name: string, content: string, type: string) {
   const url=URL.createObjectURL(new Blob([content],{type}));
   const a=document.createElement('a'); a.href=url; a.download=name; document.body.append(a); a.click(); a.remove();
@@ -32,7 +36,36 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
   const [end,setEnd]=React.useState('100');
   const [step,setStep]=React.useState('10');
   const [queryMode,setQueryMode]=React.useState<'single'|'interval'>('interval');
-  const chosen=curves.find(c=>c.id===curveId);
+  const [rasterCurves,setRasterCurves]=React.useState<VectorCurve[]>([]);
+  const [plot,setPlot]=React.useState<Plot|null>(null);
+  const [autoMessage,setAutoMessage]=React.useState('');
+  const job=React.useRef<AbortController|null>(null);
+  React.useEffect(()=>{return()=>job.current?.abort();},[crop,pdfBytes]);
+  const candidates=[...curves,...rasterCurves];
+  const chosen=candidates.find(c=>c.id===curveId);
+  async function automatic(mode:'axes'|'raster',point?:Point){
+    if(!crop){setAutoMessage('Render the chart crop first.');return;}
+    job.current?.abort();
+    const controller=new AbortController();job.current=controller;
+    setAutoMessage(mode==='axes'?'Detecting axes and reading labels…':'Tracing chart strokes…');
+    try{
+      const pixels=await chartPixels(crop);
+      controller.signal.throwIfAborted();
+      const result=await runRasterChart(pixels,controller.signal,plot??undefined,point?pickRgb(pixels,point):undefined);
+      controller.signal.throwIfAborted();
+      setPlot(result.plot);
+      if(mode==='raster'){
+        setRasterCurves(prev=>point?[...prev.filter(c=>!result.curves.some(v=>v.id===c.id)),...result.curves]:result.curves);
+        if(result.curves.length)setCurveId(result.curves[0].id);
+        setAutoMessage(result.curves.length+' raster curve candidates. Select a path and sample values.');return;
+      }
+      if(!result.plot){setAutoMessage('Plot axes not detected. Manual anchors remain available.');return;}
+      const fit=await autoChartAxes(pdfBytes,crop,region,result.plot,controller.signal);
+      controller.signal.throwIfAborted();
+      onChange(prev=>({...prev,x:fit.x?{...fit.x.axis,label:prev.x.label}:prev.x,y:fit.y?{...fit.y.axis,label:prev.y.label}:prev.y}));
+      setAutoMessage('Detected '+(fit.x?.count??0)+' X ticks and '+(fit.y?.count??0)+' Y ticks. '+(fit.x?.ambiguous||fit.y?.ambiguous?'Two ticks cannot distinguish linear/log scales; check the scale. ':'')+'Edit any anchor if needed.');
+    }catch(error){if(!controller.signal.aborted)setAutoMessage(error instanceof Error?error.message:String(error));}
+  }
   React.useEffect(()=>{
     if(!crop||!loadVectors)return;
     const controller=new AbortController();
@@ -45,7 +78,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
     return()=>controller.abort();
   },[crop,pdfBytes,loadVectors]);
   function generate(){
-    if(!chosen){setVectorMessage('Select a native path first.');return;}
+    if(!chosen){setVectorMessage('Select a curve first.');return;}
     if(!start.trim()||(queryMode==='interval'&&(!end.trim()||!step.trim()))){setVectorMessage('Enter sampling values.');return;}
     const values=queryMode==='single'?[Number(start)]:intervalValues(Number(start),Number(end),Number(step));
     if(!values||!values.every(Number.isFinite)){setVectorMessage('Use finite values and a positive step (up to 5,000 samples per batch).');return;}
@@ -53,7 +86,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
     const name=series.trim()||'Series 1';
     const hits=values.flatMap(v=>intersectCurve(chosen,draft,axis,v));
     if(!hits.length){setVectorMessage('No intersections within the selected crop. Existing data retained.');return;}
-    onChange(prev=>{const first=prev.samples.reduce((max,s)=>Math.max(max,s.id),0)+1;return {...prev,samples:[...prev.samples,...hits.map((h,i)=>({id:first+i,point:h.point,series:name,method:'vector' as const,curveId:chosen.id}))]};});
+    onChange(prev=>{const first=prev.samples.reduce((max,s)=>Math.max(max,s.id),0)+1;return {...prev,samples:[...prev.samples,...hits.map((h,i)=>({id:first+i,point:h.point,series:name,method:chosen.id.startsWith('raster-')?'raster' as const:'vector' as const,curveId:chosen.id}))]};});
     setVectorMessage(hits.length+' intersections added. '+(hits.some(h=>h.coincident)?'Coincident segments represented by endpoints; intermediate solutions also exist. ':'')+'Resample after changing calibration to use new interval positions.');
   }
   React.useEffect(()=>{
@@ -74,6 +107,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
     const box=event.currentTarget.getBoundingClientRect();
     if(!box.width||!box.height)return;
     const p:Point={x:(event.clientX-box.left)/box.width,y:(event.clientY-box.top)/box.height};
+    if(pick==='color'){void automatic('raster',p);setPick('point');return;}
     if(pick==='point'){
       onChange(prev=>({...prev,samples:[...prev.samples,{id:Math.max(0,...prev.samples.map(s=>s.id))+1,point:p,series:series.trim()||'Series 1'}]}));
       return;
@@ -96,9 +130,14 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
       </fieldset>)}
     </div>
     <div className="flex flex-wrap items-center gap-2 text-xs"><button type="button" className={'rounded border p-1 '+(pick==='point'?'bg-blue-600 text-white':'')} onClick={()=>setPick('point')}>Add data points</button><label>Series <input className="rounded border bg-transparent p-1" value={series} onChange={e=>setSeries(e.target.value)}/></label><label>Zoom <select value={zoom} onChange={e=>setZoom(Number(e.target.value))}><option value={100}>100%</option><option value={150}>150%</option><option value={200}>200%</option><option value={300}>300%</option></select></label></div>
-    <fieldset className="space-y-2 rounded border p-2 text-xs"><legend>Native vector extraction</legend>
+    <fieldset className="space-y-2 rounded border p-2 text-xs"><legend>Automatic extraction</legend>
+      <div className="flex flex-wrap gap-2"><button type="button" className="rounded border p-1" onClick={()=>void automatic('axes')}>Auto calibrate</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('raster')}>Trace raster curves</button><button type="button" className="rounded border p-1" onClick={()=>setPick('color')}>Pick curve colour</button><button type="button" className="rounded border p-1" onClick={()=>{job.current?.abort();setAutoMessage('Cancelled. Existing data retained.');}}>Cancel</button></div>
+      {pick==='color'&&<p>Click the centre of the intended curve on the crop.</p>}
+      {autoMessage&&<p role="status">{autoMessage}</p>}
+    </fieldset>
+    <fieldset className="space-y-2 rounded border p-2 text-xs"><legend>Curve selection and sampling</legend>
       <button type="button" className="rounded border p-1" onClick={()=>setLoadVectors(n=>n+1)}>Find native curves</button>
-      {curves.length>0&&<label className="block">Select native path <select className="w-full rounded border bg-transparent p-1" value={curveId} onChange={e=>setCurveId(e.target.value)}><option value="">Choose path</option>{curves.map((c,i)=><option value={c.id} key={c.id}>Path {i+1} · {c.color} · {c.segments.length} segments</option>)}</select></label>}
+      {candidates.length>0&&<label className="block">Select curve <select className="w-full rounded border bg-transparent p-1" value={curveId} onChange={e=>setCurveId(e.target.value)}><option value="">Choose path</option>{candidates.map((c,i)=><option value={c.id} key={c.id}>{c.id.startsWith('raster-')?'Raster':'Vector'} {i+1} · {c.color} · {c.segments.length} segments</option>)}</select></label>}
       {chosen&&<div className="space-y-2"><div className="flex flex-wrap gap-2"><label>Query <select value={axis} onChange={e=>setQueryAxis(e.target.value as 'x'|'y')}><option value="x">X → Y</option><option value="y">Y → X</option></select></label><label>Mode <select value={queryMode} onChange={e=>setQueryMode(e.target.value as 'single'|'interval')}><option value="interval">Interval</option><option value="single">Single value</option></select></label></div>
       <div className="flex flex-wrap gap-2"><label>{queryMode==='single'?'Value':'Start'} <input className="w-20 rounded border bg-transparent" value={start} onChange={e=>setStart(e.target.value)}/></label>{queryMode==='interval'&&<><label>End <input className="w-20 rounded border bg-transparent" value={end} onChange={e=>setEnd(e.target.value)}/></label><label>Step <input className="w-20 rounded border bg-transparent" value={step} onChange={e=>setStep(e.target.value)}/></label></>}<button type="button" className="rounded border p-1" onClick={generate}>Add intersections to table</button></div></div>}
       {vectorMessage&&<p role="status">{vectorMessage}</p>}
