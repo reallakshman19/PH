@@ -1,5 +1,6 @@
 import type { CadHarvestedPath, CadPathSubpath, Point2D } from '../cad-geometry/types';
 import type { SourceScenePath } from '../cad-geometry/sourceScene';
+import { parseCadContent,contentEnvelope,type CadContent } from './cadContent';
 import { circleArc, ellipseSubpath, parseAnalyticEllipse, TAU } from './analyticEllipse';
 import { expandBounds, pathGeometryBounds, pathPaintBounds } from './pathBounds';
 
@@ -82,11 +83,19 @@ export function parseNativePathData(value:unknown):NativePathData {
     data.dashArray=row.dashArray.map(v=>number(v,0,0));
   }
   if(row.dashPhase!==undefined)data.dashPhase=number(row.dashPhase,0,-Infinity);
+  if(row.content!==undefined){
+    if(row.analytic!==undefined)throw Error('Content cannot also be an analytic path.');
+    return nativeContentPath(parseCadContent(row.content),data.layerName);
+  }
   if(row.analytic!==undefined){
     data.analytic=parseAnalyticEllipse(row.analytic);
     data.subpaths=[ellipseSubpath(data.analytic)];
   }
   return data;
+}
+
+export function nativeContentPath(content:CadContent,layerName?:string):NativePathData{
+  return {content:parseCadContent(content),subpaths:[contentEnvelope(content)],paintingOp:'fill',strokeWidth:0,layerName};
 }
 
 export function materializeNativePath(id:string,data:NativePathData):SourceScenePath {
@@ -145,6 +154,7 @@ export interface NativeControlPoint {
 /** Handles use actual stored native coordinates, not sampled chords. */
 export function nativeControlPoints(data:NativePathData):NativeControlPoint[] {
   const result:NativeControlPoint[]=[];
+  if(data.content)return result;
   data.subpaths.forEach((sub,subpath)=>sub.operations.forEach((op,operation)=>{
     if(op.type==='move'||op.type==='line')result.push({subpath,operation,slot:'point',point:op.point});
     else if(op.type==='curve')for(const slot of ['p1','p2','p3'] as const)
@@ -154,6 +164,7 @@ export function nativeControlPoints(data:NativePathData):NativeControlPoint[] {
 }
 
 export function modifyNativeControlPoint(data:NativePathData,handle:NativeControlPoint,next:Point2D):NativePathData {
+  if(data.content)throw Error('Edit content rather than its selection envelope.');
   const p=point(next);
   const sub=data.subpaths[handle.subpath],op=sub?.operations[handle.operation];
   if(!op||!((op.type==='move'||op.type==='line')&&handle.slot==='point'||
