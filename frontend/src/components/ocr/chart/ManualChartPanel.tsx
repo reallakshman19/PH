@@ -1,7 +1,7 @@
 import React from 'react';
 import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
 import { resolveOcrRegionPageInput } from '@/core/ocr/ocrRegionRasterBridge';
-import { chartCsv, formatValue, recoverPoint, sampleValues, type ChartDraft, type Point, type Scale } from '@/core/chart/manualChart';
+import { chartCsv, formatValue, recoverPoint, sampleValues, type Axis, type ChartDraft, type Point, type Scale } from '@/core/chart/manualChart';
 
 import { curveSvg, intersectCurve, intervalValues, projection, type VectorCurve } from '@/core/chart/vectorChart';
 import { loadChartCurves } from '@/core/chart/pdfChartSource';
@@ -14,20 +14,30 @@ import { pickRgb, type Plot } from '@/core/chart/rasterChart';
 import { fuseCandidates, associateLegends } from '@/core/chart/curveFusion';
 import type { Label } from '@/core/chart/autoCalibration';
 
-type Props = { region: OcrRegion; pdfBytes: Uint8Array; draft: ChartDraft; onChange: React.Dispatch<React.SetStateAction<ChartDraft>> };
-type Pick = 'x0' | 'x1' | 'y0' | 'y1' | 'point' | 'color';
+import { appendPastedRows,bulkRows,nearestCurve } from '@/core/chart/chartEditing';
+import { runDiscrete } from '@/core/chart/discreteChartClient';
+
+type Props = { region: OcrRegion; pdfBytes: Uint8Array; draft: ChartDraft; onChange: React.Dispatch<React.SetStateAction<ChartDraft>>; canUndo:boolean; canRedo:boolean; onUndo:()=>void; onRedo:()=>void };
+type Pick = 'x0' | 'x1' | 'y0' | 'y1' | 'point' | 'color' | 'curve' | 'r0' | 'r1' | 'baseline';
 function download(name: string, content: string, type: string) {
   const url=URL.createObjectURL(new Blob([content],{type}));
   const a=document.createElement('a'); a.href=url; a.download=name; document.body.append(a); a.click(); a.remove();
   window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props) {
+export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo,canRedo,onUndo,onRedo}: Props) {
   const [image,setImage]=React.useState('');
   const [message,setMessage]=React.useState('');
   const [pick,setPick]=React.useState<Pick>('x0');
   const [series,setSeries]=React.useState('Series 1');
   const [zoom,setZoom]=React.useState(100);
   const [selected,setSelected]=React.useState<number|null>(null);
+  const [marked,setMarked]=React.useState<number[]>([]);
+  const [paste,setPaste]=React.useState('');
+  const [rowPage,setRowPage]=React.useState(0);
+  const [activeY,setActiveY]=React.useState<'left'|'right'>('left');
+  const [baseline,setBaseline]=React.useState<number|undefined>();
+  const rightAxis:Axis=draft.yRight??{label:'Y right',scale:'linear',anchors:[null,null]};
+  const calibrated=activeY==='right'?{...draft,y:rightAxis}:draft;
   const [retry,setRetry]=React.useState(0);
   const [crop,setCrop]=React.useState<RasterizedPdfPage|null>(null);
   const [curves,setCurves]=React.useState<VectorCurve[]>([]);
@@ -49,6 +59,20 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
   const [legendNames,setLegendNames]=React.useState<Record<string,string>>({});
   const candidates=React.useMemo(()=>fuseCandidates(curves,rasterCurves).map(c=>({...c,name:legendNames[c.id]??c.name})),[curves,rasterCurves,legendNames]);
   const chosen=candidates.find(c=>c.id===curveId);
+  async function discrete(kind:'scatter'|'bar'){
+    if(!crop){setAutoMessage('Render the crop first.');return;}
+    job.current?.abort();const controller=new AbortController();job.current=controller;
+    setAutoMessage('Detecting '+kind+' marks…');
+    try{
+      const pixels=await chartPixels(crop);controller.signal.throwIfAborted();
+      const result=await runDiscrete(pixels,kind,controller.signal,plot??undefined,undefined,baseline);
+      controller.signal.throwIfAborted();
+      const count=result.groups.reduce((n,g)=>n+g.marks.length,0);
+      if(!count){setAutoMessage('No matching marks. Adjust the crop or collect points manually.');return;}
+      onChange(prev=>{let id=prev.samples.reduce((n,s)=>Math.max(n,s.id),0);return {...prev,samples:[...prev.samples,...result.groups.flatMap((g,i)=>g.marks.map(mark=>({id:++id,point:mark.point,series:result.groups.length===1?series:series+' '+(i+1),method:'raster' as const,yAxis:activeY,...(kind==='bar'?{category:''}:{})}))) ]};});
+      setAutoMessage(count+' '+kind+' candidates added. Review or edit values and categories as needed.');
+    }catch(error){if(!controller.signal.aborted)setAutoMessage(error instanceof Error?error.message:String(error));}
+  }
   async function automatic(mode:'axes'|'raster'|'hybrid'|'legend',point?:Point){
     if(!crop){setAutoMessage('Render the chart crop first.');return;}
     job.current?.abort();
@@ -104,11 +128,11 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
     if(!start.trim()||(queryMode==='interval'&&(!end.trim()||!step.trim()))){setVectorMessage('Enter sampling values.');return;}
     const values=queryMode==='single'?[Number(start)]:intervalValues(Number(start),Number(end),Number(step));
     if(!values||!values.every(Number.isFinite)){setVectorMessage('Use finite values and a positive step (up to 5,000 samples per batch).');return;}
-    if(!projection(draft,axis,values[0])){setVectorMessage('Enter the four axis anchors and valid scale values before calculating. Manual points and exports remain available.');return;}
+    if(!projection(calibrated,axis,values[0])){setVectorMessage('Enter the four axis anchors and valid scale values before calculating. Manual points and exports remain available.');return;}
     const name=series.trim()||chosen.name||'Series 1';
-    const hits=values.flatMap(v=>intersectCurve(chosen,draft,axis,v));
+    const hits=values.flatMap(v=>intersectCurve(chosen,calibrated,axis,v));
     if(!hits.length){setVectorMessage('No intersections within the selected crop. Existing data retained.');return;}
-    onChange(prev=>{const first=prev.samples.reduce((max,s)=>Math.max(max,s.id),0)+1;return {...prev,samples:[...prev.samples,...hits.map((h,i)=>({id:first+i,point:h.point,series:name,method:h.estimated?'interpolated' as const:chosen.id.startsWith('raster-')?'raster' as const:'vector' as const,curveId:chosen.id}))]};});
+    onChange(prev=>{const first=prev.samples.reduce((max,s)=>Math.max(max,s.id),0)+1;return {...prev,samples:[...prev.samples,...hits.map((h,i)=>({id:first+i,point:h.point,series:name,method:h.estimated?'interpolated' as const:chosen.id.startsWith('raster-')?'raster' as const:'vector' as const,curveId:chosen.id,yAxis:activeY}))]};});
     setVectorMessage(hits.length+' intersections added. '+(hits.some(h=>h.coincident)?'Coincident segments represented by endpoints; intermediate solutions also exist. ':'')+'Resample after changing calibration to use new interval positions.');
   }
   React.useEffect(()=>{
@@ -132,20 +156,25 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
     const box=event.currentTarget.getBoundingClientRect();
     if(!box.width||!box.height)return;
     const p:Point={x:(event.clientX-box.left)/box.width,y:(event.clientY-box.top)/box.height};
+    if(pick==='baseline'){setBaseline(p.y);setPick('point');return;}
+    if(pick==='curve'){const c=nearestCurve(candidates,p,box.width,box.height);if(c){setCurveId(c.id);setSeries(c.name??'Series '+(candidates.indexOf(c)+1));setVectorMessage('Selected '+(c.name??c.id));}else setVectorMessage('No curve near that point.');return;}
     if(pick==='color'){void automatic('raster',p);setPick('point');return;}
     if(pick==='point'){
-      onChange(prev=>({...prev,samples:[...prev.samples,{id:Math.max(0,...prev.samples.map(s=>s.id))+1,point:p,series:series.trim()||'Series 1'}]}));
+      onChange(prev=>({...prev,samples:[...prev.samples,{id:prev.samples.reduce((max,s)=>Math.max(max,s.id),0)+1,point:p,series:series.trim()||'Series 1',yAxis:activeY}]}));
       return;
     }
-    const axis=pick[0] as 'x'|'y', index=pick[1]==='0'?0:1;
-    onChange(prev=>{const anchors:[typeof prev.x.anchors[0],typeof prev.x.anchors[1]]=[...prev[axis].anchors];anchors[index]={point:p,value:anchors[index]?.value??''};return {...prev,[axis]:{...prev[axis],anchors}};});
-    setPick(({x0:'x1',x1:'y0',y0:'y1',y1:'point'} as const)[pick]);
+    const axis=pick[0]==='r'?'yRight':pick[0] as 'x'|'y', index=pick[1]==='0'?0:1;
+    onChange(prev=>{const a=prev[axis]??rightAxis;const anchors:Axis['anchors']=[...a.anchors];anchors[index]={point:p,value:anchors[index]?.value??''};return {...prev,[axis]:{...a,anchors}};});
+    setPick(({x0:'x1',x1:'y0',y0:'y1',y1:'point',r0:'r1',r1:'point'} as const)[pick]);
   }
-  function setAxis(axis:'x'|'y',patch:{label?:string;scale?:Scale}){onChange(prev=>({...prev,[axis]:{...prev[axis],...patch}}));}
-  function setAnchorValue(axis:'x'|'y',index:0|1,value:string){onChange(prev=>{const anchors:[typeof prev.x.anchors[0],typeof prev.x.anchors[1]]=[...prev[axis].anchors];const a=anchors[index];if(!a)return prev;anchors[index]={...a,value};return {...prev,[axis]:{...prev[axis],anchors}};});}
-  const test=recoverPoint(draft,{x:.5,y:.5});
+  function setAxis(axis:'x'|'y'|'yRight',patch:{label?:string;scale?:Scale}){onChange(prev=>({...prev,[axis]:{...(prev[axis]??rightAxis),...patch}}));}
+  function setAnchorValue(axis:'x'|'y'|'yRight',index:0|1,value:string){onChange(prev=>{const current=prev[axis]??rightAxis;const anchors:Axis['anchors']=[...current.anchors];const a=anchors[index];if(!a)return prev;anchors[index]={...a,value};return {...prev,[axis]:{...current,anchors}};});}
+  const test=recoverPoint(calibrated,{x:.5,y:.5});
+  const pageCount=Math.max(1,Math.ceil(draft.samples.length/100)),page=Math.min(rowPage,pageCount-1);
+  const displayed=draft.samples.slice(page*100,(page+1)*100);
   return <section className="space-y-3 rounded border border-slate-300 p-3 dark:border-slate-700" data-testid="chart-to-table-workspace">
     <header className="flex flex-wrap items-center justify-between gap-2"><strong>Chart to Table</strong><span className="text-xs">Page {region.pageIndex+1} · Manual / vector digitization</span></header>
+    <div className="flex flex-wrap gap-2 text-xs"><button type="button" className="rounded border p-1" onClick={onUndo} disabled={!canUndo}>Undo</button><button type="button" className="rounded border p-1" onClick={onRedo} disabled={!canRedo}>Redo</button><label>Active Y axis <select value={activeY} onChange={e=>setActiveY(e.target.value as 'left'|'right')}><option value="left">Left</option><option value="right">Right</option></select></label></div>
     <p className="text-xs">Pick two known positions on each axis, enter their printed values, then click data points on the chart. Correct values directly in the table.</p>
     <div className="grid gap-2 sm:grid-cols-2">
       {(['x','y'] as const).map(axis=><fieldset key={axis} className="space-y-1 rounded border p-2"><legend>{axis.toUpperCase()} axis</legend>
@@ -154,14 +183,18 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
         {([0,1] as const).map(i=><div key={i} className="flex items-center gap-1"><button type="button" className={'rounded border p-1 text-xs '+(pick===axis+i?'bg-blue-600 text-white':'')} onClick={()=>setPick((axis+i) as Pick)}>Pick {axis.toUpperCase()}{i+1}</button><input aria-label={axis.toUpperCase()+' anchor '+(i+1)+' value'} className="min-w-0 flex-1 rounded border bg-transparent p-1" disabled={!draft[axis].anchors[i]} placeholder="Value" value={draft[axis].anchors[i]?.value??''} onChange={e=>setAnchorValue(axis,i,e.target.value)}/></div>)}
       </fieldset>)}
     </div>
+    {activeY==='right'&&<fieldset className="space-y-1 rounded border p-2"><legend>Right Y axis</legend><label>Column name <input value={rightAxis.label} className="rounded border bg-transparent" onChange={e=>setAxis('yRight',{label:e.target.value})}/></label><label>Scale <select value={rightAxis.scale} onChange={e=>setAxis('yRight',{scale:e.target.value as Scale})}><option value="linear">Linear</option><option value="log">Logarithmic</option></select></label>{([0,1] as const).map(i=><div key={i} className="flex gap-1"><button type="button" className="rounded border p-1" onClick={()=>setPick(i===0?'r0':'r1')}>Pick R{i+1}</button><input aria-label={'Right axis anchor '+(i+1)} className="min-w-0 flex-1 rounded border bg-transparent p-1" value={rightAxis.anchors[i]?.value??''} onChange={e=>setAnchorValue('yRight',i,e.target.value)}/></div>)}</fieldset>}
     <div className="flex flex-wrap items-center gap-2 text-xs"><button type="button" className={'rounded border p-1 '+(pick==='point'?'bg-blue-600 text-white':'')} onClick={()=>setPick('point')}>Add data points</button><label>Series <input className="rounded border bg-transparent p-1" value={series} onChange={e=>setSeries(e.target.value)}/></label><label>Zoom <select value={zoom} onChange={e=>setZoom(Number(e.target.value))}><option value={100}>100%</option><option value={150}>150%</option><option value={200}>200%</option><option value={300}>300%</option></select></label></div>
     <fieldset className="space-y-2 rounded border p-2 text-xs"><legend>Automatic extraction</legend>
       <div className="flex flex-wrap gap-2"><button type="button" className="rounded border p-1" onClick={()=>void automatic('axes')}>Auto calibrate</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('raster')}>Trace raster curves</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('hybrid')}>Find vector + raster</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('legend')}>Read legend</button><label><input type="checkbox" checked={bridgeGaps} onChange={e=>setBridgeGaps(e.target.checked)}/> Interpolate short gaps</label><button type="button" className="rounded border p-1" onClick={()=>setPick('color')}>Pick curve colour</button><button type="button" className="rounded border p-1" onClick={()=>{job.current?.abort();setAutoMessage('Cancelled. Existing data retained.');}}>Cancel</button></div>
+      <div className="flex flex-wrap gap-2"><button type="button" className="rounded border p-1" onClick={()=>void discrete('scatter')}>Detect scatter points</button><button type="button" className="rounded border p-1" onClick={()=>void discrete('bar')}>Detect filled bars</button><button type="button" className="rounded border p-1" onClick={()=>setPick('baseline')}>Pick bar baseline</button><button type="button" className="rounded border p-1" onClick={()=>setBaseline(undefined)}>Use plot bottom</button></div>
+      {pick==='baseline'&&<p>Click the bar baseline in the source chart.</p>}
       {pick==='color'&&<p>Click the centre of the intended curve on the crop.</p>}
       {autoMessage&&<p role="status">{autoMessage}</p>}
     </fieldset>
     <fieldset className="space-y-2 rounded border p-2 text-xs"><legend>Curve selection and sampling</legend>
       <button type="button" className="rounded border p-1" onClick={()=>{setVectorMessage('Reading native PDF paths…');setCurves([]);setCurveId('');setLoadVectors(n=>n+1);}}>Find native curves</button>
+      {candidates.length>0&&<button type="button" className="rounded border p-1" onClick={()=>setPick('curve')}>Pick curve on chart</button>}
       {candidates.length>0&&<label className="block">Select curve <select className="w-full rounded border bg-transparent p-1" value={curveId} onChange={e=>{setCurveId(e.target.value);const c=candidates.find(v=>v.id===e.target.value);if(c?.name)setSeries(c.name);}}><option value="">Choose path</option>{candidates.map((c,i)=><option value={c.id} key={c.id}>{c.id.startsWith('raster-')?'Raster':'Vector'} {i+1} · {c.name??c.color} · {c.segments.length} segments{c.duplicateOf?' · likely duplicate':''}</option>)}</select></label>}
       {chosen&&<div className="space-y-2"><div className="flex flex-wrap gap-2"><label>Query <select value={axis} onChange={e=>setQueryAxis(e.target.value as 'x'|'y')}><option value="x">X → Y</option><option value="y">Y → X</option></select></label><label>Mode <select value={queryMode} onChange={e=>setQueryMode(e.target.value as 'single'|'interval')}><option value="interval">Interval</option><option value="single">Single value</option></select></label></div>
       <div className="flex flex-wrap gap-2"><label>{queryMode==='single'?'Value':'Start'} <input className="w-20 rounded border bg-transparent" value={start} onChange={e=>setStart(e.target.value)}/></label>{queryMode==='interval'&&<><label>End <input className="w-20 rounded border bg-transparent" value={end} onChange={e=>setEnd(e.target.value)}/></label><label>Step <input className="w-20 rounded border bg-transparent" value={step} onChange={e=>setStep(e.target.value)}/></label></>}<button type="button" className="rounded border p-1" onClick={generate}>Add intersections to table</button></div></div>}
@@ -172,11 +205,14 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
     {image&&<div className="max-h-[65vh] overflow-auto rounded border"><div className="relative" style={{width:zoom+'%'}}><img src={image} alt="Original chart crop" className="block w-full select-none" draggable={false}/><svg className="absolute inset-0 h-full w-full cursor-crosshair" viewBox="0 0 1000 1000" preserveAspectRatio="none" onClick={clickPoint} aria-label="Chart point selection">
       {chosen&&<path d={curveSvg(chosen)} fill="none" stroke="#f97316" strokeWidth="2.5" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
       {(['x','y'] as const).flatMap(axis=>draft[axis].anchors.map((a,i)=>a&&<g key={axis+i}><circle cx={a.point.x*1000} cy={a.point.y*1000} r="7" fill="#2563eb" stroke="white" vectorEffect="non-scaling-stroke"/><text x={a.point.x*1000+10} y={a.point.y*1000-10} fontSize="24" fill="#2563eb" stroke="white" strokeWidth=".5">{axis.toUpperCase()}{i+1}</text></g>))}
-      {draft.samples.map(s=><circle key={s.id} cx={s.point.x*1000} cy={s.point.y*1000} r={s.id===selected?12:6} fill={s.id===selected?'#f97316':'#16a34a'} stroke="white" vectorEffect="non-scaling-stroke"/>)}
+      {baseline!==undefined&&<line x1="0" x2="1000" y1={baseline*1000} y2={baseline*1000} stroke="#d97706" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
+      {draft.yRight?.anchors.map((a,i)=>a&&<circle key={'r'+i} cx={a.point.x*1000} cy={a.point.y*1000} r="7" fill="#9333ea" stroke="white"/>)}
+      {draft.samples.filter(s=>s.located!==false).map(s=><circle key={s.id} cx={s.point.x*1000} cy={s.point.y*1000} r={s.id===selected?12:6} fill={s.id===selected?'#f97316':'#16a34a'} stroke="white" vectorEffect="non-scaling-stroke"/>)}
     </svg></div></div>}
     {(test.x===null||test.y===null)&&<p className="text-xs text-amber-700 dark:text-amber-300">Some axis values are unavailable. You can still collect points, edit values and export partial data.</p>}
-    <div className="max-h-72 overflow-auto"><table className="w-full text-xs"><thead><tr><th>Point</th><th>Series</th><th>{draft.x.label||'X'}</th><th>{draft.y.label||'Y'}</th><th>Action</th></tr></thead><tbody>
-      {draft.samples.map(s=>{const v=sampleValues(draft,s);return <tr key={s.id} className={selected===s.id?'bg-blue-100 dark:bg-blue-950':''}><td><button type="button" onClick={()=>setSelected(s.id)} className="underline">{s.id}</button></td><td><input aria-label={'Series for point '+s.id} className="w-full rounded border bg-transparent p-1" value={s.series} onChange={e=>onChange(prev=>({...prev,samples:prev.samples.map(row=>row.id===s.id?{...row,series:e.target.value}:row)}))}/>{s.method==='interpolated'&&<span className="text-xs">Estimated gap</span>}</td>{(['x','y'] as const).map(axis=><td key={axis}><input aria-label={axis.toUpperCase()+' value for point '+s.id} className="w-full min-w-16 rounded border bg-transparent p-1" value={(axis==='x'?s.overrideX:s.overrideY)??formatValue(v[axis])} onFocus={()=>setSelected(s.id)} onChange={e=>{const k=axis==='x'?'overrideX':'overrideY';onChange(prev=>({...prev,samples:prev.samples.map(row=>row.id===s.id?{...row,[k]:e.target.value}:row)}));}}/></td>)}<td><button type="button" className="underline" onClick={()=>onChange(prev=>({...prev,samples:prev.samples.map(row=>{if(row.id!==s.id)return row;const copy={...row};delete copy.overrideX;delete copy.overrideY;return copy;})}))}>Reset values</button> <button type="button" className="underline" onClick={()=>onChange(prev=>({...prev,samples:prev.samples.filter(row=>row.id!==s.id)}))}>Remove</button></td></tr>;})}
+    <div className="space-y-1 text-xs"><div className="flex flex-wrap gap-2"><button type="button" className="rounded border p-1" onClick={()=>setMarked(displayed.map(s=>s.id))}>Select page</button><button type="button" className="rounded border p-1" onClick={()=>setMarked(draft.samples.map(s=>s.id))}>Select all</button><button type="button" className="rounded border p-1" onClick={()=>setMarked([])}>Clear selection</button><button type="button" className="rounded border p-1" onClick={()=>{onChange(prev=>bulkRows(prev,new Set(marked),'delete'));setMarked([]);}}>Remove selected</button><button type="button" className="rounded border p-1" onClick={()=>onChange(prev=>bulkRows(prev,new Set(marked),'rename',series))}>Rename selected</button><button type="button" className="rounded border p-1" onClick={()=>onChange(prev=>bulkRows(prev,new Set(marked),'reset'))}>Reset selected values</button></div><details><summary>Paste X/Y values from spreadsheet</summary><textarea aria-label="Paste X Y rows" className="w-full rounded border bg-transparent p-1" value={paste} onChange={e=>setPaste(e.target.value)} rows={3} placeholder="Two tab-separated numeric columns"/><button type="button" className="rounded border p-1" onClick={()=>{onChange(prev=>appendPastedRows(prev,paste,series,activeY));setPaste('');}}>Append pasted rows</button></details><div className="flex gap-2"><button type="button" disabled={page===0} onClick={()=>setRowPage(page-1)}>Previous</button><span>Page {page+1}/{pageCount} · {marked.length} selected</span><button type="button" disabled={page+1>=pageCount} onClick={()=>setRowPage(page+1)}>Next</button></div></div>
+    <div className="max-h-72 overflow-auto"><table className="w-full text-xs"><thead><tr><th>Select</th><th>Point</th><th>Series</th><th>Category</th><th>Y axis</th><th>{draft.x.label||'X'}</th><th>{draft.y.label||'Y'}</th><th>Action</th></tr></thead><tbody>
+      {displayed.map(s=>{const v=sampleValues(draft,s);return <tr key={s.id} className={selected===s.id?'bg-blue-100 dark:bg-blue-950':''}><td><input type="checkbox" aria-label={'Select row '+s.id} checked={marked.includes(s.id)} onChange={e=>setMarked(prev=>e.target.checked?[...prev,s.id]:prev.filter(id=>id!==s.id))}/></td><td><button type="button" onClick={()=>setSelected(s.id)} className="underline">{s.id}</button></td><td><input aria-label={'Series for point '+s.id} className="w-full rounded border bg-transparent p-1" value={s.series} onChange={e=>onChange(prev=>({...prev,samples:prev.samples.map(row=>row.id===s.id?{...row,series:e.target.value}:row)}))}/>{s.method==='interpolated'&&<span className="text-xs">Estimated gap</span>}</td><td><input aria-label={'Category for point '+s.id} className="w-full rounded border bg-transparent" value={s.category??''} onChange={e=>onChange(prev=>({...prev,samples:prev.samples.map(row=>row.id===s.id?{...row,category:e.target.value}:row)}))}/></td><td><select aria-label={'Y axis for point '+s.id} value={s.yAxis??'left'} onChange={e=>onChange(prev=>({...prev,samples:prev.samples.map(row=>row.id===s.id?{...row,yAxis:e.target.value as 'left'|'right'}:row)}))}><option value="left">L</option><option value="right">R</option></select></td>{(['x','y'] as const).map(axis=><td key={axis}><input aria-label={axis.toUpperCase()+' value for point '+s.id} className="w-full min-w-16 rounded border bg-transparent p-1" value={(axis==='x'?s.overrideX:s.overrideY)??formatValue(v[axis])} onFocus={()=>setSelected(s.id)} onChange={e=>{const k=axis==='x'?'overrideX':'overrideY';onChange(prev=>({...prev,samples:prev.samples.map(row=>row.id===s.id?{...row,[k]:e.target.value}:row)}));}}/></td>)}<td><button type="button" className="underline" onClick={()=>onChange(prev=>({...prev,samples:prev.samples.map(row=>{if(row.id!==s.id||row.located===false)return row;const copy={...row};delete copy.overrideX;delete copy.overrideY;return copy;})}))}>Reset values</button> <button type="button" className="underline" onClick={()=>onChange(prev=>({...prev,samples:prev.samples.filter(row=>row.id!==s.id)}))}>Remove</button></td></tr>;})}
     </tbody></table></div>
     <div className="flex flex-wrap gap-2 text-xs"><span>{draft.samples.length} points</span><button type="button" className="rounded border p-1" onClick={()=>{void navigator.clipboard.writeText(chartCsv(draft)).then(()=>setMessage('CSV copied.'),()=>setMessage('Clipboard unavailable; download CSV instead.'));}}>Copy CSV</button><button type="button" className="rounded border p-1" onClick={()=>download('chart-page-'+(region.pageIndex+1)+'.csv',chartCsv(draft),'text/csv;charset=utf-8')}>CSV</button><button type="button" className="rounded border p-1" onClick={()=>download('chart-page-'+(region.pageIndex+1)+'.json',JSON.stringify({version:1,region:{id:region.id,pageIndex:region.pageIndex,bbox:region.bbox,documentFingerprint:region.documentFingerprint},draft},null,2),'application/json')}>Save chart JSON</button></div>
   </section>;

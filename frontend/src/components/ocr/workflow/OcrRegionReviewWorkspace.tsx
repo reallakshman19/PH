@@ -1,5 +1,5 @@
 import React from 'react';
-import { newChartDraft, type ChartDraft } from '@/core/chart/manualChart';
+import { newChartHistory,commitChart,undoChart,redoChart,type ChartHistory } from '@/core/chart/chartHistory';
 const ManualChartPanel = React.lazy(() => import('../chart/ManualChartPanel'));
 import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
 import type { OcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
@@ -53,7 +53,7 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
   }, [regions, selectedRegionId]);
 
   const [chartOpen, setChartOpen] = React.useState(false);
-  const [chartDrafts, setChartDrafts] = React.useState<Record<string, ChartDraft>>({});
+  const [chartDrafts, setChartDrafts] = React.useState<Record<string, ChartHistory>>({});
   const chartKey = selectedRegion ? JSON.stringify([documentFingerprint, selectedRegion.id, selectedRegion.pageId, selectedRegion.pageIndex, selectedRegion.bbox]) : '';
   const activeRegionId=selectedRegion?.id;
   React.useEffect(()=>{
@@ -122,7 +122,7 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
       {selectedRegion && pdfBytes?.byteLength ? <div className="space-y-2">
         <Button variant="secondary" size="sm" onClick={() => setChartOpen(v => !v)}>{chartOpen ? 'Close Chart to Table' : 'Chart to Table'}</Button>
         {chartOpen && visible && <React.Suspense fallback={<p>Loading chart tools…</p>}>
-          <ManualChartPanel key={chartKey} region={selectedRegion} pdfBytes={pdfBytes} draft={chartDrafts[chartKey] ?? newChartDraft()} onChange={update => setChartDrafts(prev => ({...prev, [chartKey]: typeof update === 'function' ? update(prev[chartKey] ?? newChartDraft()) : update}))}/>
+          <ManualChartPanel key={chartKey} region={selectedRegion} pdfBytes={pdfBytes} draft={chartDrafts[chartKey]?.present ?? newChartHistory().present} onChange={update => setChartDrafts(prev => ({...prev,[chartKey]:commitChart(prev[chartKey]??newChartHistory(),update)}))} canUndo={Boolean(chartDrafts[chartKey]?.past.length)} canRedo={Boolean(chartDrafts[chartKey]?.future.length)} onUndo={()=>setChartDrafts(prev=>({...prev,[chartKey]:undoChart(prev[chartKey]??newChartHistory())}))} onRedo={()=>setChartDrafts(prev=>({...prev,[chartKey]:redoChart(prev[chartKey]??newChartHistory())}))}/>
         </React.Suspense>}
       </div> : null}
       <OcrRegionActionPanel

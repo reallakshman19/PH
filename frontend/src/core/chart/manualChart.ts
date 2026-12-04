@@ -2,8 +2,8 @@ export type Point = { x: number; y: number };
 export type Scale = 'linear' | 'log';
 export type Anchor = { point: Point; value: string };
 export type Axis = { label: string; scale: Scale; anchors: [Anchor | null, Anchor | null] };
-export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string; method?: 'vector' | 'raster' | 'manual' | 'interpolated'; curveId?: string };
-export type ChartDraft = { x: Axis; y: Axis; samples: Sample[] };
+export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string; method?: 'vector' | 'raster' | 'manual' | 'interpolated'; curveId?: string; yAxis?: 'left'|'right'; located?: boolean; category?: string };
+export type ChartDraft = { x: Axis; y: Axis; yRight?: Axis; samples: Sample[] };
 export function newChartDraft(): ChartDraft {
   return { x: { label: 'X', scale: 'linear', anchors: [null, null] }, y: { label: 'Y', scale: 'linear', anchors: [null, null] }, samples: [] };
 }
@@ -37,7 +37,8 @@ export function recoverPoint(draft: ChartDraft, p: Point): { x: number | null; y
   };
 }
 export function sampleValues(draft: ChartDraft, s: Sample) {
-  const v = recoverPoint(draft,s.point);
+  const active=s.yAxis==='right'?{...draft,y:draft.yRight??{label:'Y right',scale:'linear' as const,anchors:[null,null] as [null,null]}}:draft;
+  const v = s.located===false?{x:null,y:null}:recoverPoint(active,s.point);
   return { x: s.overrideX === undefined ? v.x : finite(s.overrideX), y: s.overrideY === undefined ? v.y : finite(s.overrideY) };
 }
 export function formatValue(v: number | null): string {
@@ -49,7 +50,9 @@ function csvText(value: string): string {
   return '"' + safe.replace(/"/g,'""') + '"';
 }
 export function chartCsv(draft: ChartDraft): string {
-  return [[csvText('Series'),csvText(draft.x.label || 'X'),csvText(draft.y.label || 'Y'),csvText('Method')].join(','),
-    ...draft.samples.map(s => { const v=sampleValues(draft,s); return [csvText(s.series),formatValue(v.x),formatValue(v.y),csvText(s.method??'manual')].join(','); })
+  const dual=draft.samples.some(s=>s.yAxis==='right');
+  const categorical=draft.samples.some(s=>s.category!==undefined);
+  return [[csvText('Series'),csvText(draft.x.label || 'X'),csvText(draft.y.label || 'Y'),...(dual?[csvText(draft.yRight?.label||'Y right')]:[]),...(categorical?[csvText('Category')]:[]),csvText('Method')].join(','),
+    ...draft.samples.map(s => { const v=sampleValues(draft,s); return [csvText(s.series),formatValue(v.x),s.yAxis==='right'?'':formatValue(v.y),...(dual?[s.yAxis==='right'?formatValue(v.y):'']:[]),...(categorical?[csvText(s.category??'')]:[]),csvText(s.method??'manual')].join(','); })
   ].join('\r\n')+'\r\n';
 }
