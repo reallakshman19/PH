@@ -91,6 +91,7 @@ export async function cadPathSha256(path: SourceScenePath): Promise<string> {
   const canonical = JSON.stringify([
     path.paintingOp, path.strokeColor, path.fillColor, path.strokeWidth,
     path.dashArray, path.dashPhase, path.layerName, path.subpaths.map(sub => sub.operations),
+    ...(path.content?[path.content]:[]),
   ]);
   const bytes = new TextEncoder().encode(canonical);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
