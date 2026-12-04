@@ -1,4 +1,6 @@
 import React from 'react';
+import { newChartDraft, type ChartDraft } from '@/core/chart/manualChart';
+const ManualChartPanel = React.lazy(() => import('../chart/ManualChartPanel'));
 import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
 import type { OcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
 import type { OcrJobRunnerPageInput } from '@/core/ocr/ocrJobRunner';
@@ -50,6 +52,9 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
     return regions.find((region) => region.id === selectedRegionId) ?? null;
   }, [regions, selectedRegionId]);
 
+  const [chartOpen, setChartOpen] = React.useState(false);
+  const [chartDrafts, setChartDrafts] = React.useState<Record<string, ChartDraft>>({});
+  const chartKey = selectedRegion ? JSON.stringify([documentFingerprint, selectedRegion.id, selectedRegion.pageId, selectedRegion.pageIndex, selectedRegion.bbox]) : '';
   const activeRegionId=selectedRegion?.id;
   React.useEffect(()=>{
     if(!visible || !activeRegionId)return;
@@ -114,6 +119,12 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
         />
       ) : null}
 
+      {selectedRegion && pdfBytes?.byteLength ? <div className="space-y-2">
+        <Button variant="secondary" size="sm" onClick={() => setChartOpen(v => !v)}>{chartOpen ? 'Close Chart to Table' : 'Chart to Table'}</Button>
+        {chartOpen && visible && <React.Suspense fallback={<p>Loading chart tools…</p>}>
+          <ManualChartPanel key={chartKey} region={selectedRegion} pdfBytes={pdfBytes} draft={chartDrafts[chartKey] ?? newChartDraft()} onChange={update => setChartDrafts(prev => ({...prev, [chartKey]: typeof update === 'function' ? update(prev[chartKey] ?? newChartDraft()) : update}))}/>
+        </React.Suspense>}
+      </div> : null}
       <OcrRegionActionPanel
         region={selectedRegion}
         processingPolicy={processingPolicy}

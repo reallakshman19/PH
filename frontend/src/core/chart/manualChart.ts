@@ -1,0 +1,55 @@
+export type Point = { x: number; y: number };
+export type Scale = 'linear' | 'log';
+export type Anchor = { point: Point; value: string };
+export type Axis = { label: string; scale: Scale; anchors: [Anchor | null, Anchor | null] };
+export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string };
+export type ChartDraft = { x: Axis; y: Axis; samples: Sample[] };
+export function newChartDraft(): ChartDraft {
+  return { x: { label: 'X', scale: 'linear', anchors: [null, null] }, y: { label: 'Y', scale: 'linear', anchors: [null, null] }, samples: [] };
+}
+function finite(s: string): number | null {
+  if (!s.trim()) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+export function axisValue(axis: Axis, fraction: number): number | null {
+  const [a,b] = axis.anchors;
+  if (!a || !b || !Number.isFinite(fraction)) return null;
+  const low = finite(a.value), high = finite(b.value);
+  if (low === null || high === null || low === high) return null;
+  if (axis.scale === 'log' && (low <= 0 || high <= 0)) return null;
+  const v = axis.scale === 'log' ? Math.exp(Math.log(low) + fraction * (Math.log(high) - Math.log(low))) : low + fraction * (high-low);
+  return Number.isFinite(v) ? v : null;
+}
+/** Coordinates use the original crop, normalized to [0,1]. The two axis
+ * directions define an affine basis even when the scan is rotated/skewed. */
+export function recoverPoint(draft: ChartDraft, p: Point): { x: number | null; y: number | null } {
+  const [a,b] = draft.x.anchors, [c,d] = draft.y.anchors;
+  if (!a || !b || !c || !d) return { x: null, y: null };
+  const ux=b.point.x-a.point.x, uy=b.point.y-a.point.y;
+  const vx=d.point.x-c.point.x, vy=d.point.y-c.point.y;
+  const det=ux*vy-uy*vx;
+  const norm=Math.hypot(ux,uy)*Math.hypot(vx,vy);
+  if (!norm || Math.abs(det)/norm < 1e-6) return { x: null, y: null };
+  return {
+    x: axisValue(draft.x, ((p.x-a.point.x)*vy-(p.y-a.point.y)*vx)/det),
+    y: axisValue(draft.y, (ux*(p.y-c.point.y)-uy*(p.x-c.point.x))/det),
+  };
+}
+export function sampleValues(draft: ChartDraft, s: Sample) {
+  const v = recoverPoint(draft,s.point);
+  return { x: s.overrideX === undefined ? v.x : finite(s.overrideX), y: s.overrideY === undefined ? v.y : finite(s.overrideY) };
+}
+export function formatValue(v: number | null): string {
+  return v === null ? '' : Number(v.toPrecision(10)).toString();
+}
+function csvText(value: string): string {
+  // Avoid spreadsheet formula execution in user-entered headers/series names.
+  const safe = /^\s*[=+@-]/.test(value) ? "'" + value : value;
+  return '"' + safe.replace(/"/g,'""') + '"';
+}
+export function chartCsv(draft: ChartDraft): string {
+  return [[csvText('Series'),csvText(draft.x.label || 'X'),csvText(draft.y.label || 'Y')].join(','),
+    ...draft.samples.map(s => { const v=sampleValues(draft,s); return [csvText(s.series),formatValue(v.x),formatValue(v.y)].join(','); })
+  ].join('\r\n')+'\r\n';
+}
