@@ -43,7 +43,8 @@ export async function autoChartAxes(bytes:Uint8Array,crop:RasterizedPdfPage,regi
   try{
    const ticks=await readGridTickLabels(crop,plot,missing,axisMultiplier(combined,plot,'x')===undefined,signal);
    const targeted=calibrateLabels(ticks,plot);
-   for(const key of missing)fits[key]=better(fits[key],targeted[key]);
+   const joint=calibrateLabels([...combined,...ticks],plot);
+   for(const key of missing)fits[key]=better(better(fits[key],targeted[key]),joint[key]);
    combined.push(...ticks);
   }catch(error){signal.throwIfAborted();recognitionError??=error;}
  }

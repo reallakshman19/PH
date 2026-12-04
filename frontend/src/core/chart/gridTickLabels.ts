@@ -33,9 +33,12 @@ export async function readGridTickLabels(crop:RasterizedPdfPage,plot:Plot,axes:r
  try{
   signal.throwIfAborted();
   if(worker.setParameters)await raceWithAbort(worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789.-+eE,'}),signal,'configure chart tick OCR',abort);
-  for(const rect of rectangles){
-   const text=await read(rect.x,rect.y,rect.width,rect.height,Math.max(1,Math.min(8,Math.ceil(60/rect.height))));
-   if(parseTick(text)!==null)output.push({text,x:rect.labelX,y:rect.labelY});
+  for(const mode of ['7','8']){
+   if(worker.setParameters)await raceWithAbort(worker.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:'0123456789.-+eE,'}),signal,'configure chart tick OCR',abort);
+   for(const rect of rectangles){
+    const text=await read(rect.x,rect.y,rect.width,rect.height,Math.max(1,Math.min(8,Math.ceil(60/rect.height))));
+    if(parseTick(text)!==null&&!output.some(v=>v.text===text&&v.x===rect.labelX&&v.y===rect.labelY))output.push({text,x:rect.labelX,y:rect.labelY});
+   }
   }
   if(horizontalScale){
    const w=pixels.width,h=pixels.height,ph=(plot.bottom-plot.top)*h;
@@ -43,8 +46,16 @@ export async function readGridTickLabels(crop:RasterizedPdfPage,plot:Plot,axes:r
    const y=Math.max(0,Math.floor(plot.bottom*h+ph*.055)),bottom=Math.min(h,Math.ceil(plot.bottom*h+ph*.27));
    if(right-x>10&&bottom-y>5){
     if(worker.setParameters)await raceWithAbort(worker.setParameters({tessedit_pageseg_mode:'6',tessedit_char_whitelist:''}),signal,'configure chart scale OCR',abort);
-    const text=await read(x,y,right-x,bottom-y,Math.max(1,Math.min(6,Math.ceil(100/(bottom-y)))));
-    for(const word of text.split(/\s+/))if(/^(thousands?|millions?|billions?)$/i.test(word))output.push({text:word,x:(x+right)/(2*w),y:Math.min(.999,plot.bottom+.06)});
+    const scale=Math.max(1,Math.min(6,Math.ceil(100/(bottom-y))));
+    const text=await read(x,y,right-x,bottom-y,scale);
+    const words=text.split(/\s+/);
+    // A second, single-line crop excludes the lower axis title.
+    const lineHeight=Math.max(6,Math.round(ph*.09)),lineY=Math.max(y,Math.round(plot.bottom*h+ph*.07));
+    if(lineY+lineHeight<=h){
+     if(worker.setParameters)await raceWithAbort(worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:''}),signal,'read chart scale line',abort);
+     words.push(...(await read(x,lineY,right-x,lineHeight,Math.max(1,Math.min(8,Math.ceil(65/lineHeight))))).split(/\s+/));
+    }
+    for(const word of words)if(/^(thousands?|millions?|billions?)$/i.test(word))output.push({text:word,x:(x+right)/(2*w),y:Math.min(.999,plot.bottom+.06)});
    }
   }
   return output;

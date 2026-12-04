@@ -14,7 +14,10 @@ export function fitAxis(ticks:Tick[],axis:'x'|'y',plot:Plot):AxisFit|null{
  const span=axis==='x'?plot.right-plot.left:plot.bottom-plot.top;
  if(span<=0)return null;
  const sorted=ticks.filter(t=>Number.isFinite(t.p)&&Number.isFinite(t.v)).sort((a,b)=>a.p-b.p);
- const unique=sorted.filter((t,i)=>i===0||Math.abs(t.p-sorted[i-1].p)>span*.006);
+ const groups:Tick[][]=[];
+ for(const tick of sorted){const last=groups.at(-1);if(last&&Math.abs(tick.p-last[0].p)<=span*.006){if(!last.some(t=>t.v===tick.v))last.push(tick);}else groups.push([tick]);}
+ const unique=groups.slice(0,80).flatMap(g=>g.slice(0,4));
+ const supportedBy=(scale:Scale,a:Tick,b:Tick)=>{const f=(v:number)=>scale==='log'?Math.log(v):v;const dv=f(b.v)-f(a.v);return groups.flatMap(group=>{const choices=group.filter(t=>scale==='linear'||t.v>0).map(t=>({t,error:Math.abs(a.p+(f(t.v)-f(a.v))*(b.p-a.p)/dv-t.p)/span})).sort((x,y)=>x.error-y.error);return choices.length&&choices[0].error<.022?[choices[0]]:[];});};
  let best:{scale:Scale;a:Tick;b:Tick;count:number;residual:number}|null=null;
  for(const scale of ['linear','log'] as const){
   const data=unique.filter(t=>scale==='linear'||t.v>0).slice(0,80);
@@ -22,9 +25,8 @@ export function fitAxis(ticks:Tick[],axis:'x'|'y',plot:Plot):AxisFit|null{
   for(let i=0;i<data.length;i++)for(let j=i+1;j<data.length;j++){
    const a=data[i],b=data[j],dv=f(b.v)-f(a.v);
    if(Math.abs(b.p-a.p)<span*.12||dv===0)continue;
-   const errors=data.map(t=>Math.abs(a.p+(f(t.v)-f(a.v))*(b.p-a.p)/dv-t.p)/span);
-   const inliers=errors.filter(e=>e<.022),count=inliers.length;
-   const residual=inliers.reduce((s,e)=>s+e,0)/count;
+   const inliers=supportedBy(scale,a,b),count=inliers.length;
+   const residual=inliers.reduce((s,e)=>s+e.error,0)/count;
    if(!best||count>best.count||(count===best.count&&residual+1e-5<best.residual))best={scale,a,b,count,residual};
   }
  }
@@ -32,9 +34,7 @@ export function fitAxis(ticks:Tick[],axis:'x'|'y',plot:Plot):AxisFit|null{
  // Refit the consensus rather than anchoring to a possibly noisy pair.
  // Work in transformed value space, so the same calculation handles log axes.
  const f=(v:number)=>best!.scale==='log'?Math.log(v):v;
- const slope=(best.b.p-best.a.p)/(f(best.b.v)-f(best.a.v));
- const predict=(v:number)=>best!.a.p+(f(v)-f(best!.a.v))*slope;
- const supported=unique.filter(t=>(best!.scale==='linear'||t.v>0)&&Math.abs(predict(t.v)-t.p)/span<.022);
+ const supported=supportedBy(best.scale,best.a,best.b).map(v=>v.t);
  if(supported.length>2){
   const meanV=supported.reduce((s,t)=>s+f(t.v),0)/supported.length;
   const meanP=supported.reduce((s,t)=>s+t.p,0)/supported.length;

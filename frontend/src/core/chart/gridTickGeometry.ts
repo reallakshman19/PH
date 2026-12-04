@@ -28,10 +28,10 @@ export function gridTickCrops(p:Pixels,plot:Plot,axes:readonly ('x'|'y')[]=['x',
    if(i%stride&&i!==positions.length-1)continue;
    const spacing=Math.min(i? v-positions[i-1]:Infinity,i+1<positions.length?positions[i+1]-v:Infinity);
    if(!Number.isFinite(spacing)||spacing<4)continue;
-   const x0=clamp(Math.round(isX?v-spacing*.19:L-pw*.065),w);
-   const x1=clamp(Math.round(isX?v+spacing*.19:L-Math.max(1,pw*.004)),w);
-   const y0=clamp(Math.round(isX?B+Math.max(1,ph*.006):v-spacing*.19),h);
-   const y1=clamp(Math.round(isX?B+ph*.075:v+spacing*.19),h);
+   const x0=clamp(Math.round(isX?v-spacing*.25:L-pw*.075),w);
+   const x1=clamp(Math.round(isX?v+spacing*.25:L-Math.max(1,pw*.004)),w);
+   const y0=clamp(Math.round(isX?B+Math.max(1,ph*.006):v-spacing*.25),h);
+   const y1=clamp(Math.round(isX?B+ph*.09:v+spacing*.25),h);
    if(x1-x0<4||y1-y0<4)continue;
    result.push({axis,position:v/limit,x:x0,y:y0,width:x1-x0,height:y1-y0,labelX:isX?v/w:(x0+x1)/(2*w),labelY:isX?(y0+y1)/(2*h):v/h});
   }
