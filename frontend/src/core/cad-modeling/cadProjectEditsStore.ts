@@ -41,7 +41,8 @@ export function editsForCadPreview(owner: DocumentMutationOwner): readonly CadPa
 export function sameCadPathEdit(a?: CadPathEdit, b?: CadPathEdit): boolean {
   return a === b || Boolean(a && b && a.pathId === b.pathId && a.pageNumber === b.pageNumber
     && a.pathSha256 === b.pathSha256 && a.x === b.x && a.y === b.y && a.hidden === b.hidden
-    && samePathTransform(a.transform,b.transform));
+    && samePathTransform(a.transform,b.transform)
+    && (a.native===b.native || JSON.stringify(a.native)===JSON.stringify(b.native)));
 }
 
 export function replaceCadPreviewEdit(
