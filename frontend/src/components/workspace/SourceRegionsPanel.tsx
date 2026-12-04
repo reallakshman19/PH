@@ -248,7 +248,14 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       }
     }
   }
-  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={current.image} onBack={()=>setV3Region(undefined)}/></Suspense>;
+  function openV3Page(){
+    if(!current)return;
+    stopDrawing();
+    const rect={x:0,y:0,width:current.width,height:current.height};
+    const region:SourceRegion={id:'v3-page-'+pageNumber,pageNumber,name:'Whole page '+pageNumber,rect,view:draft?.view??'unknown',scale:draft?.scale??'unknown',lines:draft?.lines??'unknown'};
+    setV3Region({region,frame:current});
+  }
+  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace key={JSON.stringify([current.owner.session.activeRevisionId,v3Region.region.id,v3Region.region.rect])} document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={current.image} onBack={()=>setV3Region(undefined)}/></Suspense>;
   if (batchReview && pdf) {
     return <SourceRegionBatchReview pdf={pdf} regions={data.regions??[]} onBack={()=>setBatchReview(false)}/>;
   }
@@ -459,7 +466,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       </div>)}
       <div className="my-2 flex items-center gap-2 border rounded p-2 text-xs">
         <button type="button" className={button+' font-semibold'} disabled={!canRun} onClick={()=>{if(selected&&current){stopDrawing();setV3Region({region:selected,frame:current});}}}>Engineering V3</button>
-        <span>Reconstruct the selected drawing region independently of Canvas V2, MTO and OCR.</span>
+        <button className={button} type="button" disabled={!current||previewing||drawing} onClick={openV3Page}>Engineering V3 · whole page</button>
+        <span>Reconstruct a selected region or the entire source page.</span>
       </div>
       {drawing && <div className="mb-2 flex items-center gap-2 text-xs">
         <p role="status">Drag a box on the source page. Press Escape to stop drawing.</p>

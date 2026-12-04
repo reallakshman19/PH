@@ -18,6 +18,8 @@ import {editsForCadPreview,executeCadTransaction} from '@/core/cad-modeling/cadP
 import {nativeEditsToRoutes,routeCadEdits} from '@/core/engineering-v3/nativeInterop';
 import {projectUnifiedCad} from '@/core/engineering-v3/unifiedCad';
 import type {CadEditBackend} from '@/core/engineering-canvas/cadEditBackend';
+import {exportV3Coordinates} from '@/core/engineering-v3/coordinateExport';
+import {fitPlanCalibration} from '@/core/scaled-plan/planCalibration';
 import {engineeringSessions} from '@/core/engineering-v3/sharedProject';
 import V3Viewport from './V3Viewport';
 const V3ThreeD=lazy(()=>import('./V3ThreeD'));
@@ -34,6 +36,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[selected,setSelected]=useState<string[]>([]),[readOcr,setReadOcr]=useState(false);
   const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>('canvas');
   const [nativeRefresh,setNativeRefresh]=useState(0);
+  const [anchorX,setAnchorX]=useState(''),[anchorY,setAnchorY]=useState(''),[anchorZ,setAnchorZ]=useState('');
   const [storageNotice,setStorageNotice]=useState(''),[allRegions,setAllRegions]=useState(false),[projectTick,setProjectTick]=useState(0);
   const importInput=useRef<HTMLInputElement>(null);
   const publishedRoutes=useRef<Record<string,string>>({});
@@ -204,9 +207,10 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         
         <button className={btn} onClick={()=>step('undo')}>Undo</button><button className={btn} onClick={()=>step('redo')}>Redo</button>
         
-        <button className={btn} onClick={importNativeRoutes}>Import authored CAD routes</button><button className={btn} onClick={()=>void publishNativeRoutes()}>Export selected to legacy CAD</button><span>{model.result.routes.length} routes · {model.components.length} components</span>
+        <button className={btn} onClick={importNativeRoutes}>Import authored CAD routes</button><button className={btn} onClick={()=>void publishNativeRoutes()}>Export selected to legacy CAD</button><button className={btn} onClick={()=>{const output=exportV3Coordinates(model);download('engineering-v3-coordinates.tsv',output.tsv,'text/tab-separated-values');setNotice(output.rows.length+' coordinate rows exported; '+output.missing.length+' routes have incomplete XYZ.');}}>Export coordinates TSV</button><button className={btn} onClick={()=>download('engineering-v3-coordinates.json',JSON.stringify(exportV3Coordinates(model),null,2),'application/json')}>Export partial XYZ / topology</button><span>{model.result.routes.length} routes · {model.components.length} components</span>
       </div>
       <div className="flex flex-wrap items-center gap-2 border rounded p-2">
+        {region.calibration&&<button className={btn} onClick={()=>{try{const fit=fitPlanCalibration(region.rect,...region.calibration!);updateSpatial({mmPerPt:fit.mmPerPoint});setNotice('Existing printed-dimension calibration applied.');}catch(e){setNotice(String(e));}}}>Use saved plan calibration</button>}
         <label>Scale mm/pt <input className={field+' w-24'} type="number" min="0" key={options?.spatial?.mmPerPt} defaultValue={options?.spatial?.mmPerPt??''} onBlur={e=>updateSpatial({mmPerPt:numeric(e.target.value)})}/></label>
         <label>Auto Join (sheet mm) <input type="number" className={field+' w-20'} defaultValue={options?.topology?.joinSheetMm??6} onBlur={e=>{if(options)command({type:'options',options:{...options,topology:{...options.topology,joinSheetMm:numeric(e.target.value)}}});}}/></label>
         <label>Plane depth / level mm <input type="number" className={field+' w-24'} key={model.result.profile.view} defaultValue={model.result.profile.view==='plan'?options?.spatial?.modelOrigin?.z??'':options?.spatial?.modelOrigin?.y??''} onBlur={e=>updateSpatial({modelOrigin:{...options?.spatial?.modelOrigin,[model.result.profile.view==='plan'?'z':'y']:numeric(e.target.value)}})}/></label>
@@ -229,7 +233,8 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
               <button className={btn} onClick={()=>command({type:'construct',routeIds:selectedIds,operation:{kind:'resize',end:constructionEnd,distancePt:numeric(constructionDistance)??0}})}>Resize</button>
               {(['trim','extend'] as const).map(kind=><button className={btn} key={kind} onClick={()=>command({type:'construct',routeIds:selectedIds,operation:{kind,end:constructionEnd}})}>{kind} to boundary</button>)}
             </div>
-            {model.topology.graph.nodes.filter(n=>n.ports.some(p=>p.routeId===route.id)).map(n=><div key={n.id}>Node ({n.point.x.toFixed(1)}, {n.point.y.toFixed(1)}) <button className={btn} onClick={()=>{if(options)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{x:0,y:0,z:0}}}});}}>Set local XYZ origin</button></div>)}
+            <div className="flex flex-wrap gap-1"><label>E / X <input className={field+' w-20'} value={anchorX} onChange={e=>setAnchorX(e.target.value)}/></label><label>N / Y <input className={field+' w-20'} value={anchorY} onChange={e=>setAnchorY(e.target.value)}/></label><label>EL / Z <input className={field+' w-20'} value={anchorZ} onChange={e=>setAnchorZ(e.target.value)}/></label></div>
+            {model.topology.graph.nodes.filter(n=>n.ports.some(p=>p.routeId===route.id)).map(n=><div key={n.id}>Node ({n.point.x.toFixed(1)}, {n.point.y.toFixed(1)}) <button className={btn} onClick={()=>{if(options)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{x:0,y:0,z:0}}}});}}>Set local XYZ origin</button><button className={btn} onClick={()=>{if(options)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{x:numeric(anchorX),y:numeric(anchorY),z:numeric(anchorZ)}}}});}}>Set E/N/EL anchor</button></div>)}
           </div>}
           {model.topology.branchCandidates.map((b,i)=><button className={btn+' block'} key={b.id} onClick={()=>command({type:'connect-branch',candidate:b})}>Connect branch {i+1}</button>)}
           <p>{model.topology.joins.length} sheet-gap connections</p>
