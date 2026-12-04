@@ -19,7 +19,7 @@ function unit(v:Point2D):Point2D{
 type Segment={a:Point2D;b:Point2D};
 function polyline(data:NativePathData):{points:Point2D[];closed:boolean}{
   const s=data.subpaths[0];
-  if(data.analytic||data.paintingOp!=='stroke'||data.dashArray?.some(n=>n>0)||data.subpaths.length!==1||
+  if(data.content||data.analytic||data.paintingOp!=='stroke'||data.dashArray?.some(n=>n>0)||data.subpaths.length!==1||
     !s||s.operations[0]?.type!=='move'||s.operations.some((op,i)=>i>0&&op.type!=='line'&&op.type!=='close'))
     throw Error('Select solid straight-line or polyline geometry.');
   const points=s.operations.flatMap(op=>op.type==='move'||op.type==='line'?[op.point]:[]);
@@ -63,6 +63,7 @@ export function joinNativePolylines(a:NativePathData,b:NativePathData,tolerance=
 /** Signed offset: positive is left normal (-dy,dx) in page coordinates. */
 export function offsetNativePath(data:NativePathData,d:number):NativePathData{
   if(!Number.isFinite(d)||d===0)throw Error('Enter a finite nonzero offset.');
+  if(data.content)throw Error('Offset requires geometric linework.');
   if(data.analytic){
     const e=data.analytic;
     if(data.paintingOp!=='stroke'||data.dashArray?.some(n=>n>0)||Math.abs(e.rx-e.ry)>1e-10*Math.max(e.rx,e.ry))
