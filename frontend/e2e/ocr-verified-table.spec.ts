@@ -166,7 +166,7 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
       restored=await zip.file('original.pdf')!.async('nodebuffer');
     }
     expect(restored).toEqual(original);
-    expect(createHash('sha256').update(restored).digest('hex')).toBe(manifest.source.originalPdfSha256);
+    expect('sha256:' + createHash('sha256').update(restored).digest('hex')).toBe(manifest.source.originalPdfSha256);
   }finally{await output.destroy();}
   const fresh=await browser.newPage();
   try{
@@ -181,8 +181,13 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
     await reopenedTable.click({position:{x:12,y:12}});
     const properties=fresh.locator('[data-writer-table-properties-dock]');
     await expect(properties).toBeVisible();
-    await properties.getByRole('combobox',{name:'Row',exact:true}).selectOption('1');
-    await properties.getByRole('combobox',{name:'Column',exact:true}).selectOption('1');
+    const row = properties.getByRole('combobox',{name:'Row',exact:true});
+    const column = properties.getByRole('combobox',{name:'Column',exact:true});
+    await row.selectOption({ label: '2' });
+    await expect(row).toHaveValue('1');
+    await column.selectOption('1');
+    await expect(column).toHaveValue('1');
+    await expect(row).toHaveValue('1');
     const cell=properties.getByLabel('Selected table cell text');
     await expect(cell).toHaveValue('-9.77');
     await cell.fill('-9.78');
@@ -204,6 +209,7 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
         ? again.subarray(0,manifest.source.originalPdfStorage.byteLength)
         : await zip.file('original.pdf')!.async('nodebuffer');
       expect(source).toEqual(original);
+      expect('sha256:' + createHash('sha256').update(source).digest('hex')).toBe(manifest.source.originalPdfSha256);
     }finally{await secondPdf.destroy();}
   }finally{await fresh.close();}
 });

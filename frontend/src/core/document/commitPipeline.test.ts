@@ -1,6 +1,8 @@
 import { PDFDocument, degrees } from 'pdf-lib';
+import * as pdfLib from 'pdf-lib';
 import { describe, expect, it, vi } from 'vitest';
 import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
+import { captureIncrementalPdfBaseline, serializeIncrementalPdfUpdate } from '@/core/pdf/incrementalPdfUpdate';
 
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { readNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationReader';
@@ -47,6 +49,21 @@ describe('commit pipeline save semantics', () => {
     expect(result.pageCount).toBe(1);
     expect(result.bytes).toEqual(baseBytes);
     expect(result.documentKey).toBe(await makeCommittedDocumentKey(baseBytes));
+  });
+
+  it('keeps an existing incremental PDF revision byte-for-byte', async () => {
+    const original = await createPdf();
+    const edited = await PDFDocument.load(original, { updateMetadata: false });
+    const baseline = captureIncrementalPdfBaseline(edited, pdfLib, original);
+    if (!baseline) throw new Error('Fixture must support an incremental update');
+    edited.setTitle('Existing incremental source revision');
+    const { bytes: baseBytes } = await serializeIncrementalPdfUpdate(edited, pdfLib, baseline);
+    expect(baseBytes.length).toBeGreaterThan(original.length);
+    const result = await composeEditablePdf({
+      baseBytes, annotations: [], writerElements: [], replaceManagedAnnotations: true,
+    });
+    expect(result.bytes).toEqual(baseBytes);
+    expect((await PDFDocument.load(result.bytes)).getTitle()).toBe('Existing incremental source revision');
   });
 
   it('does not reserialize a verified unchanged native annotation during Save', async () => {

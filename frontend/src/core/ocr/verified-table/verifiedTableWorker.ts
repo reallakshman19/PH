@@ -54,6 +54,12 @@ async function readTable(bitmap: ImageBitmap, { comparePaddle, cellPreprocessing
           const input = prepareVerifiedTableCell(rectifyVerifiedTableCell(bitmap, source), cellPreprocessing);
           try {
             cell = await raceWithAbort(readVerifiedTableCell(tesseract, input, cell), deadline, 'read a table cell with Tesseract');
+            if (cell.status === 'unread' && input.kind === 'prepared' && !reread?.sourceRect) {
+              const inner = prepareVerifiedTableCell(rectifyVerifiedTableCell(bitmap, source, true), cellPreprocessing);
+              if (inner.kind === 'prepared') {
+                cell = await raceWithAbort(readVerifiedTableCell(tesseract, inner, cell), deadline, 'reread inside thick table rules');
+              }
+            }
           } catch {
             recognitionStatus = 'partial';
             await tesseract.terminate().catch(() => undefined);

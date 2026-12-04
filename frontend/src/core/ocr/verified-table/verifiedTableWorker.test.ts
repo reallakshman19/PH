@@ -65,6 +65,39 @@ describe('requested ruled-table Paddle comparison', () => {
     });
     expect(bitmap.close).toHaveBeenCalledOnce();
   });
+  it('retries only unread ink inside thicker rules without changing source bounds', async () => {
+    const postMessage = vi.fn();
+    const scope = { postMessage, onmessage: undefined as ((event: MessageEvent) => Promise<void>) | undefined };
+    vi.stubGlobal('self', scope);
+    const bitmap = { width: 400, height: 300, close: vi.fn() };
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap));
+    const rect = { x: 40, y: 40, width: 80, height: 30 };
+    const missed = { cell: { id: 'missed', status: 'unread', text: '', sourceRect: rect } };
+    const ordinary = { cell: { ...missed.cell, id: 'ordinary' } };
+    const blank = { cell: { ...missed.cell, id: 'blank' } };
+    locateGrid.mockReturnValue([[missed, ordinary, blank]]);
+    startTesseract.mockResolvedValue({ terminate: vi.fn().mockResolvedValue(undefined) });
+    rectify.mockReturnValueOnce('normal').mockReturnValueOnce('inside')
+      .mockReturnValueOnce('good').mockReturnValueOnce('blank');
+    prepare.mockImplementation((crop: string) => ({ kind: crop === 'blank' ? 'blank' : 'prepared', crop }));
+    readCell.mockResolvedValueOnce(missed.cell)
+      .mockResolvedValueOnce({ ...missed.cell, status: 'candidate', text: '42' })
+      .mockResolvedValueOnce({ ...ordinary.cell, status: 'candidate', text: '18.5' })
+      .mockResolvedValueOnce({ ...blank.cell, status: 'blank' });
+    await import('./verifiedTableWorker');
+    await scope.onmessage?.(new MessageEvent('message', {
+      data: { bytes: Uint8Array.of(1), comparePaddle: false },
+    }));
+    expect(rectify.mock.calls).toEqual([[bitmap, missed], [bitmap, missed, true], [bitmap, ordinary], [bitmap, blank]]);
+    const rows = postMessage.mock.lastCall?.[0].draft.rows;
+    expect(rows[0].map(({ text, status, sourceRect }: { text: string; status: string; sourceRect: typeof rect }) =>
+      ({ text, status, sourceRect }))).toEqual([
+      { text: '42', status: 'candidate', sourceRect: rect },
+      { text: '18.5', status: 'candidate', sourceRect: rect },
+      { text: '', status: 'blank', sourceRect: rect },
+    ]);
+  });
+
   it('rereads only the selected cell using the existing worker and corrected source crop',async()=>{
     const postMessage=vi.fn();
     const scope={postMessage,onmessage:undefined as ((event:MessageEvent)=>Promise<void>)|undefined};
