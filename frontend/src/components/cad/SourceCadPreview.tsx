@@ -89,7 +89,7 @@ function cachedPath(cache:WeightedCache<SourceScenePath,CachedPath>,shape:Source
 }
 function prepareSurface(node:HTMLCanvasElement,ctx:CanvasRenderingContext2D,width:number,height:number){
   // Retain the backing store across frames. Resize only when physical dimensions change.
-  const dpr=Math.min(2,window.devicePixelRatio||1,Math.sqrt(4_000_000/Math.max(1,width*height)));
+  const dpr=Math.min(2,window.devicePixelRatio||1,Math.sqrt(8_000_000/Math.max(1,width*height)));
   const w=Math.max(1,Math.ceil(width*dpr)),h=Math.max(1,Math.ceil(height*dpr));
   if(node.width!==w)node.width=w;
   if(node.height!==h)node.height=h;
@@ -196,7 +196,6 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const selectedBounds = selectedEntity
     ? selectionBounds(selectedEntity.bounds,region,{x:0,y:0},selectedEntity.renderShape.strokeWidth)
     : null;
-  const frame = useRef(new Map<string, { shape: SourceScenePath; renderShape: SourceScenePath; path: Path2D }>());
   function hitPath(x:number,y:number){
     const ctx=canvas.current?.getContext('2d');
     if(!ctx||!insidePlan({x,y},region))return null;
@@ -205,9 +204,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     const target=expandBounds({x,y,width:0,height:0}, 2*Math.max(Math.SQRT2,pickMiter)/scale);
     const candidates = [...nativeScene.query(target,latestById,layer),...localScene.query(target,latestById,layer)];
     for(let i=candidates.length-1;i>=0;i--){
-      const item=frame.current.get(candidates[i].shape.id);
-      if (!item) continue;
-      const {renderShape:shape,path}=item;
+      const entity=candidates[i],shape=entity.renderShape;
+      const path=cachedPath(pathCache,shape,entity.dx,entity.dy);
+      const item={shape:entity.shape,renderShape:shape,path};
       if (shape.clips?.some(clip => !ctx.isPointInPath(clipPath(clip), x, y, clip.rule))) continue;
       applyStrokeState(ctx, shape);
       ctx.lineWidth=Math.max(shape.strokeWidth,4/scale);
@@ -348,7 +347,6 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.strokeRect(region.x,region.y,region.width,region.height);ctx.setLineDash([]);
     }
     ctx.beginPath();ctx.rect(region.x,region.y,region.width,region.height);ctx.clip();
-    frame.current = new Map();
     if (display === 'schematic') drawSchematicOverlay(ctx, schematic.graph, scale, schematic.trace);
     if (display === 'plan') {
       drawPlanCalibration(ctx, {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst}, scale);
@@ -358,10 +356,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     const query=expandBounds(visible,2/scale);
     if (display === 'paths' || display === 'overlay') for (const entity of [
       ...nativeScene.query(query,latestById,layer),...localScene.query(query,latestById,layer)]) {
-      const { shape:sourceShape, renderShape:shape, dx, dy, bounds: box } = entity;
+      const { renderShape:shape, dx, dy, bounds: box } = entity;
       if (!sceneIntersects(expandBounds(region, 2/scale), box)) continue;
       const path = cachedPath(pathCache, shape, dx, dy);
-      frame.current.set(shape.id, { shape:sourceShape, renderShape:shape, path });
       ctx.save();
       for (const clip of shape.clips ?? []) ctx.clip(clipPath(clip), clip.rule);
       if(shape.content){
