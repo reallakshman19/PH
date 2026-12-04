@@ -223,3 +223,31 @@ test('standalone native CAD creates, edits, saves and reopens without PDF pages'
     await expect(reopened.locator('[data-page="1"]')).toHaveCount(0);
   }finally{await fresh.close();}
 });
+
+test('native CAD 3D is opt-in and uses existing extrusion controls without changing the 2D drawing',async({page})=>{
+  await page.setViewportSize({width:1440,height:960});
+  await page.goto('/');
+  const dialog=await openChooser(page);
+  await dialog.getByRole('tab',{name:'Canvas / 3D Canvas'}).click();
+  await dialog.getByRole('button',{name:'Create Canvas'}).click();
+  const workspace=page.getByRole('region',{name:'Standalone CAD workspace'});
+  await expect(workspace).toBeVisible();
+  await expect(page.getByTestId('dock-3d-canvas')).toHaveCount(0);
+  await workspace.getByRole('button',{name:'rectangle',exact:true}).click();
+  const canvas=workspace.getByTestId('source-cad-canvas');
+  const box=await canvas.boundingBox();
+  if(!box)throw Error('Missing native drawing canvas.');
+  await canvas.click({position:{x:box.width*.15,y:box.height*.15}});
+  await canvas.click({position:{x:box.width*.3,y:box.height*.25}});
+  await expect(workspace.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+  await workspace.getByRole('button',{name:'Extrude selected profile in 3D'}).click();
+  const model=workspace.getByRole('region',{name:'Native CAD extrusion'});
+  await expect(model.getByTestId('dock-3d-canvas')).toBeVisible();
+  await model.getByTestId('inspector-depth-input').fill('40');
+  await expect(model.getByTestId('dock-footer-telemetry')).toContainText('Depth: 40 pt');
+  const [download]=await Promise.all([page.waitForEvent('download'),model.getByTestId('inspector-btn-export-obj').click()]);
+  expect((await readFile(await download.path(),'utf8')).includes('v ')).toBe(true);
+  await model.getByRole('button',{name:'Back to 2D drawing'}).click();
+  await expect(model).toHaveCount(0);
+  await expect(workspace.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+});
