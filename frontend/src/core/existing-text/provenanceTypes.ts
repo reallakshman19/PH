@@ -84,7 +84,16 @@ export interface ExistingTextSingleStringTjArrayOperator
   };
 }
 
+export interface ExistingTextNextLineShowOperator extends ExistingTextSimpleTextOperatorBase {
+  operator: "'" | '"';
+}
+
+export function isNextLineTextShow(operator: unknown): operator is "'" | '"' {
+  return operator === "'" || operator === '"';
+}
+
 export type ExistingTextSimpleTextOperator =
+  | ExistingTextNextLineShowOperator
   | ExistingTextTjOperator
   | ExistingTextSingleStringTjArrayOperator;
 

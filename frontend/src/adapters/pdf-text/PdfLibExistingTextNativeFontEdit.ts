@@ -1,6 +1,7 @@
 import { NATIVE_REPLACEMENT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
 import { decodeExistingTextString, existingTextCodeWidth } from '@/core/existing-text/fontDecoding';
 import { EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, type ExistingTextNativeFitDiagnostic } from '@/core/existing-text/fitTypes';
+import { isNextLineTextShow } from '@/core/existing-text/provenanceTypes';
 import { interpretEditableTextObject } from '@/core/existing-text/editableTextObject';
 import { composeEditableGlyphRuns, observedGlyphCodes, type EditableGlyphRun } from '@/core/existing-text/editableGlyphRuns';
 import { describeFragment, resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
@@ -169,7 +170,7 @@ export function planExistingTextObjectRewrite(
     ? editorPdfFontName(freeTextFace(chosenFont), sourceFace.includes('Bold'), /Italic|Oblique/.test(sourceFace))
     : sourceFace;
   const substitute = standardFontEmbedderForBaseFont(baseFont, lib);
-  const sourceOperand = operation.operands[0];
+  const sourceOperand = operation.operands[operation.operator === '"' ? 2 : 0];
   const array = sourceOperand?.kind === 'array' ? sourceOperand.items : [];
   const strings = sourceOperand?.kind === 'literal-string' || sourceOperand?.kind === 'hex-string'
     ? [sourceOperand.bytes]
@@ -180,7 +181,7 @@ export function planExistingTextObjectRewrite(
     if (item.kind !== 'number') break;
     leadingAdjustment += item.value;
   }
-  const prefixOperand = !chosenFont && show.provenance.operator === 'Tj' &&
+  const prefixOperand = !chosenFont && (show.provenance.operator === 'Tj' || isNextLineTextShow(show.provenance.operator)) &&
     intent.replacementText.startsWith(span.text) && intent.replacementText.length > span.text.length &&
     (sourceOperand?.kind === 'literal-string' || sourceOperand?.kind === 'hex-string')
     ? '<' + Array.from(sourceOperand.bytes, byte => byte.toString(16).padStart(2, '0')).join('') + '>'

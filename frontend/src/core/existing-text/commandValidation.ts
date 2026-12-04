@@ -1,3 +1,4 @@
+import { isNextLineTextShow } from './provenanceTypes';
 import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from './rotatedTextGeometry';
 import {
   createExistingTextSpanId,
@@ -413,7 +414,8 @@ export function validateReplaceExistingTextCommandPayload(
     errors.push('The selected reflow region must have valid dimensions and no style or fixed-slot overrides.');
   }
   if (intent.nativeFontEdit !== undefined && (intent.nativeFontEdit !== true || intent.regionReflow !== undefined ||
-    intent.sourceFragment !== undefined || intent.sourceFragments !== undefined || rotatedPrefix || !['Tj', 'TJ'].includes(String(provenance.operator)))) {
+    intent.sourceFragment !== undefined || intent.sourceFragments !== undefined || rotatedPrefix ||
+    (provenance.operator !== 'Tj' && provenance.operator !== 'TJ' && !isNextLineTextShow(provenance.operator)))) {
     errors.push('A checked font edit must identify one native text show.');
   }
 
@@ -507,9 +509,10 @@ export function validateReplaceExistingTextCommandPayload(
   if (
     provenance.operator !== 'Tj'
     && provenance.operator !== 'TJ'
+    && !isNextLineTextShow(provenance.operator)
   ) {
     errors.push(
-      'payload.provenance.operator must be Tj or TJ.',
+      'payload.provenance.operator must be a PDF text show.',
     );
   }
 

@@ -67,7 +67,7 @@ for (const scenario of scenarios) {
 }
 
 
-test('native font limitation keeps a durable, editable correction and does not remove the original', async ({ page }) => {
+test('native font limitation keeps a durable, editable correction and does not remove the original', async ({ page, browser }) => {
   await stubNativeFilePickers(page);
   await page.goto('./');
   await page.getByRole('button', { name: 'Try Sample PDF', exact: true }).click();
@@ -83,23 +83,46 @@ test('native font limitation keeps a durable, editable correction and does not r
   await expect(page.getByText(/Original PDF text remains visible and searchable/)).toBeVisible();
 
   await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  const overlay = page.locator('[data-writer-overlay-v2][data-page-number="6"]');
+  const correction = overlay.getByText(draft, { exact: true });
+  await expect(correction).toBeVisible();
+  await page.getByTitle('Undo', { exact: true }).click();
+  await expect(correction).toHaveCount(0);
+  await page.getByTitle('Redo', { exact: true }).click();
+  await expect(correction).toBeVisible();
   const [saved] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'Save Project', exact: true }).click(),
   ]);
-  const zip = await JSZip.loadAsync(await readFile((await saved.path())!));
+  const project = await readFile((await saved.path())!);
+  const zip = await JSZip.loadAsync(project);
   const elements = JSON.parse(await zip.file('writer-elements.json')!.async('string'));
   expect(elements).toEqual(expect.arrayContaining([
     expect.objectContaining({ type: 'textCallout', pageIndex: 5, plainText: draft }),
   ]));
   const sourcePdf = Buffer.from(await zip.file('original.pdf')!.async('uint8array'));
-  const reopened = await page.context().newPage();
-  await stubNativeFilePickers(reopened);
-  await reopened.goto('./');
-  const [chooser] = await Promise.all([
-    reopened.waitForEvent('filechooser'), reopened.getByRole('button', { name: 'Browse Files', exact: true }).click(),
-  ]);
-  await chooser.setFiles({ name: 'unchanged-native-source.pdf', mimeType: 'application/pdf', buffer: sourcePdf });
-  const after = await inspectPage(reopened, 6);
-  await expect(after.locator('option').filter({ hasText: sourceText.slice(0, 40) })).toHaveCount(1);
+  const reopened = await browser.newPage();
+  try {
+    await stubNativeFilePickers(reopened);
+    await reopened.goto('./');
+    const [chooser] = await Promise.all([
+      reopened.waitForEvent('filechooser'), reopened.getByRole('button', { name: 'Browse Files', exact: true }).click(),
+    ]);
+    await chooser.setFiles({ name: 'unchanged-native-source.pdf', mimeType: 'application/pdf', buffer: sourcePdf });
+    const after = await inspectPage(reopened, 6);
+    await expect(after.locator('option').filter({ hasText: sourceText.slice(0, 40) })).toHaveCount(1);
+    await reopened.getByRole('tab', { name: 'Write', exact: true }).click();
+    await reopened.getByLabel('Import editable Writer project or PDF').setInputFiles({
+      name: 'correction.pdfhub.zip', mimeType: 'application/zip', buffer: project,
+    });
+    await expect(reopened.getByText('imported-writer-project.pdf', { exact: true })).toBeVisible();
+    const navigator = reopened.getByRole('textbox', { name: /^Page \d+ of 8$/ });
+    await navigator.fill('6');
+    await navigator.press('Enter');
+    await expect(navigator).toHaveAccessibleName('Page 6 of 8');
+    const recovered = reopened.locator('[data-writer-overlay-v2][data-page-number="6"]');
+    await expect(recovered.getByText(draft, { exact: true })).toBeVisible();
+  } finally {
+    await reopened.close();
+  }
 });

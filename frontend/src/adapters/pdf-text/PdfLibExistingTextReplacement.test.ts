@@ -32,11 +32,14 @@ import {
 import type {
   ExistingTextSimpleTextOperator,
 } from '@/core/existing-text/provenanceTypes';
+import { pdfLib } from '@/core/pdf/lazyPdfLib';
+import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import {
   readExistingTextPageContentStreams,
 } from './PdfLibExistingTextContentStreams';
 import {
+  applyNativeExistingTextMoveToDocument,
   replaceSimpleExistingTextTj,
 } from './PdfLibExistingTextReplacement';
 
@@ -272,6 +275,79 @@ describe('simple existing-text native replacement', () => {
       await lease.release();
     }
   });
+
+  it.each(["'", '"'] as const)(
+    'replaces %s text without changing following cursor, line position, or spacing',
+    async (operator) => {
+      const document = await PDFDocument.load(await generatedPdf('Original source'));
+      const page = document.getPage(0);
+      const raw = new TextDecoder().decode(decodePDFRawStream(firstPageRawStream(document)).decode());
+      const line = operator === '"' ? '0.5 0.25 (Old value) "' : "(Old value) '";
+      const program = raw.replace(/<[0-9a-f]+>\s*Tj/i,
+        '18 TL\n' + line + '\n[-3500] TJ\n(Tail) Tj\nT* (Next line) Tj');
+      expect(program).toContain(line);
+      page.node.set(PDFName.of('Contents'), document.context.register(document.context.flateStream(program)));
+      const original = await document.save();
+      const readItems = async (bytes: Uint8Array) => {
+        const lease = await PdfRendererAdapter.acquireDocument(bytes);
+        try {
+          const renderedPage = await lease.doc.getPage(1);
+          return await PdfRendererAdapter.getPageExistingTextSourceItems(renderedPage);
+        } finally {
+          await lease.release();
+        }
+      };
+      const before = await readItems(original);
+      const source = before.find((item) => item.text === 'Old value');
+      const tail = before.find((item) => item.text === 'Tail');
+      const nextLine = before.find((item) => item.text === 'Next line');
+      expect(source?.transform).toEqual([12, 0, 0, 12, 72, 682]);
+      expect(tail).toBeDefined();
+      expect(nextLine?.transform[5]).toBe(664);
+      const span = buildExistingTextSpan({ revisionId: REVISION, pageId: 'page-a', pageIndex: 0 }, source!);
+      const content = await readExistingTextPageContentStreams(original, 0);
+      const match = matchExistingTextSpanToContentStream({ span, content });
+      expect(match).toMatchObject({ status: 'matched', provenance: { operator } });
+      if (match.status !== 'matched') return;
+      const intent = { ...createExistingTextEditIntent(span, 'New'), nativeFontEdit: true as const };
+      const result = await replaceSimpleExistingTextTj({
+        pdfBytes: original, currentRevisionId: REVISION, span, intent, provenance: match.provenance,
+      });
+      const after = await readItems(result.pdfBytes);
+      expect(after.find((item) => item.text === 'New')?.transform).toEqual(source?.transform);
+      expect(after.some((item) => item.text.includes('Old value'))).toBe(false);
+      for (const other of [tail!, nextLine!]) {
+        const saved = after.find((item) => item.text === other.text);
+        expect(saved?.transform).toEqual(other.transform);
+        expect(saved?.width).toBeCloseTo(other.width, 5);
+      }
+      const savedDoc = await PDFDocument.load(result.pdfBytes);
+      const saved = new TextDecoder().decode(decodePDFRawStream(firstPageRawStream(savedDoc)).decode());
+      expect(saved).toContain('[-3500] TJ\n(Tail) Tj\nT* (Next line) Tj');
+      if (operator === '"') expect(saved).toContain('0.5 Tw\n0.25 Tc\nT*');
+
+      // Move changes the selected baseline, not the following line matrix.
+      const movedDoc = await PDFDocument.load(original);
+      applyNativeExistingTextMoveToDocument(movedDoc, await pdfLib(), { span, dx: 20, dy: 8 });
+      const moved = await readItems(await movedDoc.save());
+      expect(moved.find((item) => item.text === 'Old value')?.transform).toEqual([12, 0, 0, 12, 92, 690]);
+      expect(moved.find((item) => item.text === 'Tail')?.transform).toEqual(tail?.transform);
+      expect(moved.find((item) => item.text === 'Next line')?.transform).toEqual(nextLine?.transform);
+
+      // PDF contents concatenate, but a mutation may not consume state-changing
+      // operands from a different physical stream than the quote's text.
+      if (operator === '"') {
+        const parts = program.split('(Old value)');
+        const refs = [parts[0], '(Old value)' + parts[1]]
+          .map((part) => document.context.register(document.context.flateStream(part)));
+        page.node.set(PDFName.of('Contents'), document.context.obj(refs));
+        const split = await readExistingTextPageContentStreams(await document.save(), 0);
+        expect(resolveIndependentTextShow(split, span)).toEqual({
+          reason: 'The selected text show spans multiple PDF content entries.',
+        });
+      }
+    },
+  );
 
   it('rejects native replacement that exceeds the original observed advance', async () => {
     const source =

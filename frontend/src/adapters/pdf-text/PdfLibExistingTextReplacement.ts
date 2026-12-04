@@ -1,3 +1,4 @@
+import { isNextLineTextShow } from '@/core/existing-text/provenanceTypes';
 import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import {
   raceWithAbort,
@@ -249,7 +250,7 @@ async function prepareSimpleExistingTextReplacement(
     lib,
   );
 
-  if (input.intent.nativeFontEdit === true) {
+  if (input.intent.nativeFontEdit === true || isNextLineTextShow(input.provenance.operator)) {
     const edit = rewritePlan ?? (fontMetadata
       ? (planExistingTextNativeFontEdit(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib) ??
         planExistingTextObjectRewrite(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib))
@@ -259,7 +260,7 @@ async function prepareSimpleExistingTextReplacement(
     }
     const { show, fit, font, operand } = edit;
     let matchingFont: { name: import('pdf-lib').PDFName; ref: PDFRefT } | undefined;
-    let before = edit.prefixOperand ? `${edit.prefixOperand} Tj\n` : '';
+    let before = textShowLinePrelude(show, lib) + (edit.prefixOperand ? `${edit.prefixOperand} Tj\n` : '');
     let after = '';
     let replacement = `${operand} Tj\n`;
     const originalFont = lib.PDFName.of(input.provenance.fontResourceName);
@@ -681,9 +682,9 @@ async function applyExistingTextRowRewrite(document: PDFDocumentT, lib: PdfLibNs
     const located = locateContentStream(document, page, show.provenance, lib);
     // Replace only painting with an equivalent cursor advance. Graphics,
     // text state, and later independent source shows remain in place.
-    const advance = lib.PDFNumber.of(-1000 * show.placement.textSpaceAdvance! / show.placement.horizontalFontSize);
+    const advance = -1000 * show.placement.textSpaceAdvance! / show.placement.horizontalFontSize;
     patches.push({ located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
-      bytes: new TextEncoder().encode(`[${advance}] TJ\n`) });
+      bytes: new TextEncoder().encode(`${textShowLinePrelude(show, lib)}${textCursorAdvance(advance, show.placement.charSpacing, lib)}`) });
   }
   installTextStreamPatches(document, lib, patches, input.signal, 'replace selected PDF row', () => {
     if (first.matchingFont) registerTextEditFont(document, lib, page, first.matchingFont);
@@ -719,9 +720,9 @@ async function applyBoundedReflow(
     if (textSpaceAdvance === null || horizontalFontSize <= 0 || !Number.isFinite(textSpaceAdvance / horizontalFontSize)) {
       throw provenanceDrift('Cannot preserve the original text cursor without a verified advance.');
     }
-    const adjustment = lib.PDFNumber.of(-1000 * textSpaceAdvance / horizontalFontSize);
+    const adjustment = -1000 * textSpaceAdvance / horizontalFontSize;
     return { located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
-      bytes: new TextEncoder().encode(`[${adjustment}] TJ\n`) };
+      bytes: new TextEncoder().encode(`${textShowLinePrelude(show, lib)}${textCursorAdvance(adjustment, show.placement.charSpacing, lib)}`) };
   });
 
   const name = lib.PDFName.of;
@@ -914,9 +915,9 @@ export function replaceExistingTextRowsWithLayout(
         throw provenanceDrift('This source text requires a different reconstruction strategy.');
       }
       const located = locateContentStream(document, page, show.provenance, lib);
-      const advance = lib.PDFNumber.of(-1000 * textSpaceAdvance / horizontalFontSize);
+      const advance = -1000 * textSpaceAdvance / horizontalFontSize;
       patches.push({ located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
-        bytes: new TextEncoder().encode(`[${advance}] TJ\n`) });
+        bytes: new TextEncoder().encode(`${textShowLinePrelude(show, lib)}${textCursorAdvance(advance, show.placement.charSpacing, lib)}`) });
     }
   }
   const streams = prepareTextStreamPatches(document, patches);
@@ -991,18 +992,36 @@ function moveTextShow(show: IndependentTextShow, lib: PdfLibNs, dx: number, dy: 
   const matrix = [...show.placement.textMatrix] as typeof show.placement.textMatrix;
   matrix[4] += x;
   matrix[5] += y;
-  const prefix = `\n${lib.setTextMatrix(...matrix)}\n`;
+  const quoted = isNextLineTextShow(show.provenance.operator);
+  const prefix = `${textShowLinePrelude(show, lib)}\n${lib.setTextMatrix(...matrix)}\n`;
   const suffix = restoreTextPosition(show, lib);
   const encoder = new TextEncoder();
   const head = encoder.encode(prefix);
-  const paint = show.stream.decodedBytes.subarray(show.start, show.end);
-  const tail = encoder.encode(suffix);
+  const { operandRange } = show.provenance;
+  const paint = show.stream.decodedBytes.subarray(quoted ? operandRange.start : show.start, quoted ? operandRange.end : show.end);
+  const tail = encoder.encode((quoted ? ' Tj\n' : '') + suffix);
   const moved = new Uint8Array(head.length + paint.length + tail.length);
   moved.set(head);
   moved.set(paint, head.length);
   moved.set(tail, head.length + paint.length);
 
   return moved;
+}
+
+// Expand the side effects of a compound show before changing or removing its
+// paint. They apply to the following PDF program, not just the selected glyphs.
+function textShowLinePrelude(show: IndependentTextShow, lib: PdfLibNs): string {
+  if (show.provenance.operator === "'") return '\nT*\n';
+  if (show.provenance.operator !== '"') return '';
+  const { wordSpacing, charSpacing } = show.placement;
+  return `\n${lib.PDFNumber.of(wordSpacing)} Tw\n${lib.PDFNumber.of(charSpacing)} Tc\nT*\n`;
+}
+
+// Some text extractors apply Tc to even an adjustment-only TJ. Remove it
+// temporarily so the synthetic advance agrees with the PDF's painted position.
+function textCursorAdvance(adjustment: number, charSpacing: number, lib: PdfLibNs): string {
+  const advance = `[${lib.PDFNumber.of(adjustment)}] TJ\n`;
+  return charSpacing === 0 ? advance : `0 Tc\n${advance}${lib.setCharacterSpacing(charSpacing)}\n`;
 }
 
 function restoreTextPosition(show: IndependentTextShow, lib: PdfLibNs): string {
@@ -1012,7 +1031,7 @@ function restoreTextPosition(show: IndependentTextShow, lib: PdfLibNs): string {
   const adjustment = show.resumeCursorAdjustment;
   const cursor = adjustment === undefined || adjustment === 0
     ? ''
-    : `[${lib.PDFNumber.of(adjustment)}] TJ\n`;
+    : textCursorAdvance(adjustment, show.placement.charSpacing, lib);
   return `\n${matrix}\n${cursor}`;
 }
 
@@ -1057,7 +1076,7 @@ function validateWriteBoundary(
 
   const { sourceFragment, sourceFragments, expectedText, styleOverride, regionReflow, nativeFontEdit } = input.intent;
   if (nativeFontEdit !== undefined && (nativeFontEdit !== true || sourceFragment || sourceFragments ||
-    regionReflow || !['Tj', 'TJ'].includes(input.provenance.operator))) {
+    regionReflow)) {
     throw provenanceDrift('The checked font edit no longer identifies one native text show.');
   }
   if (regionReflow !== undefined && (!isExistingTextRegionConstraint(regionReflow) || styleOverride || sourceFragments)) {

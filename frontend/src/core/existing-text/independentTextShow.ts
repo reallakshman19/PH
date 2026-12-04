@@ -1,3 +1,4 @@
+import { isNextLineTextShow } from './provenanceTypes';
 import type { PdfContentOperation, PdfContentTransform } from '@/core/pdf-content-stream';
 import { getExistingTextPageProgram } from './existingTextPageProgram';
 import { normalizeExistingTextForMatch } from './fontDecoding';
@@ -271,7 +272,11 @@ function materializeShow(
     return { reason: 'This text shares its position with following text. Changing it independently would move the next text.' };
   }
 
-  const start = provenance.operator === 'TJ' ? provenance.arrayRange.start : provenance.operandRange.start;
+  const operation = operations[placement.operationIndex];
+  const start = isNextLineTextShow(provenance.operator)
+    ? operation.rawStart
+    : provenance.operator === 'TJ' ? provenance.arrayRange.start : provenance.operandRange.start;
+  if (start === undefined) return { reason: 'The selected text show has no verified starting offset.' };
   const end = provenance.operatorRange.end;
   const physicalIndex = content.streams.findIndex((_, index) => start >= offsets[index] && end <= offsets[index + 1]);
   if (physicalIndex < 0) return { reason: 'The selected text show spans multiple PDF content entries.' };
@@ -296,8 +301,8 @@ function materializeShow(
       stream,
       provenance: provenance.operator === 'TJ'
         ? { ...source, operator: 'TJ', arrayRange: mapRange(provenance.arrayRange) }
-        : { ...source, operator: 'Tj' },
-      operation: operations[placement.operationIndex],
+        : { ...source, operator: provenance.operator },
+      operation,
       placement,
       renderMatrix,
       start: start - offset,

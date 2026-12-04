@@ -234,20 +234,26 @@ export function walkExistingTextPageSpaceShows(
         break;
       case "'":
       case '"': {
-        if (op.operator === '"') {
-          if (nums === null && op.operands.length === 3) {
-            const [aw, ac] = op.operands;
-            if (aw.kind === 'number' && ac.kind === 'number') {
-              state.wordSpacing = aw.value;
-              state.charSpacing = ac.value;
-            }
-          }
+        const spaced = op.operator === '"';
+        const operand = op.operands[spaced ? 2 : 0];
+        const [aw, ac] = op.operands;
+        const valid = op.operands.length === (spaced ? 3 : 1) &&
+          operand && isStringOperand(operand) && (!spaced ||
+            (aw?.kind === 'number' && ac?.kind === 'number' && Number.isFinite(aw.value) && Number.isFinite(ac.value)));
+        if (!valid || !operand || !isStringOperand(operand)) {
+          tmKnown = false;
+          break;
+        }
+        if (spaced && aw?.kind === 'number' && ac?.kind === 'number') {
+          state.wordSpacing = aw.value;
+          state.charSpacing = ac.value;
         }
         moveLine(0, -state.leading);
-        const operand = op.operands[op.operands.length - 1];
-        const pieces = operand && isStringOperand(operand)
-          ? [{ kind: 'string', operand } as StringPiece]
-          : null;
+        const pieces: StringPiece[] = [{ kind: 'string', operand }];
+        if (inText) {
+          const candidate = buildCandidate(op, operatorIndex, pieces, operationIndex);
+          if (candidate) candidates.push(candidate);
+        }
         advanceAfterShow(pieces);
         break;
       }
@@ -411,9 +417,9 @@ export function walkExistingTextPageSpaceShows(
       },
     };
 
-    if (op.operator === 'Tj') {
+    if (op.operator === 'Tj' || op.operator === "'" || op.operator === '"') {
       return {
-        provenance: { ...base, operator: 'Tj' },
+        provenance: { ...base, operator: op.operator },
         text: decoded.text,
         renderMatrix,
         placement,
