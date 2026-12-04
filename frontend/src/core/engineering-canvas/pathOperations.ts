@@ -5,7 +5,7 @@ import { ellipseSubpath,parseAnalyticEllipse } from './analyticEllipse';
 
 const lerp=(a:Point2D,b:Point2D,t:number):Point2D=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
 function singleStroke(data:NativePathData):CadPathSubpath {
-  if(data.paintingOp!=='stroke'||data.subpaths.length!==1||data.dashArray?.some(n=>n>0))
+  if(data.content||data.paintingOp!=='stroke'||data.subpaths.length!==1||data.dashArray?.some(n=>n>0))
     throw Error('This operation requires a single solid-stroke path.');
   return data.subpaths[0];
 }
@@ -17,7 +17,7 @@ function cubicData(data:NativePathData,a:Point2D,b:Point2D,c:Point2D,d:Point2D):
 }
 export function isSimpleLine(data:NativePathData):boolean {
   const sub=data.subpaths[0];
-  return !data.analytic&&data.paintingOp==='stroke'&&!data.dashArray?.some(n=>n>0)&&
+  return !data.content&&!data.analytic&&data.paintingOp==='stroke'&&!data.dashArray?.some(n=>n>0)&&
     data.subpaths.length===1&&!sub.isClosed&&sub.operations.length===2&&sub.operations[0].type==='move'&&sub.operations[1].type==='line';
 }
 export function canSplitPath(data:NativePathData):boolean {
