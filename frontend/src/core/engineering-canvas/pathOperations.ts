@@ -1,5 +1,6 @@
 import type { Point2D,AffineMatrix2D,CadPathSubpath } from '../cad-geometry/types';
 import type { NativePathData } from './nativePaths';
+import { lineSegmentHits,pathSegments } from './curveIntersections';
 import { ellipseSubpath,parseAnalyticEllipse } from './analyticEllipse';
 
 const lerp=(a:Point2D,b:Point2D,t:number):Point2D=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
@@ -64,4 +65,29 @@ export function worldToPathPoint(p:Point2D,dx:number,dy:number,m?:AffineMatrix2D
   if(!(scale>0&&Number.isFinite(scale)))throw Error('Invalid path transformation.');
   return {x:((a/scale)*(x-e)+(b/scale)*(y-f))/scale,
     y:((c/scale)*(x-e)+(d/scale)*(y-f))/scale};
+}
+
+/** Select the nearest actual boundary crossing to the chosen target endpoint.
+ * The boundary is finite; only the target's selected end may be extended.
+ * No boundary geometry is changed, and overlapping/coincident paths have no isolated cut.
+ */
+export function resizeLineToBoundary(
+  target:NativePathData,boundary:NativePathData,end:'start'|'end',mode:'trim'|'extend',
+):NativePathData{
+  if(!isSimpleLine(target))throw Error('Select a solid straight native line as the target.');
+  const [segment]=pathSegments(target);
+  if(segment.kind!=='line')throw Error('Invalid target line.');
+  const line=segment.line,length=Math.hypot(line.b.x-line.a.x,line.b.y-line.a.y);
+  if(!(length>0&&Number.isFinite(length)))throw Error('Degenerate target line.');
+  const epsilon=1e-9;
+  const candidates=pathSegments(boundary).flatMap(s=>lineSegmentHits(line,s,mode==='trim'));
+  const accepted=candidates.filter(h=>{
+    if(mode==='trim')return h.t>epsilon&&h.t<1-epsilon;
+    return end==='start'?h.t< -epsilon:h.t>1+epsilon;
+  }).sort((a,b)=>end==='start'
+    ? Math.abs(a.t)-Math.abs(b.t)
+    : Math.abs(a.t-1)-Math.abs(b.t-1));
+  const hit=accepted[0];
+  if(!hit)throw Error(mode==='trim'?'No interior boundary intersection.':'No boundary intersection beyond the selected endpoint.');
+  return lineData(target,end==='start'?hit.point:line.a,end==='end'?hit.point:line.b);
 }
