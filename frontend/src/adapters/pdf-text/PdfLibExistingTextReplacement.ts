@@ -52,7 +52,7 @@ import { extractAllPageFonts, extractPdfFontFromPage } from './PdfLibFontExtract
 import { existingTextMoveBoundaryIssue, type FontBox } from '@/core/existing-text/nativeTextClearance';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
 import { prepareExistingTextRegionReflow } from './PdfLibExistingTextRegionReflow';
-import { planExistingTextNativeFontEdit, planExistingTextObjectRewrite } from './PdfLibExistingTextNativeFontEdit';
+import { planExistingTextNativeFontEdit, planExistingTextObjectRewrite, planExistingTextRowRewrite } from './PdfLibExistingTextNativeFontEdit';
 import { planExistingTextDigitFallback } from './PdfLibExistingTextDigitFallback';
 import {
   projectNativeTextFragmentEdit, projectNativeTextFragmentsEdit, resolveIndependentTextRow, resolveIndependentTextShow, type IndependentTextShow,
@@ -265,15 +265,17 @@ async function prepareSimpleExistingTextReplacement(
     let matchingFont: { name: import('pdf-lib').PDFName; ref: PDFRefT } | undefined;
     let before = edit.prefixOperand ? `${edit.prefixOperand} Tj\n` : '';
     let after = '';
+    let replacement = `${operand} Tj\n`;
+    const originalFont = lib.PDFName.of(input.provenance.fontResourceName);
+    const size = lib.PDFNumber.of(show.placement.textSpaceFontSize);
     if (font) {
       const fonts = located.page.node.Resources()?.lookupMaybe(lib.PDFName.of('Font'), lib.PDFDict);
       const name = Array.from({ length: 64 }, (_, index) => lib.PDFName.of(`PDFHubEdit${index + 1}`))
         .find((key) => !fonts?.has(key));
       if (!name) throw provenanceDrift('The page has no free resource name for the replacement font.');
       matchingFont = { name, ref: font.embedIntoContext(document.context) };
-      const size = lib.PDFNumber.of(show.placement.textSpaceFontSize);
-      before += `${name} ${size} Tf\n`;
-      after = `${lib.PDFName.of(input.provenance.fontResourceName)} ${size} Tf\n`;
+      if (!edit.runs) before += `${name} ${size} Tf\n`;
+      after = `${originalFont} ${size} Tf\n`;
     }
     if (edit.charSpacing !== undefined) {
       before += `${lib.setCharacterSpacing(edit.charSpacing)}\n`;
@@ -283,12 +285,23 @@ async function prepareSimpleExistingTextReplacement(
       before += '0 Tw\n';
       after = `${lib.PDFNumber.of(show.placement.wordSpacing)} Tw\n${after}`;
     }
+    if (edit.runs) {
+      if (edit.leadingAdjustment) before += `[${lib.PDFNumber.of(edit.leadingAdjustment)}] TJ\n`;
+      let active = originalFont;
+      replacement = '';
+      for (const run of edit.runs) {
+        const target = run.sourceFont ? originalFont : matchingFont!.name;
+        if (target !== active) replacement += `${target} ${size} Tf\n`;
+        replacement += `<${run.hex}> Tj\n`;
+        active = target;
+      }
+    }
     if (show.resumeCursorAdjustment !== undefined) after += restoreTextPosition(show, lib);
     const encoder = new TextEncoder();
     const start = show.start + encoder.encode(before).length;
     return {
       patch: { located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
-        bytes: encoder.encode(`${before}${operand} Tj\n${after}`) },
+        bytes: encoder.encode(`${before}${replacement}${after}`) },
       baseFont: fit.baseFont,
       fit,
       matchingFont,
@@ -540,6 +553,10 @@ export async function applySimpleExistingTextReplacementToDocument(
   lib: PdfLibNs,
   input: ExistingTextSimpleReplacementMutationInput,
 ): Promise<ExistingTextSimpleReplacementMutationResult> {
+  if (input.intent.rowRewrite) {
+    validateWriteBoundary(input);
+    return applyExistingTextRowRewrite(document, lib, input);
+  }
   if (input.intent.regionReflow) {
     validateWriteBoundary(input);
     return applyBoundedReflow(document, lib, input);
@@ -579,18 +596,7 @@ export async function applySimpleExistingTextReplacementToDocument(
   throwIfAborted(input.signal, 'write existing PDF text');
   const stream = document.context.flateStream(rewrittenDecoded);
   copyPassiveStreamEntries(located.targetStream, stream);
-  if (matchingFont) {
-    const resourcesKey = lib.PDFName.of('Resources');
-    const fontKey = lib.PDFName.of('Font');
-    const resources = located.page.node.Resources()?.clone(document.context);
-    const fonts = resources?.lookupMaybe(fontKey, lib.PDFDict)?.clone(document.context);
-    if (!resources || !fonts || fonts.has(matchingFont.name)) {
-      throw provenanceDrift('The matching font resource cannot be safely registered on this page.');
-    }
-    fonts.set(matchingFont.name, matchingFont.ref);
-    resources.set(fontKey, fonts);
-    located.page.node.set(resourcesKey, resources);
-  }
+  if (matchingFont) registerTextEditFont(document, lib, located.page, matchingFont);
   installRewrittenStream(document, located, stream, lib);
 
   return {
@@ -645,6 +651,59 @@ export async function applySimpleExistingTextReplacementToDocument(
         !== null,
       fit,
     },
+  };
+}
+
+function registerTextEditFont(document: PDFDocumentT, lib: PdfLibNs, page: PDFPageT,
+  font: { name: import('pdf-lib').PDFName; ref: PDFRefT }): void {
+  const resourcesKey = lib.PDFName.of('Resources');
+  const fontKey = lib.PDFName.of('Font');
+  const resources = page.node.Resources()?.clone(document.context) ?? document.context.obj({});
+  const fonts = resources.lookupMaybe(fontKey, lib.PDFDict)?.clone(document.context) ?? document.context.obj({});
+  if (fonts.has(font.name)) throw provenanceDrift('Replacement font name already exists.');
+  fonts.set(font.name, font.ref);
+  resources.set(fontKey, fonts);
+  page.node.set(resourcesKey, resources);
+}
+
+async function applyExistingTextRowRewrite(document: PDFDocumentT, lib: PdfLibNs,
+  input: ExistingTextSimpleReplacementMutationInput): Promise<ExistingTextSimpleReplacementMutationResult> {
+  const content = readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal);
+  const page = document.getPage(input.span.pageIndex);
+  const plan = planExistingTextRowRewrite(content, input.span, input.intent, page, lib);
+  if (!plan || !sameProvenance(plan.first.show.provenance, input.provenance) ||
+      plan.first.range.start !== input.intent.rowRewrite?.start || plan.first.range.end !== input.intent.rowRewrite?.end) {
+    throw provenanceDrift('The selected row changed before editing.');
+  }
+  const first = await prepareSimpleExistingTextReplacement(document, lib, {
+    ...input, span: plan.first.span,
+    intent: { ...createExistingTextEditIntent(plan.first.span, input.intent.replacementText, input.intent.styleOverride), nativeFontEdit: true },
+    provenance: plan.first.show.provenance,
+  }, content, plan.first.show);
+  const patches = [first.patch];
+  for (const { show } of plan.fragments.slice(1)) {
+    const located = locateContentStream(document, page, show.provenance, lib);
+    rejectSharedTopology(document, located, lib);
+    // Replace only painting with an equivalent cursor advance. Graphics,
+    // text state, and later independent source shows remain in place.
+    const advance = lib.PDFNumber.of(-1000 * show.placement.textSpaceAdvance! / show.placement.horizontalFontSize);
+    patches.push({ located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
+      bytes: new TextEncoder().encode(`[${advance}] TJ\n`) });
+  }
+  throwIfAborted(input.signal, 'apply selected PDF row');
+  if (first.matchingFont) registerTextEditFont(document, lib, page, first.matchingFont);
+  installTextStreamPatches(document, lib, patches, input.signal, 'replace selected PDF row');
+  const patch = first.patch;
+  return {
+    pageIndex: input.span.pageIndex, streamIndex: input.provenance.streamIndex, streamRef: input.provenance.streamRef,
+    originalText: input.intent.expectedText, replacementText: input.intent.replacementText,
+    encoding: input.provenance.encoding, fontResourceName: input.provenance.fontResourceName, baseFont: first.baseFont,
+    proof: { originalOperandRange: input.provenance.operandRange, replacementOperandRange: first.replacementRange,
+      originalDecodedLength: patch.decoded.length,
+      rewrittenDecodedLength: patch.decoded.length + patches.filter(p => p.located.streamIndex === patch.located.streamIndex)
+        .reduce((sum,p) => sum + p.bytes.length - (p.end-p.start), 0),
+      prefixBytesPreserved: true, suffixBytesPreserved: patches.filter(p => p.located.streamIndex === patch.located.streamIndex).length === 1,
+      contentTopology: patch.located.topology, targetStreamIndirect: patch.located.targetRef !== null, fit: plan.fit },
   };
 }
 
@@ -947,9 +1006,9 @@ function validateWriteBoundary(
     || !isAtomicExistingTextFragmentRanges(sourceFragments, expectedText, input.intent.replacementText))) {
     throw provenanceDrift('The checked change does not identify valid, separate PDF text fragments.');
   }
-  const firstRange = sourceFragments?.[0] ?? sourceFragment;
+  const firstRange = input.intent.rowRewrite ?? sourceFragments?.[0] ?? sourceFragment;
   const sourceText = firstRange === undefined ? expectedText
-    : !styleOverride && isExistingTextFragmentRange(firstRange, expectedText)
+    : (!styleOverride || input.intent.rowRewrite) && isExistingTextFragmentRange(firstRange, expectedText)
       ? expectedText.slice(firstRange.start, firstRange.end)
       : undefined;
   if (input.provenance.decodedText !== sourceText || input.provenance.streamIndex < 0) {

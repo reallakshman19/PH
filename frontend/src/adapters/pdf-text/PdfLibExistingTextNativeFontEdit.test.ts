@@ -103,6 +103,14 @@ describe('native PDF text edits on decorated pages', () => {
       currentRevisionId: revision, span: original.span, intent: original.result.intent, provenance: original.result.provenance,
     });
     expect((await inspect(await edited.save())).map(s => s.text).join('')).toContain(replacement);
+    const interior = text.replace('Rev.09', 'Rev.019');
+    const middle = await check(bytes, text, interior);
+    if (middle.result.status !== 'native') throw new Error(JSON.stringify(middle.result));
+    const middleDocument = await lib.PDFDocument.load(bytes);
+    await applySimpleExistingTextReplacementToDocument(middleDocument, lib, {
+      currentRevisionId: revision, span: middle.span, intent: middle.result.intent, provenance: middle.result.provenance,
+    });
+    expect((await inspect(await middleDocument.save())).map(s => s.text).join('')).toContain(interior);
     const fit = await assertNativeEdit(bytes, text, replacement, { fontFamily: 'Helvetica' });
     expect(fit.baseFont).toBe('Helvetica');
   });

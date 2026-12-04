@@ -629,13 +629,17 @@ export function validateReplaceExistingTextCommandPayload(
     errors,
   );
 
+  if (intent.rowRewrite !== undefined && (!isExistingTextFragmentRange(intent.rowRewrite, intent.expectedText) ||
+      intent.sourceFragment !== undefined || intent.sourceFragments !== undefined || intent.regionReflow !== undefined || intent.nativeFontEdit !== undefined)) {
+    errors.push('The row rewrite must identify its original first text show.');
+  }
   const ranges = intent.sourceFragments;
   if (ranges !== undefined && (intent.sourceFragment !== undefined || intent.styleOverride !== undefined
     || !isAtomicExistingTextFragmentRanges(ranges, intent.expectedText, intent.replacementText))) {
     errors.push('payload.intent.sourceFragments must contain two to eight ordered changed slots within the original text.');
   }
-  const range = Array.isArray(ranges) ? ranges[0] : intent.sourceFragment;
-  if (range !== undefined && (!isExistingTextFragmentRange(range, intent.expectedText) || intent.styleOverride !== undefined)) {
+  const range = intent.rowRewrite ?? (Array.isArray(ranges) ? ranges[0] : intent.sourceFragment);
+  if (range !== undefined && (!isExistingTextFragmentRange(range, intent.expectedText) || (intent.styleOverride !== undefined && intent.rowRewrite === undefined))) {
     errors.push('payload.intent.sourceFragment must select part of the original text for a native edit.');
   } else if (provenance.decodedText !== (isExistingTextFragmentRange(range, intent.expectedText)
     ? (intent.expectedText as string).slice(range.start, range.end)

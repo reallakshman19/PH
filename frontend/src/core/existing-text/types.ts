@@ -131,6 +131,8 @@ export interface ExistingTextEditIntent {
   sourceFragments?: readonly ExistingTextFragmentRange[];
   /** A layout-checked direct rewrite. The writer verifies the fit again. */
   nativeFontEdit?: true;
+  /** First source-show range in a reconstructed multi-show row. */
+  rowRewrite?: ExistingTextFragmentRange;
   regionReflow?: ExistingTextRegionConstraint;
   sourceEditability:
     | 'native-replacement-candidate'

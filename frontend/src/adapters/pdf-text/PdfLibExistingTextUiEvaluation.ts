@@ -25,7 +25,7 @@ import type { PdfFontMetadata } from '@/core/pdf-fonts';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 import { prepareExistingTextRegionReflow } from './PdfLibExistingTextRegionReflow';
-import { nativeReplacementFont, planExistingTextNativeFontEdit, planExistingTextObjectRewrite } from './PdfLibExistingTextNativeFontEdit';
+import { nativeReplacementFont, planExistingTextNativeFontEdit, planExistingTextObjectRewrite, planExistingTextRowRewrite } from './PdfLibExistingTextNativeFontEdit';
 import { analyzeExistingTextPageEdit } from './PdfLibExistingTextVisualClearance';
 import {
   resolveBestMatchingStandard14Font,
@@ -209,6 +209,11 @@ export async function evaluateExistingTextUiCapability(
   if (sourceFragment) intent = { ...intent, sourceFragment };
   if (sourceFragments) intent = { ...intent, sourceFragments };
   if (!provenance) {
+    if (prepared.page && input.span.editability === 'native-replacement-candidate') {
+      const row = planExistingTextRowRewrite(prepared.page.content, input.span, intent, document.getPage(input.span.pageIndex), lib);
+      if (row) return { status: 'native', intent: { ...intent, sourceFragment: undefined, sourceFragments: undefined, rowRewrite: row.first.range },
+        provenance: row.first.show.provenance, nativeFit: row.fit };
+    }
     return {
       status: 'unavailable',
       intent,
@@ -288,6 +293,12 @@ export async function evaluateExistingTextUiCapability(
       status: 'native', intent: { ...intent, nativeFontEdit: true }, provenance,
       nativeFit: rewrite.fit, fontMetadata: clearance.fontMetadata,
     };
+  }
+
+  if (prepared.page && input.span.editability === 'native-replacement-candidate') {
+    const row = planExistingTextRowRewrite(prepared.page.content, input.span, intent, document.getPage(input.span.pageIndex), lib);
+    if (row) return { status: 'native', intent: { ...intent, sourceFragment: undefined, sourceFragments: undefined, rowRewrite: row.first.range },
+      provenance: row.first.show.provenance, nativeFit: row.fit };
   }
 
   const reasons = [...clearance.reasons, ...clearance.diagnostics];

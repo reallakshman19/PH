@@ -2,6 +2,9 @@ import { NATIVE_REPLACEMENT_FONTS, freeTextFace } from '@/core/annotations/freeT
 import { decodeExistingTextString, existingTextCodeWidth } from '@/core/existing-text/fontDecoding';
 import { EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, type ExistingTextNativeFitDiagnostic } from '@/core/existing-text/fitTypes';
 import { interpretEditableTextObject } from '@/core/existing-text/editableTextObject';
+import { composeEditableGlyphRuns, observedGlyphCodes, type EditableGlyphRun } from '@/core/existing-text/editableGlyphRuns';
+import { describeFragment, resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
+import { extractPdfFontFromPage } from './PdfLibFontExtractor';
 import type { FontBox } from '@/core/existing-text/nativeTextClearance';
 import type { ExistingTextContentStreamReadResult, ExistingTextSimpleTextOperator } from '@/core/existing-text/provenanceTypes';
 import type { ExistingTextEditIntent, ExistingTextSpan, ExistingTextSpanStyleOverride } from '@/core/existing-text/types';
@@ -134,6 +137,8 @@ export function planExistingTextNativeFontEdit(
   return {
     show, font, operand: '<' + prefix + hex + '>', fit,
     prefixOperand: undefined as string | undefined,
+    runs: undefined as EditableGlyphRun[] | undefined,
+    leadingAdjustment: undefined as number | undefined,
     resetWordSpacing: false,
     charSpacing: trackingReduction === undefined ? undefined : -trackingReduction / placement.advanceScale,
   };
@@ -163,27 +168,45 @@ export function planExistingTextObjectRewrite(
   const baseFont = chosenFont
     ? editorPdfFontName(freeTextFace(chosenFont), sourceFace.includes('Bold'), /Italic|Oblique/.test(sourceFace))
     : sourceFace;
-  const font = standardFontEmbedderForBaseFont(baseFont, lib);
+  const substitute = standardFontEmbedderForBaseFont(baseFont, lib);
   const sourceOperand = operation.operands[0];
+  const array = sourceOperand?.kind === 'array' ? sourceOperand.items : [];
+  const strings = sourceOperand?.kind === 'literal-string' || sourceOperand?.kind === 'hex-string'
+    ? [sourceOperand.bytes]
+    : array.flatMap(item => item.kind === 'literal-string' || item.kind === 'hex-string' ? [item.bytes] : []);
+  const original = chosenFont ? new Map() : observedGlyphCodes(content.fontDecoders?.[provenance.fontResourceName], strings);
+  let leadingAdjustment = 0;
+  for (const item of array) {
+    if (item.kind !== 'number') break;
+    leadingAdjustment += item.value;
+  }
   const prefixOperand = !chosenFont && show.provenance.operator === 'Tj' &&
     intent.replacementText.startsWith(span.text) && intent.replacementText.length > span.text.length &&
     (sourceOperand?.kind === 'literal-string' || sourceOperand?.kind === 'hex-string')
     ? '<' + Array.from(sourceOperand.bytes, byte => byte.toString(16).padStart(2, '0')).join('') + '>'
     : undefined;
   const text = prefixOperand ? intent.replacementText.slice(span.text.length) : intent.replacementText;
-  const operand = '<' + Array.from(font.encodeText(text).asBytes(), byte => byte.toString(16).padStart(2, '0')).join('') + '>';
+  const runs = composeEditableGlyphRuns(text, original, character => ({
+    hex: Array.from(substitute.encodeText(character).asBytes(), byte => byte.toString(16).padStart(2, '0')).join(''),
+    width: substitute.widthOfTextAtSize(character, 1),
+  }));
+  const font = runs.some(run => !run.sourceFont) ? substitute : undefined;
   const start = prefixOperand ? advancePt : 0;
-  const widths = Array.from(text, character => font.widthOfTextAtSize(character, 1) * baseline.unitsPerEm);
-  const end = start + widths.reduce((sum, width) => sum + width, 0);
+  const end = start + runs.reduce((sum, run) => sum + run.advanceEm * baseline.unitsPerEm, 0);
   if (!Number.isFinite(end) || end <= 0) return;
-  const [left, bottom, right, top] = font.font.FontBBox;
+  const [left, bottom, right, top] = substitute.font.FontBBox;
+  const sourceBox = existingTextFontBox(metadata, lib);
+  const box: FontBox = sourceBox ? [Math.min(left, sourceBox[0]), Math.min(bottom, sourceBox[1]),
+    Math.max(right, sourceBox[2]), Math.max(top, sourceBox[3])] : [left, bottom, right, top];
   const clearance = proveEmbeddedFontExpansion(page, lib, content, show,
-    [start, end - (widths.at(-1) ?? 0)], end, [left, bottom, right, top]);
-  const layoutAdvisory = clearance.status === 'clear'
-    ? 'Compatible font substituted; original positioning preserved.'
-    : 'Compatible font substituted; review the expanded text against nearby content.';
+    [start, end], end, box);
+  const layoutAdvisory = [
+    font ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
+    clearance.status === 'clear' ? 'Original positioning preserved.' : 'Review the edited text against nearby content.',
+  ].join(' ');
+  const operand = '<' + (runs[0]?.hex ?? '') + '>';
   const fit: Extract<ExistingTextNativeFitDiagnostic, { status: 'fits' }> = {
-    schemaVersion: 1, status: 'fits', baseFont, sourceText: span.text, replacementText: intent.replacementText,
+    schemaVersion: 1, status: 'fits', baseFont: font ? baseFont : metadata.baseFont, sourceText: span.text, replacementText: intent.replacementText,
     observedAdvancePt: span.advanceWidthPt, fontSizePt: provenance.fontSizePt,
     tolerancePt: EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, measuredSourceWidthPt: advancePt,
     measuredReplacementWidthPt: end, observedToMetricScale: span.advanceWidthPt / advancePt,
@@ -191,5 +214,34 @@ export function planExistingTextObjectRewrite(
     ...(clearance.status === 'clear' ? { expansionClearance: 'proved' as const } : {}),
     layoutAdvisory,
   };
-  return { show, font, operand, fit, prefixOperand, charSpacing: 0, resetWordSpacing: true };
+  return { show, font, operand, fit, prefixOperand, runs, leadingAdjustment, charSpacing: 0, resetWordSpacing: true };
+}
+
+/** Resolve one visible row into source shows, then plan a single replacement
+ * at its original baseline. Remaining shows are removed by the stream writer. */
+export function planExistingTextRowRewrite(
+  content: ExistingTextContentStreamReadResult, span: ExistingTextSpan,
+  intent: ExistingTextEditIntent, page: import('pdf-lib').PDFPage, lib: Lib,
+) {
+  const row = resolveIndependentTextRow(content, span);
+  if ('reason' in row || row.fragments.length < 2 || !intent.replacementText.trim()) return;
+  if (row.fragments.some(({ show }) => show.placement.renderingMode !== 0 ||
+      !isOutsideMarkedContent(content, show.placement.operationIndex) ||
+      show.placement.textSpaceAdvance === null || !Number.isFinite(show.placement.textSpaceAdvance) ||
+      !(show.placement.horizontalFontSize > 0))) return;
+  const first = describeFragment(span, row.fragments[0], intent.replacementText);
+  const metadata = extractPdfFontFromPage(page, first.show.provenance.fontResourceName, lib);
+  if (!metadata) return;
+  const localIntent = { ...intent, expectedText: first.span.text, sourceFragment: undefined, sourceFragments: undefined };
+  const edit = planExistingTextObjectRewrite(content, first.span, first.show.provenance, localIntent, metadata, page, lib);
+  if (!edit) return;
+  const fit = {
+    ...edit.fit,
+    sourceText: span.text, observedAdvancePt: span.advanceWidthPt,
+    measuredSourceWidthPt: span.advanceWidthPt, observedToMetricScale: 1,
+    overflowPt: Math.max(0, edit.fit.projectedReplacementAdvancePt - span.advanceWidthPt),
+    expansionClearance: undefined,
+    layoutAdvisory: 'Selected row reconstructed across ' + row.fragments.length + ' source text runs. Review spacing and nearby content.',
+  };
+  return { first, fragments: row.fragments, edit, fit };
 }
