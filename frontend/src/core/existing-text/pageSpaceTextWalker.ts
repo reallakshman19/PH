@@ -60,6 +60,7 @@ export interface ExistingTextShowPlacement {
   textSpaceFontSize: number;
   horizontalFontSize: number;
   glyphOriginsPt: [number, number] | null;
+  formEffectsUnresolved?: boolean;
 }
 
 interface GraphicsTextState {
@@ -75,6 +76,7 @@ interface GraphicsTextState {
   renderingMode: number | null;
   fillPaint: ExistingTextFillPaint | null;
   fontBindingKnown: boolean;
+  formEffectsUnresolved: boolean;
 }
 
 interface StringPiece {
@@ -89,11 +91,30 @@ interface AdjustPiece {
 
 type ShowPiece = StringPiece | AdjustPiece;
 
+export interface ExistingTextFormState {
+  ctm: PdfContentTransform;
+  ctmKnown: boolean;
+  charSpacing: number;
+  wordSpacing: number;
+  horizontalScale: number;
+  leading: number;
+  rise: number;
+  renderingMode: number | null;
+  fillPaint: ExistingTextFillPaint | null;
+  formEffectsUnresolved: boolean;
+}
+
+export interface ExistingTextFormInvocation {
+  operation: PdfContentOperation;
+  state: ExistingTextFormState;
+}
+
 export function walkExistingTextPageSpaceShows(
   ast: PdfContentStreamAST,
   streamRefs: ReadonlyMap<number, string | null>,
   fontDecoders?: ExistingTextFontDecoders,
   includePlacement = false,
+  formOptions?: { initialState?: ExistingTextFormState; onInvoke: (invocation: ExistingTextFormInvocation) => void },
 ): ExistingTextPageSpaceCandidate[] {
   const candidates: ExistingTextPageSpaceCandidate[] = [];
   const stack: GraphicsTextState[] = [];
@@ -110,8 +131,12 @@ export function walkExistingTextPageSpaceShows(
     renderingMode: 0,
     fillPaint: { operator: 'g', components: [0] },
     fontBindingKnown: false,
+    formEffectsUnresolved: false,
+    ...formOptions?.initialState,
+
   };
   let inText = false;
+  let markedContentDepth = 0;
   let tm: PdfContentTransform = [...IDENTITY];
   let tlm: PdfContentTransform = [...IDENTITY];
   let tmKnown = true;
@@ -129,6 +154,27 @@ export function walkExistingTextPageSpaceShows(
     const nums = numericOperands(op.operands);
 
     switch (op.operator) {
+      case 'BMC':
+      case 'BDC':
+        markedContentDepth += 1;
+        break;
+      case 'EMC':
+        markedContentDepth -= 1;
+        break;
+      case 'W':
+      case 'W*':
+        state.formEffectsUnresolved = true;
+        break;
+      case 'Do': {
+        if (formOptions) {
+          const { ctm, ctmKnown, charSpacing, wordSpacing, horizontalScale, leading, rise, renderingMode, fillPaint } = state;
+          formOptions.onInvoke({ operation: op, state: {
+            ctm: [...ctm], ctmKnown, charSpacing, wordSpacing, horizontalScale, leading, rise, renderingMode, fillPaint,
+            formEffectsUnresolved: state.formEffectsUnresolved || markedContentDepth !== 0 || inText,
+          } });
+        }
+        break;
+      }
       case 'q':
         stack.push({ ...state, ctm: [...state.ctm] });
         break;
@@ -184,10 +230,12 @@ export function walkExistingTextPageSpaceShows(
       }
       case 'gs':
         // ExtGState can set the font by indirect reference.
+        state.formEffectsUnresolved = true;
         state.fontBindingKnown = false;
         break;
       case 'Tr':
         state.renderingMode = nums?.length === 1 ? nums[0] : null;
+        if (state.renderingMode === null || state.renderingMode >= 4) state.formEffectsUnresolved = true;
         break;
       case 'Tc':
         if (nums?.length === 1) state.charSpacing = nums[0];
@@ -379,6 +427,8 @@ export function walkExistingTextPageSpaceShows(
           textSpaceAdvance: decoded.advance,
           textSpaceFontSize: fontSize,
           horizontalFontSize: fontSize * state.horizontalScale,
+          ...(formOptions && (state.formEffectsUnresolved || markedContentDepth !== 0)
+            ? { formEffectsUnresolved: true } : {}),
           glyphOriginsPt: decoded.advance === null ? null : [
             (decoded.firstOrigin - leadingAdjust) * Math.hypot(pageMatrix[0], pageMatrix[1]),
             (decoded.lastOrigin - leadingAdjust) * Math.hypot(pageMatrix[0], pageMatrix[1]),

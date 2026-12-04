@@ -409,6 +409,16 @@ export function validateReplaceExistingTextCommandPayload(
     );
   }
 
+  if (provenance.formPath !== undefined && (
+    intent.nativeFontEdit !== true || intent.rowRewrite !== undefined || intent.styleOverride !== undefined ||
+    !Array.isArray(provenance.formPath) || provenance.formPath.length === 0 || provenance.formPath.length > 8 ||
+    provenance.formPath.some(link => !isRecord(link) || typeof link.streamIndex !== 'number' ||
+      !Number.isSafeInteger(link.streamIndex) || link.streamIndex < 0 || typeof link.operandStart !== 'number' ||
+      !Number.isSafeInteger(link.operandStart) || link.operandStart < 0 ||
+      typeof link.formName !== 'string' || link.formName.length === 0 || link.formName.length > 255 ||
+      (link.streamRef !== null && typeof link.streamRef !== 'string'))
+  )) errors.push('The shared PDF text edit must identify a valid physical Form occurrence.');
+
   if (intent.regionReflow !== undefined && (!isExistingTextRegionConstraint(intent.regionReflow)
     || intent.styleOverride !== undefined || intent.sourceFragments !== undefined || rotatedPrefix)) {
     errors.push('The selected reflow region must have valid dimensions and no style or fixed-slot overrides.');

@@ -1,3 +1,4 @@
+import { planExistingFormTextEdit } from './PdfLibExistingTextForms';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import {
@@ -72,6 +73,7 @@ export type ExistingTextUiCapability =
   | {
       status: 'unavailable';
       reasons: string[];
+      onlyEditableCorrection?: boolean;
       intent?: ExistingTextEditIntent;
       provenance?:
         ExistingTextSimpleTextOperator;
@@ -166,6 +168,20 @@ export async function evaluateExistingTextUiCapability(
   throwIfAborted(input.signal, 'analyze existing-text edit');
   const prepared = await prepareDocument(input);
   const { document, lib } = prepared;
+  if (prepared.page?.content.pageIndex !== input.span.pageIndex) {
+    prepared.page = { content: readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal) };
+  }
+  const form = planExistingFormTextEdit(document, lib, prepared.page.content, input.span, intent, input.signal);
+  if (form.kind === 'editable' && input.regionReflow) return {
+    status: 'unavailable', intent, onlyEditableCorrection: true,
+    reasons: ['Native region reflow cannot change the contents of this shared PDF object.'],
+  };
+  if (form.kind === 'editable') return {
+    status: 'native', intent: { ...intent, nativeFontEdit: true },
+    provenance: form.plan.provenance, nativeFit: form.plan.fit, fontMetadata: form.plan.metadata,
+  };
+  if (form.kind === 'unsafe') return { status: 'unavailable', intent, reasons: [form.reason], onlyEditableCorrection: true };
+
   if (input.regionReflow) {
     try {
       if (input.span.revisionId !== input.currentRevisionId || input.styleOverride) {

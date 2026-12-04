@@ -14,7 +14,7 @@ import {
 } from '@/core/existing-text/fontDecoding';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
-import { extractAllPageFonts } from './PdfLibFontExtractor';
+import { extractResourceFonts } from './PdfLibFontExtractor';
 
 type PdfLibNs = Awaited<ReturnType<typeof pdfLib>>;
 type PDFPageT = import('pdf-lib').PDFPage;
@@ -30,13 +30,15 @@ export function buildExistingTextFontDecoders(
   page: PDFPageT,
   lib: PdfLibNs,
 ): ExistingTextFontDecoders {
+  return buildExistingTextResourceDecoders(page.node.Resources(), lib);
+}
+
+export function buildExistingTextResourceDecoders(resources: PDFDictT | undefined, lib: PdfLibNs): ExistingTextFontDecoders {
   const decoders: Record<string, ExistingTextFontDecoder> = {};
-  const fontsDict = page.node
-    .Resources()
-    ?.lookupMaybe(lib.PDFName.of('Font'), lib.PDFDict);
+  const fontsDict = resources?.lookupMaybe(lib.PDFName.of('Font'), lib.PDFDict);
   if (!fontsDict) return decoders;
 
-  const metadataByName = extractAllPageFonts(page, lib);
+  const metadataByName = extractResourceFonts(resources, lib);
   for (const key of fontsDict.keys()) {
     const name = key.decodeText().replace(/^\//, '');
     const fontDict = fontsDict.lookupMaybe(key, lib.PDFDict);

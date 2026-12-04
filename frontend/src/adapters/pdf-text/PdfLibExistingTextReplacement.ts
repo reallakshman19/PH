@@ -1,3 +1,4 @@
+import { applyExistingFormTextPlan, planExistingFormTextEdit } from './PdfLibExistingTextForms';
 import { isNextLineTextShow } from '@/core/existing-text/provenanceTypes';
 import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import {
@@ -550,6 +551,40 @@ export async function applySimpleExistingTextReplacementToDocument(
   lib: PdfLibNs,
   input: ExistingTextSimpleReplacementMutationInput,
 ): Promise<ExistingTextSimpleReplacementMutationResult> {
+  if (input.provenance.formPath) {
+    validateWriteBoundary(input);
+    if (input.intent.nativeFontEdit !== true || input.intent.rowRewrite || input.intent.regionReflow || input.intent.styleOverride) {
+      throw provenanceDrift('The shared PDF text edit has an invalid mutation intent.');
+    }
+    const content = readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal);
+    const resolved = planExistingFormTextEdit(document, lib, content, input.span, input.intent, input.signal);
+    const samePath = (actual: ExistingTextSimpleTextOperator['formPath']) => actual?.length === input.provenance.formPath?.length
+      && actual?.every((link, index) => {
+        const expected = input.provenance.formPath![index];
+        return link.formName === expected.formName && link.streamIndex === expected.streamIndex &&
+          link.streamRef === expected.streamRef && link.operandStart === expected.operandStart;
+      });
+    if (resolved.kind !== 'editable' || !samePath(resolved.plan.provenance.formPath) ||
+        !sameProvenance(resolved.plan.provenance, input.provenance)) {
+      throw provenanceDrift('The shared PDF text occurrence changed before it could be written.');
+    }
+    const { plan } = resolved, { leaf, payload, token, fit } = plan;
+    const contentTopology = applyExistingFormTextPlan(plan, input.span.pageIndex, input.signal);
+    const start = leaf.start + payload.indexOf(token);
+    return {
+      pageIndex: input.span.pageIndex, streamIndex: plan.provenance.streamIndex, streamRef: plan.provenance.streamRef,
+      originalText: input.intent.expectedText, replacementText: input.intent.replacementText,
+      encoding: 'ascii-hex', fontResourceName: plan.provenance.fontResourceName, baseFont: fit.baseFont,
+      proof: {
+        originalOperandRange: plan.provenance.operandRange,
+        replacementOperandRange: { start, end: start + token.length },
+        originalDecodedLength: leaf.stream.decodedBytes.length,
+        rewrittenDecodedLength: leaf.stream.decodedBytes.length + payload.length - (leaf.end - leaf.start),
+        prefixBytesPreserved: true, suffixBytesPreserved: true, contentTopology,
+        targetStreamIndirect: leaf.stream.streamRef !== null, fit,
+      },
+    };
+  }
   if (input.intent.rowRewrite) {
     validateWriteBoundary(input);
     return applyExistingTextRowRewrite(document, lib, input);

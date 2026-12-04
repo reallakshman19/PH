@@ -182,7 +182,9 @@ export async function commitExistingTextDraft(
 
   // This source-layout writer is horizontal. Do not rotate an original
   // selection by silently routing non-horizontal edits through it.
-  if (!input.regionReflow && Math.abs(input.span.rotationDegrees) <= 0.5 && input.span.skewCosine <= 0.01 && input.span.direction !== 'ttb') {
+  const formSource = (assessment?.status === 'unavailable' && assessment.onlyEditableCorrection)
+    || (assessment?.status === 'native' && assessment.provenance.formPath?.length);
+  if (!formSource && !input.regionReflow && Math.abs(input.span.rotationDegrees) <= 0.5 && input.span.skewCosine <= 0.01 && input.span.direction !== 'ttb') {
     const paragraph = findParagraphForSpan(input.span, [input.span]);
     const outcome = await tryNative(materializePdfCommand({ type: 'REPLACE_EXISTING_PARAGRAPH', payload: {
       schemaVersion: 1, paragraph, intent: { schemaVersion: 1, paragraphId: paragraph.paragraphId,

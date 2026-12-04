@@ -1,3 +1,4 @@
+import { planExistingFormTextEdit } from '@/adapters/pdf-text/PdfLibExistingTextForms';
 import {
   isOperationCancelledError,
   raceWithAbort,
@@ -597,6 +598,18 @@ class PdfLibMutationSession implements PdfMutationSession {
         if (item.span.revisionId !== input.currentRevisionId || item.span.pageId !== item.pageId || item.span.pageIndex !== item.pageIndex) throw new Error('Search result belongs to a different page or revision.');
         // Re-read offsets after earlier edits; never fabricate provenance.
         const content = readExistingTextPageContentStreamsFromDocument(this.document, item.pageIndex, this.lib, this.signal);
+        const formIntent = createExistingTextEditIntent(item.span, item.replacementText);
+        const form = planExistingFormTextEdit(this.document, this.lib, content, item.span, formIntent, this.signal);
+        if (form.kind === 'unsafe') throw new Error(form.reason);
+        if (form.kind === 'editable') {
+          await applySimpleExistingTextReplacementToDocument(this.document, this.lib, {
+            currentRevisionId: input.currentRevisionId, span: item.span, intent: { ...formIntent, nativeFontEdit: true },
+            provenance: form.plan.provenance, signal: this.signal,
+          });
+          affected.add(item.pageIndex);
+          replacedCount++;
+          continue;
+        }
         const source = resolveIndependentTextShow(content, item.span);
         let done = false;
         if ('show' in source) {
