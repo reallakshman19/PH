@@ -68,3 +68,11 @@ The separate benchmark-only `glyph_probe.py` reads the original byte code and ex
 Six independently specified positions and advances, including a rotated and horizontally scaled run, reconcile to the source. The standalone projection is pixel-identical at 144 and 288 DPI; dropping an inter-glyph adjustment changes the reference pixels. Unmapped codes, conflicting widths, unsupported glyph drawing and text paint modes are refused without a partial scene.
 
 This does not qualify real drawing fonts, CMaps/ToUnicode, composite/subset fonts, general glyph programs, font hinting, text search, clipping text, or editing. B05 coverage is partial; B06 transparency and the Windows replay remain open. No production changes.
+
+### B06 transparency (controlled isolated-group witness)
+
+The separate benchmark-only `transparency_probe.py` records paint order, source locations, the Group Form's bounds, blending space and outer opacity separately from the children. The fixture has two overlapping opaque child rectangles in an isolated, non-knockout DeviceRGB group at 50% opacity over an opaque background. The standalone scene projection reproduces the group without replaying source streams.
+
+Full RGB rasters match Poppler at 144 and 288 DPI. At the overlap, the reference equals the blue-only region. Applying 50% opacity to each child instead changes the overlap, even with the same clipping bounds. Independent checks also verify the Form boundary, state restore and paint order.
+
+Soft masks, non-isolated groups that depend on the backdrop, knockout groups, non-Normal blends and nested Forms are explicitly refused by this bounded probe. This is not a qualified reference fallback or proof of production/browser compositing. G0/G1 remain open pending real-drawing/Windows evidence and the R03 acceptance checklist.
