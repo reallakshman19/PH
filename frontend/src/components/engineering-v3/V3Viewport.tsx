@@ -13,7 +13,7 @@ const noPlacements=new Map<string,import('@/core/engineering-canvas/pathScene').
 export default function V3Viewport({routes,remainingPaths,remainingPathIds,region,reference,pageWidth,pageHeight,selected,onSelect,onMove,onDraw}:{routes:readonly Route[];remainingPaths:readonly CadHarvestedPath[];remainingPathIds:readonly string[];region:SceneRect;reference:ImageData;pageWidth:number;pageHeight:number;selected:readonly string[];onSelect:(id:string,add:boolean)=>void;onMove:(delta:Point2D)=>void;onDraw:(a:Point2D,b:Point2D)=>void}){
   const host=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null);
   const source=useMemo(()=>{const c=document.createElement('canvas');c.width=reference.width;c.height=reference.height;c.getContext('2d')?.putImageData(reference,0,0);return c;},[reference]);
-  const paths=useMemo(()=>routes.map(routeToNativePath),[routes]),index=useMemo(()=>new NativePathScene(paths),[paths]);
+  const {paths,index}=useMemo(()=>{const paths=routes.map(routeToNativePath);return {paths,index:new NativePathScene(paths)};},[routes]);
   const originals=useMemo(()=>{const ids=new Set(remainingPathIds);return remainingPaths.filter(p=>ids.has(p.id)&&!p.content&&p.paintingOp!=='clip-only').flatMap(p=>{const bounds=pathGeometryBounds(p);return bounds?[{...p,bounds:expandBounds(bounds,Math.max(.5,p.strokeWidth))}]:[];});},[remainingPaths,remainingPathIds]);
   const originalIndex=useMemo(()=>new NativePathScene(originals),[originals]);
   const extent=useMemo(()=>extentForPaths(region,paths),[region,paths]);

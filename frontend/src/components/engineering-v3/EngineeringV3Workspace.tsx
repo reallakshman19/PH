@@ -14,6 +14,8 @@ import type {ComponentKind} from '@/core/engineering-v3/components';
 import {pointAt} from '@/core/engineering-v3/geometry';
 import {loadProject,persistProject,restoreSessions} from '@/core/engineering-v3/projectPersistence';
 import {makeArchive,exportProjectZip,importProjectFile} from '@/core/engineering-v3/projectArchive';
+import {editsForCadPreview,executeCadTransaction} from '@/core/cad-modeling/cadProjectEditsStore';
+import {nativeEditsToRoutes,routeCadEdits} from '@/core/engineering-v3/nativeInterop';
 import V3Viewport from './V3Viewport';
 const V3ThreeD=lazy(()=>import('./V3ThreeD'));
 const V3NativeCad=lazy(()=>import('./V3NativeCad'));
@@ -31,10 +33,12 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>('canvas');
   const [storageNotice,setStorageNotice]=useState(''),[allRegions,setAllRegions]=useState(false),[projectTick,setProjectTick]=useState(0);
   const importInput=useRef<HTMLInputElement>(null);
+  const publishedRoutes=useRef<Record<string,string>>({});
   const job=useRef<AbortController|null>(null);
   const corrected=useOcrStore(s=>s.correctedResult);
   const model=useMemo(()=>session?editedModel(session.present):undefined,[session]);
   const quantities=useMemo(()=>{
+    void projectTick;
     if(!model)return undefined;
     if(!allRegions)return deriveQuantities(model);
     const index=new QuantityIndex();
@@ -86,6 +90,24 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     }catch(e){setNotice(String(e));}
   }
   function command(c:EngineeringCommand){if(!session)return;try{setSession(dispatchEngineering(session,c));setNotice('');}catch(e){setNotice(e instanceof Error?e.message:String(e));}}
+  function importNativeRoutes(){
+    try{
+      const routes=nativeEditsToRoutes(editsForCadPreview(owner),region.pageNumber,region.rect);
+      if(!routes.length){setNotice('No authored native linework in this region.');return;}
+      command({type:'import-native',routes});setNotice('Imported '+routes.length+' native route segments. Original CAD objects retained.');
+    }catch(e){setNotice(String(e));}
+  }
+  async function publishNativeRoutes(){
+    if(!model)return;
+    try{
+      const routes=model.result.routes.filter(r=>selected.includes(r.id));
+      if(!routes.length){setNotice('Select engineering routes to copy into Native CAD.');return;}
+      const before=editsForCadPreview(owner),result=await routeCadEdits(routes,region.pageNumber,before,publishedRoutes.current);
+      executeCadTransaction(owner,result.entries.map(after=>({id:after.pathId,before:before.find(e=>e.pathId===after.pathId),after})));
+      publishedRoutes.current=result.mapping;
+      setNotice('Copied '+result.entries.length+' routes into Native CAD. Original engineering routes retained.');
+    }catch(e){setNotice(String(e));}
+  }
   async function run(){
     job.current?.abort();const ctl=new AbortController();job.current=ctl;setBusy(true);setNotice('');
     try{
@@ -143,7 +165,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         
         <button className={btn} onClick={()=>setSession(s=>s?undoEngineering(s):s)}>Undo</button><button className={btn} onClick={()=>setSession(s=>s?redoEngineering(s):s)}>Redo</button>
         
-        <span>{model.result.routes.length} routes · {model.components.length} components</span>
+        <button className={btn} onClick={importNativeRoutes}>Import authored CAD routes</button><button className={btn} onClick={()=>void publishNativeRoutes()}>Copy selected to Native CAD</button><span>{model.result.routes.length} routes · {model.components.length} components</span>
       </div>
       <div className="flex flex-wrap items-center gap-2 border rounded p-2">
         <label>Scale mm/pt <input className={field+' w-24'} type="number" min="0" key={options?.spatial?.mmPerPt} defaultValue={options?.spatial?.mmPerPt??''} onBlur={e=>updateSpatial({mmPerPt:numeric(e.target.value)})}/></label>

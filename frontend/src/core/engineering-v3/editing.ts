@@ -32,6 +32,7 @@ export type EngineeringCommand=
   |{type:'length';routeId:string;lengthMm?:number}
   |{type:'component';componentId:string;kind:ComponentKind}
   |{type:'add';route:Route;attributes?:RouteAttributes}
+  |{type:'import-native';routes:readonly Route[]}
   |{type:'delete';routeIds:readonly string[]}
   |{type:'reprocess';profile:RegionResult['profile']}
   |{type:'replace-reconstruction';result:RegionResult}
@@ -56,7 +57,7 @@ const finitePoint=(p:Point2D)=>Number.isFinite(p.x)&&Number.isFinite(p.y);
 const knownLength=(doc:EditDocument,id:string)=>Object.hasOwn(doc.overlay.lengths,id)?doc.overlay.lengths[id]:doc.options.spatial?.routeLengthsMm?.[id];
 function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
   const current=editableRoutes(doc),byId=new Map(current.map(r=>[r.id,r]));
-  let overlay={...doc.overlay,replacements:{...doc.overlay.replacements},removed:[...doc.overlay.removed],attributes:{...doc.overlay.attributes},lengths:{...doc.overlay.lengths},componentKinds:{...doc.overlay.componentKinds}};
+  const overlay={...doc.overlay,replacements:{...doc.overlay.replacements},removed:[...doc.overlay.removed],attributes:{...doc.overlay.attributes},lengths:{...doc.overlay.lengths},componentKinds:{...doc.overlay.componentKinds}};
   let base=doc.base,options=doc.options,serial=doc.serial;
   const put=(route:Route)=>{overlay.replacements[route.id]=route;overlay.removed=overlay.removed.filter(id=>id!==route.id);};
   const remove=(id:string)=>{if(!overlay.removed.includes(id))overlay.removed.push(id);};
@@ -176,6 +177,10 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
     case 'attributes':{overlay.attributes[command.routeId]={...attrs(command.routeId),...command.patch};break;}
     case 'length':{overlay.lengths[command.routeId]=command.lengthMm!==undefined&&Number.isFinite(command.lengthMm)&&command.lengthMm>0?command.lengthMm:undefined;break;}
     case 'component':{overlay.componentKinds[command.componentId]=command.kind;break;}
+    case 'import-native':{
+      for(const route of command.routes)put(route);
+      break;
+    }
     case 'add':{put(command.route);if(command.attributes)overlay.attributes[command.route.id]={...command.attributes};break;}
     case 'delete':{command.routeIds.forEach(remove);break;}
     case 'replace-reconstruction':
