@@ -3,7 +3,7 @@ import { intersectCurve,type VectorCurve } from './vectorChart';
 export function batchSamples(d:ChartDraft,curves:VectorCurve[],axis:'x'|'y',values:number[],yAxis:'left'|'right',batchId:string):Sample[]{
  const active=yAxis==='right'?{...d,y:d.yRight??{label:'Y right',scale:'linear' as const,anchors:[null,null] as [null,null]}}:d;
  let id=d.samples.reduce((n,s)=>Math.max(n,s.id),0);
- return values.flatMap(value=>curves.flatMap(curve=>{
+ return values.flatMap(value=>curves.flatMap<Sample>(curve=>{
   const common={series:curve.name??curve.id,curveId:curve.id,yAxis,batchId,queryAxis:axis,queryValue:value};
   const hits=intersectCurve(curve,active,axis,value);
   if(!hits.length)return [{...common,id:++id,point:{x:0,y:0},located:false,method:'manual' as const,...(axis==='x'?{overrideX:String(value)}:{overrideY:String(value)})}];
@@ -28,7 +28,7 @@ export function wideBatch(d:ChartDraft):{headers:string[];rows:(number|null)[][]
   return Array.from({length:count},(_,i)=>({id,i,name:name+(count>1?' / '+(i+1):'')}));
  });
  const inputLabel=input==='x'?d.x.label:last.yAxis==='right'?d.yRight?.label:d.y.label;
- return {headers:[inputLabel||input.toUpperCase(),...columns.map(c=>c.name)],rows:values.map(value=>[value,...columns.map(c=>{const s=groups.get(c.id)?.get(value)?.[c.i];return s?sampleValues(d,s)[output]:null;})])};
+ return {headers:[inputLabel||input.toUpperCase(),...columns.map(c=>c.name)],rows:values.map(value=>[value,...columns.map(c=>{const s=groups.get(c.id)?.get(value)?.[c.i];if(!s)return null;const actual=sampleValues(d,s);return actual[input]!==null&&Math.abs(actual[input]!-value)<=Math.max(1e-7,Math.abs(value)*1e-8)?actual[output]:null;})])};
 }
 export function wideBatchCsv(d:ChartDraft):string|null{
  const matrix=wideBatch(d);return matrix?[matrix.headers.map(csv).join(','),...matrix.rows.map(r=>r.map(formatValue).join(','))].join('\r\n')+'\r\n':null;

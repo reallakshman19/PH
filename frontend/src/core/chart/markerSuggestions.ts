@@ -1,7 +1,34 @@
 import type { Pixels } from './rasterChart';
 import type { VectorCurve } from './vectorChart';
 import type { Point } from './manualChart';
-export type MarkerSuggestion={point:Point;kind:'hollow'|'filled';radius:number};
+export type MarkerShape='circle'|'square'|'diamond'|'triangle';
+export type MarkerSuggestion={point:Point;kind:'hollow'|'filled';radius:number;shape?:MarkerShape};
+type Match={shape:MarkerShape;kind:'hollow'|'filled';score:number};
+/** Compare small upright glyph templates after excluding the underlying stroke.
+ * Tiny indistinguishable symbols deliberately retain a generic name. */
+export function classifyMarkerPatch(dark:(x:number,y:number)=>boolean,cx:number,cy:number,radius:number,dx:number,dy:number):Match|undefined{
+ const shapes:MarkerShape[]=['circle','square','diamond','triangle'];
+ const results:Match[]=[];
+ for(const shape of shapes)for(const kind of ['hollow','filled'] as const){
+  let best=0;
+  for(let r=Math.max(2,radius-2);r<=radius+1;r++)for(let ox=-1;ox<=1;ox++)for(let oy=-1;oy<=1;oy++){
+   let both=0,union=0;
+   for(let y=-radius-2;y<=radius+2;y++)for(let x=-radius-2;x<=radius+2;x++){
+    if(Math.abs(x*dy-y*dx)<1.5)continue;
+    const xx=(x-ox)/r,yy=(y-oy)/r;
+    const q=shape==='circle'?Math.hypot(xx,yy):shape==='square'?Math.max(Math.abs(xx),Math.abs(yy)):shape==='diamond'?Math.abs(xx)+Math.abs(yy):Math.max(yy,(-yy+2*Math.abs(xx))/1.7);
+    const expected=q<=1&&(kind==='filled'||q>=Math.max(.3,1-1.6/r));
+    const seen=dark(cx+x,cy+y);
+    if(expected||seen)union++;if(expected&&seen)both++;
+   }
+   if(union>=5)best=Math.max(best,both/union);
+  }
+  results.push({shape,kind,score:best});
+ }
+ results.sort((a,b)=>b.score-a.score);
+ return results[0].score>=.65&&results[0].score-results[1].score>=.1?results[0]:undefined;
+}
+
 /** Propose symbols by excess stroke width along a fitted line. Reject isolated
  * grid crossings using a local axial-run test. No shape name is inferred
  * from tiny or ambiguous glyphs. */
@@ -28,7 +55,8 @@ export function markerSuggestions(p:Pixels,curve:VectorCurve):MarkerSuggestion[]
  for(const s of scores.sort((a,b)=>b.n-a.n)){
   const x=ax+s.t*dx,y=ay+s.t*dy;
   if(out.some(v=>Math.hypot(v.point.x*w-x,v.point.y*h-y)<radius*3))continue;
-  out.push({point:{x:x/w,y:y/h},kind:s.center?'filled':'hollow',radius});
+  const match=classifyMarkerPatch(dark,x,y,radius,dx,dy);
+  out.push({point:{x:x/w,y:y/h},kind:match?.kind??(s.center?'filled':'hollow'),radius,...(match?{shape:match.shape}:{})});
  }
  return out.sort((a,b)=>a.point.x-b.point.x);
 }
@@ -36,7 +64,9 @@ export function suggestMarkerNames(p:Pixels,curves:VectorCurve[]):Record<string,
  const entries=curves.flatMap(c=>{const marks=markerSuggestions(p,c);if(marks.length<3)return [];
   const hollow=marks.filter(m=>m.kind==='hollow').length,filled=marks.length-hollow;
   const kind=hollow>=Math.ceil(marks.length*.8)?'Hollow':filled>=Math.ceil(marks.length*.8)?'Filled':null;
-  return kind?[[c.id,kind+' marker candidate · '+(c.name??c.id)] as const]:[];
+  const shapes=marks.flatMap(m=>m.shape?[m.shape]:[]);
+  const shape=shapes.find(s=>shapes.filter(v=>v===s).length>=Math.max(2,Math.ceil(marks.length*.6)));
+  return kind?[[c.id,kind+(shape?' '+shape:'')+' marker candidate · '+(c.name??c.id)] as const]:[];
  });
  return Object.fromEntries(entries);
 }
