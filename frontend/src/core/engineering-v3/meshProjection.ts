@@ -1,4 +1,5 @@
 import {buildPipeCylinderMesh,buildToroidElbowMesh} from '../cad-3d/pipingVolumeBuilder';
+import {buildReducerMesh} from './reducerMesh';
 import type {SceneRenderMeshItem} from '../cad-3d/software3dRenderer';
 import type {Point3D} from '../cad-3d/types';
 import type {EngineeringModel} from './engineering';
@@ -11,13 +12,29 @@ export function physicalMeshProjection(model:EngineeringModel):MeshProjection{
   const items:SceneRenderMeshItem[]=[],missing:string[]=[];let solidPreviewCount=0;
   const routes=new Map(model.result.routes.map(r=>[r.id,r])),edges=new Map(model.topology.graph.edges.map(e=>[e.routeId,e]));
   for(const c of model.components){
-    if(c.routeIds.length!==1||!['pipe','elbow'].includes(c.kind))continue;
+    if(c.routeIds.length!==1){if(c.kind!=='pipe')missing.push(c.id);continue;}
+    if(!['pipe','elbow','reducer','flange','valve'].includes(c.kind)){missing.push(c.id);continue;}
     const id=c.routeIds[0],route=routes.get(id),edge=edges.get(id);
     const a=edge?model.solved.coordinates[edge.start]:undefined,b=edge?model.solved.coordinates[edge.end]:undefined,od=c.attributes.outsideDiameterMm,wt=c.attributes.wallThicknessMm;
     if(!route||!complete(a)||!complete(b)||!positive(od)||Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)<1e-6){missing.push(id);continue;}
     const inner=positive(wt)&&wt<od/2?od/2-wt:0;
     if(c.kind==='pipe'&&route.curve.kind==='line'){
       items.push({id,mesh:buildPipeCylinderMesh(id,a,b,od/2,inner),color:'#38bdf8'});if(!inner)solidPreviewCount++;continue;
+    }
+    if(c.kind==='reducer'&&route.curve.kind==='line'){
+      const endOd=c.attributes.endOutsideDiameterMm,endWt=c.attributes.endWallThicknessMm;
+      if(positive(endOd)){
+        const endInner=positive(endWt)&&endWt<endOd/2?endOd/2-endWt:0;
+        const hollow=inner>0&&endInner>0;
+        items.push({id,mesh:buildReducerMesh(id,a,b,od/2,endOd/2,hollow?inner:0,hollow?endInner:0),color:'#14b8a6'});
+        if(!hollow)solidPreviewCount++;continue;
+      }
+    }
+    // Explicit envelope dimensions provide a schematic cylindrical representation,
+    // not a vendor-specific valve body or flange bolt pattern.
+    if((c.kind==='flange'||c.kind==='valve')&&route.curve.kind==='line'){
+      items.push({id,mesh:buildPipeCylinderMesh(id,a,b,od/2,0),color:c.kind==='flange'?'#64748b':'#a78bfa'});
+      solidPreviewCount++;continue;
     }
     const basis=model.spatial.planeBasis;
     if(c.kind==='elbow'&&route.curve.kind==='ellipse'&&basis){

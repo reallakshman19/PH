@@ -16,6 +16,6 @@ export default function V3ThreeD({model}:{model:EngineeringModel}){
       onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY};}}
       onPointerMove={e=>{if(!drag.current)return;const p=drag.current;drag.current={x:e.clientX,y:e.clientY};setAz(a=>a+(e.clientX-p.x)*.8);setEl(a=>Math.max(-85,Math.min(85,a-(e.clientY-p.y)*.8)));}}
       onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}/>
-    <p>{mode==='drawing'?'Sheet-space illustration in points, not physical 3D coordinates or pipe OD.':items.length+' pipe / circular elbow meshes · '+missing.length+' routes with incomplete physical geometry or OD · '+solidPreviewCount+' solid previews with unspecified wall. Other fitting meshes remain pending.'}</p>
+    <p>{mode==='drawing'?'Sheet-space illustration in points, not physical 3D coordinates or pipe OD.':items.length+' pipe / fitting meshes · '+missing.length+' routes with incomplete physical geometry or OD · '+solidPreviewCount+' solid previews (unknown wall or fitting envelope). Valve/flange bodies are simplified envelopes; tee bodies and vendor-specific geometry remain pending.'}</p>
   </div>;
 }

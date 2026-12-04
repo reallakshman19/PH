@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest';
+import {buildReducerMesh} from './reducerMesh';
 import {drawingMeshProjection,physicalMeshProjection} from './meshProjection';
 import {buildEngineeringModel} from './engineering';
 import {profileForRegion,type AcquiredRegion,type RegionResult} from './contracts';
@@ -19,6 +20,20 @@ describe('V3 mesh projection',()=>{
   const m=buildEngineeringModel(r,{spatial:{mmPerPt:10,modelOrigin:{z:0}},topology:{attributes:{a:{outsideDiameterMm:100,wallThicknessMm:5}}}});
   const p=physicalMeshProjection(m);expect(p.items).toHaveLength(1);expect(p.items[0].mesh.triangleCount).toBeGreaterThan(0);
   expect(p.solidPreviewCount).toBe(0);
+ });
+ it('creates a closed hollow tapered reducer with the specified end radii',()=>{
+  const mesh=buildReducerMesh('r',{x:0,y:0,z:0},{x:0,y:0,z:100},50,25,45,20,128);
+  const exact=Math.PI*100/3*(50*50+50*25+25*25-45*45-45*20-20*20);
+  expect(mesh.volume/exact).toBeCloseTo(1,2);
+  expect(mesh.bounds.minZ).toBe(0);expect(mesh.bounds.maxZ).toBe(100);
+ });
+ it('uses only explicit physical end diameters for reducers',()=>{
+  const r=result();r.profile={...r.profile,scale:'scaled'};
+  r.routes=r.routes.map(x=>({...x,componentHint:'reducer',graphicalEndWidthsPt:[20,10]}));
+  const opts={spatial:{mmPerPt:10,modelOrigin:{z:0}},topology:{attributes:{a:{outsideDiameterMm:100,wallThicknessMm:5}}}};
+  expect(physicalMeshProjection(buildEngineeringModel(r,opts)).items).toHaveLength(0);
+  const model=buildEngineeringModel(r,{...opts,topology:{attributes:{a:{...opts.topology.attributes.a,endOutsideDiameterMm:50,endWallThicknessMm:3}}}});
+  const projection=physicalMeshProjection(model);expect(projection.items).toHaveLength(1);expect(projection.solidPreviewCount).toBe(0);
  });
  it('uses existing pipe mesh geometry for complete physical routes',()=>{
   const r=result();r.profile={...r.profile,scale:'scaled'};
