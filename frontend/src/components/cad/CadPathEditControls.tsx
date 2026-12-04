@@ -40,7 +40,7 @@ function TransformForm({editor,onEditAction}:{editor:Editor;onEditAction:()=>voi
     <button type="button" className={button} onClick={()=>{onEditAction();editor.transform({type:'scale',factor:Number(factor)});}}>Scale</button>
     <button type="button" className={button} onClick={()=>{onEditAction();editor.transform({type:'mirror',axis:'x'});}}>Mirror X</button>
     <button type="button" className={button} onClick={()=>{onEditAction();editor.transform({type:'mirror',axis:'y'});}}>Mirror Y</button>
-    <span title="Transform about the center of the current geometry">About path center</span>
+    <span title="Transform about the center of the current geometry">About selection center</span>
   </div>;
 }
 
@@ -77,7 +77,8 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
   nudgeStep:CadNudgeStep;onNudgeStepChange:(step:CadNudgeStep)=>void;
   snapMove:boolean;onSnapMoveChange:(snap:boolean)=>void;
 }){
-  const {selected,current,latestById}=editor;
+  const {selected,current,latestById,selectedIds}=editor;
+  const multiple=selectedIds.size>1;
   return <section aria-label="CAD path editing" className="h-28 space-y-1.5 overflow-auto rounded border border-slate-300 p-1.5 dark:border-slate-700">
     <div className="flex flex-wrap items-center gap-1.5">
       <button type="button" className={button} disabled={!editor.canUndo} onClick={()=>{onEditAction();editor.undo();}}>Undo preview edit</button>
@@ -88,21 +89,21 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
         {[...latestById.values()].map(e=><option key={e.pathId} value={e.pathId}>{e.pathId}{e.hidden?' · hidden':''}</option>)}
       </select></label>}
     </div>
-    {!selected?<p>Select a path on the canvas, or choose an edited path.</p>:<>
+    {!selected?<p>Select a path; Shift/Ctrl-click adds or removes a path.</p>:<>
       <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" className={button+' aria-pressed:bg-sky-100 aria-pressed:text-slate-900'}
-          aria-pressed={moveArmed} disabled={current?.hidden} onClick={onToggleMove}>Move path</button>
+          aria-pressed={moveArmed} disabled={current?.hidden||multiple} onClick={onToggleMove}>Move path</button>
         {moveArmed&&<span role="status">Drag the selected path. Esc cancels.</span>}
-        <span data-testid="source-cad-selected">Selected: {selected}</span>
+        <span data-testid="source-cad-selected">Selected: {multiple?`${selectedIds.size} paths`:selected}</span>
         {current?.hidden&&<span role="status">Hidden</span>}
-        <button type="button" className={button} onClick={()=>{onEditAction();editor.toggleHidden();}}>{current?.hidden?'Restore visibility':'Hide path'}</button>
-        <button type="button" className={button} disabled={!current} onClick={()=>{onEditAction();editor.reset();}}>{current?.native?'Reset transform':'Reset to source'}</button>
-        <button type="button" className={button} disabled={current?.hidden} onClick={()=>{onEditAction();void editor.copy();}} title="Copy full path geometry, without source clip, offset 10 points">Copy geometry</button>
-        <button type="button" className={button} onClick={()=>{onEditAction();editor.remove();}}>Delete path</button>
+        <button type="button" className={button} onClick={()=>{onEditAction();editor.toggleHidden();}}>{multiple?'Toggle selection visibility':current?.hidden?'Restore visibility':'Hide path'}</button>
+        <button type="button" className={button} disabled={!current&&!multiple} onClick={()=>{onEditAction();editor.reset();}}>{current?.native?'Reset transform':'Reset to source'}</button>
+        <button type="button" className={button} disabled={current?.hidden||multiple} onClick={()=>{onEditAction();void editor.copy();}} title="Copy full path geometry, without source clip, offset 10 points">Copy geometry</button>
+        <button type="button" className={button} onClick={()=>{onEditAction();editor.remove();}}>{multiple?'Delete selection':'Delete path'}</button>
       </div>
-      <OffsetForm key={JSON.stringify([selected,current?.x,current?.y])} editor={editor} onEditAction={onEditAction} />
+      {!multiple&&<OffsetForm key={JSON.stringify([selected,current?.x,current?.y])} editor={editor} onEditAction={onEditAction} />}
       <TransformForm key={selected} editor={editor} onEditAction={onEditAction} />
-      {current?.native&&<ControlPointForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
+      {!multiple&&current?.native&&<ControlPointForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
       <div className="flex flex-wrap items-center gap-2">
         <label>Move axis <select aria-label="CAD move axis" className="rounded border" value={axis} onChange={event=>{
           const value=event.currentTarget.value;
