@@ -74,6 +74,10 @@ test('replacing a PDF with unbacked Canvas edits requires an explicit discard', 
   await dialog.getByRole('button',{name:'Create PDF'}).click();
   await expect(dialog.getByText(/Save Project to retain/)).toBeVisible();
   await dialog.getByRole('button',{name:'Keep editing'}).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('source-scene.pdf',{exact:true}).first()).toBeVisible();
+  await page.getByRole('button',{name:'New Blank Document',exact:true}).first().click();
+  await dialog.getByLabel('Document name').fill('Replacement');
   await dialog.getByRole('button',{name:'Create PDF'}).click();
   await dialog.getByRole('button',{name:'Discard and create'}).click();
   await expect(page.getByText('Replacement.pdf',{exact:true}).first()).toBeVisible();

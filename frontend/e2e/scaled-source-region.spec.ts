@@ -73,7 +73,6 @@ test('marked plan accepts agreeing printed dimensions and reopens them without c
   await dialog.getByRole('button',{name:'Create PDF'}).click();
   await expect(dialog.getByText(/Save Project to retain/)).toBeVisible();
   await dialog.getByRole('button',{name:'Keep editing'}).click();
-  await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await page.getByRole('tab',{name:'Write'}).click();
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
