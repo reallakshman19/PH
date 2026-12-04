@@ -94,10 +94,22 @@ export interface CadPathSubpath {
   >;
 }
 
+/** A source clip is in canonical page coordinates, independent of later entity moves. */
+export interface CadPathClip {
+  subpaths: CadPathSubpath[];
+  rule: 'nonzero' | 'evenodd';
+}
+
 export interface CadHarvestedPath {
   id: string;
   subpaths: CadPathSubpath[];
   paintingOp: CadPathPaintingOp;
+  clips?: readonly CadPathClip[];
+  lineCap?: 'butt' | 'round' | 'square';
+  lineJoin?: 'miter' | 'round' | 'bevel';
+  miterLimit?: number;
+  strokeAlpha?: number;
+  fillAlpha?: number;
   strokeColor?: string;
   fillColor?: string;
   strokeWidth: number;
