@@ -18,6 +18,8 @@ import {
 export interface FloatingFormatToolbarProps {
   fontSize: number;
   fontFamily?: string;
+  fontSizeMixed?: boolean;
+  fontFamilyMixed?: boolean;
   typography?: 'standard' | 'protected';
   fontWeight?: string | number;
   fontStyle?: string;
@@ -66,6 +68,8 @@ const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 32];
 export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
   fontSize,
   fontFamily,
+  fontSizeMixed,
+  fontFamilyMixed,
   typography,
   fontWeight = 'normal',
   fontStyle = 'normal',
@@ -124,10 +128,11 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
         <select
           aria-label="Font Family"
           title="Font Family"
-          value={freeTextFace(fontFamily)}
+          value={fontFamilyMixed ? '' : freeTextFace(fontFamily)}
           onChange={(e) => onUpdateStyle({ fontFamily: FREE_TEXT_FONTS[e.target.value as FreeTextFace].css })}
           className="h-6 max-w-32 px-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
         >
+          {fontFamilyMixed && <option value="" disabled>Mixed fonts</option>}
           {Object.entries(FREE_TEXT_FONTS).map(([key, font]) => (
             <option key={key} value={key}>{font.label}</option>
           ))}
@@ -140,7 +145,7 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
       ) : (
         <div className="relative">
           <select
-            value={fontSize}
+            value={fontSizeMixed ? '' : fontSize}
             onChange={(e) => {
               if (e.target.value === 'custom') setCustomSize(String(fontSize));
               else {
@@ -152,6 +157,7 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
             aria-label="Font Size"
             title="Font Size"
           >
+            {fontSizeMixed && <option value="" disabled>Mixed sizes</option>}
             {activeSizes.map((preset) => (
               <option key={preset} value={preset}>{preset}pt</option>
             ))}

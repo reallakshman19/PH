@@ -186,3 +186,19 @@ export function isRotatedNativePrefixIntent(
     && typeof text === 'string' && typeof prefix === 'string'
     && prefix.trim().length > 0 && prefix.length < text.length && text.startsWith(prefix);
 }
+
+/** A horizontal-writing source may have an affine text matrix. Geometry here
+ * only selects the source-object strategy; that strategy must independently
+ * match the full matrix, source bytes and cursor before rewriting. */
+export function isAffineNativeTextSpan(span: {
+  transform?: unknown; direction?: unknown; editability?: unknown; reasons?: unknown;
+}): boolean {
+  const { transform, direction, editability, reasons } = span;
+  if (editability !== 'reconstructed-candidate' ||
+      (direction !== undefined && direction !== 'ltr') ||
+      !Array.isArray(reasons) || reasons.length === 0 ||
+      !reasons.every(reason => reason === 'ROTATED_TEXT' || reason === 'SKEWED_TEXT') ||
+      !Array.isArray(transform) || transform.length !== 6 || !transform.every(Number.isFinite)) return false;
+  const [a, b, c, d] = transform;
+  return a * d - b * c > 1e-8;
+}

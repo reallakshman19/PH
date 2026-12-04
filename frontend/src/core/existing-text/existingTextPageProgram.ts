@@ -1,8 +1,8 @@
 import { parsePdfContentStreams } from '@/core/pdf-content-stream';
-import { walkExistingTextPageSpaceShows } from './pageSpaceTextWalker';
+import { walkExistingTextPageSpaceShows, type ExistingTextFormInvocation, type ExistingTextFormState } from './pageSpaceTextWalker';
 import type { ExistingTextContentStreamReadResult } from './provenanceTypes';
 
-function readPageProgram(content: ExistingTextContentStreamReadResult) {
+export function readExistingTextScopedProgram(content: ExistingTextContentStreamReadResult, initialState?: ExistingTextFormState) {
   if (!content.complete || content.streams.length === 0) return null;
 
   // Retain physical offsets for writes, but follow one lexical sequence for
@@ -20,13 +20,16 @@ function readPageProgram(content: ExistingTextContentStreamReadResult) {
 
   const ast = parsePdfContentStreams([{ streamIndex: 0, decodedBytes: decoded }]);
   if (!ast.complete) return null;
-  const shows = walkExistingTextPageSpaceShows(ast, new Map(), content.fontDecoders, true);
-  return { operations: ast.operations, offsets, shows };
+  const invocations: ExistingTextFormInvocation[] = [];
+  const shows = walkExistingTextPageSpaceShows(ast, new Map(), content.fontDecoders, true, {
+    initialState, onInvoke: invocation => invocations.push(invocation),
+  });
+  return { operations: ast.operations, offsets, shows, invocations };
 }
 
-const programs = new WeakMap<ExistingTextContentStreamReadResult, ReturnType<typeof readPageProgram>>();
+const programs = new WeakMap<ExistingTextContentStreamReadResult, ReturnType<typeof readExistingTextScopedProgram>>();
 
 export function getExistingTextPageProgram(content: ExistingTextContentStreamReadResult) {
-  if (!programs.has(content)) programs.set(content, readPageProgram(content));
+  if (!programs.has(content)) programs.set(content, readExistingTextScopedProgram(content));
   return programs.get(content) ?? null;
 }

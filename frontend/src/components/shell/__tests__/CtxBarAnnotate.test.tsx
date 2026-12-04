@@ -27,34 +27,62 @@ describe('CtxBar annotate mode', () => {
     });
   });
 
-  it('keeps the primary annotate surface compact and moves secondary tools under More', () => {
+  it('shows note, callout and stamp once on the main toolbar', () => {
     render(<CtxBar />);
 
     expect(screen.getByRole('button', { name: 'Highlight' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Comment' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sticky Note' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Callout' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stamp' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'More' })).toBeTruthy();
 
     expect(screen.queryByRole('button', { name: 'Underline' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Sticky Note' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
 
     expect(screen.getByRole('menu', { name: 'More annotation tools' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: /Underline/ })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: /Sticky Note/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /Sticky Note|Callout|Stamp/ })).toBeNull();
     expect(screen.getByRole('menuitem', { name: /Visual Mask/ })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: /OCR Area/ })).toBeTruthy();
     expect(screen.queryByText(/^Redact$/)).toBeNull();
+  });
+
+  it('renders More outside the scrolling toolbar and preserves outside-click and Escape dismissal', () => {
+    const { container } = render(<CtxBar />);
+    const more = screen.getByRole('button', { name: 'More' });
+    fireEvent.click(more);
+    const menu = screen.getByRole('menu', { name: 'More annotation tools' });
+    expect(menu.parentElement).toBe(document.body);
+    expect(container.contains(menu)).toBe(false);
+    fireEvent.mouseDown(screen.getByRole('menuitem', { name: /Underline/ }));
+    expect(screen.getByRole('menu', { name: 'More annotation tools' })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'More annotation tools' })).toBeNull();
+    fireEvent.click(more);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu', { name: 'More annotation tools' })).toBeNull();
   });
 
   it('activates a secondary annotation tool from More', () => {
     render(<CtxBar />);
 
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: /Sticky Note/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Underline/ }));
 
-    expect(useEditorStore.getState().activeTool).toBe('sticky-note');
+    expect(useEditorStore.getState().activeTool).toBe('underline');
     expect(screen.queryByRole('menu', { name: 'More annotation tools' })).toBeNull();
+  });
+
+  it.each([
+    ['Sticky Note', 'sticky-note'],
+    ['Callout', 'callout'],
+    ['Stamp', 'stamp'],
+  ])('activates %s directly from the toolbar', (label, tool) => {
+    render(<CtxBar />);
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(useEditorStore.getState().activeTool).toBe(tool);
   });
 
   it('routes OCR Area to the writer OCR-region tool', () => {

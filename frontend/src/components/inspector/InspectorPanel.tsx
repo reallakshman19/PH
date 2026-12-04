@@ -20,6 +20,12 @@ import {
   isNativeRichCallout,
 } from '@/core/annotations/nativeInteropFidelity';
 import { ANNOTATION_TYPES } from '@/core/annotations/annotationTypes';
+import {
+  getAnnotationDefaultFields, readAnnotationDefaultProperties, resetAnnotationToolDefaults,
+  saveAnnotationToolDefaults, supportsAnnotationRepeat, useAnnotationToolPreferences,
+} from '@/core/annotations/toolPreferences';
+import { FREE_TEXT_FONTS, freeTextFace, type FreeTextFace } from '@/core/annotations/freeTextTypography';
+import { normalizeCalloutTextRuns, replaceCalloutPlainText } from '@/core/annotations/calloutTextRuns';
 import { Settings, Palette, Info, ChevronRight, ChevronDown, MessageSquare, FileText, Minus, X, Calculator, ShieldAlert, ShieldCheck, Plus, Trash2 } from 'lucide-react';
 import { CalloutInspectorPanel } from '@/components/callout/CalloutInspectorPanel';
 import { useCalloutStore } from '@/core/callout/store';
@@ -35,7 +41,7 @@ import { RedactionInspectorTab } from './RedactionInspectorTab';
 import { ComplianceInspectorTab } from './ComplianceInspectorTab';
 
 
-export const InspectorPanel: React.FC = () => {
+export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFindReplace }) => {
   const { inspectorTab, setInspectorTab, setRightPanelWidth, activeMode } = useEditorStore(useShallow((state) => ({
     inspectorTab: state.inspectorTab,
     setInspectorTab: state.setInspectorTab,
@@ -217,6 +223,7 @@ export const InspectorPanel: React.FC = () => {
         {activeAnnotation && inspectorTab === 'style' && (
           <StyleTab
             annotation={activeAnnotation}
+            singleSelection={selection.length === 1 && selection[0].id === activeAnnotation.id}
           />
         )}
 
@@ -225,7 +232,7 @@ export const InspectorPanel: React.FC = () => {
         )}
 
         {inspectorTab === 'text' && (
-          <ExistingTextInspectorTab />
+          <ExistingTextInspectorTab onFindReplace={onFindReplace} />
         )}
 
         {inspectorTab === 'review' && (
@@ -624,11 +631,17 @@ const PropertiesTab: React.FC<{
             label="Text"
             value={typeof annotation.data.text === 'string' ? annotation.data.text : ''}
             disabled={stampArtworkReadOnly}
-            onChange={(value) =>
+            onChange={(value) => {
+              const runs = annotation.type === 'callout'
+                ? normalizeCalloutTextRuns(annotation.data.calloutTextRuns, annotation.data.text ?? '') : undefined;
               updateAnnotation(annotation.id, {
-                data: { ...annotation.data, text: value },
-              })
-            }
+                data: {
+                  ...annotation.data,
+                  text: value,
+                  ...(runs && { calloutTextRuns: replaceCalloutPlainText(runs, value) }),
+                },
+              });
+            }}
           />
         )
       )}
@@ -957,9 +970,74 @@ const PropertiesTab: React.FC<{
   );
 };
 
+const AnnotationDefaultControls: React.FC<{
+  annotation: PdfAnnotation;
+  pendingStyleEdit: React.RefObject<Promise<boolean> | null>;
+}> = ({ annotation, pendingStyleEdit }) => {
+  const { type, id } = annotation;
+  const storage = useAnnotationToolPreferences((state) => state.storage);
+  const hasDefault = useAnnotationToolPreferences((state) => Boolean(state.tools[type]?.defaults));
+  const [includeWording, setIncludeWording] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  const canCapture = Object.keys(readAnnotationDefaultProperties(type, annotation.data)).length > 0 || includeWording;
+
+  const saveDefaults = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      await pendingStyleEdit.current;
+      const current = useAnnotationStore.getState();
+      const selected = current.selectedAnnotationIds.length === 1 && current.selectedAnnotationIds[0] === id
+        ? current.annotations.find((item) => item.id === id && item.type === type) : undefined;
+      if (!selected) throw new Error('Select one annotation to save its default properties.');
+      if (Object.keys(readAnnotationDefaultProperties(type, selected.data)).length === 0 && !includeWording) {
+        throw new Error('Choose at least one supported style before saving a default.');
+      }
+      await saveAnnotationToolDefaults(type, selected.data, includeWording);
+      setIncludeWording(false);
+      setStatus({ text: 'Default properties saved for new annotations of this type.' });
+    } catch (error) {
+      setStatus({ text: error instanceof Error ? error.message : 'The default properties could not be saved.', error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Tool Defaults">
+      {type === 'stamp' && !annotation.data.stampImageDataUrl && (
+        <label className="flex items-start gap-2 text-xs mb-3">
+          <input type="checkbox" checked={includeWording} disabled={busy} onChange={(event) => setIncludeWording(event.target.checked)} />
+          Also reuse stamp wording
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" size="sm" disabled={busy || storage === 'loading' || !canCapture} onClick={() => void saveDefaults()}>
+          Set as default properties
+        </Button>
+        {hasDefault && (
+          <Button variant="ghost" size="sm" disabled={busy || storage === 'loading'} onClick={() => {
+            setBusy(true);
+            void resetAnnotationToolDefaults(type).then(() => {
+              setStatus({ text: 'Built-in defaults restored for this tool.' });
+              setBusy(false);
+            });
+          }}>
+            Reset default properties
+          </Button>
+        )}
+      </div>
+      {storage === 'session-only' && <p className="mt-2 text-xs text-slate-500" role="status">Browser storage is unavailable. Defaults apply for this session.</p>}
+      {status && <p className="mt-2 text-xs" role={status.error ? 'alert' : 'status'}>{status.text}</p>}
+    </Section>
+  );
+};
+
 const StyleTab: React.FC<{
   annotation: PdfAnnotation;
-}> = ({ annotation }) => {
+  singleSelection: boolean;
+}> = ({ annotation, singleSelection }) => {
   const richTextReadOnly = isNativeRichTextReadOnly(annotation);
   const stampArtworkReadOnly = isImportedStampArtworkReadOnly(annotation);
   const boxArtworkReadOnly = isImportedBoxArtworkReadOnly(annotation);
@@ -968,18 +1046,30 @@ const StyleTab: React.FC<{
   const { updateStyleForSelection } = useAnnotationStore(useShallow((state) => ({
     updateStyleForSelection: state.updateStyleForSelection,
   })));
+  const pendingStyleEdit = React.useRef<Promise<boolean> | null>(null);
 
   const applyToSelection = (dataPatch: Record<string, unknown>) => {
-    updateStyleForSelection(dataPatch);
+    pendingStyleEdit.current = updateStyleForSelection(dataPatch);
   };
 
-  const isTextLike = ['textbox', 'callout', 'sticky-note'].includes(annotation.type);
-  const isLineLike = ['line', 'arrow', 'perimeter-takeoff'].includes(annotation.type);
+  const fields = getAnnotationDefaultFields(annotation.type);
+  const legacyStyle = !supportsAnnotationRepeat(annotation.type);
+  const noteColor = annotation.type === 'comment' || annotation.type === 'sticky-note';
+  const hasFill = legacyStyle || fields.includes('backgroundColor');
+  const hasStroke = legacyStyle || fields.includes('borderColor');
+  const hasBorderStyle = legacyStyle || fields.includes('borderStyle');
+  const hasBorderWidth = legacyStyle || fields.includes('borderWidth');
+  const hasOpacity = legacyStyle || fields.includes('opacity');
+  const allowsTransparentFill = hasFill && annotation.type !== 'highlight' && !noteColor;
+  const isTextLike = fields.includes('textColor');
+  const isLineLike = fields.includes('lineEndCap');
   const isCallout = annotation.type === 'callout';
   const defaultLineEndCap = annotation.type === 'arrow' ? 'arrow' : 'none';
+  const canSaveDefaults = singleSelection && fields.length > 0 && !stampArtworkReadOnly && !boxArtworkReadOnly && !richTextReadOnly;
 
   return (
     <div className="p-4 space-y-4">
+      {canSaveDefaults && <AnnotationDefaultControls key={annotation.id} annotation={annotation} pendingStyleEdit={pendingStyleEdit} />}
       <Section title="Appearance">
         {stampArtworkReadOnly && <p className="text-xs text-amber-700 dark:text-amber-300">
           {annotation.data.nativeStampRotationReadOnly
@@ -991,9 +1081,10 @@ const StyleTab: React.FC<{
         {boxArtworkReadOnly && <p className="text-xs text-amber-700 dark:text-amber-300">
           This shape's original artwork is preserved. Its appearance cannot be edited safely here.
         </p>}
+        {annotation.type === 'redaction' && <p className="text-xs text-slate-500">Visual masks use a fixed appearance.</p>}
         <fieldset disabled={stampArtworkReadOnly || boxArtworkReadOnly} className="space-y-3 disabled:opacity-60">
         <div>
-          <div className="mb-2">
+          {allowsTransparentFill && <div className="mb-2">
             <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">
               Fill Mode
             </span>
@@ -1045,16 +1136,16 @@ const StyleTab: React.FC<{
                 No BG
               </button>
             </div>
-          </div>
+          </div>}
           <TwoColumnRow>
-            <div>
+            {hasFill && <div>
               <LabeledColorInput
-                label="Background"
-                value={isTransparentBg ? '#ffffff' : readColor(annotation.data.backgroundColor, '#ffffff')}
-                disabled={isTransparentBg}
-                onChange={(value) => applyToSelection({ backgroundColor: value })}
+                label={noteColor ? 'Note Color' : annotation.type === 'highlight' ? 'Highlight Color' : 'Background'}
+                value={readColor(annotation.data.backgroundColor, noteColor ? '#fde047' : '#ffffff')}
+                disabled={allowsTransparentFill && isTransparentBg}
+                onChange={(value) => applyToSelection(noteColor ? { backgroundColor: value, borderColor: value } : { backgroundColor: value })}
               />
-              <label className="inline-flex items-center gap-1.5 mt-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+              {allowsTransparentFill && <label className="inline-flex items-center gap-1.5 mt-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   className="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5 cursor-pointer"
@@ -1066,37 +1157,38 @@ const StyleTab: React.FC<{
                   }}
                 />
                 <span>No background</span>
-              </label>
-            </div>
-            <div>
+              </label>}
+            </div>}
+            {hasStroke && <div>
               <LabeledColorInput
-                label="Border"
+                label={hasFill ? 'Border' : 'Stroke Color'}
                 value={readColor(annotation.data.borderColor, '#60a5fa')}
                 onChange={(value) => applyToSelection({ borderColor: value })}
               />
-            </div>
+            </div>}
           </TwoColumnRow>
         </div>
 
-        <div className="my-2">
+        {hasBorderStyle && <div className="my-2">
           <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Border Style</span>
           <BorderStylePicker
             value={typeof annotation.data.borderStyle === 'string' ? annotation.data.borderStyle : 'solid'}
             onChange={(val) => applyToSelection({ borderStyle: val })}
+            allowNone={!isLineLike}
           />
-        </div>
+        </div>}
 
-        <LabeledNumberInput
+        {hasBorderWidth && <LabeledNumberInput
           label="Border Width"
           value={typeof annotation.data.borderWidth === 'number' ? annotation.data.borderWidth : 1}
           onChange={(value) => {
             const next = Number(value);
             if (!Number.isNaN(next)) applyToSelection({ borderWidth: next });
           }}
-        />
+        />}
 
         {/* Opacity & Translucency */}
-        <div className="space-y-1.5 pt-1">
+        {hasOpacity && <div className="space-y-1.5 pt-1">
           <div className="flex items-center justify-between">
             <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest">
               Opacity / Translucency
@@ -1137,12 +1229,12 @@ const StyleTab: React.FC<{
               </button>
             ))}
           </div>
-        </div>
+        </div>}
         </fieldset>
       </Section>
 
       {isTextLike && (
-        richTextReadOnly ? (
+        richTextReadOnly || stampArtworkReadOnly ? (
           <Section title="Typography">
             <p className="text-xs text-amber-700 dark:text-amber-300">
               Original rich-text typography is preserved. Text, position, rotation and comments can be edited; some appearance changes may be unavailable.
@@ -1165,7 +1257,23 @@ const StyleTab: React.FC<{
               }}
             />
           </TwoColumnRow>
-          <LabeledSelect
+            {fields.includes('fontFamily') && <LabeledSelect
+              label="Font"
+              value={freeTextFace(annotation.data.fontFamily)}
+              onChange={(value) => applyToSelection({ fontFamily: FREE_TEXT_FONTS[value as FreeTextFace].css })}
+              options={Object.entries(FREE_TEXT_FONTS).map(([value, font]) => ({ value, label: font.label }))}
+            />}
+            {fields.includes('fontWeight') && <TwoColumnRow>
+              <label className="flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={annotation.data.fontWeight === 'bold'} onChange={(event) => applyToSelection({ fontWeight: event.target.checked ? 'bold' : 'normal' })} />
+                Bold
+              </label>
+              <label className="flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={annotation.data.fontStyle === 'italic'} onChange={(event) => applyToSelection({ fontStyle: event.target.checked ? 'italic' : 'normal' })} />
+                Italic
+              </label>
+            </TwoColumnRow>}
+            {fields.includes('textAlign') && <LabeledSelect
             label="Text Align"
             value={typeof annotation.data.textAlign === 'string' ? annotation.data.textAlign : 'left'}
             onChange={(value) => applyToSelection({ textAlign: value })}
@@ -1174,15 +1282,15 @@ const StyleTab: React.FC<{
               { label: 'center', value: 'center' },
               { label: 'right', value: 'right' },
             ]}
-          />
-          <label className="flex items-center gap-2 text-sm">
+            />}
+            {fields.includes('autoSize') && <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
               checked={annotation.data.autoSize !== false}
               onChange={(event) => applyToSelection({ autoSize: event.target.checked })}
             />
             Auto-size text box
-          </label>
+            </label>}
         </Section>
         )
       )}
@@ -1251,8 +1359,8 @@ const StyleTab: React.FC<{
         Locked
       </label>
 
-      {!stampArtworkReadOnly && !boxArtworkReadOnly && <Section title="Quick Presets" defaultOpen={false}>
-        <div className="flex items-center gap-2 mb-2">
+      {!stampArtworkReadOnly && !boxArtworkReadOnly && (hasFill || hasStroke) && <Section title="Quick Presets" defaultOpen={false}>
+        {allowsTransparentFill && <div className="flex items-center gap-2 mb-2">
           <button
             type="button"
             className="w-full py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
@@ -1260,14 +1368,17 @@ const StyleTab: React.FC<{
           >
             Clear background (transparent)
           </button>
-        </div>
+        </div>}
         <div className="grid grid-cols-4 gap-2">
-          {['#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e', '#10b981', '#14b8a6', '#06b6d4', '#0ea5e9', '#3b82f6', '#6366f1', '#8b5cf6', '#a855f7', '#d946ef', '#d946ef'].map((color) => (
+          {['#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e', '#10b981', '#14b8a6', '#06b6d4', '#0ea5e9', '#3b82f6', '#6366f1', '#8b5cf6', '#a855f7', '#d946ef'].map((color) => (
             <button
               key={color}
               className="w-full aspect-square rounded-md border border-slate-200 dark:border-slate-800 transition-transform hover:scale-110"
               style={{ backgroundColor: color }}
-              onClick={() => applyToSelection({ backgroundColor: color, borderColor: color })}
+              onClick={() => applyToSelection({
+                ...(hasFill ? { backgroundColor: color } : {}),
+                ...(hasStroke || noteColor ? { borderColor: color } : {}),
+              })}
             />
           ))}
         </div>
@@ -1319,10 +1430,10 @@ const LabeledInputShell: React.FC<{ label: string; children: React.ReactNode }> 
 
 const BORDER_STYLES = ['solid', 'dashed', 'dotted', 'none'] as const;
 const BorderStylePicker: React.FC<{
-  value: string; onChange: (v: string) => void
-}> = ({ value, onChange }) => (
+  value: string; onChange: (v: string) => void; allowNone: boolean
+}> = ({ value, onChange, allowNone }) => (
   <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-lg gap-1">
-    {BORDER_STYLES.map(style => (
+    {BORDER_STYLES.filter((style) => allowNone || style !== 'none').map(style => (
       <button
         key={style}
         title={style}

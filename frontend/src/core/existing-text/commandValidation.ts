@@ -1,4 +1,5 @@
-import { isRotatedNativePrefixIntent } from './rotatedTextGeometry';
+import { isNextLineTextShow } from './provenanceTypes';
+import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from './rotatedTextGeometry';
 import {
   createExistingTextSpanId,
 } from './model';
@@ -117,7 +118,9 @@ export function validateReplaceExistingTextCommandPayload(
     return errors;
   }
 
-  const rotatedPrefix = allowRotatedPrefix && provenance.operator === 'Tj' && isRotatedNativePrefixIntent(span, intent);
+  const affine = allowRotatedPrefix && intent.nativeFontEdit === true && isAffineNativeTextSpan(span);
+  const rotatedPrefix = !affine && allowRotatedPrefix && provenance.operator === 'Tj' && isRotatedNativePrefixIntent(span, intent);
+  const reconstructedSource = rotatedPrefix || affine;
 
   requireNonEmptyString(
     span.revisionId,
@@ -188,7 +191,7 @@ export function validateReplaceExistingTextCommandPayload(
   }
 
   if (
-    !rotatedPrefix && span.editability !== 'native-replacement-candidate'
+    !reconstructedSource && span.editability !== 'native-replacement-candidate'
   ) {
     errors.push(
       'payload.span.editability must be native-replacement-candidate.',
@@ -199,7 +202,7 @@ export function validateReplaceExistingTextCommandPayload(
     errors.push(
       'payload.span.reasons must be an array.',
     );
-  } else if (!rotatedPrefix && span.reasons.length > 0) {
+  } else if (!reconstructedSource && span.reasons.length > 0) {
     errors.push(
       'payload.span.reasons must be empty for a native replacement candidate.',
     );
@@ -399,25 +402,44 @@ export function validateReplaceExistingTextCommandPayload(
   );
 
   if (
-    intent.sourceEditability !== (rotatedPrefix ? 'reconstructed-candidate' : 'native-replacement-candidate')
+    intent.sourceEditability !== (reconstructedSource ? 'reconstructed-candidate' : 'native-replacement-candidate')
   ) {
     errors.push(
       'payload.intent.sourceEditability must be native-replacement-candidate.',
     );
   }
 
+  if (provenance.formPath !== undefined && (
+    intent.nativeFontEdit !== true || intent.rowRewrite !== undefined || intent.styleOverride !== undefined ||
+    !Array.isArray(provenance.formPath) || provenance.formPath.length === 0 || provenance.formPath.length > 8 ||
+    provenance.formPath.some(link => !isRecord(link) || typeof link.streamIndex !== 'number' ||
+      !Number.isSafeInteger(link.streamIndex) || link.streamIndex < 0 || typeof link.operandStart !== 'number' ||
+      !Number.isSafeInteger(link.operandStart) || link.operandStart < 0 ||
+      typeof link.formName !== 'string' || link.formName.length === 0 || link.formName.length > 255 ||
+      (link.streamRef !== null && typeof link.streamRef !== 'string'))
+  )) errors.push('The shared PDF text edit must identify a valid physical Form occurrence.');
+
   if (intent.regionReflow !== undefined && (!isExistingTextRegionConstraint(intent.regionReflow)
     || intent.styleOverride !== undefined || intent.sourceFragments !== undefined || rotatedPrefix)) {
     errors.push('The selected reflow region must have valid dimensions and no style or fixed-slot overrides.');
+  }
+  if (intent.nativeFontEdit !== undefined && (intent.nativeFontEdit !== true || intent.regionReflow !== undefined ||
+    intent.sourceFragment !== undefined || intent.sourceFragments !== undefined || rotatedPrefix ||
+    (provenance.operator !== 'Tj' && provenance.operator !== 'TJ' && !isNextLineTextShow(provenance.operator)))) {
+    errors.push('A checked font edit must identify one native text show.');
   }
 
   if (
     typeof intent.replacementText
       === 'string'
-    && !(intent.regionReflow === undefined ? /^[\x20-\x7e]*$/ : /^[\x20-\x7e\n]*$/).test(intent.replacementText)
+    && !(intent.nativeFontEdit === true || intent.rowRewrite !== undefined
+      ? !/\p{Cc}/u.test(intent.replacementText)
+      : (intent.regionReflow === undefined ? /^[\x20-\x7e]*$/ : /^[\x20-\x7e\n]*$/).test(intent.replacementText))
   ) {
     errors.push(
-      'payload.intent.replacementText must contain printable ASCII U+0020..U+007E only.',
+      intent.nativeFontEdit === true || intent.rowRewrite !== undefined
+        ? 'payload.intent.replacementText cannot contain control characters.'
+        : 'payload.intent.replacementText must contain printable ASCII U+0020..U+007E only.',
     );
   }
 
@@ -497,9 +519,10 @@ export function validateReplaceExistingTextCommandPayload(
   if (
     provenance.operator !== 'Tj'
     && provenance.operator !== 'TJ'
+    && !isNextLineTextShow(provenance.operator)
   ) {
     errors.push(
-      'payload.provenance.operator must be Tj or TJ.',
+      'payload.provenance.operator must be a PDF text show.',
     );
   }
 
@@ -625,13 +648,17 @@ export function validateReplaceExistingTextCommandPayload(
     errors,
   );
 
+  if (intent.rowRewrite !== undefined && (!isExistingTextFragmentRange(intent.rowRewrite, intent.expectedText) ||
+      intent.sourceFragment !== undefined || intent.sourceFragments !== undefined || intent.regionReflow !== undefined || intent.nativeFontEdit !== undefined)) {
+    errors.push('The row rewrite must identify its original first text show.');
+  }
   const ranges = intent.sourceFragments;
   if (ranges !== undefined && (intent.sourceFragment !== undefined || intent.styleOverride !== undefined
     || !isAtomicExistingTextFragmentRanges(ranges, intent.expectedText, intent.replacementText))) {
     errors.push('payload.intent.sourceFragments must contain two to eight ordered changed slots within the original text.');
   }
-  const range = Array.isArray(ranges) ? ranges[0] : intent.sourceFragment;
-  if (range !== undefined && (!isExistingTextFragmentRange(range, intent.expectedText) || intent.styleOverride !== undefined)) {
+  const range = intent.rowRewrite ?? (Array.isArray(ranges) ? ranges[0] : intent.sourceFragment);
+  if (range !== undefined && (!isExistingTextFragmentRange(range, intent.expectedText) || (intent.styleOverride !== undefined && intent.rowRewrite === undefined))) {
     errors.push('payload.intent.sourceFragment must select part of the original text for a native edit.');
   } else if (provenance.decodedText !== (isExistingTextFragmentRange(range, intent.expectedText)
     ? (intent.expectedText as string).slice(range.start, range.end)

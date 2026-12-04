@@ -1,4 +1,5 @@
 import { FREE_TEXT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
+import { normalizeCalloutTextRuns } from '@/core/annotations/calloutTextRuns';
 import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
 import { primaryCalloutLeader } from '@/core/annotations/callout-geometry';
 import { restoreNativeCalloutDecoration } from '@/core/annotations/nativeInteropFidelity';
@@ -243,6 +244,7 @@ async function writeNativePdfAnnotationsStrict(
 
   let annotationCount = 0;
   let replyCount = 0;
+  let modified = false;
   let sourceRevisionPromise: Promise<string> | null = null;
   const exactSourceRevision = () => {
     sourceRevisionPromise ??= FileAdapter.hashBytes(
@@ -360,7 +362,10 @@ async function writeNativePdfAnnotationsStrict(
       }
       const page = doc.getPage(source.pageNumber - 1);
       const annots = page.node.lookupMaybe(lib.PDFName.of('Annots'), lib.PDFArray);
-      if (annots) removeDeletedNativeFamily(annots, sourceName, ref, lib);
+      if (annots) {
+        removeDeletedNativeFamily(annots, sourceName, ref, lib);
+        modified = true;
+      }
     }
   }
 
@@ -373,6 +378,7 @@ async function writeNativePdfAnnotationsStrict(
     );
     if (scaleAnnot && typeof scaleAnnot.data?.dimensionScale === 'number') {
       attachPageViewportScale(doc, page, scaleAnnot.data.dimensionScale, (scaleAnnot.data.dimensionUnit as string) ?? 'mm', lib);
+      modified = true;
     }
 
     for (const candidate of pageAnnotations) {
@@ -547,6 +553,7 @@ async function writeNativePdfAnnotationsStrict(
         deletedReplyIds,
       );
       const representedReplyIds = new Set(replies.map((reply) => reply.id));
+      modified = true;
       removeManagedAnnotationFamily(
         annots,
         nativeName,
@@ -739,8 +746,12 @@ async function writeNativePdfAnnotationsStrict(
     }
   }
 
+  // A no-op must not rebuild the page tree, cross-reference table or streams.
+  // The Writer layer uses these unflattened bytes as its editable source.
+  // Keep the legacy default-page recovery for a genuinely empty page tree.
+  const bytes = modified || doc.getPageCount() === 0 ? await doc.save() : source.bytes;
   return {
-    bytes: new Uint8Array(await doc.save()),
+    bytes: new Uint8Array(bytes),
     pageCount: doc.getPageCount(),
     annotationCount,
     replyCount,
@@ -2722,6 +2733,9 @@ async function registerNativeAnnotation(
   const sameModel = (field: string) => field === 'rect'
     ? JSON.stringify(annotation.rect) === JSON.stringify(sourceModel?.rect)
     : JSON.stringify(annotation.data[field]) === JSON.stringify(sourceModel?.data[field]);
+  const calloutFormattingChanged = annotation.type === 'callout' && sourceModel?.type === 'callout'
+    && !sourceModel.data.nativeAppearanceImported && !sourceModel.data.nativeInterop?.richText
+    && !sameModel('calloutTextRuns');
   const leaderGeometryFields = ['rect', 'anchor', 'knee', 'leaderStyle'];
   const bodyScale = sourceBody && {
     x: (geometry.rect[2] - geometry.rect[0]) / (sourceBody[2] - sourceBody[0]),
@@ -3029,6 +3043,8 @@ async function registerNativeAnnotation(
       throw error;
     }
   }
+  // Range formatting can change the paint with identical /Contents and /DA.
+  if (calloutFormattingChanged) dict.delete(lib.PDFName.of('AP'));
   if ((annotation.type === 'textbox' || annotation.type === 'callout')
     && !dict.get(lib.PDFName.of('AP'))
     && (!sourceDict
@@ -3036,7 +3052,7 @@ async function registerNativeAnnotation(
       || Boolean(annotation.data.rotation)
       || !appearanceFieldsEquivalent(sourceDict, dict, ROOT_APPEARANCE_KEYS, lib))) {
     const sourceHasAppearance = Boolean(sourceDict?.get(lib.PDFName.of('AP')));
-    const onlyTextChanged = sourceDict && sourceHasAppearance
+    const onlyTextChanged = !calloutFormattingChanged && sourceDict && sourceHasAppearance
       && appearanceFieldsEquivalent(sourceDict, dict, ROOT_APPEARANCE_KEYS.filter((key) => key !== 'Contents'), lib);
     if (sourceHasAppearance && !onlyTextChanged && hasNativeRichText(sourceDict, lib)) {
       throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely edit native appearance: its geometry or style changed together with the rich text.');
@@ -4598,6 +4614,8 @@ function clamp(value: number, min: number, max: number): number {
 
 function serializableAnnotationData(annotation: PdfAnnotation): Record<string, unknown> {
   const data = { ...annotation.data };
+  data.calloutTextRuns = annotation.type === 'callout' && !data.nativeInterop?.richText && !data.nativeAppearanceImported
+    ? normalizeCalloutTextRuns(data.calloutTextRuns, data.text ?? '') : undefined;
   if (annotation.type === 'stamp' && !data.nativeStampAppearanceKind && !data.hasCustomAppearance) {
     data.nativeStampAppearanceKind = 'generated';
   }

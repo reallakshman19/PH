@@ -2,6 +2,9 @@ import {
   ExistingTextReplacementError,
 } from '@/core/existing-text/replacementError';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
+import type { ExistingTextSpanStyleOverride } from '@/core/existing-text/types';
+import { freeTextFace, isEditablePdfFontFamily } from '@/core/annotations/freeTextTypography';
+import { embedEditorPdfFont, type EditorPdfFont } from '@/core/pdf-fonts/editorPdfFont';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
 
@@ -147,6 +150,44 @@ export function standardFontForBaseFont(
     default:
       return lib.StandardFonts.Helvetica;
   }
+}
+
+export async function embedExistingTextReconstructionFont(
+  document: import('pdf-lib').PDFDocument,
+  lib: PdfLibNs,
+  baseFont: string,
+  style?: ExistingTextSpanStyleOverride,
+): Promise<EditorPdfFont> {
+  const family = style?.fontFamily;
+  if (family !== undefined) {
+    if (!isEditablePdfFontFamily(family)) {
+      throw new ExistingTextReplacementError('UNSUPPORTED_FONT_RESOURCE', 'Choose a supported replacement font.');
+    }
+    return embedEditorPdfFont(document, freeTextFace(family), style?.bold, style?.italic);
+  }
+  if (style?.bold !== undefined || style?.italic !== undefined) {
+    const face = baseFont.startsWith('Times') ? 'serif' : baseFont.startsWith('Courier') ? 'mono' : 'sans';
+    const bold = style.bold ?? baseFont.includes('Bold');
+    const italic = style.italic ?? (baseFont.includes('Italic') || baseFont.includes('Oblique'));
+    return embedEditorPdfFont(document, face, bold, italic);
+  }
+  if (!LATIN_STANDARD_14.has(baseFont)) {
+    throw new ExistingTextReplacementError('UNSUPPORTED_FONT_RESOURCE', 'The original font cannot be reconstructed.');
+  }
+  return { font: await document.embedFont(standardFontForBaseFont(baseFont, lib)) };
+}
+
+export function standardFontEmbedderForBaseFont(baseFont: string, lib: PdfLibNs) {
+  return lib.StandardFontEmbedder.for(
+    standardFontForBaseFont(baseFont, lib) as unknown as Parameters<typeof lib.StandardFontEmbedder.for>[0],
+  );
+}
+
+export function existingTextFontBox(metadata: PdfFontMetadata, lib: PdfLibNs) {
+  if (metadata.descriptor?.fontBBox) return metadata.descriptor.fontBBox;
+  if (metadata.subtype !== 'Type1' || metadata.descriptor || !LATIN_STANDARD_14.has(metadata.baseFont)) return undefined;
+  const { FontBBox: [left, bottom, right, top] } = standardFontEmbedderForBaseFont(metadata.baseFont, lib).font;
+  return [left, bottom, right, top] as const;
 }
 
 export function resolveExistingTextFontMetadata(

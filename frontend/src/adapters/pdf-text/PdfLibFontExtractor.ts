@@ -46,8 +46,11 @@ export function extractAllPageFonts(
   page: PDFPageT,
   lib: PdfLibNs,
 ): Map<string, PdfFontMetadata> {
+  return extractResourceFonts(page.node.Resources(), lib);
+}
+
+export function extractResourceFonts(resources: PDFDictT | undefined, lib: PdfLibNs): Map<string, PdfFontMetadata> {
   const result = new Map<string, PdfFontMetadata>();
-  const resources = page.node.Resources();
   if (!resources) {
     return result;
   }

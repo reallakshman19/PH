@@ -296,9 +296,11 @@ test('Phase 5 compiled browser: Equation/Figure marks, MathJax SVG confirm gate,
     });
     await expect(reopened.locator('[data-page="1"] canvas')).toBeVisible({ timeout: 25_000 });
     await reopened.getByRole('button', { name: 'OCR', exact: true }).click();
-    await expect(reopened.getByTestId('ocr-region-row')).toHaveCount(2, { timeout: 15_000 });
-    await expect(reopened.getByTestId('ocr-region-export-mark-badge').first()).toContainText('equation · confirmed');
-    await reopened.getByTestId('ocr-region-select').first().click();
+    await reopened.getByRole('button', { name: 'Read areas', exact: true }).click({ timeout: 10_000 });
+    const areaReview = reopened.getByRole('region', { name: 'OCR area review' });
+    await expect(areaReview).toBeVisible();
+    await expect(areaReview.getByTestId('ocr-region-row')).toHaveCount(2, { timeout: 15_000 });
+    await areaReview.getByRole('button', { name: /equation · confirmed Page 1/ }).click({ timeout: 10_000 });
     await expect(reopened.getByTestId('ocr-region-equation-status')).toHaveText('Confirmed LaTeX');
     await expect(reopened.getByTestId('ocr-export-preview')).toContainText('G=6.67\\times10^{-11}');
   } finally {

@@ -1,3 +1,4 @@
+import type { ChartDraft } from '../chart/manualChart';
 import type { PdfRect } from '../writer-v2/types';
 import type { PageId } from '../pages/types';
 import type { OcrPreprocessingMode } from './preprocessing/ocrImagePreprocessor';
@@ -42,6 +43,7 @@ export interface OcrRegion {
   mode: OcrRegionMode;
   exportMark?: OcrRegionExportMark;
   imageCleanup?: OcrRegionImageCleanup;
+  chartDraft?: ChartDraft;
   reviewedLatex?: string;
   latexConfirmed?: boolean;
   latexConfirmedAt?: string;

@@ -13,7 +13,8 @@ import { DeletePagesDialog } from '@/components/dialogs/DeletePagesDialog';
 import { MacroBuilderDrawer } from '@/components/macro/MacroBuilderDrawer';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useEditorStore } from '@/core/editor/store';
-import { useSessionStore } from '@/core/session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
+import { loadAnnotationToolPreferences } from '@/core/annotations/toolPreferences';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { WriterRibbon } from '@/components/writer-v2/WriterRibbon';
 import { WriterAutosaveController } from '@/components/writer-v2/WriterAutosaveController';
@@ -21,13 +22,25 @@ import { WriterRecoveryBanner } from '@/components/writer-v2/WriterRecoveryBanne
 import { WriterToolsHub } from '@/components/writer-v2/WriterToolsHub';
 import { WriterBlankDocumentCanvas } from '@/components/writer-v2/WriterBlankDocumentCanvas';
 
+const FindReplaceDialog = React.lazy(() => import('@/components/dialogs/FindReplaceDialog')
+  .then(module => ({ default: module.FindReplaceDialog })));
+
 export const WorkspacePage: React.FC = () => {
   const capabilities = useCapabilities();
   const activeMode = useEditorStore((state) => state.activeMode);
   const viewState = useSessionStore((state) => state.viewState);
+  const documentGeneration = useSessionStore(getDocumentSessionGeneration);
+  const [findReplace, setFindReplace] = React.useState<{ generation: number; open: boolean } | null>(null);
   const documentMeta = useWriterV2Store((state) => state.documentMeta);
   const toolsHubOpen = useWriterV2Store((state) => state.toolsHubOpen);
   const isBlankDocument = documentMeta?.mode === 'blankDocument';
+
+  React.useLayoutEffect(() => {
+    void loadAnnotationToolPreferences();
+  }, []);
+  React.useLayoutEffect(() => {
+    useEditorStore.getState().setActiveTool('select');
+  }, [documentGeneration]);
 
   return (
     <>
@@ -55,13 +68,17 @@ export const WorkspacePage: React.FC = () => {
             <DocumentWorkspace />
           )
         }
-        inspector={<InspectorPanel />}
+        inspector={<InspectorPanel onFindReplace={() => setFindReplace({ generation: documentGeneration, open: true })} />}
         statusbar={<StatusBar />}
       />
       {activeMode === 'write' && toolsHubOpen && <WriterToolsHub />}
       {capabilities.canUseClientMacros && <MacroBuilderDrawer />}
       <GlobalCommandBridge />
       <DeletePagesDialog />
+      {findReplace?.generation === documentGeneration && <React.Suspense fallback={null}>
+        <FindReplaceDialog isOpen={findReplace.open}
+          onClose={() => setFindReplace({ generation: documentGeneration, open: false })} />
+      </React.Suspense>}
       <WriterAutosaveController />
       <WriterRecoveryBanner />
     </>

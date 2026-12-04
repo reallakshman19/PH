@@ -31,7 +31,7 @@ test('P01-F03: authentic fixture OCR Area uses real Tesseract and decodes exact 
   await expect(page.locator('[data-page="1"] canvas')).toBeVisible({ timeout: 20_000 });
 
   await page.getByRole('button', { name: 'OCR', exact: true }).click();
-  await page.getByTestId('ocr-run-advanced-settings').locator(':scope > summary').click();
+  await page.getByTestId('ocr-run-advanced-settings').getByText('Advanced OCR settings', { exact: true }).click();
   await page.getByTestId('ocr-engine-select').selectOption('tesseract-js');
   await page.getByRole('tab', { name: 'Annotate' }).click();
   await page.getByRole('button', { name: 'More', exact: true }).click();

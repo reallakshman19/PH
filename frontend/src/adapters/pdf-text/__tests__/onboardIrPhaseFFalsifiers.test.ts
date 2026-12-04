@@ -1,3 +1,5 @@
+// @vitest-environment node
+import { extractSourceSpans, sourceParagraphFixture } from './existingTextSourceFixture';
 import { describe, it, expect } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -138,52 +140,9 @@ describe('OnBoard IR Phase F Adversarial Falsifiers: Multi-Line Paragraph Reflow
   });
 
   it('Falsifier 3: Line contraction (reducing 3 lines to 1 line) with zero ghost text', async () => {
-    const doc = await PDFDocument.create();
-    doc.addPage([612, 792]);
     const lib = await pdfLib();
-
-    // 3 lines originally
-    const spans = [
-      buildExistingTextSpan(
-        { revisionId: 'rev-contract', pageId: 'page-1', pageIndex: 0 },
-        {
-          sourceIndex: 0,
-          text: 'First line to disappear.',
-          transform: [12, 0, 0, 12, 72, 700],
-          width: 140,
-          height: 12,
-          fontName: 'Helvetica',
-          direction: 'ltr',
-          hasEol: false,
-        },
-      ),
-      buildExistingTextSpan(
-        { revisionId: 'rev-contract', pageId: 'page-1', pageIndex: 0 },
-        {
-          sourceIndex: 1,
-          text: 'Second line to disappear.',
-          transform: [12, 0, 0, 12, 72, 686],
-          width: 150,
-          height: 12,
-          fontName: 'Helvetica',
-          direction: 'ltr',
-          hasEol: false,
-        },
-      ),
-      buildExistingTextSpan(
-        { revisionId: 'rev-contract', pageId: 'page-1', pageIndex: 0 },
-        {
-          sourceIndex: 2,
-          text: 'Third line to disappear.',
-          transform: [12, 0, 0, 12, 72, 672],
-          width: 145,
-          height: 12,
-          fontName: 'Helvetica',
-          direction: 'ltr',
-          hasEol: false,
-        },
-      ),
-    ];
+    const original = ['First line to disappear.', 'Second line to disappear.', 'Third line to disappear.'];
+    const { doc, spans } = await sourceParagraphFixture(original, 'rev-contract');
 
     const paragraph = findParagraphForSpan(spans[0], spans);
     expect(paragraph.lines).toHaveLength(3);
@@ -210,34 +169,54 @@ describe('OnBoard IR Phase F Adversarial Falsifiers: Multi-Line Paragraph Reflow
     expect(mutationResult.mutationStrategy).toBe('reconstructed-block');
 
     const bytes = await doc.save();
-    const readResult = await readExistingTextPageContentStreams(bytes, 0);
+    const after = await extractSourceSpans(bytes, 'rev-contract-after');
+    expect(after.map(span => span.text).sort()).toEqual(['Contracted.', 'Unrelated footer']);
+    expect(after.find(span => span.text === 'Contracted.')?.originPt).toEqual({ x: 72, y: 700 });
+    expect(after.find(span => span.text === 'Unrelated footer')?.originPt).toEqual({ x: 72, y: 90 });
+    const streams = await readExistingTextPageContentStreams(bytes, 0);
+    const decoded = streams.streams.map(s => new TextDecoder().decode(s.decodedBytes)).join('\n');
+    expect(decoded).not.toContain('1 1 1 rg');
+  });
 
-    // The streams must contain the whiteout rectangle covering original height
-    const decoder = new TextDecoder();
-    const allText = readResult.streams.map((s) => decoder.decode(s.decodedBytes)).join('\n');
-    expect(allText).toContain('1 1 1 rg'); // white fill
-    expect(allText).toContain('f'); // fill path
-    expect(allText).toContain('436F6E747261637465642E'); // hex encoded 'Contracted.' Tj
+  it('keeps the original colored fill when reflowing a paragraph without a style override', async () => {
+    const revision = 'colored-source';
+    const { doc, spans: [span] } = await sourceParagraphFixture(['Original colored text.'], revision, [0.2, 0.37, 0.72]);
+    const paragraph = findParagraphForSpan(span, [span]);
+    const lib = await pdfLib();
+    await applyExistingTextParagraphReplacementToDocument(doc, lib, {
+      currentRevisionId: revision,
+      paragraph,
+      intent: { schemaVersion: 1, paragraphId: paragraph.paragraphId, pageIndex: 0,
+        originalText: paragraph.fullText, replacementText: 'Colored replacement' },
+    });
+    const bytes = await doc.save();
+    const streams = await readExistingTextPageContentStreams(bytes, 0);
+    const appended = new TextDecoder().decode(streams.streams.at(-1)!.decodedBytes);
+    expect(appended).toContain('0.2 0.37 0.72 rg');
+    const after = await extractSourceSpans(bytes, 'new-color');
+    expect(after.filter(item => item.text !== 'Unrelated footer').map(item => item.text).join(' ')).toBe('Colored replacement');
+    expect(after.find(item => item.text === 'Unrelated footer')?.originPt).toEqual({ x: 72, y: 90 });
+  });
+
+  it('does not remove fabricated source text from a blank page', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([612, 792]);
+    const revision = 'blank';
+    const lib = await pdfLib();
+    const { spans: [span] } = await sourceParagraphFixture(['This source is absent.'], revision);
+    const paragraph = findParagraphForSpan(span, [span]);
+    await expect(applyExistingTextParagraphReplacementToDocument(doc, lib, {
+      currentRevisionId: revision,
+      paragraph,
+      intent: { schemaVersion: 1, paragraphId: paragraph.paragraphId, pageIndex: 0,
+        originalText: paragraph.fullText, replacementText: 'No write expected.' },
+    })).rejects.toMatchObject({ code: 'PROVENANCE_DRIFT' });
+    expect(await extractSourceSpans(await doc.save(), revision)).toEqual([]);
   });
 
   it('Falsifier 4: Multi-line paragraph edit with font style override', async () => {
-    const doc = await PDFDocument.create();
-    doc.addPage([612, 792]);
     const lib = await pdfLib();
-
-    const span = buildExistingTextSpan(
-      { revisionId: 'rev-style', pageId: 'page-1', pageIndex: 0 },
-      {
-        sourceIndex: 0,
-        text: 'Standard normal paragraph.',
-        transform: [12, 0, 0, 12, 72, 700],
-        width: 160,
-        height: 12,
-        fontName: 'Helvetica',
-        direction: 'ltr',
-        hasEol: false,
-      },
-    );
+    const { doc, spans: [span] } = await sourceParagraphFixture(['Standard normal paragraph.'], 'rev-style');
 
     const paragraph = findParagraphForSpan(span, [span]);
 
@@ -267,7 +246,13 @@ describe('OnBoard IR Phase F Adversarial Falsifiers: Multi-Line Paragraph Reflow
     expect(result.reflowedLineCount).toBeGreaterThanOrEqual(1);
 
     const savedBytes = await doc.save();
-    expect(savedBytes.byteLength).toBeGreaterThan(0);
+    const after = await extractSourceSpans(savedBytes, 'rev-style-after');
+    const changed = after.filter(item => item.text !== 'Unrelated footer');
+    expect(changed.map(item => item.text).join(' ')).toBe('Bold Italic Red Multi-line Paragraph Edit');
+    expect(changed.every(item => item.fontSizePt === 14)).toBe(true);
+    const streams = await readExistingTextPageContentStreams(savedBytes, 0);
+    expect(streams.streams.map(s => new TextDecoder().decode(s.decodedBytes)).join('\n'))
+      .toMatch(/0\.862[\d]* 0\.149[\d]* 0\.149[\d]* rg/);
   });
 
   it('Falsifier 5: Strict bounding and non-interference with adjacent paragraphs', async () => {

@@ -1,0 +1,32 @@
+{
+  "head": "90a06c41d5fd9208c89d00647fb38f0d405d8966",
+  "workflowRun": 47324809577,
+  "unitTests": {
+    "passed": 93,
+    "total": 93
+  },
+  "chromium": {
+    "passed": 3,
+    "total": 3
+  },
+  "fixture": "CT-B09 source-derived geometry mask and quantized original grayscale margins for OCR; not full-colour original.",
+  "automaticCalibration": {
+    "xTicks": 6,
+    "yTicks": 5,
+    "xMultiplier": 1000,
+    "yMultiplier": 1000,
+    "expectedCenter": {
+      "x": 50000,
+      "y": 5000
+    },
+    "actualCenter": {
+      "x": 49748.8274204844,
+      "y": 4988.646669757716
+    },
+    "errors": {
+      "xFtLb": 251.1725795156,
+      "yPsi": 11.353330242284
+    }
+  },
+  "limits": "Image-derived reference, not manufacturer qualification. Marker recognition unresolved."
+}

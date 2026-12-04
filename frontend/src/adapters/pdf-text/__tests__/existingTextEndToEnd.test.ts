@@ -1,3 +1,7 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
+import { extractSourceSpans } from './existingTextSourceFixture';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   PDFDocument,
@@ -496,26 +500,20 @@ describe('Existing Text End-to-End Test Suite', () => {
       },
     );
 
-    // Evaluate with replacement text containing unmapped characters 'é' and 'ü'
+    // A replacement outside both this source subset and the substitute font falls through.
     const capability = await evaluateExistingTextUiCapability({
       pdfBytes: bytes,
       currentRevisionId: documentKey,
       span,
-      replacementText: 'Héllü',
+      replacementText: 'H漢ll字',
     });
 
     expect(capability.status).toBe('unavailable');
-    if ('reasons' in capability) {
-      expect(capability.reasons[0]).toContain('The font subset does not contain characters: é, ü');
-    }
-    expect(capability.nativeFit?.status).toBe('unmeasurable');
-    if (capability.nativeFit?.status === 'unmeasurable') {
-      expect(capability.nativeFit.reason).toBe('MISSING_SUBSET_GLYPHS');
-      expect(capability.nativeFit.missingCharacters).toEqual(['é', 'ü']);
-    }
+    if (capability.status !== 'unavailable') throw new Error('Expected an unsupported native encoding');
+    expect(capability.reasons.join(' ')).toMatch(/漢|glyph|encod/i);
   });
 
-  it('Test 4: Visual clearance fallback reconstruction lifecycle', async () => {
+  it('Test 4: longer native edit preserves background and source position', async () => {
     const { bytes: initialBytes, span } = await createClearanceProvedPdf();
     const documentKey = 'clearance-doc';
 
@@ -549,15 +547,15 @@ describe('Existing Text End-to-End Test Suite', () => {
       replacementText: 'Hello World and Universe Extended Title',
     });
 
-    expect(capability.status).toBe('fallback-proved');
-    if (capability.status !== 'fallback-proved') throw new Error('Expected fallback-proved status');
+    expect(capability.status).toBe('native');
+    if (capability.status !== 'native') throw new Error('Expected source-backed edit');
 
-    // Dispatch RECONSTRUCT_EXISTING_TEXT command
+    // Dispatch REPLACE_EXISTING_TEXT command
     const executeResult = await commandBus.execute({
       workingBytes: initialBytes,
       command: materializePdfCommand(
         {
-          type: 'RECONSTRUCT_EXISTING_TEXT',
+          type: 'REPLACE_EXISTING_TEXT',
           payload: {
             schemaVersion: 1,
             span,
@@ -579,71 +577,20 @@ describe('Existing Text End-to-End Test Suite', () => {
       .map((s) => new TextDecoder('latin1').decode(s.decodedBytes))
       .join('\n');
 
-    // Verify whiteout rect/fill operator and new hex text overlay across page content streams
-    expect(allStreamsText).toContain('1 1 1 rg'); // whiteout color
-    expect(allStreamsText).toContain('f'); // fill whiteout
-    expect(allStreamsText).toContain(
-      '<48656C6C6F20576F726C6420616E6420556E69766572736520457874656E646564205469746C65> Tj',
-    );
+    expect(allStreamsText).toContain('1 1 1 rg 0 0 612 792 re f');
+    expect(allStreamsText.match(/1 1 1 rg/g)).toHaveLength(1);
+    const after = await extractSourceSpans(modifiedBytes!, 'after');
+    expect(after.map(item => item.text)).toEqual(['Hello World and Universe Extended Title']);
+    expect(after[0].originPt).toEqual(span.originPt);
   });
 
-  it('Test 5: Subset font with missing glyphs fallback reconstruction lifecycle with undo/redo', async () => {
+  it('Test 5: Subset font with missing glyphs automatic recovery lifecycle with undo/redo', async () => {
     const doc = await PDFDocument.create();
+    doc.registerFontkit(await loadArchivalFontkit());
+    const fontData = await readFile(resolve('src/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-Regular.ttf'));
+    const font = await doc.embedFont(Uint8Array.from(fontData), { subset: true });
     const page = doc.addPage([612, 792]);
-
-    const limitedCmap = [
-      '/CIDInit /ProcSet findresource begin',
-      '12 dict begin',
-      'begincmap',
-      '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def',
-      '/CMapName /Subset-ToUnicode def',
-      '/CMapType 2 def',
-      '1 begincodespacerange',
-      '<0000> <FFFF>',
-      'endcodespacerange',
-      '4 beginbfchar',
-      '<0048> <0048>', // 'H'
-      '<0065> <0065>', // 'e'
-      '<006C> <006C>', // 'l'
-      '<006F> <006F>', // 'o'
-      'endbfchar',
-      'endcmap',
-      'CMapName currentdict /CMap defineresource pop',
-      'end',
-      'end',
-    ].join('\n');
-
-    const toUnicodeStream = doc.context.stream(limitedCmap);
-    const toUnicodeRef = doc.context.register(toUnicodeStream);
-
-    const cidFontDict = doc.context.obj({
-      Type: 'Font',
-      Subtype: 'CIDFontType2',
-      BaseFont: 'ABCDEF+SubsetFont',
-      CIDSystemInfo: { Registry: 'Adobe', Ordering: 'Identity', Supplement: 0 },
-      DW: 1000,
-    });
-    const cidFontRef = doc.context.register(cidFontDict);
-
-    const type0FontDict = doc.context.obj({
-      Type: 'Font',
-      Subtype: 'Type0',
-      BaseFont: 'ABCDEF+SubsetFont',
-      Encoding: 'Identity-H',
-      DescendantFonts: [cidFontRef],
-      ToUnicode: toUnicodeRef,
-    });
-    const type0FontRef = doc.context.register(type0FontDict);
-
-    page.node.set(PDFName.of('Resources'), doc.context.obj({
-      Font: doc.context.obj({ F1: type0FontRef }),
-    }));
-
-    // Solid background with clearance
-    const content = '1 1 1 rg 0 0 612 792 re f 0 0 0 rg BT /F1 12 Tf 1 0 0 1 72 700 Tm <00480065006C006C006F> Tj ET';
-    const stream = doc.context.stream(content);
-    page.node.set(PDFName.of('Contents'), doc.context.register(stream));
-
+    page.drawText('Hello', { x: 72, y: 700, size: 12, font });
     const initialBytes = await doc.save();
     const documentKey = 'subset-fallback-lifecycle-doc';
 
@@ -668,19 +615,10 @@ describe('Existing Text End-to-End Test Suite', () => {
       ],
     });
 
-    const span = buildExistingTextSpan(
-      { revisionId: documentKey, pageId: 'page-1', pageIndex: 0 },
-      {
-        sourceIndex: 0,
-        text: 'Hello',
-        transform: [12, 0, 0, 12, 72, 700],
-        width: 30,
-        height: 12,
-        fontName: 'g_d0_f1',
-        direction: 'ltr',
-        hasEol: false,
-      },
-    );
+    const [span] = await extractSourceSpans(initialBytes, documentKey);
+    const originalContent = await readExistingTextPageContentStreams(initialBytes, 0);
+    const raw = originalContent.streams.map(item => new TextDecoder().decode(item.decodedBytes)).join('');
+    const sourceOperand = raw.match(/<[A-Fa-f0-9]+> Tj/)![0];
 
     // Evaluate with replacement text containing missing characters 'W', 'r', 'd'
     const capability = await evaluateExistingTextUiCapability({
@@ -690,18 +628,17 @@ describe('Existing Text End-to-End Test Suite', () => {
       replacementText: 'Hello World',
     });
 
-    expect(capability.status).toBe('fallback-proved');
-    if (capability.status !== 'fallback-proved') throw new Error('Expected fallback-proved');
+    expect(capability.status).toBe('native');
+    if (capability.status !== 'native') throw new Error('Expected native glyph recovery');
 
-    expect(capability.fallbackReason).toBe('SUBSET_GLYPH_SUBSTITUTION');
-    expect(capability.substituteFontName).toBe('Helvetica');
+    expect(capability.intent.nativeFontEdit).toBe(true);
 
-    // Execute RECONSTRUCT_EXISTING_TEXT command
+    // Execute REPLACE_EXISTING_TEXT command
     const executeResult = await commandBus.execute({
       workingBytes: initialBytes,
       command: materializePdfCommand(
         {
-          type: 'RECONSTRUCT_EXISTING_TEXT',
+          type: 'REPLACE_EXISTING_TEXT',
           payload: {
             schemaVersion: 1,
             span,
@@ -718,6 +655,11 @@ describe('Existing Text End-to-End Test Suite', () => {
 
     const reconstructedBytes = useSessionStore.getState().workingBytes;
     expect(reconstructedBytes).toBeDefined();
+    const edited = await extractSourceSpans(reconstructedBytes!, 'after');
+    expect(edited.map(item => item.text).join('').replace(/\s/g, '')).toBe('HelloWorld');
+    const updatedContent = await readExistingTextPageContentStreams(reconstructedBytes!, 0);
+    expect(updatedContent.streams.map(item => new TextDecoder().decode(item.decodedBytes)).join(''))
+      .toContain(sourceOperand);
 
     // Verify undo restores initial bytes
     const undoSuccess = await applyUndo();
@@ -829,7 +771,7 @@ describe('Existing Text End-to-End Test Suite', () => {
     expect(fullContent).toContain('16 Tf');
   });
 
-  it('Test 7: Paragraph multi-line replacement lifecycle (cluster -> reflow -> whiteout & emit BT ... TL ... T* ... ET -> parse & verify text)', async () => {
+  it('Test 7: Paragraph reflow replaces the original searchable text without painting over it', async () => {
     const doc = await PDFDocument.create();
     const page = doc.addPage([612, 792]);
     const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -925,12 +867,10 @@ describe('Existing Text End-to-End Test Suite', () => {
       .map((s) => decoder.decode(s.decodedBytes))
       .join('\n');
 
-    // Must have whiteout fill (1 1 1 rg)
-    expect(fullContent).toContain('1 1 1 rg');
-    // Must have text matrix / BT block
-    expect(fullContent).toContain('BT');
-    expect(fullContent).toContain('ET');
-    // Must have TL (leading)
-    expect(fullContent).toContain('TL');
+    expect(fullContent).not.toContain('1 1 1 rg');
+    const after = await extractSourceSpans(modifiedBytes!, 'after-reflow');
+    expect(after.map(item => item.text).join(' ')).toBe('Reflowed Multi-line Paragraph Content Across Multiple Lines in Document');
+    expect(after[0].originPt).toEqual(paragraph.lines[0].span.originPt);
+    expect(after.length).toBeGreaterThan(1);
   });
 });

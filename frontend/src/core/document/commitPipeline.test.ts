@@ -7,6 +7,7 @@ import { readNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotatio
 import {
   composeCommittedPdf,
   composeEditablePdf,
+  makeCommittedDocumentKey,
 } from './commitPipeline';
 
 async function createPdf(): Promise<Uint8Array> {
@@ -35,6 +36,35 @@ const comment: PdfAnnotation = {
 };
 
 describe('commit pipeline save semantics', () => {
+
+  it.each(['', '\n', '\r\n'])('keeps exact PDF bytes when Save has no native edits (EOL %j)', async (eol) => {
+    const created = await createPdf();
+    const tail = Buffer.from(created).toString('latin1').replace(/(?:\r\n|\n|\r)+$/, '');
+    const baseBytes = Uint8Array.from(Buffer.from(tail + eol, 'latin1'));
+    const result = await composeEditablePdf({
+      baseBytes, annotations: [], writerElements: [], replaceManagedAnnotations: true,
+    });
+    expect(result.pageCount).toBe(1);
+    expect(result.bytes).toEqual(baseBytes);
+    expect(result.documentKey).toBe(await makeCommittedDocumentKey(baseBytes));
+  });
+
+  it('does not reserialize a verified unchanged native annotation during Save', async () => {
+    const baseBytes = await createPdf();
+    const added = await composeEditablePdf({ baseBytes, annotations: [comment], writerElements: [] });
+    expect(added.bytes).not.toEqual(baseBytes);
+    const { annotations } = await readNativePdfAnnotations(added.bytes);
+    expect(annotations).toHaveLength(1);
+    const result = await composeEditablePdf({
+      baseBytes: added.bytes, annotations, writerElements: [], replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: {
+        sourceRevision: added.documentKey, sourcePageIds: ['page-1'], tombstones: [],
+      },
+    });
+    expect(result.bytes).toEqual(added.bytes);
+    expect(result.documentKey).toBe(added.documentKey);
+    expect(result.committedAnnotationCount).toBe(1);
+  });
   it('composeEditablePdf preserves annotations as native PDF objects', async () => {
     const baseBytes = await createPdf();
 
