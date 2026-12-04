@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFDocument, PDFArray, PDFRawStream, PDFName, decodePDFRawStream } from 'pdf-lib';
 import { spawnSync } from 'node:child_process';
@@ -249,4 +250,40 @@ test('Pan does not steal pointer focus or Enter from the native text editor', as
   const output = testInfo.outputPath('pan-native-edit.pdf');
   await savePdf(page, output);
   await verifySavedPdf(fixture.id, output, testInfo);
+});
+
+test('unsafe native Move offers an editable copy and does not remove the original', async ({ page }) => {
+  const fixture = manifest.cases[0];
+  const input = path.join(fixtureRoot, fixture.input.file);
+  await selectRow(page, input, target.sourceText);
+  const surface = page.locator(`[data-page="${target.pageIndex + 1}"]`);
+  const frame = surface.getByTestId('frame-drag-body');
+  await expect(frame).toBeVisible();
+  await expect(frame.locator('.animate-spin')).toHaveCount(0);
+  const box = (await frame.boundingBox())!;
+  const display = (await surface.boundingBox())!;
+  const move = -42;
+  const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + move * display.width / 612, start.y, { steps: 9 });
+  await page.mouse.up();
+  await expect(page.getByText(/cross its PDF clip boundary/)).toBeVisible();
+  await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
+  await frame.getByRole('button', { name: 'Keep editable copy', exact: true }).click();
+  await expect(page.getByText('Editable copy placed', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Original PDF text remains visible and searchable/)).toBeVisible();
+  await expect(page.getByTitle('Undo', { exact: true })).toBeEnabled();
+  await page.getByRole('alert').filter({ hasText: 'Move text frame failed' })
+    .getByRole('button', { name: 'Close', exact: true }).click();
+
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  const [saved] = await Promise.all([
+    page.waitForEvent('download'), page.getByRole('button', { name: 'Save Project', exact: true }).click(),
+  ]);
+  const project = await JSZip.loadAsync(await readFile((await saved.path())!));
+  const pdf = await project.file('original.pdf')!.async('uint8array');
+  expect(createHash('sha256').update(pdf).digest('hex')).toBe(fixture.input.sha256);
+  const elements = JSON.parse(await project.file('writer-elements.json')!.async('string'));
+  expect(elements).toEqual([expect.objectContaining({ type: 'textCallout', pageIndex: target.pageIndex, plainText: target.sourceText })]);
 });

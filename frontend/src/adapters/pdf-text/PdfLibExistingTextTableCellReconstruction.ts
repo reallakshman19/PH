@@ -5,6 +5,7 @@ import type {
   ExistingTextTableCellMutationInput,
   ExistingTextTableCellMutationResult,
 } from '@/core/existing-text/tableCellTypes';
+import { sourceTextLayoutBasis, textBaselineInterval } from '@/core/existing-text/frameGeometry';
 import { computeTableCellFit } from '@/core/existing-text/tableCellFitEngine';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {
@@ -36,8 +37,8 @@ export async function applyExistingTextTableCellReplacementToDocument(
       span.originPt.y < cell.bounds.y - 0.5 || span.originPt.y > cell.bounds.y + cell.bounds.height + 0.5) {
     throw new Error('The selected text does not belong to this table cell.');
   }
-  if (span.direction === 'ttb' || Math.abs(span.rotationDegrees) > 0.5 || span.skewCosine > 0.01) {
-    throw new Error('Use the source text editor to preserve this cell’s text transform.');
+  if (span.direction === 'ttb' || cell.spanIds.length !== 1) {
+    throw new Error('This cell contains more than one source or uses vertical writing. Edit individual text spans so neighboring text remains untouched.');
   }
   const requestedScalePercent = input.horizontalScalingPercent ?? input.styleOverride?.horizontalScalePercent;
   if (requestedScalePercent !== undefined &&
@@ -48,7 +49,10 @@ export async function applyExistingTextTableCellReplacementToDocument(
   const page = document.getPage(input.span.pageIndex);
   const source = resolveIndependentTextRow(readExistingTextPageContentStreamsFromDocument(document,input.span.pageIndex,lib,input.signal), input.span);
   if ('reason' in source) throw new Error(source.reason);
-  const fontResourceName = source.fragments[0].show.provenance.fontResourceName;
+  const show = source.fragments[0].show;
+  const fontResourceName = show.provenance.fontResourceName;
+  const basis = sourceTextLayoutBasis(show.renderMatrix);
+  if (!basis) throw new Error('This cell does not have a usable source baseline.');
 
   let baseFont: string;
   try {
@@ -84,11 +88,25 @@ export async function applyExistingTextTableCellReplacementToDocument(
 
   const embeddedFont = await embedExistingTextLayoutFont(document, lib, baseFont, input.replacementText, style?.fontFamily);
 
-  const measureWidthFn = (txt: string, size: number) => embeddedFont.widthOfTextAtSize(txt, size);
-  const baseFontSize = style?.fontSizePt ?? input.span.fontSizePt;
+  const measureWidthFn = (txt: string, size: number) => embeddedFont.widthOfTextAtSize(txt, size) * basis.widthScale;
+  const baseFontSize = style?.fontSizePt ?? basis.sourceFontSizePt;
+  const horizontal = Math.abs(basis.baseline.y) < 1e-8 && basis.baseline.x > 0;
+  const intervals = [0, -0.25 * baseFontSize, 0.8 * baseFontSize].map(height =>
+    textBaselineInterval({
+      x: basis.origin.x + basis.up.x * height,
+      y: basis.origin.y + basis.up.y * height,
+    }, basis.baseline, cell.bounds));
+  let fitCell = cell;
+  if (!horizontal) {
+    if (intervals.some(interval => !interval)) throw new Error('The rotated cell has no visible room along its text baseline.');
+    const start = Math.max(...intervals.map(interval => interval!.start));
+    const end = Math.min(...intervals.map(interval => interval!.end));
+    if (end - start < 10) throw new Error('The rotated cell has no visible room along its text baseline.');
+    fitCell = { ...cell, bounds: { ...cell.bounds, x: start, width: end - start } };
+  }
 
   const fit = computeTableCellFit(
-    input.cell,
+    fitCell,
     input.replacementText,
     measureWidthFn,
     baseFontSize,
@@ -99,15 +117,18 @@ export async function applyExistingTextTableCellReplacementToDocument(
     },
   );
 
+  const offset = horizontal ? fit.baselineXPts - basis.origin.x : fit.baselineXPts;
+  const x = basis.origin.x + offset * basis.baseline.x;
+  const y = basis.origin.y + offset * basis.baseline.y;
   const n = (v: number) => lib.PDFNumber.of(v).toString();
   const color = style?.colorHex ? colorFromHex(style.colorHex, lib) : null;
   const paint = color ? `${n(color.red)} ${n(color.green)} ${n(color.blue)} rg`
-    : formatSourceTextFill(source.fragments[0].show.placement.fillPaint, lib);
+    : formatSourceTextFill(show.placement.fillPaint, lib);
   replaceExistingTextRowsWithLayout(document, lib, { spans: [input.span], pageIndex: input.span.pageIndex,
     currentRevisionId: input.span.revisionId, signal: input.signal, fontRef: embeddedFont.ref,
     draw: alias => ['q', paint, 'BT', '0 Tc 0 Tw 0 Ts 0 Tr',
       `${n(fit.horizontalScalingPercent)} Tz`, `${alias} ${n(fit.effectiveFontSizePt)} Tf`,
-      `1 0 0 1 ${n(fit.baselineXPts)} ${n(input.span.originPt.y)} Tm`, `${embeddedFont.encodeText(input.replacementText)} Tj`, 'ET', 'Q'].join('\n') });
+      `${basis.matrix.map(n).join(' ')} ${n(x)} ${n(y)} Tm`, `${embeddedFont.encodeText(input.replacementText)} Tj`, 'ET', 'Q'].join('\n') });
 
   return {
     pageIndex: input.span.pageIndex,

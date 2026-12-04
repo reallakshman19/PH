@@ -12,12 +12,19 @@ export type ExistingTextCommitOutcome = {
   message: string;
 };
 
+export interface ExistingTextCorrectionPlacement {
+  point?: { x: number; y: number };
+  widthPt?: number;
+}
+
 /** Place a correction adjacent to the source rather than masking unknown paint. */
 export function correctionRect(span: ExistingTextSpan, text: string,
-  page: { width: number; height: number; x?: number; y?: number }, fontSize = span.fontSizePt) {
+  page: { width: number; height: number; x?: number; y?: number }, fontSize = span.fontSizePt, placement?: ExistingTextCorrectionPlacement) {
   const size = Math.max(6, Number.isFinite(fontSize) ? fontSize : 12);
   const x0 = page.x ?? 0, y0 = page.y ?? 0;
-  const width = Math.min(page.width, Math.max(80, span.advanceWidthPt, Math.min(340, text.length * size * 0.62 + 12)));
+  const preferredWidth = placement?.widthPt && Number.isFinite(placement.widthPt)
+    ? Math.max(36, placement.widthPt) : Math.max(80, span.advanceWidthPt, Math.min(340, text.length * size * 0.62 + 12));
+  const width = Math.min(page.width, preferredWidth);
   const lineCount = text.split(/\r\n?|\n/u).reduce((sum, line) =>
     sum + Math.max(1, Math.ceil(line.length * size * 0.55 / Math.max(1, width - 12))), 0);
   const preferredHeight = Math.max(28, lineCount * size * 1.35 + 12);
@@ -36,7 +43,7 @@ export function correctionRect(span: ExistingTextSpan, text: string,
  * remains intact and the correction remains separately editable. */
 export async function saveExistingTextCorrection(
   owner: DocumentMutationOwner, span: ExistingTextSpan, replacementText: string,
-  style?: ExistingTextSpanStyleOverride, reason?: string, signal?: AbortSignal,
+  style?: ExistingTextSpanStyleOverride, reason?: string, signal?: AbortSignal, placement?: ExistingTextCorrectionPlacement,
 ): Promise<ExistingTextCommitOutcome> {
   throwIfAborted(signal, 'retain PDF text correction');
   assertDocumentMutationOwner(owner);
@@ -66,7 +73,7 @@ export async function saveExistingTextCorrection(
   }
   throwIfAborted(signal, 'retain PDF text correction');
   assertDocumentMutationOwner(owner);
-  const { mayClip, ...rect } = correctionRect(span, replacementText, bounds, style?.fontSizePt);
+  const { mayClip, ...rect } = correctionRect(span, replacementText, bounds, style?.fontSizePt, placement);
   const result = await useWriterV2Store.getState().dispatchWriterCommandDurableLatest(state => {
     throwIfAborted(signal, 'retain PDF text correction');
     assertDocumentMutationOwner(owner);
@@ -87,6 +94,8 @@ export async function saveExistingTextCorrection(
   if (!result.changed) throw new Error(result.reason || 'Could not retain the editable correction.');
   return { strategy: 'editable-correction',
     message: 'Saved as an editable Writer correction. Original PDF text remains visible and searchable.' +
+      (placement?.point && (rect.x !== placement.point.x || rect.y !== placement.point.y)
+        ? ' The copy was kept inside the visible page.' : '') +
       (mayClip ? ' The full draft is editable; it may not all fit inside this page.' : '') +
       (reason ? ' ' + reason : '') };
 }

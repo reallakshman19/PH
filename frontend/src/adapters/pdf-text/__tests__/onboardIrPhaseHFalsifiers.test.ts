@@ -213,4 +213,39 @@ describe('OnBoard IR Phase H Adversarial Falsifiers: Table Cell Detection, Auto-
       before.find(item => item.text === 'Next cell')?.originPt,
     );
   });
+
+  it('keeps a rotated cell on its original baseline, with borders and adjacent text intact', async () => {
+    const source = await PDFDocument.create();
+    const page = source.addPage([350, 350]);
+    const font = await source.embedFont(StandardFonts.Helvetica);
+    const lib = await pdfLib();
+    page.drawRectangle({ x: 70, y: 65, width: 180, height: 100, borderColor: rgb(0, 0, 0), borderWidth: 1 });
+    page.drawLine({ start: { x: 150, y: 65 }, end: { x: 150, y: 165 } });
+    page.pushOperators(lib.pushGraphicsState(), lib.concatTransformationMatrix(0.8, 0.6, -0.6, 0.8, 98, 91));
+    page.drawText('Old', { x: 0, y: 0, size: 10, font });
+    page.pushOperators(lib.popGraphicsState());
+    page.drawText('Second cell', { x: 164, y: 100, size: 10, font });
+    const bytes = await source.save();
+    const doc = await PDFDocument.load(bytes);
+    const before = await extractSourceSpans(bytes, 'rotated-cell-before');
+    const span = before.find(item => item.text === 'Old')!;
+    const cell: DetectedTableCell = { tableId: 'rotated', rowIndex: 0, columnIndex: 0,
+      bounds: { x: 70, y: 65, width: 80, height: 100 }, spanIds: [span.id], text: 'Old',
+      isHeader: false, suggestedAlignment: 'center' };
+    await applyExistingTextTableCellReplacementToDocument(doc, lib, { span, cell, replacementText: 'Revised' });
+    const saved = await doc.save();
+    const after = await extractSourceSpans(saved, 'rotated-cell-after');
+    expect(after.map(item => item.text).sort()).toEqual(['Revised', 'Second cell']);
+    const edited = after.find(item => item.text === 'Revised')!;
+    span.transform.slice(0, 4).forEach((value, index) => expect(edited.transform[index]).toBeCloseTo(value, 5));
+    expect((edited.originPt.y - span.originPt.y) / (edited.originPt.x - span.originPt.x)).toBeCloseTo(0.75);
+    expect(edited.originPt.x).toBeGreaterThan(70);
+    expect(edited.originPt.x).toBeLessThan(150);
+    expect(after.find(item => item.text === 'Second cell')?.transform)
+      .toEqual(before.find(item => item.text === 'Second cell')?.transform);
+    const content = await readExistingTextPageContentStreams(saved, 0);
+    const program = content.streams.map(stream => new TextDecoder().decode(stream.decodedBytes)).join('\n');
+    expect(program).toContain('150 65 m');
+    expect(program).toContain('150 165 l');
+  });
 });

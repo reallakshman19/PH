@@ -231,3 +231,41 @@ export function createFrameFromParagraph(
     fontName: paragraph.fontName,
   };
 }
+
+/** Use the source text axes, not a rotation angle alone (which loses shear
+ * and unequal scaling). Coordinates, measured widths, and leading are in
+ * page points, regardless of the PDF's original graphics matrix. */
+export function sourceTextLayoutBasis(transform: readonly number[]) {
+  if (transform.length !== 6 || !transform.every(Number.isFinite)) return undefined;
+  const [a, b, c, d, x, y] = transform;
+  const sx = Math.hypot(a, b), sy = Math.hypot(c, d);
+  if (!(sx > 0 && sy > 0 && a * d - b * c > 1e-8)) return undefined;
+  return {
+    matrix: [a / sy, b / sy, c / sy, d / sy] as const,
+    baseline: { x: a / sx, y: b / sx },
+    up: { x: c / sy, y: d / sy },
+    origin: { x, y },
+    widthScale: sx / sy,
+    sourceFontSizePt: sy,
+  };
+}
+
+/** Along-baseline interval inside an axis-aligned box. The chosen text
+ * orientation is retained even when the table grid is not rotated. */
+export function textBaselineInterval(origin: FramePoint2D, direction: FramePoint2D, box: FrameRect) {
+  let start = -Infinity, end = Infinity;
+  for (const [point, vector, low, high] of [
+    [origin.x, direction.x, box.x, box.x + box.width],
+    [origin.y, direction.y, box.y, box.y + box.height],
+  ]) {
+    if (![point, vector, low, high].every(Number.isFinite) || high <= low) return undefined;
+    if (Math.abs(vector) < 1e-8) {
+      if (point < low || point > high) return undefined;
+      continue;
+    }
+    const a = (low - point) / vector, b = (high - point) / vector;
+    start = Math.max(start, Math.min(a, b));
+    end = Math.min(end, Math.max(a, b));
+  }
+  return Number.isFinite(start) && Number.isFinite(end) && end > start ? { start, end } : undefined;
+}

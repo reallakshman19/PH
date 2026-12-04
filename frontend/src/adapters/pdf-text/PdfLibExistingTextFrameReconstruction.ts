@@ -1,7 +1,7 @@
 /**
  * PDF-lib Existing Text Frame Reconstruction Adapter.
- * Applies visual clearance whiteout at the original frame bounds and renders
- * repositioned or reflowed text lines at the target coordinates.
+ * Live selections use source-backed Move and Resize without painting over artwork.
+ * Legacy replay still accepts historical frame-only intents.
  */
 
 import type {
@@ -11,8 +11,9 @@ import type {
   ResizeTextFrameResult,
 } from '@/core/existing-text/frameManipulationTypes';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
-import { calculateFrameResizeReflow } from '@/core/existing-text/frameGeometry';
-import { standardFontForBaseFont } from './PdfLibExistingTextFont';
+import { calculateFrameResizeReflow, sourceTextLayoutBasis } from '@/core/existing-text/frameGeometry';
+import { extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { resolveBestMatchingStandard14Font, standardFontForBaseFont } from './PdfLibExistingTextFont';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { applyNativeExistingTextMoveToDocument, replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
 import { embedExistingTextLayoutFont, formatSourceTextFill } from './PdfLibExistingTextLayoutFont';
@@ -196,32 +197,58 @@ export async function applyResizeTextFrameToDocument(
   if (sources?.length) {
     if (input.intent.sourceRevisionId !== input.currentRevisionId || frame.revisionId !== input.currentRevisionId ||
         frame.pageId !== input.intent.pageId || frame.pageIndex !== input.pageIndex ||
+        !Number.isFinite(input.intent.newWidthPt) || input.intent.newWidthPt <= 0 ||
         sources.length !== frame.spanIds.length || new Set(frame.spanIds).size !== sources.length ||
         sources.some((span, index) => span.id !== frame.spanIds[index] ||
           span.pageId !== frame.pageId || span.pageIndex !== frame.pageIndex ||
-          span.revisionId !== frame.revisionId || span.direction === 'ttb' || Math.abs(span.rotationDegrees) > 0.5)) {
-      throw new Error('The selected frame no longer has a matching horizontal source.');
+          span.revisionId !== frame.revisionId || span.direction === 'ttb')) {
+      throw new Error('The selected frame no longer matches its source text.');
     }
-    const font = await embedExistingTextLayoutFont(document, lib, resolveStandardFontName(frame.fontName, frame.styleOverride?.bold, frame.styleOverride?.italic), frame.text, frame.styleOverride?.fontFamily);
-    const reflow = calculateFrameResizeReflow({ ...frame, fontSizePt }, input.intent.newWidthPt, { measureWidth: (text, size) => font.widthOfTextAtSize(text, size) });
-    const baseline = sources[0].originPt;
-    const source = resolveIndependentTextRow(
-      readExistingTextPageContentStreamsFromDocument(document, input.pageIndex, lib, input.signal),
-      sources[0],
-    );
+    const content = readExistingTextPageContentStreamsFromDocument(document, input.pageIndex, lib, input.signal);
+    const source = resolveIndependentTextRow(content, sources[0]);
     if ('reason' in source) throw new Error(source.reason);
+    const show = source.fragments[0].show;
+    const basis = sourceTextLayoutBasis(show.renderMatrix);
+    if (!basis || sources.some(span => {
+      const other = sourceTextLayoutBasis(span.transform);
+      return !other || other.matrix.some((value, index) => Math.abs(value - basis.matrix[index]) > 0.01);
+    })) throw new Error('The selected rows do not share one editable text direction and scale.');
+
+    const realFontSize = frame.styleOverride?.fontSizePt ?? basis.sourceFontSizePt;
+    const fontMetadata = extractPdfFontFromPage(page, show.provenance.fontResourceName, lib);
+    const face = resolveBestMatchingStandard14Font(fontMetadata, frame.fontName);
+    const font = await embedExistingTextLayoutFont(document, lib, resolveStandardFontName(face,
+      frame.styleOverride?.bold ?? face.includes('Bold'), frame.styleOverride?.italic ?? /Italic|Oblique/.test(face)),
+      frame.text, frame.styleOverride?.fontFamily);
+    const measure = (text: string, size: number) => font.widthOfTextAtSize(text, size) * basis.widthScale;
+    const reflow = calculateFrameResizeReflow({ ...frame, fontSizePt: realFontSize }, input.intent.newWidthPt, { measureWidth: measure });
     const n = (v: number) => lib.PDFNumber.of(v).toString();
     const color = frame.styleOverride?.colorHex ? parseHexColor(frame.styleOverride.colorHex, lib) : null;
     const paint = color ? `${n(color.red)} ${n(color.green)} ${n(color.blue)} rg`
-      : formatSourceTextFill(source.fragments[0].show.placement.fillPaint, lib);
-    const lines = reflow.lines.map((line, i) => {
-      const width = font.widthOfTextAtSize(line, fontSizePt);
-      const offset = frame.align === 'center' ? Math.max(0, (reflow.newWidthPt-width)/2) : frame.align === 'right' ? Math.max(0,reflow.newWidthPt-width) : 0;
-      return `1 0 0 1 ${n(baseline.x+offset)} ${n(baseline.y-i*leadingPt)} Tm\n${font.encodeText(line)} Tj`;
+      : formatSourceTextFill(show.placement.fillPaint, lib);
+    const baselines = reflow.lines.map((line, i) => {
+      const width = measure(line, realFontSize);
+      const offset = frame.align === 'center' ? Math.max(0, (reflow.newWidthPt - width) / 2)
+        : frame.align === 'right' ? Math.max(0, reflow.newWidthPt - width) : 0;
+      return { line, x: basis.origin.x + offset * basis.baseline.x - i * leadingPt * basis.up.x,
+        y: basis.origin.y + offset * basis.baseline.y - i * leadingPt * basis.up.y };
     });
+    const crop = page.getCropBox(), media = page.getMediaBox();
+    const visible = (x: number, y: number) => x >= Math.max(crop.x, media.x) && y >= Math.max(crop.y, media.y) &&
+      x <= Math.min(crop.x + crop.width, media.x + media.width) && y <= Math.min(crop.y + crop.height, media.y + media.height);
+    if (baselines.some(({ line, x, y }) => {
+      const width = measure(line, realFontSize);
+      return !visible(x, y) || !visible(x + basis.baseline.x * width, y + basis.baseline.y * width);
+    })) throw new Error('The resized text would extend outside the visible PDF page. Its original was kept.');
+    const lines = baselines.map(({ line, x, y }) =>
+      `${basis.matrix.map(n).join(' ')} ${n(x)} ${n(y)} Tm\n${font.encodeText(line)} Tj`);
     replaceExistingTextRowsWithLayout(document, lib, { spans: sources, currentRevisionId: input.currentRevisionId, pageIndex: input.pageIndex,
-      fontRef: font.ref, signal: input.signal, draw: alias => ['q', paint, 'BT', '0 Tc 0 Tw 100 Tz 0 Ts 0 Tr', `${alias} ${n(fontSizePt)} Tf`, ...lines, 'ET', 'Q'].join('\n') });
-    return { mutatedBytes: new Uint8Array(), newBounds: { x: orig.x, y: baseline.y - (reflow.lines.length-1)*leadingPt, width: reflow.newWidthPt, height: reflow.newHeightPt }, lines: reflow.lines };
+      fontRef: font.ref, signal: input.signal, draw: alias => ['q', paint, 'BT', '0 Tc 0 Tw 100 Tz 0 Ts 0 Tr', `${alias} ${n(realFontSize)} Tf`, ...lines, 'ET', 'Q'].join('\n') });
+    return { mutatedBytes: new Uint8Array(), newBounds: {
+      x: Math.min(orig.x, ...baselines.map(line => line.x)),
+      y: Math.min(orig.y, ...baselines.map(line => line.y)),
+      width: reflow.newWidthPt, height: reflow.newHeightPt,
+    }, lines: reflow.lines };
   }
 
   // Historical checkpoint adapter only (live commands require source spans).

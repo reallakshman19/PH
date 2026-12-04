@@ -187,6 +187,58 @@ describe('source-backed text frame resize', () => {
     expect(after.find(row => row.text === 'Neighbor row')?.originPt)
       .toEqual(before.find(row => row.text === 'Neighbor row')?.originPt);
   });
+
+  it.each([
+    ['rotated', [0.8, 0.6, -0.6, 0.8, 120, 250]],
+    ['unequal and sheared', [1.2, 0.3, 0.4, 0.8, 120, 250]],
+  ] as const)('reflows %s text along its actual axes and keeps neighboring text fixed', async (_label, matrix) => {
+    const doc = await lib.PDFDocument.create();
+    const page = doc.addPage([450, 450]);
+    const font = await doc.embedFont(lib.StandardFonts.Helvetica);
+    page.setCropBox(21, 29, 390, 380);
+    const sourceText = 'Select only this row';
+    page.pushOperators(lib.pushGraphicsState(), lib.concatTransformationMatrix(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]));
+    page.drawText(sourceText, { x: 0, y: 0, size: 12, font });
+    page.pushOperators(lib.popGraphicsState());
+    page.drawText('Neighbour stays', { x: 60, y: 180, size: 12, font });
+    const pdfBytes = await doc.save();
+    const before = await inspect(pdfBytes);
+    const span = before.find(item => item.text === sourceText)!;
+    const frame = createFrameFromSpans([span], 0, span.pageId, revision)!;
+    const { modifiedBytes, result } = await applyResizeTextFrameInBytes({
+      pdfBytes, currentRevisionId: revision, pageIndex: 0,
+      intent: { schemaVersion: 1, sourceRevisionId: revision, pageIndex: 0, pageId: span.pageId,
+        frame, newWidthPt: 52, handle: 'e' },
+    });
+    expect(result.lines.length).toBeGreaterThan(1);
+    const saved = await inspect(modifiedBytes);
+    const wrapped = saved.filter(item => item.text !== 'Neighbour stays');
+    expect(wrapped.map(item => item.text).join(' ')).toBe(sourceText);
+    for (const [lineIndex, line] of wrapped.entries()) {
+      span.transform.slice(0, 4).forEach((value, i) => expect(line.transform[i]).toBeCloseTo(value, 5));
+      const up = Math.hypot(span.transform[2], span.transform[3]);
+      expect(line.transform[4]).toBeCloseTo(span.transform[4] - lineIndex * frame.leadingPt * span.transform[2] / up, 5);
+      expect(line.transform[5]).toBeCloseTo(span.transform[5] - lineIndex * frame.leadingPt * span.transform[3] / up, 5);
+    }
+    expect(saved.find(item => item.text === 'Neighbour stays')?.transform)
+      .toEqual(before.find(item => item.text === 'Neighbour stays')?.transform);
+    expect((await lib.PDFDocument.load(modifiedBytes)).getPage(0).getCropBox()).toEqual({ x: 21, y: 29, width: 390, height: 380 });
+  });
+
+  it('does not commit a resize that would hide wrapped text below a cropped page', async () => {
+    const doc = await lib.PDFDocument.create();
+    const page = doc.addPage([350, 350]);
+    page.setCropBox(20, 85, 300, 230);
+    page.drawText('Multiple words along the visible lower edge', { x: 45, y: 92, size: 12 });
+    const pdfBytes = await doc.save();
+    const [span] = await inspect(pdfBytes);
+    const frame = createFrameFromSpans([span], 0, span.pageId, revision)!;
+    await expect(applyResizeTextFrameInBytes({ pdfBytes, currentRevisionId: revision, pageIndex: 0,
+      intent: { schemaVersion: 1, sourceRevisionId: revision, pageIndex: 0, pageId: span.pageId,
+        frame, newWidthPt: 50, handle: 'e' },
+    })).rejects.toThrow('outside the visible PDF page');
+    expect((await inspect(pdfBytes))[0].text).toBe(span.text);
+  });
 });
 
 describe('source-object rewrite for affine text', () => {
