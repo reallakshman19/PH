@@ -743,7 +743,7 @@ class PdfLibMutationSession implements PdfMutationSession {
     return applyResizeTextFrameToDocument(
       this.document,
       this.lib,
-      input,
+      { ...input, signal: this.signal },
     );
   }
 

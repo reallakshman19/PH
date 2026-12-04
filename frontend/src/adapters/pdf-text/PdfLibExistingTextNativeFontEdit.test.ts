@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import * as lib from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
+import { createFrameFromSpans } from '@/core/existing-text/frameGeometry';
+import { applyResizeTextFrameInBytes } from './PdfLibExistingTextFrameReconstruction';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
 import { validateReplaceExistingTextCommandPayload } from '@/core/existing-text/commandValidation';
 import type { ExistingTextSpanStyleOverride } from '@/core/existing-text/types';
@@ -124,5 +126,43 @@ describe('native PDF text edits on decorated pages', () => {
     page.drawLine({ start: { x: edge, y: 690 }, end: { x: edge, y: 721 } });
     const { result } = await check(await document.save(), 'Label', 'Label followed by a much longer phrase');
     expect(result).toMatchObject({ status: 'native', nativeFit: { layoutAdvisory: expect.any(String) } });
+  });
+});
+
+describe('source-backed text frame resize', () => {
+  it('reflows a real PDF selection without duplicating it or moving the neighboring text', async () => {
+    const document = await lib.PDFDocument.create();
+    const page = document.addPage([400, 400]);
+    const font = await document.embedFont(lib.StandardFonts.Helvetica);
+    const source = 'Select only this row';
+    page.drawRectangle({ x: 40, y: 270, width: 320, height: 90, color: lib.rgb(0.4, 0.5, 0.6) });
+    page.drawText(source, { x: 60, y: 330, font, size: 12 });
+    page.drawText('Neighbor row', { x: 190, y: 330, font, size: 12 });
+    const original = await document.save();
+    const sourceDocument = await lib.PDFDocument.load(original);
+    sourceDocument.getPage(0).node.addContentStream(sourceDocument.context.register(
+      sourceDocument.context.flateStream('% trailing comment without a newline'),
+    ));
+    const bytes = await sourceDocument.save();
+    const before = await inspect(bytes);
+    const span = before.find(row => row.text === source);
+    if (!span) throw new Error('Missing source fixture row');
+    const frame = createFrameFromSpans([span], 0, span.pageId, revision);
+    if (!frame) throw new Error('Could not build the selected text frame');
+
+    const { modifiedBytes, result } = await applyResizeTextFrameInBytes({
+      pdfBytes: bytes, currentRevisionId: revision, pageIndex: 0,
+      intent: {
+        schemaVersion: 1, sourceRevisionId: revision, pageIndex: 0, pageId: span.pageId,
+        frame, newWidthPt: 55, handle: 'e',
+      },
+    });
+
+    expect(result.lines.length).toBeGreaterThan(1);
+    expect(result.lines.join(' ')).toBe(source);
+    const after = await inspect(modifiedBytes);
+    expect(after.filter(row => row.text !== 'Neighbor row').map(row => row.text).join(' ')).toBe(source);
+    expect(after.find(row => row.text === 'Neighbor row')?.originPt)
+      .toEqual(before.find(row => row.text === 'Neighbor row')?.originPt);
   });
 });

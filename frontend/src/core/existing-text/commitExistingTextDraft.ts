@@ -29,8 +29,9 @@ export function correctionRect(span: ExistingTextSpan, text: string, page: {widt
  * remains intact and the correction remains separately editable. */
 export async function saveExistingTextCorrection(
   owner: DocumentMutationOwner, span: ExistingTextSpan, replacementText: string,
-  style?: ExistingTextSpanStyleOverride, reason?: string,
+  style?: ExistingTextSpanStyleOverride, reason?: string, signal?: AbortSignal,
 ): Promise<ExistingTextCommitOutcome> {
+  throwIfAborted(signal, 'retain PDF text correction');
   assertDocumentMutationOwner(owner);
   const page = owner.session.pageGraph?.pages[span.pageIndex];
   if (!page || page.pageId !== span.pageId || owner.session.documentKey !== span.revisionId ||
@@ -42,6 +43,7 @@ export async function saveExistingTextCorrection(
   ]);
   assertDocumentMutationOwner(owner);
   const result = await useWriterV2Store.getState().dispatchWriterCommandDurableLatest(state => {
+    throwIfAborted(signal, 'retain PDF text correction');
     assertDocumentMutationOwner(owner);
     const element = createTextCalloutElement({
       documentFingerprint: state.currentDocumentFingerprint ?? span.revisionId,
@@ -60,65 +62,100 @@ export async function saveExistingTextCorrection(
       (reason ? ' ' + reason : '') };
 }
 
+/** Only reuse an assessment of this exact draft, never a previous preview. */
+function matchesDraft(input: ExistingTextUiEvaluationInput, capability?: ExistingTextUiCapability | null): boolean {
+  const intent = capability?.intent;
+  if (!intent || intent.sourceRevisionId !== input.currentRevisionId ||
+      intent.pageId !== input.span.pageId || intent.spanId !== input.span.id ||
+      intent.sourceIndex !== input.span.sourceIndex || intent.expectedText !== input.span.text ||
+      intent.replacementText !== input.replacementText) return false;
+
+  const expectedStyle = input.styleOverride;
+  const checkedStyle = intent.styleOverride;
+  const styleKeys = ['fontSizePt', 'colorHex', 'bold', 'italic', 'fontFamily', 'align',
+    'horizontalScalePercent', 'letterSpacingPt'] as const;
+  if (styleKeys.some(key => expectedStyle?.[key] !== checkedStyle?.[key])) return false;
+
+  const expectedRegion = input.regionReflow;
+  const checkedRegion = intent.regionReflow;
+  if (!expectedRegion || !checkedRegion) return expectedRegion === checkedRegion;
+  const rows = expectedRegion.followingRows ?? [];
+  const checkedRows = checkedRegion.followingRows ?? [];
+  return expectedRegion.widthPt === checkedRegion.widthPt && expectedRegion.heightPt === checkedRegion.heightPt &&
+    rows.length === checkedRows.length && rows.every((row, index) => row === checkedRows[index]);
+}
+
+type TextCommand = Parameters<typeof commandBus.execute>[0]['command'];
+
 /** One Apply route, not a separate qualification step. */
 export async function commitExistingTextDraft(
   input: ExistingTextUiEvaluationInput, capability?: ExistingTextUiCapability | null,
   owner = captureDocumentMutationOwner(),
 ): Promise<ExistingTextCommitOutcome> {
-  throwIfAborted(input.signal, 'apply existing PDF text');
-  let assessment = capability;
+  const assertCurrent = () => {
+    throwIfAborted(input.signal, 'apply existing PDF text');
+    assertDocumentMutationOwner(owner);
+  };
+  assertCurrent();
+  if (owner.session.documentKey !== input.currentRevisionId || input.span.revisionId !== input.currentRevisionId) {
+    throw new Error('The document changed before Apply. The edit draft was retained.');
+  }
+
+  let assessment = matchesDraft(input, capability) ? capability : undefined;
   let reason: string | undefined;
   try { assessment ??= await checkExistingTextCapability(input); }
   catch (error) {
-    if (input.signal?.aborted || isOperationCancelledError(error)) throw error;
+    if (isOperationCancelledError(error)) throw error;
+    assertCurrent();
     reason = error instanceof Error ? error.message : String(error);
   }
-  throwIfAborted(input.signal, 'apply existing PDF text');
-  if (assessment && assessment.status !== 'unavailable' && assessment.status !== 'fallback-proved') {
-    const native = assessment.status === 'native' || assessment.status === 'reflow-proved';
+  assertCurrent();
+
+  async function tryNative(command: TextCommand): Promise<ExistingTextCommitOutcome | null> {
+    assertCurrent();
+    let result: Awaited<ReturnType<typeof commandBus.execute>>;
     try {
-      const result = await commandBus.execute({
-        workingBytes: input.pdfBytes,
-        command: materializePdfCommand({
-          type: native ? 'REPLACE_EXISTING_TEXT' : 'RECONSTRUCT_EXISTING_TEXT',
-          payload: { schemaVersion: 1, span: input.span, intent: assessment.intent, provenance: assessment.provenance },
-        }, 'toolbar', input.currentRevisionId),
-      });
-      if (result.success) return { strategy: native ? 'native' : 'reconstructed',
-        message: result.message + (native ? '' : ' Visual reconstruction may retain original searchable text.') };
-      if (result.error?.code === 'STALE_DOCUMENT' || result.error?.code === 'CANCELLED' ||
-          result.error?.code === 'NO_WORKING_DOCUMENT' || result.mutated) {
-        throw Object.assign(new Error(result.error?.message ?? result.message), { noRecovery: true });
-      }
-      reason = result.error?.message ?? result.message;
+      result = await commandBus.execute({ workingBytes: input.pdfBytes, command, signal: input.signal });
     } catch (error) {
-      if (input.signal?.aborted || isOperationCancelledError(error) ||
-          (typeof error === 'object' && error !== null && 'noRecovery' in error)) throw error;
-      assertDocumentMutationOwner(owner);
+      if (isOperationCancelledError(error)) throw error;
+      assertCurrent();
       reason = error instanceof Error ? error.message : String(error);
+      return null;
     }
-  } else if (assessment?.status === 'unavailable') { reason = assessment.reasons.join(' '); }
-  // For non-ASCII text or styling, use the same source-excising layout
-  // writer before any visual-only recovery. Keep rotated text on its original
-  // native path; this horizontal layout must not silently rotate it.
-  if (!input.regionReflow && Math.abs(input.span.rotationDegrees) <= 0.5 && input.span.direction !== 'ttb') {
-    assertDocumentMutationOwner(owner);
-    const paragraph = findParagraphForSpan(input.span, [input.span]);
-    const result = await commandBus.execute({
-      workingBytes: input.pdfBytes,
-      command: materializePdfCommand({ type: 'REPLACE_EXISTING_PARAGRAPH', payload: {
-        schemaVersion: 1, paragraph, intent: { schemaVersion: 1, paragraphId: paragraph.paragraphId,
-          pageIndex: paragraph.pageIndex, originalText: paragraph.fullText, replacementText: input.replacementText,
-          styleOverride: input.styleOverride,
-          reflowOptions: { columnWidthPt: Math.max(input.span.advanceWidthPt, input.replacementText.length * input.span.fontSizePt * 0.6) },
-        },
-      } }, 'toolbar', input.currentRevisionId),
-    });
     if (result.success) return { strategy: 'native', message: result.message };
     if (result.error?.code === 'STALE_DOCUMENT' || result.error?.code === 'CANCELLED' ||
-        result.error?.code === 'NO_WORKING_DOCUMENT' || result.mutated) throw new Error(result.error?.message ?? result.message);
+        result.error?.code === 'NO_WORKING_DOCUMENT' || result.mutated) {
+      throw new Error(result.error?.message ?? result.message);
+    }
+    assertCurrent();
     reason = result.error?.message ?? result.message;
+    return null;
   }
-  throwIfAborted(input.signal, 'retain PDF text correction');
-  return saveExistingTextCorrection(owner, input.span, input.replacementText, input.styleOverride, reason);
+
+  if (assessment?.status === 'native' || assessment?.status === 'reflow-proved') {
+    const outcome = await tryNative(materializePdfCommand({
+      type: 'REPLACE_EXISTING_TEXT',
+      payload: { schemaVersion: 1, span: input.span, intent: assessment.intent, provenance: assessment.provenance },
+    }, 'toolbar', input.currentRevisionId));
+    if (outcome) return outcome;
+  } else if (assessment?.status === 'unavailable') {
+    reason = assessment.reasons.join(' ');
+  }
+
+  // This source-layout writer is horizontal. Do not rotate an original
+  // selection by silently routing non-horizontal edits through it.
+  if (!input.regionReflow && Math.abs(input.span.rotationDegrees) <= 0.5 && input.span.direction !== 'ttb') {
+    const paragraph = findParagraphForSpan(input.span, [input.span]);
+    const outcome = await tryNative(materializePdfCommand({ type: 'REPLACE_EXISTING_PARAGRAPH', payload: {
+      schemaVersion: 1, paragraph, intent: { schemaVersion: 1, paragraphId: paragraph.paragraphId,
+        pageIndex: paragraph.pageIndex, originalText: paragraph.fullText, replacementText: input.replacementText,
+        styleOverride: input.styleOverride,
+        reflowOptions: { columnWidthPt: Math.max(input.span.advanceWidthPt, input.replacementText.length * input.span.fontSizePt * 0.6) },
+      },
+    } }, 'toolbar', input.currentRevisionId));
+    if (outcome) return outcome;
+  }
+  assertCurrent();
+  if (!input.replacementText.trim()) throw new Error(reason ?? 'Could not delete the selected source text; no correction was added.');
+  return saveExistingTextCorrection(owner, input.span, input.replacementText, input.styleOverride, reason, input.signal);
 }

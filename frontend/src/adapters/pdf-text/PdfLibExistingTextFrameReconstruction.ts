@@ -10,6 +10,7 @@ import type {
   MoveTextFrameResult,
   ResizeTextFrameResult,
 } from '@/core/existing-text/frameManipulationTypes';
+import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { calculateFrameResizeReflow } from '@/core/existing-text/frameGeometry';
 import { standardFontForBaseFont } from './PdfLibExistingTextFont';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -178,8 +179,10 @@ export async function applyResizeTextFrameToDocument(
     currentRevisionId: string;
     pageIndex: number;
     intent: ResizeTextFrameIntent;
+    signal?: AbortSignal;
   },
 ): Promise<ResizeTextFrameResult> {
+  throwIfAborted(input.signal, 'resize existing PDF text');
   const page = document.getPage(input.pageIndex);
   const frame = input.intent.frame;
   const orig = frame.originalBounds ?? frame.bounds;
@@ -188,7 +191,14 @@ export async function applyResizeTextFrameToDocument(
   const leadingPt = frame.leadingPt ?? Math.round(fontSizePt * 1.3);
 
   if (sources?.length) {
-    if (input.intent.sourceRevisionId !== input.currentRevisionId || sources.some(s => s.pageId !== input.intent.pageId || s.revisionId !== input.currentRevisionId || Math.abs(s.rotationDegrees) > 0.5)) throw new Error('The selected frame no longer has a matching horizontal source.');
+    if (input.intent.sourceRevisionId !== input.currentRevisionId || frame.revisionId !== input.currentRevisionId ||
+        frame.pageId !== input.intent.pageId || frame.pageIndex !== input.pageIndex ||
+        sources.length !== frame.spanIds.length || new Set(frame.spanIds).size !== sources.length ||
+        sources.some((span, index) => span.id !== frame.spanIds[index] ||
+          span.pageId !== frame.pageId || span.pageIndex !== frame.pageIndex ||
+          span.revisionId !== frame.revisionId || span.direction === 'ttb' || Math.abs(span.rotationDegrees) > 0.5)) {
+      throw new Error('The selected frame no longer has a matching horizontal source.');
+    }
     const font = await embedExistingTextLayoutFont(document, lib, resolveStandardFontName(frame.fontName, frame.styleOverride?.bold, frame.styleOverride?.italic), frame.text, frame.styleOverride?.fontFamily);
     const reflow = calculateFrameResizeReflow({ ...frame, fontSizePt }, input.intent.newWidthPt, { measureWidth: (text, size) => font.widthOfTextAtSize(text, size) });
     const baseline = sources[0].originPt;
@@ -200,7 +210,7 @@ export async function applyResizeTextFrameToDocument(
       return `1 0 0 1 ${n(baseline.x+offset)} ${n(baseline.y-i*leadingPt)} Tm\n${font.encodeText(line)} Tj`;
     });
     replaceExistingTextRowsWithLayout(document, lib, { spans: sources, currentRevisionId: input.currentRevisionId, pageIndex: input.pageIndex,
-      fontRef: font.ref, draw: alias => ['q', `${n(color.red)} ${n(color.green)} ${n(color.blue)} rg`, 'BT', '0 Tc 0 Tw 100 Tz 0 Ts 0 Tr', `${alias} ${n(fontSizePt)} Tf`, ...lines, 'ET', 'Q'].join('\n') });
+      fontRef: font.ref, signal: input.signal, draw: alias => ['q', `${n(color.red)} ${n(color.green)} ${n(color.blue)} rg`, 'BT', '0 Tc 0 Tw 100 Tz 0 Ts 0 Tr', `${alias} ${n(fontSizePt)} Tf`, ...lines, 'ET', 'Q'].join('\n') });
     return { mutatedBytes: new Uint8Array(), newBounds: { x: orig.x, y: baseline.y - (reflow.lines.length-1)*leadingPt, width: reflow.newWidthPt, height: reflow.newHeightPt }, lines: reflow.lines };
   }
 

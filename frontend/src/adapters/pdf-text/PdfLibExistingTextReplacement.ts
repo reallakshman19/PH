@@ -935,7 +935,9 @@ export function replaceExistingTextRowsWithLayout(
   fonts.set(alias, input.fontRef);
   resources.set(fontKey, fonts);
   const start = document.context.register(document.context.flateStream('q\n'));
-  const finish = document.context.register(document.context.flateStream('Q\n' + draw + '\n'));
+  // PDF.js consumes the byte concatenation of Contents streams. Separate
+  // the appended Q from an unterminated final token or PDF comment.
+  const finish = document.context.register(document.context.flateStream('\nQ\n' + draw + '\n'));
   throwIfAborted(input.signal, 'apply paragraph layout');
   page.node.set(contentsKey, document.context.obj([start, ...entries, finish]));
   page.node.set(resourcesKey, resources);
