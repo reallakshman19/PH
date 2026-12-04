@@ -47,6 +47,22 @@ describe('CtxBar annotate mode', () => {
     expect(screen.queryByText(/^Redact$/)).toBeNull();
   });
 
+  it('renders More outside the scrolling toolbar and preserves outside-click and Escape dismissal', () => {
+    const { container } = render(<CtxBar />);
+    const more = screen.getByRole('button', { name: 'More' });
+    fireEvent.click(more);
+    const menu = screen.getByRole('menu', { name: 'More annotation tools' });
+    expect(menu.parentElement).toBe(document.body);
+    expect(container.contains(menu)).toBe(false);
+    fireEvent.mouseDown(screen.getByRole('menuitem', { name: /Sticky Note/ }));
+    expect(screen.getByRole('menu', { name: 'More annotation tools' })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'More annotation tools' })).toBeNull();
+    fireEvent.click(more);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu', { name: 'More annotation tools' })).toBeNull();
+  });
+
   it('activates a secondary annotation tool from More', () => {
     render(<CtxBar />);
 

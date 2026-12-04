@@ -5,6 +5,12 @@ import JSZip from 'jszip';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 import { flangeBenchmarkPng } from './fixtures/chart-benchmark/flangeBenchmarkPng';
 
+const pressureReference=[{start:15000,y:[9250,8200,7150,6150,5100,4050,3000,2000,950]},
+  {start:5000,y:[9700,8650,7600,6550,5550,4500,3450,2450,1400,350]},
+  {start:0,y:[9050,8000,6950,5950,4900,3850,2850,1800,750]},
+  {start:0,y:[7350,6350,5300,4300,3250,2250,1200,200]},
+  {start:0,y:[5700,4700,3650,2600,1600,550]}];
+
 test.use({viewport:{width:1440,height:1000}});
 test('CT-B09 PDF crop, five engineering curves, physical units and wide CSV',async({page})=>{
  test.setTimeout(180_000);
@@ -39,11 +45,7 @@ test('CT-B09 PDF crop, five engineering curves, physical units and wide CSV',asy
  const rows=lines.slice(1).map(line=>line.split(',').map(v=>v===''?null:Number(v)));
  expect(rows).toHaveLength(15);
  expect(rows.at(-1)).toEqual([70000,null,null,null,null,null]);
- const ref=[{start:15000,y:[9250,8200,7150,6150,5100,4050,3000,2000,950]},
-  {start:5000,y:[9700,8650,7600,6550,5550,4500,3450,2450,1400,350]},
-  {start:0,y:[9050,8000,6950,5950,4900,3850,2850,1800,750]},
-  {start:0,y:[7350,6350,5300,4300,3250,2250,1200,200]},
-  {start:0,y:[5700,4700,3650,2600,1600,550]}];
+ const ref=pressureReference;
  const errors:number[]=[];
  ref.forEach((r,i)=>r.y.forEach((expected,j)=>{const row=rows.find(v=>v[0]===r.start+j*5000);expect(row?.[i+1]).not.toBeNull();expect(row?.[i+1]).toBeDefined();errors.push(Math.abs(row![i+1]!-expected));}));
  expect(errors).toHaveLength(42);
@@ -131,4 +133,34 @@ test('CT-B09 automatic chart calibration reads ticks and scale words without man
  expect(center.x).not.toBeNull();expect(center.y).not.toBeNull();
  expect(Math.abs(center.x!-50000)).toBeLessThan(1800);
  expect(Math.abs(center.y!-5000)).toBeLessThan(200);
+ // Exercise the whole numerical workflow with the OCR-fitted anchors and
+ // factors untouched. The manual benchmark retains its independent oracle.
+ await panel.getByRole('button',{name:'Recover straight lines',exact:true}).click();
+ await expect(panel.getByRole('status').filter({hasText:'5 estimated straight-line candidates'})).toBeVisible({timeout:60000});
+ await panel.getByText('Batch curve selection (0)',{exact:true}).click();
+ await panel.getByRole('button',{name:'Select all nonduplicate curves',exact:true}).click();
+ await expect(panel.getByText('Batch curve selection (5)',{exact:true})).toBeVisible();
+ await panel.getByLabel('Start',{exact:true}).fill('0');
+ await panel.getByLabel('End',{exact:true}).fill('70000');
+ await panel.getByLabel('Step',{exact:true}).fill('5000');
+ await panel.getByRole('button',{name:'Sample selected curves',exact:true}).click();
+ const [csvDownload]=await Promise.all([page.waitForEvent('download'),panel.getByRole('button',{name:'Wide batch CSV',exact:true}).click()]);
+ const csvPath=await csvDownload.path();if(!csvPath)throw Error('Missing automatic calibration CSV');
+ const csv=await readFile(csvPath,'utf8');
+ await writeFile(test.info().outputPath('CT-B09-automatic-wide.csv'),csv);
+ const lines=csv.trimEnd().split(/\r?\n/);
+ expect(lines[0].split(',')).toHaveLength(6);
+ const rows=lines.slice(1).map(line=>line.split(',').map(v=>v===''?null:Number(v)));
+ const comparisons=pressureReference.flatMap((r,i)=>r.y.map((expected,j)=>{
+  const x=r.start+j*5000,actual=rows.find(row=>row[0]===x)?.[i+1]??null;
+  return {series:i+1,x,expected,actual,error:actual===null?null:Math.abs(actual-expected)};
+ }));
+ const errors=comparisons.flatMap(c=>c.error===null?[]:[c.error]);
+ const report={count:errors.length,missing:comparisons.filter(c=>c.actual===null),maePsi:errors.length?errors.reduce((sum,v)=>sum+v,0)/errors.length:null,maxPsi:errors.length?Math.max(...errors):null,comparisons};
+ await writeFile(test.info().outputPath('CT-B09-automatic-series.json'),JSON.stringify(report,null,2));
+ expect(rows).toHaveLength(15);
+ expect(rows.at(-1)).toEqual([70000,null,null,null,null,null]);
+ expect(report.missing).toEqual([]);
+ expect(errors).toHaveLength(42);
+ expect(report.maxPsi).toBeLessThan(200);
 });
