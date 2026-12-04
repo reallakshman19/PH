@@ -3,7 +3,7 @@ import type { Plot } from './rasterChart';
 export type Label={text:string;x:number;y:number};
 export type AxisFit={axis:Axis;count:number;residual:number;ambiguous:boolean};
 export function parseTick(text:string):number|null{
- const s=text.trim().replace(/−/g,'-').replace(/,/g,'').replace(/[×x]\s*10\s*\^?\s*([+-]?\d+)$/i,'e$1');
+ const s=text.trim().replace(/−/g,'-').replace(/,/g,'').replace(/\s*[×x]\s*10\s*\^?\s*([+-]?\d+)$/i,'e$1');
  if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s))return null;
  const n=Number(s);return Number.isFinite(n)?n:null;
 }
