@@ -45,13 +45,14 @@ export function parseNativePathData(value:unknown):NativePathData {
   const subpaths=row.subpaths.map(raw=>{
     const sub=record(raw);
     if(!Array.isArray(sub.operations)||sub.operations.length<2)throw Error('Missing CAD operations.');
-    const ops:Operation[]=sub.operations.map((item,index)=>{
+    const rawOps=sub.operations;
+    const ops:Operation[]=rawOps.map((item,index)=>{
       const op=record(item);
       if(index===0&&op.type!=='move')throw Error('CAD subpath must start with move.');
       if(op.type==='move'&&index===0)return {type:'move',point:point(op.point)};
       if(op.type==='line')return {type:'line',point:point(op.point)};
       if(op.type==='curve')return {type:'curve',p1:point(op.p1),p2:point(op.p2),p3:point(op.p3)};
-      if(op.type==='close'&&index===sub.operations.length-1)return {type:'close'};
+      if(op.type==='close'&&index===rawOps.length-1)return {type:'close'};
       throw Error('Invalid CAD operation.');
     });
     return subpath(ops);
