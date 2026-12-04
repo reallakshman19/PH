@@ -79,3 +79,52 @@ Join or a claim that all source-linked drawing paint is faithful. Do not derive
 source path identity from the four editable chords, snap authoring geometry
 during extraction, or accept a pipe solely because a stroke and text are nearby.
 No UI, CAD/pipe conversion, or publishing behavior changed.
+
+## A02 occurrence ledger: equal path counts do not establish coverage
+
+Run the fixture-only comparison with Python/pypdf 6.21.4, Poppler, and the pinned
+frontend dependencies on Node 22:
+
+```sh
+python scripts/canvas-v2/occurrence_ledger.py
+```
+
+The fixture has a non-uniform transformed stroke, a 0.375 pt stroke, two
+identical overlapping strokes, an explicitly clipped stroke, and two
+invocations of the same Form definition under different transforms. Authored
+expected coordinates and source locators are separate from the PDF operators.
+The pypdf structural walk must agree with both. Each source locator records
+the page object, paint stream and operator ordinal, and Form invocation trail
+within the fixture identified by its SHA-256.
+
+The existing source-linked preview is observed separately with PDF.js annotation
+appearances disabled. The ledger groups exact directed path commands in one
+coordinate space. A unique geometry candidate **does not establish production
+source identity**. Coincident geometry remains ambiguous, even if paint order
+looks plausible. A path with matching coordinates under an unverified clip
+does not qualify as editable paint. Missing and additional paths are recorded
+separately, and the order check applies only to unique candidates.
+
+**Observed on Linux (Node 22.23.2, PDF.js 5.6.205): seven source paint
+occurrences and seven preview paths.** Two paths had unique geometry candidates,
+two coincident strokes were ambiguous, one path matched in geometry only under
+an unverified clip, and two source occurrences had no geometry match. Two
+additional preview paths were the misplaced Form strokes. The first should be
+(23,41)→(33,41) rather than (20,45)→(30,45); the rotated second should be
+(92,44)→(92,24) rather than (100,50)→(100,30), in top-left viewport points.
+Both observations are consistent with omission of the Form's own matrix.
+The 0.375 pt stroke survived the source preview and a 0.25 pt-floor extractor
+control, but the legacy editable import omitted it. An additional dense
+negative control groups 2,505 coincident strokes once without assigning IDs.
+
+For this fixture only, the separate structural projection is compared with
+Poppler at 144 and 288 DPI. Removing the explicit clip without changing
+path counts or coordinates must change the raster. This does not validate
+the current editable preview raster or establish a fallback for unsupported
+effects. The comparison uses exactly representable fixture coordinates; it does
+not set real-drawing matching tolerances or promote runtime path IDs to stable
+identities. G0/G1 remain open.
+
+Next: exercise crop/rotation and source-to-viewport round trips on fixtures,
+then test whether individual occurrences can be reconciled on an approved real
+source without promoting ambiguous or renderer-only paint to exact geometry.
