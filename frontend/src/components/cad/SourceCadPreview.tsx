@@ -14,6 +14,7 @@ import { transformNativePath } from '@/core/engineering-canvas/pathTransforms';
 import type { CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import { snapPathPoint } from '@/core/engineering-canvas/pathSnap';
 import { NativePathScene } from '@/core/engineering-canvas/pathScene';
+import { WeightedCache } from '@/core/engineering-canvas/weightedCache';
 import { expandBounds } from '@/core/engineering-canvas/pathBounds';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 
@@ -77,24 +78,23 @@ function applyStrokeState(ctx: CanvasRenderingContext2D, shape: SourceScenePath)
 
 const NO_EDITS = new Map<never, never>();
 const NO_PATHS:SourceScenePath[]=[];
-const PATH_CACHE_SIZE = 4096;
 type CachedPath = { dx: number; dy: number; path: Path2D };
-
-function cachedPath(cache: Map<SourceScenePath, CachedPath>, shape: SourceScenePath, dx: number, dy: number): Path2D {
-  const prior = cache.get(shape);
-  if (prior?.dx === dx && prior.dy === dy) {
-    cache.delete(shape);
-    cache.set(shape, prior);
-    return prior.path;
-  }
-  const path = buildPath(shape, dx, dy);
-  cache.delete(shape);
-  cache.set(shape, { dx,dy,path });
-  if (cache.size > PATH_CACHE_SIZE) {
-    const oldest = cache.keys().next().value;
-    if (oldest) cache.delete(oldest);
-  }
+function cachedPath(cache:WeightedCache<SourceScenePath,CachedPath>,shape:SourceScenePath,dx:number,dy:number):Path2D{
+  const prior=cache.get(shape);
+  if(prior?.dx===dx&&prior.dy===dy)return prior.path;
+  const path=buildPath(shape,dx,dy);
+  const weight=4+shape.subpaths.reduce((n,s)=>n+s.operations.length*3,0);
+  cache.set(shape,{dx,dy,path},weight);
   return path;
+}
+function prepareSurface(node:HTMLCanvasElement,ctx:CanvasRenderingContext2D,width:number,height:number){
+  // Retain the backing store across frames. Resize only when physical dimensions change.
+  const dpr=Math.min(2,window.devicePixelRatio||1,Math.sqrt(4_000_000/Math.max(1,width*height)));
+  const w=Math.max(1,Math.ceil(width*dpr)),h=Math.max(1,Math.ceil(height*dpr));
+  if(node.width!==w)node.width=w;
+  if(node.height!==h)node.height=h;
+  ctx.resetTransform();ctx.clearRect(0,0,w,h);
+  return dpr;
 }
 
 function drawContent(ctx:CanvasRenderingContext2D,c:CadContent,dx:number,dy:number,images:ReadonlyMap<string,HTMLImageElement>){
@@ -153,6 +153,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const suppressPointClick=useRef(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ghostCanvas=useRef<HTMLCanvasElement>(null);
+  const interactionCanvas=useRef<HTMLCanvasElement>(null);
   const moveArmed=moveMode&&editing&&!hand&&Boolean(selected)&&editor.selectedIds.size===1&&!editor.current?.hidden;
   const { region } = scene;
   const ocrPage=corrected?.documentFingerprint===preview.owner.session.documentKey?corrected?.pages.find(p=>p.pageIndex===scene.pageNumber-1&&p.geometryProvenance==='pdf-user-space-v2'&&(!p.pageId||p.pageId===preview.owner.session.pageGraph?.pages[scene.pageNumber-1]?.pageId)):undefined;
@@ -172,7 +173,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   }, [reference]);
   const shown = useMemo(() => scene.paths.filter(p => !layer || p.layerName === layer), [scene.paths, layer]);
   const nativeScene = useMemo(() => new NativePathScene(scene.paths), [scene.paths]);
-  const pathCache = useMemo(() => new Map<SourceScenePath, CachedPath>(), []);
+  const pathCache = useMemo(() => new WeightedCache<SourceScenePath,CachedPath>(65536,750000), []);
   const pickMiter = useMemo(() => scene.paths.reduce((max, shape) =>
     Math.max(max, (shape.lineJoin ?? 'miter') === 'miter' ? shape.miterLimit ?? 10 : 1), 1), [scene.paths]);
   const localPaths=readOnly?NO_PATHS:editor.nativePaths;
@@ -311,21 +312,19 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   useLayoutEffect(()=>{
     const node=ghostCanvas.current,ctx=node?.getContext('2d');
     if(!node||!ctx||!ghost)return;
-    const dpr=Math.min(2,window.devicePixelRatio||1);
-    node.width=Math.ceil(bounds.width*dpr);node.height=Math.ceil(bounds.height*dpr);
+    const dpr=prepareSurface(node,ctx,bounds.width,bounds.height);
+    ctx.save();
     ctx.setTransform(scale*dpr,0,0,scale*dpr,-visible.x*scale*dpr,-visible.y*scale*dpr);
     ctx.beginPath();ctx.rect(region.x,region.y,region.width,region.height);ctx.clip();
     ctx.translate(ghost.dx,ghost.dy);
     ctx.strokeStyle='#0284c7';ctx.lineWidth=Math.max(2/scale,ghost.strokeWidth);
-    ctx.setLineDash([4/scale,3/scale]);ctx.stroke(ghost.path);
+    ctx.setLineDash([4/scale,3/scale]);ctx.stroke(ghost.path);ctx.restore();
   },[ghost,bounds,scale,visible,region]);
   useLayoutEffect(() => {
     const node = canvas.current;
     const ctx = node?.getContext('2d');
     if (!node || !ctx || bounds.width <= 0 || bounds.height <= 0) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    node.width = Math.ceil(bounds.width * dpr);
-    node.height = Math.ceil(bounds.height * dpr);
+    const dpr=prepareSurface(node,ctx,bounds.width,bounds.height);
     ctx.setTransform(scale*dpr, 0, 0, scale*dpr, -visible.x*scale*dpr, -visible.y*scale*dpr);
     ctx.fillStyle = '#fff';
     ctx.fillRect(visible.x, visible.y, visible.width, visible.height);
@@ -386,6 +385,16 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       }
       ctx.restore();
     }
+    ctx.restore();
+  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, standalone,showGrid,gridStep,imageRevision, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  // Pointer-move previews draw only the small interaction layer, not the complete scene.
+  useLayoutEffect(()=>{
+    const node=interactionCanvas.current,ctx=node?.getContext('2d');
+    if(!node||!ctx||bounds.width<=0||bounds.height<=0)return;
+    const dpr=prepareSurface(node,ctx,bounds.width,bounds.height);
+    ctx.save();
+    ctx.setTransform(scale*dpr,0,0,scale*dpr,-visible.x*scale*dpr,-visible.y*scale*dpr);
+    ctx.beginPath();ctx.rect(region.x,region.y,region.width,region.height);ctx.clip();
     if(handles.length&&editor.current){
       ctx.save();ctx.setLineDash([]);ctx.lineWidth=1/scale;
       for(const handle of handles){
@@ -415,7 +424,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.restore();
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, editing, draftPoints, handles, editor.current, pointGhost, standalone,showGrid,gridStep,imageRevision, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  });
   const isRegion = region.x > 0 || region.y > 0 || region.width < scene.width || region.height < scene.height;
   return (
     <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
@@ -524,6 +533,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
               }
               void editor.selectPath(hitPath(x,y)?.shape??null,e.shiftKey||e.ctrlKey||e.metaKey);
             }} />
+          {(handles.length>0||draftPoints.length>0||pointGhost)&&<canvas ref={interactionCanvas} aria-hidden="true" className="pointer-events-none absolute" style={{left:offset.x,top:offset.y,width:bounds.width,height:bounds.height}}/>}
           {ghost&&<canvas ref={ghostCanvas} data-testid="cad-move-ghost" aria-hidden="true"
             className="pointer-events-none absolute" style={{left:offset.x,top:offset.y,width:bounds.width,height:bounds.height}} />}
         </div>
