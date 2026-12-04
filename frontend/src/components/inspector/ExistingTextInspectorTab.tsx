@@ -844,6 +844,9 @@ export const ExistingTextInspectorTab: React.FC = () => {
                 {' / '}
                 observed {formatPt(capability.nativeFit.observedAdvancePt)}.
               </div>
+              {capability.nativeFit.layoutAdvisory && (
+                <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-300">{capability.nativeFit.layoutAdvisory}</p>
+              )}
               {capability.nativeFit.atomicFragmentCount && (
                 <p className="mt-1 text-[11px] opacity-90">
                   {capability.nativeFit.atomicFragmentCount} checked fragments will be edited together without moving their slots.

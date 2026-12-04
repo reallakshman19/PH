@@ -287,11 +287,7 @@ function isSpanInsideSimpleSubset(
     return false;
   }
 
-  // Uniform scale
-  if (!nearlyEqual(scaleX, scaleY)) {
-    return false;
-  }
-
+  // Independent horizontal and vertical scaling are valid PDF text geometry.
   return true;
 }
 

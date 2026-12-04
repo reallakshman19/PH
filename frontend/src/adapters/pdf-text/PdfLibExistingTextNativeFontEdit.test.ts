@@ -96,14 +96,18 @@ describe('native PDF text edits on decorated pages', () => {
     const text = 'FEED-QM-FOM-023, Rev.09';
     const replacement = text + 'SS';
     const original = await check(bytes, text, replacement);
-    expect(original.result).toMatchObject({
-      status: 'unavailable', nativeFit: { reason: 'MISSING_SUBSET_GLYPHS', missingCharacters: ['S'] },
+    expect(original.result).toMatchObject({ status: 'native', nativeFit: { layoutAdvisory: expect.any(String) } });
+    if (original.result.status !== 'native') throw new Error('Expected automatic font recovery');
+    const edited = await lib.PDFDocument.load(bytes);
+    await applySimpleExistingTextReplacementToDocument(edited, lib, {
+      currentRevisionId: revision, span: original.span, intent: original.result.intent, provenance: original.result.provenance,
     });
+    expect((await inspect(await edited.save())).map(s => s.text).join('')).toContain(replacement);
     const fit = await assertNativeEdit(bytes, text, replacement, { fontFamily: 'Helvetica' });
     expect(fit.baseFont).toBe('Helvetica');
   });
 
-  it('rejects an expanded edit when a nearby drawing leaves too little room', async () => {
+  it('keeps an expanded edit available with an advisory when a nearby drawing limits room', async () => {
     const document = await lib.PDFDocument.create();
     const page = document.addPage();
     const font = await document.embedFont(lib.StandardFonts.Helvetica);
@@ -111,6 +115,6 @@ describe('native PDF text edits on decorated pages', () => {
     const edge = 60 + font.widthOfTextAtSize('Label', 12) + 4;
     page.drawLine({ start: { x: edge, y: 690 }, end: { x: edge, y: 721 } });
     const { result } = await check(await document.save(), 'Label', 'Label followed by a much longer phrase');
-    expect(result.status).toBe('unavailable');
+    expect(result).toMatchObject({ status: 'native', nativeFit: { layoutAdvisory: expect.any(String) } });
   });
 });

@@ -25,7 +25,7 @@ import type { PdfFontMetadata } from '@/core/pdf-fonts';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 import { prepareExistingTextRegionReflow } from './PdfLibExistingTextRegionReflow';
-import { nativeReplacementFont, planExistingTextNativeFontEdit } from './PdfLibExistingTextNativeFontEdit';
+import { nativeReplacementFont, planExistingTextNativeFontEdit, planExistingTextObjectRewrite } from './PdfLibExistingTextNativeFontEdit';
 import { analyzeExistingTextPageEdit } from './PdfLibExistingTextVisualClearance';
 import {
   resolveBestMatchingStandard14Font,
@@ -276,6 +276,17 @@ export async function evaluateExistingTextUiCapability(
       nativeFit:
         clearance.nativeFit,
       fontMetadata: clearance.fontMetadata,
+    };
+  }
+
+  // A failed clearance assessment is not an editing prohibition.
+  if (!sourceFragment && !sourceFragments && prepared.page && clearance.fontMetadata &&
+      input.span.editability === 'native-replacement-candidate') {
+    const rewrite = planExistingTextObjectRewrite(prepared.page.content, input.span, provenance, intent,
+      clearance.fontMetadata, document.getPage(input.span.pageIndex), lib);
+    if (rewrite) return {
+      status: 'native', intent: { ...intent, nativeFontEdit: true }, provenance,
+      nativeFit: rewrite.fit, fontMetadata: clearance.fontMetadata,
     };
   }
 

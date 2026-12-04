@@ -411,7 +411,7 @@ export function validateReplaceExistingTextCommandPayload(
     errors.push('The selected reflow region must have valid dimensions and no style or fixed-slot overrides.');
   }
   if (intent.nativeFontEdit !== undefined && (intent.nativeFontEdit !== true || intent.regionReflow !== undefined ||
-    intent.sourceFragment !== undefined || intent.sourceFragments !== undefined || rotatedPrefix || provenance.operator !== 'Tj')) {
+    intent.sourceFragment !== undefined || intent.sourceFragments !== undefined || rotatedPrefix || !['Tj', 'TJ'].includes(String(provenance.operator)))) {
     errors.push('A checked font edit must identify one native text show.');
   }
 

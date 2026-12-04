@@ -1,7 +1,7 @@
 import { NATIVE_REPLACEMENT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
 import { decodeExistingTextString, existingTextCodeWidth } from '@/core/existing-text/fontDecoding';
 import { EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, type ExistingTextNativeFitDiagnostic } from '@/core/existing-text/fitTypes';
-import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
+import { interpretEditableTextObject } from '@/core/existing-text/editableTextObject';
 import type { FontBox } from '@/core/existing-text/nativeTextClearance';
 import type { ExistingTextContentStreamReadResult, ExistingTextSimpleTextOperator } from '@/core/existing-text/provenanceTypes';
 import type { ExistingTextEditIntent, ExistingTextSpan, ExistingTextSpanStyleOverride } from '@/core/existing-text/types';
@@ -36,8 +36,8 @@ export function planExistingTextNativeFontEdit(
     || !/^[\x20-\x7e]+$/.test(intent.replacementText)
     || (!chosenFont && metadata.subtype !== 'Type1' && metadata.subtype !== 'Type0')) return;
 
-  const source = resolveIndependentTextShow(content, span);
-  if ('reason' in source) return;
+  const source = interpretEditableTextObject(content, span, provenance);
+  if (!source) return;
   const { show } = source;
   const { placement, operation } = show;
   const operand = operation.operands[0];
@@ -133,6 +133,63 @@ export function planExistingTextNativeFontEdit(
   };
   return {
     show, font, operand: '<' + prefix + hex + '>', fit,
+    prefixOperand: undefined as string | undefined,
+    resetWordSpacing: false,
     charSpacing: trackingReduction === undefined ? undefined : -trackingReduction / placement.advanceScale,
   };
+}
+
+/** Rebuild the selected show in its original graphics context. The common
+ * writer restores the font, spacing and subsequent text cursor. No whiteout. */
+export function planExistingTextObjectRewrite(
+  content: ExistingTextContentStreamReadResult,
+  span: ExistingTextSpan,
+  provenance: ExistingTextSimpleTextOperator,
+  intent: ExistingTextEditIntent,
+  metadata: PdfFontMetadata,
+  page: import('pdf-lib').PDFPage,
+  lib: Lib,
+) {
+  const object = interpretEditableTextObject(content, span, provenance);
+  const chosenFont = nativeReplacementFont(intent.styleOverride);
+  if (!object || (intent.styleOverride && !chosenFont) ||
+      !/^[\x20-\x7e]+$/.test(intent.replacementText)) return;
+  const { show, advancePt, baseline } = object;
+  const { placement, operation } = show;
+  // ActualText and text clipping require a separate reconstruction strategy.
+  if (placement.renderingMode !== 0 || !isOutsideMarkedContent(content, placement.operationIndex) ||
+      placement.textSpaceFontSize <= 0 || span.direction === 'ttb') return;
+  const sourceFace = resolveBestMatchingStandard14Font(metadata);
+  const baseFont = chosenFont
+    ? editorPdfFontName(freeTextFace(chosenFont), sourceFace.includes('Bold'), /Italic|Oblique/.test(sourceFace))
+    : sourceFace;
+  const font = standardFontEmbedderForBaseFont(baseFont, lib);
+  const sourceOperand = operation.operands[0];
+  const prefixOperand = !chosenFont && show.provenance.operator === 'Tj' &&
+    intent.replacementText.startsWith(span.text) && intent.replacementText.length > span.text.length &&
+    (sourceOperand?.kind === 'literal-string' || sourceOperand?.kind === 'hex-string')
+    ? '<' + Array.from(sourceOperand.bytes, byte => byte.toString(16).padStart(2, '0')).join('') + '>'
+    : undefined;
+  const text = prefixOperand ? intent.replacementText.slice(span.text.length) : intent.replacementText;
+  const operand = '<' + Array.from(font.encodeText(text).asBytes(), byte => byte.toString(16).padStart(2, '0')).join('') + '>';
+  const start = prefixOperand ? advancePt : 0;
+  const widths = Array.from(text, character => font.widthOfTextAtSize(character, 1) * baseline.unitsPerEm);
+  const end = start + widths.reduce((sum, width) => sum + width, 0);
+  if (!Number.isFinite(end) || end <= 0) return;
+  const [left, bottom, right, top] = font.font.FontBBox;
+  const clearance = proveEmbeddedFontExpansion(page, lib, content, show,
+    [start, end - (widths.at(-1) ?? 0)], end, [left, bottom, right, top]);
+  const layoutAdvisory = clearance.status === 'clear'
+    ? 'Compatible font substituted; original positioning preserved.'
+    : 'Compatible font substituted; review the expanded text against nearby content.';
+  const fit: Extract<ExistingTextNativeFitDiagnostic, { status: 'fits' }> = {
+    schemaVersion: 1, status: 'fits', baseFont, sourceText: span.text, replacementText: intent.replacementText,
+    observedAdvancePt: span.advanceWidthPt, fontSizePt: provenance.fontSizePt,
+    tolerancePt: EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, measuredSourceWidthPt: advancePt,
+    measuredReplacementWidthPt: end, observedToMetricScale: span.advanceWidthPt / advancePt,
+    projectedReplacementAdvancePt: end, overflowPt: Math.max(0, end - advancePt),
+    ...(clearance.status === 'clear' ? { expansionClearance: 'proved' as const } : {}),
+    layoutAdvisory,
+  };
+  return { show, font, operand, fit, prefixOperand, charSpacing: 0, resetWordSpacing: true };
 }

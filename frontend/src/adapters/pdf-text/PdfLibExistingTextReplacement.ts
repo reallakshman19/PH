@@ -52,7 +52,7 @@ import { extractAllPageFonts, extractPdfFontFromPage } from './PdfLibFontExtract
 import { existingTextMoveBoundaryIssue, type FontBox } from '@/core/existing-text/nativeTextClearance';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
 import { prepareExistingTextRegionReflow } from './PdfLibExistingTextRegionReflow';
-import { planExistingTextNativeFontEdit } from './PdfLibExistingTextNativeFontEdit';
+import { planExistingTextNativeFontEdit, planExistingTextObjectRewrite } from './PdfLibExistingTextNativeFontEdit';
 import { planExistingTextDigitFallback } from './PdfLibExistingTextDigitFallback';
 import {
   projectNativeTextFragmentEdit, projectNativeTextFragmentsEdit, resolveIndependentTextRow, resolveIndependentTextShow, type IndependentTextShow,
@@ -255,14 +255,15 @@ async function prepareSimpleExistingTextReplacement(
 
   if (input.intent.nativeFontEdit === true) {
     const edit = fontMetadata
-      ? planExistingTextNativeFontEdit(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib)
+      ? (planExistingTextNativeFontEdit(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib) ??
+        planExistingTextObjectRewrite(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib))
       : undefined;
     if (!edit) {
       throw new ExistingTextReplacementError('NATIVE_FIT_UNMEASURABLE', 'The checked text edit no longer fits the current layout.');
     }
     const { show, fit, font, operand } = edit;
     let matchingFont: { name: import('pdf-lib').PDFName; ref: PDFRefT } | undefined;
-    let before = '';
+    let before = edit.prefixOperand ? `${edit.prefixOperand} Tj\n` : '';
     let after = '';
     if (font) {
       const fonts = located.page.node.Resources()?.lookupMaybe(lib.PDFName.of('Font'), lib.PDFDict);
@@ -271,12 +272,16 @@ async function prepareSimpleExistingTextReplacement(
       if (!name) throw provenanceDrift('The page has no free resource name for the replacement font.');
       matchingFont = { name, ref: font.embedIntoContext(document.context) };
       const size = lib.PDFNumber.of(show.placement.textSpaceFontSize);
-      before = `${name} ${size} Tf\n`;
+      before += `${name} ${size} Tf\n`;
       after = `${lib.PDFName.of(input.provenance.fontResourceName)} ${size} Tf\n`;
     }
     if (edit.charSpacing !== undefined) {
       before += `${lib.setCharacterSpacing(edit.charSpacing)}\n`;
       after = `${lib.setCharacterSpacing(show.placement.charSpacing)}\n${after}`;
+    }
+    if (edit.resetWordSpacing) {
+      before += '0 Tw\n';
+      after = `${lib.PDFNumber.of(show.placement.wordSpacing)} Tw\n${after}`;
     }
     if (show.resumeCursorAdjustment !== undefined) after += restoreTextPosition(show, lib);
     const encoder = new TextEncoder();
@@ -932,7 +937,7 @@ function validateWriteBoundary(
 
   const { sourceFragment, sourceFragments, expectedText, styleOverride, regionReflow, nativeFontEdit } = input.intent;
   if (nativeFontEdit !== undefined && (nativeFontEdit !== true || sourceFragment || sourceFragments ||
-    regionReflow || input.provenance.operator !== 'Tj')) {
+    regionReflow || !['Tj', 'TJ'].includes(input.provenance.operator))) {
     throw provenanceDrift('The checked font edit no longer identifies one native text show.');
   }
   if (regionReflow !== undefined && (!isExistingTextRegionConstraint(regionReflow) || styleOverride || sourceFragments)) {

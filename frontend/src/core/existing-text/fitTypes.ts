@@ -38,6 +38,7 @@ export type ExistingTextNativeFitDiagnostic =
         bundledDigitFallback?: true;
         atomicFragmentCount?: number;
         expansionClearance?: 'proved';
+         layoutAdvisory?: string;
       }
     )
   | (
