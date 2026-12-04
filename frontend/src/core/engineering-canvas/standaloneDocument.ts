@@ -28,6 +28,10 @@ export function activeCadSheet():CadSheet|null {
   const state=useStandaloneCad.getState(),session=useSessionStore.getState();
   return state.generation===getDocumentSessionGeneration()&&!session.workingBytes&&!session.originalBytes&&!session.activeRevisionId?state.sheet:null;
 }
+/** The Open replacement choice shares the existing standalone drawing save/download flow. */
+export function confirmStandaloneCadDiscard():boolean {
+  return window.confirm('Discard the current CAD drawing and open another file? Choose Cancel to keep editing or use Save CAD drawing first.');
+}
 export function parseStandaloneCad(value:unknown):StandaloneCadFile {
   if(!value||typeof value!=='object')throw Error('Invalid CAD drawing.');
   const row=value as Partial<StandaloneCadFile>,s=row.sheet;

@@ -224,6 +224,77 @@ test('standalone native CAD creates, edits, saves and reopens without PDF pages'
   }finally{await fresh.close();}
 });
 
+test('PDF Open and drop protect an unsaved standalone drawing until explicit discard',async ({page})=>{
+  await page.setViewportSize({width:1440,height:960});
+  await stubNativeFilePickers(page);
+  await page.goto('/');
+  const dialog=await openChooser(page);
+  await dialog.getByRole('tab',{name:'Canvas / 3D Canvas'}).click();
+  await dialog.getByLabel('Drawing name').fill('Keep native drawing');
+  await dialog.getByRole('button',{name:'Create Canvas'}).click();
+  const workspace=page.getByRole('region',{name:'Standalone CAD workspace'});
+  await workspace.getByRole('button',{name:'line',exact:true}).click();
+  const canvas=workspace.getByTestId('source-cad-canvas');
+  await canvas.click({position:{x:60,y:70}});
+  await canvas.click({position:{x:145,y:110}});
+  const count=workspace.getByTestId('source-cad-project-count');
+  await expect(count).toContainText('1 CAD edit');
+
+  await page.getByRole('tab',{name:'File'}).click();
+  let discard=false;
+  const confirmations:string[]=[];
+  page.on('dialog',async prompt=>{
+    confirmations.push(prompt.message());
+    if(discard)await prompt.accept();else await prompt.dismiss();
+  });
+  const openPdf=async (name:string,bytes:Buffer)=>{
+    const [picker]=await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.getByRole('button',{name:'Open PDF',exact:true}).click(),
+    ]);
+    await picker.setFiles({name,mimeType:'application/pdf',buffer:bytes});
+  };
+  const pdf=await PDFDocument.create();
+  pdf.addPage([500,400]);
+  const valid=Buffer.from(await pdf.save());
+  await openPdf('broken.pdf',Buffer.from('not a PDF'));
+  await expect(page.getByText(/does not contain a PDF header signature/)).toBeVisible();
+  await expect(count).toContainText('1 CAD edit');
+  expect(confirmations).toEqual([]);
+
+  // One blank synthetic PDF encrypted with the test-only password
+  // pdfhub-test-password. Cancel is exercised without submitting it.
+  const locked=Buffer.from('JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgPDgwNGY3YWQ3Yzg+Cj4+CmVuZG9iagoyIDAgb2JqCjw8Ci9UeXBlIC9QYWdlcwovQ291bnQgMQovS2lkcyBbIDQgMCBSIF0KPj4KZW5kb2JqCjMgMCBvYmoKPDwKL1R5cGUgL0NhdGFsb2cKL1BhZ2VzIDIgMCBSCj4+CmVuZG9iago0IDAgb2JqCjw8Ci9UeXBlIC9QYWdlCi9SZXNvdXJjZXMgPDwKPj4KL01lZGlhQm94IFsgMC4wIDAuMCA1MDAgNDAwIF0KL1BhcmVudCAyIDAgUgo+PgplbmRvYmoKNSAwIG9iago8PAovViAyCi9SIDMKL0xlbmd0aCAxMjgKL1AgNDI5NDk2NzI5MgovRmlsdGVyIC9TdGFuZGFyZAovTyA8MThhM2MwMDA0MjZiMGYxZTYwNDkzMzJkNWJiNTM1YzY4OWJhODdlMGNkMGVjMmIwYjRkMGJkOWRhNzBhNTQ4Yz4KL1UgPGJlNzZlYWNhMzIxY2JlN2I2Yjc5YmMyZTk2ODM3MjAyMjhiZjRlNWU0ZTc1OGE0MTY0MDA0ZTU2ZmZmYTAxMDg+Cj4+CmVuZG9iagp4cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA1OSAwMDAwMCBuIAowMDAwMDAwMTE4IDAwMDAwIG4gCjAwMDAwMDAxNjcgMDAwMDAgbiAKMDAwMDAwMDI2MSAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9TaXplIDYKL1Jvb3QgMyAwIFIKL0luZm8gMSAwIFIKL0lEIFsgPDM3MzgzNjY2NjMzOTMwMzg2MzY0NjQzNDY2MzczOTY1MzEzOTMzNjY2MzM4MzUzMjM0MzA2NDM2MzQzNjM3Mzc+IDwzNzM4MzY2NjYzMzkzMDM4NjM2NDY0MzQ2NjM3Mzk2NTMxMzkzMzY2NjMzODM1MzIzNDMwNjQzNjM0MzYzNzM3PiBdCi9FbmNyeXB0IDUgMCBSCj4+CnN0YXJ0eHJlZgo0NzYKJSVFT0YK','base64');
+  await openPdf('locked.pdf',locked);
+  const password=page.getByTestId('pdf-password-prompt-dialog');
+  await expect(password).toBeVisible();
+  await password.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(password).toHaveCount(0);
+  await expect(count).toContainText('1 CAD edit');
+  expect(confirmations).toEqual([]);
+
+  await openPdf('replacement.pdf',valid);
+  await expect.poll(()=>confirmations).toEqual([expect.stringContaining('Discard the current CAD drawing')]);
+  await expect(count).toContainText('1 CAD edit');
+  const [download]=await Promise.all([page.waitForEvent('download'),workspace.getByRole('button',{name:'Save CAD drawing'}).click()]);
+  const saved=JSON.parse(await readFile(await download.path(),'utf8'));
+  expect(saved.entities).toHaveLength(1);
+
+  discard=true;
+  const transfer=await page.evaluateHandle(bytes=>{
+    const data=new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)],'dropped.pdf',{type:'application/pdf'}));
+    return data;
+  },Array.from(valid));
+  await workspace.dispatchEvent('dragover',{dataTransfer:transfer});
+  await workspace.dispatchEvent('drop',{dataTransfer:transfer});
+  await transfer.dispose();
+  await expect(page.getByText('dropped.pdf',{exact:true}).first()).toBeVisible();
+  await expect(workspace).toHaveCount(0);
+  await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
+  expect(confirmations).toHaveLength(2);
+});
+
 test('native CAD 3D is opt-in and uses existing extrusion controls without changing the 2D drawing',async({page})=>{
   await page.setViewportSize({width:1440,height:960});
   await page.goto('/');

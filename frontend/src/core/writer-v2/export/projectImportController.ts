@@ -561,8 +561,13 @@ export async function commitStagedWriterProjectImport(
           assertSourceCurrent: beforeMutation,
           preparePublication: (payload) => prepare(payload, native),
         });
+        if (result.outcome === 'CANCELLED') {
+          // Do not treat a rejected replacement as a broken Writer attachment
+          // and ask again while falling back to the plain PDF.
+          throw new OperationCancelledError(firstAdmissionErrorMessage(result) ?? 'Writer project admission cancelled.');
+        }
         if (result.outcome !== 'ACCEPTED') {
-          throw new Error(firstAdmissionErrorMessage(result) ?? 'Writer project admission cancelled.');
+          throw new Error(firstAdmissionErrorMessage(result) ?? 'Writer project admission failed.');
         }
         pdfAdmission = result;
       } else {
