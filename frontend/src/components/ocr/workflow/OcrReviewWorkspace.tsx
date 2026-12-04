@@ -284,6 +284,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
           pdfBytes={pdfBytes}
           onRegionTableFound={(tableBlock) => setLastRegionTableBlock(tableBlock)}
           onWriterElementCreated={(element) => queueWriterElement(element, 'ocrRegion')}
+          onInsertWriterElements={onInsertWriterElements}
         />
       ) : null}
 

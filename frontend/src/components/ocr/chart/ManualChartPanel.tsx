@@ -17,14 +17,22 @@ import type { Label } from '@/core/chart/autoCalibration';
 import { appendPastedRows,bulkRows,nearestCurve } from '@/core/chart/chartEditing';
 import { runDiscrete } from '@/core/chart/discreteChartClient';
 
-type Props = { region: OcrRegion; pdfBytes: Uint8Array; draft: ChartDraft; onChange: React.Dispatch<React.SetStateAction<ChartDraft>>; canUndo:boolean; canRedo:boolean; onUndo:()=>void; onRedo:()=>void };
+import { readChartJson } from '@/core/chart/chartCodec';
+import { chartWriterTable,chartXlsx } from '@/core/chart/chartExports';
+import { createReviewedOcrTableWriterElement } from '@/core/ocr/ocrWriterInsertion';
+import type { WriterElementV2 } from '@/core/writer-v2/types';
+
+type Props = { region: OcrRegion; pdfBytes: Uint8Array; draft: ChartDraft; onChange: React.Dispatch<React.SetStateAction<ChartDraft>>; canUndo:boolean; canRedo:boolean; onUndo:()=>void; onRedo:()=>void; onInsertWriter?:(element:WriterElementV2)=>void|Promise<void>; onQueueWriter?:(element:WriterElementV2)=>void };
 type Pick = 'x0' | 'x1' | 'y0' | 'y1' | 'point' | 'color' | 'curve' | 'r0' | 'r1' | 'baseline';
-function download(name: string, content: string, type: string) {
-  const url=URL.createObjectURL(new Blob([content],{type}));
+function download(name: string, content: string|Blob, type: string) {
+  const url=URL.createObjectURL(content instanceof Blob?content:new Blob([content],{type}));
   const a=document.createElement('a'); a.href=url; a.download=name; document.body.append(a); a.click(); a.remove();
   window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo,canRedo,onUndo,onRedo}: Props) {
+export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo,canRedo,onUndo,onRedo,onInsertWriter,onQueueWriter}: Props) {
+  const regionRef=React.useRef(region);
+  React.useEffect(()=>{regionRef.current=region;},[region]);
+  const regionSourceKey=JSON.stringify([region.id,region.documentFingerprint,region.pageId,region.pageIndex,region.bbox,region.geometryProvenance]);
   const [image,setImage]=React.useState('');
   const [message,setMessage]=React.useState('');
   const [pick,setPick]=React.useState<Pick>('x0');
@@ -142,7 +150,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
     void Promise.resolve().then(()=>{
       controller.signal.throwIfAborted();
       setImage('');setCrop(null);setCurves([]);setRasterCurves([]);setCurveId('');setPlot(null);setLabels([]);setLegendNames({});setMessage('Rendering chart region…');
-      return resolveOcrRegionPageInput({region,pdfBytes,mimeType:'image/png',preprocessing:{mode:'none'},suppressAnnotations:true,maxCanvasPixels:8_000_000,signal:controller.signal});
+      return resolveOcrRegionPageInput({region:regionRef.current,pdfBytes,mimeType:'image/png',preprocessing:{mode:'none'},suppressAnnotations:true,maxCanvasPixels:8_000_000,signal:controller.signal});
     }).then(result=>{
         if(controller.signal.aborted)return;
         const bytes=result.rasterizedPage?.imageBytes;
@@ -151,7 +159,29 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
         setImage(url);setCrop(result.rasterizedPage);setMessage('');
       }).catch((error:unknown)=>{if(!controller.signal.aborted)setMessage(error instanceof Error?error.message:String(error));});
     return()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
-  },[region,pdfBytes,retry]);
+  },[regionSourceKey,pdfBytes,retry]);
+  async function importChart(file:File){
+    try{
+      const text=await file.text(),parsed=readChartJson(text);
+      if(!parsed){setMessage('Chart JSON could not be read. Existing data retained.');return;}
+      const original=JSON.parse(text) as {region?:{id?:string;documentFingerprint?:string;pageIndex?:number;bbox?:unknown}};
+      const same=original.region?.id===region.id&&original.region.documentFingerprint===region.documentFingerprint&&original.region.pageIndex===region.pageIndex&&JSON.stringify(original.region.bbox)===JSON.stringify(region.bbox);
+      if(!same){
+        // Preserve numerical values before detaching mismatched crop locations.
+        const detached={...parsed,samples:parsed.samples.map(s=>{const v=sampleValues(parsed,s);return {...s,located:false,overrideX:formatValue(v.x),overrideY:formatValue(v.y)};})};
+        onChange(detached);setMessage('Imported values from another crop; source markers omitted.');return;
+      }
+      onChange(parsed);setMessage('Chart restored.');
+    }catch(error){setMessage(error instanceof Error?error.message:String(error));}
+  }
+  async function insertWriter(){
+    try{
+      const element=createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region,tableData:chartWriterTable(draft,region.bbox.width)});
+      const table={...element,id:'chart-table-'+crypto.randomUUID()};
+      if(onInsertWriter){await onInsertWriter(table);setMessage('Chart table insertion requested.');}
+      else if(onQueueWriter){onQueueWriter(table);setMessage('Chart table added to Writer insertion queue.');}
+    }catch(error){setMessage(error instanceof Error?error.message:String(error));}
+  }
   function clickPoint(event: React.MouseEvent<SVGSVGElement>) {
     const box=event.currentTarget.getBoundingClientRect();
     if(!box.width||!box.height)return;
@@ -214,6 +244,6 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
     <div className="max-h-72 overflow-auto"><table className="w-full text-xs"><thead><tr><th>Select</th><th>Point</th><th>Series</th><th>Category</th><th>Y axis</th><th>{draft.x.label||'X'}</th><th>{draft.samples.some(s=>s.yAxis==='right')?'Y value (L/R)':draft.y.label||'Y'}</th><th>Action</th></tr></thead><tbody>
       {displayed.map(s=>{const v=sampleValues(draft,s);return <tr key={s.id} className={selected===s.id?'bg-blue-100 dark:bg-blue-950':''}><td><input type="checkbox" aria-label={'Select row '+s.id} checked={marked.includes(s.id)} onChange={e=>setMarked(prev=>e.target.checked?[...prev,s.id]:prev.filter(id=>id!==s.id))}/></td><td><button type="button" onClick={()=>setSelected(s.id)} className="underline" title={s.located===false?'Pasted data (no source location)':'Highlight source point'}>{s.id}</button></td><td><input aria-label={'Series for point '+s.id} className="w-full rounded border bg-transparent p-1" value={s.series} onChange={e=>onChange(prev=>({...prev,samples:prev.samples.map(row=>row.id===s.id?{...row,series:e.target.value}:row)}))}/>{s.method==='interpolated'&&<span className="text-xs">Estimated gap</span>}</td><td><input aria-label={'Category for point '+s.id} className="w-full rounded border bg-transparent" value={s.category??''} onChange={e=>onChange(prev=>({...prev,samples:prev.samples.map(row=>row.id===s.id?{...row,category:e.target.value}:row)}))}/></td><td><select aria-label={'Y axis for point '+s.id} value={s.yAxis??'left'} onChange={e=>onChange(prev=>({...prev,samples:prev.samples.map(row=>row.id===s.id?{...row,yAxis:e.target.value as 'left'|'right'}:row)}))}><option value="left">L</option><option value="right">R</option></select></td>{(['x','y'] as const).map(axis=><td key={axis}><input aria-label={axis.toUpperCase()+' value for point '+s.id} className="w-full min-w-16 rounded border bg-transparent p-1" value={(axis==='x'?s.overrideX:s.overrideY)??formatValue(v[axis])} onFocus={()=>setSelected(s.id)} onChange={e=>{const k=axis==='x'?'overrideX':'overrideY';onChange(prev=>({...prev,samples:prev.samples.map(row=>row.id===s.id?{...row,[k]:e.target.value}:row)}));}}/></td>)}<td><button type="button" className="underline" onClick={()=>onChange(prev=>({...prev,samples:prev.samples.map(row=>{if(row.id!==s.id||row.located===false)return row;const copy={...row};delete copy.overrideX;delete copy.overrideY;return copy;})}))}>Reset values</button> <button type="button" className="underline" onClick={()=>onChange(prev=>({...prev,samples:prev.samples.filter(row=>row.id!==s.id)}))}>Remove</button></td></tr>;})}
     </tbody></table></div>
-    <div className="flex flex-wrap gap-2 text-xs"><span>{draft.samples.length} points</span><button type="button" className="rounded border p-1" onClick={()=>{void navigator.clipboard.writeText(chartCsv(draft)).then(()=>setMessage('CSV copied.'),()=>setMessage('Clipboard unavailable; download CSV instead.'));}}>Copy CSV</button><button type="button" className="rounded border p-1" onClick={()=>download('chart-page-'+(region.pageIndex+1)+'.csv',chartCsv(draft),'text/csv;charset=utf-8')}>CSV</button><button type="button" className="rounded border p-1" onClick={()=>download('chart-page-'+(region.pageIndex+1)+'.json',JSON.stringify({version:1,region:{id:region.id,pageIndex:region.pageIndex,bbox:region.bbox,documentFingerprint:region.documentFingerprint},draft},null,2),'application/json')}>Save chart JSON</button></div>
+    <div className="flex flex-wrap gap-2 text-xs"><span>{draft.samples.length} points</span><button type="button" className="rounded border p-1" onClick={()=>{void navigator.clipboard.writeText(chartCsv(draft)).then(()=>setMessage('CSV copied.'),()=>setMessage('Clipboard unavailable; download CSV instead.'));}}>Copy CSV</button><button type="button" className="rounded border p-1" onClick={()=>download('chart-page-'+(region.pageIndex+1)+'.csv',chartCsv(draft),'text/csv;charset=utf-8')}>CSV</button><button type="button" className="rounded border p-1" onClick={()=>download('chart-page-'+(region.pageIndex+1)+'.json',JSON.stringify({version:1,region:{id:region.id,pageIndex:region.pageIndex,bbox:region.bbox,documentFingerprint:region.documentFingerprint},draft},null,2),'application/json')}>Save chart JSON</button><label className="rounded border p-1 cursor-pointer">Restore JSON<input type="file" accept=".json,application/json" className="sr-only" onChange={e=>{const file=e.target.files?.[0];if(file)void importChart(file);e.target.value='';}}/></label><button type="button" className="rounded border p-1" onClick={()=>void chartXlsx(draft).then(blob=>download('chart-page-'+(region.pageIndex+1)+'.xlsx',blob,blob.type),error=>setMessage(String(error)))}>Excel</button>{(onInsertWriter||onQueueWriter)&&<button type="button" className="rounded border p-1" onClick={()=>void insertWriter()}>{onInsertWriter?'Insert into Writer':'Add to Writer queue'}</button>}<span>Chart edits included in project save.</span></div>
   </section>;
 }

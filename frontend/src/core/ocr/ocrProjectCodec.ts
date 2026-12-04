@@ -1,3 +1,4 @@
+import { decodeChartDraft } from '../chart/chartCodec';
 import { isOcrTestRuntime, ocrOutputIssue, UNVERIFIED_OCR_NOTICE } from './ocrOutputPolicy';
 import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
@@ -93,6 +94,7 @@ export function createOcrProjectPayload(
     ...region,
     documentFingerprint: input.documentFingerprint,
     bbox: { ...region.bbox },
+    chartDraft: decodeChartDraft(region.chartDraft)??undefined,
   }));
 
   const writerInsertionQueue = {
@@ -230,6 +232,7 @@ export async function readOcrProjectPayloadFromReader(
       ...region,
       documentFingerprint: manifest.documentFingerprint,
       bbox: { ...region.bbox },
+      chartDraft: decodeChartDraft(region.chartDraft)??undefined,
     })),
     writerInsertionQueue: {
       candidates: writerInsertionQueue.candidates.map((candidate) => ({

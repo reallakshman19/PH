@@ -28,6 +28,7 @@ export interface OcrRegionReviewWorkspaceProps {
   pdfBytes?: Uint8Array | null;
   onRegionTableFound?: (tableBlock: OcrTableBlock | null) => void;
   onWriterElementCreated?: (element: WriterElementV2) => void;
+  onInsertWriterElements?: (elements:WriterElementV2[])=>void|Promise<void>;
 }
 
 export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> = ({
@@ -43,6 +44,7 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
   pdfBytes = null,
   onRegionTableFound,
   onWriterElementCreated,
+  onInsertWriterElements,
 }) => {
   const [lastWriterElementType, setLastWriterElementType] = React.useState<string | null>(null);
   const reviewRef=React.useRef<HTMLDivElement>(null);
@@ -54,7 +56,22 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
 
   const [chartOpen, setChartOpen] = React.useState(false);
   const [chartDrafts, setChartDrafts] = React.useState<Record<string, ChartHistory>>({});
+  const chartHistoryRef=React.useRef<Record<string,ChartHistory>>({});
   const chartKey = selectedRegion ? JSON.stringify([documentFingerprint, selectedRegion.id, selectedRegion.pageId, selectedRegion.pageIndex, selectedRegion.bbox]) : '';
+  function changeChart(update:(h:ChartHistory)=>ChartHistory){
+    if(!selectedRegion)return;
+    const store=useOcrStore.getState();
+    const current=store.regions.find(r=>r.id===selectedRegion.id&&r.documentFingerprint===documentFingerprint);
+    if(!current)return;
+    const currentKey=JSON.stringify([documentFingerprint,current.id,current.pageId,current.pageIndex,current.bbox]);
+    if(currentKey!==chartKey)return;
+    const saved=chartHistoryRef.current[chartKey];
+    const prior=saved&&saved.present===current.chartDraft?saved:{...newChartHistory(),present:current.chartDraft??newChartHistory().present};
+    const next=update(prior);
+    chartHistoryRef.current[chartKey]=next;
+    store.upsertOcrRegion({...current,chartDraft:next.present,updatedAt:new Date().toISOString()});
+    setChartDrafts(prev=>({...prev,[chartKey]:next}));
+  }
   const activeRegionId=selectedRegion?.id;
   React.useEffect(()=>{
     if(!visible || !activeRegionId)return;
@@ -122,7 +139,7 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
       {selectedRegion && pdfBytes?.byteLength ? <div className="space-y-2">
         <Button variant="secondary" size="sm" onClick={() => setChartOpen(v => !v)}>{chartOpen ? 'Close Chart to Table' : 'Chart to Table'}</Button>
         {chartOpen && visible && <React.Suspense fallback={<p>Loading chart tools…</p>}>
-          <ManualChartPanel key={chartKey} region={selectedRegion} pdfBytes={pdfBytes} draft={chartDrafts[chartKey]?.present ?? newChartHistory().present} onChange={update => setChartDrafts(prev => ({...prev,[chartKey]:commitChart(prev[chartKey]??newChartHistory(),update)}))} canUndo={Boolean(chartDrafts[chartKey]?.past.length)} canRedo={Boolean(chartDrafts[chartKey]?.future.length)} onUndo={()=>setChartDrafts(prev=>({...prev,[chartKey]:undoChart(prev[chartKey]??newChartHistory())}))} onRedo={()=>setChartDrafts(prev=>({...prev,[chartKey]:redoChart(prev[chartKey]??newChartHistory())}))}/>
+          <ManualChartPanel key={chartKey} region={selectedRegion} pdfBytes={pdfBytes} draft={selectedRegion.chartDraft??newChartHistory().present} onChange={update=>changeChart(h=>commitChart(h,update))} canUndo={Boolean(chartDrafts[chartKey]?.past.length)} canRedo={Boolean(chartDrafts[chartKey]?.future.length)} onUndo={()=>changeChart(undoChart)} onRedo={()=>changeChart(redoChart)} onInsertWriter={onInsertWriterElements?element=>onInsertWriterElements([element]):undefined} onQueueWriter={onWriterElementCreated}/>
         </React.Suspense>}
       </div> : null}
       <OcrRegionActionPanel
