@@ -1,0 +1,69 @@
+import type {Point2D} from '../cad-geometry/types';
+import {pathSegments} from '../engineering-canvas/curveIntersections';
+import {transformPoint} from '../cad-geometry/matrix';
+import type {RegionResult} from './contracts';
+import {dist,dot,sub,lerp} from './geometry';
+
+export interface DimensionText {id:string;text:string;center:Point2D;angle?:number}
+export interface DimensionCandidate {
+  id:string;valueMm:number;routeId:string;labelId:string;dimensionPathId:string;
+  offsetPt:number;endpointErrorPt:number;score:number;
+}
+/** Bare numbers use the explicitly selected drawing unit. No bore/tag parsing here. */
+export function parseLengthMm(text:string,unit:'mm'|'cm'|'m'|'in'='mm'):number|undefined{
+  const m=text.trim().match(/^(\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)\s*(mm|cm|m|in|")?$/i);
+  if(!m)return;
+  const value=Number(m[1].replace(/,/g,'')),suffix=(m[2]?.toLowerCase()??unit);
+  const multiplier=suffix==='m'?1000:suffix==='cm'?10:suffix==='in'||suffix==='"'?25.4:1;
+  return Number.isFinite(value)&&value>0?value*multiplier:undefined;
+}
+export function dimensionTexts(result:RegionResult):DimensionText[]{
+  const rows:DimensionText[]=result.acquired.text.map(t=>({id:t.id,text:t.text,center:{x:t.x+t.width/2,y:t.y+t.height/2},angle:t.angleRad}));
+  for(const [i,c] of result.acquired.ocr.entries()){
+    if(c.kind!=='text')continue;
+    const center=transformPoint({x:c.width/2,y:c.height/2},c.matrix);
+    if(rows.some(r=>r.text.trim()===c.text.trim()&&dist(r.center,center)<Math.max(2,c.height)))continue;
+    rows.push({id:c.source?.targetId??'ocr/'+i,text:c.text,center});
+  }
+  return rows;
+}
+export interface DimensionOptions {unit?:'mm'|'cm'|'m'|'in';maxOffsetPt?:number;labelDistancePt?:number;endpointTolerancePt?:number}
+/** Rank written dimension candidates using a parallel witness line, extension geometry
+ * at both ends, and projected endpoint correspondence. Candidate output never overwrites edits.
+ */
+export function findDimensionCandidates(result:RegionResult,options:DimensionOptions={}):DimensionCandidate[]{
+  const labels=dimensionTexts(result).flatMap(t=>{const value=parseLengthMm(t.text,options.unit);return value===undefined?[]:[{...t,value}];});
+  const lines=result.acquired.paths.flatMap(p=>pathSegments(p).flatMap((s,i)=>s.kind==='line'?[{id:p.id+'/'+i,a:s.line.a,b:s.line.b}]:[]));
+  const maxOffset=options.maxOffsetPt??50,labelDistance=options.labelDistancePt??12,tol=options.endpointTolerancePt??2;
+  const out:DimensionCandidate[]=[];
+  for(const r of result.routes){
+    if(r.curve.kind!=='line')continue;
+    const {a,b}=r.curve.line,d=sub(b,a),length=dist(a,b);
+    if(length<1e-8)continue;
+    const u={x:d.x/length,y:d.y/length},n={x:-u.y,y:u.x};
+    for(const l of lines){
+      const v=sub(l.b,l.a),len=dist(l.a,l.b);
+      if(len<1e-8||Math.abs(dot(v,u)/len)<Math.cos(3*Math.PI/180))continue;
+      const ax=dot(sub(l.a,a),u),bx=dot(sub(l.b,a),u);
+      const [lo,hi]=[ax,bx].sort((x,y)=>x-y);
+      const offset=(dot(sub(l.a,a),n)+dot(sub(l.b,a),n))/2;
+      if(Math.abs(offset)<tol||Math.abs(offset)>maxOffset||Math.abs(lo)>tol||Math.abs(hi-length)>tol)continue;
+      const witness=(t:number)=>lines.some(w=>{
+        const wv=sub(w.b,w.a),wl=dist(w.a,w.b);
+        if(wl<1e-8||Math.abs(dot(wv,n)/wl)<Math.cos(8*Math.PI/180))return false;
+        const x1=dot(sub(w.a,a),u),x2=dot(sub(w.b,a),u);
+        if(Math.abs(x1-t)>tol||Math.abs(x2-t)>tol)return false;
+        const [y1,y2]=[dot(sub(w.a,a),n),dot(sub(w.b,a),n)].sort((x,y)=>x-y);
+        return y1<=Math.min(0,offset)+tol&&y2>=Math.max(0,offset)-tol;
+      });
+      if(!witness(0)||!witness(length))continue;
+      for(const label of labels){
+        const q=dot(sub(label.center,a),u),normal=dot(sub(label.center,a),n);
+        if(q<lo-tol||q>hi+tol||Math.abs(normal-offset)>labelDistance)continue;
+        const labelError=dist(label.center,lerp(l.a,l.b,.5)),endError=Math.abs(lo)+Math.abs(hi-length);
+        out.push({id:JSON.stringify([r.id,l.id,label.id]),valueMm:label.value,routeId:r.id,labelId:label.id,dimensionPathId:l.id,offsetPt:Math.abs(offset),endpointErrorPt:endError,score:1/(1+labelError+endError)});
+      }
+    }
+  }
+  return out.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
+}

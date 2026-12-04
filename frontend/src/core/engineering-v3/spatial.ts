@@ -58,8 +58,7 @@ function scaleFor(result:RegionResult,options:SpatialOptions):number|undefined{
     try{
       // Reuse the established scale fit; derive scale from a measured witness.
       const fit=fitPlanCalibration(region.rect,...region.calibration);
-      const w=region.calibration[0],length=dist(...w.span);
-      if(length>0&&fit)return (w.printedMm/length+region.calibration[1].printedMm/dist(...region.calibration[1].span))/2;
+      return fit.mmPerPoint;
     }catch{/* Keep coordinates unspecified if the current witness fit is not usable. */}
   }
 }
