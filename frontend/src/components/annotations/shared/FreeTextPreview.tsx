@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 interface FreeTextPreviewProps {
   text: string;
   /** Change when text styling changes without changing the element's dimensions. */
   styleKey: string;
   className?: string;
+  children?: ReactNode;
 }
 
 /**
@@ -12,7 +13,7 @@ interface FreeTextPreviewProps {
  * preview bounded to the annotation and tell the user when its text is hidden;
  * this does not predict how the PDF appearance will fit or wrap the text.
  */
-export function FreeTextPreview({ text, styleKey, className }: FreeTextPreviewProps) {
+export function FreeTextPreview({ text, styleKey, className, children }: FreeTextPreviewProps) {
   const textRef = useRef<HTMLDivElement>(null);
   const [measurement, setMeasurement] = useState({ clipped: false, width: 0, height: 0 });
 
@@ -40,7 +41,7 @@ export function FreeTextPreview({ text, styleKey, className }: FreeTextPreviewPr
       observer?.disconnect();
       document.fonts?.removeEventListener('loadingdone', measure);
     };
-  }, [text, styleKey]);
+  }, [text, styleKey, children]);
 
   const warning = 'The preview is clipped. The saved PDF may fit the text differently; enlarge the box to see the full preview.';
   const compactWarning = measurement.width < 95 || measurement.height < 18;
@@ -62,7 +63,7 @@ export function FreeTextPreview({ text, styleKey, className }: FreeTextPreviewPr
           overflowWrap: 'break-word',
         }}
       >
-        {normalizedText}
+        {children ?? normalizedText}
       </div>
       {measurement.clipped && (
         <span

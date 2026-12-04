@@ -1,4 +1,6 @@
 import type { CalloutShelfStyle, PdfAnnotation } from '@/core/annotations/types';
+import { normalizeCalloutTextRuns } from '@/core/annotations/calloutTextRuns';
+import { FREE_TEXT_FONTS, freeTextFace, isEmbeddedEditorFont } from '@/core/annotations/freeTextTypography';
 import type { NativeSourceRootEvidence } from './nativeCoverageAudit';
 import { isAnnotationType } from '@/core/annotations/annotationTypes';
 import type { ReviewMetadata, ReviewReply, ReviewStatus } from '@/core/review/types';
@@ -439,6 +441,12 @@ function parseRootAnnotation(
     // Do not fall back to stale PDFHubData text when the portable annotation
     // carries rich native content but no flat Contents representation.
     data.text = '';
+  }
+
+  delete data.calloutTextRuns;
+  if (type === 'callout' && !hasNativeRichText && text !== null && readText(dict, 'PDFHubType', lib) === 'callout') {
+    const runs = normalizeCalloutTextRuns(customData.calloutTextRuns, text);
+    if (runs) data.calloutTextRuns = runs;
   }
 
   if (hasNativeRichText) {
@@ -990,7 +998,10 @@ function readDefaultAppearance(
       if (operator === 'Tf' && index >= 1) {
         if (index >= 2) {
           const fontToken = tokens[index - 2].replace(/^\//, '').toLowerCase();
-          if (fontToken.includes('helv') || fontToken.includes('arial')) {
+          const face = freeTextFace(fontToken);
+          if (isEmbeddedEditorFont(face)) {
+            fontFamily = FREE_TEXT_FONTS[face].css;
+          } else if (fontToken.includes('helv') || fontToken.includes('arial')) {
             fontFamily = 'Helvetica, Arial, sans-serif';
           } else if (fontToken.includes('cour')) {
             fontFamily = 'Courier New, Courier, monospace';

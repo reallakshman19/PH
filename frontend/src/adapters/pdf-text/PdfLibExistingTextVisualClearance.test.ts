@@ -1,5 +1,8 @@
+import { readFile } from 'node:fs/promises';
+import { URL as NodeURL } from 'node:url';
 import {
   PDFDocument,
+  PDFDict,
   PDFName,
   StandardFonts,
 } from 'pdf-lib';
@@ -7,6 +10,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 
 import {
@@ -25,11 +29,44 @@ import {
 import {
   analyzeExistingTextVisualClearance,
 } from './PdfLibExistingTextVisualClearance';
+import { applyReconstructedExistingTextReplacementToDocument } from './PdfLibExistingTextReconstruction';
+import { pdfLib } from '@/core/pdf/lazyPdfLib';
 
 const REVISION =
   'sha256:visual-clearance-test';
 const PAGE_ID =
   'stable-page-1';
+
+describe('embedded fonts for existing-text reconstruction', () => {
+  it('proves clearance with the chosen face and embeds it in the edited page', async () => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      const file = url.split('/').at(-1)?.split('?')[0];
+      const bytes = await readFile(new NodeURL('../../core/pdf-fonts/assets/ibm-plex/' + file, import.meta.url));
+      return new Response(Uint8Array.from(bytes));
+    });
+    try {
+      const data = await fixture();
+      const input = {
+        ...data, pdfBytes: data.bytes, currentRevisionId: REVISION,
+        intent: { ...data.intent, styleOverride: { fontFamily: 'IBMPlexMono' as const, bold: true } },
+      };
+      const clearance = await analyzeExistingTextVisualClearance(input);
+      expect(clearance.status).toBe('proved');
+      if (clearance.status !== 'proved') return;
+      expect(clearance.proof.replacementBoundsPt.width).toBeCloseTo(36, 1);
+
+      const document = await PDFDocument.load(data.bytes);
+      const result = await applyReconstructedExistingTextReplacementToDocument(document, await pdfLib(), input);
+      expect(result.baseFont).toContain('IBMPlexMono-Bold');
+      const saved = await PDFDocument.load(await document.save());
+      const fonts = saved.getPage(0).node.Resources()!.lookup(PDFName.of('Font'), PDFDict);
+      expect(fonts.keys().some((key) =>
+        fonts.lookup(key, PDFDict).get(PDFName.of('BaseFont'))?.toString().includes('IBMPlexMono-Bold'))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 async function fixture(
   options: {

@@ -91,6 +91,11 @@ export interface ExistingTextStyleOverride {
   letterSpacingPt?: number;
 }
 
+/** Font changes on a single span use the visual-clearance reconstruction path. */
+export type ExistingTextSpanStyleOverride = Omit<ExistingTextStyleOverride, 'fontFamily'> & {
+  fontFamily?: import('../annotations/freeTextTypography').EditablePdfFontFamily;
+};
+
 export interface ExistingTextFragmentRange {
   start: number;
   end: number;
@@ -128,7 +133,7 @@ export interface ExistingTextEditIntent {
   sourceEditability:
     | 'native-replacement-candidate'
     | 'reconstructed-candidate';
-  styleOverride?: ExistingTextStyleOverride;
+  styleOverride?: ExistingTextSpanStyleOverride;
 }
 
 export interface ExistingTextIntentValidation {

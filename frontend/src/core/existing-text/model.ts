@@ -146,7 +146,7 @@ export function buildExistingTextSpan(
 export function createExistingTextEditIntent(
   span: ExistingTextSpan,
   replacementText: string,
-  styleOverride?: import('./types').ExistingTextStyleOverride,
+  styleOverride?: import('./types').ExistingTextSpanStyleOverride,
 ): ExistingTextEditIntent {
   if (
     span.editability === 'unsupported'

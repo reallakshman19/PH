@@ -1,5 +1,6 @@
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { MAX_PREVIEW_MARKUP_QUADS, squiggleSegmentBudget, squiggleWave } from '@/core/annotations/squigglyGeometry';
+import { fitStampFontSize } from './stampTextLayout';
 
 type PDFDict = import('pdf-lib').PDFDict;
 type PDFDocument = import('pdf-lib').PDFDocument;
@@ -172,10 +173,8 @@ export async function attachNativeStampAppearance(
   const fillRgb = [fill.r, fill.g, fill.b].map(f).join(' ');
   const textRgb = [textColor.r, textColor.g, textColor.b].map(f).join(' ');
 
-  const preferredFontSize = typeof annotation.data.fontSize === 'number'
-    ? Math.max(8, Math.min(36, annotation.data.fontSize))
-    : 14;
-  const fontSize = Math.min(preferredFontSize, (height - 6) * 0.8, (width - 8) / Math.max(unitTextWidth, 0.01));
+  const preferredSize = typeof annotation.data.fontSize === 'number' ? annotation.data.fontSize : undefined;
+  const fontSize = fitStampFontSize(unitTextWidth, width, height, preferredSize);
   if (fontSize < 4) throw new Error('Cannot render native stamp: its text is too long for the stamp.');
   const textX = (width - unitTextWidth * fontSize) / 2;
   const textY = (height - font.heightAtSize(fontSize)) / 2 + fontSize * 0.2;

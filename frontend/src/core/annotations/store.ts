@@ -103,7 +103,7 @@ function clipboardPageSnapshot(graph: PageGraph<PageNode> | null): string | null
 type AnnotationUpdates = Array<{ id: string; data: Partial<PdfAnnotation> }>;
 
 interface AnnotationActions {
-  addAnnotation: (annotation: PdfAnnotation) => void;
+  addAnnotation: (annotation: PdfAnnotation) => Promise<boolean>;
   addManyAnnotations: (annotations: PdfAnnotation[], historyLabel?: string) => Promise<boolean>;
   replaceAnnotations: (removeIds: string[], insertBatch: PdfAnnotation[], historyLabel?: string) => void;
   updateAnnotation: (id: string, data: Partial<PdfAnnotation>) => void | Promise<void>;
@@ -133,7 +133,7 @@ interface AnnotationActions {
   updateReviewReply: (id: string, replyId: string, content: string) => void;
   deleteReviewReply: (id: string, replyId: string) => void;
   toggleLockSelection: () => void;
-  updateStyleForSelection: (stylePatch: Partial<AnnotationStyle> & Partial<AnnotationData>) => void;
+  updateStyleForSelection: (stylePatch: Partial<AnnotationStyle> & Partial<AnnotationData>) => Promise<boolean>;
   setPageCalibration: (pageNumber: number, calibration: ScaleCalibration) => void;
   setAllPagesCalibration: (calibration: ScaleCalibration) => void;
   getPageCalibration: (pageNumber: number) => ScaleCalibration;
@@ -1309,7 +1309,7 @@ export const useAnnotationStore =
       ...get().selectedAnnotationIds,
     ];
 
-    runMutation((state) => {
+    return runMutation((state) => {
       if (targetIds.length === 0) return state;
 
       const selectedSet = new Set(targetIds);
