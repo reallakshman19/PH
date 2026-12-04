@@ -6,9 +6,10 @@ import { convertTextContentToOcrPageResult, type PdfNativeTextItem } from '../oc
 import { extractScaleOneViewportTransform } from '../ocr/ocrViewportGeometry';
 import { runOcrRegion } from '../ocr/ocrRegionRunner';
 import type { OcrWord } from '../ocr/types';
-import { calibrateLabels,axisMultiplier, type Label } from './autoCalibration';
+import { calibrateLabels,axisMultiplier, type Label,type AxisFit } from './autoCalibration';
 import type { Plot } from './rasterChart';
 import { readVerticalScaleWords } from './rotatedAxisLabels';
+import { readGridTickLabels } from './gridTickLabels';
 export async function autoChartAxes(bytes:Uint8Array,crop:RasterizedPdfPage,region:OcrRegion,plot:Plot,signal:AbortSignal){
  const inverse=crop.pixelToPdfTransform&&invertAffineMatrix([...crop.pixelToPdfTransform] as AffineMatrix2D);
  if(!inverse)throw new Error('Crop coordinate mapping unavailable.');
@@ -26,19 +27,31 @@ export async function autoChartAxes(bytes:Uint8Array,crop:RasterizedPdfPage,regi
  signal.throwIfAborted();
  const initial=calibrateLabels(native,plot);
  if(initial.x&&initial.y&&!initial.x.ambiguous&&!initial.y.ambiguous)return {...initial,labels:native};
+ let scannedLabels:Label[]=[];
+ let recognitionError:unknown;
  try{
   const ocr=await runOcrRegion({documentFingerprint:region.documentFingerprint,region:{...region,mode:'text'},page:rasterizedPdfPageToOcrEnginePageInput(crop),engineId:'tesseract-js',profileId:'region-only',signal});
   signal.throwIfAborted();
-  if(ocr.pageResult.geometryProvenance!=='pdf-user-space-v2')return {...initial,labels:native};
-  const scannedLabels=labels(ocr.pageResult.words??[]);
-  const scanned=calibrateLabels(scannedLabels,plot);
-  const combined=[...native,...scannedLabels.filter(l=>!native.some(n=>n.text===l.text&&Math.hypot(n.x-l.x,n.y-l.y)<.02))];
-  if(axisMultiplier(combined,plot,'y')===undefined){
-   try{combined.push(...await readVerticalScaleWords(crop,plot,region.documentFingerprint,signal));}
-   catch{signal.throwIfAborted();} // A failed optional pass leaves ordinary calibration usable.
-  }
-  const fits={x:!initial.x||(scanned.x&&scanned.x.count>initial.x.count)?scanned.x:initial.x,y:!initial.y||(scanned.y&&scanned.y.count>initial.y.count)?scanned.y:initial.y};
-  for(const key of ['x','y'] as const){const fit=fits[key];if(fit)fit.axis.multiplier=axisMultiplier(combined,plot,key);}
-  return {...fits,labels:combined};
- }catch(error){signal.throwIfAborted();if(initial.x||initial.y||native.length)return {...initial,labels:native};throw error;}
+  if(ocr.pageResult.geometryProvenance==='pdf-user-space-v2')scannedLabels=labels(ocr.pageResult.words??[]);
+ }catch(error){signal.throwIfAborted();recognitionError=error;}
+ const combined=[...native,...scannedLabels.filter(l=>!native.some(n=>n.text===l.text&&Math.hypot(n.x-l.x,n.y-l.y)<.02))];
+ const scanned=calibrateLabels(scannedLabels,plot);
+ const better=(a:AxisFit|null,b:AxisFit|null)=>!a||b&&(b.count>a.count||b.count===a.count&&b.residual+1e-5<a.residual)?b:a;
+ const fits={x:better(initial.x,scanned.x),y:better(initial.y,scanned.y)};
+ const missing=(['x','y'] as const).filter(key=>!fits[key]||fits[key]!.count<3||fits[key]!.ambiguous);
+ if(missing.length||axisMultiplier(combined,plot,'x')===undefined){
+  try{
+   const ticks=await readGridTickLabels(crop,plot,missing,axisMultiplier(combined,plot,'x')===undefined,signal);
+   const targeted=calibrateLabels(ticks,plot);
+   for(const key of missing)fits[key]=better(fits[key],targeted[key]);
+   combined.push(...ticks);
+  }catch(error){signal.throwIfAborted();recognitionError??=error;}
+ }
+ if(axisMultiplier(combined,plot,'y')===undefined){
+  try{combined.push(...await readVerticalScaleWords(crop,plot,region.documentFingerprint,signal));}
+  catch(error){signal.throwIfAborted();recognitionError??=error;}
+ }
+ for(const key of ['x','y'] as const){const fit=fits[key];if(fit)fit.axis.multiplier=axisMultiplier(combined,plot,key);}
+ if(!fits.x&&!fits.y&&!combined.length&&recognitionError)throw recognitionError;
+ return {...fits,labels:combined};
 }
