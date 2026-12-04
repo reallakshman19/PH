@@ -1,7 +1,7 @@
 import type {Point2D,CadPathClip} from '../cad-geometry/types';
 import {evaluateCubicBezier} from '../cad-geometry/arcFitting';
 import {clipOutline} from '../scaled-plan/straightCenterline';
-import {pathSegments,unitPolynomialRoots,segmentEnvelope,type PathSegment,type Cubic} from '../engineering-canvas/curveIntersections';
+import {pathSegments,unitPolynomialRoots,lineEllipseHits,type PathSegment,type Cubic} from '../engineering-canvas/curveIntersections';
 import {ellipsePoint} from '../engineering-canvas/analyticEllipse';
 import type {AcquiredRegion,Box,CurvePiece,RegionProfile} from './contracts';
 
@@ -23,12 +23,24 @@ function split(c:Cubic,t:number):[Cubic,Cubic]{
 function slice(c:Cubic,lo:number,hi:number):Cubic{
   const left=split(c,hi)[0];return lo===0?left:split(left,lo/hi)[1];
 }
-/** Exact rectangular clipping for lines and cubic curves; keep unhandled ellipses in source scene. */
+/** Rectangular clipping of line, cubic and analytic ellipse primitives. */
 export function clipCurve(s:PathSegment,box:Box):PathSegment[]{
   if(s.kind==='line'){const p=clipOutline([s.line.a,s.line.b],box);return p?[{kind:'line',line:{a:p[0],b:p[1]}}]:[];}
   if(s.kind==='ellipse'){
-    const b=segmentEnvelope(s);
-    return inside({x:b.x,y:b.y},box)&&inside({x:b.x+b.width,y:b.y+b.height},box)?[s]:[];
+    const e=s.ellipse;if(Math.abs(e.sweep)<1e-10)return [];
+    const corners=[{x:box.x,y:box.y},{x:box.x+box.width,y:box.y},{x:box.x+box.width,y:box.y+box.height},{x:box.x,y:box.y+box.height}];
+    const cuts=[0,1],tau=2*Math.PI,mod=(x:number)=>(x%tau+tau)%tau;
+    for(let i=0;i<4;i++)for(const hit of lineEllipseHits({a:corners[i],b:corners[(i+1)%4]},e)){
+      const d=sub(hit.point,e.center),c=Math.cos(e.rotation),q=Math.sin(e.rotation);
+      const angle=Math.atan2((-q*d.x+c*d.y)/e.ry,(c*d.x+q*d.y)/e.rx);
+      const t=mod((angle-e.start)*Math.sign(e.sweep))/Math.abs(e.sweep);
+      if(t>1e-9&&t<1-1e-9)cuts.push(t);
+    }
+    cuts.sort((a,b)=>a-b);
+    return cuts.slice(1).flatMap((hi,i)=>{
+      const lo=cuts[i];
+      return hi-lo>1e-9&&inside(pointAt(s,(lo+hi)/2),box)?[{kind:'ellipse' as const,ellipse:{...e,start:e.start+e.sweep*lo,sweep:e.sweep*(hi-lo)}}]:[];
+    });
   }
   const c=s.cubic,cuts=[0,1];
   for(const axis of ['x','y'] as const){

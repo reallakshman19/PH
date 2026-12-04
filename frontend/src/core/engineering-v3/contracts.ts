@@ -45,6 +45,8 @@ export interface Route {
   curve:PathSegment;
   sourceIds:readonly string[];
   graphicalWidthPt?:number;
+  graphicalEndWidthsPt?:readonly [number,number];
+  componentHint?:'reducer';
   layer?:string;
   /** Engineering OD/length are intentionally not derived from graphical widths. */
 }
