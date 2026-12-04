@@ -61,12 +61,16 @@ test('Chart to Table: actual PDF crop, calibration, editable output and region p
   await restored.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'chart-project.pdfhub.zip',mimeType:'application/zip',buffer:bytes});
   await expect(restored.locator('[data-page="1"] canvas')).toBeVisible({timeout:20000});
   await restored.getByRole('button',{name:'OCR',exact:true}).click();
-  await expect(restored.getByTestId('ocr-region-row')).toHaveCount(1,{timeout:15000});
-  await restored.getByTestId('ocr-region-select').first().click();
+  // Restoring a project does not restore the OCR scope toggle. The region
+  // exists in the mounted but hidden area workspace until Read areas is chosen.
+  await restored.getByRole('button',{name:'Read areas',exact:true}).click({timeout:15000});
+  const regionRow=restored.getByTestId('ocr-region-row').filter({visible:true});
+  await expect(regionRow).toHaveCount(1,{timeout:15000});
+  await regionRow.getByTestId('ocr-region-select').click({timeout:15000});
   await restored.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
   const panel=restored.getByTestId('chart-to-table-workspace').filter({visible:true}).first();
   await expect(panel.getByLabel('Y value for point 1',{exact:true})).toHaveValue('42');
   await expect(panel.getByLabel('X anchor 2 value',{exact:true})).toHaveValue('100');
- }finally{await fresh.close();}
+ }finally{await fresh.close().catch(()=>undefined);}
 
 });

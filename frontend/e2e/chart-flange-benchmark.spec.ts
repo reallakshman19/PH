@@ -1,6 +1,7 @@
 import { test,expect } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
-import { readFile } from 'node:fs/promises';
+import { readFile,writeFile } from 'node:fs/promises';
+import JSZip from 'jszip';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 import { flangeBenchmarkPng } from './fixtures/chart-benchmark/flangeBenchmarkPng';
 
@@ -66,7 +67,25 @@ test('CT-B09 PDF crop, five engineering curves, physical units and wide CSV',asy
  const errors:number[]=[];
  ref.forEach((r,i)=>r.y.forEach((expected,j)=>{const row=rows.find(v=>v[0]===r.start+j*5000);expect(row?.[i+1]).not.toBeNull();expect(row?.[i+1]).toBeDefined();errors.push(Math.abs(row![i+1]!-expected));}));
  expect(errors).toHaveLength(42);
- await test.info().attach('CT-B09-browser-errors.json',{body:JSON.stringify({count:errors.length,maePsi:errors.reduce((a,b)=>a+b,0)/errors.length,maxPsi:Math.max(...errors),errors}),contentType:'application/json'});
+ const report=JSON.stringify({count:errors.length,maePsi:errors.reduce((a,b)=>a+b,0)/errors.length,maxPsi:Math.max(...errors),errors});
+ const reportPath=test.info().outputPath('CT-B09-browser-errors.json');
+ await writeFile(reportPath,report);
+ await test.info().attach('CT-B09-browser-errors.json',{path:reportPath,contentType:'application/json'});
+ // Check the real XLSX emitted by the browser, not just the helper's return value.
+ const [excel]=await Promise.all([page.waitForEvent('download'),panel.getByRole('button',{name:'Wide batch Excel',exact:true}).click()]);
+ const excelPath=await excel.path();if(!excelPath)throw Error('Missing Excel export');
+ const workbook=await JSZip.loadAsync(await readFile(excelPath));
+ const sheet=await workbook.file('xl/worksheets/sheet1.xml')!.async('string');
+ expect(sheet).toContain('<c r="A2"><v>0</v></c>');
+ expect(sheet).toContain('<c r="A16"><v>70000</v></c>');
+ for(const col of ['B','C','D','E','F'])expect(sheet).toContain('<c r="'+col+'16"/>');
+ // Compare each numeric or absent cell with the actual exported CSV.
+ rows.forEach((row,i)=>row.forEach((value,j)=>{
+  const address=String.fromCharCode(65+j)+(i+2);
+  const numberCell=new RegExp('<c r="'+address+'"><v>([^<]+)</v></c>').exec(sheet);
+  if(value===null)expect(sheet).toContain('<c r="'+address+'"/>');
+  else {expect(numberCell).not.toBeNull();expect(Number(numberCell![1])).toBeCloseTo(value,4);}
+ }));
  expect(Math.max(...errors)).toBeLessThan(200);
  await page.getByRole('button',{name:'Close Chart to Table',exact:true}).filter({visible:true}).first().click();
  await page.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
