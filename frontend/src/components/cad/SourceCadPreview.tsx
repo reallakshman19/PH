@@ -183,9 +183,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     catch(e){setSaveScaleError(e instanceof Error?e.message:'Unable to save calibration.');}
   }
   const {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst} = plan;
-  const centerline = useStraightCenterline(scene.paths,plan.fit,planBox);
+  const centerline = useStraightCenterline(scene.paths,allowPlan?plan.fit:null,allowPlan?planBox:null);
   const centerlineAttempt = centerline.attempt;
-  const elbow = useElbowReview(scene.paths,plan.fit,planBox);
+  const elbow = useElbowReview(scene.paths,allowPlan?plan.fit:null,allowPlan?planBox:null);
   const elbowDraft = elbow.draft;
   const raster = useMemo(() => {
     const source = document.createElement('canvas');
@@ -372,7 +372,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     }
     ctx.beginPath();ctx.rect(region.x,region.y,region.width,region.height);ctx.clip();
     if (display === 'schematic') drawSchematicOverlay(ctx, schematic.graph, scale, schematic.trace);
-    if (display === 'plan') {
+    if (display === 'plan' && allowPlan) {
       drawPlanCalibration(ctx, {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst}, scale);
       drawStraightCenterline(ctx,centerlineAttempt,scale);
       drawElbowReview(ctx,elbowDraft,scale);
@@ -407,7 +407,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.restore();
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, standalone,showGrid,gridStep,imageRevision, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, standalone,showGrid,gridStep,imageRevision, allowPlan, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
   // Pointer-move previews draw only the small interaction layer, not the complete scene.
   useLayoutEffect(()=>{
     const node=interactionCanvas.current,ctx=node?.getContext('2d');
@@ -533,7 +533,8 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           axis={moveAxis} onAxisChange={setMoveAxis} nudgeStep={nudgeStep} onNudgeStepChange={setNudgeStep}
           snapMove={snapMove} onSnapMoveChange={setSnapMove} onEditAction={exitMove} />}
         {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
-        {display === 'plan' && <>
+        {display === 'plan' && !allowPlan&&<div role="status">This source region no longer has a scaled-plan basis. Return to Source Regions to refresh it.</div>}
+        {display === 'plan' && allowPlan&&<>
           <PlanCalibrationControls plan={{...plan,start:next=>{centerline.cancel();elbow.clear();plan.start(next);}}} onSave={scaledRegion?saveCalibration:undefined} saved={savedCalibration}/>
           {saveScaleError&&<div role="alert">{saveScaleError}</div>}
           <StraightCenterlineControls centerline={centerline} enabled={Boolean(plan.fit&&planBox)} onBegin={()=>{plan.cancel();elbow.clear();centerline.begin();}} />
@@ -561,7 +562,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
               const rect = e.currentTarget.getBoundingClientRect();
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
               if (display === 'schematic') { schematic.click({ x, y }); return; }
-              if (display === 'plan') { if (elbow.picking) elbow.click({x,y},scale); else if (centerline.picking) centerline.click({x,y},scale); else plan.click({x,y}); return; }
+              if (display === 'plan') { if(!allowPlan)return; if (elbow.picking) elbow.click({x,y},scale); else if (centerline.picking) centerline.click({x,y},scale); else plan.click(plan.target==='area'?{x,y}:drawingPoint({x,y})); return; }
               if(!readOnly&&measuring&&editing&&calibration&&measureScope){
                 const p=drawingPoint({x,y});
                 if(!insidePlan(p,measureScope)){editor.report(new Error('Pick inside the calibrated area.'));return;}
