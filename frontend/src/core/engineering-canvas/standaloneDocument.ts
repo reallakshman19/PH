@@ -19,6 +19,11 @@ export interface StandaloneCadFile {
   entities:CadPathEdit[];
 }
 export const useStandaloneCad = create<{generation:number;sheet:CadSheet|null}>(()=>({generation:-1,sheet:null}));
+/** Subscribe to current document ownership without coupling shell routing to PDF internals. */
+export function useActiveStandaloneCad():CadSheet|null{
+  const generation=useSessionStore(getDocumentSessionGeneration);
+  return useStandaloneCad(s=>s.generation===generation?s.sheet:null);
+}
 export function activeCadSheet():CadSheet|null {
   const state=useStandaloneCad.getState(),session=useSessionStore.getState();
   return state.generation===getDocumentSessionGeneration()&&!session.workingBytes&&!session.originalBytes&&!session.activeRevisionId?state.sheet:null;
