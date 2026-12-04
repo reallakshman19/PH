@@ -30,6 +30,7 @@ export type EngineeringCommand=
   |{type:'add';route:Route;attributes?:RouteAttributes}
   |{type:'delete';routeIds:readonly string[]}
   |{type:'reprocess';profile:RegionResult['profile']}
+  |{type:'replace-reconstruction';result:RegionResult}
   |{type:'options';options:EngineeringOptions};
 export const createEditSession=(base:RegionResult,options:EngineeringOptions={}):EditSession=>({
   present:{base,options,serial:0,overlay:{replacements:{},removed:[],attributes:{},lengths:{},componentKinds:{}}},past:[],future:[]
@@ -136,8 +137,9 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
     case 'component':{overlay.componentKinds[command.componentId]=command.kind;break;}
     case 'add':{put(command.route);if(command.attributes)overlay.attributes[command.route.id]={...command.attributes};break;}
     case 'delete':{command.routeIds.forEach(remove);break;}
+    case 'replace-reconstruction':
     case 'reprocess':{
-      const next=reconstructRegion(base.acquired,command.profile);
+      const next=command.type==='replace-reconstruction'?command.result:reconstructRegion(base.acquired,command.profile);
       // Preserve edited geometry even when the representation no longer produces that ID.
       // Suppress newly reconstructed exact-source alternatives to edited or deleted routes.
       const edited=current.filter(r=>Object.hasOwn(overlay.replacements,r.id));

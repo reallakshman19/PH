@@ -39,7 +39,9 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     try{
       const prior=session?.present;
       if(prior&&prior.base.profile.source===profile.source&&!readOcr){
-        setSession(s=>s?dispatchEngineering(s,{type:'reprocess',profile}):s);return;
+        const result=await reconstructInWorker(prior.base.acquired,profile,ctl.signal);ctl.signal.throwIfAborted();
+        setSession(s=>s?dispatchEngineering(s,{type:'replace-reconstruction',result}):createEditSession(result));
+        setNotice(result.routes.length+' reconstructed routes');return;
       }
       const ocr=corrected?.documentFingerprint===docId?corrected.pages.find(p=>p.pageIndex===page.pageNumber-1&&p.geometryProvenance==='pdf-user-space-v2'&&(!p.pageId||p.pageId===owner.session.pageGraph?.pages[page.pageNumber-1]?.pageId)):undefined;
       let acquired=await acquireRegion(page,{documentId:docId,revision,region},profile,ocr,ctl.signal);
@@ -54,7 +56,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         }catch(e){ctl.signal.throwIfAborted();acquired={...acquired,notes:[...acquired.notes,'OCR: '+String(e)]};}
       }
       const result=await reconstructInWorker(acquired,profile,ctl.signal);ctl.signal.throwIfAborted();
-      setSession(s=>s?{present:{...s.present,base:result},past:[...s.past,s.present],future:[]}:createEditSession(result));
+      setSession(s=>s?dispatchEngineering(s,{type:'replace-reconstruction',result}):createEditSession(result));
       setTab('canvas');setNotice(result.routes.length+' reconstructed routes');
     }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
     finally{if(job.current===ctl){job.current=null;setBusy(false);}}
@@ -91,12 +93,12 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         {model.result.profile.view==='isometric'&&<button className={btn} onClick={()=>updateSpatial({isoAxes:{x:{x:Math.sqrt(3)/2,y:.5},y:{x:-Math.sqrt(3)/2,y:.5},z:{x:0,y:-1}}})}>Use standard ISO axes</button>}
       </div>
       {tab==='canvas'&&<div className="flex flex-wrap lg:flex-nowrap gap-2 min-h-[450px]">
-        <V3Viewport routes={model.result.routes} region={region.rect} reference={reference} pageWidth={viewport.width} pageHeight={viewport.height} selected={selectedIds} onSelect={(id,add)=>setSelected(old=>!id?[]:add?old.includes(id)?old.filter(x=>x!==id):[...old,id]:[id])} onMove={delta=>command({type:'transform',routeIds:selectedIds,delta,connected:true})}/>
+        <V3Viewport routes={model.result.routes} remainingPaths={model.result.acquired.paths} remainingPathIds={model.result.remainingPathIds} region={region.rect} reference={reference} pageWidth={viewport.width} pageHeight={viewport.height} selected={selectedIds} onSelect={(id,add)=>setSelected(old=>!id?[]:add?old.includes(id)?old.filter(x=>x!==id):[...old,id]:[id])} onMove={delta=>command({type:'transform',routeIds:selectedIds,delta,connected:true})}/>
         <aside className="w-full lg:w-64 shrink-0 border rounded p-2 space-y-2">
           <label>Route <select className={field+' w-full'} value={route?.id??''} onChange={e=>setSelected(e.target.value?[e.target.value]:[])}><option value="">Select route</option>{model.result.routes.map((r,i)=><option key={r.id} value={r.id}>{i+1} · {r.kind}</option>)}</select></label>
           {route&&<div key={route.id} className="space-y-1">
-            <label>Length mm <input className={field+' w-full'} type="number" defaultValue={model.associated.lengths[route.id]??''} onBlur={e=>command({type:'length',routeId:route.id,lengthMm:numeric(e.target.value)})}/></label>
-            {(['lineTag','boreMm','outsideDiameterMm','wallThicknessMm','material','rating'] as const).map(n=><label key={n} className="block">{n}<input className={field+' w-full'} defaultValue={attrs[n]??''} onBlur={e=>setAttribute(n,e.target.value)}/></label>)}
+            <label>Length mm <input className={field+' w-full'} type="number" key={model.associated.lengths[route.id]??''} defaultValue={model.associated.lengths[route.id]??''} onBlur={e=>command({type:'length',routeId:route.id,lengthMm:numeric(e.target.value)})}/></label>
+            {(['lineTag','boreMm','outsideDiameterMm','wallThicknessMm','material','rating'] as const).map(n=><label key={n} className="block">{n}<input className={field+' w-full'} key={String(attrs[n]??'')} defaultValue={attrs[n]??''} onBlur={e=>setAttribute(n,e.target.value)}/></label>)}
             {component&&<label>Component <select className={field} value={component.kind} onChange={e=>command({type:'component',componentId:component.id,kind:e.target.value as ComponentKind})}>{['pipe','elbow','tee','reducer','flange','valve','support','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>}
             <div className="flex flex-wrap gap-1"><button className={btn} onClick={()=>command({type:'split',routeId:route.id,t:.5})}>Split midpoint</button><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),degrees:90,connected:true})}>Rotate 90°</button><button className={btn} onClick={()=>command({type:'delete',routeIds:selectedIds})}>Delete</button>{selectedIds.length===2&&<button className={btn} onClick={()=>command({type:'merge',routeIds:[selectedIds[0],selectedIds[1]]})}>Merge</button>}</div>
             {model.topology.graph.nodes.filter(n=>n.ports.some(p=>p.routeId===route.id)).map(n=><div key={n.id}>Node ({n.point.x.toFixed(1)}, {n.point.y.toFixed(1)}) <button className={btn} onClick={()=>{if(options)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{x:0,y:0,z:0}}}});}}>Set local XYZ origin</button></div>)}
