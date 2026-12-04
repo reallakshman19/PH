@@ -28,7 +28,7 @@ jobs:
           node-version-file: '.nvmrc'
       - run: corepack enable && corepack prepare pnpm@10.23.0 --activate
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run src/core/chart --pool=forks --maxWorkers=1
+      - run: pnpm exec vitest run src/core/chart src/core/ocr/__tests__/ocrProjectCodec.test.ts --pool=forks --maxWorkers=1
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm exec playwright test e2e/chart-to-table.spec.ts e2e/chart-flange-benchmark.spec.ts --reporter=line
       - uses: actions/upload-artifact@v4

@@ -3,8 +3,21 @@ import JSZip from 'jszip';
 import { newChartDraft } from './manualChart';
 import { decodeChartDraft,readChartJson } from './chartCodec';
 import { appendPastedRows } from './chartEditing';
-import { chartMatrix,chartWriterTable,chartXlsx } from './chartExports';
+import { batchSamples } from './chartBatch';
+import { chartMatrix,chartWriterTable,chartXlsx,excelColumn } from './chartExports';
 describe('chart persistence and exports',()=>{
+ it('uses Excel column names beyond Z',()=>{expect([0,25,26,51,52,701,702].map(excelColumn)).toEqual(['A','Z','AA','AZ','BA','ZZ','AAA']);});
+ it('exports inverse batch in physical units with nulls preserved in native Writer and XLSX',async()=>{
+  const d=newChartDraft();d.x={label:'Moment (ft-lb)',scale:'linear',multiplier:1000,anchors:[{point:{x:0,y:1},value:'0'},{point:{x:1,y:1},value:'100'}]};d.y={label:'Pressure (psi)',scale:'linear',multiplier:1000,anchors:[{point:{x:0,y:1},value:'0'},{point:{x:0,y:0},value:'10'}]};
+  d.samples=batchSamples(d,[{id:'a',name:'A',color:'#000000',segments:[{kind:'line',a:{x:0,y:0},b:{x:1,y:1}}]},{id:'b',name:'B',color:'#000000',segments:[{kind:'line',a:{x:.2,y:.4},b:{x:.6,y:.8}}]}],'y',[5000,9000],'left','inverse');
+  const table=chartWriterTable(d,400,true);
+  expect(table.columns.map(c=>c.label)).toEqual(['Pressure (psi)','A','B']);
+  expect(table.rows[0].cells.map(c=>c.text)).toEqual(['5000','50000','30000']);
+  expect(table.rows[1].cells[2].text).toBe('');
+  const zip=await JSZip.loadAsync(await chartXlsx(d,true));const sheet=await zip.file('xl/worksheets/sheet1.xml')!.async('string');
+  expect(sheet).toContain('<c r="A2"><v>5000</v></c>');expect(sheet).toContain('<c r="B2"><v>50000</v></c>');expect(sheet).toContain('<c r="C3"/>');
+ });
+
  it('round trips partial and dual-axis data without review requirements',()=>{const d=appendPastedRows(newChartDraft(),'1\t\n\t20','A','right');expect(readChartJson(JSON.stringify({version:1,draft:d}))).toEqual(d);});
  it('rejects malformed JSON without affecting existing data',()=>{expect(readChartJson('{')).toBeNull();expect(decodeChartDraft({samples:[null]})).toBeNull();});
  it('creates an editable native Writer table with blank cells',()=>{const d=appendPastedRows(newChartDraft(),'1\t','A','left');const table=chartWriterTable(d,400);expect(table.columns.map(c=>c.label)).toEqual(['Series','X','Y','Method']);expect(table.rows[0].cells.map(c=>c.text)).toEqual(['A','1','','manual']);});

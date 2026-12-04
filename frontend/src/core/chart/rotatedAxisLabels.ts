@@ -39,9 +39,10 @@ export async function readVerticalScaleWords(crop:RasterizedPdfPage,plot:Plot,do
  signal.throwIfAborted();
  const labels:Label[]=[];
  for(const page of result.pages){
-  const turn=turns[page.pageIndex];if(!turn)continue;
+  const index=page.pageIndex??page.pageNumber-1;
+  const turn=turns[index],input=pages[index];if(!turn||!input)continue;
   for(const word of page.words??[]){
-   const label={text:word.text,...unrotateMarginPoint(rect,turn,word.bbox.x+word.bbox.width/2,page.height-word.bbox.y-word.bbox.height/2,scale,width,height)};
+   const label={text:word.text,...unrotateMarginPoint(rect,turn,word.bbox.x+word.bbox.width/2,input.height-word.bbox.y-word.bbox.height/2,scale,width,height)};
    if(isScaleWord(label)&&label.x>=0&&label.x<plot.left&&label.y>=plot.top&&label.y<=plot.bottom)labels.push(label);
   }
  }
