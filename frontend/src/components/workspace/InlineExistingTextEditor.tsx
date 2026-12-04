@@ -440,7 +440,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             throw new Error(result.error?.message ?? result.message);
           }
           const saved = await saveExistingTextCorrection(owner, paragraph.lines[0].span, text, styleOverride, result.error?.message ?? result.message);
-          addToast({ type: 'warning', title: 'Editable paragraph correction saved', message: saved.message });
+          addToast({ type: 'info', title: 'Editable paragraph correction saved', message: saved.message });
           onCommitSuccess();
           return;
         }
@@ -475,7 +475,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
       if (check.controller.signal.aborted) return;
       const result = await commitExistingTextDraft({ ...draft, signal: check.controller.signal }, capability, owner);
       addToast({
-        type: result.strategy === 'editable-correction' ? 'warning' : 'success',
+        type: result.strategy === 'editable-correction' ? 'info' : 'success',
         title: result.strategy === 'editable-correction' ? 'Editable correction saved' :
           result.strategy === 'native' ? 'Text replaced natively' : 'Text reconstructed',
         message: result.message,

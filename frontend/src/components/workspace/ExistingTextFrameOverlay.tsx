@@ -31,7 +31,7 @@ export interface ExistingTextFrameOverlayProps {
   onOpenEditor?: (mode: 'edit' | 'widen') => void;
 }
 
-type DragMode = 'none' | 'move';
+type DragMode = 'none' | 'move' | 'resize';
 type ViewportBasis = readonly [number, number, number, number];
 
 function pageDisplacement(x: number, y: number, scale: number, basis: ViewportBasis) {
@@ -166,6 +166,22 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
       if (!Number.isFinite(deltaXPt) || !Number.isFinite(deltaYPt) ||
           Math.hypot(deltaXPt, deltaYPt) < 2) return;
 
+      if (dragMode === 'resize') {
+        const [a,b] = span.transform;
+        const width = Math.max(36, currentFrame.bounds.width + (a*deltaXPt+b*deltaYPt)/Math.hypot(a,b));
+        setCommitting(true);
+        try {
+          const result = await commandBus.execute({ workingBytes, command: materializePdfCommand({
+            type: 'RESIZE_EXISTING_TEXT_BLOCK', payload: { schemaVersion: 1, sourcePageIndex: pageNumber-1, sourcePageId: pageId,
+              intent: { schemaVersion: 1, sourceRevisionId: documentKey, pageIndex: pageNumber-1, pageId,
+                frame: currentFrame, newWidthPt: width, handle: 'e', overflowPolicy: 'spillover' } },
+          }, 'toolbar', documentKey) });
+          addToast({ type: result.success ? 'success' : 'error', title: result.success ? 'Text frame resized' : 'Resize not applied', message: result.error?.message ?? result.message });
+        } catch (error) { addToast({ type: 'error', title: 'Resize not applied', message: String(error) }); }
+        finally { setCommitting(false); }
+        return;
+      }
+
       const targetXPt = currentFrame.bounds.x + deltaXPt;
       const targetYPt = currentFrame.bounds.y + deltaYPt;
 
@@ -249,7 +265,8 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
   let domY = textItem
     ? textItem.y
     : viewportHeight - (currentFrame!.bounds.y + currentFrame!.bounds.height) * scale;
-  const domW = textItem ? textItem.width : currentFrame!.bounds.width * scale;
+  let domW = textItem ? textItem.width : currentFrame!.bounds.width * scale;
+  if (dragMode === 'resize') domW = Math.max(36 * scale, domW + dragOffset.x);
   const domH = textItem ? textItem.height : currentFrame!.bounds.height * scale;
 
   // Apply live drag preview adjustments
@@ -293,6 +310,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
           dragMode === 'move' ? 'border-blue-600 bg-blue-500/20 shadow-lg' : 'hover:border-blue-600'
         }`}
       >
+        {span && Math.abs(span.rotationDegrees) <= 0.5 && <div data-testid="frame-resize-east" aria-label="Resize text frame" role="separator" onPointerDown={e => startDrag('resize', e)} className="absolute right-0 top-0 h-full w-2 cursor-ew-resize bg-blue-500/30" />}
         {/* Frame Action Bar / Floating Tag */}
         <div className="absolute -top-7 left-0 flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] font-medium shadow-md pointer-events-auto">
           <Move className="w-3 h-3 cursor-move" />

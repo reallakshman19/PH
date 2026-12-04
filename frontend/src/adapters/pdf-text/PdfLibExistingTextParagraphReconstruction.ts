@@ -12,9 +12,9 @@ import { reflowParagraphText } from '@/core/existing-text/paragraphReflowEngine'
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {
   resolveBestMatchingStandard14Font,
-  standardFontForBaseFont,
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { embedExistingTextLayoutFont } from './PdfLibExistingTextLayoutFont';
 import { applyNativeExistingTextLinesToDocument, replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 import { resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
@@ -91,9 +91,8 @@ export async function applyExistingTextParagraphReplacementToDocument(
     }
   }
 
-  const standardFontEnum = standardFontForBaseFont(baseFont, lib);
   const embeddedFont = await raceWithAbort(
-    document.embedFont(standardFontEnum),
+    embedExistingTextLayoutFont(document, lib, baseFont, intent.replacementText, style?.fontFamily),
     input.signal,
     'embed paragraph replacement font',
   );

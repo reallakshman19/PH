@@ -130,6 +130,6 @@ describe('explicit native-text region reflow', () => {
       currentRevisionId: revision, span, intent: cap.intent, provenance: cap.provenance,
     });
     expect(doc.context.lookup(firstStream)).toBeInstanceOf(lib.PDFRawStream);
-    expect(new TextDecoder().decode(lib.decodePDFRawStream(doc.context.lookup(overlap, lib.PDFRawStream)).decode())).toBe('140 381 10 5 re f');
+    expect(new TextDecoder().decode(lib.decodePDFRawStream(doc.context.lookup(overlap) as lib.PDFRawStream).decode())).toBe('140 381 10 5 re f');
   });
 });

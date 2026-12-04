@@ -5,7 +5,7 @@ import { useSessionStore } from '@/core/session/store';
 import { useToastStore } from '@/core/toast/store';
 import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
-import { scanDocumentForFindReplaceMatches } from '@/core/existing-text/batchFindReplace';
+import { groupSelectedFindReplaceMatches, scanDocumentForFindReplaceMatches } from '@/core/existing-text/batchFindReplace';
 import type { FindReplaceMatch } from '@/core/existing-text/batchFindReplaceTypes';
 import { Search, Replace, Loader2 } from 'lucide-react';
 
@@ -93,13 +93,7 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
             type: 'BATCH_REPLACE_EXISTING_TEXT',
             payload: {
               schemaVersion: 1,
-              items: selectedMatches.map((m) => ({
-                pageIndex: m.pageIndex,
-                pageId: m.pageId,
-                span: m.span,
-                replacementText: m.replacementSpanText,
-                capability: m.capability,
-              })),
+              items: groupSelectedFindReplaceMatches(selectedMatches),
             },
           },
           'toolbar',
@@ -122,6 +116,10 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
         message: result.message,
       });
 
+      if (result.message.includes(' unresolved:')) {
+        setMatches([]);
+        return;
+      }
       onClose();
     } catch (error) {
       addToast({
@@ -279,7 +277,7 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
                       </span>
                     ) : (
                       <span className="rounded bg-blue-100 px-1 text-[10px] font-medium text-blue-800 dark:bg-blue-950 dark:text-blue-300">
-                        Reconstructed
+                        Recovery may be needed
                       </span>
                     )}
                   </div>

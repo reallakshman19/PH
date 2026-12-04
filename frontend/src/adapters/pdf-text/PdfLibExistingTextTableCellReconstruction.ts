@@ -1,9 +1,6 @@
 import {
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
-import {
-  assertPrintableAsciiReplacement,
-} from '@/core/existing-text/replacementOperand';
 import type {
   ExistingTextTableCellMutationInput,
   ExistingTextTableCellMutationResult,
@@ -12,9 +9,12 @@ import { computeTableCellFit } from '@/core/existing-text/tableCellFitEngine';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {
   resolveBestMatchingStandard14Font,
-  standardFontForBaseFont,
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { embedExistingTextLayoutFont } from './PdfLibExistingTextLayoutFont';
+import { replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
+import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
+import { resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
 
 type PdfLibDocument = import('pdf-lib').PDFDocument;
 type PdfLibNamespace = Awaited<ReturnType<typeof pdfLib>>;
@@ -28,12 +28,11 @@ export async function applyExistingTextTableCellReplacementToDocument(
     input.signal,
     'apply existing-text table cell replacement',
   );
-  assertPrintableAsciiReplacement(
-    input.replacementText,
-  );
 
   const page = document.getPage(input.span.pageIndex);
-  const fontResourceName = input.span.fontName ?? 'Helvetica';
+  const source = resolveIndependentTextRow(readExistingTextPageContentStreamsFromDocument(document,input.span.pageIndex,lib,input.signal), input.span);
+  if ('reason' in source) throw new Error(source.reason);
+  const fontResourceName = source.fragments[0].show.provenance.fontResourceName;
 
   let baseFont: string;
   try {
@@ -67,7 +66,7 @@ export async function applyExistingTextTableCellReplacementToDocument(
     }
   }
 
-  const embeddedFont = await document.embedFont(standardFontForBaseFont(baseFont, lib));
+  const embeddedFont = await embedExistingTextLayoutFont(document, lib, baseFont, input.replacementText+input.cell.text, style?.fontFamily);
 
   const measureWidthFn = (txt: string, size: number) => embeddedFont.widthOfTextAtSize(txt, size);
   const baseFontSize = style?.fontSizePt ?? input.span.fontSizePt;
@@ -82,50 +81,13 @@ export async function applyExistingTextTableCellReplacementToDocument(
     },
   );
 
-  // 1. Emit whiteout clearance strictly constrained within cell bounds
-  const cell = input.cell;
-  const padding = 2;
-  const whiteoutX = Math.max(cell.bounds.x, input.span.originPt.x - padding);
-  const whiteoutY = Math.max(cell.bounds.y, input.span.originPt.y - 3);
-  const whiteoutWidth = Math.min(
-    cell.bounds.width,
-    Math.max(input.span.advanceWidthPt, fit.replacementTextWidthPt) + padding * 2,
-  );
-  const whiteoutHeight = Math.min(
-    cell.bounds.height,
-    fit.effectiveFontSizePt * 1.35,
-  );
-
-  page.drawRectangle({
-    x: whiteoutX,
-    y: whiteoutY,
-    width: whiteoutWidth,
-    height: whiteoutHeight,
-    color: lib.rgb(1, 1, 1),
-    borderWidth: 0,
-    opacity: 1,
-  });
-
-  // 2. Set horizontal squeeze Tz operator if scaled
-  if (fit.horizontalScalingPercent !== 100) {
-    page.pushOperators(lib.setCharacterSqueeze(fit.horizontalScalingPercent));
-  }
-
-  // 3. Draw replacement text
-  const finalColorHex = style?.colorHex ?? '#000000';
-  page.drawText(input.replacementText, {
-    x: fit.baselineXPts,
-    y: input.span.originPt.y,
-    size: fit.effectiveFontSizePt,
-    font: embeddedFont,
-    color: colorFromHex(finalColorHex, lib),
-    opacity: 1,
-  });
-
-  // 4. Restore Tz operator
-  if (fit.horizontalScalingPercent !== 100) {
-    page.pushOperators(lib.setCharacterSqueeze(100));
-  }
+  const color = colorFromHex(style?.colorHex ?? '#000000', lib);
+  const n = (v: number) => lib.PDFNumber.of(v).toString();
+  replaceExistingTextRowsWithLayout(document, lib, { spans: [input.span], pageIndex: input.span.pageIndex,
+    currentRevisionId: input.span.revisionId, signal: input.signal, fontRef: embeddedFont.ref,
+    draw: alias => ['q', `${n(color.red)} ${n(color.green)} ${n(color.blue)} rg`, 'BT', '0 Tc 0 Tw 0 Ts 0 Tr',
+      `${n(fit.horizontalScalingPercent)} Tz`, `${alias} ${n(fit.effectiveFontSizePt)} Tf`,
+      `1 0 0 1 ${n(fit.baselineXPts)} ${n(input.span.originPt.y)} Tm`, `${embeddedFont.encodeText(input.replacementText)} Tj`, 'ET', 'Q'].join('\n') });
 
   return {
     pageIndex: input.span.pageIndex,

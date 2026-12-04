@@ -14,7 +14,7 @@ export type { ExistingTextFrame } from './frameManipulationTypes';
 export type FrameReflowResult = ReturnType<typeof calculateFrameResizeReflow>;
 import type { ExistingTextSpan } from './types';
 import type { ExistingTextParagraphBlock } from './paragraphTypes';
-import { defaultApproximateTextWidth, type TextWidthMeasurementFn } from './paragraphReflowEngine';
+import { defaultApproximateTextWidth, wrapMeasuredText, type TextWidthMeasurementFn } from './paragraphReflowEngine';
 
 export interface RepositioningOptions {
   snapThreshold?: number;
@@ -104,44 +104,7 @@ export function calculateFrameResizeReflow(
   const minWidth = Math.max(36, options.minWidthPt ?? frame.fontSizePt * 2);
   const clampedWidth = Math.max(minWidth, Math.round(newWidthPt));
   const measure = options.measureWidth ?? defaultApproximateTextWidth;
-  const spaceWidth = measure(' ', frame.fontSizePt);
-
-  const manualLines = frame.text.split(/\r?\n/);
-  const wrappedLines: string[] = [];
-
-  for (const manualLine of manualLines) {
-    const trimmed = manualLine.trim();
-    if (trimmed.length === 0) {
-      wrappedLines.push('');
-      continue;
-    }
-
-    const words = trimmed.split(/\s+/);
-    let currentLine = '';
-    let currentLineWidth = 0;
-
-    for (const word of words) {
-      const wordWidth = measure(word, frame.fontSizePt);
-
-      if (currentLine.length === 0) {
-        currentLine = word;
-        currentLineWidth = wordWidth;
-      } else if (currentLineWidth + spaceWidth + wordWidth <= clampedWidth) {
-        currentLine += ` ${word}`;
-        currentLineWidth += spaceWidth + wordWidth;
-      } else {
-        wrappedLines.push(currentLine);
-        currentLine = word;
-        currentLineWidth = wordWidth;
-      }
-    }
-
-    if (currentLine.length > 0) {
-      wrappedLines.push(currentLine);
-    }
-  }
-
-  const effectiveLines = wrappedLines.length > 0 ? wrappedLines : [''];
+  const effectiveLines = wrapMeasuredText(frame.text, clampedWidth, text => measure(text, frame.fontSizePt));
   const newHeightPt = Math.max(
     frame.fontSizePt,
     Math.round(effectiveLines.length * frame.leadingPt),
@@ -229,6 +192,7 @@ export function createFrameFromSpans(
     text: fullText,
     originalText: fullText,
     spanIds: spans.map((s) => s.id),
+    sourceSpans: spans,
     fontSizePt: avgFontSize,
     leadingPt,
     fontName: spans[0].fontName,
@@ -261,6 +225,7 @@ export function createFrameFromParagraph(
     text: paragraph.fullText,
     originalText: paragraph.fullText,
     spanIds,
+    sourceSpans: paragraph.lines.map(line => line.span),
     fontSizePt: paragraph.fontSizePt,
     leadingPt: paragraph.leadingPt,
     fontName: paragraph.fontName,

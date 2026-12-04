@@ -409,7 +409,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
         pdfBytes: workingBytes, currentRevisionId: documentKey, span: selectedSpan,
         replacementText, styleOverride: replacementFont ? { fontFamily: replacementFont } : undefined,
       }, capability);
-      addToast({ type: result.strategy === 'editable-correction' ? 'warning' : 'success',
+      addToast({ type: result.strategy === 'editable-correction' ? 'info' : 'success',
         title: result.strategy === 'editable-correction' ? 'Editable correction saved' : 'Existing text updated',
         message: result.message });
       setCapability(null);

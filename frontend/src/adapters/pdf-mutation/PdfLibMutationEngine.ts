@@ -1,4 +1,5 @@
 import {
+  isOperationCancelledError,
   raceWithAbort,
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
@@ -33,7 +34,10 @@ import {
   applyMoveTextFrameToDocument,
   applyResizeTextFrameToDocument,
 } from '@/adapters/pdf-text/PdfLibExistingTextFrameReconstruction';
-import type { ExistingTextSimpleTextOperator } from '@/core/existing-text/provenanceTypes';
+import { findParagraphForSpan } from '@/core/existing-text/paragraphClusterer';
+import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
+import { createExistingTextEditIntent } from '@/core/existing-text/model';
+import { readExistingTextPageContentStreamsFromDocument } from '@/adapters/pdf-text/PdfLibExistingTextContentStreams';
 import type {
   PdfMutationCommitResult,
   PdfMutationEngine,
@@ -584,76 +588,45 @@ class PdfLibMutationSession implements PdfMutationSession {
   > {
     this.assertOpen('batch replace existing PDF text');
     const affected = new Set<number>();
-
+    const failures: { pageIndex: number; sourceText: string; replacementText: string; reason: string }[] = [];
+    let replacedCount = 0;
     for (const item of input.items) {
       throwIfAborted(this.signal, 'batch replace existing PDF text');
       this.assertPageIndex(item.pageIndex);
-      affected.add(item.pageIndex);
-
-      if (item.capability && item.capability.status === 'native') {
-        try {
-          await applySimpleExistingTextReplacementToDocument(
-            this.document,
-            this.lib,
-            {
-              currentRevisionId: input.currentRevisionId,
-              span: item.span,
-              intent: item.capability.intent,
-              provenance: item.capability.provenance,
-              signal: this.signal,
-            },
-          );
-          continue;
-        } catch {
-          // If native failed, fall through to visual reconstruction
+      try {
+        if (item.span.revisionId !== input.currentRevisionId || item.span.pageId !== item.pageId || item.span.pageIndex !== item.pageIndex) throw new Error('Search result belongs to a different page or revision.');
+        // Re-read offsets after earlier edits; never fabricate provenance.
+        const content = readExistingTextPageContentStreamsFromDocument(this.document, item.pageIndex, this.lib, this.signal);
+        const source = resolveIndependentTextShow(content, item.span);
+        let done = false;
+        if ('show' in source) {
+          try {
+            const intent = createExistingTextEditIntent(item.span, item.replacementText);
+            await applySimpleExistingTextReplacementToDocument(this.document, this.lib, {
+              currentRevisionId: input.currentRevisionId, span: item.span, intent,
+              provenance: source.show.provenance, signal: this.signal,
+            });
+            done = true;
+          } catch (error) { if (isOperationCancelledError(error)) throw error; }
         }
+        if (!done) {
+          const paragraph = findParagraphForSpan(item.span, [item.span]);
+          await applyExistingTextParagraphReplacementToDocument(this.document, this.lib, {
+            currentRevisionId: input.currentRevisionId, paragraph,
+            intent: { schemaVersion: 1, paragraphId: paragraph.paragraphId, pageIndex: item.pageIndex,
+              originalText: paragraph.fullText, replacementText: item.replacementText,
+              reflowOptions: { columnWidthPt: Math.max(item.span.advanceWidthPt, item.replacementText.length*item.span.fontSizePt*0.6) } },
+            signal: this.signal,
+          });
+        }
+        affected.add(item.pageIndex); replacedCount++;
+      } catch (error) {
+        if (isOperationCancelledError(error)) throw error;
+        failures.push({ pageIndex: item.pageIndex, sourceText: item.span.text, replacementText: item.replacementText,
+          reason: error instanceof Error ? error.message : String(error) });
       }
-
-      // Reconstructed fallback
-      const intent: import('@/core/existing-text/types').ExistingTextEditIntent = {
-        schemaVersion: 1,
-        sourceRevisionId: input.currentRevisionId,
-        pageId: item.pageId,
-        spanId: item.span.id,
-        sourceIndex: item.span.sourceIndex,
-        expectedText: item.span.text,
-        replacementText: item.replacementText,
-        sourceEditability: 'reconstructed-candidate',
-      };
-
-      const provenance = item.capability?.provenance ?? {
-        pageNumber: item.pageIndex + 1,
-        streamIndex: 0,
-        operatorIndex: 0,
-        operator: 'Tj' as const,
-        fontResourceName: item.span.fontName ?? 'Helvetica',
-        fontSize: item.span.fontSizePt,
-        originalText: item.span.text,
-        targetBounds: {
-          x: item.span.originPt.x,
-          y: item.span.originPt.y,
-          width: item.span.advanceWidthPt,
-          height: item.span.sourceHeightPt,
-        },
-      };
-
-      await applyReconstructedExistingTextReplacementToDocument(
-        this.document,
-        this.lib,
-        {
-          currentRevisionId: input.currentRevisionId,
-          span: item.span,
-          intent,
-          provenance: provenance as unknown as ExistingTextSimpleTextOperator,
-          signal: this.signal,
-        },
-      );
     }
-
-    return {
-      replacedCount: input.items.length,
-      affectedPageIndices: Array.from(affected).sort((a, b) => a - b),
-    };
+    return { replacedCount, affectedPageIndices: [...affected].sort((a,b) => a-b), failures };
   }
 
   async editTableCellText(

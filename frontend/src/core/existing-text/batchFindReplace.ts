@@ -70,6 +70,29 @@ export function findMatchesInSpan(
   return matches;
 }
 
+/** Combine selected non-overlapping matches into one source-object edit. */
+export function groupSelectedFindReplaceMatches(matches: readonly FindReplaceMatch[]) {
+  const groups = new Map<string, FindReplaceMatch[]>();
+  for (const match of matches) if (match.selected) {
+    const key = `${match.span.revisionId}:${match.pageId}:${match.span.id}`;
+    const group = groups.get(key) ?? []; group.push(match); groups.set(key, group);
+  }
+  return [...groups.values()].map(group => {
+    const first = group[0];
+    let text = first.originalSpanText;
+    let end = text.length;
+    for (const m of [...group].sort((a,b) => b.matchStartIndex-a.matchStartIndex)) {
+      if (m.matchEndIndex > end || m.originalSpanText !== first.originalSpanText) throw new Error('Overlapping or inconsistent search matches.');
+      const suffix = m.originalSpanText.length-m.matchEndIndex;
+      const replacement = m.replacementSpanText.slice(m.matchStartIndex, m.replacementSpanText.length-suffix);
+      text = text.slice(0,m.matchStartIndex)+replacement+text.slice(m.matchEndIndex);
+      end = m.matchStartIndex;
+    }
+    return { pageId: first.pageId, pageIndex: first.pageIndex, span: first.span, replacementText: text,
+      capability: group.length === 1 ? first.capability : undefined };
+  });
+}
+
 export async function scanDocumentForFindReplaceMatches(
   pdfBytes: Uint8Array,
   documentKey: string,
@@ -123,7 +146,7 @@ export async function scanDocumentForFindReplaceMatches(
         const pageMatches: FindReplaceMatch[] = [];
 
         for (const span of inspection.spans) {
-          if (span.editability === 'unsupported') continue;
+          if (!span.text.trim()) continue;
 
           const spanMatches = findMatchesInSpan(span, options);
           for (const match of spanMatches) {

@@ -13,7 +13,8 @@ import type {
 import { calculateFrameResizeReflow } from '@/core/existing-text/frameGeometry';
 import { standardFontForBaseFont } from './PdfLibExistingTextFont';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
-import { applyNativeExistingTextMoveToDocument } from './PdfLibExistingTextReplacement';
+import { applyNativeExistingTextMoveToDocument, replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
+import { embedExistingTextLayoutFont } from './PdfLibExistingTextLayoutFont';
 
 type PdfLibNs = Awaited<ReturnType<typeof pdfLib>>;
 type PDFDocumentT = import('pdf-lib').PDFDocument;
@@ -182,9 +183,28 @@ export async function applyResizeTextFrameToDocument(
   const page = document.getPage(input.pageIndex);
   const frame = input.intent.frame;
   const orig = frame.originalBounds ?? frame.bounds;
+  const sources = frame.sourceSpans;
   const fontSizePt = frame.styleOverride?.fontSizePt ?? frame.fontSizePt ?? 12;
   const leadingPt = frame.leadingPt ?? Math.round(fontSizePt * 1.3);
 
+  if (sources?.length) {
+    if (input.intent.sourceRevisionId !== input.currentRevisionId || sources.some(s => s.pageId !== input.intent.pageId || s.revisionId !== input.currentRevisionId || Math.abs(s.rotationDegrees) > 0.5)) throw new Error('The selected frame no longer has a matching horizontal source.');
+    const font = await embedExistingTextLayoutFont(document, lib, resolveStandardFontName(frame.fontName, frame.styleOverride?.bold, frame.styleOverride?.italic), frame.text, frame.styleOverride?.fontFamily);
+    const reflow = calculateFrameResizeReflow({ ...frame, fontSizePt }, input.intent.newWidthPt, { measureWidth: (text, size) => font.widthOfTextAtSize(text, size) });
+    const baseline = sources[0].originPt;
+    const color = parseHexColor(frame.styleOverride?.colorHex ?? '#000000', lib);
+    const n = (v: number) => lib.PDFNumber.of(v).toString();
+    const lines = reflow.lines.map((line, i) => {
+      const width = font.widthOfTextAtSize(line, fontSizePt);
+      const offset = frame.align === 'center' ? Math.max(0, (reflow.newWidthPt-width)/2) : frame.align === 'right' ? Math.max(0,reflow.newWidthPt-width) : 0;
+      return `1 0 0 1 ${n(baseline.x+offset)} ${n(baseline.y-i*leadingPt)} Tm\n${font.encodeText(line)} Tj`;
+    });
+    replaceExistingTextRowsWithLayout(document, lib, { spans: sources, currentRevisionId: input.currentRevisionId, pageIndex: input.pageIndex,
+      fontRef: font.ref, draw: alias => ['q', `${n(color.red)} ${n(color.green)} ${n(color.blue)} rg`, 'BT', '0 Tc 0 Tw 100 Tz 0 Ts 0 Tr', `${alias} ${n(fontSizePt)} Tf`, ...lines, 'ET', 'Q'].join('\n') });
+    return { mutatedBytes: new Uint8Array(), newBounds: { x: orig.x, y: baseline.y - (reflow.lines.length-1)*leadingPt, width: reflow.newWidthPt, height: reflow.newHeightPt }, lines: reflow.lines };
+  }
+
+  // Historical checkpoint adapter only (live commands require source spans).
   // 1. Inpaint source region
   const bgColor = input.intent.backgroundColorHex
     ? parseHexColor(input.intent.backgroundColorHex, lib)

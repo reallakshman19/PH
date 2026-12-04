@@ -5,6 +5,7 @@ import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
 import { captureDocumentMutationOwner, assertDocumentMutationOwner, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import type { ExistingTextSpan, ExistingTextSpanStyleOverride } from './types';
+import { findParagraphForSpan } from './paragraphClusterer';
 
 export type ExistingTextCommitOutcome = {
   strategy: 'native' | 'reconstructed' | 'editable-correction';
@@ -73,7 +74,7 @@ export async function commitExistingTextDraft(
     reason = error instanceof Error ? error.message : String(error);
   }
   throwIfAborted(input.signal, 'apply existing PDF text');
-  if (assessment && assessment.status !== 'unavailable') {
+  if (assessment && assessment.status !== 'unavailable' && assessment.status !== 'fallback-proved') {
     const native = assessment.status === 'native' || assessment.status === 'reflow-proved';
     try {
       const result = await commandBus.execute({
@@ -97,6 +98,27 @@ export async function commitExistingTextDraft(
       reason = error instanceof Error ? error.message : String(error);
     }
   } else if (assessment?.status === 'unavailable') { reason = assessment.reasons.join(' '); }
+  // For non-ASCII text or styling, use the same source-excising layout
+  // writer before any visual-only recovery. Keep rotated text on its original
+  // native path; this horizontal layout must not silently rotate it.
+  if (!input.regionReflow && Math.abs(input.span.rotationDegrees) <= 0.5 && input.span.direction !== 'ttb') {
+    assertDocumentMutationOwner(owner);
+    const paragraph = findParagraphForSpan(input.span, [input.span]);
+    const result = await commandBus.execute({
+      workingBytes: input.pdfBytes,
+      command: materializePdfCommand({ type: 'REPLACE_EXISTING_PARAGRAPH', payload: {
+        schemaVersion: 1, paragraph, intent: { schemaVersion: 1, paragraphId: paragraph.paragraphId,
+          pageIndex: paragraph.pageIndex, originalText: paragraph.fullText, replacementText: input.replacementText,
+          styleOverride: input.styleOverride,
+          reflowOptions: { columnWidthPt: Math.max(input.span.advanceWidthPt, input.replacementText.length * input.span.fontSizePt * 0.6) },
+        },
+      } }, 'toolbar', input.currentRevisionId),
+    });
+    if (result.success) return { strategy: 'native', message: result.message };
+    if (result.error?.code === 'STALE_DOCUMENT' || result.error?.code === 'CANCELLED' ||
+        result.error?.code === 'NO_WORKING_DOCUMENT' || result.mutated) throw new Error(result.error?.message ?? result.message);
+    reason = result.error?.message ?? result.message;
+  }
   throwIfAborted(input.signal, 'retain PDF text correction');
   return saveExistingTextCorrection(owner, input.span, input.replacementText, input.styleOverride, reason);
 }

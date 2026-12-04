@@ -61,7 +61,7 @@ export function ExistingTextRegionReflowPanel({ span, pageSpans, pdfBytes, draft
         pdfBytes, currentRevisionId: first.revisionId, span: first, replacementText: text,
         regionReflow: { widthPt: Number(width), heightPt: Number(height), followingRows: rows.slice(1) },
       }, proof);
-      toast({ type: result.strategy === 'editable-correction' ? 'warning' : 'success',
+      toast({ type: result.strategy === 'editable-correction' ? 'info' : 'success',
         title: result.strategy === 'editable-correction' ? 'Editable region correction saved' : 'Text region reflowed',
         message: result.message });
       setOpened(false); clear();

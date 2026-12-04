@@ -686,6 +686,7 @@ function usesPersistentMutationSession(
     || type === 'CONVERT_OCR_TO_NATIVE_TEXT'
     || type === 'REFLOW_CROSS_PAGE_TEXT'
     || type === 'MOVE_EXISTING_TEXT_BLOCK'
+    || type === 'RESIZE_EXISTING_TEXT_BLOCK'
     || type === 'DRAW_REDACTION_BOX'
     || type === 'APPLY_HEADER_FOOTER_TEMPLATE'
   );
@@ -1837,6 +1838,9 @@ export async function dispatchPdfCommand(
           items,
         });
 
+        if (batchResult.replacedCount === 0 && batchResult.failures?.length) {
+          return commandError(command, 'EXECUTION_FAILED', batchResult.failures.map(f => `Page ${f.pageIndex+1}: ${f.reason}`).join('; '));
+        }
         const committed = await mutationSession.commit();
         if (committed.pageCount !== pageCount) {
           throw new Error(
@@ -1864,7 +1868,7 @@ export async function dispatchPdfCommand(
         return commandSuccess(
           command,
           true,
-          `Batch replaced ${batchResult.replacedCount} occurrences across ${batchResult.affectedPageIndices.length} pages.`,
+          `Batch replaced ${batchResult.replacedCount} text objects across ${batchResult.affectedPageIndices.length} pages.${batchResult.failures?.length ? ` ${batchResult.failures.length} unresolved: ${batchResult.failures.map(f => `page ${f.pageIndex+1}: ${f.sourceText} → ${f.replacementText} (${f.reason})`).join('; ')}` : ''}`,
           result.nextBytes,
           result.nextPageCount,
         );
@@ -2243,12 +2247,20 @@ export async function dispatchPdfCommand(
         );
       }
 
-      case 'RESIZE_EXISTING_TEXT_BLOCK':
-        // Imported PDF text has no resizable frame. The old paint-over command
-        // left the original text selectable and could cover drawing content.
-        // Keep its schema for historical checkpoints, not for new mutations.
-        return commandError(command, 'VALIDATION_FAILED',
-          'Imported PDF text cannot be resized as a frame. Use Widen text to check a native replacement.');
+      case 'RESIZE_EXISTING_TEXT_BLOCK': {
+        const { sourcePageIndex, sourcePageId, intent } = command.payload;
+        const pageGraph = await resolveStructuralPageGraph(context, input, pageCount);
+        if (pageGraph.pages[sourcePageIndex]?.pageId !== sourcePageId || !intent.frame.sourceSpans?.length) {
+          return commandError(command, 'VALIDATION_FAILED', 'Select the original PDF text frame again before resizing.');
+        }
+        const session = requirePersistentMutationSession(commandMutationSession);
+        const resized = await session.resizeExistingTextBlock({ currentRevisionId: context.documentKey, pageIndex: sourcePageIndex, intent });
+        const committed = await session.commit();
+        assertMutationSessionPageCount(committed.pageCount, pageGraph);
+        const result = await applyCommittedSessionMutation(input, context.workingBytes, pageCount, committed,
+          undefined, undefined, undefined, undefined, pageGraph, { ocrPagePolicy: { invalidatePageIds: [sourcePageId] } });
+        return commandSuccess(command, true, `Resized text frame to ${resized.newBounds.width} pt; ${resized.lines.length} lines.`, result.nextBytes, result.nextPageCount);
+      }
 
       case 'DRAW_REDACTION_BOX': {
         const { options } = command.payload;
