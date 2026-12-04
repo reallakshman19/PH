@@ -1,11 +1,14 @@
 import type { SceneRect, SourceScenePath } from '../cad-geometry/sourceScene';
 import { sceneIntersects } from '../cad-geometry/sourceScene';
 import { expandBounds, pathGeometryBounds, pathPaintBounds } from './pathBounds';
+import type { AffineMatrix2D } from '../cad-geometry/types';
+import { transformNativePath } from './pathTransforms';
 
 export interface PathPlacement {
   readonly x: number;
   readonly y: number;
   readonly hidden: boolean;
+  readonly transform?: AffineMatrix2D;
 }
 
 interface IndexedPath {
@@ -15,6 +18,7 @@ interface IndexedPath {
 }
 
 export interface NativePathEntity extends IndexedPath {
+  readonly renderShape: SourceScenePath;
   readonly dx: number;
   readonly dy: number;
 }
@@ -57,8 +61,9 @@ function visit(node: Node | undefined, rect: SceneRect, result: IndexedPath[]): 
   }
 }
 
-function translated(entry: IndexedPath, dx=0, dy=0): NativePathEntity {
-  return { ...entry,dx,dy,bounds:{ ...entry.bounds,x:entry.bounds.x+dx,y:entry.bounds.y+dy } };
+function translated(entry: IndexedPath, dx=0, dy=0, renderShape=entry.shape): NativePathEntity {
+  const bounds=renderShape===entry.shape?entry.bounds:renderShape.bounds;
+  return { ...entry,renderShape,dx,dy,bounds:{ ...bounds,x:bounds.x+dx,y:bounds.y+dy } };
 }
 
 /**
@@ -70,6 +75,7 @@ function translated(entry: IndexedPath, dx=0, dy=0): NativePathEntity {
 export class NativePathScene {
   private readonly root: Node | undefined;
   private readonly byId: ReadonlyMap<string,IndexedPath>;
+  private readonly transformed = new WeakMap<PathPlacement, {source:SourceScenePath; rendered:SourceScenePath}>();
 
   constructor(paths: readonly SourceScenePath[]) {
     const entries = paths.map((shape,order): IndexedPath => {
@@ -84,9 +90,19 @@ export class NativePathScene {
     this.root = build(entries);
   }
 
+  private placed(entry:IndexedPath,edit?:PathPlacement):NativePathEntity {
+    if (!edit?.transform) return translated(entry,edit?.x,edit?.y);
+    let cached=this.transformed.get(edit);
+    if (cached?.source!==entry.shape) {
+      cached={source:entry.shape,rendered:transformNativePath(entry.shape,edit.transform)};
+      this.transformed.set(edit,cached);
+    }
+    return translated(entry,edit.x,edit.y,cached.rendered);
+  }
+
   get(id: string, placements: ReadonlyMap<string,PathPlacement>): NativePathEntity | undefined {
     const entry = this.byId.get(id), edit = placements.get(id);
-    return entry && !edit?.hidden ? translated(entry,edit?.x,edit?.y) : undefined;
+    return entry && !edit?.hidden ? this.placed(entry,edit) : undefined;
   }
 
   query(rect: SceneRect, placements: ReadonlyMap<string,PathPlacement>, layer?: string): NativePathEntity[] {
@@ -101,7 +117,7 @@ export class NativePathScene {
       if (edit.hidden) continue;
       const entry = this.byId.get(id);
       if (!entry || (layer && entry.shape.layerName !== layer)) continue;
-      const moved = translated(entry,edit.x,edit.y);
+      const moved = this.placed(entry,edit);
       if (sceneIntersects(rect,moved.bounds)) result.push(moved);
     }
     return result.sort((a,b) => a.order-b.order);
