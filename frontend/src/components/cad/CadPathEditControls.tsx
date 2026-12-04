@@ -103,6 +103,32 @@ function PathOperationsForm({editor,data,onEditAction}:{editor:Editor;data:Nativ
   </div>;
 }
 
+function ConstructionControls({editor,onEditAction}:{editor:Editor;onEditAction:()=>void}){
+  const [distance,setDistance]=useState('5');
+  const count=editor.selectedIds.size;
+  if(!editor.canConstruct||(count!==1&&count!==2))return null;
+  const perform=(kind:'join'|'offset'|'fillet'|'chamfer')=>{
+    onEditAction();
+    if(kind==='join'){void editor.construct(kind);return;}
+    const value=Number(distance);
+    if(!distance.trim()||!Number.isFinite(value)||(kind==='offset'?value===0:value<=0)){
+      editor.report(new Error(kind==='offset'?'Enter a nonzero signed offset.':'Enter a positive distance or radius.'));return;
+    }
+    void editor.construct(kind,value);
+  };
+  return <div role="group" aria-label="CAD construction operations" className="flex flex-wrap items-center gap-1.5">
+    <label>{count===1?'Signed offset (pt)':'Radius / setback (pt)'} <input className={field} aria-label="CAD construction distance"
+      type="number" step="any" value={distance} onChange={e=>setDistance(e.currentTarget.value)}/></label>
+    {count===1?<><button type="button" className={button} onClick={()=>perform('offset')}>Offset copy</button>
+      <span>Lines, polylines and circular arcs; positive uses the left normal.</span></>:<>
+      <button type="button" className={button} onClick={()=>perform('join')}>Join</button>
+      <button type="button" className={button} onClick={()=>perform('fillet')}>Fillet</button>
+      <button type="button" className={button} onClick={()=>perform('chamfer')}>Chamfer</button>
+      <span>Matching solid paths; join at shared ends, fillet/chamfer two lines.</span>
+    </>}
+  </div>;
+}
+
 export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,axis,onAxisChange,nudgeStep,onNudgeStepChange,snapMove,onSnapMoveChange}:{
   editor:Editor;onEditAction:()=>void;moveArmed:boolean;onToggleMove:()=>void;
   axis:CadMoveAxis;onAxisChange:(axis:CadMoveAxis)=>void;
@@ -135,6 +161,7 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
       </div>
       {!multiple&&<OffsetForm key={JSON.stringify([selected,current?.x,current?.y])} editor={editor} onEditAction={onEditAction} />}
       <TransformForm key={selected} editor={editor} onEditAction={onEditAction} />
+      <ConstructionControls key={selectedIds.size} editor={editor} onEditAction={onEditAction}/>
       {!multiple&&current?.native&&<ControlPointForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
       {!multiple&&current?.native&&<PathOperationsForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
       <div className="flex flex-wrap items-center gap-2">
