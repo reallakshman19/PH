@@ -5,7 +5,7 @@ import {pointAt,dist,dot,sub,lerp} from './geometry';
 import {buildRouteGraph,type RouteGraph} from './routeGraph';
 import type {Route} from './contracts';
 
-export interface RouteAttributes {lineTag?:string;boreMm?:number;outsideDiameterMm?:number;wallThicknessMm?:number;material?:string;rating?:string}
+export interface RouteAttributes {physicalId?:string;endOutsideDiameterMm?:number;endWallThicknessMm?:number;lineTag?:string;boreMm?:number;outsideDiameterMm?:number;wallThicknessMm?:number;material?:string;rating?:string}
 export interface SheetJoin {id:string;from:string;to:string;gapSheetMm:number}
 export interface BranchCandidate {id:string;nodeId:string;headerRouteId:string;t:number;point:Point2D;angleDeg:number}
 export interface TopologyOptions {tolerancePt?:number;joinSheetMm?:number;autoJoin?:boolean;attributes?:Readonly<Record<string,RouteAttributes>>;branchConnections?:readonly BranchCandidate[]}

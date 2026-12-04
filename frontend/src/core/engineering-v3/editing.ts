@@ -80,7 +80,7 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
     curves.forEach((curve,i)=>{
       const graphicalEndWidthsPt=widths&&w!==undefined?(i===0?[widths[0],w] as const:[w,widths[1]] as const):undefined;
       put({...route,id:ids[i],curve,graphicalEndWidthsPt});
-      overlay.attributes[ids[i]]=attrs(route.id);
+      overlay.attributes[ids[i]]={...attrs(route.id),physicalId:undefined};
       // Do not apportion a written NTS dimension by sheet proportions.
       if(lengths&&Number.isFinite(lengths[i])&&lengths[i]>0)overlay.lengths[ids[i]]=lengths[i];
       else if(base.profile.scale!=='scaled'||knownLength(doc,route.id)!==undefined)overlay.lengths[ids[i]]=undefined;
@@ -125,7 +125,7 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
         const route=byId.get(addition.sourceRouteId);if(!route)continue;
         const id=nextId(command.operation.kind);
         put({...route,id,sourceIds:[],curve:addition.curve,componentHint:undefined,graphicalEndWidthsPt:undefined});
-        overlay.attributes[id]=attrs(route.id);
+        overlay.attributes[id]={...attrs(route.id),physicalId:undefined};
         if(command.operation.kind==='offset'){
           const length=knownLength(doc,route.id);
           // A straight parallel offset retains length; an offset arc does not.
@@ -139,7 +139,7 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
       for(const sourceId of new Set(command.routeIds)){
         const route=byId.get(sourceId);if(!route)continue;
         const id=nextId('copy');put({...route,id,sourceIds:[],curve:transformCurve(route.curve,[1,0,0,1,command.delta.x,command.delta.y])});
-        overlay.attributes[id]=attrs(sourceId);
+        overlay.attributes[id]={...attrs(sourceId),physicalId:undefined};
         const length=knownLength(doc,sourceId);if(length!==undefined)overlay.lengths[id]=length;
       }
       break;
@@ -169,7 +169,7 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
       remove(a.id);remove(b.id);
       put({...a,id,curve:{kind:'line',line:{a:start,b:end}},sourceIds:[...new Set([...a.sourceIds,...b.sourceIds])],
         graphicalWidthPt:a.graphicalWidthPt===b.graphicalWidthPt?a.graphicalWidthPt:undefined,graphicalEndWidthsPt:undefined,componentHint:undefined});
-      overlay.attributes[id]=common;
+      overlay.attributes[id]={...common,physicalId:undefined};
       const la=knownLength(doc,a.id),lb=knownLength(doc,b.id);
       overlay.lengths[id]=la!==undefined&&lb!==undefined&&Number.isFinite(la+lb)?la+lb:undefined;
       break;

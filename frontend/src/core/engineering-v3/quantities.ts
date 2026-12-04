@@ -16,7 +16,7 @@ export interface QuantityGroup {
   key:string;kind:ComponentKind;attributes:RouteAttributes;items:string[];
   count:number;lengthMm:number;projectedLengthMm:number;unknownLengthCount:number;metalVolumeMm3:number;
 }
-export interface QuantitySummary {items:QuantityItem[];groups:QuantityGroup[];knownPipeLengthMm:number;projectedPipeLengthMm:number;unknownPipeLengthCount:number}
+export interface QuantitySummary {items:QuantityItem[];groups:QuantityGroup[];knownPipeLengthMm:number;projectedPipeLengthMm:number;unknownPipeLengthCount:number;mergedViewCount?:number;identityNotes?:string[]}
 const positive=(v:number|undefined):v is number=>v!==undefined&&Number.isFinite(v)&&v>0;
 function straightPhysicalLength(model:EngineeringModel,routeId:string):number|undefined{
   const e=model.topology.graph.edges.find(e=>e.routeId===routeId),r=model.result.routes.find(r=>r.id===routeId);
@@ -54,7 +54,7 @@ export function deriveQuantities(model:EngineeringModel):QuantitySummary{
 export function summarizeItems(items:QuantityItem[]):QuantitySummary{
   const groups=new Map<string,QuantityGroup>();
   for(const i of items){
-    const a=i.attributes,key=JSON.stringify([i.kind,a.lineTag??null,a.boreMm??null,a.outsideDiameterMm??null,a.wallThicknessMm??null,a.material??null,a.rating??null]);
+    const a=i.attributes,key=JSON.stringify([i.kind,a.lineTag??null,a.boreMm??null,a.outsideDiameterMm??null,a.wallThicknessMm??null,a.endOutsideDiameterMm??null,a.endWallThicknessMm??null,a.material??null,a.rating??null]);
     const g=groups.get(key)??{key,kind:i.kind,attributes:{...a},items:[],count:0,lengthMm:0,projectedLengthMm:0,unknownLengthCount:0,metalVolumeMm3:0};
     g.items.push(i.id);g.count+=i.count;g.lengthMm+=i.lengthMm??0;g.projectedLengthMm+=i.projectedLengthMm??0;g.metalVolumeMm3+=i.metalVolumeMm3??0;
     if(i.kind==='pipe'&&i.lengthMm===undefined)g.unknownLengthCount++;
@@ -65,6 +65,44 @@ export function summarizeItems(items:QuantityItem[]):QuantitySummary{
     knownPipeLengthMm:pipes.reduce((s,i)=>s+(i.lengthMm??0),0),projectedPipeLengthMm:pipes.reduce((s,i)=>s+(i.projectedLengthMm??0),0),
     unknownPipeLengthCount:pipes.filter(i=>i.lengthMm===undefined).length};
 }
+/** Merge only explicit physical component identities, never ordinary line tags.
+ * Conflicting observations remain editable in their source regions. Do not sum or
+ * average contradictory physical quantities for the same component. */
+export function deduplicatePhysicalItems(items:readonly QuantityItem[]):QuantitySummary{
+  const groups=new Map<string,QuantityItem[]>(),out:QuantityItem[]=[],notes:string[]=[];
+  for(const item of items){
+    const id=item.attributes.physicalId?.trim();
+    if(!id){out.push(item);continue;}
+    const group=groups.get(id)??[];group.push(item);groups.set(id,group);
+  }
+  let merged=0;
+  const fields=['lineTag','boreMm','outsideDiameterMm','wallThicknessMm','endOutsideDiameterMm','endWallThicknessMm','material','rating'] as const;
+  for(const [id,group] of groups){
+    if(group.length===1){out.push(group[0]);continue;}
+    const kinds=new Set(group.map(i=>i.kind));
+    if(kinds.size!==1){
+      notes.push(id+': different component types; observations counted separately.');
+      out.push(...group);continue;
+    }
+    const attrs:RouteAttributes={physicalId:id};
+    for(const field of fields){
+      const values=[...new Set(group.map(i=>i.attributes[field]).filter(v=>v!==undefined))];
+      if(values.length===1)Object.assign(attrs,{[field]:values[0]});
+      else if(values.length>1)notes.push(id+': conflicting '+field+' observations.');
+    }
+    const lengths=group.flatMap(i=>i.lengthMm===undefined?[]:[i.lengthMm]);
+    const length=lengths.length&&Math.max(...lengths)-Math.min(...lengths)<=.01?lengths[0]:undefined;
+    if(lengths.length&&length===undefined)notes.push(id+': conflicting physical lengths; quantity left unspecified.');
+    // Projected lengths in different views are not interchangeable.
+    const projected=length===undefined&&!lengths.length?Math.max(0,...group.map(i=>i.projectedLengthMm??0))||undefined:undefined;
+    const od=attrs.outsideDiameterMm,wt=attrs.wallThicknessMm;
+    const metal=group[0].kind==='pipe'&&positive(od)&&positive(wt)&&2*wt<=od&&positive(length)?Math.PI*wt*(od-wt)*length:undefined;
+    out.push({...group[0],id:JSON.stringify(['physical',id]),attributes:attrs,count:1,
+      routeIds:group.flatMap(i=>i.routeIds),lengthMm:length,projectedLengthMm:projected,metalVolumeMm3:metal});
+    merged+=group.length-1;
+  }
+  return {...summarizeItems(out),mergedViewCount:merged,identityNotes:notes};
+}
 /** Recompute the edited region's contribution without rebuilding quantities for other regions. */
 export class QuantityIndex {
   private readonly regions=new Map<string,QuantitySummary>();
@@ -73,16 +111,17 @@ export class QuantityIndex {
   }
   remove(regionId:string):void{this.regions.delete(regionId);}
   get(regionId:string):QuantitySummary|undefined{return this.regions.get(regionId);}
-  summary():QuantitySummary{
-    return summarizeItems([...this.regions].flatMap(([regionId,value])=>value.items.map(i=>({...i,id:JSON.stringify([regionId,i.id])}))));
+  summary(deduplicate=true):QuantitySummary{
+    const items=[...this.regions].flatMap(([regionId,value])=>value.items.map(i=>({...i,id:JSON.stringify([regionId,i.id])})));
+    return deduplicate?deduplicatePhysicalItems(items):summarizeItems(items);
   }
 }
 export function quantitiesCsv(summary:QuantitySummary):string{
   const escape=(v:string|number|undefined)=>'"'+String(v??'').replace(/"/g,'""')+'"';
-  const rows:(string|number|undefined)[][]=[['Type','Line tag','Bore (mm)','OD (mm)','Wall (mm)','Material','Rating','Count','Known pipe length (mm)','Projected length (mm)','Unknown pipe lengths','Pipe metal volume (mm3)']];
+  const rows:(string|number|undefined)[][]=[['Type','Line tag','Bore (mm)','OD (mm)','Wall (mm)','End OD (mm)','End wall (mm)','Material','Rating','Count','Known pipe length (mm)','Projected length (mm)','Unknown pipe lengths','Pipe metal volume (mm3)']];
   for(const g of summary.groups){
     const a=g.attributes;
-    rows.push([g.kind,a.lineTag,a.boreMm,a.outsideDiameterMm,a.wallThicknessMm,a.material,a.rating,g.count,g.kind==='pipe'&&g.unknownLengthCount===g.count?undefined:g.lengthMm,g.projectedLengthMm||undefined,g.unknownLengthCount,g.metalVolumeMm3||undefined]);
+    rows.push([g.kind,a.lineTag,a.boreMm,a.outsideDiameterMm,a.wallThicknessMm,a.endOutsideDiameterMm,a.endWallThicknessMm,a.material,a.rating,g.count,g.kind==='pipe'&&g.unknownLengthCount===g.count?undefined:g.lengthMm,g.projectedLengthMm||undefined,g.unknownLengthCount,g.metalVolumeMm3||undefined]);
   }
   return rows.map(r=>r.map(escape).join(',')).join('\r\n');
 }
