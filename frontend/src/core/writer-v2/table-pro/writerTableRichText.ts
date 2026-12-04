@@ -36,7 +36,7 @@ export function layoutWriterCellText(input: {
   const flow = flowCell({ id:'cell', rowId:'r', columnId:'c', rowSpan:1, colSpan:1,
     text, runs: resolvedWriterRuns(text, runs, style, input.fallbackSize),
     style: { padding } }, width, input.metrics);
-  const naturalWidth = Math.max(width, ...flow.lines.map(l => l.width + 2 * padding));
+  const naturalWidth = flow.lines.reduce((max, line) => Math.max(max, line.width + 2 * padding), width);
   const height = input.heightPt === undefined ? flow.height : Math.max(.01, ptToPx(input.heightPt));
   const scale = Math.min(1, width / naturalWidth, height / flow.height);
   const v = Math.max(0, height - flow.height * scale) * (style.verticalAlign === 'middle' ? .5 : style.verticalAlign === 'bottom' ? 1 : 0);

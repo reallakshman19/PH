@@ -1,3 +1,5 @@
+import { layoutWriterCellText, resolvedWriterRuns } from '../table-pro/writerTableRichText';
+import type { TextRun } from '../../../../packages/table-pro/src/content.js';
 import { buildWriterTableVisualModel } from '../table-pro/writerTableVisualStyles';
 import { allocateApprovedWriterTableFrames, allocateWriterTableFrames, getWriterTableFlowGroups } from './writerTableFlowAllocator';
 import { allocateApprovedWriterFlowFrames, allocateWriterFlowFrames, type FlowFrame, type FlowMeasuredBlock } from './writerFlowAllocator';
@@ -308,7 +310,7 @@ async function drawTableBox(
         y: rect.y + rect.height - cell.y - cell.height,
         width: cell.width, height: cell.height,
       },
-      text: cell.text, style: cell.style,
+      text: cell.text, runs: cell.runs, style: cell.style, fitFrame: true,
       fallbackPadding: element.style.padding ?? 4,
       fallbackFontSize: element.style.fontSize ?? 9,
     });
@@ -1458,6 +1460,7 @@ interface MeasuredFlowCell {
   text: string;
   style: WriterTableCellStyle;
   lines: string[];
+  runs?: TextRun[];
   neededHeight: number;
 }
 interface MeasuredFlowTable {
@@ -1486,10 +1489,14 @@ async function measureFlowTable(story: WriterElementV2, width = story.rect.width
   const fallbackFontSize = story.style.fontSize ?? 9;
   let chars = 0;
   async function measureCell(column: number, rowSpan: number, colSpan: number, text: string, style: WriterTableCellStyle,
-    location: string): Promise<MeasuredFlowCell> {
+    location: string, runs?: TextRun[]): Promise<MeasuredFlowCell> {
     chars += text.length;
     if (chars > 240000) throw new Error('This Auto-flow table has too much text. Divide it into smaller tables.');
     const width = sumFlattenedTableSpan(widths, column, colSpan);
+    if (runs?.length) {
+      const { layout } = await measureRichTableCell(context, { text, runs, style, fallbackPadding, fallbackFontSize }, width);
+      return { column, rowSpan, colSpan, text, style, runs, lines: [], neededHeight: layout.heightPt + .5 };
+    }
     const { padding, fontSize, lines, font } = await measureStyledTableCell(context, { text, style, fallbackPadding, fallbackFontSize }, width);
     if (![padding, fontSize].every(Number.isFinite) || width <= padding * 2 ||
       lines.some(line => measureText(font, line, fontSize) > width - padding * 2 + .025)) {
@@ -1510,7 +1517,7 @@ async function measureFlowTable(story: WriterElementV2, width = story.rect.width
     for (const [c, cell] of row.cells.entries()) {
       if (cell.mergedInto) continue;
       const block = await measureCell(c, cell.rowSpan ?? 1, cell.colSpan ?? 1, cell.text,
-        resolveFlattenedBodyCellStyle(story, data, data.columns[c], cell), `Row ${r + 1}, column ${c + 1}`);
+        resolveFlattenedBodyCellStyle(story, data, data.columns[c], cell), `Row ${r + 1}, column ${c + 1}`, cell.runs);
       if (block.rowSpan === 1) heights[r] = Math.max(heights[r], block.neededHeight);
       cells.push(block);
     }
@@ -1538,7 +1545,7 @@ async function drawFlowTableFrame(context: DrawContext, story: WriterElementV2, 
     await drawStyledTableCell(context, { rect: { x: columnX[cell.column], y, height,
       width: sumFlattenedTableSpan(data.widths, cell.column, cell.colSpan) },
       text: cell.text, style: cell.style, fallbackPadding: story.style.padding ?? 4,
-      fallbackFontSize: story.style.fontSize ?? 9, plannedLines: cell.lines });
+      fallbackFontSize: story.style.fontSize ?? 9, runs: cell.runs, plannedLines: cell.lines });
   }
   for (const cell of data.header) await draw(cell, bodyTop, data.headerHeight);
   for (let row = start; row < end; row++) {
@@ -1556,6 +1563,52 @@ interface FlattenedTableCellDrawInput {
   fallbackPadding: number;
   fallbackFontSize: number;
   plannedLines?: string[];
+  runs?: TextRun[];
+  fitFrame?: boolean;
+}
+
+const tableRunFontKey = (run: TextRun) => JSON.stringify([run.fontFamily, !!run.bold, !!run.italic]);
+const printableTableText = (text: string) => text.replace(/\t/g, '    ').replace(/\r/g, '');
+async function measureRichTableCell(
+  context: DrawContext, input: Omit<FlattenedTableCellDrawInput, 'rect'>, width: number, height?: number,
+) {
+  const style = { ...input.style, padding: input.style.padding ?? input.fallbackPadding };
+  const fonts = new Map<string, PDFFontT>();
+  for (const run of resolvedWriterRuns(input.text, input.runs, style, input.fallbackFontSize)) {
+    const key = tableRunFontKey(run);
+    if (!fonts.has(key)) fonts.set(key, await getFontForStyle(context, {
+      fontFamily: run.fontFamily, bold: run.bold, italic: run.italic,
+    }));
+  }
+  // Embedded fonts use the same numeric units as the layout metric request.
+  // A CSS-pixel font size yields a CSS-pixel width; point conversion occurs once.
+  const layout = layoutWriterCellText({ text: input.text, runs: input.runs, style,
+    widthPt: width, heightPt: height, fallbackSize: input.fallbackFontSize,
+    metrics: { width(text, run) {
+      const font = fonts.get(tableRunFontKey(run));
+      if (!font) return 0;
+      return measureText(font, printableTableText(text), (run.size ?? 12) * (run.script && run.script !== 'normal' ? .72 : 1));
+    } },
+  });
+  return { layout, fonts };
+}
+
+async function drawRichTableCell(context: DrawContext, input: FlattenedTableCellDrawInput): Promise<void> {
+  const rect = input.rect;
+  const { layout, fonts } = await measureRichTableCell(context, input, rect.width, rect.height);
+  for (const part of layout.parts) {
+    const text = printableTableText(part.run.text);
+    const font = fonts.get(tableRunFontKey(part.run));
+    if (!text || !font || part.sizePt <= 0) continue;
+    const x = rect.x + part.xPt;
+    const y = rect.y + rect.height - part.yPt - font.heightAtSize(part.sizePt, { descender: false });
+    const color = parseCssColor(part.run.color ?? input.style.textColor, { r:.07,g:.09,b:.15 });
+    context.page.drawText(text, { x,y, size:part.sizePt, font,color:rgb(color.r,color.g,color.b) });
+    if (part.run.underline || part.run.strikethrough) {
+      drawFlattenedTableTextDecoration(context.page, { x,y,width:part.widthPt,fontSize:part.sizePt,
+        underline:part.run.underline,strikethrough:part.run.strikethrough,color });
+    }
+  }
 }
 
 async function measureStyledTableCell(context: DrawContext, input: Omit<FlattenedTableCellDrawInput, 'rect'>, width: number) {
@@ -1575,8 +1628,6 @@ async function drawStyledTableCell(
 ): Promise<void> {
   const cellRect = input.rect;
   const style = input.style;
-  const { padding, fontSize, font, maxTextWidth, lines } = await measureStyledTableCell(context, input, cellRect.width);
-
   const backgroundColor = style.backgroundColor
     ? parseCssColor(style.backgroundColor, { r: 1, g: 1, b: 1 })
     : null;
@@ -1592,6 +1643,11 @@ async function drawStyledTableCell(
   }
 
   drawFlattenedTableCellBorders(context.page, cellRect, style);
+  if (input.fitFrame || input.runs?.length) {
+    await drawRichTableCell(context, input);
+    return;
+  }
+  const { padding, fontSize, font, maxTextWidth, lines } = await measureStyledTableCell(context, input, cellRect.width);
 
   const textColor = parseCssColor(style.textColor, {
     r: 0.07,
