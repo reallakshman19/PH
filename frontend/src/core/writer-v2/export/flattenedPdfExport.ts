@@ -1,3 +1,4 @@
+import { recoverWriterTableDataForLayout } from '../table-pro/writerTableStructureActions';
 import { fitFrameTracks } from '../../../../packages/table-pro/src/fixed-frame.js';
 import { layoutWriterCellText, resolvedWriterRuns } from '../table-pro/writerTableRichText';
 import type { TextRun } from '../../../../packages/table-pro/src/content.js';
@@ -845,6 +846,8 @@ export async function planExistingPdfWriterFlow(doc: PDFDocumentT, elements: rea
       const appended=!existing;
       const target=existing ?? {pageIndex:pages.length+continuationPageCount,rect:freshRect,basis};
       const data=await measured(target.rect.width);
+      if(data.recoveredTopology && !warnings.includes('Inconsistent merged cells were recovered for output; the editable source is unchanged.'))
+        warnings.push('Inconsistent merged cells were recovered for output; the editable source is unchanged.');
       if(cursor>=data.groups.length)break;
       const frame=allocateRecoveringTableRegion(data.groups,data.heights,data.headerHeight,target.rect.height,cursor,appended);
       if(appended)continuationPageCount++;
@@ -1506,12 +1509,22 @@ interface MeasuredFlowTable {
   rows: MeasuredFlowCell[][];
   header: MeasuredFlowCell[];
   headerHeight: number;
+  recoveredTopology?: boolean;
 }
 
 async function measureFlowTable(story: WriterElementV2, width = story.rect.width, archivalFontMode?: boolean): Promise<MeasuredFlowTable> {
   if (!isValidWriterTableData(story.tableData)) throw new Error('Table Auto-flow needs a valid Writer table.');
-  const data = story.tableData;
-  const groups = getWriterTableFlowGroups(data);
+  let data = story.tableData;
+  let recoveredTopology = false;
+  let groups: ReturnType<typeof getWriterTableFlowGroups>;
+  try { groups = getWriterTableFlowGroups(data); }
+  catch {
+    // Malformed legacy topology is recoverable; never discard covered text or
+    // require an additional user review before producing a usable table.
+    data = recoverWriterTableDataForLayout(data);
+    groups = getWriterTableFlowGroups(data);
+    recoveredTopology = true;
+  }
   const widths = normalizeWriterTableColumnWidths({ columns: data.columns, totalWidth: width, minColumnWidth: 8 });
   if (widths.some(w => !Number.isFinite(w) || w <= 0) || Math.abs(widths.reduce((sum, w) => sum + w, 0) - width) > .025) {
     throw new Error('The columns do not fit in the Auto-flow table. Widen it or adjust the columns.');
@@ -1571,7 +1584,7 @@ async function measureFlowTable(story: WriterElementV2, width = story.rect.width
       heights[r + cell.rowSpan - 1] += Math.max(0, cell.neededHeight - current);
     }
   }
-  return { groups, widths, heights, rows, header, headerHeight: header.length ? Math.max(...header.map(c => c.neededHeight), 18) : 0 };
+  return { groups, widths, heights, rows, header, recoveredTopology, headerHeight: header.length ? Math.max(...header.map(c => c.neededHeight), 18) : 0 };
 }
 
 function fitMeasuredFlowFrame(data: MeasuredFlowTable, scale: number): MeasuredFlowTable {

@@ -1,3 +1,4 @@
+import { recoverWriterTableDataForLayout } from '../../table-pro/writerTableStructureActions';
 import { resolvedWriterRuns } from '../../table-pro/writerTableRichText';
 import { pxToPt } from '../../../../../packages/table-pro/src/writer-adapter.js';
 import type { TextRun } from '../../../../../packages/table-pro/src/content.js';
@@ -24,7 +25,7 @@ export function tableDataToPortableBlock(
   element: WriterElementV2,
 ): TableDataToPortableBlocksResult {
   const diagnostics: WriterDocxExportDiagnostic[] = [];
-  const tableData = element.tableData;
+  let tableData = element.tableData;
 
   if (!isValidWriterTableData(tableData)) {
     diagnostics.push(
@@ -46,7 +47,14 @@ export function tableDataToPortableBlock(
   const flow = element.flowToPages === true || element.pdfFlowSlots !== undefined;
   const keep = new Set<number>();
   if (flow) {
-    for (const group of getWriterTableFlowGroups(tableData)) {
+    let groups: ReturnType<typeof getWriterTableFlowGroups>;
+    try { groups = getWriterTableFlowGroups(tableData); }
+    catch {
+      tableData = recoverWriterTableDataForLayout(tableData);
+      groups = getWriterTableFlowGroups(tableData);
+      diagnostics.push(createWriterDocxDiagnostic('warning','INVALID_TABLE_DATA','Recovered inconsistent merged cells for export; editable source unchanged.',element));
+    }
+    for (const group of groups) {
       for (let r = group.start; r + 1 < group.end; r++) keep.add(r);
     }
   }

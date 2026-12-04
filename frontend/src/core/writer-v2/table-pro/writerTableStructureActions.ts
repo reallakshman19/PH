@@ -1,4 +1,4 @@
-import { executeWriterStructure, type WriterKernelStructureCommand } from './writerTableKernelBridge';
+import { executeWriterStructure, reconcileWriterStructure, type WriterKernelStructureCommand } from './writerTableKernelBridge';
 import type {
   WriterElementV2,
   WriterTableCell,
@@ -470,4 +470,10 @@ function unchanged(
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+export function recoverWriterTableDataForLayout(data: WriterTableData): WriterTableData {
+  const normalized = normalizeWriterTableData(data);
+  if (!normalized) return data;
+  return reconcileWriterStructure(normalized);
 }

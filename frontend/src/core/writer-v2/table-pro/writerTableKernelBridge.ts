@@ -204,3 +204,10 @@ export function executeWriterStructure(data: WriterTableData, command: WriterKer
     return { data, changed: false, repaired: false, message: error instanceof Error ? error.message : String(error) };
   }
 }
+
+/** Recover topology for layout without creating a document edit. The caller
+ * retains the authored snapshot; no repaired projection replaces it on save. */
+export function reconcileWriterStructure(data: WriterTableData): WriterTableData {
+  const { table, masters } = importBody(data);
+  return exportBody(data, table, masters);
+}

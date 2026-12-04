@@ -64,4 +64,17 @@ describe('recovering Writer table continuation',()=>{
   expect(opened?.elements[0].tableData).toEqual(e.tableData);
   expect(opened?.originalPdfBytes).toEqual(original);
  });
+ it('recovers covered text and inconsistent topology without mutating the saved table',async()=>{
+  const {doc,e}=await fixture();
+  const rows=e.tableData!.rows;
+  rows[0].cells[0].rowSpan=2;
+  rows[1].cells[0].mergedInto={rowIndex:0,columnIndex:0};
+  const before=JSON.stringify(e);
+  const plan=(await planExistingPdfWriterFlow(doc,[e]))!;
+  expect(plan.warnings?.some(w=>w.includes('merged cells were recovered'))).toBe(true);
+  const first=plan.fragments.find(f=>f.table)?.table?.data.rows[0][0];
+  expect(first?.text).toContain('LINE000');
+  expect(first?.text).toContain('LINE001');
+  expect(JSON.stringify(e)).toBe(before);
+ });
 });
