@@ -16,6 +16,7 @@ import {loadProject,persistProject,restoreSessions} from '@/core/engineering-v3/
 import {makeArchive,exportProjectZip,importProjectFile} from '@/core/engineering-v3/projectArchive';
 import V3Viewport from './V3Viewport';
 const V3ThreeD=lazy(()=>import('./V3ThreeD'));
+const V3NativeCad=lazy(()=>import('./V3NativeCad'));
 const btn='rounded border px-2 py-1 disabled:opacity-50',field='rounded border px-2 py-1 dark:bg-slate-900';
 const sessions=new WeakMap<PDFDocumentProxy,Map<string,EditSession>>();
 function cache(doc:PDFDocumentProxy){let map=sessions.get(doc);if(!map){map=new Map();sessions.set(doc,map);}return map;}
@@ -27,7 +28,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const [session,setSession]=useState(()=>cache(pdf).get(key));
   const [profile,setProfile]=useState<RegionProfile>(()=>cache(pdf).get(key)?.present.base.profile??profileForRegion(region));
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[selected,setSelected]=useState<string[]>([]),[readOcr,setReadOcr]=useState(false);
-  const [tab,setTab]=useState<'canvas'|'mto'|'3d'>('canvas');
+  const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>('canvas');
   const [storageNotice,setStorageNotice]=useState(''),[allRegions,setAllRegions]=useState(false),[projectTick,setProjectTick]=useState(0);
   const importInput=useRef<HTMLInputElement>(null);
   const job=useRef<AbortController|null>(null);
@@ -118,6 +119,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const updateSpatial=(patch:NonNullable<typeof options>['spatial'])=>{if(options)command({type:'options',options:{...options,spatial:{...options.spatial,...patch}}});};
   const setAttribute=(name:keyof RouteAttributes,value:string)=>{if(route)command({type:'attributes',routeId:route.id,patch:{[name]:['boreMm','outsideDiameterMm','wallThicknessMm'].includes(name)?numeric(value):value||undefined}});};
   const selectedIds=selected.filter(id=>model?.result.routes.some(r=>r.id===id));
+  const [angle,setAngle]=useState('90'),[factor,setFactor]=useState('1.5'),[dx,setDx]=useState('10'),[dy,setDy]=useState('0');
   return <section aria-label="Engineering V3 workspace" className="flex min-h-0 flex-1 flex-col overflow-auto p-2 text-xs gap-2">
     <div className="flex flex-wrap gap-2 items-center"><button className={btn} onClick={onBack}>Back to Source Regions</button><strong>Engineering V3 · {region.name} · Page {region.pageNumber}</strong><button className={btn} onClick={()=>void saveZip()}>Save V3 project ZIP</button><button className={btn} onClick={()=>importInput.current?.click()}>Open V3 project</button><input ref={importInput} type="file" accept=".zip,.json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void importFile(f);}}/><span role="status">{storageNotice}</span></div>
     <div className="flex flex-wrap gap-2 items-end border rounded p-2">
@@ -130,9 +132,14 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       {busy&&<button className={btn} onClick={()=>job.current?.abort()}>Cancel</button>}
     </div>
     {notice&&<p role="status">{notice}</p>}
-    {model&&session&&<>
+    <div className="flex flex-wrap gap-1 items-center" role="group" aria-label="Canvas workspace tools">
+      {([['canvas','Engineering routes'],['native','Native CAD'],['mto','MTO'],['3d','3D']] as const).map(([t,label])=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{label}</button>)}
+    </div>
+    {tab==='native'&&<Suspense fallback={<p>Loading native CAD…</p>}><V3NativeCad page={page} owner={owner} region={region} reference={reference}/></Suspense>}
+    {tab!=='native'&&!model&&<p>Reconstruct this region to display engineering routes, quantities and 3D.</p>}
+    {model&&session&&tab!=='native'&&<>
       <div className="flex flex-wrap gap-1 items-center">
-        {(['canvas','mto','3d'] as const).map(t=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t.toUpperCase()}</button>)}
+        
         <button className={btn} onClick={()=>setSession(s=>s?undoEngineering(s):s)}>Undo</button><button className={btn} onClick={()=>setSession(s=>s?redoEngineering(s):s)}>Redo</button>
         
         <span>{model.result.routes.length} routes · {model.components.length} components</span>
@@ -144,14 +151,14 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         {model.result.profile.view==='isometric'&&<button className={btn} onClick={()=>updateSpatial({isoAxes:{x:{x:Math.sqrt(3)/2,y:.5},y:{x:-Math.sqrt(3)/2,y:.5},z:{x:0,y:-1}}})}>Use standard ISO axes</button>}
       </div>
       {tab==='canvas'&&<div className="flex flex-wrap lg:flex-nowrap gap-2 min-h-[450px]">
-        <V3Viewport routes={model.result.routes} remainingPaths={model.result.acquired.paths} remainingPathIds={model.result.remainingPathIds} region={region.rect} reference={reference} pageWidth={viewport.width} pageHeight={viewport.height} selected={selectedIds} onSelect={(id,add)=>setSelected(old=>!id?[]:add?old.includes(id)?old.filter(x=>x!==id):[...old,id]:[id])} onMove={delta=>command({type:'transform',routeIds:selectedIds,delta,connected:true})}/>
+        <V3Viewport routes={model.result.routes} remainingPaths={model.result.acquired.paths} remainingPathIds={model.result.remainingPathIds} region={region.rect} reference={reference} pageWidth={viewport.width} pageHeight={viewport.height} selected={selectedIds} onSelect={(id,add)=>setSelected(old=>!id?[]:add?old.includes(id)?old.filter(x=>x!==id):[...old,id]:[id])} onMove={delta=>command({type:'transform',routeIds:selectedIds,delta,connected:true})} onDraw={(a,b)=>{const id='manual/'+crypto.randomUUID();command({type:'add',route:{id,kind:'centerline',sourceIds:[],curve:{kind:'line',line:{a,b}}}});setSelected([id]);}}/>
         <aside className="w-full lg:w-64 shrink-0 border rounded p-2 space-y-2">
           <label>Route <select className={field+' w-full'} value={route?.id??''} onChange={e=>setSelected(e.target.value?[e.target.value]:[])}><option value="">Select route</option>{model.result.routes.map((r,i)=><option key={r.id} value={r.id}>{i+1} · {r.kind}</option>)}</select></label>
           {route&&<div key={route.id} className="space-y-1">
             <label>Length mm <input className={field+' w-full'} type="number" key={model.associated.lengths[route.id]??''} defaultValue={model.associated.lengths[route.id]??''} onBlur={e=>command({type:'length',routeId:route.id,lengthMm:numeric(e.target.value)})}/></label>
             {(['lineTag','boreMm','outsideDiameterMm','wallThicknessMm','material','rating'] as const).map(n=><label key={n} className="block">{n}<input className={field+' w-full'} key={String(attrs[n]??'')} defaultValue={attrs[n]??''} onBlur={e=>setAttribute(n,e.target.value)}/></label>)}
             {component&&<label>Component <select className={field} value={component.kind} onChange={e=>command({type:'component',componentId:component.id,kind:e.target.value as ComponentKind})}>{['pipe','elbow','tee','reducer','flange','valve','support','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>}
-            <div className="flex flex-wrap gap-1"><button className={btn} onClick={()=>command({type:'split',routeId:route.id,t:.5})}>Split midpoint</button><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),degrees:90,connected:true})}>Rotate 90°</button><button className={btn} onClick={()=>command({type:'delete',routeIds:selectedIds})}>Delete</button>{selectedIds.length===2&&<button className={btn} onClick={()=>command({type:'merge',routeIds:[selectedIds[0],selectedIds[1]]})}>Merge</button>}</div>
+            <div className="flex flex-wrap gap-1"><label>Angle <input className={field+' w-16'} type="number" value={angle} onChange={e=>setAngle(e.target.value)}/></label><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),degrees:numeric(angle),connected:true})}>Rotate</button><label>Scale <input className={field+' w-16'} type="number" value={factor} onChange={e=>setFactor(e.target.value)}/></label><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),factor:numeric(factor),connected:true})}>Scale</button>{(['x','y'] as const).map(axis=><button key={axis} className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),mirror:axis,connected:true})}>Mirror {axis.toUpperCase()}</button>)}<label>ΔX <input className={field+' w-16'} type="number" value={dx} onChange={e=>setDx(e.target.value)}/></label><label>ΔY <input className={field+' w-16'} type="number" value={dy} onChange={e=>setDy(e.target.value)}/></label><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,delta:{x:numeric(dx)??0,y:numeric(dy)??0},connected:true})}>Move</button><button className={btn} onClick={()=>command({type:'copy',routeIds:selectedIds,delta:{x:numeric(dx)??0,y:numeric(dy)??0}})}>Copy</button></div><div className="flex flex-wrap gap-1"><button className={btn} onClick={()=>command({type:'split',routeId:route.id,t:.5})}>Split midpoint</button><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),degrees:90,connected:true})}>Rotate 90°</button><button className={btn} onClick={()=>command({type:'delete',routeIds:selectedIds})}>Delete</button>{selectedIds.length===2&&<button className={btn} onClick={()=>command({type:'merge',routeIds:[selectedIds[0],selectedIds[1]]})}>Merge</button>}</div>
             {model.topology.graph.nodes.filter(n=>n.ports.some(p=>p.routeId===route.id)).map(n=><div key={n.id}>Node ({n.point.x.toFixed(1)}, {n.point.y.toFixed(1)}) <button className={btn} onClick={()=>{if(options)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{x:0,y:0,z:0}}}});}}>Set local XYZ origin</button></div>)}
           </div>}
           {model.topology.branchCandidates.map((b,i)=><button className={btn+' block'} key={b.id} onClick={()=>command({type:'connect-branch',candidate:b})}>Connect branch {i+1}</button>)}

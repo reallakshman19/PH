@@ -5,10 +5,12 @@ import type {CadHarvestedPath,Point2D} from '@/core/cad-geometry/types';
 import {routeToNativePath,extentForPaths} from '@/core/engineering-v3/canvasProjection';
 import {buildPath} from '@/core/engineering-canvas/buildCanvasPath';
 import {pathGeometryBounds,expandBounds} from '@/core/engineering-canvas/pathBounds';
+import {snapPathPoint} from '@/core/engineering-canvas/pathSnap';
+import {pointAt} from '@/core/engineering-v3/geometry';
 import {NativePathScene} from '@/core/engineering-canvas/pathScene';
 import {WeightedCache} from '@/core/engineering-canvas/weightedCache';
 const noPlacements=new Map<string,import('@/core/engineering-canvas/pathScene').PathPlacement>();
-export default function V3Viewport({routes,remainingPaths,remainingPathIds,region,reference,pageWidth,pageHeight,selected,onSelect,onMove}:{routes:readonly Route[];remainingPaths:readonly CadHarvestedPath[];remainingPathIds:readonly string[];region:SceneRect;reference:ImageData;pageWidth:number;pageHeight:number;selected:readonly string[];onSelect:(id:string,add:boolean)=>void;onMove:(delta:Point2D)=>void}){
+export default function V3Viewport({routes,remainingPaths,remainingPathIds,region,reference,pageWidth,pageHeight,selected,onSelect,onMove,onDraw}:{routes:readonly Route[];remainingPaths:readonly CadHarvestedPath[];remainingPathIds:readonly string[];region:SceneRect;reference:ImageData;pageWidth:number;pageHeight:number;selected:readonly string[];onSelect:(id:string,add:boolean)=>void;onMove:(delta:Point2D)=>void;onDraw:(a:Point2D,b:Point2D)=>void}){
   const host=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null);
   const source=useMemo(()=>{const c=document.createElement('canvas');c.width=reference.width;c.height=reference.height;c.getContext('2d')?.putImageData(reference,0,0);return c;},[reference]);
   const paths=useMemo(()=>routes.map(routeToNativePath),[routes]),index=useMemo(()=>new NativePathScene(paths),[paths]);
@@ -17,7 +19,8 @@ export default function V3Viewport({routes,remainingPaths,remainingPathIds,regio
   const extent=useMemo(()=>extentForPaths(region,paths),[region,paths]);
   const cache=useMemo(()=>new WeightedCache<ReturnType<typeof routeToNativePath>,Path2D>(10000,200000),[]);
   const [showRemaining,setShowRemaining]=useState(true);
-  const [size,setSize]=useState({w:640,h:460}),[zoom,setZoom]=useState(1),[pan,setPan]=useState({x:0,y:0}),[display,setDisplay]=useState<'overlay'|'source'|'paths'>('overlay'),[tool,setTool]=useState<'select'|'move'|'pan'>('select');
+  const [size,setSize]=useState({w:640,h:460}),[zoom,setZoom]=useState(1),[pan,setPan]=useState({x:0,y:0}),[display,setDisplay]=useState<'overlay'|'source'|'paths'>('overlay'),[tool,setTool]=useState<'select'|'move'|'pan'|'line'>('select');
+  const [snap,setSnap]=useState(true),[draft,setDraft]=useState<Point2D>();
   const drag=useRef<{x:number;y:number;pan:Point2D}|null>(null);
   useLayoutEffect(()=>{const el=host.current;if(!el)return;const update=()=>setSize({w:Math.max(1,el.clientWidth),h:Math.max(1,el.clientHeight)});update();const ro=new ResizeObserver(update);ro.observe(el);return()=>ro.disconnect();},[]);
   const scale=Math.max(.0001,Math.min(size.w/extent.width,size.h/extent.height))*zoom;
@@ -39,14 +42,26 @@ export default function V3Viewport({routes,remainingPaths,remainingPathIds,regio
         }ctx.restore();}
       for(const e of index.query(visible,noPlacements)){ctx.strokeStyle=chosen.has(e.shape.id)?'#dc2626':'#0369a1';ctx.lineWidth=(chosen.has(e.shape.id)?3:1.5)/scale;ctx.stroke(getPath(e.shape));}
     }
+    if(draft&&display!=='source'){ctx.fillStyle='#dc2626';ctx.beginPath();ctx.arc(draft.x,draft.y,4/scale,0,Math.PI*2);ctx.fill();}
   });
+  function snapAt(target:Point2D,exclude:ReadonlySet<string>=new Set(),start?:Point2D){
+    if(!snap)return target;
+    const tol=8/scale,box={x:target.x-tol,y:target.y-tol,width:2*tol,height:2*tol};
+    return snapPathPoint(target,tol,index.query(box,noPlacements).filter(e=>!exclude.has(e.shape.id)),undefined,start)?.point??target;
+  }
   function down(e:PointerEvent<HTMLCanvasElement>){if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,pan};}
   function move(e:PointerEvent<HTMLCanvasElement>){if(drag.current&&tool==='pan')setPan({x:drag.current.pan.x+e.clientX-drag.current.x,y:drag.current.pan.y+e.clientY-drag.current.y});}
   function up(e:PointerEvent<HTMLCanvasElement>){
     const d=drag.current;drag.current=null;if(!d)return;
     if(tool==='pan'||display==='source')return;
-    if(tool==='move'){onMove({x:(e.clientX-d.x)/scale,y:(e.clientY-d.y)/scale});return;}
+    if(tool==='move'){
+      let delta={x:(e.clientX-d.x)/scale,y:(e.clientY-d.y)/scale};
+      const first=routes.find(r=>selected.includes(r.id));
+      if(first){const a=pointAt(first.curve,0),target=snapAt({x:a.x+delta.x,y:a.y+delta.y},new Set(selected),a);delta={x:target.x-a.x,y:target.y-a.y};}
+      onMove(delta);return;
+    }
     const box=e.currentTarget.getBoundingClientRect(),x=(e.clientX-box.left-origin.x)/scale,y=(e.clientY-box.top-origin.y)/scale,tol=6/scale;
+    if(tool==='line'){const p=snapAt({x,y},new Set(),draft);if(draft){if(Math.hypot(p.x-draft.x,p.y-draft.y)>1e-8)onDraw(draft,p);setDraft(undefined);}else setDraft(p);return;}
     const ctx=e.currentTarget.getContext('2d');if(!ctx)return;
     ctx.save();ctx.resetTransform();ctx.lineWidth=2*tol;
     const picked=index.query({x:x-tol,y:y-tol,width:2*tol,height:2*tol},noPlacements).reverse().find(p=>ctx.isPointInStroke(getPath(p.shape),x,y));
@@ -56,7 +71,8 @@ export default function V3Viewport({routes,remainingPaths,remainingPathIds,regio
     <div className="flex flex-wrap gap-1 text-xs">
       {(['overlay','source','paths'] as const).map(v=><button key={v} className="rounded border px-2 py-1" aria-pressed={display===v} onClick={()=>setDisplay(v)}>{v}</button>)}
       <label><input type="checkbox" checked={showRemaining} onChange={e=>setShowRemaining(e.target.checked)}/> Other source paths</label>
-      {(['select','move','pan'] as const).map(v=><button key={v} className="rounded border px-2 py-1" aria-pressed={tool===v} onClick={()=>setTool(v)}>{v}</button>)}
+      {(['select','move','pan','line'] as const).map(v=><button key={v} className="rounded border px-2 py-1" aria-pressed={tool===v} onClick={()=>{setTool(v);setDraft(undefined);}}>{v}</button>)}
+      <label><input type="checkbox" checked={snap} onChange={e=>setSnap(e.target.checked)}/> Object snap</label>
       <button className="rounded border px-2 py-1" onClick={()=>setZoom(z=>Math.max(.25,z/1.25))}>−</button>
       <button className="rounded border px-2 py-1" onClick={()=>setZoom(z=>Math.min(20,z*1.25))}>+</button>
       <button className="rounded border px-2 py-1" onClick={()=>{setZoom(1);setPan({x:0,y:0});}}>Fit</button>

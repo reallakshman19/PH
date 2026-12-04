@@ -7,6 +7,7 @@ import type {ComponentKind} from './components';
 import type {EngineeringOptions} from './engineering';
 import {buildEngineeringModel} from './engineering';
 import {pointAt,dist,dot,sub,reverse} from './geometry';
+import {composePathTransform} from '../engineering-canvas/pathTransforms';
 import {reshapeEndpoints,rotationMatrix,splitCurve,transformCurve} from './editingGeometry';
 
 export interface EditOverlay {
@@ -20,7 +21,8 @@ export interface EditDocument {base:RegionResult;overlay:EditOverlay;options:Eng
 export interface EditSession {present:EditDocument;past:readonly EditDocument[];future:readonly EditDocument[]}
 export type EngineeringCommand=
   |{type:'move-node';nodeId:string;point:Point2D}
-  |{type:'transform';routeIds:readonly string[];delta?:Point2D;pivot?:Point2D;degrees?:number;connected?:boolean}
+  |{type:'transform';routeIds:readonly string[];delta?:Point2D;pivot?:Point2D;degrees?:number;factor?:number;mirror?:'x'|'y';connected?:boolean}
+  |{type:'copy';routeIds:readonly string[];delta:Point2D}
   |{type:'split';routeId:string;t:number;lengthsMm?:readonly [number,number]}
   |{type:'merge';routeIds:readonly [string,string]}
   |{type:'connect-branch';candidate:BranchCandidate;lengthsMm?:readonly [number,number]}
@@ -92,15 +94,30 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
       const chosen=new Set(command.routeIds.filter(id=>byId.has(id)));
       if(!chosen.size)return doc;
       let m:AffineMatrix2D=[1,0,0,1,0,0];
-      if(command.degrees!==undefined&&Number.isFinite(command.degrees))m=rotationMatrix(command.pivot??{x:0,y:0},command.degrees);
+      const pivot=command.pivot??{x:0,y:0};
+      if(command.degrees!==undefined&&Number.isFinite(command.degrees))m=rotationMatrix(pivot,command.degrees);
+      if(command.factor!==undefined&&Number.isFinite(command.factor)&&command.factor>0)m=composePathTransform(m,pivot,{type:'scale',factor:command.factor});
+      if(command.mirror)m=composePathTransform(m,pivot,{type:'mirror',axis:command.mirror});
       if(command.delta&&finitePoint(command.delta)){m[4]+=command.delta.x;m[5]+=command.delta.y;}
       const g=graph(),targets=new Map<string,Point2D>();
       for(const e of g.edges){
         if(!chosen.has(e.routeId))continue;
         const route=byId.get(e.routeId)!;const curve=transformCurve(route.curve,m);
-        put({...route,curve});targets.set(e.start,pointAt(curve,0));targets.set(e.end,pointAt(curve,1));
+        const scale=Math.hypot(m[0],m[1]);
+        put({...route,curve,graphicalWidthPt:route.graphicalWidthPt===undefined?undefined:route.graphicalWidthPt*scale,
+          graphicalEndWidthsPt:route.graphicalEndWidthsPt?[route.graphicalEndWidthsPt[0]*scale,route.graphicalEndWidthsPt[1]*scale]:undefined});targets.set(e.start,pointAt(curve,0));targets.set(e.end,pointAt(curve,1));
       }
       if(command.connected!==false)moveNodes(targets,g,chosen);break;
+    }
+    case 'copy':{
+      if(!finitePoint(command.delta))return doc;
+      for(const sourceId of new Set(command.routeIds)){
+        const route=byId.get(sourceId);if(!route)continue;
+        const id=nextId('copy');put({...route,id,sourceIds:[],curve:transformCurve(route.curve,[1,0,0,1,command.delta.x,command.delta.y])});
+        overlay.attributes[id]=attrs(sourceId);
+        const length=knownLength(doc,sourceId);if(length!==undefined)overlay.lengths[id]=length;
+      }
+      break;
     }
     case 'split':{
       const route=byId.get(command.routeId);if(!route||!split(route,command.t,command.lengthsMm))return doc;break;

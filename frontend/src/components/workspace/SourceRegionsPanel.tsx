@@ -397,6 +397,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
             </button>
             <button className={button} type="button" disabled={previewing || drawing || !selected}
               onClick={()=>{if(selected&&current&&pipeV3){stopDrawing();setV3Region({region:selected,frame:current});}else if(selected)void run(selected,'port');}}>Port selection/region</button>
+            {pipeV3&&selected&&selected.scale!=='nts'&&<button className={button} type="button" disabled={previewing||drawing} onClick={()=>void run(selected,'port')}>Existing Pipe Runs</button>}
             <button className={button} type="button" disabled={previewing || drawing || !selected || Boolean(ntsIssue)}
               onClick={()=>{if(selected && !ntsIssue)void run(selected,'nts');}}>Preview NTS Pipe Runs</button>
             {savedSelection && isScaledPlanRegion(savedSelection) && <button className={button} type="button" disabled={previewing || drawing || stale}

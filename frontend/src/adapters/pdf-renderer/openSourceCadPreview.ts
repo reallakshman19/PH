@@ -141,3 +141,15 @@ export async function readGuidedSourceCadPreview(
   if(signal.aborted||!isDocumentMutationOwnerCurrent(owner))return null;
   return { id: crypto.randomUUID(), scene, reference, owner, verifiedPathHashes: new Map(), withheldEdits: 0,nativeContent,viewportTransform:viewport.transform as AffineMatrix2D };
 }
+
+/** Native CAD editing within Engineering V3. Reuse the same editable preview and existing
+ * project edits, without opening a different global workspace or changing the PDF page. */
+export async function readEngineeringNativeCadPreview(
+  page:PDFPageProxy,owner:DocumentMutationOwner,region:import('@/core/engineering-workspace/sourceRegions').SourceRegion,
+  reference:ImageData,signal:AbortSignal,
+):Promise<SourceScenePreview|null>{
+  const preview=await readGuidedSourceCadPreview(page,owner,region.rect,reference,signal);
+  if(!preview||signal.aborted||!isDocumentMutationOwnerCurrent(owner))return null;
+  const editable=await withCadPathEdits({...preview,sourceRegion:region,fullPageReference:true,independentPage:true});
+  return signal.aborted||!isDocumentMutationOwnerCurrent(owner)?null:editable;
+}
