@@ -247,3 +247,38 @@ compound clips, and unknown paint/compositing do not qualify. It has not been
 applied to the real Windows sheets and does not certify editable save/export.
 The reference-only fallback still needs a separate reload/no-edit/no-export
 witness. G0/G1 remain open.
+
+## A02 reference-only reopen: controlled refusal and replay
+
+The bounded transparency extractor refuses a non-isolated group whose backdrop
+matters and a knockout group. A separate benchmark issues a reference-only
+receipt for these two known refusal classes. The receipt stores no edited
+geometry, rendered pixels, file path, or export data. Reopen checks the
+separately held receipt digest and current revision, then verifies that the
+original PDF bytes and the extractor's refusal still match the receipt.
+Changing the source bytes, revision, receipt mode, or receipt shape is rejected.
+
+Two fresh processes reopened each of the two fixture PDFs. They rendered the
+**whole original page**, including backdrop and group ordering, at 144 and 288
+DPI. The outputs matched direct Poppler rendering of the same original PDFs
+byte for byte at both resolutions. All six CAD import/edit/export attempts
+(three per fixture) were refused, produced no editable output, and left the
+original PDF and receipt files byte-identical. Additional controls rejected
+duplicate receipt fields, injected geometry, and unsupported cases not
+admitted by this narrow profile.
+
+Replay with:
+```sh
+python -m unittest discover -s scripts/canvas-v2 -p test_reference_replay.py -v
+```
+
+This is an isolated whole-page reference-reopen witness, not the release
+fallback. There is no app or browser wiring, persistent browser ownership,
+partial-ROI or mixed editable/reference rendering, or production Save/Flatten
+verification. The benchmark's digest binding is not authorization by itself
+or a proposed A03 contract. Production PDF Save is unchanged.
+
+Next: audit the exact R03 G0/G1 acceptance rows against the accumulated
+evidence, keeping real-drawing correspondence, general font/paint coverage,
+fallback qualification, and cost limits distinct from these controlled
+mechanisms. Do not freeze A03 or infer release approval.
