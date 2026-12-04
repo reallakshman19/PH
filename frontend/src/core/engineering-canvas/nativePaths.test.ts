@@ -1,6 +1,6 @@
 import { describe,expect,it } from 'vitest';
 import { draftNativePath,materializeNativePath,parseNativePathData,copyNativeGeometry,nativeControlPoints,modifyNativeControlPoint } from './nativePaths';
-import { snapPathPoint } from './pathSnap';
+import { snapPathPoint, segmentIntersection, perpendicularFoot } from './pathSnap';
 import { NativePathScene,type PathPlacement } from './pathScene';
 import { pathGeometryBounds } from './pathBounds';
 import { parseCadProject } from '../cad-geometry/cadProjectCodec';
@@ -54,5 +54,24 @@ describe('native CAD entities',()=>{
     expect(snapPathPoint({x:30,y:10},1,entities,()=>false)).toBeUndefined();
     placement.set(id,{x:20,y:10,hidden:true});
     expect(snapPathPoint({x:30,y:10},1,scene.query(query,placement))).toBeUndefined();
+  });
+});
+
+describe('advanced line snapping',()=>{
+  it('snaps to finite intersections and perpendicular feet without extending segments',()=>{
+    const a={x:0,y:0},b={x:20,y:0},c={x:7,y:-10},d={x:7,y:20};
+    expect(segmentIntersection(a,b,c,d)).toEqual({x:7,y:0});
+    expect(segmentIntersection(a,b,{x:21,y:-10},{x:21,y:20})).toBeUndefined();
+    expect(segmentIntersection(a,b,{x:1,y:0},{x:19,y:0})).toBeUndefined();
+    expect(perpendicularFoot(a,b,{x:6,y:10})).toEqual({x:6,y:0});
+    expect(perpendicularFoot(a,b,{x:-1,y:10})).toBeUndefined();
+    const scene=new NativePathScene([
+      materializeNativePath('a',draftNativePath('line',[a,b])),
+      materializeNativePath('b',draftNativePath('line',[c,d])),
+    ]);
+    const entities=scene.query({x:5,y:-2,width:5,height:4},new Map());
+    expect(snapPathPoint({x:7.1,y:.1},.5,entities)).toMatchObject({kind:'intersection',point:{x:7,y:0}});
+    expect(snapPathPoint({x:7.1,y:.1},.5,entities,e=>e.shape.id==='a')).toBeUndefined();
+    expect(snapPathPoint({x:6.1,y:.1},.5,entities,undefined,{x:6,y:10})).toMatchObject({kind:'perpendicular',point:{x:6,y:0}});
   });
 });
