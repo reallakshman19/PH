@@ -1,3 +1,4 @@
+import { executeWriterStructure, type WriterKernelStructureCommand } from './writerTableKernelBridge';
 import type {
   WriterElementV2,
   WriterTableCell,
@@ -67,31 +68,8 @@ export function insertWriterTableRow(
       tableData.rows.length,
     );
 
-    const row = createEmptyRow(
-      tableData.columns,
-      `row-${Date.now()}`,
-    );
-
-    const rows = [
-      ...tableData.rows.slice(0, insertIndex),
-      row,
-      ...tableData.rows.slice(insertIndex),
-    ];
-
-    return {
-      element: {
-        ...element,
-        tableData: {
-          ...tableData,
-          rows,
-        },
-        updatedAt: nowIso(),
-      },
-      changed: true,
-      message: position === 'above'
-        ? 'Inserted table row above.'
-        : 'Inserted table row below.',
-    };
+    return applyKernelStructure(element, tableData, { type: 'insertRow', index: insertIndex },
+      position === 'above' ? 'Inserted table row above.' : 'Inserted table row below.');
   });
 }
 
@@ -127,21 +105,7 @@ export function deleteWriterTableRow(
       };
     }
 
-    const rows = tableData.rows.filter((_, index) => index !== rowIndex);
-    const adjusted = clearInvalidMergeReferences({
-      ...tableData,
-      rows,
-    });
-
-    return {
-      element: {
-        ...element,
-        tableData: adjusted,
-        updatedAt: nowIso(),
-      },
-      changed: true,
-      message: 'Deleted table row.',
-    };
+    return applyKernelStructure(element, tableData, { type: 'deleteRow', index: rowIndex }, 'Deleted table row.');
   });
 }
 
@@ -168,46 +132,8 @@ export function insertWriterTableColumn(
       tableData.columns.length,
     );
 
-    const column: WriterTableColumn = {
-      id: `col-${Date.now()}`,
-      label: 'New Column',
-      width: estimateDefaultColumnWidth(tableData),
-    };
-
-    const columns = [
-      ...tableData.columns.slice(0, insertIndex),
-      column,
-      ...tableData.columns.slice(insertIndex),
-    ];
-
-    const rows = tableData.rows.map((row, rowIndex) => {
-      const cell = createEmptyCell(`cell-${rowIndex}-${insertIndex}-${Date.now()}`);
-
-      return {
-        ...row,
-        cells: [
-          ...row.cells.slice(0, insertIndex),
-          cell,
-          ...row.cells.slice(insertIndex),
-        ],
-      };
-    });
-
-    return {
-      element: {
-        ...element,
-        tableData: clearInvalidMergeReferences({
-          ...tableData,
-          columns,
-          rows,
-        }),
-        updatedAt: nowIso(),
-      },
-      changed: true,
-      message: position === 'left'
-        ? 'Inserted table column left.'
-        : 'Inserted table column right.',
-    };
+    return applyKernelStructure(element, tableData, { type: 'insertColumn', index: insertIndex },
+      position === 'left' ? 'Inserted table column left.' : 'Inserted table column right.');
   });
 }
 
@@ -243,25 +169,7 @@ export function deleteWriterTableColumn(
       };
     }
 
-    const columns = tableData.columns.filter((_, index) => index !== columnIndex);
-    const rows = tableData.rows.map((row) => ({
-      ...row,
-      cells: row.cells.filter((_, index) => index !== columnIndex),
-    }));
-
-    return {
-      element: {
-        ...element,
-        tableData: clearInvalidMergeReferences({
-          ...tableData,
-          columns,
-          rows,
-        }),
-        updatedAt: nowIso(),
-      },
-      changed: true,
-      message: 'Deleted table column.',
-    };
+    return applyKernelStructure(element, tableData, { type: 'deleteColumn', index: columnIndex }, 'Deleted table column.');
   });
 }
 
@@ -304,65 +212,10 @@ export function mergeWriterTableCells(
       };
     }
 
-    const mergedTextParts: string[] = [];
-
-    for (let rowIndex = range.rowStart; rowIndex <= range.rowEnd; rowIndex += 1) {
-      for (let columnIndex = range.columnStart; columnIndex <= range.columnEnd; columnIndex += 1) {
-        const cell = tableData.rows[rowIndex].cells[columnIndex];
-
-        if (cell?.text) {
-          mergedTextParts.push(cell.text);
-        }
-      }
-    }
-
-    const rows = tableData.rows.map((row, rowIndex) => ({
-      ...row,
-      cells: row.cells.map((cell, columnIndex) => {
-        const insideRange = rowIndex >= range.rowStart
-          && rowIndex <= range.rowEnd
-          && columnIndex >= range.columnStart
-          && columnIndex <= range.columnEnd;
-
-        if (!insideRange) {
-          return cell;
-        }
-
-        if (rowIndex === range.rowStart && columnIndex === range.columnStart) {
-          return {
-            ...cell,
-            text: mergedTextParts.join('\n'),
-            colSpan: range.columnEnd - range.columnStart + 1,
-            rowSpan: range.rowEnd - range.rowStart + 1,
-            mergedInto: undefined,
-          };
-        }
-
-        return {
-          ...cell,
-          text: '',
-          colSpan: undefined,
-          rowSpan: undefined,
-          mergedInto: {
-            rowIndex: range.rowStart,
-            columnIndex: range.columnStart,
-          },
-        };
-      }),
-    }));
-
-    return {
-      element: {
-        ...element,
-        tableData: {
-          ...tableData,
-          rows,
-        },
-        updatedAt: nowIso(),
-      },
-      changed: true,
-      message: 'Merged table cells.',
-    };
+    return applyKernelStructure(element, tableData, {
+      type: 'merge',
+      range: { r0: range.rowStart, r1: range.rowEnd, c0: range.columnStart, c1: range.columnEnd },
+    }, 'Merged table cells.');
   });
 }
 
@@ -383,81 +236,19 @@ export function splitWriterTableCell(
       };
     }
 
-    const cell = tableData.rows[rowIndex]?.cells[columnIndex];
-
-    if (!cell) {
-      return {
-        element,
-        changed: false,
-        message: 'Selected table cell was not found.',
-      };
-    }
-
-    const masterAddress = cell.mergedInto ?? {
-      rowIndex,
-      columnIndex,
-    };
-
-    const master = tableData.rows[masterAddress.rowIndex]?.cells[masterAddress.columnIndex];
-
-    if (!master || (!master.colSpan && !master.rowSpan)) {
-      return {
-        element,
-        changed: false,
-        message: 'Selected table cell is not merged.',
-      };
-    }
-
-    const colSpan = master.colSpan ?? 1;
-    const rowSpan = master.rowSpan ?? 1;
-
-    const rows = tableData.rows.map((row, currentRowIndex) => ({
-      ...row,
-      cells: row.cells.map((currentCell, currentColumnIndex) => {
-        const insideMerge = currentRowIndex >= masterAddress.rowIndex
-          && currentRowIndex < masterAddress.rowIndex + rowSpan
-          && currentColumnIndex >= masterAddress.columnIndex
-          && currentColumnIndex < masterAddress.columnIndex + colSpan;
-
-        if (!insideMerge) {
-          return currentCell;
-        }
-
-        if (
-          currentRowIndex === masterAddress.rowIndex
-          && currentColumnIndex === masterAddress.columnIndex
-        ) {
-          return {
-            ...currentCell,
-            colSpan: undefined,
-            rowSpan: undefined,
-            mergedInto: undefined,
-          };
-        }
-
-        return {
-          ...currentCell,
-          text: '',
-          colSpan: undefined,
-          rowSpan: undefined,
-          mergedInto: undefined,
-        };
-      }),
-    }));
-
-    return {
-      element: {
-        ...element,
-        tableData: {
-          ...tableData,
-          rows,
-        },
-        updatedAt: nowIso(),
-      },
-      changed: true,
-      message: 'Split merged table cell.',
-    };
+    return applyKernelStructure(element, tableData, { type: 'split', rowIndex, columnIndex }, 'Split merged table cell.');
   });
+}
+
+function applyKernelStructure(element: WriterElementV2, data: WriterTableData,
+  command: WriterKernelStructureCommand, message: string) {
+  const result = executeWriterStructure(data, command);
+  if (!result.changed) return { element, changed: false, message: result.message ?? 'Table is unchanged.' };
+  return {
+    element: { ...element, tableData: result.data, updatedAt: nowIso() },
+    changed: true,
+    message: result.repaired ? message + ' Recovered inconsistent merged cells.' : message,
+  };
 }
 
 export function normalizeWriterTableData(
@@ -477,6 +268,17 @@ export function normalizeWriterTableData(
   const rows = Array.isArray(tableData.rows) && tableData.rows.length > 0
     ? tableData.rows
     : [createEmptyRow(columns, 'row-1')];
+
+  // Some older importers returned more cells than declared columns.
+  // Extend the grid instead of dropping the surplus cell text.
+  const columnCount = rows.reduce((n, row) => Math.max(n, row.cells?.length ?? 0), columns.length);
+  const usedColumnIds = new Set(columns.map(column => column.id));
+  while (columns.length < columnCount) {
+    let id = 'recovered-col-' + (columns.length + 1);
+    while (usedColumnIds.has(id)) id += '-';
+    usedColumnIds.add(id);
+    columns.push({ id, label: '', width: undefined, style: undefined });
+  }
 
   const normalizedRows = rows.map((row, rowIndex) => {
     const cells: WriterTableCell[] = [];
@@ -613,20 +415,6 @@ function createEmptyCell(id: string): WriterTableCell {
     id,
     text: '',
   };
-}
-
-function estimateDefaultColumnWidth(tableData: WriterTableData): number {
-  const existing = tableData.columns
-    .map((column) => column.width)
-    .filter((width): width is number => typeof width === 'number' && width > 0);
-
-  if (existing.length === 0) {
-    return 120;
-  }
-
-  return Math.round(
-    existing.reduce((sum, width) => sum + width, 0) / existing.length,
-  );
 }
 
 function selectionToRange(selection: WriterTableSelection): {

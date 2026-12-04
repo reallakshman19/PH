@@ -1,3 +1,4 @@
+import { writerCellOwner } from './writerTableKernelBridge';
 import type {
   WriterElementV2,
   WriterTableBorder,
@@ -38,14 +39,15 @@ export function applyWriterTableCellStyle(
     }
 
     let changed = false;
+    const owners = new Set<string>();
+    for (const address of normalized.cells) {
+      const owner = writerCellOwner(tableData, address.rowIndex, address.columnIndex);
+      if (owner) owners.add(owner.rowIndex + ':' + owner.columnIndex);
+    }
 
     const rows = tableData.rows.map((row, rowIndex) => {
       const cells = row.cells.map((cell, columnIndex) => {
-        const selected = normalized.cells.some(
-          (address) =>
-            address.rowIndex === rowIndex
-            && address.columnIndex === columnIndex,
-        );
+        const selected = owners.has(rowIndex + ':' + columnIndex);
 
         if (!selected) return cell;
 
@@ -74,7 +76,7 @@ export function applyWriterTableCellStyle(
       },
       changed,
       message: changed
-        ? `Updated ${normalized.cells.length} table cell(s).`
+        ? `Updated ${owners.size} table cell(s).`
         : 'No matching table cells were found.',
     };
   });
@@ -314,21 +316,25 @@ export function updateWriterTableCellText(
       };
     }
 
-    if (!tableData.rows[rowIndex]?.cells[columnIndex]) {
+    const owner = writerCellOwner(tableData, rowIndex, columnIndex);
+    if (!owner) {
       return {
         element,
         changed: false,
         message: 'Selected table cell was not found.',
       };
     }
+    if (tableData.rows[owner.rowIndex].cells[owner.columnIndex].text === text) {
+      return { element, changed: false, message: 'Table cell text is unchanged.' };
+    }
 
     const rows = tableData.rows.map((row, currentRowIndex) => {
-      if (currentRowIndex !== rowIndex) return row;
+      if (currentRowIndex !== owner.rowIndex) return row;
 
       return {
         ...row,
         cells: row.cells.map((cell, currentColumnIndex) => {
-          if (currentColumnIndex !== columnIndex) return cell;
+          if (currentColumnIndex !== owner.columnIndex) return cell;
 
           return {
             ...cell,
