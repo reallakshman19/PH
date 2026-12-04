@@ -1,8 +1,9 @@
+import JSZip from 'jszip';
 import { test,expect } from '@playwright/test';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
-test('Chart to Table: actual PDF crop, calibration, editable output and region persistence',async({page})=>{
+test('Chart to Table: actual PDF crop, calibration, editable output and region persistence',async({page,browser})=>{
  test.setTimeout(120_000);
  const pdf=await PDFDocument.create(),p=pdf.addPage([600,440]),font=await pdf.embedFont(StandardFonts.Helvetica);
  p.drawText('Chart fixture',{x:80,y:400,font,size:15});
@@ -33,11 +34,39 @@ test('Chart to Table: actual PDF crop, calibration, editable output and region p
  }
  await panel.getByRole('button',{name:'Add data points',exact:true}).click();await pick(.5,.5);
  const x=panel.getByLabel('X value for point 1',{exact:true}),y=panel.getByLabel('Y value for point 1',{exact:true});
- expect(Number(await x.inputValue())).toBeCloseTo(50,0);expect(Number(await y.inputValue())).toBeCloseTo(50,0);
+ // Manual pointer selection is quantized to display pixels. Preserve the
+ // analytic midpoint check, with a bound derived from the actual display pitch.
+ const size=await svg.boundingBox();if(!size)throw Error('No source geometry');
+ const tolerance=200/(.6*Math.min(size.width,size.height));
+ expect(Math.abs(Number(await x.inputValue())-50)).toBeLessThanOrEqual(tolerance);
+ expect(Math.abs(Number(await y.inputValue())-50)).toBeLessThanOrEqual(tolerance);
  await y.fill('42');
  await page.getByRole('button',{name:'Close Chart to Table',exact:true}).filter({visible:true}).first().click();
  await page.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
  await expect(panel.getByLabel('Y value for point 1',{exact:true})).toHaveValue('42');
  const [download]=await Promise.all([page.waitForEvent('download'),panel.getByRole('button',{name:'CSV',exact:true}).click()]);
  expect(download.suggestedFilename()).toMatch(/\.csv$/);
+ await page.getByRole('tab',{name:'Write'}).click();
+ const [project]=await Promise.all([page.waitForEvent('download',{timeout:25000}),page.getByRole('button',{name:'Save Project'}).click()]);
+ const stream=await project.createReadStream();if(!stream)throw Error('Missing project archive');
+ const chunks:Buffer[]=[];for await(const chunk of stream)chunks.push(Buffer.from(chunk));
+ const bytes=Buffer.concat(chunks),zip=await JSZip.loadAsync(bytes);
+ const entry=zip.file('ocr/regions.json');expect(entry).not.toBeNull();
+ const regions=JSON.parse(await entry!.async('text'));
+ expect(regions).toHaveLength(1);expect(regions[0].chartDraft.samples[0].overrideY).toBe('42');
+ const fresh=await browser.newContext();
+ try{
+  const restored=await fresh.newPage();await stubNativeFilePickers(restored);await restored.goto('./');
+  await restored.getByRole('tab',{name:'Write'}).click();
+  await restored.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'chart-project.pdfhub.zip',mimeType:'application/zip',buffer:bytes});
+  await expect(restored.locator('[data-page="1"] canvas')).toBeVisible({timeout:20000});
+  await restored.getByRole('button',{name:'OCR',exact:true}).click();
+  await expect(restored.getByTestId('ocr-region-row')).toHaveCount(1,{timeout:15000});
+  await restored.getByTestId('ocr-region-select').first().click();
+  await restored.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
+  const panel=restored.getByTestId('chart-to-table-workspace').filter({visible:true}).first();
+  await expect(panel.getByLabel('Y value for point 1',{exact:true})).toHaveValue('42');
+  await expect(panel.getByLabel('X anchor 2 value',{exact:true})).toHaveValue('100');
+ }finally{await fresh.close();}
+
 });

@@ -35,8 +35,13 @@ test('CT-B09 PDF crop, five engineering curves, physical units and wide CSV',asy
   await svg.click({position:{x:x/438*b.width,y:y/272*b.height}});
   await panel.getByLabel(label,{exact:true}).fill(value);
  }
- const factors=panel.getByLabel('Axis multiplier',{exact:true});
- await expect(factors).toHaveCount(2);await factors.nth(0).selectOption('1000');await factors.nth(1).selectOption('1000');
+ await panel.getByText('Precise anchor positions (%)',{exact:true}).click();
+ for(const [name,x,y] of [['X1',64.8,223.5],['X2',406,221.7],['Y1',64.8,223.5],['Y2',64.8,63.5]] as const){
+  await panel.getByLabel(name+' source x percent',{exact:true}).fill(String(x/438*100));
+  await panel.getByLabel(name+' source y percent',{exact:true}).fill(String(y/272*100));
+ }
+ await panel.getByLabel('X axis multiplier',{exact:true}).selectOption('1000');
+ await panel.getByLabel('Y axis multiplier',{exact:true}).selectOption('1000');
  await panel.getByRole('button',{name:'Recover straight lines',exact:true}).click();
  await expect(panel.getByRole('status').filter({hasText:'5 estimated straight-line candidates'})).toBeVisible({timeout:60000});
  await panel.getByText('Batch curve selection (0)',{exact:true}).click();
@@ -61,7 +66,7 @@ test('CT-B09 PDF crop, five engineering curves, physical units and wide CSV',asy
  const errors:number[]=[];
  ref.forEach((r,i)=>r.y.forEach((expected,j)=>{const row=rows.find(v=>v[0]===r.start+j*5000);expect(row?.[i+1]).not.toBeNull();expect(row?.[i+1]).toBeDefined();errors.push(Math.abs(row![i+1]!-expected));}));
  expect(errors).toHaveLength(42);
- console.log('CT-B09 browser MAE psi',errors.reduce((a,b)=>a+b,0)/errors.length,'max psi',Math.max(...errors));
+ await test.info().attach('CT-B09-browser-errors.json',{body:JSON.stringify({count:errors.length,maePsi:errors.reduce((a,b)=>a+b,0)/errors.length,maxPsi:Math.max(...errors),errors}),contentType:'application/json'});
  expect(Math.max(...errors)).toBeLessThan(200);
  await page.getByRole('button',{name:'Close Chart to Table',exact:true}).filter({visible:true}).first().click();
  await page.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
