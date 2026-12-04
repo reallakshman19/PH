@@ -1,0 +1,30 @@
+import {extractPieces} from './geometry';
+import {centerlines,pairBoundaries,rasterRoutes,reconcile} from './representation';
+import type {AcquiredRegion,RegionProfile,RegionResult,Route} from './contracts';
+
+/** The acquisition snapshot is reusable when the representation or view profile changes. */
+export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile):RegionResult{
+  const pieces=extractPieces(acquired,profile),rect=acquired.input.region.rect;
+  let routes:Route[]=[];
+  if(profile.representation==='pipe-od')routes=pairBoundaries(pieces,profile,rect);
+  else if(profile.representation==='centerline')routes=centerlines(pieces,profile);
+  else if(profile.representation==='thick-line')routes=reconcile(centerlines(pieces,profile,true),pairBoundaries(pieces,profile,rect,true),profile.tolerancePt);
+  else {
+    routes=pairBoundaries(pieces.filter(x=>x.strokeWidth<profile.thickStrokePt),profile,rect);
+    routes=reconcile(routes,pairBoundaries(pieces,profile,rect,true),profile.tolerancePt);
+    const used=new Set(routes.flatMap(r=>r.sourceIds));
+    const rest=pieces.filter(p=>!used.has(p.id));
+    const thick=centerlines(rest,profile,true),thickIds=new Set(thick.flatMap(r=>r.sourceIds));
+    routes=reconcile(routes,[...thick,...centerlines(rest.filter(p=>!thickIds.has(p.id)),profile)],profile.tolerancePt);
+  }
+  // Raster linework is not automatically treated as a centerline in OD mode.
+  const raster=rasterRoutes(acquired.raster);
+  if(profile.representation!=='pipe-od')routes=reconcile(routes,raster,profile.tolerancePt);
+  const used=new Set(routes.flatMap(r=>r.sourceIds));
+  const remainingPathIds=[...new Set(pieces.filter(p=>!used.has(p.id)).map(p=>p.pathId))];
+  for(const path of acquired.paths)if(!pieces.some(p=>p.pathId===path.id))remainingPathIds.push(path.id);
+  const notes=[...acquired.notes];
+  if(pieces.some(p=>p.clipped))notes.push('Source-clipped paths retained in the source scene.');
+  if(profile.representation==='pipe-od'&&raster.length)notes.push('Raster boundary pairing is not yet implemented; original raster traces retained.');
+  return {acquired,profile,routes,remainingPathIds,notes};
+}

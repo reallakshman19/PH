@@ -1,0 +1,49 @@
+import {describe,it,expect} from 'vitest';
+import type {CadHarvestedPath,Point2D} from '../cad-geometry/types';
+import type {AcquiredRegion} from './contracts';
+import {profileForRegion} from './contracts';
+import {clipCurve} from './geometry';
+import {reconstructRegion} from './reconstruct';
+import {emptyProject,putRegion,regionKey,editRoute,regionRoutes,reprocess} from './project';
+const pt=(x:number,y:number):Point2D=>({x,y});
+function line(id:string,a:Point2D,b:Point2D,width=.5):CadHarvestedPath{
+  return {id,strokeWidth:width,paintingOp:'stroke',subpaths:[{points:[a,b],isClosed:false,operations:[{type:'move',point:a},{type:'line',point:b}]}]};
+}
+function scene(paths:CadHarvestedPath[]):AcquiredRegion{
+  return {input:{documentId:'doc',revision:'r1',region:{id:'region',name:'pipe',pageNumber:1,view:'plan',scale:'nts',lines:'centerline',rect:{x:0,y:0,width:100,height:100}}},paths,text:[],ocr:[],raster:[],notes:[]};
+}
+describe('V3 isolated representation reconstruction',()=>{
+  it('clips crossing lines and preserves original source',()=>{
+    const a=scene([line('a',pt(-10,20),pt(110,20))]);
+    const r=reconstructRegion(a,profileForRegion(a.input.region));
+    expect(r.routes[0].curve).toEqual({kind:'line',line:{a:pt(0,20),b:pt(100,20)}});
+    expect(a.paths[0].subpaths[0].points[0]).toEqual(pt(-10,20));
+  });
+  it('pairs OD boundaries to one centerline, retaining graphical width only',()=>{
+    const a=scene([line('a',pt(10,20),pt(90,20)),line('b',pt(90,30),pt(10,30))]);
+    const r=reconstructRegion(a,{...profileForRegion(a.input.region),representation:'pipe-od'});
+    expect(r.routes).toHaveLength(1);
+    expect(r.routes[0]).toMatchObject({graphicalWidthPt:10,curve:{kind:'line',line:{a:pt(10,25),b:pt(90,25)}}});
+  });
+  it('recovers native thick stroke without raster conversion',()=>{
+    const a=scene([line('a',pt(10,20),pt(90,20),8)]);
+    expect(reconstructRegion(a,{...profileForRegion(a.input.region),representation:'thick-line'}).routes[0]).toMatchObject({kind:'thick-stroke',graphicalWidthPt:8});
+  });
+  it('does not count a coincident dashed centerline as a second route in mixed mode',()=>{
+    const a=scene([line('a',pt(10,20),pt(90,20)),line('b',pt(10,30),pt(90,30)),{...line('c',pt(10,25),pt(90,25)),dashArray:[3,2]}]);
+    const r=reconstructRegion(a,{...profileForRegion(a.input.region),representation:'mixed'});
+    expect(r.routes).toHaveLength(1);
+    expect(r.routes[0].sourceIds).toHaveLength(3);
+  });
+  it('retains cubic curve type when clipping',()=>{
+    const pieces=clipCurve({kind:'cubic',cubic:{p0:pt(-10,50),p1:pt(20,20),p2:pt(80,20),p3:pt(110,50)}},{x:0,y:0,width:100,height:100});
+    expect(pieces).toHaveLength(1);
+    const c=pieces[0];expect(c.kind).toBe('cubic');
+    if(c.kind==='cubic'){expect(c.cubic.p0.x).toBeCloseTo(0);expect(c.cubic.p3.x).toBeCloseTo(100);}
+  });
+  it('reprocessing preserves manually changed route geometry for stable route ids',()=>{
+    const a=scene([line('a',pt(10,20),pt(90,20))]),p=profileForRegion(a.input.region),r=reconstructRegion(a,p),key=regionKey(r);
+    const proj=editRoute(putRegion(emptyProject(),r),key,r.routes[0].id,{curve:{kind:'line',line:{a:pt(10,22),b:pt(90,22)}}});
+    expect(regionRoutes(reprocess(proj,key,{...p,view:'elevation'}).regions[key])[0].curve).toEqual({kind:'line',line:{a:pt(10,22),b:pt(90,22)}});
+  });
+});
