@@ -8,7 +8,8 @@ import {
   flowWithContinuation, renderPdfFragment, type Table, type TableRegion,
   type PointFontMetrics, type TextRun, type WrappedPdfLibFont,
 } from '../../../../packages/table-pro/src/index.js';
-import type { PDFPage, PDFFont } from 'pdf-lib';
+type PDFPage = import('pdf-lib').PDFPage;
+type PDFFont = import('pdf-lib').PDFFont;
 
 /** Existing Writer tables remain authoritative until all legacy consumers are switched.
  * Canonical data is accepted by this adapter, but not written into the existing store here. */
@@ -51,7 +52,7 @@ export async function prepareWriterTableProPdf(element: TableProWriterElement, r
     // Resolve all destinations before painting; callers can supply continuation pages.
     const pages = flow.fragments.map(f => pageById(f.region.pageId));
     if (flow.remainingFromPt !== null || pages.some(p => !p)) return { drawn: false, remainingFromPt: flow.remainingFromPt, warnings: [...flow.warnings, 'Remaining table content can be placed on continuation pages; editable model retained.'] };
-    flow.fragments.forEach((f, i) => renderPdfFragment(f, registry, pdfLibSink<PDFFont>(pages[i]!, lib)));
+    flow.fragments.forEach((f, i) => renderPdfFragment(f, registry, pdfLibSink<PDFFont,ReturnType<typeof lib.rgb>,ReturnType<typeof lib.degrees>>(pages[i]!, lib)));
     return { drawn: true, remainingFromPt: null, warnings: flow.warnings };
   } };
 }

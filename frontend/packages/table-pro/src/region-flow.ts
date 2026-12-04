@@ -18,8 +18,8 @@ export function flowTableIntoRegions(layout:PointTableLayout,regions:readonly Ta
   // If one source text band cannot fit even without a repeated header, fit the whole band uniformly.
   const nextBand=union.find(([a,b])=>b>start+EPS&&a<start+capacity-EPS);
   if(header>=capacity-EPS||(nextBand&&nextBand[1]-start>capacity-header&&nextBand[1]-start<=capacity))header=0;
-  let max=Math.min(layout.heightPt,start+capacity-header);
-  let crossing=union.find(([a,b])=>a<max-EPS&&b>max+EPS);
+  const max=Math.min(layout.heightPt,start+capacity-header);
+  const crossing=union.find(([a,b])=>a<max-EPS&&b>max+EPS);
   const safe=(v:number)=>v>start+EPS&&!union.some(([a,b])=>a<v-EPS&&b>v+EPS);
   let end=max;
   if(max<layout.heightPt-EPS){const rowsHere=rowBreaks.filter(v=>v<=max+EPS&&safe(v)&&!(start===0&&v===layout.headerHeightPt));

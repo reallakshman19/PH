@@ -47,5 +47,6 @@ export function parseDelimited(s: string, delimiter = ','): string[][] { if (s =
 } return rows; }
 export function fromDelimited(s: string, delimiter = ','): Table { return fromMatrix(parseDelimited(s.replace(/^\uFEFF/, ''), delimiter)); }
 /** Safe spreadsheet-oriented CSV default: prefix potential formulas. JSON retains exact values. */
+// eslint-disable-next-line no-control-regex -- Spreadsheet injection defenses must include leading ASCII control characters.
 export function toDelimited(t: Table, delimiter = ',', safe = true): string { return toMatrix(t).map(row => row.map(raw => { let v = raw; if (safe && /^[\s\u0000-\u001f]*[=+\-@]/.test(v) && !/^-?\d+(?:\.\d+)?$/.test(v))
     v = "'" + v; return '"' + v.replaceAll('"', '""') + '"'; }).join(delimiter)).join('\r\n'); }

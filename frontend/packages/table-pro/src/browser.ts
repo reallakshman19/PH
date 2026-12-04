@@ -20,7 +20,7 @@ try {
     let json=raw;if(raw){const data=JSON.parse(raw);if(typeof data.json==='string'&&typeof data.savedAt==='number'){json=data.json;savedAt=data.savedAt;}}
     session = new TableSession(json ? deserialize(json).table : createTable());
 }
-catch (e) {
+catch {
     session = new TableSession(createTable());
     startup = 'Local recovery unavailable. You can open a saved project.';
 }
@@ -29,7 +29,7 @@ let focus = { r: 0, c: 0 };
 let lastMessage = '';
 const doc = () => session.document;
 function info(s: string) { lastMessage = s; status.textContent = s; }
-function persist() {changesDuringStartup++;const snapshot:RecoverySnapshot={savedAt:Math.max(Date.now(),savedAt+1),json:serialize(doc())};savedAt=snapshot.savedAt;let localOK=false;try{localStorage.setItem(KEY,JSON.stringify(snapshot));localOK=true;}catch{}void recoveryStore.write(snapshot).then(()=>{if(!localOK&&savedAt===snapshot.savedAt)info('Browser recovery saved.');}).catch(()=>{if(!localOK&&savedAt===snapshot.savedAt)info('Local recovery unavailable; use Save JSON.');});return localOK?'':' Local browser backup pending; Save JSON is available.';}
+function persist() {changesDuringStartup++;const snapshot:RecoverySnapshot={savedAt:Math.max(Date.now(),savedAt+1),json:serialize(doc())};savedAt=snapshot.savedAt;let localOK=false;try{localStorage.setItem(KEY,JSON.stringify(snapshot));localOK=true;}catch{/* IndexedDB remains the fallback. */}void recoveryStore.write(snapshot).then(()=>{if(!localOK&&savedAt===snapshot.savedAt)info('Browser recovery saved.');}).catch(()=>{if(!localOK&&savedAt===snapshot.savedAt)info('Local recovery unavailable; use Save JSON.');});return localOK?'':' Local browser backup pending; Save JSON is available.';}
 function clamp() { const t = doc(); focus = { r: Math.min(Math.max(0, focus.r), t.rows.length - 1), c: Math.min(Math.max(0, focus.c), t.columns.length - 1) }; range = { r0: Math.min(Math.max(0, range.r0), t.rows.length - 1), r1: Math.min(Math.max(0, range.r1), t.rows.length - 1), c0: Math.min(Math.max(0, range.c0), t.columns.length - 1), c1: Math.min(Math.max(0, range.c1), t.columns.length - 1) }; }
 let cachedTable:Table|undefined,cachedGrid:ReturnType<typeof occupancy>;function browserOccupancy(t:Table){if(cachedTable!==t){cachedGrid=occupancy(t);cachedTable=t;}return cachedGrid;}
 function cellId() { return browserOccupancy(doc()).grid[focus.r][focus.c]!; }
@@ -184,7 +184,7 @@ else if (e.key === 'Delete') {
 }
 else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
-    e.shiftKey ? session.redo() : session.undo();
+    if (e.shiftKey) session.redo(); else session.undo();
     lastMessage = persist();
     render();
 } });

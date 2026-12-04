@@ -4,6 +4,7 @@ import {fromIndexedTable,type IndexedCell} from './reconstruction.js';
 import {packZip,unpackZip} from './zip-format.js';
 const oxS='http://schemas.openxmlformats.org/spreadsheetml/2006/main',oxW='http://schemas.openxmlformats.org/wordprocessingml/2006/main',oxR='http://schemas.openxmlformats.org/officeDocument/2006/relationships',oxP='http://schemas.openxmlformats.org/package/2006/relationships';
 const oxDecl='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+// eslint-disable-next-line no-control-regex -- XML 1.0 forbids these control characters; replace them before escaping.
 const oxEsc=(s:string)=>s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'\ufffd').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]!));
 const oxColor=(s:string|undefined)=>s&&/^#[0-9a-f]{6}$/i.test(s)?s.slice(1).toUpperCase():undefined;
 const oxKids=(e:Element|undefined,n:string)=>e?Array.from(e.children).filter(c=>c.localName===n):[];

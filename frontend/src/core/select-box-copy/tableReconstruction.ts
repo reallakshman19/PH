@@ -1,3 +1,5 @@
+import { fromIndexedTable } from '../../../packages/table-pro/src/reconstruction.js';
+import { toWriterV2, ptToPx } from '../../../packages/table-pro/src/writer-adapter.js';
 import { rowItemSeparator } from './textGrouping';
 import type { WriterTableData } from '@/core/writer-v2/types';
 import type {
@@ -40,14 +42,14 @@ export function reconstructTableFromRows(
 
   if (confidence < 0.55) return null;
 
-  const tableData: WriterTableData = {
-    columns: starts.map((_, index) => ({
-      id: `col-${index + 1}`,
-      label: `Column ${index + 1}`,
-    })),
-    rows: tableRows,
-    hasHeaderRow: false,
-  };
+  // Detection remains conservative for automatic text/table classification.
+  // Once a table is detected, use the same physical-cell ownership kernel as
+  // OCR and HTML imports. Preserve measured column spacing and row heights.
+  const lastWidth=rows.flatMap(row=>row.items).reduce((n,item)=>Math.max(n,item.x+item.width),starts.at(-1)!+24)-starts.at(-1)!;
+  const widths=starts.map((start,index)=>ptToPx(index+1<starts.length?starts[index+1]-start:lastWidth));
+  const model=fromIndexedTable({rows:tableRows.length,columns:starts.length,columnWidths:widths,
+    rowHeights:rows.map(row=>ptToPx(row.height)),cells:tableRows.flatMap((row,r)=>row.cells.map((cell,c)=>({row:r,column:c,text:cell.text})))}).table;
+  const tableData:WriterTableData=toWriterV2(model).data;
 
   return {
     confidence,
