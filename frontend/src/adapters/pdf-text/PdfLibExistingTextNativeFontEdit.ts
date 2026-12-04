@@ -158,7 +158,7 @@ export function planExistingTextObjectRewrite(
   const object = interpretEditableTextObject(content, span, provenance);
   const chosenFont = nativeReplacementFont(intent.styleOverride);
   if (!object || (intent.styleOverride && !chosenFont) ||
-      !/^[\x20-\x7e]+$/.test(intent.replacementText)) return;
+      !intent.replacementText.trim() || /\p{Cc}/u.test(intent.replacementText)) return;
   const { show, advancePt, baseline } = object;
   const { placement, operation } = show;
   // ActualText and text clipping require a separate reconstruction strategy.
@@ -186,10 +186,17 @@ export function planExistingTextObjectRewrite(
     ? '<' + Array.from(sourceOperand.bytes, byte => byte.toString(16).padStart(2, '0')).join('') + '>'
     : undefined;
   const text = prefixOperand ? intent.replacementText.slice(span.text.length) : intent.replacementText;
-  const runs = composeEditableGlyphRuns(text, original, character => ({
-    hex: Array.from(substitute.encodeText(character).asBytes(), byte => byte.toString(16).padStart(2, '0')).join(''),
-    width: substitute.widthOfTextAtSize(character, 1),
-  }));
+  let runs: EditableGlyphRun[];
+  try {
+    runs = composeEditableGlyphRuns(text, original, character => ({
+      hex: Array.from(substitute.encodeText(character).asBytes(), byte => byte.toString(16).padStart(2, '0')).join(''),
+      width: substitute.widthOfTextAtSize(character, 1),
+    }));
+  } catch {
+    // Bundled-font layout or an editable correction can retain characters
+    // outside the native substitute font's actual encoding.
+    return;
+  }
   const font = runs.some(run => !run.sourceFont) ? substitute : undefined;
   const start = prefixOperand ? advancePt : 0;
   const end = start + runs.reduce((sum, run) => sum + run.advanceEm * baseline.unitsPerEm, 0);
@@ -200,6 +207,9 @@ export function planExistingTextObjectRewrite(
     Math.max(right, sourceBox[2]), Math.max(top, sourceBox[3])] : [left, bottom, right, top];
   const clearance = proveEmbeddedFontExpansion(page, lib, content, show,
     [start, end], end, box);
+  // A known clip/page edge can hide the new text. Try another editing
+  // strategy instead of committing a result that only exists in extraction.
+  if (clearance.status === 'blocked' && clearance.visibilityBoundary) return;
   const layoutAdvisory = [
     font ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
     clearance.status === 'clear' ? 'Original positioning preserved.' : 'Review the edited text against nearby content.',

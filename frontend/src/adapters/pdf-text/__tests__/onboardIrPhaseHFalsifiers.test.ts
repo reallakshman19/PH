@@ -1,5 +1,7 @@
+// @vitest-environment node
+import { extractSourceSpans } from './existingTextSourceFixture';
 import { describe, it, expect } from 'vitest';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {
   clusterPageSpansIntoParagraphs,
@@ -156,12 +158,19 @@ describe('OnBoard IR Phase H Adversarial Falsifiers: Table Cell Detection, Auto-
     expect(navigate(1, 0, true)).toEqual({ row: 0, col: 2 });
   });
 
-  it('Falsifier 5: Table Cell Mutation emits Tz horizontal scaling operator and cell-bounded whiteout, restoring state cleanly', async () => {
-    const doc = await PDFDocument.create();
-    doc.addPage([612, 792]);
+  it('Falsifier 5: table cell changes only its source, preserving the grid and neighboring text', async () => {
+    const sourceDoc = await PDFDocument.create();
+    const page = sourceDoc.addPage([612, 792]);
+    const font = await sourceDoc.embedFont(StandardFonts.Helvetica);
+    page.drawRectangle({ x: 90, y: 490, width: 100, height: 20, borderColor: rgb(0, 0, 0), borderWidth: 1 });
+    page.drawLine({ start: { x: 140, y: 490 }, end: { x: 140, y: 510 } });
+    page.drawText('$10.00', { x: 100, y: 500, size: 10, font });
+    page.drawText('Next cell', { x: 150, y: 500, size: 10, font });
+    const source = await sourceDoc.save();
+    const doc = await PDFDocument.load(source);
     const lib = await pdfLib();
-
-    const span = makeMockSpan('cell_span_1', '$10.00', 100, 500, 30, 10);
+    const before = await extractSourceSpans(source, 'table-fixture');
+    const span = before.find(item => item.text === '$10.00')!;
     const cell: DetectedTableCell = {
       tableId: 'tbl_1',
       rowIndex: 1,
@@ -194,10 +203,14 @@ describe('OnBoard IR Phase H Adversarial Falsifiers: Table Cell Detection, Auto-
     const decoder = new TextDecoder('latin1');
     const content = streamResult.streams.map((s) => decoder.decode(s.decodedBytes)).join('\n');
 
-    // Verify stream contains whiteout fill (1 1 1 rg ... f), Tz horizontal scaling (79 Tz), and reset (100 Tz)
-    expect(content).toContain('1 1 1 rg');
-    expect(content).toContain('f');
-    expect(content).toContain('79 Tz');
-    expect(content).toContain('100 Tz');
+    expect(content).not.toContain('1 1 1 rg');
+    expect(content).toContain('140 490 m');
+    expect(content).toContain('140 510 l');
+    expect(content).toContain(`${result.horizontalScalingPercent} Tz`);
+    const after = await extractSourceSpans(savedBytes, 'table-after');
+    expect(after.map(item => item.text).sort()).toEqual(['$999,999.00', 'Next cell']);
+    expect(after.find(item => item.text === 'Next cell')?.originPt).toEqual(
+      before.find(item => item.text === 'Next cell')?.originPt,
+    );
   });
 });

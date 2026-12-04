@@ -21,7 +21,7 @@ export interface NativeTextPaintResources {
 
 export type NativeTextClearance =
   | { status: 'clear'; availablePt: number; requiredPt: number }
-  | { status: 'blocked'; availablePt: number; requiredPt: number; reason: string }
+  | { status: 'blocked'; availablePt: number; requiredPt: number; reason: string; visibilityBoundary?: true }
   | { status: 'unproved'; reason: string };
 
 interface ClipRect extends PageRect {
@@ -142,11 +142,12 @@ function linearRectangle(path: Path): ClipRect | undefined {
 }
 
 function evaluateBoundary(
-  boundary: { right: number; kind: string }, origin: number, required: number,
+  boundary: { right: number; kind: string; visibilityBoundary?: true }, origin: number, required: number,
 ): NativeTextClearance {
   const availablePt = Math.max(0, boundary.right - origin);
   if (required > availablePt) {
     return { status: 'blocked', availablePt, requiredPt: required,
+      ...(boundary.visibilityBoundary && { visibilityBoundary: true }),
       reason: `${boundary.kind} limits the available space to ${availablePt.toFixed(2)} pt. The replacement needs ${required.toFixed(2)} pt including ink clearance.` };
   }
   return { status: 'clear', availablePt, requiredPt: required };
@@ -459,13 +460,27 @@ export function proveNativeTextClearance(input: {
   const ink = fontInk(target.renderMatrix, input.replacementFontBox ?? fontBoxes.get(target.provenance.fontResourceName), input.replacementOriginsPt);
   const program = getExistingTextPageProgram(content);
   const [sx, b, c, sy] = target.renderMatrix;
-  if (!ink || sx <= 0 || sy <= 0 || b !== 0 || c !== 0 ||
+  if (!ink || sx * sy - b * c <= 0 ||
       target.placement.renderingMode !== 0 || !program || !validRect(pageBox)) {
     return { status: 'unproved', reason: 'The font ink bounds or graphics state could not be verified for this expansion.' };
   }
 
   const band = inflate(ink, INK_MARGIN_PT, INK_MARGIN_PT);
-  band.right = Math.max(band.right, originX + input.replacementAdvancePt);
+  const axisAligned = sx > 0 && sy > 0 && b === 0 && c === 0;
+  if (axisAligned) band.right = Math.max(band.right, originX + input.replacementAdvancePt);
+  else {
+    const baselineLength = Math.hypot(sx, b);
+    const endX = originX + sx / baselineLength * input.replacementAdvancePt;
+    const endY = target.renderMatrix[5] + b / baselineLength * input.replacementAdvancePt;
+    band.left = Math.min(band.left, endX);
+    band.right = Math.max(band.right, endX);
+    band.bottom = Math.min(band.bottom, endY);
+    band.top = Math.max(band.top, endY);
+    if (!contains(pageBox, band)) {
+      return { status: 'blocked', availablePt: 0, requiredPt: input.replacementAdvancePt,
+        visibilityBoundary: true, reason: 'The replacement crosses the PDF page boundary.' };
+    }
+  }
   const requiredPt = band.right - originX;
   const shows = new Map<number, ExistingTextPageSpaceCandidate>();
   for (const show of program.shows) {
@@ -478,7 +493,7 @@ export function proveNativeTextClearance(input: {
   }
 
   const { paint, atTarget } = geometry;
-  let boundary = { right: pageBox.right, kind: 'The page boundary' };
+  let boundary: { right: number; kind: string; visibilityBoundary?: true } = { right: pageBox.right, kind: 'The page boundary', visibilityBoundary: true };
   if (!contains({ ...pageBox, right: Math.max(pageBox.right, band.right) }, band)) {
     boundary.right = band.left;
   }
@@ -487,9 +502,14 @@ export function proveNativeTextClearance(input: {
     if (right === undefined) {
       return { status: 'unproved', reason: 'The clip around the selected text could not be measured for expansion.' };
     }
-    if (right < boundary.right) boundary = { right, kind: 'The text clip boundary' };
+    if (right < boundary.right) boundary = { right, kind: 'The text clip boundary', visibilityBoundary: true };
   }
   if (band.right > boundary.right) return evaluateBoundary(boundary, originX, requiredPt);
+  if (!axisAligned) {
+    // The oriented ink envelope is inside the known page/clip boundaries.
+    // The left-to-right collision scanner below is only valid for axis-aligned text.
+    return { status: 'unproved', reason: 'Check nearby drawing marks around the transformed text.' };
+  }
 
   const protectedMarks: Paint[] = [
     ...paint,

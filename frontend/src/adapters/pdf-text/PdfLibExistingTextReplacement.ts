@@ -1,4 +1,4 @@
-import { isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
+import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import {
   raceWithAbort,
   throwIfAborted,
@@ -1032,7 +1032,8 @@ function validateWriteBoundary(
 
   if (
     (input.span.editability !== 'native-replacement-candidate' || Math.abs(input.span.rotationDegrees) > 0.5) &&
-    !(input.provenance.operator === 'Tj' && isRotatedNativePrefixIntent(input.span, input.intent))
+    !(input.provenance.operator === 'Tj' && isRotatedNativePrefixIntent(input.span, input.intent)) &&
+    !(input.intent.nativeFontEdit === true && isAffineNativeTextSpan(input.span))
   ) {
     throw new ExistingTextReplacementError(
       'SPAN_NOT_NATIVE_REPLACEMENT_CANDIDATE',
@@ -1551,7 +1552,10 @@ function installRewrittenStream(document: PDFDocumentT, located: LocatedContentS
     countPageContentsRefUsage(document, raw, lib) > 1;
   const entry = contents instanceof lib.PDFArray ? contents.get(located.streamIndex) : raw;
   const streamShared = entry instanceof lib.PDFRef && countContentStreamRefUsage(document, entry, lib) > 1;
-  if (entry instanceof lib.PDFRef && !containerShared && !streamShared) {
+  // A Form or appearance stream can also be referenced by Resources/AP, not
+  // only by a second page's Contents. Never assign into a reusable XObject.
+  const resourceStream = located.targetStream.dict.has(lib.PDFName.of('Subtype'));
+  if (entry instanceof lib.PDFRef && !containerShared && !streamShared && !resourceStream) {
     document.context.assign(entry, rewritten);
     return;
   }

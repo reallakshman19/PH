@@ -1,5 +1,6 @@
+// @vitest-environment node
+import { extractSourceSpans, sourceParagraphFixture } from './existingTextSourceFixture';
 import { describe, it, expect } from 'vitest';
-import { PDFDocument } from 'pdf-lib';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {
   findParagraphForSpan,
@@ -22,23 +23,8 @@ import {
 
 describe('OnBoard IR Phase G Adversarial Falsifiers: Alignment, Typographic Operators (Tw/Tc/Tz), and Batch Replace', () => {
   it('Falsifier 1: Centered paragraph layout accurately positions line baseline at (Wcol - Wline) / 2', async () => {
-    const doc = await PDFDocument.create();
-    doc.addPage([612, 792]);
     const lib = await pdfLib();
-
-    const span = buildExistingTextSpan(
-      { revisionId: 'rev-align', pageId: 'page-1', pageIndex: 0 },
-      {
-        sourceIndex: 0,
-        text: 'Left Aligned Heading',
-        transform: [12, 0, 0, 12, 72, 700],
-        width: 150,
-        height: 12,
-        fontName: 'Helvetica',
-        direction: 'ltr',
-        hasEol: false,
-      },
-    );
+    const { doc, spans: [span] } = await sourceParagraphFixture(['Left Aligned Heading'], 'rev-align');
 
     const paragraph = findParagraphForSpan(span, [span]);
     const columnWidthPt = 300; // Wider column
@@ -72,13 +58,13 @@ describe('OnBoard IR Phase G Adversarial Falsifiers: Alignment, Typographic Oper
     expect(result.reflowedLineCount).toBe(1);
 
     const bytes = await doc.save();
-    const readResult = await readExistingTextPageContentStreams(bytes, 0);
-    const decoder = new TextDecoder('latin1');
-    const content = readResult.streams.map((s) => decoder.decode(s.decodedBytes)).join('\n');
-
-    // Expected midpoint offset: startX must be strictly greater than 72
-    expect(content).toContain('Tm');
-    expect(content).toContain('1 1 1 rg');
+    const after = await extractSourceSpans(bytes, 'rev-align-after');
+    expect(after.map(item => item.text).sort()).toEqual(['Centered Section Title', 'Unrelated footer']);
+    const centered = after.find(item => item.text === 'Centered Section Title')!;
+    // Allow the sub-point kerning difference between PDF.js extraction and
+    // the font's layout metrics; a left-aligned result is off by ~90 pt.
+    expect(Math.abs(centered.originPt.x - (72 + (columnWidthPt - centered.advanceWidthPt) / 2))).toBeLessThan(0.5);
+    expect(centered.originPt.y).toBe(700);
   });
 
   it('Falsifier 2: Right-aligned text accurately aligns to right margin with (Wcol - Wline) offset', async () => {
@@ -98,23 +84,8 @@ describe('OnBoard IR Phase G Adversarial Falsifiers: Alignment, Typographic Oper
   });
 
   it('Falsifier 3: Justified multi-line paragraph emits Tw operator and preserves left alignment on final line', async () => {
-    const doc = await PDFDocument.create();
-    doc.addPage([612, 792]);
     const lib = await pdfLib();
-
-    const span = buildExistingTextSpan(
-      { revisionId: 'rev-just', pageId: 'page-1', pageIndex: 0 },
-      {
-        sourceIndex: 0,
-        text: 'Initial dummy text',
-        transform: [12, 0, 0, 12, 72, 700],
-        width: 100,
-        height: 12,
-        fontName: 'Helvetica',
-        direction: 'ltr',
-        hasEol: false,
-      },
-    );
+    const { doc, spans: [span] } = await sourceParagraphFixture(['Initial dummy text'], 'rev-just');
 
     const paragraph = findParagraphForSpan(span, [span]);
     const columnWidthPt = 160;
@@ -153,28 +124,15 @@ describe('OnBoard IR Phase G Adversarial Falsifiers: Alignment, Typographic Oper
     const decoder = new TextDecoder('latin1');
     const content = readResult.streams.map((s) => decoder.decode(s.decodedBytes)).join('\n');
 
-    // Must contain Tw (word spacing operator)
-    expect(content).toContain('Tw');
+    expect(content).toMatch(/(?:^|\n)[1-9][\d.]* Tw(?:\n|$)/);
+    const lines = (await extractSourceSpans(bytes, 'rev-just-after')).filter(item => item.text !== 'Unrelated footer');
+    expect(lines.map(item => item.text).join(' ')).toBe(multiLineJustified);
+    expect(lines.at(-1)?.originPt.x).toBe(72);
   });
 
   it('Falsifier 4: Horizontal scaling (Tz) and tracking (Tc) operators are emitted in content streams', async () => {
-    const doc = await PDFDocument.create();
-    doc.addPage([612, 792]);
     const lib = await pdfLib();
-
-    const span = buildExistingTextSpan(
-      { revisionId: 'rev-ops', pageId: 'page-1', pageIndex: 0 },
-      {
-        sourceIndex: 0,
-        text: 'Tracking and squeeze',
-        transform: [12, 0, 0, 12, 72, 700],
-        width: 120,
-        height: 12,
-        fontName: 'Helvetica',
-        direction: 'ltr',
-        hasEol: false,
-      },
-    );
+    const { doc, spans: [span] } = await sourceParagraphFixture(['Tracking and squeeze'], 'rev-ops');
 
     const paragraph = findParagraphForSpan(span, [span]);
 
@@ -206,8 +164,14 @@ describe('OnBoard IR Phase G Adversarial Falsifiers: Alignment, Typographic Oper
     // In PDF:
     // Tz = SetTextHorizontalScaling (92 Tz)
     // Tc = SetCharacterSpacing (1.5 Tc)
-    expect(content).toContain('Tz');
-    expect(content).toContain('Tc');
+    expect(content).toMatch(/\b92 Tz\b/);
+    expect(content).toMatch(/\b1\.5 Tc\b/);
+    const newShows = [...content.matchAll(/<([0-9A-F]+)> Tj/g)]
+      .map(([, hex]) => Buffer.from(hex, 'hex').toString('ascii'));
+    expect(newShows.join(' ')).toBe('Unrelated footer Condensed Tracking Line');
+    // PDF.js infers a word gap between glyphs at this explicit tracking.
+    expect((await extractSourceSpans(bytes, 'rev-ops-after')).filter(item => item.text !== 'Unrelated footer')
+      .map(item => item.text).join('').replace(/\s/g, '')).toBe('CondensedTrackingLine');
   });
 
   it('Falsifier 5: Multi-page batch find-and-replace scanner finds occurrences across pages', () => {

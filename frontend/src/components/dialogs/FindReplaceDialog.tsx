@@ -6,7 +6,7 @@ import { useToastStore } from '@/core/toast/store';
 import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
 import { groupSelectedFindReplaceMatches, scanDocumentForFindReplaceMatches } from '@/core/existing-text/batchFindReplace';
-import type { FindReplaceMatch } from '@/core/existing-text/batchFindReplaceTypes';
+import type { BatchTextReplaceFailure, FindReplaceMatch } from '@/core/existing-text/batchFindReplaceTypes';
 import { Search, Replace, Loader2 } from 'lucide-react';
 
 interface Props {
@@ -22,6 +22,8 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
   const [useRegex, setUseRegex] = useState(false);
 
   const [matches, setMatches] = useState<FindReplaceMatch[]>([]);
+  const [scannedSearchKey, setScannedSearchKey] = useState<string | null>(null);
+  const [unresolved, setUnresolved] = useState<BatchTextReplaceFailure[]>([]);
   const [searching, setSearching] = useState(false);
   const [replacing, setReplacing] = useState(false);
 
@@ -29,6 +31,8 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
   const documentKey = useSessionStore((state) => state.documentKey);
   const pageGraph = useSessionStore((state) => state.pageGraph);
   const addToast = useToastStore((state) => state.addToast);
+  const searchKey = JSON.stringify([documentKey, query, replacement, caseSensitive, matchWholeWord, useRegex]);
+  const matchesCurrentDraft = scannedSearchKey === searchKey;
 
   const handleSearch = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -47,10 +51,11 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
           matchWholeWord,
           useRegex,
         },
-        true, // evaluate capabilities
+        false, // inspect only selected objects at write time
       );
 
       setMatches(result.allMatches);
+      setScannedSearchKey(searchKey);
       if (result.allMatches.length === 0) {
         addToast({
           type: 'info',
@@ -82,7 +87,7 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
 
   const handleReplaceAll = async () => {
     const selectedMatches = matches.filter((m) => m.selected);
-    if (selectedMatches.length === 0 || !workingBytes || !documentKey) return;
+    if (selectedMatches.length === 0 || !workingBytes || !documentKey || !matchesCurrentDraft) return;
 
     setReplacing(true);
     try {
@@ -101,6 +106,13 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
         ),
       });
 
+      if (result.batchTextFailures?.length) {
+        setUnresolved(result.batchTextFailures);
+        if (result.mutated) setMatches([]); // prior matches refer to the old revision
+        addToast({ type: 'info', title: 'Some replacements need attention', message: result.message });
+        return;
+      }
+
       if (!result.success) {
         addToast({
           type: 'error',
@@ -116,10 +128,7 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
         message: result.message,
       });
 
-      if (result.message.includes(' unresolved:')) {
-        setMatches([]);
-        return;
-      }
+      setUnresolved([]);
       onClose();
     } catch (error) {
       addToast({
@@ -267,19 +276,7 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
                     <span className="rounded bg-slate-200 px-1 py-0.2 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                       Page {m.pageIndex + 1}
                     </span>
-                    {m.capability?.status === 'native' ? (
-                      <span className="rounded bg-emerald-100 px-1 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                        Native in-place
-                      </span>
-                    ) : m.capability?.status === 'fallback-proved' ? (
-                      <span className="rounded bg-amber-100 px-1 text-[10px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-                        Proved clearance
-                      </span>
-                    ) : (
-                      <span className="rounded bg-blue-100 px-1 text-[10px] font-medium text-blue-800 dark:bg-blue-950 dark:text-blue-300">
-                        Recovery may be needed
-                      </span>
-                    )}
+
                   </div>
                   <div className="font-mono text-slate-800 dark:text-slate-200 truncate">
                     {m.originalSpanText.slice(0, m.matchStartIndex)}
@@ -297,6 +294,21 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
           </div>
         )}
 
+        {unresolved.length > 0 && (
+          <div data-testid="unresolved-text-replacements" className="max-h-48 space-y-2 overflow-y-auto text-xs">
+            <p>Unapplied replacements. The original text was kept.</p>
+            {unresolved.map(item => (
+              <div key={item.spanId}>
+                <p>Page {item.pageIndex + 1}: {item.reason}</p>
+                <p>Original: {item.sourceText}</p>
+                <p>Draft: {item.replacementText || '(delete text)'}</p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {matches.length > 0 && !matchesCurrentDraft && <p className="text-xs">Run Find All again to refresh these matches.</p>}
+
         {/* Footer Actions */}
         <div className="mt-4 flex justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
           <Button variant="ghost" type="button" onClick={onClose} disabled={replacing}>
@@ -306,7 +318,7 @@ export const FindReplaceDialog: React.FC<Props> = ({ isOpen, onClose }) => {
             data-testid="replace-all-button"
             variant="primary"
             onClick={() => void handleReplaceAll()}
-            disabled={replacing || selectedCount === 0}
+            disabled={replacing || searching || !matchesCurrentDraft || selectedCount === 0}
           >
             {replacing ? (
               <span className="flex items-center gap-1.5">

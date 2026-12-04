@@ -1,4 +1,5 @@
-import { isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
+import { extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import {
   createExistingTextEditIntent,
 } from '@/core/existing-text/model';
@@ -181,6 +182,20 @@ export async function evaluateExistingTextUiCapability(
       return { status: 'unavailable', reasons: [error instanceof Error ? error.message : 'Could not check the reflow region.'] };
     }
   }
+  if (isAffineNativeTextSpan(input.span)) {
+    const content = readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal);
+    const source = matchExistingTextSpanToContentStream({ span: input.span, content });
+    if (source.status === 'matched') {
+      const page = document.getPage(input.span.pageIndex);
+      const fontMetadata = extractPdfFontFromPage(page, source.provenance.fontResourceName, lib);
+      if (fontMetadata) {
+        const edit = planExistingTextObjectRewrite(content, input.span, source.provenance, intent, fontMetadata, page, lib);
+        if (edit) return { status: 'native', intent: { ...intent, nativeFontEdit: true },
+          provenance: source.provenance, nativeFit: edit.fit, fontMetadata };
+      }
+    }
+  }
+
   const { clearance, provenance, sourceFragment, sourceFragments } = await analyzeExistingTextPageEdit(
     document,
     lib,

@@ -729,7 +729,7 @@ describe('simple existing-text native replacement', () => {
     ).toBe('Preserved');
   });
 
-  it('rejects shared indirect content-stream references', async () => {
+  it('copies a shared content stream and changes only the selected page', async () => {
     const source =
       await generatedPdf(
         'Hello',
@@ -755,47 +755,24 @@ describe('simple existing-text native replacement', () => {
         ),
       );
 
-    const secondPage =
-      document.addPage([
-        612,
-        792,
-      ]);
-    secondPage.node.set(
-      contentsName,
-      sharedStreamRef,
-    );
-
-    const sharedBytes =
-      new Uint8Array(
-        await document.save(),
-      );
-    const span =
-      spanFor('Hello');
-    const intent =
-      createExistingTextEditIntent(
-        span,
-        'World',
-      );
-    const provenance =
-      await provenanceFor(
-        sharedBytes,
-        'Hello',
-      );
-
-    await expect(
-      replaceSimpleExistingTextTj({
-        pdfBytes:
-          sharedBytes,
-        currentRevisionId:
-          REVISION,
-        span,
-        intent,
-        provenance,
-      }),
-    ).rejects.toMatchObject({
-      code:
-        'SHARED_CONTENT_STREAM_REF',
+    const secondPage = document.addPage([612, 792]);
+    secondPage.node.set(contentsName, sharedStreamRef);
+    secondPage.node.set(PDFName.of('Resources'), firstPage.node.Resources()!);
+    const sharedBytes = new Uint8Array(await document.save());
+    const span = spanFor('Hello');
+    const provenance = await provenanceFor(sharedBytes, 'Hello');
+    const result = await replaceSimpleExistingTextTj({
+      pdfBytes: sharedBytes, currentRevisionId: REVISION, span,
+      intent: createExistingTextEditIntent(span, 'Hi'), provenance,
     });
+    const first = await readExistingTextPageContentStreams(result.pdfBytes, 0);
+    const second = await readExistingTextPageContentStreams(result.pdfBytes, 1);
+    expect(first.streams[0].streamRef).not.toBe(sharedStreamRef.toString());
+    expect(second.streams[0].streamRef).toBe(sharedStreamRef.toString());
+    const before = await readExistingTextPageContentStreams(sharedBytes, 1);
+    expect(second.streams[0].decodedBytes).toEqual(before.streams[0].decodedBytes);
+    const next = matchExistingTextSpanToContentStream({ span: spanFor('Hi'), content: first });
+    expect(next).toMatchObject({ status: 'matched', provenance: { decodedText: 'Hi' } });
   });
 
   it('replaces a single-string literal TJ array, preserving array syntax and surviving save/reopen', async () => {

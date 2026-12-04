@@ -29,6 +29,22 @@ export async function applyExistingTextTableCellReplacementToDocument(
     'apply existing-text table cell replacement',
   );
 
+  const { span, cell } = input;
+  if (!cell.spanIds.includes(span.id) || ![cell.bounds.x, cell.bounds.y, cell.bounds.width, cell.bounds.height].every(Number.isFinite) ||
+      !(cell.bounds.width > 0 && cell.bounds.height > 0) ||
+      span.originPt.x < cell.bounds.x - 0.5 || span.originPt.x > cell.bounds.x + cell.bounds.width + 0.5 ||
+      span.originPt.y < cell.bounds.y - 0.5 || span.originPt.y > cell.bounds.y + cell.bounds.height + 0.5) {
+    throw new Error('The selected text does not belong to this table cell.');
+  }
+  if (span.direction === 'ttb' || Math.abs(span.rotationDegrees) > 0.5 || span.skewCosine > 0.01) {
+    throw new Error('Use the source text editor to preserve this cell’s text transform.');
+  }
+  const requestedScalePercent = input.horizontalScalingPercent ?? input.styleOverride?.horizontalScalePercent;
+  if (requestedScalePercent !== undefined &&
+      (!Number.isFinite(requestedScalePercent) || requestedScalePercent < 25 || requestedScalePercent > 250)) {
+    throw new Error('Horizontal scaling must be between 25% and 250%.');
+  }
+
   const page = document.getPage(input.span.pageIndex);
   const source = resolveIndependentTextRow(readExistingTextPageContentStreamsFromDocument(document,input.span.pageIndex,lib,input.signal), input.span);
   if ('reason' in source) throw new Error(source.reason);
@@ -66,7 +82,7 @@ export async function applyExistingTextTableCellReplacementToDocument(
     }
   }
 
-  const embeddedFont = await embedExistingTextLayoutFont(document, lib, baseFont, input.replacementText+input.cell.text, style?.fontFamily);
+  const embeddedFont = await embedExistingTextLayoutFont(document, lib, baseFont, input.replacementText, style?.fontFamily);
 
   const measureWidthFn = (txt: string, size: number) => embeddedFont.widthOfTextAtSize(txt, size);
   const baseFontSize = style?.fontSizePt ?? input.span.fontSizePt;
@@ -78,6 +94,8 @@ export async function applyExistingTextTableCellReplacementToDocument(
     baseFontSize,
     {
       preferredAlignment: input.alignment ?? style?.align,
+      observedSourceWidthPt: span.advanceWidthPt,
+      requestedScalePercent,
     },
   );
 
@@ -99,6 +117,7 @@ export async function applyExistingTextTableCellReplacementToDocument(
     horizontalScalingPercent: fit.horizontalScalingPercent,
     effectiveFontSizePt: fit.effectiveFontSizePt,
     alignment: fit.alignment,
+    ...(fit.isOverflowing && { warning: 'The replacement extends past the selected cell’s inner width.' }),
   };
 }
 

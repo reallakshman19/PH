@@ -105,6 +105,28 @@ describe('native PDF text edits on decorated pages', () => {
       currentRevisionId: revision, span: original.span, intent: original.result.intent, provenance: original.result.provenance,
     });
     expect((await inspect(await edited.save())).map(s => s.text).join('')).toContain(replacement);
+    const footer = await check(bytes, text, text + '111');
+    if (footer.result.status !== 'native') throw new Error(JSON.stringify(footer.result));
+    const footerDocument = await lib.PDFDocument.load(bytes);
+    await applySimpleExistingTextReplacementToDocument(footerDocument, lib, {
+      currentRevisionId: revision, span: footer.span, intent: footer.result.intent, provenance: footer.result.provenance,
+    });
+    const savedFooter = (await inspect(await footerDocument.save())).map(row => row.text).join('');
+    expect(savedFooter).toContain('FEED-QM-FOM-023, Rev.09111');
+    const accented = await check(bytes, text, text + ' é');
+    if (accented.result.status !== 'native') throw new Error(JSON.stringify(accented.result));
+    expect(validateReplaceExistingTextCommandPayload({
+      schemaVersion: 1, span: accented.span, intent: accented.result.intent, provenance: accented.result.provenance,
+    }, revision)).toEqual([]);
+    const accentedDocument = await lib.PDFDocument.load(bytes);
+    await applySimpleExistingTextReplacementToDocument(accentedDocument, lib, {
+      currentRevisionId: revision, span: accented.span, intent: accented.result.intent, provenance: accented.result.provenance,
+    });
+    const accentRows = await inspect(await accentedDocument.save());
+    expect(accentRows.map(row => row.text).join('')).toContain(text + 'é');
+    expect(accentRows.find(row => row.text === 'é')!.originPt.x).toBeGreaterThan(
+      accented.span.originPt.x + accented.span.advanceWidthPt + 1,
+    );
     const interior = text.replace('Rev.09', 'Rev.019');
     const middle = await check(bytes, text, interior);
     if (middle.result.status !== 'native') throw new Error(JSON.stringify(middle.result));
@@ -164,5 +186,37 @@ describe('source-backed text frame resize', () => {
     expect(after.filter(row => row.text !== 'Neighbor row').map(row => row.text).join(' ')).toBe(source);
     expect(after.find(row => row.text === 'Neighbor row')?.originPt)
       .toEqual(before.find(row => row.text === 'Neighbor row')?.originPt);
+  });
+});
+
+describe('source-object rewrite for affine text', () => {
+  it.each([
+    ['rotated', [0.8, 0.6, -0.6, 0.8, 60, 300]],
+    ['sheared', [1.25, 0, 0.35, 0.8, 60, 300]],
+  ] as const)('preserves the full %s transform and the neighboring row', async (_label, matrix) => {
+    const doc = await lib.PDFDocument.create();
+    const page = doc.addPage([450, 450]);
+    const font = await doc.embedFont(lib.StandardFonts.Helvetica);
+    const [a, b, c, d, x, y] = matrix;
+    page.pushOperators(lib.pushGraphicsState(), lib.concatTransformationMatrix(a, b, c, d, x, y));
+    page.drawText('Initial heading', { x: 0, y: 0, size: 12, font });
+    page.pushOperators(lib.popGraphicsState());
+    page.drawText('Untouched second row', { x: 60, y: 235, size: 12, font });
+    const bytes = await doc.save();
+    const { span, before, result } = await check(bytes, 'Initial heading', 'Updated headline');
+    if (result.status !== 'native') throw new Error(JSON.stringify(result));
+    expect(result.intent.nativeFontEdit).toBe(true);
+    expect(validateReplaceExistingTextCommandPayload({ schemaVersion: 1, span,
+      intent: result.intent, provenance: result.provenance }, revision)).toEqual([]);
+    const edited = await lib.PDFDocument.load(bytes);
+    await applySimpleExistingTextReplacementToDocument(edited, lib, {
+      currentRevisionId: revision, span, intent: result.intent, provenance: result.provenance,
+    });
+    const after = await inspect(await edited.save());
+    const line = after.find(item => item.text === 'Updated headline');
+    expect(line?.transform).toEqual(span.transform);
+    expect(after.map(item => item.text)).not.toContain('Initial heading');
+    expect(after.find(item => item.text === 'Untouched second row')?.transform)
+      .toEqual(before.find(item => item.text === 'Untouched second row')?.transform);
   });
 });

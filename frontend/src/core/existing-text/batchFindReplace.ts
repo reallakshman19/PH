@@ -82,7 +82,12 @@ export function groupSelectedFindReplaceMatches(matches: readonly FindReplaceMat
     let text = first.originalSpanText;
     let end = text.length;
     for (const m of [...group].sort((a,b) => b.matchStartIndex-a.matchStartIndex)) {
-      if (m.matchEndIndex > end || m.originalSpanText !== first.originalSpanText) throw new Error('Overlapping or inconsistent search matches.');
+      if (!Number.isInteger(m.matchStartIndex) || !Number.isInteger(m.matchEndIndex) ||
+          m.matchStartIndex < 0 || m.matchStartIndex >= m.matchEndIndex || m.matchEndIndex > end ||
+          m.originalSpanText !== first.originalSpanText || m.originalSpanText !== m.span.text ||
+          m.originalSpanText.slice(m.matchStartIndex, m.matchEndIndex) !== m.matchedSubstring) {
+        throw new Error('Overlapping or stale search matches. Search again before replacing text.');
+      }
       const suffix = m.originalSpanText.length-m.matchEndIndex;
       const replacement = m.replacementSpanText.slice(m.matchStartIndex, m.replacementSpanText.length-suffix);
       text = text.slice(0,m.matchStartIndex)+replacement+text.slice(m.matchEndIndex);

@@ -588,7 +588,7 @@ class PdfLibMutationSession implements PdfMutationSession {
   > {
     this.assertOpen('batch replace existing PDF text');
     const affected = new Set<number>();
-    const failures: { pageIndex: number; sourceText: string; replacementText: string; reason: string }[] = [];
+    const failures: import('@/core/existing-text/batchFindReplaceTypes').BatchTextReplaceFailure[] = [];
     let replacedCount = 0;
     for (const item of input.items) {
       throwIfAborted(this.signal, 'batch replace existing PDF text');
@@ -610,6 +610,9 @@ class PdfLibMutationSession implements PdfMutationSession {
           } catch (error) { if (isOperationCancelledError(error)) throw error; }
         }
         if (!done) {
+          if (item.span.direction === 'ttb' || Math.abs(item.span.rotationDegrees) > 0.5 || item.span.skewCosine > 0.01) {
+            throw new Error('This transformed source needs a native edit or an editable correction.');
+          }
           const paragraph = findParagraphForSpan(item.span, [item.span]);
           await applyExistingTextParagraphReplacementToDocument(this.document, this.lib, {
             currentRevisionId: input.currentRevisionId, paragraph,
@@ -622,7 +625,7 @@ class PdfLibMutationSession implements PdfMutationSession {
         affected.add(item.pageIndex); replacedCount++;
       } catch (error) {
         if (isOperationCancelledError(error)) throw error;
-        failures.push({ pageIndex: item.pageIndex, sourceText: item.span.text, replacementText: item.replacementText,
+        failures.push({ pageIndex: item.pageIndex, spanId: item.span.id, sourceText: item.span.text, replacementText: item.replacementText,
           reason: error instanceof Error ? error.message : String(error) });
       }
     }

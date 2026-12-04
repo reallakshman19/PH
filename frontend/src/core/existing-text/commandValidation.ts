@@ -1,4 +1,4 @@
-import { isRotatedNativePrefixIntent } from './rotatedTextGeometry';
+import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from './rotatedTextGeometry';
 import {
   createExistingTextSpanId,
 } from './model';
@@ -117,7 +117,9 @@ export function validateReplaceExistingTextCommandPayload(
     return errors;
   }
 
-  const rotatedPrefix = allowRotatedPrefix && provenance.operator === 'Tj' && isRotatedNativePrefixIntent(span, intent);
+  const affine = allowRotatedPrefix && intent.nativeFontEdit === true && isAffineNativeTextSpan(span);
+  const rotatedPrefix = !affine && allowRotatedPrefix && provenance.operator === 'Tj' && isRotatedNativePrefixIntent(span, intent);
+  const reconstructedSource = rotatedPrefix || affine;
 
   requireNonEmptyString(
     span.revisionId,
@@ -188,7 +190,7 @@ export function validateReplaceExistingTextCommandPayload(
   }
 
   if (
-    !rotatedPrefix && span.editability !== 'native-replacement-candidate'
+    !reconstructedSource && span.editability !== 'native-replacement-candidate'
   ) {
     errors.push(
       'payload.span.editability must be native-replacement-candidate.',
@@ -199,7 +201,7 @@ export function validateReplaceExistingTextCommandPayload(
     errors.push(
       'payload.span.reasons must be an array.',
     );
-  } else if (!rotatedPrefix && span.reasons.length > 0) {
+  } else if (!reconstructedSource && span.reasons.length > 0) {
     errors.push(
       'payload.span.reasons must be empty for a native replacement candidate.',
     );
@@ -399,7 +401,7 @@ export function validateReplaceExistingTextCommandPayload(
   );
 
   if (
-    intent.sourceEditability !== (rotatedPrefix ? 'reconstructed-candidate' : 'native-replacement-candidate')
+    intent.sourceEditability !== (reconstructedSource ? 'reconstructed-candidate' : 'native-replacement-candidate')
   ) {
     errors.push(
       'payload.intent.sourceEditability must be native-replacement-candidate.',
@@ -418,10 +420,14 @@ export function validateReplaceExistingTextCommandPayload(
   if (
     typeof intent.replacementText
       === 'string'
-    && !(intent.regionReflow === undefined ? /^[\x20-\x7e]*$/ : /^[\x20-\x7e\n]*$/).test(intent.replacementText)
+    && !(intent.nativeFontEdit === true || intent.rowRewrite !== undefined
+      ? !/\p{Cc}/u.test(intent.replacementText)
+      : (intent.regionReflow === undefined ? /^[\x20-\x7e]*$/ : /^[\x20-\x7e\n]*$/).test(intent.replacementText))
   ) {
     errors.push(
-      'payload.intent.replacementText must contain printable ASCII U+0020..U+007E only.',
+      intent.nativeFontEdit === true || intent.rowRewrite !== undefined
+        ? 'payload.intent.replacementText cannot contain control characters.'
+        : 'payload.intent.replacementText must contain printable ASCII U+0020..U+007E only.',
     );
   }
 

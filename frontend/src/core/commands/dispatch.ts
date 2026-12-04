@@ -1629,7 +1629,7 @@ export async function dispatchPdfCommand(
           requirePersistentMutationSession(
             commandMutationSession,
           );
-        await mutationSession.replaceExistingText({
+        const mutation = await mutationSession.replaceExistingText({
             currentRevisionId:
               context.documentKey,
             span,
@@ -1666,10 +1666,11 @@ export async function dispatchPdfCommand(
               },
             },
           );
+        const advisory = mutation.proof.fit.status === 'fits' ? mutation.proof.fit.layoutAdvisory : undefined;
         return commandSuccess(
           command,
           true,
-          'Existing PDF text replaced',
+          advisory ? `Existing PDF text replaced. ${advisory}` : 'Existing PDF text replaced',
           result.nextBytes,
           result.nextPageCount,
         );
@@ -1839,7 +1840,10 @@ export async function dispatchPdfCommand(
         });
 
         if (batchResult.replacedCount === 0 && batchResult.failures?.length) {
-          return commandError(command, 'EXECUTION_FAILED', batchResult.failures.map(f => `Page ${f.pageIndex+1}: ${f.reason}`).join('; '));
+          return {
+            ...commandError(command, 'EXECUTION_FAILED', 'No selected text objects were changed.'),
+            batchTextFailures: batchResult.failures,
+          };
         }
         const committed = await mutationSession.commit();
         if (committed.pageCount !== pageCount) {
@@ -1860,18 +1864,20 @@ export async function dispatchPdfCommand(
           pageGraph,
           {
             ocrPagePolicy: {
-              invalidatePageIds: items.map((i) => i.pageId),
+              invalidatePageIds: batchResult.affectedPageIndices.map(index => pageGraph.pages[index].pageId),
             },
           },
         );
 
-        return commandSuccess(
-          command,
-          true,
-          `Batch replaced ${batchResult.replacedCount} text objects across ${batchResult.affectedPageIndices.length} pages.${batchResult.failures?.length ? ` ${batchResult.failures.length} unresolved: ${batchResult.failures.map(f => `page ${f.pageIndex+1}: ${f.sourceText} → ${f.replacementText} (${f.reason})`).join('; ')}` : ''}`,
-          result.nextBytes,
-          result.nextPageCount,
-        );
+        const failures = batchResult.failures ?? [];
+        return {
+          ...commandSuccess(
+            command, true,
+            `Updated ${batchResult.replacedCount} text objects on ${batchResult.affectedPageIndices.length} pages.${failures.length ? ` ${failures.length} could not be changed.` : ''}`,
+            result.nextBytes, result.nextPageCount,
+          ),
+          ...(failures.length ? { batchTextFailures: failures } : {}),
+        };
       }
 
       case 'EDIT_TABLE_CELL_TEXT': {
@@ -1932,7 +1938,7 @@ export async function dispatchPdfCommand(
         return commandSuccess(
           command,
           true,
-          `Edited table cell [R${cell.rowIndex + 1}:C${cell.columnIndex + 1}] (${cellResult.alignment}, ${cellResult.horizontalScalingPercent}%)`,
+          `Edited table cell [R${cell.rowIndex + 1}:C${cell.columnIndex + 1}] (${cellResult.alignment}, ${cellResult.horizontalScalingPercent}%).${cellResult.warning ? ` ${cellResult.warning}` : ''}`,
           result.nextBytes,
           result.nextPageCount,
         );
