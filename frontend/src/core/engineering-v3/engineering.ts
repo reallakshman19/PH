@@ -1,5 +1,5 @@
 import type {RegionResult} from './contracts';
-import {findDimensionCandidates,type DimensionOptions} from './dimensions';
+import {associateLengths,findDimensionCandidates,type DimensionOptions} from './dimensions';
 import {interpretSpatial,dominantDirections,type SpatialOptions, type PartialPoint3} from './spatial';
 import {reconstructTopology,type TopologyOptions} from './topology';
 import {recognizeComponents} from './components';
@@ -8,8 +8,8 @@ export interface EngineeringOptions {spatial?:SpatialOptions;dimensions?:Dimensi
 /** Common downstream engineering model for each representation and view. */
 export function buildEngineeringModel(result:RegionResult,options:EngineeringOptions={}){
   const dimensions=findDimensionCandidates(result,options.dimensions);
-  // Written dimensions remain available for association; explicit user lengths take precedence.
-  const spatial=interpretSpatial(result,options.spatial);
+  const associated=associateLengths(dimensions,options.spatial?.routeLengthsMm);
+  const spatial=interpretSpatial(result,{...options.spatial,routeLengthsMm:associated.lengths});
   const topology=reconstructTopology(result.routes,options.topology);
   const components=recognizeComponents(result.routes,topology,options.topology?.attributes);
   const deltas:DeltaConstraint[]=[],positions:PositionConstraint[]=[];
@@ -22,6 +22,6 @@ export function buildEngineeringModel(result:RegionResult,options:EngineeringOpt
   }
   // Sheet joins deliberately do not introduce a physical length or zero-displacement constraint.
   const solved=solveCoordinates({nodeIds:topology.graph.nodes.map(n=>n.id),fixed:options.anchors,deltas,positions});
-  return {result,dimensions,spatial,topology,components,solved,directions:dominantDirections(result.routes)};
+  return {result,dimensions,associated,spatial,topology,components,solved,directions:dominantDirections(result.routes)};
 }
 export type EngineeringModel=ReturnType<typeof buildEngineeringModel>;

@@ -67,3 +67,23 @@ export function findDimensionCandidates(result:RegionResult,options:DimensionOpt
   }
   return out.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
 }
+
+/** Associate uniquely matched labels and routes; competing candidates are returned separately.
+ * User overrides can replace or remove any association without changing OCR.
+ */
+export function associateLengths(candidates:readonly DimensionCandidate[],overrides:Readonly<Record<string,number|undefined>>={}){
+  const byRoute=new Map<string,DimensionCandidate[]>(),byLabel=new Map<string,Set<string>>();
+  for(const c of candidates){
+    const group=byRoute.get(c.routeId)??[];group.push(c);byRoute.set(c.routeId,group);
+    const ids=byLabel.get(c.labelId)??new Set<string>();ids.add(c.routeId);byLabel.set(c.labelId,ids);
+  }
+  const lengths:Record<string,number>={},ambiguous:DimensionCandidate[]=[];
+  for(const [id,group] of byRoute){
+    if(Object.hasOwn(overrides,id))continue;
+    const values=new Set(group.map(c=>c.valueMm));
+    if(values.size===1&&group.every(c=>byLabel.get(c.labelId)?.size===1))lengths[id]=group[0].valueMm;
+    else ambiguous.push(...group);
+  }
+  for(const [id,value] of Object.entries(overrides))if(value!==undefined&&Number.isFinite(value)&&value>0)lengths[id]=value;
+  return {lengths,ambiguous};
+}
