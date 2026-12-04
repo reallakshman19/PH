@@ -1,6 +1,7 @@
 import type { SourceScenePath } from './sourceScene';
+import type { AffineMatrix2D } from './types';
+import { isPathTransform } from '../engineering-canvas/pathTransforms';
 
-export const MAX_CAD_PROJECT_EDITS = 2048;
 export const MAX_OFFSET_PT = 14400;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
 const PATH = /^cad-op-path-(\d+)-[1-9]\d*$/;
@@ -12,6 +13,8 @@ export interface CadPathEdit {
   x: number;
   y: number;
   hidden: boolean;
+  /** Local page-space similarity transform, applied before x/y translation. */
+  transform?: AffineMatrix2D;
 }
 
 export interface CadProjectV1 {
@@ -20,12 +23,19 @@ export interface CadProjectV1 {
   edits: CadPathEdit[];
 }
 
-export function parseCadProject(value: unknown, sourceSha256: string | undefined): CadProjectV1 {
+export interface CadProjectV2 {
+  version: 2;
+  sourcePdfSha256: string;
+  edits: CadPathEdit[];
+}
+export type CadProject = CadProjectV1 | CadProjectV2;
+
+export function parseCadProject(value: unknown, sourceSha256: string | undefined): CadProject {
   function invalid(): never { throw new Error('Invalid or unsupported CAD project edit data.'); }
   if (!value || typeof value !== 'object') return invalid();
-  const row = value as Partial<CadProjectV1>;
-  if (row.version !== 1 || typeof row.sourcePdfSha256 !== 'string' || !DIGEST.test(row.sourcePdfSha256)
-    || !Array.isArray(row.edits) || row.edits.length === 0 || row.edits.length > MAX_CAD_PROJECT_EDITS) return invalid();
+  const row = value as Partial<CadProject>;
+  if ((row.version !== 1 && row.version !== 2) || typeof row.sourcePdfSha256 !== 'string' || !DIGEST.test(row.sourcePdfSha256)
+    || !Array.isArray(row.edits) || row.edits.length === 0) return invalid();
   if (row.sourcePdfSha256 !== sourceSha256) {
     throw new Error('CAD project edits belong to a different source PDF.');
   }
@@ -39,11 +49,14 @@ export function parseCadProject(value: unknown, sourceSha256: string | undefined
       || typeof edit.pathSha256 !== 'string' || !DIGEST.test(edit.pathSha256)
       || typeof edit.x !== 'number' || !Number.isFinite(edit.x) || Math.abs(edit.x) > MAX_OFFSET_PT
       || typeof edit.y !== 'number' || !Number.isFinite(edit.y) || Math.abs(edit.y) > MAX_OFFSET_PT
-      || typeof edit.hidden !== 'boolean' || (!edit.hidden && edit.x === 0 && edit.y === 0)) return invalid();
+      || typeof edit.hidden !== 'boolean'
+      || (edit.transform !== undefined && (row.version !== 2 || !isPathTransform(edit.transform)))
+      || (!edit.hidden && edit.x === 0 && edit.y === 0 && !edit.transform)) return invalid();
     seen.add(edit.pathId);
-    return { pageNumber: edit.pageNumber, pathId: edit.pathId, pathSha256: edit.pathSha256, x: edit.x, y: edit.y, hidden: edit.hidden };
+    return { pageNumber: edit.pageNumber, pathId: edit.pathId, pathSha256: edit.pathSha256, x: edit.x, y: edit.y, hidden: edit.hidden,
+      ...(edit.transform ? { transform: [...edit.transform] as AffineMatrix2D } : {}) };
   });
-  return { version: 1, sourcePdfSha256: row.sourcePdfSha256, edits };
+  return { version: row.version, sourcePdfSha256: row.sourcePdfSha256, edits };
 }
 
 /** Verifies both geometry and represented styling, not just a regenerated path ordinal. */
