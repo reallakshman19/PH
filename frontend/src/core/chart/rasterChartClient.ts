@@ -11,7 +11,7 @@ export async function chartPixels(crop:RasterizedPdfPage):Promise<Pixels>{
   return {width,height,data:ctx.getImageData(0,0,width,height).data};
  }finally{bitmap.close();}
 }
-export function runRasterChart(pixels:Pixels,signal:AbortSignal,plot?:Plot,color?:RGB):Promise<{plot:Plot|null;curves:VectorCurve[]}>{
+export function runRasterChart(pixels:Pixels,signal:AbortSignal,plot?:Plot,color?:RGB,axesOnly=false):Promise<{plot:Plot|null;curves:VectorCurve[]}>{
  return new Promise((resolve,reject)=>{
   if(signal.aborted){reject(new DOMException('Cancelled','AbortError'));return;}
   const worker=new Worker(new URL('./rasterChartWorker.ts',import.meta.url),{type:'module'});
@@ -20,6 +20,6 @@ export function runRasterChart(pixels:Pixels,signal:AbortSignal,plot?:Plot,color
   signal.addEventListener('abort',abort,{once:true});
   worker.onmessage=(e:MessageEvent<{plot:Plot|null;curves:VectorCurve[];error?:string}>)=>{finish();if(e.data.error)reject(new Error(e.data.error));else resolve(e.data);};
   worker.onerror=e=>{finish();reject(new Error(e.message||'Raster worker failed.'));};
-  worker.postMessage({pixels,plot,color});
+  worker.postMessage({pixels,plot,color,axesOnly});
  });
 }

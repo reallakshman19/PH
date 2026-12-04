@@ -51,7 +51,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
     try{
       const pixels=await chartPixels(crop);
       controller.signal.throwIfAborted();
-      const result=await runRasterChart(pixels,controller.signal,plot??undefined,point?pickRgb(pixels,point):undefined);
+      const result=await runRasterChart(pixels,controller.signal,plot??undefined,point?pickRgb(pixels,point):undefined,mode==='axes');
       controller.signal.throwIfAborted();
       setPlot(result.plot);
       if(mode==='raster'){
@@ -69,8 +69,6 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
   React.useEffect(()=>{
     if(!crop||!loadVectors)return;
     const controller=new AbortController();
-    setVectorMessage('Reading native PDF paths…');
-    setCurves([]);setCurveId('');
     void loadChartCurves(pdfBytes,crop,controller.signal).then(result=>{
       if(controller.signal.aborted)return;
       setCurves(result);setVectorMessage(result.length?result.length+' native path candidates. Select the curve on the source overlay.':'No stroked vector paths found. Manual digitization remains available.');
@@ -92,9 +90,12 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
   React.useEffect(()=>{
     const controller=new AbortController();
     let url='';
-    setImage('');setCrop(null);setMessage('Rendering chart region…');
-    void resolveOcrRegionPageInput({region,pdfBytes,mimeType:'image/png',preprocessing:{mode:'none'},suppressAnnotations:true,maxCanvasPixels:8_000_000,signal:controller.signal})
-      .then(result=>{
+    // Start on the next microtask so effect setup does not synchronously render.
+    void Promise.resolve().then(()=>{
+      controller.signal.throwIfAborted();
+      setImage('');setCrop(null);setCurves([]);setRasterCurves([]);setCurveId('');setPlot(null);setMessage('Rendering chart region…');
+      return resolveOcrRegionPageInput({region,pdfBytes,mimeType:'image/png',preprocessing:{mode:'none'},suppressAnnotations:true,maxCanvasPixels:8_000_000,signal:controller.signal});
+    }).then(result=>{
         if(controller.signal.aborted)return;
         const bytes=result.rasterizedPage?.imageBytes;
         if(!bytes?.length)throw new Error('No rendered pixels returned.');
@@ -136,7 +137,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
       {autoMessage&&<p role="status">{autoMessage}</p>}
     </fieldset>
     <fieldset className="space-y-2 rounded border p-2 text-xs"><legend>Curve selection and sampling</legend>
-      <button type="button" className="rounded border p-1" onClick={()=>setLoadVectors(n=>n+1)}>Find native curves</button>
+      <button type="button" className="rounded border p-1" onClick={()=>{setVectorMessage('Reading native PDF paths…');setCurves([]);setCurveId('');setLoadVectors(n=>n+1);}}>Find native curves</button>
       {candidates.length>0&&<label className="block">Select curve <select className="w-full rounded border bg-transparent p-1" value={curveId} onChange={e=>setCurveId(e.target.value)}><option value="">Choose path</option>{candidates.map((c,i)=><option value={c.id} key={c.id}>{c.id.startsWith('raster-')?'Raster':'Vector'} {i+1} · {c.color} · {c.segments.length} segments</option>)}</select></label>}
       {chosen&&<div className="space-y-2"><div className="flex flex-wrap gap-2"><label>Query <select value={axis} onChange={e=>setQueryAxis(e.target.value as 'x'|'y')}><option value="x">X → Y</option><option value="y">Y → X</option></select></label><label>Mode <select value={queryMode} onChange={e=>setQueryMode(e.target.value as 'single'|'interval')}><option value="interval">Interval</option><option value="single">Single value</option></select></label></div>
       <div className="flex flex-wrap gap-2"><label>{queryMode==='single'?'Value':'Start'} <input className="w-20 rounded border bg-transparent" value={start} onChange={e=>setStart(e.target.value)}/></label>{queryMode==='interval'&&<><label>End <input className="w-20 rounded border bg-transparent" value={end} onChange={e=>setEnd(e.target.value)}/></label><label>Step <input className="w-20 rounded border bg-transparent" value={step} onChange={e=>setStep(e.target.value)}/></label></>}<button type="button" className="rounded border p-1" onClick={generate}>Add intersections to table</button></div></div>}
