@@ -166,6 +166,7 @@ async function prepareSimpleExistingTextReplacement(
   suppliedContent?: ExistingTextContentStreamReadResult,
   sourceLine?: IndependentTextShow,
   allowMatchingDigit = false,
+  rewritePlan?: ReturnType<typeof planExistingTextObjectRewrite>,
 ): Promise<{
   patch: ExistingTextStreamPatch;
   baseFont: string;
@@ -254,10 +255,10 @@ async function prepareSimpleExistingTextReplacement(
   );
 
   if (input.intent.nativeFontEdit === true) {
-    const edit = fontMetadata
+    const edit = rewritePlan ?? (fontMetadata
       ? (planExistingTextNativeFontEdit(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib) ??
         planExistingTextObjectRewrite(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib))
-      : undefined;
+      : undefined);
     if (!edit) {
       throw new ExistingTextReplacementError('NATIVE_FIT_UNMEASURABLE', 'The checked text edit no longer fits the current layout.');
     }
@@ -298,7 +299,7 @@ async function prepareSimpleExistingTextReplacement(
     }
     if (show.resumeCursorAdjustment !== undefined) after += restoreTextPosition(show, lib);
     const encoder = new TextEncoder();
-    const start = show.start + encoder.encode(before).length;
+    const start = show.start + encoder.encode(before + replacement.slice(0, replacement.indexOf(operand))).length;
     return {
       patch: { located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
         bytes: encoder.encode(`${before}${replacement}${after}`) },
@@ -679,7 +680,7 @@ async function applyExistingTextRowRewrite(document: PDFDocumentT, lib: PdfLibNs
     ...input, span: plan.first.span,
     intent: { ...createExistingTextEditIntent(plan.first.span, input.intent.replacementText, input.intent.styleOverride), nativeFontEdit: true },
     provenance: plan.first.show.provenance,
-  }, content, plan.first.show);
+  }, content, plan.first.show, false, plan.edit);
   const patches = [first.patch];
   for (const { show } of plan.fragments.slice(1)) {
     const located = locateContentStream(document, page, show.provenance, lib);

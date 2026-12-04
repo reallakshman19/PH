@@ -155,12 +155,30 @@ describe('selected existing text on a clipped drawing', () => {
     expect(resolveIndependentTextShow(decoded, spanFor(5))).toHaveProperty('show');
   });
 
-  it('keeps visual fallback blocked when a long replacement exceeds the clipped line', async () => {
+  it('rebuilds a selected multi-show row while preserving unrelated text and graphics', async () => {
+    const bytes = await clippedDrawing([sourceStreams[0],
+      'BT /F1 11 Tf 1 0 0 1 60 600 Tm\n(AB) Tj\n(CD) Tj\n0 -14 Td\n(NEXT) Tj\nET\n', sourceStreams[2]]);
+    const span = spanFor(0, 'ABCD');
+    const replacementText = 'XBCYDE';
+    const result = await evaluateExistingTextUiCapability({ pdfBytes: bytes, currentRevisionId: revisionId, span, replacementText });
+    if (result.status !== 'native') throw new Error(JSON.stringify(result));
+    expect(result.intent.rowRewrite).toEqual({ start: 0, end: 2 });
+    const updated = await replaceSimpleExistingTextTj({ pdfBytes: bytes, currentRevisionId: revisionId, span,
+      intent: result.intent, provenance: result.provenance });
+    const decoded = await readExistingTextPageContentStreams(updated.pdfBytes, 0);
+    const streams = decoded.streams.map(s => new TextDecoder().decode(s.decodedBytes));
+    expect(streams[0]).toBe(sourceStreams[0]);
+    expect(streams[2]).toBe(sourceStreams[2]);
+    expect(streams[1]).not.toContain('(CD) Tj');
+    expect(resolveIndependentTextShow(decoded, spanFor(1, 'NEXT'))).toHaveProperty('show');
+  });
+
+  it('continues editing when a long replacement exceeds the clipped line', async () => {
     const pdfBytes = await clippedDrawing();
     const result = await evaluateExistingTextUiCapability({
       pdfBytes, currentRevisionId: revisionId, span: spanFor(4), replacementText: selected.repeat(2),
     });
-    expect(result).toMatchObject({ status: 'unavailable', reasons: expect.arrayContaining(['CLIPPING_UNSUPPORTED']) });
+    expect(result).toMatchObject({ status: 'native', nativeFit: { layoutAdvisory: expect.any(String) } });
   });
 
   it('rewrites only edited paragraph lines at their original positions in a clipped stream', async () => {
