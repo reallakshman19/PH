@@ -104,7 +104,7 @@ export class NativePathScene {
       if(!entity){entity=translated(entry);this.originalEntities.set(entry,entity);}
       return entity;
     }
-    if (!edit?.transform) return translated(entry,edit.x,edit.y);
+    if (!edit?.transform) return translated(entry,edit?.x,edit?.y);
     let cached=this.transformed.get(edit);
     if (cached?.source!==entry.shape) {
       cached={source:entry.shape,rendered:transformNativePath(entry.shape,edit.transform)};
