@@ -51,7 +51,7 @@ export function dominantDirections(routes:readonly Route[]):{angleRad:number;wei
   return peaks;
 }
 function scaleFor(result:RegionResult,options:SpatialOptions):number|undefined{
-  if(result.profile.scale!=='scaled'||result.profile.view==='isometric')return;
+  if(result.profile.scale!=='scaled'||(result.profile.view==='isometric'||result.profile.view==='schematic'))return;
   if(valid(options.mmPerPt))return options.mmPerPt;
   const {region}=result.acquired.input;
   if(region.calibration){
@@ -63,6 +63,7 @@ function scaleFor(result:RegionResult,options:SpatialOptions):number|undefined{
   }
 }
 export function interpretSpatial(result:RegionResult,options:SpatialOptions={}):SpatialResult{
+  if(result.profile.view==='schematic')return {routes:result.routes.map(r=>({routeId:r.id,start:{},end:{}})),notes:['Logical schematic; physical XYZ is not inferred.']};
   const notes:string[]=[],scale=scaleFor(result,options),view=result.profile.view;
   const origin=options.sheetOrigin??{x:result.acquired.input.region.rect.x,y:result.acquired.input.region.rect.y};
   const base=options.modelOrigin??{},rotation=options.rotationRad??0,c=Math.cos(rotation),s=Math.sin(rotation);

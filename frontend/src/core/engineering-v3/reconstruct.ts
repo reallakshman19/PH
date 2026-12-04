@@ -1,3 +1,4 @@
+import {schematicRoutes} from './schematic';
 import {selectPipeStrokeFamily,consolidateStraightRoutes,splitUniqueBranches} from './network';
 import {consolidateChordArcs} from './chordArcs';
 import {discoverFittings} from './fittingDiscovery';
@@ -10,6 +11,11 @@ import type {AcquiredRegion,RegionProfile,RegionResult,Route,CurvePiece} from '.
 /** The acquisition snapshot is reusable when the representation or view profile changes. */
 export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile):RegionResult{
   const allPieces=extractPieces(acquired,profile),drafting=separateDrafting(acquired,allPieces,profile),eligible=allPieces.filter(p=>!drafting.has(p.id)),rect=acquired.input.region.rect;
+  if(profile.view==='schematic'){
+    const routes=schematicRoutes(acquired,eligible,profile),used=new Set(routes.flatMap(r=>r.sourceIds));
+    const represented=new Set(allPieces.filter(p=>used.has(p.id)).map(p=>p.pathId)),remaining=new Set(allPieces.filter(p=>!used.has(p.id)).map(p=>p.pathId));
+    return {acquired,profile,routes,remainingPathIds:acquired.paths.filter(p=>!represented.has(p.id)||remaining.has(p.id)).map(p=>p.id),draftingPathIds:[...new Set(allPieces.filter(p=>drafting.has(p.id)).map(p=>p.pathId))],notes:[...acquired.notes,'Schematic interpretation: process/signal connectivity is logical; no physical pipe lengths or 3D are inferred.']};
+  }
   const focused=selectPipeStrokeFamily(eligible,profile);
   const pipePieces=focused?.pieces??(profile.representation==='thick-line'?eligible.filter(p=>p.strokeWidth>=profile.thickStrokePt):eligible);
   const fittings=discoverFittings(acquired,eligible,profile,pipePieces),pieces=consolidateChordArcs(eligible.filter(p=>!fittings.consumed.has(p.id)),profile);

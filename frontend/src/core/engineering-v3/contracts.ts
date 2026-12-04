@@ -6,7 +6,7 @@ import type {SourceRegion} from '../engineering-workspace/sourceRegions';
 
 export type Representation='centerline'|'pipe-od'|'thick-line'|'mixed';
 export interface RegionProfile {
-  view:'isometric'|'plan'|'elevation';
+  view:'isometric'|'plan'|'elevation'|'schematic';
   representation:Representation;
   source:'auto'|'native'|'raster'|'hybrid';
   scale:'nts'|'scaled'|'dimension-driven'|'unknown';
@@ -19,10 +19,11 @@ export interface RegionProfile {
   drafting?:'separate'|'include';
   strokeFocus?:'auto'|'all';
   connectBranches?:boolean;
+  schematicDashedSignals?:boolean;
   recognizeFittings?:boolean;
 }
 export function profileForRegion(region:SourceRegion):RegionProfile{
-  return {view:region.view==='isometric'?'isometric':region.view==='elevation'?'elevation':'plan',
+  return {view:region.view==='isometric'?'isometric':region.view==='elevation'?'elevation':region.view==='schematic'?'schematic':'plan',
     representation:region.lines==='paired-outlines'?'pipe-od':region.lines==='centerline'?'centerline':'mixed',
     source:'auto',scale:region.scale,tolerancePt:.35,minPairWidthPt:1,maxPairWidthPt:50,thickStrokePt:2};
 }
@@ -50,6 +51,7 @@ export interface Route {
   sourceIds:readonly string[];
   graphicalWidthPt?:number;
   graphicalEndWidthsPt?:readonly [number,number];
+  schematicKind?:'process'|'signal'|'unknown';
   componentHint?:'reducer'|'valve'|'flange';
   layer?:string;
   /** Engineering OD/length are intentionally not derived from graphical widths. */
