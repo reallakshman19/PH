@@ -1,5 +1,6 @@
 import type { PdfRect } from '../writer-v2/types';
 import type { PageId } from '../pages/types';
+import type { OcrPreprocessingMode } from './preprocessing/ocrImagePreprocessor';
 import type {
   OcrAnyBlock,
   OcrDiagnostic,
@@ -19,6 +20,13 @@ export type OcrRegionExportMark =
   | 'figure'
   | 'complex-table';
 
+export type OcrRegionImageCleanup = OcrPreprocessingMode | 'page-settings' | 'faint';
+
+export function isOcrRegionImageCleanup(value: unknown): value is OcrRegionImageCleanup {
+  return value === 'page-settings' || value === 'faint' || value === 'none' || value === 'contrast'
+    || value === 'sauvola' || value === 'unsharp-sauvola';
+}
+
 export interface OcrRegion {
   id: string;
   /**
@@ -33,6 +41,7 @@ export interface OcrRegion {
   bbox: PdfRect;
   mode: OcrRegionMode;
   exportMark?: OcrRegionExportMark;
+  imageCleanup?: OcrRegionImageCleanup;
   reviewedLatex?: string;
   latexConfirmed?: boolean;
   latexConfirmedAt?: string;
@@ -49,6 +58,7 @@ export interface CreateOcrRegionInput {
   bbox: PdfRect;
   mode: OcrRegionMode;
   exportMark?: OcrRegionExportMark;
+  imageCleanup?: OcrRegionImageCleanup;
   reviewedLatex?: string;
   latexConfirmed?: boolean;
   latexConfirmedAt?: string;
@@ -89,6 +99,7 @@ export function createOcrRegion(
     bbox: normalizeRect(input.bbox),
     mode: input.mode,
     ...(input.exportMark ? { exportMark: input.exportMark } : {}),
+    ...(input.imageCleanup !== undefined ? { imageCleanup: input.imageCleanup } : {}),
     ...(input.reviewedLatex !== undefined ? { reviewedLatex: input.reviewedLatex } : {}),
     ...(input.exportMark === 'equation' || input.latexConfirmed !== undefined
       ? { latexConfirmed: hasExplicitConfirmedLatex }
@@ -99,6 +110,20 @@ export function createOcrRegion(
     createdAt: now,
     updatedAt: now,
   };
+}
+
+export function updateOcrRegionImageCleanup(
+  region: OcrRegion,
+  imageCleanup: OcrRegionImageCleanup | undefined,
+  now = new Date().toISOString(),
+): OcrRegion {
+  const next = { ...region, updatedAt: now };
+  if (imageCleanup === undefined) {
+    delete next.imageCleanup;
+  } else {
+    next.imageCleanup = imageCleanup;
+  }
+  return next;
 }
 
 export function updateOcrRegionExportMark(

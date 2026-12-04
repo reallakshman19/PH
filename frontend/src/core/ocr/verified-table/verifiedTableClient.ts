@@ -24,7 +24,10 @@ export async function readVerifiedTable(
         reject(new Error('The table OCR worker could not read this selection.'));
       };
       const bytes = pageInput.imageBytes.slice();
-      worker.postMessage({ bytes, comparePaddle: options?.comparePaddle === true }, [bytes.buffer]);
+      worker.postMessage({
+        bytes, comparePaddle: options?.comparePaddle === true, cellPreprocessing: options?.cellPreprocessing,
+        languageHints: options?.languageHints,
+      }, [bytes.buffer]);
     });
     return await raceWithAbort(result, deadline, 'read verified table');
   } finally {

@@ -48,7 +48,7 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   await expect(button('Preview OCR')).toHaveCount(0);
   await expect(button('Perform OCR')).toHaveCount(0);
   await expect(button('Port selection/region')).toHaveCount(0);
-  await expect(region.getByRole('option',{name:'Curved scan (not available yet)'})).toHaveAttribute('disabled','');
+  await expect(region.getByLabel('Read as').getByRole('option')).toHaveText(['Text','Text · Low contrast','Ruled table','Equation']);
   expect(await rect()).toEqual(originalRect);
   await canvasTab.click();
   await expect(button('Port selection/region')).toBeEnabled();
@@ -84,7 +84,7 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   await expect(review.getByRole('button',{name:'Back to Source Regions'})).toBeVisible();
   await expect(region).toHaveCount(0);
   await expect(nav).toHaveValue('1');
-  await review.getByRole('button',{name:'Open result in OCR pane'}).click();
+  await review.getByRole('button',{name:'Review this area in OCR'}).click();
   await expect(review.getByRole('button',{name:'Back to OCR tools'})).toBeVisible();
   await expect(review.getByTestId('guided-region-ocr-text')).toHaveText('READ 18.5 kN');
   await expect(review.getByText('Reading the selected crop…')).toHaveCount(0);
@@ -94,7 +94,8 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   await review.getByRole('button',{name:'Back to OCR tools'}).click();
   await expect(review).toHaveCount(0);
 
-  await page.getByRole('button',{name:'Mark source region',exact:true}).click();
+  await page.getByRole('button',{name:'Read areas',exact:true}).click();
+  await page.getByRole('button',{name:'Open Source Regions',exact:true}).click();
   await expect(ocrTab).toHaveAttribute('aria-selected','true');
   await expect(sourcePage).toHaveValue('131');
   expect(await rect()).toEqual(originalRect);

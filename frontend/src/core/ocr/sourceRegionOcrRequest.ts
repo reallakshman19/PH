@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
-import type { GuidedRegionOcrResult } from './guidedRegionOcr';
+import type { GuidedRegionOcrResult, GuidedRegionOcrSettings } from './guidedRegionOcr';
 import { useEditorStore } from '@/core/editor/store';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 
@@ -12,6 +12,8 @@ type Request = {
   owner: DocumentMutationOwner;
   region: SourceRegion;
   initialResult: GuidedRegionOcrResult;
+  initialLatex?: string;
+  initialSettings?: GuidedRegionOcrSettings;
 };
 
 // In-memory handoff only. Never becomes ordinary page OCR or project data.

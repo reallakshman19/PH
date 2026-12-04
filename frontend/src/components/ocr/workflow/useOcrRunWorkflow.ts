@@ -6,12 +6,14 @@ import type { OcrProfileId } from '@/core/ocr/ocrProfiles';
 import type { OcrDocumentResult, OcrRunScope } from '@/core/ocr/types';
 import {
   applyOutcomesToOcrDocumentCoverage,
+  prepareOcrSubsetReread,
   resolveEffectiveOcrCoverage,
   type EffectiveOcrCoverageSummary,
 } from '@/core/ocr/ocrCoverage';
 import { useShallow } from 'zustand/react/shallow';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { useSessionStore } from '@/core/session/store';
+import { updateOcrProcessingPolicy, useOcrProcessingPolicy } from '@/core/ocr/ocrProcessingPreferences';
 import {
   createOcrExecutionPlan,
   createOcrExecutionPolicy,
@@ -162,9 +164,7 @@ export function useOcrRunWorkflow({
   const [pipelineMode, setPipelineMode] = React.useState<OcrPipelineMode>('main');
   const [pipelineMessages, setPipelineMessages] = React.useState<string[]>([]);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
-  const [executionPolicy, setExecutionPolicy] = React.useState<OcrExecutionPolicy>(() =>
-    createOcrExecutionPolicy(),
-  );
+  const executionPolicy = useOcrProcessingPolicy();
   const [activeAbortController, setActiveAbortController] = React.useState<AbortController | null>(null);
   const [executionDiagnostics, setExecutionDiagnostics] = React.useState<string[]>([]);
   const [estimatedMemoryBytes, setEstimatedMemoryBytes] = React.useState(0);
@@ -325,8 +325,9 @@ export function useOcrRunWorkflow({
     request: FrozenOcrRunRequest;
     targetPageIndexes: number[];
     existingResult: OcrDocumentResult | null;
+    freshRun?: boolean;
   }) => {
-    const { request, targetPageIndexes, existingResult } = params;
+    const { request, targetPageIndexes, existingResult, freshRun } = params;
     const normalizedTargets = normalizeRequestedPageIndexes(
       targetPageIndexes,
       request.totalPages,
@@ -354,6 +355,21 @@ export function useOcrRunWorkflow({
       return;
     }
 
+    const previousResult = freshRun
+      ? prepareOcrSubsetReread({
+          result: existingResult,
+          documentFingerprint: request.documentFingerprint,
+          revisionId: request.activeRevisionId,
+          engineId: request.engineId,
+          totalPages: request.totalPages,
+          pageIndexes: plan.allowedPageIndexes,
+          pageIdsByIndex: request.pageIdsByIndex,
+        })
+      : existingResult;
+    if (freshRun) {
+      useOcrStore.getState().setOcrResult(previousResult);
+    }
+
     const controller = new AbortController();
     const run: ActiveOcrRunOwner = {
       generation: ++generationRef.current,
@@ -372,10 +388,7 @@ export function useOcrRunWorkflow({
         revisionId: request.activeRevisionId,
         scope: request.scope,
         pageIdsByIndex: request.pageIdsByIndex,
-        existingResult:
-          existingResult && existingResult.documentFingerprint === request.documentFingerprint
-            ? existingResult
-            : null,
+        existingResult: previousResult,
         engineId: request.engineId,
         requestedProfileId: request.profileId,
         forceOcr: request.forceOcr,
@@ -431,13 +444,18 @@ export function useOcrRunWorkflow({
       useOcrStore.getState().setOcrResult(finalResult.result);
       setTelemetry(finalResult.telemetry);
 
-      const resolvedSummary = resolveEffectiveOcrCoverage(finalResult.result);
+      const { incompletePageIndexes, affectedPageNumbers } = resolveEffectiveOcrCoverage(finalResult.result);
+      const incompleteTargets = incompletePageIndexes.filter((pageIndex) => normalizedTargets.includes(pageIndex));
       if (finalResult.cancelled) {
         setErrorMessage('OCR job cancelled.');
-      } else if (resolvedSummary.incompletePageIndexes.length > 0) {
-        const affectedList = resolvedSummary.affectedPageNumbers.join(', ');
+      } else if (incompleteTargets.length > 0) {
+        const affectedList = incompleteTargets.map((pageIndex) => pageIndex + 1).join(', ');
         setErrorMessage(
-          `OCR incomplete for page(s) ${affectedList}. Retry incomplete pages or download partial Markdown.`,
+          'OCR incomplete for page(s) ' + affectedList + '. Retry incomplete pages or download partial Markdown.',
+        );
+      } else if (affectedPageNumbers.length > 0) {
+        setErrorMessage(
+          'Earlier OCR is incomplete for page(s) ' + affectedPageNumbers.join(', ') + '. Select those pages to read them again.',
         );
       } else {
         setErrorMessage(null);
@@ -449,6 +467,14 @@ export function useOcrRunWorkflow({
       ]);
     } catch (error) {
       if (isCurrentRun(run)) {
+        const ocrStore = useOcrStore.getState();
+        const stagedResult = ocrStore.result;
+        if (freshRun && previousResult && stagedResult?.coverage) {
+          ocrStore.setOcrResult({
+            ...stagedResult,
+            coverage: applyOutcomesToOcrDocumentCoverage(stagedResult.coverage, [], { terminal: true }),
+          });
+        }
         setErrorMessage(
           error instanceof Error
             ? error.message
@@ -484,7 +510,11 @@ export function useOcrRunWorkflow({
       requestedPageIndexes: normalized,
       pageIdsByIndex,
       totalPages: total,
-      policy: createOcrExecutionPolicy(executionPolicy),
+      policy: createOcrExecutionPolicy({
+        ...executionPolicy,
+        preprocessing: executionPolicy.preprocessing && { ...executionPolicy.preprocessing },
+        languageHints: executionPolicy.languageHints && [...executionPolicy.languageHints],
+      }),
       pipelineMode,
       engineId: store.engineId,
       profileId: store.profileId,
@@ -508,25 +538,6 @@ export function useOcrRunWorkflow({
   const retryIncompletePages = React.useCallback(async () => {
     if (isRunning || activeRunRef.current) return;
 
-    const ocrState = useOcrStore.getState();
-    const existingResult =
-      ocrState.result?.documentFingerprint === effectiveDocumentFingerprint
-        ? ocrState.result
-        : null;
-
-    let targetPageIndexes: number[] = [];
-    if (existingResult) {
-      targetPageIndexes = resolveEffectiveOcrCoverage(existingResult).incompletePageIndexes;
-    }
-    if (targetPageIndexes.length === 0 && batchSnapshot) {
-      targetPageIndexes = createRetryTasksFromFailedBatches(batchSnapshot)
-        .flatMap((task) => task.pageIndexes);
-    }
-
-    const total = Math.max(1, pageCount);
-    const normalizedTargets = normalizeRequestedPageIndexes(targetPageIndexes, total);
-    if (normalizedTargets.length === 0) return;
-
     const session = useSessionStore.getState();
     const frozen = frozenRequestRef.current;
     const canReuseFrozen =
@@ -534,6 +545,28 @@ export function useOcrRunWorkflow({
       && frozen.documentFingerprint === effectiveDocumentFingerprint
       && frozen.documentKey === session.documentKey
       && frozen.activeRevisionId === session.activeRevisionId;
+    const ocrState = useOcrStore.getState();
+    const matchingEngine = canReuseFrozen ? frozen.engineId : ocrState.engineId;
+    const existingResult =
+      ocrState.result?.documentFingerprint === effectiveDocumentFingerprint
+        && ocrState.result.coverage?.revisionId === session.activeRevisionId
+        && ocrState.result.engineId === matchingEngine
+        ? ocrState.result
+        : null;
+
+    let targetPageIndexes: number[] = [];
+    if (existingResult) {
+      targetPageIndexes = resolveEffectiveOcrCoverage(existingResult).incompletePageIndexes;
+    }
+    if (targetPageIndexes.length === 0 && batchSnapshot && canReuseFrozen) {
+      targetPageIndexes = createRetryTasksFromFailedBatches(batchSnapshot)
+        .flatMap((task) => task.pageIndexes);
+    }
+
+    const total = Math.max(1, pageCount);
+    const normalizedTargets = normalizeRequestedPageIndexes(targetPageIndexes, total)
+      .filter((pageIndex) => !canReuseFrozen || frozen.requestedPageIndexes.includes(pageIndex));
+    if (normalizedTargets.length === 0) return;
 
     const request = canReuseFrozen
       ? {
@@ -574,17 +607,18 @@ export function useOcrRunWorkflow({
     if (request.requestedPageIndexes.length === 0) return;
     frozenRequestRef.current = request;
 
-    useOcrStore.getState().setOcrResult(null);
     setIsRunning(true);
     setErrorMessage(null);
     setExecutionDiagnostics([]);
     setPipelineMessages([]);
     setTelemetry(null);
+    setBatchSnapshot(null);
 
     await executeOcrRequest({
       request,
       targetPageIndexes: request.requestedPageIndexes,
-      existingResult: null,
+      existingResult: useOcrStore.getState().result,
+      freshRun: true,
     });
   }, [
     buildFrozenRequest,
@@ -620,7 +654,7 @@ export function useOcrRunWorkflow({
     pipelineMode,
     setPipelineMode,
     executionPolicy,
-    setExecutionPolicy,
+    setExecutionPolicy: updateOcrProcessingPolicy,
     executionDiagnostics,
     pipelineMessages,
     errorMessage,

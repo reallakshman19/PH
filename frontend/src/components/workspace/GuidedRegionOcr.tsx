@@ -1,38 +1,61 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion, SourceRegionOcrProfile } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { invertAffineMatrix } from '@/core/cad-geometry/matrix';
-import type { GuidedRegionOcrResult } from '@/core/ocr/guidedRegionOcr';
-import { requiresRegionWordReview } from '@/core/ocr/guidedRegionGeometry';
+import type { GuidedRegionOcrResult, GuidedRegionOcrSettings } from '@/core/ocr/guidedRegionOcr';
+import { guidedCropBounds, requiresRegionWordReview } from '@/core/ocr/guidedRegionGeometry';
+import { OCR_AREA_CLEANUP_LABELS } from '@/core/ocr/ocrAreaProcessing';
+import { raceWithAbort } from '@/core/cancellation/operationCancellation';
+import { useCapabilities } from '@/hooks/useCapabilities';
+import { PaddlePagePreviewPanel } from '@/components/ocr/PaddlePagePreviewPanel';
+import EquationEditor from '@/components/ocr/EquationEditor';
+import { renderToSvg } from '@/adapters/equation/MathJaxAdapter';
 import { guidedTableCellNeedsReview } from '@/core/ocr/guidedRegionBatch';
 import { projectRectWithAffineTransform } from '@/core/ocr/ocrViewportGeometry';
 import type { PdfRect } from '@/core/ocr/types';
 
 export const guidedOcrLabels:Record<SourceRegionOcrProfile,string>={
-  'clean-text':'Clean text', 'low-contrast':'Low contrast', 'ruled-table':'Ruled table',
+  'clean-text':'Text', 'low-contrast':'Text · Low contrast', 'ruled-table':'Ruled table', equation:'Equation',
 };
 const button='rounded border px-2 py-1 disabled:opacity-50';
 
-export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult,onOpenInOcrPane,backLabel='Back to Source Regions'}:{
+export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult,initialLatex,initialSettings,onOpenInOcrPane,backLabel='Back to Source Regions'}:{
   document:PDFDocumentProxy;page:PDFPageProxy;region:SourceRegion;owner:DocumentMutationOwner;onBack:()=>void;
-  initialResult?:GuidedRegionOcrResult;onOpenInOcrPane?:(result:GuidedRegionOcrResult)=>void;backLabel?:string;
+  initialResult?:GuidedRegionOcrResult;initialLatex?:string;initialSettings?:GuidedRegionOcrSettings;
+  onOpenInOcrPane?:(result:GuidedRegionOcrResult,initialLatex?:string,initialSettings?:GuidedRegionOcrSettings)=>void;backLabel?:string;
 }) {
   const active=useRef<AbortController|null>(null);
   const pendingStart=useRef<number|undefined>(undefined);
   const heading=useRef<HTMLHeadingElement>(null);
+  const capturedSettings=useRef<GuidedRegionOcrSettings|undefined>(initialSettings);
   const [result,setResult]=useState<GuidedRegionOcrResult|undefined>(initialResult);
   const [busy,setBusy]=useState(!initialResult);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
-  const run = useCallback(async () => {
+  const [latex,setLatex]=useState(initialLatex??'');
+  const profile=region.ocrProfile??'clean-text';
+  const {mode:appMode}=useCapabilities();
+  const paddleRegion=useMemo(()=>{
+    if(appMode!=='preview'||profile==='ruled-table')return undefined;
+    return {id:region.id,bbox:guidedCropBounds(page.getViewport({scale:1}),region.rect)};
+  },[appMode,page,profile,region.id,region.rect]);
+  const sourceCurrent=useCallback(()=>isDocumentMutationOwnerCurrent(owner),[owner]);
+  const loadSourcePdf=useCallback(async(signal:AbortSignal)=>{
+    if(!sourceCurrent())throw new Error('The source PDF changed.');
+    const bytes=await raceWithAbort(document.getData(),signal,'load original source PDF for PaddleOCR');
+    if(!sourceCurrent())throw new Error('The source PDF changed.');
+    return bytes;
+  },[document,sourceCurrent]);
+  const run = useCallback(async (comparePaddle=false) => {
     if(active.current||!isDocumentMutationOwnerCurrent(owner))return;
     const controller=new AbortController();active.current=controller;
     setBusy(true);setResult(undefined);setError('');setNotice('');
     try {
-      const {reviewGuidedOcrRegion}=await import('@/core/ocr/guidedRegionOcr');
+      const {getGuidedRegionOcrSettings,reviewGuidedOcrRegion}=await import('@/core/ocr/guidedRegionOcr');
       controller.signal.throwIfAborted();
-      const draft=await reviewGuidedOcrRegion({document,page,region,owner,signal:controller.signal});
+      const settings=capturedSettings.current??=getGuidedRegionOcrSettings();
+      const draft=await reviewGuidedOcrRegion({document,page,region,owner,signal:controller.signal,comparePaddle,settings});
       if(!controller.signal.aborted&&isDocumentMutationOwnerCurrent(owner))setResult(draft);
     } catch(reason) {
       if(!controller.signal.aborted&&isDocumentMutationOwnerCurrent(owner))setError(reason instanceof DOMException&&reason.name==='TimeoutError'
@@ -54,20 +77,22 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
     };
   },[initialResult,run]);
 
-  const profile=region.ocrProfile??'clean-text';
   return <section aria-label="Source region OCR review" className="flex min-h-0 flex-1 flex-col overflow-auto p-3 text-xs">
     <div className="mb-2 flex flex-wrap items-center gap-2">
       <button className={button} type="button" onClick={onBack}>{backLabel}</button>
       <h4 ref={heading} tabIndex={-1} className="font-semibold">{region.name} · {guidedOcrLabels[profile]}</h4>
     </div>
-    <p>Page {region.pageNumber} · This is a temporary result from the marked rectangle. It will not be added to the PDF or saved with the project.</p>
+    <p>Source page {region.pageNumber} · Temporary preview of the marked area.</p>
     <div className="my-2 flex items-center gap-2">
-      {!busy&&!result&&onOpenInOcrPane&&<button type="button" className={button} onClick={()=>void run()}>
+      {!busy&&!result&&<button type="button" className={button} onClick={()=>void run()}>
         Retry recognition
       </button>}
-      {result&&onOpenInOcrPane&&<button type="button" className={button} onClick={()=>{
-        if(isDocumentMutationOwnerCurrent(owner))onOpenInOcrPane(result);
-      }}>Open result in OCR pane</button>}
+      {result&&onOpenInOcrPane&&<button type="button" className={`${button} font-semibold`} onClick={()=>{
+        if(isDocumentMutationOwnerCurrent(owner))onOpenInOcrPane(result,profile==='equation'?latex:undefined,capturedSettings.current);
+      }}>Review this area in OCR</button>}
+      {!busy&&result?.kind==='table'&&result.table&&result.table.comparisonStatus!=='complete'&&(
+        <button type="button" className={button} onClick={()=>void run(true)}>Compare table cells with PaddleOCR</button>
+      )}
       {busy&&<button type="button" className={button} onClick={()=>{
         window.clearTimeout(pendingStart.current);pendingStart.current=undefined;
         active.current?.abort();active.current=null;setBusy(false);setNotice('Region OCR cancelled.');
@@ -76,12 +101,42 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
     {busy&&<p role="status">Reading the selected crop…</p>}
     {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}
-    {result&&<GuidedRegionOcrResultView result={result} canCopy={()=>isDocumentMutationOwnerCurrent(owner)}/>}
+    {result&&<GuidedRegionOcrResultView result={result} canCopy={()=>isDocumentMutationOwnerCurrent(owner)}
+      latex={latex} onLatexChange={setLatex} />}
+    {!busy&&paddleRegion&&isDocumentMutationOwnerCurrent(owner)&&(
+      <PaddlePagePreviewPanel documentFingerprint={owner.session.documentKey??region.id} pageIndex={page.pageNumber-1}
+        region={paddleRegion} loadPdfBytes={loadSourcePdf} isSourceCurrent={sourceCurrent} />
+    )}
   </section>;
 }
 
-export function GuidedRegionOcrResultView({result,canCopy}:{
-  result:GuidedRegionOcrResult; canCopy?:()=>boolean;
+function GuidedEquationDraft({value,onChange}:{value?:string;onChange?:(latex:string)=>void}) {
+  const [localValue,setLocalValue]=useState('');
+  const latex=value??localValue;
+  const [preview,setPreview]=useState<{latex:string;svg:string}|null>(null);
+  useEffect(()=>{
+    if(!latex.trim())return;
+    let active=true;
+    void renderToSvg(latex).then(svg=>{
+      if(active)setPreview({latex,svg});
+    }).catch(()=>{
+      if(active)setPreview({latex,svg:''});
+    });
+    return ()=>{active=false;};
+  },[latex]);
+  return <div className="mt-2 space-y-2">
+    <h5 className="font-semibold">Manual LaTeX review</h5>
+    <p>Transcribe the equation from the original crop and check the rendered preview. This draft is temporary.</p>
+    <EquationEditor initialValue="" value={latex} ariaLabel="Source equation LaTeX"
+      onChange={onChange??setLocalValue} />
+    {preview?.latex===latex&&(preview.svg
+      ? <div aria-label="Source equation preview" dangerouslySetInnerHTML={{__html:preview.svg}} />
+      : <p role="status">LaTeX preview unavailable.</p>)}
+  </div>;
+}
+
+export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange}:{
+  result:GuidedRegionOcrResult; canCopy?:()=>boolean; latex?:string; onLatexChange?:(latex:string)=>void;
 }) {
   const canvas=useRef<HTMLCanvasElement>(null);
   const [highlight,setHighlight]=useState<PdfRect|null>(null);
@@ -95,7 +150,11 @@ export function GuidedRegionOcrResultView({result,canCopy}:{
     }).catch(()=>{if(!done)setCropError('The original crop could not be displayed.');});
     return ()=>{done=true;};
   },[result]);
+  const isEquation=result.processing?.content==='equation';
   const words=result.kind==='text'?result.words:[];
+  const recognizer=result.processing?.recognizerId;
+  const recognizerLabel=recognizer==='native-pdf'?'Native PDF text':recognizer==='tesseract-js'?'Tesseract.js OCR':
+    recognizer==='verified-table'?'Verified table':recognizer;
   const inReview=words.filter(requiresRegionWordReview);
   const previewText=words.slice(0,600).map((word,i)=>i===0?word.text:
     (word.lineId&&word.lineId!==words[i-1].lineId?'\n':' ')+word.text).join('');
@@ -110,6 +169,11 @@ export function GuidedRegionOcrResultView({result,canCopy}:{
   };
   return <>
     {cropError&&<p role="alert">{cropError}</p>}
+    {result.processing&&<p className="mb-2 text-slate-600 dark:text-slate-400" data-testid="source-ocr-processing">
+      {OCR_AREA_CLEANUP_LABELS[result.processing.cleanup]} · {result.processing.width} × {result.processing.height} px · {recognizerLabel}
+      {result.processing.content==='table'&&<> · Cell cleanup: {result.processing.cellCleanup
+        ? OCR_AREA_CLEANUP_LABELS[result.processing.cellCleanup] : 'standard verification cleanup'}</>}
+    </p>}
     <div className="grid gap-3 lg:grid-cols-2">
       <figure className="min-w-0">
         <figcaption className="font-semibold">Original crop (without PDF annotations)</figcaption>
@@ -124,7 +188,9 @@ export function GuidedRegionOcrResultView({result,canCopy}:{
       </figure>
       <div className="min-w-0">
         {result.kind==='text'&&<>
-          <h4 className="font-semibold">{result.mode==='native'?'Native PDF text':result.mode==='mixed'?'Native PDF text and OCR':'OCR candidates'}</h4>
+          <h4 className="font-semibold">{isEquation?'Area text fragments':result.mode==='native'?'Native PDF text':
+            result.mode==='mixed'?'Native PDF text and OCR':'OCR candidates'}</h4>
+          {isEquation&&<p>Automatic image-to-LaTeX is unavailable. The text below may omit equation structure.</p>}
           {result.incomplete&&<p role="status">OCR was incomplete. Native source text is shown where available.</p>}
           {!words.length&&<p role="status">No text found inside this crop.</p>}
           {!!words.length&&<p className="whitespace-pre-wrap break-words" data-testid="guided-region-ocr-text">
@@ -135,6 +201,7 @@ export function GuidedRegionOcrResultView({result,canCopy}:{
           </button>}
           {copyNotice&&<p role="status">{copyNotice}</p>}
           {words.length>600&&<p>Showing the first 600 words. Mark a smaller region to review the rest.</p>}
+          {isEquation&&<GuidedEquationDraft value={latex} onChange={onLatexChange} />}
           {!!inReview.length&&<>
             <h5 className="mt-2 font-semibold">Check numbers, units and low-confidence text</h5>
             <ul className="flex flex-wrap gap-1">
@@ -154,6 +221,8 @@ export function GuidedRegionOcrResultView({result,canCopy}:{
           {!result.table&&!!result.nativeWords.length&&<p>Native PDF text: {result.nativeWords.map(word=>word.text).join(' ')}</p>}
           {result.table&&<>
             {result.table.recognitionStatus!=='complete'&&<p role="status">Some OCR readings are unavailable. Check the original cells.</p>}
+            {result.table.comparisonStatus==='partial'&&<p role="status">PaddleOCR readings are available for some cells.</p>}
+            {result.table.comparisonStatus==='unavailable'&&<p role="status">PaddleOCR cell comparison is unavailable.</p>}
             <p>Select a cell to locate it in the crop. Compare numerical values and units with the source.</p>
             <div className="overflow-auto"><table className="w-full border-collapse" aria-label="Region table candidates"><tbody>
               {result.table.rows.map((row,i)=><tr key={row[0]?.id??i}>
@@ -164,6 +233,8 @@ export function GuidedRegionOcrResultView({result,canCopy}:{
                       onClick={()=>setHighlight(cell.sourceRect)}>
                       {native&&<span className="block"><strong>PDF:</strong> {native}</span>}
                       {(!native||cell.text.trim()!==native.trim())&&<span className="block">OCR: {cell.text||'No reading'}</span>}
+                      {cell.tesseractText!==undefined&&<span className="block">Tesseract original: {cell.tesseractText||'No reading'}</span>}
+                      {cell.paddleText!==undefined&&<span className="block">PaddleOCR: {cell.paddleText||'No reading'}</span>}
                       {guidedTableCellNeedsReview(cell,native)
                         &&<span className="block text-amber-700 dark:text-amber-300">Review</span>}
                     </button>

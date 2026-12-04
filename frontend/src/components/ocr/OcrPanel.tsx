@@ -23,7 +23,9 @@ import { OcrSearchablePdfExportPanel } from './OcrSearchablePdfExportPanel';
 import { OcrStructuredExportPanel } from './OcrStructuredExportPanel';
 import { OcrProjectRestorePanel } from './OcrProjectRestorePanel';
 import type { OcrProjectPayloadV1 } from '@/core/ocr/ocrProjectCodec';
-import { OcrExecutionSettingsPanel } from './OcrExecutionSettingsPanel';
+import { OcrExecutionSettingsPanel, OcrImageCleanupControl } from './OcrExecutionSettingsPanel';
+import { createOcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
+import { applyOcrProcessingProfile } from '@/core/ocr/ocrProcessingPreferences';
 import { OcrBatchQueuePanel } from './OcrBatchQueuePanel';
 import { OcrPipelineModePanel } from './OcrPipelineModePanel';
 import {
@@ -36,10 +38,13 @@ import {
 } from './sections';
 import {
   OcrEngineControls,
+  OcrPageProfileControl,
   OcrRunActions,
 } from './workflow/OcrRunControls';
 import { useOcrRunWorkflow } from './workflow/useOcrRunWorkflow';
 import { OcrReviewWorkspace } from './workflow/OcrReviewWorkspace';
+import { PaddlePagePreviewPanel } from './PaddlePagePreviewPanel';
+import { useCapabilities } from '@/hooks/useCapabilities';
 import {
   OcrPageScopeControl,
   describeOcrPages,
@@ -53,6 +58,7 @@ export interface OcrPanelProps {
   initialPageScope?: OcrPageScope;
   pageCount?: number;
   currentPageIndex?: number;
+  onOpenSourceRegions?: () => void;
 
   /**
    * Real raster inputs can be supplied later by PDF.js page rendering.
@@ -90,12 +96,14 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
   initialPageScope,
   pageCount = 1,
   currentPageIndex = 0,
+  onOpenSourceRegions,
   pages,
   onInsertWriterElements,
   pdfBytes = null,
   onSearchablePdfExported,
   projectPayload = null,
 }) => {
+  const { mode } = useCapabilities();
   const store = useOcrStore(useShallow((state) => ({
     activeJobId: state.activeJobId,
     correctedResult: state.correctedResult,
@@ -105,12 +113,12 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
     forceOcr: state.forceOcr,
     jobs: state.jobs,
     profileId: state.profileId,
+    reviewFocus: state.reviewFocus,
     lowConfidenceWords: state.lowConfidenceWords,
     regions: state.regions,
     sourceFingerprintMismatch: state.sourceFingerprintMismatch,
     setForceOcr: state.setForceOcr,
     setOcrEngineId: state.setOcrEngineId,
-    setOcrProfileId: state.setOcrProfileId,
   })));
   const [pageScope, setPageScope] = useOcrPageScope(
     documentFingerprint,
@@ -205,7 +213,6 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
     () => defaultOcrEngineRegistry.listEngines(),
     [],
   );
-  const activeEngineLabel = engines.find((e) => e.id === store.engineId)?.label ?? store.engineId;
 
   const allDiagnostics: OcrDiagnosticsMessage[] = [
     ...runWorkflow.executionDiagnostics.map((message) => ({
@@ -223,12 +230,9 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
   const engineControlsNode = (
     <OcrEngineControls
       engines={engines}
-      profiles={profiles}
       engineId={store.engineId}
-      profileId={store.profileId}
       forceOcr={store.forceOcr}
       onEngineChange={(engineId) => store.setOcrEngineId(engineId || 'tesseract-js')}
-      onProfileChange={(profileId) => store.setOcrProfileId(profileId)}
       onForceOcrChange={(forceOcr) => store.setForceOcr(forceOcr)}
     />
   );
@@ -281,6 +285,12 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
     store.sourceFingerprintMismatch,
   ]);
 
+  const previewPdfBytes = pdfBytes?.byteLength
+    ? pdfBytes
+    : sessionSnapshot.documentKey === runWorkflow.effectiveDocumentFingerprint
+      ? sessionSnapshot.workingBytes ?? sessionSnapshot.originalBytes
+      : null;
+
   const currentDocumentRegions = React.useMemo(
     () =>
       store.regions.filter(
@@ -295,21 +305,39 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
     store.correctedResult?.documentFingerprint === runWorkflow.effectiveDocumentFingerprint;
   const hasCurrentRegions = currentDocumentRegions.length > 0;
   const hasMarkedExportRegions = currentDocumentRegions.some((region) => Boolean(region.exportMark));
-  const hasReviewWorkspace =
-    hasCurrentResult
-    || hasCurrentRegions
-    || writerInsertionQueue.candidates.some(
-      (candidate) =>
-        candidate.element.documentFingerprint === runWorkflow.effectiveDocumentFingerprint,
-    );
+  const canMarkArea = Boolean(sessionSnapshot.documentKey
+    && sessionSnapshot.documentKey === runWorkflow.effectiveDocumentFingerprint
+    && (sessionSnapshot.workingBytes?.byteLength || sessionSnapshot.originalBytes?.byteLength));
+  const regionFocusId = store.reviewFocus?.source === 'region'
+    && store.reviewFocus.documentFingerprint === runWorkflow.effectiveDocumentFingerprint
+    ? store.reviewFocus.targetId : undefined;
+  const [targetChoice, setTargetChoice] = React.useState<{
+    documentFingerprint: string;
+    regionFocusId?: string;
+    target: 'pages' | 'areas';
+  }>();
+  const choice = targetChoice?.documentFingerprint === runWorkflow.effectiveDocumentFingerprint
+    ? targetChoice : undefined;
+  const showAreaChoice = canMarkArea || hasCurrentRegions;
+  const readAreas = showAreaChoice && (regionFocusId && choice?.regionFocusId !== regionFocusId
+    ? true : choice?.target === 'areas');
+  const pagesPanelId = React.useId();
+  const areasPanelId = React.useId();
+
+  const hasWriterCandidates = writerInsertionQueue.candidates.some(
+    (candidate) => candidate.element.documentFingerprint === runWorkflow.effectiveDocumentFingerprint,
+  );
+  const hasReviewWorkspace = hasCurrentResult || hasCurrentRegions || hasWriterCandidates;
+  const showReviewWorkspace = hasWriterCandidates
+    || (readAreas ? hasCurrentRegions : hasCurrentResult || (!showAreaChoice && hasCurrentRegions));
 
   const runCoverage = hasCurrentResult ? store.correctedResult?.coverage : undefined;
   const activePages = runWorkflow.activeRequestPageIndexes;
   const completedCount = runCoverage?.outcomes.filter((outcome) =>
     activePages.includes(outcome.pageIndex) && (outcome.status==='completed'||outcome.status==='blank')).length ?? 0;
   const requestedTotal = activePages.length;
-  const lastTarget = runCoverage?.requestedPageIndexes.length
-    ? describeOcrPages(runCoverage.requestedPageIndexes) : null;
+  const lastRunPages = runWorkflow.batchSnapshot?.tasks.flatMap((task) => task.pageIndexes) ?? [];
+  const lastTarget = lastRunPages.length ? describeOcrPages(lastRunPages) : null;
   const activeTarget = activePages.length ? describeOcrPages(activePages) : null;
   const runStatusMessage =
     runWorkflow.state === 'running'
@@ -326,88 +354,152 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
       data-peak-live-raster-bytes={runWorkflow.telemetry?.peakSimultaneousRasterBytes ?? undefined}
     >
       {store.admissionNotice && <p role="status" className="rounded border px-2 py-2 text-xs">{store.admissionNotice}</p>}
-      <OcrRunSection
-        engineLabel={activeEngineLabel}
-        pageScopeControls={
-          <div className="space-y-2">
-            <OcrPageScopeControl
-              value={pageScope}
-              currentPageIndex={currentPageIndex}
-              selectedPageIndexes={selectedPageIndexes}
-              pageCount={pageCount}
-              disabled={runWorkflow.isRunning}
-              onChange={setPageScope}
-            />
-            {sessionSnapshot.documentKey && sessionSnapshot.documentKey===runWorkflow.effectiveDocumentFingerprint
-              && resolvedExportPdfBytes?.byteLength ? <div className="flex flex-wrap items-center gap-2">
-                <Button variant="secondary" size="sm" disabled={runWorkflow.isRunning}
-                  onClick={()=>beginOcrAreaSelection(sessionSnapshot.documentKey!)}>Mark OCR area</Button>
-                <span className="text-xs text-slate-600 dark:text-slate-300">Read a rectangle instead of a whole page.</span>
-              </div> : null}
-          </div>
-        }
-        engineControls={engineControlsNode}
-        pipelineMode={
-          <OcrPipelineModePanel
-            mode={runWorkflow.pipelineMode}
-            disabled={runWorkflow.isRunning}
-            onChange={runWorkflow.setPipelineMode}
-          />
-        }
-        executionSettings={
-          <OcrExecutionSettingsPanel
-            policy={runWorkflow.executionPolicy}
-            estimatedMemoryBytes={runWorkflow.estimatedMemoryBytes}
-            running={runWorkflow.isRunning}
-            onChange={runWorkflow.setExecutionPolicy}
-            onCancel={runWorkflow.cancelActiveOcr}
-          />
-        }
-        executionDiagnostics={
-          runWorkflow.executionDiagnostics.length > 0 ? (
-            <div className="space-y-2">
-              {runWorkflow.executionDiagnostics.map((message, index) => (
-                <div key={`${message}-${index}`} className="text-xs text-slate-500">
-                  {message}
-                </div>
-              ))}
+      {showAreaChoice && (
+        <div role="group" aria-label="What to read" className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950">
+          {(['pages', 'areas'] as const).map((target) => {
+            const active = target === (readAreas ? 'areas' : 'pages');
+            return <button
+              key={target}
+              type="button"
+              aria-pressed={active}
+              disabled={target === 'areas' && runWorkflow.isRunning}
+              aria-controls={target === 'areas' ? areasPanelId : pagesPanelId}
+              onClick={() => setTargetChoice({ documentFingerprint: runWorkflow.effectiveDocumentFingerprint, regionFocusId, target })}
+              className={active
+                ? 'rounded-md bg-blue-100 px-2 py-2 text-xs font-semibold text-blue-900 dark:bg-blue-900/60 dark:text-blue-100'
+                : 'rounded-md px-2 py-2 text-xs font-medium text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800'}
+            >
+              {target === 'areas' ? 'Read areas' : 'Read pages'}
+            </button>;
+          })}
+        </div>
+      )}
+      <div id={pagesPanelId} hidden={readAreas}>
+        <OcrRunSection
+          pageScopeControls={
+            <div className="space-y-3">
+              <OcrPageScopeControl
+                value={pageScope}
+                currentPageIndex={currentPageIndex}
+                selectedPageIndexes={selectedPageIndexes}
+                pageCount={pageCount}
+                disabled={runWorkflow.isRunning}
+                onChange={setPageScope}
+              />
+              <OcrPageProfileControl
+                profiles={profiles}
+                profileId={store.profileId}
+                disabled={runWorkflow.isRunning}
+                onProfileChange={applyOcrProcessingProfile}
+              />
+              <OcrImageCleanupControl
+                value={runWorkflow.executionPolicy.preprocessing?.mode ?? 'none'}
+                disabled={runWorkflow.isRunning}
+                onChange={mode => runWorkflow.setExecutionPolicy(createOcrExecutionPolicy({
+                  ...runWorkflow.executionPolicy,
+                  preprocessing: { mode },
+                }))}
+              />
             </div>
-          ) : null
-        }
-        batchQueue={
-          <OcrBatchQueuePanel
-            snapshot={runWorkflow.batchSnapshot}
-            onCancel={runWorkflow.cancelBatchQueue}
-            onRetryFailed={runWorkflow.retryFailedBatches}
-          />
-        }
-        runControls={runControlsNode}
-        progress={
-          runWorkflow.isRunning ? (
-            <OcrProgressPanel
-              jobs={store.jobs}
-              activeJobId={store.activeJobId}
-            />
-          ) : undefined
-        }
-        statusMessage={runStatusMessage}
-        errorMessage={runWorkflow.errorMessage}
-      />
-
-      {hasReviewWorkspace ? (
-        <OcrReviewSection
-          resultSummary={
-            <OcrReviewWorkspace
-              documentFingerprint={runWorkflow.effectiveDocumentFingerprint}
-              selectedPages={runWorkflow.selectedPages}
-              pages={pages}
-              pdfBytes={pdfBytes}
-              writerInsertionQueue={writerInsertionQueue}
-              onWriterInsertionQueueChange={setWriterInsertionQueue}
-              onInsertWriterElements={onInsertWriterElements}
+          }
+          engineControls={engineControlsNode}
+          pipelineMode={
+            <OcrPipelineModePanel
+              mode={runWorkflow.pipelineMode}
+              disabled={runWorkflow.isRunning}
+              onChange={runWorkflow.setPipelineMode}
             />
           }
+          executionSettings={
+            <OcrExecutionSettingsPanel
+              policy={runWorkflow.executionPolicy}
+              showImageCleanup={false}
+              estimatedMemoryBytes={runWorkflow.estimatedMemoryBytes}
+              running={runWorkflow.isRunning}
+              onChange={runWorkflow.setExecutionPolicy}
+              onCancel={runWorkflow.cancelActiveOcr}
+            />
+          }
+          executionDiagnostics={
+            runWorkflow.executionDiagnostics.length > 0 ? (
+              <div className="space-y-2">
+                {runWorkflow.executionDiagnostics.map((message, index) => (
+                  <div key={`${message}-${index}`} className="text-xs text-slate-500">
+                    {message}
+                  </div>
+                ))}
+              </div>
+            ) : null
+          }
+          batchQueue={runWorkflow.batchSnapshot?.totalCount ? (
+            <OcrBatchQueuePanel
+              snapshot={runWorkflow.batchSnapshot}
+              onCancel={runWorkflow.cancelBatchQueue}
+              onRetryFailed={runWorkflow.retryFailedBatches}
+            />
+          ) : null}
+          runControls={runControlsNode}
+          progress={
+            runWorkflow.isRunning ? (
+              <OcrProgressPanel
+                jobs={store.jobs}
+                activeJobId={store.activeJobId}
+              />
+            ) : undefined
+          }
+          statusMessage={runStatusMessage}
+          errorMessage={runWorkflow.errorMessage}
         />
+        {mode === 'preview' && !store.sourceFingerprintMismatch
+          && runWorkflow.effectiveDocumentFingerprint && previewPdfBytes?.byteLength
+          && Number.isSafeInteger(currentPageIndex) && currentPageIndex >= 0 && currentPageIndex < pageCount ? (
+            <PaddlePagePreviewPanel
+              documentFingerprint={runWorkflow.effectiveDocumentFingerprint}
+              pageIndex={currentPageIndex}
+              pdfBytes={previewPdfBytes}
+              disabled={readAreas || runWorkflow.isRunning}
+            />
+          ) : null}
+      </div>
+
+      <div id={areasPanelId} hidden={!readAreas}>
+        <section aria-label="Choose an OCR area" className="space-y-3 rounded border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950">
+          {canMarkArea && <>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Read one part of a mixed page. Draw on the working PDF or reuse an area from the original.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" size="sm" disabled={runWorkflow.isRunning}
+                onClick={() => beginOcrAreaSelection(runWorkflow.effectiveDocumentFingerprint)}>Mark OCR area</Button>
+              {onOpenSourceRegions && <Button variant="ghost" size="sm" disabled={runWorkflow.isRunning}
+                onClick={onOpenSourceRegions}>Open Source Regions</Button>}
+            </div>
+          </>}
+        </section>
+      </div>
+
+      {hasReviewWorkspace ? (
+        <div hidden={!showReviewWorkspace}>
+          <OcrReviewSection
+            resultSummary={
+              <OcrReviewWorkspace
+                documentFingerprint={runWorkflow.effectiveDocumentFingerprint}
+                selectedPages={runWorkflow.selectedPages}
+                pages={pages}
+                pdfBytes={pdfBytes}
+                showPageReview={!readAreas}
+                showAreaReview={readAreas || !showAreaChoice}
+                showAreaSelectionHelp={!canMarkArea}
+                processingPolicy={runWorkflow.executionPolicy}
+                paddlePreviewPdfBytes={mode === 'preview' && !store.sourceFingerprintMismatch && !runWorkflow.isRunning
+                  ? previewPdfBytes : null}
+                writerInsertionQueue={writerInsertionQueue}
+                onWriterInsertionQueueChange={setWriterInsertionQueue}
+                onInsertWriterElements={onInsertWriterElements}
+              />
+            }
+          />
+        </div>
       ) : null}
 
       {hasCurrentResult || runWorkflow.isRunning || hasMarkedExportRegions ? (

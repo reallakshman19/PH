@@ -24,7 +24,7 @@ describe('OcrPipelineModePanel', () => {
     );
 
     expect(screen.getByTestId('ocr-pipeline-mode-panel')).toBeTruthy();
-    expect(screen.getByText('OCR Pipeline Mode')).toBeTruthy();
+    expect(screen.getByText('Run location')).toBeTruthy();
     expect(screen.getByTestId('ocr-pipeline-effective-mode').textContent).toContain('Main thread');
   });
 

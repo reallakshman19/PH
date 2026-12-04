@@ -1,57 +1,60 @@
 import { raceWithAbort } from '@/core/cancellation/operationCancellation';
-import { createDefaultTesseractWorker, type TesseractWorkerLike } from '../engines/tesseractJsEngine';
+import { createDefaultTesseractWorker, resolveTesseractLanguage, type TesseractWorkerLike } from '../engines/tesseractJsEngine';
+import type { OcrPreprocessingOptions } from '../preprocessing/ocrImagePreprocessor';
 import { prepareVerifiedTableCell, readVerifiedTableCell } from './verifiedTableCellReading';
 import { locateVerifiedTable, rectifyVerifiedTableCell, type VerifiedTableCellSource } from './verifiedTableRaster';
-import { VERIFIED_TABLE_MAX_PIXELS, type VerifiedTableCell, type VerifiedTableDraft, type VerifiedTableWorkerMessage } from './verifiedTableTypes';
+import { VERIFIED_TABLE_MAX_PIXELS, type VerifiedTableCell, type VerifiedTableDraft, type VerifiedTableOptions, type VerifiedTableWorkerMessage } from './verifiedTableTypes';
 
 const BASELINE_BUDGET_MS = 34_000;
 const COMPARISON_BUDGET_MS = 18_000;
 
-interface Request {
+interface Request extends VerifiedTableOptions {
   bytes: Uint8Array;
   comparePaddle: boolean;
 }
 
-async function readTable(bitmap: ImageBitmap, comparePaddle: boolean): Promise<VerifiedTableDraft | null> {
+async function readTable(bitmap: ImageBitmap, { comparePaddle, cellPreprocessing, languageHints }: Request): Promise<VerifiedTableDraft | null> {
   const sources = locateVerifiedTable(bitmap);
   if (!sources) return null;
 
   let tesseract: TesseractWorkerLike | undefined;
   const rows: VerifiedTableCell[][] = [];
   const comparisonInputs = new Map<VerifiedTableCell, VerifiedTableCellSource>();
-  let skippedCells = false;
+  const deadline = AbortSignal.timeout(BASELINE_BUDGET_MS);
   let recognitionStatus: VerifiedTableDraft['recognitionStatus'] = 'complete';
   try {
-    tesseract = await createDefaultTesseractWorker('eng');
-    await tesseract.setParameters?.({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
+    const starter = createDefaultTesseractWorker(resolveTesseractLanguage(languageHints ? [...languageHints] : []));
+    tesseract = await raceWithAbort(starter, deadline, 'start table Tesseract', () => {
+      void starter.then(worker => worker.terminate()).catch(() => undefined);
+    });
+    await raceWithAbort(
+      tesseract.setParameters?.({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' }) ?? Promise.resolve(),
+      deadline, 'configure table Tesseract',
+    );
   } catch {
     recognitionStatus = 'unavailable';
     await tesseract?.terminate().catch(() => undefined);
     tesseract = undefined;
   }
 
-  const deadline = AbortSignal.timeout(BASELINE_BUDGET_MS);
   try {
     for (const sourceRow of sources) {
       const row: VerifiedTableCell[] = [];
       for (const source of sourceRow) {
-        if (deadline.aborted || !tesseract) {
-          skippedCells = true;
-          row.push(source.cell);
-          if (recognitionStatus === 'complete') recognitionStatus = 'partial';
-          continue;
-        }
-
-        const input = prepareVerifiedTableCell(rectifyVerifiedTableCell(bitmap, source));
         let cell = source.cell;
-        try {
-          cell = await raceWithAbort(readVerifiedTableCell(tesseract, input, cell), deadline, 'read a table cell with Tesseract');
-        } catch {
-          recognitionStatus = 'partial';
-          await tesseract.terminate().catch(() => undefined);
-          tesseract = undefined;
+        if (deadline.aborted || !tesseract) {
+          if (recognitionStatus === 'complete') recognitionStatus = 'partial';
+        } else {
+          const input = prepareVerifiedTableCell(rectifyVerifiedTableCell(bitmap, source), cellPreprocessing);
+          try {
+            cell = await raceWithAbort(readVerifiedTableCell(tesseract, input, cell), deadline, 'read a table cell with Tesseract');
+          } catch {
+            recognitionStatus = 'partial';
+            await tesseract.terminate().catch(() => undefined);
+            tesseract = undefined;
+          }
         }
-        if (comparePaddle && input.kind === 'prepared') comparisonInputs.set(cell, source);
+        if (comparePaddle) comparisonInputs.set(cell, source);
         row.push(cell);
       }
       rows.push(row);
@@ -62,12 +65,7 @@ async function readTable(bitmap: ImageBitmap, comparePaddle: boolean): Promise<V
 
   const result: VerifiedTableDraft = { width: bitmap.width, height: bitmap.height, rows, recognitionStatus };
   if (comparePaddle) {
-    const comparisonStatus = await compareTableCells(bitmap, comparisonInputs);
-    if (comparisonStatus === 'complete' && skippedCells) {
-      result.comparisonStatus = comparisonInputs.size > 0 ? 'partial' : 'unavailable';
-    } else {
-      result.comparisonStatus = comparisonStatus;
-    }
+    result.comparisonStatus = await compareTableCells(bitmap, comparisonInputs, cellPreprocessing);
   }
   return result;
 }
@@ -76,21 +74,23 @@ async function readTable(bitmap: ImageBitmap, comparePaddle: boolean): Promise<V
 async function compareTableCells(
   bitmap: ImageBitmap,
   comparisonInputs: Map<VerifiedTableCell, VerifiedTableCellSource>,
+  cellPreprocessing?: OcrPreprocessingOptions,
 ): Promise<VerifiedTableDraft['comparisonStatus']> {
   if (comparisonInputs.size === 0) return 'complete';
 
   const deadline = AbortSignal.timeout(COMPARISON_BUDGET_MS);
   let compared = 0;
+  let recognize: typeof import('../verified-table-model/paddleTableRecognizer').recognizePaddleTableCell | undefined;
   try {
-    const { recognizePaddleTableCell } = await raceWithAbort(
-      import('../verified-table-model/paddleTableRecognizer'), deadline, 'load the Paddle table model',
-    );
     for (const [cell, source] of comparisonInputs) {
       deadline.throwIfAborted();
-      const input = prepareVerifiedTableCell(rectifyVerifiedTableCell(bitmap, source));
+      const input = prepareVerifiedTableCell(rectifyVerifiedTableCell(bitmap, source), cellPreprocessing);
       if (input.kind !== 'prepared') continue;
+      recognize ??= (await raceWithAbort(
+        import('../verified-table-model/paddleTableRecognizer'), deadline, 'load the Paddle table model',
+      )).recognizePaddleTableCell;
       const read = await raceWithAbort(
-        recognizePaddleTableCell(input.original, deadline), deadline, 'compare a table cell with Paddle',
+        recognize(input.original, deadline), deadline, 'compare a table cell with Paddle',
       );
       cell.paddleText = read ?? '';
       compared++;
@@ -98,7 +98,7 @@ async function compareTableCells(
   } catch {
     return compared === 0 ? 'unavailable' : 'partial';
   }
-  return compared === comparisonInputs.size ? 'complete' : 'partial';
+  return 'complete';
 }
 
 function respond(message: VerifiedTableWorkerMessage): void {
@@ -113,7 +113,7 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       respond({ kind: 'result', draft: null });
       return;
     }
-    respond({ kind: 'result', draft: await readTable(bitmap, data.comparePaddle) });
+    respond({ kind: 'result', draft: await readTable(bitmap, data) });
   } catch {
     respond({ kind: 'error', message: 'The table OCR worker could not read this selection.' });
   } finally {

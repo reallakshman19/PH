@@ -11,6 +11,7 @@ import {
 } from '@testing-library/react';
 import {
   OcrEngineControls,
+  OcrPageProfileControl,
   OcrRunActions,
 } from '../workflow/OcrRunControls';
 
@@ -43,21 +44,21 @@ describe('OCR run workflow controls', () => {
     const onForceOcrChange = vi.fn();
 
     render(
-      <OcrEngineControls
-        engines={engineOptions}
-        profiles={profileOptions}
-        engineId="mock"
-        profileId="clean-scan"
-        forceOcr={false}
-        onEngineChange={onEngineChange}
-        onProfileChange={onProfileChange}
-        onForceOcrChange={onForceOcrChange}
-      />,
+      <>
+        <OcrPageProfileControl profiles={profileOptions} profileId="clean-scan" disabled={false} onProfileChange={onProfileChange} />
+        <OcrEngineControls
+          engines={engineOptions}
+          engineId="mock"
+          forceOcr={false}
+          onEngineChange={onEngineChange}
+          onForceOcrChange={onForceOcrChange}
+        />
+      </>,
     );
 
     const engineSelect = screen.getByTestId('ocr-engine-select');
-    const profileSelect = screen.getByDisplayValue('Clean scan');
-    const forceCheckbox = screen.getByLabelText(/Force OCR even if embedded text exists/i);
+    const profileSelect = screen.getByLabelText('Recognition profile');
+    const forceCheckbox = screen.getByLabelText(/Re-read selectable PDF text with OCR/i);
 
     expect(screen.getByTestId('ocr-engine-controls-workflow')).toBeTruthy();
     expect(engineSelect).toBeTruthy();

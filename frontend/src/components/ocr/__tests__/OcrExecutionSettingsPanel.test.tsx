@@ -25,7 +25,7 @@ describe('OcrExecutionSettingsPanel', () => {
     );
 
     expect(screen.getByTestId('ocr-execution-settings-panel')).toBeTruthy();
-    expect(screen.getByText('OCR Performance')).toBeTruthy();
+    expect(screen.getByText('Image and text processing')).toBeTruthy();
     expect(screen.getByTestId('ocr-execution-memory').textContent).toContain('10 MB');
   });
 
@@ -100,6 +100,7 @@ describe('OcrExecutionSettingsPanel', () => {
 
     expect(policy.rasterScale).toBe(3);
 
+    fireEvent.click(screen.getByText('Render limits and timeouts'));
     const timeout = screen.getByTestId('ocr-execution-timeout');
     fireEvent.change(timeout, { target: { value: '1801' } });
     expect(timeout).toHaveAttribute('aria-invalid', 'true');
@@ -176,7 +177,7 @@ describe('OcrExecutionSettingsPanel', () => {
     expect(policy.preserveInterwordSpaces).toBe(false);
   });
 
-  it('selects fast mode and 10-page batch mode from shortcut buttons', () => {
+  it('applies fast and 10-page batch policies from the same preset selector', () => {
     let policy: OcrExecutionPolicy = createOcrExecutionPolicy();
 
     render(
@@ -188,12 +189,12 @@ describe('OcrExecutionSettingsPanel', () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId('ocr-mode-batch-button'));
+    fireEvent.change(screen.getByTestId('ocr-execution-preset'), { target: { value: 'ten-page-batch' } });
     expect(policy.preset).toBe('ten-page-batch');
     expect(policy.rasterScale).toBe(3);
     expect(policy.batchChunkSize).toBe(10);
 
-    fireEvent.click(screen.getByTestId('ocr-mode-fast-button'));
+    fireEvent.change(screen.getByTestId('ocr-execution-preset'), { target: { value: 'fast' } });
     expect(policy.preset).toBe('fast');
     expect(policy.rasterScale).toBe(1.5);
   });

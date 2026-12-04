@@ -22,14 +22,15 @@ export interface OcrExecutionSettingsPanelProps {
   running?: boolean;
   onChange: (policy: OcrExecutionPolicy) => void;
   onCancel?: () => void;
+  showImageCleanup?: boolean;
 }
 
 const PRESET_LABELS: Record<OcrExecutionScalePreset, string> = {
-  fast: 'Fast Mode (1.5x Scale, Contrast Stretch)',
-  balanced: 'Balanced (2.5x Scale, Contrast Stretch)',
-  accurate: 'Accurate (300 DPI, Sauvola Adaptive)',
-  high: 'Maximum Quality (300 DPI, Sauvola Adaptive)',
-  'ten-page-batch': '10-Page Batch Mode (3x, Sauvola Adaptive)',
+  fast: 'Fast',
+  balanced: 'Balanced',
+  accurate: 'Accurate',
+  high: 'Maximum quality',
+  'ten-page-batch': '10-page batches',
 };
 
 export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps> = ({
@@ -38,6 +39,7 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
   running = false,
   onChange,
   onCancel,
+  showImageCleanup = true,
 }) => {
   const updatePolicy = (patch: Partial<OcrExecutionPolicy>) => {
     onChange(
@@ -46,10 +48,6 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
         ...patch,
       }),
     );
-  };
-
-  const selectPreset = (preset: OcrExecutionScalePreset) => {
-    onChange(createOcrExecutionPolicy({ preset }));
   };
 
   return (
@@ -62,48 +60,16 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
         <Gauge className="h-4 w-4 text-blue-600" />
         <div>
           <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-            OCR Performance
+            Image and text processing
           </h4>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Choose Fast mode for speed or 10-Page Batch mode for large documents.
-          </p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            className={`flex-1 rounded border px-2 py-1.5 text-xs font-medium transition-colors ${
-              policy.preset === 'fast'
-                ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/40 dark:text-blue-200'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
-            }`}
-            onClick={() => selectPreset('fast')}
-            disabled={running}
-            data-testid="ocr-mode-fast-button"
-          >
-            (a) Fast Mode
-          </button>
-          <button
-            type="button"
-            className={`flex-1 rounded border px-2 py-1.5 text-xs font-medium transition-colors ${
-              policy.preset === 'ten-page-batch'
-                ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/40 dark:text-blue-200'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
-            }`}
-            onClick={() => selectPreset('ten-page-batch')}
-            disabled={running}
-            data-testid="ocr-mode-batch-button"
-          >
-            (b) 10-Page Batch Mode
-          </button>
-        </div>
-
+      <div className="grid min-w-0 grid-cols-1 gap-2">
         <label className="text-xs text-slate-600 dark:text-slate-300">
-          Preset
+          Processing preset
           <select
-            className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+            className="mt-1 min-w-0 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
             value={policy.preset}
             data-testid="ocr-execution-preset"
             disabled={running}
@@ -126,31 +92,13 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
           </select>
         </label>
 
-        <label className="text-xs text-slate-600 dark:text-slate-300">
-          Image Preprocessing
-          <select
-            className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
-            value={policy.preprocessing?.mode ?? 'contrast'}
-            data-testid="ocr-execution-preprocessing"
-            disabled={running}
-            onChange={(event) => {
-              const mode = event.currentTarget.value as OcrPreprocessingMode;
-              updatePolicy({
-                preprocessing: { mode },
-              });
-            }}
-          >
-            <option value="unsharp-sauvola">Unsharp + Sauvola (Crisp Book Scans)</option>
-            <option value="sauvola">Sauvola Adaptive Binarization (CAD / Blueprints)</option>
-            <option value="contrast">Contrast Stretch & Sharpen (Standard Documents)</option>
-            <option value="none">None (Raw Raster)</option>
-          </select>
-        </label>
+        {showImageCleanup && <OcrImageCleanupControl value={policy.preprocessing?.mode ?? 'contrast'} disabled={running}
+          onChange={mode => updatePolicy({ preprocessing: { mode } })} />}
 
         <label className="text-xs text-slate-600 dark:text-slate-300">
-          Domain Lexicon Tuning
+          Text corrections
           <select
-            className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+            className="mt-1 min-w-0 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
             value={policy.domainLexicon ?? 'engineering'}
             data-testid="ocr-execution-domain-lexicon"
             disabled={running}
@@ -161,66 +109,70 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
               });
             }}
           >
-            <option value="engineering">Engineering & Industrial (Units, Symbols, CAD)</option>
-            <option value="general">General Standard</option>
-            <option value="none">None (Raw OCR Tokens)</option>
+            <option value="engineering">Engineering and units</option>
+            <option value="general">General text</option>
+            <option value="none">None (raw text)</option>
           </select>
         </label>
 
-        <div className="grid grid-cols-2 gap-2">
-          <NumberField
-            label="Raster scale"
-            value={policy.rasterScale}
-            min={0.5}
-            max={5}
-            step="any"
-            disabled={running}
-            testId="ocr-execution-scale"
-            onChange={(value) => updatePolicy({ rasterScale: value })}
-          />
+        <details className="rounded border border-slate-200 px-2 py-1.5 dark:border-slate-800">
+          <summary className="cursor-pointer text-xs font-medium text-slate-700 dark:text-slate-200">
+            Render limits and timeouts
+          </summary>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <NumberField
+              label="Render scale"
+              value={policy.rasterScale}
+              min={0.5}
+              max={5}
+              step="any"
+              disabled={running}
+              testId="ocr-execution-scale"
+              onChange={(value) => updatePolicy({ rasterScale: value })}
+            />
 
-          <NumberField
-            label="Max pixels"
-            value={policy.maxCanvasPixels}
-            min={1_000_000}
-            max={64_000_000}
-            step={1_000_000}
-            disabled={running}
-            testId="ocr-execution-max-pixels"
-            onChange={(value) => updatePolicy({ maxCanvasPixels: value })}
-          />
+            <NumberField
+              label="Pixel limit"
+              value={policy.maxCanvasPixels}
+              min={1_000_000}
+              max={64_000_000}
+              step={1_000_000}
+              disabled={running}
+              testId="ocr-execution-max-pixels"
+              onChange={(value) => updatePolicy({ maxCanvasPixels: value })}
+            />
 
-          <NumberField
-            key={`first-page-${policy.preset}`}
-            label="First page (seconds)"
-            value={policy.timeoutMs / 1000}
-            min={OCR_MIN_BATCH_TIMEOUT_MS / 1000}
-            max={OCR_MAX_BATCH_TIMEOUT_MS / 1000}
-            step={1}
-            validateWholeNumber
-            disabled={running}
-            testId="ocr-execution-timeout"
-            onChange={(value) => updatePolicy({ timeoutMs: value * 1000 })}
-          />
-          <NumberField
-            key={`additional-page-${policy.preset}`}
-            label="Each additional page (seconds)"
-            value={(policy.timeoutPerAdditionalPageMs ?? 0) / 1000}
-            min={0}
-            max={OCR_MAX_BATCH_TIMEOUT_MS / 1000}
-            step={1}
-            validateWholeNumber
-            disabled={running}
-            testId="ocr-execution-timeout-per-page"
-            onChange={(value) => updatePolicy({ timeoutPerAdditionalPageMs: value * 1000 })}
-          />
-          <p className="col-span-full text-[11px] text-slate-500 dark:text-slate-400">
-            The deadline uses the number of pages in each batch, up to {OCR_MAX_BATCH_TIMEOUT_MS / 1000} seconds.
-            Set additional time to zero for a fixed deadline.
-          </p>
-        </div>
+            <NumberField
+              key={`first-page-${policy.preset}`}
+              label="First page (s)"
+              value={policy.timeoutMs / 1000}
+              min={OCR_MIN_BATCH_TIMEOUT_MS / 1000}
+              max={OCR_MAX_BATCH_TIMEOUT_MS / 1000}
+              step={1}
+              validateWholeNumber
+              disabled={running}
+              testId="ocr-execution-timeout"
+              onChange={(value) => updatePolicy({ timeoutMs: value * 1000 })}
+            />
+            <NumberField
+              key={`additional-page-${policy.preset}`}
+              label="Extra page (s)"
+              value={(policy.timeoutPerAdditionalPageMs ?? 0) / 1000}
+              min={0}
+              max={OCR_MAX_BATCH_TIMEOUT_MS / 1000}
+              step={1}
+              validateWholeNumber
+              disabled={running}
+              testId="ocr-execution-timeout-per-page"
+              onChange={(value) => updatePolicy({ timeoutPerAdditionalPageMs: value * 1000 })}
+            />
+            <p className="col-span-full text-[11px] text-slate-500 dark:text-slate-400">
+              Each batch gets the first-page time plus time for each extra page, up to {OCR_MAX_BATCH_TIMEOUT_MS / 1000} seconds.
+            </p>
+          </div>
+        </details>
 
-        <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+        <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
           <input
             type="checkbox"
             checked={policy.multiPass ?? true}
@@ -232,10 +184,10 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
               })
             }
           />
-          Multi-pass fallback (Automatic retry for sparse text / low confidence)
+          Retry sparse or low-confidence text
         </label>
 
-        <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+        <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
           <input
             type="checkbox"
             checked={policy.preserveInterwordSpaces ?? true}
@@ -247,7 +199,7 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
               })
             }
           />
-          Preserve interword spaces
+          Keep spaces between words
         </label>
 
         <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -284,6 +236,30 @@ export const OcrExecutionSettingsPanel: React.FC<OcrExecutionSettingsPanelProps>
   );
 };
 
+export function OcrImageCleanupControl({ value, disabled, onChange }: {
+  value: OcrPreprocessingMode;
+  disabled?: boolean;
+  onChange: (mode: OcrPreprocessingMode) => void;
+}) {
+  return (
+    <label className="text-xs text-slate-600 dark:text-slate-300">
+      Image cleanup
+      <select
+        className="mt-1 min-w-0 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+        value={value}
+        data-testid="ocr-execution-preprocessing"
+        disabled={disabled}
+        onChange={event => onChange(event.currentTarget.value as OcrPreprocessingMode)}
+      >
+        <option value="unsharp-sauvola">Adaptive threshold + sharpness</option>
+        <option value="sauvola">Adaptive threshold</option>
+        <option value="contrast">Contrast stretch</option>
+        <option value="none">None</option>
+      </select>
+    </label>
+  );
+}
+
 function NumberField({
   label,
   value,
@@ -311,7 +287,7 @@ function NumberField({
     <label className="text-xs text-slate-600 dark:text-slate-300">
       {label}
       <input
-        className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+        className="mt-1 min-w-0 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
         type="number"
         min={min}
         max={max}

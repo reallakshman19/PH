@@ -40,6 +40,8 @@ export interface RasterizeOcrRegionToPageInputInput {
   maxCanvasPixels?: number;
   mimeType?: PdfRasterImageMimeType;
   quality?: number;
+  suppressAnnotations?: boolean;
+  includeOriginal?: boolean;
   canvasFactory?: PdfPageRasterizerOptions['canvasFactory'];
   preprocessing?: OcrPreprocessingOptions;
   signal?: AbortSignal;
@@ -74,17 +76,21 @@ export async function resolveOcrRegionPageInput(
   throw new Error('No PDF bytes, PDF document, or fallback page input supplied for OCR region.');
 }
 
+export function getOcrRegionRasterScale(region: OcrRegion, maxCanvasPixels: number, requestedScale = 300 / 72): number {
+  return Math.min(MAX_ADAPTIVE_REGION_SCALE, calculateAdaptiveOcrScale({
+    width: region.bbox.width,
+    height: region.bbox.height,
+    requestedScale,
+    maxCanvasPixels,
+    isRegionCrop: true,
+  }));
+}
+
 export async function rasterizeOcrRegionToPageInput(
   input: RasterizeOcrRegionToPageInputInput,
 ): Promise<ResolveOcrRegionPageInputResult> {
   const maxCanvasPixels = input.maxCanvasPixels ?? createOcrExecutionPolicy().maxCanvasPixels;
-  const scale = input.scale ?? Math.min(MAX_ADAPTIVE_REGION_SCALE, calculateAdaptiveOcrScale({
-    width: input.region.bbox.width,
-    height: input.region.bbox.height,
-    targetDpi: 300,
-    maxCanvasPixels,
-    isRegionCrop: true,
-  }));
+  const scale = input.scale ?? getOcrRegionRasterScale(input.region, maxCanvasPixels);
 
   const rasterizedPage = await rasterizePdfPageForOcr({
     pdfBytes: input.pdfBytes ?? undefined,
@@ -95,6 +101,8 @@ export async function rasterizeOcrRegionToPageInput(
     maxCanvasPixels,
     mimeType: input.mimeType ?? 'image/png',
     quality: input.quality ?? 0.92,
+    suppressAnnotations: input.suppressAnnotations,
+    includeOriginal: input.includeOriginal,
     canvasFactory: input.canvasFactory,
     preprocessing: input.preprocessing ?? { mode: 'sauvola' },
     signal: input.signal,

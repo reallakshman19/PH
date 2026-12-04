@@ -1,6 +1,7 @@
 import type { OcrEnginePageInput } from '../engines/ocrEngineContract';
 import type { OcrDocumentResult, OcrPageResult } from '../types';
 import type { OcrProfileId } from '../ocrProfiles';
+import type { OcrRecognitionSettings } from '../ocrAreaProcessing';
 
 export type OcrWorkerRequestType =
   | 'PING'
@@ -43,6 +44,7 @@ export interface OcrWorkerRecognizePagesPayload {
   engineId: string;
   profileId: OcrProfileId;
   languageHints?: string[];
+  recognition?: OcrRecognitionSettings;
   pages: OcrEnginePageInput[];
   forceOcr?: boolean;
 }

@@ -242,7 +242,7 @@ export async function recognizePagesWithProgress(input: {
   signal: AbortSignal;
   postProgress: (progress: OcrWorkerProgressPayload) => void;
 }): Promise<OcrDocumentResult> {
-  const profile = getOcrProfile(input.payload.profileId, input.payload.languageHints);
+  const profile = getOcrProfile(input.payload.profileId, input.payload.languageHints, input.payload.recognition);
   const registry = createOcrEngineRegistry([input.engine]);
   const pages: OcrPageResult[] = [];
 
@@ -271,6 +271,7 @@ export async function recognizePagesWithProgress(input: {
           engineId: input.engine.id,
           requestedProfileId: input.payload.profileId,
           languageHints: input.payload.languageHints,
+          recognition: input.payload.recognition,
           pages: [page],
           registry,
           signal: input.signal,

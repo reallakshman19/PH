@@ -43,6 +43,11 @@ test('desktop OCR opens page recognition and area review from the same sidebar',
   const panel=page.getByTestId('ocr-panel');
   await expect(panel.getByTestId('run-ocr-button')).toHaveText('Recognize all 2 pages');
   await panel.getByTestId('ocr-page-scope').locator('label',{hasText:'Current'}).click();
+  await expect(panel.getByLabel('Recognition profile')).toBeVisible();
+  await expect(panel.getByLabel('Image cleanup')).toBeVisible();
+  await expect(panel.getByTestId('ocr-run-advanced-settings')).not.toHaveAttribute('open');
+  await panel.getByRole('button',{name:'Read areas',exact:true}).click();
+  await expect(panel.getByTestId('run-ocr-button')).toBeHidden();
   const start=panel.getByRole('button',{name:'Mark OCR area',exact:true});
   await start.click();
   await expect(page.getByText('Drag on the PDF to mark an OCR area.')).toBeVisible();
@@ -57,6 +62,67 @@ test('desktop OCR opens page recognition and area review from the same sidebar',
   const output=result.getByTestId('ocr-region-result-preview');
   await expect(output).toContainText(/OCR\s+AREA\s+PUMP\s+274/,{timeout:45_000});
   await expect(output).not.toContainText('OUTSIDE THE CROP');
+  await panel.getByRole('button',{name:'Read pages',exact:true}).click();
+  await expect(panel.getByTestId('run-ocr-button')).toBeVisible();
+  await expect(panel.getByTestId('run-ocr-button')).toHaveText('Recognize page 1');
+  await expect(result).toBeHidden();
+
+  await panel.getByRole('button',{name:'Read areas',exact:true}).click();
+  await result.getByTestId('ocr-region-export-mark').selectOption('equation');
+  await result.getByLabel('Image cleanup for this area').selectOption('faint');
+  await result.getByRole('button',{name:'Read visible characters'}).click();
+  await expect(result.getByRole('img',{name:'Selected equation before OCR cleanup'})).toBeVisible();
+  await expect(result.getByTestId('ocr-area-input-receipt')).toContainText('Contrast stretch');
+  await expect(result.getByTestId('ocr-region-equation-status')).toContainText('Unresolved');
+});
+
+test('all recognition profiles apply processing defaults and allow manual cleanup',async({page})=>{
+  test.setTimeout(60_000);
+  await page.setViewportSize({width:1450,height:950});
+  await openFixture(page);
+  await page.getByRole('button',{name:'OCR',exact:true}).click();
+  const panel=page.getByTestId('ocr-panel');
+  const profile=panel.getByLabel('Recognition profile');
+  const cleanup=panel.getByTestId('ocr-execution-preprocessing');
+  const advanced=panel.getByTestId('ocr-run-advanced-settings');
+  await advanced.getByText('Advanced OCR settings',{exact:true}).click();
+  const preset=advanced.getByTestId('ocr-execution-preset');
+  const corrections=advanced.getByTestId('ocr-execution-domain-lexicon');
+  const defaultPreset=await preset.inputValue();
+  expect(['balanced','fast']).toContain(defaultPreset);
+
+  await profile.selectOption('low-quality-scan');
+  await expect(cleanup).toHaveValue('unsharp-sauvola');
+  await expect(preset).toHaveValue('accurate');
+  await expect(corrections).toHaveValue('general');
+
+  await cleanup.selectOption('none');
+  await panel.getByRole('button',{name:'Read areas',exact:true}).click();
+  await panel.getByRole('button',{name:'Read pages',exact:true}).click();
+  await expect(profile).toHaveValue('low-quality-scan');
+  await expect(cleanup).toHaveValue('none');
+  await expect(preset).toHaveValue('accurate');
+  await expect(corrections).toHaveValue('general');
+
+  await profile.selectOption('engineering-drawing');
+  await expect(cleanup).toHaveValue('sauvola');
+  await expect(preset).toHaveValue('high');
+  await expect(corrections).toHaveValue('engineering');
+
+  for (const [id, expectedPreset, expectedCorrections] of [
+    ['table-heavy','accurate','general'],
+    ['region-only',defaultPreset,'engineering'],
+    ['force-ocr',defaultPreset,'general'],
+    ['clean-scan',defaultPreset,'general'],
+  ]) {
+    await profile.selectOption(id);
+    await expect(cleanup).toHaveValue('contrast');
+    await expect(preset).toHaveValue(expectedPreset);
+    await expect(corrections).toHaveValue(expectedCorrections);
+    if (id === 'region-only') {
+      await expect(panel.getByText(/Keeps basic text grouping and skips table detection/)).toBeVisible();
+    }
+  }
 });
 
 test.describe('phone-width OCR',()=>{
@@ -69,6 +135,7 @@ test.describe('phone-width OCR',()=>{
     await expect(ocr).toHaveAttribute('aria-selected','true');
     const panel=page.getByTestId('ocr-panel');
     await expect(panel.getByTestId('run-ocr-button')).toBeVisible();
+    await panel.getByRole('button',{name:'Read areas',exact:true}).tap();
     await panel.getByRole('button',{name:'Mark OCR area',exact:true}).tap();
     await expect(ocr).toHaveAttribute('aria-selected','false');
     await expect(page.getByText('Drag on the PDF to mark an OCR area.')).toBeVisible();

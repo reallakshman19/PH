@@ -3,6 +3,7 @@ import type { OcrJobRunnerPageInput } from '@/core/ocr/ocrJobRunner';
 import { useShallow } from 'zustand/react/shallow';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import type { OcrTableBlock } from '@/core/ocr/types';
+import type { OcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import {
   createOcrWriterInsertionCandidate,
@@ -36,6 +37,11 @@ export interface OcrReviewWorkspaceProps {
   selectedPages: number[];
   pages?: OcrJobRunnerPageInput[];
   pdfBytes?: Uint8Array | null;
+  showPageReview?: boolean;
+  showAreaReview?: boolean;
+  showAreaSelectionHelp?: boolean;
+  processingPolicy?: OcrExecutionPolicy;
+  paddlePreviewPdfBytes?: Uint8Array | null;
   writerInsertionQueue: OcrWriterInsertionQueueState;
   onWriterInsertionQueueChange: React.Dispatch<React.SetStateAction<OcrWriterInsertionQueueState>>;
   onInsertWriterElements?: (
@@ -47,6 +53,11 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
   documentFingerprint,
   pages,
   pdfBytes = null,
+  showPageReview = true,
+  showAreaReview = true,
+  showAreaSelectionHelp = true,
+  processingPolicy,
+  paddlePreviewPdfBytes,
   writerInsertionQueue,
   onWriterInsertionQueueChange,
   onInsertWriterElements,
@@ -109,7 +120,9 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
     );
   }, [currentResult]);
 
-  const activeTableBlock = lastRegionTableBlock ?? documentTableBlocks[0] ?? null;
+  const activeTableBlock = (showAreaReview ? lastRegionTableBlock : null)
+    ?? (showPageReview ? documentTableBlocks[0] : null)
+    ?? null;
 
   const currentWriterInsertionQueue = React.useMemo<OcrWriterInsertionQueueState>(() => ({
     candidates: writerInsertionQueue.candidates.filter(
@@ -193,6 +206,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
     >
       {currentResult ? (
         <div
+          hidden={!showPageReview}
           className="space-y-2"
           data-testid="ocr-review-workspace-summary"
         >
@@ -230,6 +244,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
 
       {currentLowConfidenceWords.length > 0 || selectedLowConfidenceWord ? (
         <div
+          hidden={!showPageReview}
           className="space-y-2"
           data-testid="ocr-review-workspace-corrections"
         >
@@ -260,6 +275,10 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
           documentFingerprint={documentFingerprint}
           regions={currentRegions}
           selectedRegionId={selectedRegionId}
+          visible={showAreaReview}
+          showSelectionHelp={showAreaSelectionHelp}
+          processingPolicy={processingPolicy}
+          paddlePreviewPdfBytes={paddlePreviewPdfBytes}
           onSelectRegionId={setSelectedRegionId}
           pages={pages}
           pdfBytes={pdfBytes}
@@ -272,13 +291,13 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
         <OcrTableReviewWorkspace
           documentFingerprint={documentFingerprint}
           tableBlock={activeTableBlock}
-          selectedRegion={selectedRegion}
+          selectedRegion={showAreaReview ? selectedRegion : null}
           onAcceptTableElement={(element) => queueWriterElement(element, 'ocrTableReview')}
         />
       ) : null}
 
       {currentResult ? (
-        <OcrFormFieldsPanel ocrResult={currentResult} />
+        <div hidden={!showPageReview}><OcrFormFieldsPanel ocrResult={currentResult} /></div>
       ) : null}
 
       {currentWriterInsertionQueue.candidates.length > 0 ? (
