@@ -7,7 +7,7 @@ import {projectRectWithAffineTransform} from '@/core/ocr/ocrViewportGeometry';
 import {acquireRegion} from '@/core/engineering-v3/acquisition';
 import {profileForRegion,type RegionProfile} from '@/core/engineering-v3/contracts';
 import {reconstructInWorker} from '@/core/engineering-v3/workerClient';
-import {createEditSession,dispatchEngineering,editedModel,undoEngineering,redoEngineering,type EditSession,type EngineeringCommand} from '@/core/engineering-v3/editing';
+import {createEditSession,dispatchEngineering,editedModel,undoEngineering,redoEngineering,type EngineeringCommand} from '@/core/engineering-v3/editing';
 import {deriveQuantities,quantitiesCsv,QuantityIndex} from '@/core/engineering-v3/quantities';
 import type {RouteAttributes} from '@/core/engineering-v3/topology';
 import type {ComponentKind} from '@/core/engineering-v3/components';
@@ -150,6 +150,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       <label>Representation <select className={field} value={profile.representation} onChange={e=>setProfile({...profile,representation:e.target.value as RegionProfile['representation']})}>{[['centerline','Centerline'],['pipe-od','Pipe OD'],['thick-line','Thick line'],['mixed','Mixed']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
       <label>Scale <select className={field} value={profile.scale} onChange={e=>setProfile({...profile,scale:e.target.value as RegionProfile['scale']})}>{['nts','scaled','dimension-driven','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>
       <label>Source <select className={field} value={profile.source} onChange={e=>setProfile({...profile,source:e.target.value as RegionProfile['source']})}>{['auto','native','raster','hybrid'].map(v=><option key={v}>{v}</option>)}</select></label>
+      <label><input type="checkbox" checked={profile.drafting!=='include'} onChange={e=>setProfile({...profile,drafting:e.target.checked?'separate':'include'})}/> Separate drafting lines</label>
       <label><input type="checkbox" checked={readOcr} onChange={e=>setReadOcr(e.target.checked)}/> Read region text with existing OCR</label>
       <button className={btn+' font-semibold'} onClick={()=>void run()} disabled={busy}>{session?'Reconstruct again':'Reconstruct'}</button>
       {busy&&<button className={btn} onClick={()=>job.current?.abort()}>Cancel</button>}

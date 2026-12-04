@@ -16,6 +16,7 @@ export interface RegionProfile {
   maxPairWidthPt:number;
   thickStrokePt:number;
   layers?:readonly string[];
+  drafting?:'separate'|'include';
 }
 export function profileForRegion(region:SourceRegion):RegionProfile{
   return {view:region.view==='isometric'?'isometric':region.view==='elevation'?'elevation':'plan',
@@ -54,6 +55,7 @@ export interface RegionResult {
   acquired:AcquiredRegion; profile:RegionProfile;
   routes:readonly Route[];
   remainingPathIds:readonly string[];
+  draftingPathIds?:readonly string[];
   notes:readonly string[];
 }
 export type Box=SceneRect;

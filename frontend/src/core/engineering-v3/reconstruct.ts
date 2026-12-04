@@ -1,3 +1,4 @@
+import {separateDrafting} from './drafting';
 import {medialRoutes} from './medial';
 import {extractPieces} from './geometry';
 import {centerlines,pairBoundaries,rasterRoutes,reconcile} from './representation';
@@ -5,7 +6,7 @@ import type {AcquiredRegion,RegionProfile,RegionResult,Route,CurvePiece} from '.
 
 /** The acquisition snapshot is reusable when the representation or view profile changes. */
 export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile):RegionResult{
-  const pieces=extractPieces(acquired,profile),rect=acquired.input.region.rect;
+  const allPieces=extractPieces(acquired,profile),drafting=separateDrafting(acquired,allPieces,profile),pieces=allPieces.filter(p=>!drafting.has(p.id)),rect=acquired.input.region.rect;
   let routes:Route[]=[];
   if(profile.representation==='pipe-od')routes=pairBoundaries(pieces,profile,rect);
   else if(profile.representation==='centerline')routes=centerlines(pieces,profile);
@@ -31,11 +32,11 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
     routes=reconcile(routes,pairBoundaries(rasterPieces,profile,rect),profile.tolerancePt);
   }else routes=reconcile(routes,raster,profile.tolerancePt);
   const used=new Set(routes.flatMap(r=>r.sourceIds));
-  const remainingPathIds=[...new Set(pieces.filter(p=>!used.has(p.id)).map(p=>p.pathId))];
-  const representedPaths=new Set(pieces.map(p=>p.pathId));
+  const remainingPathIds=[...new Set(allPieces.filter(p=>!used.has(p.id)).map(p=>p.pathId))];
+  const representedPaths=new Set(allPieces.map(p=>p.pathId));
   for(const path of acquired.paths)if(!representedPaths.has(path.id))remainingPathIds.push(path.id);
   const notes=[...acquired.notes];
   if(pieces.some(p=>p.clipped))notes.push('Source-clipped paths retained in the source scene.');
   if(profile.representation==='pipe-od'&&raster.some(r=>r.sourceIds.some(id=>!used.has(id))))notes.push('Unpaired raster boundaries remain in the acquisition snapshot.');
-  return {acquired,profile,routes,remainingPathIds,notes};
+  return {acquired,profile,routes,remainingPathIds,draftingPathIds:[...new Set(allPieces.filter(p=>drafting.has(p.id)).map(p=>p.pathId))],notes};
 }

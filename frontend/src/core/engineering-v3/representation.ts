@@ -51,6 +51,23 @@ function cubicPair(a:CurvePiece,b:CurvePiece,p:RegionProfile):Pair|undefined{
   if(curveLength(curve)<width)return;
   return {a,b,curve,width,score:1.5};
 }
+/** Pair corresponding concentric circular/elliptical arcs, preserving analytic geometry.
+ * Match direction and parametric endpoints rather than sampled straight segments. */
+function ellipsePair(a:CurvePiece,b:CurvePiece,p:RegionProfile):Pair|undefined{
+  if(a.curve.kind!=='ellipse'||b.curve.kind!=='ellipse')return;
+  const A=a.curve,e=A.ellipse;
+  const B0=b.curve;
+  const B=dist(pointAt(A,0),pointAt(B0,0))+dist(pointAt(A,1),pointAt(B0,1))<=dist(pointAt(A,0),pointAt(B0,1))+dist(pointAt(A,1),pointAt(B0,0))?B0:reverse(B0);
+  if(B.kind!=='ellipse')return;
+  const f=B.ellipse,angleDiff=(x:number,y:number)=>Math.abs(Math.atan2(Math.sin(x-y),Math.cos(x-y)));
+  if(dist(e.center,f.center)>p.tolerancePt||Math.abs(e.sweep-f.sweep)>.04||angleDiff(e.rotation,f.rotation)>.04||angleDiff(e.start,f.start)>.04)return;
+  const dx=f.rx-e.rx,dy=f.ry-e.ry;
+  if(dx*dy<=0||!widthAllowed(Math.abs(dx),p)||!widthAllowed(Math.abs(dy),p))return;
+  const width=(Math.abs(dx)+Math.abs(dy))/2;
+  const curve:PathSegment={kind:'ellipse',ellipse:{...e,center:lerp(e.center,f.center,.5),rx:(e.rx+f.rx)/2,ry:(e.ry+f.ry)/2}};
+  if(curveLength(curve)<width*1.5)return;
+  return {a,b,curve,width,score:1.8};
+}
 /** Sweep local envelopes, then deterministic best-first pairing. Competing sources remain in the scene. */
 export function pairBoundaries(pieces:readonly CurvePiece[],p:RegionProfile,box:Box,fillOnly=false):Route[]{
   const eligible=pieces.filter(x=>!x.clipped&&!x.dashed&&(fillOnly?filled(x):stroked(x)));
@@ -65,7 +82,7 @@ export function pairBoundaries(pieces:readonly CurvePiece[],p:RegionProfile,box:
       if(b.b.y>a.b.y+a.b.height+gap||a.b.y>b.b.y+b.b.height+gap||a.x.layer!==b.x.layer)continue;
       if(fillOnly&&a.x.pathId!==b.x.pathId)continue;
       if(a.x.curve.kind!==b.x.curve.kind)continue;
-      const hit=linePair(a.x,b.x,p,box)??cubicPair(a.x,b.x,p);
+      const hit=linePair(a.x,b.x,p,box)??cubicPair(a.x,b.x,p)??ellipsePair(a.x,b.x,p);
       if(hit)pairs.push(hit);
     }
   }

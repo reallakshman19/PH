@@ -48,6 +48,22 @@ describe('V3 isolated representation reconstruction',()=>{
     expect(r.routes).toHaveLength(1);
     expect(r.routes[0].graphicalWidthPt).toBe(10);
   });
+  it('keeps explicitly layered dimensions out of OD pairing but retains their source geometry',()=>{
+    const a=scene([line('a',pt(10,20),pt(90,20)),line('b',pt(10,30),pt(90,30)),{...line('d',pt(10,22),pt(90,22)),layerName:'P-DIM'}]);
+    const profile={...profileForRegion(a.input.region),representation:'pipe-od' as const};
+    const r=reconstructRegion(a,profile);
+    expect(r.routes).toHaveLength(1);expect(r.routes[0].graphicalWidthPt).toBe(10);
+    expect(r.draftingPathIds).toEqual(['d']);expect(r.remainingPathIds).toContain('d');
+    expect(reconstructRegion(a,{...profile,drafting:'include'}).draftingPathIds).toEqual([]);
+  });
+  it('pairs concentric analytic elbow outlines without flattening',()=>{
+    const arc=(id:string,r:number):CadHarvestedPath=>({id,strokeWidth:.5,paintingOp:'stroke',subpaths:[],analytic:{center:pt(50,50),rx:r,ry:r,rotation:0,start:0,sweep:Math.PI/2}});
+    const a=scene([arc('a',20),arc('b',30)]);
+    const result=reconstructRegion(a,{...profileForRegion(a.input.region),representation:'pipe-od'});
+    expect(result.routes).toHaveLength(1);
+    expect(result.routes[0].curve).toMatchObject({kind:'ellipse',ellipse:{rx:25,ry:25}});
+    expect(result.routes[0].graphicalWidthPt).toBe(10);
+  });
   it('retains cubic curve type when clipping',()=>{
     const pieces=clipCurve({kind:'cubic',cubic:{p0:pt(-10,50),p1:pt(20,20),p2:pt(80,20),p3:pt(110,50)}},{x:0,y:0,width:100,height:100});
     expect(pieces).toHaveLength(1);

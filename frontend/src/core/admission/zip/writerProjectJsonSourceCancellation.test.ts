@@ -348,6 +348,7 @@ function reducedPolicy(
       'writer-assets.json': 1_024,
       'writer-document-meta.json': 1_024,
       'engineering.json': 1_024,
+      'engineering-v3.json': 1_024,
       'ocr/manifest.json': 1_024,
       'ocr/result.json': 1_024,
       'ocr/corrections.json': 1_024,
