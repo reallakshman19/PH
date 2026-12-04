@@ -129,3 +129,32 @@ export function copyNativeGeometry(shape:SourceScenePath):NativePathData {
   const {id:_id,bounds:_bounds,clips:_clips,...data}=shape;
   return parseNativePathData(data);
 }
+
+export interface NativeControlPoint {
+  subpath:number;
+  operation:number;
+  slot:'point'|'p1'|'p2'|'p3';
+  point:Point2D;
+}
+
+/** Handles use actual stored native coordinates, not sampled chords. */
+export function nativeControlPoints(data:NativePathData):NativeControlPoint[] {
+  const result:NativeControlPoint[]=[];
+  data.subpaths.forEach((sub,subpath)=>sub.operations.forEach((op,operation)=>{
+    if(op.type==='move'||op.type==='line')result.push({subpath,operation,slot:'point',point:op.point});
+    else if(op.type==='curve')for(const slot of ['p1','p2','p3'] as const)
+      result.push({subpath,operation,slot,point:op[slot]});
+  }));
+  return result;
+}
+
+export function modifyNativeControlPoint(data:NativePathData,handle:NativeControlPoint,next:Point2D):NativePathData {
+  const p=point(next);
+  const sub=data.subpaths[handle.subpath],op=sub?.operations[handle.operation];
+  if(!op||!((op.type==='move'||op.type==='line')&&handle.slot==='point'||
+    op.type==='curve'&&handle.slot!=='point'))throw Error('The selected CAD point no longer exists.');
+  const replacement={...op,[handle.slot]:p} as Operation;
+  const subpaths=data.subpaths.map((s,index)=>index===handle.subpath
+    ? subpath(s.operations.map((item,i)=>i===handle.operation?replacement:item)) : s);
+  return {...data,subpaths};
+}
