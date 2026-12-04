@@ -118,20 +118,21 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const pickMiter = useMemo(() => scene.paths.reduce((max, shape) =>
     Math.max(max, (shape.lineJoin ?? 'miter') === 'miter' ? shape.miterLimit ?? 10 : 1), 1), [scene.paths]);
   const selectedPath = editing && selected ? shown.find(path=>path.id===selected) : undefined;
-  const selectedBounds = selectedPath && !editor.current?.hidden
-    ? selectionBounds(selectedPath.bounds,region,{x:editor.current?.x??0,y:editor.current?.y??0},selectedPath.strokeWidth)
+  const selectedEntity = selectedPath ? nativeScene.get(selectedPath.id,latestById) : undefined;
+  const selectedBounds = selectedEntity
+    ? selectionBounds(selectedEntity.bounds,region,{x:0,y:0},selectedEntity.renderShape.strokeWidth)
     : null;
-  const frame = useRef(new Map<string, { shape: SourceScenePath; path: Path2D }>());
+  const frame = useRef(new Map<string, { shape: SourceScenePath; renderShape: SourceScenePath; path: Path2D }>());
   function hitPath(x:number,y:number){
     const ctx=canvas.current?.getContext('2d');
     if(!ctx||!insidePlan({x,y},region))return null;
     ctx.save();ctx.resetTransform();ctx.setLineDash([]);
-    let hit: { shape: SourceScenePath; path: Path2D } | null = null;
+    let hit: { shape: SourceScenePath; renderShape: SourceScenePath; path: Path2D } | null = null;
     const candidates = nativeScene.query(expandBounds({x,y,width:0,height:0}, 2*Math.max(Math.SQRT2,pickMiter)/scale), latestById, layer);
     for(let i=candidates.length-1;i>=0;i--){
       const item=frame.current.get(candidates[i].shape.id);
       if (!item) continue;
-      const {shape,path}=item;
+      const {renderShape:shape,path}=item;
       if (shape.clips?.some(clip => !ctx.isPointInPath(clipPath(clip), x, y, clip.rule))) continue;
       applyStrokeState(ctx, shape);
       ctx.lineWidth=Math.max(shape.strokeWidth,4/scale);
@@ -150,7 +151,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const drag=useCadPathDrag(moveArmed,scale,visible.x,visible.y,{axis:moveAxis,snapStep:snapMove?nudgeStep:null},event=>{
     const p=pointerPoint(event),source=editor.captureMove(),hit=hitPath(p.page.x,p.page.y);
     return p.inViewport&&source&&hit?.shape.id===source.id
-      ? {source,path:hit.path,strokeWidth:hit.shape.strokeWidth,pageStart:p.page}:null;
+      ? {source,path:hit.path,strokeWidth:hit.renderShape.strokeWidth,pageStart:p.page}:null;
   },(event,projected)=>{
     const p=pointerPoint(event);
     return p.inViewport&&insidePlan(p.page,region)&&insidePlan(projected,region)&&insidePlan(projected,visible);
@@ -201,10 +202,10 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     }
     if (display === 'paths' || display === 'overlay') for (const entity of nativeScene.query(
       expandBounds(visible, 2/scale), latestById, layer)) {
-      const { shape, dx, dy, bounds: box } = entity;
+      const { shape:sourceShape, renderShape:shape, dx, dy, bounds: box } = entity;
       if (!sceneIntersects(expandBounds(region, 2/scale), box)) continue;
       const path = cachedPath(pathCache, shape, dx, dy);
-      frame.current.set(shape.id, { shape, path });
+      frame.current.set(shape.id, { shape:sourceShape, renderShape:shape, path });
       ctx.save();
       for (const clip of shape.clips ?? []) ctx.clip(clipPath(clip), clip.rule);
       const op = shape.paintingOp;
