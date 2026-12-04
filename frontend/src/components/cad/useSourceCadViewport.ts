@@ -20,7 +20,7 @@ export function useSourceCadViewport(preview:SourceScenePreview) {
   const [zoom,setZoom]=useState(initial?.zoom??1);
   const [mode,setMode]=useState<Mode>(initial?.mode??'region');
   const [hand,setHand]=useState(false);
-  const [display,setDisplay]=useState<SourceDisplay>(displayCache.get(preview)?.display??'source');
+  const [display,setDisplay]=useState<SourceDisplay>(displayCache.get(preview)?.display??(preview.standalone?'paths':'source'));
   const [layer,setLayer]=useState(displayCache.get(preview)?.layer??preview.layer??'');
   const [bounds,setBounds]=useState({width:0,height:0});
   const [offset,setOffset]=useState<Point>(start);
