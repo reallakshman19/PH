@@ -1,3 +1,4 @@
+import { useSessionStore } from '../session/store';
 import type { WriterCommand } from '../writer-v2/writerCommands';
 import type { WriterElementV2 } from '../writer-v2/types';
 import type { WriterV2StoreState } from '../writer-v2/writerV2Store';
@@ -224,4 +225,17 @@ function inferDocumentFingerprintFromQueue(
   return queue.candidates.find(
     (candidate) => candidate.element.documentFingerprint,
   )?.element.documentFingerprint ?? null;
+}
+
+/** Shared direct insertion for completed table previews. This is the ordinary
+ * durable Writer transaction, not another OCR pipeline or a review gate. */
+export async function insertOcrTableIntoCurrentWriter(element:WriterElementV2,isCurrent:()=>boolean) {
+  return useWriterV2Store.getState().dispatchWriterCommandDurableLatest(state=>{
+    if(!isCurrent()||state.currentDocumentFingerprint!==element.documentFingerprint)return null;
+    const session=useSessionStore.getState();
+    const pageId=session.pageGraph?.pages[element.pageIndex]?.pageId;
+    if(session.documentKey!==element.documentFingerprint||!pageId||(element.pageId&&element.pageId!==pageId))return null;
+    return {type:'ADD_WRITER_ELEMENT',element:{...element,pageId,id:element.id+'-'+globalThis.crypto.randomUUID(),
+      style:{...element.style,zIndex:state.elements.reduce((n,e)=>Math.max(n,e.style.zIndex),0)+1}}};
+  });
 }

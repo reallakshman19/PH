@@ -1,3 +1,4 @@
+import { recoverOcrTableForInsertion } from './ocrTableFallback';
 import { importOcrTable } from './ocrTableImport';
 import { assertOcrOutput } from './ocrOutputPolicy';
 import type {
@@ -157,19 +158,16 @@ function ocrRegionResultToTableBox(
   options: OcrRegionToWriterOptions,
 ): OcrRegionToWriterResult {
   const tableBlock = findBestTableBlock(regionResult.blocks);
-
-  if (!tableBlock) {
-    return {
-      element: null,
-      diagnostics: [
-        {
-          level: 'warning',
-          code: 'NO_OCR_TABLE',
-          message: 'OCR region did not contain a table block.',
-        },
-      ],
-    };
-  }
+  const fallback = !tableBlock?.rows?.some(row=>row.cells.length) ? recoverOcrTableForInsertion({
+    id:regionResult.region.id,pageIndex:regionResult.region.pageIndex,rect:regionResult.region.bbox,
+    words:regionResult.pageResult.words??[],viewportTransform:regionResult.pageResult.viewportTransform,
+    text:tableBlock?.text??regionResult.text,
+  }) : undefined;
+  const source= fallback?.block ?? tableBlock!;
+  const imported=importOcrTable(source,{
+    useFirstRowAsHeader:!fallback&&(options.useFirstRowAsHeader??true),
+    viewportTransform:fallback?undefined:regionResult.pageResult.viewportTransform,
+  });
 
   const now = options.now ?? new Date().toISOString();
 
@@ -180,8 +178,8 @@ function ocrRegionResultToTableBox(
     pageIndex: regionResult.region.pageIndex,
     type: 'tableBox',
     rect: regionResult.region.bbox,
-    plainText: tableBlock.text,
-    tableData: importOcrTable(tableBlock,{useFirstRowAsHeader:options.useFirstRowAsHeader??true,viewportTransform:regionResult.pageResult.viewportTransform}).data,
+    plainText: source.text,
+    tableData: imported.data,
     style: createDefaultWriterStyle('tableBox'),
     createdAt: now,
     updatedAt: now,
@@ -197,6 +195,7 @@ function ocrRegionResultToTableBox(
         code: 'OCR_REGION_CONVERTED',
         message: 'OCR region converted to tableBox.',
       },
+      ...[...(fallback?.warnings??[]),...imported.warnings].map(message=>({level:'warning' as const,code:'NO_OCR_TABLE' as const,message})),
     ],
   };
 }

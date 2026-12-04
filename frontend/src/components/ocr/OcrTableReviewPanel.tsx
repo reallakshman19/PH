@@ -74,7 +74,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
               OCR Table Review
             </h4>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Review and correct OCR table cells before creating a Writer table.
+              Correct cells if needed, or insert the current table as editable Writer content.
             </p>
           </div>
         </div>
@@ -141,11 +141,13 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
             {model.rows.map((row) => (
               <tr key={row.id}>
                 {row.cells.map((cell) => {
+                  if(cell.mergedInto)return null;
                   const lowConfidence = cell.confidence < 0.7;
 
                   return (
                     <td
                       key={cell.id}
+                      rowSpan={cell.rowSpan??1} colSpan={cell.colSpan??1}
                       className={[
                         'border-b border-r p-1 align-top dark:border-slate-800',
                         lowConfidence
@@ -204,7 +206,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
           data-testid="ocr-table-accept"
         >
           <Check className="mr-1 h-3.5 w-3.5" />
-          Accept table
+          Insert Table
         </Button>
       </div>
     </div>

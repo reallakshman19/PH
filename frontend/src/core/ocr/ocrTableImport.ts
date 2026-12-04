@@ -1,3 +1,4 @@
+import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import type { PdfRect, WriterTableData, WriterTableCellStyle } from '../writer-v2/types';
 import type { OcrTableBlock, OcrTableCell, OcrAffineTransform } from './types';
 import { fromIndexedTable, type IndexedCell } from '../../../packages/table-pro/src/reconstruction.js';
@@ -12,16 +13,6 @@ const MAX_CELLS=100000;
 const span=(value:number|undefined,limit:number)=>Math.max(1,Math.min(limit,Number.isSafeInteger(value)?value!:1));
 const key=(r:number,c:number)=>r+':'+c;
 const finiteRect=(r:PdfRect|undefined):r is PdfRect=>!!r&&[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0;
-
-function displayRect(rect:PdfRect, matrix?:OcrAffineTransform):PdfRect {
-  if(!matrix)return rect;
-  const [a,b,c,d,e,f]=matrix;
-  const points=[0,rect.width].flatMap(dx=>[0,rect.height].map(dy=>({
-    x:a*(rect.x+dx)+c*(rect.y+dy)+e,y:b*(rect.x+dx)+d*(rect.y+dy)+f,
-  })));
-  const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
-  return {x:Math.min(...xs),y:Math.min(...ys),width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys)};
-}
 
 const defaultCellStyle: WriterTableCellStyle={
   fontFamily:'Aptos',fontSize:10,textColor:'#111827',padding:6,alignment:'left',verticalAlign:'top',
@@ -38,7 +29,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
 }={}):OcrTableImportResult{
   const rows=block.rows??[],nr=Math.max(1,rows.length),warnings:string[]=[];
   const physical=rows.flatMap((row,r)=>(row.cells??[]).map(cell=>({r,cell,
-    box:finiteRect(cell.bbox)?displayRect(cell.bbox,options.viewportTransform):undefined})));
+    box:finiteRect(cell.bbox)?(options.viewportTransform?projectRectWithAffineTransform(cell.bbox,options.viewportTransform):cell.bbox):undefined})));
   const boxes=physical.map(p=>p.box);
   let edges:number[]=[];
   if(physical.length&&boxes.every(finiteRect)){

@@ -1,5 +1,5 @@
 import { verifiedTableToWriter } from '@/core/ocr/verified-table/verifiedTableToWriter';
-import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { insertOcrTableIntoCurrentWriter } from '@/core/ocr/ocrWriterBridge';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/Button';
@@ -153,15 +153,8 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
     if(!review || inserting || !isCurrent())return;
     setInserting(true);
     try {
-      const {element,warnings}=verifiedTableToWriter(region,review.draft,reviewedValue);
-      const result=await useWriterV2Store.getState().dispatchWriterCommandDurableLatest(state=>{
-        if(!isCurrent()||state.currentDocumentFingerprint!==region.documentFingerprint)return null;
-        const pageId=useSessionStore.getState().pageGraph?.pages[region.pageIndex]?.pageId;
-        if(!pageId)return null;
-        // Repeated insertion is a separate editable object; never overwrite a
-        // previously inserted table or any subsequent manual cell edits.
-        return {type:'ADD_WRITER_ELEMENT',element:{...element,pageId,id:element.id+'-'+globalThis.crypto.randomUUID(),style:{...element.style,zIndex:state.elements.reduce((n,e)=>Math.max(n,e.style.zIndex),0)+1}}};
-      });
+      const {element,warnings}=verifiedTableToWriter(region,review.draft,reviewedValue,review.nativeSource?.pixelToPdfTransform);
+      const result=await insertOcrTableIntoCurrentWriter(element,isCurrent);
       if(isCurrent())setNotice({message:result.changed?'Table inserted into Writer. '+warnings.join(' '):result.reason,error:!result.changed});
     }catch(error){if(isCurrent())setNotice({message:error instanceof Error?error.message:String(error),error:true});}
     finally{setInserting(false);}

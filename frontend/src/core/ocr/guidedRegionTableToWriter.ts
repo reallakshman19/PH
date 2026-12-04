@@ -1,0 +1,26 @@
+import type { GuidedRegionOcrResult } from './guidedRegionOcr';
+import type { OcrRegion } from './ocrRegionModel';
+import { verifiedTableToWriter } from './verified-table/verifiedTableToWriter';
+import { recoverOcrTableForInsertion } from './ocrTableFallback';
+import { importOcrTable } from './ocrTableImport';
+import { createReviewedOcrTableWriterElement } from './ocrWriterInsertion';
+
+/** Adapt the completed OCR preview. No OCR, PDF decoding, model loading or
+ * raster processing happens during insertion. Native readings fill unread
+ * cells; differing nonempty readings remain candidates, not inferred truth. */
+export function guidedRegionTableToWriter(region:OcrRegion,result:Extract<GuidedRegionOcrResult,{kind:'table'}>){
+  if(result.table){
+    const conflicts=result.table.rows.flat().filter(cell=>{
+      const native=result.nativeByCell.get(cell.id);
+      return native?.trim()&&cell.text.trim()&&native.trim()!==cell.text.trim();
+    }).length;
+    const converted=verifiedTableToWriter(region,result.table,cell=>cell.text.trim()?cell.text:result.nativeByCell.get(cell.id)??cell.text,result.pixelToPdf);
+    if(conflicts)converted.warnings.push(`${conflicts} native/OCR differences; existing OCR candidates retained. Compare with the source if needed.`);
+    return converted;
+  }
+  const fallback=recoverOcrTableForInsertion({id:region.id,pageIndex:region.pageIndex,rect:region.bbox,
+    words:result.fallbackWords??result.nativeWords,text:result.fallbackText,viewportTransform:result.viewportTransform});
+  const imported=importOcrTable(fallback.block);
+  return {element:createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region,tableData:imported.data}),
+    warnings:[...fallback.warnings,...imported.warnings]};
+}

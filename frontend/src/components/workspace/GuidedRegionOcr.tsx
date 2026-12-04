@@ -33,6 +33,8 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
   const [busy,setBusy]=useState(!initialResult);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
+  const inserting=useRef(false);
+  const [isInserting,setIsInserting]=useState(false);
   const [latex,setLatex]=useState(initialLatex??'');
   const profile=region.ocrProfile??'clean-text';
   const {mode:appMode}=useCapabilities();
@@ -77,6 +79,23 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
     };
   },[initialResult,run]);
 
+  const insertTable=async()=>{
+    if(result?.kind!=='table'||inserting.current||!sourceCurrent())return;
+    inserting.current=true;setIsInserting(true);setNotice('');
+    try{
+      const [{guidedRegionIntent},{guidedRegionTableToWriter},{insertOcrTableIntoCurrentWriter}]=await Promise.all([
+        import('@/core/ocr/guidedRegionOcr'),import('@/core/ocr/guidedRegionTableToWriter'),import('@/core/ocr/ocrWriterBridge'),
+      ]);
+      const fingerprint=owner.session.documentKey;
+      if(!fingerprint||!sourceCurrent())throw new Error('The source PDF changed.');
+      const intent=guidedRegionIntent(region,guidedCropBounds(page.getViewport({scale:1}),region.rect),fingerprint);
+      const {element,warnings}=guidedRegionTableToWriter(intent,result);
+      const inserted=await insertOcrTableIntoCurrentWriter(element,sourceCurrent);
+      if(sourceCurrent())setNotice(inserted.changed?'Table inserted into Writer. '+warnings.join(' '):inserted.reason);
+    }catch(error){if(sourceCurrent())setNotice(error instanceof Error?error.message:String(error));}
+    finally{inserting.current=false;setIsInserting(false);}
+  };
+
   return <section aria-label="Source region OCR review" className="flex min-h-0 flex-1 flex-col overflow-auto p-3 text-xs">
     <div className="mb-2 flex flex-wrap items-center gap-2">
       <button className={button} type="button" onClick={onBack}>{backLabel}</button>
@@ -90,6 +109,7 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
       {result&&onOpenInOcrPane&&<button type="button" className={`${button} font-semibold`} onClick={()=>{
         if(isDocumentMutationOwnerCurrent(owner))onOpenInOcrPane(result,profile==='equation'?latex:undefined,capturedSettings.current);
       }}>Review this area in OCR</button>}
+      {!busy&&result?.kind==='table'&&<button type="button" className={button} disabled={isInserting} onClick={()=>void insertTable()}>{isInserting?'Inserting…':'Insert Table'}</button>}
       {!busy&&result?.kind==='table'&&result.table&&result.table.comparisonStatus!=='complete'&&(
         <button type="button" className={button} onClick={()=>void run(true)}>Compare table cells with PaddleOCR</button>
       )}
@@ -217,8 +237,8 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange}:{
         </>}
         {result.kind==='table'&&<>
           <h4 className="font-semibold">Ruled table review</h4>
-          {!result.table&&<p role="status">No reliable grid detected. Include the complete ruled table and its outer borders.</p>}
-          {!result.table&&!!result.nativeWords.length&&<p>Native PDF text: {result.nativeWords.map(word=>word.text).join(' ')}</p>}
+          {!result.table&&<p role="status">No ruled grid detected. Insert Table reuses available word-based OCR or retains the text in an editable cell.</p>}
+          {!result.table&&!!(result.fallbackWords??result.nativeWords).length&&<p>Available text: {(result.fallbackWords??result.nativeWords).map(word=>word.text).join(' ')}</p>}
           {result.table&&<>
             {result.table.recognitionStatus!=='complete'&&<p role="status">Some OCR readings are unavailable. Check the original cells.</p>}
             {result.table.comparisonStatus==='partial'&&<p role="status">PaddleOCR readings are available for some cells.</p>}

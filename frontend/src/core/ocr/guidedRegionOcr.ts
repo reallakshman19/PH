@@ -35,6 +35,7 @@ export type GuidedRegionOcrResult = { sourceImage:Uint8Array; nativeWords:OcrWor
   kind:'text'; words:OcrWord[]; mode:'native'|'ocr'|'mixed'; incomplete:boolean;
 } | {
   kind:'table'; table:VerifiedTableDraft|null; nativeByCell:ReadonlyMap<string,string>;
+  fallbackWords?:OcrWord[]; fallbackText?:string; viewportTransform?:OcrAffineTransform;
 });
 
 /** Adapt a saved source selection to the same PDF-space intent as working OCR. */
@@ -100,11 +101,14 @@ export async function reviewGuidedOcrRegion(input:{
     ...(cellCleanup ? {cellCleanup} : {}),
   });
   if (tablePlan) {
-    const table=await readVerifiedTable(pageInput,signal,{
+    // The existing curved/ruled-table recognizer remains the first choice.
+    // If its grid is unavailable, reuse the ordinary region OCR pipeline below.
+    let table:VerifiedTableDraft|null=null;
+    try { table=await readVerifiedTable(pageInput,signal,{
       comparePaddle:input.comparePaddle,
       cellPreprocessing:tablePlan.cellPreprocessing,
       languageHints:tablePlan.recognition.languageHints,
-    });
+    }); } catch { check(); }
     check();
     const nativeByCell=new Map<string,string>();
     if(table&&pageInput.pixelToPdfTransform&&pageInput.rasterWidth===table.width&&pageInput.rasterHeight===table.height) {
@@ -113,7 +117,27 @@ export async function reviewGuidedOcrRegion(input:{
         if(text)nativeByCell.set(cell.id,text);
       }
     }
-    return {...common,kind:'table',table,nativeByCell,
+    let fallbackWords:OcrWord[]|undefined,fallbackText:string|undefined;
+    if(!table){
+      fallbackWords=nativeWords;
+      // Use the already rasterized page input and the same engine/profile.
+      // Never rerun recognition merely to insert a completed grid.
+      if(!nativeOnly){
+        try {
+          const run=await runOcrRegion({documentFingerprint,region:ocrRegion,page:pageInput,
+            engineId,profileId:plan.profileId,recognition:plan.recognition,signal});
+          check();
+          if(run.pageResult.geometryProvenance==='pdf-user-space-v2'){
+            const scan=scopedOcrWords(run.pageResult,bbox);
+            const merged=native&&nativeWords.length?mergeMixedOcrPage({...native,words:nativeWords,lines:[],blocks:[]},scan):scan;
+            fallbackWords=merged.words??[];
+            fallbackText=run.regionResult.text;
+          }
+        } catch { check(); }
+      }
+    }
+    return {...common,kind:'table',table,nativeByCell,fallbackWords,fallbackText,
+      viewportTransform:extractScaleOneViewportTransform(viewport),
       processing:receipt('verified-table','none',tablePlan.cellPreprocessing?.mode)};
   }
   if(nativeOnly) {
