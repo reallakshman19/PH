@@ -24,6 +24,16 @@ describe('source-path scoped edits',()=>{
     useCadProjectEdits.setState(savedEdits);
   });
 
+  it('returns a stable empty snapshot before the CAD store has been initialized for the current document',()=>{
+    const owner=captureDocumentMutationOwner();
+    useCadProjectEdits.setState({generation:owner.generation-1});
+    const captured=editsForCadPreview(owner);
+    expect(captured).toEqual([]);
+    expect(editsForCadPreview(owner)).toBe(captured);
+    executeCadEdit(owner,{id:first,after:edit(first,2)});
+    expect(editsForCadPreview(owner)).not.toBe(captured);
+    expect(editsForCadPreview(owner)).toHaveLength(1);
+  });
   it('replays reversible edits without changing a neighboring path',()=>{
     const owner=captureDocumentMutationOwner(),a=edit(first,12.5),b=edit(other,4),h={...a,hidden:true};
     replaceCadPreviewEdit(owner,first,undefined,a);
