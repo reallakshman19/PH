@@ -21,11 +21,18 @@ export async function readGridTickLabels(crop:RasterizedPdfPage,plot:Plot,axes:r
  const terminate=()=>{terminated??=worker.terminate().catch(()=>undefined);return terminated;};
  const abort=()=>{void terminate();};signal.addEventListener('abort',abort,{once:true});
  const output:Label[]=[];
- async function read(x:number,y:number,width:number,height:number,scale:number){
+ async function read(x:number,y:number,width:number,height:number,scale:number,normalized=false){
   const border=18,canvas=document.createElement('canvas');canvas.width=width*scale+border*2;canvas.height=height*scale+border*2;
   const ctx=canvas.getContext('2d');if(!ctx)throw Error('Tick canvas unavailable.');
   ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.imageSmoothingQuality='high';
-  ctx.drawImage(source,x,y,width,height,border,border,width*scale,height*scale);
+  if(normalized&&height>20){
+   // PDF resampling can enlarge the original tiny glyphs into blocky strokes.
+   // Try an independent normalized-glyph image, without replacing the native crop.
+   const small=document.createElement('canvas');small.height=15;small.width=Math.max(1,Math.round(width*15/height));
+   const sc=small.getContext('2d');if(!sc)throw Error('Tick normalization unavailable.');
+   sc.imageSmoothingQuality='high';sc.drawImage(source,x,y,width,height,0,0,small.width,small.height);
+   ctx.drawImage(small,0,0,small.width,small.height,border,border,width*scale,height*scale);
+  }else ctx.drawImage(source,x,y,width,height,border,border,width*scale,height*scale);
   const bytes=await encode(canvas);signal.throwIfAborted();
   const result=await raceWithAbort(worker.recognize(bytes,{}, {blocks:true}),signal,'read chart label',abort);
   return result.data.text?.trim()??'';
@@ -33,10 +40,11 @@ export async function readGridTickLabels(crop:RasterizedPdfPage,plot:Plot,axes:r
  try{
   signal.throwIfAborted();
   if(worker.setParameters)await raceWithAbort(worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789.-+eE,'}),signal,'configure chart tick OCR',abort);
-  for(const mode of ['7','8']){
+  for(const [mode,normalized] of [['7',false],['8',false],['7',true],['8',true]] as const){
    if(worker.setParameters)await raceWithAbort(worker.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:'0123456789.-+eE,'}),signal,'configure chart tick OCR',abort);
    for(const rect of rectangles){
-    const text=await read(rect.x,rect.y,rect.width,rect.height,Math.max(1,Math.min(8,Math.ceil(60/rect.height))));
+    if(normalized&&rect.height<=20)continue;
+    const text=await read(rect.x,rect.y,rect.width,rect.height,Math.max(1,Math.min(8,Math.ceil(75/rect.height))),normalized);
     if(parseTick(text)!==null&&!output.some(v=>v.text===text&&v.x===rect.labelX&&v.y===rect.labelY))output.push({text,x:rect.labelX,y:rect.labelY});
    }
   }

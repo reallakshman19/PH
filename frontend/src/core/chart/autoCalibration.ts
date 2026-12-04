@@ -3,7 +3,10 @@ import type { Plot } from './rasterChart';
 export type Label={text:string;x:number;y:number};
 export type AxisFit={axis:Axis;count:number;residual:number;ambiguous:boolean};
 export function parseTick(text:string):number|null{
- const s=text.trim().replace(/−/g,'-').replace(/,/g,'').replace(/\s*[×x]\s*10\s*\^?\s*([+-]?\d+)$/i,'e$1');
+ const raw=text.trim().replace(/−/g,'-');
+ // A stray comma is not a thousands separator: OCR '18,' must not become 18.
+ if(raw.includes(',')&&!/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(raw))return null;
+ const s=raw.replace(/,/g,'').replace(/\s*[×x]\s*10\s*\^?\s*([+-]?\d+)$/i,'e$1');
  if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s))return null;
  const n=Number(s);return Number.isFinite(n)?n:null;
 }

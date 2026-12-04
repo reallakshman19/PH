@@ -86,9 +86,9 @@ test('CT-B09 PDF crop, five engineering curves, physical units and wide CSV',asy
  await test.info().attach('CT-B09-writer-table.json',{body:JSON.stringify(table),contentType:'application/json'});
 });
 
-async function openFlange(page:Page){
+async function openFlange(page:Page,tonalMargins=false){
  const pdf=await PDFDocument.create(),w=438/.84,h=272/.84;
- const p=pdf.addPage([w,h]),png=await pdf.embedPng(await flangeBenchmarkPng());
+ const p=pdf.addPage([w,h]),png=await pdf.embedPng(await flangeBenchmarkPng(tonalMargins));
  expect(png.width).toBe(438);expect(png.height).toBe(272);
  p.drawImage(png,{x:w*.08,y:h*.08,width:438,height:272});
  await stubNativeFilePickers(page);await page.goto('./');
@@ -113,7 +113,7 @@ async function openFlange(page:Page){
 
 test('CT-B09 automatic chart calibration reads ticks and scale words without manual anchors',async({page})=>{
  test.setTimeout(180_000);
- const panel=await openFlange(page);
+ const panel=await openFlange(page,true);
  await panel.getByRole('button',{name:'Auto calibrate',exact:true}).click();
  await expect(panel.getByRole('status').filter({hasText:/Detected \d+ X ticks and \d+ Y ticks/})).toBeVisible({timeout:120000});
  const status=await panel.getByRole('status').filter({hasText:/Detected \d+ X ticks and \d+ Y ticks/}).innerText();

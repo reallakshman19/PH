@@ -19,6 +19,9 @@ describe('axis fit',()=>{
   const [a,b]=fit.axis.anchors;expect(a?.value).toBe('0');expect(b?.value).toBe('100');
   expect(a?.point.x).toBeCloseTo(0.100400000000,9);expect(b?.point.x).toBeCloseTo(0.899600000000,9);
  });
+ it('rejects OCR punctuation artifacts without losing valid grouped thousands',()=>{
+  expect(parseTick('18,')).toBeNull();expect(parseTick(',8')).toBeNull();expect(parseTick('38,')).toBeNull();expect(parseTick('1,000')).toBe(1000);
+ });
  it('combines alternate tick readings without counting one tick twice',()=>{
   const fit=fitAxis([{p:.1,v:0},{p:.3,v:2},{p:.3,v:20},{p:.5,v:40},{p:.7,v:8},{p:.7,v:60},{p:.9,v:80}],'x',plot)!;
   expect(fit.count).toBe(5);expect(fit.axis.scale).toBe('linear');
