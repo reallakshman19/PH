@@ -53,6 +53,7 @@ export function snapPathPoint(
   };
   for(const entity of entities){
     const {renderShape,dx,dy}=entity;
+    if(renderShape.content)continue; // Text/image/table bounds are not engineering geometry.
     for(const geometry of pathSegments(renderShape,dx,dy)){
       const box=segmentEnvelope(geometry);
       if(box.x<=target.x+tolerance&&box.x+box.width>=target.x-tolerance&&box.y<=target.y+tolerance&&box.y+box.height>=target.y-tolerance)
