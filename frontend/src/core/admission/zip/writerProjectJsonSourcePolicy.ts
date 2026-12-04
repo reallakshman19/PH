@@ -11,7 +11,6 @@ export type WriterProjectJsonSourcePath =
   | 'writer-assets.json'
   | 'writer-document-meta.json'
   | 'engineering.json'
-  | 'engineering-v3.json'
   | 'ocr/manifest.json'
   | 'ocr/result.json'
   | 'ocr/corrections.json'
@@ -35,7 +34,6 @@ const JSON_SOURCE_CATALOG = [
   'writer-assets.json',
   'writer-document-meta.json',
   'engineering.json',
-  'engineering-v3.json',
   'ocr/manifest.json',
   'ocr/result.json',
   'ocr/corrections.json',
@@ -49,7 +47,6 @@ const PATH_BYTE_LIMITS: Record<WriterProjectJsonSourcePath, number> = {
   'writer-assets.json': 16_777_216,
   'writer-document-meta.json': 2_097_152,
   'engineering.json': 16_777_216,
-  'engineering-v3.json': 67_108_864,
   'ocr/manifest.json': 1_048_576,
   'ocr/result.json': 67_108_864,
   'ocr/corrections.json': 16_777_216,

@@ -12,8 +12,7 @@ export type WriterProjectRequiredRootFile =
 export type WriterProjectOptionalRootFile =
   | 'original.pdf'
   | 'writer-document-meta.json'
-  | 'engineering.json'
-  | 'engineering-v3.json';
+  | 'engineering.json';
 
 export type WriterProjectDirectoryMarker = 'assets/' | 'ocr/';
 
@@ -47,7 +46,6 @@ const OPTIONAL_ROOT_FILES = [
   'original.pdf',
   'writer-document-meta.json',
   'engineering.json',
-  'engineering-v3.json',
 ] as const;
 
 const ALLOWED_DIRECTORY_MARKERS = ['assets/', 'ocr/'] as const;

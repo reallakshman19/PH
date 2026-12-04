@@ -131,8 +131,7 @@ export function classifyZipMember(path: string): ZipMemberClassification {
     path === 'writer-elements.json' ||
     path === 'writer-assets.json' ||
     path === 'writer-document-meta.json' ||
-    path === 'engineering.json' ||
-    path === 'engineering-v3.json'
+    path === 'engineering.json'
   ) {
     return 'KNOWN_PROJECT_MEMBER';
   }
