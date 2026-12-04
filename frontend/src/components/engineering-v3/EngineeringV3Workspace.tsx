@@ -1,0 +1,113 @@
+import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
+import type {PDFDocumentProxy,PDFPageProxy} from 'pdfjs-dist';
+import type {SourceRegion} from '@/core/engineering-workspace/sourceRegions';
+import type {DocumentMutationOwner} from '@/core/session/mutationOwner';
+import {useOcrStore} from '@/core/ocr/ocrStore';
+import {projectRectWithAffineTransform} from '@/core/ocr/ocrViewportGeometry';
+import {acquireRegion} from '@/core/engineering-v3/acquisition';
+import {profileForRegion,type RegionProfile} from '@/core/engineering-v3/contracts';
+import {reconstructInWorker} from '@/core/engineering-v3/workerClient';
+import {createEditSession,dispatchEngineering,editedModel,undoEngineering,redoEngineering,type EditSession,type EngineeringCommand} from '@/core/engineering-v3/editing';
+import {deriveQuantities,quantitiesCsv} from '@/core/engineering-v3/quantities';
+import type {RouteAttributes} from '@/core/engineering-v3/topology';
+import type {ComponentKind} from '@/core/engineering-v3/components';
+import {pointAt} from '@/core/engineering-v3/geometry';
+import V3Viewport from './V3Viewport';
+const V3ThreeD=lazy(()=>import('./V3ThreeD'));
+const btn='rounded border px-2 py-1 disabled:opacity-50',field='rounded border px-2 py-1 dark:bg-slate-900';
+const sessions=new WeakMap<PDFDocumentProxy,Map<string,EditSession>>();
+function cache(doc:PDFDocumentProxy){let map=sessions.get(doc);if(!map){map=new Map();sessions.set(doc,map);}return map;}
+const numeric=(s:string):number|undefined=>s.trim()&&Number.isFinite(Number(s))?Number(s):undefined;
+function download(name:string,content:string,mime:string){const url=URL.createObjectURL(new Blob([content],{type:mime}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;onBack:()=>void}){
+  const docId=owner.session.documentKey??region.id,revision=owner.session.activeRevisionId??docId;
+  const key=JSON.stringify([revision,region.id,region.rect]);
+  const [session,setSession]=useState(()=>cache(pdf).get(key));
+  const [profile,setProfile]=useState<RegionProfile>(()=>cache(pdf).get(key)?.present.base.profile??profileForRegion(region));
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[selected,setSelected]=useState<string[]>([]),[readOcr,setReadOcr]=useState(false);
+  const [tab,setTab]=useState<'canvas'|'mto'|'3d'>('canvas');
+  const job=useRef<AbortController|null>(null);
+  const corrected=useOcrStore(s=>s.correctedResult);
+  const model=useMemo(()=>session?editedModel(session.present):undefined,[session]);
+  const quantities=useMemo(()=>model?deriveQuantities(model):undefined,[model]);
+  const viewport=page.getViewport({scale:1});
+  useEffect(()=>()=>{job.current?.abort();},[]);
+  useEffect(()=>{if(session)cache(pdf).set(key,session);},[pdf,key,session]);
+  function command(c:EngineeringCommand){setSession(s=>s?dispatchEngineering(s,c):s);}
+  async function run(){
+    job.current?.abort();const ctl=new AbortController();job.current=ctl;setBusy(true);setNotice('');
+    try{
+      const prior=session?.present;
+      if(prior&&prior.base.profile.source===profile.source&&!readOcr){
+        setSession(s=>s?dispatchEngineering(s,{type:'reprocess',profile}):s);return;
+      }
+      const ocr=corrected?.documentFingerprint===docId?corrected.pages.find(p=>p.pageIndex===page.pageNumber-1&&p.geometryProvenance==='pdf-user-space-v2'&&(!p.pageId||p.pageId===owner.session.pageGraph?.pages[page.pageNumber-1]?.pageId)):undefined;
+      let acquired=await acquireRegion(page,{documentId:docId,revision,region},profile,ocr,ctl.signal);
+      if(readOcr){
+        try{
+          const {reviewGuidedOcrRegion}=await import('@/core/ocr/guidedRegionOcr');
+          const read=await reviewGuidedOcrRegion({document:pdf,page,owner,region:{...region,ocrProfile:'clean-text'},signal:ctl.signal});
+          if(read.kind==='text'){
+            const anchors=read.words.map(w=>{const b=projectRectWithAffineTransform(w.bbox,viewport.transform as [number,number,number,number,number,number]);return {id:'ocr/'+w.id,text:w.text,x:b.x,y:b.y,width:b.width,height:b.height,fontSize:b.height,angleRad:0};});
+            acquired={...acquired,text:[...acquired.text,...anchors.filter(a=>!acquired.text.some(t=>t.text===a.text&&Math.hypot(t.x-a.x,t.y-a.y)<2))]};
+          }
+        }catch(e){ctl.signal.throwIfAborted();acquired={...acquired,notes:[...acquired.notes,'OCR: '+String(e)]};}
+      }
+      const result=await reconstructInWorker(acquired,profile,ctl.signal);ctl.signal.throwIfAborted();
+      setSession(s=>s?{present:{...s.present,base:result},past:[...s.past,s.present],future:[]}:createEditSession(result));
+      setTab('canvas');setNotice(result.routes.length+' reconstructed routes');
+    }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
+    finally{if(job.current===ctl){job.current=null;setBusy(false);}}
+  }
+  const route=model?.result.routes.find(r=>r.id===selected[0]),component=model?.components.find(c=>c.routeIds.length===1&&c.routeIds[0]===route?.id);
+  const attrs=component?.attributes??{};
+  const options=session?.present.options;
+  const updateSpatial=(patch:NonNullable<typeof options>['spatial'])=>{if(options)command({type:'options',options:{...options,spatial:{...options.spatial,...patch}}});};
+  const setAttribute=(name:keyof RouteAttributes,value:string)=>{if(route)command({type:'attributes',routeId:route.id,patch:{[name]:['boreMm','outsideDiameterMm','wallThicknessMm'].includes(name)?numeric(value):value||undefined}});};
+  const selectedIds=selected.filter(id=>model?.result.routes.some(r=>r.id===id));
+  return <section aria-label="Engineering V3 workspace" className="flex min-h-0 flex-1 flex-col overflow-auto p-2 text-xs gap-2">
+    <div className="flex flex-wrap gap-2 items-center"><button className={btn} onClick={onBack}>Back to Source Regions</button><strong>Engineering V3 · {region.name} · Page {region.pageNumber}</strong></div>
+    <div className="flex flex-wrap gap-2 items-end border rounded p-2">
+      <label>View <select className={field} value={profile.view} onChange={e=>setProfile({...profile,view:e.target.value as RegionProfile['view']})}>{['isometric','plan','elevation'].map(v=><option key={v}>{v}</option>)}</select></label>
+      <label>Representation <select className={field} value={profile.representation} onChange={e=>setProfile({...profile,representation:e.target.value as RegionProfile['representation']})}>{[['centerline','Centerline'],['pipe-od','Pipe OD'],['thick-line','Thick line'],['mixed','Mixed']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+      <label>Scale <select className={field} value={profile.scale} onChange={e=>setProfile({...profile,scale:e.target.value as RegionProfile['scale']})}>{['nts','scaled','dimension-driven','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>
+      <label>Source <select className={field} value={profile.source} onChange={e=>setProfile({...profile,source:e.target.value as RegionProfile['source']})}>{['auto','native','raster','hybrid'].map(v=><option key={v}>{v}</option>)}</select></label>
+      <label><input type="checkbox" checked={readOcr} onChange={e=>setReadOcr(e.target.checked)}/> Read region text with existing OCR</label>
+      <button className={btn+' font-semibold'} onClick={()=>void run()} disabled={busy}>{session?'Reconstruct again':'Reconstruct'}</button>
+      {busy&&<button className={btn} onClick={()=>job.current?.abort()}>Cancel</button>}
+    </div>
+    {notice&&<p role="status">{notice}</p>}
+    {model&&session&&<>
+      <div className="flex flex-wrap gap-1 items-center">
+        {(['canvas','mto','3d'] as const).map(t=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t.toUpperCase()}</button>)}
+        <button className={btn} onClick={()=>setSession(s=>s?undoEngineering(s):s)}>Undo</button><button className={btn} onClick={()=>setSession(s=>s?redoEngineering(s):s)}>Redo</button>
+        <button className={btn} onClick={()=>download('engineering-v3.json',JSON.stringify(session.present,null,2),'application/json')}>Export V3 project</button>
+        <span>{model.result.routes.length} routes · {model.components.length} components</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border rounded p-2">
+        <label>Scale mm/pt <input className={field+' w-24'} type="number" min="0" key={options?.spatial?.mmPerPt} defaultValue={options?.spatial?.mmPerPt??''} onBlur={e=>updateSpatial({mmPerPt:numeric(e.target.value)})}/></label>
+        <label>Auto Join (sheet mm) <input type="number" className={field+' w-20'} defaultValue={options?.topology?.joinSheetMm??6} onBlur={e=>{if(options)command({type:'options',options:{...options,topology:{...options.topology,joinSheetMm:numeric(e.target.value)}}});}}/></label>
+        <label>Plane depth / level mm <input type="number" className={field+' w-24'} key={model.result.profile.view} defaultValue={model.result.profile.view==='plan'?options?.spatial?.modelOrigin?.z??'':options?.spatial?.modelOrigin?.y??''} onBlur={e=>updateSpatial({modelOrigin:{...options?.spatial?.modelOrigin,[model.result.profile.view==='plan'?'z':'y']:numeric(e.target.value)}})}/></label>
+        {model.result.profile.view==='isometric'&&<button className={btn} onClick={()=>updateSpatial({isoAxes:{x:{x:Math.sqrt(3)/2,y:.5},y:{x:-Math.sqrt(3)/2,y:.5},z:{x:0,y:-1}}})}>Use standard ISO axes</button>}
+      </div>
+      {tab==='canvas'&&<div className="flex flex-wrap lg:flex-nowrap gap-2 min-h-[450px]">
+        <V3Viewport routes={model.result.routes} region={region.rect} reference={reference} pageWidth={viewport.width} pageHeight={viewport.height} selected={selectedIds} onSelect={(id,add)=>setSelected(old=>!id?[]:add?old.includes(id)?old.filter(x=>x!==id):[...old,id]:[id])} onMove={delta=>command({type:'transform',routeIds:selectedIds,delta,connected:true})}/>
+        <aside className="w-full lg:w-64 shrink-0 border rounded p-2 space-y-2">
+          <label>Route <select className={field+' w-full'} value={route?.id??''} onChange={e=>setSelected(e.target.value?[e.target.value]:[])}><option value="">Select route</option>{model.result.routes.map((r,i)=><option key={r.id} value={r.id}>{i+1} · {r.kind}</option>)}</select></label>
+          {route&&<div key={route.id} className="space-y-1">
+            <label>Length mm <input className={field+' w-full'} type="number" defaultValue={model.associated.lengths[route.id]??''} onBlur={e=>command({type:'length',routeId:route.id,lengthMm:numeric(e.target.value)})}/></label>
+            {(['lineTag','boreMm','outsideDiameterMm','wallThicknessMm','material','rating'] as const).map(n=><label key={n} className="block">{n}<input className={field+' w-full'} defaultValue={attrs[n]??''} onBlur={e=>setAttribute(n,e.target.value)}/></label>)}
+            {component&&<label>Component <select className={field} value={component.kind} onChange={e=>command({type:'component',componentId:component.id,kind:e.target.value as ComponentKind})}>{['pipe','elbow','tee','reducer','flange','valve','support','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>}
+            <div className="flex flex-wrap gap-1"><button className={btn} onClick={()=>command({type:'split',routeId:route.id,t:.5})}>Split midpoint</button><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),degrees:90,connected:true})}>Rotate 90°</button><button className={btn} onClick={()=>command({type:'delete',routeIds:selectedIds})}>Delete</button>{selectedIds.length===2&&<button className={btn} onClick={()=>command({type:'merge',routeIds:[selectedIds[0],selectedIds[1]]})}>Merge</button>}</div>
+            {model.topology.graph.nodes.filter(n=>n.ports.some(p=>p.routeId===route.id)).map(n=><div key={n.id}>Node ({n.point.x.toFixed(1)}, {n.point.y.toFixed(1)}) <button className={btn} onClick={()=>{if(options)command({type:'options',options:{...options,anchors:{...options.anchors,[n.id]:{x:0,y:0,z:0}}}});}}>Set local XYZ origin</button></div>)}
+          </div>}
+          {model.topology.branchCandidates.map((b,i)=><button className={btn+' block'} key={b.id} onClick={()=>command({type:'connect-branch',candidate:b})}>Connect branch {i+1}</button>)}
+          <p>{model.topology.joins.length} sheet-gap connections</p>
+        </aside>
+      </div>}
+      {tab==='mto'&&quantities&&<div className="overflow-auto space-y-2"><button className={btn} onClick={()=>download('engineering-v3-mto.csv',quantitiesCsv(quantities),'text/csv')}>Export CSV</button><p>Known pipe length {quantities.knownPipeLengthMm.toFixed(1)} mm · Projected {quantities.projectedPipeLengthMm.toFixed(1)} mm · Unknown {quantities.unknownPipeLengthCount}</p><table className="w-full text-left border-collapse"><thead><tr>{['Type','Line tag','Bore','Material','Count','Known length mm','Projected mm','Unknown'].map(v=><th className="border p-1" key={v}>{v}</th>)}</tr></thead><tbody>{quantities.groups.map(g=><tr key={g.key}>{[g.kind,g.attributes.lineTag??'',g.attributes.boreMm??'',g.attributes.material??'',g.count,g.kind==='pipe'&&g.unknownLengthCount===g.count?'':g.lengthMm,g.projectedLengthMm||'',g.unknownLengthCount].map((v,i)=><td key={i} className="border p-1">{v}</td>)}</tr>)}</tbody></table></div>}
+      {tab==='3d'&&<Suspense fallback={<p>Loading 3D…</p>}><V3ThreeD model={model}/></Suspense>}
+      {model.result.notes.length>0&&<details><summary>Reconstruction notes</summary>{model.result.notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
+    </>}
+  </section>;
+}

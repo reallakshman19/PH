@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { portGuidedSourceCadPreview, readGuidedSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
@@ -21,6 +21,8 @@ import { openCompletedSourceRegionOcr } from '@/core/ocr/sourceRegionOcrRequest'
 import { OCR_AREA_CLEANUP_CHOICES } from '@/core/ocr/ocrAreaProcessing';
 import { isOcrRegionImageCleanup } from '@/core/ocr/ocrRegionModel';
 import { SAMPLE_DRAWING_REGION, SAMPLE_SCAN_REGION } from '@/core/engineering-workspace/sourceRegionSampleDefinition';
+
+const EngineeringV3Workspace=lazy(()=>import('../engineering-v3/EngineeringV3Workspace'));
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
   'paired-outlines': 'Paired outlines', 'hidden-line': 'Hidden line', drafting: 'Drafting marks' };
@@ -72,6 +74,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const [mtoRegion,setMtoRegion]=useState<SourceRegion>();
   const [ocrReview,setOcrReview]=useState<{region:SourceRegion;frame:Frame}>();
   const [batchReview,setBatchReview]=useState(false);
+  const [v3Region,setV3Region]=useState<{region:SourceRegion;frame:Frame}>();
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
@@ -80,6 +83,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   if(seenOcrSource.pdf!==pdf || seenOcrSource.visible!==visible) {
     setSeenOcrSource({pdf,visible});
     setOcrReview(undefined);
+    setV3Region(undefined);
   }
   if(seenEntry!==entry) {
     // A new entry returns to the selector, not a previous mode's review.
@@ -90,6 +94,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     setOcrReview(undefined);
     setMtoRegion(undefined);
     setBatchReview(false);
+    setV3Region(undefined);
   }
   const {annotations,pageCalibrations,data}=useEngineeringInputs();
   const stale = !!pdf && engineeringDataStale(captureDocumentMutationOwner().session.workingBytes);
@@ -243,6 +248,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       }
     }
   }
+  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={current.image} onBack={()=>setV3Region(undefined)}/></Suspense>;
   if (batchReview && pdf) {
     return <SourceRegionBatchReview pdf={pdf} regions={data.regions??[]} onBack={()=>setBatchReview(false)}/>;
   }
@@ -451,6 +457,10 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           </div>
         </>}
       </div>)}
+      <div className="my-2 flex items-center gap-2 border rounded p-2 text-xs">
+        <button type="button" className={button+' font-semibold'} disabled={!canRun} onClick={()=>{if(selected&&current){stopDrawing();setV3Region({region:selected,frame:current});}}}>Engineering V3</button>
+        <span>Reconstruct the selected drawing region independently of Canvas V2, MTO and OCR.</span>
+      </div>
       {drawing && <div className="mb-2 flex items-center gap-2 text-xs">
         <p role="status">Drag a box on the source page. Press Escape to stop drawing.</p>
         <button className={button} type="button" onClick={stopDrawing}>Cancel rectangle</button>
