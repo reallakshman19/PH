@@ -23,6 +23,11 @@ export interface NativePathEntity extends IndexedPath {
   readonly dy: number;
 }
 
+interface PreparedPathScene {
+  get(id: string): NativePathEntity | undefined;
+  query(rect: SceneRect, layer?: string): NativePathEntity[];
+}
+
 interface Node<T extends IndexedPath=IndexedPath> {
   bounds: SceneRect;
   left?: Node<T>;
@@ -82,8 +87,7 @@ export class NativePathScene {
   private readonly root: Node | undefined;
   private readonly byId: ReadonlyMap<string,IndexedPath>;
   private readonly originalEntities = new WeakMap<IndexedPath,NativePathEntity>();
-  private prepared?: {placements:ReadonlyMap<string,PathPlacement>;root:Node<NativePathEntity>|undefined;overrides:ReadonlySet<string>};
-  private readonly transformed = new WeakMap<PathPlacement, {source:SourceScenePath; rendered:SourceScenePath}>();
+  private readonly transformed = new WeakMap<PathPlacement, {source:SourceScenePath; transform:AffineMatrix2D; rendered:SourceScenePath}>();
 
   constructor(paths: readonly SourceScenePath[]) {
     const entries = paths.map((shape,order): IndexedPath => {
@@ -105,9 +109,10 @@ export class NativePathScene {
       return entity;
     }
     if (!edit?.transform) return translated(entry,edit?.x,edit?.y);
+    const transform = edit.transform;
     let cached=this.transformed.get(edit);
-    if (cached?.source!==entry.shape) {
-      cached={source:entry.shape,rendered:transformNativePath(entry.shape,edit.transform)};
+    if (cached?.source!==entry.shape || !cached.transform.every((v,i) => v===transform[i])) {
+      cached={source:entry.shape,transform:[...transform],rendered:transformNativePath(entry.shape,transform)};
       this.transformed.set(edit,cached);
     }
     return translated(entry,edit.x,edit.y,cached.rendered);
@@ -118,21 +123,35 @@ export class NativePathScene {
     return entry && !edit?.hidden ? this.placed(entry,edit) : undefined;
   }
 
-  /** Call with an immutable placement snapshot. Only displaced/hidden paths need an override. */
-  preparePlacements(placements:ReadonlyMap<string,PathPlacement>){
-    if(this.prepared?.placements===placements)return this.prepared;
-    const entries:NativePathEntity[]=[],overrides=new Set<string>();
-    for(const [id,edit] of placements){
-      const entry=this.byId.get(id);
-      if(!entry||(!edit.hidden&&!edit.transform&&!edit.x&&!edit.y))continue;
-      overrides.add(id);
-      if(!edit.hidden)entries.push(this.placed(entry,edit));
+  /** Build a coherent scene snapshot for a render, reused for paint, hit testing, and snapping. */
+  preparePlacements(placements: ReadonlyMap<string,PathPlacement>): PreparedPathScene {
+    const entries: NativePathEntity[] = [];
+    const overrides = new Map<string,NativePathEntity | undefined>();
+    for (const [id,edit] of placements) {
+      const entry = this.byId.get(id);
+      if (!entry || (!edit.hidden && !edit.transform && !edit.x && !edit.y)) continue;
+      const entity = edit.hidden ? undefined : this.placed(entry,edit);
+      overrides.set(id,entity);
+      if (entity) entries.push(entity);
     }
-    return this.prepared={placements,root:build(entries),overrides};
+    const root = build(entries);
+    return {
+      get: (id) => {
+        if (overrides.has(id)) return overrides.get(id);
+        const entry = this.byId.get(id);
+        return entry && this.placed(entry);
+      },
+      query: (rect,layer) => this.queryPrepared(rect,root,overrides,layer),
+    };
   }
 
+  /** Reads the current edits even when the caller reuses and mutates its map. */
   query(rect: SceneRect, placements: ReadonlyMap<string,PathPlacement>, layer?: string): NativePathEntity[] {
-    const {root,overrides}=this.preparePlacements(placements);
+    return this.preparePlacements(placements).query(rect,layer);
+  }
+
+  private queryPrepared(rect: SceneRect, root: Node<NativePathEntity> | undefined,
+    overrides: ReadonlyMap<string,NativePathEntity | undefined>, layer?: string): NativePathEntity[] {
     const base:IndexedPath[]=[],moved:NativePathEntity[]=[];
     visit(this.root,rect,base);
     visit(root,rect,moved);

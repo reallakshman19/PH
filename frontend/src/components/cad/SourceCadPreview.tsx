@@ -215,10 +215,12 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     return ()=>{pending.forEach(img=>{img.onload=null;img.onerror=null;});};
   },[localPaths]);
   const localScene=useMemo(()=>new NativePathScene(localPaths),[localPaths]);
+  const placedSource = useMemo(() => nativeScene.preparePlacements(latestById), [nativeScene, latestById]);
+  const placedLocal = useMemo(() => localScene.preparePlacements(latestById), [localScene, latestById]);
   const selectedPath = editing && selected ? (shown.find(path=>path.id===selected) ??
     localPaths.find(path=>path.id===selected&&(!layer||path.layerName===layer))) : undefined;
-  const selectedEntity = selectedPath ? (nativeScene.get(selectedPath.id,latestById) ??
-    localScene.get(selectedPath.id,latestById)) : undefined;
+  const selectedEntity = selectedPath ? (placedSource.get(selectedPath.id) ??
+    placedLocal.get(selectedPath.id)) : undefined;
   const entityMeasurement=calibration&&measureScope&&selectedEntity&&editor.selectedIds.size===1?measureCadEntity(selectedEntity,measureScope,calibration):undefined;
   const selectedBounds = selectedEntity
     ? selectionBounds(selectedEntity.bounds,region,{x:0,y:0},selectedEntity.renderShape.strokeWidth)
@@ -229,7 +231,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     ctx.save();ctx.resetTransform();ctx.setLineDash([]);
     let hit: { shape: SourceScenePath; renderShape: SourceScenePath; path: Path2D } | null = null;
     const target=expandBounds({x,y,width:0,height:0}, 2*Math.max(Math.SQRT2,pickMiter)/scale);
-    const candidates = [...nativeScene.query(target,latestById,layer),...localScene.query(target,latestById,layer)];
+    const candidates = [...placedSource.query(target,layer),...placedLocal.query(target,layer)];
     for(let i=candidates.length-1;i>=0;i--){
       const entity=candidates[i],shape=entity.renderShape;
       const path=cachedPath(pathCache,shape,entity.dx,entity.dy);
@@ -329,8 +331,8 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     if(!ctx)return p;
     ctx.save();ctx.resetTransform();
     try{
-      const result=snapPathPoint(p,tolerance,[...nativeScene.query(target,latestById,layer),
-        ...localScene.query(target,latestById,layer)],(entity,point)=>
+      const result=snapPathPoint(p,tolerance,[...placedSource.query(target,layer),
+        ...placedLocal.query(target,layer)],(entity,point)=>
           insidePlan(point,region)&&!(entity.renderShape.clips?.some(clip=>!ctx.isPointInPath(clipPath(clip),point.x,point.y,clip.rule))),draftPoints.at(-1));
       return result?.point??gridPoint();
     }finally{ctx.restore();}
@@ -383,7 +385,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     }
     const query=expandBounds(visible,2/scale);
     if (display === 'paths' || display === 'overlay') for (const entity of [
-      ...nativeScene.query(query,latestById,layer),...localScene.query(query,latestById,layer)]) {
+      ...placedSource.query(query,layer),...placedLocal.query(query,layer)]) {
       const { renderShape:shape, dx, dy, bounds: box } = entity;
       if (!sceneIntersects(expandBounds(region, 2/scale), box)) continue;
       const path = cachedPath(pathCache, shape, dx, dy);
@@ -411,7 +413,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.restore();
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, standalone,showGrid,gridStep,imageRevision, allowPlan, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, placedSource, placedLocal, pathCache, layer, selected, editor.selectedIds, standalone,showGrid,gridStep,imageRevision, allowPlan, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
   // Pointer-move previews draw only the small interaction layer, not the complete scene.
   useLayoutEffect(()=>{
     const node=interactionCanvas.current,ctx=node?.getContext('2d');
@@ -538,7 +540,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           axis={moveAxis} onAxisChange={setMoveAxis} nudgeStep={nudgeStep} onNudgeStepChange={setNudgeStep}
           snapMove={snapMove} onSnapMoveChange={setSnapMove} onEditAction={exitMove} />}
         {!readOnly&&!standalone&&editing&&editor.selectedIds.size>0&&<NativeEngineeringControls preview={preview} region={regionCurrent?savedRegion:undefined}
-          entities={[...editor.selectedIds].flatMap(id=>{const e=nativeScene.get(id,latestById)??localScene.get(id,latestById);return e&&(!layer||e.shape.layerName===layer)?[e]:[];})} onEditAction={exitMove}/>}
+          entities={[...editor.selectedIds].flatMap(id=>{const e=placedSource.get(id)??placedLocal.get(id);return e&&(!layer||e.shape.layerName===layer)?[e]:[];})} onEditAction={exitMove}/>}
         {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
         {display === 'plan' && !allowPlan&&<div role="status">This source region no longer has a scaled-plan basis. Return to Source Regions to refresh it.</div>}
         {display === 'plan' && allowPlan&&<>

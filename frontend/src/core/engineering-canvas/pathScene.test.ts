@@ -65,6 +65,34 @@ describe('native path scene', () => {
     expect(scene.get('d',edits)).toBeUndefined();
     expect(scene.query(rect,new Map()).map(e=>e.shape.id)).toEqual(['a','b','d']);
   });
+  it('keeps live query and selection coherent across moves, hides, transforms, and undo', () => {
+    const scene = new NativePathScene([line('a',0,0)]);
+    const transform: NonNullable<PathPlacement['transform']> = [1,0,0,1,40,0];
+    const edits = new Map([['a',{x:20,y:0,hidden:false,transform}]]);
+    const rect = (x: number) => ({x,y:0,width:0,height:0});
+    const original = scene.preparePlacements(edits);
+    const expectLive = (x: number) => {
+      const placed = scene.get('a',edits);
+      expect(placed).toBeDefined();
+      expect(scene.query(rect(x),edits)).toEqual([placed]);
+    };
+
+    expectLive(60);
+    edits.get('a')!.hidden = true;
+    expect(scene.get('a',edits)).toBeUndefined();
+    expect(scene.query(rect(60),edits)).toEqual([]);
+    expect(original.query(rect(60))).toEqual([original.get('a')]);
+    edits.get('a')!.hidden = false;
+    edits.get('a')!.x = 40;
+    transform[4] = 60;
+    expectLive(100);
+    expect(scene.query(rect(60),edits)).toEqual([]);
+    expect(original.query(rect(100))).toEqual([]);
+    edits.delete('a');
+    expectLive(0);
+    expect(scene.query(rect(100),edits)).toEqual([]);
+    expect(original.query(rect(60))).toEqual([original.get('a')]);
+  });
   it('matches a brute-force search on a 5,000-path drawing without losing edge contacts', () => {
     const paths=Array.from({length:5000},(_,i)=>line(String(i),(i%100)*10,Math.floor(i/100)*10));
     const scene=new NativePathScene(paths);
@@ -140,19 +168,20 @@ describe('large drawing viewport reuse',()=>{
     }
     const edits=new CountedMap(paths.map((p,i)=>[p.id,{x:i%100===0?20:0,y:0,hidden:i%97===0}]));
     const rects=Array.from({length:24},(_,i)=>({x:100+i*10,y:50+i*10,width:70,height:70}));
+    const prepared=scene.preparePlacements(edits);
     for(const rect of rects){
       const expected=paths.filter(p=>{
         const e=edits.get(p.id)!;
         return !e.hidden&&sceneIntersects(rect,{...p.bounds,x:p.bounds.x+e.x,y:p.bounds.y+e.y});
       }).map(p=>p.id);
-      expect(scene.query(rect,edits).map(e=>e.shape.id)).toEqual(expected);
+      expect(prepared.query(rect).map(e=>e.shape.id)).toEqual(expected);
     }
     expect(edits.iterations).toBe(1);
-    const first=scene.query(rects[0],edits),second=scene.query(rects[0],edits);
+    const first=prepared.query(rects[0]),second=prepared.query(rects[0]);
     expect(second[0]).toBe(first[0]);
     const next=new Map(edits);
     next.set('0',{x:120,y:60,hidden:false});
     expect(scene.query(rects[0],next).some(e=>e.shape.id==='0')).toBe(true);
-    expect(scene.query(rects[0],edits).some(e=>e.shape.id==='0')).toBe(false);
+    expect(prepared.query(rects[0]).some(e=>e.shape.id==='0')).toBe(false);
   },20000);
 });
