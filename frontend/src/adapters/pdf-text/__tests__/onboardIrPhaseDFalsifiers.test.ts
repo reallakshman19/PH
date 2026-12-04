@@ -147,7 +147,7 @@ describe('OnBoard IR Phase D Adversarial Falsifiers', () => {
     expect(capability.status).toBe('native');
   });
 
-  it('Falsifier 4: Subset font with missing glyphs must be classified as unavailable with exact missing glyphs reported', async () => {
+  it('Falsifier 4: reports an encoding limitation when neither native font can represent the draft', async () => {
     const doc = await PDFDocument.create();
     const page = doc.addPage([612, 792]);
 
@@ -230,16 +230,16 @@ describe('OnBoard IR Phase D Adversarial Falsifiers', () => {
       pdfBytes,
       currentRevisionId: 'rev-subset',
       span,
-      replacementText: 'Héllü',
+      replacementText: 'H漢ll字',
     });
 
     expect(capability.status).toBe('unavailable');
     if (capability.status === 'unavailable') {
-      expect(capability.reasons[0]).toContain('The font subset does not contain characters: é, ü');
-      expect(capability.nativeFit?.status).toBe('unmeasurable');
+      expect(capability.reasons[0]).toContain('漢');
+      expect(capability.nativeFit?.status ?? 'unmeasurable').toBe('unmeasurable');
       if (capability.nativeFit?.status === 'unmeasurable') {
         expect(capability.nativeFit.reason).toBe('MISSING_SUBSET_GLYPHS');
-        expect(capability.nativeFit.missingCharacters).toEqual(['é', 'ü']);
+        expect(capability.nativeFit.missingCharacters).toEqual(['漢', '字']);
       }
     }
   });

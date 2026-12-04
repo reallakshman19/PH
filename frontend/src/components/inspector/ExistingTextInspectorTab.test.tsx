@@ -328,7 +328,7 @@ describe('ExistingTextInspectorTab', () => {
     );
   });
 
-  it('enables canonical native replacement only after capability proof', async () => {
+  it('shows optional native inspection and applies the selected edit', async () => {
     vi.mocked(
       checkExistingTextCapability,
     ).mockImplementation(
@@ -383,7 +383,7 @@ describe('ExistingTextInspectorTab', () => {
 
     fireEvent.click(
       screen.getByTestId(
-        'existing-text-replace-btn',
+        'existing-text-apply-btn',
       ),
     );
 
@@ -414,7 +414,7 @@ describe('ExistingTextInspectorTab', () => {
     );
   });
 
-  it('exposes proved fallback through the distinct reconstructed command without cached evidence', async () => {
+  it('routes alternate strategies through source-backed layout instead of legacy whiteout', async () => {
     vi.mocked(
       checkExistingTextCapability,
     ).mockImplementation(
@@ -510,14 +510,14 @@ describe('ExistingTextInspectorTab', () => {
 
     expect(
       await screen.findByText(
-        'Replacement is too wide; fallback evidence is proved',
+        'Apply may use a different editing strategy',
       ),
     ).toBeInTheDocument();
     expect(
       screen.queryByTestId(
-        'existing-text-replace-btn',
+        'existing-text-apply-btn',
       ),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
 
     vi.mocked(
       commandBus.execute,
@@ -525,16 +525,16 @@ describe('ExistingTextInspectorTab', () => {
       success: true,
       commandId: 'cmd-reconstruct',
       commandType:
-        'RECONSTRUCT_EXISTING_TEXT',
+        'REPLACE_EXISTING_PARAGRAPH',
       source: 'toolbar',
       mutated: true,
       message:
-        'Existing PDF text reconstructed visually',
+        'Existing PDF text reshaped',
     });
 
     fireEvent.click(
       screen.getByTestId(
-        'existing-text-reconstruct-btn',
+        'existing-text-apply-btn',
       ),
     );
 
@@ -550,7 +550,7 @@ describe('ExistingTextInspectorTab', () => {
           command:
             expect.objectContaining({
               type:
-                'RECONSTRUCT_EXISTING_TEXT',
+                'REPLACE_EXISTING_PARAGRAPH',
               source:
                 'toolbar',
               documentKey:
@@ -558,15 +558,8 @@ describe('ExistingTextInspectorTab', () => {
               payload:
                 expect.objectContaining({
                   schemaVersion: 1,
-                  span:
-                    expect.any(
-                      Object,
-                    ),
+                  paragraph: expect.any(Object),
                   intent:
-                    expect.any(
-                      Object,
-                    ),
-                  provenance:
                     expect.any(
                       Object,
                     ),
@@ -686,8 +679,8 @@ describe('ExistingTextInspectorTab', () => {
     );
 
     expect(
-      await screen.findByTestId(
-        'existing-text-reconstruct-btn',
+      await screen.findByText(
+        'Apply may use a different editing strategy',
       ),
     ).toBeInTheDocument();
 
@@ -702,8 +695,8 @@ describe('ExistingTextInspectorTab', () => {
     );
 
     expect(
-      screen.queryByTestId(
-        'existing-text-reconstruct-btn',
+      screen.queryByText(
+        'Apply may use a different editing strategy',
       ),
     ).not.toBeInTheDocument();
     expect(
@@ -732,7 +725,7 @@ describe('ExistingTextInspectorTab', () => {
       message: 'stale',
       error: {
         code:
-          'VALIDATION_FAILED',
+          'STALE_DOCUMENT',
         message:
           'stale provenance',
       },
@@ -766,7 +759,7 @@ describe('ExistingTextInspectorTab', () => {
     );
     fireEvent.click(
       screen.getByTestId(
-        'existing-text-replace-btn',
+        'existing-text-apply-btn',
       ),
     );
 
@@ -778,7 +771,7 @@ describe('ExistingTextInspectorTab', () => {
       ).toMatchObject({
         type: 'error',
         title:
-          'Text replacement failed',
+          'Edit draft retained',
         message:
           'stale provenance',
       }),

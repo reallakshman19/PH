@@ -31,3 +31,11 @@ export interface BatchFindReplaceScanResult {
   matchesByPage: Record<number, FindReplaceMatch[]>;
   allMatches: FindReplaceMatch[];
 }
+
+export interface BatchTextReplaceFailure {
+  pageIndex: number;
+  spanId: string;
+  sourceText: string;
+  replacementText: string;
+  reason: string;
+}

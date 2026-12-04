@@ -29,6 +29,7 @@ export interface ExistingTextFrame {
   text: string;
   originalText?: string;
   spanIds: string[];
+  sourceSpans?: ExistingTextSpan[];
   fontSizePt: number;
   leadingPt: number;
   fontName?: string;

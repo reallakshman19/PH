@@ -14,6 +14,28 @@ export function defaultApproximateTextWidth(text: string, fontSizePt: number): n
   return text.length * fontSizePt * 0.52;
 }
 
+/** Shared measured wrapping. Long unbroken identifiers may break at a
+ * character boundary; no content is discarded and font size is unchanged. */
+export function wrapMeasuredText(text: string, width: number, measure: (text: string) => number): string[] {
+  const lines: string[] = [];
+  for (const paragraph of text.split(/\r\n?|\n/u)) {
+    if (!paragraph.trim()) { lines.push(''); continue; }
+    let line = '';
+    for (const word of paragraph.trim().split(/\s+/u)) {
+      const joined = line ? line + ' ' + word : word;
+      if (measure(joined) <= width) { line = joined; continue; }
+      if (line) { lines.push(line); line = ''; }
+      if (measure(word) <= width) { line = word; continue; }
+      for (const character of Array.from(word)) {
+        if (line && measure(line + character) > width) { lines.push(line); line = ''; }
+        line += character;
+      }
+    }
+    if (line) lines.push(line);
+  }
+  return lines.length ? lines : [''];
+}
+
 export function reflowParagraphText(
   paragraph: ExistingTextParagraphBlock,
   replacementText: string,
@@ -27,48 +49,10 @@ export function reflowParagraphText(
     fontSizePt * 2,
   );
 
-  const spaceWidth = measureWidth(' ', fontSizePt);
-
-  // Split on manual hard newlines first
-  const manualLines = replacementText.split(/\r?\n/);
-  const wrappedLines: string[] = [];
-
-  for (const manualLine of manualLines) {
-    const trimmed = manualLine.trim();
-    if (trimmed.length === 0) {
-      wrappedLines.push('');
-      continue;
-    }
-
-    const words = trimmed.split(/\s+/);
-    let currentLine = '';
-    let currentLineWidth = 0;
-
-    for (const word of words) {
-      const wordWidth = measureWidth(word, fontSizePt);
-
-      if (currentLine.length === 0) {
-        currentLine = word;
-        currentLineWidth = wordWidth;
-      } else if (currentLineWidth + spaceWidth + wordWidth <= columnWidthPt) {
-        currentLine += ` ${word}`;
-        currentLineWidth += spaceWidth + wordWidth;
-      } else {
-        wrappedLines.push(currentLine);
-        currentLine = word;
-        currentLineWidth = wordWidth;
-      }
-    }
-
-    if (currentLine.length > 0) {
-      wrappedLines.push(currentLine);
-    }
-  }
-
-  // Handle case where text is completely empty
-  if (wrappedLines.length === 0) {
-    wrappedLines.push('');
-  }
+  const scale = (options?.horizontalScalePercent ?? options?.styleOverride?.horizontalScalePercent ?? 100) / 100;
+  const tracking = options?.letterSpacingPt ?? options?.styleOverride?.letterSpacingPt ?? 0;
+  const wrappedLines = wrapMeasuredText(replacementText, columnWidthPt, text =>
+    (measureWidth(text, fontSizePt) + tracking * Math.max(0, Array.from(text).length - 1)) * scale);
 
   const firstBaseline = paragraph.lines[0]?.baselinePt ?? {
     x: paragraph.boundsPt.x,

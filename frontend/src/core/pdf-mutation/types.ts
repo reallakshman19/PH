@@ -209,7 +209,7 @@ export interface PdfMutationSession {
       currentRevisionId: string;
       items: import('@/core/commands/types').BatchReplaceExistingTextCommandItem[];
     },
-  ): Promise<{ replacedCount: number; affectedPageIndices: number[] }>;
+  ): Promise<{ replacedCount: number; affectedPageIndices: number[]; failures?: import('@/core/existing-text/batchFindReplaceTypes').BatchTextReplaceFailure[] }>;
 
   editTableCellText(
     input: import('@/core/existing-text/tableCellTypes').ExistingTextTableCellMutationInput & {

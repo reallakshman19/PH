@@ -1,3 +1,4 @@
+import { isNextLineTextShow } from './provenanceTypes';
 import type { PdfContentOperation, PdfContentTransform } from '@/core/pdf-content-stream';
 import { getExistingTextPageProgram } from './existingTextPageProgram';
 import { normalizeExistingTextForMatch } from './fontDecoding';
@@ -69,28 +70,34 @@ export function resolveIndependentTextRow(
     return 'reason' in result ? result : { fragments: [{ show: result.show, range: { start: 0, end: span.text.length } }] };
   }
 
-  const [sx, shearY, shearX, sy, x, y] = span.transform;
-  const right = x + span.advanceWidthPt;
-  if (!(sx > 0 && sy > 0 && shearX === 0 && shearY === 0 && right > x)) {
-    return { reason: 'The selected row does not have a provable horizontal text layout.' };
+  const [a, b, c, d, ox, oy] = span.transform;
+  const sx = Math.hypot(a, b);
+  if (!(sx > 0 && a*d-b*c !== 0 && span.advanceWidthPt > 0)) {
+    return { reason: 'The selected row has no usable baseline.' };
   }
+  const project = (matrix: readonly number[]) => {
+    const dx = matrix[4] - ox;
+    const dy = matrix[5] - oy;
+    return { along: (dx*a + dy*b)/sx, across: (-dx*b + dy*a)/sx };
+  };
+  const x = 0, y = 0, right = span.advanceWidthPt;
   const matches: Array<Array<{ candidate: ExistingTextPageSpaceCandidate; range: ExistingTextFragmentRange }>> = [];
   const compatible = (candidate: ExistingTextPageSpaceCandidate) =>
     candidate.renderMatrix.slice(0, 4).every((value, index) => near(value, span.transform[index])) &&
-    near(candidate.renderMatrix[5], y);
+    near(project(candidate.renderMatrix).across, y);
 
   for (const [index, first] of program.shows.entries()) {
-    if (!near(first.renderMatrix[4], x) || !compatible(first)) continue;
+    if (!near(project(first.renderMatrix).along, x) || !compatible(first)) continue;
     const row: typeof matches[number] = [];
     let end = 0;
     let previousRight = x;
     let previousOperatorIndex: number | undefined;
     for (const candidate of program.shows.slice(index, index + MAX_ROW_SHOWS)) {
-      const startX = candidate.renderMatrix[4];
+      const startX = project(candidate.renderMatrix).along;
       const placement = candidate.placement;
       const advance = placement?.advancePt;
       const gap = startX - previousRight;
-      if (!placement || !compatible(candidate) || candidate.provenance.fontResourceName !== first.provenance.fontResourceName ||
+      if (!placement || !compatible(candidate) ||
           typeof advance !== 'number' || !Number.isFinite(advance) || advance <= 0 ||
           gap < -MAX_ROW_JOIN_OVERLAP_PT || gap > sx / 2 || !candidate.text) break;
 
@@ -126,9 +133,9 @@ export function resolveIndependentTextRow(
 
   const members = new Set(matches[0].map(({ candidate }) => candidate));
   if (program.shows.some((show) => {
-    const start = show.renderMatrix[4];
+    const start = project(show.renderMatrix).along;
     const advance = show.placement?.advancePt;
-    return !members.has(show) && near(show.renderMatrix[5], y) &&
+    return !members.has(show) && near(project(show.renderMatrix).across, y) &&
       start < right - POSITION_TOLERANCE_PT &&
       (start >= x - POSITION_TOLERANCE_PT || (advance != null && start + advance > x + POSITION_TOLERANCE_PT));
   })) {
@@ -199,7 +206,7 @@ export function projectNativeTextFragmentsEdit(
   return { changes };
 }
 
-function describeFragment(row: ExistingTextSpan, { show, range }: ExistingTextRowFragment, replacementText: string) {
+export function describeFragment(row: ExistingTextSpan, { show, range }: ExistingTextRowFragment, replacementText: string) {
   const span = buildExistingTextSpan(row, {
     sourceIndex: row.sourceIndex,
     text: show.provenance.decodedText,
@@ -265,7 +272,11 @@ function materializeShow(
     return { reason: 'This text shares its position with following text. Changing it independently would move the next text.' };
   }
 
-  const start = provenance.operator === 'TJ' ? provenance.arrayRange.start : provenance.operandRange.start;
+  const operation = operations[placement.operationIndex];
+  const start = isNextLineTextShow(provenance.operator)
+    ? operation.rawStart
+    : provenance.operator === 'TJ' ? provenance.arrayRange.start : provenance.operandRange.start;
+  if (start === undefined) return { reason: 'The selected text show has no verified starting offset.' };
   const end = provenance.operatorRange.end;
   const physicalIndex = content.streams.findIndex((_, index) => start >= offsets[index] && end <= offsets[index + 1]);
   if (physicalIndex < 0) return { reason: 'The selected text show spans multiple PDF content entries.' };
@@ -290,8 +301,8 @@ function materializeShow(
       stream,
       provenance: provenance.operator === 'TJ'
         ? { ...source, operator: 'TJ', arrayRange: mapRange(provenance.arrayRange) }
-        : { ...source, operator: 'Tj' },
-      operation: operations[placement.operationIndex],
+        : { ...source, operator: provenance.operator },
+      operation,
       placement,
       renderMatrix,
       start: start - offset,

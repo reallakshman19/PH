@@ -23,13 +23,16 @@ import { WriterToolsHub } from '@/components/writer-v2/WriterToolsHub';
 import { WriterBlankDocumentCanvas } from '@/components/writer-v2/WriterBlankDocumentCanvas';
 
 import { useActiveStandaloneCad } from '@/core/engineering-canvas/standaloneDocument';
-import { StandaloneCadWorkspace,OpenCadDrawingButton } from '@/components/cad/StandaloneCadWorkspace';
+import { StandaloneCadWorkspace, OpenCadDrawingButton } from '@/components/cad/StandaloneCadWorkspace';
+const FindReplaceDialog = React.lazy(() => import('@/components/dialogs/FindReplaceDialog')
+  .then(module => ({ default: module.FindReplaceDialog })));
 
 export const WorkspacePage: React.FC = () => {
   const capabilities = useCapabilities();
   const activeMode = useEditorStore((state) => state.activeMode);
   const viewState = useSessionStore((state) => state.viewState);
   const documentGeneration = useSessionStore(getDocumentSessionGeneration);
+  const [findReplace, setFindReplace] = React.useState<{ generation: number; open: boolean } | null>(null);
   const documentMeta = useWriterV2Store((state) => state.documentMeta);
   const toolsHubOpen = useWriterV2Store((state) => state.toolsHubOpen);
   const standaloneCad=useActiveStandaloneCad();
@@ -69,13 +72,17 @@ export const WorkspacePage: React.FC = () => {
             <DocumentWorkspace />
           )
         }
-        inspector={<InspectorPanel />}
+        inspector={<InspectorPanel onFindReplace={() => setFindReplace({ generation: documentGeneration, open: true })} />}
         statusbar={<StatusBar />}
       />
       {activeMode === 'write' && toolsHubOpen && <WriterToolsHub />}
       {capabilities.canUseClientMacros && <MacroBuilderDrawer />}
       <GlobalCommandBridge />
       <DeletePagesDialog />
+      {findReplace?.generation === documentGeneration && <React.Suspense fallback={null}>
+        <FindReplaceDialog isOpen={findReplace.open}
+          onClose={() => setFindReplace({ generation: documentGeneration, open: false })} />
+      </React.Suspense>}
       <WriterAutosaveController />
       <WriterRecoveryBanner />
     </>

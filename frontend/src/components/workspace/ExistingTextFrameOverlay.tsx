@@ -3,7 +3,9 @@ import { Move, Edit3, X, Loader2, MoveHorizontal } from 'lucide-react';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
 import type { ExistingTextSpan } from '@/core/existing-text/types';
-import { createFrameFromSpans, type ExistingTextFrame } from '@/core/existing-text/frameGeometry';
+import { createFrameFromSpans, sourceTextLayoutBasis, type ExistingTextFrame } from '@/core/existing-text/frameGeometry';
+import { saveExistingTextCorrection, type ExistingTextCorrectionPlacement } from '@/core/existing-text/commitExistingTextDraft';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
 import { useToastStore } from '@/core/toast/store';
@@ -31,7 +33,7 @@ export interface ExistingTextFrameOverlayProps {
   onOpenEditor?: (mode: 'edit' | 'widen') => void;
 }
 
-type DragMode = 'none' | 'move';
+type DragMode = 'none' | 'move' | 'resize';
 type ViewportBasis = readonly [number, number, number, number];
 
 function pageDisplacement(x: number, y: number, scale: number, basis: ViewportBasis) {
@@ -71,6 +73,23 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
   const span = current?.span ?? null;
   const loading = resolveKey !== null && current === null;
   const [committing, setCommitting] = useState<boolean>(false);
+  const [copyDraft, setCopyDraft] = useState<{
+    key: string; owner: DocumentMutationOwner; span: ExistingTextSpan;
+    placement: ExistingTextCorrectionPlacement; reason: string;
+  } | null>(null);
+  const recoverable = copyDraft && copyDraft.key === resolveKey ? copyDraft : null;
+  const retainFrameCopy = async () => {
+    if (!recoverable || committing) return;
+    setCommitting(true);
+    try {
+      const result = await saveExistingTextCorrection(recoverable.owner, recoverable.span,
+        recoverable.span.text, undefined, recoverable.reason, undefined, recoverable.placement);
+      setCopyDraft(null);
+      addToast({ type: 'info', title: 'Editable copy placed', message: result.message });
+    } catch (error) {
+      addToast({ type: 'error', title: 'Editable copy not saved', message: error instanceof Error ? error.message : String(error) });
+    } finally { setCommitting(false); }
+  };
 
   // Drag interaction state
   const [dragMode, setDragMode] = useState<DragMode>('none');
@@ -155,7 +174,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
       if (event.pointerId !== start.pointerId) return;
       resetDrag();
 
-      if (!currentFrame || !workingBytes || !documentKey || !current || !span ||
+      if (!currentFrame || !workingBytes || !documentKey || !current || !span || !resolveKey ||
           start.resolveKey !== resolveKey) return;
       const deltaX = event.clientX - start.clientX;
       const deltaY = event.clientY - start.clientY;
@@ -165,6 +184,34 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
 
       if (!Number.isFinite(deltaXPt) || !Number.isFinite(deltaYPt) ||
           Math.hypot(deltaXPt, deltaYPt) < 2) return;
+
+      const owner = captureDocumentMutationOwner();
+      setCopyDraft(null);
+      const offerCopy = (placement: ExistingTextCorrectionPlacement, reason: string) => {
+        if (owner.session.documentKey === documentKey && isDocumentMutationOwnerCurrent(owner)) {
+          setCopyDraft({ key: resolveKey, owner, span, placement, reason });
+        }
+      };
+      if (dragMode === 'resize') {
+        const basis = sourceTextLayoutBasis(span.transform);
+        if (!basis) return;
+        const width = Math.max(36, currentFrame.bounds.width + basis.baseline.x * deltaXPt + basis.baseline.y * deltaYPt);
+        setCommitting(true);
+        try {
+          const result = await commandBus.execute({ workingBytes, command: materializePdfCommand({
+            type: 'RESIZE_EXISTING_TEXT_BLOCK', payload: { schemaVersion: 1, sourcePageIndex: pageNumber-1, sourcePageId: pageId,
+              intent: { schemaVersion: 1, sourceRevisionId: documentKey, pageIndex: pageNumber-1, pageId,
+                frame: currentFrame, newWidthPt: width, handle: 'e', overflowPolicy: 'spillover' } },
+          }, 'toolbar', documentKey) });
+          const reason = result.error?.message ?? result.message;
+          if (!result.success && !result.mutated && (result.error?.code === 'EXECUTION_FAILED' || result.error?.code === 'VALIDATION_FAILED')) {
+            offerCopy({ widthPt: width }, reason);
+          }
+          addToast({ type: result.success ? 'success' : 'error', title: result.success ? 'Text frame resized' : 'Resize not applied', message: reason });
+        } catch (error) { addToast({ type: 'error', title: 'Resize not applied', message: String(error) }); }
+        finally { setCommitting(false); }
+        return;
+      }
 
       const targetXPt = currentFrame.bounds.x + deltaXPt;
       const targetYPt = currentFrame.bounds.y + deltaYPt;
@@ -197,10 +244,14 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
         });
 
         if (!result.success) {
+          const reason = result.error?.message ?? result.message;
+          if (!result.mutated && (result.error?.code === 'EXECUTION_FAILED' || result.error?.code === 'VALIDATION_FAILED')) {
+            offerCopy({ point: { x: targetXPt, y: targetYPt }, widthPt: currentFrame.bounds.width }, reason);
+          }
           addToast({
             type: 'error',
             title: 'Move text frame failed',
-            message: result.error?.message ?? result.message,
+            message: reason,
           });
           return;
         }
@@ -249,7 +300,8 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
   let domY = textItem
     ? textItem.y
     : viewportHeight - (currentFrame!.bounds.y + currentFrame!.bounds.height) * scale;
-  const domW = textItem ? textItem.width : currentFrame!.bounds.width * scale;
+  let domW = textItem ? textItem.width : currentFrame!.bounds.width * scale;
+  if (dragMode === 'resize') domW = Math.max(36 * scale, domW + dragOffset.x);
   const domH = textItem ? textItem.height : currentFrame!.bounds.height * scale;
 
   // Apply live drag preview adjustments
@@ -293,6 +345,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
           dragMode === 'move' ? 'border-blue-600 bg-blue-500/20 shadow-lg' : 'hover:border-blue-600'
         }`}
       >
+        {span && span.direction !== 'ttb' && sourceTextLayoutBasis(span.transform) && <div data-testid="frame-resize-east" aria-label="Resize text frame" role="separator" onPointerDown={e => startDrag('resize', e)} className="absolute right-0 top-0 h-full w-2 cursor-ew-resize bg-blue-500/30" />}
         {/* Frame Action Bar / Floating Tag */}
         <div className="absolute -top-7 left-0 flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] font-medium shadow-md pointer-events-auto">
           <Move className="w-3 h-3 cursor-move" />
@@ -338,6 +391,15 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
             <X className="w-3 h-3" />
           </button>
         </div>
+
+        {recoverable && (
+          <button type="button" disabled={committing}
+            onClick={event => { event.stopPropagation(); void retainFrameCopy(); }}
+            title="Keep an editable Writer copy without removing the original PDF text"
+            className="absolute top-full left-0 mt-1 whitespace-nowrap rounded bg-blue-600 px-2 py-1 text-xs text-white">
+            Keep editable copy
+          </button>
+        )}
 
         {/* Live Coordinate Tooltip during Move */}
         {previewDisplacement && currentFrame && (

@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   FileText,
   Loader2,
-  ShieldCheck,
   Trash2,
   Type,
 } from 'lucide-react';
@@ -12,11 +11,13 @@ import { useShallow } from 'zustand/react/shallow';
 
 import type { ExistingTextUiCapability } from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
 import { checkExistingTextCapability } from '@/adapters/pdf-text/existingTextAnalysisClient';
+import { commitExistingTextDraft } from '@/core/existing-text/commitExistingTextDraft';
 import {
   PdfRendererAdapter,
   type PdfDocumentLease,
 } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { ExistingTextRegionReflowPanel } from './ExistingTextRegionReflowPanel';
+import { FREE_TEXT_FONTS, NATIVE_REPLACEMENT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
 import { Button } from '@/components/ui/Button';
 import {
   commandBus,
@@ -57,7 +58,7 @@ type InspectionState =
       message: string;
     };
 
-export const ExistingTextInspectorTab: React.FC = () => {
+export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> = ({ onFindReplace }) => {
   const {
     workingBytes,
     documentKey,
@@ -107,6 +108,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
     replacementText,
     setReplacementText,
   ] = React.useState('');
+  const [replacementFont, setReplacementFont] = React.useState<(typeof NATIVE_REPLACEMENT_FONTS)[number]>();
   const [
     capability,
     setCapability,
@@ -320,6 +322,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
     queueMicrotask(() => {
       if (!active) return;
       setReplacementText(selectedSpanKey ? selectedSpanText : '');
+      setReplacementFont(undefined);
       clearCheck();
     });
     return () => {
@@ -339,7 +342,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
         return;
       }
       if (
-        replacementText
+        !replacementFont && replacementText
         === selectedSpan.text
       ) {
         setCapability({
@@ -368,6 +371,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
             span:
               selectedSpan,
             replacementText,
+            styleOverride: replacementFont ? { fontFamily: replacementFont } : undefined,
             signal:
               controller.signal,
           });
@@ -396,151 +400,22 @@ export const ExistingTextInspectorTab: React.FC = () => {
       }
     };
 
-  const replaceNative =
-    async () => {
-      if (
-        !workingBytes
-        || !documentKey
-        || !selectedSpan
-        || capability?.status
-          !== 'native'
-      ) {
-        return;
-      }
-
-      setReplacing(true);
-      try {
-        const result =
-          await commandBus.execute({
-            workingBytes,
-            command:
-              materializePdfCommand(
-                {
-                  type:
-                    'REPLACE_EXISTING_TEXT',
-                  payload: {
-                    schemaVersion: 1,
-                    span:
-                      selectedSpan,
-                    intent:
-                      capability.intent,
-                    provenance:
-                      capability.provenance,
-                  },
-                },
-                'toolbar',
-                documentKey,
-              ),
-          });
-
-        if (!result.success) {
-          addToast({
-            type: 'error',
-            title:
-              'Text replacement failed',
-            message:
-              result.error
-                ?.message
-              ?? result.message,
-          });
-          return;
-        }
-
-        addToast({
-          type: 'success',
-          title:
-            'Existing text replaced',
-          message:
-            result.message,
-        });
-        setCapability(null);
-      } catch (error) {
-        addToast({
-          type: 'error',
-          title:
-            'Text replacement failed',
-          message:
-            error instanceof Error
-              ? error.message
-              : String(error),
-        });
-      } finally {
-        setReplacing(false);
-      }
-    };
-
-  const reconstructFallback =
-    async () => {
-      if (
-        !workingBytes
-        || !documentKey
-        || !selectedSpan
-        || capability?.status
-          !== 'fallback-proved'
-      ) {
-        return;
-      }
-
-      setReplacing(true);
-      try {
-        const result =
-          await commandBus.execute({
-            workingBytes,
-            command:
-              materializePdfCommand(
-                {
-                  type:
-                    'RECONSTRUCT_EXISTING_TEXT',
-                  payload: {
-                    schemaVersion: 1,
-                    span:
-                      selectedSpan,
-                    intent:
-                      capability.intent,
-                    provenance:
-                      capability.provenance,
-                  },
-                },
-                'toolbar',
-                documentKey,
-              ),
-          });
-
-        if (!result.success) {
-          addToast({
-            type: 'error',
-            title:
-              'Reconstructed replacement failed',
-            message:
-              result.error
-                ?.message
-              ?? result.message,
-          });
-          return;
-        }
-
-        addToast({
-          type: 'success',
-          title:
-            'Reconstructed text applied',
-          message:
-            result.message,
-        });
-        setCapability(null);
-      } catch (error) {
-        addToast({
-          type: 'error',
-          title:
-            'Reconstructed replacement failed',
-          message:
-            error instanceof Error
-              ? error.message
-              : String(error),
-        });
-      } finally {
-        setReplacing(false);
-      }
-    };
+  const applyEdit = async () => {
+    if (!workingBytes || !documentKey || !selectedSpan || selectedSpan.revisionId !== documentKey || replacing) return;
+    setReplacing(true);
+    try {
+      const result = await commitExistingTextDraft({
+        pdfBytes: workingBytes, currentRevisionId: documentKey, span: selectedSpan,
+        replacementText, styleOverride: replacementFont ? { fontFamily: replacementFont } : undefined,
+      }, capability);
+      addToast({ type: result.strategy === 'editable-correction' ? 'info' : 'success',
+        title: result.strategy === 'editable-correction' ? 'Editable correction saved' : 'Existing text updated',
+        message: result.message });
+      setCapability(null);
+    } catch (error) {
+      addToast({ type: 'error', title: 'Edit draft retained', message: error instanceof Error ? error.message : String(error) });
+    } finally { setReplacing(false); }
+  };
 
   const deleteSpan = async () => {
     if (!workingBytes || !documentKey || !selectedSpan || replacing) return;
@@ -609,9 +484,11 @@ export const ExistingTextInspectorTab: React.FC = () => {
           Existing PDF text
         </div>
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-          Inspect page {viewState.currentPage} text and check whether a replacement
-          can use the bounded native PDF path.
+          Edit text on page {viewState.currentPage} or find text across the document.
         </p>
+        {canInspect && onFindReplace && <Button size="sm" variant="secondary" onClick={onFindReplace}>
+          Find &amp; Replace in PDF
+        </Button>}
       </div>
 
       {!canInspect && (
@@ -770,14 +647,35 @@ export const ExistingTextInspectorTab: React.FC = () => {
               }}
               disabled={
                 !selectedSpan
-                || selectedSpan
-                  .editability
-                  === 'unsupported'
                 || replacing
               }
             />
           </label>
 
+          <label className="block space-y-1 text-xs">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Replacement font</span>
+            <select
+              className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              value={replacementFont ?? ''}
+              disabled={!selectedSpan || replacing}
+              onChange={(event) => {
+                const family = event.target.value;
+                setReplacementFont(NATIVE_REPLACEMENT_FONTS.find((font) => font === family));
+                clearCheck();
+              }}
+            >
+              <option value="">Original font</option>
+              {NATIVE_REPLACEMENT_FONTS.map((family) => (
+                <option key={family} value={family}>{FREE_TEXT_FONTS[freeTextFace(family)].label}</option>
+              ))}
+            </select>
+          </label>
+
+          <Button data-testid="existing-text-apply-btn" size="sm" className="w-full"
+            disabled={!selectedSpan || replacing || (!replacementFont && replacementText === selectedSpan.text) || !replacementText.trim()}
+            onClick={() => void applyEdit()}>
+            {replacing ? 'Applying…' : 'Apply text edit'}
+          </Button>
           <Button
             data-testid="existing-text-check-btn"
             variant="secondary"
@@ -801,7 +699,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
                 Checking…
               </>
             ) : (
-              'Check edit'
+              'Preview layout'
             )}
           </Button>
         </>
@@ -821,6 +719,9 @@ export const ExistingTextInspectorTab: React.FC = () => {
                 {' / '}
                 observed {formatPt(capability.nativeFit.observedAdvancePt)}.
               </div>
+              {capability.nativeFit.layoutAdvisory && (
+                <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-300">{capability.nativeFit.layoutAdvisory}</p>
+              )}
               {capability.nativeFit.atomicFragmentCount && (
                 <p className="mt-1 text-[11px] opacity-90">
                   {capability.nativeFit.atomicFragmentCount} checked fragments will be edited together without moving their slots.
@@ -838,73 +739,34 @@ export const ExistingTextInspectorTab: React.FC = () => {
               )}
               {capability.nativeFit.letterSpacingReductionPt !== undefined && (
                 <p className="mt-1 text-[11px] opacity-90">
-                  Letter spacing is reduced by {formatPt(capability.nativeFit.letterSpacingReductionPt)} to fit the original width.
+                  Letter spacing is reduced by {formatPt(capability.nativeFit.letterSpacingReductionPt)} to fit the available space.
                 </p>
               )}
             </div>
           </div>
-          <Button
-            data-testid="existing-text-replace-btn"
-            size="sm"
-            className="mt-3 w-full"
-            disabled={replacing}
-            onClick={() =>
-              void replaceNative()
-            }
-          >
-            {replacing
-              ? 'Replacing…'
-              : 'Replace existing text'}
-          </Button>
         </StatusCard>
       )}
 
-      {capability?.status
-        === 'fallback-proved' && (
+      {capability?.status === 'fallback-proved' && (
         <StatusCard tone="warning">
           <div className="flex items-start gap-2">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
-              <div className="font-semibold">
-                {capability.fallbackReason === 'SUBSET_GLYPH_SUBSTITUTION'
-                  ? `Subset font fallback (${capability.substituteFontName ?? 'Helvetica'})`
-                  : capability.fallbackReason === 'STYLE_OVERRIDE'
-                  ? 'Style override reconstruction'
-                  : 'Replacement is too wide; fallback evidence is proved'}
-              </div>
-              <div className="mt-1 text-[11px] opacity-90">
-                {capability.fallbackReason === 'SUBSET_GLYPH_SUBSTITUTION'
-                  ? `Characters outside the embedded font subset will be rendered cleanly using the closest matching standard font (${capability.substituteFontName ?? 'Helvetica'}) over a proved solid background.`
-                  : capability.fallbackReason === 'STYLE_OVERRIDE'
-                  ? 'Custom typography and styling overrides will be applied over a proved solid background.'
-                  : 'A solid background and foreign-paint-free clearance region were proved for this revision. Applying this action masks the proved source appearance and redraws the replacement; it does not rewrite the original text operator.'}
-              </div>
+              <div className="font-semibold">Apply may use a different editing strategy</div>
+              <p className="mt-1 text-[11px]">The current font or layout may not fit. Apply will try to preserve the source position, or keep an editable correction if needed.</p>
             </div>
           </div>
-          <Button
-            data-testid="existing-text-reconstruct-btn"
-            size="sm"
-            className="mt-3 w-full"
-            disabled={replacing}
-            onClick={() =>
-              void reconstructFallback()
-            }
-          >
-            {replacing
-              ? 'Applying…'
-              : 'Apply reconstructed replacement'}
-          </Button>
         </StatusCard>
       )}
 
       {capability?.status
         === 'unavailable' && (
-        <StatusCard tone="danger">
+        <StatusCard tone="warning">
           <div className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="w-full">
               <div className="font-semibold">
-                Editing unavailable
+                Native rewrite not resolved; Apply retains an editable correction
               </div>
               {capability.nativeFit?.status === 'unmeasurable' &&
                 capability.nativeFit.reason === 'MISSING_SUBSET_GLYPHS' &&

@@ -1,9 +1,11 @@
+// @vitest-environment node
+import { extractSourceSpans } from './existingTextSourceFixture';
 import { describe, it, expect } from 'vitest';
 import { PDFDocument, PDFName, StandardFonts } from 'pdf-lib';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
 import { evaluateExistingTextUiCapability } from '../PdfLibExistingTextUiEvaluation';
-import { applyReconstructedExistingTextReplacementToDocument } from '../PdfLibExistingTextReconstruction';
+import { applySimpleExistingTextReplacementToDocument } from '../PdfLibExistingTextReplacement';
 import { readExistingTextPageContentStreams } from '../PdfLibExistingTextContentStreams';
 import {
   snapRotationDegrees,
@@ -12,7 +14,7 @@ import {
 } from '@/core/existing-text/rotatedTextGeometry';
 
 describe('OnBoard IR Phase I Adversarial Falsifiers: Rotated & Angled Existing Text Editing', () => {
-  it('Falsifier 1: 90° vertical ascending text reconstruction emits rotate: degrees(90) in content stream without reverting to horizontal', async () => {
+  it('Falsifier 1: 90° vertical ascending text retains its 90° source transform', async () => {
     const doc = await PDFDocument.create();
     const font = await doc.embedFont(StandardFonts.Helvetica);
     const page = doc.addPage([612, 792]);
@@ -60,18 +62,18 @@ describe('OnBoard IR Phase I Adversarial Falsifiers: Rotated & Angled Existing T
       replacementText: 'NEW VERTICAL TAG EXPANDED',
     });
 
-    expect(capability.status).toBe('fallback-proved');
+    if (capability.status !== 'native') throw new Error(JSON.stringify(capability));
 
     const loadedDoc = await PDFDocument.load(bytes);
     const lib = await pdfLib();
-    const result = await applyReconstructedExistingTextReplacementToDocument(
+    const result = await applySimpleExistingTextReplacementToDocument(
       loadedDoc,
       lib,
       {
         currentRevisionId: documentKey,
         span,
-        intent: capability.intent!,
-        provenance: capability.provenance!,
+        intent: capability.intent,
+        provenance: capability.provenance,
       },
     );
 
@@ -86,9 +88,13 @@ describe('OnBoard IR Phase I Adversarial Falsifiers: Rotated & Angled Existing T
     // In PDF: a 90 degree drawText emits [0, 1, -1, 0, ...] Tm
     // and drawRectangle emits rotate [0, 1, -1, 0, ...] cm
     expect(content).toMatch(/0(\.0+)?\s+1(\.0+)?\s+-1(\.0+)?\s+0(\.0+)?/);
+    expect(content.match(/1 1 1 rg/g)).toHaveLength(1);
+    const after = await extractSourceSpans(savedBytes, documentKey);
+    expect(after.map(row => row.text)).toEqual([capability.intent.replacementText]);
+    expect(after[0].transform).toEqual(span.transform);
   });
 
-  it('Falsifier 2: 270° vertical descending text reconstruction maintains downward orientation', async () => {
+  it('Falsifier 2: 270° vertical descending text retains its downward source orientation', async () => {
     const doc = await PDFDocument.create();
     const font = await doc.embedFont(StandardFonts.Helvetica);
     const page = doc.addPage([612, 792]);
@@ -134,18 +140,18 @@ describe('OnBoard IR Phase I Adversarial Falsifiers: Rotated & Angled Existing T
       replacementText: 'DOWNWARD REPLACED',
     });
 
-    expect(capability.status).toBe('fallback-proved');
+    if (capability.status !== 'native') throw new Error(JSON.stringify(capability));
 
     const loadedDoc = await PDFDocument.load(bytes);
     const lib = await pdfLib();
-    await applyReconstructedExistingTextReplacementToDocument(
+    await applySimpleExistingTextReplacementToDocument(
       loadedDoc,
       lib,
       {
         currentRevisionId: documentKey,
         span,
-        intent: capability.intent!,
-        provenance: capability.provenance!,
+        intent: capability.intent,
+        provenance: capability.provenance,
       },
     );
 
@@ -156,9 +162,13 @@ describe('OnBoard IR Phase I Adversarial Falsifiers: Rotated & Angled Existing T
 
     // In PDF: 270 degrees emits [0, -1, 1, 0, ...] Tm
     expect(content).toMatch(/0(\.0+)?\s+-1(\.0+)?\s+1(\.0+)?\s+0(\.0+)?/);
+    expect(content.match(/1 1 1 rg/g)).toHaveLength(1);
+    const after = await extractSourceSpans(savedBytes, documentKey);
+    expect(after.map(row => row.text)).toEqual([capability.intent.replacementText]);
+    expect(after[0].transform).toEqual(span.transform);
   });
 
-  it('Falsifier 3: 180° inverted text reconstruction emits [-1, 0, 0, -1] orientation', async () => {
+  it('Falsifier 3: 180° inverted text retains its inverted source orientation', async () => {
     const doc = await PDFDocument.create();
     const font = await doc.embedFont(StandardFonts.Helvetica);
     const page = doc.addPage([612, 792]);
@@ -204,18 +214,18 @@ describe('OnBoard IR Phase I Adversarial Falsifiers: Rotated & Angled Existing T
       replacementText: 'INVERTED REPLACED',
     });
 
-    expect(capability.status).toBe('fallback-proved');
+    if (capability.status !== 'native') throw new Error(JSON.stringify(capability));
 
     const loadedDoc = await PDFDocument.load(bytes);
     const lib = await pdfLib();
-    await applyReconstructedExistingTextReplacementToDocument(
+    await applySimpleExistingTextReplacementToDocument(
       loadedDoc,
       lib,
       {
         currentRevisionId: documentKey,
         span,
-        intent: capability.intent!,
-        provenance: capability.provenance!,
+        intent: capability.intent,
+        provenance: capability.provenance,
       },
     );
 
@@ -226,6 +236,10 @@ describe('OnBoard IR Phase I Adversarial Falsifiers: Rotated & Angled Existing T
 
     // In PDF: 180 degrees emits [-1, 0, 0, -1, ...] Tm
     expect(content).toMatch(/-1(\.0+)?\s+0(\.0+)?\s+0(\.0+)?\s+-1(\.0+)?/);
+    expect(content.match(/1 1 1 rg/g)).toHaveLength(1);
+    const after = await extractSourceSpans(savedBytes, documentKey);
+    expect(after.map(row => row.text)).toEqual([capability.intent.replacementText]);
+    expect(after[0].transform).toEqual(span.transform);
   });
 
   it('Falsifier 4: Rotated Whiteout Clearance correctly computes rotated envelope without clipping adjacent horizontal text', () => {

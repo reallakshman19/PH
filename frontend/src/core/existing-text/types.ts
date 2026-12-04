@@ -115,6 +115,7 @@ export interface ExistingTextRegionPreview {
   fontSizePt: number;
   lines: Array<{ text: string; leftPt: number; baselineFromTopPt: number }>;
   spacedAroundPaint?: true;
+  warnings?: string[];
 }
 
 export interface ExistingTextEditIntent {
@@ -129,6 +130,10 @@ export interface ExistingTextEditIntent {
   sourceFragment?: ExistingTextFragmentRange;
   /** Ordered changed ranges for an atomic, fixed-slot row edit. */
   sourceFragments?: readonly ExistingTextFragmentRange[];
+  /** A layout-checked direct rewrite. The writer verifies the fit again. */
+  nativeFontEdit?: true;
+  /** First source-show range in a reconstructed multi-show row. */
+  rowRewrite?: ExistingTextFragmentRange;
   regionReflow?: ExistingTextRegionConstraint;
   sourceEditability:
     | 'native-replacement-candidate'
