@@ -43,13 +43,16 @@ export function findSheetJoins(graph:RouteGraph,routes:readonly Route[],limitMm=
 /** A terminal approaching the interior of a header is a tee candidate, never an automatic crossing connection. */
 export function findBranches(graph:RouteGraph,routes:readonly Route[],tol=.35):BranchCandidate[]{
   const result:BranchCandidate[]=[],byId=new Map(routes.map(r=>[r.id,r]));
-  for(const node of graph.nodes){
-    if(node.ports.length!==1)continue;
-    const port=node.ports[0],branch=byId.get(port.routeId);if(!branch)continue;
-    const direction=outward(branch,port.end);if(!direction)continue;
-    for(const header of routes){
-      if(header.id===branch.id||header.layer!==branch.layer||header.curve.kind!=='line')continue;
-      const {a,b}=header.curve.line,v=sub(b,a),len=dist(a,b);if(len<=2*tol)continue;
+  const terminals=graph.nodes.filter(n=>n.ports.length===1).sort((a,b)=>a.point.x-b.point.x);
+  function lower(x:number){let lo=0,hi=terminals.length;while(lo<hi){const mid=(lo+hi)>>>1;if(terminals[mid].point.x<x)lo=mid+1;else hi=mid;}return lo;}
+  for(const header of routes){
+    if(header.componentHint||header.curve.kind!=='line')continue;
+    const {a,b}=header.curve.line,v=sub(b,a),len=dist(a,b);if(len<=2*tol)continue;
+    const right=Math.max(a.x,b.x)+tol,bottom=Math.max(a.y,b.y)+tol,top=Math.min(a.y,b.y)-tol;
+    for(let i=lower(Math.min(a.x,b.x)-tol);i<terminals.length&&terminals[i].point.x<=right;i++){
+      const node=terminals[i],port=node.ports[0],branch=byId.get(port.routeId);
+      if(!branch||branch.componentHint||header.id===branch.id||header.layer!==branch.layer||node.point.y<top||node.point.y>bottom)continue;
+      const direction=outward(branch,port.end);if(!direction)continue;
       const t=dot(sub(node.point,a),v)/(len*len);
       if(t*len<=tol||(1-t)*len<=tol)continue;
       const p=lerp(a,b,t);if(dist(p,node.point)>tol)continue;

@@ -17,6 +17,8 @@ export interface RegionProfile {
   thickStrokePt:number;
   layers?:readonly string[];
   drafting?:'separate'|'include';
+  strokeFocus?:'auto'|'all';
+  connectBranches?:boolean;
   recognizeFittings?:boolean;
 }
 export function profileForRegion(region:SourceRegion):RegionProfile{

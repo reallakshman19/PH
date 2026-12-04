@@ -11,13 +11,15 @@ const midpoint=(a:Point2D,b:Point2D)=>lerp(a,b,.5);
 /** Discover native two-port fittings using actual symbol geometry and adjacent open
  * pipe endpoints. This is intentionally separate from the OCR and pipe-width engines.
  * Source paths stay in the acquired scene. No physical dimensions are assigned here. */
-export function discoverFittings(acquired:AcquiredRegion,pieces:readonly CurvePiece[],profile:RegionProfile){
+export function discoverFittings(acquired:AcquiredRegion,pieces:readonly CurvePiece[],profile:RegionProfile,pipePieces:readonly CurvePiece[]=pieces){
   if(profile.recognizeFittings===false)return {routes:[] as Route[],consumed:new Set<string>()};
   const tol=Math.max(.3,profile.tolerancePt*2),cellSize=Math.max(1,tol),key=(x:number,y:number)=>x+','+y,cell=(x:number)=>Math.floor(x/cellSize);
   const byPath=new Map<string,CurvePiece[]>(),ends=new Map<string,{p:CurvePiece;point:Point2D;other:Point2D}[]>();
   for(const p of pieces){
     const group=byPath.get(p.pathId)??[];group.push(p);byPath.set(p.pathId,group);
-    if(p.closed||p.clipped||p.curve.kind!=='line')continue;
+  }
+  for(const p of pipePieces){
+    if(p.closed||p.clipped||p.dashed||p.curve.kind!=='line')continue;
     const {a,b}=p.curve.line;
     for(const [point,other] of [[a,b],[b,a]]){
       const k=key(cell(point.x),cell(point.y)),bucket=ends.get(k)??[];bucket.push({p,point,other});ends.set(k,bucket);
@@ -83,7 +85,7 @@ export function discoverFittings(acquired:AcquiredRegion,pieces:readonly CurvePi
     c.pieceIds.forEach(id=>consumed.add(id));
     // Match the adjacent pipe layer if both connections have the same layer; otherwise
     // leave the fitting on its native symbol layer for later explicit editing.
-    const adjacent=pieces.filter(p=>!p.closed&&!c.pieceIds.includes(p.id)&&[c.a,c.b].some(at=>[0,1].some(t=>dist(pointAt(p.curve,t),at)<=tol)));
+    const adjacent=pipePieces.filter(p=>!p.closed&&!c.pieceIds.includes(p.id)&&[c.a,c.b].some(at=>[0,1].some(t=>dist(pointAt(p.curve,t),at)<=tol)));
     const layers=[...new Set(adjacent.map(p=>p.layer))];
     routes.push({id:JSON.stringify(['fitting',c.kind,...c.pieceIds.slice().sort()]),kind:'centerline',curve:{kind:'line',line:{a:c.a,b:c.b}},sourceIds:c.pieceIds,componentHint:c.kind,layer:layers.length===1?layers[0]:c.layer});
   }

@@ -1,0 +1,36 @@
+import {describe,it,expect} from 'vitest';
+import type {CadHarvestedPath,Point2D} from '../cad-geometry/types';
+import {profileForRegion,type AcquiredRegion,type Route} from './contracts';
+import {reconstructRegion} from './reconstruct';
+import {buildRouteGraph} from './routeGraph';
+import {splitUniqueBranches,consolidateStraightRoutes} from './network';
+const p=(x:number,y:number):Point2D=>({x,y});
+const route=(id:string,a:Point2D,b:Point2D):Route=>({id,kind:'thick-stroke',graphicalWidthPt:2.16,sourceIds:[id],curve:{kind:'line',line:{a,b}}});
+const line=(id:string,a:Point2D,b:Point2D,width:number):CadHarvestedPath=>({id,strokeWidth:width,paintingOp:'stroke',subpaths:[{points:[a,b],isClosed:false,operations:[{type:'move',point:a},{type:'line',point:b}]}]});
+function scene(paths:CadHarvestedPath[]):AcquiredRegion{
+ return {input:{documentId:'doc',revision:'r',region:{id:'r',name:'r',pageNumber:1,view:'isometric',scale:'nts',lines:'unknown',rect:{x:0,y:0,width:200,height:200}}},paths,text:[],ocr:[],raster:[],notes:[]};
+}
+describe('network-aware engineering reconstruction',()=>{
+ it('uses the connected heavy ISO network and keeps all thin native paths',()=>{
+  const heavy=[line('a',p(10,20),p(50,20),2.16),line('b',p(50,20),p(80,20),2.16),line('c',p(80,20),p(80,90),2.16)];
+  const thin=Array.from({length:8},(_,i)=>line('d'+i,p(10,100+i*3),p(160,100+i*3),.31));
+  const s=scene([...heavy,...thin]),profile=profileForRegion(s.input.region),r=reconstructRegion(s,profile);
+  expect(r.routes).toHaveLength(2);expect(r.routes.flatMap(r=>r.sourceIds)).toHaveLength(3);
+  expect(thin.every(t=>r.remainingPathIds.includes(t.id))).toBe(true);
+  expect(reconstructRegion(s,{...profile,strokeFocus:'all'}).routes.length).toBeGreaterThan(2);
+ });
+ it('consolidates uninterrupted lines but preserves a three-port junction',()=>{
+  const a=route('a',p(0,0),p(10,0)),b=route('b',p(10,0),p(20,0)),c=route('c',p(10,0),p(10,10));
+  expect(consolidateStraightRoutes([a,b],.35)).toHaveLength(1);
+  expect(consolidateStraightRoutes([a,b,c],.35)).toHaveLength(3);
+ });
+ it('splits an unambiguous terminal tee without joining an interior crossing',()=>{
+  const r=[route('h',p(0,10),p(40,10)),route('b',p(10,0),p(10,10)),route('cross',p(25,0),p(25,20))];
+  const out=splitUniqueBranches(r,.35);
+  expect(out).toHaveLength(4);expect(buildRouteGraph(out).nodes.filter(n=>n.ports.length===3)).toHaveLength(1);
+ });
+ it('does not split competing headers at an ambiguous terminal',()=>{
+  const r=[route('h',p(0,10),p(40,10)),route('h2',p(0,10.2),p(40,10.2)),route('b',p(10,0),p(10,10))];
+  expect(splitUniqueBranches(r,.35)).toEqual(r);
+ });
+});
