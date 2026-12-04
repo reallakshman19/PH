@@ -21,12 +21,18 @@ import { WriterRecoveryBanner } from '@/components/writer-v2/WriterRecoveryBanne
 import { WriterToolsHub } from '@/components/writer-v2/WriterToolsHub';
 import { WriterBlankDocumentCanvas } from '@/components/writer-v2/WriterBlankDocumentCanvas';
 
+import { activeCadSheet,useStandaloneCad } from '@/core/engineering-canvas/standaloneDocument';
+import { StandaloneCadWorkspace,OpenCadDrawingButton } from '@/components/cad/StandaloneCadWorkspace';
+
 export const WorkspacePage: React.FC = () => {
   const capabilities = useCapabilities();
   const activeMode = useEditorStore((state) => state.activeMode);
   const viewState = useSessionStore((state) => state.viewState);
   const documentMeta = useWriterV2Store((state) => state.documentMeta);
   const toolsHubOpen = useWriterV2Store((state) => state.toolsHubOpen);
+  const cadSheet=useStandaloneCad(()=>activeCadSheet());
+  const activeGeneration=useSessionStore(()=>activeCadSheet());
+  const standaloneCad=cadSheet&&activeGeneration?cadSheet:null;
   const isBlankDocument = documentMeta?.mode === 'blankDocument';
 
   return (
@@ -37,6 +43,7 @@ export const WorkspacePage: React.FC = () => {
           <>
             <ModeBar />
             <CtxBar />
+            <OpenCadDrawingButton />
             {/* Keep ribbon always mounted so its height never causes a layout shift. */}
             <div style={{ display: activeMode === 'write' ? undefined : 'none' }}>
               <WriterRibbon />
@@ -46,7 +53,7 @@ export const WorkspacePage: React.FC = () => {
         leftRail={<LeftRail />}
         sidebar={<SidebarPanel />}
         workspace={
-          isBlankDocument ? (
+          standaloneCad ? <StandaloneCadWorkspace key={standaloneCad.id} sheet={standaloneCad}/> : isBlankDocument ? (
             <WriterBlankDocumentCanvas
               documentMeta={documentMeta}
               scale={viewState.zoom / 100}
