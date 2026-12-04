@@ -1,5 +1,6 @@
 import { inflateSync } from 'node:zlib';
 import { describe,it,expect } from 'vitest';
+import { suggestMarkerNames } from './markerSuggestions';
 import { reconstructStraightLines } from './straightChart';
 import { newChartDraft,recoverPoint } from './manualChart';
 import { intersectCurve } from './vectorChart';
@@ -27,6 +28,10 @@ describe('CT-B09 source-derived neutral mask',()=>{
   for(let i=0;i<width*height;i++)if(bits[i>>3]&(128>>(i%8)))data.fill(0,i*4,i*4+3);
   const curves=reconstructStraightLines({width,height,data},flangePlot);
   expect(curves).toHaveLength(5);
+  // Unknown tiny glyphs must not be declared filled from the center pixel.
+  const suggestions=suggestMarkerNames({width,height,data},curves);
+  expect(suggestions[curves[3].id]?.startsWith('Filled')??false).toBe(false);
+  expect(suggestions[curves[4].id]?.startsWith('Filled')??false).toBe(false);
   const d=newChartDraft(),pt=(x:number,y:number)=>({x:x/width,y:y/height});
   d.x.anchors=[{point:pt(64.8,223.5),value:'0'},{point:pt(406,221.7),value:'100000'}];
   d.y.anchors=[{point:pt(64.8,223.5),value:'0'},{point:pt(64.8,63.5),value:'10000'}];

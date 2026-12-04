@@ -2,7 +2,7 @@ import type { Pixels } from './rasterChart';
 import type { VectorCurve } from './vectorChart';
 import type { Point } from './manualChart';
 export type MarkerShape='circle'|'square'|'diamond'|'triangle';
-export type MarkerSuggestion={point:Point;kind:'hollow'|'filled';radius:number;shape?:MarkerShape};
+export type MarkerSuggestion={point:Point;kind:'hollow'|'filled'|'unknown';radius:number;shape?:MarkerShape};
 type Match={shape:MarkerShape;kind:'hollow'|'filled';score:number};
 /** Compare small upright glyph templates after excluding the underlying stroke.
  * Tiny indistinguishable symbols deliberately retain a generic name. */
@@ -41,7 +41,7 @@ export function markerSuggestions(p:Pixels,curve:VectorCurve):MarkerSuggestion[]
  const dx=(bx-ax)/len,dy=(by-ay)/len;
  const dark=(x:number,y:number)=>{x=Math.round(x);y=Math.round(y);if(x<0||y<0||x>=w||y>=h)return false;const i=(y*w+x)*4;return Math.max(data[i],data[i+1],data[i+2])<175&&Math.max(data[i],data[i+1],data[i+2])-Math.min(data[i],data[i+1],data[i+2])<40;};
  const radius=Math.max(3,Math.min(12,Math.round(Math.min(w,h)*.018)));
- const scores:{t:number;n:number;center:boolean}[]=[];
+ const scores:{t:number;n:number}[]=[];
  for(let t=radius*2;t<len-radius*2;t++){
   const x=ax+t*dx,y=ay+t*dy;
   let horizontal=0,vertical=0;
@@ -49,20 +49,20 @@ export function markerSuggestions(p:Pixels,curve:VectorCurve):MarkerSuggestion[]
   if(horizontal>radius*4||vertical>radius*4)continue;
   let n=0;
   for(let i=-radius;i<=radius;i++)for(let j=-radius;j<=radius;j++)if(i*i+j*j<=radius*radius&&Math.abs(j)>1.4&&dark(x+i*dx-j*dy,y+i*dy+j*dx))n++;
-  if(n>=radius*2)scores.push({t,n,center:dark(x,y)});
+  if(n>=radius*2)scores.push({t,n});
  }
  const out:MarkerSuggestion[]=[];
  for(const s of scores.sort((a,b)=>b.n-a.n)){
   const x=ax+s.t*dx,y=ay+s.t*dy;
   if(out.some(v=>Math.hypot(v.point.x*w-x,v.point.y*h-y)<radius*3))continue;
   const match=classifyMarkerPatch(dark,x,y,radius,dx,dy);
-  out.push({point:{x:x/w,y:y/h},kind:match?.kind??(s.center?'filled':'hollow'),radius,...(match?{shape:match.shape}:{})});
+  out.push({point:{x:x/w,y:y/h},kind:match?.kind??'unknown',radius,...(match?{shape:match.shape}:{})});
  }
  return out.sort((a,b)=>a.point.x-b.point.x);
 }
 export function suggestMarkerNames(p:Pixels,curves:VectorCurve[]):Record<string,string>{
  const entries=curves.flatMap(c=>{const marks=markerSuggestions(p,c);if(marks.length<3)return [];
-  const hollow=marks.filter(m=>m.kind==='hollow').length,filled=marks.length-hollow;
+  const hollow=marks.filter(m=>m.kind==='hollow').length,filled=marks.filter(m=>m.kind==='filled').length;
   const kind=hollow>=Math.ceil(marks.length*.8)?'Hollow':filled>=Math.ceil(marks.length*.8)?'Filled':null;
   const shapes=marks.flatMap(m=>m.shape?[m.shape]:[]);
   const shape=shapes.find(s=>shapes.filter(v=>v===s).length>=Math.max(2,Math.ceil(marks.length*.6)));
