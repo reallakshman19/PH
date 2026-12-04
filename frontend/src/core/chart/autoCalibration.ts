@@ -29,6 +29,24 @@ export function fitAxis(ticks:Tick[],axis:'x'|'y',plot:Plot):AxisFit|null{
   }
  }
  if(!best||best.count<2)return null;
+ // Refit the consensus rather than anchoring to a possibly noisy pair.
+ // Work in transformed value space, so the same calculation handles log axes.
+ const f=(v:number)=>best!.scale==='log'?Math.log(v):v;
+ const slope=(best.b.p-best.a.p)/(f(best.b.v)-f(best.a.v));
+ const predict=(v:number)=>best!.a.p+(f(v)-f(best!.a.v))*slope;
+ const supported=unique.filter(t=>(best!.scale==='linear'||t.v>0)&&Math.abs(predict(t.v)-t.p)/span<.022);
+ if(supported.length>2){
+  const meanV=supported.reduce((s,t)=>s+f(t.v),0)/supported.length;
+  const meanP=supported.reduce((s,t)=>s+t.p,0)/supported.length;
+  const variance=supported.reduce((s,t)=>s+(f(t.v)-meanV)**2,0);
+  const fittedSlope=supported.reduce((s,t)=>s+(f(t.v)-meanV)*(t.p-meanP),0)/variance;
+  const fit=(v:number)=>meanP+(f(v)-meanV)*fittedSlope;
+  const residual=supported.map(t=>Math.abs(fit(t.v)-t.p)/span);
+  if(Number.isFinite(fittedSlope)&&fittedSlope!==0&&residual.every(e=>e<.022)){
+   const first=supported[0],last=supported[supported.length-1];
+   best={...best,a:{...first,p:fit(first.v)},b:{...last,p:fit(last.v)},residual:residual.reduce((s,e)=>s+e,0)/residual.length};
+  }
+ }
  const anchor=(t:Tick)=>({point:axis==='x'?{x:t.p,y:plot.bottom}:{x:plot.left,y:t.p},value:String(t.v)});
  return {axis:{label:axis.toUpperCase(),scale:best.scale,anchors:[anchor(best.a),anchor(best.b)]},count:best.count,residual:best.residual,ambiguous:best.count===2};
 }

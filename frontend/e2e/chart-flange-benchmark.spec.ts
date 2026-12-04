@@ -1,4 +1,4 @@
-import { test,expect } from '@playwright/test';
+import { test,expect,type Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { readFile,writeFile } from 'node:fs/promises';
 import JSZip from 'jszip';
@@ -8,27 +8,7 @@ import { flangeBenchmarkPng } from './fixtures/chart-benchmark/flangeBenchmarkPn
 test.use({viewport:{width:1440,height:1000}});
 test('CT-B09 PDF crop, five engineering curves, physical units and wide CSV',async({page})=>{
  test.setTimeout(180_000);
- const pdf=await PDFDocument.create(),w=438/.84,h=272/.84;
- const p=pdf.addPage([w,h]),png=await pdf.embedPng(await flangeBenchmarkPng());
- expect(png.width).toBe(438);expect(png.height).toBe(272);
- p.drawImage(png,{x:w*.08,y:h*.08,width:438,height:272});
- await stubNativeFilePickers(page);await page.goto('./');
- const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
- await picker.setFiles({name:'CT-B09-flange.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())});
- await expect(page.locator('[data-page="1"] canvas')).toBeVisible({timeout:20000});
- await page.getByRole('button',{name:'OCR',exact:true}).click();
- await page.getByRole('tab',{name:'Annotate'}).click();
- await page.getByRole('button',{name:'More',exact:true}).click();
- await page.getByRole('menuitem',{name:/OCR Area/}).click();
- const capture=page.getByTestId('writer-overlay-capture').first();
- await expect(capture).toBeVisible();const box=await capture.boundingBox();if(!box)throw Error('No capture box');
- await page.mouse.move(box.x+box.width*.08,box.y+box.height*.08);await page.mouse.down();
- await page.mouse.move(box.x+box.width*.92,box.y+box.height*.92,{steps:8});await page.mouse.up();
- await page.getByTestId('ocr-document-region-mode-picker').getByRole('button',{name:'text',exact:true}).click();
- await page.getByTestId('ocr-region-select').first().click();
- await page.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
- const panel=page.getByTestId('chart-to-table-workspace').filter({visible:true}).first();
- await expect(panel.getByAltText('Original chart crop')).toBeVisible({timeout:30000});
+ const panel=await openFlange(page);
  const svg=panel.locator('svg[aria-label="Chart point selection"]');
  for(const [button,x,y,label,value] of [['Pick X1',64.8,223.5,'X anchor 1 value','0'],['Pick X2',406,221.7,'X anchor 2 value','100'],['Pick Y1',64.8,223.5,'Y anchor 1 value','0'],['Pick Y2',64.8,63.5,'Y anchor 2 value','10']] as const){
   await panel.getByRole('button',{name:button,exact:true}).click();
@@ -90,4 +70,65 @@ test('CT-B09 PDF crop, five engineering curves, physical units and wide CSV',asy
  await page.getByRole('button',{name:'Close Chart to Table',exact:true}).filter({visible:true}).first().click();
  await page.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
  await expect(panel.getByRole('button',{name:'Wide batch CSV',exact:true})).toBeVisible();
+ await panel.getByRole('button',{name:'Wide batch to Writer',exact:true}).click();
+ await expect(page.getByTestId('ocr-writer-connected-summary')).toHaveAttribute('data-status','success',{timeout:20000});
+ await page.getByRole('tab',{name:'Write',exact:true}).click();
+ const [project]=await Promise.all([page.waitForEvent('download',{timeout:25000}),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
+ const projectPath=await project.path();if(!projectPath)throw Error('Missing Writer project');
+ const archive=await JSZip.loadAsync(await readFile(projectPath));
+ const elements=JSON.parse(await archive.file('writer-elements.json')!.async('string')) as import('../src/core/writer-v2/types').WriterElementV2[];
+ const tables=elements.filter(e=>e.id.startsWith('chart-table-'));
+ expect(tables).toHaveLength(1);expect(tables[0].type).toBe('tableBox');
+ const table=tables[0].tableData!;
+ expect(table.columns).toHaveLength(6);expect(table.rows).toHaveLength(15);
+ expect(table.hasHeaderRow).toBe(true);
+ expect(table.rows.map(r=>r.cells.map(c=>c.text))).toEqual(rows.map(r=>r.map(v=>v===null?'':String(v))));
+ await test.info().attach('CT-B09-writer-table.json',{body:JSON.stringify(table),contentType:'application/json'});
+});
+
+async function openFlange(page:Page){
+ const pdf=await PDFDocument.create(),w=438/.84,h=272/.84;
+ const p=pdf.addPage([w,h]),png=await pdf.embedPng(await flangeBenchmarkPng());
+ expect(png.width).toBe(438);expect(png.height).toBe(272);
+ p.drawImage(png,{x:w*.08,y:h*.08,width:438,height:272});
+ await stubNativeFilePickers(page);await page.goto('./');
+ const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
+ await picker.setFiles({name:'CT-B09-flange.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())});
+ await expect(page.locator('[data-page="1"] canvas')).toBeVisible({timeout:20000});
+ await page.getByRole('button',{name:'OCR',exact:true}).click();
+ await page.getByRole('tab',{name:'Annotate'}).click();
+ await page.getByRole('button',{name:'More',exact:true}).click();
+ await page.getByRole('menuitem',{name:/OCR Area/}).click();
+ const capture=page.getByTestId('writer-overlay-capture').first();
+ await expect(capture).toBeVisible();const box=await capture.boundingBox();if(!box)throw Error('No capture box');
+ await page.mouse.move(box.x+box.width*.08,box.y+box.height*.08);await page.mouse.down();
+ await page.mouse.move(box.x+box.width*.92,box.y+box.height*.92,{steps:8});await page.mouse.up();
+ await page.getByTestId('ocr-document-region-mode-picker').getByRole('button',{name:'text',exact:true}).click();
+ await page.getByTestId('ocr-region-select').first().click();
+ await page.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
+ const panel=page.getByTestId('chart-to-table-workspace').filter({visible:true}).first();
+ await expect(panel.getByAltText('Original chart crop')).toBeVisible({timeout:30000});
+ return panel;
+}
+
+test('CT-B09 automatic chart calibration reads ticks and scale words without manual anchors',async({page})=>{
+ test.setTimeout(180_000);
+ const panel=await openFlange(page);
+ await panel.getByRole('button',{name:'Auto calibrate',exact:true}).click();
+ await expect(panel.getByRole('status').filter({hasText:/Detected \d+ X ticks and \d+ Y ticks/})).toBeVisible({timeout:120000});
+ const status=await panel.getByRole('status').filter({hasText:/Detected \d+ X ticks and \d+ Y ticks/}).innerText();
+ const match=/Detected (\d+) X ticks and (\d+) Y ticks/.exec(status);
+ expect(Number(match?.[1])).toBeGreaterThanOrEqual(3);expect(Number(match?.[2])).toBeGreaterThanOrEqual(3);
+ await expect(panel.getByLabel('X axis multiplier',{exact:true})).toHaveValue('1000');
+ await expect(panel.getByLabel('Y axis multiplier',{exact:true})).toHaveValue('1000');
+ const [download]=await Promise.all([page.waitForEvent('download'),panel.getByRole('button',{name:'Save chart JSON',exact:true}).click()]);
+ const path=await download.path();if(!path)throw Error('Missing chart JSON');
+ const json=JSON.parse(await readFile(path,'utf8'));
+ const {recoverPoint}=await import('../src/core/chart/manualChart');
+ const center=recoverPoint(json.draft,{x:(64.8+406)/2/438,y:(223.5+63.5)/2/272});
+ expect(center.x).not.toBeNull();expect(center.y).not.toBeNull();
+ expect(Math.abs(center.x!-50000)).toBeLessThan(1800);
+ expect(Math.abs(center.y!-5000)).toBeLessThan(200);
+ const reportPath=test.info().outputPath('CT-B09-auto-calibration.json');
+ await writeFile(reportPath,JSON.stringify({status,axes:{x:json.draft.x,y:json.draft.y},center,labels:json.draft.extraction?.labels},null,2));
 });

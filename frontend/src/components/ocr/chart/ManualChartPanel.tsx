@@ -156,8 +156,8 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
         updateExtraction({names:Object.fromEntries(named.flatMap(c=>c.name?[[c.id,c.name]]:[]))});
         setAutoMessage('Legend suggestions applied. Rename any series manually.');return;
       }
-      onChange(prev=>({...prev,x:fit.x?{...fit.x.axis,label:prev.x.label}:prev.x,y:fit.y?{...fit.y.axis,label:prev.y.label}:prev.y}));
-      setAutoMessage('Detected '+(fit.x?.count??0)+' X ticks and '+(fit.y?.count??0)+' Y ticks. '+(fit.x?.ambiguous||fit.y?.ambiguous?'Two ticks cannot distinguish linear/log scales; check the scale. ':'')+'Edit any anchor if needed.');
+      onChange(prev=>({...prev,x:fit.x?{...fit.x.axis,label:prev.x.label,multiplier:fit.x.axis.multiplier??prev.x.multiplier}:prev.x,y:fit.y?{...fit.y.axis,label:prev.y.label,multiplier:fit.y.axis.multiplier??prev.y.multiplier}:prev.y}));
+      setAutoMessage('Detected '+(fit.x?.count??0)+' X ticks and '+(fit.y?.count??0)+' Y ticks. '+(fit.x?.ambiguous||fit.y?.ambiguous?'Two ticks cannot distinguish linear/log scales; check the scale. ':'')+(fit.x&&!fit.x.axis.multiplier||fit.y&&!fit.y.axis.multiplier?'No explicit multiplier found for one or more axes; existing multiplier retained. ':'')+'Edit any anchor if needed.');
     }catch(error){if(!controller.signal.aborted)setAutoMessage(error instanceof Error?error.message:String(error));}
   }
   React.useEffect(()=>{
@@ -224,7 +224,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
     try{
       const element=createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region,tableData:chartWriterTable(draft,region.bbox.width,wide)});
       const table={...element,id:'chart-table-'+crypto.randomUUID()};
-      if(onInsertWriter){await onInsertWriter(table);setMessage('Chart table insertion requested.');}
+      if(onInsertWriter){await onInsertWriter(table);setMessage('Editable chart table inserted into Writer.');}
       else if(onQueueWriter){onQueueWriter(table);setMessage('Chart table added to Writer insertion queue.');}
     }catch(error){setMessage(error instanceof Error?error.message:String(error));}
   }

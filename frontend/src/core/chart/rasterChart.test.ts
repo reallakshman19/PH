@@ -13,6 +13,12 @@ describe('raster chart',()=>{
 describe('axis fit',()=>{
  it('parses scientific and negative labels',()=>{expect(parseTick('−1.5 × 10^3')).toBe(-1500);expect(parseTick('Flow 50')).toBeNull();});
  it('recovers a log axis',()=>{const a=fitAxis([{p:.1,v:1},{p:.5,v:10},{p:.9,v:100}],'x',plot);expect(a?.axis.scale).toBe('log');expect(a?.count).toBe(3);});
+ it('refits noisy consensus ticks across the full observed range',()=>{
+  const fit=fitAxis([{p:.101,v:0},{p:.297,v:25},{p:.504,v:50},{p:.699,v:75},{p:.899,v:100},{p:.6,v:999}],'x',plot)!;
+  expect(fit.count).toBe(5);expect(fit.axis.scale).toBe('linear');
+  const [a,b]=fit.axis.anchors;expect(a?.value).toBe('0');expect(b?.value).toBe('100');
+  expect(a?.point.x).toBeCloseTo(0.100400000000,9);expect(b?.point.x).toBeCloseTo(0.899600000000,9);
+ });
  it('ignores an outlier in four linear ticks',()=>{const a=fitAxis([{p:.1,v:0},{p:.3,v:25},{p:.5,v:999},{p:.7,v:75},{p:.9,v:100}],'x',plot);expect(a?.axis.scale).toBe('linear');expect(a?.count).toBe(4);});
  it('associates labels with bottom and left axes',()=>{const a=calibrateLabels([{text:'0',x:.1,y:.95},{text:'100',x:.9,y:.95},{text:'0',x:.05,y:.9},{text:'200',x:.05,y:.1}],plot);expect(a.x?.axis.anchors[1]?.value).toBe('100');expect(a.y?.axis.anchors[0]?.value).toBe('200');expect(a.x?.ambiguous).toBe(true);});
 });
