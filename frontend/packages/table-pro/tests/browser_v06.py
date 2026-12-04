@@ -1,0 +1,8 @@
+from pathlib import Path
+from playwright.sync_api import sync_playwright,expect
+import json,os
+root=Path(__file__).resolve().parents[1]
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),args=['--no-sandbox']);page=b.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.set_content((root/'integration/reference-overlay.html').read_text());
+ a=page.locator('[data-table-cell-id=a]');expect(a).to_have_attribute('aria-label','P-101');a.dblclick();page.locator('[aria-label="Edit cell a"]').fill('P-202');page.locator('[aria-label="Edit cell a"]').press('Control+Enter');expect(a).to_have_attribute('aria-label','P-202');page.locator('#undo').click();expect(a).to_have_attribute('aria-label','P-101');page.locator('#redo').click();expect(a).to_have_attribute('aria-label','P-202');
+ w=a.bounding_box()['width'];page.locator('#zoom').fill('2');assert abs(a.bounding_box()['width']-2*w)<.05;page.locator('#save').click();saved=json.loads(page.locator('#saved').input_value());assert saved['rect']=={'x':20,'y':40,'width':180,'height':100};assert saved['pageId']=='page-9' and saved['pageIndex']==8;assert saved['tableProData']['cells']['a']['text']=='P-202';assert saved['tableData']['rows'][0]['cells'][0]['text']=='P-101';page.locator('#open').click();expect(a).to_have_attribute('aria-label','P-202');assert not errors,errors;print('PASS: controlled overlay reference: merged hit region, edit, host undo/redo, 2x zoom without geometry mutation, snapshot save/reopen, stable page identity; zero JS errors. Not the live PDF Hub app.');b.close()
