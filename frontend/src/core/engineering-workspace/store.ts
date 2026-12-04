@@ -74,6 +74,26 @@ export function addEngineeringObjects(owner:DocumentMutationOwner, input:readonl
   return added;
 }
 
+/** Explicit snapshot transfer; update existing lineage instead of counting a second copy. */
+export function transferCadSnapshot(owner:DocumentMutationOwner,input:PdfAnnotation):EngineeringObject{
+  validPage(owner,input.pageNumber);
+  const pathId=input.data.cadSourcePathId;
+  if(typeof pathId!=='string'||!pathId)throw Error('Missing native CAD lineage.');
+  let saved:EngineeringObject|undefined;
+  write(owner,prior=>{
+    const matches=prior.objects.filter(o=>o.pageNumber===input.pageNumber&&o.data.cadSourcePathId===pathId);
+    if(matches.length>1)throw Error('Multiple existing transfers of this path.');
+    const old=matches[0];
+    // Page calibration takes precedence in existing coordinate/quantity consumers.
+    const scale=prior.calibrations[input.pageNumber];
+    if(input.data.isPipeRun&&scale&&Math.abs(scale.scaleRatio-Number(input.data.dimensionScale))>1e-8*Math.max(1,scale.scaleRatio))
+      throw Error('Page and region scales differ. Keep this region as 2D geometry until the scale basis is consistent.');
+    saved=toEngineeringObject({...input,createdAt:old?.createdAt??Date.now(),updatedAt:Date.now()},old?.id??'eng-'+crypto.randomUUID(),'trace');
+    return {...prior,objects:old?prior.objects.map(o=>o.id===old.id?saved!:o):[...prior.objects,saved]};
+  });
+  return saved!;
+}
+
 export function editEngineeringObjects(owner:DocumentMutationOwner, patches:readonly {id:string; patch:Partial<PdfAnnotation>}[]) {
   write(owner,prior=>{
     if (!patches.length) return prior;
