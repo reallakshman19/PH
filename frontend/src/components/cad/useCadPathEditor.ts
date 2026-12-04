@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import type { CadContent } from '@/core/engineering-canvas/cadContent';
 import { nativeContentPath, copyNativeGeometry, draftNativePath, materializeNativePath, modifyNativeControlPoint, nativePathId, type NativeControlPoint, type DraftKind, type NativePathData } from '@/core/engineering-canvas/nativePaths';
@@ -44,14 +45,21 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       .filter(edit=>edit.pageNumber===scene.pageNumber&&(edit.native||hashes.get(edit.pathId)===edit.pathSha256))
       .map(edit=>[edit.pathId,edit]),
   ),[edits,hashes,owner,scene.pageNumber]);
-  const nativePathsRef=useRef<SourceScenePath[]>([]);
-  const nativePaths=useMemo(()=>{
-    const next=[...latestById.values()].filter(e=>e.native).sort((a,b)=>(a.nativeOrder??0)-(b.nativeOrder??0)||a.pathId.localeCompare(b.pathId)).map(nativeShape);
-    const prior=nativePathsRef.current;
-    // Moving/hiding an entity changes placements, not its immutable geometry index.
-    if(prior.length===next.length&&prior.every((p,i)=>p===next[i]))return prior;
-    nativePathsRef.current=next;return next;
-  },[latestById]);
+  // A store selector caches per edit snapshot; shallow identity retains the geometry
+  // array across placement-only edits without reading or writing a render-time ref.
+  const selectNativePaths=useMemo(()=>{
+    let prior:readonly CadPathEdit[]|undefined;
+    let cached:SourceScenePath[]=[];
+    return (state:ReturnType<typeof useCadProjectEdits.getState>)=>{
+      if(state.edits!==editsForCadPreview(owner))return [];
+      if(prior===state.edits)return cached;
+      prior=state.edits;
+      cached=state.edits.filter(e=>e.native&&e.pageNumber===scene.pageNumber)
+        .sort((a,b)=>(a.nativeOrder??0)-(b.nativeOrder??0)||a.pathId.localeCompare(b.pathId)).map(nativeShape);
+      return cached;
+    };
+  },[owner,scene.pageNumber]);
+  const nativePaths=useCadProjectEdits(useShallow(selectNativePaths));
   const allPaths=useMemo(()=>[...scene.paths,...nativePaths],[scene.paths,nativePaths]);
   const paths=useMemo(()=>new Map(allPaths.map(path=>[path.id,path])),[allPaths]);
   const activeSelection=selection&&paths.has(selection.id)?selection:null;
