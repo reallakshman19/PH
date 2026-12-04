@@ -30,6 +30,8 @@ export function useSourceCadViewport(preview:SourceScenePreview) {
   const pinch=useRef<Pinch|null>(null);
   const ignoreClick=useRef(false);
   const panning=useRef(false);
+  const scrollFrame=useRef<number|null>(null);
+  const scrollCommit=useRef<()=>void>(()=>{});
   const {scene}=preview;
   const extent=useMemo(()=>mode==='page'?{x:0,y:0,width:scene.width,height:scene.height}:scene.region,[mode,scene]);
   const scale=Math.max(.01,Math.min(bounds.width/extent.width,bounds.height/extent.height))*zoom;
@@ -38,7 +40,7 @@ export function useSourceCadViewport(preview:SourceScenePreview) {
   useLayoutEffect(()=>{
     const el=host.current;
     if(!el)return;
-    const measure=()=>setBounds({width:el.clientWidth,height:el.clientHeight});
+    const measure=()=>setBounds(prev=>prev.width===el.clientWidth&&prev.height===el.clientHeight?prev:{width:el.clientWidth,height:el.clientHeight});
     measure();
     const observer=new ResizeObserver(measure);observer.observe(el);
     return ()=>observer.disconnect();
@@ -63,6 +65,12 @@ export function useSourceCadViewport(preview:SourceScenePreview) {
     const off={x:el.scrollLeft,y:el.scrollTop};
     setOffset(prev=>prev.x===off.x&&prev.y===off.y?prev:off);
     cameraCache.set(preview,{zoom,mode,origin:{x:off.x/scale,y:off.y/scale}});
+  }
+  useLayoutEffect(()=>{scrollCommit.current=syncScroll;});
+  useLayoutEffect(()=>()=>{if(scrollFrame.current!==null)cancelAnimationFrame(scrollFrame.current);},[]);
+  function scheduleScroll(){
+    if(scrollFrame.current!==null)return;
+    scrollFrame.current=requestAnimationFrame(()=>{scrollFrame.current=null;scrollCommit.current();});
   }
   function zoomAt(next:number,focus:Point,anchor:Point){
     const value=pinnedZoom(next),el=host.current;
@@ -128,7 +136,7 @@ export function useSourceCadViewport(preview:SourceScenePreview) {
       panning.current=ignoreClick.current=true;
       pointers.current.set(e.pointerId,at);
       el.scrollLeft+=prev.x-at.x;el.scrollTop+=prev.y-at.y;
-      syncScroll();
+      scheduleScroll();
     }else if(e.pointerType==='touch'&&dist(prev,at)>=3){
       // A moved touch in Select is not a click, even before a second finger arrives.
       ignoreClick.current=true;pointers.current.set(e.pointerId,at);
@@ -149,7 +157,7 @@ export function useSourceCadViewport(preview:SourceScenePreview) {
   }
   return {
     zoom,mode,hand,setHand,display,setDisplay,layer,setLayer,bounds,offset,extent,scale,visible,host,
-    zoomTo,fit,fitSelection,cancelGesture,syncScroll,
+    zoomTo,fit,fitSelection,cancelGesture,syncScroll:scheduleScroll,
     canPick:()=>!hand&&!ignoreClick.current,
     handlers:{onPointerDown:down,onPointerMove:move,onPointerUp:end,onPointerCancel:end,onLostPointerCapture:end},
   };
