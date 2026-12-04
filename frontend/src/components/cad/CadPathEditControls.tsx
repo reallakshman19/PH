@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { CAD_NUDGE_STEPS, type CadMoveAxis, type CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { MAX_OFFSET_PT } from '@/core/cad-geometry/cadProjectCodec';
 import { canSplitPath, isSimpleLine } from '@/core/engineering-canvas/pathOperations';
@@ -158,15 +158,34 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
 }){
   const {selected,current,latestById,selectedIds}=editor;
   const multiple=selectedIds.size>1;
+  const [entityFilter,setEntityFilter]=useState('');
+  const [entityPage,setEntityPage]=useState(0);
+  const matching=useMemo(()=>{
+    const needle=entityFilter.trim().toLowerCase();
+    return [...latestById.values()].filter(e=>!needle||e.pathId.toLowerCase().includes(needle)||e.native?.layerName?.toLowerCase().includes(needle));
+  },[latestById,entityFilter]);
+  const pageSize=200,page=Math.min(entityPage,Math.max(0,Math.ceil(matching.length/pageSize)-1));
+  const options=matching.slice(page*pageSize,(page+1)*pageSize);
+  const selectedEdit=selected?latestById.get(selected):undefined;
+  if(selectedEdit&&!options.some(e=>e.pathId===selectedEdit.pathId))options.unshift(selectedEdit);
   return <section aria-label="CAD path editing" className="h-28 space-y-1.5 overflow-auto rounded border border-slate-300 p-1.5 dark:border-slate-700">
     <div className="flex flex-wrap items-center gap-1.5">
       <button type="button" className={button} disabled={!editor.canUndo} onClick={()=>{onEditAction();editor.undo();}}>Undo preview edit</button>
       <button type="button" className={button} disabled={!editor.canRedo} onClick={()=>{onEditAction();editor.redo();}}>Redo preview edit</button>
-      {latestById.size>0&&<label>Edited paths <select aria-label="Edited CAD paths" className="max-w-44 rounded border" value={selected&&latestById.has(selected)?selected:''}
-        onChange={event=>{onEditAction();void editor.pickEdited(event.currentTarget.value);}}>
-        <option value="">Choose a path</option>
-        {[...latestById.values()].map(e=><option key={e.pathId} value={e.pathId}>{e.pathId}{e.hidden?' · hidden':''}</option>)}
-      </select></label>}
+      {latestById.size>0&&<>
+        {latestById.size>pageSize&&<input className={field} aria-label="Find edited entity" placeholder="ID / layer" value={entityFilter}
+          onChange={e=>{setEntityFilter(e.currentTarget.value);setEntityPage(0);}}/>}
+        <label>Edited paths <select aria-label="Edited CAD paths" className="max-w-44 rounded border" value={selected&&latestById.has(selected)?selected:''}
+          onChange={event=>{onEditAction();void editor.pickEdited(event.currentTarget.value);}}>
+          <option value="">Choose a path</option>
+          {options.map(e=><option key={e.pathId} value={e.pathId}>{e.pathId}{e.hidden?' · hidden':''}</option>)}
+        </select></label>
+        {matching.length>pageSize&&<>
+          <button type="button" className={button} disabled={page===0} onClick={()=>setEntityPage(page-1)}>Previous</button>
+          <span>{page*pageSize+1}–{Math.min(matching.length,(page+1)*pageSize)} / {matching.length}</span>
+          <button type="button" className={button} disabled={(page+1)*pageSize>=matching.length} onClick={()=>setEntityPage(page+1)}>Next</button>
+        </>}
+      </>}
     </div>
     {!selected?<p>Select a path; Shift/Ctrl-click adds or removes a path.</p>:<>
       <div className="flex flex-wrap items-center gap-1.5">
