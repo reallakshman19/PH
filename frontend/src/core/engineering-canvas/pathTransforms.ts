@@ -1,6 +1,7 @@
 import type { AffineMatrix2D, CadPathSubpath, Point2D } from '../cad-geometry/types';
 import type { SourceScenePath } from '../cad-geometry/sourceScene';
 import { multiplyAffineMatrices, transformPoint, IDENTITY_MATRIX } from '../cad-geometry/matrix';
+import { transformContent,contentEnvelope } from './cadContent';
 import { transformEllipse, ellipseSubpath } from './analyticEllipse';
 import { expandBounds, pathGeometryBounds, pathPaintBounds } from './pathBounds';
 
@@ -63,9 +64,11 @@ function transformSubpath(sub:CadPathSubpath,m:AffineMatrix2D):CadPathSubpath {
 export function transformNativePath(shape:SourceScenePath,m:AffineMatrix2D):SourceScenePath {
   const scale=Math.hypot(m[0],m[1]);
   const analytic=shape.analytic?transformEllipse(shape.analytic,m):undefined;
+  const content=shape.content?transformContent(shape.content,m):undefined;
   const next:SourceScenePath={
     ...shape,
-    subpaths:analytic?[ellipseSubpath(analytic)]:shape.subpaths.map(sub=>transformSubpath(sub,m)),
+    subpaths:content?[contentEnvelope(content)]:analytic?[ellipseSubpath(analytic)]:shape.subpaths.map(sub=>transformSubpath(sub,m)),
+    ...(content?{content}:{}),
     ...(analytic?{analytic}:{}),
     strokeWidth:shape.strokeWidth*scale,
     ...(shape.dashArray?{dashArray:shape.dashArray.map(n=>n*scale)}:{}),
