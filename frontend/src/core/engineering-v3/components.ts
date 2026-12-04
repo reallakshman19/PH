@@ -5,7 +5,7 @@ import type {EngineeringTopology,RouteAttributes} from './topology';
 import {pointAt,dist,dot,sub} from './geometry';
 
 export type ComponentKind='pipe'|'elbow'|'tee'|'reducer'|'flange'|'valve'|'support'|'unknown';
-export interface Component {id:string;kind:ComponentKind;routeIds:readonly string[];nodeIds:readonly string[];point?:Point2D;angleDeg?:number;attributes:RouteAttributes;graphicalEndWidthsPt?:readonly [number,number]}
+export interface Component {id:string;kind:ComponentKind;routeIds:readonly string[];nodeIds:readonly string[];point?:Point2D;angleDeg?:number;projectedAngleDeg?:number;attributes:RouteAttributes;graphicalEndWidthsPt?:readonly [number,number]}
 export interface SymbolTemplate {id:string;kind:ComponentKind;ports:number;segments:readonly {a:Point2D;b:Point2D}[]}
 export interface SymbolShape {id:string;ports:number;segments:readonly {a:Point2D;b:Point2D}[]}
 const angle=(a:Point2D,b:Point2D)=>Math.acos(Math.max(-1,Math.min(1,dot(a,b)/(Math.hypot(a.x,a.y)*Math.hypot(b.x,b.y)))))*180/Math.PI;
@@ -40,7 +40,7 @@ export function recognizeComponents(routes:readonly Route[],topology:Engineering
       }
     }
     const edge=topology.graph.edges.find(e=>e.routeId===r.id);
-    components.push({id:JSON.stringify(['component',r.id]),kind,routeIds:[r.id],nodeIds:edge?[edge.start,edge.end]:[],angleDeg,attributes:{...attributes[r.id]},graphicalEndWidthsPt:r.graphicalEndWidthsPt});
+    components.push({id:JSON.stringify(['component',r.id]),kind,routeIds:[r.id],nodeIds:edge?[edge.start,edge.end]:[],projectedAngleDeg:angleDeg,angleDeg,attributes:{...attributes[r.id]},graphicalEndWidthsPt:r.graphicalEndWidthsPt});
   }
   for(const n of topology.graph.nodes){
     const ids=[...new Set(n.ports.map(p=>p.routeId))];

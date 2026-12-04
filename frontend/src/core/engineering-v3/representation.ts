@@ -94,7 +94,7 @@ export function pairBoundaries(pieces:readonly CurvePiece[],p:RegionProfile,box:
 }
 export function centerlines(pieces:readonly CurvePiece[],p:RegionProfile,thick=false):Route[]{
   return pieces.filter(x=>stroked(x)&&!x.clipped&&!x.closed&&(!thick||x.strokeWidth>=p.thickStrokePt))
-    .map(x=>route(thick?'thick-stroke':'centerline',x.curve,[x.id],thick?x.strokeWidth:undefined,x.layer));
+    .map(x=>route(thick?'thick-stroke':'centerline',x.curve,x.memberIds??[x.id],thick?x.strokeWidth:undefined,x.layer));
 }
 export function rasterRoutes(traces:readonly RasterTrace[]):Route[]{
   return traces.flatMap(t=>t.points.slice(1).flatMap((b,i)=>{

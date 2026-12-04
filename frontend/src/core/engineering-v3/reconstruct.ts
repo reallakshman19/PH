@@ -1,3 +1,4 @@
+import {consolidateChordArcs} from './chordArcs';
 import {discoverFittings} from './fittingDiscovery';
 import {separateDrafting} from './drafting';
 import {medialRoutes} from './medial';
@@ -8,7 +9,7 @@ import type {AcquiredRegion,RegionProfile,RegionResult,Route,CurvePiece} from '.
 /** The acquisition snapshot is reusable when the representation or view profile changes. */
 export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile):RegionResult{
   const allPieces=extractPieces(acquired,profile),drafting=separateDrafting(acquired,allPieces,profile),eligible=allPieces.filter(p=>!drafting.has(p.id)),rect=acquired.input.region.rect;
-  const fittings=discoverFittings(acquired,eligible,profile),pieces=eligible.filter(p=>!fittings.consumed.has(p.id));
+  const fittings=discoverFittings(acquired,eligible,profile),pieces=consolidateChordArcs(eligible.filter(p=>!fittings.consumed.has(p.id)),profile);
   let routes:Route[]=[];
   if(profile.representation==='pipe-od')routes=pairBoundaries(pieces,profile,rect);
   else if(profile.representation==='centerline')routes=centerlines(pieces,profile);

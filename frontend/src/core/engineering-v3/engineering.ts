@@ -11,7 +11,7 @@ export function buildEngineeringModel(result:RegionResult,options:EngineeringOpt
   const associated=associateLengths(dimensions,options.spatial?.routeLengthsMm);
   const spatial=interpretSpatial(result,{...options.spatial,routeLengthsMm:associated.lengths});
   const topology=reconstructTopology(result.routes,{tolerancePt:result.profile.tolerancePt,...options.topology});
-  const components=recognizeComponents(result.routes,topology,options.topology?.attributes);
+  const components=recognizeComponents(result.routes,topology,options.topology?.attributes).map(c=>result.profile.view==='isometric'||result.profile.scale!=='scaled'?{...c,projectedAngleDeg:c.projectedAngleDeg??c.angleDeg,angleDeg:undefined}:c);
   const deltas:DeltaConstraint[]=[],positions:PositionConstraint[]=[];
   const byRoute=new Map(spatial.routes.map(r=>[r.routeId,r]));
   for(const edge of topology.graph.edges){
