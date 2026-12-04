@@ -111,7 +111,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
       setAutoMessage(count+' '+kind+' candidates added. Review or edit values and categories as needed.');
     }catch(error){if(!controller.signal.aborted)setAutoMessage(error instanceof Error?error.message:String(error));}
   }
-  async function automatic(mode:'axes'|'raster'|'hybrid'|'legend',point?:Point){
+  async function automatic(mode:'axes'|'raster'|'hybrid'|'legend'|'straight',point?:Point){
     if(!crop){setAutoMessage('Render the chart crop first.');return;}
     job.current?.abort();
     const controller=new AbortController();job.current=controller;
@@ -120,7 +120,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
       const pixels=await chartPixels(crop);
       controller.signal.throwIfAborted();
       const selectedColor=point?pickRgb(pixels,point):undefined;
-      const result=await runRasterChart(pixels,controller.signal,plot??undefined,selectedColor,mode==='axes'||mode==='legend',bridgeGaps);
+      const result=await runRasterChart(pixels,controller.signal,plot??undefined,selectedColor,mode==='axes'||mode==='legend',bridgeGaps,mode==='straight');
       controller.signal.throwIfAborted();
       // Store extracted geometry in the chart draft alongside its calibration.
       if(mode==='hybrid'){
@@ -128,6 +128,12 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
         controller.signal.throwIfAborted();
         updateExtraction({vectors:native,rasters:result.curves,plot:result.plot});setCurveId(native[0]?.id??result.curves[0]?.id??'');
         setAutoMessage(native.length+' vector and '+result.curves.length+' raster candidates; likely duplicates labelled.');return;
+      }
+      if(mode==='straight'){
+        const curves=result.curves;
+        onChange(prev=>({...prev,extraction:{...prev.extraction,plot:result.plot,rasters:[...(prev.extraction?.rasters??[]).filter(c=>!c.id.startsWith('raster-straight-')),...curves]}}));
+        if(curves.length)setCurveId(curves[0].id);
+        setAutoMessage(curves.length+' estimated straight-line candidates. Select a line; use ordinary raster tracing for nonlinear curves.');return;
       }
       if(mode==='raster'){
         onChange(prev=>({...prev,extraction:{...prev.extraction,plot:result.plot,rasters:point?[...(prev.extraction?.rasters??[]).filter(c=>!result.curves.some(v=>v.id===c.id)),...result.curves]:result.curves}}));
@@ -248,7 +254,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
     {activeY==='right'&&<fieldset className="space-y-1 rounded border p-2"><legend>Right Y axis</legend><label>Column name <input value={rightAxis.label} className="rounded border bg-transparent" onChange={e=>setAxis('yRight',{label:e.target.value})}/></label><label>Scale <select value={rightAxis.scale} onChange={e=>setAxis('yRight',{scale:e.target.value as Scale})}><option value="linear">Linear</option><option value="log">Logarithmic</option></select></label>{([0,1] as const).map(i=><div key={i} className="flex gap-1"><button type="button" className="rounded border p-1" onClick={()=>setPick(i===0?'r0':'r1')}>Pick R{i+1}</button><input aria-label={'Right axis anchor '+(i+1)} className="min-w-0 flex-1 rounded border bg-transparent p-1" value={rightAxis.anchors[i]?.value??''} onChange={e=>setAnchorValue('yRight',i,e.target.value)}/></div>)}</fieldset>}
     <div className="flex flex-wrap items-center gap-2 text-xs"><button type="button" className={'rounded border p-1 '+(pick==='point'?'bg-blue-600 text-white':'')} onClick={()=>setPick('point')}>Add data points</button><label>Series <input className="rounded border bg-transparent p-1" value={series} onChange={e=>setSeries(e.target.value)}/></label><label>Zoom <select value={zoom} onChange={e=>setZoom(Number(e.target.value))}><option value={100}>100%</option><option value={150}>150%</option><option value={200}>200%</option><option value={300}>300%</option></select></label></div>
     <fieldset className="space-y-2 rounded border p-2 text-xs"><legend>Automatic extraction</legend>
-      <div className="flex flex-wrap gap-2"><button type="button" className="rounded border p-1" onClick={()=>void automatic('axes')}>Auto calibrate</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('raster')}>Trace raster curves</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('hybrid')}>Find vector + raster</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('legend')}>Read legend</button><label><input type="checkbox" checked={bridgeGaps} onChange={e=>updateExtraction({bridgeGaps:e.target.checked})}/> Interpolate short gaps</label><button type="button" className="rounded border p-1" onClick={()=>setPick('color')}>Pick curve colour</button><button type="button" className="rounded border p-1" onClick={()=>{job.current?.abort();setAutoMessage('Cancelled. Existing data retained.');}}>Cancel</button></div>
+      <div className="flex flex-wrap gap-2"><button type="button" className="rounded border p-1" onClick={()=>void automatic('axes')}>Auto calibrate</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('raster')}>Trace raster curves</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('straight')}>Recover straight lines</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('hybrid')}>Find vector + raster</button><button type="button" className="rounded border p-1" onClick={()=>void automatic('legend')}>Read legend</button><label><input type="checkbox" checked={bridgeGaps} onChange={e=>updateExtraction({bridgeGaps:e.target.checked})}/> Interpolate short gaps</label><button type="button" className="rounded border p-1" onClick={()=>setPick('color')}>Pick curve colour</button><button type="button" className="rounded border p-1" onClick={()=>{job.current?.abort();setAutoMessage('Cancelled. Existing data retained.');}}>Cancel</button></div>
       <div className="flex flex-wrap gap-2"><button type="button" className="rounded border p-1" onClick={()=>void discrete('scatter')}>Detect scatter points</button><button type="button" className="rounded border p-1" onClick={()=>void discrete('bar')}>Detect filled bars</button><button type="button" className="rounded border p-1" onClick={()=>void discrete('stacked')}>Detect stacked segments</button><button type="button" className="rounded border p-1" onClick={()=>void filled('area')}>Detect area boundaries</button><button type="button" className="rounded border p-1" onClick={()=>setPick('pie-center')}>Digitize circular pie</button><button type="button" className="rounded border p-1" onClick={()=>setPick('baseline')}>Pick bar baseline</button><button type="button" className="rounded border p-1" onClick={()=>setBaseline(undefined)}>Use plot bottom</button></div>
       {(pick==='pie-center'||pick==='pie-edge')&&<p>{pick==='pie-center'?'Pick center of the circular pie.':'Pick a point on its outer circle.'}</p>}
       {pick==='baseline'&&<p>Click the bar baseline in the source chart.</p>}
