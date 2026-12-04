@@ -3,6 +3,7 @@ import type { CadMoveAxis, CadNudgeStep } from '@/core/cad-geometry/cadPathDrag'
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
 import type { Point2D } from '@/core/cad-geometry/types';
+import { activeCadSheet,useStandaloneCad } from '@/core/engineering-canvas/standaloneDocument';
 import { nativeControlPoints, modifyNativeControlPoint, materializeNativePath, type NativeControlPoint, type DraftKind } from '@/core/engineering-canvas/nativePaths';
 import { worldToPathPoint } from '@/core/engineering-canvas/pathOperations';
 import { transformPoint } from '@/core/cad-geometry/matrix';
@@ -99,8 +100,11 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
 }) {
   const { scene, reference, standalone } = preview;
-  const [showGrid,setShowGrid]=useState(standalone?.grid??false);
-  const [gridSnap,setGridSnap]=useState(standalone?.snap??false);
+  const showGrid=standalone?.grid??false,gridSnap=standalone?.snap??false;
+  function updateGrid(grid:boolean,snap:boolean){
+    const sheet=activeCadSheet();
+    if(sheet&&sheet.id===standalone?.id)useStandaloneCad.setState({sheet:{...sheet,grid,snap:grid&&snap}});
+  }
   const gridStep=72/25.4*5;
   const viewport=useSourceCadViewport(preview);
   const {display,setDisplay,layer,setLayer,zoom,hand,setHand,bounds,offset,host,scale,visible,extent}=viewport;
@@ -415,7 +419,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
             aria-pressed={drawKind===kind} onClick={()=>{exitMove();setHand(false);clearSelection();setDrawKind(kind);}}>{kind}</button>)}
           <button type="button" className="rounded border px-1.5 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" disabled={!editor.current?.native||editor.current.hidden||editor.selectedIds.size!==1} aria-pressed={pointMode} onClick={()=>{const next=!pointMode;exitMove();setHand(false);setPointMode(next);}}>Edit vertices</button>
           {pointMode&&editor.current?.native?.analytic&&<span>Dragging a handle converts the analytic curve to a free Bézier path.</span>}
-          {standalone&&<><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid} onChange={e=>setShowGrid(e.currentTarget.checked)}/>5 mm grid</label><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid&&gridSnap} disabled={!showGrid} onChange={e=>setGridSnap(e.currentTarget.checked)}/>Grid snap</label></>}
+          {standalone&&<><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid} onChange={e=>updateGrid(e.currentTarget.checked,gridSnap)}/>5 mm grid</label><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid&&gridSnap} disabled={!showGrid} onChange={e=>updateGrid(showGrid,e.currentTarget.checked)}/>Grid snap</label></>}
           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={objectSnap} onChange={e=>setObjectSnap(e.currentTarget.checked)}/>Object snap</label>
           {drawKind&&<span role="status">{drawKind==='polyline'?`${draftPoints.length} points · click to add`:drawKind==='arc'?['Pick arc center','Pick arc start / radius','Pick end direction'][draftPoints.length]:draftPoints.length?'Pick second point':'Pick first point (center for circle/ellipse)'}</span>}
           {drawKind==='polyline'&&<button type="button" className="rounded border px-1.5 py-1" disabled={draftPoints.length<2}
