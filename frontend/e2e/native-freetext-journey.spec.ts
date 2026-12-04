@@ -203,9 +203,11 @@ test('sets a family and fractional size on an app callout and keeps them through
   await page.getByTestId('annotation-creation-hit-target').click({ position: { x: 200, y: 160 } });
   const callout = page.locator('[data-annotation-type="callout"]').first();
   await callout.getByText('New callout', { exact: true }).dblclick();
-  const editor = callout.locator('textarea');
+  const editor = callout.getByRole('textbox', { name: 'Callout text' });
   await expect(editor).toBeVisible();
-  await editor.fill('Pipe 25');
+  await editor.press('ControlOrMeta+A');
+  await page.keyboard.insertText('Pipe 25');
+  await expect(editor).toHaveText('Pipe 25');
   await callout.getByRole('combobox', { name: 'Font Family' }).selectOption('mono');
   await callout.getByRole('combobox', { name: 'Font Size' }).selectOption('custom');
   const custom = callout.getByRole('textbox', { name: 'Custom font size in points' });
