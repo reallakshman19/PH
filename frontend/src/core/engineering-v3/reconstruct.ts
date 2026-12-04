@@ -12,7 +12,7 @@ import type {AcquiredRegion,RegionProfile,RegionResult,Route,CurvePiece} from '.
 export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile):RegionResult{
   const allPieces=extractPieces(acquired,profile),drafting=separateDrafting(acquired,allPieces,profile),eligible=allPieces.filter(p=>!drafting.has(p.id)),rect=acquired.input.region.rect;
   if(profile.view==='schematic'){
-    const routes=schematicRoutes(acquired,eligible,profile),used=new Set(routes.flatMap(r=>r.sourceIds));
+    const routes=schematicRoutes(eligible,profile),used=new Set(routes.flatMap(r=>r.sourceIds));
     const represented=new Set(allPieces.filter(p=>used.has(p.id)).map(p=>p.pathId)),remaining=new Set(allPieces.filter(p=>!used.has(p.id)).map(p=>p.pathId));
     return {acquired,profile,routes,remainingPathIds:acquired.paths.filter(p=>!represented.has(p.id)||remaining.has(p.id)).map(p=>p.id),draftingPathIds:[...new Set(allPieces.filter(p=>drafting.has(p.id)).map(p=>p.pathId))],notes:[...acquired.notes,'Schematic interpretation: process/signal connectivity is logical; no physical pipe lengths or 3D are inferred.']};
   }

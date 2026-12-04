@@ -36,6 +36,8 @@ export function physicalMeshProjection(model:EngineeringModel):MeshProjection{
       items.push({id,mesh:buildPipeCylinderMesh(id,a,b,od/2,0),color:c.kind==='flange'?'#64748b':'#a78bfa'});
       solidPreviewCount++;continue;
     }
+    const physical=model.physicalElbows[c.id];
+    if(c.kind==='elbow'&&physical&&physical.radiusMm>od/2){items.push({id,mesh:buildToroidElbowMesh(id,physical.start,physical.tangentIn,physical.tangentOut,physical.radiusMm,physical.angleRad,od/2,inner),color:'#0ea5e9'});if(!inner)solidPreviewCount++;continue;}
     const basis=model.spatial.planeBasis;
     if(c.kind==='elbow'&&route.curve.kind==='ellipse'&&basis){
       const e=route.curve.ellipse,radius=e.rx*basis.mmPerPt,turn=Math.abs(e.sweep);

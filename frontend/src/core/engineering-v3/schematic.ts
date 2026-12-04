@@ -1,4 +1,4 @@
-import type {AcquiredRegion,CurvePiece,RegionProfile,RegionResult,Route} from './contracts';
+import type {CurvePiece,RegionProfile,RegionResult,Route} from './contracts';
 import type {Point2D} from '../cad-geometry/types';
 import {pathGeometryBounds} from '../engineering-canvas/pathBounds';
 import {schematicGroups,type SchematicGraph,type SchematicNode,type SchematicLinkKind,type SchematicNodeKind} from '../schematic/connectivity';
@@ -11,7 +11,7 @@ const signalLayer=(s:string)=>/(?:^|[-_ .])(?:signal|signals|instrument|instr|co
 const processLayer=(s:string)=>/(?:^|[-_ .])(?:process|pipe|piping|pipeline|utility)(?:$|[-_ .])/i.test(s);
 /** Source style classifies links, not physical pipes. Dashed unknown lines remain
  * unclassified unless explicitly interpreted as signals by the user. */
-export function schematicRoutes(acquired:AcquiredRegion,pieces:readonly CurvePiece[],profile:RegionProfile):Route[]{
+export function schematicRoutes(pieces:readonly CurvePiece[],profile:RegionProfile):Route[]{
  const open=pieces.filter(p=>p.paint.includes('stroke')&&!p.closed&&!p.clipped&&curveLength(p.curve)>profile.tolerancePt);
  const routes:Route[]=open.map(p=>{
   const layer=p.layer??'',kind=signalLayer(layer)?'signal':processLayer(layer)?'process':p.dashed?(profile.schematicDashedSignals?'signal':'unknown'):'process';

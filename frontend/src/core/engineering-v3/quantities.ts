@@ -39,7 +39,7 @@ export function deriveQuantities(model:EngineeringModel):QuantitySummary{
       if(route){
         item.drawingLengthPt=curveLength(route.curve);
         const written=model.associated.lengths[id],physical=straightPhysicalLength(model,id),projected=spatial.get(id)?.lengthMm;
-        if(positive(written))item.lengthMm=written;
+        if(positive(written))item.lengthMm=positive(projected)?projected:written;
         else if(positive(physical))item.lengthMm=physical;
         else if(positive(projected))item.projectedLengthMm=projected;
         const od=c.attributes.outsideDiameterMm,wt=c.attributes.wallThicknessMm;
