@@ -4,7 +4,7 @@ import {pathGeometryBounds} from '../engineering-canvas/pathBounds';
 import {schematicGroups,type SchematicGraph,type SchematicNode,type SchematicLinkKind,type SchematicNodeKind} from '../schematic/connectivity';
 import {buildRouteGraph} from './routeGraph';
 import {dimensionTexts} from './dimensions';
-import {curveLength,dist,pointAt} from './geometry';
+import {curveLength,pointAt} from './geometry';
 import {splitUniqueBranches} from './network';
 
 const signalLayer=(s:string)=>/(?:^|[-_ .])(?:signal|signals|instrument|instr|control|pneumatic|electrical)(?:$|[-_ .])/i.test(s);
