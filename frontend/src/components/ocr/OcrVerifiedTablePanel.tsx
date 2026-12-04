@@ -1,3 +1,6 @@
+import { createVerifiedTableOutputGrid } from '@/core/ocr/verified-table/verifiedTableOutputGrid';
+import { OcrTableGridInteractiveAdjuster } from './canvas/OcrTableGridInteractiveAdjuster';
+import type { OcrTableBlock } from '@/core/ocr/types';
 import { verifiedTableToWriter } from '@/core/ocr/verified-table/verifiedTableToWriter';
 import { insertOcrTableIntoCurrentWriter } from '@/core/ocr/ocrWriterBridge';
 import React from 'react';
@@ -84,6 +87,8 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
   } | null>(null);
   const [running, setRunning] = React.useState(false);
   const [inserting, setInserting] = React.useState(false);
+  const [outputGrid,setOutputGrid]=React.useState<OcrTableBlock|null>(null);
+  const [adjusting,setAdjusting]=React.useState(false);
   const [notice, setNotice] = React.useState<{ message: string; error?: boolean } | null>(null);
   const [comparePaddle, setComparePaddle] = React.useState(false);
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -126,6 +131,7 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
         setSelected(draft.rows[0]?.[0]?.id ?? null);
         setEdits(new Map());
         setConfirmed(new Map());
+        setOutputGrid(null);setAdjusting(false);
       }
       const { pixelToPdfTransform, rasterWidth, rasterHeight } = pageInput;
       const nativeSource = pixelToPdfTransform && rasterWidth === draft.width && rasterHeight === draft.height
@@ -153,7 +159,7 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
     if(!review || inserting || !isCurrent())return;
     setInserting(true);
     try {
-      const {element,warnings}=verifiedTableToWriter(region,review.draft,reviewedValue,review.nativeSource?.pixelToPdfTransform);
+      const {element,warnings}=verifiedTableToWriter(region,review.draft,reviewedValue,review.nativeSource?.pixelToPdfTransform,outputGrid??undefined);
       const result=await insertOcrTableIntoCurrentWriter(element,isCurrent);
       if(isCurrent())setNotice({message:result.changed?'Table inserted into Writer. '+warnings.join(' '):result.reason,error:!result.changed});
     }catch(error){if(isCurrent())setNotice({message:error instanceof Error?error.message:String(error),error:true});}
@@ -275,6 +281,18 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
               }}>{cellValue ? 'Confirm cell' : 'Confirm blank'}</Button>
             </div>
           )}
+          <Button size="sm" variant="secondary" disabled={running||inserting} onClick={()=>{
+            if(!outputGrid)setOutputGrid(createVerifiedTableOutputGrid(review.draft));
+            setAdjusting(v=>!v);
+          }}>{adjusting?'Hide output grid':'Adjust output grid'}</Button>
+          {adjusting&&outputGrid&&<div className="space-y-1 overflow-x-auto">
+            <p>Drag boundaries to adjust Writer row heights and column widths. Original OCR cell crops and values are unchanged.</p>
+            <div className="relative bg-white text-slate-900" style={{width:outputGrid.rect.width,height:outputGrid.rect.height}}>
+              {outputGrid.rows.flatMap(row=>row.cells.map(entry=><div key={entry.id} className="absolute overflow-hidden border border-slate-200 p-1 text-[10px]" style={{left:entry.bbox.x,top:entry.bbox.y,width:entry.bbox.width,height:entry.bbox.height}}>{reviewedValue(cells.find(c=>c.id===entry.id)!)}</div>))}
+              <OcrTableGridInteractiveAdjuster table={outputGrid} scale={1} onTableUpdate={setOutputGrid} disabled={running||inserting}/>
+            </div>
+            <Button size="sm" variant="secondary" onClick={()=>setOutputGrid(createVerifiedTableOutputGrid(review.draft))}>Reset output grid</Button>
+          </div>}
           <Button size="sm" disabled={inserting||running} onClick={()=>void insertTable()}>{inserting?'Inserting…':'Insert Table'}</Button>
           <Button
             size="sm"

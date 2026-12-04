@@ -30,7 +30,6 @@ function CellText({cell, zoom}: {cell: WriterTableResolvedCell; zoom: number}) {
   // Keep the complete plain text accessible; positioned runs supply the visual display.
   return <span aria-label={cell.text} title={layout.scale < .999 ? 'Text fitted to cell; resize for larger text.' : undefined}
     style={{position:'absolute',inset:0,pointerEvents:'none'}}>
-    <span className="sr-only">{cell.text}</span>
     {layout.parts.map((part,i)=><span key={i} aria-hidden="true" style={{
       position:'absolute',left:part.xPt*zoom,top:part.yPt*zoom,
       fontSize:part.sizePt*zoom,lineHeight:`${part.sizePt*zoom}px`,

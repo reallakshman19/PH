@@ -120,7 +120,7 @@ function TableDraftTextInput({
       onBlur={commit}
       onKeyDown={event=>{
         if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();event.currentTarget.blur();}
-        if(event.key==='Escape'){cancelBlurRef.current=true;event.currentTarget.blur();}
+        if(event.key==='Escape'){event.preventDefault();cancelBlurRef.current=true;setDraft(value);setDraftRuns(runs);setMessage('');event.currentTarget.blur();cancelBlurRef.current=false;}
       }} aria-label={ariaLabel}/>
     <div className="text-xs whitespace-pre-wrap break-words" aria-label="Cell formatting preview">
       {runsFor(draft,draftRuns).map((r,i)=><span key={i} style={{
