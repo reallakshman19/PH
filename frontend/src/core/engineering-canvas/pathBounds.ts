@@ -1,4 +1,5 @@
 import type { CadHarvestedPath, Point2D } from '../cad-geometry/types';
+import { ellipseBounds } from './analyticEllipse';
 import type { SceneRect } from '../cad-geometry/sourceScene';
 
 /** Evaluate a cubic without replacing its original control points. */
@@ -33,7 +34,8 @@ function extrema(p0: number, p1: number, p2: number, p3: number): number[] {
 }
 
 /** Tight axis-aligned centerline/fill bounds; stroke bounds are separate. */
-export function pathGeometryBounds(path: Pick<CadHarvestedPath, 'subpaths'>): SceneRect | null {
+export function pathGeometryBounds(path: Pick<CadHarvestedPath, 'subpaths'|'analytic'>): SceneRect | null {
+  if(path.analytic)return ellipseBounds(path.analytic);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const include = (p: Point2D) => {
     minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
@@ -69,7 +71,7 @@ export function expandBounds(rect: SceneRect, pad: number): SceneRect {
 /** Conservative envelope for the currently represented Canvas stroke. */
 export function pathPaintBounds(path: CadHarvestedPath, bounds = pathGeometryBounds(path)): SceneRect | null {
   if (!bounds || !path.paintingOp.includes('stroke')) return bounds;
-  const hasJoin = path.subpaths.some(sub =>
+  const hasJoin = !path.analytic && path.subpaths.some(sub =>
     sub.operations.filter(op => op.type === 'line' || op.type === 'curve').length > 1 || sub.isClosed);
   const joinFactor = hasJoin && (path.lineJoin ?? 'miter') === 'miter'
     ? Math.max(1, path.miterLimit ?? 10) : 1;
