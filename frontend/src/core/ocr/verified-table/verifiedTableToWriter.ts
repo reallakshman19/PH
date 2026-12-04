@@ -1,10 +1,17 @@
-import { applyVerifiedOutputDimensions } from './verifiedTableOutputGrid';
+import { createVerifiedTableOutputGrid } from './verifiedTableOutputGrid';
 import type { OcrAffineTransform } from '../types';
 import type { OcrRegion } from '../ocrRegionModel';
 import type { OcrTableBlock } from '../types';
-import type { VerifiedTableDraft } from './verifiedTableTypes';
+import type { VerifiedTableCell, VerifiedTableDraft } from './verifiedTableTypes';
 import { importOcrTable } from '../ocrTableImport';
 import { createReviewedOcrTableWriterElement } from '../ocrWriterInsertion';
+
+/** Preserve an available engine reading even when the existing recognizer
+ * reports disagreement. This is a candidate, not a verified value.
+ * Explicit user edits (including blank) are handled by the caller. */
+export function availableTableReading(cell:VerifiedTableCell):string {
+  return cell.text||cell.tesseractText||cell.alternatives?.find(v=>v.trim())||cell.paddleText||'';
+}
 
 /** Insertion uses the current candidate values, not the confirmed-only CSV.
  * An empty/unread value is still an editable cell. Pixel dimensions are
@@ -13,11 +20,18 @@ export function verifiedTableToWriter(region:OcrRegion,draft:VerifiedTableDraft,
   // Keep the detector's raster axes: a rotated PDF swaps its raw x/y extent.
   const sx=pixelToPdf?Math.hypot(pixelToPdf[0],pixelToPdf[1]):region.bbox.width/Math.max(1,draft.width);
   const sy=pixelToPdf?Math.hypot(pixelToPdf[2],pixelToPdf[3]):region.bbox.height/Math.max(1,draft.height);
-  const block:OcrTableBlock={id:region.id,type:'table',rect:region.bbox,bbox:region.bbox,
-    rows:draft.rows.map((row,r)=>({id:'row-'+r,cells:row.map(cell=>({
-      id:cell.id,text:value(cell),confidence:cell.status==='candidate'?1:0,
-      bbox:{x:cell.sourceRect.x*sx,y:cell.sourceRect.y*sy,width:cell.sourceRect.width*sx,height:cell.sourceRect.height*sy},
-    }))}))};
+  // The recognized row/column matrix is authoritative. OCR crops have insets
+  // around the printed rules and may overlap vertically on curved scans.
+  // Do not infer new columns from those content-crop edges.
+  const grid=outputGrid??createVerifiedTableOutputGrid(draft);
+  const naturalWidth=draft.width*sx;
+  const naturalHeight=draft.height*sy;
+  const values=new Map(draft.rows.flat().map(cell=>[cell.id,value(cell)]));
+  const block:OcrTableBlock={...grid,id:region.id,rows:grid.rows.map(row=>({...row,cells:row.cells.map(cell=>({
+    ...cell,text:values.get(cell.id)??'',
+    bbox:{x:cell.bbox.x/grid.rect.width*naturalWidth,y:cell.bbox.y/grid.rect.height*naturalHeight,
+      width:cell.bbox.width/grid.rect.width*naturalWidth,height:cell.bbox.height/grid.rect.height*naturalHeight},
+  }))})),rect:{x:0,y:0,width:naturalWidth,height:naturalHeight}};
   const {data,warnings}=importOcrTable(block);
-  return {element:createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region,tableData:outputGrid?applyVerifiedOutputDimensions(data,outputGrid):data}),warnings};
+  return {element:createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region,tableData:data}),warnings};
 }

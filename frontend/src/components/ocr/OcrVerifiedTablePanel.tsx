@@ -1,7 +1,7 @@
 import { createVerifiedTableOutputGrid } from '@/core/ocr/verified-table/verifiedTableOutputGrid';
 import { OcrTableGridInteractiveAdjuster } from './canvas/OcrTableGridInteractiveAdjuster';
 import type { OcrTableBlock } from '@/core/ocr/types';
-import { verifiedTableToWriter } from '@/core/ocr/verified-table/verifiedTableToWriter';
+import { verifiedTableToWriter, availableTableReading } from '@/core/ocr/verified-table/verifiedTableToWriter';
 import { insertOcrTableIntoCurrentWriter } from '@/core/ocr/ocrWriterBridge';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -159,10 +159,10 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
   const cells = review?.draft.rows.flat() ?? [];
   const cell = cells.find(({ id }) => selected === id);
   const reviewedValue = (entry: VerifiedTableDraft['rows'][number][number]) =>
-    confirmed.get(entry.id) ?? edits.get(entry.id) ?? entry.text;
+    confirmed.get(entry.id) ?? edits.get(entry.id) ?? availableTableReading(entry);
   const cellValue = cell ? reviewedValue(cell) : '';
   const insertTable = async () => {
-    if(!review || inserting || !isCurrent())return;
+    if(!review || inserting || running || !isCurrent())return;
     setInserting(true);
     try {
       const {element,warnings}=verifiedTableToWriter(region,review.draft,reviewedValue,review.nativeSource?.pixelToPdfTransform,outputGrid??undefined);
@@ -283,7 +283,7 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
                   </label>)}
                 </div>
                 {activeCrop.x>=0&&activeCrop.y>=0&&activeCrop.width>=3&&activeCrop.height>=4&&activeCrop.x+activeCrop.width<=review.draft.width&&activeCrop.y+activeCrop.height<=review.draft.height&&
-                  <CellSource cropUrl={review.cropUrl} draft={review.draft} cell={{...cell,sourceRect:activeCrop}}/>}
+                  <CellSource cropUrl={review.cropUrl} draft={review.draft} cell={{...cell,sourceRect:activeCrop}} label="Adjusted source cell crop"/>}
               </div>}
               {rereadResult?.id===cell.id&&<div role="group" aria-label="Selected cell reread">
                 {[...new Set([rereadResult.text,rereadResult.tesseractText,...(rereadResult.alternatives??[]),rereadResult.paddleText].filter((v):v is string=>typeof v==='string'&&v.length>0))].map(value=>
@@ -362,10 +362,11 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
   );
 }
 
-function CellSource({ cropUrl, draft, cell }: {
+function CellSource({ cropUrl, draft, cell, label='Original PDF cell crop' }: {
   cropUrl: string;
   draft: VerifiedTableDraft;
   cell: VerifiedTableDraft['rows'][number][number];
+  label?:string;
 }) {
   const { x, y, width, height } = cell.sourceRect;
   const horizontal = draft.width === width ? 0 : x * 100 / (draft.width - width);
@@ -373,7 +374,7 @@ function CellSource({ cropUrl, draft, cell }: {
   return (
     <div
       role="img"
-      aria-label="Original PDF cell crop"
+      aria-label={label}
       className="max-w-full rounded border border-slate-300 bg-white bg-no-repeat"
       style={{
         width: Math.min(360, width, 140 * width / height),

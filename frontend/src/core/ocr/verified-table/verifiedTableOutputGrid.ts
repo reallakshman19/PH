@@ -22,15 +22,3 @@ export function createVerifiedTableOutputGrid(draft:VerifiedTableDraft):OcrTable
   return {id:'verified-output-grid',type:'table',rect,bbox:rect,rows};
 }
 
-/** Map only dimensions, never recognized text or source bounding boxes. */
-export function applyVerifiedOutputDimensions(data:import('../../writer-v2/types').WriterTableData,grid:OcrTableBlock){
-  const widths=grid.rows[0]?.cells.map(c=>c.bbox.width)??[];
-  const heights=grid.rows.map(r=>r.cells[0]?.bbox.height??0);
-  if(widths.length!==data.columns.length||heights.length!==data.rows.length)return data;
-  if([...widths,...heights].some(v=>!Number.isFinite(v)||v<=0))return data;
-  const totalW=data.columns.reduce((n,c)=>n+(c.width??120),0);
-  const totalH=data.rows.reduce((n,r)=>n+(r.height??24),0);
-  const sumW=widths.reduce((a,b)=>a+b,0),sumH=heights.reduce((a,b)=>a+b,0);
-  return {...data,columns:data.columns.map((c,i)=>({...c,width:totalW*widths[i]/sumW})),
-    rows:data.rows.map((r,i)=>({...r,height:totalH*heights[i]/sumH}))};
-}

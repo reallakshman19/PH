@@ -1,6 +1,6 @@
 import type { GuidedRegionOcrResult } from './guidedRegionOcr';
 import type { OcrRegion } from './ocrRegionModel';
-import { verifiedTableToWriter } from './verified-table/verifiedTableToWriter';
+import { verifiedTableToWriter, availableTableReading } from './verified-table/verifiedTableToWriter';
 import { recoverOcrTableForInsertion } from './ocrTableFallback';
 import { importOcrTable } from './ocrTableImport';
 import { createReviewedOcrTableWriterElement } from './ocrWriterInsertion';
@@ -14,7 +14,7 @@ export function guidedRegionTableToWriter(region:OcrRegion,result:Extract<Guided
       const native=result.nativeByCell.get(cell.id);
       return native?.trim()&&cell.text.trim()&&native.trim()!==cell.text.trim();
     }).length;
-    const converted=verifiedTableToWriter(region,result.table,cell=>cell.text.trim()?cell.text:result.nativeByCell.get(cell.id)??cell.text,result.pixelToPdf);
+    const converted=verifiedTableToWriter(region,result.table,cell=>cell.text.trim()?cell.text:result.nativeByCell.get(cell.id)??availableTableReading(cell),result.pixelToPdf);
     if(conflicts)converted.warnings.push(`${conflicts} native/OCR differences; existing OCR candidates retained. Compare with the source if needed.`);
     return converted;
   }
