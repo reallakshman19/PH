@@ -26,6 +26,7 @@ import { useEngineeringData, saveSourceRegionCalibration } from '@/core/engineer
 import { isScaledPlanRegion, sameSourceRegionBasis } from '@/core/engineering-workspace/sourceRegions';
 import { measureCadEntity } from '@/core/engineering-canvas/cadMeasurement';
 import { computeRealWorldDistance, formatAreaLabel, type ScaleCalibration } from '@/core/annotations/calibration';
+import { NativeEngineeringControls } from './NativeEngineeringControls';
 import { usePlanCalibration } from './usePlanCalibration';
 import { PlanCalibrationControls } from './PlanCalibrationControls';
 import { drawPlanCalibration } from './planCalibrationOverlay';
@@ -532,6 +533,8 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           moveArmed={moveArmed} onToggleMove={()=>{if(moveArmed)exitMove();else{exitMove();setHand(false);setMoveMode(true);}}}
           axis={moveAxis} onAxisChange={setMoveAxis} nudgeStep={nudgeStep} onNudgeStepChange={setNudgeStep}
           snapMove={snapMove} onSnapMoveChange={setSnapMove} onEditAction={exitMove} />}
+        {!readOnly&&!standalone&&editing&&editor.selectedIds.size>0&&<NativeEngineeringControls preview={preview} region={regionCurrent?savedRegion:undefined}
+          entities={[...editor.selectedIds].flatMap(id=>{const e=nativeScene.get(id,latestById)??localScene.get(id,latestById);return e&&(!layer||e.shape.layerName===layer)?[e]:[];})} onEditAction={exitMove}/>}
         {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
         {display === 'plan' && !allowPlan&&<div role="status">This source region no longer has a scaled-plan basis. Return to Source Regions to refresh it.</div>}
         {display === 'plan' && allowPlan&&<>
@@ -561,7 +564,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
               if (moveArmed||!drag.canPick()||!viewport.canPick()||display==='source') return;
               const rect = e.currentTarget.getBoundingClientRect();
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
-              if (display === 'schematic') { schematic.click({ x, y }); return; }
+              if (display === 'schematic') { schematic.click(drawingPoint({x,y})); return; }
               if (display === 'plan') { if(!allowPlan)return; if (elbow.picking) elbow.click({x,y},scale); else if (centerline.picking) centerline.click({x,y},scale); else plan.click(plan.target==='area'?{x,y}:drawingPoint({x,y})); return; }
               if(!readOnly&&measuring&&editing&&calibration&&measureScope){
                 const p=drawingPoint({x,y});
