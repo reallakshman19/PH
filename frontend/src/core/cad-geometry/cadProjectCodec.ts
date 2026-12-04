@@ -48,8 +48,15 @@ export function parseCadProject(value: unknown, sourceSha256: string | undefined
   if (row.sourcePdfSha256 !== sourceSha256) {
     throw new Error('CAD project edits belong to a different source PDF.');
   }
+  return { version: row.version, sourcePdfSha256: row.sourcePdfSha256, edits: parseCadEdits(row.edits,row.version) };
+}
+
+/** Shared entity decoder; standalone drawings require authored geometry only. */
+export function parseCadEdits(values:unknown,version:1|2|3,nativeOnly=false):CadPathEdit[]{
+  function invalid():never{throw Error('Invalid or unsupported CAD project edit data.');}
+  if(!Array.isArray(values))return invalid();
   const seen = new Set<string>();
-  const edits = row.edits.map((value: unknown): CadPathEdit => {
+  return values.map((value: unknown): CadPathEdit => {
     if (!value || typeof value !== 'object') return invalid();
     const edit = value as Partial<CadPathEdit>;
     const nativeId = typeof edit.pathId === 'string' ? NATIVE_ID.exec(edit.pathId) : null;
@@ -60,8 +67,9 @@ export function parseCadProject(value: unknown, sourceSha256: string | undefined
       || typeof edit.x !== 'number' || !Number.isFinite(edit.x) || Math.abs(edit.x) > MAX_OFFSET_PT
       || typeof edit.y !== 'number' || !Number.isFinite(edit.y) || Math.abs(edit.y) > MAX_OFFSET_PT
       || typeof edit.hidden !== 'boolean'
-      || (edit.transform !== undefined && (row.version === 1 || !isPathTransform(edit.transform)))
-      || (nativeId ? row.version !== 3 || edit.native === undefined || typeof edit.nativeOrder !== 'number' || !Number.isSafeInteger(edit.nativeOrder) || edit.nativeOrder < 0 : edit.native !== undefined || edit.nativeOrder !== undefined)
+      || (edit.transform !== undefined && (version === 1 || !isPathTransform(edit.transform)))
+      || (nativeId ? version !== 3 || edit.native === undefined || typeof edit.nativeOrder !== 'number' || !Number.isSafeInteger(edit.nativeOrder) || edit.nativeOrder < 0 : edit.native !== undefined || edit.nativeOrder !== undefined)
+      || (nativeOnly && (!nativeId || edit.pageNumber!==1))
       || (!nativeId && !edit.hidden && edit.x === 0 && edit.y === 0 && !edit.transform)) return invalid();
     let native:NativePathData|undefined;
     if(nativeId){
@@ -76,7 +84,6 @@ export function parseCadProject(value: unknown, sourceSha256: string | undefined
       ...(edit.transform ? { transform: [...edit.transform] as AffineMatrix2D } : {}),
       ...(native ? {native,nativeOrder:edit.nativeOrder} : {}) };
   });
-  return { version: row.version, sourcePdfSha256: row.sourcePdfSha256, edits };
 }
 
 /** Verifies both geometry and represented styling, not just a regenerated path ordinal. */
