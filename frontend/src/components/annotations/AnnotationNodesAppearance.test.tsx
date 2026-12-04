@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { CalloutNode } from './CalloutNode';
@@ -83,7 +83,7 @@ describe('AnnotationNodes translucency and transparent background', () => {
     expect(polylines.length).toBe(4);
   });
 
-  it('CalloutNode editor hides scrollbars and commits on Enter', () => {
+  it('CalloutNode editor hides scrollbars and commits pasted text on Enter', async () => {
     const handlers = callbacks();
     const annotation: PdfAnnotation & { type: 'callout' } = {
       id: 'callout-edit',
@@ -107,14 +107,15 @@ describe('AnnotationNodes translucency and transparent background', () => {
       />,
     );
 
-    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-    expect(textarea.style.overflow).toBe('hidden');
-    expect(textarea.style.resize).toBe('none');
-    expect(textarea.style.scrollbarWidth).toBe('none');
+    const editor = screen.getByRole('textbox', { name: 'Callout text' });
+    expect(editor.style.overflow).toBe('hidden');
+    expect(editor.style.resize).toBe('none');
+    expect(editor.style.scrollbarWidth).toBe('none');
 
-    fireEvent.change(textarea, { target: { value: 'Committed' } });
-    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
-    expect(handlers.onCommitEdit).toHaveBeenCalledWith('Committed');
+    fireEvent.paste(editor, { clipboardData: { getData: () => ' committed' } });
+    await waitFor(() => expect(editor).toHaveTextContent('Initial committed'));
+    fireEvent.keyDown(editor, { key: 'Enter', shiftKey: false });
+    expect(handlers.onCommitEdit).toHaveBeenCalledWith('Initial committed');
   });
 
   it('TextboxNode renders translucent, respects transparent background, and provides polished editor', () => {
@@ -244,10 +245,11 @@ describe('AnnotationNodes translucency and transparent background', () => {
       />,
     );
 
-    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-    const parsedHeight = parseFloat(textarea.style.height);
+    const editor = screen.getByRole('textbox', { name: 'Callout text' });
+    const parsedHeight = parseFloat(editor.style.height);
     expect(parsedHeight).toBeGreaterThanOrEqual(32);
-    expect(textarea.value).toBe('Rest\nAxial Stop- Normal');
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(handlers.onCommitEdit).toHaveBeenCalledWith('Rest\nAxial Stop- Normal');
   });
 
   it('CalloutNode renders draggable knee handle and triggers onKneeDragStart', () => {

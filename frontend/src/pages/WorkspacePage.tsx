@@ -13,7 +13,8 @@ import { DeletePagesDialog } from '@/components/dialogs/DeletePagesDialog';
 import { MacroBuilderDrawer } from '@/components/macro/MacroBuilderDrawer';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useEditorStore } from '@/core/editor/store';
-import { useSessionStore } from '@/core/session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
+import { loadAnnotationToolPreferences } from '@/core/annotations/toolPreferences';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { WriterRibbon } from '@/components/writer-v2/WriterRibbon';
 import { WriterAutosaveController } from '@/components/writer-v2/WriterAutosaveController';
@@ -25,9 +26,17 @@ export const WorkspacePage: React.FC = () => {
   const capabilities = useCapabilities();
   const activeMode = useEditorStore((state) => state.activeMode);
   const viewState = useSessionStore((state) => state.viewState);
+  const documentGeneration = useSessionStore(getDocumentSessionGeneration);
   const documentMeta = useWriterV2Store((state) => state.documentMeta);
   const toolsHubOpen = useWriterV2Store((state) => state.toolsHubOpen);
   const isBlankDocument = documentMeta?.mode === 'blankDocument';
+
+  React.useLayoutEffect(() => {
+    void loadAnnotationToolPreferences();
+  }, []);
+  React.useLayoutEffect(() => {
+    useEditorStore.getState().setActiveTool('select');
+  }, [documentGeneration]);
 
   return (
     <>

@@ -17,6 +17,7 @@ import {
   analyzeExistingTextVisualClearanceInDocument,
 } from './PdfLibExistingTextVisualClearance';
 import {
+  embedExistingTextReconstructionFont,
   resolveExistingTextStandard14BaseFont,
   resolveBestMatchingStandard14Font,
 } from './PdfLibExistingTextFont';
@@ -88,38 +89,10 @@ export async function applyReconstructedExistingTextReplacementToDocument(
     baseFont = resolveBestMatchingStandard14Font(meta, input.provenance.fontResourceName);
   }
 
-  // Handle styleOverride font family/weight/style if specified
   const style = input.intent.styleOverride;
-  if (style) {
-    if (style.fontFamily) {
-      if (style.fontFamily === 'Times-Roman') {
-        baseFont = style.bold && style.italic ? 'Times-BoldItalic' : style.bold ? 'Times-Bold' : style.italic ? 'Times-Italic' : 'Times-Roman';
-      } else if (style.fontFamily === 'Courier') {
-        baseFont = style.bold && style.italic ? 'Courier-BoldOblique' : style.bold ? 'Courier-Bold' : style.italic ? 'Courier-Oblique' : 'Courier';
-      } else {
-        baseFont = style.bold && style.italic ? 'Helvetica-BoldOblique' : style.bold ? 'Helvetica-Bold' : style.italic ? 'Helvetica-Oblique' : 'Helvetica';
-      }
-    } else if (style.bold !== undefined || style.italic !== undefined) {
-      const isBold = style.bold ?? baseFont.includes('Bold');
-      const isItalic = style.italic ?? (baseFont.includes('Italic') || baseFont.includes('Oblique'));
-      if (baseFont.startsWith('Times')) {
-        baseFont = isBold && isItalic ? 'Times-BoldItalic' : isBold ? 'Times-Bold' : isItalic ? 'Times-Italic' : 'Times-Roman';
-      } else if (baseFont.startsWith('Courier')) {
-        baseFont = isBold && isItalic ? 'Courier-BoldOblique' : isBold ? 'Courier-Bold' : isItalic ? 'Courier-Oblique' : 'Courier';
-      } else {
-        baseFont = isBold && isItalic ? 'Helvetica-BoldOblique' : isBold ? 'Helvetica-Bold' : isItalic ? 'Helvetica-Oblique' : 'Helvetica';
-      }
-    }
-  }
-
-  const embeddedFont =
+  const { font: embeddedFont, outline } =
     await raceWithAbort(
-      document.embedFont(
-        standardFont(
-          baseFont,
-          lib,
-        ),
-      ),
+      embedExistingTextReconstructionFont(document, lib, baseFont, style),
       input.signal,
       'embed reconstructed existing-text font',
     );
@@ -179,7 +152,7 @@ export async function applyReconstructedExistingTextReplacementToDocument(
   const layout = computeLineAlignmentLayout(
     input.intent.replacementText,
     lineWidthPt,
-    clearanceRect.width,
+    outline ? clearance.proof.replacementBoundsPt.width : clearanceRect.width,
     style?.align ?? 'left',
     true,
     {
@@ -234,7 +207,7 @@ export async function applyReconstructedExistingTextReplacementToDocument(
     fontResourceName:
       input.provenance
         .fontResourceName,
-    baseFont,
+    baseFont: embeddedFont.name,
     nativeFit:
       clearance.nativeFit,
     evidence:
@@ -242,43 +215,6 @@ export async function applyReconstructedExistingTextReplacementToDocument(
     proof:
       clearance.proof,
   };
-}
-
-function standardFont(
-  baseFont: string,
-  lib: PdfLibNamespace,
-): import('pdf-lib').StandardFonts {
-  switch (baseFont) {
-    case 'Helvetica':
-      return lib.StandardFonts.Helvetica;
-    case 'Helvetica-Bold':
-      return lib.StandardFonts.HelveticaBold;
-    case 'Helvetica-Oblique':
-      return lib.StandardFonts.HelveticaOblique;
-    case 'Helvetica-BoldOblique':
-      return lib.StandardFonts.HelveticaBoldOblique;
-    case 'Times-Roman':
-      return lib.StandardFonts.TimesRoman;
-    case 'Times-Bold':
-      return lib.StandardFonts.TimesRomanBold;
-    case 'Times-Italic':
-      return lib.StandardFonts.TimesRomanItalic;
-    case 'Times-BoldItalic':
-      return lib.StandardFonts.TimesRomanBoldItalic;
-    case 'Courier':
-      return lib.StandardFonts.Courier;
-    case 'Courier-Bold':
-      return lib.StandardFonts.CourierBold;
-    case 'Courier-Oblique':
-      return lib.StandardFonts.CourierOblique;
-    case 'Courier-BoldOblique':
-      return lib.StandardFonts.CourierBoldOblique;
-    default:
-      throw new ExistingTextReplacementError(
-        'UNSUPPORTED_FONT_RESOURCE',
-        `Unsupported reconstructed Standard-14 font ${baseFont}.`,
-      );
-  }
 }
 
 function colorFromHex(

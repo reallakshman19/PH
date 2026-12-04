@@ -12,17 +12,20 @@ import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import type { SceneRect } from '@/core/cad-geometry/sourceScene';
 import { useSourceSceneStore, type SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
-import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { initializeMarkupDraft, remapAnnotationGeometry } from '@/core/annotations/geometryTransform';
+import { newAnnotationToolData, supportsAnnotationRepeat, useAnnotationToolPreferences } from '@/core/annotations/toolPreferences';
+import { DEFAULT_STAMP_SIZE } from '@/core/pdf-annotations/stampTextLayout';
 import { computeRectFromPagePoints, getAnnotationPageVertices } from '@/core/annotations/pointsSpace';
 import {
   deleteAnnotationVertex,
   insertAnnotationVertex,
   moveAnnotationVertex,
 } from '@/core/annotations/vertexEditing';
-import type { PdfAnnotation, Rect, AnnotationType, Point2D, AnnotationNodeProps } from '@/core/annotations/types';
+import type { PdfAnnotation, Rect, AnnotationType, AnnotationData, Point2D, AnnotationNodeProps } from '@/core/annotations/types';
+import { normalizeCalloutTextRuns, type CalloutTextRun } from '@/core/annotations/calloutTextRuns';
 
 import { isAnnotationType } from '@/core/annotations/annotationTypes';
 import type { ActiveTool } from '@/core/editor/types';
@@ -90,7 +93,6 @@ import { AcroFormOverlay } from '@/components/viewer/AcroFormOverlay';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
 import { SearchHighlightOverlay } from '@/components/viewer/SearchHighlightOverlay';
 import { SearchFloatingHud } from '@/components/viewer/SearchFloatingHud';
-import { resetInteractionState } from '@/core/editor/resetInteraction';
 import { error as logError } from '@/core/logger/service';
 import { SnapIndicatorOverlay } from '../annotations/SnapIndicatorOverlay';
 import {
@@ -230,6 +232,7 @@ export const DocumentWorkspace: React.FC = () => {
 
   const {
     activeTool,
+    annotationPlacementVersion,
     existingTextSelection,
     setExistingTextSelection,
     setInspectorTab,
@@ -243,6 +246,7 @@ export const DocumentWorkspace: React.FC = () => {
     setCadToolsOpen,
   } = useEditorStore(useShallow((state) => ({
     activeTool: state.activeTool,
+    annotationPlacementVersion: state.annotationPlacementVersion,
     existingTextSelection:
       state.existingTextSelection,
     setExistingTextSelection:
@@ -845,15 +849,78 @@ export const DocumentWorkspace: React.FC = () => {
     setExistingTextSelection,
   ]);
 
-  // Reset drawing state immediately when activeTool changes (React render-time state adjustment)
-  const [prevDrawingTool, setPrevDrawingTool] = React.useState(activeTool);
-  if (prevDrawingTool !== activeTool) {
-    setPrevDrawingTool(activeTool);
+  const pendingSinglePlacements = React.useRef(new Set<number>());
+  const commitManualPlacement = React.useCallback(async (items: PdfAnnotation[]): Promise<boolean> => {
+    const owner = captureDocumentMutationOwner();
+    const settings = useAnnotationToolPreferences.getState();
+    if (!items.length || owner.generation !== sessionGeneration || settings.storage === 'loading') return false;
+
+    const { activeTool: tool, annotationPlacementVersion: version } = useEditorStore.getState();
+    const origin = supportsAnnotationRepeat(tool)
+      && (items[0].type === tool || (tool === 'comment' && items[0].type === 'sticky-note'))
+      ? tool : null;
+    const finishTool = () => {
+      if (isDocumentSessionOwnerCurrent(owner) && useEditorStore.getState().annotationPlacementVersion === version) {
+        useEditorStore.getState().setActiveTool('select');
+      }
+    };
+    if (origin === 'perimeter-takeoff' && useEngineeringStore.getState().traceOwner) {
+      try {
+        const traced = finishEngineeringTrace(items[0]);
+        if (traced) useCanvasPresentation.getState().showGeometry([traced.id], 'piping');
+        return Boolean(traced);
+      } catch (error) {
+        useToastStore.getState().addToast({ type: 'error', title: 'Canvas trace not added', message: error instanceof Error ? error.message : String(error) });
+        return false;
+      } finally {
+        finishTool();
+      }
+    }
+
+    const branchDraft = origin === 'perimeter-takeoff' ? usePipingTableStore.getState().activeBranchDraft : null;
+    const oneShot = origin !== null && (Boolean(branchDraft) || settings.tools[origin]?.keepSelected !== true);
+    if (pendingSinglePlacements.current.has(version)) return false;
+    if (oneShot) pendingSinglePlacements.current.add(version);
+    const anchored = items.map((item) => {
+      const pageId = owner.session.pageGraph?.pages[item.pageNumber - 1]?.pageId;
+      return pageId ? { ...item, pageId } : item;
+    });
+    try {
+      const committed = anchored.length === 1 ? await addAnnotation(anchored[0]) : await addManyAnnotations(anchored, 'Add annotations');
+      if (!committed || !isDocumentSessionOwnerCurrent(owner)) return false;
+      if (branchDraft && usePipingTableStore.getState().activeBranchDraft === branchDraft) {
+        usePipingTableStore.getState().setActiveBranchDraft(null);
+      }
+      if (oneShot) finishTool();
+      return true;
+    } catch (error) {
+      if (isDocumentSessionOwnerCurrent(owner)) {
+        useToastStore.getState().addToast({ type: 'error', title: 'Annotation not added', message: error instanceof Error ? error.message : String(error) });
+      }
+      return false;
+    } finally {
+      if (oneShot) pendingSinglePlacements.current.delete(version);
+    }
+  }, [addAnnotation, addManyAnnotations, sessionGeneration]);
+
+  // Line and polyline drafts only belong to the same tool activation and PDF.
+  const [drawingOwner, setDrawingOwner] = React.useState({ annotationPlacementVersion, sessionGeneration });
+  if (drawingOwner.annotationPlacementVersion !== annotationPlacementVersion || drawingOwner.sessionGeneration !== sessionGeneration) {
+    setDrawingOwner({ annotationPlacementVersion, sessionGeneration });
     if (drawingLineStart !== null) setDrawingLineStart(null);
     if (drawingPolyline !== null) setDrawingPolyline(null);
     if (drawingLineCurrent !== null) setDrawingLineCurrent(null);
     if (activeSnapResult !== null) setActiveSnapResult(null);
     if (isAngleConstrained) setIsAngleConstrained(false);
+  } else if (
+    (drawingLineStart && drawingLineStart.pageNumber !== viewState.currentPage)
+    || (drawingPolyline && drawingPolyline.pageNumber !== viewState.currentPage)
+  ) {
+    setDrawingLineStart(null);
+    setDrawingPolyline(null);
+    setDrawingLineCurrent(null);
+    setActiveSnapResult(null);
+    setIsAngleConstrained(false);
   }
 
   // Manage window multi-vertex polyline mousemove/Enter/Backspace/Escape listeners cleanly
@@ -890,6 +957,7 @@ export const DocumentWorkspace: React.FC = () => {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
       if (e.key === 'Escape') {
         setDrawingPolyline(null);
         setDrawingLineCurrent(null);
@@ -903,19 +971,18 @@ export const DocumentWorkspace: React.FC = () => {
         } else {
           setDrawingPolyline({ ...drawingPolyline, vertices: verts.slice(0, -1) });
         }
-      } else if (e.key === 'Enter' && verts.length >= 2) {
+      } else if (e.key === 'Enter' && verts.length >= 2 &&
+                 !e.repeat &&
+                 useEditorStore.getState().annotationPlacementVersion === annotationPlacementVersion &&
+                 useSessionStore.getState().viewState.currentPage === drawingPolyline.pageNumber) {
         e.preventDefault();
         const cal = getPageCalibration(drawingPolyline.pageNumber);
         const ann = buildPolylineAnnotation(drawingPolyline.pageNumber, verts, cal, annotations);
-        addAnnotation(ann);
-        if (usePipingTableStore.getState().activeBranchDraft) {
-          usePipingTableStore.getState().setActiveBranchDraft(null);
-        }
         setDrawingPolyline(null);
         setDrawingLineCurrent(null);
         setActiveSnapResult(null);
         setIsAngleConstrained(false);
-        resetInteractionState();
+        void commitManualPlacement([ann]);
       }
     };
 
@@ -927,6 +994,7 @@ export const DocumentWorkspace: React.FC = () => {
     };
   }, [
     drawingPolyline,
+    annotationPlacementVersion,
     viewState.zoom,
     annotations,
     cadGridMode,
@@ -934,7 +1002,7 @@ export const DocumentWorkspace: React.FC = () => {
     cadIsoplane,
     cadGridSnap,
     getPageCalibration,
-    addAnnotation,
+    commitManualPlacement,
   ]);
 
   // Manage window drawing-line preview mousemove/Escape key event listeners cleanly via React lifecycles
@@ -1333,28 +1401,8 @@ export const DocumentWorkspace: React.FC = () => {
             selectExistingText
           }
           onDeselectExistingText={() => setExistingTextSelection(null)}
-          onCreateAnnotation={(annotation) => {
-            if (annotation.type === 'perimeter-takeoff' && useEngineeringStore.getState().traceOwner) {
-              try {
-                const item = finishEngineeringTrace(annotation);
-                if (item) useCanvasPresentation.getState().showGeometry([item.id],'piping');
-              } catch (error) {
-                useToastStore.getState().addToast({type:'error',title:'Canvas trace not added',message:error instanceof Error ? error.message : String(error)});
-              }
-              useEditorStore.getState().setActiveTool('select');
-              return;
-            }
-            addAnnotation(annotation);
-            setSelection([annotation.id]);
-            setActiveAnnotationId(annotation.id);
-          }}
-          onCreateManyAnnotations={(items) => {
-            if (items.length === 0) return;
-            addManyAnnotations(items, 'Add annotations');
-            const ids = items.map((item) => item.id);
-            setSelection(ids);
-            setActiveAnnotationId(ids[0] ?? null);
-          }}
+          onCreateAnnotation={(annotation) => commitManualPlacement([annotation])}
+          onCreateManyAnnotations={commitManualPlacement}
           onSetSingleSelection={(id) => {
             setSelection([id]);
             setActiveAnnotationId(id);
@@ -1766,8 +1814,8 @@ interface PageSurfaceProps {
   onRevealOcrFocus?: (focus: OcrReviewFocus, marker: HTMLElement) => void;
   cadLocation?: CadSourceLocation | null;
   onRevealCadLocation?: (location: CadSourceLocation, marker: HTMLElement) => void;
-  onCreateAnnotation: (annotation: PdfAnnotation) => void;
-  onCreateManyAnnotations: (annotations: PdfAnnotation[]) => void;
+  onCreateAnnotation: (annotation: PdfAnnotation) => void | Promise<boolean>;
+  onCreateManyAnnotations: (annotations: PdfAnnotation[]) => void | Promise<boolean>;
   onSetSingleSelection: (id: string) => void;
   onToggleSelection: (id: string) => void;
   onSetSelection: (ids: string[]) => void;
@@ -1866,6 +1914,19 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       ? ocrReviewFocus
       : null;
   const activeMode = useEditorStore((state) => state.activeMode);
+  const placementVersion = useEditorStore((state) => state.annotationPlacementVersion);
+  const placementGeneration = useSessionStore(getDocumentSessionGeneration);
+  const isActivePage = useSessionStore((state) => state.viewState.currentPage === pageNumber);
+  const previewStyle = useAnnotationToolPreferences((state) => (
+    isAnnotationType(activeTool) ? state.tools[activeTool]?.defaults?.properties : undefined
+  ));
+  const linePreviewId = React.useId();
+  const linePreviewColor = previewStyle?.borderColor ?? '#2563eb';
+  const linePreviewStart = previewStyle?.lineStartCap ?? 'none';
+  const linePreviewEnd = previewStyle?.lineEndCap ?? (activeTool === 'arrow' ? 'arrow' : 'none');
+  const linePreviewDash = previewStyle?.borderStyle === 'dotted' ? '1 2'
+    : previewStyle?.borderStyle === 'solid' ? undefined
+    : '4 4';
   const calloutActiveTool = useCalloutStore((state) => state.activeTool);
   const calloutHasElements = useCalloutStore((state) => state.elements.length > 0);
   const calloutHasPendingOcr = useCalloutStore((state) => Boolean(state.pendingOcrRegion));
@@ -1901,6 +1962,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   }, []);
   React.useLayoutEffect(() => { currentPageIdentity.current = pageIdentity; }, [pageIdentity]);
   const isCurrentPage = () => mountedPage.current && currentPageIdentity.current === pageIdentity;
+  const canPlaceAnnotation = () => isCurrentPage()
+    && placementGeneration === getDocumentSessionGeneration()
+    && placementVersion === useEditorStore.getState().annotationPlacementVersion
+    && useAnnotationToolPreferences.getState().storage !== 'loading';
   const viewportReady = viewportBasis?.identity === pageIdentity && viewportBasis.rotation !== null;
   const viewportInvalid = viewportBasis?.identity === pageIdentity && viewportBasis.rotation === null;
   const hasViewportBasis = () => viewportReady && currentPageIdentity.current === pageIdentity;
@@ -1910,18 +1975,26 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     annotation.type === 'strikeout' || annotation.type === 'squiggly' ||
     annotation.type === 'redaction' || annotation.type === 'stamp';
   const onCreateAnnotation = (annotation: PdfAnnotation) => {
-    if (!isCurrentPage()) return;
+    if (!canPlaceAnnotation()) return;
     if (needsViewportBasis(annotation) && !hasViewportBasis()) return;
     const initialized = initializeMarkupDraft(annotation, rotation);
-    createAnnotation(initialized);
     if (initialized.type === 'redaction') {
-      syncCreatedRedactionRegion(initialized);
+      const owner = captureDocumentMutationOwner();
+      const rect = annotationRectToPdfRect(initialized.rect);
+      const committed = createAnnotation(initialized);
+      void Promise.resolve(committed).then((placed) => {
+        if (placed !== false && isDocumentSessionOwnerCurrent(owner)) {
+          addRedactionRegion(pageNumber, rect, 'Marked via Redact tool', { sourceAnnotationId: initialized.id });
+        }
+      });
+      return;
     }
+    void createAnnotation(initialized);
   };
   const onCreateManyAnnotations = (annotations: PdfAnnotation[]) => {
-    if (!isCurrentPage()) return;
+    if (!canPlaceAnnotation()) return;
     if (annotations.some(needsViewportBasis) && !hasViewportBasis()) return;
-    createManyAnnotations(annotations.map((annotation) => initializeMarkupDraft(annotation, rotation)));
+    void createManyAnnotations(annotations.map((annotation) => initializeMarkupDraft(annotation, rotation)));
   };
   const [textLayer, setTextLayer] = React.useState<{
     identity: typeof pageIdentity; scale: number; items: TextLayerItem[];
@@ -1972,7 +2045,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   // invokes the completion callback.
   const cancelGestureRef = React.useRef<(() => void) | null>(null);
   React.useLayoutEffect(() => () => { cancelGestureRef.current?.(); }, [pageIdentity]);
-  React.useLayoutEffect(() => () => { cancelGestureRef.current?.(); }, [activeTool, activeMode]);
+  React.useLayoutEffect(() => () => { cancelGestureRef.current?.(); }, [activeTool, activeMode, placementVersion, placementGeneration]);
+  React.useLayoutEffect(() => {
+    if (!isActivePage) cancelGestureRef.current?.();
+  }, [isActivePage]);
   React.useLayoutEffect(() => () => { cancelGestureRef.current?.(); }, [scale]);
   const listenForGesture = (
     onMove: (event: MouseEvent | PointerEvent) => void,
@@ -2132,12 +2208,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     };
   };
 
-  const syncCreatedRedactionRegion = (annotation: PdfAnnotation) => {
-    addRedactionRegion(annotation.pageNumber, annotationRectToPdfRect(annotation.rect), 'Marked via Redact tool', {
-      sourceAnnotationId: annotation.id,
-    });
-  };
-
   const onCommitAnnotation = (id: string, patch: Partial<PdfAnnotation>) => {
     const receipt = commitAnnotation(id, patch);
     if (patch.rect) {
@@ -2214,12 +2284,18 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     const hasNativeRichTextRoot = annotation.data.nativeInterop?.richText === true;
     const currentRect = draftRectsRef.current[annotation.id];
     const effectiveFontSize = typeof stylePatch?.fontSize === 'number' ? stylePatch.fontSize : readFontSize(annotation);
+    const calloutRuns = annotation.type === 'callout' && !hasNativeRichTextRoot
+      ? normalizeCalloutTextRuns(
+          stylePatch && Object.hasOwn(stylePatch, 'calloutTextRuns') ? stylePatch.calloutTextRuns : annotation.data.calloutTextRuns,
+          value,
+        ) : undefined;
     const nextRect =
       !hasNativeRichTextRoot && annotation.data.autoSize !== false && isTextLike(annotation.type)
         ? autoSizeRectForText(
             value,
             effectiveFontSize,
             currentRect ?? annotation.rect,
+            calloutRuns,
           )
         : currentRect ?? annotation.rect;
 
@@ -2228,6 +2304,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       ...stylePatch,
       text: value,
     };
+    if (annotation.type === 'callout') {
+      if (calloutRuns) nextData.calloutTextRuns = calloutRuns;
+      else delete nextData.calloutTextRuns;
+    }
 
     if (hasNativeRichTextRoot && value !== (annotation.data.text ?? '')) {
       nextData.nativeInterop = {
@@ -2822,7 +2902,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   };
 
   const handleTextSelectionMouseUp = (event: Pick<MouseEvent, 'button'>) => {
-    if (event.button !== 0 || !isCurrentPage()) return;
+    if (event.button !== 0 || !canPlaceAnnotation()) return;
     if (!(isSelectTool || isTextMarkTool || isNoteTool) || !pageRef.current) return;
     if (isTextMarkTool && !hasViewportBasis()) return;
 
@@ -2859,17 +2939,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     };
 
     if (isTextMarkTool || isNoteTool) {
-      if (activeTool === 'highlight') {
-        const items = draft.rects.map((rect) => buildHighlightAnnotation(pageNumber, rect));
-        onCreateManyAnnotations(items);
-      } else if (activeTool === 'underline') {
-        const items = draft.rects.map((rect) => buildUnderlineAnnotation(pageNumber, rect));
-        onCreateManyAnnotations(items);
-      } else if (activeTool === 'strikeout') {
-        const items = draft.rects.map((rect) => buildStrikeoutAnnotation(pageNumber, rect));
-        onCreateManyAnnotations(items);
-      } else if (activeTool === 'squiggly') {
-        const items = draft.rects.map((rect) => buildSquigglyAnnotation(pageNumber, rect));
+      onActivate();
+      if (matrixIsTextMark(matrixTool)) {
+        const items = draft.rects.map((rect) => buildTextMarkupAnnotation(matrixTool, pageNumber, rect));
         onCreateManyAnnotations(items);
       } else if (activeTool === 'comment' || activeTool === 'sticky-note') {
         const item = buildStickyNoteFromSelection(
@@ -2892,7 +2964,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       }
 
       clearTextSelectionDraft();
-      resetInteractionState();
     } else {
       setTextSelectionDraft({ identity: pageIdentity, draft });
     }
@@ -2901,7 +2972,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const createHighlightsFromSelection = () => {
     if (!textSelectionDraft || !isCurrentPage()) return;
     const items = textSelectionDraft.rects.map((rect) =>
-      buildHighlightAnnotation(pageNumber, rect),
+      buildTextMarkupAnnotation('highlight', pageNumber, rect),
     );
     onCreateManyAnnotations(items);
     clearTextSelectionDraft();
@@ -2910,7 +2981,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const createUnderlineFromSelection = () => {
     if (!textSelectionDraft || !isCurrentPage()) return;
     const items = textSelectionDraft.rects.map((rect) =>
-      buildUnderlineAnnotation(pageNumber, rect),
+      buildTextMarkupAnnotation('underline', pageNumber, rect),
     );
     onCreateManyAnnotations(items);
     clearTextSelectionDraft();
@@ -2919,7 +2990,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const createStrikeoutFromSelection = () => {
     if (!textSelectionDraft || !isCurrentPage()) return;
     const items = textSelectionDraft.rects.map((rect) =>
-      buildStrikeoutAnnotation(pageNumber, rect),
+      buildTextMarkupAnnotation('strikeout', pageNumber, rect),
     );
     onCreateManyAnnotations(items);
     clearTextSelectionDraft();
@@ -2928,7 +2999,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const createSquigglyFromSelection = () => {
     if (!textSelectionDraft || !isCurrentPage()) return;
     const items = textSelectionDraft.rects.map((rect) =>
-      buildSquigglyAnnotation(pageNumber, rect),
+      buildTextMarkupAnnotation('squiggly', pageNumber, rect),
     );
     onCreateManyAnnotations(items);
     clearTextSelectionDraft();
@@ -2964,8 +3035,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const startMarquee = (event: React.MouseEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     if (isInkTool) {
+      if (!canPlaceAnnotation()) return;
       if (event.target instanceof Element && event.target.closest('[data-annotation-type]')) return;
       cancelGestureRef.current?.();
+      onActivate();
       const hostRect = event.currentTarget.getBoundingClientRect();
       const x = (event.clientX - hostRect.left) / scale;
       const y = (event.clientY - hostRect.top) / scale;
@@ -3015,7 +3088,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         item.rect = rect;
         item.data.paths = [path];
         onCreateAnnotation(item);
-        resetInteractionState();
 
         setInkPaths([]);
         currentPathRef.current = [];
@@ -3092,7 +3164,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
    */
   const startShapeDraw = (event: React.MouseEvent<HTMLDivElement>) => {
     // Only the creation hit surface may start a placement gesture.
-    if (event.button !== 0 || (!isPlacementOnlyTool && !isNoteTool)) return;
+    if (event.button !== 0 || (!isPlacementOnlyTool && !isNoteTool) || !canPlaceAnnotation()) return;
     const isTextTarget = event.target instanceof Element && !!event.target.closest('[data-text-item]');
     if (event.target !== event.currentTarget && !((isNoteTool || activeTool === 'squiggly') && isTextTarget)) return;
     cancelGestureRef.current?.();
@@ -3171,12 +3243,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
 
         if (event.detail >= 2 && nextVerts.length >= 2) {
           onCreateAnnotation(buildPolylineAnnotation(pageNumber, nextVerts, calibration));
-          if (usePipingTableStore.getState().activeBranchDraft) {
-            usePipingTableStore.getState().setActiveBranchDraft(null);
-          }
           setDrawingPolyline?.(null);
           setDrawingLineCurrent(null);
-          resetInteractionState();
         } else if (distFromLast >= 2) {
           setDrawingPolyline?.({ pageNumber, vertices: nextVerts });
           setDrawingLineCurrent(nextPt);
@@ -3244,13 +3312,12 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         onCreateAnnotation(annotation);
         setDrawingLineStart(null);
         setDrawingLineCurrent(null);
-        resetInteractionState();
       }
       return;
     }
 
-    // A note can either be placed with a click or attached to selected text.
-    if (tool === 'comment' || tool === 'sticky-note') {
+    // Notes and callouts support both a page click and a selection gesture.
+    if (isNoteTool) {
       listenForGesture(() => {}, (upEvent) => {
         if (window.getSelection()?.toString().trim()) {
           handleTextSelectionMouseUp(upEvent);
@@ -3261,20 +3328,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         if (Math.hypot(upEvent.clientX - event.clientX, upEvent.clientY - event.clientY) >= 3 ||
             endX < 0 || endY < 0 || endX > pageWidth || endY > pageHeight) return;
         onCreateAnnotation(buildAnnotation(tool, pageNumber, startX, startY));
-        resetInteractionState();
       }, () => {});
-      return;
-    }
-
-    // Callout is placed directly via a single click event or attached to selected text.
-    if (tool === 'callout') {
-      if (window.getSelection()?.toString().trim()) {
-        handleTextSelectionMouseUp(event);
-        return;
-      }
-      const annotation = buildAnnotation('callout', pageNumber, startX, startY);
-      onCreateAnnotation(annotation);
-      resetInteractionState();
       return;
     }
 
@@ -3320,7 +3374,6 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       }
 
       onCreateAnnotation(annotation);
-      resetInteractionState();
     };
 
     listenForGesture(onMove, onUp, () => { setShapeDraft(null); });
@@ -3458,8 +3511,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               <path
                 key={`ink-draft-${index}`}
                 d={inkPathToSvgD(path, scale)}
-                stroke="#111827"
-                strokeWidth={2}
+                stroke={previewStyle?.borderColor ?? '#111827'}
+                strokeWidth={(previewStyle?.borderWidth ?? 2) * scale}
+                opacity={previewStyle?.opacity ?? 1}
                 fill="none"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -3698,8 +3752,11 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               top: shapeDraft.y * scale,
               width: Math.max(shapeDraft.width * scale, 1),
               height: Math.max(shapeDraft.height * scale, 1),
-              border: '2px dashed #3b82f6',
-              background: 'rgba(59,130,246,0.06)',
+              borderWidth: previewStyle?.borderWidth === undefined ? 2 : previewStyle.borderWidth * scale,
+              borderStyle: previewStyle?.borderStyle ?? 'dashed',
+              borderColor: previewStyle?.borderColor ?? '#3b82f6',
+              background: previewStyle?.backgroundColor ?? 'rgba(59,130,246,0.06)',
+              opacity: previewStyle?.opacity ?? 1,
               borderRadius: activeTool === 'shape-ellipse' ? '50%' : 2,
             }}
           />
@@ -3708,15 +3765,14 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         {drawingLineStart && drawingLineStart.pageNumber === pageNumber && drawingLineCurrent && (
           <svg className="absolute inset-0 pointer-events-none w-full h-full" style={{ overflow: 'visible' }}>
             <defs>
-              <marker
-                id="arrow-preview-end"
-                markerWidth="8"
-                markerHeight="8"
-                refX="7"
-                refY="4"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 0 L 8 4 L 0 8 z" fill="#2563eb" />
+              <marker id={linePreviewId + '-arrow'} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse">
+                <path d="M 0 0 L 8 4 L 0 8 z" fill={linePreviewColor} />
+              </marker>
+              <marker id={linePreviewId + '-circle'} markerWidth="8" markerHeight="8" refX="4" refY="4">
+                <circle cx="4" cy="4" r="3" fill={linePreviewColor} />
+              </marker>
+              <marker id={linePreviewId + '-square'} markerWidth="8" markerHeight="8" refX="4" refY="4">
+                <rect x="1" y="1" width="6" height="6" fill={linePreviewColor} />
               </marker>
             </defs>
             <line
@@ -3724,10 +3780,12 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               y1={drawingLineStart.y * scale}
               x2={drawingLineCurrent.x * scale}
               y2={drawingLineCurrent.y * scale}
-              stroke="#2563eb"
-              strokeWidth={2}
-              strokeDasharray="4 4"
-              markerEnd={activeTool === 'arrow' ? 'url(#arrow-preview-end)' : undefined}
+              stroke={linePreviewColor}
+              strokeWidth={(previewStyle?.borderWidth ?? 2) * scale}
+              strokeOpacity={previewStyle?.opacity ?? 1}
+              strokeDasharray={linePreviewDash}
+              markerStart={linePreviewStart === 'none' ? undefined : 'url(#' + linePreviewId + '-' + linePreviewStart + ')'}
+              markerEnd={linePreviewEnd === 'none' ? undefined : 'url(#' + linePreviewId + '-' + linePreviewEnd + ')'}
             />
           </svg>
         )}
@@ -3765,8 +3823,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                   ...(drawingLineCurrent ? [`${drawingLineCurrent.x * scale},${drawingLineCurrent.y * scale}`] : []),
                 ].join(' ')}
                 fill="none"
-                stroke="#2563eb"
-                strokeWidth={2}
+                stroke={linePreviewColor}
+                strokeWidth={(previewStyle?.borderWidth ?? 2) * scale}
+                strokeOpacity={previewStyle?.opacity ?? 1}
                 strokeDasharray="5 3"
                 strokeLinejoin="round"
               />
@@ -4104,7 +4163,7 @@ function buildLineAnnotation(
   const timestamp = Date.now();
   return {
     id: uuidv4(), type, pageNumber, rect,
-    data: {
+    data: newAnnotationToolData(type, {
       borderColor: '#111827',
       points,
       coordinateSpace: 'rect-local',
@@ -4116,7 +4175,7 @@ function buildLineAnnotation(
             dimensionPrecision: calibration.precision,
           }
         : {}),
-    },
+    }),
     createdAt: timestamp, updatedAt: timestamp,
   };
 }
@@ -4144,33 +4203,51 @@ function buildPolylineAnnotation(
         elevationZ: cadState.pipingElevationZ,
         routingMode: cadState.pipingRoutingMode,
       };
+  const data: AnnotationData = {
+    borderColor: '#2563eb',
+    borderWidth: 2,
+    borderStyle: 'solid',
+    points: flatPoints,
+    coordinateSpace: 'page',
+    isPipeRun: true,
+    ...branchData,
+    ...(calibration
+      ? {
+          dimensionScale: calibration.scaleRatio,
+          dimensionUnit: calibration.unit,
+          dimensionPrecision: calibration.precision,
+        }
+      : {}),
+  };
   return {
     id: uuidv4(),
     type: 'perimeter-takeoff',
     pageNumber,
     rect,
-    data: {
-      borderColor: '#2563eb',
-      borderWidth: 2,
-      borderStyle: 'solid',
-      points: flatPoints,
-      coordinateSpace: 'page',
-      isPipeRun: true,
-      ...branchData,
-      ...(calibration
-        ? {
-            dimensionScale: calibration.scaleRatio,
-            dimensionUnit: calibration.unit,
-            dimensionPrecision: calibration.precision,
-          }
-        : {}),
-    },
+    data: useEngineeringStore.getState().traceOwner || branchDraft ? data : newAnnotationToolData('perimeter-takeoff', data),
     createdAt: timestamp,
     updatedAt: timestamp,
   };
 }
 
 function buildAnnotation(
+  tool: AnnotationType,
+  pageNumber: number,
+  x: number,
+  y: number,
+): PdfAnnotation {
+  const draft = buildAnnotationDraft(tool, pageNumber, x, y);
+  const data = newAnnotationToolData(draft.type, draft.data);
+  const rect = (draft.type === 'callout' || draft.type === 'textbox') && data.autoSize !== false
+    ? autoSizeRectForText(data.text ?? '', data.fontSize ?? 12, draft.rect)
+    : draft.rect;
+  if (draft.type === 'callout' && data.anchor) {
+    return { ...draft, rect, data: { ...data, knee: computeDefaultCalloutKnee(rect, data.anchor) } };
+  }
+  return { ...draft, rect, data };
+}
+
+function buildAnnotationDraft(
   tool: AnnotationType,
   pageNumber: number,
   x: number,
@@ -4195,6 +4272,15 @@ function buildAnnotation(
           borderColor: '#facc15',
           opacity: 0.38,
         },
+      };
+
+    case 'underline':
+    case 'strikeout':
+      return {
+        ...common,
+        type: tool,
+        rect: { x, y, width: 180, height: 16 },
+        data: { borderColor: '#dc2626' },
       };
 
     case 'shape-rect':
@@ -4240,7 +4326,7 @@ function buildAnnotation(
       return {
         ...common,
         type: 'stamp',
-        rect: { x, y, width: 150, height: 36 },
+        rect: { x, y, ...DEFAULT_STAMP_SIZE },
         data: {
           text: 'APPROVED',
           backgroundColor: '#fef2f2',
@@ -4269,28 +4355,22 @@ function buildAnnotation(
       };
 
     case 'callout':
-      {
-        const rect = autoSizeRectForText('New callout', 12, { x: x + 26, y: y - 12, width: 220, height: 64 });
-        const anchor = { x, y };
-        const knee = computeDefaultCalloutKnee(rect, anchor);
-        return {
-          ...common,
-          type: 'callout',
-          rect,
-          data: {
-            text: 'New callout',
-            backgroundColor: '#ffffff',
-            borderColor: '#475569',
-            textColor: '#111827',
-            fontSize: 12,
-            autoSize: true,
-            anchor,
-            knee,
-            leaderStyle: 'elbow',
-            arrowHead: 'open',
-          },
-        };
-      }
+      return {
+        ...common,
+        type: 'callout',
+        rect: { x: x + 26, y: y - 12, width: 220, height: 64 },
+        data: {
+          text: 'New callout',
+          backgroundColor: '#ffffff',
+          borderColor: '#475569',
+          textColor: '#111827',
+          fontSize: 12,
+          autoSize: true,
+          anchor: { x, y },
+          leaderStyle: 'elbow',
+          arrowHead: 'open',
+        },
+      };
 
     case 'line':
       return {
@@ -4344,7 +4424,7 @@ function buildAnnotation(
       return {
         ...common,
         type: 'textbox',
-        rect: autoSizeRectForText('New text box', 12, { x, y, width: 220, height: 40 }),
+        rect: { x, y, width: 220, height: 40 },
         data: {
           text: 'New text box',
           backgroundColor: '#ffffff',
@@ -4357,67 +4437,8 @@ function buildAnnotation(
   }
 }
 
-function buildHighlightAnnotation(pageNumber: number, rect: Rect): PdfAnnotation {
-  const now = Date.now();
-  return {
-    id: uuidv4(),
-    type: 'highlight',
-    pageNumber,
-    rect,
-    data: {
-      backgroundColor: '#fde047',
-      borderColor: '#facc15',
-      opacity: 0.38,
-    },
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
-function buildSquigglyAnnotation(pageNumber: number, rect: Rect): PdfAnnotation {
-  const now = Date.now();
-  return {
-    id: uuidv4(),
-    type: 'squiggly',
-    pageNumber,
-    rect,
-    data: {
-      borderColor: '#ef4444',
-      borderWidth: 1.5,
-    },
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
-function buildUnderlineAnnotation(pageNumber: number, rect: Rect): PdfAnnotation {
-  const now = Date.now();
-  return {
-    id: uuidv4(),
-    type: 'underline',
-    pageNumber,
-    rect,
-    data: {
-      borderColor: '#dc2626',
-    },
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
-function buildStrikeoutAnnotation(pageNumber: number, rect: Rect): PdfAnnotation {
-  const now = Date.now();
-  return {
-    id: uuidv4(),
-    type: 'strikeout',
-    pageNumber,
-    rect,
-    data: {
-      borderColor: '#dc2626',
-    },
-    createdAt: now,
-    updatedAt: now,
-  };
+function buildTextMarkupAnnotation(type: 'highlight' | 'underline' | 'strikeout' | 'squiggly', pageNumber: number, rect: Rect): PdfAnnotation {
+  return { ...buildAnnotation(type, pageNumber, rect.x, rect.y), rect };
 }
 
 function buildCalloutFromSelection(
@@ -4433,12 +4454,24 @@ function buildCalloutFromSelection(
     y: sourceRect.y + sourceRect.height / 2,
   };
 
-  const seeded = autoSizeRectForText(text, 12, {
+  const data = newAnnotationToolData('callout', {
+    text,
+    backgroundColor: '#ffffff',
+    borderColor: '#475569',
+    textColor: '#111827',
+    fontSize: 12,
+    autoSize: true,
+    anchor,
+    leaderStyle: 'elbow',
+    arrowHead: 'open',
+  });
+  const base = {
     x: sourceRect.x + sourceRect.width + 24,
     y: Math.max(8, sourceRect.y - 8),
     width: 220,
     height: 64,
-  });
+  };
+  const seeded = data.autoSize === false ? base : autoSizeRectForText(text, data.fontSize ?? 12, base);
 
   const clamped = {
     ...seeded,
@@ -4452,18 +4485,7 @@ function buildCalloutFromSelection(
     type: 'callout',
     pageNumber,
     rect: clamped,
-    data: {
-      text,
-      backgroundColor: '#ffffff',
-      borderColor: '#475569',
-      textColor: '#111827',
-      fontSize: 12,
-      autoSize: true,
-      anchor,
-      knee,
-      leaderStyle: 'elbow',
-      arrowHead: 'open',
-    },
+    data: { ...data, knee },
     createdAt: now,
     updatedAt: now,
   };
@@ -4484,14 +4506,14 @@ function buildStickyNoteFromSelection(
     type: 'sticky-note',
     pageNumber,
     rect: { x: noteX, y: noteY, width: 28, height: 28 },
-    data: {
+    data: newAnnotationToolData('sticky-note', {
       text: `Note on: "${text.length > 60 ? text.slice(0, 57) + '...' : text}"`,
       author: 'Current User',
       backgroundColor: '#fde047',
       borderColor: '#facc15',
       isCollapsed: false,
       attachedSelectionRect: sourceRect,
-    },
+    }),
     createdAt: now,
     updatedAt: now,
   };
@@ -4579,7 +4601,28 @@ function readZIndex(annotation: PdfAnnotation): number {
 
 
 
-function autoSizeRectForText(text: string, fontSize: number, rect: Rect): Rect {
+function autoSizeRectForText(text: string, fontSize: number, rect: Rect, runs?: CalloutTextRun[]): Rect {
+  if (runs) {
+    const widths = [0];
+    const sizes = [fontSize];
+    for (const run of runs) {
+      const size = run.fontSize ?? fontSize;
+      for (const [index, line] of run.text.split('\n').entries()) {
+        if (index) {
+          widths.push(0);
+          sizes.push(fontSize);
+        }
+        const row = widths.length - 1;
+        widths[row] += line.length * size * 0.60;
+        if (line.length) sizes[row] = Math.max(sizes[row], size);
+      }
+    }
+    return {
+      ...rect,
+      width: Math.max(rect.width, Math.min(600, Math.round(Math.max(...widths) + 12))),
+      height: Math.max(rect.height, Math.round(sizes.reduce((sum, size) => sum + size * 1.25, 8))),
+    };
+  }
   const lines = text.split('\n');
   const longest = lines.reduce((max, line) => Math.max(max, line.length), 0);
   const width = Math.max(rect.width, Math.min(600, Math.round(longest * (fontSize * 0.60) + 12)));

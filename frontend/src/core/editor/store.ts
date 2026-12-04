@@ -9,6 +9,7 @@ import type {
 } from './types';
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import { normalizeActiveTool } from '@/core/tool-policy/disabledTools';
+import { isAnnotationType } from '@/core/annotations/annotationTypes';
 
 export interface EditorActions {
   setActiveTool: (tool: ActiveTool) => void;
@@ -34,6 +35,7 @@ export interface EditorActions {
 
 export const useEditorStore = create<EditorState & EditorActions>((set) => ({
   activeTool: 'select',
+  annotationPlacementVersion: 0,
   activeMode: 'annotate',
   sidebarTab: 'thumbnails',
   inspectorTab: 'properties',
@@ -49,10 +51,18 @@ export const useEditorStore = create<EditorState & EditorActions>((set) => ({
   cadGridSnap: false,
   cadGridSpacing: 20,
   cadToolsOpen: false,
-  setActiveTool: (activeTool) => set({
-    activeTool: normalizeActiveTool(activeTool),
+  setActiveTool: (tool) => set((state) => {
+    const activeTool = normalizeActiveTool(tool);
+    return activeTool === state.activeTool ? state : {
+      activeTool,
+      annotationPlacementVersion: state.annotationPlacementVersion + 1,
+    };
   }),
-  setActiveMode: (activeMode) => set({ activeMode }),
+  setActiveMode: (activeMode) => set((state) => (
+    activeMode !== state.activeMode && isAnnotationType(state.activeTool)
+      ? { activeMode, activeTool: 'select', annotationPlacementVersion: state.annotationPlacementVersion + 1 }
+      : { activeMode }
+  )),
   setSidebarTab: (sidebarTab) => set({ sidebarTab }),
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
   setLeftPanelWidth: (leftPanelWidth) => set({ leftPanelWidth }),

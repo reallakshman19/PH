@@ -6,6 +6,7 @@ import type {
 
 const RICH_TEXT_PROTECTED_DATA_KEYS = [
   'text',
+  'calloutTextRuns',
   'content',
   'fontSize',
   'fontWeight',
@@ -25,7 +26,7 @@ const RICH_TEXT_PROTECTED_STYLE_KEYS = [
 ] as const satisfies readonly (keyof AnnotationStyle)[];
 
 const NATIVE_AP_VISUAL_KEYS = [
-  'text', 'content', 'fontSize', 'fontWeight', 'fontStyle', 'fontFamily',
+  'text', 'content', 'fontSize', 'fontWeight', 'fontStyle', 'fontFamily', 'calloutTextRuns',
   'textAlign', 'textColor', 'lineHeight', 'backgroundColor', 'borderColor',
   'borderWidth', 'borderStyle', 'borderRadius', 'opacity', 'style',
   'anchor', 'knee', 'leaderStyle', 'arrowHead', 'points', 'paths',

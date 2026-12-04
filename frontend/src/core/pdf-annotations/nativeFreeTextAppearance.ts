@@ -1,4 +1,6 @@
-import { freeTextFace, type FreeTextFace } from '@/core/annotations/freeTextTypography';
+import { FREE_TEXT_FONTS, freeTextFace, isEmbeddedEditorFont, type FreeTextFace } from '@/core/annotations/freeTextTypography';
+import { normalizeCalloutTextRuns } from '@/core/annotations/calloutTextRuns';
+import { editorPdfFontName, embedEditorPdfFont } from '@/core/pdf-fonts/editorPdfFont';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { computeCalloutPath } from '@/core/annotations/callout-geometry';
 import { calloutBodyRect } from './freeTextGeometry';
@@ -22,17 +24,11 @@ interface Line { runs: Array<Run & { width: number; font: PDFFont; key: string }
 // the painted glyph (notably italic f). These font-wide limits are deliberately
 // conservative: a glyph-specific box could use less space, but no such boxes
 // are exposed by pdf-lib's standard-font metrics.
-const horizontalFontBounds: Record<Face, readonly (readonly [number, number])[]> = {
+const horizontalFontBounds = {
   sans: [[-166, 1000], [-170, 1003], [-170, 1116], [-174, 1114]],
   serif: [[-168, 1000], [-168, 1000], [-169, 1010], [-200, 996]],
   mono: [[-23, 715], [-113, 749], [-27, 849], [-57, 869]],
-};
-
-function horizontalBounds(style: TextStyle): readonly [number, number] {
-  return horizontalFontBounds[style.face][(style.bold ? 1 : 0) + (style.italic ? 2 : 0)];
-}
-
-const fontCaches = new WeakMap<PDFDocument, Map<string, Promise<PDFFont>>>();
+} as const;
 
 const namedColors: Record<string, Color> = {
   black: { r: 0, g: 0, b: 0 },
@@ -152,21 +148,6 @@ function richParagraphs(xml: string, fallback: TextStyle): Run[][] {
   return paragraphs.length ? paragraphs : [[{ text: '', style: bodyStyle }]];
 }
 
-async function fontFor(doc: PDFDocument, style: TextStyle, lib: Lib): Promise<{ font: PDFFont; key: string }> {
-  const key = `${style.face}-${style.bold ? 'bold' : 'normal'}-${style.italic ? 'italic' : 'normal'}`;
-  let cache = fontCaches.get(doc);
-  if (!cache) { cache = new Map(); fontCaches.set(doc, cache); }
-  if (!cache.has(key)) {
-    const names = style.face === 'mono'
-      ? [lib.StandardFonts.Courier, lib.StandardFonts.CourierBold, lib.StandardFonts.CourierOblique, lib.StandardFonts.CourierBoldOblique]
-      : style.face === 'serif'
-        ? [lib.StandardFonts.TimesRoman, lib.StandardFonts.TimesRomanBold, lib.StandardFonts.TimesRomanItalic, lib.StandardFonts.TimesRomanBoldItalic]
-        : [lib.StandardFonts.Helvetica, lib.StandardFonts.HelveticaBold, lib.StandardFonts.HelveticaOblique, lib.StandardFonts.HelveticaBoldOblique];
-    cache.set(key, doc.embedFont(names[(style.bold ? 1 : 0) + (style.italic ? 2 : 0)]));
-  }
-  return { font: await cache.get(key)!, key };
-}
-
 function numberArray(dict: PDFDict, key: string, lib: Lib): number[] | null {
   const array = dict.lookupMaybe(lib.PDFName.of(key), lib.PDFArray);
   if (!array) return null;
@@ -217,8 +198,14 @@ export async function attachNativeFreeTextAppearance(
   };
   const rc = dict.lookup(lib.PDFName.of('RC'));
   const rich = rc instanceof lib.PDFString || rc instanceof lib.PDFHexString ? rc.decodeText() : null;
+  const calloutRuns = !rc && annotation.type === 'callout' && !annotation.data.nativeInterop?.richText
+    && !annotation.data.nativeAppearanceImported
+    ? normalizeCalloutTextRuns(annotation.data.calloutTextRuns, annotation.data.text ?? '') : undefined;
   const paragraphs = rich ? richParagraphs(rich, fallback)
-    : (annotation.data.text ?? '').replace(/\r\n?/g, '\n').split('\n').map((text) => [{ text, style: fallback }]);
+    : calloutRuns ? [calloutRuns.map((run) => ({
+      text: run.text, style: { ...fallback, face: run.face ?? fallback.face, size: run.fontSize ?? fallback.size },
+    }))]
+      : (annotation.data.text ?? '').replace(/\r\n?/g, '\n').split('\n').map((text) => [{ text, style: fallback }]);
 
   const padding = 2;
   const orientation = ((360 - (annotation.data.nativeOrientationAdjustment ?? 0)) % 360 + 360) % 360;
@@ -231,11 +218,13 @@ export async function attachNativeFreeTextAppearance(
   if (!(x1 > x0 && topY > bottomY)) throw new Error('Cannot render native text: text box is too small.');
   const usedFonts = new Map<string, PDFFont>();
   const prepared = await Promise.all(paragraphs.map((paragraph) => Promise.all(paragraph.map(async (run) => {
-      const { font, key } = await fontFor(doc, run.style, lib);
+      const { face, bold, italic } = run.style;
+      const key = editorPdfFontName(face, bold, italic);
+      const { font, outline } = await embedEditorPdfFont(doc, face, bold, italic);
       usedFonts.set(key, font);
-      return { ...run, font, key };
+      return { ...run, font, outline, key };
   }))));
-  const widths = new Map<string, number>();
+  const glyphMetrics = new Map<string, { advance: number; inkMin: number; inkMax: number }>();
   const layout = (factor: number): Line[] | null => {
     const result: Line[] = [];
     for (const paragraph of prepared) {
@@ -251,19 +240,35 @@ export async function attachNativeFreeTextAppearance(
           if (character === '\r') continue;
           if (character === '\n') { pushLine(); continue; }
           const widthKey = `${run.key}\u0000${character}`;
-          let unitWidth = widths.get(widthKey);
-          if (unitWidth === undefined) {
-            try { unitWidth = run.font.widthOfTextAtSize(character, 1); }
-            catch { throw new Error('Cannot render native text: a character is unsupported by the available PDF fonts.'); }
-            widths.set(widthKey, unitWidth);
+          let metrics = glyphMetrics.get(widthKey);
+          if (!metrics) {
+            try {
+              const codePoint = character.codePointAt(0)!;
+              const hasInk = !/^[\s\u00a0]$/u.test(character);
+              if (run.outline && !run.outline.hasGlyphForCodePoint(codePoint)) throw new Error('Missing font glyph');
+              let inkMin = 0;
+              let inkMax = 0;
+              if (hasInk && run.outline) {
+                const bounds = run.outline.glyphForCodePoint(codePoint).bbox;
+                inkMin = bounds.minX / run.outline.unitsPerEm;
+                inkMax = bounds.maxX / run.outline.unitsPerEm;
+              } else if (hasInk && !isEmbeddedEditorFont(style.face)) {
+                const [min, max] = horizontalFontBounds[style.face][(style.bold ? 1 : 0) + (style.italic ? 2 : 0)];
+                inkMin = min / 1000;
+                inkMax = max / 1000;
+              }
+              metrics = { advance: run.font.widthOfTextAtSize(character, 1), inkMin, inkMax };
+              glyphMetrics.set(widthKey, metrics);
+            } catch {
+              throw new Error('Cannot render native text: a character is unsupported by the selected PDF font.');
+            }
           }
-          const characterWidth = unitWidth * style.size;
-          // Spaces have no ink; their advance still participates in layout.
-          const [fontMin, fontMax] = horizontalBounds(style);
-          const hasInk = !/^[\s\u00a0]$/u.test(character);
+          const characterWidth = metrics.advance * style.size;
+          const inkMin = metrics.inkMin * style.size;
+          const inkMax = metrics.inkMax * style.size;
           const extent = () => ({
-            min: Math.min(line.minX, hasInk ? line.width + fontMin * style.size / 1000 : line.width),
-            max: Math.max(line.maxX, line.width + characterWidth, hasInk ? line.width + fontMax * style.size / 1000 : line.width),
+            min: Math.min(line.minX, line.width + inkMin),
+            max: Math.max(line.maxX, line.width + characterWidth, line.width + inkMax),
           });
           let bounds = extent();
           if (bounds.max - bounds.min > x1 - x0 && line.runs.length) { pushLine(); bounds = extent(); }
@@ -477,6 +482,10 @@ export async function attachNativeFreeTextAppearance(
   const fontKeys = [...usedFonts.keys()];
   const resources: Record<string, PDFRef> = {};
   fontKeys.forEach((key, index) => { resources[`F${index}`] = usedFonts.get(key)!.ref; });
+  if (isEmbeddedEditorFont(fallback.face)) {
+    const { font } = await embedEditorPdfFont(doc, fallback.face, fallback.bold, fallback.italic);
+    resources[FREE_TEXT_FONTS[fallback.face].pdf] = font.ref;
+  }
   // Clip to the text rectangle as a last defense against faulty renderers;
   // layout reserves conservative glyph bounds before this clip is applied.
   const transform = orientation === 90 ? [0, 1, -1, 0, body[2], body[1]]

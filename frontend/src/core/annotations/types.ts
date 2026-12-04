@@ -3,6 +3,7 @@ import type { PageId } from '../pages/types';
 export type { ReviewStatus } from '../review/types';
 
 import type { AnnotationType } from './annotationTypes';
+import type { CalloutTextRun } from './calloutTextRuns';
 export type { AnnotationType } from './annotationTypes';
 export type { ScaleCalibration, DimensionUnit } from './calibration';
 
@@ -76,6 +77,7 @@ export interface AnnotationData extends Record<string, unknown> {
   nativeEditProvenance?: import('./nativeIntegrity').NativeEditProvenance;
   // ── text ──────────────────────────────────────────────
   text?: string;
+  calloutTextRuns?: CalloutTextRun[];
   title?: string;
   content?: string;
   fontSize?: number;

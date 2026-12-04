@@ -7,7 +7,7 @@ import {
   MessageSquareDot, Stamp, Square, ScanText, Eye, EyeOff,
   PenTool, Type, Circle, Hexagon, Cloud, Minus, MoveRight, Ruler,
   MoreHorizontal, Copy, ClipboardPaste,
-  Waypoints, Box,
+  Waypoints, Box, Pin,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditorStore } from '@/core/editor/store';
@@ -17,6 +17,10 @@ import { useReviewStore } from '@/core/review/store';
 import { useCalloutStore } from '@/core/callout/store';
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
+import {
+  getAnnotationDefaultFields, setAnnotationToolKeepSelected, supportsAnnotationRepeat, useAnnotationToolPreferences,
+} from '@/core/annotations/toolPreferences';
+import { useEngineeringStore } from '@/core/engineering-workspace/store';
 import { isToolDisabled, getToolDisabledReason } from '@/core/tool-policy/disabledTools';
 import { resetInteractionState } from '@/core/editor/resetInteraction';
 import { ToolbarOrganize } from '@/components/toolbar/ToolbarOrganize';
@@ -66,6 +70,7 @@ interface CtxBtnProps {
   title?: string;
   onClick?: () => void;
   iconOnly?: boolean;
+  pressed?: boolean;
 }
 
 const CtxBtn: React.FC<CtxBtnProps> = ({
@@ -78,6 +83,7 @@ const CtxBtn: React.FC<CtxBtnProps> = ({
   title,
   onClick,
   iconOnly,
+  pressed,
 }) => {
   const isMobile = useIsMobile();
 
@@ -105,6 +111,7 @@ const CtxBtn: React.FC<CtxBtnProps> = ({
       type="button"
       className={cls}
       title={title ?? label}
+      aria-pressed={pressed}
       onClick={onClick}
       onMouseDown={(e) => e.preventDefault()}
       disabled={disabled}
@@ -114,6 +121,47 @@ const CtxBtn: React.FC<CtxBtnProps> = ({
     </button>
   );
 };
+
+const KeepAnnotationTool: React.FC = () => {
+  const tool = useEditorStore((state) => state.activeTool);
+  const documentKey = useSessionStore((state) => state.documentKey);
+  const traceOwner = useEngineeringStore((state) => state.traceOwner);
+  const storage = useAnnotationToolPreferences((state) => state.storage);
+  const keep = useAnnotationToolPreferences((state) => (
+    supportsAnnotationRepeat(tool) && state.tools[tool]?.keepSelected === true
+  ));
+  if (!documentKey || !supportsAnnotationRepeat(tool) || (tool === 'perimeter-takeoff' && traceOwner)) return null;
+
+  return (
+    <div className="sticky left-0 z-10 flex shrink-0 items-center bg-white dark:bg-slate-900">
+      <CtxBtn icon={MousePointer2} label="Select" title="Stop placing annotations (Esc)" onClick={resetInteractionState} />
+      <CtxBtn
+        icon={Pin}
+        label="Keep tool selected"
+        title={storage === 'session-only' ? 'Keep tool selected for this session' : 'Repeat placement with this tool'}
+        active={keep}
+        pressed={keep}
+        disabled={storage === 'loading'}
+        onClick={() => {
+          const selected = useAnnotationToolPreferences.getState().tools[tool]?.keepSelected === true;
+          void setAnnotationToolKeepSelected(tool, !selected);
+        }}
+      />
+      {storage === 'session-only' && <span className="px-1 text-xs whitespace-nowrap text-slate-500" role="status">Session only</span>}
+      <CtxSep />
+    </div>
+  );
+};
+
+function useSelectionSupportsFill(): boolean {
+  return useAnnotationStore((state) => state.selectedAnnotationIds.length > 0
+    && state.selectedAnnotationIds.every((id) => {
+      const annotation = state.annotations.find((item) => item.id === id);
+      if (!annotation || annotation.type === 'highlight') return false;
+      const fields = getAnnotationDefaultFields(annotation.type);
+      return fields.includes('backgroundColor') && fields.includes('opacity');
+    }));
+}
 
 // ── Mode sections ────────────────────────────────────────────────────────────
 
@@ -163,9 +211,6 @@ const ANNOTATE_MORE_TOOLS: Array<{
   { id: 'underline', label: 'Underline', icon: UnderlineIcon, description: 'Underline selected text' },
   { id: 'strikeout', label: 'Strikeout', icon: Strikethrough, description: 'Strike through selected text' },
   { id: 'squiggly', label: 'Squiggly', icon: Activity, description: 'Add a squiggly underline' },
-  { id: 'sticky-note', label: 'Sticky Note', icon: MessageSquare, description: 'Place a compact note on the page' },
-  { id: 'callout', label: 'Callout', icon: MessageSquareDot, description: 'Place a callout with leader line' },
-  { id: 'stamp', label: 'Stamp', icon: Stamp, description: 'Place a document stamp' },
   { id: 'redaction', label: 'Visual Mask', icon: Square, description: 'Cover content visually; not secure redaction' },
   { id: 'ocr-region', label: 'OCR Area', icon: ScanText, description: 'Recognize a selected page region' },
 ];
@@ -237,6 +282,7 @@ const AnnotateSection: React.FC = () => {
   })));
   const currentPage = useSessionStore((state) => state.viewState.currentPage);
   const documentKey = useSessionStore((state) => state.documentKey);
+  const showFill = useSelectionSupportsFill();
   const loadingOriginalAnnotations = useAnnotationStore((state) =>
     isNativeAnnotationLoadPending(state.nativeIntegrity, documentKey));
   const [moreOpen, setMoreOpen] = React.useState(false);
@@ -329,6 +375,14 @@ const AnnotateSection: React.FC = () => {
         onClick={() => handleToolClick('comment')}
       />
       <CtxBtn
+        icon={MessageSquare}
+        label="Sticky Note"
+        title="Place a compact note on the page"
+        disabled={loadingOriginalAnnotations}
+        active={activeTool === 'sticky-note'}
+        onClick={() => handleToolClick('sticky-note')}
+      />
+      <CtxBtn
         icon={MessageSquareDot}
         label="Callout"
         disabled={loadingOriginalAnnotations}
@@ -345,7 +399,7 @@ const AnnotateSection: React.FC = () => {
       <CtxBtn icon={Copy} label="Copy annotation" disabled={loadingOriginalAnnotations || selectedAnnotationIds.length === 0} onClick={copySelection} />
       <CtxBtn icon={ClipboardPaste} label="Paste annotation" disabled={loadingOriginalAnnotations || clipboard.length === 0 || clipboardDocumentKey !== documentKey} onClick={() => pasteClipboard(currentPage)} />
 
-      {!loadingOriginalAnnotations && selectedAnnotationIds.length > 0 && (
+      {!loadingOriginalAnnotations && showFill && (
         <>
           <CtxSep />
           <CtxLabel>Fill</CtxLabel>
@@ -467,10 +521,8 @@ const DrawSection: React.FC = () => {
     setActiveTool: state.setActiveTool,
   })));
   const { setActiveTool: setCalloutActiveTool } = useCalloutStore();
-  const { selectedAnnotationIds, updateStyleForSelection } = useAnnotationStore(useShallow((state) => ({
-    selectedAnnotationIds: state.selectedAnnotationIds,
-    updateStyleForSelection: state.updateStyleForSelection,
-  })));
+  const updateStyleForSelection = useAnnotationStore((state) => state.updateStyleForSelection);
+  const showFill = useSelectionSupportsFill();
 
   const handleToolClick = (tool: ActiveTool) => {
     if (isToolDisabled(tool)) return;
@@ -511,7 +563,7 @@ const DrawSection: React.FC = () => {
       <CtxBtn icon={Minus} label="Line" active={activeTool === 'line'} onClick={() => handleToolClick('line')} />
       <CtxBtn icon={MoveRight} label="Arrow" active={activeTool === 'arrow'} onClick={() => handleToolClick('arrow')} />
       <CtxBtn icon={Waypoints} label="Polyline" title="Trace a pipe run or polyline" active={activeTool === 'perimeter-takeoff'} onClick={() => handleToolClick('perimeter-takeoff')} />
-      {selectedAnnotationIds.length > 0 && (
+      {showFill && (
         <>
           <CtxSep />
           <CtxLabel>Fill</CtxLabel>
@@ -586,8 +638,8 @@ export const CtxBar: React.FC = () => {
     >
       {activeMode === 'file' && <FileSection />}
       {activeMode === 'view' && <ViewSection />}
-      {activeMode === 'annotate' && <AnnotateSection />}
-      {activeMode === 'draw' && <DrawSection />}
+      {activeMode === 'annotate' && <><KeepAnnotationTool /><AnnotateSection /></>}
+      {activeMode === 'draw' && <><KeepAnnotationTool /><DrawSection /></>}
       {activeMode === 'write' && <WriteSection />}
       {activeMode === 'organize' && <OrganizeSection />}
       {activeMode === 'generate' && <GenerateSection />}

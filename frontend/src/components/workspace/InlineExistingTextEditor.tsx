@@ -10,7 +10,10 @@ import {
   buildExistingTextPageInspection,
   createExistingTextDeleteIntent,
 } from '@/core/existing-text/model';
-import type { ExistingTextSpan } from '@/core/existing-text/types';
+import type { ExistingTextSpan, ExistingTextSpanStyleOverride } from '@/core/existing-text/types';
+import {
+  FREE_TEXT_FONTS, freeTextFace, isEditablePdfFontFamily, type EditablePdfFontFamily,
+} from '@/core/annotations/freeTextTypography';
 import { findParagraphForSpan } from '@/core/existing-text/paragraphClusterer';
 import {
   detectTableGridsForPage,
@@ -79,6 +82,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
 }) => {
   const [text, setText] = useState(initialText);
   const [fontSize, setFontSize] = useState<number>(bounds.fontSize);
+  const [fontFamily, setFontFamily] = useState<EditablePdfFontFamily | undefined>();
   const [isBold, setIsBold] = useState<boolean>(false);
   const [isItalic, setIsItalic] = useState<boolean>(false);
   const [textColor, setTextColor] = useState<string | null>(null);
@@ -106,24 +110,28 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
 
   const defaultAlignment = tableCell?.suggestedAlignment ?? 'left';
   const align = selectedAlignment ?? defaultAlignment;
+  const selectedFont = fontFamily ? FREE_TEXT_FONTS[freeTextFace(fontFamily)] : undefined;
+  const styleCheckLabel = selectedFont ? `${selectedFont.label} (layout verified)` : 'Style override (clearance proved)';
   const hasAlignmentChange = align !== defaultAlignment;
   const hasStyleChange =
     Math.abs(fontSize - bounds.fontSize) > 0.1 ||
+    fontFamily !== undefined ||
     isBold ||
     isItalic ||
     textColor !== null ||
     hasAlignmentChange;
 
-  const styleOverride = React.useMemo<import('@/core/existing-text/types').ExistingTextStyleOverride | undefined>(() => {
+  const styleOverride = React.useMemo<ExistingTextSpanStyleOverride | undefined>(() => {
     if (!hasStyleChange) return undefined;
     return {
       fontSizePt: Math.abs(fontSize - bounds.fontSize) > 0.1 ? fontSize : undefined,
+      fontFamily,
       bold: isBold ? true : undefined,
       italic: isItalic ? true : undefined,
       colorHex: textColor ?? undefined,
       align: hasAlignmentChange ? align : undefined,
     };
-  }, [hasStyleChange, fontSize, bounds.fontSize, isBold, isItalic, textColor, align, hasAlignmentChange]);
+  }, [hasStyleChange, fontSize, bounds.fontSize, fontFamily, isBold, isItalic, textColor, align, hasAlignmentChange]);
 
   const paragraphSourceText = paragraph?.lines.map((line) => line.text).join('\n');
   const paragraphLineCountMismatch = isParagraphMode && paragraph !== null &&
@@ -600,7 +608,9 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
           transformOrigin: isRotated ? '0% 0%' : undefined,
         }}
         onClick={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.preventDefault()}
+        onMouseDown={(event) => {
+          if (!(event.target instanceof Element && event.target.closest('select'))) event.preventDefault();
+        }}
       >
         {widening ? (
           <span className="px-1.5 py-0.5">Widen native text · Enter to apply</span>
@@ -633,6 +643,23 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         {!isParagraphMode && (
           <>
             <span className="mx-0.5 h-3 w-px bg-slate-700" />
+            <select
+              aria-label="Font family"
+              title="Font family"
+              className="h-5 max-w-36 rounded border border-slate-600 bg-slate-900 px-1 text-[11px] text-slate-100"
+              value={fontFamily ?? ''}
+              disabled={!span || committing}
+              onChange={(event) => {
+                const family = event.target.value;
+                setFontFamily(isEditablePdfFontFamily(family) ? family : undefined);
+                inputRef.current?.focus();
+              }}
+            >
+              <option value="">Original font</option>
+              {Object.values(FREE_TEXT_FONTS).map((font) => (
+                <option key={font.pdf} value={font.pdf}>{font.label}</option>
+              ))}
+            </select>
             <button
               type="button"
               data-testid="inline-bold-toggle"
@@ -809,6 +836,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             isBold ? 'font-bold' : ''
           } ${isItalic ? 'italic' : ''}`}
           style={{
+            fontFamily: selectedFont?.css,
             fontSize: Math.max(fontSize, 11),
             lineHeight: `${height}px`,
             color: textColor ?? undefined,
@@ -818,8 +846,8 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
           disabled={committing}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          onBlur={() => {
-            if (!isDirty) {
+          onBlur={(event) => {
+            if (!isDirty && !event.currentTarget.parentElement?.contains(event.relatedTarget)) {
               onCancel();
             }
           }}
@@ -893,7 +921,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
                 {effectiveCapability.fallbackReason === 'SUBSET_GLYPH_SUBSTITUTION'
                   ? `Subset fallback: ${effectiveCapability.substituteFontName ?? 'Helvetica'} (proved)`
                   : effectiveCapability.fallbackReason === 'STYLE_OVERRIDE'
-                  ? 'Style override (clearance proved)'
+                  ? styleCheckLabel
                   : 'Overflows (clearance proved)'}
               </span>
               <kbd className="ml-1 rounded bg-amber-800/80 px-1 text-[9px] font-mono">↵ Enter</kbd>
@@ -913,7 +941,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
                   ? `Missing glyph: ${effectiveCapability.nativeFit.missingCharacters.join(', ')}`
                   : (
                     <>
-                      Editing unavailable
+                      {selectedFont ? 'Font change unavailable' : 'Editing unavailable'}
                       {effectiveCapability.reasons.at(-1) && (
                         <span className="block">{effectiveCapability.reasons.at(-1)}</span>
                       )}

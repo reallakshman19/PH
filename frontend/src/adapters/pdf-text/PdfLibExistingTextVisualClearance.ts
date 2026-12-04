@@ -1,4 +1,6 @@
 import { isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
+import { computeLineAlignmentLayout } from '@/core/existing-text/alignmentEngine';
+import { measureEditorFontInk } from '@/core/pdf-fonts/editorPdfFont';
 import {
   isOperationCancelledError,
   raceWithAbort,
@@ -44,9 +46,9 @@ import {
   measureExistingTextNativeFit,
 } from './PdfLibExistingTextFit';
 import {
+  embedExistingTextReconstructionFont,
   resolveExistingTextStandard14BaseFont,
   resolveBestMatchingStandard14Font,
-  standardFontForBaseFont,
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
@@ -393,15 +395,16 @@ async function analyzeMatchedText(
       );
     }
 
-    const targetSizePt =
-      input.intent.styleOverride?.fontSizePt ?? input.provenance.fontSizePt;
+    const style = input.intent.styleOverride;
+    const targetSizePt = style?.fontSizePt ?? input.provenance.fontSizePt;
 
-    // The reconstructed writer draws the resolved Standard-14 font at its
+    // The reconstructed writer draws the resolved font at its
     // natural metric width. PDF.js observed advance can differ slightly from
     // pdf-lib metrics even though the admitted source subset rejects Tz/Tc/Tw.
     // Prove clearance for the larger width so the actual redraw can never
     // extend beyond the independently cleared envelope.
     let reconstructedAdvancePt: number;
+    let replacementInk: ExistingTextFitRect | undefined;
     if (isErasure) {
       reconstructedAdvancePt = input.span.advanceWidthPt;
     } else if (nativeFit.status === 'overflows' && !isStyleOverridden && fontMetadata?.subtype !== 'TrueType') {
@@ -411,10 +414,13 @@ async function analyzeMatchedText(
       );
     } else {
       const substituteFontName = resolveBestMatchingStandard14Font(fontMetadata, baseFont);
-      const standardFontEnum = standardFontForBaseFont(substituteFontName, lib);
       const measurementDoc = await lib.PDFDocument.create();
-      const embeddedFont = await measurementDoc.embedFont(standardFontEnum);
-      const measuredWidth = embeddedFont.widthOfTextAtSize(
+      const { font, outline } = await raceWithAbort(
+        embedExistingTextReconstructionFont(measurementDoc, lib, substituteFontName, style),
+        input.signal,
+        'load reconstructed existing-text font metrics',
+      );
+      const measuredWidth = font.widthOfTextAtSize(
         input.intent.replacementText,
         targetSizePt,
       );
@@ -423,6 +429,25 @@ async function analyzeMatchedText(
         measuredWidth,
         trueTypePlan?.fit?.status === 'overflows' ? trueTypePlan.fit.projectedReplacementAdvancePt : 0,
       );
+      if (outline) {
+        if (isRotated) {
+          return unproved('CLEARANCE_GEOMETRY_INVALID', [
+            'Bundled replacement fonts are available for horizontal PDF text.',
+          ], nativeFit, fontMetadata);
+        }
+        const layout = computeLineAlignmentLayout(input.intent.replacementText, measuredWidth, reconstructedAdvancePt,
+          style?.align, true, { horizontalScalePercent: style?.horizontalScalePercent, letterSpacingPt: style?.letterSpacingPt });
+        const ink = measureEditorFontInk(outline, input.intent.replacementText,
+          targetSizePt, layout.charSpacingPt, layout.horizontalScalePercent / 100);
+        if (ink) {
+          replacementInk = {
+            x: input.span.originPt.x + layout.offsetX + ink.minX,
+            y: input.span.originPt.y + ink.minY,
+            width: ink.maxX - ink.minX,
+            height: ink.maxY - ink.minY,
+          };
+        }
+      }
     }
 
     const geometry =
@@ -440,6 +465,17 @@ async function analyzeMatchedText(
         nativeFit,
         fontMetadata,
       );
+    }
+
+    if (replacementInk) {
+      const box = geometry.clearanceRectPt;
+      const x = Math.min(box.x, replacementInk.x);
+      const y = Math.min(box.y, replacementInk.y);
+      geometry.clearanceRectPt = {
+        x, y,
+        width: Math.max(box.x + box.width, replacementInk.x + replacementInk.width) - x,
+        height: Math.max(box.y + box.height, replacementInk.y + replacementInk.height) - y,
+      };
     }
 
     const scan =
