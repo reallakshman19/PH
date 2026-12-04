@@ -58,5 +58,24 @@ export function reconstructStraightLines(p:Pixels,plot:Plot):VectorCurve[]{
    result.push({id:'raster-straight-'+(result.length+1),color:'#000000',name:'Straight line '+(result.length+1),source:'raster',segments});
   }
  }
- return result.sort((a,b)=>a.segments[0].a.y-b.segments[0].a.y);
+ // Suppress parallel duplicate fits to the two sides of a thick raster stroke.
+ // Only merge when their observed spans overlap substantially and the
+ // perpendicular separation stays within the effective stroke width.
+ const extent=(c:VectorCurve)=>{const a=c.segments[0].a,b=c.segments[c.segments.length-1].b;return {a,b,span:b.x-a.x};};
+ const unique:VectorCurve[]=[];
+ for(const c of [...result].sort((a,b)=>extent(b).span-extent(a).span)){
+  const e=extent(c);
+  const duplicate=unique.some(other=>{
+   const f=extent(other),lo=Math.max(e.a.x,f.a.x),hi=Math.min(e.b.x,f.b.x);
+   if(hi-lo<.7*Math.min(e.span,f.span)||e.span<=0||f.span<=0)return false;
+   const ey=(x:number)=>e.a.y+(e.b.y-e.a.y)*(x-e.a.x)/e.span;
+   const fy=(x:number)=>f.a.y+(f.b.y-f.a.y)*(x-f.a.x)/f.span;
+   const slope=(f.b.y-f.a.y)*h/(f.span*w);
+   const distance=Math.max(Math.abs(ey(lo)-fy(lo)),Math.abs(ey(hi)-fy(hi)))*h/Math.hypot(1,slope);
+   return distance<=Math.max(1.5,w/300);
+  });
+  if(!duplicate)unique.push(c);
+ }
+ // Sort on a shared X coordinate, not the clipped starting Y of each line.
+ return unique.sort((a,b)=>{const y=(c:VectorCurve)=>{const e=extent(c);return e.a.y+(e.b.y-e.a.y)*(plot.left-e.a.x)/e.span;};return y(a)-y(b);});
 }
