@@ -91,6 +91,48 @@ export function circleCircleHits(a:CadAnalyticEllipse,b:CadAnalyticEllipse):Poin
   const points=h===0?[p]:[{x:p.x-h*uy,y:p.y+h*ux},{x:p.x+h*uy,y:p.y-h*ux}];
   return points.filter(p=>onArc(a,p)&&onArc(b,p));
 }
+function squaredPolynomial(x:number[],y:number[]):number[]{
+  const result=Array<number>(Math.max(x.length,y.length)*2-1).fill(0);
+  for(const a of [x,y])for(let i=0;i<a.length;i++)for(let j=0;j<a.length;j++)result[i+j]+=a[i]*a[j];
+  return result;
+}
+function cubicCoefficients(v:number[]):number[]{
+  const [a,b,c,d]=v;return [a,3*(b-a),3*(a-2*b+c),d-3*c+3*b-a];
+}
+/** Solve the degree-six implicit ellipse equation on the cubic parameter. */
+export function cubicEllipseHits(c:Cubic,e:CadAnalyticEllipse):Point2D[]{
+  const p=[c.p0,c.p1,c.p2,c.p3].map(v=>normalized(e,v));
+  const poly=squaredPolynomial(cubicCoefficients(p.map(v=>v.x)),cubicCoefficients(p.map(v=>v.y)));
+  poly[0]-=1;
+  return unitPolynomialRoots(poly).map(t=>cubicPoint(c.p0,c.p1,c.p2,c.p3,t))
+    .filter(p=>onArc(e,p));
+}
+/** Two rational half-angle charts cover the full ellipse without an infinite parameter. */
+export function ellipseEllipseHits(a:CadAnalyticEllipse,b:CadAnalyticEllipse):Point2D[]{
+  if(Math.abs(a.rx-a.ry)<=1e-12*a.rx&&Math.abs(b.rx-b.ry)<=1e-12*b.rx)return circleCircleHits(a,b);
+  const origin=normalized(b,a.center);
+  const u=normalized(b,ellipsePoint(a,0)),v=normalized(b,ellipsePoint(a,Math.PI/2));
+  const U=sub(u,origin),V=sub(v,origin);
+  const result:Point2D[]=[];
+  for(const sign of [1,-1]){
+    // tan(t/2) = 2z-1, z in [0,1]. Denominator D = 1 + (2z-1)^2.
+    const D=[2,-4,4],C=[0,4,-4],S=[-2,4,0];
+    const x=D.map((n,i)=>origin.x*n+sign*(U.x*C[i]+V.x*S[i]));
+    const y=D.map((n,i)=>origin.y*n+sign*(U.y*C[i]+V.y*S[i]));
+    const poly=squaredPolynomial(x,y);
+    for(let i=0;i<D.length;i++)for(let j=0;j<D.length;j++)poly[i+j]-=D[i]*D[j];
+    // Coincident conics produce an identically zero polynomial, not isolated intersections.
+    if(Math.max(...poly.map(Math.abs))<1e-12*Math.max(1,...x.map(n=>n*n),...y.map(n=>n*n)))continue;
+    for(const z of unitPolynomialRoots(poly)){
+      const t=2*Math.atan(2*z-1)+(sign<0?Math.PI:0);
+      if(!ellipseContainsAngle(a,t))continue;
+      const p=ellipsePoint(a,t),q=normalized(b,p);
+      if(Math.abs(dot(q,q)-1)>1e-8||!onArc(b,p))continue;
+      if(!result.some(r=>Math.hypot(r.x-p.x,r.y-p.y)<=1e-8*Math.max(1,a.rx,a.ry,b.rx,b.ry)))result.push(p);
+    }
+  }
+  return result;
+}
 export type PathSegment={kind:'line';line:Line}|{kind:'cubic';cubic:Cubic}|{kind:'ellipse';ellipse:CadAnalyticEllipse};
 export function pathSegments(path:Pick<CadHarvestedPath,'subpaths'|'analytic'>,dx=0,dy=0):PathSegment[]{
   if(path.analytic)return [{kind:'ellipse',ellipse:{...path.analytic,center:{x:path.analytic.center.x+dx,y:path.analytic.center.y+dy}}}];
@@ -117,7 +159,9 @@ export function lineSegmentHits(l:Line,s:PathSegment,finite=true):Intersection[]
 export function isolatedIntersections(a:PathSegment,b:PathSegment):Point2D[]{
   if(a.kind==='line')return lineSegmentHits(a.line,b).map(h=>h.point);
   if(b.kind==='line')return lineSegmentHits(b.line,a).map(h=>h.point);
-  if(a.kind==='ellipse'&&b.kind==='ellipse')return circleCircleHits(a.ellipse,b.ellipse);
+  if(a.kind==='ellipse'&&b.kind==='ellipse')return ellipseEllipseHits(a.ellipse,b.ellipse);
+  if(a.kind==='cubic'&&b.kind==='ellipse')return cubicEllipseHits(a.cubic,b.ellipse);
+  if(a.kind==='ellipse'&&b.kind==='cubic')return cubicEllipseHits(b.cubic,a.ellipse);
   return [];
 }
 export function segmentEnvelope(s:PathSegment):{x:number;y:number;width:number;height:number}{
@@ -128,5 +172,3 @@ export function segmentEnvelope(s:PathSegment):{x:number;y:number;width:number;h
   const x=Math.min(...ps.map(p=>p.x)),y=Math.min(...ps.map(p=>p.y));
   return {x,y,width:Math.max(...ps.map(p=>p.x))-x,height:Math.max(...ps.map(p=>p.y))-y};
 }
-// Exported for regression and curve-parameter consumers.
-export function analyticIntersectionPoint(e:CadAnalyticEllipse,t:number):Point2D{return ellipsePoint(e,t);}
