@@ -42,8 +42,12 @@ test('open PDF, annotate, save, reopen, annotation persists', async ({ page }) =
   // The app defaults to the Annotate mode tab; place Sticky Note with a
   // single click (it's a placement-only tool, no text-selection drag needed).
   await page.getByRole('tab', { name: 'Annotate' }).click();
-  await page.getByRole('button', { name: 'More', exact: true }).click();
-  await page.getByRole('menuitem', { name: /Sticky Note/ }).click();
+  const stickyNote=page.getByRole('button',{name:'Sticky Note',exact:true});
+  if(await stickyNote.isVisible())await stickyNote.click();
+  else{
+    await page.getByRole('button',{name:'More',exact:true}).click();
+    await page.getByRole('menuitem',{name:/Sticky Note/}).click();
+  }
   await pageSurface.click({ position: { x: 120, y: 160 } });
 
   // Prove that placement committed and rendered before switching tools or saving.
