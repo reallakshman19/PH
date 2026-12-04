@@ -1,6 +1,7 @@
 import type { SourceScenePath } from './sourceScene';
 import type { AffineMatrix2D } from './types';
-import { isPathTransform } from '../engineering-canvas/pathTransforms';
+import { isPathTransform, transformNativePath } from '../engineering-canvas/pathTransforms';
+import { NATIVE_ID, parseNativePathData, materializeNativePath, type NativePathData } from '../engineering-canvas/nativePaths';
 
 export const MAX_OFFSET_PT = 14400;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
@@ -15,6 +16,8 @@ export interface CadPathEdit {
   hidden: boolean;
   /** Local page-space similarity transform, applied before x/y translation. */
   transform?: AffineMatrix2D;
+  /** Independent authored geometry, rather than a source-path delta. */
+  native?: NativePathData;
 }
 
 export interface CadProjectV1 {
@@ -28,13 +31,18 @@ export interface CadProjectV2 {
   sourcePdfSha256: string;
   edits: CadPathEdit[];
 }
-export type CadProject = CadProjectV1 | CadProjectV2;
+export interface CadProjectV3 {
+  version: 3;
+  sourcePdfSha256: string;
+  edits: CadPathEdit[];
+}
+export type CadProject = CadProjectV1 | CadProjectV2 | CadProjectV3;
 
 export function parseCadProject(value: unknown, sourceSha256: string | undefined): CadProject {
   function invalid(): never { throw new Error('Invalid or unsupported CAD project edit data.'); }
   if (!value || typeof value !== 'object') return invalid();
   const row = value as Partial<CadProject>;
-  if ((row.version !== 1 && row.version !== 2) || typeof row.sourcePdfSha256 !== 'string' || !DIGEST.test(row.sourcePdfSha256)
+  if ((row.version !== 1 && row.version !== 2 && row.version !== 3) || typeof row.sourcePdfSha256 !== 'string' || !DIGEST.test(row.sourcePdfSha256)
     || !Array.isArray(row.edits) || row.edits.length === 0) return invalid();
   if (row.sourcePdfSha256 !== sourceSha256) {
     throw new Error('CAD project edits belong to a different source PDF.');
@@ -43,18 +51,29 @@ export function parseCadProject(value: unknown, sourceSha256: string | undefined
   const edits = row.edits.map((value: unknown): CadPathEdit => {
     if (!value || typeof value !== 'object') return invalid();
     const edit = value as Partial<CadPathEdit>;
+    const nativeId = typeof edit.pathId === 'string' ? NATIVE_ID.exec(edit.pathId) : null;
     if (typeof edit.pathId !== 'string' || edit.pathId.length > 64 || typeof edit.pageNumber !== 'number'
       || !Number.isSafeInteger(edit.pageNumber) || edit.pageNumber < 1
-      || Number(PATH.exec(edit.pathId)?.[1]) !== edit.pageNumber || seen.has(edit.pathId)
+      || Number((nativeId ?? PATH.exec(edit.pathId))?.[1]) !== edit.pageNumber || seen.has(edit.pathId)
       || typeof edit.pathSha256 !== 'string' || !DIGEST.test(edit.pathSha256)
       || typeof edit.x !== 'number' || !Number.isFinite(edit.x) || Math.abs(edit.x) > MAX_OFFSET_PT
       || typeof edit.y !== 'number' || !Number.isFinite(edit.y) || Math.abs(edit.y) > MAX_OFFSET_PT
       || typeof edit.hidden !== 'boolean'
-      || (edit.transform !== undefined && (row.version !== 2 || !isPathTransform(edit.transform)))
-      || (!edit.hidden && edit.x === 0 && edit.y === 0 && !edit.transform)) return invalid();
+      || (edit.transform !== undefined && (row.version === 1 || !isPathTransform(edit.transform)))
+      || (nativeId ? row.version !== 3 || edit.native === undefined : edit.native !== undefined)
+      || (!nativeId && !edit.hidden && edit.x === 0 && edit.y === 0 && !edit.transform)) return invalid();
+    let native:NativePathData|undefined;
+    if(nativeId){
+      try{
+        native=parseNativePathData(edit.native);
+        const shape=materializeNativePath(edit.pathId,native);
+        if(edit.transform)transformNativePath(shape,edit.transform);
+      }catch{return invalid();}
+    }
     seen.add(edit.pathId);
     return { pageNumber: edit.pageNumber, pathId: edit.pathId, pathSha256: edit.pathSha256, x: edit.x, y: edit.y, hidden: edit.hidden,
-      ...(edit.transform ? { transform: [...edit.transform] as AffineMatrix2D } : {}) };
+      ...(edit.transform ? { transform: [...edit.transform] as AffineMatrix2D } : {}),
+      ...(native ? {native} : {}) };
   });
   return { version: row.version, sourcePdfSha256: row.sourcePdfSha256, edits };
 }
