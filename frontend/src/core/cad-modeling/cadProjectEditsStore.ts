@@ -23,6 +23,8 @@ type State = {
 };
 export const useCadProjectEdits = create<State>(() => ({ generation: -1, source: null, edits: [], undo: [], redo: [], zipCoverage: null }));
 
+const EMPTY_CAD_EDITS:readonly CadPathEdit[]=Object.freeze([]);
+
 const activeBytes = () => {
   const { workingBytes, originalBytes } = useSessionStore.getState();
   return workingBytes ?? originalBytes;
@@ -44,7 +46,7 @@ export function restoreStandaloneCadEdits(entries:readonly CadPathEdit[],opened:
 export function editsForCadPreview(owner: DocumentMutationOwner): readonly CadPathEdit[] {
   const state = useCadProjectEdits.getState();
   return state.generation === owner.generation && state.source === activeBytes() && isDocumentMutationOwnerCurrent(owner)
-    ? state.edits : [];
+    ? state.edits : EMPTY_CAD_EDITS;
 }
 
 export function sameCadPathEdit(a?: CadPathEdit, b?: CadPathEdit): boolean {
