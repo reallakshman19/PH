@@ -1,6 +1,7 @@
 import type { AffineMatrix2D, CadPathSubpath, Point2D } from '../cad-geometry/types';
 import type { SourceScenePath } from '../cad-geometry/sourceScene';
 import { multiplyAffineMatrices, transformPoint, IDENTITY_MATRIX } from '../cad-geometry/matrix';
+import { transformEllipse, ellipseSubpath } from './analyticEllipse';
 import { expandBounds, pathGeometryBounds, pathPaintBounds } from './pathBounds';
 
 export type PathTransformCommand =
@@ -61,9 +62,11 @@ function transformSubpath(sub:CadPathSubpath,m:AffineMatrix2D):CadPathSubpath {
 /** New editable geometry; the source path and source-page clip remain unchanged. */
 export function transformNativePath(shape:SourceScenePath,m:AffineMatrix2D):SourceScenePath {
   const scale=Math.hypot(m[0],m[1]);
+  const analytic=shape.analytic?transformEllipse(shape.analytic,m):undefined;
   const next:SourceScenePath={
     ...shape,
-    subpaths:shape.subpaths.map(sub=>transformSubpath(sub,m)),
+    subpaths:analytic?[ellipseSubpath(analytic)]:shape.subpaths.map(sub=>transformSubpath(sub,m)),
+    ...(analytic?{analytic}:{}),
     strokeWidth:shape.strokeWidth*scale,
     ...(shape.dashArray?{dashArray:shape.dashArray.map(n=>n*scale)}:{}),
     ...(shape.dashPhase!==undefined?{dashPhase:shape.dashPhase*scale}:{}),
