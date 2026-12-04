@@ -1,5 +1,5 @@
 import { describe,expect,it } from 'vitest';
-import { draftNativePath,materializeNativePath,parseNativePathData,copyNativeGeometry } from './nativePaths';
+import { draftNativePath,materializeNativePath,parseNativePathData,copyNativeGeometry,nativeControlPoints,modifyNativeControlPoint } from './nativePaths';
 import { snapPathPoint } from './pathSnap';
 import { NativePathScene,type PathPlacement } from './pathScene';
 import { pathGeometryBounds } from './pathBounds';
@@ -21,6 +21,17 @@ describe('native CAD entities',()=>{
     expect(pathGeometryBounds(draftNativePath('rectangle',[a,b]))).toEqual({x:10,y:20,width:20,height:20});
     expect(pathGeometryBounds(draftNativePath('ellipse',[a,b]))).toEqual({x:-10,y:0,width:40,height:40});
     expect(()=>draftNativePath('line',[a,a])).toThrow();
+  });
+  it('changes a native vertex or cubic control without mutating the original',()=>{
+    const data=draftNativePath('ellipse',[{x:0,y:0},{x:20,y:10}]);
+    const handle=nativeControlPoints(data).find(p=>p.slot==='p1')!;
+    const changed=modifyNativeControlPoint(data,handle,{x:21,y:8});
+    const before=data.subpaths[0].operations[1],after=changed.subpaths[0].operations[1];
+    expect(before.type).toBe('curve');
+    expect(after).toMatchObject({type:'curve',p1:{x:21,y:8}});
+    expect(nativeControlPoints(data).find(p=>p.slot==='p1')?.point).toEqual(handle.point);
+    expect(changed.subpaths[0].operations[2]).toEqual(data.subpaths[0].operations[2]);
+    expect(()=>materializeNativePath(id,changed)).not.toThrow();
   });
   it('round trips independent native entities through v3 and rejects source impersonation',()=>{
     const source='sha256:'+'b'.repeat(64);
