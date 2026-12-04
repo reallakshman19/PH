@@ -1,4 +1,4 @@
-import { describe,it,expect,vi } from 'vitest';
+import { describe,it,expect } from 'vitest';
 import { createOcrRegion } from '../ocrRegionModel';
 import { guidedRegionTableToWriter } from '../guidedRegionTableToWriter';
 import { recoverOcrTableForInsertion } from '../ocrTableFallback';
@@ -38,14 +38,12 @@ describe('reuse completed Source Region OCR in Writer',()=>{
   expect(out.element.tableData?.rows[0].cells[0].text).toBe('');
   expect(out.warnings[0]).toContain('blank');
  });
- it('does not mutate source candidates or invoke a supplied native reading again',()=>{
-  const read=vi.fn();
+ it('does not mutate the completed source candidates during insertion',()=>{
   const result:Extract<GuidedRegionOcrResult,{kind:'table'}>={...common,table:{width:400,height:200,recognitionStatus:'partial',rows:[[
     {id:'a',text:'A',status:'review-required',sourceRect:{x:0,y:0,width:400,height:200}},
   ]]}};
   const before=JSON.stringify(result);
   guidedRegionTableToWriter(region,result);
   expect(JSON.stringify(result)).toBe(before);
-  expect(read).not.toHaveBeenCalled();
  });
 });

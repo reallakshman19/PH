@@ -1,3 +1,4 @@
+import { recoverOcrTableForInsertion } from './ocrTableFallback';
 import { importOcrTable } from './ocrTableImport';
 import { assertOcrOutput } from './ocrOutputPolicy';
 import type {
@@ -92,7 +93,10 @@ export function convertOcrDocumentToWriterElements(
         if (!includeTables) return;
 
         const tableBlock = block as OcrTableBlock;
-        const tableData = importOcrTable(tableBlock,{viewportTransform:page.viewportTransform}).data;
+        const fallback=!tableBlock.rows?.some(row=>row.cells.length)?recoverOcrTableForInsertion({
+          id:tableBlock.id,pageIndex,rect,words:page.words??[],viewportTransform:page.viewportTransform,text:tableBlock.text,
+        }):undefined;
+        const tableData = importOcrTable(fallback?.block??tableBlock,{viewportTransform:fallback?undefined:page.viewportTransform}).data;
 
         elements.push({
           id: baseId,
@@ -106,7 +110,7 @@ export function convertOcrDocumentToWriterElements(
             width: Math.max(20, rect.width ?? 100),
             height: Math.max(20, rect.height ?? 50),
           },
-          plainText: tableBlock.rows?.flatMap((r) => r.cells.map((c) => c.text)).join(' ') ?? '',
+          plainText: tableData.rows.map(r=>r.cells.map(c=>c.text).join('\t')).join('\n'),
           tableData,
           review: {
             status: 'open',

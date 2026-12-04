@@ -20,11 +20,15 @@ import {
 export interface OcrTableReviewPanelProps {
   tableBlock: OcrTableBlock | null;
   onAcceptTable?: (tableData: WriterTableData, model: OcrTableReviewModel) => void;
+  inserting?:boolean;
+  directInsertion?:boolean;
 }
 
 export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
   tableBlock,
   onAcceptTable,
+  inserting=false,
+  directInsertion=true,
 }) => {
   const [model, setModel] = React.useState<OcrTableReviewModel | null>(null);
 
@@ -203,10 +207,11 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
           type="button"
           size="sm"
           onClick={acceptTable}
+          disabled={inserting}
           data-testid="ocr-table-accept"
         >
           <Check className="mr-1 h-3.5 w-3.5" />
-          Insert Table
+          {inserting?'Inserting…':directInsertion?'Insert Table':'Use table'}
         </Button>
       </div>
     </div>
