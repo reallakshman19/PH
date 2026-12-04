@@ -3,14 +3,14 @@ import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/Button';
 import { downloadBlob } from '@/core/document/download';
 import { formatVerifiedTableCsv } from '@/core/ocr/export/verifiedTableCsv';
-import { createOcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
+import { createOcrExecutionPolicy, type OcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
+import { OCR_AREA_CLEANUP_LABELS, planRuledTableArea } from '@/core/ocr/ocrAreaProcessing';
 import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
 import { rasterizeOcrRegionToPageInput } from '@/core/ocr/ocrRegionRasterBridge';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { readVerifiedTable } from '@/core/ocr/verified-table/verifiedTableClient';
 import type { VerifiedTableNativeSource } from '@/core/ocr/verified-table/verifiedTableNativeSource';
 import type { VerifiedTableDraft } from '@/core/ocr/verified-table/verifiedTableClient';
-import { VERIFIED_TABLE_MAX_PIXELS } from '@/core/ocr/verified-table/verifiedTableTypes';
 import { NativeTableFormulaReview } from './NativeTableFormulaReview';
 import { useSessionStore } from '@/core/session/store';
 
@@ -18,7 +18,7 @@ function sourceIdentity(region: OcrRegion) {
   const { x, y, width, height } = region.bbox;
   return JSON.stringify([
     region.id, region.documentFingerprint, region.pageId, region.pageIndex,
-    region.geometryProvenance, x, y, width, height,
+    region.geometryProvenance, region.imageCleanup, x, y, width, height,
   ]);
 }
 
@@ -28,9 +28,10 @@ function gridIdentity(draft: VerifiedTableDraft) {
   )]);
 }
 
-export function OcrVerifiedTablePanel({ region, pdfBytes }: {
+export function OcrVerifiedTablePanel({ region, pdfBytes, processingPolicy }: {
   region: OcrRegion;
   pdfBytes: Uint8Array;
+  processingPolicy?: OcrExecutionPolicy;
 }) {
   const owner = useSessionStore(useShallow((session) => ({
     key: session.documentKey,
@@ -38,17 +39,22 @@ export function OcrVerifiedTablePanel({ region, pdfBytes }: {
     pageId: session.pageGraph?.pages[region.pageIndex]?.pageId,
   })));
   const ocrFingerprint = useOcrStore((state) => state.documentFingerprint);
+  const profileId = useOcrStore(state => state.profileId);
   const isSupported = region.geometryProvenance === 'pdf-user-space-v2'
     && Boolean(owner.pageId)
     && (!region.pageId || region.pageId === owner.pageId)
     && ocrFingerprint === region.documentFingerprint;
   if (!isSupported) return null;
   const identity = sourceIdentity(region);
+  const plan = planRuledTableArea(region, processingPolicy ?? createOcrExecutionPolicy(), profileId);
   return (
     <TableReview
-      key={JSON.stringify([owner.key, owner.revision, owner.pageId, identity])}
+      key={JSON.stringify([
+        owner.key, owner.revision, owner.pageId, identity, plan.raster, plan.cellPreprocessing, plan.recognition.languageHints,
+      ])}
       region={region}
       pdfBytes={pdfBytes}
+      plan={plan}
       isCurrent={() => {
         const session = useSessionStore.getState();
         const ocr = useOcrStore.getState();
@@ -63,9 +69,10 @@ export function OcrVerifiedTablePanel({ region, pdfBytes }: {
   );
 }
 
-function TableReview({ region, pdfBytes, isCurrent }: {
+function TableReview({ region, pdfBytes, plan, isCurrent }: {
   region: OcrRegion;
   pdfBytes: Uint8Array;
+  plan: ReturnType<typeof planRuledTableArea>;
   isCurrent: () => boolean;
 }) {
   const [review, setReview] = React.useState<{
@@ -96,11 +103,14 @@ function TableReview({ region, pdfBytes, isCurrent }: {
     try {
       const { pageInput } = await rasterizeOcrRegionToPageInput({
         region, pdfBytes, mimeType: 'image/png',
-        maxCanvasPixels: Math.min(createOcrExecutionPolicy().maxCanvasPixels, VERIFIED_TABLE_MAX_PIXELS),
-        preprocessing: { mode: 'none' }, signal: controller.signal,
+        ...plan.raster, suppressAnnotations: true, signal: controller.signal,
       });
       if (controller.signal.aborted || !isCurrent()) return;
-      const draft = await readVerifiedTable(pageInput, controller.signal, { comparePaddle });
+      const draft = await readVerifiedTable(pageInput, controller.signal, {
+        comparePaddle,
+        cellPreprocessing: plan.cellPreprocessing,
+        languageHints: plan.recognition.languageHints,
+      });
       if (controller.signal.aborted || !isCurrent()) return;
       if (!draft) {
         setNotice({ message: 'Select one complete ruled table, including its outer borders.' });
@@ -150,6 +160,8 @@ function TableReview({ region, pdfBytes, isCurrent }: {
   return (
     <section className="space-y-2 rounded border border-slate-200 p-3 text-xs dark:border-slate-800" aria-label="Verified table">
       <h4 className="font-semibold">Verified table</h4>
+      <p>Grid: original pixels. Cells: {plan.cellPreprocessing?.mode
+        ? OCR_AREA_CLEANUP_LABELS[plan.cellPreprocessing.mode] : 'standard verification cleanup'}.</p>
       <label className="flex items-center gap-2">
         <input
           type="checkbox"
@@ -175,6 +187,7 @@ function TableReview({ region, pdfBytes, isCurrent }: {
       {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
       {review && (
         <>
+          <p data-testid="ocr-table-input-receipt">Grid raster: {review.draft.width} × {review.draft.height} px.</p>
           <p role="status">{confirmed.size} of {cells.length} cells confirmed.</p>
           {review.draft.recognitionStatus === 'unavailable' && <p>Tesseract was unavailable. Enter values from the source crops.</p>}
           {review.draft.recognitionStatus === 'partial' && <p>Tesseract could only read part of the table.</p>}

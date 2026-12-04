@@ -83,6 +83,7 @@ export interface PdfRasterCanvasHandle {
   toBytes: (
     mimeType: PdfRasterImageMimeType,
     quality?: number,
+    skipPreprocessing?: boolean,
   ) => Promise<Uint8Array>;
   maskOutsideImages?: (boxes: readonly PdfRect[]) => void;
   dispose?: () => void;
@@ -108,6 +109,8 @@ export interface PdfPageRasterizerOptions {
   suppressAnnotations?: boolean;
   /** Full-document OCR can consume verified native text without a raster. */
   skipNativePageRaster?: boolean;
+  /** Also retain the original rendered pixels for side-by-side crop review. */
+  includeOriginal?: boolean;
 }
 
 export interface RasterizePdfPageInput extends PdfPageRasterizerOptions {
@@ -127,6 +130,7 @@ export interface RasterizedPdfPage {
   pageIndex: number;
   pageNumber: number;
   imageBytes: Uint8Array;
+  originalImageBytes?: Uint8Array;
   width: number;
   height: number;
   rasterWidth: number;
@@ -334,6 +338,12 @@ export async function rasterizePdfPageForOcr(
         () => { renderTask.cancel?.(); },
       );
 
+      const mimeType = input.mimeType ?? 'image/png';
+      const quality = input.quality ?? 0.92;
+      const originalImageBytes = input.includeOriginal ? await raceWithAbort(
+        canvas.toBytes(mimeType, quality, true), input.signal, 'encode original OCR crop',
+      ) : undefined;
+
       if (nativePageResult?.pageType === 'mixed') {
         const boxes = readPaintedImageBoxes(page.imageCoordinates, expectedImages, canvas.width, canvas.height);
         const regionMaskApplied = Boolean(boxes && canvas.maskOutsideImages);
@@ -353,9 +363,6 @@ export async function rasterizePdfPageForOcr(
           ],
         };
       }
-
-      const mimeType = input.mimeType ?? 'image/png';
-      const quality = input.quality ?? 0.92;
 
       const imageBytes = await raceWithAbort(
         canvas.toBytes(mimeType, quality),
@@ -383,6 +390,7 @@ export async function rasterizePdfPageForOcr(
         pageIndex: input.pageIndex,
         pageNumber,
         imageBytes,
+        ...(originalImageBytes ? { originalImageBytes } : {}),
         width: input.region?.width ?? baseViewport.width,
         height: input.region?.height ?? baseViewport.height,
         rasterWidth: canvas.width,
@@ -549,8 +557,8 @@ export function createBrowserPdfRasterCanvasFactory(
         width,
         height,
         maskOutsideImages: (boxes) => maskOutsidePaintedImages(context, width, height, boxes),
-        toBytes: async (mimeType, quality) => {
-          if (options.preprocessing && options.preprocessing.mode !== 'none' && 'getImageData' in context) {
+        toBytes: async (mimeType, quality, skipPreprocessing) => {
+          if (!skipPreprocessing && options.preprocessing && options.preprocessing.mode !== 'none' && 'getImageData' in context) {
             const imgData = context.getImageData(0, 0, width, height);
             preprocessOcrImageData(imgData, options.preprocessing);
             context.putImageData(imgData, 0, 0);

@@ -5,7 +5,10 @@ import {
   vi,
 } from 'vitest';
 import type { OcrDocumentResult } from '../types';
+import { prepareOcrSubsetReread } from '../ocrCoverage';
 import type { OcrWorkerClient } from '../workers/ocrWorkerClient';
+import { recognizePagesWithProgress } from '../workers/ocrWorkerEntrypoint';
+import { mockOcrEngine } from '../engines/mockOcrEngine';
 import type { OcrRasterWorkerClient } from '../workers/ocrRasterWorkerClient';
 import {
   createOcrExecutionPolicy,
@@ -33,6 +36,99 @@ describe('ocrFinalIntegration', () => {
 
     expect(merged.documentFingerprint).toBe('doc-final');
     expect(merged.pages.map((page) => page.pageIndex)).toEqual([0, 1, 2]);
+  });
+
+  it.each(['main', 'worker-ocr'] as const)('sends page policy recognition settings to the recognizer in %s mode', async mode => {
+    const recognize = vi.spyOn(mockOcrEngine, 'recognize');
+    const workerClient: Pick<OcrWorkerClient, 'recognizePages' | 'dispose'> = {
+      recognizePages(payload) {
+        return recognizePagesWithProgress({
+          payload,
+          engine: mockOcrEngine,
+          signal: new AbortController().signal,
+          postProgress: () => undefined,
+        });
+      },
+      dispose() {},
+    };
+
+    try {
+      await runFinalOcrIntegrationJob({
+        id: 'page-recognition-policy',
+        documentFingerprint: 'doc-policy',
+        engineId: 'mock',
+        requestedProfileId: 'clean-scan',
+        mode,
+        capabilities: { workerSupported: true, ocrWorkerSupported: true },
+        explicitPages: createPlaceholderOcrPageInputs([0]),
+        requestedPageIndexes: [0],
+        totalPages: 1,
+        policy: createOcrExecutionPolicy({
+          domainLexicon: 'engineering',
+          multiPass: false,
+          preserveInterwordSpaces: false,
+          languageHints: ['deu'],
+        }),
+        workerClient,
+      });
+
+      expect(recognize).toHaveBeenCalledOnce();
+      expect(recognize.mock.calls[0][0].profile).toMatchObject({
+        domainLexicon: 'engineering',
+        multiPass: false,
+        preserveInterwordSpaces: false,
+        languageHints: ['deu'],
+      });
+    } finally {
+      recognize.mockRestore();
+    }
+  });
+
+  it('merges independent subset runs without changing the profiles recorded for untouched pages', async () => {
+    const input = {
+      id: 'subset-reread',
+      documentFingerprint: 'doc-reread',
+      revisionId: 'revision-1',
+      engineId: 'mock',
+      mode: 'main',
+      scope: 'selected',
+      totalPages: 3,
+      explicitPages: createPlaceholderOcrPageInputs([0, 1, 2]),
+      policy: createOcrExecutionPolicy(),
+    } as const;
+    const initial = await runFinalOcrIntegrationJob({
+      ...input, requestedProfileId: 'clean-scan', requestedPageIndexes: [0, 1],
+    });
+    const prepared = prepareOcrSubsetReread({
+      result: initial.result,
+      documentFingerprint: input.documentFingerprint,
+      revisionId: input.revisionId,
+      engineId: input.engineId,
+      totalPages: input.totalPages,
+      pageIndexes: [1, 2],
+      pageIdsByIndex: [],
+    });
+    expect(prepared?.pages.map(({ pageIndex }) => pageIndex)).toEqual([0]);
+
+    const reread = await runFinalOcrIntegrationJob({
+      ...input, requestedProfileId: 'table-heavy', requestedPageIndexes: [1, 2], existingResult: prepared,
+    });
+    expect(reread.result.pages).toHaveLength(3);
+    const newerRevision = await runFinalOcrIntegrationJob({
+      ...input, revisionId: 'revision-2', requestedProfileId: 'table-heavy',
+      requestedPageIndexes: [2], existingResult: reread.result,
+    });
+    expect(newerRevision.result.pages.map(({ pageIndex }) => pageIndex)).toEqual([2]);
+    expect(newerRevision.result.coverage?.requestedPageIndexes).toEqual([2]);
+    expect(reread.result.pages[0]).toEqual(initial.result.pages[0]);
+    expect(reread.result.coverage?.requestedPageIndexes).toEqual([0, 1, 2]);
+    expect(reread.result.coverage?.counts).toMatchObject({ requested: 3, completed: 3, pending: 0 });
+    expect(reread.result.diagnostics.filter(({ message }) => message.startsWith('Requested OCR profile')))
+      .toEqual([
+        expect.objectContaining({ pageIndex: 0, message: 'Requested OCR profile for page 1: clean-scan.' }),
+        expect.objectContaining({ pageIndex: 1, message: 'Requested OCR profile for page 2: table-heavy.' }),
+        expect.objectContaining({ pageIndex: 2, message: 'Requested OCR profile for page 3: table-heavy.' }),
+      ]);
   });
 
   it('maps final diagnostics to OCR diagnostics', () => {

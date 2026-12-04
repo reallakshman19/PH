@@ -25,6 +25,14 @@ describe('guided OCR batch review',()=>{
     expect(summarizeGuidedPreview(sample)).toMatchObject({flagged:1,needsReview:true});
   });
 
+  it('flags equations for manual review even when every text fragment looks certain',()=>{
+    const equation:GuidedRegionOcrResult={...sample,
+      words:[{...sample.words[0],text:'F',normalizedText:'f'}],
+      processing:{content:'equation',cleanup:'none',recognizerId:'tesseract-js',width:20,height:20},
+    };
+    expect(summarizeGuidedPreview(equation)).toEqual({flagged:0,needsReview:true,detail:'Equation needs LaTeX review'});
+  });
+
   it('cancels the active read and remaining rows, retains completed previews and rejects late results',async()=>{
     const controller=new AbortController();
     let release:((r:GuidedRegionOcrResult)=>void)|undefined;

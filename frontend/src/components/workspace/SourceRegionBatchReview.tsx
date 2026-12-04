@@ -31,24 +31,26 @@ export function SourceRegionBatchReview({pdf,regions,onBack}:{
     if(active.current||!selectedRegions.length)return;
     const owner=captureDocumentMutationOwner();
     const controller=new AbortController();
-    active.current=controller;setBusy(true);setError('');setActivePreview(undefined);setOnlyAttention(false);
+    active.current=controller;setBusy(true);setRows([]);setError('');setActivePreview(undefined);setOnlyAttention(false);
     const isCurrent=()=>{
       if(!isDocumentMutationOwnerCurrent(owner))return false;
       const current=new Set(useEngineeringStore.getState().current.regions??[]);
       return selectedRegions.every(region=>current.has(region));
     };
     try{
+      const {getGuidedRegionOcrSettings,reviewGuidedOcrRegion}=await import('@/core/ocr/guidedRegionOcr');
+      controller.signal.throwIfAborted();
+      const settings=getGuidedRegionOcrSettings();
       await runGuidedRegionBatch({regions:selectedRegions,signal:controller.signal,isCurrent,
         onUpdate:next=>{if(active.current===controller)setRows(next);},
         read:async(region,signal)=>{
-          const {reviewGuidedOcrRegion}=await import('@/core/ocr/guidedRegionOcr');
           signal.throwIfAborted();
           const page=await raceWithAbort(pdf.getPage(region.pageNumber),signal,'load region page for the batch');
-          return reviewGuidedOcrRegion({document:pdf,page,region,owner,signal});
+          return reviewGuidedOcrRegion({document:pdf,page,region,owner,signal,settings});
         },
       });
     }catch(reason){
-      if(active.current===controller)setError(reason instanceof Error?reason.message:'The batch could not run.');
+      if(active.current===controller&&!controller.signal.aborted)setError(reason instanceof Error?reason.message:'The batch could not run.');
     }finally{
       if(active.current===controller){active.current=null;setBusy(false);}
     }
@@ -58,7 +60,7 @@ export function SourceRegionBatchReview({pdf,regions,onBack}:{
       <button type="button" className={button} onClick={onBack}>Back to Source Regions</button>
       <h3 className="font-semibold">Batch OCR review</h3>
     </div>
-    <p>Choose up to {REGION_BATCH_MAX_ITEMS} saved regions across pages. Each uses its saved OCR profile. Previews stay in this review session and do not change the PDF.</p>
+    <p>Choose up to {REGION_BATCH_MAX_ITEMS} saved source regions. Each uses its saved content type and image cleanup. Results are temporary previews.</p>
     <label>Find regions <input type="search" className="rounded border px-2 py-1 dark:bg-slate-900" value={query}
       onChange={event=>setQuery(event.target.value)} /></label>
     <fieldset className="max-h-44 space-y-1 overflow-auto rounded border p-2">

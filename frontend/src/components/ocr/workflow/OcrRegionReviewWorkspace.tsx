@@ -1,5 +1,6 @@
 import React from 'react';
 import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
+import type { OcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
 import type { OcrJobRunnerPageInput } from '@/core/ocr/ocrJobRunner';
 import type { OcrTableBlock } from '@/core/ocr/types';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
@@ -9,12 +10,17 @@ import { resolveOcrRegionPageInput } from '@/core/ocr/ocrRegionRasterBridge';
 import { OcrRegionListPanel } from '../OcrRegionListPanel';
 import { OcrRegionActionPanel } from '../OcrRegionActionPanel';
 import { OcrVerifiedTablePanel } from '../OcrVerifiedTablePanel';
+import { PaddlePagePreviewPanel } from '../PaddlePagePreviewPanel';
 import { Button } from '@/components/ui/Button';
 
 export interface OcrRegionReviewWorkspaceProps {
   documentFingerprint: string;
   regions: OcrRegion[];
   selectedRegionId: string | null;
+  visible?: boolean;
+  showSelectionHelp?: boolean;
+  processingPolicy?: OcrExecutionPolicy;
+  paddlePreviewPdfBytes?: Uint8Array | null;
   onSelectRegionId: (id: string | null) => void;
   pages?: OcrJobRunnerPageInput[];
   pdfBytes?: Uint8Array | null;
@@ -26,6 +32,10 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
   documentFingerprint,
   regions,
   selectedRegionId,
+  visible = true,
+  showSelectionHelp = true,
+  processingPolicy,
+  paddlePreviewPdfBytes,
   onSelectRegionId,
   pages,
   pdfBytes = null,
@@ -42,10 +52,10 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
 
   const activeRegionId=selectedRegion?.id;
   React.useEffect(()=>{
-    if(!activeRegionId)return;
+    if(!visible || !activeRegionId)return;
     reviewRef.current?.focus({preventScroll:true});
     reviewRef.current?.scrollIntoView?.({block:'nearest'});
-  },[activeRegionId]);
+  },[activeRegionId,visible]);
 
   const selectedRegionPageInput = React.useMemo(() => {
     if (!selectedRegion) return null;
@@ -55,13 +65,14 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
   return (
     <div
       className="space-y-2"
+      hidden={!visible}
       data-testid="ocr-review-workspace-regions"
       ref={reviewRef}
       tabIndex={-1}
       role="region"
       aria-label="OCR area review"
     >
-      <div
+      {showSelectionHelp && <div
         className="rounded border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-100"
         data-testid="ocr-region-document-guidance"
       >
@@ -77,7 +88,7 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
         >
           {regions.length?'Mark another OCR area':'Select OCR Area'}
         </Button>
-      </div>
+      </div>}
 
       {regions.length > 0 ? (
         <OcrRegionListPanel
@@ -105,20 +116,28 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
 
       <OcrRegionActionPanel
         region={selectedRegion}
+        processingPolicy={processingPolicy}
+        canPrepareImage={Boolean(pdfBytes?.byteLength)}
         pageInput={selectedRegionPageInput}
         resolvePageInput={
           selectedRegion && (pdfBytes || selectedRegionPageInput)
-            ? async (region, signal) => {
+            ? async (region, signal, rasterSettings) => {
                 const resolved = await resolveOcrRegionPageInput({
                   region,
                   pdfBytes,
                   fallbackPageInput: selectedRegionPageInput,
                   mimeType: 'image/png',
+                  ...rasterSettings,
+                  suppressAnnotations: true,
+                  includeOriginal: region.exportMark === 'equation' && rasterSettings?.preprocessing.mode !== 'none',
                   signal,
                 });
                 return {
                   pageInput: resolved.pageInput,
                   diagnostics: resolved.diagnostics,
+                  rasterized: resolved.source === 'pdf-raster',
+                  originalCrop: region.exportMark === 'equation' && resolved.rasterizedPage
+                    ? resolved.rasterizedPage.originalImageBytes ?? resolved.rasterizedPage.imageBytes : undefined,
                 };
               }
             : undefined
@@ -135,8 +154,17 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
         }}
       />
 
+      {visible && selectedRegion?.geometryProvenance === 'pdf-user-space-v2'
+        && selectedRegion.mode !== 'table' && paddlePreviewPdfBytes?.byteLength && (
+          <PaddlePagePreviewPanel
+            documentFingerprint={documentFingerprint}
+            pageIndex={selectedRegion.pageIndex}
+            pdfBytes={paddlePreviewPdfBytes}
+            region={selectedRegion}
+          />
+        )}
       {selectedRegion && pdfBytes && (
-        <OcrVerifiedTablePanel region={selectedRegion} pdfBytes={pdfBytes} />
+        <OcrVerifiedTablePanel region={selectedRegion} pdfBytes={pdfBytes} processingPolicy={processingPolicy} />
       )}
 
       {lastWriterElementType ? (

@@ -16,6 +16,7 @@ import type { WriterElementV2 } from '@/core/writer-v2/types';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { createOcrRegion, type OcrRegion } from '@/core/ocr/ocrRegionModel';
 import { useSessionStore } from '@/core/session/store';
+import { createOcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
 import { OcrRegionActionPanel } from '../OcrRegionActionPanel';
 
 describe('OcrRegionActionPanel', () => {
@@ -55,6 +56,58 @@ describe('OcrRegionActionPanel', () => {
 
     expect(screen.getByText(/Region OCR completed/)).toBeTruthy();
     expect(screen.getByText(/Writer OCR Demo/)).toBeTruthy();
+  });
+
+  it('uses original pixels for equations and sends an explicit page cleanup override to the crop renderer', async () => {
+    const area = registerRegion({
+      ...makeTextRegion(),
+      mode: 'review',
+      exportMark: 'equation',
+    });
+    const policy = createOcrExecutionPolicy({ preset: 'high', preprocessing: { mode: 'sauvola', sauvolaWindowRadius: 9 } });
+    const resolvePageInput = vi.fn(async () => ({
+      pageInput: {
+        pageIndex: 0,
+        imageBytes: new Uint8Array([1, 2, 3]),
+        width: 595,
+        height: 842,
+        rasterWidth: 250,
+        rasterHeight: 170,
+      },
+      rasterized: true,
+    }));
+
+    function Area() {
+      const region = useOcrStore(state => state.regions.find(item => item.id === area.id));
+      return <OcrRegionActionPanel
+        region={region ?? null}
+        pageInput={null}
+        processingPolicy={policy}
+        canPrepareImage
+        resolvePageInput={resolvePageInput}
+      />;
+    }
+
+    render(<Area />);
+    expect(screen.getByText('Automatic image-to-LaTeX is unavailable.', { exact: false })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Read visible characters' }));
+    await waitFor(() => expect(screen.getByTestId('ocr-area-input-receipt')).toHaveTextContent('Original pixels'));
+    expect(resolvePageInput).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: area.id }),
+      expect.any(AbortSignal),
+      expect.objectContaining({ preprocessing: { mode: 'none' } }),
+    );
+
+    fireEvent.change(screen.getByLabelText('Image cleanup for this area'), { target: { value: 'page-settings' } });
+    expect(screen.queryByTestId('ocr-area-input-receipt')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Read visible characters' }));
+    await waitFor(() => expect(screen.getByTestId('ocr-area-input-receipt')).toHaveTextContent('Adaptive threshold'));
+    expect(resolvePageInput).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: area.id, imageCleanup: 'page-settings' }),
+      expect.any(AbortSignal),
+      { scale: policy.rasterScale, maxCanvasPixels: policy.maxCanvasPixels, preprocessing: policy.preprocessing },
+    );
+    expect(useOcrStore.getState().regions.find(item => item.id === area.id)?.latexConfirmed).not.toBe(true);
   });
 
   it('converts region OCR result to Writer richTextBox', async () => {

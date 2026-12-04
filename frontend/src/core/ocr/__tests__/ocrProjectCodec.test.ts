@@ -5,7 +5,7 @@ import type { WriterElementV2 } from '../../writer-v2/types';
 import { getOcrProfile } from '../ocrProfiles';
 import { mockOcrEngine } from '../engines/mockOcrEngine';
 import { createOcrCorrection } from '../ocrCorrections';
-import { createOcrRegion } from '../ocrRegionModel';
+import { createOcrRegion, updateOcrRegionImageCleanup } from '../ocrRegionModel';
 import {
   createOcrWriterInsertionCandidate,
   createOcrWriterInsertionQueue,
@@ -136,6 +136,26 @@ describe('ocrProjectCodec', () => {
     expect(imported?.corrections).toHaveLength(1);
     expect(imported?.regions).toHaveLength(1);
     expect(imported?.writerInsertionQueue.candidates).toHaveLength(1);
+  });
+
+  it('keeps independent cleanup settings on saved regions and accepts older regions without one', async () => {
+    const doc = 'doc-area-cleanup';
+    const defaultRegion = makeRegion(doc);
+    const originalPixels = updateOcrRegionImageCleanup({ ...defaultRegion, id: 'area-original' }, 'none');
+    const pageSettings = updateOcrRegionImageCleanup({ ...defaultRegion, id: 'area-inherit' }, 'page-settings');
+    const resetArea = updateOcrRegionImageCleanup({ ...pageSettings, id: 'area-reset' }, undefined);
+    const payload = createOcrProjectPayload({
+      documentFingerprint: doc,
+      regions: [originalPixels, pageSettings, defaultRegion, resetArea],
+    });
+    const zip = new JSZip();
+    await writeOcrProjectPayloadToZip(zip, payload);
+    const reopened = await readOcrProjectPayloadFromZip(zip);
+    expect(reopened?.regions).toEqual([originalPixels, pageSettings, defaultRegion, resetArea]);
+
+    const invalidRegions = [{ ...originalPixels, imageCleanup: 'unknown-cleanup' }];
+    zip.file('ocr/regions.json', JSON.stringify(invalidRegions));
+    await expect(readOcrProjectPayloadFromZip(zip)).rejects.toThrow('Invalid image cleanup for OCR region: area-original');
   });
 
   it('preserves legacy ambiguous region coordinates without inventing provenance, while retaining v2 capture tags', async () => {

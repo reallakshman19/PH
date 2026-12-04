@@ -127,7 +127,7 @@ export function decideOcrForPage(input: {
   const diagnostics: OcrDiagnostic[] = [];
 
   if (input.forceOcr || input.requestedProfileId === 'force-ocr') {
-    const profile = getOcrProfile('force-ocr');
+    const profile = getOcrProfile(input.requestedProfileId ?? 'force-ocr');
 
     return {
       pageIndex: input.page.pageIndex,

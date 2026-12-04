@@ -36,7 +36,7 @@ test('the practice project opens without upload and guides CAD and scanned-table
   await guide.getByRole('button',{name:'2. Select scanned table'}).click();
   await expect(regions.getByLabel('Read-only PDF source page 2')).toBeVisible();
   await expect(regions.getByLabel('Name',{exact:true})).toHaveValue('Practice scanned readings');
-  await expect(regions.getByLabel('OCR profile')).toHaveValue('ruled-table');
+  await expect(regions.getByLabel('Read as')).toHaveValue('ruled-table');
   await regions.getByRole('button',{name:'Recognize area'}).click();
   const ocr=engineering.getByRole('region',{name:'Source region OCR review'});
   const grid=ocr.getByRole('table',{name:'Region table candidates'});

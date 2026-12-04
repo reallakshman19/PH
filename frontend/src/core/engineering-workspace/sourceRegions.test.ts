@@ -18,6 +18,12 @@ describe('source regions are bounded, explicit workspace data', ()=>{
     expect(()=>parseSourceRegion({...region,rect:{...region.rect,width:Infinity}})).toThrow();
     expect(()=>parseSourceRegion({...region,scale:'implicit-1:100'})).toThrow();
   });
+  it('preserves an equation cleanup on only its saved rectangle',()=>{
+    const equation:SourceRegion={...region,ocrProfile:'equation',imageCleanup:'none'};
+    const neighbor:SourceRegion={...region,id:'region-22345678-1234-1234-1234-123456789abc',ocrProfile:'low-contrast'};
+    expect(parseEngineeringProject({...empty,regions:[equation,neighbor]},sha).regions).toEqual([equation,neighbor]);
+    expect(()=>parseSourceRegion({...equation,imageCleanup:'unknown'})).toThrow(/image cleanup/i);
+  });
   it('keeps older engineering projects readable and refuses duplicate IDs and mismatched sources',()=>{
     expect(parseEngineeringProject(empty,sha)).toEqual(empty);
     expect(parseEngineeringProject({...empty,regions:[region]},sha).regions).toEqual([region]);
