@@ -67,8 +67,7 @@ export function expandBounds(rect: SceneRect, pad: number): SceneRect {
 }
 
 /** Conservative envelope for the currently represented Canvas stroke. */
-export function pathPaintBounds(path: CadHarvestedPath): SceneRect | null {
-  const bounds = pathGeometryBounds(path);
+export function pathPaintBounds(path: CadHarvestedPath, bounds = pathGeometryBounds(path)): SceneRect | null {
   if (!bounds || !path.paintingOp.includes('stroke')) return bounds;
   const hasJoin = path.subpaths.some(sub =>
     sub.operations.filter(op => op.type === 'line' || op.type === 'curve').length > 1 || sub.isClosed);
