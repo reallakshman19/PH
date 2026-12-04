@@ -157,3 +157,61 @@ Verified on Linux, Node 22.23.2, PDF.js 5.6.205 and Poppler 26.05.0; fixture SHA
 No production behavior changed. Next: inventory source paint and coverage
 blockers on the approved real Windows sample, keeping details local and
 reporting only aggregate categories. G0/G1 remain open.
+
+## A02 Windows source inventory: which clips matter first?
+
+The approved two-sheet engineering sample was read on Windows with its source
+identity pinned. Source bytes were verified unchanged. This is a distinct
+read-only structural audit, not a new browser smoke run. No identifiers, source
+bytes, geometry, or render artifacts are published here.
+
+| Aggregate page-content observation | Sheet 1 | Sheet 2 |
+| --- | ---: | ---: |
+| Content streams | 8 | 8 |
+| Original vector paint events | 5,721 | 49,534 |
+| Vector paints under an explicit clip | 810 | 49,534 |
+| Explicit even-odd / nonzero clip operators | 3,013 / 0 | 0 / 1 |
+| Original cubic operators | 10,877 | 0 |
+| Text-show operators | 2,202 | 326 |
+| Text-show operators using a font without an explicit ToUnicode entry | 2,200 | 0 |
+| Page-level transparency group | 1 | 0 |
+| Form / image XObject invocations | 3 / 2 | 0 / 0 |
+
+The independent structural pass used pypdf 6.21.4 and followed invoked Forms
+and scoped clips across the original stream arrays. It excludes annotation
+appearances. It does not resolve optional-content visibility or measure the
+painted stroke envelope, and it does not traverse glyph or pattern programs.
+Counts of text-show operators are not counts of glyphs or fonts. Absence of an
+explicit ToUnicode map is a reason to verify encoding, not proof of unreadable
+text. No activated non-opaque alpha, soft mask, or non-Normal blend was seen in
+the traversed page/Form `gs` operations; this is not proof that arbitrary
+compositing is safe.
+
+A separate MuPDF 1.26.7 renderer draw-record inventory disabled annotations in
+memory only and did not save a PDF. It also reported 5,721 and 49,534 vector
+paint records, respectively, matching the structural totals and the existing
+source-linked preview totals. This is **not** an occurrence-by-occurrence match.
+
+- **Sheet 1:** MuPDF reported 810 vector paint records under a clip. Of those,
+  805 were under at least one clip not represented as a single rectangle.
+  The other five exceeded at least one rectangular clip's reported scissor
+  bounds. This is strong evidence that dropping clips is not a general option.
+- **Sheet 2:** All 49,534 vector paint records were under one rectangular clip.
+  All reported path bounds were contained. That is a candidate for the
+  rectangular containment path, **not** proof that the stroked envelopes and
+  antialiasing are unaffected or that native paint identities are known.
+
+Next: qualify containment against the **painted** envelope, including thick
+caps and joins at the edge. Keep non-rectangular, unverified, or
+boundary-crossing regions on the original PDF reference unless a separate
+rendering/clip witness qualifies them. Do not reject a whole sheet solely for
+having a clip operator. Add resume/reload and no-export/no-edit checks for the
+reference-only route before claiming it as a qualified fallback. G0/G1 remain
+open; this inventory changes no app behavior, and A03 remains unfrozen.
+
+The structural inventory can be replayed locally with:
+```sh
+python scripts/canvas-v2/paint_inventory.py "<approved local extract>" "<pinned SHA-256>"
+```
+Use trusted files only. The runner records fixed aggregate categories and
+does not print the input path or digest.
