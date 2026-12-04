@@ -3,7 +3,7 @@ import { captureDocumentMutationOwner } from '@/core/session/mutationOwner';
 import { useSessionStore } from '@/core/session/store';
 import { draftNativePath } from '@/core/engineering-canvas/nativePaths';
 import type { CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
-import { captureCadProjectEdits, editsForCadPreview, executeCadEdit, stepCadEditHistory, noteCadProjectZipHandoff, replaceCadPreviewEdit, sameCadPathEdit, restoreCadProjectEdits, useCadProjectEdits } from './cadProjectEditsStore';
+import { captureCadProjectEdits, editsForCadPreview, executeCadEdit, executeCadTransaction, stepCadEditHistory, noteCadProjectZipHandoff, replaceCadPreviewEdit, sameCadPathEdit, restoreCadProjectEdits, useCadProjectEdits } from './cadProjectEditsStore';
 
 import { countProjectZipChanges } from './projectZipCoverage';
 
@@ -68,6 +68,29 @@ describe('source-path scoped edits',()=>{
     expect(editsForCadPreview(owner)).toEqual([native]);
     stepCadEditHistory(owner,'redo');
     expect(editsForCadPreview(owner)).toEqual([]);
+  });
+  it('publishes a multi-entity transaction atomically and undoes it as one item',()=>{
+    const owner=captureDocumentMutationOwner(),a=edit(first,2),b=edit(other,3);
+    let notifications=0;
+    const stop=useCadProjectEdits.subscribe(()=>{notifications++;});
+    try{
+      executeCadTransaction(owner,[{id:first,after:a},{id:other,after:b}]);
+      expect(notifications).toBe(1);
+      expect(useCadProjectEdits.getState().undo).toHaveLength(1);
+      expect(editsForCadPreview(owner)).toEqual([a,b]);
+      expect(()=>executeCadTransaction(owner,[
+        {id:first,before:a,after:edit(first,20)},
+        {id:other,before:undefined,after:edit(other,40)},
+      ])).toThrow('This path edit changed');
+      expect(notifications).toBe(1);
+      expect(editsForCadPreview(owner)).toEqual([a,b]);
+      stepCadEditHistory(owner,'undo');
+      expect(notifications).toBe(2);
+      expect(editsForCadPreview(owner)).toEqual([]);
+      stepCadEditHistory(owner,'redo');
+      expect(notifications).toBe(3);
+      expect(editsForCadPreview(owner)).toEqual([a,b]);
+    }finally{stop();}
   });
   it('rejects a stale command, changed PDF or out-of-range move without touching state',()=>{
     const owner=captureDocumentMutationOwner(),a=edit(first,6);
