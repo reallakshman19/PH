@@ -104,7 +104,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const [objectSnap,setObjectSnap]=useState(true);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ghostCanvas=useRef<HTMLCanvasElement>(null);
-  const moveArmed=moveMode&&editing&&!hand&&Boolean(selected)&&!editor.current?.hidden;
+  const moveArmed=moveMode&&editing&&!hand&&Boolean(selected)&&editor.selectedIds.size===1&&!editor.current?.hidden;
   const { region } = scene;
   const schematic = useSchematicDraft(preview);
   const plan = usePlanCalibration(region);
@@ -239,16 +239,16 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.save();
       for (const clip of shape.clips ?? []) ctx.clip(clipPath(clip), clip.rule);
       const op = shape.paintingOp;
-      const color = shape.id === selected ? '#be123c' : display === 'overlay' ? '#0369a1' : undefined;
+      const color = editor.selectedIds.has(shape.id) ? '#be123c' : display === 'overlay' ? '#0369a1' : undefined;
       if (op.includes('fill')) {
         ctx.globalAlpha = shape.fillAlpha ?? 1;
         ctx.fillStyle = color ?? shape.fillColor ?? '#111';
         ctx.fill(path, op.includes('even-odd') ? 'evenodd' : 'nonzero');
       }
-      if (op.includes('stroke') || shape.id === selected) {
+      if (op.includes('stroke') || editor.selectedIds.has(shape.id)) {
         ctx.strokeStyle = color ?? shape.strokeColor ?? '#111';
-        ctx.lineWidth = shape.id === selected ? Math.max(2/scale, shape.strokeWidth) : Math.max(.2/scale, shape.strokeWidth);
-        ctx.globalAlpha = shape.id === selected ? 1 : shape.strokeAlpha ?? 1;
+        ctx.lineWidth = editor.selectedIds.has(shape.id) ? Math.max(2/scale, shape.strokeWidth) : Math.max(.2/scale, shape.strokeWidth);
+        ctx.globalAlpha = editor.selectedIds.has(shape.id) ? 1 : shape.strokeAlpha ?? 1;
         applyStrokeState(ctx, shape);
         ctx.stroke(path);
       }
@@ -263,7 +263,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.restore();
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editing, draftPoints, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, editing, draftPoints, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
   const isRegion = region.x > 0 || region.y > 0 || region.width < scene.width || region.height < scene.height;
   return (
     <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
@@ -359,7 +359,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
                 else setDraftPoints(points);
                 return;
               }
-              void editor.selectPath(hitPath(x,y)?.shape??null);
+              void editor.selectPath(hitPath(x,y)?.shape??null,e.shiftKey||e.ctrlKey||e.metaKey);
             }} />
           {ghost&&<canvas ref={ghostCanvas} data-testid="cad-move-ghost" aria-hidden="true"
             className="pointer-events-none absolute" style={{left:offset.x,top:offset.y,width:bounds.width,height:bounds.height}} />}
