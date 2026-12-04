@@ -5,6 +5,9 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+const audit = process.argv[2] === '--annotation-audit';
+const args = process.argv.slice(audit ? 3 : 2);
+const entry = audit ? 'annotation-mode-audit.ts' : 'probe.ts';
 const frontend = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const fd = createRequire(join(frontend, 'package.json'));
 const runner = createRequire(fd.resolve('vitest/package.json'));
@@ -14,10 +17,10 @@ const scratch = await mkdtemp(join(frontend, 'node_modules', '.canvas-v2-'));
 try {
   const outfile = join(scratch, 'probe.mjs');
   await esbuild.build({
-    entryPoints: [join(frontend, 'benchmarks', 'canvas-v2', 'probe.ts')],
+    entryPoints: [join(frontend, 'benchmarks', 'canvas-v2', entry)],
     outfile, bundle: true, platform: 'node', format: 'esm', packages: 'external',
   });
-  const child = spawnSync(process.execPath, [outfile, ...process.argv.slice(2)], { stdio: 'inherit' });
+  const child = spawnSync(process.execPath, [outfile, ...args], { stdio: 'inherit' });
   if (child.error) throw child.error;
   process.exitCode = child.status ?? 1;
 } finally {
