@@ -3,9 +3,9 @@ import { formatValue,sampleValues,type ChartDraft } from './manualChart';
 import type { WriterTableData } from '../writer-v2/types';
 export type ChartCell=string|number|null;
 export function chartMatrix(d:ChartDraft):{headers:string[];rows:ChartCell[][]}{
- const dual=d.samples.some(s=>s.yAxis==='right'),category=d.samples.some(s=>s.category!==undefined);
- return {headers:['Series',d.x.label||'X',d.y.label||'Y',...(dual?[d.yRight?.label||'Y right']:[]),...(category?['Category']:[]),'Method'],
- rows:d.samples.map(s=>{const v=sampleValues(d,s);return [s.series,v.x,s.yAxis==='right'?null:v.y,...(dual?[s.yAxis==='right'?v.y:null]:[]),...(category?[s.category??'']:[]),s.method??'manual'];})};
+ const dual=d.samples.some(s=>s.yAxis==='right'),category=d.samples.some(s=>s.category!==undefined),pie=d.samples.some(s=>s.pieShare!==undefined);
+ return {headers:['Series',d.x.label||'X',d.y.label||'Y',...(dual?[d.yRight?.label||'Y right']:[]),...(category?['Category']:[]),...(pie?['Pie share (%)']:[]),'Method'],
+ rows:d.samples.map(s=>{const v=sampleValues(d,s);return [s.series,v.x,s.yAxis==='right'?null:v.y,...(dual?[s.yAxis==='right'?v.y:null]:[]),...(category?[s.category??'']:[]),...(pie?[s.pieShare??null]:[]),s.method??'manual'];})};
 }
 export function chartWriterTable(d:ChartDraft,width:number):WriterTableData{
  const {headers,rows}=chartMatrix(d);
