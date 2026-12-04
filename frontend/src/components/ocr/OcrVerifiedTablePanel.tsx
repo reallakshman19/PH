@@ -1,3 +1,5 @@
+import { verifiedTableToWriter } from '@/core/ocr/verified-table/verifiedTableToWriter';
+import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/Button';
@@ -81,6 +83,7 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
     nativeSource?: VerifiedTableNativeSource;
   } | null>(null);
   const [running, setRunning] = React.useState(false);
+  const [inserting, setInserting] = React.useState(false);
   const [notice, setNotice] = React.useState<{ message: string; error?: boolean } | null>(null);
   const [comparePaddle, setComparePaddle] = React.useState(false);
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -146,6 +149,23 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
   const reviewedValue = (entry: VerifiedTableDraft['rows'][number][number]) =>
     confirmed.get(entry.id) ?? edits.get(entry.id) ?? entry.text;
   const cellValue = cell ? reviewedValue(cell) : '';
+  const insertTable = async () => {
+    if(!review || inserting || !isCurrent())return;
+    setInserting(true);
+    try {
+      const {element,warnings}=verifiedTableToWriter(region,review.draft,reviewedValue);
+      const result=await useWriterV2Store.getState().dispatchWriterCommandDurableLatest(state=>{
+        if(!isCurrent()||state.currentDocumentFingerprint!==region.documentFingerprint)return null;
+        const pageId=useSessionStore.getState().pageGraph?.pages[region.pageIndex]?.pageId;
+        if(!pageId)return null;
+        // Repeated insertion is a separate editable object; never overwrite a
+        // previously inserted table or any subsequent manual cell edits.
+        return {type:'ADD_WRITER_ELEMENT',element:{...element,pageId,id:element.id+'-'+globalThis.crypto.randomUUID(),style:{...element.style,zIndex:state.elements.reduce((n,e)=>Math.max(n,e.style.zIndex),0)+1}}};
+      });
+      if(isCurrent())setNotice({message:result.changed?'Table inserted into Writer. '+warnings.join(' '):result.reason,error:!result.changed});
+    }catch(error){if(isCurrent())setNotice({message:error instanceof Error?error.message:String(error),error:true});}
+    finally{setInserting(false);}
+  };
   const tesseractText = cell?.tesseractText ?? cell?.text ?? '';
 
   const update = (id: string, value: string) => {
@@ -262,6 +282,7 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
               }}>{cellValue ? 'Confirm cell' : 'Confirm blank'}</Button>
             </div>
           )}
+          <Button size="sm" disabled={inserting||running} onClick={()=>void insertTable()}>{inserting?'Inserting…':'Insert Table'}</Button>
           <Button
             size="sm"
             variant="secondary"

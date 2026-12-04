@@ -45,6 +45,8 @@ export interface OcrTableReviewModel {
   bbox: PdfRect;
   confidence: number;
   hasHeaderRow: boolean;
+  /** True when the first source row was projected to legacy labels. */
+  sourceHeaderInLabels?: boolean;
   columns: OcrTableReviewColumn[];
   rows: OcrTableReviewRow[];
   sourceBlockId: string;
@@ -66,7 +68,7 @@ export function createOcrTableReviewModel(
   return {
     id:`ocr-table-review-${tableBlock.id}`,pageIndex:tableBlock.pageIndex??0,
     bbox:tableBlock.bbox??tableBlock.rect,confidence:tableBlock.confidence??0,
-    hasHeaderRow:data.hasHeaderRow===true,
+    hasHeaderRow:data.hasHeaderRow===true,sourceHeaderInLabels:data.hasHeaderRow===true,
     columns:data.columns.map((c,i)=>({id:c.id,label:c.label??'',width:c.width??120,
       sourceCellId:data.hasHeaderRow?tableBlock.rows[0]?.cells[i]?.id:undefined})),
     rows:data.rows.map((row,r)=>({id:row.id,sourceRowId:row.id,rowIndex:r,cells:row.cells.map((cell,c)=>{
@@ -175,6 +177,11 @@ export function ocrTableReviewModelToWriterTableData(
     }),
   }));
 
+  const restoreHeader=model.sourceHeaderInLabels&&!model.hasHeaderRow;
+  if(restoreHeader){
+    for(const row of rows)for(const cell of row.cells)if(cell.mergedInto)cell.mergedInto={...cell.mergedInto,rowIndex:cell.mergedInto.rowIndex+1};
+    rows.unshift({id:'ocr-source-header',cells:columns.map((column,c)=>({id:'ocr-source-header-'+c,text:column.label,style:{bold:true}}))});
+  }
   return recoverWriterTableDataForLayout({
     hasHeaderRow: model.hasHeaderRow,
     columns,
@@ -207,7 +214,7 @@ export function ocrTableReviewModelToWriterTableData(
 export function ocrTableReviewModelToPlainText(
   model: OcrTableReviewModel,
 ): string {
-  const header = model.hasHeaderRow
+  const header = model.hasHeaderRow || model.sourceHeaderInLabels
     ? `${model.columns.map((column) => column.label).join('\t')}\n`
     : '';
 

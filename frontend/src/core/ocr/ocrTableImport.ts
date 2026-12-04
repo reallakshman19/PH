@@ -86,15 +86,13 @@ export function importOcrTable(block:OcrTableBlock, options:{
     if(physical.some(p=>p.box))warnings.push('Cell geometry was inconsistent; source row order and explicit spans were used.');
   }
   const nc=placed.reduce((n,p)=>Math.max(n,p.col+p.cs),1);
-  const widths=Array.from({length:nc},(_,c)=>{
-    if(geometric)return edges[c+1]-edges[c];
-    const candidates=placed.filter(p=>p.col===c&&p.cs===1&&p.item.box).map(p=>p.item.box!.width);
-    return candidates.length?candidates.reduce((n,w)=>n+w,0)/candidates.length:options.fallbackColumnWidth??120;
-  });
-  const heights=Array.from({length:nr},(_,r)=>{
-    const candidates=placed.filter(p=>p.item.r===r&&p.rs===1&&p.item.box).map(p=>p.item.box!.height);
-    return candidates.length?Math.max(...candidates):24;
-  });
+  const sums=new Float64Array(nc),counts=new Uint32Array(nc),rowHeights=new Float64Array(nr);
+  for(const p of placed)if(p.item.box){
+    if(p.cs===1){sums[p.col]+=p.item.box.width;counts[p.col]++;}
+    if(p.rs===1)rowHeights[p.item.r]=Math.max(rowHeights[p.item.r],p.item.box.height);
+  }
+  const widths=Array.from({length:nc},(_,c)=>geometric?edges[c+1]-edges[c]:counts[c]?sums[c]/counts[c]:options.fallbackColumnWidth??120);
+  const heights=Array.from({length:nr},(_,r)=>rowHeights[r]||24);
   const cells:IndexedCell[]=placed.map(p=>({row:p.item.r,column:p.col,rowSpan:p.rs,colSpan:p.cs,
     text:p.item.cell.text??'',sourceId:p.item.cell.id,confidence:p.item.cell.confidence}));
   // Text-only OCR table blocks still have a useful editable fallback.
