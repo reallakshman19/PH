@@ -1,0 +1,132 @@
+import type { CadAnalyticEllipse,CadHarvestedPath,Point2D } from '../cad-geometry/types';
+import { ellipseContainsAngle,ellipsePoint } from './analyticEllipse';
+import { cubicPoint } from './pathBounds';
+
+export type Line={a:Point2D;b:Point2D};
+export type Cubic={p0:Point2D;p1:Point2D;p2:Point2D;p3:Point2D};
+export type Intersection={point:Point2D;t:number};
+const sub=(a:Point2D,b:Point2D)=>({x:a.x-b.x,y:a.y-b.y});
+const dot=(a:Point2D,b:Point2D)=>a.x*b.x+a.y*b.y;
+const cross=(a:Point2D,b:Point2D)=>a.x*b.y-a.y*b.x;
+const at=(l:Line,t:number)=>({x:l.a.x+(l.b.x-l.a.x)*t,y:l.a.y+(l.b.y-l.a.y)*t});
+const EPS=1e-10;
+
+function unique(values:number[]):number[]{
+  return values.sort((a,b)=>a-b).filter((v,i,a)=>i===0||Math.abs(v-a[i-1])>EPS);
+}
+function evaluate(c:number[],t:number):number{
+  return c.reduceRight((v,n)=>v*t+n,0);
+}
+/** Isolate polynomial roots by derivative extrema, retaining tangential roots. */
+export function unitPolynomialRoots(coefficients:number[]):number[]{
+  const scale=Math.max(...coefficients.map(Math.abs));
+  if(!scale||!Number.isFinite(scale))return []; // Coincident curves have no isolated roots.
+  const c=coefficients.map(v=>v/scale);
+  while(c.length>1&&Math.abs(c[c.length-1])<1e-14)c.pop();
+  if(c.length===1)return [];
+  if(c.length===2){
+    const t=-c[0]/c[1];
+    return t>=-EPS&&t<=1+EPS?[Math.max(0,Math.min(1,t))]:[];
+  }
+  const cuts=unique([0,...unitPolynomialRoots(c.slice(1).map((v,i)=>v*(i+1))),1]);
+  const roots=cuts.filter(t=>Math.abs(evaluate(c,t))<1e-12);
+  for(let i=1;i<cuts.length;i++){
+    let lo=cuts[i-1],hi=cuts[i],f=evaluate(c,lo);
+    if(f*evaluate(c,hi)>=0||Math.abs(f)<1e-12||Math.abs(evaluate(c,hi))<1e-12)continue;
+    for(let j=0;j<60;j++){
+      const mid=(lo+hi)/2,g=evaluate(c,mid);
+      if(g===0){lo=hi=mid;break;}
+      if(f*g<0)hi=mid;else{lo=mid;f=g;}
+    }
+    roots.push((lo+hi)/2);
+  }
+  return unique(roots);
+}
+function lineParameter(l:Line,p:Point2D):number{
+  const d=sub(l.b,l.a);return dot(sub(p,l.a),d)/dot(d,d);
+}
+function accept(t:number,finite:boolean):boolean{
+  return Number.isFinite(t)&&(!finite||t>=-EPS&&t<=1+EPS);
+}
+export function lineLineHits(l:Line,r:Line,finite=true):Intersection[]{
+  const u=sub(l.b,l.a),v=sub(r.b,r.a),w=sub(r.a,l.a),det=cross(u,v);
+  const scale=Math.hypot(u.x,u.y)*Math.hypot(v.x,v.y);
+  if(!scale||!Number.isFinite(det)||Math.abs(det)<=scale*1e-12)return [];
+  const t=cross(w,v)/det,s=cross(w,u)/det;
+  return accept(t,finite)&&accept(s,true)?[{t,point:at(l,t)}]:[];
+}
+export function lineCubicHits(l:Line,c:Cubic,finite=true):Intersection[]{
+  const d=sub(l.b,l.a),n=Math.hypot(d.x,d.y);
+  if(!n||!Number.isFinite(n))return [];
+  const u={x:d.x/n,y:d.y/n};
+  const [a,b,f,g]=[c.p0,c.p1,c.p2,c.p3].map(p=>cross(sub(p,l.a),u));
+  const roots=unitPolynomialRoots([a,3*(b-a),3*(a-2*b+f),g-3*f+3*b-a]);
+  return roots.map(v=>{const point=cubicPoint(c.p0,c.p1,c.p2,c.p3,v);return {point,t:lineParameter(l,point)};})
+    .filter(h=>accept(h.t,finite));
+}
+function normalized(e:CadAnalyticEllipse,p:Point2D):Point2D{
+  const d=sub(p,e.center),c=Math.cos(e.rotation),s=Math.sin(e.rotation);
+  return {x:(c*d.x+s*d.y)/e.rx,y:(-s*d.x+c*d.y)/e.ry};
+}
+function onArc(e:CadAnalyticEllipse,p:Point2D):boolean{
+  const q=normalized(e,p);return ellipseContainsAngle(e,Math.atan2(q.y,q.x));
+}
+export function lineEllipseHits(l:Line,e:CadAnalyticEllipse,finite=true):Intersection[]{
+  const a=normalized(e,l.a),b=normalized(e,l.b),d=sub(b,a),A=dot(d,d);
+  if(!(A>0&&Number.isFinite(A)))return [];
+  const B=2*dot(a,d),C=dot(a,a)-1,disc=B*B-4*A*C;
+  const roundoff=32*Number.EPSILON*(B*B+Math.abs(4*A*C));
+  if(disc < -roundoff||!Number.isFinite(disc))return [];
+  const root=Math.sqrt(Math.max(0,disc)),q=-.5*(B+(B<0?-root:root));
+  const roots=unique(q===0?[-B/(2*A)]:[q/A,C/q]);
+  return roots.filter(t=>accept(t,finite)).map(t=>({t,point:at(l,t)})).filter(h=>onArc(e,h.point));
+}
+/** Analytic circle/circle intersections including partial arcs and tangency. */
+export function circleCircleHits(a:CadAnalyticEllipse,b:CadAnalyticEllipse):Point2D[]{
+  if(Math.abs(a.rx-a.ry)>1e-12*a.rx||Math.abs(b.rx-b.ry)>1e-12*b.rx)return [];
+  const v=sub(b.center,a.center),d=Math.hypot(v.x,v.y),r=a.rx,s=b.rx;
+  if(!d||d>r+s||d<Math.abs(r-s))return [];
+  const x=(d*d+r*r-s*s)/(2*d),h=Math.sqrt(Math.max(0,r*r-x*x));
+  const ux=v.x/d,uy=v.y/d,p={x:a.center.x+x*ux,y:a.center.y+x*uy};
+  const points=h===0?[p]:[{x:p.x-h*uy,y:p.y+h*ux},{x:p.x+h*uy,y:p.y-h*ux}];
+  return points.filter(p=>onArc(a,p)&&onArc(b,p));
+}
+export type PathSegment={kind:'line';line:Line}|{kind:'cubic';cubic:Cubic}|{kind:'ellipse';ellipse:CadAnalyticEllipse};
+export function pathSegments(path:Pick<CadHarvestedPath,'subpaths'|'analytic'>,dx=0,dy=0):PathSegment[]{
+  if(path.analytic)return [{kind:'ellipse',ellipse:{...path.analytic,center:{x:path.analytic.center.x+dx,y:path.analytic.center.y+dy}}}];
+  const world=(p:Point2D)=>({x:p.x+dx,y:p.y+dy});
+  const result:PathSegment[]=[];
+  for(const s of path.subpaths){
+    let current:Point2D|undefined,start:Point2D|undefined;
+    for(const op of s.operations){
+      if(op.type==='move')current=start=world(op.point);
+      else if(op.type==='line'){
+        const b=world(op.point);if(current)result.push({kind:'line',line:{a:current,b}});current=b;
+      }else if(op.type==='curve'){
+        const p3=world(op.p3);if(current)result.push({kind:'cubic',cubic:{p0:current,p1:world(op.p1),p2:world(op.p2),p3}});current=p3;
+      }else if(current&&start){result.push({kind:'line',line:{a:current,b:start}});current=start;}
+    }
+  }
+  return result;
+}
+export function lineSegmentHits(l:Line,s:PathSegment,finite=true):Intersection[]{
+  if(s.kind==='line')return lineLineHits(l,s.line,finite);
+  if(s.kind==='cubic')return lineCubicHits(l,s.cubic,finite);
+  return lineEllipseHits(l,s.ellipse,finite);
+}
+export function isolatedIntersections(a:PathSegment,b:PathSegment):Point2D[]{
+  if(a.kind==='line')return lineSegmentHits(a.line,b).map(h=>h.point);
+  if(b.kind==='line')return lineSegmentHits(b.line,a).map(h=>h.point);
+  if(a.kind==='ellipse'&&b.kind==='ellipse')return circleCircleHits(a.ellipse,b.ellipse);
+  return [];
+}
+export function segmentEnvelope(s:PathSegment):{x:number;y:number;width:number;height:number}{
+  if(s.kind==='ellipse'){
+    const e=s.ellipse,r=Math.max(e.rx,e.ry);return {x:e.center.x-r,y:e.center.y-r,width:2*r,height:2*r};
+  }
+  const ps=s.kind==='line'?[s.line.a,s.line.b]:[s.cubic.p0,s.cubic.p1,s.cubic.p2,s.cubic.p3];
+  const x=Math.min(...ps.map(p=>p.x)),y=Math.min(...ps.map(p=>p.y));
+  return {x,y,width:Math.max(...ps.map(p=>p.x))-x,height:Math.max(...ps.map(p=>p.y))-y};
+}
+// Exported for regression and curve-parameter consumers.
+export function analyticIntersectionPoint(e:CadAnalyticEllipse,t:number):Point2D{return ellipsePoint(e,t);}
