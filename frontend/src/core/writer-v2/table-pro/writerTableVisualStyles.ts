@@ -26,6 +26,7 @@ export interface WriterTableResolvedCellStyle {
 export interface WriterTableResolvedCell {
   key: string;
   text: string;
+  runs?: import('../../../../packages/table-pro/src/content.js').TextRun[];
   rowIndex: number;
   columnIndex: number;
   isHeader: boolean;
@@ -133,6 +134,7 @@ export function buildWriterTableVisualModel(input: {
         bodyCells.push({
           key: `body:${row.id}:${column.id}:${cell?.id ?? columnIndex}`,
           text: cell?.text ?? '',
+          runs: cell?.runs,
           rowIndex,
           columnIndex,
           isHeader: false,

@@ -71,6 +71,8 @@ function renderTextRun(text: string, child: PortableInlineText): TextRun {
     characterSpacing: style.letterSpacing === undefined ? undefined : Math.round(style.letterSpacing * 20),
     italics: style.italic,
     strike: style.strikethrough,
+    superScript: style.script === 'super' ? true : undefined,
+    subScript: style.script === 'sub' ? true : undefined,
     underline: style.underline
       ? {
           type: UnderlineType.SINGLE,

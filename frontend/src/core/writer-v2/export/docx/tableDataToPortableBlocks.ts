@@ -1,3 +1,6 @@
+import { resolvedWriterRuns } from '../../table-pro/writerTableRichText';
+import { pxToPt } from '../../../../../packages/table-pro/src/writer-adapter.js';
+import type { TextRun } from '../../../../../packages/table-pro/src/content.js';
 import { getWriterTableFlowGroups } from '../writerTableFlowAllocator';
 import type {
   WriterElementV2,
@@ -97,7 +100,7 @@ export function tableDataToPortableBlock(
             rowSpan: cell?.rowSpan,
             style: mergedStyle,
             children: [
-              createParagraph(cell?.text ?? '', element, mergedStyle),
+              createParagraph(cell?.text ?? '', element, mergedStyle, cell?.runs),
             ],
           },
         ];
@@ -171,7 +174,15 @@ function createParagraph(
   text: string,
   element: WriterElementV2,
   cellStyle?: PortableTableCellStyle,
+  runs?: TextRun[],
 ): PortableExportBlock {
+  if (runs?.length) return { type:'paragraph', elementId:element.id, elementType:element.type, pageIndex:element.pageIndex,
+    alignment:cellStyle?.alignment,
+    children:resolvedWriterRuns(text,runs,{fontFamily:element.style.fontFamily,fontSize:element.style.fontSize,textColor:element.style.textColor,...cellStyle}).map(run=>({
+      text:run.text.replace(/\r\n?/g,'\n'),style:{fontFamily:run.fontFamily,fontSize:run.size===undefined?undefined:pxToPt(run.size),color:run.color,
+        bold:run.bold,italic:run.italic,underline:run.underline,strikethrough:run.strikethrough,script:run.script},
+    })),
+  };
   return {
     type: 'paragraph',
     elementId: element.id,

@@ -1,3 +1,5 @@
+import { joinWriterRuns } from './writerTableRichText';
+import type { TextRun } from '../../../../packages/table-pro/src/content.js';
 import type { WriterTableCell, WriterTableData, WriterTableColumn, WriterTableRow } from '../types';
 import { execute, occupancy, type Table, type Cell, type Rect, type Command } from '../../../../packages/table-pro/src/core.js';
 
@@ -65,15 +67,20 @@ function importBody(data: WriterTableData) {
       if (original.mergedInto || rs !== (original.rowSpan ?? 1) || cs !== (original.colSpan ?? 1)) repaired = true;
       const id = cellKey(r, c);
       const content: string[] = [];
+      const fragments: {text:string; runs?:TextRun[]; style:WriterTableCell['style'] & object}[] = [];
       for (let y = r; y < r + rs; y++) {
         for (let x = c; x < c + cs; x++) {
           owned[y][x] = true;
-          const text = data.rows[y].cells[x].text;
-          if (text) content.push(text);
+          const source = data.rows[y].cells[x];
+          const text = source.text;
+          if (text) {
+            content.push(text);
+            fragments.push({ text, runs: source.runs, style: { ...data.defaultCellStyle, ...data.columns[x].style, ...source.style } });
+          }
           if ((y !== r || x !== c) && text) repaired = true;
         }
       }
-      cells[id] = { id, rowId: rows[r].id, columnId: columns[c].id, rowSpan: rs, colSpan: cs, text: content.join('\n') };
+      cells[id] = { id, rowId: rows[r].id, columnId: columns[c].id, rowSpan: rs, colSpan: cs, text: content.join('\n'), runs: fragments.some(f => f.runs?.length) || fragments.length > 1 ? joinWriterRuns(fragments) : original.runs };
       masters.set(id, original);
     }
   }
@@ -134,6 +141,7 @@ function exportBody(data: WriterTableData, table: Table, masters: Map<string, Wr
             ...originalMaster,
             id: cellId(originalMaster?.id),
             text: cell.text,
+            runs: cell.runs,
             rowSpan: cell.rowSpan > 1 ? cell.rowSpan : undefined,
             colSpan: cell.colSpan > 1 ? cell.colSpan : undefined,
             mergedInto: undefined,
@@ -143,6 +151,7 @@ function exportBody(data: WriterTableData, table: Table, masters: Map<string, Wr
           ...slot,
           id: cellId(slot?.id),
           text: '',
+          runs: undefined,
           rowSpan: undefined,
           colSpan: undefined,
           mergedInto: { rowIndex: b.r0, columnIndex: b.c0 },
@@ -169,7 +178,26 @@ export function executeWriterStructure(data: WriterTableData, command: WriterKer
     } else {
       coreCommand = command;
     }
+    // Expand inherited styles to explicit runs only when merging. Other operations
+    // retain original inheritance and authored runs.
+    if (coreCommand.type === 'merge') {
+      for (const cell of Object.values(table.cells)) {
+        const r = table.rows.findIndex(row => row.id === cell.rowId);
+        const c = table.columns.findIndex(col => col.id === cell.columnId);
+        const source = masters.get(cell.id);
+        if (cell.text && source) cell.runs = joinWriterRuns([{ text: cell.text, runs: cell.runs,
+          style: { ...data.defaultCellStyle, ...data.columns[c].style, ...data.rows[r].cells[c].style } }]);
+      }
+    }
     const next = execute(table, coreCommand);
+    if (coreCommand.type === 'merge') {
+      for (const cell of Object.values(next.cells)) {
+        const original = table.cells[cell.id];
+        if (original && original.rowSpan === cell.rowSpan && original.colSpan === cell.colSpan && original.text === cell.text) {
+          cell.runs = masters.get(cell.id)?.runs;
+        }
+      }
+    }
     return { data: exportBody(data, next, masters), changed: true, repaired };
   } catch (error) {
     // A genuine algorithm/resource error must leave all existing content intact.

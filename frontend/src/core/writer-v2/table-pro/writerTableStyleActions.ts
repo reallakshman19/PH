@@ -1,3 +1,4 @@
+import { editRuns, runsFor, type TextRun } from '../../../../packages/table-pro/src/content.js';
 import { writerCellOwner } from './writerTableKernelBridge';
 import type {
   WriterElementV2,
@@ -304,6 +305,7 @@ export function updateWriterTableCellText(
   rowIndex: number,
   columnIndex: number,
   text: string,
+  richRuns?: TextRun[],
 ): WriterTableActionResult {
   return updateTableElement(elements, tableElementId, (element) => {
     const tableData = element.tableData;
@@ -324,7 +326,9 @@ export function updateWriterTableCellText(
         message: 'Selected table cell was not found.',
       };
     }
-    if (tableData.rows[owner.rowIndex].cells[owner.columnIndex].text === text) {
+    const current = tableData.rows[owner.rowIndex].cells[owner.columnIndex];
+    const runs = richRuns !== undefined ? runsFor(text, richRuns) : current.runs ? editRuns(current.text, current.runs, text) : undefined;
+    if (current.text === text && JSON.stringify(current.runs) === JSON.stringify(runs)) {
       return { element, changed: false, message: 'Table cell text is unchanged.' };
     }
 
@@ -339,6 +343,7 @@ export function updateWriterTableCellText(
           return {
             ...cell,
             text,
+            runs,
           };
         }),
       };
