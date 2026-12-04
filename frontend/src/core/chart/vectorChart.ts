@@ -61,7 +61,7 @@ export function intersectCurve(curve:VectorCurve,d:ChartDraft,axis:'x'|'y',value
  const hits:Hit[]=[];
  for(const s of curve.segments){
   const v=controlPoints(s).map(project);
-  if(v.some(x=>!Number.isFinite(x)))continue;
+  if(v.some(x=>!Number.isFinite(x))||Math.min(...v)>1e-11||Math.max(...v)<-1e-11)continue;
   const coincident=v.every(x=>Math.abs(x)<1e-11);
   const coeff=v.length===2?[v[0],v[1]-v[0]]:[v[0],3*(v[1]-v[0]),3*(v[0]-2*v[1]+v[2]),-v[0]+3*v[1]-3*v[2]+v[3]];
   for(const t of coincident?[0,1]:unitRoots(coeff)){

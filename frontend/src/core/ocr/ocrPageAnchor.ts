@@ -1,3 +1,4 @@
+import { detachChartLocations } from '../chart/chartCodec';
 import type { PageGraph, PageId, PageNode, PageRotation } from '../pages/types';
 import type { PdfRect } from '../writer-v2/types';
 import { finalizeCoverageSnapshot } from './ocrCoverage';
@@ -240,6 +241,7 @@ export function reanchorOcrPageStateAfterPageGraphChange(
       dropped,
       (value, rotationDelta, beforePage) => ({
         ...value,
+        ...(rotationDelta&&value.chartDraft?{chartDraft:detachChartLocations(value.chartDraft)}:{}),
         bbox: value.geometryProvenance === 'pdf-user-space-v2'
           ? { ...value.bbox }
           : transformRectForRotation(

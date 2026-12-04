@@ -8,10 +8,11 @@ export type TraceOptions={bridgeGaps?:boolean;maxGap?:number};
  * if two established tracks compete; they may resume after the crossing. */
 export function associateTracks(columns:Point[][],width:number,height:number,options:TraceOptions={}):Track[]{
  const tracks:Track[]=[];
+ let active:Track[]=[];
  const maxGap=Math.min(64,Math.max(2,options.maxGap??Math.round(width*.012)));
  for(let col=0;col<columns.length;col++){
   const obs=columns[col];
-  const active=tracks.filter(t=>col-t.lastColumn<=maxGap+1);
+  active=active.filter(t=>col-t.lastColumn<=maxGap+1);
   const proposals:{t:Track;i:number;cost:number}[]=[];
   for(const t of active){
    const last=t.points[t.points.length-1],dx=col-t.lastColumn;
@@ -39,7 +40,7 @@ export function associateTracks(columns:Point[][],width:number,height:number,opt
    t.velocity=t.points.length<2?slope:.65*t.velocity+.35*slope;
    t.points.push(point);t.lastColumn=col;assigned.add(t);used.add(p.i);
   }
-  for(let i=0;i<obs.length;i++)if(!used.has(i)&&!ambiguous.has(i))tracks.push({points:[obs[i]],segments:[],lastColumn:col,velocity:0,gaps:0});
+  for(let i=0;i<obs.length;i++)if(!used.has(i)&&!ambiguous.has(i)){const t:Track={points:[obs[i]],segments:[],lastColumn:col,velocity:0,gaps:0};tracks.push(t);active.push(t);}
  }
  return tracks.filter(t=>t.points.length>=3&&t.segments.length>0);
 }

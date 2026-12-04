@@ -13,7 +13,7 @@ export function chartWriterTable(d:ChartDraft,width:number):WriterTableData{
  rows:rows.map((row,i)=>({id:'chart-row-'+i,cells:row.map((v,j)=>({id:'chart-cell-'+i+'-'+j,text:typeof v==='number'?formatValue(v):v??''}))})),
  defaultCellStyle:{fontSize:10,padding:3},headerCellStyle:{bold:true,backgroundColor:'#E8EDF3'}};
 }
-const xml=(s:string)=>s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const xml=(s:string)=>Array.from(s).filter(c=>{const n=c.codePointAt(0)??0;return n===9||n===10||n===13||(n>=32&&n<=0xd7ff)||(n>=0xe000&&n<=0xfffd)||n>=0x10000;}).join('').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 /** Minimal standards-based XLSX with numeric cells and inline strings.
  * No macros, external links, formulas or new packages. */
 export async function chartXlsx(d:ChartDraft):Promise<Uint8Array>{
