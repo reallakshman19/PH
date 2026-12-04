@@ -2,6 +2,8 @@ import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactP
 import type { CadMoveAxis, CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
+import { NativePathScene } from '@/core/engineering-canvas/pathScene';
+import { expandBounds } from '@/core/engineering-canvas/pathBounds';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 
 import { useSchematicDraft } from './useSchematicDraft';
@@ -57,6 +59,25 @@ function applyStrokeState(ctx: CanvasRenderingContext2D, shape: SourceScenePath)
 }
 
 const NO_EDITS = new Map<never, never>();
+const PATH_CACHE_SIZE = 4096;
+type CachedPath = { dx: number; dy: number; path: Path2D };
+
+function cachedPath(cache: Map<SourceScenePath, CachedPath>, shape: SourceScenePath, dx: number, dy: number): Path2D {
+  const prior = cache.get(shape);
+  if (prior?.dx === dx && prior.dy === dy) {
+    cache.delete(shape);
+    cache.set(shape, prior);
+    return prior.path;
+  }
+  const path = buildPath(shape, dx, dy);
+  cache.delete(shape);
+  cache.set(shape, { dx,dy,path });
+  if (cache.size > PATH_CACHE_SIZE) {
+    const oldest = cache.keys().next().value;
+    if (oldest) cache.delete(oldest);
+  }
+  return path;
+}
 
 export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   preview:SourceScenePreview;
@@ -92,18 +113,25 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     return source;
   }, [reference]);
   const shown = useMemo(() => scene.paths.filter(p => !layer || p.layerName === layer), [scene.paths, layer]);
+  const nativeScene = useMemo(() => new NativePathScene(scene.paths), [scene.paths]);
+  const pathCache = useMemo(() => new Map<SourceScenePath, CachedPath>(), [scene.paths]);
+  const pickMiter = useMemo(() => scene.paths.reduce((max, shape) =>
+    Math.max(max, (shape.lineJoin ?? 'miter') === 'miter' ? shape.miterLimit ?? 10 : 1), 1), [scene.paths]);
   const selectedPath = editing && selected ? shown.find(path=>path.id===selected) : undefined;
   const selectedBounds = selectedPath && !editor.current?.hidden
     ? selectionBounds(selectedPath.bounds,region,{x:editor.current?.x??0,y:editor.current?.y??0},selectedPath.strokeWidth)
     : null;
-  const frame = useRef<{ shape: SourceScenePath; path: Path2D }[]>([]);
+  const frame = useRef(new Map<string, { shape: SourceScenePath; path: Path2D }>());
   function hitPath(x:number,y:number){
     const ctx=canvas.current?.getContext('2d');
     if(!ctx||!insidePlan({x,y},region))return null;
     ctx.save();ctx.resetTransform();ctx.setLineDash([]);
-    let hit:typeof frame.current[number]|null=null;
-    for(let i=frame.current.length-1;i>=0;i--){
-      const item=frame.current[i],{shape,path}=item;
+    let hit: { shape: SourceScenePath; path: Path2D } | null = null;
+    const candidates = nativeScene.query(expandBounds({x,y,width:0,height:0}, 2*Math.max(Math.SQRT2,pickMiter)/scale), latestById, layer);
+    for(let i=candidates.length-1;i>=0;i--){
+      const item=frame.current.get(candidates[i].shape.id);
+      if (!item) continue;
+      const {shape,path}=item;
       if (shape.clips?.some(clip => !ctx.isPointInPath(clipPath(clip), x, y, clip.rule))) continue;
       applyStrokeState(ctx, shape);
       ctx.lineWidth=Math.max(shape.strokeWidth,4/scale);
@@ -164,21 +192,19 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.strokeRect(region.x,region.y,region.width,region.height);ctx.setLineDash([]);
     }
     ctx.beginPath();ctx.rect(region.x,region.y,region.width,region.height);ctx.clip();
-    frame.current = [];
+    frame.current = new Map();
     if (display === 'schematic') drawSchematicOverlay(ctx, schematic.graph, scale, schematic.trace);
     if (display === 'plan') {
       drawPlanCalibration(ctx, {box:planBox,a:planA,b:planB,measurement:planMeasurement,first:planFirst}, scale);
       drawStraightCenterline(ctx,centerlineAttempt,scale);
       drawElbowReview(ctx,elbowDraft,scale);
     }
-    if (display === 'paths' || display === 'overlay') for (const shape of shown) {
-      const edit = latestById.get(shape.id);
-      if (edit?.hidden) continue;
-      const dx = edit?.x ?? 0, dy = edit?.y ?? 0;
-      const box = { ...shape.bounds, x: shape.bounds.x + dx, y: shape.bounds.y + dy };
-      if (!sceneIntersects(visible, box) || !sceneIntersects(region, box)) continue;
-      const path = buildPath(shape, dx, dy);
-      frame.current.push({ shape, path });
+    if (display === 'paths' || display === 'overlay') for (const entity of nativeScene.query(
+      expandBounds(visible, 2/scale), latestById, layer)) {
+      const { shape, dx, dy, bounds: box } = entity;
+      if (!sceneIntersects(expandBounds(region, 2/scale), box)) continue;
+      const path = cachedPath(pathCache, shape, dx, dy);
+      frame.current.set(shape.id, { shape, path });
       ctx.save();
       for (const clip of shape.clips ?? []) ctx.clip(clipPath(clip), clip.rule);
       const op = shape.paintingOp;
@@ -198,7 +224,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.restore();
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, shown, latestById, selected, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, pathCache, layer, latestById, selected, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
   const isRegion = region.x > 0 || region.y > 0 || region.width < scene.width || region.height < scene.height;
   return (
     <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
