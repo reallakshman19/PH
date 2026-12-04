@@ -129,3 +129,30 @@ describe('native path modification commands',()=>{
     expect(scene.get('a',edits)?.renderShape).toBe(result[0].renderShape);
   });
 });
+
+describe('large drawing viewport reuse',()=>{
+  it('queries a 100,000-entity drawing with dense edit records without rescanning the placements on every frame',()=>{
+    const paths=Array.from({length:100000},(_,i)=>line(String(i),(i%500)*10,Math.floor(i/500)*10,i%2?'A':'B'));
+    const scene=new NativePathScene(paths);
+    class CountedMap extends Map<string,PathPlacement>{
+      iterations=0;
+      override [Symbol.iterator](){this.iterations++;return super[Symbol.iterator]();}
+    }
+    const edits=new CountedMap(paths.map((p,i)=>[p.id,{x:i%100===0?20:0,y:0,hidden:i%97===0}]));
+    const rects=Array.from({length:24},(_,i)=>({x:100+i*10,y:50+i*10,width:70,height:70}));
+    for(const rect of rects){
+      const expected=paths.filter(p=>{
+        const e=edits.get(p.id)!;
+        return !e.hidden&&sceneIntersects(rect,{...p.bounds,x:p.bounds.x+e.x,y:p.bounds.y+e.y});
+      }).map(p=>p.id);
+      expect(scene.query(rect,edits).map(e=>e.shape.id)).toEqual(expected);
+    }
+    expect(edits.iterations).toBe(1);
+    const first=scene.query(rects[0],edits),second=scene.query(rects[0],edits);
+    expect(second[0]).toBe(first[0]);
+    const next=new Map(edits);
+    next.set('0',{x:120,y:60,hidden:false});
+    expect(scene.query(rects[0],next).some(e=>e.shape.id==='0')).toBe(true);
+    expect(scene.query(rects[0],edits).some(e=>e.shape.id==='0')).toBe(false);
+  },20000);
+});
