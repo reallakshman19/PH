@@ -32,6 +32,9 @@ describe('native path geometry', () => {
     expect(bounds.y).toBeCloseTo(59);
     expect(bounds.width).toBeCloseTo(182);
     expect(bounds.height).toBeCloseTo(62);
+    const scene=new NativePathScene([path]);
+    expect(scene.query({x:100,y:41,width:20,height:10},new Map())).toEqual([]);
+    expect(scene.query({x:100,y:58,width:20,height:6},new Map()).map(e=>e.shape.id)).toEqual(['curve']);
   });
   it('includes square caps and miter join envelopes', () => {
     const path=line('square',0,0);
