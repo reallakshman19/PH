@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { captureDocumentMutationOwner } from '@/core/session/mutationOwner';
 import { useSessionStore } from '@/core/session/store';
 import type { CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
-import { captureCadProjectEdits, editsForCadPreview, noteCadProjectZipHandoff, replaceCadPreviewEdit, sameCadPathEdit, restoreCadProjectEdits, useCadProjectEdits } from './cadProjectEditsStore';
+import { captureCadProjectEdits, editsForCadPreview, executeCadEdit, stepCadEditHistory, noteCadProjectZipHandoff, replaceCadPreviewEdit, sameCadPathEdit, restoreCadProjectEdits, useCadProjectEdits } from './cadProjectEditsStore';
 
 import { countProjectZipChanges } from './projectZipCoverage';
 
@@ -31,6 +31,25 @@ describe('source-path scoped edits',()=>{
     expect(editsForCadPreview(owner)).toEqual(expect.arrayContaining([a,b]));
     replaceCadPreviewEdit(owner,first,a,undefined);
     expect(editsForCadPreview(owner)).toEqual([b]);
+  });
+  it('keeps transform history at document scope, including redo and reset',()=>{
+    const owner=captureDocumentMutationOwner(),a=edit(first,12.5);
+    const transformed:CadPathEdit={...a,transform:[0,1,-1,0,20,0]};
+    executeCadEdit(owner,{id:first,after:a});
+    executeCadEdit(owner,{id:first,before:a,after:transformed});
+    expect(editsForCadPreview(owner)).toEqual([transformed]);
+    stepCadEditHistory(owner,'undo');
+    expect(editsForCadPreview(owner)).toEqual([a]);
+    stepCadEditHistory(owner,'redo');
+    expect(editsForCadPreview(owner)).toEqual([transformed]);
+    stepCadEditHistory(owner,'undo');
+    executeCadEdit(owner,{id:first,before:a,after:undefined});
+    expect(useCadProjectEdits.getState().redo).toEqual([]);
+    expect(editsForCadPreview(owner)).toEqual([]);
+    stepCadEditHistory(owner,'undo');
+    expect(editsForCadPreview(owner)).toEqual([a]);
+    restoreCadProjectEdits(null);
+    expect(useCadProjectEdits.getState().undo).toEqual([]);
   });
   it('rejects a stale command, changed PDF or out-of-range move without touching state',()=>{
     const owner=captureDocumentMutationOwner(),a=edit(first,6);
