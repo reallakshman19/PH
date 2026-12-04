@@ -113,7 +113,8 @@ test('P01: real Tesseract.js defaults to all scan pages and exports searchable P
 
   await page.getByRole('button', { name: 'OCR', exact: true }).click();
   await expect(page.getByRole('radio', { name: /all/i })).toBeChecked();
-  await expect(page.getByTestId('ocr-run-controls')).toContainText('Tesseract.js OCR');
+  // Verify the actual default engine, not text in the collapsed run-button container.
+  await expect(page.getByTestId('ocr-engine-select')).toHaveValue('tesseract-js');
 
   const run = page.getByTestId('run-ocr-button');
   await expect(run).toBeEnabled();

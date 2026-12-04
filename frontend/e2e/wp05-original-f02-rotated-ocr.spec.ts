@@ -30,7 +30,7 @@ test('P05 F02: rotated source page 2 OCR Area recognizes ANCHOR from the real ra
   });
   await jumpToPhase8gPage(page, 2);
   await page.getByRole('button', { name: 'OCR', exact: true }).click();
-  await page.getByTestId('ocr-run-advanced-settings').locator('summary').click();
+  await page.getByTestId('ocr-run-advanced-settings').locator(':scope > summary').click();
   await page.getByTestId('ocr-engine-select').selectOption('tesseract-js');
   await page.getByRole('tab', { name: 'Annotate' }).click();
   await page.getByRole('button', { name: 'More', exact: true }).click();
@@ -92,7 +92,7 @@ test('OCR Area resolves a tiny tag on an A0-class page with rotation and a shift
   });
   await expect(page.locator('[data-page="1"] canvas')).toBeVisible();
   await page.getByRole('button', { name: 'OCR', exact: true }).click();
-  await page.getByTestId('ocr-run-advanced-settings').locator('summary').click();
+  await page.getByTestId('ocr-run-advanced-settings').locator(':scope > summary').click();
   await page.getByTestId('ocr-engine-select').selectOption('tesseract-js');
   await page.getByRole('tab', { name: 'Annotate' }).click();
   await page.getByRole('button', { name: 'More', exact: true }).click();
