@@ -3,6 +3,10 @@ import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
 import { resolveOcrRegionPageInput } from '@/core/ocr/ocrRegionRasterBridge';
 import { chartCsv, formatValue, recoverPoint, sampleValues, type ChartDraft, type Point, type Scale } from '@/core/chart/manualChart';
 
+import { curveSvg, intersectCurve, intervalValues, projection, type VectorCurve } from '@/core/chart/vectorChart';
+import { loadChartCurves } from '@/core/chart/pdfChartSource';
+import type { RasterizedPdfPage } from '@/core/ocr/pdfPageRasterizer';
+
 type Props = { region: OcrRegion; pdfBytes: Uint8Array; draft: ChartDraft; onChange: React.Dispatch<React.SetStateAction<ChartDraft>> };
 type Pick = 'x0' | 'x1' | 'y0' | 'y1' | 'point';
 function download(name: string, content: string, type: string) {
@@ -18,17 +22,51 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
   const [zoom,setZoom]=React.useState(100);
   const [selected,setSelected]=React.useState<number|null>(null);
   const [retry,setRetry]=React.useState(0);
+  const [crop,setCrop]=React.useState<RasterizedPdfPage|null>(null);
+  const [curves,setCurves]=React.useState<VectorCurve[]>([]);
+  const [curveId,setCurveId]=React.useState('');
+  const [vectorMessage,setVectorMessage]=React.useState('');
+  const [loadVectors,setLoadVectors]=React.useState(0);
+  const [axis,setQueryAxis]=React.useState<'x'|'y'>('x');
+  const [start,setStart]=React.useState('0');
+  const [end,setEnd]=React.useState('100');
+  const [step,setStep]=React.useState('10');
+  const [queryMode,setQueryMode]=React.useState<'single'|'interval'>('interval');
+  const chosen=curves.find(c=>c.id===curveId);
+  React.useEffect(()=>{
+    if(!crop||!loadVectors)return;
+    const controller=new AbortController();
+    setVectorMessage('Reading native PDF paths…');
+    setCurves([]);setCurveId('');
+    void loadChartCurves(pdfBytes,crop,controller.signal).then(result=>{
+      if(controller.signal.aborted)return;
+      setCurves(result);setVectorMessage(result.length?result.length+' native path candidates. Select the curve on the source overlay.':'No stroked vector paths found. Manual digitization remains available.');
+    }).catch((error:unknown)=>{if(!controller.signal.aborted)setVectorMessage(error instanceof Error?error.message:String(error));});
+    return()=>controller.abort();
+  },[crop,pdfBytes,loadVectors]);
+  function generate(){
+    if(!chosen){setVectorMessage('Select a native path first.');return;}
+    if(!start.trim()||(queryMode==='interval'&&(!end.trim()||!step.trim()))){setVectorMessage('Enter sampling values.');return;}
+    const values=queryMode==='single'?[Number(start)]:intervalValues(Number(start),Number(end),Number(step));
+    if(!values||!values.every(Number.isFinite)){setVectorMessage('Use finite values and a positive step (up to 5,000 samples per batch).');return;}
+    if(!projection(draft,axis,values[0])){setVectorMessage('Enter the four axis anchors and valid scale values before calculating. Manual points and exports remain available.');return;}
+    const name=series.trim()||'Series 1';
+    const hits=values.flatMap(v=>intersectCurve(chosen,draft,axis,v));
+    if(!hits.length){setVectorMessage('No intersections within the selected crop. Existing data retained.');return;}
+    onChange(prev=>{const first=prev.samples.reduce((max,s)=>Math.max(max,s.id),0)+1;return {...prev,samples:[...prev.samples,...hits.map((h,i)=>({id:first+i,point:h.point,series:name,method:'vector' as const,curveId:chosen.id}))]};});
+    setVectorMessage(hits.length+' intersections added. '+(hits.some(h=>h.coincident)?'Coincident segments represented by endpoints; intermediate solutions also exist. ':'')+'Resample after changing calibration to use new interval positions.');
+  }
   React.useEffect(()=>{
     const controller=new AbortController();
     let url='';
-    setImage('');setMessage('Rendering chart region…');
+    setImage('');setCrop(null);setMessage('Rendering chart region…');
     void resolveOcrRegionPageInput({region,pdfBytes,mimeType:'image/png',preprocessing:{mode:'none'},suppressAnnotations:true,maxCanvasPixels:8_000_000,signal:controller.signal})
       .then(result=>{
         if(controller.signal.aborted)return;
         const bytes=result.rasterizedPage?.imageBytes;
         if(!bytes?.length)throw new Error('No rendered pixels returned.');
         url=URL.createObjectURL(new Blob([Uint8Array.from(bytes)],{type:'image/png'}));
-        setImage(url);setMessage('');
+        setImage(url);setCrop(result.rasterizedPage);setMessage('');
       }).catch((error:unknown)=>{if(!controller.signal.aborted)setMessage(error instanceof Error?error.message:String(error));});
     return()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
   },[region,pdfBytes,retry]);
@@ -48,7 +86,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
   function setAnchorValue(axis:'x'|'y',index:0|1,value:string){onChange(prev=>{const anchors:[typeof prev.x.anchors[0],typeof prev.x.anchors[1]]=[...prev[axis].anchors];const a=anchors[index];if(!a)return prev;anchors[index]={...a,value};return {...prev,[axis]:{...prev[axis],anchors}};});}
   const test=recoverPoint(draft,{x:.5,y:.5});
   return <section className="space-y-3 rounded border border-slate-300 p-3 dark:border-slate-700" data-testid="chart-to-table-workspace">
-    <header className="flex flex-wrap items-center justify-between gap-2"><strong>Chart to Table</strong><span className="text-xs">Page {region.pageIndex+1} · Manual digitization</span></header>
+    <header className="flex flex-wrap items-center justify-between gap-2"><strong>Chart to Table</strong><span className="text-xs">Page {region.pageIndex+1} · Manual / vector digitization</span></header>
     <p className="text-xs">Pick two known positions on each axis, enter their printed values, then click data points on the chart. Correct values directly in the table.</p>
     <div className="grid gap-2 sm:grid-cols-2">
       {(['x','y'] as const).map(axis=><fieldset key={axis} className="space-y-1 rounded border p-2"><legend>{axis.toUpperCase()} axis</legend>
@@ -58,8 +96,17 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange}: Props
       </fieldset>)}
     </div>
     <div className="flex flex-wrap items-center gap-2 text-xs"><button type="button" className={'rounded border p-1 '+(pick==='point'?'bg-blue-600 text-white':'')} onClick={()=>setPick('point')}>Add data points</button><label>Series <input className="rounded border bg-transparent p-1" value={series} onChange={e=>setSeries(e.target.value)}/></label><label>Zoom <select value={zoom} onChange={e=>setZoom(Number(e.target.value))}><option value={100}>100%</option><option value={150}>150%</option><option value={200}>200%</option><option value={300}>300%</option></select></label></div>
+    <fieldset className="space-y-2 rounded border p-2 text-xs"><legend>Native vector extraction</legend>
+      <button type="button" className="rounded border p-1" onClick={()=>setLoadVectors(n=>n+1)}>Find native curves</button>
+      {curves.length>0&&<label className="block">Select native path <select className="w-full rounded border bg-transparent p-1" value={curveId} onChange={e=>setCurveId(e.target.value)}><option value="">Choose path</option>{curves.map((c,i)=><option value={c.id} key={c.id}>Path {i+1} · {c.color} · {c.segments.length} segments</option>)}</select></label>}
+      {chosen&&<div className="space-y-2"><div className="flex flex-wrap gap-2"><label>Query <select value={axis} onChange={e=>setQueryAxis(e.target.value as 'x'|'y')}><option value="x">X → Y</option><option value="y">Y → X</option></select></label><label>Mode <select value={queryMode} onChange={e=>setQueryMode(e.target.value as 'single'|'interval')}><option value="interval">Interval</option><option value="single">Single value</option></select></label></div>
+      <div className="flex flex-wrap gap-2"><label>{queryMode==='single'?'Value':'Start'} <input className="w-20 rounded border bg-transparent" value={start} onChange={e=>setStart(e.target.value)}/></label>{queryMode==='interval'&&<><label>End <input className="w-20 rounded border bg-transparent" value={end} onChange={e=>setEnd(e.target.value)}/></label><label>Step <input className="w-20 rounded border bg-transparent" value={step} onChange={e=>setStep(e.target.value)}/></label></>}<button type="button" className="rounded border p-1" onClick={generate}>Add intersections to table</button></div></div>}
+      {vectorMessage&&<p role="status">{vectorMessage}</p>}
+      <p className="text-slate-500">Raw stroked paths are candidates; complex clipping, hidden layers and occlusion may differ from the rendered image. Check the overlay and choose the intended path. Filled-only curves can be traced manually.</p>
+    </fieldset>
     {message&&<div role="status" className="text-xs">{message} <button type="button" className="underline" onClick={()=>setRetry(v=>v+1)}>Retry</button></div>}
     {image&&<div className="max-h-[65vh] overflow-auto rounded border"><div className="relative" style={{width:zoom+'%'}}><img src={image} alt="Original chart crop" className="block w-full select-none" draggable={false}/><svg className="absolute inset-0 h-full w-full cursor-crosshair" viewBox="0 0 1000 1000" preserveAspectRatio="none" onClick={clickPoint} aria-label="Chart point selection">
+      {chosen&&<path d={curveSvg(chosen)} fill="none" stroke="#f97316" strokeWidth="2.5" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
       {(['x','y'] as const).flatMap(axis=>draft[axis].anchors.map((a,i)=>a&&<g key={axis+i}><circle cx={a.point.x*1000} cy={a.point.y*1000} r="7" fill="#2563eb" stroke="white" vectorEffect="non-scaling-stroke"/><text x={a.point.x*1000+10} y={a.point.y*1000-10} fontSize="24" fill="#2563eb" stroke="white" strokeWidth=".5">{axis.toUpperCase()}{i+1}</text></g>))}
       {draft.samples.map(s=><circle key={s.id} cx={s.point.x*1000} cy={s.point.y*1000} r={s.id===selected?12:6} fill={s.id===selected?'#f97316':'#16a34a'} stroke="white" vectorEffect="non-scaling-stroke"/>)}
     </svg></div></div>}
