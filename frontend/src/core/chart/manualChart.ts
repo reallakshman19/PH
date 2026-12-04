@@ -4,8 +4,8 @@ import type { Label } from './autoCalibration';
 export type Point = { x: number; y: number };
 export type Scale = 'linear' | 'log';
 export type Anchor = { point: Point; value: string };
-export type Axis = { label: string; scale: Scale; anchors: [Anchor | null, Anchor | null] };
-export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string; method?: 'vector' | 'raster' | 'manual' | 'interpolated'; curveId?: string; yAxis?: 'left'|'right'; located?: boolean; category?: string; basePoint?: Point; pieShare?: number };
+export type Axis = { label: string; scale: Scale; multiplier?: number; anchors: [Anchor | null, Anchor | null] };
+export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string; method?: 'vector' | 'raster' | 'manual' | 'interpolated'; curveId?: string; yAxis?: 'left'|'right'; located?: boolean; category?: string; basePoint?: Point; pieShare?: number; batchId?: string; queryAxis?: 'x'|'y'; queryValue?: number };
 export type ChartDraft = { x: Axis; y: Axis; yRight?: Axis; samples: Sample[]; extraction?: ChartExtraction };
 export type ChartExtraction={vectors?:VectorCurve[];rasters?:VectorCurve[];plot?:Plot|null;labels?:Label[];names?:Record<string,string>;bridgeGaps?:boolean};
 export function newChartDraft(): ChartDraft {
@@ -23,7 +23,8 @@ export function axisValue(axis: Axis, fraction: number): number | null {
   if (low === null || high === null || low === high) return null;
   if (axis.scale === 'log' && (low <= 0 || high <= 0)) return null;
   const v = axis.scale === 'log' ? Math.exp(Math.log(low) + fraction * (Math.log(high) - Math.log(low))) : low + fraction * (high-low);
-  return Number.isFinite(v) ? v : null;
+  const physical=v*(axis.multiplier??1);
+  return Number.isFinite(physical) ? physical : null;
 }
 /** Coordinates use the original crop, normalized to [0,1]. The two axis
  * directions define an affine basis even when the scan is rotated/skewed. */

@@ -38,6 +38,9 @@ export function unitRoots(coefficients:number[]):number[] {
 function fraction(axis:Axis,value:number):number|null{
  const [a,b]=axis.anchors;
  if(!a||!b||!a.value.trim()||!b.value.trim()||!Number.isFinite(value))return null;
+ const multiplier=axis.multiplier??1;
+ if(!Number.isFinite(multiplier)||multiplier<=0)return null;
+ value/=multiplier;
  const l=Number(a.value),h=Number(b.value);
  if(!Number.isFinite(l)||!Number.isFinite(h)||l===h)return null;
  if(axis.scale==='log'&&(l<=0||h<=0||value<=0))return null;

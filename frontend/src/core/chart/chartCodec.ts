@@ -10,7 +10,7 @@ function axis(v:unknown):Axis|null{
  if(!obj(v)||!str(v.label)||(v.scale!=='linear'&&v.scale!=='log')||!Array.isArray(v.anchors)||v.anchors.length!==2)return null;
  const anchors:Axis['anchors']=[null,null];
  for(let i=0;i<2;i++){const a:unknown=v.anchors[i];if(a===null)continue;if(!obj(a)||!str(a.value))return null;const p=point(a.point);if(!p)return null;anchors[i]={point:p,value:a.value};}
- return {label:v.label,scale:v.scale,anchors};
+ return {label:v.label,scale:v.scale,anchors,...(num(v.multiplier)&&v.multiplier>0?{multiplier:v.multiplier}:{})};
 }
 /** Parse ordinary chart data; no quality or review prerequisites. */
 export function decodeChartDraft(v:unknown):ChartDraft|null{
@@ -24,6 +24,9 @@ export function decodeChartDraft(v:unknown):ChartDraft|null{
   const s:Sample={id:row.id,series:row.series,point:p};
   for(const k of ['overrideX','overrideY','curveId','category'] as const)if(str(row[k]))s[k]=row[k];
   if(row.yAxis==='left'||row.yAxis==='right')s.yAxis=row.yAxis;
+  if(str(row.batchId))s.batchId=row.batchId;
+  if(row.queryAxis==='x'||row.queryAxis==='y')s.queryAxis=row.queryAxis;
+  if(num(row.queryValue))s.queryValue=row.queryValue;
   if(num(row.pieShare))s.pieShare=row.pieShare;
   if(row.basePoint!==undefined){const base=point(row.basePoint);if(!base)return null;s.basePoint=base;}
   if(typeof row.located==='boolean')s.located=row.located;

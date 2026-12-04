@@ -32,11 +32,27 @@ export function fitAxis(ticks:Tick[],axis:'x'|'y',plot:Plot):AxisFit|null{
  const anchor=(t:Tick)=>({point:axis==='x'?{x:t.p,y:plot.bottom}:{x:plot.left,y:t.p},value:String(t.v)});
  return {axis:{label:axis.toUpperCase(),scale:best.scale,anchors:[anchor(best.a),anchor(best.b)]},count:best.count,residual:best.residual,ambiguous:best.count===2};
 }
+/** Scope scale words to the axis margin, not titles or plotted data. */
+export function axisMultiplier(labels:Label[],plot:Plot,axis:'x'|'y'):number|undefined{
+ const choices=new Set<number>();
+ for(const label of labels){
+  const {x,y}=label;
+  const inMargin=axis==='x'?x>plot.left+.03&&x<plot.right+.03&&y>plot.bottom&&y-plot.bottom<.2:y>=plot.top&&y<=plot.bottom&&x<plot.left&&plot.left-x<.23;
+  if(!inMargin)continue;
+  const s=label.text.trim().toLowerCase().replace(/³/g,'^3').replace(/⁶/g,'^6').replace(/⁹/g,'^9');
+  const powers=/^(?:[×x]\s*)?10\s*\^\s*([+-]?\d+)$/.exec(s);
+  const n=powers?10**Number(powers[1]):/^thousands?$/.test(s)?1000:/^millions?$/.test(s)?1e6:/^billions?$/.test(s)?1e9:undefined;
+  if(n!==undefined&&Number.isFinite(n)&&n>0)choices.add(n);
+ }
+ return choices.size===1?[...choices][0]:undefined;
+}
 export function calibrateLabels(labels:Label[],plot:Plot){
  const x:Tick[]=[],y:Tick[]=[];
  for(const l of labels){const v=parseTick(l.text);if(v===null)continue;
   if(l.x>=plot.left-.025&&l.x<=plot.right+.025&&l.y>plot.bottom&&l.y-plot.bottom<.13)x.push({p:l.x,v});
   if(l.y>=plot.top-.025&&l.y<=plot.bottom+.025&&l.x<plot.left&&plot.left-l.x<.17)y.push({p:l.y,v});
  }
- return {x:fitAxis(x,'x',plot),y:fitAxis(y,'y',plot)};
+ const fits={x:fitAxis(x,'x',plot),y:fitAxis(y,'y',plot)};
+ for(const key of ['x','y'] as const){const fit=fits[key],multiplier=axisMultiplier(labels,plot,key);if(fit&&multiplier!==undefined)fit.axis.multiplier=multiplier;}
+ return fits;
 }

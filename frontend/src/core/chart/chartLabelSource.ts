@@ -6,7 +6,7 @@ import { convertTextContentToOcrPageResult, type PdfNativeTextItem } from '../oc
 import { extractScaleOneViewportTransform } from '../ocr/ocrViewportGeometry';
 import { runOcrRegion } from '../ocr/ocrRegionRunner';
 import type { OcrWord } from '../ocr/types';
-import { calibrateLabels, type Label } from './autoCalibration';
+import { calibrateLabels,axisMultiplier, type Label } from './autoCalibration';
 import type { Plot } from './rasterChart';
 export async function autoChartAxes(bytes:Uint8Array,crop:RasterizedPdfPage,region:OcrRegion,plot:Plot,signal:AbortSignal){
  const inverse=crop.pixelToPdfTransform&&invertAffineMatrix([...crop.pixelToPdfTransform] as AffineMatrix2D);
@@ -31,6 +31,9 @@ export async function autoChartAxes(bytes:Uint8Array,crop:RasterizedPdfPage,regi
   if(ocr.pageResult.geometryProvenance!=='pdf-user-space-v2')return {...initial,labels:native};
   const scannedLabels=labels(ocr.pageResult.words??[]);
   const scanned=calibrateLabels(scannedLabels,plot);
-  return {x:!initial.x||(scanned.x&&scanned.x.count>initial.x.count)?scanned.x:initial.x,y:!initial.y||(scanned.y&&scanned.y.count>initial.y.count)?scanned.y:initial.y,labels:[...native,...scannedLabels.filter(l=>!native.some(n=>n.text===l.text&&Math.hypot(n.x-l.x,n.y-l.y)<.02))]};
+  const combined=[...native,...scannedLabels.filter(l=>!native.some(n=>n.text===l.text&&Math.hypot(n.x-l.x,n.y-l.y)<.02))];
+  const fits={x:!initial.x||(scanned.x&&scanned.x.count>initial.x.count)?scanned.x:initial.x,y:!initial.y||(scanned.y&&scanned.y.count>initial.y.count)?scanned.y:initial.y};
+  for(const key of ['x','y'] as const){const fit=fits[key];if(fit)fit.axis.multiplier=axisMultiplier(combined,plot,key);}
+  return {...fits,labels:combined};
  }catch(error){signal.throwIfAborted();if(initial.x||initial.y||native.length)return {...initial,labels:native};throw error;}
 }
