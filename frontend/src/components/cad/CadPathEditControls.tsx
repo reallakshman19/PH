@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CAD_NUDGE_STEPS, type CadMoveAxis, type CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { MAX_OFFSET_PT } from '@/core/cad-geometry/cadProjectCodec';
+import { nativeControlPoints, type NativePathData } from '@/core/engineering-canvas/nativePaths';
 import type { useCadPathEditor } from './useCadPathEditor';
 
 type Editor = ReturnType<typeof useCadPathEditor>;
@@ -43,6 +44,33 @@ function TransformForm({editor,onEditAction}:{editor:Editor;onEditAction:()=>voi
   </div>;
 }
 
+function ControlPointForm({editor,data,onEditAction}:{editor:Editor;data:NativePathData;onEditAction:()=>void}){
+  const handles=nativeControlPoints(data);
+  const [index,setIndex]=useState(0);
+  const handle=handles[index]??handles[0];
+  const [coords,setCoords]=useState<{x:string;y:string}|null>(null);
+  if(!handle)return null;
+  const x=coords?.x??String(handle.point.x),y=coords?.y??String(handle.point.y);
+  return <form className="flex flex-wrap items-center gap-1.5" onSubmit={e=>{
+    e.preventDefault();onEditAction();
+    const next={x:Number(x),y:Number(y)};
+    if(!x.trim()||!y.trim()||!Number.isFinite(next.x)||!Number.isFinite(next.y)){
+      editor.report(new Error('Enter finite point coordinates.'));return;
+    }
+    editor.modifyPoint(handle,next);setCoords(null);
+  }}>
+    <label>Vertex / control <select className="rounded border" aria-label="CAD control point" value={index}
+      onChange={e=>{setIndex(Number(e.currentTarget.value));setCoords(null);}}>
+      {handles.map((p,i)=><option key={i} value={i}>{p.subpath+1}.{p.operation+1} · {p.slot}</option>)}
+    </select></label>
+    <label>Local X <input className={field} aria-label="Control point local X" value={x}
+      onChange={e=>setCoords({x:e.currentTarget.value,y})}/></label>
+    <label>Local Y <input className={field} aria-label="Control point local Y" value={y}
+      onChange={e=>setCoords({x,y:e.currentTarget.value})}/></label>
+    <button className={button} type="submit">Apply point</button>
+  </form>;
+}
+
 export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,axis,onAxisChange,nudgeStep,onNudgeStepChange,snapMove,onSnapMoveChange}:{
   editor:Editor;onEditAction:()=>void;moveArmed:boolean;onToggleMove:()=>void;
   axis:CadMoveAxis;onAxisChange:(axis:CadMoveAxis)=>void;
@@ -74,6 +102,7 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
       </div>
       <OffsetForm key={JSON.stringify([selected,current?.x,current?.y])} editor={editor} onEditAction={onEditAction} />
       <TransformForm key={selected} editor={editor} onEditAction={onEditAction} />
+      {current?.native&&<ControlPointForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
       <div className="flex flex-wrap items-center gap-2">
         <label>Move axis <select aria-label="CAD move axis" className="rounded border" value={axis} onChange={event=>{
           const value=event.currentTarget.value;
