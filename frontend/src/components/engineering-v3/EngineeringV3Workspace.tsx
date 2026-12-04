@@ -1,13 +1,18 @@
 import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {PDFDocumentProxy,PDFPageProxy} from 'pdfjs-dist';
-import type {SourceRegion} from '@/core/engineering-workspace/sourceRegions';
+import {
+  detectAndResolveGroupCycles,
+  type RecognitionGroup,
+  type SourceRegion,
+} from '@/core/engineering-workspace/sourceRegions';
 import type {DocumentMutationOwner} from '@/core/session/mutationOwner';
 import {useOcrStore} from '@/core/ocr/ocrStore';
 import {projectRectWithAffineTransform} from '@/core/ocr/ocrViewportGeometry';
 import {acquireRegion} from '@/core/engineering-v3/acquisition';
-import {profileForRegion,type RegionProfile} from '@/core/engineering-v3/contracts';
-import {reconstructInWorker} from '@/core/engineering-v3/workerClient';
+import {profileForRegion,type Box,type RegionProfile,type ScopedExclusionMask} from '@/core/engineering-v3/contracts';
 import {createEditSession,dispatchEngineering,editedModel,undoEngineering,redoEngineering,type EngineeringCommand,type EditSession} from '@/core/engineering-v3/editing';
+import {resolveRegionProfile} from '@/core/engineering-v3/regionProfile';
+import {beginRegionGeneration,dispatchRegionRecognition} from '@/core/engineering-v3/regionDispatcher';
 import {deriveQuantities,quantitiesCsv,QuantityIndex} from '@/core/engineering-v3/quantities';
 import type {RouteAttributes} from '@/core/engineering-v3/topology';
 import type {ComponentKind} from '@/core/engineering-v3/components';
@@ -36,11 +41,39 @@ const btn='rounded border px-2 py-1 disabled:opacity-50',field='rounded border p
 
 const numeric=(s:string):number|undefined=>s.trim()&&Number.isFinite(Number(s))?Number(s):undefined;
 function download(name:string,content:string,mime:string){const url=URL.createObjectURL(new Blob([content],{type:mime}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;onBack:()=>void}){
+function initialProfileFor(region: SourceRegion, allRegions: readonly SourceRegion[], groups: readonly RecognitionGroup[]): RegionProfile {
+  const resolved = resolveRegionProfile(region);
+  const base = resolved.engineeringProfile ?? profileForRegion(region);
+  const { edgesByPrimary } = detectAndResolveGroupCycles(allRegions, groups);
+  const masks: ScopedExclusionMask[] = [];
+  for (const edge of edgesByPrimary.get(region.id) ?? []) {
+    if (edge.relationship !== 'exclusion') continue;
+    const rel = allRegions.find(r => r.id === edge.regionId);
+    if (rel && rel.pageNumber === region.pageNumber) {
+      masks.push({ id: rel.id, rect: rel.rect, ...(edge.targets?.length ? { targets: edge.targets } : {}) });
+    }
+  }
+  for (const r of allRegions) {
+    if (r.id === region.id || r.pageNumber !== region.pageNumber) continue;
+    if (r.recognition?.purpose === 'exclusion' && r.recognition.parentRegionId === region.id) {
+      masks.push({ id: r.id, rect: r.rect });
+    }
+  }
+  const excludedRects: Box[] = masks.map(m => m.rect);
+  return {
+    ...base,
+    ...(masks.length ? { excludedMasks: masks, excludedRects } : {}),
+  };
+}
+
+export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,autoRun=false,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;autoRun?:boolean;onBack:()=>void}){
   const docId=owner.session.documentKey??region.id,revision=owner.session.activeRevisionId??docId;
+  const engData=useEngineeringData();
+  const sourceRegions=engData.regions??[];
+  const recognitionGroups=engData.recognitionGroups??[];
   const key=JSON.stringify([revision,region.id,region.rect]);
   const [session,setSession]=useState(()=>engineeringSessions(docId).get(key));
-  const [profile,setProfile]=useState<RegionProfile>(()=>engineeringSessions(docId).get(key)?.present.base.profile??profileForRegion(region));
+  const [profile,setProfile]=useState<RegionProfile>(()=>engineeringSessions(docId).get(key)?.present.base.profile??initialProfileFor(region,sourceRegions,recognitionGroups));
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[selected,setSelected]=useState<string[]>([]),[readOcr,setReadOcr]=useState(false);
   const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>('canvas');
   const [nativeRefresh,setNativeRefresh]=useState(0);
@@ -51,7 +84,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const publishedRoutes=useRef<Record<string,string>>({});
   const job=useRef<AbortController|null>(null);
   const corrected=useOcrStore(s=>s.correctedResult);
-  const sourceRegions=useEngineeringData().regions??[];
+  const autoTriggered=useRef(false);
   const [readingTable,setReadingTable]=useState(false);
   const tableJob=useRef<AbortController|null>(null);
   const updateSelection=useCallback((ids:readonly string[])=>setSelected(old=>old.length===ids.length&&old.every((id,i)=>id===ids[i])?old:[...ids]),[]);
@@ -112,7 +145,17 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   function commitSession(next:EditSession){engineeringSessions(docId).set(key,next);setSession(next);}
   function ensureSession(){
     const current=currentSession();if(current)return current;
-    const empty=createEditSession({acquired:{input:{documentId:docId,revision,region},paths:[],text:[],ocr:[],raster:[],notes:['Source not acquired']},profile,routes:[],remainingPathIds:[],notes:[]});
+    const adv=region.recognition?.advanced;
+    const initialOptions={
+      ...(adv?.mmPerPt!==undefined||adv?.isoAxes||adv?.modelOrigin
+        ? {spatial:{...(adv.mmPerPt!==undefined?{mmPerPt:adv.mmPerPt}:{}),...(adv.isoAxes?{isoAxes:adv.isoAxes}:{}),...(adv.modelOrigin?{modelOrigin:adv.modelOrigin}:{})}}
+        : {}),
+      ...(adv?.joinSheetMm!==undefined?{topology:{joinSheetMm:adv.joinSheetMm}}:{}),
+      ...(adv?.dimensionUnit?{dimensions:{unit:adv.dimensionUnit}}:{}),
+      ...(profile.symbolTemplates?.length?{symbolTemplates:profile.symbolTemplates}:{}),
+    };
+    const resolved=resolveRegionProfile(region);
+    const empty=createEditSession({acquired:{input:{documentId:docId,revision,region},paths:[],text:[],ocr:[],raster:[],notes:['Source not acquired']},profile,routes:[],remainingPathIds:[],notes:[]},initialOptions,{...resolved,engineeringProfile:profile});
     commitSession(empty);return empty;
   }
   function command(c:EngineeringCommand){
@@ -120,7 +163,11 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     catch(e){setNotice(e instanceof Error?e.message:String(e));}
   }
   function step(direction:'undo'|'redo'){
-    const current=currentSession();if(current)commitSession(direction==='undo'?undoEngineering(current):redoEngineering(current));
+    const current=currentSession();
+    if(!current)return;
+    const next=direction==='undo'?undoEngineering(current):redoEngineering(current);
+    commitSession(next);
+    setProfile(next.present.base.profile);
   }
   const projection=session?projectUnifiedCad(session.present):undefined;
   const editBackend:CadEditBackend|undefined=session&&projection?{
@@ -186,12 +233,32 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   }
   async function run(){
     job.current?.abort();const ctl=new AbortController();job.current=ctl;setBusy(true);setNotice('');
+    const generation=beginRegionGeneration(region.id);
     try{
-      const prior=session?.present;
+      const prior=currentSession()?.present;
+      const resolvedBase=resolveRegionProfile(region);
+      const effectiveResolved={...resolvedBase,engineeringProfile:profile};
       if(prior&&!prior.base.acquired.notes.includes('Source not acquired')&&prior.base.profile.source===profile.source&&!readOcr){
-        const result=await reconstructInWorker(prior.base.acquired,profile,ctl.signal);ctl.signal.throwIfAborted();
-        const current=currentSession();commitSession(current?dispatchEngineering(current,{type:'replace-reconstruction',result}):createEditSession(result));
-        setNotice(result.routes.length+' reconstructed routes');return;
+        const res=await dispatchRegionRecognition({
+          documentId:docId,
+          revisionId:revision,
+          region,
+          allRegions:sourceRegions,
+          groups:recognitionGroups,
+          profile:effectiveResolved,
+          page,
+          document:pdf,
+          owner,
+          existingSession:currentSession(),
+          acquiredOverride:prior.base.acquired,
+          signal:ctl.signal,
+          generation,
+        });
+        ctl.signal.throwIfAborted();
+        if(res.stale||res.cancelled)return;
+        if(res.session)commitSession(res.session);
+        setNotice((res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:''));
+        return;
       }
       const ocr=corrected?.documentFingerprint===docId?corrected.pages.find(p=>p.pageIndex===page.pageNumber-1&&p.geometryProvenance==='pdf-user-space-v2'&&(!p.pageId||p.pageId===owner.session.pageGraph?.pages[page.pageNumber-1]?.pageId)):undefined;
       let acquired=await acquireRegion(page,{documentId:docId,revision,region},profile,ocr,ctl.signal);
@@ -205,12 +272,41 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
           }
         }catch(e){ctl.signal.throwIfAborted();acquired={...acquired,notes:[...acquired.notes,'OCR: '+String(e)]};}
       }
-      const result=await reconstructInWorker(acquired,profile,ctl.signal);ctl.signal.throwIfAborted();
-      const current=currentSession();commitSession(current?dispatchEngineering(current,{type:'replace-reconstruction',result}):createEditSession(result));
-      setTab('canvas');setNotice(result.routes.length+' reconstructed routes');
+      const res=await dispatchRegionRecognition({
+        documentId:docId,
+        revisionId:revision,
+        region,
+        allRegions:sourceRegions,
+        groups:recognitionGroups,
+        profile:effectiveResolved,
+        ocrPage:ocr,
+        page,
+        document:pdf,
+        owner,
+        existingSession:currentSession(),
+        acquiredOverride:acquired,
+        signal:ctl.signal,
+        generation,
+      });
+      ctl.signal.throwIfAborted();
+      if(res.stale||res.cancelled)return;
+      if(res.session){
+        commitSession(res.session);
+      }else if(res.regionResult){
+        const current=currentSession();
+        commitSession(current?dispatchEngineering(current,{type:'replace-reconstruction',result:res.regionResult,resolvedProfile:effectiveResolved}):createEditSession(res.regionResult,undefined,effectiveResolved));
+      }
+      setTab(res.profile.purpose==='material-table'?'mto':'canvas');
+      setNotice((res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:''));
     }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
     finally{if(job.current===ctl){job.current=null;setBusy(false);}}
   }
+  useEffect(()=>{
+    if(autoRun&&!autoTriggered.current){
+      autoTriggered.current=true;
+      void run();
+    }
+  });
   const expandedSelection=[...new Set(selected.flatMap(id=>projection?.bindings.get(id)??[id]))];
   const route=model?.result.routes.find(r=>r.id===expandedSelection[0]),component=model?.components.find(c=>c.routeIds.length===1&&c.routeIds[0]===route?.id);
   const attrs=component?.attributes??{};
@@ -270,6 +366,8 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
             <label>Length mm <input className={field+' w-full'} type="number" key={model.associated.lengths[route.id]??''} defaultValue={model.associated.lengths[route.id]??''} onBlur={e=>command({type:'length',routeId:route.id,lengthMm:numeric(e.target.value)})}/></label>
             {(['physicalId','lineTag','boreMm','outsideDiameterMm','wallThicknessMm','endOutsideDiameterMm','endWallThicknessMm','bendRadiusMm','material','rating'] as const).map(n=><label key={n} className="block">{n==='physicalId'?'Physical component ID (same ID in other views)':n}<input className={field+' w-full'} key={String(attrs[n]??'')} defaultValue={attrs[n]??''} onBlur={e=>setAttribute(n,e.target.value)}/></label>)}
             {component&&<label>Component <select className={field} value={component.kind} onChange={e=>command({type:'component',componentId:component.id,kind:e.target.value as ComponentKind})}>{['pipe','elbow','tee','reducer','flange','valve','support','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>}
+            {component&&model.materialLinks[component.id]&&<button className={btn} onClick={()=>command({type:'clear-material-link',componentId:component.id})}>Clear material association</button>}
+            {component&&component.nodeIds.some(nid=>model.coordinateAssociations.some(a=>a.nodeId===nid))&&<button className={btn} onClick={()=>{for(const nid of component.nodeIds)command({type:'clear-coordinate-link',targetId:nid});}}>Clear coordinate association</button>}
             <div className="flex flex-wrap gap-1"><label>Angle <input className={field+' w-16'} type="number" value={angle} onChange={e=>setAngle(e.target.value)}/></label><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),degrees:numeric(angle),connected:true})}>Rotate</button><label>Scale <input className={field+' w-16'} type="number" value={factor} onChange={e=>setFactor(e.target.value)}/></label><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),factor:numeric(factor),connected:true})}>Scale</button>{(['x','y'] as const).map(axis=><button key={axis} className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),mirror:axis,connected:true})}>Mirror {axis.toUpperCase()}</button>)}<label>ΔX <input className={field+' w-16'} type="number" value={dx} onChange={e=>setDx(e.target.value)}/></label><label>ΔY <input className={field+' w-16'} type="number" value={dy} onChange={e=>setDy(e.target.value)}/></label><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,delta:{x:numeric(dx)??0,y:numeric(dy)??0},connected:true})}>Move</button><button className={btn} onClick={()=>command({type:'copy',routeIds:selectedIds,delta:{x:numeric(dx)??0,y:numeric(dy)??0}})}>Copy</button></div><div className="flex flex-wrap gap-1"><button className={btn} onClick={()=>command({type:'split',routeId:route.id,t:.5})}>Split midpoint</button><button className={btn} onClick={()=>command({type:'transform',routeIds:selectedIds,pivot:pointAt(route.curve,0),degrees:90,connected:true})}>Rotate 90°</button><button className={btn} onClick={()=>command({type:'delete',routeIds:selectedIds})}>Delete</button>{selectedIds.length===2&&<button className={btn} onClick={()=>command({type:'merge',routeIds:[selectedIds[0],selectedIds[1]]})}>Merge</button>}</div>
             <div className="flex flex-wrap gap-1">
               <label>Distance/radius (pt) <input className={field+' w-16'} type="number" value={constructionDistance} onChange={e=>setConstructionDistance(e.target.value)}/></label>

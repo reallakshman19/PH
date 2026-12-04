@@ -1,7 +1,7 @@
 import type {Point2D} from '../cad-geometry/types';
 import {circumcircle3Points} from '../cad-geometry/arcFitting';
 import type {CurvePiece,RegionProfile} from './contracts';
-import {dist,dot,sub} from './geometry';
+import {dist,dot,mergeIntervals,sub} from './geometry';
 const angle=(a:Point2D,b:Point2D)=>Math.atan2(a.x*b.y-a.y*b.x,dot(a,b));
 /** Reconstitute sampled circular arcs in a single native path. Never infer a physical
  * bend angle or radius from a projected isometric arc. Retain every constituent ID.
@@ -27,7 +27,8 @@ export function consolidateChordArcs(pieces:readonly CurvePiece[],profile:Region
   const error=Math.max(...points.map(p=>Math.abs(dist(p,center)-r)));
   const sweep=points.slice(1).reduce((s,p,i)=>s+angle(sub(points[i],center),sub(p,center)),0);
   if(error>Math.min(profile.tolerancePt,median*.25)||Math.abs(sweep)>Math.PI*1.001||Math.abs(sweep)<20*Math.PI/180){out.push(...group);continue;}
-  out.push({...group[0],id:JSON.stringify(['chord-arc',...group.map(p=>p.id)]),memberIds:group.flatMap(p=>p.memberIds??[p.id]),curve:{kind:'ellipse',ellipse:{center,rx:r,ry:r,rotation:0,start:Math.atan2(first.y-center.y,first.x-center.x),sweep}}});
+  const memberIntervals=mergeIntervals(group.flatMap(p=>p.memberIntervals??(p.interval?[p.interval]:[])));
+  out.push({...group[0],id:JSON.stringify(['chord-arc',...group.map(p=>p.id)]),memberIds:group.flatMap(p=>p.memberIds??[p.id]),...(memberIntervals.length?{memberIntervals}:{}),curve:{kind:'ellipse',ellipse:{center,rx:r,ry:r,rotation:0,start:Math.atan2(first.y-center.y,first.x-center.x),sweep}}});
  }
  return out;
 }

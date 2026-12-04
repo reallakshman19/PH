@@ -4,7 +4,7 @@ import {pathGeometryBounds} from '../engineering-canvas/pathBounds';
 import {pathSegments} from '../engineering-canvas/curveIntersections';
 import {transformPoint} from '../cad-geometry/matrix';
 import type {RegionResult} from './contracts';
-import {dist,dot,sub,lerp} from './geometry';
+import {dist,dot,sub,lerp,inside,activeExclusionRects} from './geometry';
 
 export interface DimensionText {id:string;text:string;center:Point2D;angle?:number}
 export interface DimensionCandidate {
@@ -20,10 +20,15 @@ export function parseLengthMm(text:string,unit:'mm'|'cm'|'m'|'in'='mm'):number|u
   return Number.isFinite(value)&&value>0?value*multiplier:undefined;
 }
 export function dimensionTexts(result:RegionResult):DimensionText[]{
-  const rows:DimensionText[]=result.acquired.text.map(t=>({id:t.id,text:t.text,center:{x:t.x+t.width/2,y:t.y+t.height/2},angle:t.angleRad}));
+  const excluded=activeExclusionRects(result.profile);
+  const keep=(center:Point2D)=>!excluded.some(b=>inside(center,b));
+  const rows:DimensionText[]=result.acquired.text
+    .map(t=>({id:t.id,text:t.text,center:{x:t.x+t.width/2,y:t.y+t.height/2},angle:t.angleRad}))
+    .filter(r=>keep(r.center));
   for(const [i,c] of result.acquired.ocr.entries()){
     if(c.kind!=='text')continue;
     const center=transformPoint({x:c.width/2,y:c.height/2},c.matrix);
+    if(!keep(center))continue;
     if(rows.some(r=>r.text.trim()===c.text.trim()&&dist(r.center,center)<Math.max(2,c.height)))continue;
     rows.push({id:c.source?.targetId??'ocr/'+i,text:c.text,center});
   }

@@ -324,6 +324,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
         // builds. Use the deterministic main-thread exporter for editable
         // recovery until worker correctness and timeout fallback are proven.
         useWorker: false,
+        onRecoveryCompanion: companion => downloadWriterBytes(companion.bytes, `${baseName}-${companion.fileName}`, companion.mimeType),
       });
 
       downloadWriterBytes(

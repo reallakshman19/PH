@@ -2,12 +2,13 @@ import {selectMatching} from './matching';
 import {consolidateBoundaries} from './boundaryChains';
 import {proposeStraightCenterline} from '../scaled-plan/straightCenterline';
 import {segmentEnvelope,type PathSegment} from '../engineering-canvas/curveIntersections';
-import {dist,dot,sub,lerp,pointAt,reverse,curveLength} from './geometry';
-import type {CurvePiece,RegionProfile,Route,Box,RasterTrace} from './contracts';
+import {dist,dot,sub,lerp,pointAt,reverse,curveLength,mergeIntervals,sliceSourceIntervals} from './geometry';
+import type {CurvePiece,RegionProfile,Route,Box,RasterTrace,SourceInterval} from './contracts';
 type Pair={a:CurvePiece;b:CurvePiece;curve:PathSegment;width:number;score:number;endWidths?:readonly [number,number]};
 const finite=(n:number)=>Number.isFinite(n)&&n>0;
-const route=(kind:Route['kind'],curve:PathSegment,ids:readonly string[],width?:number,layer?:string):Route=>({
-  id:JSON.stringify([kind,...[...ids].sort()]),kind,curve,sourceIds:ids,graphicalWidthPt:width,layer});
+const pieceIntervals=(p:CurvePiece):readonly SourceInterval[]=>p.memberIntervals??(p.interval?[p.interval]:[]);
+const route=(kind:Route['kind'],curve:PathSegment,ids:readonly string[],width?:number,layer?:string,sourceIntervals?:readonly SourceInterval[]):Route=>({
+  id:JSON.stringify([kind,...[...ids].sort()]),kind,curve,sourceIds:ids,...(sourceIntervals?.length?{sourceIntervals}:{}),graphicalWidthPt:width,layer});
 const stroked=(p:CurvePiece)=>p.paint.includes('stroke');
 const filled=(p:CurvePiece)=>p.paint.includes('fill');
 function widthAllowed(n:number,p:RegionProfile){return finite(n)&&n>=p.minPairWidthPt&&n<=p.maxPairWidthPt;}
@@ -88,17 +89,18 @@ export function pairBoundaries(pieces:readonly CurvePiece[],p:RegionProfile,box:
   }
   pairs.sort((a,b)=>b.score-a.score||a.width-b.width||a.a.id.localeCompare(b.a.id)||a.b.id.localeCompare(b.b.id));
   return selectMatching(pairs.map(q=>({...q,left:q.a.id,right:q.b.id,weight:q.score}))).map(q=>({
-    ...route(fillOnly?'filled-outline':'paired-boundary',q.curve,[...(q.a.memberIds??[q.a.id]),...(q.b.memberIds??[q.b.id])],q.width,q.a.layer),
+    ...route(fillOnly?'filled-outline':'paired-boundary',q.curve,[...(q.a.memberIds??[q.a.id]),...(q.b.memberIds??[q.b.id])],q.width,q.a.layer,mergeIntervals([...pieceIntervals(q.a),...pieceIntervals(q.b)])),
     ...(q.endWidths?{graphicalEndWidthsPt:q.endWidths,componentHint:'reducer' as const}:{})
   }));
 }
 export function centerlines(pieces:readonly CurvePiece[],p:RegionProfile,thick=false):Route[]{
   return pieces.filter(x=>stroked(x)&&!x.clipped&&!x.closed&&(!thick||x.strokeWidth>=p.thickStrokePt))
-    .map(x=>route(thick?'thick-stroke':'centerline',x.curve,x.memberIds??[x.id],thick?x.strokeWidth:undefined,x.layer));
+    .map(x=>route(thick?'thick-stroke':'centerline',x.curve,x.memberIds??[x.id],thick?x.strokeWidth:undefined,x.layer,pieceIntervals(x)));
 }
 export function rasterRoutes(traces:readonly RasterTrace[]):Route[]{
   return traces.flatMap(t=>t.points.slice(1).flatMap((b,i)=>{
-    const a=t.points[i];return dist(a,b)>1e-8?[route('raster-stroke',{kind:'line',line:{a,b}},[t.id+'/'+i],t.graphicalWidthPt)]:[];
+    const a=t.points[i];
+    return dist(a,b)>1e-8?[route('raster-stroke',{kind:'line',line:{a,b}},[t.id+'/'+i],t.graphicalWidthPt,undefined,[{pathId:t.id,segmentIndex:i,t0:0,t1:1}])]:[];
   }));
 }
 /** Only full-shape geometric overlap suppresses a secondary route; retain partial overlaps for editing. */
@@ -118,9 +120,15 @@ function subtractLine(r:Route,a:Route,tol:number):Route[]{
   const t=[dot(sub(q.a,s.a),u)/length,dot(sub(q.b,s.a),u)/length].sort((x,y)=>x-y);
   const lo=Math.max(0,t[0]),hi=Math.min(1,t[1]);
   if((hi-lo)*length<=tol)return [r];
-  return [[0,lo],[hi,1]].filter(([x,y])=>(y-x)*length>tol).map(([x,y])=>({
-    ...r,id:JSON.stringify([r.id,x,y]),curve:{kind:'line',line:{a:lerp(s.a,s.b,x),b:lerp(s.a,s.b,y)}}
-  }));
+  return [[0,lo],[hi,1]].filter(([x,y])=>(y-x)*length>tol).map(([x,y])=>{
+    const sliced=sliceSourceIntervals(r.sourceIntervals,x,y);
+    return {
+      ...r,
+      ...(sliced?.length?{sourceIntervals:sliced}:{}),
+      id:JSON.stringify([r.id,x,y]),
+      curve:{kind:'line',line:{a:lerp(s.a,s.b,x),b:lerp(s.a,s.b,y)}},
+    };
+  });
 }
 export function reconcile(primary:readonly Route[],secondary:readonly Route[],tol:number):Route[]{
   const result=[...primary];
@@ -130,7 +138,10 @@ export function reconcile(primary:readonly Route[],secondary:readonly Route[],to
       const a=result[i],next:Route[]=[];
       for(const f of fragments){
         const tails=sameRoute(a,f,tol)?[]:subtractLine(f,a,tol);
-        if(tails.length!==1||tails[0]!==f)result[i]={...result[i],sourceIds:[...new Set([...result[i].sourceIds,...f.sourceIds])].sort()};
+        if(tails.length!==1||tails[0]!==f){
+          const intervals=mergeIntervals([...(result[i].sourceIntervals??[]),...(f.sourceIntervals??[])]);
+          result[i]={...result[i],sourceIds:[...new Set([...result[i].sourceIds,...f.sourceIds])].sort(),...(intervals.length?{sourceIntervals:intervals}:{})};
+        }
         next.push(...tails);
       }
       fragments=next;

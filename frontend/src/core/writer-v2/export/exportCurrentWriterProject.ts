@@ -11,6 +11,7 @@ import {
   exportPdfHubWriterProject,
   type ExportPdfHubProjectInput,
   type ExportPdfHubProjectResult,
+  type V3RecoveryCompanionFile,
 } from './projectZip';
 import {
   createDefaultExportWorkerClient,
@@ -33,6 +34,7 @@ export interface ExportCurrentWriterProjectInput {
    */
   useWorker?: boolean;
   workerClient?: Pick<ExportWorkerClient, 'packProjectZip'>;
+  onRecoveryCompanion?: (companion: V3RecoveryCompanionFile) => void;
 }
 
 export async function exportCurrentWriterProject(
@@ -78,10 +80,24 @@ export async function exportCurrentWriterProject(
     }
   }
 
-  // Optional Canvas V3 snapshot. The ordinary Writer/OCR pack path is unchanged.
-  const engineeringV3 = input.originalPdfBytes?.length
-    ? await import('@/core/engineering-v3/sharedProject').then(m=>m.captureEngineeringProject(documentFingerprint)).catch(()=>undefined)
-    : undefined;
+  // Optional Canvas V3 snapshot. Surface any capture failure cleanly (C00.11a / IR-212).
+  let engineeringV3: ExportPdfHubProjectInput['engineeringV3'];
+  const captureWarnings: string[] = [];
+  if (input.originalPdfBytes?.length) {
+    try {
+      const m = await import('@/core/engineering-v3/sharedProject');
+      engineeringV3 = await m.captureEngineeringProject(documentFingerprint);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      captureWarnings.push(`Canvas V3 capture failed: ${message}`);
+      useToastStore.getState().addToast({
+        type: 'error',
+        title: 'Canvas V3 capture warning',
+        message: `Could not capture Canvas V3 edits: ${message}`,
+        duration: 10000,
+      });
+    }
+  }
   const packInput: ExportPdfHubProjectInput = {
     originalPdfBytes: input.originalPdfBytes,
     documentFingerprint,
@@ -102,7 +118,13 @@ export async function exportCurrentWriterProject(
     ? await runPackProjectZipViaWorker(packInput, input.workerClient)
     : await exportPdfHubWriterProject(packInput);
 
-  for(const message of result.compatibilityWarnings??[])useToastStore.getState().addToast({type:'info',title:'Project saved with a Canvas V3 note',message,duration:9000});
+  if (result.v3RecoveryCompanion) {
+    input.onRecoveryCompanion?.(result.v3RecoveryCompanion);
+  }
+
+  for (const message of [...captureWarnings, ...(result.compatibilityWarnings ?? [])]) {
+    useToastStore.getState().addToast({type:'info',title:'Project saved with a Canvas V3 note',message,duration:9000});
+  }
   return result.bytes;
 }
 

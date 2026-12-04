@@ -1,7 +1,7 @@
 import {mergeCollinearSegments} from '../cad-geometry/collinearMerge';
 import type {CadLineSegment,Point2D} from '../cad-geometry/types';
 import type {CurvePiece} from './contracts';
-import {dist} from './geometry';
+import {dist,mergeIntervals} from './geometry';
 
 /** Consolidate only unambiguous, same-style straight continuations before OD pairing.
  * Keep original members so route identity and unpaired source geometry survive.
@@ -64,8 +64,9 @@ export function consolidateBoundaries(pieces:readonly CurvePiece[],tol:number):C
     }
     if(maxDeviation>tol){result.push(...members);continue;}
     const ids=members.flatMap(m=>m.memberIds??[m.id]).sort();
+    const memberIntervals=mergeIntervals(members.flatMap(m=>m.memberIntervals??(m.interval?[m.interval]:[])));
     const at=(t:number)=>({x:seed.start.x+t*ux,y:seed.start.y+t*uy});
-    result.push({...members[0],id:JSON.stringify(ids),memberIds:ids,curve:{kind:'line',line:{a:at(low),b:at(high)}}});
+    result.push({...members[0],id:JSON.stringify(ids),memberIds:ids,...(memberIntervals.length?{memberIntervals}:{}),curve:{kind:'line',line:{a:at(low),b:at(high)}}});
   }
   return result;
 }

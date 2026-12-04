@@ -2,7 +2,7 @@ import type {CurvePiece,RegionProfile,Route} from './contracts';
 import {centerlines} from './representation';
 import {buildRouteGraph} from './routeGraph';
 import {findBranches} from './topology';
-import {curveLength,dist,dot,lerp,pointAt,sub} from './geometry';
+import {curveLength,dist,dot,lerp,mergeIntervals,pointAt,sliceSourceIntervals,sub} from './geometry';
 
 /** Select a distinct stroke family only for a thick-line interpretation or a mixed
  * isometric with a clearly separated, connected heavy-stroke network. No graphical
@@ -62,7 +62,13 @@ export function consolidateStraightRoutes(routes:readonly Route[],tol:number):Ro
     }
     if(maxDeviation>tol){out.push(...members);continue;}
     const ids=[...new Set(members.flatMap(r=>r.sourceIds))].sort(),at=(t:number)=>({x:a.x+t*u.x,y:a.y+t*u.y});
-    out.push({...route,id:JSON.stringify([route.kind,...ids]),sourceIds:ids,curve:{kind:'line',line:{a:at(lo),b:at(hi)}}});
+    const orderedMembers=[...members].sort((x,y)=>{
+      const px=Math.min(dot(sub(pointAt(x.curve,0),a),u),dot(sub(pointAt(x.curve,1),a),u));
+      const py=Math.min(dot(sub(pointAt(y.curve,0),a),u),dot(sub(pointAt(y.curve,1),a),u));
+      return px-py;
+    });
+    const sourceIntervals=mergeIntervals(orderedMembers.flatMap(r=>r.sourceIntervals??[]));
+    out.push({...route,id:JSON.stringify([route.kind,...ids]),sourceIds:ids,...(sourceIntervals.length?{sourceIntervals}:{}),curve:{kind:'line',line:{a:at(lo),b:at(hi)}}});
   }
   return out;
 }
@@ -84,6 +90,9 @@ export function splitUniqueBranches(routes:readonly Route[],tol:number):Route[]{
     const {a,b}=r.curve.line,len=dist(a,b),unique=[0];
     for(const t of ts.sort((a,b)=>a-b))if((t-unique[unique.length-1])*len>tol&&(1-t)*len>tol)unique.push(t);
     unique.push(1);if(unique.length===2)return [r];
-    return unique.slice(1).map((t,i)=>({...r,id:JSON.stringify(['network-span',r.id,i]),curve:{kind:'line' as const,line:{a:lerp(a,b,unique[i]),b:lerp(a,b,t)}}}));
+    return unique.slice(1).map((t,i)=>{
+      const sliced=sliceSourceIntervals(r.sourceIntervals,unique[i],t);
+      return {...r,...(sliced?.length?{sourceIntervals:sliced}:{}),id:JSON.stringify(['network-span',r.id,i]),curve:{kind:'line' as const,line:{a:lerp(a,b,unique[i]),b:lerp(a,b,t)}}};
+    });
   });
 }

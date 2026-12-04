@@ -4,12 +4,24 @@ import {consolidateChordArcs} from './chordArcs';
 import {discoverFittings} from './fittingDiscovery';
 import {separateDrafting} from './drafting';
 import {medialRoutes} from './medial';
-import {extractPieces} from './geometry';
+import {activeExclusionRects,excludeBoxesFromCurve,extractPieces} from './geometry';
 import {centerlines,pairBoundaries,rasterRoutes,reconcile} from './representation';
 import type {AcquiredRegion,RegionProfile,RegionResult,Route,CurvePiece} from './contracts';
 
 /** The acquisition snapshot is reusable when the representation or view profile changes. */
 export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile):RegionResult{
+  if(profile.purpose==='exclusion'||profile.purpose==='material-table'||profile.purpose==='text-notes'||profile.purpose==='drawing-metadata'||profile.purpose==='general-cad'||profile.purpose==='unknown'||profile.purpose==='structural'||profile.purpose==='equipment'){
+    const note=profile.purpose==='exclusion'
+      ?'Exclusion region: omitted from engineering recognition; original source geometry preserved.'
+      :profile.purpose==='material-table'
+      ?'Material table region: processed through OCR table extraction without pipe reconstruction.'
+      :profile.purpose==='text-notes'||profile.purpose==='drawing-metadata'
+      ?'Text/metadata region: processed through text extraction without pipe reconstruction.'
+      :profile.purpose==='structural'||profile.purpose==='equipment'
+      ?'Unsupported structural/equipment recognition scope: native source geometry preserved; no engineering components inferred.'
+      :'General CAD mode: native source geometry retained without piping reconstruction.';
+    return {acquired,profile,routes:[],remainingPathIds:acquired.paths.map(p=>p.id),notes:[...acquired.notes,note]};
+  }
   const allPieces=extractPieces(acquired,profile),drafting=separateDrafting(acquired,allPieces,profile),eligible=allPieces.filter(p=>!drafting.has(p.id)),rect=acquired.input.region.rect;
   if(profile.view==='schematic'){
     const routes=schematicRoutes(eligible,profile),used=new Set(routes.flatMap(r=>r.sourceIds));
@@ -39,7 +51,11 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
     routes=reconcile(routes,medial,Math.max(profile.tolerancePt,.5));
   }
   // Scanned OD uses traced boundaries, not one pipe per traced wall.
-  const raster=rasterRoutes(acquired.raster.filter(t=>!(focused||profile.representation==='thick-line'&&pieces.some(p=>p.strokeWidth>=profile.thickStrokePt))||(t.graphicalWidthPt??0)>=profile.thickStrokePt));
+  let raster=rasterRoutes(acquired.raster.filter(t=>!(focused||profile.representation==='thick-line'&&pieces.some(p=>p.strokeWidth>=profile.thickStrokePt))||(t.graphicalWidthPt??0)>=profile.thickStrokePt));
+  const exclusionRects=activeExclusionRects(profile);
+  if(exclusionRects.length){
+    raster=raster.flatMap(r=>excludeBoxesFromCurve(r.curve,exclusionRects).map((curve,i)=>({...r,id:i===0?r.id:JSON.stringify([r.id,'ex',i]),curve})));
+  }
   if(profile.representation==='pipe-od'){
     const rasterPieces:CurvePiece[]=raster.map(r=>({id:r.sourceIds[0],pathId:r.sourceIds[0],curve:r.curve,
       strokeWidth:0,style:'raster',paint:'stroke',closed:false,clipped:false,dashed:false}));

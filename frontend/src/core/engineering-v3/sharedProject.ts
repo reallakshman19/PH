@@ -1,6 +1,6 @@
 import type {EditSession} from './editing';
 import {makeArchive,regionStorageKey,sessionDocument,type EngineeringProjectArchive} from './projectArchive';
-import {loadProject,restoreSessions} from './projectPersistence';
+import {loadProject,persistProject,restoreSessions} from './projectPersistence';
 /** Module-scoped in-memory snapshots for the current source revision. This module is loaded
  * lazily by common Save Project; no OCR or Writer editing dependencies. */
 const projects=new Map<string,Map<string,EditSession>>();
@@ -11,8 +11,10 @@ export function engineeringSessions(documentId:string):Map<string,EditSession>{
 }
 export async function captureEngineeringProject(documentId:string):Promise<EngineeringProjectArchive|undefined>{
   const map=engineeringSessions(documentId);
-  const recovered=await loadProject(documentId).catch(()=>undefined);
-  if(recovered)restoreSessions(recovered,map);
+  if(typeof indexedDB!=='undefined'){
+    const recovered=await loadProject(documentId);
+    if(recovered)restoreSessions(recovered,map);
+  }
   const selected=new Map([...map].filter(([,s])=>s.present.base.acquired.input.documentId===documentId&&s.present.base.acquired.input.revision===documentId));
   return selected.size?makeArchive(documentId,selected):undefined;
 }
@@ -25,5 +27,8 @@ export function installEngineeringProject(archive:EngineeringProjectArchive,docu
     if(input.documentId!==archive.documentId||input.revision!==archive.documentId)continue;
     const base={...doc.base,acquired:{...doc.base.acquired,input:{...input,documentId,revision:documentId}}};
     target.set(regionStorageKey(base),sessionDocument({...doc,base}));
+  }
+  if(typeof indexedDB!=='undefined'&&target.size){
+    void persistProject(documentId,target).catch(()=>{});
   }
 }
