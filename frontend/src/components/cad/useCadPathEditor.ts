@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import { copyNativeGeometry, draftNativePath, materializeNativePath, modifyNativeControlPoint, nativePathId, type NativeControlPoint, type DraftKind, type NativePathData } from '@/core/engineering-canvas/nativePaths';
 import { joinNativePolylines, offsetNativePath, chamferNativeLines, filletNativeLines } from '@/core/engineering-canvas/pathConstruction';
-import { resizeLineEnd, splitNativePath } from '@/core/engineering-canvas/pathOperations';
+import { resizeLineEnd, splitNativePath, resizeLineToBoundary } from '@/core/engineering-canvas/pathOperations';
 import type { Point2D, AffineMatrix2D } from '@/core/cad-geometry/types';
 import { composePathTransform, transformNativePath, type PathTransformCommand } from '@/core/engineering-canvas/pathTransforms';
 import { pathGeometryBounds } from '@/core/engineering-canvas/pathBounds';
@@ -238,6 +238,18 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       setError('');
     }catch(e){report(e);}
   }
+  function resizeBoundary(mode:'trim'|'extend',end:'start'|'end'){
+    try{
+      if(!canConstruct||constructionSelection.length!==2)throw Error('Select the native target line first, then Shift-click the boundary.');
+      const [target,boundary]=constructionSelection as CadPathEdit[];
+      const native=resizeLineToBoundary(worldNative(target),worldNative(boundary),end,mode);
+      materializeNativePath(target.pathId,native);
+      const after={...target,native,x:0,y:0};
+      delete after.transform;
+      executeCadEdit(owner,{id:target.pathId,before:target,after});
+      setAdditional([]);setError('');
+    }catch(e){report(e);}
+  }
   function runBatch(build:(s:Selection,before:CadPathEdit|undefined)=>CadEditCommand){
     try{executeCadTransaction(owner,selections.map(s=>build(s,latestById.get(s.id))));setError('');}
     catch(e){report(e);}
@@ -264,7 +276,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     catch(e){report(e);}
   }
   return {
-    selected:activeSelection?.id??null, selectedIds, current, latestById, nativePaths, draw, copy, remove, modifyPoint, resizeEnd, split, canConstruct, construct, error, report, clearSelection, selectPath, captureMove, commitMove,
+    selected:activeSelection?.id??null, selectedIds, current, latestById, nativePaths, draw, copy, remove, modifyPoint, resizeEnd, split, canConstruct, construct, resizeBoundary, error, report, clearSelection, selectPath, captureMove, commitMove,
     pickEdited:(id:string)=>selectPath(latestById.has(id)?paths.get(id)??null:null),
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
     nudge, toggleHidden,
