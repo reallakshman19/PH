@@ -108,4 +108,14 @@ describe('SelectBoxCopyResultPanel', () => {
       expect.any(Object),
     );
   });
+  it('allows explicit editable table mode when no grid is detected',()=>{
+    const result={...resultWithTable(),table:null,items:[],plainText:'001\nUnstructured source'};
+    const onInsertWriter=vi.fn();
+    render(<SelectBoxCopyResultPanel result={result} onCopy={vi.fn()} onCopyImage={vi.fn()} onInsertWriter={onInsertWriter} onClose={vi.fn()}/>);
+    fireEvent.click(screen.getByLabelText('table'));
+    fireEvent.click(screen.getByRole('button',{name:/insert writer/i}));
+    expect(onInsertWriter).toHaveBeenCalledWith('table',expect.objectContaining({table:expect.objectContaining({tableData:expect.objectContaining({
+      rows:[expect.objectContaining({cells:[expect.objectContaining({text:'001\nUnstructured source'})]})],
+    })})}));
+  });
 });

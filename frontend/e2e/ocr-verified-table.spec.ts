@@ -125,14 +125,13 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
   const tableBox=page.locator('[data-writer-table-box-root]');
   await expect(tableBox).toHaveCount(1);
   // Exercise the actual document-wide history, not a second table-local stack.
-  await page.getByRole('tab',{name:'Annotate',exact:true}).click();
-  const history=page.getByRole('toolbar',{name:'Annotation tools'});
-  await history.getByRole('button',{name:'Undo',exact:true}).click();
-  await page.getByRole('tab',{name:'Write',exact:true}).click();
+  const undo=page.getByTitle('Undo',{exact:true});
+  const redo=page.getByTitle('Redo',{exact:true});
+  await expect(undo).toBeEnabled();
+  await undo.click({timeout:10000});
   await expect(tableBox).toHaveCount(0);
-  await page.getByRole('tab',{name:'Annotate',exact:true}).click();
-  await history.getByRole('button',{name:'Redo',exact:true}).click();
-  await page.getByRole('tab',{name:'Write',exact:true}).click();
+  await expect(redo).toBeEnabled();
+  await redo.click({timeout:10000});
   await expect(tableBox).toHaveCount(1);
   await page.getByRole('tab',{name:'File',exact:true}).click();
   const [saved]=await Promise.all([page.waitForEvent('download'),

@@ -1,3 +1,6 @@
+import { recoverOcrTableForInsertion } from '../ocr/ocrTableFallback';
+import { importOcrTable } from '../ocr/ocrTableImport';
+import type { SelectBoxCopyResult } from './types';
 import { fromIndexedTable } from '../../../packages/table-pro/src/reconstruction.js';
 import { toWriterV2, ptToPx } from '../../../packages/table-pro/src/writer-adapter.js';
 import { rowItemSeparator } from './textGrouping';
@@ -112,4 +115,30 @@ function escapeHtml(value: string): string {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(value, max));
+}
+/** Explicit table mode is not automatic classification. Keep the existing
+ * Select Box result if detected; otherwise reuse the existing OCR word
+ * detector and its editable-text/blank fallback. No new recognition occurs. */
+export function explicitSelectBoxTable(result: SelectBoxCopyResult): SelectBoxTableResult {
+  if (result.table) return result.table;
+  // The Select Box extractor has already normalized full text runs into
+  // unrotated top-left reading coordinates. The identity affine tells the
+  // existing OCR detector to use that same axis convention.
+  const width=Math.max(1,result.pdfRect.width), height=Math.max(1,result.pdfRect.height);
+  const left=result.items.reduce((n,v)=>Math.min(n,v.x),Infinity);
+  const top=result.items.reduce((n,v)=>Math.min(n,v.y),Infinity);
+  const words=result.items.map(v=>({
+    id:v.id,text:v.text,normalizedText:v.text,pageIndex:result.pageIndex,confidence:1,
+    bbox:{x:v.x-left,y:v.y-top,width:v.width,height:v.height},
+  }));
+  const right=words.reduce((n,v)=>Math.max(n,v.bbox.x+v.bbox.width),width);
+  const bottom=words.reduce((n,v)=>Math.max(n,v.bbox.y+v.bbox.height),height);
+  const recovered=recoverOcrTableForInsertion({id:'select-box-table',pageIndex:result.pageIndex,
+    rect:{x:0,y:0,width:right,height:bottom},words,viewportTransform:[1,0,0,1,0,0],text:result.plainText});
+  // Retain original line breaks if the detector did not recover a grid.
+  if(recovered.block.rows.length===1&&recovered.block.rows[0].cells.length===1&&result.plainText.trim()){
+    recovered.block.rows[0].cells[0].text=result.plainText;
+  }
+  const tableData=importOcrTable(recovered.block).data;
+  return {confidence:0,tableData,html:tableDataToHtml(tableData),tsv:tableDataToTsv(tableData)};
 }

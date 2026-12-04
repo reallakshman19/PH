@@ -49,7 +49,7 @@ test('open PDF, annotate, save, reopen, annotation persists', async ({ page }) =
   await expect(pageSurface.getByText('New note', { exact: true })).toBeVisible({ timeout: 15_000 });
 
   // Place a distinct comment via the primary annotation toolbar.
-  await page.getByRole('button', { name: 'Comment Box', exact: true }).click();
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
   await pageSurface.click({ position: { x: 220, y: 250 } });
   await expect(pageSurface.getByText('New note', { exact: true })).toHaveCount(2, { timeout: 15_000 });
 

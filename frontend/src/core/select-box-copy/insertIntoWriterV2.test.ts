@@ -81,4 +81,16 @@ describe('insert Select Box Copy into Writer V2', () => {
     expect(element.imageAssetId).toBe('asset-1');
     expect(element.assetIds).toEqual(['asset-1']);
   });
+  it('honors explicit table mode even without an automatically detected grid',()=>{
+    const input=baseResult({plainText:'Pipe 001\nDescription'});
+    const element=createWriterElementFromSelectBoxCopy({result:input,documentFingerprint:'doc-1',mode:'table'});
+    expect(element.type).toBe('tableBox');
+    expect(element.tableData?.rows[0].cells[0].text).toBe(input.plainText);
+    expect(element.rect).toEqual(input.pdfRect);
+    expect(input.table).toBeNull();
+  });
+  it('allows a blank table for image-only selection without inventing OCR text',()=>{
+    const element=createWriterElementFromSelectBoxCopy({result:baseResult({plainText:''}),documentFingerprint:'doc-1',mode:'table'});
+    expect(element.tableData?.rows[0].cells[0].text).toBe('');
+  });
 });

@@ -1,3 +1,4 @@
+import { explicitSelectBoxTable } from '@/core/select-box-copy/tableReconstruction';
 import React from 'react';
 import type { SelectBoxInsertMode } from '@/core/select-box-copy/selectBoxCopyMode';
 import {
@@ -135,7 +136,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
               display: 'flex',
               gap: 4,
               alignItems: 'center',
-              color: mode === 'table' && !canTable ? '#94a3b8' : '#0f172a',
+              color: mode === 'table' && result.partialTextItems ? '#94a3b8' : '#0f172a',
             }}
           >
             <input
@@ -143,12 +144,12 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
               name="select-box-copy-mode"
               value={mode}
               checked={insertMode === mode}
-              disabled={(mode === 'table' && !canTable) || (mode === 'text' && !canText)}
+              disabled={(mode === 'table' && !!result.partialTextItems) || (mode === 'text' && !canText)}
               onChange={() =>
                 setDraftState({
                   key: resultKey,
                   insertMode: mode,
-                  tableDraft,
+                  tableDraft: mode==='table' && !tableDraft ? createTableDraftFromResult(explicitSelectBoxTable(result)) : tableDraft,
                 })
               }
             />
@@ -184,7 +185,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
             border: '1px solid #fed7aa',
           }}
         >
-          No text was found inside the selection. Use image mode for exact visual copy.
+          No native text was found. Use image mode for exact visual copy, OCR Area for recognition, or table mode for an editable blank.
         </div>
       )}
 
