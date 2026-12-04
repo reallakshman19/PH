@@ -278,30 +278,64 @@ test('Writer table approved slots repeat the header and preserve grouped rows, s
   await expect(pageOverlay(page, 1).locator('[data-writer-table-box-root]').getByText('DRAWROW14')).toBeAttached();
   await pageOverlay(page, 1).locator('[data-writer-v2-element-id]').click({ position: { x: 5, y: 5 } });
   await btn(page, 'Enable PDF Auto-flow').click();
-  await expect(pageOverlay(page, 1).getByText(/Rows 6–14 need more space/)).toBeVisible();
+  const willAppend = /All rows included; 1 continuation page\(s\) will be appended on export/;
+  await expect(pageOverlay(page, 1).getByText(willAppend)).toBeVisible();
+
+  async function exportFile(name: string) {
+    const [output] = await Promise.all([page.waitForEvent('download'), btn(page, name).click()]);
+    return new Uint8Array(await readFile(await output.path()));
+  }
 
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  await btn(page, 'Save').click();
-  await expect(page.getByText(/Rows 6–14 do not fit.*No pages were added/)).toBeVisible();
-  await btn(page, 'Export flattened PDF').click();
-  await expect(page.getByText(/Rows 6–14 do not fit.*No pages were added/)).toHaveCount(2);
-  while (await page.getByRole('alert').getByRole('button', { name: 'Close', exact: true }).count()) {
-    await page.getByRole('alert').getByRole('button', { name: 'Close', exact: true }).first().click();
+  const overflowFlat = await exportFile('Export flattened PDF');
+  const overflowSaved = await exportFile('Save');
+  for (const [bytes, editable] of [[overflowFlat, false], [overflowSaved, true]] as const) {
+    const output = await getDocument({ data: bytes.slice() }).promise;
+    try {
+      expect(output.numPages).toBe(4);
+      const attachment = (await output.getAttachments())?.['pdfhub-project.pdfhub.zip'];
+      expect(Boolean(attachment)).toBe(editable);
+      const order: string[] = [];
+      for (let index = 1; index <= 4; index++) {
+        const sheet = await output.getPage(index);
+        if (index < 4) {
+          const viewport = sheet.getViewport({ scale: 1 });
+          expect([viewport.width, viewport.height, sheet.rotate]).toEqual([[480,320,0], [570,380,90], [360,500,0]][index - 1]);
+        }
+        const text = (await sheet.getTextContent()).items.filter(item => 'str' in item).map(item => item.str).join(' ');
+        const printed = text.match(/DRAWROW\d{2}/g) ?? [];
+        if (index < 4) expect(text).toContain(`BASE-DRAWING-0${index}`);
+        if (index === 1) expect(printed).toEqual(ids.slice(0, 5));
+        if (index === 2 || index === 3) expect(printed).toHaveLength(0);
+        if (index === 4) {
+          expect(printed).toEqual(ids.slice(5));
+          expect(text).toMatch(/DRAWROW06.*MERGED-DRAWING.*DRAWROW07/);
+        }
+        expect(text.match(/SLOT-HEADER/g) ?? []).toHaveLength(index === 1 || index === 4 ? 1 : 0);
+        order.push(...printed);
+      }
+      expect(order).toEqual(ids);
+      if (attachment) {
+        const embedded = await JSZip.loadAsync(attachment.content);
+        const manifest = JSON.parse(await embedded.file('manifest.json')!.async('text'));
+        const storage = manifest.source.originalPdfStorage;
+        const restored = storage ? bytes.subarray(0, storage.byteLength)
+          : await embedded.file('original.pdf')!.async('uint8array');
+        expect(restored).toEqual(original);
+      }
+    } finally { await output.destroy(); }
   }
+  await assertPaintWithinApprovedBoxes(original, overflowFlat, overflowSaved, [[41.5,49.5,342.5,240.5], null, null]);
 
   await page.getByRole('tab', { name: 'Write', exact: true }).click();
   await go(page, 2);
   await drawTableSlot(page, 'Draw continuation box', [30, 230, 430, 286]);
-  await expect(pageOverlay(page, 2).getByText(/Rows 6–14 need more space/)).toBeVisible();
+  await expect(pageOverlay(page, 2).getByText(willAppend)).toBeVisible();
   await drawTableSlot(page, 'Redraw continuation box', [30, 54, 430, 342]);
   await expect(pageOverlay(page, 2).getByText(/All rows fit/)).toBeVisible();
   await expect.poll(() => pageOverlay(page, 2).getByTestId('writer-flow-preview-layer').evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(300);
 
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  async function exportFile(name: string) {
-    const [output] = await Promise.all([page.waitForEvent('download'), btn(page, name).click()]);
-    return new Uint8Array(await readFile(await output.path()));
-  }
   const flat = await exportFile('Export flattened PDF');
   const saved = await exportFile('Save');
   for (const [bytes, edit] of [[flat, false], [saved, true]] as const) {
