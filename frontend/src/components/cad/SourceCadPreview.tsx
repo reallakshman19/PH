@@ -98,7 +98,10 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   readOnly?:boolean;
   onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
 }) {
-  const { scene, reference } = preview;
+  const { scene, reference, standalone } = preview;
+  const [showGrid,setShowGrid]=useState(standalone?.grid??false);
+  const [gridSnap,setGridSnap]=useState(standalone?.snap??false);
+  const gridStep=72/25.4*5;
   const viewport=useSourceCadViewport(preview);
   const {display,setDisplay,layer,setLayer,zoom,hand,setHand,bounds,offset,host,scale,visible,extent}=viewport;
   const editor=useCadPathEditor(preview);
@@ -236,7 +239,8 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     setDraftPoints([]);setDrawKind(null);
   }
   function drawingPoint(p:Point2D):Point2D {
-    if(!objectSnap)return p;
+    const gridPoint=()=>showGrid&&gridSnap?{x:Math.max(region.x,Math.min(region.x+region.width,Math.round(p.x/gridStep)*gridStep)),y:Math.max(region.y,Math.min(region.y+region.height,Math.round(p.y/gridStep)*gridStep))}:p;
+    if(!objectSnap)return gridPoint();
     const tolerance=8/scale, target=expandBounds({x:p.x,y:p.y,width:0,height:0},tolerance);
     const ctx=canvas.current?.getContext('2d');
     if(!ctx)return p;
@@ -245,7 +249,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       const result=snapPathPoint(p,tolerance,[...nativeScene.query(target,latestById,layer),
         ...localScene.query(target,latestById,layer)],(entity,point)=>
           insidePlan(point,region)&&!(entity.renderShape.clips?.some(clip=>!ctx.isPointInPath(clipPath(clip),point.x,point.y,clip.rule))),draftPoints.at(-1));
-      return result?.point??p;
+      return result?.point??gridPoint();
     }finally{ctx.restore();}
   }
   const ghost=drag.ghost;
@@ -272,7 +276,15 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     ctx.fillRect(visible.x, visible.y, visible.width, visible.height);
     ctx.save();
     ctx.beginPath(); ctx.rect(extent.x, extent.y, extent.width, extent.height); ctx.clip();
-    if (display !== 'paths') {
+    if(standalone&&showGrid){
+      ctx.save();ctx.beginPath();ctx.rect(region.x,region.y,region.width,region.height);ctx.clip();
+      const step=gridStep*Math.max(1,Math.ceil(6/(gridStep*scale)));
+      ctx.strokeStyle='#dbe4ed';ctx.lineWidth=.7/scale;ctx.beginPath();
+      for(let x=Math.ceil(Math.max(region.x,visible.x)/step)*step;x<=Math.min(region.x+region.width,visible.x+visible.width);x+=step){ctx.moveTo(x,region.y);ctx.lineTo(x,region.y+region.height);}
+      for(let y=Math.ceil(Math.max(region.y,visible.y)/step)*step;y<=Math.min(region.y+region.height,visible.y+visible.height);y+=step){ctx.moveTo(region.x,y);ctx.lineTo(region.x+region.width,y);}
+      ctx.stroke();ctx.restore();
+    }
+    if (!standalone&&display !== 'paths') {
       ctx.globalAlpha = display === 'overlay' ? 0.38 : (display === 'schematic' || display === 'plan') ? 0.65 : 1;
       if (raster.width && raster.height) ctx.drawImage(raster, 0, 0, scene.width, scene.height);
       ctx.globalAlpha = 1;
@@ -343,7 +355,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.restore();
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, editing, draftPoints, handles, editor.current, pointGhost, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, editing, draftPoints, handles, editor.current, pointGhost, standalone,showGrid,gridStep, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
   const isRegion = region.x > 0 || region.y > 0 || region.width < scene.width || region.height < scene.height;
   return (
     <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
@@ -361,13 +373,13 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
         event.preventDefault();event.stopPropagation();
       }}>
       <div className="max-h-[52%] shrink-0 space-y-1 overflow-auto border-b border-slate-300 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-        <div data-testid="source-cad-count" className="font-medium">Page {scene.pageNumber}{isRegion ? ' region' : ''}: {shown.length.toLocaleString('en-US')} source {shown.length === 1 ? 'path' : 'paths'}{localPaths.length>0&&<> · {localPaths.length} native CAD entities</>}</div>
-        <div data-testid="source-cad-receipt">No 2,500-object cutoff. {scene.outside.toLocaleString('en-US')} outside selection; {(scene.paths.length-shown.length).toLocaleString('en-US')} excluded by layer filter. {readOnly ? 'PDF reference includes native artwork. ' : 'PDF reference shows page content (not annotations). '}{scene.crossing !== undefined && <>{scene.crossing.toLocaleString('en-US')} crossing boundary and withheld. </>} Text, images and complex compositing remain available in the PDF reference; vector paths retain supported source clips. Path overlay is approximate ({scene.imageOps} image, {scene.clipOps} clip operations on page).</div>
-        <div data-testid="source-cad-project-count">{latestById.size} CAD {latestById.size === 1 ? 'edit' : 'edits'} in this view. PDF and Pipe Runs are unchanged.</div>
+        <div data-testid="source-cad-count" className="font-medium">{standalone?'Drawing':`Page ${scene.pageNumber}${isRegion?' region':''}`}: {shown.length.toLocaleString('en-US')} source {shown.length === 1 ? 'path' : 'paths'}{localPaths.length>0&&<> · {localPaths.length} native CAD entities</>}</div>
+        {!standalone&&<div data-testid="source-cad-receipt">No 2,500-object cutoff. {scene.outside.toLocaleString('en-US')} outside selection; {(scene.paths.length-shown.length).toLocaleString('en-US')} excluded by layer filter. {readOnly ? 'PDF reference includes native artwork. ' : 'PDF reference shows page content (not annotations). '}{scene.crossing !== undefined && <>{scene.crossing.toLocaleString('en-US')} crossing boundary and withheld. </>} Text, images and complex compositing remain available in the PDF reference; vector paths retain supported source clips. Path overlay is approximate ({scene.imageOps} image, {scene.clipOps} clip operations on page).</div>}
+        <div data-testid="source-cad-project-count">{latestById.size} CAD {latestById.size === 1 ? 'edit' : 'edits'} in this view. {standalone?'Native drawing entities.':'PDF and Pipe Runs are unchanged.'}</div>
         {!!preview.withheldEdits && <div role="status">{preview.withheldEdits} saved CAD edits did not match a source path and were not applied.</div>}
         {editor.error && <div role="alert">{editor.error}</div>}
         <div className="flex flex-wrap items-center gap-2">
-          {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).filter(([key])=>!readOnly || (key!=='schematic' && key!=='plan')).map(([key,label]) =>
+          {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).filter(([key])=>standalone?key==='paths':!readOnly || (key!=='schematic' && key!=='plan')).map(([key,label]) =>
             <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { exitMove(); setDisplay(key); if (key==='source' || key==='schematic' || key==='plan') clearSelection(); if (key!=='schematic') schematic.cancel(); if (key!=='plan') plan.cancel(); }}>{label}</button>)}
           {display !== 'schematic' && display !== 'plan' && !!scene.layers.length && <select aria-label="CAD preview layer" value={layer} onChange={e => { exitMove(); setLayer(e.target.value); clearSelection(); setDisplay('overlay'); }}>
             <option value="">All layers</option>{scene.layers.map(name => <option key={name}>{name}</option>)}
@@ -403,6 +415,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
             aria-pressed={drawKind===kind} onClick={()=>{exitMove();setHand(false);clearSelection();setDrawKind(kind);}}>{kind}</button>)}
           <button type="button" className="rounded border px-1.5 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" disabled={!editor.current?.native||editor.current.hidden||editor.selectedIds.size!==1} aria-pressed={pointMode} onClick={()=>{const next=!pointMode;exitMove();setHand(false);setPointMode(next);}}>Edit vertices</button>
           {pointMode&&editor.current?.native?.analytic&&<span>Dragging a handle converts the analytic curve to a free Bézier path.</span>}
+          {standalone&&<><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid} onChange={e=>setShowGrid(e.currentTarget.checked)}/>5 mm grid</label><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid&&gridSnap} disabled={!showGrid} onChange={e=>setGridSnap(e.currentTarget.checked)}/>Grid snap</label></>}
           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={objectSnap} onChange={e=>setObjectSnap(e.currentTarget.checked)}/>Object snap</label>
           {drawKind&&<span role="status">{drawKind==='polyline'?`${draftPoints.length} points · click to add`:drawKind==='arc'?['Pick arc center','Pick arc start / radius','Pick end direction'][draftPoints.length]:draftPoints.length?'Pick second point':'Pick first point (center for circle/ellipse)'}</span>}
           {drawKind==='polyline'&&<button type="button" className="rounded border px-1.5 py-1" disabled={draftPoints.length<2}
@@ -422,7 +435,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       </div>
       <div ref={host} data-testid="source-cad-viewport" className="min-h-0 flex-1 overflow-auto bg-white [scrollbar-gutter:stable]" onScroll={viewport.syncScroll}>
         <div style={{ position: 'relative', width: Math.max(bounds.width,extent.width*scale), height: Math.max(bounds.height,extent.height*scale) }}>
-          <canvas ref={canvas} data-testid="source-cad-canvas" aria-label="Source-linked PDF CAD preview" role="img" tabIndex={0} className="focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-600"
+          <canvas ref={canvas} data-testid="source-cad-canvas" aria-label={standalone?"Native CAD drawing":"Source-linked PDF CAD preview"} role="img" tabIndex={0} className="focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-600"
             {...(moveArmed?drag.handlers:viewport.handlers)}
             onPointerDown={event=>{
               suppressPointClick.current=false;
