@@ -1,4 +1,5 @@
 import type { TesseractWorkerLike } from '../engines/tesseractJsEngine';
+import { preprocessOcrImageData, type OcrPreprocessingOptions } from '../preprocessing/ocrImagePreprocessor';
 import { compareFieldReads, hasPossibleMissingPoint, type FieldRead } from './verifiedTableFieldEvidence';
 import type { DraftRect } from './verifiedTableGeometry';
 import type { VerifiedTableCell } from './verifiedTableTypes';
@@ -23,9 +24,13 @@ function padded(source: OffscreenCanvas, box: DraftRect, scale: number): Offscre
   return canvas;
 }
 
-export function prepareVerifiedTableCell(source: OffscreenCanvas): PreparedCellReading {
+type InkBounds = { gray: Uint8Array } & (
+  { kind: 'blank' | 'unread' }
+  | { kind: 'prepared'; crop: DraftRect; scale: number; pixels: ImageData }
+);
+
+function inspectCellInk(source: OffscreenCanvas): InkBounds {
   const { width, height } = source;
-  if (width < 3 || height < 4 || width * height > 2_000_000) return { kind: 'unread' };
   const pixels = source.getContext('2d')!.getImageData(0, 0, width, height);
   const gray = new Uint8Array(width * height);
   let left = width;
@@ -52,22 +57,49 @@ export function prepareVerifiedTableCell(source: OffscreenCanvas): PreparedCellR
     }
   }
 
-  if (!darkerThanPaper) return { kind: 'blank' };
-  if (ink < 9 || right - left < 3 || bottom - top < 4 || ink > width * height * .62) return { kind: 'unread' };
+  if (!darkerThanPaper) return { kind: 'blank', gray };
+  if (ink < 9 || right - left < 3 || bottom - top < 4 || ink > width * height * .62) return { kind: 'unread', gray };
 
-  const cleaned = new OffscreenCanvas(width, height);
-  cleaned.getContext('2d')!.putImageData(pixels, 0, 0);
   const x = Math.max(0, left - 2);
   const y = Math.max(0, top - 2);
   const crop = { x, y, width: Math.min(width, right + 3) - x, height: Math.min(height, bottom + 3) - y };
   const scale = Math.min(2.25, Math.max(1, 48 / crop.height), Math.max(1, 1300 / crop.width));
+  return { kind: 'prepared', gray, crop, scale, pixels };
+}
+
+function canvasWithPixels(pixels: ImageData) {
+  const canvas = new OffscreenCanvas(pixels.width, pixels.height);
+  canvas.getContext('2d')!.putImageData(pixels, 0, 0);
+  return canvas;
+}
+
+function cleanCell(source: OffscreenCanvas, options: OcrPreprocessingOptions) {
+  const pixels = source.getContext('2d')!.getImageData(0, 0, source.width, source.height);
+  return canvasWithPixels(preprocessOcrImageData(pixels, options));
+}
+
+export function prepareVerifiedTableCell(source: OffscreenCanvas, options?: OcrPreprocessingOptions): PreparedCellReading {
+  const { width, height } = source;
+  if (width < 3 || height < 4 || width * height > 2_000_000) return { kind: 'unread' };
+  const raw = inspectCellInk(source);
+  const useCleanup = options && options.mode !== 'none';
+  if (raw.kind === 'prepared') {
+    const original = padded(source, raw.crop, raw.scale);
+    const cleaned = useCleanup ? cleanCell(original, options)
+      : padded(canvasWithPixels(raw.pixels), raw.crop, raw.scale);
+    return { kind: 'prepared', original, cleaned, gray: raw.gray, crop: raw.crop, grayWidth: width };
+  }
+  if (!useCleanup) return { kind: raw.kind };
+
+  // Use treated pixels to locate faint ink, then project the same bounds
+  // onto the original cell so both readings retain independent evidence.
+  const treated = cleanCell(source, options);
+  const recovered = inspectCellInk(treated);
+  if (recovered.kind !== 'prepared') return { kind: raw.kind };
+  const { crop, scale } = recovered;
   return {
-    kind: 'prepared',
-    original: padded(source, crop, scale),
-    cleaned: padded(cleaned, crop, scale),
-    gray,
-    crop,
-    grayWidth: width,
+    kind: 'prepared', original: padded(source, crop, scale), cleaned: padded(treated, crop, scale),
+    gray: raw.gray, crop, grayWidth: width,
   };
 }
 

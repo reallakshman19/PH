@@ -1,6 +1,8 @@
+import { isOcrRegionImageCleanup } from '@/core/ocr/ocrRegionModel';
 import { REGION_LINES, REGION_OCR_PROFILES, REGION_SCALES, REGION_VIEWS, type SourceRegion } from './sourceRegions';
 
-export type PresetSettings=Required<Pick<SourceRegion,'view'|'scale'|'lines'|'ocrProfile'>>;
+type RegionPresetFields=Pick<SourceRegion,'view'|'scale'|'lines'|'ocrProfile'|'imageCleanup'>;
+export type PresetSettings=Required<Omit<RegionPresetFields,'imageCleanup'>>&Pick<RegionPresetFields,'imageCleanup'>;
 export type SourceRegionPreset={ id:string; name:string; settings:PresetSettings };
 export type RegionPresetOption={ id:string; name:string; settings:Partial<PresetSettings> };
 export const REGION_PRESET_STORAGE_KEY='pdfhub.source-region-presets.v1';
@@ -12,6 +14,7 @@ export const BUILTIN_REGION_PRESETS:readonly RegionPresetOption[]=[
   {id:'builtin-clean',name:'Clean text',settings:{ocrProfile:'clean-text'}},
   {id:'builtin-contrast',name:'Low-contrast text',settings:{ocrProfile:'low-contrast'}},
   {id:'builtin-table',name:'Ruled table',settings:{ocrProfile:'ruled-table'}},
+  {id:'builtin-equation',name:'Equation',settings:{ocrProfile:'equation'}},
 ];
 
 const record=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value);
@@ -19,29 +22,35 @@ const member=<T extends string>(values:readonly T[],value:unknown):value is T=>v
 const normalizeName=(name:string)=>name.trim().replace(/\s+/gu,' ');
 const nameKey=(name:string)=>name.toLowerCase();
 
-export function captureRegionPresetSettings(region:Pick<SourceRegion,'view'|'scale'|'lines'|'ocrProfile'>):PresetSettings {
-  return {view:region.view,scale:region.scale,lines:region.lines,ocrProfile:region.ocrProfile??'clean-text'};
+export function captureRegionPresetSettings(region:RegionPresetFields):PresetSettings {
+  return {view:region.view,scale:region.scale,lines:region.lines,ocrProfile:region.ocrProfile??'clean-text',
+    ...(region.imageCleanup!==undefined?{imageCleanup:region.imageCleanup}:{})};
 }
 
-export function applyRegionPreset<D extends Pick<SourceRegion,'view'|'scale'|'lines'|'ocrProfile'>>(draft:D, preset:RegionPresetOption):D {
+export function applyRegionPreset<D extends RegionPresetFields>(draft:D, preset:RegionPresetOption):D {
   // Explicit keyed assignment is intentional: caller-supplied settings may
   // never overwrite page identity, geometry, source labels or review evidence.
   const s=preset.settings;
-  return {...draft,
+  const next={...draft,
     ...(member(REGION_VIEWS,s.view)?{view:s.view}:{}),
     ...(member(REGION_SCALES,s.scale)?{scale:s.scale}:{}),
     ...(member(REGION_LINES,s.lines)?{lines:s.lines}:{}),
     ...(member(REGION_OCR_PROFILES,s.ocrProfile)?{ocrProfile:s.ocrProfile}:{}),
   };
+  if(isOcrRegionImageCleanup(s.imageCleanup)) next.imageCleanup=s.imageCleanup;
+  else if(member(REGION_OCR_PROFILES,s.ocrProfile)) delete next.imageCleanup;
+  return next;
 }
 
 function parsePreset(value:unknown):SourceRegionPreset {
   if(!record(value)||typeof value.id!=='string'||!/^region-preset-[a-f0-9-]{36}$/.test(value.id)
     ||typeof value.name!=='string'||!record(value.settings)) throw new Error('Invalid saved preset.');
-  const name=normalizeName(value.name), {view,scale,lines,ocrProfile}=value.settings;
+  const name=normalizeName(value.name), {view,scale,lines,ocrProfile,imageCleanup}=value.settings;
   if(!name||name.length>50||/[\p{Cc}\p{Cf}]/u.test(name)||!member(REGION_VIEWS,view)||!member(REGION_SCALES,scale)
     ||!member(REGION_LINES,lines)||!member(REGION_OCR_PROFILES,ocrProfile)) throw new Error('Invalid saved preset.');
-  return {id:value.id,name,settings:{view,scale,lines,ocrProfile}};
+  if(imageCleanup!==undefined&&!isOcrRegionImageCleanup(imageCleanup)) throw new Error('Invalid saved preset image cleanup.');
+  return {id:value.id,name,settings:{view,scale,lines,ocrProfile,
+    ...(imageCleanup!==undefined?{imageCleanup}:{})}};
 }
 
 type PresetStorage=Pick<Storage,'getItem'|'setItem'>;

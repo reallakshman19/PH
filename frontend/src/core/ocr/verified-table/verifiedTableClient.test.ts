@@ -31,10 +31,12 @@ describe('verified table worker ownership', () => {
       terminate = terminated;
     });
     const owner = new AbortController();
-    const operation = readVerifiedTable(source, owner.signal, { comparePaddle: true });
+    const languageHints = ['eng', 'ara'];
+    const operation = readVerifiedTable(source, owner.signal, { comparePaddle: true, languageHints });
 
     const [request, transfer] = posted.mock.calls[0];
     expect(request.comparePaddle).toBe(true);
+    expect(request.languageHints).toEqual(languageHints);
     expect(request.bytes).toEqual(source.imageBytes);
     expect(request.bytes.buffer).not.toBe(source.imageBytes.buffer);
     expect(transfer).toEqual([request.bytes.buffer]);

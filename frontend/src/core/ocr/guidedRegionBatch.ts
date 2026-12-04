@@ -16,6 +16,9 @@ export function guidedTableCellNeedsReview(cell:VerifiedTableCell,native?:string
 export function summarizeGuidedPreview(result:GuidedRegionOcrResult) {
   if(result.kind==='text'){
     const flagged=result.words.filter(requiresRegionWordReview).length;
+    if(result.processing?.content==='equation') {
+      return {flagged,needsReview:true,detail:'Equation needs LaTeX review'};
+    }
     const needsReview=flagged>0||result.incomplete||result.words.length===0;
     return {flagged,needsReview,detail:result.words.length===0?'No text found':
       result.incomplete?'OCR incomplete':`${result.words.length} words · ${flagged} flagged`};

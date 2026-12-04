@@ -18,6 +18,8 @@ import { SourceRegionBatchReview } from './SourceRegionBatchReview';
 import { useCadModelingStore, type VectorRegionPortOptions } from '@/core/cad-modeling/store';
 import { useEngineeringInputs } from '@/core/engineering-workspace/inputs';
 import { openCompletedSourceRegionOcr } from '@/core/ocr/sourceRegionOcrRequest';
+import { OCR_AREA_CLEANUP_CHOICES } from '@/core/ocr/ocrAreaProcessing';
+import { isOcrRegionImageCleanup } from '@/core/ocr/ocrRegionModel';
 import { SAMPLE_DRAWING_REGION, SAMPLE_SCAN_REGION } from '@/core/engineering-workspace/sourceRegionSampleDefinition';
 
 const labels: Record<string, string> = { unknown: 'Not specified', nts: 'Not to scale (NTS)', scaled: 'Scaled (not calibrated)',
@@ -31,6 +33,12 @@ export type SourceRegionMode = 'canvas' | 'mto' | 'ocr';
 const modes: readonly { id: SourceRegionMode; label: string }[] = [
   {id:'canvas',label:'Canvas'}, {id:'mto',label:'MTO'}, {id:'ocr',label:'OCR'},
 ];
+const sourceOcrHelp = {
+  'clean-text':'For readable prose or labels. Uses selectable PDF text where available.',
+  'low-contrast':'For faded or unevenly lit text. Enhances the crop before OCR.',
+  'ruled-table':'For tables with visible grid lines. Review the readings cell by cell.',
+  equation:'Preserves symbols for visual review and an editable LaTeX draft.',
+};
 type Draft = Omit<SourceRegion, 'rect'> & {rect: SourceRegionRect | null};
 
 function SourcePageRaster({image,pageNumber}:{image:ImageData;pageNumber:number}) {
@@ -245,9 +253,9 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   if (ocrReview && current === ocrReview.frame && visible && !stale && mode==='ocr') {
     return <GuidedRegionOcr document={current.doc} page={current.page} region={ocrReview.region} owner={current.owner}
       onBack={()=>setOcrReview(undefined)}
-      onOpenInOcrPane={initialResult=>{
+      onOpenInOcrPane={(initialResult,initialLatex,initialSettings)=>{
         openCompletedSourceRegionOcr({
-          document:current.doc,page:current.page,owner:current.owner,region:ocrReview.region,initialResult,
+          document:current.doc,page:current.page,owner:current.owner,region:ocrReview.region,initialResult,initialLatex,initialSettings,
         });
         setOcrReview(undefined);
       }} />;
@@ -403,23 +411,44 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           <button type="button" className={button} onClick={onOpenMto}>Open existing MTO tools</button>
         </>}
         {mode===id && id==='ocr' && <>
-          <p className="w-full">Recognize area reads only the rectangle you marked on this source PDF. Review the result here before copying text or opening it in the OCR pane.
-            {!selected && ' Select a saved region or draw a rectangle on the source PDF.'}</p>
-          {draft && <>
-            <label>OCR profile <select aria-label="OCR profile" className={field} value={draft.ocrProfile??'clean-text'} disabled={previewing}
-              onChange={e=>setDraft({...draft,ocrProfile:e.target.value as Draft['ocrProfile']})}>
-              {REGION_OCR_PROFILES.map(value=><option key={value} value={value}>{guidedOcrLabels[value]}</option>)}
-              <option value="curved-unavailable" disabled>Curved scan (not available yet)</option>
-            </select></label>
+          <p className="w-full">{selected
+            ? 'Read the marked source area, then review the same crop in the OCR pane.'
+            : 'Draw a rectangle or choose a saved source region.'}</p>
+          {draft && <div className="w-full space-y-2">
+            <label className="block">Read as
+              <select className={`${field} mt-1 block max-w-full`} aria-describedby={`${tabsId}-ocr-help`}
+                value={draft.ocrProfile??'clean-text'} disabled={previewing}
+                onChange={e=>setDraft({...draft,ocrProfile:e.target.value as Draft['ocrProfile']})}>
+                {REGION_OCR_PROFILES.map(value=><option key={value} value={value}>{guidedOcrLabels[value]}</option>)}
+              </select>
+            </label>
+            <p id={`${tabsId}-ocr-help`}>{sourceOcrHelp[draft.ocrProfile??'clean-text']}</p>
+            <label className="block">
+              {draft.ocrProfile==='ruled-table'?'Cell image cleanup':'Image cleanup for this area'}
+              <select className={`${field} mt-1 block max-w-full`} value={draft.imageCleanup ?? ''} disabled={previewing}
+                onChange={event => {
+                  const value = event.currentTarget.value;
+                  setDraft({...draft, imageCleanup:isOcrRegionImageCleanup(value) ? value : undefined});
+                }}>
+                <option value="">Automatic</option>
+                {Object.entries(OCR_AREA_CLEANUP_CHOICES).map(([value,label])=>(
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+            {draft.ocrProfile==='ruled-table'&&<p>The grid uses original pixels. Cleanup applies to cell readings.</p>}
             <button className={`${button} font-semibold`} type="button" disabled={!canRun} onClick={()=>{
               if(selected && current) {
                 setError('');setNotice('');
                 setOcrReview({region:selected,frame:current});
               }
             }}>Recognize area</button>
-          </>}
-          <button className={button} type="button" disabled={!data.regions?.length||previewing||stale||drawing}
-            onClick={()=>{stopDrawing();setError('');setBatchReview(true);}}>Batch OCR review</button>
+          </div>}
+          <div className="w-full space-y-1 border-t pt-2">
+            <button className={button} type="button" disabled={!data.regions?.length||previewing||stale||drawing}
+              onClick={()=>{stopDrawing();setError('');setBatchReview(true);}}>Batch OCR review</button>
+            <p>Save each source region with its own Read as choice to review several together.</p>
+          </div>
         </>}
       </div>)}
       {drawing && <div className="mb-2 flex items-center gap-2 text-xs">

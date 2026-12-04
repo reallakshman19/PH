@@ -26,6 +26,7 @@ export interface ExistingPdfTextSelection {
 
 export interface EditorState {
   activeTool: ActiveTool;
+  annotationPlacementVersion: number;
   activeMode: ActiveMode;
   sidebarTab: SidebarTab;
   inspectorTab: InspectorTab;

@@ -40,6 +40,26 @@ describe('ocrPreflight', () => {
     expect(decision.profile.id).toBe('force-ocr');
   });
 
+  it('re-reads selectable text while retaining an explicitly selected table profile', () => {
+    const decision = decideOcrForPage({
+      forceOcr: true,
+      requestedProfileId: 'table-heavy',
+      page: {
+        pageIndex: 0,
+        width: 595,
+        height: 842,
+        embeddedTextLength: 3000,
+        imageCount: 0,
+      },
+    });
+
+    expect(decision).toMatchObject({
+      action: 'force-ocr',
+      shouldQueue: true,
+      profile: { id: 'table-heavy', detectTables: true },
+    });
+  });
+
   it('queues mixed pages for image-region OCR', () => {
     const decision = decideOcrForPage({
       forceOcr: false,

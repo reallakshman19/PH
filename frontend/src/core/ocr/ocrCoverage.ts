@@ -258,6 +258,64 @@ export function createInitialOcrDocumentCoverage(
   }, { terminal: false });
 }
 
+export function prepareOcrSubsetReread(input: {
+  result: OcrDocumentResult | null;
+  documentFingerprint: string;
+  revisionId: string | null;
+  engineId: string;
+  totalPages: number;
+  pageIndexes: readonly number[];
+  pageIdsByIndex: ReadonlyArray<PageId | null | undefined>;
+}): OcrDocumentResult | null {
+  const { result, documentFingerprint, revisionId, engineId, totalPages, pageIndexes } = input;
+  const previous = result?.coverage;
+  if (
+    !result || !previous?.verified || !revisionId || previous.revisionId !== revisionId
+    || previous.terminalState === 'running'
+    || result.documentFingerprint !== documentFingerprint || previous.documentFingerprint !== documentFingerprint
+    || result.engineId !== engineId || pageIndexes.length >= totalPages
+  ) {
+    return null;
+  }
+
+  const targets = new Set(pageIndexes);
+  const priorIndexes = new Set(previous.requestedPageIndexes);
+  const outcomesByIndex = new Map(previous.outcomes.filter(({ pageIndex }) =>
+    pageIndex >= 0 && pageIndex < totalPages && priorIndexes.has(pageIndex)
+  ).map((outcome) => [outcome.pageIndex, outcome]));
+  const untouched = [...outcomesByIndex.keys()].filter((pageIndex) => !targets.has(pageIndex));
+  if (untouched.length === 0) {
+    return null;
+  }
+
+  const requestedPageIndexes = [...untouched, ...pageIndexes];
+  const initial = createInitialOcrDocumentCoverage({
+    documentFingerprint,
+    revisionId,
+    scope: requestedPageIndexes.length === totalPages ? 'all' : 'selected',
+    requestedPageIndexes,
+    requestedPageIds: requestedPageIndexes.map((index) =>
+      input.pageIdsByIndex[index] ?? outcomesByIndex.get(index)?.pageId ?? null),
+  });
+  const coverage = finalizeCoverageSnapshot({
+    ...initial,
+    outcomes: initial.outcomes.map((outcome) => {
+      const prior = outcomesByIndex.get(outcome.pageIndex);
+      if (!prior) return outcome;
+      if (!targets.has(outcome.pageIndex)) return prior;
+      return { ...outcome, attempts: prior.attempts };
+    }),
+  });
+  const untouchedIndexes = new Set(untouched);
+
+  return {
+    ...result,
+    coverage,
+    pages: result.pages.filter((page) => untouchedIndexes.has(page.pageIndex ?? page.pageNumber - 1)),
+    diagnostics: result.diagnostics.filter(({ pageIndex }) => pageIndex === undefined || !targets.has(pageIndex)),
+  };
+}
+
 export function applyOutcomesToOcrDocumentCoverage(
   coverage: OcrDocumentCoverage,
   updates: readonly OcrPageCoverageEntry[],

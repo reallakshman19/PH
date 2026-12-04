@@ -1,3 +1,4 @@
+import type { OcrRecognitionSettings } from './ocrAreaProcessing';
 
 import { assertOcrOutput, canRunOcrEngine } from './ocrOutputPolicy';
 import type {
@@ -41,6 +42,7 @@ export interface RunOcrJobInput {
   engineId?: string;
   requestedProfileId?: OcrProfileId;
   languageHints?: readonly string[];
+  recognition?: OcrRecognitionSettings;
   forceOcr?: boolean;
   selectedPageIndexes?: number[];
   pages: OcrJobRunnerPageInput[];
@@ -285,6 +287,7 @@ export async function runOcrJob(
                 page,
                 profileId: profile.id,
                 languageHints: input.languageHints,
+                recognition: input.recognition,
                 signal: input.signal,
               });
       throwIfCancelled(input.signal);
@@ -404,11 +407,12 @@ async function recognizeSinglePage(input: {
   page: OcrJobRunnerPageInput;
   profileId: OcrProfileId;
   languageHints?: readonly string[];
+  recognition?: OcrRecognitionSettings;
   signal?: AbortSignal;
 }): Promise<OcrPageResult> {
   const engineResult = await input.engine.recognize({
     documentFingerprint: input.documentFingerprint,
-    profile: getOcrProfile(input.profileId, input.languageHints),
+    profile: getOcrProfile(input.profileId, input.languageHints, input.recognition),
     pages: [input.page],
     abortSignal: input.signal,
   });

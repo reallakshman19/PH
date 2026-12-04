@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
 import { cloneOcrAffineTransform } from './ocrViewportGeometry';
 import type { OcrCorrection } from './ocrCorrections';
-import type { OcrRegion } from './ocrRegionModel';
+import { isOcrRegionImageCleanup, type OcrRegion } from './ocrRegionModel';
 import type { OcrWriterInsertionQueueState } from './ocrWriterInsertion';
 import {
   JSZipProjectArchiveReader,
@@ -157,7 +157,7 @@ export async function writeOcrProjectPayloadToZip(
   const validation = validateOcrProjectPayload(payload);
 
   if (!validation.valid) {
-    throw new Error(validation.diagnostics[0]?.message ?? 'Invalid OCR project payload.');
+    throw new Error(validation.diagnostics.find((diagnostic) => diagnostic.level === 'error')?.message ?? 'Invalid OCR project payload.');
   }
 
   zip.file(OCR_PROJECT_MANIFEST_PATH, JSON.stringify(payload.manifest, null, 2));
@@ -253,7 +253,7 @@ export async function readOcrProjectPayloadFromReader(
   const validation = validateOcrProjectPayload(payload);
 
   if (!validation.valid) {
-    throw new Error(validation.diagnostics[0]?.message ?? 'Invalid OCR project payload.');
+    throw new Error(validation.diagnostics.find((diagnostic) => diagnostic.level === 'error')?.message ?? 'Invalid OCR project payload.');
   }
 
   return payload;
@@ -292,6 +292,13 @@ export function validateOcrProjectPayload(
         level: 'error',
         code: 'MISMATCHED_DOCUMENT_FINGERPRINT',
         message: `OCR region documentFingerprint mismatch: ${region.id}`,
+      });
+    }
+    if (region.imageCleanup !== undefined && !isOcrRegionImageCleanup(region.imageCleanup)) {
+      diagnostics.push({
+        level: 'error',
+        code: 'INVALID_OCR_JSON',
+        message: `Invalid image cleanup for OCR region: ${region.id}`,
       });
     }
   }

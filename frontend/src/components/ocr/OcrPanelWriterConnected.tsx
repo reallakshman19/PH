@@ -22,6 +22,7 @@ export interface OcrPanelWriterConnectedProps {
   pages?: OcrJobRunnerPageInput[];
   pdfBytes?: Uint8Array | null;
   onSearchablePdfExported?: (bytes: Uint8Array) => void;
+  onOpenSourceRegions?: () => void;
 }
 
 interface OcrConnectedSummary {
@@ -154,7 +155,7 @@ export const OcrPanelWriterConnected: React.FC<OcrPanelWriterConnectedProps> = (
               )
             : null
         }
-        main={<OcrPanel documentFingerprint={effectiveDocumentFingerprint} selectedPageIndexes={effectiveSelectedPageIndexes} initialPageScope={initialPageScope} pageCount={effectivePageCount} currentPageIndex={effectiveCurrentPageIndex} pages={props.pages} pdfBytes={effectivePdfBytes} onSearchablePdfExported={props.onSearchablePdfExported} onInsertWriterElements={insertIntoWriter} />}
+        main={<OcrPanel documentFingerprint={effectiveDocumentFingerprint} selectedPageIndexes={effectiveSelectedPageIndexes} initialPageScope={initialPageScope} pageCount={effectivePageCount} currentPageIndex={effectiveCurrentPageIndex} pages={props.pages} pdfBytes={effectivePdfBytes} onSearchablePdfExported={props.onSearchablePdfExported} onOpenSourceRegions={props.onOpenSourceRegions} onInsertWriterElements={insertIntoWriter} />}
         sourceDefaultOpen={!headerSummary.hasPdfBytes || sourceWarnings.length > 0}
         sourceDetails={<SourceDetails summary={headerSummary} warnings={sourceWarnings.map((item) => item.message)} />}
       />

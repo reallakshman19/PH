@@ -20,6 +20,7 @@ import {
 import type {
   OcrRegion,
   OcrRegionExportMark,
+  OcrRegionImageCleanup,
   OcrRegionMode,
 } from './ocrRegionModel';
 import {
@@ -117,6 +118,7 @@ export interface OcrStoreState extends OcrStoreDerivedState {
     bbox: PdfRect;
     mode: OcrRegionMode;
     exportMark?: OcrRegionExportMark;
+    imageCleanup?: OcrRegionImageCleanup;
     reviewedLatex?: string;
     latexConfirmed?: boolean;
     latexConfirmedAt?: string;
@@ -353,6 +355,7 @@ export const useOcrStore = create<OcrStoreState>((set, get) => ({
       bbox: input.bbox,
       mode: input.mode,
       exportMark: input.exportMark,
+      imageCleanup: input.imageCleanup,
       reviewedLatex: input.reviewedLatex,
       latexConfirmed: input.latexConfirmed,
       latexConfirmedAt: input.latexConfirmedAt,

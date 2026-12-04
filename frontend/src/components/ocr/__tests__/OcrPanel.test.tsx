@@ -83,7 +83,7 @@ describe('OcrPanel primary workflow', () => {
     const settings = screen.getByTestId('ocr-run-advanced-settings') as HTMLDetailsElement;
     expect(settings.open).toBe(false);
 
-    fireEvent.click(screen.getByText('OCR settings'));
+    fireEvent.click(screen.getByText('Advanced OCR settings'));
 
     expect(settings.open).toBe(true);
     expect(screen.getByTestId('ocr-engine-select')).toBeTruthy();
@@ -93,7 +93,7 @@ describe('OcrPanel primary workflow', () => {
     fireEvent.change(screen.getByTestId('ocr-engine-select'), {
       target: { value: 'tesseract-js' },
     });
-    fireEvent.click(screen.getByLabelText('Force OCR even if embedded text exists'));
+    fireEvent.click(screen.getByLabelText('Re-read selectable PDF text with OCR'));
 
     expect(useOcrStore.getState().engineId).toBe('tesseract-js');
     expect(useOcrStore.getState().forceOcr).toBe(true);

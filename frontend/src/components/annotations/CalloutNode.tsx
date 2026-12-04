@@ -4,6 +4,8 @@ import { calloutAttachmentForBody, computeMultiCalloutPaths, computeCadCalloutGe
 import { SelectionHandles } from './shared/SelectionHandles';
 import { FreeTextPreview } from './shared/FreeTextPreview';
 import { InlineTextEditor } from './shared/InlineTextEditor';
+import { CalloutTextSpans } from './shared/CalloutTextInput';
+import { normalizeCalloutTextRuns } from '../../core/annotations/calloutTextRuns';
 
 interface CalloutExtras {
   anchorPoint?: Point2D | null;
@@ -33,6 +35,10 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
   onLeaderKneeDragStart,
   pageRotation = 0,
 }) => {
+  const protectedTypography = Boolean(annotation.data.nativeInterop?.richText || annotation.data.nativeAppearanceImported
+    || (annotation.data.nativeSourceRef && !annotation.data.nativeAppearanceRef));
+  const calloutRuns = protectedTypography ? undefined
+    : normalizeCalloutTextRuns(annotation.data.calloutTextRuns, annotation.data.text ?? '');
   const rawBorderColor = annotation.data?.borderColor;
   const borderColor =
     rawBorderColor && rawBorderColor.toLowerCase() !== '#ffffff'
@@ -269,8 +275,8 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
         {isEditing ? (
           <InlineTextEditor
             defaultValue={editingValue ?? ''}
-            typography={annotation.data.nativeInterop?.richText || annotation.data.nativeAppearanceImported
-              || (annotation.data.nativeSourceRef && !annotation.data.nativeAppearanceRef) ? 'protected' : 'standard'}
+            typography={protectedTypography ? 'protected' : 'standard'}
+            calloutRuns={protectedTypography ? undefined : calloutRuns ?? []}
             style={{
               fontSize: annotation.data?.fontSize ?? 10,
               fontFamily: annotation.data?.fontFamily ?? 'Helvetica, Arial, sans-serif',
@@ -290,7 +296,9 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
             className="select-none"
             text={annotation.data?.text ?? ''}
             styleKey={`${bodyWidth}/${bodyHeight}/${scale}/${annotation.data?.fontSize}/${annotation.data?.fontWeight}/${annotation.data?.fontStyle}`}
-          />
+          >
+            {calloutRuns && <CalloutTextSpans runs={calloutRuns} scale={scale} />}
+          </FreeTextPreview>
         )}
         {isSelected && !isEditing && !annotation.data.nativeCalloutResizeReadOnly && (
           <SelectionHandles rect={visualBox} onTransformStart={onTransformStart} />

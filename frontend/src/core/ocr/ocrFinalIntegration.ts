@@ -1,6 +1,7 @@
 import type { PageId } from '../pages/types';
 import type { OcrEnginePageInput } from './engines/ocrEngineContract';
 import type { OcrProfileId } from './ocrProfiles';
+import { planOcrPage } from './ocrAreaProcessing';
 import {
   applyOutcomesToOcrDocumentCoverage,
   classifyOcrPageCoverageOutcome,
@@ -214,6 +215,7 @@ export async function runFinalOcrIntegrationJob(
     ?? input.policy.batchChunkSize
     ?? (input.policy.preset === 'ten-page-batch' ? 10 : 5);
 
+  const processingPlan = planOcrPage(input.policy);
   const batchPlan = await createOcrPipelineBatchPlan({
     mode: input.mode,
     capabilities: input.capabilities,
@@ -221,9 +223,9 @@ export async function runFinalOcrIntegrationJob(
     explicitPages: input.explicitPages,
     pageIndexes: executionPlan.allowedPageIndexes,
     batchSize,
-    rasterScale: input.policy.rasterScale,
-    maxCanvasPixels: input.policy.maxCanvasPixels,
-    preprocessing: input.policy.preprocessing,
+    rasterScale: processingPlan.raster.scale,
+    maxCanvasPixels: processingPlan.raster.maxCanvasPixels,
+    preprocessing: processingPlan.raster.preprocessing,
   });
 
   if (batchPlan.batchTasks.length === 0) {
@@ -246,14 +248,15 @@ export async function runFinalOcrIntegrationJob(
     resolvePageIdForIndex(input.pageIdsByIndex, idx),
   );
 
-  let coverage: OcrDocumentCoverage =
-    input.existingResult?.coverage &&
-    input.existingResult.coverage.documentFingerprint === input.documentFingerprint
-      ? {
-          ...input.existingResult.coverage,
-          revisionId: input.revisionId ?? input.existingResult.coverage.revisionId,
-          terminalState: 'running',
-        }
+  const prior = input.existingResult;
+  const existingResult = prior?.coverage?.verified
+    && prior.documentFingerprint === input.documentFingerprint
+    && prior.coverage.documentFingerprint === input.documentFingerprint
+    && (prior.coverage.revisionId ?? null) === (input.revisionId ?? null)
+    && prior.engineId === input.engineId
+    ? prior : null;
+  let coverage: OcrDocumentCoverage = existingResult?.coverage
+      ? { ...existingResult.coverage, terminalState: 'running' }
       : createInitialOcrDocumentCoverage({
           documentFingerprint: input.documentFingerprint,
           revisionId: input.revisionId ?? null,
@@ -262,11 +265,15 @@ export async function runFinalOcrIntegrationJob(
           requestedPageIds,
         });
 
-  let cumulativePages: OcrPageResult[] = input.existingResult?.pages
-    ? [...input.existingResult.pages]
-    : [];
+  let cumulativePages = [...(existingResult?.pages ?? [])];
   const cumulativeDiagnostics: OcrDiagnostic[] = [
-    ...(input.existingResult?.diagnostics ?? []),
+    ...(existingResult?.diagnostics ?? []),
+    ...executionPlan.allowedPageIndexes.map((pageIndex) => ({
+      level: 'info',
+      code: 'OCR_FINAL_EXECUTION_PLAN_READY',
+      pageIndex,
+      message: 'Requested OCR profile for page ' + (pageIndex + 1) + ': ' + input.requestedProfileId + '.',
+    } satisfies OcrDiagnostic)),
     ...mapFinalDiagnosticsToOcrDiagnostics(diagnostics),
     ...batchPlan.resolvedMode.diagnostics.map((diagnostic) => ({
       level: diagnostic.level,
@@ -407,9 +414,9 @@ export async function runFinalOcrIntegrationJob(
             explicitPages: input.explicitPages,
             pageIndexes: task.pageIndexes,
             batchSize,
-            rasterScale: input.policy.rasterScale,
-            maxCanvasPixels: input.policy.maxCanvasPixels,
-            preprocessing: input.policy.preprocessing,
+            rasterScale: processingPlan.raster.scale,
+            maxCanvasPixels: processingPlan.raster.maxCanvasPixels,
+            preprocessing: processingPlan.raster.preprocessing,
             forceOcr: Boolean(input.forceOcr || input.requestedProfileId === 'force-ocr'),
             rasterWorkerClient: input.rasterWorkerClient,
             disposeWorkerClientAfterRun: ownsRasterClient,
@@ -461,14 +468,14 @@ export async function runFinalOcrIntegrationJob(
             documentFingerprint: input.documentFingerprint,
             engineId: input.engineId,
             requestedProfileId: input.requestedProfileId,
-            languageHints: input.policy.languageHints,
+            recognition: processingPlan.recognition,
             forceOcr: input.forceOcr,
             mode: batchPlan.resolvedMode.effectiveMode,
             explicitPages: pageInputs,
             pageIndexes: task.pageIndexes,
-            rasterScale: input.policy.rasterScale,
-            maxCanvasPixels: input.policy.maxCanvasPixels,
-            preprocessing: input.policy.preprocessing,
+            rasterScale: processingPlan.raster.scale,
+            maxCanvasPixels: processingPlan.raster.maxCanvasPixels,
+            preprocessing: processingPlan.raster.preprocessing,
             workerClient: input.workerClient,
             disposeWorkerClientAfterRun: ownsWorkerClient,
             workerTimeoutMs,
@@ -512,6 +519,7 @@ export async function runFinalOcrIntegrationJob(
                 partialResult: {
                   ...snapshot.partialResult,
                   pages: liveMergedPages,
+                  diagnostics: [...cumulativeDiagnostics, ...snapshot.partialResult.diagnostics],
                   coverage,
                 },
               });

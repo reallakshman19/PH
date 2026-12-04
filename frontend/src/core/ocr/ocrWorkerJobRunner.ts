@@ -1,3 +1,4 @@
+import type { OcrRecognitionSettings } from './ocrAreaProcessing';
 import { assertOcrOutput, canRunOcrEngine, OCR_ENGINE_UNAVAILABLE } from './ocrOutputPolicy';
 import type { OcrEnginePageInput } from './engines/ocrEngineContract';
 import type { OcrProfileId } from './ocrProfiles';
@@ -28,6 +29,7 @@ export interface RunWorkerOcrJobInput {
   engineId: string;
   requestedProfileId: OcrProfileId;
   languageHints?: readonly string[];
+  recognition?: OcrRecognitionSettings;
   pages: OcrEnginePageInput[];
   forceOcr?: boolean;
   signal?: AbortSignal;
@@ -89,6 +91,7 @@ export async function runWorkerOcrJob(
         engineId: input.engineId,
         profileId: input.requestedProfileId,
         ...(input.languageHints ? { languageHints: [...input.languageHints] } : {}),
+        ...(input.recognition ? { recognition: input.recognition } : {}),
         pages: input.pages,
         forceOcr: input.forceOcr,
       },

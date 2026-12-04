@@ -1,3 +1,5 @@
+import type { OcrRecognitionSettings } from './ocrAreaProcessing';
+
 export type OcrProfileId =
   | 'clean-scan'
   | 'low-quality-scan'
@@ -120,9 +122,21 @@ export const OCR_PROFILES: Record<OcrProfileId, OcrProfile> = {
   },
 };
 
-export function getOcrProfile(profileId: OcrProfileId, languageHints?: readonly string[]): OcrProfile {
+export function getOcrProfile(
+  profileId: OcrProfileId,
+  languageHints?: readonly string[],
+  settings?: OcrRecognitionSettings,
+): OcrProfile {
   const profile = OCR_PROFILES[profileId];
-  return languageHints?.length ? { ...profile, languageHints: [...languageHints] } : profile;
+  const languages = settings?.languageHints ?? languageHints;
+  if (!settings && !languages?.length) return profile;
+  return {
+    ...profile,
+    languageHints: languages?.length ? [...languages] : profile.languageHints,
+    multiPass: settings?.multiPass ?? profile.multiPass,
+    domainLexicon: settings?.domainLexicon ?? profile.domainLexicon,
+    preserveInterwordSpaces: settings?.preserveInterwordSpaces ?? profile.preserveInterwordSpaces,
+  };
 }
 
 export function listOcrProfiles(): OcrProfile[] {

@@ -1,6 +1,9 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useOcrStore } from '@/core/ocr/ocrStore';
+import { applyOutcomesToOcrDocumentCoverage, createInitialOcrDocumentCoverage } from '@/core/ocr/ocrCoverage';
+import type { OcrDocumentResult } from '@/core/ocr/types';
+import { applyOcrProcessingProfile, getOcrProcessingPolicy } from '@/core/ocr/ocrProcessingPreferences';
 import { useSessionStore } from '@/core/session/store';
 import { runFinalOcrIntegrationJob } from '@/core/ocr/ocrFinalIntegration';
 import { useOcrRunWorkflow } from './useOcrRunWorkflow';
@@ -50,6 +53,45 @@ function mountOwner() {
   }));
 }
 
+function earlierPageResults(revisionId = 'revision-A'): OcrDocumentResult {
+  const requestedPageIndexes = [0, 1, 3];
+  return {
+    ...completedJob('doc-A').result,
+    pages: [0, 1].map((pageIndex) => ({
+      pageIndex,
+      pageNumber: pageIndex + 1,
+      status: 'complete',
+      width: 595,
+      height: 842,
+      lines: [],
+      blocks: [],
+      diagnostics: [],
+    })),
+    coverage: applyOutcomesToOcrDocumentCoverage(createInitialOcrDocumentCoverage({
+      documentFingerprint: 'doc-A',
+      revisionId,
+      scope: 'selected',
+      requestedPageIndexes,
+    }), requestedPageIndexes.map((pageIndex) => ({
+      pageIndex,
+      pageNumber: pageIndex + 1,
+      status: pageIndex === 3 ? 'failed' : 'completed',
+      sourceKind: pageIndex === 3 ? 'none' : 'ocr',
+      usableOutput: pageIndex !== 3,
+    })), { terminal: true }),
+  };
+}
+
+function mountSubsetRun() {
+  return renderHook(() => useOcrRunWorkflow({
+    documentFingerprint: 'doc-A',
+    pageCount: 4,
+    pageScope: 'selected',
+    selectedPageIndexes: [1, 2],
+    pages: [1, 2].map((pageIndex) => ({ ...pageInputs[0], pageIndex })),
+  }));
+}
+
 describe('WP-05 OCR async run owner and cancellation', () => {
   beforeEach(() => {
     vi.mocked(runFinalOcrIntegrationJob).mockReset();
@@ -58,6 +100,47 @@ describe('WP-05 OCR async run owner and cancellation', () => {
     useSessionStore.setState({
       documentKey: 'doc-A',
       activeRevisionId: 'revision-A',
+    });
+  });
+
+  it('shares the page policy across panels and clears it when the same PDF is reopened', () => {
+    const hook = mountOwner();
+    act(() => hook.result.current.setExecutionPolicy(previous => ({
+      ...previous, rasterScale: 3.5, domainLexicon: 'engineering',
+    })));
+    expect(getOcrProcessingPolicy()).toMatchObject({ rasterScale: 3.5, domainLexicon: 'engineering' });
+    hook.unmount();
+
+    const reopenedPanel = mountOwner();
+    expect(reopenedPanel.result.current.executionPolicy.rasterScale).toBe(3.5);
+    act(() => {
+      useSessionStore.getState().clearDocument();
+      useSessionStore.setState({ documentKey: 'doc-A', activeRevisionId: 'revision-A' });
+    });
+    expect(reopenedPanel.result.current.executionPolicy.rasterScale).not.toBe(3.5);
+    expect(reopenedPanel.result.current.executionPolicy.rasterScale).toBe(getOcrProcessingPolicy().rasterScale);
+    reopenedPanel.unmount();
+  });
+
+  it('passes profile defaults and explicit overrides into the next page OCR request', async () => {
+    vi.mocked(runFinalOcrIntegrationJob).mockResolvedValue(completedJob('doc-A'));
+    const hook = mountOwner();
+    act(() => {
+      hook.result.current.setExecutionPolicy(policy => ({ ...policy, languageHints: ['eng', 'deu'] }));
+      applyOcrProcessingProfile('low-quality-scan');
+    });
+    expect(hook.result.current.executionPolicy).toMatchObject({
+      preset: 'accurate', preprocessing: { mode: 'unsharp-sauvola' },
+      domainLexicon: 'general', languageHints: ['eng', 'deu'],
+    });
+
+    act(() => {
+      hook.result.current.setExecutionPolicy(policy => ({ ...policy, preprocessing: { mode: 'contrast' } }));
+    });
+    await act(async () => { await hook.result.current.runSelectedOcr(); });
+    expect(vi.mocked(runFinalOcrIntegrationJob).mock.calls[0]?.[0]).toMatchObject({
+      requestedProfileId: 'low-quality-scan',
+      policy: { preset: 'accurate', preprocessing: { mode: 'contrast' }, domainLexicon: 'general' },
     });
   });
 
@@ -135,6 +218,59 @@ describe('WP-05 OCR async run owner and cancellation', () => {
     expect(call?.signal?.aborted).toBe(true);
     await act(async () => { deferred.resolve(completedJob('doc-A')); await deferred.promise; });
     expect(useOcrStore.getState().result).toBeNull();
+  });
+
+  it('retains untouched pages during a subset reread and retries only the latest frozen scope', async () => {
+    const previous = earlierPageResults();
+    useOcrStore.getState().setOcrResult(previous);
+    const deferred = pendingJob();
+    vi.mocked(runFinalOcrIntegrationJob).mockReturnValueOnce(deferred.promise);
+    const hook = mountSubsetRun();
+
+    act(() => { void hook.result.current.runSelectedOcr(); });
+    const call = vi.mocked(runFinalOcrIntegrationJob).mock.calls[0]?.[0];
+    expect(call?.requestedPageIndexes).toEqual([1, 2]);
+    expect(call?.existingResult?.coverage?.requestedPageIndexes).toEqual([0, 1, 2, 3]);
+    expect(useOcrStore.getState().result?.pages).toEqual([previous.pages[0]]);
+    expect(useOcrStore.getState().result?.coverage?.outcomes.map(({ status }) => status))
+      .toEqual(['completed', 'pending', 'pending', 'failed']);
+
+    act(() => hook.result.current.cancelActiveOcr());
+    await act(async () => { deferred.resolve(completedJob('doc-A')); await deferred.promise; });
+    expect(useOcrStore.getState().result?.pages).toEqual([previous.pages[0]]);
+    expect(useOcrStore.getState().result?.coverage?.outcomes.map(({ status }) => status))
+      .toEqual(['completed', 'cancelled', 'cancelled', 'failed']);
+
+    vi.mocked(runFinalOcrIntegrationJob).mockResolvedValueOnce(completedJob('doc-A'));
+    await act(async () => hook.result.current.retryIncompletePages());
+    expect(vi.mocked(runFinalOcrIntegrationJob).mock.calls[1]?.[0].requestedPageIndexes).toEqual([1, 2]);
+  });
+
+  it.each(['stale revision', 'different engine', 'no coverage'])('does not merge results with %s', async (caseName) => {
+    const previous = earlierPageResults(caseName === 'stale revision' ? 'revision-B' : 'revision-A');
+    useOcrStore.getState().setOcrResult({
+      ...previous,
+      ...(caseName === 'no coverage' ? { coverage: undefined } : {}),
+      ...(caseName === 'different engine' ? { engineId: 'tesseract-js' } : {}),
+    });
+    const hook = mountSubsetRun();
+    vi.mocked(runFinalOcrIntegrationJob).mockResolvedValueOnce(completedJob('doc-A'));
+
+    await act(async () => hook.result.current.runSelectedOcr());
+    expect(vi.mocked(runFinalOcrIntegrationJob).mock.calls[0]?.[0].existingResult).toBeNull();
+  });
+
+  it('settles the new targets as failed if a subset reread rejects before publishing results', async () => {
+    const previous = earlierPageResults();
+    useOcrStore.getState().setOcrResult(previous);
+    vi.mocked(runFinalOcrIntegrationJob).mockRejectedValueOnce(new Error('Could not prepare the OCR run.'));
+    const hook = mountSubsetRun();
+
+    await act(async () => hook.result.current.runSelectedOcr());
+    expect(hook.result.current.errorMessage).toBe('Could not prepare the OCR run.');
+    expect(useOcrStore.getState().result?.pages).toEqual([previous.pages[0]]);
+    expect(useOcrStore.getState().result?.coverage?.outcomes.map(({ status }) => status))
+      .toEqual(['completed', 'failed', 'failed', 'failed']);
   });
 
   it('retains settled incremental pages on user cancel and retries only incomplete pages with frozen settings', async () => {

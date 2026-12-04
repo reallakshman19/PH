@@ -31,6 +31,7 @@ export interface RunOcrRegionInput {
   page: OcrEnginePageInput;
   engineId?: string;
   profileId?: OcrProfileId;
+  recognition?: Partial<Pick<OcrProfile, 'multiPass' | 'domainLexicon' | 'preserveInterwordSpaces' | 'languageHints'>>;
   registry?: OcrEngineRegistry;
   signal?: AbortSignal;
 }
@@ -95,9 +96,10 @@ export async function runOcrRegion(
     );
   }
 
-  const profile = getOcrProfile(
-    input.profileId ?? inferOcrRegionProfileId(input.region),
-  );
+  const profile: OcrProfile = {
+    ...getOcrProfile(input.profileId ?? inferOcrRegionProfileId(input.region)),
+    ...input.recognition,
+  };
 
   const pageInput: OcrEnginePageInput = {
     ...input.page,

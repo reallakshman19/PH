@@ -8,12 +8,18 @@ import {
 import { Button } from '@/components/ui/Button';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import type { OcrDiagnostic } from '@/core/ocr/types';
+import { OCR_AREA_CLEANUP_CHOICES, OCR_AREA_CLEANUP_LABELS, planOcrArea, type OcrAreaRasterSettings } from '@/core/ocr/ocrAreaProcessing';
+import type { OcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
+import { scopedOcrWords } from '@/core/ocr/guidedRegionGeometry';
 import type { OcrEnginePageInput } from '@/core/ocr/engines/ocrEngineContract';
+import { defaultOcrEngineRegistry } from '@/core/ocr/engines/ocrEngineRegistry';
 import type { OcrRegion, OcrRegionExportMark, OcrRegionResult } from '@/core/ocr/ocrRegionModel';
 import {
   confirmOcrRegionLatex,
   findOcrEquationDraftForRegion,
   isOcrRegionResolvedEquation,
+  isOcrRegionImageCleanup,
+  updateOcrRegionImageCleanup,
   updateOcrRegionExportMark,
   updateOcrRegionLatexDraft,
 } from '@/core/ocr/ocrRegionModel';
@@ -31,6 +37,8 @@ import { useSessionStore } from '@/core/session/store';
 
 export interface OcrRegionActionPanelProps {
   region: OcrRegion | null;
+  processingPolicy?: OcrExecutionPolicy;
+  canPrepareImage?: boolean;
 
   /**
    * Synchronous fallback input. Used when no async resolver is supplied.
@@ -40,9 +48,11 @@ export interface OcrRegionActionPanelProps {
   /**
    * Async page-input resolver. Used for real PDF region rasterization.
    */
-  resolvePageInput?: (region: OcrRegion, signal?: AbortSignal) => Promise<{
+  resolvePageInput?: (region: OcrRegion, signal?: AbortSignal, rasterSettings?: OcrAreaRasterSettings) => Promise<{
     pageInput: OcrEnginePageInput;
     diagnostics?: OcrDiagnostic[];
+    rasterized?: boolean;
+    originalCrop?: Uint8Array;
   }>;
 
   onRegionResult?: (result: OcrRegionResult) => void;
@@ -52,6 +62,8 @@ export interface OcrRegionActionPanelProps {
 
 export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
   region,
+  processingPolicy,
+  canPrepareImage = false,
   pageInput,
   resolvePageInput,
   onRegionResult,
@@ -60,11 +72,12 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
 }) => {
   const store = useOcrStore(useShallow((state) => ({
     engineId: state.engineId,
+    correctedResult: state.correctedResult,
     profileId: state.profileId,
     documentFingerprint: state.documentFingerprint,
     upsertOcrRegion: state.upsertOcrRegion,
   })));
-  const sessionDocumentKey = useSessionStore((state) => state.documentKey);
+  const [sessionDocumentKey, sessionRevisionId] = useSessionStore(useShallow(state => [state.documentKey, state.activeRevisionId]));
   const runGeneration = React.useRef(0);
   const activeController = React.useRef<AbortController | null>(null);
   const latestRegionRef = React.useRef(region);
@@ -77,6 +90,11 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
   const [failure, setFailure] = React.useState<string | null>(null);
   const [message, setMessage] = React.useState<string | null>(null);
   const [inputDiagnostics, setInputDiagnostics] = React.useState<OcrDiagnostic[]>([]);
+  const [imageReceipt, setImageReceipt] = React.useState<string>();
+  const [originalCropUrl, setOriginalCropUrl] = React.useState<string>();
+  React.useEffect(() => () => {
+    if (originalCropUrl) URL.revokeObjectURL(originalCropUrl);
+  }, [originalCropUrl]);
   const [outputMode, setOutputMode] = React.useState<OcrRegionToWriterOptions['outputMode']>('richTextBox');
   const [latexDraft, setLatexDraft] = React.useState<string>('');
   const [equationSvgHtml, setEquationSvgHtml] = React.useState<string>('');
@@ -90,12 +108,14 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
   }, [onUpdateRegion, store]);
 
   React.useEffect(() => {
-    // Invalidate pending raster/recognition only when selected region ID or document changes.
+    // Retire results and raster work whenever their selection or processing inputs change.
     runGeneration.current += 1;
     activeController.current?.abort('OCR region/document changed');
     activeController.current = null;
     setIsRunning(false);
     setFailure(null);
+    setImageReceipt(undefined);
+    setOriginalCropUrl(undefined);
     const active = latestRegionRef.current;
     if (!active) {
       setOutputMode('richTextBox');
@@ -117,7 +137,8 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       activeController.current?.abort('OCR region action panel unmounted');
       activeController.current = null;
     };
-  }, [region?.id, store.documentFingerprint, sessionDocumentKey]);
+  }, [region?.id, region?.exportMark, region?.imageCleanup, store.documentFingerprint,
+    store.engineId, store.profileId, processingPolicy, sessionDocumentKey, sessionRevisionId]);
 
   const activeRegionId = region?.id;
   const activeRegionExportMark = region?.exportMark;
@@ -161,6 +182,19 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
   const requiresGeometryReview = region.geometryProvenance !== 'pdf-user-space-v2';
   const canRun = Boolean((pageInput || resolvePageInput) && !isRunning && !requiresGeometryReview);
   const canConvert = Boolean(regionResult?.text || regionResult?.blocks.some((block) => block.type === 'table'));
+  const isEquation = region.exportMark === 'equation';
+  const recognizerId = regionResult?.recognitionEngineId ?? store.engineId;
+  const recognizerLabel = defaultOcrEngineRegistry.getEngine(recognizerId)?.label ?? recognizerId;
+  const plan = processingPolicy ? planOcrArea(region, processingPolicy, store.profileId) : undefined;
+  const pageResult = isEquation && store.correctedResult?.documentFingerprint === region.documentFingerprint
+    && store.correctedResult.coverage?.revisionId === sessionRevisionId
+    ? store.correctedResult.pages.find(page => region.pageId && page.pageId
+      ? page.pageId === region.pageId
+      : page.pageIndex === region.pageIndex)
+    : undefined;
+  const pageFragments = pageResult?.geometryProvenance === 'pdf-user-space-v2'
+    ? scopedOcrWords(pageResult, region.bbox).words?.map(word => word.text).join(' ').trim()
+    : undefined;
 
   const runSelectedRegion = async () => {
     if (activeController.current || requiresGeometryReview) return;
@@ -185,6 +219,9 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
         && currentRegion.pageIndex === region.pageIndex
         && currentRegion.pageId === region.pageId
         && currentRegion.geometryProvenance === region.geometryProvenance
+        && currentRegion.imageCleanup === region.imageCleanup
+        && currentRegion.exportMark === region.exportMark
+        && currentRegion.mode === region.mode
         && currentRegion.bbox.x === region.bbox.x
         && currentRegion.bbox.y === region.bbox.y
         && currentRegion.bbox.width === region.bbox.width
@@ -195,12 +232,13 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
     setMessage(null);
     setInputDiagnostics([]);
     setRegionResult(null);
+    setImageReceipt(undefined);
 
     try {
       const resolved = resolvePageInput
-        ? await resolvePageInput(region, controller.signal)
+        ? await resolvePageInput(region, controller.signal, plan?.raster)
         : pageInput
-          ? { pageInput, diagnostics: [] }
+          ? { pageInput, diagnostics: [], rasterized: false, originalCrop: undefined }
           : null;
 
       if (!isCurrentOwner()) return;
@@ -210,12 +248,21 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       }
 
       setInputDiagnostics(resolved.diagnostics ?? []);
+      if (resolved.originalCrop?.length) {
+        setOriginalCropUrl(URL.createObjectURL(new Blob([resolved.originalCrop.slice().buffer], { type: 'image/png' })));
+      }
+      if (plan && resolved.rasterized && resolved.pageInput.imageBytes.length) {
+        const cleanup = OCR_AREA_CLEANUP_LABELS[plan.raster.preprocessing.mode ?? 'none'];
+        const { rasterWidth, rasterHeight } = resolved.pageInput;
+        setImageReceipt(rasterWidth && rasterHeight ? `${cleanup} · ${rasterWidth} × ${rasterHeight} px` : cleanup);
+      }
       const result = await runOcrRegion({
         documentFingerprint: region.documentFingerprint,
         region,
         page: resolved.pageInput,
         engineId: store.engineId,
-        profileId: store.profileId,
+        profileId: plan?.profileId ?? store.profileId,
+        recognition: plan?.recognition,
         signal: controller.signal,
       });
 
@@ -225,13 +272,19 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       setRegionResult(result.regionResult);
       onRegionResult?.(result.regionResult);
 
-      setMessage(
-        result.pageResult.status === 'partial'
-          ? 'Region OCR returned partial results. Review them before use.'
-          : result.regionResult.text || result.regionResult.blocks.some((block) => block.type === 'table')
-            ? 'Region OCR completed.'
-            : 'Region OCR completed, but no text/table block was found inside this region.',
-      );
+      if (isEquation) {
+        setMessage(result.regionResult.text
+          ? 'Text fragments detected. Check the fractions, subscripts, and exponents against the scan.'
+          : 'No characters were detected in this crop. Enter LaTeX from the source image.');
+      } else {
+        setMessage(
+          result.pageResult.status === 'partial'
+            ? 'Region OCR returned partial results. Review them before use.'
+            : result.regionResult.text || result.regionResult.blocks.some((block) => block.type === 'table')
+              ? 'Region OCR completed.'
+              : 'Region OCR completed, but no text/table block was found inside this region.',
+        );
+      }
     } catch (error) {
       if (isCurrentOwner()) {
         setFailure(error instanceof Error ? error.message : 'Recognition did not finish.');
@@ -272,17 +325,17 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
         <FileText className="h-4 w-4 text-blue-600" />
         <div>
           <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-            Region OCR Action
+            Read selected area
           </h4>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Run OCR on selected region and convert to Writer content.
+            Review the recognized text before sending it to Writer.
           </p>
         </div>
       </div>
 
       <div className="mb-2 rounded bg-slate-50 px-2 py-2 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-300">
         <div>
-          Mode: <span className="font-medium">{region.mode}</span>
+          Content: <span className="font-medium capitalize">{isEquation ? 'Equation' : region.mode}</span>
         </div>
         <div>
           Page {region.pageIndex + 1} · selected directly on the document
@@ -315,10 +368,11 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       ) : null}
 
       <label className="mb-2 block text-xs text-slate-600 dark:text-slate-300">
-        Export mark
+        Save a crop or equation
         <select
           className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
           value={region.exportMark ?? ''}
+          disabled={isRunning}
           data-testid="ocr-region-export-mark"
           onChange={(event) => {
             const rawValue = event.currentTarget.value;
@@ -332,14 +386,45 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
             }
           }}
         >
-          <option value="">OCR only (no crop mark)</option>
-          <option value="equation">Equation</option>
-          <option value="figure">Figure</option>
-          <option value="complex-table">Complex table</option>
+          <option value="">Recognized text only</option>
+          <option value="equation">Equation (review LaTeX)</option>
+          <option value="figure">Figure crop</option>
+          <option value="complex-table">Complex table crop</option>
         </select>
       </label>
 
-      {region.exportMark === 'equation' ? (
+      {plan && canPrepareImage && (
+        <div className="mb-2 rounded border border-slate-200 p-2 text-xs dark:border-slate-800">
+          <label className="block font-medium">
+            Image cleanup for this area
+            <select
+              className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
+              value={region.imageCleanup ?? ''}
+              disabled={isRunning || requiresGeometryReview}
+              onChange={event => {
+                const value = event.currentTarget.value;
+                persistRegion(updateOcrRegionImageCleanup(region, isOcrRegionImageCleanup(value) ? value : undefined));
+              }}
+            >
+              <option value="">Automatic</option>
+              {Object.entries(OCR_AREA_CLEANUP_CHOICES).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+          </label>
+          <p className="mt-1 text-slate-600 dark:text-slate-400">
+            {OCR_AREA_CLEANUP_LABELS[plan.raster.preprocessing.mode ?? 'none']} · {Number(plan.raster.scale.toFixed(2))}× requested
+            <span className="block">Text recognizer: {recognizerLabel}</span>
+            {plan.recognition.domainLexicon === 'engineering' && <span className="block">Text corrections: Engineering and units</span>}
+            {plan.recognition.domainLexicon === 'none' && <span className="block">Text corrections: Raw OCR tokens</span>}
+          </p>
+          {imageReceipt && <p className="mt-1 text-slate-600 dark:text-slate-400" data-testid="ocr-area-input-receipt">
+            Rendered: {imageReceipt}
+          </p>}
+        </div>
+      )}
+
+      {isEquation ? (
         <div
           className="mb-2 space-y-2 rounded border border-indigo-200 bg-indigo-50/40 p-2 dark:border-indigo-900 dark:bg-indigo-950/20"
           data-testid="ocr-region-equation-review"
@@ -363,6 +448,21 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
             </span>
           </div>
 
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">
+            Automatic image-to-LaTeX is unavailable. Text OCR can suggest characters for a draft.
+          </p>
+          {pageFragments && (
+            <div className="space-y-1 rounded bg-white p-2 text-[11px] dark:bg-slate-900">
+              <div className="font-medium">Text fragments from page OCR</div>
+              <p className="break-words">{pageFragments}</p>
+            </div>
+          )}
+          {originalCropUrl && (
+            <figure className="space-y-1">
+              <figcaption className="text-[11px] font-medium">Original equation crop</figcaption>
+              <img className="max-h-52 w-full object-contain" src={originalCropUrl} alt="Selected equation before OCR cleanup" />
+            </figure>
+          )}
           <EquationEditor
             initialValue={region.reviewedLatex ?? ''}
             value={latexDraft}
@@ -418,7 +518,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
                 }}
                 data-testid="ocr-region-use-ocr-latex"
               >
-                Use OCR text
+                Use area text as draft
               </Button>
             ) : null}
           </div>
@@ -426,7 +526,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
       ) : null}
 
       <label className="block text-xs text-slate-600 dark:text-slate-300">
-        Writer output
+        {isEquation ? 'Writer output for text fragments' : 'Writer output'}
         <select
           className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
           value={outputMode}
@@ -448,14 +548,14 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
           data-testid="ocr-region-result-preview"
         >
           <div className="mb-1 font-medium text-slate-800 dark:text-slate-100">
-            Result preview
+            {isEquation ? 'Area text fragments' : 'Result preview'}
           </div>
           <pre className="max-h-28 overflow-auto whitespace-pre-wrap text-[11px] text-slate-600 dark:text-slate-300">
             {regionResult.text || '(No text found)'}
           </pre>
-          <div className="mt-1 text-[11px] text-slate-500">
+          {!isEquation && <div className="mt-1 text-[11px] text-slate-500">
             Blocks: {regionResult.blocks.length} · Confidence: {Math.round(regionResult.confidence * 100)}%
-          </div>
+          </div>}
         </div>
       ) : null}
 
@@ -488,7 +588,7 @@ export const OcrRegionActionPanel: React.FC<OcrRegionActionPanelProps> = ({
           data-testid="ocr-region-run"
         >
           <Play className="mr-1 h-3.5 w-3.5" />
-          {isRunning ? 'Running' : 'Run region OCR'}
+          {isRunning ? 'Running' : isEquation ? 'Read visible characters' : 'Run region OCR'}
         </Button>
         {isRunning ? (
           <Button

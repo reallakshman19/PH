@@ -1,3 +1,4 @@
+import type { OcrRecognitionSettings } from './ocrAreaProcessing';
 import type { OcrEnginePageInput } from './engines/ocrEngineContract';
 import type { OcrProfileId } from './ocrProfiles';
 import type { OcrDocumentResult } from './types';
@@ -91,6 +92,7 @@ export interface RunOcrPipelineInput {
   engineId: string;
   requestedProfileId: OcrProfileId;
   languageHints?: readonly string[];
+  recognition?: OcrRecognitionSettings;
   forceOcr?: boolean;
 
   mode: OcrPipelineMode;
@@ -257,6 +259,7 @@ export async function runOcrPipelineRecognition(
       engineId: input.engineId,
       requestedProfileId: input.requestedProfileId,
       languageHints: input.languageHints,
+      recognition: input.recognition,
       forceOcr: input.forceOcr,
       pages: input.pageInputs,
       signal: input.signal,
@@ -277,6 +280,7 @@ export async function runOcrPipelineRecognition(
     engineId: input.engineId,
     requestedProfileId: input.requestedProfileId,
     languageHints: input.languageHints,
+    recognition: input.recognition,
     forceOcr: input.forceOcr,
     selectedPageIndexes: input.pageIndexes,
     pages: input.pageInputs,

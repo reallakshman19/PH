@@ -28,7 +28,7 @@ async function start(page:Page,source:Buffer,profile:string,box:[number,number,n
   await page.mouse.move(b.x+box[2]*b.width,b.y+box[3]*b.height,{steps:5});await page.mouse.up();
   await regions.getByLabel('Name',{exact:true}).fill('Review crop');
   await regions.getByRole('tab',{name:'OCR',exact:true}).click();
-  await regions.getByLabel('OCR profile').selectOption(profile);
+  await regions.getByLabel('Read as').selectOption(profile);
   await regions.getByRole('button',{name:'Save region',exact:true}).click();
   await beforeRecognize?.();
   await regions.getByRole('button',{name:'Recognize area',exact:true}).click();
@@ -45,7 +45,7 @@ test('clean region preserves native text only within the marked crop and does no
   await expect(review.getByRole('heading',{name:'Native PDF text'})).toBeVisible({timeout:15000});
   await expect(review.getByTestId('guided-region-ocr-text')).toHaveText('Preserve 14.5 mm');
   await expect(review.getByTestId('guided-region-ocr-text')).not.toContainText('OUTSIDE');
-  await expect(review).toContainText('Page 1 · This is a temporary result');
+  await expect(review).toContainText('Source page 1 · Temporary preview of the marked area.');
   await page.context().grantPermissions(['clipboard-read','clipboard-write']);
   await review.getByRole('button',{name:'Copy preview text'}).click();
   await expect(review.getByRole('status')).toContainText('Preview text copied');
@@ -126,4 +126,75 @@ test('ruled-table crop keeps native cell text on a rotated CropBox',async({page}
   await expect(cell).toContainText('PDF: -9.77');
   await cell.click();
   await expect(review.locator('svg rect')).toHaveCount(1);
+});
+
+
+test('a mixed source page runs paragraph, equation, and ruled-table plans independently',async({page})=>{
+  test.setTimeout(150000);
+  const image=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=450;canvas.height=273;
+    const ctx=canvas.getContext('2d')!;
+    ctx.fillStyle='white';ctx.fillRect(0,0,450,273);ctx.fillStyle='black';ctx.font='52px serif';
+    ctx.fillText('F = G',36,128);ctx.fillText('m1 m2',192,91);ctx.fillRect(186,110,190,3);ctx.fillText('r²',256,169);
+    return canvas.toDataURL('image/png');
+  });
+  const doc=await PDFDocument.create(),sheet=doc.addPage([480,380]);
+  sheet.drawText('Paragraph witness 22.5 mm',{x:36,y:345,size:14});
+  sheet.drawImage(await doc.embedPng(image),{x:260,y:240,width:150,height:91});
+  const columns=[40,124,208,292],rows=[44,84,124,164];
+  for(const x of columns)sheet.drawLine({start:{x,y:44},end:{x,y:164},thickness:2});
+  for(const y of rows)sheet.drawLine({start:{x:40,y},end:{x:292,y},thickness:2});
+  for(const [row,values] of [['Name','Reading','Unit'],['Torque','18','N m'],['Pressure','22','kPa']].entries()){
+    for(const [col,text] of values.entries())sheet.drawText(text,{x:columns[col]+9,y:140-row*40,size:13});
+  }
+  const {review}=await start(page,Buffer.from(await doc.save()),'equation',[0.51,0.132,0.91,0.39]);
+  const sourceReview=review.filter({has:page.getByRole('button',{name:'Back to Source Regions',exact:true})});
+  await expect(sourceReview.getByTestId('source-ocr-processing')).toContainText('Original pixels',{timeout:60000});
+  await expect(sourceReview.getByText(/Automatic image-to-LaTeX is unavailable/)).toBeVisible();
+  await expect(sourceReview.getByText('Paragraph witness 22.5 mm')).toHaveCount(0);
+  const formula='F=G\\frac{m_1m_2}{r^2}';
+  await sourceReview.getByRole('textbox',{name:'Source equation LaTeX'}).fill(formula);
+  await expect(sourceReview.getByLabel('Source equation preview').locator('svg')).toBeVisible();
+  const compare=sourceReview.getByRole('button',{name:'Compare area with PaddleOCR'});
+  if(await compare.count()){
+    await compare.click();
+    await expect(sourceReview.getByText(/^Original pixels · \d+ × \d+ px · Review only$/)).toBeVisible({timeout:65000});
+  }
+  await sourceReview.getByRole('button',{name:'Review this area in OCR'}).click();
+  const sidebarReview=review.filter({has:page.getByRole('button',{name:'Back to OCR tools',exact:true})});
+  await expect(sidebarReview.getByRole('textbox',{name:'Source equation LaTeX'})).toHaveValue(formula);
+  await sidebarReview.getByRole('button',{name:'Back to OCR tools'}).click();
+  const regions=page.getByRole('region',{name:'Source Regions',exact:true});
+  await expect(regions).toBeVisible();
+  async function add(name:string,profile:string,cleanupLabel:string,cleanup:string,box:[number,number,number,number]) {
+    await regions.getByRole('button',{name:'New rectangle'}).click();
+    const view=regions.getByTestId('source-region-page');
+    await view.scrollIntoViewIfNeeded();
+    const b=(await view.boundingBox())!;
+    await page.mouse.move(b.x+box[0]*b.width,b.y+box[1]*b.height);
+    await page.mouse.down();
+    await page.mouse.move(b.x+box[2]*b.width,b.y+box[3]*b.height,{steps:5});
+    await page.mouse.up();
+    await regions.getByLabel('Name',{exact:true}).fill(name);
+    await regions.getByLabel('Read as').selectOption(profile);
+    await regions.getByLabel(cleanupLabel).selectOption(cleanup);
+    await regions.getByRole('button',{name:'Save region',exact:true}).click();
+  }
+  await add('Paragraph','clean-text','Image cleanup for this area','faint',[0.05,0.035,0.80,0.126]);
+  await add('Table','ruled-table','Cell image cleanup','contrast',[0.06,0.534,0.64,0.914]);
+  await regions.getByRole('button',{name:'Batch OCR review'}).click();
+  const batch=page.getByRole('region',{name:'Batch OCR review',exact:true});
+  for(const name of ['Review crop','Paragraph','Table'])await batch.getByRole('checkbox',{name:new RegExp(name)}).check();
+  await batch.getByRole('button',{name:'Run selected regions'}).click();
+  await expect(batch.getByText('3 of 3 finished',{exact:true})).toBeVisible({timeout:85000});
+  await batch.getByRole('button',{name:'Review Paragraph'}).click();
+  await expect(batch.getByTestId('source-ocr-processing')).toContainText('Adaptive threshold');
+  await expect(batch.getByTestId('guided-region-ocr-text')).toContainText('22.5');
+  await batch.getByRole('button',{name:'Review Table'}).click();
+  await expect(batch.getByTestId('source-ocr-processing')).toContainText('Original pixels');
+  await expect(batch.getByTestId('source-ocr-processing')).toContainText('Cell cleanup: Contrast stretch');
+  await expect(batch.getByRole('table',{name:'Region table candidates'}).getByRole('button',{name:'Row 2, column 2'})).toContainText('18');
+  await batch.getByRole('button',{name:'Review Review crop'}).click();
+  await expect(batch.getByTestId('source-ocr-processing')).toContainText('Original pixels');
+  await expect(batch.getByRole('textbox',{name:'Source equation LaTeX'})).toHaveValue('');
 });

@@ -1,0 +1,84 @@
+@font-face {
+  font-family: 'PDF Hub IBM Plex Sans';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Sans';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Sans';
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Sans';
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-BoldItalic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Serif';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexSerif-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Serif';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexSerif-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Serif';
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexSerif-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Serif';
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexSerif-BoldItalic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Mono';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexMono-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Mono';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexMono-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Mono';
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexMono-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'PDF Hub IBM Plex Mono';
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexMono-BoldItalic.ttf') format('truetype');
+}

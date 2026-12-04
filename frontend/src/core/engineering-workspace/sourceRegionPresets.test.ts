@@ -31,6 +31,14 @@ describe('source region presets',()=>{
     expect(applyRegionPreset(target,tampered)).toEqual(target);
     deleteRegionPreset(local,preset.id);expect(loadRegionPresets(local)).toEqual([]);
   });
+  it('round trips the cleanup override and restores the automatic choice from a built-in OCR preset',()=>{
+    const local=storage();
+    const equation:SourceRegion={...region,ocrProfile:'equation',imageCleanup:'none'};
+    const saved=saveRegionPreset(local,id,'Symbols',captureRegionPresetSettings(equation));
+    expect(loadRegionPresets(local)).toEqual([saved]);
+    expect(applyRegionPreset(region,saved)).toEqual(equation);
+    expect(applyRegionPreset(equation,BUILTIN_REGION_PRESETS.find(x=>x.id==='builtin-table')!)).toEqual(region);
+  });
   it('does not replace duplicates or silently overwrite a corrupt preset store',()=>{
     const local=storage(), settings=captureRegionPresetSettings(region);
     expect(()=>saveRegionPreset(local,id,'Low-contrast text',settings)).toThrow(/already/);

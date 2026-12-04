@@ -1,3 +1,4 @@
+import type { OcrPreprocessingOptions } from '../preprocessing/ocrImagePreprocessor';
 import type { DraftRect } from './verifiedTableGeometry';
 import type { FieldEvidence } from './verifiedTableFieldEvidence';
 
@@ -5,6 +6,8 @@ export const VERIFIED_TABLE_MAX_PIXELS = 10_000_000;
 
 export interface VerifiedTableOptions {
   comparePaddle?: boolean;
+  cellPreprocessing?: OcrPreprocessingOptions;
+  languageHints?: readonly string[];
 }
 
 export interface VerifiedTableCell {

@@ -307,12 +307,7 @@ test('WP07 P0: native annotation ownership follows source B through C,A,B reorde
   await page.getByRole('button', { name: /^Page 2\b/ }).click();
   await expect(page.locator('[data-page="2"]')).toBeVisible();
   await page.getByRole('tab', { name: 'Annotate' }).click();
-  const stickyNote=page.getByRole('button',{name:'Sticky Note',exact:true});
-  if(await stickyNote.isVisible())await stickyNote.click();
-  else{
-    await page.getByRole('button',{name:'More',exact:true}).click();
-    await page.getByRole('menuitem',{name:/Sticky Note/}).click();
-  }
+  await page.getByRole('button', { name: 'Sticky Note', exact: true }).click();
   await page.locator('[data-page="2"]').click({ position: { x: 140, y: 180 } });
   await expect(page.locator('[data-page="2"]').getByText('New note', { exact: true })).toBeVisible();
 

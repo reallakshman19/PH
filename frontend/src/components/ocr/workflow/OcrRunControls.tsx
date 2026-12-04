@@ -18,23 +18,17 @@ export interface OcrProfileOption {
 
 export interface OcrEngineControlsProps {
   engines: OcrEngineOption[];
-  profiles: OcrProfileOption[];
   engineId: string;
-  profileId: OcrProfileId;
   forceOcr: boolean;
   onEngineChange: (engineId: string) => void;
-  onProfileChange: (profileId: OcrProfileId) => void;
   onForceOcrChange: (forceOcr: boolean) => void;
 }
 
 export function OcrEngineControls({
   engines,
-  profiles,
   engineId,
-  profileId,
   forceOcr,
   onEngineChange,
-  onProfileChange,
   onForceOcrChange,
 }: OcrEngineControlsProps) {
   return (
@@ -55,32 +49,65 @@ export function OcrEngineControls({
         </select>
       </label>
 
-      <label className="text-xs text-slate-600 dark:text-slate-300">
-        Profile
-        <select
-          className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
-          value={profileId}
-          onChange={(event) => onProfileChange(event.currentTarget.value as OcrProfileId)}
-        >
-          {profiles.map((profile) => (
-            <option key={profile.id} value={profile.id}>
-              {profile.label}
-            </option>
-          ))}
-        </select>
-      </label>
-
       <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
         <input
           type="checkbox"
           checked={forceOcr}
           onChange={(event) => onForceOcrChange(event.currentTarget.checked)}
         />
-        Force OCR even if embedded text exists
+        Re-read selectable PDF text with OCR
       </label>
     </div>
   );
 }
+
+export function OcrPageProfileControl({
+  profiles,
+  profileId,
+  disabled,
+  onProfileChange,
+}: OcrPageProfileControlProps) {
+  return (
+    <div className="text-xs">
+      <label className="block font-semibold text-slate-800 dark:text-slate-100">
+        Recognition profile
+        <select
+          className="mt-1 block w-full min-w-0 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal dark:border-slate-700 dark:bg-slate-900"
+          value={profileId}
+          disabled={disabled}
+          onChange={(event) => onProfileChange(event.currentTarget.value as OcrProfileId)}
+        >
+          {profiles.map((profile) => (
+            <option key={profile.id} value={profile.id}>{pageProfileLabel[profile.id] ?? profile.label}</option>
+          ))}
+        </select>
+      </label>
+      <p className="mt-1 text-slate-600 dark:text-slate-400">{pageProfileHelp[profileId]} Use separate runs for pages that need different treatment.</p>
+    </div>
+  );
+}
+
+interface OcrPageProfileControlProps {
+  profiles: OcrProfileOption[];
+  profileId: OcrProfileId;
+  disabled: boolean;
+  onProfileChange: (profileId: OcrProfileId) => void;
+}
+
+const pageProfileLabel: Partial<Record<OcrProfileId, string>> = {
+  'clean-scan': 'General / mixed content',
+  'low-quality-scan': 'Faint or noisy scan',
+  'region-only': 'Minimal layout analysis',
+};
+
+const pageProfileHelp: Record<OcrProfileId, string> = {
+  'clean-scan': 'Start here for readable pages with mixed content.',
+  'low-quality-scan': 'Use for faint, blurry, or noisy scans.',
+  'table-heavy': 'Use when the selected pages are mostly tables.',
+  'engineering-drawing': 'Use for drawing labels, notes, and title blocks.',
+  'region-only': 'Keeps basic text grouping and skips table detection.',
+  'force-ocr': 'Run recognition even when the PDF already has selectable text.',
+};
 
 export interface OcrRunActionsProps {
   running: boolean;
