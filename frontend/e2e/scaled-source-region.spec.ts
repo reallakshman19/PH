@@ -67,6 +67,14 @@ test('marked plan accepts agreeing printed dimensions and reopens them without c
   await expect(ctl.getByRole('button',{name:'Calibration saved'})).toBeDisabled();
   await expect(pdf.locator('[data-annotation-type]')).toHaveCount(0);
   await page.getByRole('tab',{name:'Write'}).click();
+  await page.getByRole('tab',{name:'File'}).click();
+  await page.getByRole('button',{name:'New Blank Document',exact:true}).first().click();
+  const dialog=page.getByRole('dialog',{name:'New Blank Document'});
+  await dialog.getByRole('button',{name:'Create PDF'}).click();
+  await expect(dialog.getByText(/Save Project to retain/)).toBeVisible();
+  await dialog.getByRole('button',{name:'Keep editing'}).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('tab',{name:'Write'}).click();
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
   const zipBytes=await readFile((await download.path())!);
   const zip=await JSZip.loadAsync(zipBytes);
@@ -90,4 +98,10 @@ test('marked plan accepts agreeing printed dimensions and reopens them without c
     await expect(reopened.getByRole('button',{name:'Measure 2D distance'})).toBeEnabled();
     await expect(reopened.getByTestId('plan-distance-result')).toHaveCount(0);
   } finally {await fresh.close();}
+  await page.getByRole('tab',{name:'File'}).click();
+  await page.getByRole('button',{name:'New Blank Document',exact:true}).first().click();
+  await dialog.getByLabel('Document name').fill('After backup');
+  await dialog.getByRole('button',{name:'Create PDF'}).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('After backup.pdf',{exact:true}).first()).toBeVisible();
 });

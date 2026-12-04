@@ -60,6 +60,7 @@ describe('CtxBar annotate mode', () => {
     expect(screen.getByRole('menu', { name: 'More annotation tools' })).toBeTruthy();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('menu', { name: 'More annotation tools' })).toBeNull();
+    expect(document.activeElement).toBe(more);
     fireEvent.click(more);
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole('menu', { name: 'More annotation tools' })).toBeNull();

@@ -229,11 +229,11 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         const reference=await PdfRendererAdapter.rasterizePageRegion(current.page,{
           scale:Math.min(1.5,2400/Math.max(current.width,current.height)),signal:ctl.signal,
         });
-        if(await portGuidedSourceCadPreview({...result,reference,layer},ctl.signal)) {
+        if(await portGuidedSourceCadPreview({...result,reference,layer,sourceRegion:region,fullPageReference:true},ctl.signal)) {
           useCadModelingStore.getState().setVectorRoiStatus('CAD region loaded in Canvas. No annotations were added.');
           onPorted();
         }
-      } else setPreview({source:result, ...(action==='nts' ? {ntsRegion:region} : {})});
+      } else setPreview({source:{...result,sourceRegion:region}, ...(action==='nts' ? {ntsRegion:region} : {})});
     } catch (reason) {
       if (!ctl.signal.aborted) setError(reason instanceof Error ? reason.message : 'CAD preview could not be prepared.');
     } finally {

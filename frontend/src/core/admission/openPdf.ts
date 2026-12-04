@@ -1,3 +1,4 @@
+import { activeCadSheet, confirmStandaloneCadDiscard } from '@/core/engineering-canvas/standaloneDocument';
 import { useToastStore } from '@/core/toast/store';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { BrowserFileSource } from '@/adapters/document-source/BrowserFileSource';
@@ -537,6 +538,15 @@ export async function admitAndOpenPdfFile(
     assertCurrent();
     const commitsToSession =
       options.commit === undefined;
+    // Check at the point of publication, after validation/password handling. A
+    // validated embedded-Writer PDF also reaches this path via inner admission.
+    // New Blank has already offered its own replacement dialog.
+    if (commitsToSession && source !== 'NEW_BLANK_DOCUMENT' && activeCadSheet()) {
+      if (!confirmStandaloneCadDiscard()) {
+        throw new OperationCancelledError('Keep editing the standalone CAD drawing.');
+      }
+      assertCurrent();
+    }
     const commit =
       options.commit
       ?? useSessionStore.getState()

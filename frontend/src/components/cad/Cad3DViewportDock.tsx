@@ -7,6 +7,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
+import type { CadClosedLoop } from '../../core/cad-geometry/types';
 import { useCadModelingStore } from '../../core/cad-modeling/store';
 import { extrudeClosedLoopTo3D } from '../../core/cad-3d/extrudeEngine';
 import {
@@ -19,25 +20,31 @@ import { WebGlDisposalManager } from '../../core/cad-3d/webglDisposal';
 
 export interface Cad3DViewportDockProps {
   className?: string;
+  nativeProfile?: CadClosedLoop;
+  onCloseNative?: () => void;
   width?: number;
   height?: number;
 }
 
 export const Cad3DViewportDock: React.FC<Cad3DViewportDockProps> = ({
   className = '',
+  nativeProfile,
+  onCloseNative,
   width = 380,
   height = 320,
 }) => {
   const {
     dock3d,
     harvestedLoops,
-    activeLoadedU3DMesh,
+    activeLoadedU3DMesh: loadedMesh,
     set3DDockOpen,
     setSelectedLoop,
     setViewMode,
     setActiveLoadedU3DMesh,
   } = useCadModelingStore();
 
+  const activeLoadedU3DMesh=nativeProfile?null:loadedMesh;
+  const isOpen=Boolean(nativeProfile)||dock3d.isOpen;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const boundCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const disposalManagerRef = useRef<WebGlDisposalManager | null>(null);
@@ -52,12 +59,13 @@ export const Cad3DViewportDock: React.FC<Cad3DViewportDockProps> = ({
 
   // Active selected closed loop
   const selectedLoop = useMemo(() => {
+    if(nativeProfile)return nativeProfile;
     if (harvestedLoops.length === 0) return null;
     return (
       harvestedLoops.find((l) => l.id === dock3d.selectedLoopId) ??
       harvestedLoops[0]
     );
-  }, [harvestedLoops, dock3d.selectedLoopId]);
+  }, [nativeProfile,harvestedLoops, dock3d.selectedLoopId]);
 
   // Compute 3D Mesh (prefer explicitly loaded U3D mesh if active, otherwise extrude selected 2D loop)
   const mesh3d = useMemo(() => {
@@ -84,8 +92,8 @@ export const Cad3DViewportDock: React.FC<Cad3DViewportDockProps> = ({
   // Render loop (WebGL2 hardware accelerated with Canvas2D fallback)
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!dock3d.isOpen || !canvas || !mesh3d) {
-      if (!dock3d.isOpen && webglRendererRef.current) {
+    if (!isOpen || !canvas || !mesh3d) {
+      if (!isOpen && webglRendererRef.current) {
         webglRendererRef.current.dispose();
         webglRendererRef.current = null;
         webglAttemptedRef.current = false;
@@ -145,7 +153,7 @@ export const Cad3DViewportDock: React.FC<Cad3DViewportDockProps> = ({
 
     renderSceneMeshesToCanvas2D(ctx, sceneItems, effectiveCam, renderOptions);
   }, [
-    dock3d.isOpen,
+    isOpen,
     isExpanded,
     mesh3d,
     camera,
@@ -154,7 +162,7 @@ export const Cad3DViewportDock: React.FC<Cad3DViewportDockProps> = ({
     dock3d.wireframeColor,
   ]);
 
-  if (!dock3d.isOpen) return null;
+  if (!isOpen) return null;
 
   // Mouse Interaction Handlers
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -198,7 +206,7 @@ export const Cad3DViewportDock: React.FC<Cad3DViewportDockProps> = ({
     const zoomFactor = e.deltaY > 0 ? 1.1 : 0.9;
     setCamera((prev) => ({
       ...prev,
-      distance: Math.max(50, Math.min(2500, prev.distance * zoomFactor)),
+      distance: Math.max(0.1, Math.min(1e9, (prev.distance===DEFAULT_CAMERA_3D.distance&&mesh3d?Math.max(prev.distance,2*Math.max(mesh3d.bounds.maxX-mesh3d.bounds.minX,mesh3d.bounds.maxY-mesh3d.bounds.minY,mesh3d.bounds.maxZ-mesh3d.bounds.minZ)):prev.distance) * zoomFactor)),
     }));
   };
 
@@ -254,7 +262,7 @@ export const Cad3DViewportDock: React.FC<Cad3DViewportDockProps> = ({
             type="button"
             data-testid="dock-btn-close"
             title="Close 3D Viewport"
-            onClick={() => set3DDockOpen(false)}
+            onClick={() => nativeProfile?onCloseNative?.():set3DDockOpen(false)}
             className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-700/60 transition-colors"
           >
             <X className="w-3.5 h-3.5" />
@@ -287,7 +295,7 @@ export const Cad3DViewportDock: React.FC<Cad3DViewportDockProps> = ({
           ) : (
             <>
               <span className="text-slate-400">Loop:</span>
-              {harvestedLoops.length > 0 ? (
+              {nativeProfile?<span>Native CAD profile</span>:harvestedLoops.length > 0 ? (
                 <select
                   data-testid="dock-loop-select"
                   value={dock3d.selectedLoopId ?? ''}

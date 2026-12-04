@@ -4,7 +4,7 @@ import { captureDocumentMutationOwner } from '@/core/session/mutationOwner';
 import { useAnnotationStore } from '@/core/annotations/store';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { addEngineeringObjects, captureEngineeringData, editEngineeringObjects, restoreEngineeringProject,
-  undoEngineeringBatch, engineeringDataStale, setEngineeringCalibration, saveSourceRegion, saveSourceRegionCalibration } from './store';
+  undoEngineeringBatch, engineeringDataStale, hasEngineeringProjectChanges, noteEngineeringProjectZipHandoff, useEngineeringStore, setEngineeringCalibration, saveSourceRegion, saveSourceRegionCalibration } from './store';
 import { parseEngineeringProject, selectLegacyEngineeringCandidates } from './projectCodec';
 
 const bytes = new Uint8Array([30,80]);
@@ -33,6 +33,24 @@ describe('isolated engineering data',()=>{
     undoEngineeringBatch();
     expect(captureEngineeringData(bytes)).toBeUndefined();
     expect(useAnnotationStore.getState().annotations).toBe(pdf);
+  });
+
+  it('tracks the exact handed-off engineering snapshot and warns on later edits or removal',()=>{
+    const owner=captureDocumentMutationOwner();
+    const changed=()=>hasEngineeringProjectChanges(useEngineeringStore.getState(),owner.generation);
+    const [entry]=addEngineeringObjects(owner,[input],'vector');
+    expect(changed()).toBe(true);
+    const packed=captureEngineeringData(bytes);
+    editEngineeringObjects(owner,[{id:entry.id,patch:{data:{branchName:'NEW'}}}]);
+    noteEngineeringProjectZipHandoff(owner.generation,bytes,packed);
+    expect(changed()).toBe(true);
+    undoEngineeringBatch();
+    expect(changed()).toBe(false);
+    undoEngineeringBatch();
+    expect(captureEngineeringData(bytes)).toBeUndefined();
+    expect(changed()).toBe(true);
+    noteEngineeringProjectZipHandoff(owner.generation,bytes,undefined);
+    expect(changed()).toBe(false);
   });
 
   it('never carries geometry across changed PDF bytes or accepts a delayed port',()=>{

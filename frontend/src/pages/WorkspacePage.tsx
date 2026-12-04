@@ -22,6 +22,8 @@ import { WriterRecoveryBanner } from '@/components/writer-v2/WriterRecoveryBanne
 import { WriterToolsHub } from '@/components/writer-v2/WriterToolsHub';
 import { WriterBlankDocumentCanvas } from '@/components/writer-v2/WriterBlankDocumentCanvas';
 
+import { useActiveStandaloneCad } from '@/core/engineering-canvas/standaloneDocument';
+import { StandaloneCadWorkspace, OpenCadDrawingButton } from '@/components/cad/StandaloneCadWorkspace';
 const FindReplaceDialog = React.lazy(() => import('@/components/dialogs/FindReplaceDialog')
   .then(module => ({ default: module.FindReplaceDialog })));
 
@@ -33,6 +35,7 @@ export const WorkspacePage: React.FC = () => {
   const [findReplace, setFindReplace] = React.useState<{ generation: number; open: boolean } | null>(null);
   const documentMeta = useWriterV2Store((state) => state.documentMeta);
   const toolsHubOpen = useWriterV2Store((state) => state.toolsHubOpen);
+  const standaloneCad=useActiveStandaloneCad();
   const isBlankDocument = documentMeta?.mode === 'blankDocument';
 
   React.useLayoutEffect(() => {
@@ -50,6 +53,7 @@ export const WorkspacePage: React.FC = () => {
           <>
             <ModeBar />
             <CtxBar />
+            <OpenCadDrawingButton />
             {/* Keep ribbon always mounted so its height never causes a layout shift. */}
             <div style={{ display: activeMode === 'write' ? undefined : 'none' }}>
               <WriterRibbon />
@@ -59,7 +63,7 @@ export const WorkspacePage: React.FC = () => {
         leftRail={<LeftRail />}
         sidebar={<SidebarPanel />}
         workspace={
-          isBlankDocument ? (
+          standaloneCad ? <StandaloneCadWorkspace key={standaloneCad.id} sheet={standaloneCad}/> : isBlankDocument ? (
             <WriterBlankDocumentCanvas
               documentMeta={documentMeta}
               scale={viewState.zoom / 100}

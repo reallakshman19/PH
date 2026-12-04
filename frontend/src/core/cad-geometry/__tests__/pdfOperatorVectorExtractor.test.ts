@@ -234,6 +234,62 @@ describe('extractVectorsFromOperatorList (Layer 1 pure OperatorList interpreter)
     expect(gridOnly.geometry.lines[0].layerName).toBe('S-GRID');
   });
 
+
+  // Regression adapted from PR #184's repeated-Form and clip witnesses.
+  it('composes typed Form matrices exactly once and restores the outer clip scope', () => {
+    const ops = { ...TEST_OPS, clip: 29, eoClip: 30 };
+    const line = new Float32Array([0, 0, 0, 1, 10, 0]);
+    const { geometry } = extractVectorsFromOperatorList({
+      ops,
+      fnArray: [ops.transform, ops.paintFormXObjectBegin, ops.constructPath,
+        ops.paintFormXObjectEnd, ops.constructPath],
+      argsArray: [
+        [1, 0, 0, 1, 20, 5],
+        [new Float32Array([1, 0, 0, 1, 3, 4]), new Float32Array([0, -1, 8, 1])],
+        [ops.stroke, [line]], [], [ops.stroke, [line]],
+      ],
+    }, { viewportTransform: [1, 0, 0, -1, 0, 50], extractOptions: { pathsOnly: true } });
+    expect(geometry.paths).toHaveLength(2);
+    expect(geometry.paths[0].subpaths[0].operations).toEqual([
+      { type: 'move', point: { x: 23, y: 41 } },
+      { type: 'line', point: { x: 33, y: 41 } },
+    ]);
+    expect(geometry.paths[0].clips?.[0]).toMatchObject({
+      rule: 'nonzero', subpaths: [{ isClosed: true, points: [
+        { x: 23, y: 42 }, { x: 31, y: 42 }, { x: 31, y: 40 }, { x: 23, y: 40 },
+      ] }],
+    });
+    expect(geometry.paths[1].clips).toBeUndefined();
+    expect(geometry.paths[1].subpaths[0].operations[0]).toEqual({
+      type: 'move', point: { x: 20, y: 45 },
+    });
+  });
+
+  it('retains an even-odd compound clip and scoped stroke properties without discarding editable paths', () => {
+    const ops = { ...TEST_OPS, clip: 29, eoClip: 30, setGState: 9 };
+    const rect = new Float32Array([0, 0, 0, 1, 20, 0, 1, 20, 20, 1, 0, 20, 4,
+      0, 5, 5, 1, 15, 5, 1, 15, 15, 1, 5, 15, 4]);
+    const line = new Float32Array([0, -2, 10, 1, 22, 10]);
+    const { geometry } = extractVectorsFromOperatorList({
+      ops,
+      fnArray: [ops.save, ops.eoClip, ops.constructPath, ops.setGState,
+        ops.constructPath, ops.restore, ops.constructPath],
+      argsArray: [[], [], [ops.endPath, [rect]],
+        [[['LC', 1], ['LJ', 2], ['ML', 4], ['CA', 0.5], ['ca', 0.25]]],
+        [ops.stroke, [line]], [], [ops.stroke, [line]]],
+    }, { extractOptions: { pathsOnly: true } });
+    expect(geometry.paths).toHaveLength(2);
+    const [clipped, plain] = geometry.paths;
+    expect(clipped.clips?.[0].rule).toBe('evenodd');
+    expect(clipped.clips?.[0].subpaths).toHaveLength(2);
+    expect(clipped).toMatchObject({ lineCap: 'round', lineJoin: 'bevel', miterLimit: 4,
+      strokeAlpha: 0.5, fillAlpha: 0.25 });
+    expect(clipped.subpaths).toEqual(plain.subpaths);
+    expect(plain.clips).toBeUndefined();
+    expect(plain.lineCap).toBeUndefined();
+    expect(plain.strokeAlpha).toBeUndefined();
+  });
+
   it('offloads OperatorList vector harvesting cleanly through CadWorkerClient', async () => {
     const client = new CadWorkerClient();
     const pipeOps = new Float32Array([0, 10, 10, 1, 110, 10, 1, 110, 60]);

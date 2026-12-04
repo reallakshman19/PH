@@ -1,44 +1,77 @@
 import { useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
+import type { CadContent } from '@/core/engineering-canvas/cadContent';
+import { nativeContentPath, copyNativeGeometry, draftNativePath, materializeNativePath, modifyNativeControlPoint, nativePathId, type NativeControlPoint, type DraftKind, type NativePathData } from '@/core/engineering-canvas/nativePaths';
+import { joinNativePolylines, offsetNativePath, chamferNativeLines, filletNativeLines } from '@/core/engineering-canvas/pathConstruction';
+import { resizeLineEnd, splitNativePath, resizeLineToBoundary } from '@/core/engineering-canvas/pathOperations';
+import type { Point2D, AffineMatrix2D } from '@/core/cad-geometry/types';
+import { composePathTransform, transformNativePath, type PathTransformCommand } from '@/core/engineering-canvas/pathTransforms';
+import { pathGeometryBounds } from '@/core/engineering-canvas/pathBounds';
 import type { SourceScenePath } from '@/core/cad-geometry/sourceScene';
 import {
-  editsForCadPreview, replaceCadPreviewEdit, sameCadPathEdit, useCadProjectEdits,
+  editsForCadPreview, executeCadEdit, executeCadTransaction, type CadEditCommand, stepCadEditHistory, useCadProjectEdits,
 } from '@/core/cad-modeling/cadProjectEditsStore';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 
 type Selection = { id:string; digest:string };
 export type CadMoveSource = Selection & { before?:CadPathEdit; offset:{x:number;y:number} };
-type EditCommand = { id:string; before?:CadPathEdit; after?:CadPathEdit };
-type History = { undo:EditCommand[]; redo:EditCommand[] };
-const emptyHistory:History = {undo:[],redo:[]};
-const previewHistory = new WeakMap<SourceScenePreview,History>();
 // Retain checked hashes when the same immutable source preview is closed and reopened.
+const nativeCache=new WeakMap<NativePathData,SourceScenePath>();
+function nativeShape(edit:CadPathEdit):SourceScenePath {
+  const data=edit.native!;
+  const existing=nativeCache.get(data);
+  if(existing?.id===edit.pathId)return existing;
+  const shape=materializeNativePath(edit.pathId,data);
+  nativeCache.set(data,shape);
+  return shape;
+}
 const previewHashes = new WeakMap<SourceScenePreview,ReadonlyMap<string,string>>();
-const MAX_HISTORY=64;
 
 export function useCadPathEditor(preview:SourceScenePreview) {
   const {scene,owner}=preview;
   const edits=useCadProjectEdits(s=>s.edits);
   const [selection,setSelection]=useState<Selection|null>(null);
+  const [additional,setAdditional]=useState<Selection[]>([]);
   const [error,setError]=useState('');
   const [hashes,setHashes]=useState(()=>previewHashes.get(preview)??preview.verifiedPathHashes);
-  const [history,setHistory]=useState(()=>previewHistory.get(preview)??emptyHistory);
+  const undo=useCadProjectEdits(s=>s.undo);
+  const redo=useCadProjectEdits(s=>s.redo);
+  const activeHistory=edits===editsForCadPreview(owner);
   const request=useRef(0);
-  const paths=useMemo(()=>new Map(scene.paths.map(path=>[path.id,path])),[scene.paths]);
+
   const latestById=useMemo(()=>new Map(
     (edits===editsForCadPreview(owner)?edits:[])
-      .filter(edit=>edit.pageNumber===scene.pageNumber&&hashes.get(edit.pathId)===edit.pathSha256)
+      .filter(edit=>edit.pageNumber===scene.pageNumber&&(edit.native||hashes.get(edit.pathId)===edit.pathSha256))
       .map(edit=>[edit.pathId,edit]),
   ),[edits,hashes,owner,scene.pageNumber]);
-  const current=selection?latestById.get(selection.id):undefined;
+  const nativePaths=useCadProjectEdits(useShallow(state=>(state.edits===editsForCadPreview(owner)?state.edits:[])
+    .filter(e=>e.native&&e.pageNumber===scene.pageNumber)
+    .sort((a,b)=>(a.nativeOrder??0)-(b.nativeOrder??0)||a.pathId.localeCompare(b.pathId)).map(nativeShape)));
+  const allPaths=useMemo(()=>[...scene.paths,...nativePaths],[scene.paths,nativePaths]);
+  const paths=useMemo(()=>new Map(allPaths.map(path=>[path.id,path])),[allPaths]);
+  const activeSelection=selection&&paths.has(selection.id)?selection:null;
+  const current=activeSelection?latestById.get(activeSelection.id):undefined;
+  const selections=activeSelection?[activeSelection,...additional.filter(s=>s.id!==activeSelection.id&&paths.has(s.id))]:[];
+  const selectedIds=useMemo(()=>new Set(activeSelection?[activeSelection.id,...additional.filter(s=>s.id!==activeSelection.id&&paths.has(s.id)).map(s=>s.id)]:[]),[activeSelection,additional,paths]);
 
   function clearSelection(){
     request.current++;
-    setSelection(null);setError('');
+    setSelection(null);setAdditional([]);setError('');
   }
-  async function selectPath(path:SourceScenePath|null){
-    clearSelection();
+  async function selectPath(path:SourceScenePath|null,add=false){
+    if(!add)clearSelection();else request.current++;
     if(!path)return;
+    if(add&&selectedIds.has(path.id)){
+      const rest=selections.filter(s=>s.id!==path.id);
+      setSelection(rest[0]??null);setAdditional(rest.slice(1));return;
+    }
+    const accept=(next:Selection)=>{
+      if(add&&activeSelection)setAdditional(old=>[...old.filter(s=>s.id!==next.id),next]);
+      else{setSelection(next);setAdditional([]);}
+    };
+    const local=latestById.get(path.id);
+    if(local?.native){accept({id:path.id,digest:local.pathSha256});return;}
     const token=request.current;
     try{
       const hash=hashes.get(path.id)??await cadPathSha256(path);
@@ -49,59 +82,244 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       const verified=existing.get(path.id)===hash?existing:new Map(existing).set(path.id,hash);
       previewHashes.set(preview,verified);
       setHashes(verified);
-      setSelection({id:path.id,digest:hash});
+      accept({id:path.id,digest:hash});
     }catch(e){
       if(request.current===token)setError(e instanceof Error?e.message:'The selected source path could not be verified.');
     }
   }
-  function saveHistory(next:History){
-    previewHistory.set(preview,next);setHistory(next);
-  }
   function report(e:unknown){
     setError(e instanceof Error?e.message:'The CAD edit could not be applied.');
   }
-  function write(base:Selection,before:CadPathEdit|undefined,x:number,y:number,hidden:boolean){
-    const next=x||y||hidden
-      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden}
+  function makeEdit(base:Selection,before:CadPathEdit|undefined,x:number,y:number,hidden:boolean,transform?:AffineMatrix2D):CadEditCommand {
+    const next=x||y||hidden||transform||before?.native
+      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden,...(transform?{transform}:{}),...(before?.native?{native:before.native,nativeOrder:before.nativeOrder}:{})}
       : undefined;
-    if(sameCadPathEdit(before,next)){setError('');return;}
+    return {id:base.id,before,after:next};
+  }
+  function write(base:Selection,before:CadPathEdit|undefined,x:number,y:number,hidden:boolean,transform?:AffineMatrix2D){
     try{
-      replaceCadPreviewEdit(owner,base.id,before,next);
-      saveHistory({undo:[...history.undo.slice(1-MAX_HISTORY),{id:base.id,before,after:next}],redo:[]});
+      executeCadEdit(owner,makeEdit(base,before,x,y,hidden,transform));
       setError('');
     }catch(e){report(e);}
   }
   function update(x:number,y:number,hidden:boolean){
-    if(selection)write(selection,current,x,y,hidden);
+    if(activeSelection)write(activeSelection,current,x,y,hidden,current?.transform);
   }
   function captureMove():CadMoveSource|null {
-    return selection&&!current?.hidden
-      ? {...selection,before:current,offset:{x:current?.x??0,y:current?.y??0}}
+    return activeSelection&&selections.length===1&&!current?.hidden
+      ? {...activeSelection,before:current,offset:{x:current?.x??0,y:current?.y??0}}
       : null;
   }
   function commitMove(move:CadMoveSource,x:number,y:number){
     if(selection?.id!==move.id||selection?.digest!==move.digest)return;
-    write(move,move.before,x,y,false);
+    write(move,move.before,x,y,false,move.before?.transform);
   }
-  function step(direction:'undo'|'redo'){
-    const item=history[direction].at(-1);
-    if(!item)return;
+  function transform(command:PathTransformCommand){
+    if(!selections.length)return;
     try{
-      const undo=direction==='undo';
-      replaceCadPreviewEdit(owner,item.id,undo?item.after:item.before,undo?item.before:item.after);
-      saveHistory(undo
-        ? {undo:history.undo.slice(0,-1),redo:[...history.redo,item]}
-        : {undo:[...history.undo,item],redo:history.redo.slice(0,-1)});
+      const entries=selections.map(s=>{
+        const source=paths.get(s.id)!;
+        const before=latestById.get(s.id);
+        const shape=before?.transform?transformNativePath(source,before.transform):source;
+        const box=pathGeometryBounds(shape);
+        if(!box)throw Error('The selected geometry has no finite bounds.');
+        const x=before?.x??0,y=before?.y??0;
+        return {s,source,before,box,x,y};
+      });
+      const minX=Math.min(...entries.map(e=>e.box.x+e.x)),minY=Math.min(...entries.map(e=>e.box.y+e.y));
+      const maxX=Math.max(...entries.map(e=>e.box.x+e.x+e.box.width)),maxY=Math.max(...entries.map(e=>e.box.y+e.y+e.box.height));
+      const pivot={x:minX+(maxX-minX)/2,y:minY+(maxY-minY)/2};
+      executeCadTransaction(owner,entries.map(({s,source,before,x,y})=>{
+        // Matrices precede the translation, so use the common world pivot in each local frame.
+        const matrix=composePathTransform(before?.transform,{x:pivot.x-x,y:pivot.y-y},command);
+        transformNativePath(source,matrix);
+        return makeEdit(s,before,x,y,before?.hidden??false,matrix);
+      }));
       setError('');
     }catch(e){report(e);}
   }
+  async function createNative(data:NativePathData,x=0,y=0){
+    const id=nativePathId(scene.pageNumber);
+    const shape=materializeNativePath(id,data);
+    const digest=await cadPathSha256(shape);
+    const nativeOrder=editsForCadPreview(owner).reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
+    const next:CadPathEdit={pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x,y,hidden:false,native:data,nativeOrder};
+    executeCadEdit(owner,{id,after:next});
+    setSelection({id,digest});setAdditional([]);setError('');
+  }
+  async function importContent(items:readonly CadContent[]){
+    try{
+      const existing=editsForCadPreview(owner);
+      const sourceKey=(content:CadContent)=>content.source?JSON.stringify([content.source.documentFingerprint,content.source.pageNumber,content.source.targetId,content.source.kind]):undefined;
+      const keys=new Set(existing.flatMap(e=>e.native?.content?[sourceKey(e.native.content)]:[]).filter(Boolean));
+      const commands:CadEditCommand[]=[];
+      for(const content of items){
+        const key=sourceKey(content);
+        if(key&&keys.has(key))continue;
+        const native=nativeContentPath(content),id=nativePathId(scene.pageNumber);
+        const digest=await cadPathSha256(materializeNativePath(id,native));
+        commands.push({id,after:{pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x:0,y:0,hidden:false,native,nativeOrder:0}});
+        if(key)keys.add(key);
+      }
+      if(editsForCadPreview(owner)!==existing)throw Error('Drawing changed during import; repeat the import.');
+      if(!commands.length){setError('No new content in this region.');return;}
+      let order=existing.reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
+      const ordered=commands.map(c=>({...c,after:{...c.after!,nativeOrder:order++}}));
+      executeCadTransaction(owner,ordered);
+      const first=ordered[0].after;setSelection({id:first.pathId,digest:first.pathSha256});setAdditional([]);setError('');
+    }catch(e){report(e);}
+  }
+  function editContentText(text:string,cellId?:string){
+    if(!current?.native?.content||selections.length!==1)return;
+    try{
+      const content=current.native.content;
+      const next=content.kind==='text'?{...content,text}:content.kind==='table'&&cellId
+        ?{...content,cells:content.cells.map(c=>c.id===cellId?{...c,text}:c)}:content;
+      const native=nativeContentPath(next,current.native.layerName);
+      materializeNativePath(current.pathId,native);
+      executeCadEdit(owner,{id:current.pathId,before:current,after:{...current,native}});
+      setError('');
+    }catch(e){report(e);}
+  }
+  async function draw(kind:DraftKind,points:readonly Point2D[],layerName?:string){
+    try{await createNative(draftNativePath(kind,points,layerName));}catch(e){report(e);}
+  }
+  async function copy(){
+    if(!activeSelection)return;
+    const source=paths.get(activeSelection.id);
+    if(!source)return;
+    try{
+      const shape=current?.transform?transformNativePath(source,current.transform):source;
+      await createNative(copyNativeGeometry(shape),(current?.x??0)+10,(current?.y??0)+10);
+    }catch(e){report(e);}
+  }
+  function modifyPoint(handle:NativeControlPoint,next:Point2D,expected=current){
+    if(!activeSelection||!expected?.native||expected.pathId!==activeSelection.id)return;
+    try{
+      const native=modifyNativeControlPoint(expected.native,handle,next);
+      const shape=materializeNativePath(expected.pathId,native);
+      if(expected.transform)transformNativePath(shape,expected.transform);
+      executeCadEdit(owner,{id:activeSelection.id,before:expected,after:{...expected,native}});
+      setError('');
+    }catch(e){report(e);}
+  }
+  function resizeEnd(end:'start'|'end',distance:number){
+    if(!activeSelection||!current?.native||selections.length!==1)return;
+    try{
+      // User enters page-space distance; convert to local units after scaling.
+      const scale=current.transform?Math.hypot(current.transform[0],current.transform[1]):1;
+      const native=resizeLineEnd(current.native,end,distance/scale);
+      const shape=materializeNativePath(current.pathId,native);
+      if(current.transform)transformNativePath(shape,current.transform);
+      executeCadEdit(owner,{id:current.pathId,before:current,after:{...current,native}});
+      setError('');
+    }catch(e){report(e);}
+  }
+  async function split(t:number){
+    if(!activeSelection||!current?.native||selections.length!==1)return;
+    const before=current;
+    try{
+      const [left,right]=splitNativePath(before.native!,t);
+      const id=nativePathId(scene.pageNumber);
+      const a=materializeNativePath(before.pathId,left),b=materializeNativePath(id,right);
+      if(before.transform){transformNativePath(a,before.transform);transformNativePath(b,before.transform);}
+      const digest=await cadPathSha256(b);
+      const order=editsForCadPreview(owner).reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
+      executeCadTransaction(owner,[
+        {id:before.pathId,before,after:{...before,native:left}},
+        {id,after:{...before,pathId:id,pathSha256:digest,native:right,nativeOrder:order}},
+      ]);
+      setError('');
+    }catch(e){report(e);}
+  }
+  function worldNative(edit:CadPathEdit):NativePathData{
+    const source=materializeNativePath(edit.pathId,edit.native!);
+    const shape=edit.transform?transformNativePath(source,edit.transform):source;
+    return copyNativeGeometry(transformNativePath(shape,[1,0,0,1,edit.x,edit.y]));
+  }
+  const constructionSelection=selections.map(s=>latestById.get(s.id));
+  const canConstruct=constructionSelection.length>0&&constructionSelection.every(e=>e?.native&&!e.native.content&&!e.hidden);
+  async function construct(kind:'join'|'offset'|'fillet'|'chamfer',distance=0){
+    try{
+      if(!canConstruct||constructionSelection.length!==(kind==='offset'?1:2))
+        throw Error('Select the required number of visible native paths.');
+      const entries=constructionSelection as CadPathEdit[];
+      const a=worldNative(entries[0]);
+      const b=entries[1]?worldNative(entries[1]):undefined;
+      const replacement=(before:CadPathEdit,native:NativePathData):CadEditCommand=>{
+        materializeNativePath(before.pathId,native);
+        const after={...before,native,x:0,y:0};
+        delete after.transform;
+        return {id:before.pathId,before,after};
+      };
+      if(kind==='join'){
+        const native=joinNativePolylines(a,b!);
+        executeCadTransaction(owner,[replacement(entries[0],native),{id:entries[1].pathId,before:entries[1]}]);
+        setSelection({id:entries[0].pathId,digest:entries[0].pathSha256});setAdditional([]);
+      }else{
+        const result=kind==='offset'?[offsetNativePath(a,distance)]:
+          kind==='fillet'?filletNativeLines(a,b!,distance):chamferNativeLines(a,b!,distance);
+        const native=result[result.length-1],id=nativePathId(scene.pageNumber);
+        const digest=await cadPathSha256(materializeNativePath(id,native));
+        const order=editsForCadPreview(owner).reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
+        const after:CadPathEdit={pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x:0,y:0,hidden:false,native,nativeOrder:order};
+        // A copy-style offset preserves its input; ensure it has not changed during hashing.
+        if(kind==='offset'){
+          const current=editsForCadPreview(owner).find(e=>e.pathId===entries[0].pathId);
+          if(current!==entries[0])throw Error('The selected path changed during the operation.');
+          executeCadEdit(owner,{id,after});
+        }else{
+          executeCadTransaction(owner,[replacement(entries[0],result[0]),replacement(entries[1],result[1]),{id,after}]);
+        }
+        setSelection({id,digest});setAdditional([]);
+      }
+      setError('');
+    }catch(e){report(e);}
+  }
+  function resizeBoundary(mode:'trim'|'extend',end:'start'|'end'){
+    try{
+      if(!canConstruct||constructionSelection.length!==2)throw Error('Select the native target line first, then Shift-click the boundary.');
+      const [target,boundary]=constructionSelection as CadPathEdit[];
+      const native=resizeLineToBoundary(worldNative(target),worldNative(boundary),end,mode);
+      materializeNativePath(target.pathId,native);
+      const after={...target,native,x:0,y:0};
+      delete after.transform;
+      executeCadEdit(owner,{id:target.pathId,before:target,after});
+      setAdditional([]);setError('');
+    }catch(e){report(e);}
+  }
+  function runBatch(build:(s:Selection,before:CadPathEdit|undefined)=>CadEditCommand){
+    try{executeCadTransaction(owner,selections.map(s=>build(s,latestById.get(s.id))));setError('');}
+    catch(e){report(e);}
+  }
+  function nudge(dx:number,dy:number){
+    runBatch((s,b)=>makeEdit(s,b,(b?.x??0)+dx,(b?.y??0)+dy,b?.hidden??false,b?.transform));
+  }
+  function toggleHidden(){
+    const hidden=!selections.every(s=>latestById.get(s.id)?.hidden);
+    runBatch((s,b)=>makeEdit(s,b,b?.x??0,b?.y??0,hidden,b?.transform));
+  }
+  function remove(){
+    if(!selections.length)return;
+    try{
+      executeCadTransaction(owner,selections.map(s=>{
+        const before=latestById.get(s.id);
+        return before?.native?{id:s.id,before}:makeEdit(s,before,before?.x??0,before?.y??0,true,before?.transform);
+      }));
+      clearSelection();
+    }catch(e){report(e);}
+  }
+  function step(direction:'undo'|'redo'){
+    try{stepCadEditHistory(owner,direction);setError('');}
+    catch(e){report(e);}
+  }
   return {
-    selected:selection?.id??null, current, latestById, error, report, clearSelection, selectPath, captureMove, commitMove,
+    selected:activeSelection?.id??null, selectedIds, current, latestById, nativePaths, draw, importContent, editContentText, copy, remove, modifyPoint, resizeEnd, split, canConstruct, construct, resizeBoundary, error, report, clearSelection, selectPath, captureMove, commitMove,
     pickEdited:(id:string)=>selectPath(latestById.has(id)?paths.get(id)??null:null),
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
-    nudge:(dx:number,dy:number)=>update((current?.x??0)+dx,(current?.y??0)+dy,current?.hidden??false),
-    toggleHidden:()=>update(current?.x??0,current?.y??0,!current?.hidden),
-    reset:()=>update(0,0,false), canUndo:history.undo.length>0, canRedo:history.redo.length>0,
+    nudge, toggleHidden,
+    reset:()=>runBatch((s,b)=>makeEdit(s,b,0,0,false)), transform,
+    canUndo:activeHistory&&undo.length>0, canRedo:activeHistory&&redo.length>0,
     undo:()=>step('undo'), redo:()=>step('redo'),
   };
 }
