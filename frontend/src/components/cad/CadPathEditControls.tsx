@@ -29,6 +29,20 @@ function OffsetForm({editor,onEditAction}:{editor:Editor;onEditAction:()=>void})
   </form>;
 }
 
+function TransformForm({editor,onEditAction}:{editor:Editor;onEditAction:()=>void}){
+  const [degrees,setDegrees]=useState('90');
+  const [factor,setFactor]=useState('1.5');
+  return <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Transform CAD path">
+    <label>Angle (°) <input className={field} type="number" aria-label="CAD rotation angle" value={degrees} onChange={e=>setDegrees(e.currentTarget.value)}/></label>
+    <button type="button" className={button} onClick={()=>{onEditAction();editor.transform({type:'rotate',degrees:degrees.trim()?Number(degrees):NaN});}}>Rotate</button>
+    <label>Scale <input className={field} type="number" min="0" step="any" aria-label="CAD scale factor" value={factor} onChange={e=>setFactor(e.currentTarget.value)}/></label>
+    <button type="button" className={button} onClick={()=>{onEditAction();editor.transform({type:'scale',factor:Number(factor)});}}>Scale</button>
+    <button type="button" className={button} onClick={()=>{onEditAction();editor.transform({type:'mirror',axis:'x'});}}>Mirror X</button>
+    <button type="button" className={button} onClick={()=>{onEditAction();editor.transform({type:'mirror',axis:'y'});}}>Mirror Y</button>
+    <span title="Transform about the center of the current geometry">About path center</span>
+  </div>;
+}
+
 export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,axis,onAxisChange,nudgeStep,onNudgeStepChange,snapMove,onSnapMoveChange}:{
   editor:Editor;onEditAction:()=>void;moveArmed:boolean;onToggleMove:()=>void;
   axis:CadMoveAxis;onAxisChange:(axis:CadMoveAxis)=>void;
@@ -57,6 +71,7 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
         <button type="button" className={button} disabled={!current} onClick={()=>{onEditAction();editor.reset();}}>Reset to source</button>
       </div>
       <OffsetForm key={JSON.stringify([selected,current?.x,current?.y])} editor={editor} onEditAction={onEditAction} />
+      <TransformForm key={selected} editor={editor} onEditAction={onEditAction} />
       <div className="flex flex-wrap items-center gap-2">
         <label>Move axis <select aria-label="CAD move axis" className="rounded border" value={axis} onChange={event=>{
           const value=event.currentTarget.value;
