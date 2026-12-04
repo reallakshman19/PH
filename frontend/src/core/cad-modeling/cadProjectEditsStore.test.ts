@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { captureDocumentMutationOwner } from '@/core/session/mutationOwner';
 import { useSessionStore } from '@/core/session/store';
 import { draftNativePath } from '@/core/engineering-canvas/nativePaths';
+import { filletNativeLines } from '@/core/engineering-canvas/pathConstruction';
 import type { CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import { captureCadProjectEdits, editsForCadPreview, executeCadEdit, executeCadTransaction, stepCadEditHistory, noteCadProjectZipHandoff, replaceCadPreviewEdit, sameCadPathEdit, restoreCadProjectEdits, useCadProjectEdits } from './cadProjectEditsStore';
 
@@ -91,6 +92,23 @@ describe('source-path scoped edits',()=>{
       expect(notifications).toBe(3);
       expect(editsForCadPreview(owner)).toEqual([a,b]);
     }finally{stop();}
+  });
+  it('restores both corner lines and removes the fillet in a single undo',()=>{
+    const owner=captureDocumentMutationOwner();
+    const id=(n:string)=>'cad-local-path-1-'+n.repeat(32);
+    const a:CadPathEdit={...edit(id('a'),0),y:0,nativeOrder:0,
+      native:draftNativePath('line',[{x:10,y:0},{x:0,y:0}])};
+    const b:CadPathEdit={...edit(id('b'),0),y:0,nativeOrder:1,
+      native:draftNativePath('line',[{x:0,y:0},{x:0,y:10}])};
+    executeCadTransaction(owner,[{id:a.pathId,after:a},{id:b.pathId,after:b}]);
+    const [left,right,arc]=filletNativeLines(a.native!,b.native!,2);
+    const aa={...a,native:left},bb={...b,native:right},cc={...a,pathId:id('c'),native:arc,nativeOrder:2};
+    executeCadTransaction(owner,[{id:a.pathId,before:a,after:aa},{id:b.pathId,before:b,after:bb},{id:cc.pathId,after:cc}]);
+    expect(editsForCadPreview(owner)).toEqual([aa,bb,cc]);
+    stepCadEditHistory(owner,'undo');
+    expect(editsForCadPreview(owner)).toEqual([a,b]);
+    stepCadEditHistory(owner,'redo');
+    expect(editsForCadPreview(owner)).toEqual([aa,bb,cc]);
   });
   it('rejects a stale command, changed PDF or out-of-range move without touching state',()=>{
     const owner=captureDocumentMutationOwner(),a=edit(first,6);
