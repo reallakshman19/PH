@@ -23,7 +23,9 @@ export function axisValue(axis: Axis, fraction: number): number | null {
   if (low === null || high === null || low === high) return null;
   if (axis.scale === 'log' && (low <= 0 || high <= 0)) return null;
   const v = axis.scale === 'log' ? Math.exp(Math.log(low) + fraction * (Math.log(high) - Math.log(low))) : low + fraction * (high-low);
-  const physical=v*(axis.multiplier??1);
+  const multiplier=axis.multiplier??1;
+  if(!Number.isFinite(multiplier)||multiplier<=0)return null;
+  const physical=v*multiplier;
   return Number.isFinite(physical) ? physical : null;
 }
 /** Coordinates use the original crop, normalized to [0,1]. The two axis
@@ -44,11 +46,11 @@ export function recoverPoint(draft: ChartDraft, p: Point): { x: number | null; y
 export function sampleValues(draft: ChartDraft, s: Sample) {
   const active=s.yAxis==='right'?{...draft,y:draft.yRight??{label:'Y right',scale:'linear' as const,anchors:[null,null] as [null,null]}}:draft;
   const v = s.located===false||s.pieShare!==undefined?{x:null,y:null}:recoverPoint(active,s.point);
-  if(s.basePoint&&s.located!==false){const base=recoverPoint(active,s.basePoint);v.y=v.y!==null&&base.y!==null?v.y-base.y:null;}
+  if(s.basePoint&&s.located!==false){const base=recoverPoint(active,s.basePoint);const delta=v.y!==null&&base.y!==null?v.y-base.y:null;v.y=delta!==null&&Number.isFinite(delta)?delta:null;}
   return { x: s.overrideX === undefined ? v.x : finite(s.overrideX), y: s.overrideY === undefined ? v.y : finite(s.overrideY) };
 }
 export function formatValue(v: number | null): string {
-  return v === null ? '' : Number(v.toPrecision(10)).toString();
+  return v === null || !Number.isFinite(v) ? '' : Number(v.toPrecision(10)).toString();
 }
 function csvText(value: string): string {
   // Avoid spreadsheet formula execution in user-entered headers/series names.

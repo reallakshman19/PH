@@ -12,6 +12,14 @@ describe('filled chart handlers',()=>{
  it('reports unknown angular coverage instead of renormalizing',()=>{const p=image();for(let y=0;y<100;y++)for(let x=0;x<200;x++)if(Math.hypot(x-100,y-100)<80)paint(p,x,y,[20,90,210]);const r=pieShares(p,{x:.5,y:.5},{x:.9,y:.5},[[20,90,210]]);expect(r.unassigned).toBeCloseTo(50,0);});
 });
 describe('chart geometry persistence',()=>{
+ it('retains full stored numerical precision when detaching coordinates',()=>{
+  const d=newChartDraft();d.x.anchors=[{point:{x:0,y:1},value:'0'},{point:{x:1,y:1},value:'100'}];d.y.anchors=[{point:{x:0,y:1},value:'0'},{point:{x:0,y:0},value:'100'}];
+  d.samples=[{id:1,series:'A',point:{x:.123456789012345,y:.987654321098765}},{id:2,series:'B',point:{x:0,y:0},located:false,overrideX:'1.2345678901234567',overrideY:''}];
+  const values=d.samples.map(s=>sampleValues(d,s));
+  const restored=decodeChartDraft(JSON.parse(JSON.stringify(detachChartLocations(d))))!;
+  expect(restored.samples.map(s=>sampleValues(restored,s))).toEqual(values);
+ });
+
  it('preserves exact cubic geometry through JSON and supports querying after reload',()=>{const d=newChartDraft();d.x.anchors=[{point:{x:0,y:1},value:'0'},{point:{x:1,y:1},value:'100'}];d.y.anchors=[{point:{x:0,y:1},value:'0'},{point:{x:0,y:0},value:'100'}];d.extraction={vectors:[{id:'c',color:'#000000',segments:[{kind:'cubic',a:{x:0,y:1},b:{x:1/3,y:1},c:{x:2/3,y:2/3},d:{x:1,y:0}}]}],bridgeGaps:true};const copy=decodeChartDraft(JSON.parse(JSON.stringify(d)))!;expect(copy).toEqual(d);expect(intersectCurve(copy.extraction!.vectors![0],copy,'x',50)[0].point.y).toBeCloseTo(.75);});
  it('keeps numeric values when detaching old rotated-crop geometry',()=>{const d=newChartDraft();d.x.anchors=[{point:{x:0,y:1},value:'0'},{point:{x:1,y:1},value:'100'}];d.y.anchors=[{point:{x:0,y:1},value:'0'},{point:{x:0,y:0},value:'100'}];d.samples=[{id:1,series:'A',point:{x:.5,y:.25}}];const next=detachChartLocations(d);expect(sampleValues(next,next.samples[0])).toEqual({x:50,y:75});expect(next.samples[0].located).toBe(false);expect(next.x.anchors).toEqual([null,null]);});
 });

@@ -1,5 +1,5 @@
 import type { Segment,VectorCurve } from './vectorChart';
-import { formatValue,sampleValues,type Axis,type ChartDraft,type ChartExtraction,type Point,type Sample } from './manualChart';
+import { sampleValues,type Axis,type ChartDraft,type ChartExtraction,type Point,type Sample } from './manualChart';
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const str=(v:unknown):v is string=>typeof v==='string';
 const num=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
@@ -41,7 +41,7 @@ export function readChartJson(text:string):ChartDraft|null{
 }
 /** Import to another crop as editable values, not invented source locations. */
 export function detachChartLocations(d:ChartDraft):ChartDraft{
- return {...d,extraction:undefined,x:{...d.x,anchors:[null,null]},y:{...d.y,anchors:[null,null]},...(d.yRight?{yRight:{...d.yRight,anchors:[null,null]}}:{}),samples:d.samples.map(s=>{const v=sampleValues(d,s);return {...s,located:false,overrideX:formatValue(v.x),overrideY:formatValue(v.y)};})};
+ return {...d,extraction:undefined,x:{...d.x,anchors:[null,null]},y:{...d.y,anchors:[null,null]},...(d.yRight?{yRight:{...d.yRight,anchors:[null,null]}}:{}),samples:d.samples.map(s=>{const v=sampleValues(d,s);return {...s,located:false,overrideX:v.x===null?'':String(v.x),overrideY:v.y===null?'':String(v.y)};})};
 }
 
 function decodeCurves(value:unknown):VectorCurve[]|undefined{
