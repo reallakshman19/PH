@@ -215,3 +215,35 @@ python scripts/canvas-v2/paint_inventory.py "<approved local extract>" "<pinned 
 ```
 Use trusted files only. The runner records fixed aggregate categories and
 does not print the input path or digest.
+
+## A02 painted-envelope containment: bounded rectangular witness
+
+```sh
+python scripts/canvas-v2/stroke_clip_probe.py
+```
+
+This benchmark treats the full painted stroke, not just its centerline or
+control-point bounds, as the containment candidate. It builds stroke-body
+bounds in local space, includes cap and join extensions, applies the affine
+transform to the complete envelope, and requires positive clearance inside a
+single axis-aligned rectangular clip. Miter joins use a conservative upper
+bound. The 1 pt edge guard is a fixture rule, not a universal antialiasing
+threshold or a proposal to drop clips in production.
+
+Independent Poppler 26.05.0 comparisons, with and without the original clip
+at 144 and 288 DPI:
+
+| Result | Synthetic cases | Observation |
+| --- | ---: | --- |
+| Containment admitted | 4 | Identical raster with and without clip at both resolutions |
+| Clip demonstrably affects paint | 5 | Dropping clip changes both rasters: square cap, round cap, thick body, miter join, and affine-transformed width |
+| Near edge, deliberately withheld | 1 | Matched observed raster but did not clear the guard |
+
+In all five raster-changing controls the centerline itself is inside the clip.
+The contrast case uses the same endpoints with a butt cap and clears it.
+The witness is limited to a single opaque open polyline with a constant solid
+width and known cap/join/transform. Dashes, hairlines, degeneracies, curves,
+compound clips, and unknown paint/compositing do not qualify. It has not been
+applied to the real Windows sheets and does not certify editable save/export.
+The reference-only fallback still needs a separate reload/no-edit/no-export
+witness. G0/G1 remain open.
