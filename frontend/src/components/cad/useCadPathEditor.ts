@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import { copyNativeGeometry, draftNativePath, materializeNativePath, modifyNativeControlPoint, nativePathId, type NativeControlPoint, type DraftKind, type NativePathData } from '@/core/engineering-canvas/nativePaths';
+import { joinNativePolylines, offsetNativePath, chamferNativeLines, filletNativeLines } from '@/core/engineering-canvas/pathConstruction';
 import { resizeLineEnd, splitNativePath } from '@/core/engineering-canvas/pathOperations';
 import type { Point2D, AffineMatrix2D } from '@/core/cad-geometry/types';
 import { composePathTransform, transformNativePath, type PathTransformCommand } from '@/core/engineering-canvas/pathTransforms';
@@ -193,6 +194,50 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       setError('');
     }catch(e){report(e);}
   }
+  function worldNative(edit:CadPathEdit):NativePathData{
+    const source=materializeNativePath(edit.pathId,edit.native!);
+    const shape=edit.transform?transformNativePath(source,edit.transform):source;
+    return copyNativeGeometry(transformNativePath(shape,[1,0,0,1,edit.x,edit.y]));
+  }
+  const constructionSelection=selections.map(s=>latestById.get(s.id));
+  const canConstruct=constructionSelection.length>0&&constructionSelection.every(e=>e?.native&&!e.hidden);
+  async function construct(kind:'join'|'offset'|'fillet'|'chamfer',distance=0){
+    try{
+      if(!canConstruct||constructionSelection.length!==(kind==='offset'?1:2))
+        throw Error('Select the required number of visible native paths.');
+      const entries=constructionSelection as CadPathEdit[];
+      const a=worldNative(entries[0]);
+      const b=entries[1]?worldNative(entries[1]):undefined;
+      const replacement=(before:CadPathEdit,native:NativePathData):CadEditCommand=>{
+        materializeNativePath(before.pathId,native);
+        const after={...before,native,x:0,y:0};
+        delete after.transform;
+        return {id:before.pathId,before,after};
+      };
+      if(kind==='join'){
+        const native=joinNativePolylines(a,b!);
+        executeCadTransaction(owner,[replacement(entries[0],native),{id:entries[1].pathId,before:entries[1]}]);
+        setSelection({id:entries[0].pathId,digest:entries[0].pathSha256});setAdditional([]);
+      }else{
+        const result=kind==='offset'?[offsetNativePath(a,distance)]:
+          kind==='fillet'?filletNativeLines(a,b!,distance):chamferNativeLines(a,b!,distance);
+        const native=result[result.length-1],id=nativePathId(scene.pageNumber);
+        const digest=await cadPathSha256(materializeNativePath(id,native));
+        const order=editsForCadPreview(owner).reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
+        const after:CadPathEdit={pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x:0,y:0,hidden:false,native,nativeOrder:order};
+        // A copy-style offset preserves its input; ensure it has not changed during hashing.
+        if(kind==='offset'){
+          const current=editsForCadPreview(owner).find(e=>e.pathId===entries[0].pathId);
+          if(current!==entries[0])throw Error('The selected path changed during the operation.');
+          executeCadEdit(owner,{id,after});
+        }else{
+          executeCadTransaction(owner,[replacement(entries[0],result[0]),replacement(entries[1],result[1]),{id,after}]);
+        }
+        setSelection({id,digest});setAdditional([]);
+      }
+      setError('');
+    }catch(e){report(e);}
+  }
   function runBatch(build:(s:Selection,before:CadPathEdit|undefined)=>CadEditCommand){
     try{executeCadTransaction(owner,selections.map(s=>build(s,latestById.get(s.id))));setError('');}
     catch(e){report(e);}
@@ -219,7 +264,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     catch(e){report(e);}
   }
   return {
-    selected:activeSelection?.id??null, selectedIds, current, latestById, nativePaths, draw, copy, remove, modifyPoint, resizeEnd, split, error, report, clearSelection, selectPath, captureMove, commitMove,
+    selected:activeSelection?.id??null, selectedIds, current, latestById, nativePaths, draw, copy, remove, modifyPoint, resizeEnd, split, canConstruct, construct, error, report, clearSelection, selectPath, captureMove, commitMove,
     pickEdited:(id:string)=>selectPath(latestById.has(id)?paths.get(id)??null:null),
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
     nudge, toggleHidden,
