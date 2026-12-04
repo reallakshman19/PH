@@ -3,6 +3,7 @@ import type { SourceScenePath, SceneRect } from '../cad-geometry/sourceScene';
 import { sceneIntersects } from '../cad-geometry/sourceScene';
 import { cubicPoint, pathGeometryBounds, pathPaintBounds } from './pathBounds';
 import { NativePathScene, type PathPlacement } from './pathScene';
+import { composePathTransform, transformNativePath } from './pathTransforms';
 
 function line(id: string, x: number, y: number, layerName?: string): SourceScenePath {
   const a = { x,y }, b = { x:x+2,y };
@@ -84,5 +85,47 @@ describe('native path scene', () => {
       }).map(p=>p.id);
       expect(scene.query(rect,edits).map(e=>e.shape.id)).toEqual(expected);
     }
+  });
+});
+
+describe('native path modification commands',()=>{
+  it('preserves cubic controls, source identity and page-anchored clips through composition',()=>{
+    const p0={x:0,y:0},p1={x:0,y:4},p2={x:4,y:4},p3={x:4,y:0};
+    const source:SourceScenePath={
+      id:'curve',paintingOp:'stroke',strokeWidth:2,dashArray:[4,2],dashPhase:1,
+      bounds:{x:0,y:0,width:4,height:4},
+      subpaths:[{points:[p0,p1,p2,p3],isClosed:false,operations:[
+        {type:'move',point:p0},{type:'curve',p1,p2,p3},
+      ]}],
+      clips:[{rule:'nonzero',subpaths:line('clip',0,0).subpaths}],
+    };
+    const rotate=composePathTransform(undefined,{x:0,y:0},{type:'rotate',degrees:90});
+    const scale=composePathTransform(rotate,{x:0,y:0},{type:'scale',factor:2});
+    const mirror=composePathTransform(scale,{x:0,y:0},{type:'mirror',axis:'y'});
+    const path=transformNativePath(source,mirror);
+    const curve=path.subpaths[0].operations[1];
+    expect(curve.type).toBe('curve');
+    if(curve.type!=='curve')throw Error('lost native curve');
+    expect(curve.p1.x).toBeCloseTo(8);expect(curve.p1.y).toBeCloseTo(0);
+    expect(curve.p2.x).toBeCloseTo(8);expect(curve.p2.y).toBeCloseTo(8);
+    expect(curve.p3.x).toBeCloseTo(0);expect(curve.p3.y).toBeCloseTo(8);
+    expect(path.strokeWidth).toBeCloseTo(4);
+    expect(path.dashArray).toEqual([8,4]);
+    expect(path.dashPhase).toBe(2);
+    expect(path.clips).toBe(source.clips);
+    expect(source.subpaths[0].operations[1]).toEqual({type:'curve',p1,p2,p3});
+    expect(()=>composePathTransform(undefined,p0,{type:'scale',factor:0})).toThrow();
+  });
+  it('indexes rotated geometry at its new location without changing the source record',()=>{
+    const source=line('a',10,0);
+    const scene=new NativePathScene([source]);
+    const transform=composePathTransform(undefined,{x:0,y:0},{type:'rotate',degrees:90});
+    const edits=new Map<string,PathPlacement>([['a',{x:0,y:0,hidden:false,transform}]]);
+    expect(scene.query({x:9,y:-1,width:4,height:2},edits)).toEqual([]);
+    const result=scene.query({x:-1,y:9,width:2,height:4},edits);
+    expect(result).toHaveLength(1);
+    expect(result[0].shape).toBe(source);
+    expect(result[0].renderShape.subpaths[0].points[0].y).toBeCloseTo(10);
+    expect(scene.get('a',edits)?.renderShape).toBe(result[0].renderShape);
   });
 });
