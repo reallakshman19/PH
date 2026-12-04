@@ -45,7 +45,7 @@ export default function V3Viewport({routes,nativeEdits,remainingPaths,remainingP
           ctx.globalAlpha=.65;ctx.strokeStyle=p.strokeColor??'#64748b';ctx.fillStyle=p.fillColor??'#94a3b8';ctx.lineWidth=Math.max(.5/scale,p.strokeWidth);ctx.setLineDash(p.dashArray??[]);
           const native=getPath(p);if(p.paintingOp.includes('fill'))ctx.fill(native,p.paintingOp.includes('even-odd')?'evenodd':'nonzero');if(p.paintingOp.includes('stroke'))ctx.stroke(native);ctx.restore();
         }ctx.restore();}
-      for(const e of authoredIndex.query(visible,noPlacements)){const p=e.shape;ctx.save();ctx.strokeStyle=p.strokeColor??'#475569';ctx.fillStyle=p.fillColor??'#94a3b8';ctx.lineWidth=Math.max(.5/scale,p.strokeWidth);ctx.setLineDash(p.dashArray??[]);const path=getPath(p);if(p.paintingOp.includes('fill'))ctx.fill(path,p.paintingOp.includes('even-odd')?'evenodd':'nonzero');if(p.paintingOp.includes('stroke'))ctx.stroke(path);ctx.restore();}
+      for(const e of authoredIndex.query(visible,noPlacements)){const p=e.shape;ctx.save();ctx.strokeStyle=chosen.has(p.id)?'#dc2626':p.strokeColor??'#475569';ctx.fillStyle=p.fillColor??'#94a3b8';ctx.lineWidth=Math.max((chosen.has(p.id)?3:.5)/scale,p.strokeWidth);ctx.setLineDash(p.dashArray??[]);const path=getPath(p);if(p.paintingOp.includes('fill'))ctx.fill(path,p.paintingOp.includes('even-odd')?'evenodd':'nonzero');if(p.paintingOp.includes('stroke'))ctx.stroke(path);ctx.restore();}
       for(const e of index.query(visible,noPlacements)){ctx.strokeStyle=chosen.has(e.shape.id)?'#dc2626':'#0369a1';ctx.lineWidth=(chosen.has(e.shape.id)?3:1.5)/scale;ctx.stroke(getPath(e.shape));}
     }
     if(draft&&display!=='source'){ctx.fillStyle='#dc2626';ctx.beginPath();ctx.arc(draft.x,draft.y,4/scale,0,Math.PI*2);ctx.fill();}
@@ -70,7 +70,8 @@ export default function V3Viewport({routes,nativeEdits,remainingPaths,remainingP
     if(tool==='line'){const p=snapAt({x,y},new Set(),draft);if(draft){if(Math.hypot(p.x-draft.x,p.y-draft.y)>1e-8)onDraw(draft,p);setDraft(undefined);}else setDraft(p);return;}
     const ctx=e.currentTarget.getContext('2d');if(!ctx)return;
     ctx.save();ctx.resetTransform();ctx.lineWidth=2*tol;
-    const picked=index.query({x:x-tol,y:y-tol,width:2*tol,height:2*tol},noPlacements).reverse().find(p=>ctx.isPointInStroke(getPath(p.shape),x,y));
+    const pickBox={x:x-tol,y:y-tol,width:2*tol,height:2*tol};
+    const picked=[...authoredIndex.query(pickBox,noPlacements),...index.query(pickBox,noPlacements)].reverse().find(p=>ctx.isPointInStroke(getPath(p.shape),x,y)||(p.shape.paintingOp.includes('fill')&&ctx.isPointInPath(getPath(p.shape),x,y,p.shape.paintingOp.includes('even-odd')?'evenodd':'nonzero')));
     ctx.restore();onSelect(picked?.shape.id??'',e.shiftKey);
   }
   return <div className="flex min-w-0 flex-1 flex-col gap-1">

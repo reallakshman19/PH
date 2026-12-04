@@ -1,3 +1,4 @@
+import {useToastStore} from '@/core/toast/store';
 import type { EngineeringData } from '@/core/engineering-workspace/projectCodec';
 import type { NtsJoin } from '@/core/pipe-join/ntsJoin';
 import type { SchematicPage } from '@/core/schematic/schematicProjectCodec';
@@ -101,6 +102,7 @@ export async function exportCurrentWriterProject(
     ? await runPackProjectZipViaWorker(packInput, input.workerClient)
     : await exportPdfHubWriterProject(packInput);
 
+  for(const message of result.compatibilityWarnings??[])useToastStore.getState().addToast({type:'info',title:'Project saved with a Canvas V3 note',message,duration:9000});
   return result.bytes;
 }
 

@@ -1,3 +1,4 @@
+import {useToastStore} from '@/core/toast/store';
 import { restoreEngineeringProject, useEngineeringStore } from '@/core/engineering-workspace/store';
 import { restoreNtsJoins, useNtsJoinStore } from '@/core/pipe-join/ntsJoinStore';
 import { restoreSchematicProject, useSchematicProject } from '@/core/schematic/schematicProjectStore';
@@ -613,7 +614,7 @@ export async function commitStagedWriterProjectImport(
       // A failure in this optional subsystem must not undo the opened PDF/Writer/OCR document.
       try{const {installEngineeringProject}=await import('@/core/engineering-v3/sharedProject');
         if(useSessionStore.getState().documentKey===fingerprint)installEngineeringProject(project.engineeringV3,fingerprint);
-      }catch(error){console.warn('Engineering V3 project recovery:',error);}
+      }catch(error){useToastStore.getState().addToast({type:'info',title:'Canvas V3 recovery note',message:String(error),duration:9000});}
     }
     return {
       originalPdfBytes: new Uint8Array(project.originalPdfBytes),

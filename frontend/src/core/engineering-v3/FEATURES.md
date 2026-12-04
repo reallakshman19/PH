@@ -1,6 +1,6 @@
 # Canvas feature continuity
 
-The V3 workspace contains Engineering routes, Native CAD, MTO and 3D. Native CAD is the existing production SourceCadPreview, not a replacement implementation. Existing entry points and file formats remain. No existing CAD source files are deleted by this workstream.
+The V3 workspace contains Engineering routes, Native CAD, MTO and 3D. Native CAD is the existing production SourceCadPreview using the common V3 edit backend. Native drafting objects, engineering routes and mixed edits now share the same region document and undo/redo; engineering geometry is projected into the existing native editor. Existing entry points and file formats remain. No existing CAD source files are deleted by this workstream.
 
 | Existing capability | Current V3 access / implementation |
 | --- | --- |
@@ -17,7 +17,7 @@ The V3 workspace contains Engineering routes, Native CAD, MTO and 3D. Native CAD
 | Existing Pipe Runs and NTS preview | Existing operations retained; Pipe Runs region defaults to V3; legacy scaled port remains accessible |
 | Profile extrusion and existing 3D tools | Native CAD, existing 3D workspace retained; V3 adds physical and drawing-space pipe previews |
 | Standalone blank CAD and existing CAD drawing open/save | Existing StandaloneCadWorkspace retained |
-| Existing application project ZIP and CAD edits | Existing save/open retained; V3 currently has its own portable ZIP and IndexedDB |
+| Existing application project ZIP and CAD edits | Existing save/open retained; V3 portable ZIP, IndexedDB and optional extension within the existing engineering.json member |
 | Engineering region recognition, parametric connections, partial dimensions, cross-view core, MTO | V3 additions |
 
-Current separation: Native CAD edits and reconstructed route edits are separate authoring stores. Native CAD saves through the existing application project workflow; V3 engineering routes save through V3 ZIP. Full cross-store editing, unified project archive, standalone V3 authoring, physical fitting meshes and runtime regression execution remain work to do. Do not remove the existing tools or entry points before equivalent functionality is available. This is a development inventory, not runtime restrictions or approval infrastructure.
+Current scope: V3 native path commands and engineering commands share a document and transaction history. Generic authored geometry stays native; reconstructed route edits modify the engineering model. Native polyline joins group existing routes without collapsing engineering identities. Native source paths, text/table/image tools and extrusion use the existing editor; legacy schematic/calibration/MTO transfers, standalone CAD, old porting and their separate stores remain available. Native V3 and legacy editor histories are not globally unified. General cross-view/compound engineering topology, all-mode rendering of content, complete legacy migration, and browser regressions remain work to do. No existing tools removed. This is a development inventory, not runtime restrictions.

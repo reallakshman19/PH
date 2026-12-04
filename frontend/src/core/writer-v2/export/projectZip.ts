@@ -97,6 +97,7 @@ export interface ExportPdfHubProjectResult {
   elementCount: number;
   assetCount: number;
   ocrProjectIncluded: boolean;
+  compatibilityWarnings?:readonly string[];
 }
 
 export interface ImportPdfHubProjectResult {
@@ -183,6 +184,7 @@ export async function exportPdfHubWriterProject(
     assetDirectory: 'assets/',
   };
 
+  const exportWarnings:string[]=[];
   const hasEngineering=Boolean(input.engineering&&(input.engineering.objects.length||Object.keys(input.engineering.calibrations).length||input.engineering.regions?.length));
   const hasV3=Boolean(input.engineeringV3?.regions.length&&documentMode==='pdfOverlay'&&originalPdfSha256&&input.originalPdfPlacement!=='host-pdf-prefix');
   if(hasEngineering||hasV3){
@@ -193,7 +195,7 @@ export async function exportPdfHubWriterProject(
     let json=hasV3?JSON.stringify({...engineering,canvasV3:JSON.parse(encodeArchive(input.engineeringV3!))}):legacyJson;
     if(new TextEncoder().encode(json).byteLength>ENGINEERING_PROJECT_BYTE_LIMIT){
       // Existing project saving remains available; the separate V3 ZIP retains large models.
-      if(hasV3){console.warn('Canvas V3 exceeds the common engineering member size; use Save V3 project ZIP.');json=legacyJson;}
+      if(hasV3){exportWarnings.push('Canvas V3 exceeds the common engineering member size. Save V3 project ZIP separately to retain the complete model.');json=legacyJson;}
       if(new TextEncoder().encode(json).byteLength>ENGINEERING_PROJECT_BYTE_LIMIT)throw new Error('Canvas/MTO project exceeds its 16 MiB geometry budget.');
     }
     files.engineering='engineering.json';zip.file(files.engineering,json);
@@ -319,6 +321,7 @@ export async function exportPdfHubWriterProject(
     elementCount: input.elements.length,
     assetCount: assets.length,
     ocrProjectIncluded: Boolean(input.ocrProject),
+    ...(exportWarnings.length?{compatibilityWarnings:exportWarnings}:{}),
   };
 }
 

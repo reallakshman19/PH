@@ -112,7 +112,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     edits:projection.edits,getEdits:()=>{const current=currentSession();return current?projectUnifiedCad(current.present).edits:[];},
     execute:(commands,intent)=>{const next=dispatchEngineering(ensureSession(),{type:'native-transaction',commands,intent});commitSession(next);},
     step,canUndo:session.past.length>0,canRedo:session.future.length>0,
-    initialSelection:selected,onSelection:updateSelection,
+    initialSelection:selected.map(id=>projection.bindings.has(id)?id:[...projection.bindings].find(([,ids])=>ids.includes(id))?.[0]??id),onSelection:updateSelection,
   }:undefined;
   function importLegacyCad(){
     try{
@@ -169,12 +169,14 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
     finally{if(job.current===ctl){job.current=null;setBusy(false);}}
   }
-  const route=model?.result.routes.find(r=>r.id===selected[0]),component=model?.components.find(c=>c.routeIds.length===1&&c.routeIds[0]===route?.id);
+  const expandedSelection=[...new Set(selected.flatMap(id=>projection?.bindings.get(id)??[id]))];
+  const route=model?.result.routes.find(r=>r.id===expandedSelection[0]),component=model?.components.find(c=>c.routeIds.length===1&&c.routeIds[0]===route?.id);
   const attrs=component?.attributes??{};
   const options=session?.present.options;
   const updateSpatial=(patch:NonNullable<typeof options>['spatial'])=>{if(options)command({type:'options',options:{...options,spatial:{...options.spatial,...patch}}});};
   const setAttribute=(name:keyof RouteAttributes,value:string)=>{if(route)command({type:'attributes',routeId:route.id,patch:{[name]:['boreMm','outsideDiameterMm','wallThicknessMm','endOutsideDiameterMm','endWallThicknessMm'].includes(name)?numeric(value):value||undefined}});};
-  const selectedIds=selected.filter(id=>model?.result.routes.some(r=>r.id===id));
+  const selectedIds=expandedSelection.filter(id=>model?.result.routes.some(r=>r.id===id));
+  const selectedNative=selected.filter(id=>session?.present.cadEdits?.[id]?.native);
   const [angle,setAngle]=useState('90'),[factor,setFactor]=useState('1.5'),[dx,setDx]=useState('10'),[dy,setDy]=useState('0');
   const [constructionDistance,setConstructionDistance]=useState('5'),[constructionEnd,setConstructionEnd]=useState<'start'|'end'>('end');
   return <section aria-label="Engineering V3 workspace" className="flex min-h-0 flex-1 flex-col overflow-auto p-2 text-xs gap-2">
@@ -211,9 +213,10 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         {model.result.profile.view==='isometric'&&<button className={btn} onClick={()=>updateSpatial({isoAxes:{x:{x:Math.sqrt(3)/2,y:.5},y:{x:-Math.sqrt(3)/2,y:.5},z:{x:0,y:-1}}})}>Use standard ISO axes</button>}
       </div>
       {tab==='canvas'&&<div className="flex flex-wrap lg:flex-nowrap gap-2 min-h-[450px]">
-        <V3Viewport routes={model.result.routes.filter(r=>!session.present.hiddenRoutes?.includes(r.id))} nativeEdits={Object.values(session.present.cadEdits??{})} remainingPaths={model.result.acquired.paths} remainingPathIds={model.result.remainingPathIds} region={region.rect} reference={reference} pageWidth={viewport.width} pageHeight={viewport.height} selected={selectedIds} onSelect={(id,add)=>setSelected(old=>!id?[]:add?old.includes(id)?old.filter(x=>x!==id):[...old,id]:[id])} onMove={delta=>command({type:'transform',routeIds:selectedIds,delta,connected:true})} onDraw={(a,b)=>{const id='manual/'+crypto.randomUUID();command({type:'add',route:{id,kind:'centerline',sourceIds:[],curve:{kind:'line',line:{a,b}}}});setSelected([id]);}}/>
+        <V3Viewport routes={model.result.routes.filter(r=>!session.present.hiddenRoutes?.includes(r.id))} nativeEdits={Object.values(session.present.cadEdits??{})} remainingPaths={model.result.acquired.paths} remainingPathIds={model.result.remainingPathIds} region={region.rect} reference={reference} pageWidth={viewport.width} pageHeight={viewport.height} selected={[...selectedIds,...selectedNative]} onSelect={(id,add)=>setSelected(old=>!id?[]:add?old.includes(id)?old.filter(x=>x!==id):[...old,id]:[id])} onMove={delta=>{const current=currentSession();if(!current)return;const cad=projectUnifiedCad(current.present).edits.filter(e=>selectedNative.includes(e.pathId));command({type:'batch',commands:[{type:'transform',routeIds:selectedIds,delta,connected:true},{type:'native-transaction',commands:cad.map(before=>({id:before.pathId,before,after:{...before,x:before.x+delta.x,y:before.y+delta.y}}))}]});}} onDraw={(a,b)=>{const id='manual/'+crypto.randomUUID();command({type:'add',route:{id,kind:'centerline',sourceIds:[],curve:{kind:'line',line:{a,b}}}});setSelected([id]);}}/>
         <aside className="w-full lg:w-64 shrink-0 border rounded p-2 space-y-2">
           <label>Route <select className={field+' w-full'} value={route?.id??''} onChange={e=>setSelected(e.target.value?[e.target.value]:[])}><option value="">Select route</option>{model.result.routes.map((r,i)=><option key={r.id} value={r.id}>{i+1} · {r.kind}</option>)}</select></label>
+          {selectedNative.length>0&&<div className="space-y-1"><p>{selectedNative.length} native CAD entities selected.</p><button className={btn} onClick={()=>setTab('native')}>Edit native geometry / content</button><button className={btn} onClick={()=>{const current=currentSession();if(current)command({type:'native-transaction',commands:projectUnifiedCad(current.present).edits.filter(e=>selectedNative.includes(e.pathId)).map(before=>({id:before.pathId,before}))});}}>Delete selected CAD</button></div>}
           {route&&<div key={route.id} className="space-y-1">
             <label>Length mm <input className={field+' w-full'} type="number" key={model.associated.lengths[route.id]??''} defaultValue={model.associated.lengths[route.id]??''} onBlur={e=>command({type:'length',routeId:route.id,lengthMm:numeric(e.target.value)})}/></label>
             {(['physicalId','lineTag','boreMm','outsideDiameterMm','wallThicknessMm','endOutsideDiameterMm','endWallThicknessMm','material','rating'] as const).map(n=><label key={n} className="block">{n==='physicalId'?'Physical component ID (same ID in other views)':n}<input className={field+' w-full'} key={String(attrs[n]??'')} defaultValue={attrs[n]??''} onBlur={e=>setAttribute(n,e.target.value)}/></label>)}

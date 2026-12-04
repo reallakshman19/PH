@@ -54,6 +54,16 @@ describe('One V3 CAD and engineering document',()=>{
    expect(editedModel(next.present).components.some(c=>c.kind==='elbow')).toBe(true);
    expect(editableRoutes(next.present)).toHaveLength(3);
  });
+ it('moves native and engineering entities in a single mixed-selection transaction',()=>{
+   const initial=createEditSession(result([line('a',0,0,20,0)]));
+   const native=draftNativePath('rectangle',[p(30,30),p(60,60)]);
+   const edit:CadPathEdit={pathId:'cad-local-path-1-12345678901234567890123456789012',pageNumber:1,pathSha256:'sha256:'+'0'.repeat(64),x:0,y:0,hidden:false,native,nativeOrder:0};
+   const withCad=dispatchEngineering(initial,{type:'native-transaction',commands:[{id:edit.pathId,after:edit}]});
+   const next=dispatchEngineering(withCad,{type:'batch',commands:[{type:'transform',routeIds:['a'],delta:p(5,10)},{type:'native-transaction',commands:[{id:edit.pathId,before:edit,after:{...edit,x:5,y:10}}]}]});
+   expect(editableRoutes(next.present)[0].curve).toEqual(line('a',5,10,25,10).curve);
+   expect(next.present.cadEdits?.[edit.pathId].x).toBe(5);
+   expect(undoEngineering(next).present).toBe(withCad.present);
+ });
  it('hiding a pipe does not delete its physical engineering quantity',()=>{
    const initial=createEditSession(result([line('a',0,0,20,0)]));
    const a=projectUnifiedCad(initial.present).edits[0];
