@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { test,expect } from '@playwright/test';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
@@ -40,12 +41,23 @@ test('Chart to Table: actual PDF crop, calibration, editable output and region p
  const tolerance=200/(.6*Math.min(size.width,size.height));
  expect(Math.abs(Number(await x.inputValue())-50)).toBeLessThanOrEqual(tolerance);
  expect(Math.abs(Number(await y.inputValue())-50)).toBeLessThanOrEqual(tolerance);
- await y.fill('42');
+ const exactX='1234567890.12345',exactY='0.123456789012345';
+ await x.fill(exactX);
+ await y.fill(exactY);
  await page.getByRole('button',{name:'Close Chart to Table',exact:true}).filter({visible:true}).first().click();
  await page.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
- await expect(panel.getByLabel('Y value for point 1',{exact:true})).toHaveValue('42');
+ await expect(panel.getByLabel('Y value for point 1',{exact:true})).toHaveValue(exactY);
  const [download]=await Promise.all([page.waitForEvent('download'),panel.getByRole('button',{name:'CSV',exact:true}).click()]);
  expect(download.suggestedFilename()).toMatch(/\.csv$/);
+ expect(await readFile(await download.path(),'utf8')).toContain(exactX+','+exactY);
+ const [excel]=await Promise.all([page.waitForEvent('download'),panel.getByRole('button',{name:'Excel',exact:true}).click()]);
+ const workbook=await JSZip.loadAsync(await readFile(await excel.path()));
+ const sheet=await workbook.file('xl/worksheets/sheet1.xml')!.async('string');
+ expect(sheet).toContain('<c r="B2"><v>'+exactX+'</v></c>');
+ expect(sheet).toContain('<c r="C2"><v>'+exactY+'</v></c>');
+ await panel.getByRole('button',{name:'Insert into Writer',exact:true}).click();
+ await expect(page.getByTestId('ocr-writer-connected-summary')).toHaveAttribute('data-status','success',{timeout:20000});
+
  await page.getByRole('tab',{name:'Write'}).click();
  const [project]=await Promise.all([page.waitForEvent('download',{timeout:25000}),page.getByRole('button',{name:'Save Project'}).click()]);
  const stream=await project.createReadStream();if(!stream)throw Error('Missing project archive');
@@ -53,7 +65,11 @@ test('Chart to Table: actual PDF crop, calibration, editable output and region p
  const bytes=Buffer.concat(chunks),zip=await JSZip.loadAsync(bytes);
  const entry=zip.file('ocr/regions.json');expect(entry).not.toBeNull();
  const regions=JSON.parse(await entry!.async('text'));
- expect(regions).toHaveLength(1);expect(regions[0].chartDraft.samples[0].overrideY).toBe('42');
+ const elements=JSON.parse(await zip.file('writer-elements.json')!.async('text')) as import('../src/core/writer-v2/types').WriterElementV2[];
+ const tables=elements.filter(e=>e.id.startsWith('chart-table-'));
+ expect(tables).toHaveLength(1);
+ expect(tables[0].tableData?.rows[0].cells.map(c=>c.text).slice(1,3)).toEqual([exactX,exactY]);
+ expect(regions).toHaveLength(1);expect(regions[0].chartDraft.samples[0].overrideX).toBe(exactX);expect(regions[0].chartDraft.samples[0].overrideY).toBe(exactY);
  const fresh=await browser.newContext();
  try{
   const restored=await fresh.newPage();await stubNativeFilePickers(restored);await restored.goto('./');
@@ -69,7 +85,7 @@ test('Chart to Table: actual PDF crop, calibration, editable output and region p
   await regionRow.getByTestId('ocr-region-select').click({timeout:15000});
   await restored.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
   const panel=restored.getByTestId('chart-to-table-workspace').filter({visible:true}).first();
-  await expect(panel.getByLabel('Y value for point 1',{exact:true})).toHaveValue('42');
+  await expect(panel.getByLabel('Y value for point 1',{exact:true})).toHaveValue(exactY);
   await expect(panel.getByLabel('X anchor 2 value',{exact:true})).toHaveValue('100');
  }finally{await fresh.close().catch(()=>undefined);}
 

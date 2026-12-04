@@ -50,7 +50,8 @@ export function sampleValues(draft: ChartDraft, s: Sample) {
   return { x: s.overrideX === undefined ? v.x : finite(s.overrideX), y: s.overrideY === undefined ? v.y : finite(s.overrideY) };
 }
 export function formatValue(v: number | null): string {
-  return v === null || !Number.isFinite(v) ? '' : Number(v.toPrecision(10)).toString();
+  // Match numeric XLSX output: use the shortest text that round-trips to v.
+  return v === null || !Number.isFinite(v) ? '' : v.toString();
 }
 function csvText(value: string): string {
   // Avoid spreadsheet formula execution in user-entered headers/series names.

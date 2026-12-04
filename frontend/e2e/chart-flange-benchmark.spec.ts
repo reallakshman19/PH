@@ -67,7 +67,7 @@ test('CT-B09 PDF crop, five engineering curves, physical units and wide CSV',asy
   const address=String.fromCharCode(65+j)+(i+2);
   const numberCell=new RegExp('<c r="'+address+'"><v>([^<]+)</v></c>').exec(sheet);
   if(value===null)expect(sheet).toContain('<c r="'+address+'"/>');
-  else {expect(numberCell).not.toBeNull();expect(Number(numberCell![1])).toBeCloseTo(value,4);}
+  else {expect(numberCell).not.toBeNull();expect(Number(numberCell![1])).toBe(value);}
  }));
  expect(Math.max(...errors)).toBeLessThan(200);
  await page.getByRole('button',{name:'Close Chart to Table',exact:true}).filter({visible:true}).first().click();
@@ -184,14 +184,28 @@ test('CT-B09 automatic chart calibration reads ticks and scale words without man
   const reportPage=await fresh.newPage();await stubNativeFilePickers(reportPage);await reportPage.goto('./');
   await reportPage.getByRole('tab',{name:'Write',exact:true}).click();
   await reportPage.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'chart-wide-report.pdfhub.zip',mimeType:'application/zip',buffer:bytes});
-  await expect.poll(()=>reportPage.getByTestId('writer-blank-page-canvas').count(),{timeout:30000}).toBeGreaterThan(1);
+  await expect.poll(async()=>{
+   const alert=await reportPage.getByRole('alert').filter({hasText:/Auto-flow|column edges/}).allTextContents();
+   if(alert.length) return alert.join('; ');
+   return await reportPage.getByTestId('writer-blank-page-canvas').count()>1?'paginated':'waiting for pagination';
+  },{timeout:30000}).toBe('paginated');
   const pageCount=await reportPage.getByTestId('writer-blank-page-canvas').count();
   await reportPage.getByRole('tab',{name:'File',exact:true}).click();
   const [flat]=await Promise.all([reportPage.waitForEvent('download'),reportPage.getByRole('button',{name:'Export flattened PDF',exact:true}).click()]);
   const flatPath=await flat.path();if(!flatPath)throw Error('Missing paginated PDF');
   const pdf=await getDocument({data:new Uint8Array(await readFile(flatPath))}).promise;
-  try{expect(pdf.numPages).toBe(pageCount);expect(pdf.numPages).toBeGreaterThan(1);}
-  finally{await pdf.destroy();}
+  try{
+   expect(pdf.numPages).toBe(pageCount);expect(pdf.numPages).toBeGreaterThan(1);
+   const queryX=elements[0].rect.x+(elements[0].tableData?.defaultCellStyle?.padding??3);
+   const printedRows:string[]=[],printedNumbers:string[]=[];
+   for(let pageNumber=1;pageNumber<=pdf.numPages;pageNumber++){
+    const printed=await (await pdf.getPage(pageNumber)).getTextContent();
+    printedRows.push(...printed.items.flatMap(item=>'str' in item&&Math.abs(item.transform[4]-queryX)<.1&&/^\d+$/.test(item.str)?[item.str]:[]));
+    printedNumbers.push(...printed.items.flatMap(item=>'str' in item&&/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/.test(item.str)?[item.str]:[]));
+   }
+   expect(printedRows).toEqual(expected.map(row=>row[0]));
+   expect(printedNumbers).toEqual(expected.flat().filter(Boolean));
+  }finally{await pdf.destroy();}
   await writeFile(test.info().outputPath('CT-B09-writer-pagination.json'),JSON.stringify({rows:expected.length,pageCount,editableTableCount:elements.length}));
  }finally{await fresh.close();}
 });

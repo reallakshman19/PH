@@ -1,12 +1,31 @@
 import { describe,it,expect } from 'vitest';
 import JSZip from 'jszip';
-import { newChartDraft } from './manualChart';
+import { chartCsv,newChartDraft } from './manualChart';
 import { decodeChartDraft,readChartJson } from './chartCodec';
 import { appendPastedRows } from './chartEditing';
-import { batchSamples } from './chartBatch';
+import { batchSamples,wideBatchCsv } from './chartBatch';
 import { chartMatrix,chartWriterTable,chartXlsx,excelColumn } from './chartExports';
 describe('chart persistence and exports',()=>{
  it('uses Excel column names beyond Z',()=>{expect([0,25,26,51,52,701,702].map(excelColumn)).toEqual(['A','Z','AA','AZ','BA','ZZ','AAA']);});
+ it('preserves round-trip precision in long and wide CSV, Writer, and numeric XLSX',async()=>{
+  const x='1234567890.12345',y='0.123456789012345';
+  const d=appendPastedRows(newChartDraft(),x+'\t'+y+'\n0\t','A','left');
+  d.samples=d.samples.map((s,i)=>({...s,batchId:'precision',queryAxis:'x',queryValue:i===0?Number(x):0}));
+  expect.soft(chartCsv(d).split('\r\n').slice(1,-1)).toEqual([
+   '"A",'+x+','+y+',"manual"','"A",0,,"manual"',
+  ]);
+  expect.soft(wideBatchCsv(d)?.split('\r\n').slice(1,-1)).toEqual(['0,',x+','+y]);
+  expect.soft(chartWriterTable(d,400).rows.map(r=>r.cells.map(c=>c.text))).toEqual([
+   ['A',x,y,'manual'],['A','0','','manual'],
+  ]);
+  expect.soft(chartWriterTable(d,400,true).rows.map(r=>r.cells.map(c=>c.text))).toEqual([['0',''],[x,y]]);
+  for(const [wide,xCell,yCell] of [[false,'B2','C2'],[true,'A3','B3']] as const){
+   const zip=await JSZip.loadAsync(await chartXlsx(d,wide));
+   const sheet=await zip.file('xl/worksheets/sheet1.xml')!.async('string');
+   expect(sheet).toContain('<c r="'+xCell+'"><v>'+x+'</v></c>');
+   expect(sheet).toContain('<c r="'+yCell+'"><v>'+y+'</v></c>');
+  }
+ });
  it('exports inverse batch in physical units with nulls preserved in native Writer and XLSX',async()=>{
   const d=newChartDraft();d.x={label:'Moment (ft-lb)',scale:'linear',multiplier:1000,anchors:[{point:{x:0,y:1},value:'0'},{point:{x:1,y:1},value:'100'}]};d.y={label:'Pressure (psi)',scale:'linear',multiplier:1000,anchors:[{point:{x:0,y:1},value:'0'},{point:{x:0,y:0},value:'10'}]};
   d.samples=batchSamples(d,[{id:'a',name:'A',color:'#000000',segments:[{kind:'line',a:{x:0,y:0},b:{x:1,y:1}}]},{id:'b',name:'B',color:'#000000',segments:[{kind:'line',a:{x:.2,y:.4},b:{x:.6,y:.8}}]}],'y',[5000,9000],'left','inverse');
