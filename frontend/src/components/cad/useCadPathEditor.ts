@@ -1,20 +1,18 @@
 import { useMemo, useRef, useState } from 'react';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
+import type { AffineMatrix2D } from '@/core/cad-geometry/types';
+import { composePathTransform, transformNativePath, type PathTransformCommand } from '@/core/engineering-canvas/pathTransforms';
+import { pathGeometryBounds } from '@/core/engineering-canvas/pathBounds';
 import type { SourceScenePath } from '@/core/cad-geometry/sourceScene';
 import {
-  editsForCadPreview, replaceCadPreviewEdit, sameCadPathEdit, useCadProjectEdits,
+  editsForCadPreview, executeCadEdit, stepCadEditHistory, sameCadPathEdit, useCadProjectEdits,
 } from '@/core/cad-modeling/cadProjectEditsStore';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 
 type Selection = { id:string; digest:string };
 export type CadMoveSource = Selection & { before?:CadPathEdit; offset:{x:number;y:number} };
-type EditCommand = { id:string; before?:CadPathEdit; after?:CadPathEdit };
-type History = { undo:EditCommand[]; redo:EditCommand[] };
-const emptyHistory:History = {undo:[],redo:[]};
-const previewHistory = new WeakMap<SourceScenePreview,History>();
 // Retain checked hashes when the same immutable source preview is closed and reopened.
 const previewHashes = new WeakMap<SourceScenePreview,ReadonlyMap<string,string>>();
-const MAX_HISTORY=64;
 
 export function useCadPathEditor(preview:SourceScenePreview) {
   const {scene,owner}=preview;
@@ -22,7 +20,9 @@ export function useCadPathEditor(preview:SourceScenePreview) {
   const [selection,setSelection]=useState<Selection|null>(null);
   const [error,setError]=useState('');
   const [hashes,setHashes]=useState(()=>previewHashes.get(preview)??preview.verifiedPathHashes);
-  const [history,setHistory]=useState(()=>previewHistory.get(preview)??emptyHistory);
+  const undo=useCadProjectEdits(s=>s.undo);
+  const redo=useCadProjectEdits(s=>s.redo);
+  const activeHistory=edits===editsForCadPreview(owner);
   const request=useRef(0);
   const paths=useMemo(()=>new Map(scene.paths.map(path=>[path.id,path])),[scene.paths]);
   const latestById=useMemo(()=>new Map(
@@ -54,25 +54,21 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       if(request.current===token)setError(e instanceof Error?e.message:'The selected source path could not be verified.');
     }
   }
-  function saveHistory(next:History){
-    previewHistory.set(preview,next);setHistory(next);
-  }
   function report(e:unknown){
     setError(e instanceof Error?e.message:'The CAD edit could not be applied.');
   }
-  function write(base:Selection,before:CadPathEdit|undefined,x:number,y:number,hidden:boolean){
-    const next=x||y||hidden
-      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden}
+  function write(base:Selection,before:CadPathEdit|undefined,x:number,y:number,hidden:boolean,transform?:AffineMatrix2D){
+    const next=x||y||hidden||transform
+      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden,...(transform?{transform}:{})}
       : undefined;
     if(sameCadPathEdit(before,next)){setError('');return;}
     try{
-      replaceCadPreviewEdit(owner,base.id,before,next);
-      saveHistory({undo:[...history.undo.slice(1-MAX_HISTORY),{id:base.id,before,after:next}],redo:[]});
+      executeCadEdit(owner,{id:base.id,before,after:next});
       setError('');
     }catch(e){report(e);}
   }
   function update(x:number,y:number,hidden:boolean){
-    if(selection)write(selection,current,x,y,hidden);
+    if(selection)write(selection,current,x,y,hidden,current?.transform);
   }
   function captureMove():CadMoveSource|null {
     return selection&&!current?.hidden
@@ -81,19 +77,25 @@ export function useCadPathEditor(preview:SourceScenePreview) {
   }
   function commitMove(move:CadMoveSource,x:number,y:number){
     if(selection?.id!==move.id||selection?.digest!==move.digest)return;
-    write(move,move.before,x,y,false);
+    write(move,move.before,x,y,false,move.before?.transform);
+  }
+  function transform(command:PathTransformCommand){
+    if(!selection)return;
+    const source=paths.get(selection.id);
+    if(!source)return;
+    try{
+      const shape=current?.transform?transformNativePath(source,current.transform):source;
+      const box=pathGeometryBounds(shape);
+      if(!box)return;
+      const matrix=composePathTransform(current?.transform,
+        {x:box.x+box.width/2,y:box.y+box.height/2},command);
+      transformNativePath(source,matrix);
+      write(selection,current,current?.x??0,current?.y??0,current?.hidden??false,matrix);
+    }catch(e){report(e);}
   }
   function step(direction:'undo'|'redo'){
-    const item=history[direction].at(-1);
-    if(!item)return;
-    try{
-      const undo=direction==='undo';
-      replaceCadPreviewEdit(owner,item.id,undo?item.after:item.before,undo?item.before:item.after);
-      saveHistory(undo
-        ? {undo:history.undo.slice(0,-1),redo:[...history.redo,item]}
-        : {undo:[...history.undo,item],redo:history.redo.slice(0,-1)});
-      setError('');
-    }catch(e){report(e);}
+    try{stepCadEditHistory(owner,direction);setError('');}
+    catch(e){report(e);}
   }
   return {
     selected:selection?.id??null, current, latestById, error, report, clearSelection, selectPath, captureMove, commitMove,
@@ -101,7 +103,8 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
     nudge:(dx:number,dy:number)=>update((current?.x??0)+dx,(current?.y??0)+dy,current?.hidden??false),
     toggleHidden:()=>update(current?.x??0,current?.y??0,!current?.hidden),
-    reset:()=>update(0,0,false), canUndo:history.undo.length>0, canRedo:history.redo.length>0,
+    reset:()=>{if(selection)write(selection,current,0,0,false);}, transform,
+    canUndo:activeHistory&&undo.length>0, canRedo:activeHistory&&redo.length>0,
     undo:()=>step('undo'), redo:()=>step('redo'),
   };
 }
