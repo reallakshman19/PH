@@ -68,6 +68,7 @@ function ControlPointForm({editor,data,onEditAction}:{editor:Editor;data:NativeP
     <label>Local Y <input className={field} aria-label="Control point local Y" value={y}
       onChange={e=>setCoords({x,y:e.currentTarget.value})}/></label>
     <button className={button} type="submit">Apply point</button>
+    {data.analytic&&<span>Editing a control point converts the analytic curve to a free Bézier path.</span>}
   </form>;
 }
 
