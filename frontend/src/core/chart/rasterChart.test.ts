@@ -7,6 +7,7 @@ function put(p:Pixels,x:number,y:number,c:RGB){p.data.set([...c,255],(y*p.width+
 describe('raster chart',()=>{
  it('detects outer plot strokes',()=>{const p=image();for(let i=20;i<=180;i++){put(p,i,20,[0,0,0]);put(p,i,180,[0,0,0]);put(p,20,i,[0,0,0]);put(p,180,i,[0,0,0]);}expect(detectPlot(p)).toEqual(plot);});
  it('recovers colored stroke center without crossing a gap',()=>{const p=image();for(let x=25;x<175;x++){if(x>=90&&x<=100)continue;for(let y=0;y<3;y++)put(p,x,40+Math.floor(x/2)+y,[20,80,200]);}const c=traceColor(p,plot,[20,80,200]);expect(c?.segments.length).toBeGreaterThan(100);expect(c?.segments.every(s=>Math.abs(s.a.x-s.b.x)<.006)).toBe(true);expect(detectColors(p,plot)[0]).toEqual([20,80,200]);});
+ it('retains monochrome curves when a coloured markup is present',()=>{const p=image();for(let x=25;x<175;x++){put(p,x,40+Math.floor(x/2),[0,0,0]);put(p,x,60+Math.floor(x/2),[0,0,0]);}for(let y=25;y<175;y++)for(let x=28;x<31;x++)put(p,x,y,[232,177,183]);const candidates=detectColors(p,plot);expect(candidates).toContainEqual([0,0,0]);expect(candidates.some(c=>c[0]-c[1]>45)).toBe(true);});
  it('returns no trace for empty image',()=>expect(traceColor(image(),plot,[20,80,200])).toBeNull());
 });
 describe('axis fit',()=>{

@@ -32,9 +32,11 @@ export function detectPlot(p:Pixels):Plot|null{
 }
 export function detectColors(p:Pixels,plot:Plot):RGB[]{
  const bins=new Map<string,{n:number;sum:RGB}>();
+ let neutral=0,total=0;
  const stride=Math.max(1,Math.floor(Math.sqrt(p.width*p.height/220000)));
  for(let y=Math.ceil(plot.top*p.height);y<Math.min(p.height,plot.bottom*p.height);y+=stride)for(let x=Math.ceil(plot.left*p.width);x<Math.min(p.width,plot.right*p.width);x+=stride){
   const c=rgb(p,x,y),hi=Math.max(...c),lo=Math.min(...c);
+  total++;if(dark(c))neutral++;
   if(hi-lo<45||lo>200)continue;
   const k=c.map(v=>Math.floor(v/32)).join(',');
   const bin=bins.get(k)??{n:0,sum:[0,0,0]};bin.n++;for(let i=0;i<3;i++)bin.sum[i]+=c[i];bins.set(k,bin);
@@ -46,7 +48,9 @@ export function detectColors(p:Pixels,plot:Plot):RGB[]{
   if(out.every(other=>dist(c,other)>85))out.push(c);
   if(out.length>=8)break;
  }
- return out.length?out:[[0,0,0]];
+ // A colored markup, highlight or legend must not suppress black engineering
+ // strokes. Keep a neutral candidate alongside chromatic candidates.
+ return neutral>=Math.max(5,total*.001)?[[0,0,0],...out.slice(0,7)]:out.length?out:[[0,0,0]];
 }
 /** Extract weighted vertical stroke centers and connect adjacent columns only.
  * Mutual-nearest association avoids inventing links at ambiguous crossings.
