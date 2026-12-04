@@ -52,6 +52,7 @@ import { extractAllPageFonts, extractPdfFontFromPage } from './PdfLibFontExtract
 import { existingTextMoveBoundaryIssue, type FontBox } from '@/core/existing-text/nativeTextClearance';
 import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
 import { prepareExistingTextRegionReflow } from './PdfLibExistingTextRegionReflow';
+import { planExistingTextNativeFontEdit } from './PdfLibExistingTextNativeFontEdit';
 import { planExistingTextDigitFallback } from './PdfLibExistingTextDigitFallback';
 import {
   projectNativeTextFragmentEdit, projectNativeTextFragmentsEdit, resolveIndependentTextRow, resolveIndependentTextShow, type IndependentTextShow,
@@ -252,6 +253,47 @@ async function prepareSimpleExistingTextReplacement(
     lib,
   );
 
+  if (input.intent.nativeFontEdit === true) {
+    const edit = fontMetadata
+      ? planExistingTextNativeFontEdit(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib)
+      : undefined;
+    if (!edit) {
+      throw new ExistingTextReplacementError('NATIVE_FIT_UNMEASURABLE', 'The checked text edit no longer fits the current layout.');
+    }
+    const { show, fit, font, operand } = edit;
+    let matchingFont: { name: import('pdf-lib').PDFName; ref: PDFRefT } | undefined;
+    let before = '';
+    let after = '';
+    if (font) {
+      const fonts = located.page.node.Resources()?.lookupMaybe(lib.PDFName.of('Font'), lib.PDFDict);
+      const name = Array.from({ length: 64 }, (_, index) => lib.PDFName.of(`PDFHubEdit${index + 1}`))
+        .find((key) => !fonts?.has(key));
+      if (!name) throw provenanceDrift('The page has no free resource name for the replacement font.');
+      matchingFont = { name, ref: font.embedIntoContext(document.context) };
+      const size = lib.PDFNumber.of(show.placement.textSpaceFontSize);
+      before = `${name} ${size} Tf\n`;
+      after = `${lib.PDFName.of(input.provenance.fontResourceName)} ${size} Tf\n`;
+    }
+    if (edit.charSpacing !== undefined) {
+      before += `${lib.setCharacterSpacing(edit.charSpacing)}\n`;
+      after = `${lib.setCharacterSpacing(show.placement.charSpacing)}\n${after}`;
+    }
+    if (show.resumeCursorAdjustment !== undefined) after += restoreTextPosition(show, lib);
+    const encoder = new TextEncoder();
+    const start = show.start + encoder.encode(before).length;
+    return {
+      patch: { located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
+        bytes: encoder.encode(`${before}${operand} Tj\n${after}`) },
+      baseFont: fit.baseFont,
+      fit,
+      matchingFont,
+      replacementRange: { start, end: start + operand.length },
+    };
+  }
+  if (input.intent.styleOverride) {
+    throw new ExistingTextReplacementError('UNSUPPORTED_REPLACEMENT_TEXT', 'The replacement style did not pass the native layout check.');
+  }
+
   const trueTypePlan = fontMetadata?.subtype === 'TrueType'
     ? planTrueTypeTextReplacement(
         currentContent, input.span, input.provenance, input.intent.replacementText, fontMetadata, located.page, lib,
@@ -310,9 +352,6 @@ async function prepareSimpleExistingTextReplacement(
   }
   if (!trueTypePlan && isRotatedNativePrefixIntent(input.span, input.intent)) {
     throw new ExistingTextReplacementError('NATIVE_FIT_UNMEASURABLE', 'Exact rotated editing requires the source TrueType font.');
-  }
-  if (trueTypePlan && input.intent.styleOverride) {
-    throw new ExistingTextReplacementError('UNSUPPORTED_REPLACEMENT_TEXT', 'Native TrueType edits preserve the original font style.');
   }
   if (fontMetadata?.subtype === 'Type0' || fontMetadata?.subtype === 'TrueType') {
     baseFont = fontMetadata.baseFont;
@@ -891,7 +930,11 @@ function validateWriteBoundary(
     );
   }
 
-  const { sourceFragment, sourceFragments, expectedText, styleOverride, regionReflow } = input.intent;
+  const { sourceFragment, sourceFragments, expectedText, styleOverride, regionReflow, nativeFontEdit } = input.intent;
+  if (nativeFontEdit !== undefined && (nativeFontEdit !== true || sourceFragment || sourceFragments ||
+    regionReflow || input.provenance.operator !== 'Tj')) {
+    throw provenanceDrift('The checked font edit no longer identifies one native text show.');
+  }
   if (regionReflow !== undefined && (!isExistingTextRegionConstraint(regionReflow) || styleOverride || sourceFragments)) {
     throw provenanceDrift('The checked edit has invalid reflow constraints.');
   }

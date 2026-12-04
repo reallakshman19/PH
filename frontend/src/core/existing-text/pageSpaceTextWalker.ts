@@ -51,6 +51,7 @@ export interface ExistingTextShowPlacement {
   advanceScale: number;
   advancePt: number | null;
   textSpaceAdvance: number | null;
+  textSpaceFontSize: number;
   horizontalFontSize: number;
   glyphOriginsPt: [number, number] | null;
 }
@@ -348,6 +349,7 @@ export function walkExistingTextPageSpaceShows(
           advanceScale: horizontalScale,
           advancePt: decoded.advance === null ? null : decoded.advance * Math.hypot(pageMatrix[0], pageMatrix[1]),
           textSpaceAdvance: decoded.advance,
+          textSpaceFontSize: fontSize,
           horizontalFontSize: fontSize * state.horizontalScale,
           glyphOriginsPt: decoded.advance === null ? null : [
             (decoded.firstOrigin - leadingAdjust) * Math.hypot(pageMatrix[0], pageMatrix[1]),

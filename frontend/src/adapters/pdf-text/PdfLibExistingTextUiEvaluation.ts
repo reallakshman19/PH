@@ -25,6 +25,7 @@ import type { PdfFontMetadata } from '@/core/pdf-fonts';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 import { prepareExistingTextRegionReflow } from './PdfLibExistingTextRegionReflow';
+import { nativeReplacementFont, planExistingTextNativeFontEdit } from './PdfLibExistingTextNativeFontEdit';
 import { analyzeExistingTextPageEdit } from './PdfLibExistingTextVisualClearance';
 import {
   resolveBestMatchingStandard14Font,
@@ -247,6 +248,16 @@ export async function evaluateExistingTextUiCapability(
         ? 'ROTATED_TEXT'
         : 'VISUAL_OVERFLOW',
       substituteFontName,
+    };
+  }
+
+  if (!sourceFragment && !sourceFragments && prepared.page && clearance.fontMetadata
+    && (nativeReplacementFont(input.styleOverride) || (!input.styleOverride && clearance.nativeFit?.status === 'overflows'))) {
+    const direct = planExistingTextNativeFontEdit(prepared.page.content, input.span, provenance, intent,
+      clearance.fontMetadata, document.getPage(input.span.pageIndex), lib);
+    if (direct) return {
+      status: 'native', intent: { ...intent, nativeFontEdit: true }, provenance,
+      nativeFit: direct.fit, fontMetadata: clearance.fontMetadata,
     };
   }
 

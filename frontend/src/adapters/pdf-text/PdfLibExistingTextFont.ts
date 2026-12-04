@@ -177,6 +177,19 @@ export async function embedExistingTextReconstructionFont(
   return { font: await document.embedFont(standardFontForBaseFont(baseFont, lib)) };
 }
 
+export function standardFontEmbedderForBaseFont(baseFont: string, lib: PdfLibNs) {
+  return lib.StandardFontEmbedder.for(
+    standardFontForBaseFont(baseFont, lib) as unknown as Parameters<typeof lib.StandardFontEmbedder.for>[0],
+  );
+}
+
+export function existingTextFontBox(metadata: PdfFontMetadata, lib: PdfLibNs) {
+  if (metadata.descriptor?.fontBBox) return metadata.descriptor.fontBBox;
+  if (metadata.subtype !== 'Type1' || metadata.descriptor || !LATIN_STANDARD_14.has(metadata.baseFont)) return undefined;
+  const { FontBBox: [left, bottom, right, top] } = standardFontEmbedderForBaseFont(metadata.baseFont, lib).font;
+  return [left, bottom, right, top] as const;
+}
+
 export function resolveExistingTextFontMetadata(
   page: PDFPageT,
   resourceName: string,

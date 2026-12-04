@@ -1,0 +1,116 @@
+// @vitest-environment node
+import { readFile } from 'node:fs/promises';
+import * as lib from 'pdf-lib';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { describe, expect, it } from 'vitest';
+import { buildExistingTextSpan } from '@/core/existing-text/model';
+import { validateReplaceExistingTextCommandPayload } from '@/core/existing-text/commandValidation';
+import type { ExistingTextSpanStyleOverride } from '@/core/existing-text/types';
+import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
+import { generateMockPdf } from '@/core/mock/mockPdfGenerator';
+import { applySimpleExistingTextReplacementToDocument } from './PdfLibExistingTextReplacement';
+import { evaluateExistingTextUiCapability } from './PdfLibExistingTextUiEvaluation';
+
+const revision = 'edit-native-proof';
+
+async function inspect(bytes: Uint8Array) {
+  const pdf = await getDocument({ data: Uint8Array.from(bytes) }).promise;
+  try {
+    const { items } = await (await pdf.getPage(1)).getTextContent();
+    return items.flatMap((item, sourceIndex) => {
+      if (!('str' in item) || !item.str.trim()) return [];
+      const [a, b, c, d, e, f] = item.transform;
+      return [buildExistingTextSpan({ revisionId: revision, pageId: 'page-1', pageIndex: 0 }, {
+        sourceIndex, text: item.str, width: item.width, height: item.height, transform: [a, b, c, d, e, f],
+        fontName: item.fontName, direction: item.dir, hasEol: item.hasEOL,
+      })];
+    });
+  } finally {
+    await pdf.destroy();
+  }
+}
+
+async function check(bytes: Uint8Array, text: string, replacementText: string, styleOverride?: ExistingTextSpanStyleOverride) {
+  const before = await inspect(bytes);
+  const span = before.find((entry) => entry.text === text);
+  if (!span) throw new Error('The fixture is missing the selected text.');
+  const result = await evaluateExistingTextUiCapability({
+    pdfBytes: bytes, currentRevisionId: revision, span, replacementText, styleOverride,
+  });
+  return { before, span, result };
+}
+
+async function assertNativeEdit(bytes: Uint8Array, text: string, replacement: string, style?: ExistingTextSpanStyleOverride) {
+  const { before, span, result } = await check(bytes, text, replacement, style);
+  if (result.status !== 'native') throw new Error(JSON.stringify(result));
+  expect(result.nativeFit.expansionClearance).toBe('proved');
+  const payload = { schemaVersion: 1, span, intent: result.intent, provenance: result.provenance };
+  expect(validateReplaceExistingTextCommandPayload(payload, revision)).toEqual([]);
+  const document = await lib.PDFDocument.load(bytes);
+  await applySimpleExistingTextReplacementToDocument(document, lib, { ...payload, currentRevisionId: revision });
+  const after = await inspect(await document.save());
+  expect(after.map((entry) => entry.text)).toEqual(before.map((entry) => entry.id === span.id ? replacement : entry.text));
+  const changed = after.find((entry) => entry.text === replacement);
+  expect(changed?.fontSizePt).toBeCloseTo(span.fontSizePt, 4);
+  expect(changed?.originPt).toEqual(span.originPt);
+  for (const [index, original] of before.entries()) {
+    if (original.id !== span.id) expect(after[index].originPt).toEqual(original.originPt);
+  }
+  return result.nativeFit;
+}
+
+describe('native PDF text edits on decorated pages', () => {
+  it('edits the exact cover labels, keeping the background and fitting before the leader dots', async () => {
+    const bytes = await generateMockPdf();
+    const badge = await assertNativeEdit(bytes, 'DEV ONLY', 'DEV ONLYSS');
+    expect(badge.letterSpacingReductionPt).toBeUndefined();
+    const title = await assertNativeEdit(bytes, 'Cover & Table of Contents', 'Cover & Table of ContentsSS');
+    expect(title.letterSpacingReductionPt).toBeGreaterThan(0);
+  });
+
+  it('checks a longer replacement in the original translated and scaled text object', async () => {
+    const document = await lib.PDFDocument.create();
+    const page = document.addPage();
+    const font = await document.embedFont(lib.StandardFonts.HelveticaBold);
+    page.drawRectangle({ x: 30, y: 600, width: 340, height: 60, color: lib.rgb(0.2, 0.3, 0.4) });
+    page.pushOperators(lib.pushGraphicsState(), lib.concatTransformationMatrix(1.25, 0, 0, 1.25, 44, 620));
+    page.drawText('KRISHNA MOORTHY', { x: 0, y: 0, size: 13, font, color: lib.rgb(1, 1, 1) });
+    page.pushOperators(lib.popGraphicsState());
+    page.drawText('Separate row', { x: 44, y: 560, size: 13, font });
+    const bytes = await document.save();
+    await assertNativeEdit(bytes, 'KRISHNA MOORTHY', 'KRISHNA MOORTHYSS');
+    const withFont = await assertNativeEdit(bytes, 'KRISHNA MOORTHY', 'KRISHNA MOORTHYSS', { fontFamily: 'Times-Roman' });
+    expect(withFont.baseFont).toBe('Times-Bold');
+  });
+
+  it('uses a checked replacement font when the original subset lacks S', async () => {
+    const document = await lib.PDFDocument.create();
+    document.registerFontkit(await loadArchivalFontkit());
+    const fontBytes = await readFile(new URL('../../core/pdf-fonts/assets/ibm-plex/IBMPlexSans-Regular.ttf', import.meta.url));
+    const font = await document.embedFont(fontBytes, { subset: true });
+    const page = document.addPage();
+    page.drawLine({ start: { x: 50, y: 650 }, end: { x: 310, y: 650 } });
+    page.drawText('FEED-QM-FOM-023, Rev.09', { x: 60, y: 675, size: 14, font });
+    page.drawText('Unrelated row', { x: 60, y: 620, size: 12, font });
+    const bytes = await document.save();
+    const text = 'FEED-QM-FOM-023, Rev.09';
+    const replacement = text + 'SS';
+    const original = await check(bytes, text, replacement);
+    expect(original.result).toMatchObject({
+      status: 'unavailable', nativeFit: { reason: 'MISSING_SUBSET_GLYPHS', missingCharacters: ['S'] },
+    });
+    const fit = await assertNativeEdit(bytes, text, replacement, { fontFamily: 'Helvetica' });
+    expect(fit.baseFont).toBe('Helvetica');
+  });
+
+  it('rejects an expanded edit when a nearby drawing leaves too little room', async () => {
+    const document = await lib.PDFDocument.create();
+    const page = document.addPage();
+    const font = await document.embedFont(lib.StandardFonts.Helvetica);
+    page.drawText('Label', { x: 60, y: 700, size: 12, font });
+    const edge = 60 + font.widthOfTextAtSize('Label', 12) + 4;
+    page.drawLine({ start: { x: edge, y: 690 }, end: { x: edge, y: 721 } });
+    const { result } = await check(await document.save(), 'Label', 'Label followed by a much longer phrase');
+    expect(result.status).toBe('unavailable');
+  });
+});

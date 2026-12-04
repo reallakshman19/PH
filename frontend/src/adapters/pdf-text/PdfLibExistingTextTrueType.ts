@@ -18,6 +18,7 @@ import type { ExistingTextSpan } from '@/core/existing-text/types';
 import type { PdfFontMetadata } from '@/core/pdf-fonts';
 import type { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { extractAllPageFonts } from './PdfLibFontExtractor';
+import { existingTextFontBox } from './PdfLibExistingTextFont';
 import { trueTypeHasEmptySpaceOutline } from './verifiedTrueTypeSpace';
 
 type TextShow = Extract<ReturnType<typeof resolveIndependentTextShow>, { show: unknown }>['show'];
@@ -38,8 +39,8 @@ type TrueTypePlan =
 
 // Keep small edits within the original advance. Both limits must pass so a
 // longer draft cannot crowd glyphs together or turn this into arbitrary reflow.
-const MINIMUM_ADVANCE_RATIO = 0.9;
-const MAX_TRACKING_REDUCTION_EM = 0.08;
+export const MINIMUM_ADVANCE_RATIO = 0.9;
+export const MAX_TRACKING_REDUCTION_EM = 0.08;
 
 export function planTrueTypeTextReplacement(
   content: ExistingTextContentStreamReadResult,
@@ -234,7 +235,7 @@ export function planTrueTypeTextReplacement(
 
 // Do not leave an enclosing accessibility/ActualText value referring to
 // the removed characters; this edit only writes the one text-show operand.
-function isOutsideMarkedContent(content: ExistingTextContentStreamReadResult, targetIndex: number): boolean {
+export function isOutsideMarkedContent(content: ExistingTextContentStreamReadResult, targetIndex: number): boolean {
   const program = getExistingTextPageProgram(content);
   if (!program) return false;
   let depth = 0;
@@ -344,7 +345,8 @@ export function proveEmbeddedFontExpansion(
 
   const fontBoxes = new Map<string, FontBox>();
   for (const [name, metadata] of extractAllPageFonts(page, lib)) {
-    if (metadata.descriptor?.fontBBox) fontBoxes.set(name, metadata.descriptor.fontBBox);
+    const box = existingTextFontBox(metadata, lib);
+    if (box) fontBoxes.set(name, box);
   }
   return proveNativeTextClearance({
     content, target: show, replacementOriginsPt: origins, replacementAdvancePt: advance, pageBox, annotations, fontBoxes,

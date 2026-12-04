@@ -17,6 +17,7 @@ import {
   type PdfDocumentLease,
 } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { ExistingTextRegionReflowPanel } from './ExistingTextRegionReflowPanel';
+import { FREE_TEXT_FONTS, NATIVE_REPLACEMENT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
 import { Button } from '@/components/ui/Button';
 import {
   commandBus,
@@ -107,6 +108,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
     replacementText,
     setReplacementText,
   ] = React.useState('');
+  const [replacementFont, setReplacementFont] = React.useState<(typeof NATIVE_REPLACEMENT_FONTS)[number]>();
   const [
     capability,
     setCapability,
@@ -320,6 +322,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
     queueMicrotask(() => {
       if (!active) return;
       setReplacementText(selectedSpanKey ? selectedSpanText : '');
+      setReplacementFont(undefined);
       clearCheck();
     });
     return () => {
@@ -339,7 +342,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
         return;
       }
       if (
-        replacementText
+        !replacementFont && replacementText
         === selectedSpan.text
       ) {
         setCapability({
@@ -368,6 +371,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
             span:
               selectedSpan,
             replacementText,
+            styleOverride: replacementFont ? { fontFamily: replacementFont } : undefined,
             signal:
               controller.signal,
           });
@@ -778,6 +782,25 @@ export const ExistingTextInspectorTab: React.FC = () => {
             />
           </label>
 
+          <label className="block space-y-1 text-xs">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Replacement font</span>
+            <select
+              className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              value={replacementFont ?? ''}
+              disabled={!selectedSpan || selectedSpan.editability === 'unsupported' || replacing}
+              onChange={(event) => {
+                const family = event.target.value;
+                setReplacementFont(NATIVE_REPLACEMENT_FONTS.find((font) => font === family));
+                clearCheck();
+              }}
+            >
+              <option value="">Original font</option>
+              {NATIVE_REPLACEMENT_FONTS.map((family) => (
+                <option key={family} value={family}>{FREE_TEXT_FONTS[freeTextFace(family)].label}</option>
+              ))}
+            </select>
+          </label>
+
           <Button
             data-testid="existing-text-check-btn"
             variant="secondary"
@@ -838,7 +861,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
               )}
               {capability.nativeFit.letterSpacingReductionPt !== undefined && (
                 <p className="mt-1 text-[11px] opacity-90">
-                  Letter spacing is reduced by {formatPt(capability.nativeFit.letterSpacingReductionPt)} to fit the original width.
+                  Letter spacing is reduced by {formatPt(capability.nativeFit.letterSpacingReductionPt)} to fit the available space.
                 </p>
               )}
             </div>

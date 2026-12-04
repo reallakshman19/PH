@@ -410,6 +410,10 @@ export function validateReplaceExistingTextCommandPayload(
     || intent.styleOverride !== undefined || intent.sourceFragments !== undefined || rotatedPrefix)) {
     errors.push('The selected reflow region must have valid dimensions and no style or fixed-slot overrides.');
   }
+  if (intent.nativeFontEdit !== undefined && (intent.nativeFontEdit !== true || intent.regionReflow !== undefined ||
+    intent.sourceFragment !== undefined || intent.sourceFragments !== undefined || rotatedPrefix || provenance.operator !== 'Tj')) {
+    errors.push('A checked font edit must identify one native text show.');
+  }
 
   if (
     typeof intent.replacementText

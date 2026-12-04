@@ -271,7 +271,10 @@ function readPaint(
             mark(inflate(bounds, padX, padY), index, 'Drawing paint');
           }
         } else {
-          const background = !path.otherSubpaths && path.rectangles.length === 1 &&
+          // Both re and a four-corner closed path can paint a solid rectangle.
+          const rectangle = (!path.otherSubpaths && path.rectangles.length === 1) ||
+            (path.linear?.closed && Boolean(linearRectangle(path)));
+          const background = rectangle &&
             !graphics.unknownState && graphics.solidFill ? graphics : undefined;
           mark(bounds, index, 'Drawing paint', background);
         }

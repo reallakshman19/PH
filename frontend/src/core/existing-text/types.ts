@@ -129,6 +129,8 @@ export interface ExistingTextEditIntent {
   sourceFragment?: ExistingTextFragmentRange;
   /** Ordered changed ranges for an atomic, fixed-slot row edit. */
   sourceFragments?: readonly ExistingTextFragmentRange[];
+  /** A layout-checked direct rewrite. The writer verifies the fit again. */
+  nativeFontEdit?: true;
   regionReflow?: ExistingTextRegionConstraint;
   sourceEditability:
     | 'native-replacement-candidate'

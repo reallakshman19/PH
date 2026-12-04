@@ -11,6 +11,7 @@ export const FREE_TEXT_FONTS = {
 
 export type FreeTextFace = keyof typeof FREE_TEXT_FONTS;
 export type EditablePdfFontFamily = (typeof FREE_TEXT_FONTS)[FreeTextFace]['pdf'];
+export const NATIVE_REPLACEMENT_FONTS = ['Helvetica', 'Times-Roman', 'Courier'] as const;
 export const MIN_FREE_TEXT_FONT_SIZE = 6;
 export const MAX_FREE_TEXT_FONT_SIZE = 144;
 
