@@ -36,6 +36,12 @@ function union(a: SceneRect, b: SceneRect): SceneRect {
     height:Math.max(a.y+a.height,b.y+b.height)-y };
 }
 
+// A partial arc may not contain its own center in its paint envelope.
+function withSnapCenter(shape:SourceScenePath,bounds:SceneRect):SceneRect {
+  const p=shape.analytic?.center;
+  return p?union(bounds,{x:p.x,y:p.y,width:0,height:0}):bounds;
+}
+
 const LEAF_SIZE = 16;
 
 function build(entries: IndexedPath[]): Node | undefined {
@@ -62,7 +68,7 @@ function visit(node: Node | undefined, rect: SceneRect, result: IndexedPath[]): 
 }
 
 function translated(entry: IndexedPath, dx=0, dy=0, renderShape=entry.shape): NativePathEntity {
-  const bounds=renderShape===entry.shape?entry.bounds:renderShape.bounds;
+  const bounds=renderShape===entry.shape?entry.bounds:withSnapCenter(renderShape,renderShape.bounds);
   return { ...entry,renderShape,dx,dy,bounds:{ ...bounds,x:bounds.x+dx,y:bounds.y+dy } };
 }
 
@@ -84,7 +90,7 @@ export class NativePathScene {
       // Retain the legacy interaction cushion, but use true cubic extrema
       // rather than the entire control polygon for viewport and hit queries.
       const cushioned = geometry && expandBounds(geometry,Math.max(.5,shape.strokeWidth*2));
-      return { shape,order,bounds:painted && cushioned ? union(painted,cushioned) : shape.bounds };
+      return { shape,order,bounds:withSnapCenter(shape,painted && cushioned ? union(painted,cushioned) : shape.bounds) };
     });
     this.byId = new Map(entries.map(entry => [entry.shape.id,entry]));
     this.root = build(entries);
