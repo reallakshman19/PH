@@ -1,10 +1,11 @@
 import type { CadHarvestedPath, CadPathSubpath, Point2D } from '../cad-geometry/types';
 import type { SourceScenePath } from '../cad-geometry/sourceScene';
+import { circleArc, ellipseSubpath, parseAnalyticEllipse, TAU } from './analyticEllipse';
 import { expandBounds, pathGeometryBounds, pathPaintBounds } from './pathBounds';
 
 type Operation = CadPathSubpath['operations'][number];
 export type NativePathData = Omit<CadHarvestedPath,'id'|'clips'>;
-export type DraftKind = 'line'|'polyline'|'rectangle'|'circle'|'ellipse';
+export type DraftKind = 'line'|'polyline'|'rectangle'|'circle'|'ellipse'|'arc';
 export const NATIVE_ID = /^cad-local-path-(\d+)-[a-f0-9]{32}$/;
 export function nativePathId(page:number):string {
   return `cad-local-path-${page}-${crypto.randomUUID().replaceAll('-','')}`;
@@ -81,6 +82,10 @@ export function parseNativePathData(value:unknown):NativePathData {
     data.dashArray=row.dashArray.map(v=>number(v,0,0));
   }
   if(row.dashPhase!==undefined)data.dashPhase=number(row.dashPhase,0,-Infinity);
+  if(row.analytic!==undefined){
+    data.analytic=parseAnalyticEllipse(row.analytic);
+    data.subpaths=[ellipseSubpath(data.analytic)];
+  }
   return data;
 }
 
@@ -95,11 +100,16 @@ export function materializeNativePath(id:string,data:NativePathData):SourceScene
   return {...data,id,bounds};
 }
 
-/** Native paths are independent of source clip scopes. Circle/ellipse use four cubic segments. */
+/** Native paths are independent of source clip scopes. Analytic geometry retains a cubic compatibility projection. */
 export function draftNativePath(kind:DraftKind,raw:readonly Point2D[],layerName?:string):NativePathData {
   const points=raw.map(point);
   if(points.length<2)throw Error('Select at least two distinct points.');
   const a=points[0],b=points[1];
+  if(kind==='arc'){
+    if(points.length!==3)throw Error('Select arc center, start and end direction.');
+    const analytic=circleArc(a,b,points[2]);
+    return {paintingOp:'stroke',strokeWidth:1,strokeColor:'#111111',layerName,analytic,subpaths:[ellipseSubpath(analytic)]};
+  }
   if(kind!=='polyline'&&points.length!==2)throw Error('Select exactly two points.');
   if(kind==='line'||kind==='polyline'){
     if(!points.some(p=>p.x!==a.x||p.y!==a.y))throw Error('Select distinct points.');
@@ -115,19 +125,14 @@ export function draftNativePath(kind:DraftKind,raw:readonly Point2D[],layerName?
     const rx=kind==='circle'?Math.hypot(b.x-a.x,b.y-a.y):Math.abs(b.x-a.x);
     const ry=kind==='circle'?rx:Math.abs(b.y-a.y);
     if(!(rx>0&&ry>0))throw Error('Radius must be positive.');
-    const k=4*(Math.SQRT2-1)/3,p=(x:number,y:number)=>({x:a.x+x*rx,y:a.y+y*ry});
-    ops=[{type:'move',point:p(1,0)},
-      {type:'curve',p1:p(1,k),p2:p(k,1),p3:p(0,1)},
-      {type:'curve',p1:p(-k,1),p2:p(-1,k),p3:p(-1,0)},
-      {type:'curve',p1:p(-1,-k),p2:p(-k,-1),p3:p(0,-1)},
-      {type:'curve',p1:p(k,-1),p2:p(1,-k),p3:p(1,0)},{type:'close'}];
+    const analytic=parseAnalyticEllipse({center:a,rx,ry,rotation:0,start:0,sweep:TAU});
+    return {paintingOp:'stroke',strokeWidth:1,strokeColor:'#111111',layerName,analytic,subpaths:[ellipseSubpath(analytic)]};
   }
   return {paintingOp:'stroke',strokeWidth:1,strokeColor:'#111111',layerName,subpaths:[subpath(ops)]};
 }
 
 export function copyNativeGeometry(shape:SourceScenePath):NativePathData {
-  const {id:_id,bounds:_bounds,clips:_clips,...data}=shape;
-  return parseNativePathData(data);
+  return parseNativePathData(shape);
 }
 
 export interface NativeControlPoint {
@@ -156,5 +161,8 @@ export function modifyNativeControlPoint(data:NativePathData,handle:NativeContro
   const replacement={...op,[handle.slot]:p} as Operation;
   const subpaths=data.subpaths.map((s,index)=>index===handle.subpath
     ? subpath(s.operations.map((item,i)=>i===handle.operation?replacement:item)) : s);
-  return {...data,subpaths};
+  // Direct control-point editing explicitly converts analytic geometry to a free cubic path.
+  const nextData={...data,subpaths};
+  delete nextData.analytic;
+  return nextData;
 }
