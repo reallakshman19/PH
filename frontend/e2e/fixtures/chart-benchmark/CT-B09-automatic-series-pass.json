@@ -1,0 +1,24 @@
+{
+  "testedHead": "e224149a37edc406c78b6e19e59bf8b0fc2a1918",
+  "runId": 47327451372,
+  "fixture": "CT-B09 source-derived neutral geometry and tonal margins",
+  "unitCodec": {
+    "passed": 93,
+    "total": 93
+  },
+  "browser": {
+    "passed": 3,
+    "total": 3
+  },
+  "automatic": {
+    "curves": 5,
+    "referencePositions": 42,
+    "missing": 0,
+    "maePsi": 48.22940752380954,
+    "maxPsi": 146.15051099999982
+  },
+  "manual": {
+    "maePsi": 23.14,
+    "maxPsi": 74.05
+  }
+}

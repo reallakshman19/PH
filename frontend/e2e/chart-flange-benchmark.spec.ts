@@ -1,5 +1,6 @@
 import { test,expect,type Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { readFile,writeFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -113,8 +114,8 @@ async function openFlange(page:Page,tonalMargins=false){
  return panel;
 }
 
-test('CT-B09 automatic chart calibration reads ticks and scale words without manual anchors',async({page})=>{
- test.setTimeout(180_000);
+test('CT-B09 automatic chart calibration reads ticks and scale words without manual anchors',async({page,browser})=>{
+ test.setTimeout(240_000);
  const panel=await openFlange(page,true);
  await panel.getByRole('button',{name:'Auto calibrate',exact:true}).click();
  await expect(panel.getByRole('status').filter({hasText:/Detected \d+ X ticks and \d+ Y ticks/})).toBeVisible({timeout:120000});
@@ -163,4 +164,34 @@ test('CT-B09 automatic chart calibration reads ticks and scale words without man
  expect(report.missing).toEqual([]);
  expect(errors).toHaveLength(42);
  expect(report.maxPsi).toBeLessThan(200);
+ // Generate a longer table from the same automatically calibrated curves.
+ await panel.getByLabel('End',{exact:true}).fill('100000');
+ await panel.getByLabel('Step',{exact:true}).fill('1000');
+ await panel.getByRole('button',{name:'Sample selected curves',exact:true}).click();
+ const [longCsv]=await Promise.all([page.waitForEvent('download'),panel.getByRole('button',{name:'Wide batch CSV',exact:true}).click()]);
+ const longPath=await longCsv.path();if(!longPath)throw Error('Missing long CSV');
+ const expected=(await readFile(longPath,'utf8')).trimEnd().split(/\r?\n/).slice(1).map(line=>line.split(','));
+ expect(expected).toHaveLength(101);
+ const [writer]=await Promise.all([page.waitForEvent('download'),panel.getByRole('button',{name:'Wide Writer report (auto-flow)',exact:true}).click()]);
+ const writerPath=await writer.path();if(!writerPath)throw Error('Missing Writer report');
+ const bytes=await readFile(writerPath),archive=await JSZip.loadAsync(bytes);
+ const elements=JSON.parse(await archive.file('writer-elements.json')!.async('string')) as import('../src/core/writer-v2/types').WriterElementV2[];
+ expect(elements).toHaveLength(1);expect(elements[0].flowToPages).toBe(true);
+ expect(elements[0].tableData?.rows.map(r=>r.cells.map(c=>c.text))).toEqual(expected);
+ expect(archive.file('original.pdf')).toBeNull();
+ const fresh=await browser.newContext();
+ try{
+  const reportPage=await fresh.newPage();await stubNativeFilePickers(reportPage);await reportPage.goto('./');
+  await reportPage.getByRole('tab',{name:'Write',exact:true}).click();
+  await reportPage.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'chart-wide-report.pdfhub.zip',mimeType:'application/zip',buffer:bytes});
+  await expect.poll(()=>reportPage.getByTestId('writer-blank-page-canvas').count(),{timeout:30000}).toBeGreaterThan(1);
+  const pageCount=await reportPage.getByTestId('writer-blank-page-canvas').count();
+  await reportPage.getByRole('tab',{name:'File',exact:true}).click();
+  const [flat]=await Promise.all([reportPage.waitForEvent('download'),reportPage.getByRole('button',{name:'Export flattened PDF',exact:true}).click()]);
+  const flatPath=await flat.path();if(!flatPath)throw Error('Missing paginated PDF');
+  const pdf=await getDocument({data:new Uint8Array(await readFile(flatPath))}).promise;
+  try{expect(pdf.numPages).toBe(pageCount);expect(pdf.numPages).toBeGreaterThan(1);}
+  finally{await pdf.destroy();}
+  await writeFile(test.info().outputPath('CT-B09-writer-pagination.json'),JSON.stringify({rows:expected.length,pageCount,editableTableCount:elements.length}));
+ }finally{await fresh.close();}
 });
