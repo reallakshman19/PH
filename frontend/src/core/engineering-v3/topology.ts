@@ -5,7 +5,7 @@ import {pointAt,dist,dot,sub,lerp} from './geometry';
 import {buildRouteGraph,type RouteGraph} from './routeGraph';
 import type {Route} from './contracts';
 
-export interface RouteAttributes {physicalId?:string;endOutsideDiameterMm?:number;endWallThicknessMm?:number;lineTag?:string;boreMm?:number;outsideDiameterMm?:number;wallThicknessMm?:number;material?:string;rating?:string}
+export interface RouteAttributes {physicalId?:string;bendRadiusMm?:number;endOutsideDiameterMm?:number;endWallThicknessMm?:number;lineTag?:string;boreMm?:number;outsideDiameterMm?:number;wallThicknessMm?:number;material?:string;rating?:string}
 export interface SheetJoin {id:string;from:string;to:string;gapSheetMm:number}
 export interface BranchCandidate {id:string;nodeId:string;headerRouteId:string;t:number;point:Point2D;angleDeg:number}
 export interface TopologyOptions {tolerancePt?:number;joinSheetMm?:number;autoJoin?:boolean;attributes?:Readonly<Record<string,RouteAttributes>>;branchConnections?:readonly BranchCandidate[]}
@@ -28,7 +28,7 @@ export function findSheetJoins(graph:RouteGraph,routes:readonly Route[],limitMm=
     const ap=a.ports[0],ar=byId.get(ap.routeId);if(!ar)continue;
     const av=outward(ar,ap.end);if(!av)continue;
     for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(const b of bins.get(key(cell(a.point.x)+x,cell(a.point.y)+y))??[]){
-      if(a.id>=b.id||a.layer!==b.layer||!withinNtsLimit(a.point,b.point,limitMm))continue;
+      if(a.id>=b.id||a.layer!==b.layer||a.schematicKind!==b.schematicKind||!withinNtsLimit(a.point,b.point,limitMm))continue;
       const bp=b.ports[0],br=byId.get(bp.routeId);
       if(!br||ar.id===br.id||!compatible(attributes[ar.id],attributes[br.id]))continue;
       const bv=outward(br,bp.end),delta=unit(sub(b.point,a.point));if(!bv||!delta)continue;
@@ -51,7 +51,7 @@ export function findBranches(graph:RouteGraph,routes:readonly Route[],tol=.35):B
     const right=Math.max(a.x,b.x)+tol,bottom=Math.max(a.y,b.y)+tol,top=Math.min(a.y,b.y)-tol;
     for(let i=lower(Math.min(a.x,b.x)-tol);i<terminals.length&&terminals[i].point.x<=right;i++){
       const node=terminals[i],port=node.ports[0],branch=byId.get(port.routeId);
-      if(!branch||branch.componentHint||header.id===branch.id||header.layer!==branch.layer||node.point.y<top||node.point.y>bottom)continue;
+      if(!branch||branch.componentHint||header.id===branch.id||header.layer!==branch.layer||header.schematicKind!==branch.schematicKind||node.point.y<top||node.point.y>bottom)continue;
       const direction=outward(branch,port.end);if(!direction)continue;
       const t=dot(sub(node.point,a),v)/(len*len);
       if(t*len<=tol||(1-t)*len<=tol)continue;

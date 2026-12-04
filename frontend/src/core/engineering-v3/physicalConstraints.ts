@@ -111,3 +111,27 @@ export function autoMaterialLinks(result:RegionResult,graph:RouteGraph,component
  }
  return {...Object.fromEntries([...candidates].filter(([,s])=>s.size===1).map(([id,s])=>[id,[...s][0]])),...manual};
 }
+
+/** Explicit physical radius plus the two known adjacent signed physical directions
+ * yields a bend displacement even before absolute plant coordinates are solved. */
+export function elbowDisplacement(component:Component,graph:RouteGraph,spatial:readonly SpatialRoute[],routes:readonly Route[]){
+ const radius=component.attributes.bendRadiusMm;
+ if(component.kind!=='elbow'||component.routeIds.length!==1||radius===undefined||!Number.isFinite(radius)||radius<=0)return;
+ const id=component.routeIds[0],edge=graph.edges.find(e=>e.routeId===id);if(!edge)return;
+ const byId=new Map(spatial.map(r=>[r.routeId,r]));
+ function tangent(nodeId:string,incoming:boolean){
+  const ports=graph.nodes.find(n=>n.id===nodeId)?.ports.filter(p=>p.routeId!==id)??[];
+  if(ports.length!==1||routes.find(r=>r.id===ports[0].routeId)?.curve.kind!=='line')return;
+  const p=ports[0],route=byId.get(p.routeId);if(!route)return;
+  const sign=(p.end==='start'?1:-1)*(incoming?-1:1);
+  if(complete(route.deltaMm)){const d=route.deltaMm;return unit3({x:d.x*sign,y:d.y*sign,z:d.z*sign});}
+  // Without a physical delta, an explicit ISO axis orientation can determine
+  // direction but not length. Slopes need a solved physical delta.
+  if(route.axisCandidate&&route.directionSign){const v:Point3D={x:0,y:0,z:0};v[route.axisCandidate]=sign*route.directionSign;return v;}
+ }
+ const u=tangent(edge.start,true),v=tangent(edge.end,false);if(!u||!v)return;
+ const angle=Math.acos(Math.max(-1,Math.min(1,dot3(u,v))));
+ if(angle<.001||angle>Math.PI-.001)return;
+ const k=radius*Math.tan(angle/2);
+ return {x:k*(u.x+v.x),y:k*(u.y+v.y),z:k*(u.z+v.z)};
+}

@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {solveLengthChains,slopeDelta,physicalElbow} from './physicalConstraints';
+import {solveLengthChains,slopeDelta,physicalElbow,elbowDisplacement} from './physicalConstraints';
 import {buildRouteGraph} from './routeGraph';
 import type {Route} from './contracts';
 const p=(x:number,y:number)=>({x,y});
@@ -25,5 +25,6 @@ describe('physical constraints from written dimensions and solved geometry',()=>
   const bend=physicalElbow(c,graph,routes,coordinates);
   expect(bend?.radiusMm).toBeCloseTo(100);expect(bend?.angleRad).toBeCloseTo(Math.PI/2);
   expect(physicalElbow(c,graph,routes,{})).toBeUndefined();
+  expect(elbowDisplacement({...c,attributes:{bendRadiusMm:100}},graph,[{routeId:'left',start:{},end:{},deltaMm:{x:20,y:0,z:0}},{routeId:'right',start:{},end:{},deltaMm:{x:0,y:20,z:0}}],routes)).toEqual({x:expect.closeTo(100),y:expect.closeTo(100),z:0});
  });
 });

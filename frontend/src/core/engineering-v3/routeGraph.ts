@@ -2,7 +2,7 @@ import type {Point2D} from '../cad-geometry/types';
 import type {Route} from './contracts';
 import type {Axis,PartialPoint3,SpatialRoute} from './spatial';
 import {pointAt,dist} from './geometry';
-export interface RouteNode {id:string;point:Point2D;layer?:string;ports:{routeId:string;end:'start'|'end'}[]}
+export interface RouteNode {id:string;point:Point2D;layer?:string;schematicKind?:Route['schematicKind'];ports:{routeId:string;end:'start'|'end'}[]}
 export interface RouteEdge {routeId:string;start:string;end:string}
 export interface RouteGraph {nodes:RouteNode[];edges:RouteEdge[]}
 /** Endpoint graph; interior intersections are not physical connections by default. */
@@ -13,11 +13,11 @@ export function buildRouteGraph(routes:readonly Route[],tolerancePt=.35):RouteGr
     const near:RouteNode[]=[];
     for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)
       for(const q of bins.get(key(cell(point.x)+x,cell(point.y)+y))??[])
-        if(q.layer===route.layer&&dist(q.point,point)<=tol)near.push(q);
+        if(q.layer===route.layer&&q.schematicKind===route.schematicKind&&dist(q.point,point)<=tol)near.push(q);
     near.sort((a,b)=>dist(a.point,point)-dist(b.point,point)||a.id.localeCompare(b.id));
     let q=near[0];
     if(!q){
-      q={id:JSON.stringify([route.id,end]),point,layer:route.layer,ports:[]};nodes.push(q);
+      q={id:JSON.stringify([route.id,end]),point,layer:route.layer,schematicKind:route.schematicKind,ports:[]};nodes.push(q);
       const k=key(cell(point.x),cell(point.y)),bucket=bins.get(k)??[];bucket.push(q);bins.set(k,bucket);
     }
     q.ports.push({routeId:route.id,end});return q.id;

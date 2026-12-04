@@ -1,4 +1,4 @@
-import {associateLeaders,printedAnchors,solveLengthChains,slopeDelta,physicalElbow,autoMaterialLinks,type LengthChain,type SlopeConstraint} from './physicalConstraints';
+import {associateLeaders,printedAnchors,solveLengthChains,slopeDelta,physicalElbow,elbowDisplacement,autoMaterialLinks,type LengthChain,type SlopeConstraint} from './physicalConstraints';
 import {deriveSchematic} from './schematic';
 import type {SchematicGraph,SchematicLinkKind} from '../schematic/connectivity';
 import type {RegionResult} from './contracts';
@@ -16,7 +16,7 @@ export function buildEngineeringModel(result:RegionResult,options:EngineeringOpt
   const schematic=result.profile.view==='schematic'?deriveSchematic(result,options.schematicLegacy,options.schematicKinds):undefined;
   const dimensions=schematic?[]:findDimensionCandidates(result,options.dimensions);
   const direct=associateLengths(dimensions,options.spatial?.routeLengthsMm);
-  const topology=reconstructTopology(result.routes,{tolerancePt:result.profile.tolerancePt,...options.topology});
+  const topology=reconstructTopology(result.routes,{tolerancePt:result.profile.tolerancePt,...options.topology,...(schematic?{autoJoin:false}:{})});
   const chains=solveLengthChains(result.routes,topology.graph,direct.lengths,schematic?[]:options.lengthChains??[],options.spatial?.routeLengthsMm);
   const associated={...direct,lengths:chains.lengths};
   const spatial=interpretSpatial(result,{...options.spatial,routeLengthsMm:associated.lengths});
@@ -35,9 +35,10 @@ export function buildEngineeringModel(result:RegionResult,options:EngineeringOpt
     if(Object.keys(route.start).length)positions.push({id:edge.routeId+'/start',nodeId:edge.start,position:route.start});
     if(Object.keys(route.end).length)positions.push({id:edge.routeId+'/end',nodeId:edge.end,position:route.end});
   }
+  for(const c of components){const delta=elbowDisplacement(c,topology.graph,spatial.routes,result.routes),edge=topology.graph.edges.find(e=>e.routeId===c.routeIds[0]);if(delta&&edge)deltas.push({id:c.id+'/bend',from:edge.start,to:edge.end,deltaMm:delta});}
   // Sheet joins deliberately do not introduce a physical length or zero-displacement constraint.
   const solved=solveCoordinates({nodeIds:topology.graph.nodes.map(n=>n.id),fixed:schematic?{}:fixed,deltas,positions});
-  const physicalElbows=Object.fromEntries(components.flatMap(c=>{const bend=physicalElbow(c,topology.graph,result.routes,solved.coordinates);return bend?[[c.id,bend]]:[];}));
+  const physicalElbows:Record<string,NonNullable<ReturnType<typeof physicalElbow>>>=Object.fromEntries(components.flatMap(c=>{const bend=physicalElbow(c,topology.graph,result.routes,solved.coordinates);return bend?[[c.id,bend] as const]:[];}));
   const materialLinks=options.autoMaterialLeaders===false?options.materialLinks??{}:autoMaterialLinks(result,topology.graph,components,options.materialSchedules??[],labels,options.materialLinks);
   return {result,schematic,dimensions,callouts,slopes,coordinateAssociations,coordinateConflicts:observations.conflicts,chainNotes:chains.notes,associated,spatial,topology,components:components.map(c=>physicalElbows[c.id]?{...c,angleDeg:physicalElbows[c.id].angleRad*180/Math.PI}:c),physicalElbows,materialLinks,solved,directions:dominantDirections(result.routes)};
 }
