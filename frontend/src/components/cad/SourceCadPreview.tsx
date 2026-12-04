@@ -3,7 +3,11 @@ import type { CadMoveAxis, CadNudgeStep } from '@/core/cad-geometry/cadPathDrag'
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
 import type { Point2D } from '@/core/cad-geometry/types';
-import type { DraftKind } from '@/core/engineering-canvas/nativePaths';
+import { nativeControlPoints, modifyNativeControlPoint, materializeNativePath, type NativeControlPoint, type DraftKind } from '@/core/engineering-canvas/nativePaths';
+import { worldToPathPoint } from '@/core/engineering-canvas/pathOperations';
+import { transformPoint } from '@/core/cad-geometry/matrix';
+import { transformNativePath } from '@/core/engineering-canvas/pathTransforms';
+import type { CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import { snapPathPoint } from '@/core/engineering-canvas/pathSnap';
 import { NativePathScene } from '@/core/engineering-canvas/pathScene';
 import { expandBounds } from '@/core/engineering-canvas/pathBounds';
@@ -108,6 +112,10 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const [drawKind,setDrawKind]=useState<DraftKind|null>(null);
   const [draftPoints,setDraftPoints]=useState<Point2D[]>([]);
   const [objectSnap,setObjectSnap]=useState(true);
+  const [pointMode,setPointMode]=useState(false);
+  const [pointGhost,setPointGhost]=useState<{handle:NativeControlPoint;before:CadPathEdit;world:Point2D}|null>(null);
+  const pointDrag=useRef<{pointerId:number;handle:NativeControlPoint;before:CadPathEdit;start:Point2D;world:Point2D;node:HTMLCanvasElement}|null>(null);
+  const suppressPointClick=useRef(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ghostCanvas=useRef<HTMLCanvasElement>(null);
   const moveArmed=moveMode&&editing&&!hand&&Boolean(selected)&&editor.selectedIds.size===1&&!editor.current?.hidden;
@@ -174,8 +182,54 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     const p=pointerPoint(event);
     return p.inViewport&&insidePlan(p.page,region)&&insidePlan(projected,region)&&insidePlan(projected,visible);
   },editor.commitMove);
+  function cancelPointDrag(){
+    const active=pointDrag.current;
+    pointDrag.current=null;setPointGhost(null);
+    if(active?.node.hasPointerCapture(active.pointerId))active.node.releasePointerCapture(active.pointerId);
+  }
   function exitMove(){
+    cancelPointDrag();setPointMode(false);
     drag.cancel();setMoveMode(false);setDrawKind(null);setDraftPoints([]);
+  }
+  const handles=pointMode&&editing&&!readOnly&&!hand&&editor.selectedIds.size===1&&editor.current?.native&&!editor.current.hidden
+    ? nativeControlPoints(editor.current.native):[];
+  function handleWorld(handle:NativeControlPoint,edit:CadPathEdit):Point2D{
+    const p=edit.transform?transformPoint(handle.point,edit.transform):handle.point;
+    return {x:p.x+edit.x,y:p.y+edit.y};
+  }
+  function startPointDrag(event:ReactPointerEvent<HTMLCanvasElement>):boolean{
+    const before=editor.current;
+    if(!pointMode||!before?.native||event.button!==0)return false;
+    const p=pointerPoint(event).page;
+    let nearest:NativeControlPoint|undefined, distance=8/scale;
+    for(const h of handles){
+      const q=handleWorld(h,before),d=Math.hypot(q.x-p.x,q.y-p.y);
+      if(d<distance){nearest=h;distance=d;}
+    }
+    if(!nearest)return false;
+    const world=handleWorld(nearest,before);
+    pointDrag.current={pointerId:event.pointerId,handle:nearest,before,start:p,world,node:event.currentTarget};
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.focus();event.preventDefault();
+    suppressPointClick.current=true;
+    setPointGhost({handle:nearest,before,world});
+    return true;
+  }
+  function updatePointDrag(event:ReactPointerEvent<HTMLCanvasElement>,finish=false):boolean{
+    const active=pointDrag.current;
+    if(!active||active.pointerId!==event.pointerId)return false;
+    const p=pointerPoint(event);
+    const initial=handleWorld(active.handle,active.before);
+    const world={x:initial.x+p.page.x-active.start.x,y:initial.y+p.page.y-active.start.y};
+    active.world=world;
+    if(finish){
+      cancelPointDrag();
+      if(p.inViewport&&insidePlan(world,region)&&Math.hypot(p.page.x-active.start.x,p.page.y-active.start.y)>1/scale){
+        try{editor.modifyPoint(active.handle,worldToPathPoint(world,active.before.x,active.before.y,active.before.transform),active.before);}
+        catch(e){editor.report(e);}
+      }
+    }else setPointGhost({handle:active.handle,before:active.before,world});
+    event.preventDefault();return true;
   }
   function finishDraft(kind:DraftKind,points:Point2D[]){
     if(!readOnly)void editor.draw(kind,points,layer||undefined);
@@ -260,6 +314,26 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       }
       ctx.restore();
     }
+    if(handles.length&&editor.current){
+      ctx.save();ctx.setLineDash([]);ctx.lineWidth=1/scale;
+      for(const handle of handles){
+        const p=handleWorld(handle,editor.current);
+        ctx.fillStyle=handle.slot==='p1'||handle.slot==='p2'?'#f59e0b':'#ffffff';
+        ctx.strokeStyle='#0369a1';ctx.beginPath();ctx.rect(p.x-3/scale,p.y-3/scale,6/scale,6/scale);ctx.fill();ctx.stroke();
+      }
+      if(pointGhost?.before.native){
+        try{
+          const {before,world,handle}=pointGhost;
+          const local=worldToPathPoint(world,before.x,before.y,before.transform);
+          const native=modifyNativeControlPoint(before.native!,handle,local);
+          let shape=materializeNativePath(before.pathId,native);
+          if(before.transform)shape=transformNativePath(shape,before.transform);
+          ctx.strokeStyle='#0284c7';ctx.setLineDash([4/scale,3/scale]);
+          ctx.stroke(buildPath(shape,before.x,before.y));
+        }catch{/* Keep the last committed path visible on invalid preview coordinates. */}
+      }
+      ctx.restore();
+    }
     if(editing&&draftPoints.length){
       ctx.save();ctx.strokeStyle='#0284c7';ctx.fillStyle='#0284c7';ctx.lineWidth=1.5/scale;
       ctx.beginPath();ctx.moveTo(draftPoints[0].x,draftPoints[0].y);
@@ -269,13 +343,13 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       ctx.restore();
     }
     ctx.restore();
-  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, editing, draftPoints, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editor.selectedIds, editing, draftPoints, handles, editor.current, pointGhost, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
   const isRegion = region.x > 0 || region.y > 0 || region.width < scene.width || region.height < scene.height;
   return (
     <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
       onKeyDown={event=>{
         if(event.key!=='Escape')return;
-        if(drawKind||moveMode)exitMove();
+        if(drawKind||moveMode||pointMode)exitMove();
         else if(viewport.cancelGesture()) { /* stay in this view */ }
         else if(display==='schematic'&&schematic.tool!=='idle')schematic.cancel();
         else if(display==='plan'&&elbow.picking)elbow.clear();
@@ -327,6 +401,8 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           {(['line','polyline','rectangle','circle','ellipse','arc'] as const).map(kind=><button key={kind} type="button"
             className="rounded border px-1.5 py-1 capitalize aria-pressed:bg-sky-100 aria-pressed:text-slate-900"
             aria-pressed={drawKind===kind} onClick={()=>{exitMove();setHand(false);clearSelection();setDrawKind(kind);}}>{kind}</button>)}
+          <button type="button" className="rounded border px-1.5 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" disabled={!editor.current?.native||editor.current.hidden||editor.selectedIds.size!==1} aria-pressed={pointMode} onClick={()=>{const next=!pointMode;exitMove();setHand(false);setPointMode(next);}}>Edit vertices</button>
+          {pointMode&&editor.current?.native?.analytic&&<span>Dragging a handle converts the analytic curve to a free Bézier path.</span>}
           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={objectSnap} onChange={e=>setObjectSnap(e.currentTarget.checked)}/>Object snap</label>
           {drawKind&&<span role="status">{drawKind==='polyline'?`${draftPoints.length} points · click to add`:drawKind==='arc'?['Pick arc center','Pick arc start / radius','Pick end direction'][draftPoints.length]:draftPoints.length?'Pick second point':'Pick first point (center for circle/ellipse)'}</span>}
           {drawKind==='polyline'&&<button type="button" className="rounded border px-1.5 py-1" disabled={draftPoints.length<2}
@@ -334,7 +410,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           {drawKind&&<button type="button" className="rounded border px-1.5 py-1" onClick={exitMove}>Cancel drawing</button>}
         </div>}
         {!readOnly&&editing&&<CadPathEditControls editor={editor}
-          moveArmed={moveArmed} onToggleMove={()=>{if(moveArmed)exitMove();else{setHand(false);setMoveMode(true);}}}
+          moveArmed={moveArmed} onToggleMove={()=>{if(moveArmed)exitMove();else{exitMove();setHand(false);setMoveMode(true);}}}
           axis={moveAxis} onAxisChange={setMoveAxis} nudgeStep={nudgeStep} onNudgeStepChange={setNudgeStep}
           snapMove={snapMove} onSnapMoveChange={setSnapMove} onEditAction={exitMove} />}
         {display === 'schematic' && <SchematicDraftControls draft={schematic} />}
@@ -349,11 +425,18 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           <canvas ref={canvas} data-testid="source-cad-canvas" aria-label="Source-linked PDF CAD preview" role="img" tabIndex={0} className="focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-600"
             {...(moveArmed?drag.handlers:viewport.handlers)}
             onPointerDown={event=>{
+              suppressPointClick.current=false;
+              if(startPointDrag(event))return;
               if(moveArmed)drag.handlers.onPointerDown(event);
               else{drag.allowNextPick();viewport.handlers.onPointerDown(event);}
             }}
+            onPointerMove={event=>{if(!updatePointDrag(event))(moveArmed?drag.handlers:viewport.handlers).onPointerMove(event);}}
+            onPointerUp={event=>{if(!updatePointDrag(event,true))(moveArmed?drag.handlers:viewport.handlers).onPointerUp(event);}}
+            onPointerCancel={event=>{if(pointDrag.current)cancelPointDrag();else (moveArmed?drag.handlers:viewport.handlers).onPointerCancel(event);}}
+            onLostPointerCapture={event=>{if(pointDrag.current)cancelPointDrag();else (moveArmed?drag.handlers:viewport.handlers).onLostPointerCapture?.(event);}}
             style={{ position:'absolute', left:offset.x, top:offset.y, width:bounds.width, height:bounds.height, touchAction:'none', cursor:ghost?'grabbing':moveArmed?'move':hand?'grab':display==='source'?'default':'crosshair' }}
             onClick={e => {
+              if(suppressPointClick.current){suppressPointClick.current=false;return;}
               if (moveArmed||!drag.canPick()||!viewport.canPick()||display==='source') return;
               const rect = e.currentTarget.getBoundingClientRect();
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
