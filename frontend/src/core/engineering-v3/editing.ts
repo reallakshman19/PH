@@ -7,6 +7,7 @@ import type {ComponentKind} from './components';
 import type {EngineeringOptions} from './engineering';
 import {buildEngineeringModel} from './engineering';
 import {pointAt,dist,dot,sub,reverse} from './geometry';
+import {constructRoutes,type RouteConstruction} from './routeConstruction';
 import {composePathTransform} from '../engineering-canvas/pathTransforms';
 import {reshapeEndpoints,rotationMatrix,splitCurve,transformCurve} from './editingGeometry';
 
@@ -23,6 +24,7 @@ export type EngineeringCommand=
   |{type:'move-node';nodeId:string;point:Point2D}
   |{type:'transform';routeIds:readonly string[];delta?:Point2D;pivot?:Point2D;degrees?:number;factor?:number;mirror?:'x'|'y';connected?:boolean}
   |{type:'copy';routeIds:readonly string[];delta:Point2D}
+  |{type:'construct';routeIds:readonly string[];operation:RouteConstruction}
   |{type:'split';routeId:string;t:number;lengthsMm?:readonly [number,number]}
   |{type:'merge';routeIds:readonly [string,string]}
   |{type:'connect-branch';candidate:BranchCandidate;lengthsMm?:readonly [number,number]}
@@ -108,6 +110,28 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
           graphicalEndWidthsPt:route.graphicalEndWidthsPt?[route.graphicalEndWidthsPt[0]*scale,route.graphicalEndWidthsPt[1]*scale]:undefined});targets.set(e.start,pointAt(curve,0));targets.set(e.end,pointAt(curve,1));
       }
       if(command.connected!==false)moveNodes(targets,g,chosen);break;
+    }
+    case 'construct':{
+      const selected=command.routeIds.flatMap(id=>{const route=byId.get(id);return route?[route]:[];});
+      const result=constructRoutes(selected,command.operation);
+      for(const replacement of result.replacements){
+        const route=byId.get(replacement.id);if(!route)continue;
+        put({...route,curve:replacement.curve});
+        // The old written length no longer describes the altered geometry.
+        overlay.lengths[route.id]=undefined;
+      }
+      for(const addition of result.additions){
+        const route=byId.get(addition.sourceRouteId);if(!route)continue;
+        const id=nextId(command.operation.kind);
+        put({...route,id,sourceIds:[],curve:addition.curve,componentHint:undefined,graphicalEndWidthsPt:undefined});
+        overlay.attributes[id]=attrs(route.id);
+        if(command.operation.kind==='offset'){
+          const length=knownLength(doc,route.id);
+          // A straight parallel offset retains length; an offset arc does not.
+          if(route.curve.kind==='line'&&length!==undefined)overlay.lengths[id]=length;
+        }
+      }
+      break;
     }
     case 'copy':{
       if(!finitePoint(command.delta))return doc;

@@ -41,6 +41,38 @@ describe('V3 parametric engineering transactions',()=>{
     expect(editableRoutes(changed.present)).toHaveLength(1);
     expect(editedModel(changed.present).spatial.routes[0].lengthMm).toBe(3000);
   });
+  it('copies routes independently and preserves original geometry',()=>{
+    const s=createEditSession(result([line('a',0,0,20,0)]),{spatial:{routeLengthsMm:{a:3000}}});
+    const next=dispatchEngineering(s,{type:'copy',routeIds:['a'],delta:p(0,10)});
+    const routes=editableRoutes(next.present);
+    expect(routes).toHaveLength(2);
+    expect(routes[0].curve).toEqual(line('a',0,0,20,0).curve);
+    expect(routes[1].curve).toEqual(line('b',0,10,20,10).curve);
+    expect(routes[1].sourceIds).toEqual([]);
+    expect(undoEngineering(next).present).toBe(s.present);
+  });
+  it('scales and mirrors graphical routes without scaling written physical lengths',()=>{
+    const s=createEditSession(result([line('a',0,0,10,5)]),{spatial:{routeLengthsMm:{a:1500}}});
+    const scaled=dispatchEngineering(s,{type:'transform',routeIds:['a'],factor:2,connected:false});
+    expect(pointAt(editableRoutes(scaled.present)[0].curve,1)).toEqual(p(20,10));
+    const mirrored=dispatchEngineering(scaled,{type:'transform',routeIds:['a'],mirror:'x',connected:false});
+    expect(pointAt(editableRoutes(mirrored.present)[0].curve,1)).toEqual(p(20,-10));
+    expect(editedModel(mirrored.present).spatial.routes[0].lengthMm).toBe(1500);
+  });
+  it('reuses native fillet and creates one undoable engineering transaction',()=>{
+    const s=createEditSession(result([line('a',0,0,20,0),line('b',20,0,20,20)]));
+    const next=dispatchEngineering(s,{type:'construct',routeIds:['a','b'],operation:{kind:'fillet',distancePt:5}});
+    const routes=editableRoutes(next.present);
+    expect(routes).toHaveLength(3);
+    expect(routes[2].curve.kind).toBe('ellipse');
+    expect(undoEngineering(next).present).toBe(s.present);
+  });
+  it('offsets a straight route without deleting it',()=>{
+    const s=createEditSession(result([line('a',0,0,20,0)]));
+    const next=dispatchEngineering(s,{type:'construct',routeIds:['a'],operation:{kind:'offset',distancePt:4}});
+    expect(editableRoutes(next.present)).toHaveLength(2);
+    expect(Math.abs(pointAt(editableRoutes(next.present)[1].curve,0).y)).toBeCloseTo(4);
+  });
   it('keeps manual routes and attributes after reprocessing',()=>{
     const s=createEditSession(result([]));
     const added=dispatchEngineering(s,{type:'add',route:line('manual',10,10,20,20),attributes:{boreMm:150}});
