@@ -2,10 +2,15 @@ import { create } from 'zustand';
 import type { SourceScene } from '@/core/cad-geometry/sourceScene';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 
+import type { CadContent } from '@/core/engineering-canvas/cadContent';
+import type { AffineMatrix2D } from '@/core/cad-geometry/types';
 import type { CadSheet } from '@/core/engineering-canvas/standaloneDocument';
 
 export interface SourceScenePreview {
   standalone?: CadSheet;
+  viewportTransform?: AffineMatrix2D;
+  nativeContent?: readonly CadContent[];
+  fullPageReference?: boolean;
   id: string;
   scene: SourceScene;
   reference: ImageData;
