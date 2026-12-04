@@ -1,0 +1,36 @@
+{
+  "fixture": "CT-B09",
+  "sourceSha256": "4a665a8ff5b7c41e93b38f1adbb6ac0b23a491e5c859aabfd8f85b278c72f441",
+  "baselineMarkerBlob": "faf0229eebc61108aaceca280f1597c95baaa6e1",
+  "execution": "Standalone Node execution on original RGBA pixels with exact compiled markerSuggestions.ts and corrected straightChart.ts",
+  "curveOrderTopToBottom": [
+    "filled square",
+    "filled round/diamond",
+    "filled triangle",
+    "open square",
+    "open diamond"
+  ],
+  "candidateCounts": [
+    4,
+    5,
+    4,
+    3,
+    2
+  ],
+  "resolvedShapes": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "baselineNames": [
+    "Filled",
+    "Filled",
+    "Filled",
+    "Filled (incorrect)",
+    "none"
+  ],
+  "correction": "Unknown template matches no longer inherit center-pixel fill classification; only repeated actual template matches can suggest names.",
+  "remaining": "Reliable shape and fill recovery for tiny marker symbols; automatic OCR of rotated Thousands; end-to-end browser verification."
+}

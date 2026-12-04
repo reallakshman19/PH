@@ -1,3 +1,5 @@
+import { newChartDraft } from '../../chart/manualChart';
+import { batchSamples,wideBatchCsv } from '../../chart/chartBatch';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { WRITER_PROJECT_MEMBER_PROFILE_V1 } from '../../admission/zip/writerProjectMemberProfile';
@@ -19,6 +21,23 @@ import {
 } from '../ocrProjectCodec';
 
 describe('ocrProjectCodec', () => {
+  it('retains chart geometry, multipliers and batch values across two ZIP cycles',async()=>{
+    const draft=newChartDraft();
+    draft.x={label:'Bending moment (ft-lb)',scale:'linear',multiplier:1000,anchors:[{point:{x:0,y:1},value:'0'},{point:{x:1,y:1},value:'100'}]};
+    draft.y={label:'Bore pressure (psi)',scale:'linear',multiplier:1000,anchors:[{point:{x:0,y:1},value:'0'},{point:{x:0,y:0},value:'10'}]};
+    draft.extraction={rasters:[{id:'raster-A',name:'A',source:'raster',color:'#000000',segments:[{kind:'line',a:{x:0,y:.2},b:{x:.6,y:.8},estimated:true}]}],bridgeGaps:false};
+    draft.samples=batchSamples(draft,draft.extraction.rasters!,'x',[10000,30000,90000],'left','batch');
+    const expected=wideBatchCsv(draft);
+    let payload=createOcrProjectPayload({documentFingerprint:'chart-project',regions:[{...makeRegion('chart-project'),chartDraft:draft}]});
+    for(let i=0;i<2;i++){
+      const zip=new JSZip();await writeOcrProjectPayloadToZip(zip,payload);
+      const read=await readOcrProjectPayloadFromZip(await JSZip.loadAsync(await zip.generateAsync({type:'uint8array'})));
+      expect(read?.regions[0].chartDraft).toEqual(draft);
+      expect(wideBatchCsv(read!.regions[0].chartDraft!)).toBe(expected);
+      payload=read!;
+    }
+  });
+
   it('creates valid OCR project payload', async () => {
     const result = await createMockOcrResult();
 

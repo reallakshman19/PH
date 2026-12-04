@@ -1,0 +1,158 @@
+{
+  "id": "CT-B09",
+  "title": "Owner-supplied 4 1/16 in. 10,000 psi 6BX flange leakage chart",
+  "sourceSha256": "4a665a8ff5b7c41e93b38f1adbb6ac0b23a491e5c859aabfd8f85b278c72f441",
+  "sourceFile": "source.webp (original supplied separately in benchmark bundle)",
+  "width": 438,
+  "height": 272,
+  "expectedSeries": 5,
+  "x": {
+    "label": "Bending moment",
+    "units": "ft-lb",
+    "multiplier": 1000,
+    "min": 0,
+    "max": 100000
+  },
+  "y": {
+    "label": "Bore pressure",
+    "units": "psi",
+    "multiplier": 1000,
+    "min": 0,
+    "max": 10000
+  },
+  "manualCalibrationPixels": {
+    "origin": [
+      64.8,
+      223.5
+    ],
+    "x100": [
+      406,
+      221.7
+    ],
+    "y10": [
+      64.8,
+      63.5
+    ]
+  },
+  "manualMarkerCenters": {
+    "open diamond": [
+      [
+        65.7,
+        133.5
+      ],
+      [
+        100,
+        165
+      ],
+      [
+        134,
+        199
+      ]
+    ],
+    "open square": [
+      [
+        65,
+        106
+      ],
+      [
+        99.3,
+        138.7
+      ],
+      [
+        134,
+        172
+      ],
+      [
+        169,
+        205
+      ]
+    ],
+    "filled triangle": [
+      [
+        65,
+        79.7
+      ],
+      [
+        99.5,
+        112
+      ],
+      [
+        134,
+        145.7
+      ],
+      [
+        168.5,
+        178.3
+      ],
+      [
+        202,
+        212
+      ]
+    ],
+    "filled round/diamond": [
+      [
+        98.5,
+        84.3
+      ],
+      [
+        134,
+        119
+      ],
+      [
+        168.5,
+        152.5
+      ],
+      [
+        202,
+        185
+      ],
+      [
+        237.5,
+        218.3
+      ]
+    ],
+    "filled square": [
+      [
+        134,
+        92.7
+      ],
+      [
+        168.5,
+        126
+      ],
+      [
+        202,
+        158.7
+      ],
+      [
+        237,
+        192.5
+      ]
+    ]
+  },
+  "referenceBasis": "Manual image marker-center estimates, not manufacturer design data. Fit only within visible chart limits.",
+  "baseline": {
+    "head": "474e05030ac070a4d5cb08c522f4cd26125af7b7",
+    "method": "Python numerical reproduction of rasterChart.ts and curveTracking.ts against the original 438x272 image; not a browser execution",
+    "automaticColorCandidates": [
+      [
+        232,
+        177,
+        183
+      ],
+      [
+        88,
+        36,
+        41
+      ],
+      [
+        147,
+        91,
+        98
+      ]
+    ],
+    "manualBlackCandidates": 27,
+    "manualBlackCandidatesWithShortGapInterpolation": 27
+  },
+  "remaining": "Separate five coherent branches; suppress skewed gridlines; distinguish red markup; preserve marker identity and axis unit multipliers; test numerical recovery against source; do not invent engineering series names."
+}
