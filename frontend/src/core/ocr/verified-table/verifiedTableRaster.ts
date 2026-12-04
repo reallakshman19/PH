@@ -1,5 +1,5 @@
 import { rgbaToGrayscale } from '../preprocessing/ocrImagePreprocessor';
-import { detectRuledTableGrid, interpolateRow, type DraftPoint, type TableGrid } from './verifiedTableGeometry';
+import { detectRuledTableGrid, interpolateRow, type DraftPoint, type DraftRect, type TableGrid } from './verifiedTableGeometry';
 import { sampleVerifiedTableGray } from './verifiedTableSampling';
 import type { VerifiedTableCell } from './verifiedTableTypes';
 
@@ -96,4 +96,21 @@ export function rectifyVerifiedTableCell(bitmap: ImageBitmap, source: VerifiedTa
     if (end > start) ctx.drawImage(bitmap, inputX, start, 1, end - start, x + 6, 6, 1, height);
   }
   return canvas;
+}
+
+/** Explicit rectangular source correction. Reuse the original rectification
+ * function and its rule inset convention; do not change any original cell.
+ * The corrected rectangle is a content crop in original raster pixels. */
+export function correctedVerifiedTableCellSource(cell:VerifiedTableCell,box:DraftRect,width:number,height:number):VerifiedTableCellSource {
+  const {x,y,width:w,height:h}=box;
+  if(![x,y,w,h].every(Number.isFinite)||x<0||y<0||w<3||h<4||x+w>width||y+h>height)
+    throw new RangeError('Cell crop must be inside the original image.');
+  const left=Math.floor(x),top=Math.floor(y),right=Math.ceil(x+w),bottom=Math.ceil(y+h);
+  const sourceRect={x:left,y:top,width:right-left,height:bottom-top};
+  return {
+    cell:{id:cell.id,text:'',status:'unread',sourceRect},
+    upper:[{x:left,y:top-RULE_INSET},{x:right,y:top-RULE_INSET}],
+    lower:[{x:left,y:bottom+RULE_INSET},{x:right,y:bottom+RULE_INSET}],
+    xScale:1,yScale:1,
+  };
 }

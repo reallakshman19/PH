@@ -63,7 +63,7 @@ function commitEdit() { const id = cellId(); if (doc().cells[id].text !== editor
 function action(id: string, cb: () => void) { el(id).addEventListener('click', () => { if (commitEdit())
     cb(); }); }
 function replace(t: Table, message: string) { session = new TableSession(t); focus = { r: 0, c: 0 }; range = { r0: 0, c0: 0, r1: 0, c1: 0 }; lastMessage = message + persist(); render(); }
-function download(name: string, text: string | Uint8Array, mime: string) { const blob = new Blob([text], { type: mime }), url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+function download(name: string, text: string | Uint8Array, mime: string) { const blob = new Blob([typeof text === 'string' ? text : new Uint8Array(text).buffer], { type: mime }), url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
 action('new', () => { if (!confirm('Start a new table? Save the existing table first if needed.'))
     return; replace(createTable(), 'New table'); });
 action('open', () => el<HTMLInputElement>('file').click());

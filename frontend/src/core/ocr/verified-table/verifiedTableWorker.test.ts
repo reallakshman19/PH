@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VerifiedTableWorkerMessage } from './verifiedTableTypes';
 
-const { startTesseract, locateGrid, rectify, prepare, readCell, readPaddle } = vi.hoisted(() => ({
+const { startTesseract, locateGrid, rectify, prepare, readCell, readPaddle, correctedSource } = vi.hoisted(() => ({
   startTesseract: vi.fn(), locateGrid: vi.fn(), rectify: vi.fn(), prepare: vi.fn(),
-  readCell: vi.fn(), readPaddle: vi.fn(),
+  readCell: vi.fn(), readPaddle: vi.fn(), correctedSource:vi.fn(),
 }));
 
 vi.mock('../engines/tesseractJsEngine', async importOriginal => ({
   ...await importOriginal<typeof import('../engines/tesseractJsEngine')>(),
   createDefaultTesseractWorker: startTesseract,
 }));
-vi.mock('./verifiedTableRaster', () => ({ locateVerifiedTable: locateGrid, rectifyVerifiedTableCell: rectify }));
+vi.mock('./verifiedTableRaster', () => ({ locateVerifiedTable: locateGrid, rectifyVerifiedTableCell: rectify, correctedVerifiedTableCellSource:correctedSource }));
 vi.mock('./verifiedTableCellReading', () => ({ prepareVerifiedTableCell: prepare, readVerifiedTableCell: readCell }));
 vi.mock('../verified-table-model/paddleTableRecognizer', () => ({ recognizePaddleTableCell: readPaddle }));
 
@@ -64,5 +64,31 @@ describe('requested ruled-table Paddle comparison', () => {
       },
     });
     expect(bitmap.close).toHaveBeenCalledOnce();
+  });
+  it('rereads only the selected cell using the existing worker and corrected source crop',async()=>{
+    const postMessage=vi.fn();
+    const scope={postMessage,onmessage:undefined as ((event:MessageEvent)=>Promise<void>)|undefined};
+    vi.stubGlobal('self',scope);
+    const bitmap={width:400,height:300,close:vi.fn()};
+    vi.stubGlobal('createImageBitmap',vi.fn().mockResolvedValue(bitmap));
+    const first={cell:{id:'a',text:'old',status:'candidate',sourceRect:{x:5,y:5,width:80,height:30}}};
+    const second={cell:{id:'b',text:'old-b',status:'candidate',sourceRect:{x:90,y:5,width:80,height:30}}};
+    const crop={x:91,y:6,width:78,height:28};
+    const corrected={cell:{...second.cell,text:'',status:'unread',sourceRect:crop}};
+    locateGrid.mockReturnValue([[first,second]]);
+    correctedSource.mockReturnValue(corrected);
+    const worker={terminate:vi.fn().mockResolvedValue(undefined),setParameters:vi.fn().mockResolvedValue(undefined)};
+    startTesseract.mockResolvedValue(worker);
+    rectify.mockReturnValue('corrected-cell');
+    prepare.mockReturnValue({kind:'prepared'});
+    readCell.mockResolvedValue({...corrected.cell,text:'new-b',status:'candidate'});
+    await import('./verifiedTableWorker');
+    await scope.onmessage?.(new MessageEvent('message',{data:{bytes:Uint8Array.of(1),comparePaddle:false,reread:{cellId:'b',sourceRect:crop}}}));
+    expect(correctedSource).toHaveBeenCalledWith(second.cell,crop,400,300);
+    expect(readCell).toHaveBeenCalledTimes(1);
+    expect(rectify).toHaveBeenCalledWith(bitmap,corrected);
+    expect(postMessage).toHaveBeenCalledWith({kind:'result',draft:{width:400,height:300,recognitionStatus:'complete',rows:[[{...corrected.cell,text:'new-b',status:'candidate'}]]}});
+    expect(first.cell.text).toBe('old');expect(second.cell.text).toBe('old-b');
+    expect(worker.terminate).toHaveBeenCalledOnce();
   });
 });

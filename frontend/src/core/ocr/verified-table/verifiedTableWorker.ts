@@ -2,7 +2,7 @@ import { raceWithAbort } from '@/core/cancellation/operationCancellation';
 import { createDefaultTesseractWorker, resolveTesseractLanguage, type TesseractWorkerLike } from '../engines/tesseractJsEngine';
 import type { OcrPreprocessingOptions } from '../preprocessing/ocrImagePreprocessor';
 import { prepareVerifiedTableCell, readVerifiedTableCell } from './verifiedTableCellReading';
-import { locateVerifiedTable, rectifyVerifiedTableCell, type VerifiedTableCellSource } from './verifiedTableRaster';
+import { locateVerifiedTable, rectifyVerifiedTableCell, correctedVerifiedTableCellSource, type VerifiedTableCellSource } from './verifiedTableRaster';
 import { VERIFIED_TABLE_MAX_PIXELS, type VerifiedTableCell, type VerifiedTableDraft, type VerifiedTableOptions, type VerifiedTableWorkerMessage } from './verifiedTableTypes';
 
 const BASELINE_BUDGET_MS = 34_000;
@@ -13,9 +13,15 @@ interface Request extends VerifiedTableOptions {
   comparePaddle: boolean;
 }
 
-async function readTable(bitmap: ImageBitmap, { comparePaddle, cellPreprocessing, languageHints }: Request): Promise<VerifiedTableDraft | null> {
-  const sources = locateVerifiedTable(bitmap);
-  if (!sources) return null;
+async function readTable(bitmap: ImageBitmap, { comparePaddle, cellPreprocessing, languageHints, reread }: Request): Promise<VerifiedTableDraft | null> {
+  const detected = locateVerifiedTable(bitmap);
+  if (!detected) return null;
+  let sources=detected;
+  if(reread){
+    const source=detected.flat().find(entry=>entry.cell.id===reread.cellId);
+    if(!source)return null;
+    sources=[[reread.sourceRect?correctedVerifiedTableCellSource(source.cell,reread.sourceRect,bitmap.width,bitmap.height):source]];
+  }
 
   let tesseract: TesseractWorkerLike | undefined;
   const rows: VerifiedTableCell[][] = [];
