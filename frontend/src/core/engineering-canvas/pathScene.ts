@@ -1,6 +1,6 @@
 import type { SceneRect, SourceScenePath } from '../cad-geometry/sourceScene';
 import { sceneIntersects } from '../cad-geometry/sourceScene';
-import { pathPaintBounds } from './pathBounds';
+import { expandBounds, pathGeometryBounds, pathPaintBounds } from './pathBounds';
 
 export interface PathPlacement {
   readonly x: number;
@@ -73,9 +73,12 @@ export class NativePathScene {
 
   constructor(paths: readonly SourceScenePath[]) {
     const entries = paths.map((shape,order): IndexedPath => {
-      const bounds = pathPaintBounds(shape);
-      // Keep the original import cushion as well as the conservative stroke envelope.
-      return { shape,order,bounds:bounds ? union(shape.bounds,bounds) : shape.bounds };
+      const geometry = pathGeometryBounds(shape);
+      const painted = pathPaintBounds(shape, geometry);
+      // Retain the legacy interaction cushion, but use true cubic extrema
+      // rather than the entire control polygon for viewport and hit queries.
+      const cushioned = geometry && expandBounds(geometry,Math.max(.5,shape.strokeWidth*2));
+      return { shape,order,bounds:painted && cushioned ? union(painted,cushioned) : shape.bounds };
     });
     this.byId = new Map(entries.map(entry => [entry.shape.id,entry]));
     this.root = build(entries);
