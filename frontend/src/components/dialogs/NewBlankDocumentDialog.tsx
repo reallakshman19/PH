@@ -336,7 +336,7 @@ export function NewBlankDocumentDialog({
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300">{d.size} {d.orientation} · {sizeLabel}{isCanvas ? ` · 1:${d.scale} · ${d.unit}` : ` · ${d.pages || '–'} page${d.pages === '1' ? '' : 's'}`}</p>
                   {isWriter && <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{template.label} · {margin} pt margins</p>}
-                  {isCanvas && <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Open 3D from <strong>CAD &amp; Scale → 3D Canvas</strong>. PDF saves supported drawing marks. Scale and model settings apply to this session.</p>}
+                  {isCanvas && <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Create a native 2D drawing without a PDF. Save CAD drawing preserves editable geometry, sheet scale and grid settings.</p>}
                 </aside>
               </div>
             </fieldset>
