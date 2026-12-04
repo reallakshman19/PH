@@ -1,3 +1,4 @@
+import type { CadContent } from '../engineering-canvas/cadContent';
 /**
  * CAD Geometry & Vector Harvesting Domain Types (Phase O)
  *
@@ -116,6 +117,8 @@ export interface CadHarvestedPath {
   paintingOp: CadPathPaintingOp;
   clips?: readonly CadPathClip[];
   analytic?: CadAnalyticEllipse;
+  /** Native content with a derived pick envelope, not vector linework. */
+  content?: CadContent;
   lineCap?: 'butt' | 'round' | 'square';
   lineJoin?: 'miter' | 'round' | 'bevel';
   miterLimit?: number;
