@@ -410,6 +410,7 @@ export interface CommandResult {
   nextBytes?: Uint8Array;
   nextPageCount?: number;
   artifacts?: CommandArtifact[];
+  batchTextFailures?: import('@/core/existing-text/batchFindReplaceTypes').BatchTextReplaceFailure[];
   error?: CommandError;
 }
 

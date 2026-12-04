@@ -1,3 +1,5 @@
+import { isAffineNativeTextSpan } from './rotatedTextGeometry';
+import { resolveIndependentTextShow } from './independentTextShow';
 import {
   isSimpleTextMatrix,
   parsePdfContentStreams,
@@ -35,6 +37,12 @@ export function matchExistingTextSpanToContentStream(
 ): ExistingTextProvenanceMatchResult {
   const { span, content } =
     input;
+
+  if (content.complete && isAffineNativeTextSpan(span)) {
+    const resolved = resolveIndependentTextShow(content, span);
+    if ('show' in resolved) return { status: 'matched', spanId: span.id, provenance: resolved.show.provenance };
+    return unmapped(span, 'NO_SIMPLE_TEXT_OPERATOR_MATCH', 0, [resolved.reason]);
+  }
 
   if (
     span.editability
@@ -220,9 +228,8 @@ function candidateMatchesSpan(
   return (
     candidate.decodedText
       === span.text
-    && nearlyEqual(
-      candidate.fontSizePt,
-      span.fontSizePt,
+    && matrix.slice(0, 4).every((value, index) =>
+      nearlyEqual(value * candidate.fontSizePt, span.transform[index]),
     )
     && nearlyEqual(
       matrix[4],
@@ -287,11 +294,7 @@ function isSpanInsideSimpleSubset(
     return false;
   }
 
-  // Uniform scale
-  if (!nearlyEqual(scaleX, scaleY)) {
-    return false;
-  }
-
+  // Independent horizontal and vertical scaling are valid PDF text geometry.
   return true;
 }
 

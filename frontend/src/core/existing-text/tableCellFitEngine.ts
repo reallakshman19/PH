@@ -8,6 +8,8 @@ export interface TableCellFitOptions {
   allowFontSizeStepDown?: boolean;
   minFontSizeStepDownRatio?: number;
   preferredAlignment?: ExistingTextAlign;
+  observedSourceWidthPt?: number;
+  requestedScalePercent?: number;
 }
 
 export interface TableCellFitResult {
@@ -40,7 +42,7 @@ export function computeTableCellFit(
 
   const maxAllowedWidthPt = Math.max(10, cell.bounds.width - 2 * padding);
   const naturalWidth = measureWidthFn(replacementText, baseFontSize);
-  const originalWidth = measureWidthFn(cell.text, baseFontSize);
+  const originalWidth = options?.observedSourceWidthPt ?? measureWidthFn(cell.text, baseFontSize);
 
   let horizontalScalingPercent = 100;
   let effectiveFontSizePt = baseFontSize;
@@ -48,7 +50,11 @@ export function computeTableCellFit(
   let isSteppedDown = false;
   let isOverflowing = false;
 
-  if (naturalWidth <= maxAllowedWidthPt) {
+  if (options?.requestedScalePercent !== undefined) {
+    horizontalScalingPercent = options.requestedScalePercent;
+    isSqueezed = horizontalScalingPercent < 100;
+    isOverflowing = naturalWidth * horizontalScalingPercent / 100 > maxAllowedWidthPt + 0.5;
+  } else if (naturalWidth <= maxAllowedWidthPt) {
     // Fits cleanly without scaling
     horizontalScalingPercent = 100;
     effectiveFontSizePt = baseFontSize;

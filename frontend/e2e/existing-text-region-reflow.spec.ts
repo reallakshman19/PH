@@ -52,12 +52,10 @@ test('explicit reflow preview becomes a single native edit and reopens without t
   await expect(preview).toContainText(/\d lines · Helvetica/);
   await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
   await panel.getByRole('textbox', { name: 'Reflow text' }).fill(replacement + ' edited');
-  await expect(panel.getByRole('button', { name: 'Apply reflow' })).toHaveCount(0);
+  await expect(preview).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Apply reflow' })).toBeEnabled();
   await panel.getByRole('textbox', { name: 'Reflow text' }).fill(replacement);
-  await panel.getByRole('button', { name: 'Preview reflow' }).click();
-  await expect(preview).toBeVisible();
-  const checkedLines = await preview.locator('svg text').allTextContents();
-  expect(checkedLines.length).toBeGreaterThan(1);
+  await expect(preview).toHaveCount(0);
   await panel.getByRole('button', { name: 'Apply reflow' }).click();
   await expect(page.getByText('Text region reflowed', { exact: true })).toBeVisible();
   await expect(page.getByTitle('Undo', { exact: true })).toBeEnabled();
@@ -80,7 +78,10 @@ test('explicit reflow preview becomes a single native edit and reopens without t
   const reopened = await page.context().newPage();
   const select = await open(reopened, { name: 'saved.pdf', buffer: bytes });
   await expect(select.locator('option').filter({ hasText: 'OLD HEADER' })).toHaveCount(0);
-  for (const line of checkedLines) await expect(select.locator('option').filter({ hasText: line })).toHaveCount(1);
+  const visibleOptions = await select.locator('option').allTextContents();
+  const lines = visibleOptions.filter(line => line.includes(' —') && !line.includes('UNRELATED'));
+  expect(lines.length).toBeGreaterThan(1);
+  expect(lines.map(line => line.split(' —')[0]).join(' ')).toBe(replacement);
   await reopened.close();
 
   // Wait until the downloaded save has finished loading its native model
@@ -91,12 +92,25 @@ test('explicit reflow preview becomes a single native edit and reopens without t
   await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
 });
 
-test('reflow refuses overlapping drawing paint and leaves Apply and Undo unavailable', async ({ page }) => {
+test('reflow warns about overlapping paint without blocking Apply or removing the drawing', async ({ page }) => {
   const input = await pdf(true);
-  const panel = await inspectPreview(page, 'blocked-reflow.pdf', input.bytes);
-  await expect(panel.getByRole('alert')).toContainText('Drawing paint touches the proposed text');
-  await expect(panel.getByRole('button', { name: 'Apply reflow' })).toHaveCount(0);
+  const panel = await inspectPreview(page, 'overlapping-reflow.pdf', input.bytes);
+  await expect(panel.getByRole('status')).toContainText('Drawing paint touches the proposed text');
   await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
+  await panel.getByRole('button', { name: 'Apply reflow' }).click();
+  await expect(page.getByText('Text region reflowed', { exact: true })).toBeVisible();
+  await expect(page.getByTitle('Undo', { exact: true })).toBeEnabled();
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+  ]);
+  const output = await readFile((await download.path())!);
+  const saved = await PDFDocument.load(output);
+  const streams = saved.getPage(0).node.lookup(PDFName.of('Contents'), PDFArray);
+  const nearbyIndex = streams.asArray().findIndex(ref => ref.toString() === input.nearby);
+  expect(nearbyIndex).toBeGreaterThan(0);
+  const preserved = streams.lookup(nearbyIndex, PDFRawStream);
+  expect(new TextDecoder().decode(decodePDFRawStream(preserved).decode())).toContain('140 381 10 5 re f');
 });
 
 

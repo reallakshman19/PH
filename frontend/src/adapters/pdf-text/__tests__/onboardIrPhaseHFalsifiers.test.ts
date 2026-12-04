@@ -1,5 +1,7 @@
+// @vitest-environment node
+import { extractSourceSpans } from './existingTextSourceFixture';
 import { describe, it, expect } from 'vitest';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {
   clusterPageSpansIntoParagraphs,
@@ -156,12 +158,19 @@ describe('OnBoard IR Phase H Adversarial Falsifiers: Table Cell Detection, Auto-
     expect(navigate(1, 0, true)).toEqual({ row: 0, col: 2 });
   });
 
-  it('Falsifier 5: Table Cell Mutation emits Tz horizontal scaling operator and cell-bounded whiteout, restoring state cleanly', async () => {
-    const doc = await PDFDocument.create();
-    doc.addPage([612, 792]);
+  it('Falsifier 5: table cell changes only its source, preserving the grid and neighboring text', async () => {
+    const sourceDoc = await PDFDocument.create();
+    const page = sourceDoc.addPage([612, 792]);
+    const font = await sourceDoc.embedFont(StandardFonts.Helvetica);
+    page.drawRectangle({ x: 90, y: 490, width: 100, height: 20, borderColor: rgb(0, 0, 0), borderWidth: 1 });
+    page.drawLine({ start: { x: 140, y: 490 }, end: { x: 140, y: 510 } });
+    page.drawText('$10.00', { x: 100, y: 500, size: 10, font });
+    page.drawText('Next cell', { x: 150, y: 500, size: 10, font });
+    const source = await sourceDoc.save();
+    const doc = await PDFDocument.load(source);
     const lib = await pdfLib();
-
-    const span = makeMockSpan('cell_span_1', '$10.00', 100, 500, 30, 10);
+    const before = await extractSourceSpans(source, 'table-fixture');
+    const span = before.find(item => item.text === '$10.00')!;
     const cell: DetectedTableCell = {
       tableId: 'tbl_1',
       rowIndex: 1,
@@ -194,10 +203,49 @@ describe('OnBoard IR Phase H Adversarial Falsifiers: Table Cell Detection, Auto-
     const decoder = new TextDecoder('latin1');
     const content = streamResult.streams.map((s) => decoder.decode(s.decodedBytes)).join('\n');
 
-    // Verify stream contains whiteout fill (1 1 1 rg ... f), Tz horizontal scaling (79 Tz), and reset (100 Tz)
-    expect(content).toContain('1 1 1 rg');
-    expect(content).toContain('f');
-    expect(content).toContain('79 Tz');
-    expect(content).toContain('100 Tz');
+    expect(content).not.toContain('1 1 1 rg');
+    expect(content).toContain('140 490 m');
+    expect(content).toContain('140 510 l');
+    expect(content).toContain(`${result.horizontalScalingPercent} Tz`);
+    const after = await extractSourceSpans(savedBytes, 'table-after');
+    expect(after.map(item => item.text).sort()).toEqual(['$999,999.00', 'Next cell']);
+    expect(after.find(item => item.text === 'Next cell')?.originPt).toEqual(
+      before.find(item => item.text === 'Next cell')?.originPt,
+    );
+  });
+
+  it('keeps a rotated cell on its original baseline, with borders and adjacent text intact', async () => {
+    const source = await PDFDocument.create();
+    const page = source.addPage([350, 350]);
+    const font = await source.embedFont(StandardFonts.Helvetica);
+    const lib = await pdfLib();
+    page.drawRectangle({ x: 70, y: 65, width: 180, height: 100, borderColor: rgb(0, 0, 0), borderWidth: 1 });
+    page.drawLine({ start: { x: 150, y: 65 }, end: { x: 150, y: 165 } });
+    page.pushOperators(lib.pushGraphicsState(), lib.concatTransformationMatrix(0.8, 0.6, -0.6, 0.8, 98, 91));
+    page.drawText('Old', { x: 0, y: 0, size: 10, font });
+    page.pushOperators(lib.popGraphicsState());
+    page.drawText('Second cell', { x: 164, y: 100, size: 10, font });
+    const bytes = await source.save();
+    const doc = await PDFDocument.load(bytes);
+    const before = await extractSourceSpans(bytes, 'rotated-cell-before');
+    const span = before.find(item => item.text === 'Old')!;
+    const cell: DetectedTableCell = { tableId: 'rotated', rowIndex: 0, columnIndex: 0,
+      bounds: { x: 70, y: 65, width: 80, height: 100 }, spanIds: [span.id], text: 'Old',
+      isHeader: false, suggestedAlignment: 'center' };
+    await applyExistingTextTableCellReplacementToDocument(doc, lib, { span, cell, replacementText: 'Revised' });
+    const saved = await doc.save();
+    const after = await extractSourceSpans(saved, 'rotated-cell-after');
+    expect(after.map(item => item.text).sort()).toEqual(['Revised', 'Second cell']);
+    const edited = after.find(item => item.text === 'Revised')!;
+    span.transform.slice(0, 4).forEach((value, index) => expect(edited.transform[index]).toBeCloseTo(value, 5));
+    expect((edited.originPt.y - span.originPt.y) / (edited.originPt.x - span.originPt.x)).toBeCloseTo(0.75);
+    expect(edited.originPt.x).toBeGreaterThan(70);
+    expect(edited.originPt.x).toBeLessThan(150);
+    expect(after.find(item => item.text === 'Second cell')?.transform)
+      .toEqual(before.find(item => item.text === 'Second cell')?.transform);
+    const content = await readExistingTextPageContentStreams(saved, 0);
+    const program = content.streams.map(stream => new TextDecoder().decode(stream.decodedBytes)).join('\n');
+    expect(program).toContain('150 65 m');
+    expect(program).toContain('150 165 l');
   });
 });

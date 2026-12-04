@@ -51,7 +51,7 @@ async function admit(page: Page, bytes: Uint8Array, name: string, first = false)
 async function runTesseract(page: Page) {
   await page.getByRole('button', { name: 'OCR', exact: true }).click();
   const details = page.getByTestId('ocr-run-advanced-settings');
-  await details.locator('summary').click();
+  await details.getByText('Advanced OCR settings', { exact: true }).click();
   await page.getByTestId('ocr-engine-select').selectOption('tesseract-js');
   await page.getByTestId('run-ocr-button').click();
   await expect(page.getByTestId('cancel-ocr-button')).toBeVisible({ timeout: 20_000 });
@@ -102,7 +102,7 @@ test('P06-SWAP: replacing the document during real OCR never publishes old words
   await page.getByRole('button', { name: 'OCR', exact: true }).click();
   const settings = page.getByTestId('ocr-run-advanced-settings');
   if ((await settings.getAttribute('open')) === null) {
-    await settings.locator('summary').click();
+    await settings.getByText('Advanced OCR settings', { exact: true }).click();
   }
   await page.getByTestId('ocr-engine-select').selectOption('tesseract-js');
   await expect(page.getByTestId('run-ocr-button')).toBeEnabled({ timeout: 20_000 });

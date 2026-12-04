@@ -43,6 +43,8 @@ export type ExistingTextSimpleStringEncoding =
 export interface ExistingTextSimpleTextOperatorBase {
   streamIndex: number;
   streamRef: string | null;
+  /** Physical Do operand path from page contents to the scoped Form. */
+  formPath?: readonly { streamIndex: number; streamRef: string | null; operandStart: number; formName: string }[];
   operatorIndex: number;
   operatorRange: {
     start: number;
@@ -84,7 +86,16 @@ export interface ExistingTextSingleStringTjArrayOperator
   };
 }
 
+export interface ExistingTextNextLineShowOperator extends ExistingTextSimpleTextOperatorBase {
+  operator: "'" | '"';
+}
+
+export function isNextLineTextShow(operator: unknown): operator is "'" | '"' {
+  return operator === "'" || operator === '"';
+}
+
 export type ExistingTextSimpleTextOperator =
+  | ExistingTextNextLineShowOperator
   | ExistingTextTjOperator
   | ExistingTextSingleStringTjArrayOperator;
 

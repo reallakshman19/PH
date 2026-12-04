@@ -32,7 +32,7 @@ test('production OCR excludes Mock and neutralizes archived demo results without
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
   await page.getByRole('button',{name:'OCR',exact:true}).click();
   const panel=page.getByTestId('ocr-panel');
-  await panel.getByTestId('ocr-run-advanced-settings').locator('summary').click();
+  await panel.getByTestId('ocr-run-advanced-settings').getByText('Advanced OCR settings', { exact: true }).click();
   const picker=panel.getByTestId('ocr-engine-select');
   await expect(picker.locator('option')).toHaveText(['Tesseract.js OCR']);
   await expect(picker).toHaveValue('tesseract-js');

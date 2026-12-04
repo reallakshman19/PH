@@ -50,5 +50,6 @@ export interface ExistingTextTableCellMutationResult {
   readonly horizontalScalingPercent: number;
   readonly effectiveFontSizePt: number;
   readonly alignment: ExistingTextAlign;
+  readonly warning?: string;
 }
 

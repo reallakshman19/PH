@@ -85,17 +85,20 @@ describe('explicit native-text region reflow', () => {
     } finally { await reopened.destroy(); }
   });
 
-  it.each([['drawing', /Drawing paint/], ['text', /Nearby text/], ['annotation', /annotation/],
-    ['actual-text', /alternate text/], ['dark', /Drawing paint/]] as const)(
-    'refuses unsafe %s without preparing a mutation', async (mode, reason) => {
+  it.each(['drawing', 'text', 'annotation', 'dark'] as const)(
+    'reports nearby paint in %s without rejecting reflow', async mode => {
       const { cap } = await check(mode);
-      expect(cap).toMatchObject({ status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(reason)]) });
+      expect(cap).toMatchObject({ status: 'reflow-proved', preview: { warnings: expect.arrayContaining([expect.any(String)]) } });
     },
   );
+  it('retains tagged source when native reconstruction cannot update ActualText', async () => {
+    const { cap } = await check('actual-text');
+    expect(cap).toMatchObject({ status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(/alternate text/)]) });
+  });
 
   it('does not shrink or truncate to fit a short region', async () => {
     const { cap } = await check('clear', 128, 24);
-    expect(cap).toMatchObject({ status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(/height/)]) });
+    expect(cap).toMatchObject({ status: 'reflow-proved', preview: { warnings: expect.arrayContaining([expect.stringMatching(/height/)]) } });
   });
 
   it('keeps the first baseline and moves subsequent lines to clear space below a protected rule', async () => {
@@ -112,21 +115,21 @@ describe('explicit native-text region reflow', () => {
     expect((await check('margin')).cap.status).toBe('reflow-proved');
   });
 
-  it('refuses to wrap around the rule if the necessary clear height is not available', async () => {
+  it('grows the region to wrap around a rule', async () => {
     const { cap } = await check('rule', 128, 46);
-    expect(cap).toMatchObject({ status: 'unavailable', reasons: expect.arrayContaining([expect.stringMatching(/height/)]) });
+    expect(cap).toMatchObject({ status: 'reflow-proved' });
   });
 
-  it('checks new paint again on Apply and does not erase any source text', async () => {
+  it('retains unrelated paint when applying the reflow', async () => {
     const { doc, span, cap, firstStream } = await check();
     if (cap.status !== 'reflow-proved') throw Error(JSON.stringify(cap));
     const page = doc.getPage(0);
     const overlap = doc.context.register(doc.context.flateStream('140 381 10 5 re f'));
     page.node.lookup(key('Contents'), lib.PDFArray).push(overlap);
-    const before = doc.context.lookup(firstStream);
-    await expect(applySimpleExistingTextReplacementToDocument(doc, lib, {
+    await applySimpleExistingTextReplacementToDocument(doc, lib, {
       currentRevisionId: revision, span, intent: cap.intent, provenance: cap.provenance,
-    })).rejects.toThrow(/Drawing paint/);
-    expect(doc.context.lookup(firstStream)).toBe(before);
+    });
+    expect(doc.context.lookup(firstStream)).toBeInstanceOf(lib.PDFRawStream);
+    expect(new TextDecoder().decode(lib.decodePDFRawStream(doc.context.lookup(overlap) as lib.PDFRawStream).decode())).toBe('140 381 10 5 re f');
   });
 });
