@@ -2,6 +2,9 @@ import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactP
 import type { CadMoveAxis, CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
+import type { Point2D } from '@/core/cad-geometry/types';
+import type { DraftKind } from '@/core/engineering-canvas/nativePaths';
+import { snapPathPoint } from '@/core/engineering-canvas/pathSnap';
 import { NativePathScene } from '@/core/engineering-canvas/pathScene';
 import { expandBounds } from '@/core/engineering-canvas/pathBounds';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
@@ -59,6 +62,7 @@ function applyStrokeState(ctx: CanvasRenderingContext2D, shape: SourceScenePath)
 }
 
 const NO_EDITS = new Map<never, never>();
+const NO_PATHS:SourceScenePath[]=[];
 const PATH_CACHE_SIZE = 4096;
 type CachedPath = { dx: number; dy: number; path: Path2D };
 
@@ -95,6 +99,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const [moveAxis,setMoveAxis]=useState<CadMoveAxis>('free');
   const [nudgeStep,setNudgeStep]=useState<CadNudgeStep>(4);
   const [snapMove,setSnapMove]=useState(false);
+  const [drawKind,setDrawKind]=useState<DraftKind|null>(null);
+  const [draftPoints,setDraftPoints]=useState<Point2D[]>([]);
+  const [objectSnap,setObjectSnap]=useState(true);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ghostCanvas=useRef<HTMLCanvasElement>(null);
   const moveArmed=moveMode&&editing&&!hand&&Boolean(selected)&&!editor.current?.hidden;
@@ -117,8 +124,12 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const pathCache = useMemo(() => new Map<SourceScenePath, CachedPath>(), [scene.paths]);
   const pickMiter = useMemo(() => scene.paths.reduce((max, shape) =>
     Math.max(max, (shape.lineJoin ?? 'miter') === 'miter' ? shape.miterLimit ?? 10 : 1), 1), [scene.paths]);
-  const selectedPath = editing && selected ? shown.find(path=>path.id===selected) : undefined;
-  const selectedEntity = selectedPath ? nativeScene.get(selectedPath.id,latestById) : undefined;
+  const localPaths=readOnly?NO_PATHS:editor.nativePaths;
+  const localScene=useMemo(()=>new NativePathScene(localPaths),[localPaths]);
+  const selectedPath = editing && selected ? (shown.find(path=>path.id===selected) ??
+    localPaths.find(path=>path.id===selected&&(!layer||path.layerName===layer))) : undefined;
+  const selectedEntity = selectedPath ? (nativeScene.get(selectedPath.id,latestById) ??
+    localScene.get(selectedPath.id,latestById)) : undefined;
   const selectedBounds = selectedEntity
     ? selectionBounds(selectedEntity.bounds,region,{x:0,y:0},selectedEntity.renderShape.strokeWidth)
     : null;
@@ -128,7 +139,8 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     if(!ctx||!insidePlan({x,y},region))return null;
     ctx.save();ctx.resetTransform();ctx.setLineDash([]);
     let hit: { shape: SourceScenePath; renderShape: SourceScenePath; path: Path2D } | null = null;
-    const candidates = nativeScene.query(expandBounds({x,y,width:0,height:0}, 2*Math.max(Math.SQRT2,pickMiter)/scale), latestById, layer);
+    const target=expandBounds({x,y,width:0,height:0}, 2*Math.max(Math.SQRT2,pickMiter)/scale);
+    const candidates = [...nativeScene.query(target,latestById,layer),...localScene.query(target,latestById,layer)];
     for(let i=candidates.length-1;i>=0;i--){
       const item=frame.current.get(candidates[i].shape.id);
       if (!item) continue;
@@ -157,7 +169,24 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     return p.inViewport&&insidePlan(p.page,region)&&insidePlan(projected,region)&&insidePlan(projected,visible);
   },editor.commitMove);
   function exitMove(){
-    drag.cancel();setMoveMode(false);
+    drag.cancel();setMoveMode(false);setDrawKind(null);setDraftPoints([]);
+  }
+  function finishDraft(kind:DraftKind,points:Point2D[]){
+    if(!readOnly)void editor.draw(kind,points,layer||undefined);
+    setDraftPoints([]);setDrawKind(null);
+  }
+  function drawingPoint(p:Point2D):Point2D {
+    if(!objectSnap)return p;
+    const tolerance=8/scale, target=expandBounds({x:p.x,y:p.y,width:0,height:0},tolerance);
+    const ctx=canvas.current?.getContext('2d');
+    if(!ctx)return p;
+    ctx.save();ctx.resetTransform();
+    try{
+      const result=snapPathPoint(p,tolerance,[...nativeScene.query(target,latestById,layer),
+        ...localScene.query(target,latestById,layer)],(entity,point)=>
+          insidePlan(point,region)&&!(entity.renderShape.clips?.some(clip=>!ctx.isPointInPath(clipPath(clip),point.x,point.y,clip.rule))));
+      return result?.point??p;
+    }finally{ctx.restore();}
   }
   const ghost=drag.ghost;
   useLayoutEffect(()=>{
@@ -200,8 +229,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       drawStraightCenterline(ctx,centerlineAttempt,scale);
       drawElbowReview(ctx,elbowDraft,scale);
     }
-    if (display === 'paths' || display === 'overlay') for (const entity of nativeScene.query(
-      expandBounds(visible, 2/scale), latestById, layer)) {
+    const query=expandBounds(visible,2/scale);
+    if (display === 'paths' || display === 'overlay') for (const entity of [
+      ...nativeScene.query(query,latestById,layer),...localScene.query(query,latestById,layer)]) {
       const { shape:sourceShape, renderShape:shape, dx, dy, bounds: box } = entity;
       if (!sceneIntersects(expandBounds(region, 2/scale), box)) continue;
       const path = cachedPath(pathCache, shape, dx, dy);
@@ -224,14 +254,22 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       }
       ctx.restore();
     }
+    if(editing&&draftPoints.length){
+      ctx.save();ctx.strokeStyle='#0284c7';ctx.fillStyle='#0284c7';ctx.lineWidth=1.5/scale;
+      ctx.beginPath();ctx.moveTo(draftPoints[0].x,draftPoints[0].y);
+      for(const p of draftPoints.slice(1))ctx.lineTo(p.x,p.y);
+      ctx.stroke();
+      for(const p of draftPoints){ctx.beginPath();ctx.arc(p.x,p.y,3/scale,0,Math.PI*2);ctx.fill();}
+      ctx.restore();
+    }
     ctx.restore();
-  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, pathCache, layer, latestById, selected, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
+  }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, nativeScene, localScene, pathCache, layer, latestById, selected, editing, draftPoints, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);
   const isRegion = region.x > 0 || region.y > 0 || region.width < scene.width || region.height < scene.height;
   return (
     <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
       onKeyDown={event=>{
         if(event.key!=='Escape')return;
-        if(moveMode)exitMove();
+        if(drawKind||moveMode)exitMove();
         else if(viewport.cancelGesture()) { /* stay in this view */ }
         else if(display==='schematic'&&schematic.tool!=='idle')schematic.cancel();
         else if(display==='plan'&&elbow.picking)elbow.clear();
@@ -243,7 +281,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
         event.preventDefault();event.stopPropagation();
       }}>
       <div className="max-h-[52%] shrink-0 space-y-1 overflow-auto border-b border-slate-300 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-        <div data-testid="source-cad-count" className="font-medium">Page {scene.pageNumber}{isRegion ? ' region' : ''}: {shown.length.toLocaleString('en-US')} source {shown.length === 1 ? 'path' : 'paths'}</div>
+        <div data-testid="source-cad-count" className="font-medium">Page {scene.pageNumber}{isRegion ? ' region' : ''}: {shown.length.toLocaleString('en-US')} source {shown.length === 1 ? 'path' : 'paths'}{localPaths.length>0&&<> · {localPaths.length} native CAD entities</>}</div>
         <div data-testid="source-cad-receipt">No 2,500-object cutoff. {scene.outside.toLocaleString('en-US')} outside selection; {(scene.paths.length-shown.length).toLocaleString('en-US')} excluded by layer filter. {readOnly ? 'PDF reference includes native artwork. ' : 'PDF reference shows page content (not annotations). '}{scene.crossing !== undefined && <>{scene.crossing.toLocaleString('en-US')} crossing boundary and withheld. </>} Text, images and complex compositing remain available in the PDF reference; vector paths retain supported source clips. Path overlay is approximate ({scene.imageOps} image, {scene.clipOps} clip operations on page).</div>
         <div data-testid="source-cad-project-count">{latestById.size} CAD {latestById.size === 1 ? 'edit' : 'edits'} in this view. PDF and Pipe Runs are unchanged.</div>
         {!!preview.withheldEdits && <div role="status">{preview.withheldEdits} saved CAD edits did not match a source path and were not applied.</div>}
@@ -275,10 +313,20 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
               disabled={!selectedBounds} title="Fit the visible portion of the selected path"
               onClick={()=>{if(selectedBounds){exitMove();viewport.cancelGesture();viewport.fitSelection(selectedBounds);}}}>Fit Selection</button>
             {onLocateSourcePath&&<button type="button" className="rounded border px-1.5 py-1 disabled:opacity-40"
-              disabled={!selectedPath} title="Show where this path came from in the PDF"
+              disabled={!selectedPath||Boolean(editor.current?.native)} title="Show where this path came from in the PDF"
               onClick={()=>{if(selectedPath){exitMove();onLocateSourcePath(preview,selectedPath.id);}}}>Locate on PDF</button>}
           </>}
         </div>
+        {!readOnly&&editing&&<div role="toolbar" aria-label="Native CAD drawing" className="flex flex-wrap items-center gap-1.5">
+          {(['line','polyline','rectangle','circle','ellipse'] as const).map(kind=><button key={kind} type="button"
+            className="rounded border px-1.5 py-1 capitalize aria-pressed:bg-sky-100 aria-pressed:text-slate-900"
+            aria-pressed={drawKind===kind} onClick={()=>{exitMove();setHand(false);clearSelection();setDrawKind(kind);}}>{kind}</button>)}
+          <label className="inline-flex items-center gap-1"><input type="checkbox" checked={objectSnap} onChange={e=>setObjectSnap(e.currentTarget.checked)}/>Object snap</label>
+          {drawKind&&<span role="status">{drawKind==='polyline'?`${draftPoints.length} points · click to add`:draftPoints.length?'Pick second point':'Pick first point (center for circle/ellipse)'}</span>}
+          {drawKind==='polyline'&&<button type="button" className="rounded border px-1.5 py-1" disabled={draftPoints.length<2}
+            onClick={()=>finishDraft('polyline',draftPoints)}>Finish polyline</button>}
+          {drawKind&&<button type="button" className="rounded border px-1.5 py-1" onClick={exitMove}>Cancel drawing</button>}
+        </div>}
         {!readOnly&&editing&&<CadPathEditControls editor={editor}
           moveArmed={moveArmed} onToggleMove={()=>{if(moveArmed)exitMove();else{setHand(false);setMoveMode(true);}}}
           axis={moveAxis} onAxisChange={setMoveAxis} nudgeStep={nudgeStep} onNudgeStepChange={setNudgeStep}
@@ -305,6 +353,12 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
               if (display === 'schematic') { schematic.click({ x, y }); return; }
               if (display === 'plan') { if (elbow.picking) elbow.click({x,y},scale); else if (centerline.picking) centerline.click({x,y},scale); else plan.click({x,y}); return; }
+              if(!readOnly&&drawKind&&editing&&insidePlan({x,y},region)){
+                const points=[...draftPoints,drawingPoint({x,y})];
+                if(drawKind!=='polyline'&&points.length===2)finishDraft(drawKind,points);
+                else setDraftPoints(points);
+                return;
+              }
               void editor.selectPath(hitPath(x,y)?.shape??null);
             }} />
           {ghost&&<canvas ref={ghostCanvas} data-testid="cad-move-ghost" aria-hidden="true"
