@@ -203,11 +203,16 @@ describe('selected existing text on a clipped drawing', () => {
     expect(resolveIndependentTextShow(updated, spanFor(5))).toHaveProperty('show');
   });
 
-  it('does not write the first paragraph line when a later line cannot fit', async () => {
+  it('reflows the selected paragraph when a later line cannot fit its original slot', async () => {
     const document = await PDFDocument.load(await clippedDrawing());
     const input = paragraphInput(rows.map((text, index) => index === 1 ? 'CHECK FAN TAG.' : index === 4 ? selected.repeat(2) : text));
-    await expect(applyExistingTextParagraphReplacementToDocument(document, pdfLib, input)).rejects.toThrow(/needs more width/);
+    const result = await applyExistingTextParagraphReplacementToDocument(document, pdfLib, input);
+    expect(result.mutationStrategy).toBe('reconstructed-block');
     const updated = readExistingTextPageContentStreamsFromDocument(document, 0, pdfLib);
-    expect(updated.streams.map((stream) => new TextDecoder().decode(stream.decodedBytes))).toEqual(sourceStreams);
+    const streams = updated.streams.map(stream => new TextDecoder().decode(stream.decodedBytes));
+    expect(streams).toContain(sourceStreams[0]);
+    expect(streams).toContain(sourceStreams[2]);
+    expect(streams.join('\n')).not.toContain(`(${selected}) Tj`);
+    expect(streams.join('\n')).not.toContain('1 1 1 rg');
   });
 });

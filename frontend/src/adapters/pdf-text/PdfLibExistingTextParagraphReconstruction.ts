@@ -1,4 +1,5 @@
 import {
+  isOperationCancelledError,
   raceWithAbort,
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
@@ -14,7 +15,9 @@ import {
   standardFontForBaseFont,
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
-import { applyNativeExistingTextLinesToDocument } from './PdfLibExistingTextReplacement';
+import { applyNativeExistingTextLinesToDocument, replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
+import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
+import { resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
 
 type PdfLibDocument = import('pdf-lib').PDFDocument;
 type PdfLibNamespace = Awaited<ReturnType<typeof pdfLib>>;
@@ -29,13 +32,32 @@ export async function applyExistingTextParagraphReplacementToDocument(
     'apply existing-text paragraph replacement',
   );
 
-  if (input.intent.layoutMode === 'preserve-source-lines') {
-    return applyParagraphAtOriginalBaselines(document, lib, input);
+  const { paragraph, intent } = input;
+  if (paragraph.revisionId !== input.currentRevisionId || intent.paragraphId !== paragraph.paragraphId ||
+      intent.pageIndex !== paragraph.pageIndex || intent.originalText !== paragraph.fullText ||
+      paragraph.lines.some(({ span, text }) => span.revisionId !== paragraph.revisionId ||
+        span.pageIndex !== paragraph.pageIndex || span.pageId !== paragraph.pageId || span.text !== text)) {
+    throw new Error('The paragraph no longer matches the selected page and revision.');
+  }
+  const originalLineCount = paragraph.lines.length;
+  if (intent.layoutMode === 'preserve-source-lines' && !intent.styleOverride && !intent.reflowOptions &&
+      intent.replacementText.split(/\r\n?|\n/u).length === originalLineCount) {
+    try {
+      return await applyParagraphAtOriginalBaselines(document, lib, input);
+    } catch (error) {
+      if (isOperationCancelledError(error)) throw error;
+      // The fixed-position writer prepares all patches before applying them.
+      // If a line cannot be rewritten in its slot, reflow the selected object.
+    }
   }
 
   const page = document.getPage(input.paragraph.pageIndex);
   const firstSpan = input.paragraph.lines[0]?.span;
-  const fontResourceName = firstSpan?.fontName ?? input.paragraph.fontName ?? 'Helvetica';
+  const content = readExistingTextPageContentStreamsFromDocument(document, input.paragraph.pageIndex, lib, input.signal);
+  const sourceRow = firstSpan && resolveIndependentTextRow(content, firstSpan);
+  const fontResourceName = sourceRow && 'fragments' in sourceRow
+    ? sourceRow.fragments[0].show.provenance.fontResourceName
+    : firstSpan?.fontName ?? input.paragraph.fontName ?? 'Helvetica';
 
   let baseFont: string;
   try {
@@ -114,54 +136,25 @@ export async function applyExistingTextParagraphReplacementToDocument(
     height: Math.max(origBounds.y + origBounds.height, reflowBounds.y + reflowBounds.height) - Math.min(origBounds.y, reflowBounds.y) + 2,
   };
 
-  // 1. Whiteout original paragraph area
-  page.drawRectangle({
-    x: unionBounds.x,
-    y: unionBounds.y,
-    width: unionBounds.width,
-    height: unionBounds.height,
-    color: lib.rgb(1, 1, 1),
-    opacity: 1,
-  });
-
-  // 2. Draw reflowed lines
-  for (const line of reflowResult.lines) {
-    if (line.text.trim().length === 0) continue;
-
+  const n = (value: number) => lib.PDFNumber.of(value).toString();
+  const drawLines = reflowResult.lines.filter(line => line.text.trim()).map(line => {
     const layout = line.alignmentLayout;
-    if (layout) {
-      if (layout.wordSpacingPt > 0) {
-        page.pushOperators(lib.setWordSpacing(layout.wordSpacingPt));
-      }
-      if (layout.charSpacingPt !== 0) {
-        page.pushOperators(lib.setCharacterSpacing(layout.charSpacingPt));
-      }
-      if (layout.horizontalScalePercent !== 100) {
-        page.pushOperators(lib.setCharacterSqueeze(layout.horizontalScalePercent));
-      }
-    }
-
-    page.drawText(line.text, {
-      x: line.baselinePt.x,
-      y: line.baselinePt.y,
-      size: finalFontSizePt,
-      font: embeddedFont,
-      color: finalColor,
-      opacity: 1,
-    });
-
-    if (layout) {
-      if (layout.wordSpacingPt > 0) {
-        page.pushOperators(lib.setWordSpacing(0));
-      }
-      if (layout.charSpacingPt !== 0) {
-        page.pushOperators(lib.setCharacterSpacing(0));
-      }
-      if (layout.horizontalScalePercent !== 100) {
-        page.pushOperators(lib.setCharacterSqueeze(100));
-      }
-    }
-  }
+    return [
+      `${n(layout?.wordSpacingPt ?? 0)} Tw`,
+      `${n(layout?.charSpacingPt ?? 0)} Tc`,
+      `${n(layout?.horizontalScalePercent ?? 100)} Tz`,
+      `1 0 0 1 ${n(line.baselinePt.x)} ${n(line.baselinePt.y)} Tm`,
+      `${embeddedFont.encodeText(line.text)} Tj`,
+    ].join('\n');
+  });
+  // Keep the first baseline and column. Remove original searchable text,
+  // leaving table lines, images, backgrounds and unrelated content untouched.
+  replaceExistingTextRowsWithLayout(document, lib, {
+    spans: paragraph.lines.map(line => line.span), pageIndex: paragraph.pageIndex,
+    currentRevisionId: input.currentRevisionId, fontRef: embeddedFont.ref, signal: input.signal,
+    draw: alias => ['q', `${n(finalColor.red)} ${n(finalColor.green)} ${n(finalColor.blue)} rg`,
+      'BT', '0 Ts 0 Tr', `${alias} ${n(finalFontSizePt)} Tf`, ...drawLines, 'ET', 'Q'].join('\n'),
+  });
 
   return {
     paragraphId: input.paragraph.paragraphId,
@@ -223,7 +216,7 @@ async function applyParagraphAtOriginalBaselines(
 function colorFromHex(
   hex: string,
   lib: PdfLibNamespace,
-): import('pdf-lib').Color {
+): ReturnType<PdfLibNamespace['rgb']> {
   const normalized = hex.replace('#', '');
   if (!/^[0-9a-fA-F]{6}$/.test(normalized)) {
     return lib.rgb(0, 0, 0);

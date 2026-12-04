@@ -50,7 +50,8 @@ import {
 } from './PdfLibExistingTextFont';
 import { extractAllPageFonts, extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { existingTextMoveBoundaryIssue, type FontBox } from '@/core/existing-text/nativeTextClearance';
-import { planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
+import { isOutsideMarkedContent, planTrueTypeTextReplacement } from './PdfLibExistingTextTrueType';
+import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
 import { prepareExistingTextRegionReflow } from './PdfLibExistingTextRegionReflow';
 import { planExistingTextNativeFontEdit, planExistingTextObjectRewrite, planExistingTextRowRewrite } from './PdfLibExistingTextNativeFontEdit';
 import { planExistingTextDigitFallback } from './PdfLibExistingTextDigitFallback';
@@ -838,13 +839,10 @@ export async function applyNativeExistingTextLinesToDocument(
   installTextStreamPatches(document, lib, patches, input.signal, 'write existing PDF paragraph');
 }
 
-function installTextStreamPatches(
+function prepareTextStreamPatches(
   document: PDFDocumentT,
-  lib: PdfLibNs,
   patches: readonly ExistingTextStreamPatch[],
-  signal: AbortSignal | undefined,
-  operation: string,
-): void {
+) {
   const groups = new Map<number, ExistingTextStreamPatch[]>();
   for (const patch of patches) {
     const group = groups.get(patch.located.streamIndex) ?? [];
@@ -852,7 +850,7 @@ function installTextStreamPatches(
     groups.set(patch.located.streamIndex, group);
   }
 
-  const streams = Array.from(groups.values(), (patches) => {
+  return Array.from(groups.values(), (patches) => {
     const { located, decoded } = patches[0];
     const ordered = patches.sort((first, second) => first.start - second.start);
     let previousEnd = 0;
@@ -879,9 +877,76 @@ function installTextStreamPatches(
     return { located, stream };
   });
 
-  // Prepare every stream before installing any part of the edit.
+}
+
+function installTextStreamPatches(
+  document: PDFDocumentT, lib: PdfLibNs, patches: readonly ExistingTextStreamPatch[],
+  signal: AbortSignal | undefined, operation: string,
+): void {
+  const streams = prepareTextStreamPatches(document, patches);
   throwIfAborted(signal, operation);
   for (const { located, stream } of streams) installRewrittenStream(document, located, stream, lib);
+}
+
+/** Native region replacement. Excise only the selected glyph painting,
+ * preserve advances, and install occurrence-local streams and font resources.
+ * New text is painted in page space, not over an opaque background. */
+export function replaceExistingTextRowsWithLayout(
+  document: PDFDocumentT, lib: PdfLibNs,
+  input: { spans: readonly ExistingTextSpan[]; pageIndex: number; currentRevisionId: string;
+    fontRef: PDFRefT; draw: (fontName: import('pdf-lib').PDFName) => string; signal?: AbortSignal },
+): void {
+  const page = document.getPage(input.pageIndex);
+  const content = readExistingTextPageContentStreamsFromDocument(document, input.pageIndex, lib, input.signal);
+  const program = getExistingTextPageProgram(content);
+  if (!program || !input.spans.length) throw provenanceDrift('Cannot identify the source paragraph.');
+  // The page's graphics stack must be balanced before wrapping its original
+  // program in q/Q. This preserves the original CTM and clipping context.
+  let depth = 0;
+  for (const op of program.operations) {
+    if (op.operator === 'q') depth++;
+    if (op.operator === 'Q' && --depth < 0) throw provenanceDrift('The original page has an unbalanced graphics stack.');
+  }
+  if (depth !== 0) throw provenanceDrift('The original page has an unbalanced graphics stack.');
+  const patches: ExistingTextStreamPatch[] = [];
+  for (const span of input.spans) {
+    if (span.pageIndex !== input.pageIndex || span.revisionId !== input.currentRevisionId)
+      throw provenanceDrift('The selected paragraph changed before editing.');
+    const row = resolveIndependentTextRow(content, span);
+    if ('reason' in row) throw provenanceDrift(row.reason);
+    for (const { show } of row.fragments) {
+      const { textSpaceAdvance, horizontalFontSize, renderingMode, operationIndex } = show.placement;
+      if (textSpaceAdvance === null || !Number.isFinite(textSpaceAdvance) || horizontalFontSize <= 0 ||
+          renderingMode === null || renderingMode >= 4 || !isOutsideMarkedContent(content, operationIndex)) {
+        throw provenanceDrift('This source text requires a different reconstruction strategy.');
+      }
+      const located = locateContentStream(document, page, show.provenance, lib);
+      const advance = lib.PDFNumber.of(-1000 * textSpaceAdvance / horizontalFontSize);
+      patches.push({ located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
+        bytes: new TextEncoder().encode(`[${advance}] TJ\n`) });
+    }
+  }
+  const streams = prepareTextStreamPatches(document, patches);
+  const contentsKey = lib.PDFName.of('Contents');
+  const contents = page.node.lookup(contentsKey);
+  const entries = contents instanceof lib.PDFArray ? contents.asArray() : [page.node.get(contentsKey)!];
+  // Copy-on-write: a shared stream on another page must not change.
+  for (const { located, stream } of streams) entries[located.streamIndex] = document.context.register(stream);
+  const resourcesKey = lib.PDFName.of('Resources');
+  const fontKey = lib.PDFName.of('Font');
+  const resources = page.node.Resources()?.clone(document.context) ?? document.context.obj({});
+  const fonts = resources.lookupMaybe(fontKey, lib.PDFDict)?.clone(document.context) ?? document.context.obj({});
+  let index = 1;
+  while (fonts.has(lib.PDFName.of(`PDFHubLayout${index}`))) index++;
+  const alias = lib.PDFName.of(`PDFHubLayout${index}`);
+  const draw = input.draw(alias);
+  fonts.set(alias, input.fontRef);
+  resources.set(fontKey, fonts);
+  const start = document.context.register(document.context.flateStream('q\n'));
+  const finish = document.context.register(document.context.flateStream('Q\n' + draw + '\n'));
+  throwIfAborted(input.signal, 'apply paragraph layout');
+  page.node.set(contentsKey, document.context.obj([start, ...entries, finish]));
+  page.node.set(resourcesKey, resources);
 }
 
 export function applyNativeExistingTextMoveToDocument(

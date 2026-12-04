@@ -408,7 +408,6 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
 
     // Keep each original line at its current position and font.
     if (isParagraphMode && paragraph) {
-      if (paragraphLineCountMismatch) return;
       setCommitting(true);
       try {
         const result = await commandBus.execute({
@@ -635,7 +634,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
             title="Commit Paragraph (Ctrl+Enter)"
             className="h-5 px-1.5 rounded flex items-center justify-center bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
             onClick={() => void handleCommit()}
-            disabled={committing || !isDirty || paragraphLineCountMismatch}
+            disabled={committing || !isDirty}
           >
             ✓
           </button>
@@ -878,7 +877,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
               <div className="flex items-start gap-1 rounded bg-amber-600 px-2 py-0.5 text-white" role="status">
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                 <span className="w-max max-w-[min(24rem,70vw)] whitespace-normal">
-                  Keep {paragraph.lines.length} line entries. Leave an entry blank to clear its text.
+                  Paragraph will reflow within its column. Review the surrounding layout after applying.
                 </span>
               </div>
             ) : (
