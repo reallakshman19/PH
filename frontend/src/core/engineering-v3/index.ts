@@ -6,3 +6,4 @@ export {reconstructInWorker} from './workerClient';
 export * from './spatial';
 export * from './dimensions';
 export * from './routeGraph';
+export {distanceToBackground,fillMask,medialRoutes} from './medial';

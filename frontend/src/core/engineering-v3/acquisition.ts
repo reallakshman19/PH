@@ -7,6 +7,7 @@ import {PdfRendererAdapter} from '../../adapters/pdf-renderer/PdfRendererAdapter
 import {contentFromOcrPage} from '../engineering-canvas/ocrCanvasBridge';
 import {vectorizeRasterImage} from '../raster-vectorize/rasterVectorizeClient';
 import {pixelPolylineToPdfPoints} from '../raster-vectorize/pixelToPdfCoords';
+import {rasterStrokeWidths} from './medial';
 import type {AcquiredRegion,RegionInput,RegionProfile,RasterTrace} from './contracts';
 
 /** Read-only acquisition. OCR is supplied by its existing caller; never mutate its store. */
@@ -30,10 +31,11 @@ export async function acquireRegion(page:PDFPageProxy,input:RegionInput,profile:
     try{
       const image=await PdfRendererAdapter.rasterizePageRegion(page,{scale:2,regionRect:input.region.rect,signal,includeNativeAnnotations:false});
       const traced=await vectorizeRasterImage(image,{method:'bradley',minLengthPx:4,rdpEpsilonPx:.75},signal);
+      const widths=rasterStrokeWidths(image,traced,input.region.rect);
       traced.forEach((p,i)=>{
         const flat=pixelPolylineToPdfPoints(p,image.width,image.height,input.region.rect);
         const points=Array.from({length:flat.length/2},(_,j)=>({x:flat[j*2],y:flat[j*2+1]}));
-        if(points.length>1)raster.push({id:'raster/'+i,points});
+        if(points.length>1)raster.push({id:'raster/'+i,points,graphicalWidthPt:widths[i]||undefined});
       });
     }catch(e){signal?.throwIfAborted();notes.push('Raster acquisition: '+String(e));}
   }

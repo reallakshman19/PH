@@ -1,3 +1,4 @@
+import {medialRoutes} from './medial';
 import {extractPieces} from './geometry';
 import {centerlines,pairBoundaries,rasterRoutes,reconcile} from './representation';
 import type {AcquiredRegion,RegionProfile,RegionResult,Route,CurvePiece} from './contracts';
@@ -16,6 +17,11 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
     const rest=pieces.filter(p=>!used.has(p.id));
     const thick=centerlines(rest,profile,true),thickIds=new Set(thick.flatMap(r=>r.sourceIds));
     routes=reconcile(routes,[...thick,...centerlines(rest.filter(p=>!thickIds.has(p.id)),profile)],profile.tolerancePt);
+  }
+  if(profile.representation==='thick-line'||profile.representation==='mixed'){
+    const medial=medialRoutes(acquired.paths,pieces,profile,rect,routes);
+    // Prefer analytic pairs where available; complex fallback routes fill uncovered geometry.
+    routes=reconcile(routes,medial,Math.max(profile.tolerancePt,.5));
   }
   // Scanned OD uses traced boundaries, not one pipe per traced wall.
   const raster=rasterRoutes(acquired.raster);

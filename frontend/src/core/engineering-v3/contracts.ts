@@ -25,7 +25,7 @@ export function profileForRegion(region:SourceRegion):RegionProfile{
 export interface RegionInput {
   documentId:string; revision:string; region:SourceRegion;
 }
-export interface RasterTrace {id:string;points:readonly Point2D[]}
+export interface RasterTrace {id:string;points:readonly Point2D[]; graphicalWidthPt?:number}
 export interface AcquiredRegion {
   input:RegionInput;
   paths:readonly CadHarvestedPath[];

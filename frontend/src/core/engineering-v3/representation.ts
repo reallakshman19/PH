@@ -81,7 +81,7 @@ export function centerlines(pieces:readonly CurvePiece[],p:RegionProfile,thick=f
 }
 export function rasterRoutes(traces:readonly RasterTrace[]):Route[]{
   return traces.flatMap(t=>t.points.slice(1).flatMap((b,i)=>{
-    const a=t.points[i];return dist(a,b)>1e-8?[route('raster-stroke',{kind:'line',line:{a,b}},[t.id+'/'+i])]:[];
+    const a=t.points[i];return dist(a,b)>1e-8?[route('raster-stroke',{kind:'line',line:{a,b}},[t.id+'/'+i],t.graphicalWidthPt)]:[];
   }));
 }
 /** Only full-shape geometric overlap suppresses a secondary route; retain partial overlaps for editing. */
