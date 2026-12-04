@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
-import { copyNativeGeometry, draftNativePath, materializeNativePath, modifyNativeControlPoint, nativePathId, type NativeControlPoint, type DraftKind, type NativePathData } from '@/core/engineering-canvas/nativePaths';
+import type { CadContent } from '@/core/engineering-canvas/cadContent';
+import { nativeContentPath, copyNativeGeometry, draftNativePath, materializeNativePath, modifyNativeControlPoint, nativePathId, type NativeControlPoint, type DraftKind, type NativePathData } from '@/core/engineering-canvas/nativePaths';
 import { joinNativePolylines, offsetNativePath, chamferNativeLines, filletNativeLines } from '@/core/engineering-canvas/pathConstruction';
 import { resizeLineEnd, splitNativePath, resizeLineToBoundary } from '@/core/engineering-canvas/pathOperations';
 import type { Point2D, AffineMatrix2D } from '@/core/cad-geometry/types';
@@ -143,6 +144,40 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     executeCadEdit(owner,{id,after:next});
     setSelection({id,digest});setAdditional([]);setError('');
   }
+  async function importContent(items:readonly CadContent[]){
+    try{
+      const existing=editsForCadPreview(owner);
+      const sourceKey=(content:CadContent)=>content.source?JSON.stringify([content.source.documentFingerprint,content.source.pageNumber,content.source.targetId,content.source.kind]):undefined;
+      const keys=new Set(existing.flatMap(e=>e.native?.content?[sourceKey(e.native.content)]:[]).filter(Boolean));
+      const commands:CadEditCommand[]=[];
+      for(const content of items){
+        const key=sourceKey(content);
+        if(key&&keys.has(key))continue;
+        const native=nativeContentPath(content),id=nativePathId(scene.pageNumber);
+        const digest=await cadPathSha256(materializeNativePath(id,native));
+        commands.push({id,after:{pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x:0,y:0,hidden:false,native,nativeOrder:0}});
+        if(key)keys.add(key);
+      }
+      if(editsForCadPreview(owner)!==existing)throw Error('Drawing changed during import; repeat the import.');
+      if(!commands.length){setError('No new content in this region.');return;}
+      let order=existing.reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
+      const ordered=commands.map(c=>({...c,after:{...c.after!,nativeOrder:order++}}));
+      executeCadTransaction(owner,ordered);
+      const first=ordered[0].after;setSelection({id:first.pathId,digest:first.pathSha256});setAdditional([]);setError('');
+    }catch(e){report(e);}
+  }
+  function editContentText(text:string,cellId?:string){
+    if(!current?.native?.content||selections.length!==1)return;
+    try{
+      const content=current.native.content;
+      const next=content.kind==='text'?{...content,text}:content.kind==='table'&&cellId
+        ?{...content,cells:content.cells.map(c=>c.id===cellId?{...c,text}:c)}:content;
+      const native=nativeContentPath(next,current.native.layerName);
+      materializeNativePath(current.pathId,native);
+      executeCadEdit(owner,{id:current.pathId,before:current,after:{...current,native}});
+      setError('');
+    }catch(e){report(e);}
+  }
   async function draw(kind:DraftKind,points:readonly Point2D[],layerName?:string){
     try{await createNative(draftNativePath(kind,points,layerName));}catch(e){report(e);}
   }
@@ -200,7 +235,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     return copyNativeGeometry(transformNativePath(shape,[1,0,0,1,edit.x,edit.y]));
   }
   const constructionSelection=selections.map(s=>latestById.get(s.id));
-  const canConstruct=constructionSelection.length>0&&constructionSelection.every(e=>e?.native&&!e.hidden);
+  const canConstruct=constructionSelection.length>0&&constructionSelection.every(e=>e?.native&&!e.native.content&&!e.hidden);
   async function construct(kind:'join'|'offset'|'fillet'|'chamfer',distance=0){
     try{
       if(!canConstruct||constructionSelection.length!==(kind==='offset'?1:2))
@@ -276,7 +311,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     catch(e){report(e);}
   }
   return {
-    selected:activeSelection?.id??null, selectedIds, current, latestById, nativePaths, draw, copy, remove, modifyPoint, resizeEnd, split, canConstruct, construct, resizeBoundary, error, report, clearSelection, selectPath, captureMove, commitMove,
+    selected:activeSelection?.id??null, selectedIds, current, latestById, nativePaths, draw, importContent, editContentText, copy, remove, modifyPoint, resizeEnd, split, canConstruct, construct, resizeBoundary, error, report, clearSelection, selectPath, captureMove, commitMove,
     pickEdited:(id:string)=>selectPath(latestById.has(id)?paths.get(id)??null:null),
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
     nudge, toggleHidden,
