@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { sameCadPathEdit, useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
 import { countProjectZipChanges, type ProjectZipCoverage } from '@/core/cad-modeling/projectZipCoverage';
-import { useSchematicProject } from '@/core/schematic/schematicProjectStore';
+import { sameSchematicPage, useSchematicProject } from '@/core/schematic/schematicProjectStore';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 
 function backupLine<T>(
@@ -35,7 +35,7 @@ export function CanvasProjectBackup({ onOpenSaveProject }: { onOpenSaveProject?:
   ), [cad.edits, cad.zipCoverage]);
   const schematicChanges = useMemo(() => countProjectZipChanges(
     schematic.pages, schematic.zipCoverage, page => page.pageNumber,
-    (a, b) => a.graph === b.graph && a.pageWidth === b.pageWidth && a.pageHeight === b.pageHeight,
+    sameSchematicPage,
   ), [schematic.pages, schematic.zipCoverage]);
   const lines = [
     cad.generation === generation ? backupLine('CAD path edits', cadChanges, cad.edits.length, cad.zipCoverage,

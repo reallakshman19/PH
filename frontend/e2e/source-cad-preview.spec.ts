@@ -53,6 +53,32 @@ test('reference and editable paths are separate and preview edits can be undone'
   await expect(page.locator('[data-annotation-type="line"]')).toHaveCount(0);
 });
 
+test('replacing a PDF with unbacked Canvas edits requires an explicit discard', async ({page}) => {
+  const port = await open(page);
+  await port.getByTestId('port-page-vectors-btn').click();
+  const preview = page.getByTestId('source-cad-preview');
+  await expect(preview.getByTestId('source-cad-count')).toHaveText('Page 1: 2 source paths');
+  await preview.getByRole('button',{name:'Paths only'}).click();
+  const canvas = preview.getByTestId('source-cad-canvas');
+  const dims = await canvas.evaluate((n: HTMLCanvasElement) => ({w:n.clientWidth,h:n.clientHeight}));
+  const scale = Math.min(dims.w/500,dims.h/400);
+  await canvas.click({position:{x:100*scale,y:100*scale}});
+  await preview.getByRole('button',{name:'Hide path'}).click();
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+  await page.getByRole('button',{name:'Return to 2D'}).click();
+
+  await page.getByRole('tab',{name:'File'}).click();
+  await page.getByRole('button',{name:'New Blank Document',exact:true}).first().click();
+  const dialog = page.getByRole('dialog',{name:'New Blank Document'});
+  await dialog.getByLabel('Document name').fill('Replacement');
+  await dialog.getByRole('button',{name:'Create PDF'}).click();
+  await expect(dialog.getByText(/Save Project to retain/)).toBeVisible();
+  await dialog.getByRole('button',{name:'Keep editing'}).click();
+  await dialog.getByRole('button',{name:'Create PDF'}).click();
+  await dialog.getByRole('button',{name:'Discard and create'}).click();
+  await expect(page.getByText('Replacement.pdf',{exact:true}).first()).toBeVisible();
+});
+
 async function selectCadRegion(page:Page,port:ReturnType<Page['getByTestId']>){
   const regions=await openPortRegion(page,port);
   await drawSourceRectangle(page,regions,[20,70,270,135]);
@@ -107,6 +133,25 @@ test('Back restores the source view and zoom after panning a ported region', asy
   await expect(zoom).toHaveValue('4');
   await expect.poll(scroll).toEqual(panned);
 
+  // An unclassified crop doesn't own a scale basis. The calibrated-region
+  // flow is exercised separately in scaled-source-region.spec.ts.
+  await expect(preview.getByRole('button',{name:'Scaled Plan',exact:true})).toHaveCount(0);
+  const reopenOrigin=await scroll();
+
+  await page.getByRole('button',{name:'Return to 2D',exact:true}).click();
+  await expect.poll(()=>pdfViewport.evaluate(el=>[el.scrollLeft,el.scrollTop])).toEqual(pdfScroll);
+  const trigger=page.getByRole('button',{name:'3D Canvas',exact:true});
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(preview.getByRole('button',{name:'Paths only',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(zoom).toHaveValue('4');
+  await expect.poll(scroll).toEqual(reopenOrigin);
+});
+
+test('Escape cancels a pending whole-page plan-area capture without leaving Canvas', async ({page}) => {
+  const port=await open(page);
+  await port.getByTestId('port-page-vectors-btn').click();
+  const preview=page.getByTestId('source-cad-preview'),canvas=preview.getByTestId('source-cad-canvas');
   await preview.getByRole('button',{name:'Scaled Plan',exact:true}).click();
   const cal=preview.getByTestId('scaled-plan-calibration');
   await cal.getByRole('checkbox').check();
@@ -118,16 +163,6 @@ test('Back restores the source view and zoom after panning a ported region', asy
   await expect(cal.getByRole('button',{name:'Cancel capture',exact:true})).toBeDisabled();
   await expect(preview).toBeVisible();
   await preview.getByRole('button',{name:'Paths only',exact:true}).click();
-  const reopenOrigin=await scroll();
-
-  await page.getByRole('button',{name:'Return to 2D',exact:true}).click();
-  await expect.poll(()=>pdfViewport.evaluate(el=>[el.scrollLeft,el.scrollTop])).toEqual(pdfScroll);
-  const trigger=page.getByRole('button',{name:'3D Canvas',exact:true});
-  await expect(trigger).toBeFocused();
-  await trigger.click();
-  await expect(preview.getByRole('button',{name:'Paths only',exact:true})).toHaveAttribute('aria-pressed','true');
-  await expect(zoom).toHaveValue('4');
-  await expect.poll(scroll).toEqual(reopenOrigin);
 });
 
 test.describe('touch navigation',()=>{

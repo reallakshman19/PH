@@ -16,6 +16,10 @@ const activeBytes = () => {
   return workingBytes ?? originalBytes;
 };
 
+export function sameSchematicPage(a:SchematicPage,b:SchematicPage):boolean {
+  return a.graph === b.graph && a.pageWidth === b.pageWidth && a.pageHeight === b.pageHeight;
+}
+
 export function restoreSchematicProject(loaded?: SchematicProjectV1 | null): void {
   const pages = loaded?.pages ?? [];
   useSchematicProject.setState({generation:getDocumentSessionGeneration(),bytes:activeBytes(),pages,

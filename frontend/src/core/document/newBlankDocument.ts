@@ -12,7 +12,10 @@ import { inspectPdfSignatureRisk } from '@/core/pdf-signatures/signatureRisk';
 import { beginDocumentOpenIntent, isDocumentOpenIntentCurrent } from '@/core/session/documentOpenIntent';
 import { activeCadSheet,useStandaloneCad,makeStandaloneCad,type StandaloneCadFile } from '@/core/engineering-canvas/standaloneDocument';
 import { captureStandaloneCadFile } from '@/core/engineering-canvas/standalonePersistence';
-import { restoreStandaloneCadEdits,useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
+import { restoreStandaloneCadEdits,sameCadPathEdit,useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
+import { countProjectZipChanges } from '@/core/cad-modeling/projectZipCoverage';
+import { hasEngineeringProjectChanges, useEngineeringStore } from '@/core/engineering-workspace/store';
+import { sameSchematicPage, useSchematicProject } from '@/core/schematic/schematicProjectStore';
 import { getDocumentSessionGeneration,useSessionStore } from '@/core/session/store';
 import { useToastStore } from '@/core/toast/store';
 import { exportCurrentWriterProject } from '@/core/writer-v2/export/exportCurrentWriterProject';
@@ -30,7 +33,9 @@ export function captureBlankReplacement() {
     formValues: useAcroFormStore.getState().values,
     pipingEdits: usePipingTableStore.getState().dirtyCells,
     cadSheet: activeCadSheet(),
-    cadEdits: useCadProjectEdits.getState().edits,
+    cad: useCadProjectEdits.getState(),
+    schematic: useSchematicProject.getState(),
+    engineering: useEngineeringStore.getState(),
   };
 }
 
@@ -42,7 +47,9 @@ function assertReplacementCurrent(replacement: BlankReplacement) {
     || useCalloutStore.getState().elements !== replacement.callouts
     || useAcroFormStore.getState().values !== replacement.formValues
     || usePipingTableStore.getState().dirtyCells !== replacement.pipingEdits
-    || activeCadSheet() !== replacement.cadSheet || useCadProjectEdits.getState().edits !== replacement.cadEdits) {
+    || activeCadSheet() !== replacement.cadSheet || useCadProjectEdits.getState().edits !== replacement.cad.edits
+    || useSchematicProject.getState().pages !== replacement.schematic.pages
+    || useEngineeringStore.getState().current !== replacement.engineering.current) {
     throw new Error('The current document or its edits changed. Review the workspace and try again.');
   }
 }
@@ -56,6 +63,21 @@ export function getBlankReplacementConfirmation(replacement: BlankReplacement) {
     && writer.dirty && writer.elements.length > 0;
   const sessionDirty = document.session.isDirty || document.session.isDocumentDirty
     || document.session.isReviewDirty || document.session.isSessionDirty;
+  const { cad, schematic } = replacement;
+  const engineeringChanged = hasEngineeringProjectChanges(replacement.engineering, document.generation);
+  const hasCanvasChanges = engineeringChanged || (cad.generation === document.generation &&
+    countProjectZipChanges(cad.edits, cad.zipCoverage, edit => edit.pathId, sameCadPathEdit) > 0)
+    || (schematic.generation === document.generation &&
+      countProjectZipChanges(schematic.pages, schematic.zipCoverage, page => page.pageNumber, sameSchematicPage) > 0);
+  if (hasCanvasChanges) {
+    const source = document.session.workingBytes ?? document.session.originalBytes;
+    const olderRevision = (engineeringChanged && replacement.engineering.bytes !== source)
+      || (cad.generation === document.generation && cad.edits.length > 0 && cad.source !== source)
+      || (schematic.generation === document.generation && schematic.pages.length > 0 && schematic.bytes !== source);
+    return { saveUnavailable: olderRevision
+      ? 'Some Canvas edits belong to an earlier PDF revision. Keep editing to review the Canvas project backup before replacing this PDF.'
+      : 'Use Save Project to retain Canvas or schematic edits before replacing this PDF. PDF Save does not include these edits.' };
+  }
   if (!sessionDirty && !standalone && !hasPipingEdits && !hasPdfWriterEdits) return null;
   if (hasPipingEdits) return { saveUnavailable: 'Export the edited piping tables from the current workspace before replacing it.' };
   if (hasPdfWriterEdits) return { saveUnavailable: 'Use Save Project in Writer to retain editable objects before replacing this PDF.' };

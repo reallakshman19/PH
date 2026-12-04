@@ -16,9 +16,10 @@ const HISTORY_LIMIT = 8;
 type State = {
   generation:number; bytes:Uint8Array|null;
   current:EngineeringData; previous:readonly EngineeringData[];
+  zipSnapshot:EngineeringData;
   traceOwner:DocumentMutationOwner|null;
 };
-export const useEngineeringStore = create<State>(() => ({ generation:-1, bytes:null, current:EMPTY, previous:[], traceOwner:null }));
+export const useEngineeringStore = create<State>(() => ({ generation:-1, bytes:null, current:EMPTY, previous:[], zipSnapshot:EMPTY, traceOwner:null }));
 export const currentPdfSourceBytes = () => {
   const { workingBytes, originalBytes } = useSessionStore.getState();
   return workingBytes ?? originalBytes;
@@ -40,9 +41,25 @@ export function useEngineeringData(): EngineeringData {
   const generation=useSessionStore(getDocumentSessionGeneration);
   return useEngineeringStore(state=>matches(state,bytes,generation) ? state.current : EMPTY);
 }
+export function hasEngineeringProjectChanges(state:State,generation:number):boolean {
+  return state.generation===generation && state.current!==state.zipSnapshot
+    && (hasData(state.current) || hasData(state.zipSnapshot));
+}
+
+/** Mark exactly the serialized version, not edits made while packing the ZIP. */
+export function noteEngineeringProjectZipHandoff(
+  generation:number,bytes:Uint8Array|null|undefined,snapshot:EngineeringData|undefined,
+):void {
+  const state=useEngineeringStore.getState();
+  if (generation!==getDocumentSessionGeneration() || bytes!==currentPdfSourceBytes() || !matches(state,bytes,generation)) return;
+  useEngineeringStore.setState({zipSnapshot:snapshot??EMPTY});
+}
+
 export function restoreEngineeringProject(project?:EngineeringProjectV1) {
+  const current=project ? { objects:project.objects, calibrations:project.calibrations,
+    ...(project.regions?.length ? {regions:project.regions} : {}) } : EMPTY;
   useEngineeringStore.setState({generation:getDocumentSessionGeneration(),bytes:currentPdfSourceBytes(),
-    current:project ? { objects:project.objects, calibrations:project.calibrations, ...(project.regions?.length ? {regions:project.regions} : {}) } : EMPTY,previous:[],traceOwner:null});
+    current,previous:[],zipSnapshot:current,traceOwner:null});
 }
 
 function base(owner:DocumentMutationOwner) {
@@ -58,7 +75,10 @@ function write(owner:DocumentMutationOwner, updater:(prior:EngineeringData)=>Eng
   if (next===current) return;
   checkEngineeringBudget(next.objects);
   checkEngineeringProjectSize(next);
-  useEngineeringStore.setState({generation:owner.generation,bytes,current:next,previous:[...previous.slice(1-HISTORY_LIMIT),current]});
+  const state=useEngineeringStore.getState();
+  useEngineeringStore.setState({generation:owner.generation,bytes,current:next,
+    zipSnapshot:matches(state,bytes,owner.generation)?state.zipSnapshot:EMPTY,
+    previous:[...previous.slice(1-HISTORY_LIMIT),current]});
 }
 function validPage(owner:DocumentMutationOwner,page:number) {
   const count=owner.session.pageGraph?.pages.length ?? owner.session.pageCount;

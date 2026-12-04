@@ -1,4 +1,4 @@
-import { captureEngineeringData, engineeringDataStale } from '@/core/engineering-workspace/store';
+import { captureEngineeringData, engineeringDataStale, noteEngineeringProjectZipHandoff } from '@/core/engineering-workspace/store';
 import { captureNtsJoins, ntsJoinsNeedGeometryRevision, ntsJoinsNeedSourceRevision } from '@/core/pipe-join/ntsJoinStore';
 import { captureSchematicPages, noteSchematicProjectZipHandoff, schematicNeedsOriginalRevision } from '@/core/schematic/schematicProjectStore';
 import { captureCadProjectEdits, cadProjectEditsNeedSourceRevision, noteCadProjectZipHandoff } from '@/core/cad-modeling/cadProjectEditsStore';
@@ -334,6 +334,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
 
       if (!cadEditsOmitted) noteCadProjectZipHandoff(zipGeneration, sourceBytes, cadPathEdits);
       if (!schematicOmitted) noteSchematicProjectZipHandoff(zipGeneration, sourceBytes, schematicPages);
+      if (!engineeringOmitted) noteEngineeringProjectZipHandoff(zipGeneration, sourceBytes, engineering);
 
       const omitted = [cadEditsOmitted ? 'CAD path edits' : '', schematicOmitted ? 'schematic review' : '', engineeringOmitted ? 'Canvas/MTO data' : '', ntsJoinsOmitted ? 'NTS joins' : ''].filter(Boolean).join(' and ');
       if (omitted) useToastStore.getState().addToast({
