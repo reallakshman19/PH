@@ -18,8 +18,9 @@ vi.mock('@/core/commands/bus', () => ({
 
 vi.mock('@/core/session/mutationOwner', () => ({
   captureDocumentMutationOwner: () => ({
-    session: { documentKey: 'doc-rev-1', pageGraph: { pages: [{ pageId: 'page-1', currentIndex: 0 }] } },
+    session: { workingBytes: new Uint8Array([1, 2, 3]), documentKey: 'doc-rev-1', pageGraph: { pages: [{ pageId: 'page-1', currentIndex: 0 }] } },
   }),
+  assertDocumentMutationOwner: vi.fn(),
   isDocumentSessionOwnerCurrent: () => true,
 }));
 

@@ -189,7 +189,7 @@ export async function evaluateExistingTextUiCapability(
       const page = document.getPage(input.span.pageIndex);
       const fontMetadata = extractPdfFontFromPage(page, source.provenance.fontResourceName, lib);
       if (fontMetadata) {
-        const edit = planExistingTextObjectRewrite(content, input.span, source.provenance, intent, fontMetadata, page, lib);
+        const edit = await planExistingTextObjectRewrite(content, input.span, source.provenance, intent, fontMetadata, page, lib);
         if (edit) return { status: 'native', intent: { ...intent, nativeFontEdit: true },
           provenance: source.provenance, nativeFit: edit.fit, fontMetadata };
       }
@@ -225,7 +225,7 @@ export async function evaluateExistingTextUiCapability(
   if (sourceFragments) intent = { ...intent, sourceFragments };
   if (!provenance) {
     if (prepared.page && input.span.editability === 'native-replacement-candidate') {
-      const row = planExistingTextRowRewrite(prepared.page.content, input.span, intent, document.getPage(input.span.pageIndex), lib);
+      const row = await planExistingTextRowRewrite(prepared.page.content, input.span, intent, document.getPage(input.span.pageIndex), lib);
       if (row) return { status: 'native', intent: { ...intent, sourceFragment: undefined, sourceFragments: undefined, rowRewrite: row.first.range },
         provenance: row.first.show.provenance, nativeFit: row.fit };
     }
@@ -269,7 +269,7 @@ export async function evaluateExistingTextUiCapability(
   // A failed clearance assessment is not an editing prohibition.
   if (!sourceFragment && !sourceFragments && prepared.page && clearance.fontMetadata &&
       input.span.editability === 'native-replacement-candidate') {
-    const rewrite = planExistingTextObjectRewrite(prepared.page.content, input.span, provenance, intent,
+    const rewrite = await planExistingTextObjectRewrite(prepared.page.content, input.span, provenance, intent,
       clearance.fontMetadata, document.getPage(input.span.pageIndex), lib);
     if (rewrite) return {
       status: 'native', intent: { ...intent, nativeFontEdit: true }, provenance,
@@ -278,7 +278,7 @@ export async function evaluateExistingTextUiCapability(
   }
 
   if (prepared.page && input.span.editability === 'native-replacement-candidate') {
-    const row = planExistingTextRowRewrite(prepared.page.content, input.span, intent, document.getPage(input.span.pageIndex), lib);
+    const row = await planExistingTextRowRewrite(prepared.page.content, input.span, intent, document.getPage(input.span.pageIndex), lib);
     if (row) return { status: 'native', intent: { ...intent, sourceFragment: undefined, sourceFragments: undefined, rowRewrite: row.first.range },
       provenance: row.first.show.provenance, nativeFit: row.fit };
   }

@@ -600,14 +600,21 @@ class PdfLibMutationSession implements PdfMutationSession {
         const source = resolveIndependentTextShow(content, item.span);
         let done = false;
         if ('show' in source) {
-          try {
-            const intent = createExistingTextEditIntent(item.span, item.replacementText);
-            await applySimpleExistingTextReplacementToDocument(this.document, this.lib, {
-              currentRevisionId: input.currentRevisionId, span: item.span, intent,
-              provenance: source.show.provenance, signal: this.signal,
-            });
-            done = true;
-          } catch (error) { if (isOperationCancelledError(error)) throw error; }
+          const intent = createExistingTextEditIntent(item.span, item.replacementText);
+          // Same-font first, then the same source-aware font recovery as Apply.
+          // Both attempts prepare all stream patches before committing them.
+          for (const nativeFontEdit of [undefined, true] as const) {
+            try {
+              await applySimpleExistingTextReplacementToDocument(this.document, this.lib, {
+                currentRevisionId: input.currentRevisionId, span: item.span, intent: { ...intent, nativeFontEdit },
+                provenance: source.show.provenance, signal: this.signal,
+              });
+              done = true;
+              break;
+            } catch (error) {
+              if (isOperationCancelledError(error)) throw error;
+            }
+          }
         }
         if (!done) {
           if (item.span.direction === 'ttb' || Math.abs(item.span.rotationDegrees) > 0.5 || item.span.skewCosine > 0.01) {

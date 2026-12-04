@@ -58,7 +58,7 @@ type InspectionState =
       message: string;
     };
 
-export const ExistingTextInspectorTab: React.FC = () => {
+export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> = ({ onFindReplace }) => {
   const {
     workingBytes,
     documentKey,
@@ -484,9 +484,11 @@ export const ExistingTextInspectorTab: React.FC = () => {
           Existing PDF text
         </div>
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-          Inspect page {viewState.currentPage} text and check whether a replacement
-          can use the bounded native PDF path.
+          Edit text on page {viewState.currentPage} or find text across the document.
         </p>
+        {canInspect && onFindReplace && <Button size="sm" variant="secondary" onClick={onFindReplace}>
+          Find &amp; Replace in PDF
+        </Button>}
       </div>
 
       {!canInspect && (

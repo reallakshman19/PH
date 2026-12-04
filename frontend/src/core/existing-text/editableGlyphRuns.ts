@@ -31,6 +31,21 @@ export function observedGlyphCodes(
   return result;
 }
 
+function* tokenizeEditableGlyphs(text: string, original: ReadonlyMap<string, GlyphCode>) {
+  const keys = [...original.keys()].sort((a,b) => b.length-a.length);
+  for (let offset = 0; offset < text.length;) {
+    const source = keys.find(key => text.startsWith(key, offset));
+    const token = source ?? String.fromCodePoint(text.codePointAt(offset)!);
+    yield { token, source: source ? original.get(source) : undefined };
+    offset += token.length;
+  }
+}
+
+export function missingEditableGlyphs(text: string, original: ReadonlyMap<string, GlyphCode>): string[] {
+  return [...new Set(Array.from(tokenizeEditableGlyphs(text, original))
+    .filter(item => !item.source).map(item => item.token))];
+}
+
 /** Resolve the original glyph first, including multi-codepoint ligatures.
  * A substitute run is used only for characters absent from the source map. */
 export function composeEditableGlyphRuns(
@@ -38,11 +53,8 @@ export function composeEditableGlyphRuns(
   substitute: (character: string) => GlyphCode,
 ): EditableGlyphRun[] {
   const runs: EditableGlyphRun[] = [];
-  const keys = [...original.keys()].sort((a,b) => b.length-a.length);
-  for (let offset = 0; offset < text.length;) {
-    const source = keys.find(key => text.startsWith(key, offset));
-    const token = source ?? String.fromCodePoint(text.codePointAt(offset)!);
-    const glyph = source ? original.get(source)! : substitute(token);
+  for (const { token, source } of tokenizeEditableGlyphs(text, original)) {
+    const glyph = source ?? substitute(token);
     if (!Number.isFinite(glyph.width) || glyph.width < 0) throw new Error('Invalid replacement glyph metric');
     const previous = runs.at(-1);
     if (previous && previous.sourceFont === Boolean(source)) {
@@ -51,7 +63,6 @@ export function composeEditableGlyphRuns(
     } else {
       runs.push({ sourceFont: Boolean(source), hex: glyph.hex, advanceEm: glyph.width });
     }
-    offset += token.length;
   }
   return runs;
 }

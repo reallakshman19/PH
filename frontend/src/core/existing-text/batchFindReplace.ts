@@ -30,7 +30,7 @@ export function findMatchesInSpan(
   try {
     let pattern = options.useRegex ? query : escapeRegex(query);
     if (options.matchWholeWord) {
-      pattern = `\\b${pattern}\\b`;
+      pattern = `\\b(?:${pattern})\\b`;
     }
     const flags = options.caseSensitive ? 'g' : 'gi';
     regex = new RegExp(pattern, flags);
@@ -93,7 +93,7 @@ export function groupSelectedFindReplaceMatches(matches: readonly FindReplaceMat
       text = text.slice(0,m.matchStartIndex)+replacement+text.slice(m.matchEndIndex);
       end = m.matchStartIndex;
     }
-    return { pageId: first.pageId, pageIndex: first.pageIndex, span: first.span, replacementText: text,
+    return { occurrenceCount: group.length, pageId: first.pageId, pageIndex: first.pageIndex, span: first.span, replacementText: text,
       capability: group.length === 1 ? first.capability : undefined };
   });
 }
@@ -192,4 +192,23 @@ export async function scanDocumentForFindReplaceMatches(
     matchesByPage,
     allMatches,
   };
+}
+
+/** A retained draft can outlive a revision or a page reorder. Never reuse its
+ * old sourceIndex, or guess between overlapping instances with the same text. */
+export async function resolveRetainedFindReplaceSpan(
+  pdfBytes: Uint8Array,
+  revisionId: string,
+  page: { pageId: string; currentIndex: number },
+  previous: ExistingTextSpan,
+): Promise<ExistingTextSpan> {
+  const result = await scanDocumentForFindReplaceMatches(pdfBytes, revisionId, { pages: [page] }, {
+    query: previous.text, replacement: '', caseSensitive: true,
+  });
+  const candidates = result.allMatches.map(item => item.span).filter(span =>
+    span.text === previous.text && span.transform.every((value, i) => Math.abs(value - previous.transform[i]) <= 0.05));
+  if (candidates.length !== 1) {
+    throw new Error('The original text no longer has a unique match at that position. The draft was kept.');
+  }
+  return candidates[0];
 }

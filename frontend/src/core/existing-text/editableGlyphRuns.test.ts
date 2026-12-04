@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeEditableGlyphRuns, observedGlyphCodes } from './editableGlyphRuns';
+import { composeEditableGlyphRuns, missingEditableGlyphs, observedGlyphCodes } from './editableGlyphRuns';
 
 describe('source-preserving glyph runs', () => {
   const decoder = { codeBytes: 2 as const, toUnicode: new Map([[3,'A'],[7,'B'],[9,'1'],[10,'fi']]),
@@ -12,6 +12,9 @@ describe('source-preserving glyph runs', () => {
       { sourceFont:false, hex:'31', advanceEm:0.5 },
       { sourceFont:true, hex:'0007', advanceEm:0.5 },
     ]);
+  });
+  it('collects only distinct codepoints that are missing from the drawn source', () => {
+    expect(missingEditableGlyphs('AfiΔЖé±Δ🧪B', original)).toEqual(['Δ', 'Ж', 'é', '±', '🧪']);
   });
   it('retains multi-codepoint source glyphs and does not assume unused subset codes exist', () => {
     expect(composeEditableGlyphRuns('fi1', original, fallback)).toEqual([

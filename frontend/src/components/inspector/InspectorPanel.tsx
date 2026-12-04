@@ -41,7 +41,7 @@ import { RedactionInspectorTab } from './RedactionInspectorTab';
 import { ComplianceInspectorTab } from './ComplianceInspectorTab';
 
 
-export const InspectorPanel: React.FC = () => {
+export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFindReplace }) => {
   const { inspectorTab, setInspectorTab, setRightPanelWidth, activeMode } = useEditorStore(useShallow((state) => ({
     inspectorTab: state.inspectorTab,
     setInspectorTab: state.setInspectorTab,
@@ -232,7 +232,7 @@ export const InspectorPanel: React.FC = () => {
         )}
 
         {inspectorTab === 'text' && (
-          <ExistingTextInspectorTab />
+          <ExistingTextInspectorTab onFindReplace={onFindReplace} />
         )}
 
         {inspectorTab === 'review' && (

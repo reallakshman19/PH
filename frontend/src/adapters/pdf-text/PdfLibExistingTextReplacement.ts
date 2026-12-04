@@ -168,7 +168,7 @@ async function prepareSimpleExistingTextReplacement(
   suppliedContent?: ExistingTextContentStreamReadResult,
   sourceLine?: IndependentTextShow,
   allowMatchingDigit = false,
-  rewritePlan?: ReturnType<typeof planExistingTextObjectRewrite>,
+  rewritePlan?: Awaited<ReturnType<typeof planExistingTextObjectRewrite>>,
 ): Promise<{
   patch: ExistingTextStreamPatch;
   baseFont: string;
@@ -253,24 +253,24 @@ async function prepareSimpleExistingTextReplacement(
   if (input.intent.nativeFontEdit === true || isNextLineTextShow(input.provenance.operator)) {
     const edit = rewritePlan ?? (fontMetadata
       ? (planExistingTextNativeFontEdit(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib) ??
-        planExistingTextObjectRewrite(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib))
+        await planExistingTextObjectRewrite(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib))
       : undefined);
     if (!edit) {
       throw new ExistingTextReplacementError('NATIVE_FIT_UNMEASURABLE', 'The checked text edit no longer fits the current layout.');
     }
-    const { show, fit, font, operand } = edit;
+    const { show, fit, font, embeddedFontRef, operand } = edit;
     let matchingFont: { name: import('pdf-lib').PDFName; ref: PDFRefT } | undefined;
     let before = textShowLinePrelude(show, lib) + (edit.prefixOperand ? `${edit.prefixOperand} Tj\n` : '');
     let after = '';
     let replacement = `${operand} Tj\n`;
     const originalFont = lib.PDFName.of(input.provenance.fontResourceName);
     const size = lib.PDFNumber.of(show.placement.textSpaceFontSize);
-    if (font) {
+    if (font || embeddedFontRef) {
       const fonts = located.page.node.Resources()?.lookupMaybe(lib.PDFName.of('Font'), lib.PDFDict);
       const name = Array.from({ length: 64 }, (_, index) => lib.PDFName.of(`PDFHubEdit${index + 1}`))
         .find((key) => !fonts?.has(key));
       if (!name) throw provenanceDrift('The page has no free resource name for the replacement font.');
-      matchingFont = { name, ref: font.embedIntoContext(document.context) };
+      matchingFont = { name, ref: embeddedFontRef ?? font!.embedIntoContext(document.context) };
       if (!edit.runs) before += `${name} ${size} Tf\n`;
       after = `${originalFont} ${size} Tf\n`;
     }
@@ -667,7 +667,7 @@ async function applyExistingTextRowRewrite(document: PDFDocumentT, lib: PdfLibNs
   input: ExistingTextSimpleReplacementMutationInput): Promise<ExistingTextSimpleReplacementMutationResult> {
   const content = readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal);
   const page = document.getPage(input.span.pageIndex);
-  const plan = planExistingTextRowRewrite(content, input.span, input.intent, page, lib);
+  const plan = await planExistingTextRowRewrite(content, input.span, input.intent, page, lib);
   if (!plan || !sameProvenance(plan.first.show.provenance, input.provenance) ||
       plan.first.range.start !== input.intent.rowRewrite?.start || plan.first.range.end !== input.intent.rowRewrite?.end) {
     throw provenanceDrift('The selected row changed before editing.');
