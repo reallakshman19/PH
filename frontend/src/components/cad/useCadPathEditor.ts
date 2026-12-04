@@ -45,21 +45,9 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       .filter(edit=>edit.pageNumber===scene.pageNumber&&(edit.native||hashes.get(edit.pathId)===edit.pathSha256))
       .map(edit=>[edit.pathId,edit]),
   ),[edits,hashes,owner,scene.pageNumber]);
-  // A store selector caches per edit snapshot; shallow identity retains the geometry
-  // array across placement-only edits without reading or writing a render-time ref.
-  const selectNativePaths=useMemo(()=>{
-    let prior:readonly CadPathEdit[]|undefined;
-    let cached:SourceScenePath[]=[];
-    return (state:ReturnType<typeof useCadProjectEdits.getState>)=>{
-      if(state.edits!==editsForCadPreview(owner))return [];
-      if(prior===state.edits)return cached;
-      prior=state.edits;
-      cached=state.edits.filter(e=>e.native&&e.pageNumber===scene.pageNumber)
-        .sort((a,b)=>(a.nativeOrder??0)-(b.nativeOrder??0)||a.pathId.localeCompare(b.pathId)).map(nativeShape);
-      return cached;
-    };
-  },[owner,scene.pageNumber]);
-  const nativePaths=useCadProjectEdits(useShallow(selectNativePaths));
+  const nativePaths=useCadProjectEdits(useShallow(state=>(state.edits===editsForCadPreview(owner)?state.edits:[])
+    .filter(e=>e.native&&e.pageNumber===scene.pageNumber)
+    .sort((a,b)=>(a.nativeOrder??0)-(b.nativeOrder??0)||a.pathId.localeCompare(b.pathId)).map(nativeShape)));
   const allPaths=useMemo(()=>[...scene.paths,...nativePaths],[scene.paths,nativePaths]);
   const paths=useMemo(()=>new Map(allPaths.map(path=>[path.id,path])),[allPaths]);
   const activeSelection=selection&&paths.has(selection.id)?selection:null;
