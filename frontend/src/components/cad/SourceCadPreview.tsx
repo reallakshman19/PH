@@ -30,8 +30,14 @@ import { useCadPathDrag } from './useCadPathDrag';
 import { insidePlan } from '@/core/scaled-plan/planCalibration';
 
 
-function buildPath(shape: Pick<SourceScenePath, 'subpaths'>, dx: number, dy: number) {
+function buildPath(shape: Pick<SourceScenePath, 'subpaths'|'analytic'>, dx: number, dy: number) {
   const path = new Path2D();
+  if(shape.analytic){
+    const e=shape.analytic;
+    path.ellipse(e.center.x+dx,e.center.y+dy,e.rx,e.ry,e.rotation,e.start,e.start+e.sweep,e.sweep<0);
+    if(Math.abs(e.sweep)>=2*Math.PI-1e-12)path.closePath();
+    return path;
+  }
   for (const sub of shape.subpaths) for (const op of sub.operations) {
     switch (op.type) {
       case 'move': path.moveTo(op.point.x + dx, op.point.y + dy); break;
@@ -121,7 +127,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   }, [reference]);
   const shown = useMemo(() => scene.paths.filter(p => !layer || p.layerName === layer), [scene.paths, layer]);
   const nativeScene = useMemo(() => new NativePathScene(scene.paths), [scene.paths]);
-  const pathCache = useMemo(() => new Map<SourceScenePath, CachedPath>(), [scene.paths]);
+  const pathCache = useMemo(() => new Map<SourceScenePath, CachedPath>(), []);
   const pickMiter = useMemo(() => scene.paths.reduce((max, shape) =>
     Math.max(max, (shape.lineJoin ?? 'miter') === 'miter' ? shape.miterLimit ?? 10 : 1), 1), [scene.paths]);
   const localPaths=readOnly?NO_PATHS:editor.nativePaths;
@@ -318,11 +324,11 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           </>}
         </div>
         {!readOnly&&editing&&<div role="toolbar" aria-label="Native CAD drawing" className="flex flex-wrap items-center gap-1.5">
-          {(['line','polyline','rectangle','circle','ellipse'] as const).map(kind=><button key={kind} type="button"
+          {(['line','polyline','rectangle','circle','ellipse','arc'] as const).map(kind=><button key={kind} type="button"
             className="rounded border px-1.5 py-1 capitalize aria-pressed:bg-sky-100 aria-pressed:text-slate-900"
             aria-pressed={drawKind===kind} onClick={()=>{exitMove();setHand(false);clearSelection();setDrawKind(kind);}}>{kind}</button>)}
           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={objectSnap} onChange={e=>setObjectSnap(e.currentTarget.checked)}/>Object snap</label>
-          {drawKind&&<span role="status">{drawKind==='polyline'?`${draftPoints.length} points · click to add`:draftPoints.length?'Pick second point':'Pick first point (center for circle/ellipse)'}</span>}
+          {drawKind&&<span role="status">{drawKind==='polyline'?`${draftPoints.length} points · click to add`:drawKind==='arc'?['Pick arc center','Pick arc start / radius','Pick end direction'][draftPoints.length]:draftPoints.length?'Pick second point':'Pick first point (center for circle/ellipse)'}</span>}
           {drawKind==='polyline'&&<button type="button" className="rounded border px-1.5 py-1" disabled={draftPoints.length<2}
             onClick={()=>finishDraft('polyline',draftPoints)}>Finish polyline</button>}
           {drawKind&&<button type="button" className="rounded border px-1.5 py-1" onClick={exitMove}>Cancel drawing</button>}
@@ -355,7 +361,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
               if (display === 'plan') { if (elbow.picking) elbow.click({x,y},scale); else if (centerline.picking) centerline.click({x,y},scale); else plan.click({x,y}); return; }
               if(!readOnly&&drawKind&&editing&&insidePlan({x,y},region)){
                 const points=[...draftPoints,drawingPoint({x,y})];
-                if(drawKind!=='polyline'&&points.length===2)finishDraft(drawKind,points);
+                if(drawKind!=='polyline'&&points.length===(drawKind==='arc'?3:2))finishDraft(drawKind,points);
                 else setDraftPoints(points);
                 return;
               }
