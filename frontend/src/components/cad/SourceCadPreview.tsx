@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { CadMoveAxis, CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourceScene';
@@ -124,6 +124,8 @@ function drawContent(ctx:CanvasRenderingContext2D,c:CadContent,dx:number,dy:numb
   ctx.restore();
 }
 
+const NativeExtrusionPanel=lazy(()=>import('./NativeExtrusionPanel'));
+
 export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   preview:SourceScenePreview;
   readOnly?:boolean;
@@ -145,6 +147,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const images=useRef(new Map<string,HTMLImageElement>());
   const latestById=readOnly?NO_EDITS:editor.latestById;
   const editing=display==='overlay'||display==='paths';
+  const [extrusionOpen,setExtrusionOpen]=useState(false);
   const [moveMode,setMoveMode]=useState(false);
   const [moveAxis,setMoveAxis]=useState<CadMoveAxis>('free');
   const [nudgeStep,setNudgeStep]=useState<CadNudgeStep>(4);
@@ -455,7 +458,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   });
   const isRegion = region.x > 0 || region.y > 0 || region.width < scene.width || region.height < scene.height;
   return (
-    <section className="flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
+    <section className="relative flex min-h-0 flex-1 flex-col" data-testid="source-cad-preview"
       onKeyDown={event=>{
         if(event.key!=='Escape')return;
         if(drawKind||moveMode||pointMode||measuring||measurePoints.length)exitMove();
@@ -529,6 +532,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
           {entityMeasurement?.area!==undefined&&<span>{entityMeasurement.kind==='straight-path'?'Polygon shoelace area':'Area'}: {formatAreaLabel(entityMeasurement.area,calibration.unit,calibration.precision)}</span>}
           {selectedEntity&&!entityMeasurement&&<span>Selected geometry has no supported complete measurement in this area.</span>}
         </div>}
+        {!readOnly&&editing&&selectedEntity&&editor.selectedIds.size===1&&<button type="button" className="rounded border px-2 py-1" onClick={()=>{exitMove();setExtrusionOpen(true);}}>Extrude selected profile in 3D</button>}
         {!readOnly&&editing&&<CadPathEditControls editor={editor}
           moveArmed={moveArmed} onToggleMove={()=>{if(moveArmed)exitMove();else{exitMove();setHand(false);setMoveMode(true);}}}
           axis={moveAxis} onAxisChange={setMoveAxis} nudgeStep={nudgeStep} onNudgeStepChange={setNudgeStep}
@@ -586,6 +590,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
             className="pointer-events-none absolute" style={{left:offset.x,top:offset.y,width:bounds.width,height:bounds.height}} />}
         </div>
       </div>
+      {extrusionOpen&&selectedEntity&&!readOnly&&editing&&<Suspense fallback={<div className="absolute inset-0 z-20 bg-white p-3">Loading existing 3D workspace… <button type="button" onClick={()=>setExtrusionOpen(false)}>Back</button></div>}>
+        <NativeExtrusionPanel entity={selectedEntity} region={region} onClose={()=>setExtrusionOpen(false)}/>
+      </Suspense>}
     </section>
   );
 }
