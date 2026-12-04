@@ -12,6 +12,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import type { ExistingTextUiCapability } from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
 import { checkExistingTextCapability } from '@/adapters/pdf-text/existingTextAnalysisClient';
+import { commitExistingTextDraft } from '@/core/existing-text/commitExistingTextDraft';
 import {
   PdfRendererAdapter,
   type PdfDocumentLease,
@@ -400,151 +401,22 @@ export const ExistingTextInspectorTab: React.FC = () => {
       }
     };
 
-  const replaceNative =
-    async () => {
-      if (
-        !workingBytes
-        || !documentKey
-        || !selectedSpan
-        || capability?.status
-          !== 'native'
-      ) {
-        return;
-      }
-
-      setReplacing(true);
-      try {
-        const result =
-          await commandBus.execute({
-            workingBytes,
-            command:
-              materializePdfCommand(
-                {
-                  type:
-                    'REPLACE_EXISTING_TEXT',
-                  payload: {
-                    schemaVersion: 1,
-                    span:
-                      selectedSpan,
-                    intent:
-                      capability.intent,
-                    provenance:
-                      capability.provenance,
-                  },
-                },
-                'toolbar',
-                documentKey,
-              ),
-          });
-
-        if (!result.success) {
-          addToast({
-            type: 'error',
-            title:
-              'Text replacement failed',
-            message:
-              result.error
-                ?.message
-              ?? result.message,
-          });
-          return;
-        }
-
-        addToast({
-          type: 'success',
-          title:
-            'Existing text replaced',
-          message:
-            result.message,
-        });
-        setCapability(null);
-      } catch (error) {
-        addToast({
-          type: 'error',
-          title:
-            'Text replacement failed',
-          message:
-            error instanceof Error
-              ? error.message
-              : String(error),
-        });
-      } finally {
-        setReplacing(false);
-      }
-    };
-
-  const reconstructFallback =
-    async () => {
-      if (
-        !workingBytes
-        || !documentKey
-        || !selectedSpan
-        || capability?.status
-          !== 'fallback-proved'
-      ) {
-        return;
-      }
-
-      setReplacing(true);
-      try {
-        const result =
-          await commandBus.execute({
-            workingBytes,
-            command:
-              materializePdfCommand(
-                {
-                  type:
-                    'RECONSTRUCT_EXISTING_TEXT',
-                  payload: {
-                    schemaVersion: 1,
-                    span:
-                      selectedSpan,
-                    intent:
-                      capability.intent,
-                    provenance:
-                      capability.provenance,
-                  },
-                },
-                'toolbar',
-                documentKey,
-              ),
-          });
-
-        if (!result.success) {
-          addToast({
-            type: 'error',
-            title:
-              'Reconstructed replacement failed',
-            message:
-              result.error
-                ?.message
-              ?? result.message,
-          });
-          return;
-        }
-
-        addToast({
-          type: 'success',
-          title:
-            'Reconstructed text applied',
-          message:
-            result.message,
-        });
-        setCapability(null);
-      } catch (error) {
-        addToast({
-          type: 'error',
-          title:
-            'Reconstructed replacement failed',
-          message:
-            error instanceof Error
-              ? error.message
-              : String(error),
-        });
-      } finally {
-        setReplacing(false);
-      }
-    };
+  const applyEdit = async () => {
+    if (!workingBytes || !documentKey || !selectedSpan || selectedSpan.revisionId !== documentKey || replacing) return;
+    setReplacing(true);
+    try {
+      const result = await commitExistingTextDraft({
+        pdfBytes: workingBytes, currentRevisionId: documentKey, span: selectedSpan,
+        replacementText, styleOverride: replacementFont ? { fontFamily: replacementFont } : undefined,
+      }, capability);
+      addToast({ type: result.strategy === 'editable-correction' ? 'warning' : 'success',
+        title: result.strategy === 'editable-correction' ? 'Editable correction saved' : 'Existing text updated',
+        message: result.message });
+      setCapability(null);
+    } catch (error) {
+      addToast({ type: 'error', title: 'Edit draft retained', message: error instanceof Error ? error.message : String(error) });
+    } finally { setReplacing(false); }
+  };
 
   const deleteSpan = async () => {
     if (!workingBytes || !documentKey || !selectedSpan || replacing) return;
@@ -774,9 +646,6 @@ export const ExistingTextInspectorTab: React.FC = () => {
               }}
               disabled={
                 !selectedSpan
-                || selectedSpan
-                  .editability
-                  === 'unsupported'
                 || replacing
               }
             />
@@ -787,7 +656,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
             <select
               className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               value={replacementFont ?? ''}
-              disabled={!selectedSpan || selectedSpan.editability === 'unsupported' || replacing}
+              disabled={!selectedSpan || replacing}
               onChange={(event) => {
                 const family = event.target.value;
                 setReplacementFont(NATIVE_REPLACEMENT_FONTS.find((font) => font === family));
@@ -801,6 +670,11 @@ export const ExistingTextInspectorTab: React.FC = () => {
             </select>
           </label>
 
+          <Button data-testid="existing-text-apply-btn" size="sm" className="w-full"
+            disabled={!selectedSpan || replacing || (!replacementFont && replacementText === selectedSpan.text) || !replacementText.trim()}
+            onClick={() => void applyEdit()}>
+            {replacing ? 'Applying…' : 'Apply text edit'}
+          </Button>
           <Button
             data-testid="existing-text-check-btn"
             variant="secondary"
@@ -824,7 +698,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
                 Checking…
               </>
             ) : (
-              'Check edit'
+              'Preview layout'
             )}
           </Button>
         </>
@@ -875,7 +749,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
             className="mt-3 w-full"
             disabled={replacing}
             onClick={() =>
-              void replaceNative()
+              void applyEdit()
             }
           >
             {replacing
@@ -913,7 +787,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
             className="mt-3 w-full"
             disabled={replacing}
             onClick={() =>
-              void reconstructFallback()
+              void applyEdit()
             }
           >
             {replacing
@@ -930,7 +804,7 @@ export const ExistingTextInspectorTab: React.FC = () => {
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="w-full">
               <div className="font-semibold">
-                Editing unavailable
+                Native rewrite not resolved; Apply retains an editable correction
               </div>
               {capability.nativeFit?.status === 'unmeasurable' &&
                 capability.nativeFit.reason === 'MISSING_SUBSET_GLYPHS' &&

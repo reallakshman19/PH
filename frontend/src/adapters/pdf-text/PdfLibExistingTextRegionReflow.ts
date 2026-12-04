@@ -1,6 +1,7 @@
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { isExistingTextRegionConstraint } from '@/core/existing-text/commandValidation';
 import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
+import { wrapMeasuredText } from '@/core/existing-text/paragraphReflowEngine';
 import { resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
 import { prepareExistingTextReflowClearance, type FontBox, type PageRect } from '@/core/existing-text/nativeTextClearance';
 import type { ExistingTextContentStreamReadResult } from '@/core/existing-text/provenanceTypes';
@@ -84,7 +85,9 @@ export async function prepareExistingTextRegionReflow(
   const ascent = Math.max(sourceBox[3], fontBox[3]) * size / 1000 + 1;
   const descent = Math.max(-fontBox[1], 0) * size / 1000 + 1;
   const leading = Math.max(size * 1.22, (fontBox[3] - fontBox[1]) * size / 1000 + 1);
-  const { widthPt, heightPt } = dimensions;
+  const { widthPt } = dimensions;
+  let heightPt = dimensions.heightPt;
+  const warnings: string[] = [];
   const region = { left: firstSpan.originPt.x - leftAllowance, top: firstSpan.originPt.y + ascent,
     right: firstSpan.originPt.x - leftAllowance + widthPt, bottom: firstSpan.originPt.y + ascent - heightPt };
 
@@ -92,22 +95,17 @@ export async function prepareExistingTextRegionReflow(
   const rightAllowance = Math.max(0, fontBox[2]) * size / 1000 + 1;
   const limit = widthPt - leftAllowance - rightAllowance;
   const lines: ExistingTextRegionPreview['lines'] = [];
-  function append(text: string) {
-    const baselineFromTopPt = ascent + lines.length * leading;
-    if (baselineFromTopPt + descent > heightPt || lines.length >= 32) {
-      return fail('The text does not fit the available height. Enlarge the region or shorten the text.');
-    }
-    lines.push({ text, leftPt: leftAllowance, baselineFromTopPt });
+  for (const text of wrapMeasuredText(replacement, Math.max(1, limit), width)) {
+    lines.push({ text, leftPt: leftAllowance, baselineFromTopPt: ascent + lines.length * leading });
   }
-  for (const paragraph of replacement.trim().split('\n')) {
-    let line = '';
-    for (const word of paragraph.trim().split(/ +/u).filter(Boolean)) {
-      if (width(word) > limit) return fail('A word is too wide for this region. Widen the region or shorten that word.');
-      const draft = line ? `${line} ${word}` : word;
-      if (width(draft) > limit) { append(line); line = word; } else line = draft;
+  const grow = (required: number) => {
+    if (required > heightPt) {
+      heightPt = required;
+      region.bottom = region.top - heightPt;
+      if (!warnings.includes('Text region height expanded to retain all content.')) warnings.push('Text region height expanded to retain all content.');
     }
-    append(line);
-  }
+  };
+  grow((lines.at(-1)?.baselineFromTopPt ?? ascent) + descent);
 
   const fontBoxes = new Map<string, FontBox>();
   for (const [name, meta] of fonts) {
@@ -135,7 +133,7 @@ export async function prepareExistingTextRegionReflow(
   const preciseGlyphInk = await readVerifiedGlyphPaint(page, lib, content, signal);
   const clearance = prepareExistingTextReflowClearance({ content, sources: selected.map(f => f.show), region, pageBox,
     annotations, fontBoxes, preciseGlyphInk, resources: readPaintResources(page, lib) });
-  if ('issue' in clearance) return fail(clearance.issue);
+  if ('issue' in clearance) warnings.push(clearance.issue);
 
   // Keep the first baseline anchored. For later lines, reserve the nearest
   // safe baseline below the previous line and any crossed obstacle. Each jump
@@ -146,28 +144,28 @@ export async function prepareExistingTextRegionReflow(
   for (const [index, line] of lines.entries()) {
     const intended = index === 0 ? ascent : previousBaseline + leading;
     line.baselineFromTopPt = intended;
-    if (line.text) {
+    if (line.text && !('issue' in clearance)) {
       const x = region.left + line.leftPt;
       const beforeLast = width(line.text.slice(0, -1));
       const lineTop = fontBox[3] * size / 1000;
       for (let steps = 0; ; steps++) {
         throwIfAborted(signal, 'place the next clear PDF text line');
         const y = region.top - line.baselineFromTopPt;
-        if (line.baselineFromTopPt + descent > heightPt) {
-          return fail('There is not enough clear height around protected content. Enlarge the box or shorten the text.');
-        }
+        grow(line.baselineFromTopPt + descent);
         const blocked = clearance.checkLine({
           left: x + Math.min(0, fontBox[0]) * size / 1000, bottom: y + fontBox[1] * size / 1000,
           right: x + beforeLast + fontBox[2] * size / 1000, top: y + lineTop,
         });
         if (!blocked) break;
-        if (index === 0 || blocked.blockingBottom === undefined || steps >= 31) return fail(blocked.issue);
+        if (index === 0 || blocked.blockingBottom === undefined || steps >= 31) { warnings.push(blocked.issue); break; }
         line.baselineFromTopPt = Math.max(line.baselineFromTopPt + 0.25, region.top - blocked.blockingBottom + lineTop + 0.25);
         spacedAroundPaint = true;
       }
     }
     previousBaseline = line.baselineFromTopPt;
   }
+  grow((lines.at(-1)?.baselineFromTopPt ?? ascent) + descent);
+  if (region.bottom < pageBox.bottom || region.right > pageBox.right) warnings.push('Text extends beyond the visible page; adjust the region if needed.');
   const first = selected[0];
-  return { page, region, selected, first, embedder, preview: { widthPt, heightPt, font: fontName, fontSizePt: size, lines, ...(spacedAroundPaint ? { spacedAroundPaint: true as const } : {}) } };
+  return { page, region, selected, first, embedder, preview: { widthPt, heightPt, font: fontName, fontSizePt: size, lines, warnings: [...new Set(warnings)], ...(spacedAroundPaint ? { spacedAroundPaint: true as const } : {}) } };
 }

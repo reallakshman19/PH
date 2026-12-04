@@ -223,39 +223,6 @@ export async function evaluateExistingTextUiCapability(
 
   const isRotated = Math.abs(input.span.rotationDegrees ?? 0) > 0.5;
 
-  if (
-    clearance.status
-      === 'proved'
-  ) {
-    const family = input.styleOverride?.fontFamily;
-    const isSubsetSubstitution = !family &&
-      clearance.nativeFit?.status === 'unmeasurable' &&
-      clearance.nativeFit.reason === 'MISSING_SUBSET_GLYPHS';
-    const isStyleOverridden = Boolean(input.styleOverride);
-
-    const substituteFontName = family ? FREE_TEXT_FONTS[freeTextFace(family)].label : resolveBestMatchingStandard14Font(
-      clearance.fontMetadata,
-      provenance.fontResourceName,
-    );
-
-    return {
-      status: 'fallback-proved',
-      intent,
-      provenance,
-      nativeFit: clearance.nativeFit,
-      evidence: clearance.evidence,
-      fontMetadata: clearance.fontMetadata,
-      fallbackReason: isSubsetSubstitution
-        ? 'SUBSET_GLYPH_SUBSTITUTION'
-        : isStyleOverridden
-        ? 'STYLE_OVERRIDE'
-        : isRotated
-        ? 'ROTATED_TEXT'
-        : 'VISUAL_OVERFLOW',
-      substituteFontName,
-    };
-  }
-
   if (!sourceFragment && !sourceFragments && prepared.page && clearance.fontMetadata
     && (nativeReplacementFont(input.styleOverride) || (!input.styleOverride && clearance.nativeFit?.status === 'overflows'))) {
     const direct = planExistingTextNativeFontEdit(prepared.page.content, input.span, provenance, intent,
@@ -299,6 +266,39 @@ export async function evaluateExistingTextUiCapability(
     const row = planExistingTextRowRewrite(prepared.page.content, input.span, intent, document.getPage(input.span.pageIndex), lib);
     if (row) return { status: 'native', intent: { ...intent, sourceFragment: undefined, sourceFragments: undefined, rowRewrite: row.first.range },
       provenance: row.first.show.provenance, nativeFit: row.fit };
+  }
+
+  if (
+    clearance.status
+      === 'proved'
+  ) {
+    const family = input.styleOverride?.fontFamily;
+    const isSubsetSubstitution = !family &&
+      clearance.nativeFit?.status === 'unmeasurable' &&
+      clearance.nativeFit.reason === 'MISSING_SUBSET_GLYPHS';
+    const isStyleOverridden = Boolean(input.styleOverride);
+
+    const substituteFontName = family ? FREE_TEXT_FONTS[freeTextFace(family)].label : resolveBestMatchingStandard14Font(
+      clearance.fontMetadata,
+      provenance.fontResourceName,
+    );
+
+    return {
+      status: 'fallback-proved',
+      intent,
+      provenance,
+      nativeFit: clearance.nativeFit,
+      evidence: clearance.evidence,
+      fontMetadata: clearance.fontMetadata,
+      fallbackReason: isSubsetSubstitution
+        ? 'SUBSET_GLYPH_SUBSTITUTION'
+        : isStyleOverridden
+        ? 'STYLE_OVERRIDE'
+        : isRotated
+        ? 'ROTATED_TEXT'
+        : 'VISUAL_OVERFLOW',
+      substituteFontName,
+    };
   }
 
   const reasons = [...clearance.reasons, ...clearance.diagnostics];

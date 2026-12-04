@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { checkExistingTextCapability } from '@/adapters/pdf-text/existingTextAnalysisClient';
 import type { ExistingTextUiCapability } from '@/adapters/pdf-text/PdfLibExistingTextUiEvaluation';
 import { Button } from '@/components/ui/Button';
-import { commandBus } from '@/core/commands/bus';
-import { materializePdfCommand } from '@/core/commands/types';
+import { commitExistingTextDraft } from '@/core/existing-text/commitExistingTextDraft';
 import { findParagraphForSpan } from '@/core/existing-text/paragraphClusterer';
 import type { ExistingTextSpan } from '@/core/existing-text/types';
 import { useToastStore } from '@/core/toast/store';
@@ -47,7 +46,7 @@ export function ExistingTextRegionReflowPanel({ span, pageSpans, pdfBytes, draft
       });
       if (check.current !== controller) return;
       if (result.status === 'reflow-proved') setProof(result);
-      else setProblem(result.status === 'unavailable' ? result.reasons.join(' ') : 'This region was not verified.');
+      else setProblem(result.status === 'unavailable' ? result.reasons.join(' ') : 'Native reflow is not resolved; Apply can retain an editable correction.');
     } catch (error) {
       if (!controller.signal.aborted) setProblem(error instanceof Error ? error.message : 'Preview failed.');
     } finally {
@@ -55,18 +54,16 @@ export function ExistingTextRegionReflowPanel({ span, pageSpans, pdfBytes, draft
     }
   }
   async function apply() {
-    if (!proof || applyInFlight.current || disabled) return;
+    if (applyInFlight.current || disabled || !text.trim()) return;
     applyInFlight.current = true; setApplying(true);
     try {
-      const result = await commandBus.execute({
-        command: materializePdfCommand({
-          type: 'REPLACE_EXISTING_TEXT',
-          payload: { schemaVersion: 1, span: first, intent: proof.intent, provenance: proof.provenance },
-        }, 'toolbar', first.revisionId),
-        workingBytes: pdfBytes,
-      });
-      if (!result.success) { setProof(null); setProblem(result.error?.message ?? result.message); return; }
-      toast({ type: 'success', title: 'Text region reflowed', message: 'The old text was removed and replaced with selectable text.' });
+      const result = await commitExistingTextDraft({
+        pdfBytes, currentRevisionId: first.revisionId, span: first, replacementText: text,
+        regionReflow: { widthPt: Number(width), heightPt: Number(height), followingRows: rows.slice(1) },
+      }, proof);
+      toast({ type: result.strategy === 'editable-correction' ? 'warning' : 'success',
+        title: result.strategy === 'editable-correction' ? 'Editable region correction saved' : 'Text region reflowed',
+        message: result.message });
       setOpened(false); clear();
     } catch (error) {
       setProof(null); setProblem(error instanceof Error ? error.message : 'The text region was not changed.');
@@ -106,7 +103,8 @@ export function ExistingTextRegionReflowPanel({ span, pageSpans, pdfBytes, draft
           </div>
           <label className="block">Reflow text<textarea className="block w-full border px-1" rows={3} value={text}
             maxLength={4000} disabled={locked} onChange={e => { setText(e.target.value); clear(); }} /></label>
-          <Button size="sm" onClick={() => void preview()} disabled={locked || checking || !text.trim()}>Preview reflow</Button>
+          <Button size="sm" onClick={() => void apply()} disabled={locked || checking || !text.trim()}>Apply reflow</Button>
+          <Button size="sm" variant="secondary" onClick={() => void preview()} disabled={locked || checking || !text.trim()}>Preview reflow</Button>
           {checking && <p role="status">Checking the box against page content…</p>}
           {problem && <p role="alert" className="text-rose-700 dark:text-rose-300">{problem}</p>}
           {proof && (
@@ -121,7 +119,7 @@ export function ExistingTextRegionReflowPanel({ span, pageSpans, pdfBytes, draft
                     fontStyle={/Italic|Oblique/.test(proof.preview.font) ? 'italic' : 'normal'}>{line.text}</text>
                 ))}
               </svg>
-              <Button size="sm" disabled={locked} onClick={() => void apply()}>Apply reflow</Button>
+              {proof.preview.warnings?.map((warning, index) => <p key={index} role="status">{warning}</p>)}
             </div>
           )}
         </div>

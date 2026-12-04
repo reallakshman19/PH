@@ -240,12 +240,6 @@ async function prepareSimpleExistingTextReplacement(
       lib,
     );
 
-  rejectSharedTopology(
-    document,
-    located,
-    lib,
-  );
-
   let fontMetadata: PdfFontMetadata | null = null;
   let baseFont: string;
 
@@ -685,7 +679,6 @@ async function applyExistingTextRowRewrite(document: PDFDocumentT, lib: PdfLibNs
   const patches = [first.patch];
   for (const { show } of plan.fragments.slice(1)) {
     const located = locateContentStream(document, page, show.provenance, lib);
-    rejectSharedTopology(document, located, lib);
     // Replace only painting with an equivalent cursor advance. Graphics,
     // text state, and later independent source shows remain in place.
     const advance = lib.PDFNumber.of(-1000 * show.placement.textSpaceAdvance! / show.placement.horizontalFontSize);
@@ -722,7 +715,6 @@ async function applyBoundedReflow(
   }
   const patches = selected.map(({ show }) => {
     const located = locateContentStream(document, page, show.provenance, lib);
-    rejectSharedTopology(document, located, lib);
     const { textSpaceAdvance, horizontalFontSize } = show.placement;
     if (textSpaceAdvance === null || horizontalFontSize <= 0 || !Number.isFinite(textSpaceAdvance / horizontalFontSize)) {
       throw provenanceDrift('Cannot preserve the original text cursor without a verified advance.');
@@ -976,7 +968,6 @@ export function applyNativeExistingTextMoveToDocument(
   }
   const patches = selection.fragments.map(({ show }) => {
     const located = locateContentStream(document, page, show.provenance, lib);
-    rejectSharedTopology(document, located, lib);
     return {
       located, decoded: show.stream.decodedBytes, start: show.start, end: show.end,
       bytes: moveTextShow(show, lib, dx, dy),
@@ -1228,41 +1219,6 @@ function assertStreamRef(
   if (expected !== actualText) {
     throw provenanceDrift(
       'The target content-stream reference no longer matches the provenance record.',
-    );
-  }
-}
-
-function rejectSharedTopology(
-  document: PDFDocumentT,
-  located:
-    LocatedContentStream,
-  lib: PdfLibNs,
-): void {
-  if (
-    located.containerRef
-    && countPageContentsRefUsage(
-      document,
-      located.containerRef,
-      lib,
-    ) > 1
-  ) {
-    throw new ExistingTextReplacementError(
-      'SHARED_CONTENT_CONTAINER_REF',
-      'The page /Contents array is shared by multiple pages and cannot be mutated in place.',
-    );
-  }
-
-  if (
-    located.targetRef
-    && countContentStreamRefUsage(
-      document,
-      located.targetRef,
-      lib,
-    ) > 1
-  ) {
-    throw new ExistingTextReplacementError(
-      'SHARED_CONTENT_STREAM_REF',
-      'The target content stream is shared by multiple page content entries and cannot be mutated in place.',
     );
   }
 }
@@ -1584,39 +1540,25 @@ function copyPassiveStreamEntries(
   }
 }
 
-function installRewrittenStream(
-  document: PDFDocumentT,
-  located:
-    LocatedContentStream,
-  rewritten:
-    PDFRawStreamT,
-  lib: PdfLibNs,
-): void {
-  if (located.targetRef) {
-    document.context.assign(
-      located.targetRef,
-      rewritten,
-    );
+function installRewrittenStream(document: PDFDocumentT, located: LocatedContentStream,
+  rewritten: PDFRawStreamT, lib: PdfLibNs): void {
+  const key = lib.PDFName.of('Contents');
+  const raw = located.page.node.get(key);
+  const contents = located.page.node.lookup(key);
+  const containerShared = raw instanceof lib.PDFRef && contents instanceof lib.PDFArray &&
+    countPageContentsRefUsage(document, raw, lib) > 1;
+  const entry = contents instanceof lib.PDFArray ? contents.get(located.streamIndex) : raw;
+  const streamShared = entry instanceof lib.PDFRef && countContentStreamRefUsage(document, entry, lib) > 1;
+  if (entry instanceof lib.PDFRef && !containerShared && !streamShared) {
+    document.context.assign(entry, rewritten);
     return;
   }
-
-  if (
-    located.resolvedContents
-      instanceof lib.PDFArray
-  ) {
-    located.resolvedContents.set(
-      located.streamIndex,
-      rewritten,
-    );
-    return;
-  }
-
-  located.page.node.set(
-    lib.PDFName.of(
-      'Contents',
-    ),
-    rewritten,
-  );
+  const next = document.context.register(rewritten);
+  if (contents instanceof lib.PDFArray) {
+    const entries = contents.asArray();
+    entries[located.streamIndex] = next;
+    located.page.node.set(key, document.context.obj(entries));
+  } else located.page.node.set(key, next);
 }
 
 function byteRangesEqual(
