@@ -14,7 +14,7 @@ import {
   resolveBestMatchingStandard14Font,
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
-import { embedExistingTextLayoutFont } from './PdfLibExistingTextLayoutFont';
+import { embedExistingTextLayoutFont, formatSourceTextFill } from './PdfLibExistingTextLayoutFont';
 import { applyNativeExistingTextLinesToDocument, replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 import { resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
@@ -99,7 +99,8 @@ export async function applyExistingTextParagraphReplacementToDocument(
 
   const finalFontSizePt = style?.fontSizePt ?? input.paragraph.fontSizePt;
   const finalLeadingPt = input.intent.reflowOptions?.leadingPt ?? input.paragraph.leadingPt;
-  const finalColor = colorFromHex(style?.colorHex ?? '#000000', lib);
+  const sourceFill = sourceRow && 'fragments' in sourceRow ? sourceRow.fragments[0].show.placement.fillPaint : null;
+  const overrideColor = style?.colorHex ? colorFromHex(style.colorHex, lib) : null;
 
   // Measure text with exact embedded font metrics
   const measureFn = (text: string, size: number) => {
@@ -166,12 +167,14 @@ export async function applyExistingTextParagraphReplacementToDocument(
       `${embeddedFont.encodeText(line.text)} Tj`,
     ].join('\n');
   });
+  const paint = overrideColor ? `${n(overrideColor.red)} ${n(overrideColor.green)} ${n(overrideColor.blue)} rg`
+    : formatSourceTextFill(sourceFill, lib);
   // Keep the first baseline and column. Remove original searchable text,
   // leaving table lines, images, backgrounds and unrelated content untouched.
   replaceExistingTextRowsWithLayout(document, lib, {
     spans: paragraph.lines.map(line => line.span), pageIndex: paragraph.pageIndex,
     currentRevisionId: input.currentRevisionId, fontRef: embeddedFont.ref, signal: input.signal,
-    draw: alias => ['q', `${n(finalColor.red)} ${n(finalColor.green)} ${n(finalColor.blue)} rg`,
+    draw: alias => ['q', paint,
       'BT', '0 Ts 0 Tr', `${alias} ${n(finalFontSizePt)} Tf`, ...drawLines, 'ET', 'Q'].join('\n'),
   });
 

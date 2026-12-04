@@ -11,7 +11,7 @@ import {
   resolveBestMatchingStandard14Font,
 } from './PdfLibExistingTextFont';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
-import { embedExistingTextLayoutFont } from './PdfLibExistingTextLayoutFont';
+import { embedExistingTextLayoutFont, formatSourceTextFill } from './PdfLibExistingTextLayoutFont';
 import { replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 import { resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
@@ -99,11 +99,13 @@ export async function applyExistingTextTableCellReplacementToDocument(
     },
   );
 
-  const color = colorFromHex(style?.colorHex ?? '#000000', lib);
   const n = (v: number) => lib.PDFNumber.of(v).toString();
+  const color = style?.colorHex ? colorFromHex(style.colorHex, lib) : null;
+  const paint = color ? `${n(color.red)} ${n(color.green)} ${n(color.blue)} rg`
+    : formatSourceTextFill(source.fragments[0].show.placement.fillPaint, lib);
   replaceExistingTextRowsWithLayout(document, lib, { spans: [input.span], pageIndex: input.span.pageIndex,
     currentRevisionId: input.span.revisionId, signal: input.signal, fontRef: embeddedFont.ref,
-    draw: alias => ['q', `${n(color.red)} ${n(color.green)} ${n(color.blue)} rg`, 'BT', '0 Tc 0 Tw 0 Ts 0 Tr',
+    draw: alias => ['q', paint, 'BT', '0 Tc 0 Tw 0 Ts 0 Tr',
       `${n(fit.horizontalScalingPercent)} Tz`, `${alias} ${n(fit.effectiveFontSizePt)} Tf`,
       `1 0 0 1 ${n(fit.baselineXPts)} ${n(input.span.originPt.y)} Tm`, `${embeddedFont.encodeText(input.replacementText)} Tj`, 'ET', 'Q'].join('\n') });
 

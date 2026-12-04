@@ -29,3 +29,8 @@ export async function embedExistingTextLayoutFont(document: Doc, lib: Lib, baseF
   }
   throw new Error('No available PDF font covers the complete replacement text. Retain it as an editable Writer correction.');
 }
+
+export function formatSourceTextFill(paint: import('@/core/existing-text/pageSpaceTextWalker').ExistingTextFillPaint | null | undefined, lib: Lib): string {
+  if (!paint) return '0 g';
+  return `${paint.components.map(value => lib.PDFNumber.of(value).toString()).join(' ')} ${paint.operator}`;
+}

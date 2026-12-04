@@ -15,7 +15,10 @@ import { calculateFrameResizeReflow } from '@/core/existing-text/frameGeometry';
 import { standardFontForBaseFont } from './PdfLibExistingTextFont';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { applyNativeExistingTextMoveToDocument, replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
-import { embedExistingTextLayoutFont } from './PdfLibExistingTextLayoutFont';
+import { embedExistingTextLayoutFont, formatSourceTextFill } from './PdfLibExistingTextLayoutFont';
+
+import { resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
+import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 
 type PdfLibNs = Awaited<ReturnType<typeof pdfLib>>;
 type PDFDocumentT = import('pdf-lib').PDFDocument;
@@ -202,15 +205,22 @@ export async function applyResizeTextFrameToDocument(
     const font = await embedExistingTextLayoutFont(document, lib, resolveStandardFontName(frame.fontName, frame.styleOverride?.bold, frame.styleOverride?.italic), frame.text, frame.styleOverride?.fontFamily);
     const reflow = calculateFrameResizeReflow({ ...frame, fontSizePt }, input.intent.newWidthPt, { measureWidth: (text, size) => font.widthOfTextAtSize(text, size) });
     const baseline = sources[0].originPt;
-    const color = parseHexColor(frame.styleOverride?.colorHex ?? '#000000', lib);
+    const source = resolveIndependentTextRow(
+      readExistingTextPageContentStreamsFromDocument(document, input.pageIndex, lib, input.signal),
+      sources[0],
+    );
+    if ('reason' in source) throw new Error(source.reason);
     const n = (v: number) => lib.PDFNumber.of(v).toString();
+    const color = frame.styleOverride?.colorHex ? parseHexColor(frame.styleOverride.colorHex, lib) : null;
+    const paint = color ? `${n(color.red)} ${n(color.green)} ${n(color.blue)} rg`
+      : formatSourceTextFill(source.fragments[0].show.placement.fillPaint, lib);
     const lines = reflow.lines.map((line, i) => {
       const width = font.widthOfTextAtSize(line, fontSizePt);
       const offset = frame.align === 'center' ? Math.max(0, (reflow.newWidthPt-width)/2) : frame.align === 'right' ? Math.max(0,reflow.newWidthPt-width) : 0;
       return `1 0 0 1 ${n(baseline.x+offset)} ${n(baseline.y-i*leadingPt)} Tm\n${font.encodeText(line)} Tj`;
     });
     replaceExistingTextRowsWithLayout(document, lib, { spans: sources, currentRevisionId: input.currentRevisionId, pageIndex: input.pageIndex,
-      fontRef: font.ref, signal: input.signal, draw: alias => ['q', `${n(color.red)} ${n(color.green)} ${n(color.blue)} rg`, 'BT', '0 Tc 0 Tw 100 Tz 0 Ts 0 Tr', `${alias} ${n(fontSizePt)} Tf`, ...lines, 'ET', 'Q'].join('\n') });
+      fontRef: font.ref, signal: input.signal, draw: alias => ['q', paint, 'BT', '0 Tc 0 Tw 100 Tz 0 Ts 0 Tr', `${alias} ${n(fontSizePt)} Tf`, ...lines, 'ET', 'Q'].join('\n') });
     return { mutatedBytes: new Uint8Array(), newBounds: { x: orig.x, y: baseline.y - (reflow.lines.length-1)*leadingPt, width: reflow.newWidthPt, height: reflow.newHeightPt }, lines: reflow.lines };
   }
 

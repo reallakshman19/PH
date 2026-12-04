@@ -40,12 +40,18 @@ export interface ExistingTextPageSpaceCandidate {
   placement?: ExistingTextShowPlacement;
 }
 
+export interface ExistingTextFillPaint {
+  operator: 'g' | 'rg' | 'k';
+  components: readonly number[];
+}
+
 export interface ExistingTextShowPlacement {
   operationIndex: number;
   textMatrix: PdfContentTransform;
   textLineMatrix: PdfContentTransform;
   ctm: PdfContentTransform;
   renderingMode: number | null;
+  fillPaint: ExistingTextFillPaint | null;
   charSpacing: number;
   wordSpacing: number;
   advanceScale: number;
@@ -67,6 +73,7 @@ interface GraphicsTextState {
   leading: number;
   rise: number;
   renderingMode: number | null;
+  fillPaint: ExistingTextFillPaint | null;
   fontBindingKnown: boolean;
 }
 
@@ -101,6 +108,7 @@ export function walkExistingTextPageSpaceShows(
     leading: 0,
     rise: 0,
     renderingMode: 0,
+    fillPaint: { operator: 'g', components: [0] },
     fontBindingKnown: false,
   };
   let inText = false;
@@ -138,6 +146,19 @@ export function walkExistingTextPageSpaceShows(
         }
         break;
       }
+      case 'g':
+      case 'rg':
+      case 'k': {
+        const expected = op.operator === 'g' ? 1 : op.operator === 'rg' ? 3 : 4;
+        state.fillPaint = nums?.length === expected && nums.every(n => Number.isFinite(n) && n >= 0 && n <= 1)
+          ? { operator: op.operator, components: nums } : null;
+        break;
+      }
+      case 'cs':
+      case 'sc':
+      case 'scn':
+        state.fillPaint = null;
+        break;
       case 'BT':
         inText = true;
         tm = [...IDENTITY];
@@ -344,6 +365,7 @@ export function walkExistingTextPageSpaceShows(
           textLineMatrix: [...tlm],
           ctm: [...state.ctm],
           renderingMode: state.renderingMode,
+          fillPaint: state.fillPaint,
           charSpacing: state.charSpacing,
           wordSpacing: state.wordSpacing,
           advanceScale: horizontalScale,

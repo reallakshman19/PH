@@ -178,6 +178,26 @@ describe('OnBoard IR Phase F Adversarial Falsifiers: Multi-Line Paragraph Reflow
     expect(decoded).not.toContain('1 1 1 rg');
   });
 
+  it('keeps the original colored fill when reflowing a paragraph without a style override', async () => {
+    const revision = 'colored-source';
+    const { doc, spans: [span] } = await sourceParagraphFixture(['Original colored text.'], revision, [0.2, 0.37, 0.72]);
+    const paragraph = findParagraphForSpan(span, [span]);
+    const lib = await pdfLib();
+    await applyExistingTextParagraphReplacementToDocument(doc, lib, {
+      currentRevisionId: revision,
+      paragraph,
+      intent: { schemaVersion: 1, paragraphId: paragraph.paragraphId, pageIndex: 0,
+        originalText: paragraph.fullText, replacementText: 'Colored replacement' },
+    });
+    const bytes = await doc.save();
+    const streams = await readExistingTextPageContentStreams(bytes, 0);
+    const appended = new TextDecoder().decode(streams.streams.at(-1)!.decodedBytes);
+    expect(appended).toContain('0.2 0.37 0.72 rg');
+    const after = await extractSourceSpans(bytes, 'new-color');
+    expect(after.filter(item => item.text !== 'Unrelated footer').map(item => item.text).join(' ')).toBe('Colored replacement');
+    expect(after.find(item => item.text === 'Unrelated footer')?.originPt).toEqual({ x: 72, y: 90 });
+  });
+
   it('does not remove fabricated source text from a blank page', async () => {
     const doc = await PDFDocument.create();
     doc.addPage([612, 792]);
