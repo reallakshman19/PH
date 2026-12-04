@@ -109,17 +109,27 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     write(move,move.before,x,y,false,move.before?.transform);
   }
   function transform(command:PathTransformCommand){
-    if(!activeSelection)return;
-    const source=paths.get(activeSelection.id);
-    if(!source)return;
+    if(!selections.length)return;
     try{
-      const shape=current?.transform?transformNativePath(source,current.transform):source;
-      const box=pathGeometryBounds(shape);
-      if(!box)return;
-      const matrix=composePathTransform(current?.transform,
-        {x:box.x+box.width/2,y:box.y+box.height/2},command);
-      transformNativePath(source,matrix);
-      write(activeSelection,current,current?.x??0,current?.y??0,current?.hidden??false,matrix);
+      const entries=selections.map(s=>{
+        const source=paths.get(s.id)!;
+        const before=latestById.get(s.id);
+        const shape=before?.transform?transformNativePath(source,before.transform):source;
+        const box=pathGeometryBounds(shape);
+        if(!box)throw Error('The selected geometry has no finite bounds.');
+        const x=before?.x??0,y=before?.y??0;
+        return {s,source,before,box,x,y};
+      });
+      const minX=Math.min(...entries.map(e=>e.box.x+e.x)),minY=Math.min(...entries.map(e=>e.box.y+e.y));
+      const maxX=Math.max(...entries.map(e=>e.box.x+e.x+e.box.width)),maxY=Math.max(...entries.map(e=>e.box.y+e.y+e.box.height));
+      const pivot={x:minX+(maxX-minX)/2,y:minY+(maxY-minY)/2};
+      executeCadTransaction(owner,entries.map(({s,source,before,x,y})=>{
+        // Matrices precede the translation, so use the common world pivot in each local frame.
+        const matrix=composePathTransform(before?.transform,{x:pivot.x-x,y:pivot.y-y},command);
+        transformNativePath(source,matrix);
+        return makeEdit(s,before,x,y,before?.hidden??false,matrix);
+      }));
+      setError('');
     }catch(e){report(e);}
   }
   async function createNative(data:NativePathData,x=0,y=0){
@@ -183,7 +193,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     pickEdited:(id:string)=>selectPath(latestById.has(id)?paths.get(id)??null:null),
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
     nudge, toggleHidden,
-    reset:()=>{if(activeSelection)write(activeSelection,current,0,0,false);}, transform,
+    reset:()=>runBatch((s,b)=>makeEdit(s,b,0,0,false)), transform,
     canUndo:activeHistory&&undo.length>0, canRedo:activeHistory&&redo.length>0,
     undo:()=>step('undo'), redo:()=>step('redo'),
   };
