@@ -68,7 +68,9 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
         <span data-testid="source-cad-selected">Selected: {selected}</span>
         {current?.hidden&&<span role="status">Hidden</span>}
         <button type="button" className={button} onClick={()=>{onEditAction();editor.toggleHidden();}}>{current?.hidden?'Restore visibility':'Hide path'}</button>
-        <button type="button" className={button} disabled={!current} onClick={()=>{onEditAction();editor.reset();}}>Reset to source</button>
+        <button type="button" className={button} disabled={!current} onClick={()=>{onEditAction();editor.reset();}}>{current?.native?'Reset transform':'Reset to source'}</button>
+        <button type="button" className={button} disabled={current?.hidden} onClick={()=>{onEditAction();void editor.copy();}} title="Copy full path geometry, without source clip, offset 10 points">Copy geometry</button>
+        <button type="button" className={button} onClick={()=>{onEditAction();editor.remove();}}>Delete path</button>
       </div>
       <OffsetForm key={JSON.stringify([selected,current?.x,current?.y])} editor={editor} onEditAction={onEditAction} />
       <TransformForm key={selected} editor={editor} onEditAction={onEditAction} />
