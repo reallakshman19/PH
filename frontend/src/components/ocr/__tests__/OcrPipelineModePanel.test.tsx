@@ -25,7 +25,7 @@ describe('OcrPipelineModePanel', () => {
 
     expect(screen.getByTestId('ocr-pipeline-mode-panel')).toBeTruthy();
     expect(screen.getByText('Run location')).toBeTruthy();
-    expect(screen.getByTestId('ocr-pipeline-effective-mode').textContent).toContain('Main thread');
+    expect(screen.getByTestId('ocr-pipeline-effective-mode')).toHaveTextContent('Effective mode · Main thread');
   });
 
   it('emits selected pipeline mode', () => {

@@ -90,7 +90,7 @@ export const OcrPipelineModePanel: React.FC<OcrPipelineModePanelProps> = ({
         className={resolved.effectiveMode === mode ? 'sr-only' : 'mt-2 text-[11px] text-slate-600 dark:text-slate-300'}
         data-testid="ocr-pipeline-effective-mode"
       >
-        Running on {resolved.option.label}
+        Effective mode · {resolved.option.label}
       </p>
     </div>
   );
