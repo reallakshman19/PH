@@ -5,7 +5,7 @@ import {importHtmlTable,exportHtmlTable} from './html-format.js';
 import {importReconstruction} from './reconstruction.js';
 import {runsFor,type RunStyle,type TextRun} from './content.js';
 import {documentLayout,paginateTable,type DocumentLayout,type FontMetrics} from './document-layout.js';
-import { type Cell, createTable, fromMatrix, occupancy, expandSelection, deserialize, serialize, type Table, type Rect, type Command } from './core.js';
+import { type Cell, createTable, occupancy, expandSelection, deserialize, serialize, type Table, type Rect, type Command } from './core.js';
 import { TableSession } from './history.js';
 import { fromDelimited, parseDelimited, toDelimited } from './formats.js';
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

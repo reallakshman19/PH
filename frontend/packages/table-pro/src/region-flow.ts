@@ -3,7 +3,6 @@ export interface TableRegion {pageId:string;pageIndex:number;rect:PointRect;basi
 export interface RegionFragment {region:TableRegion;startPt:number;endPt:number;headerPt:number;scale:number;draw:TableDraw[];heightPt:number}
 export interface RegionFlow {fragments:RegionFragment[];remainingFromPt:number|null;warnings:string[]}
 const EPS=1e-6;
-const sum=(xs:number[])=>xs.reduce((a,b)=>a+b,0);
 /** Keep source geometry stable across unequal regions; width-fit is a uniform
  * per-fragment scale, not an independent reflow that might duplicate text. */
 export function flowTableIntoRegions(layout:PointTableLayout,regions:readonly TableRegion[],options:{repeatHeaders?:boolean}={}):RegionFlow{

@@ -26,7 +26,8 @@ export class TableSession {
         undo: Patch;
         redo: Patch;
     }[] = [];
-    constructor(t: Table, private limit = 100) { this.current = structuredClone(t); }
+    private limit: number;
+    constructor(t: Table, limit = 100) { this.limit = limit; this.current = structuredClone(t); }
     get document() { return this.current; }
     get canUndo() { return this.past.length > 0; }
     get canRedo() { return this.future.length > 0; }
