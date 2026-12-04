@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CAD_NUDGE_STEPS, type CadMoveAxis, type CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { MAX_OFFSET_PT } from '@/core/cad-geometry/cadProjectCodec';
+import { canSplitPath, isSimpleLine } from '@/core/engineering-canvas/pathOperations';
 import { nativeControlPoints, type NativePathData } from '@/core/engineering-canvas/nativePaths';
 import type { useCadPathEditor } from './useCadPathEditor';
 
@@ -72,6 +73,36 @@ function ControlPointForm({editor,data,onEditAction}:{editor:Editor;data:NativeP
   </form>;
 }
 
+function PathOperationsForm({editor,data,onEditAction}:{editor:Editor;data:NativePathData;onEditAction:()=>void}){
+  const [end,setEnd]=useState<'start'|'end'>('end');
+  const [distance,setDistance]=useState('10');
+  const [fraction,setFraction]=useState('0.5');
+  const line=isSimpleLine(data),splittable=canSplitPath(data);
+  if(!line&&!splittable)return null;
+  const resize=(sign:number)=>{
+    onEditAction();
+    const value=Number(distance);
+    if(!distance.trim()||!(value>0&&Number.isFinite(value))){editor.report(new Error('Enter a positive distance.'));return;}
+    editor.resizeEnd(end,sign*value);
+  };
+  return <div role="group" aria-label="Native path operations" className="flex flex-wrap items-center gap-1.5">
+    {line&&<>
+      <label>Endpoint <select className="rounded border" value={end} onChange={e=>setEnd(e.currentTarget.value==='start'?'start':'end')}>
+        <option value="start">Start</option><option value="end">End</option>
+      </select></label>
+      <label>Distance (pt) <input className={field} type="number" min="0" step="any" value={distance} onChange={e=>setDistance(e.currentTarget.value)}/></label>
+      <button type="button" className={button} onClick={()=>resize(-1)}>Trim</button>
+      <button type="button" className={button} onClick={()=>resize(1)}>Extend</button>
+    </>}
+    {splittable&&<>
+      <label>Split fraction <input aria-label="Split parameter" className={field} type="number" min="0" max="1" step="any" value={fraction}
+        onChange={e=>setFraction(e.currentTarget.value)}/></label>
+      <button type="button" className={button} onClick={()=>{onEditAction();void editor.split(Number(fraction));}}>Split</button>
+      <span>0–1 along path parameter</span>
+    </>}
+  </div>;
+}
+
 export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,axis,onAxisChange,nudgeStep,onNudgeStepChange,snapMove,onSnapMoveChange}:{
   editor:Editor;onEditAction:()=>void;moveArmed:boolean;onToggleMove:()=>void;
   axis:CadMoveAxis;onAxisChange:(axis:CadMoveAxis)=>void;
@@ -105,6 +136,7 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
       {!multiple&&<OffsetForm key={JSON.stringify([selected,current?.x,current?.y])} editor={editor} onEditAction={onEditAction} />}
       <TransformForm key={selected} editor={editor} onEditAction={onEditAction} />
       {!multiple&&current?.native&&<ControlPointForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
+      {!multiple&&current?.native&&<PathOperationsForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
       <div className="flex flex-wrap items-center gap-2">
         <label>Move axis <select aria-label="CAD move axis" className="rounded border" value={axis} onChange={event=>{
           const value=event.currentTarget.value;
