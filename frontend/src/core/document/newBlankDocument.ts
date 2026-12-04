@@ -11,6 +11,7 @@ import { useAcroFormStore } from '@/core/pdf-forms/store';
 import { inspectPdfSignatureRisk } from '@/core/pdf-signatures/signatureRisk';
 import { beginDocumentOpenIntent, isDocumentOpenIntentCurrent } from '@/core/session/documentOpenIntent';
 import { activeCadSheet,useStandaloneCad,makeStandaloneCad,type StandaloneCadFile } from '@/core/engineering-canvas/standaloneDocument';
+import { captureStandaloneCadFile } from '@/core/engineering-canvas/standalonePersistence';
 import { restoreStandaloneCadEdits,useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
 import { getDocumentSessionGeneration,useSessionStore } from '@/core/session/store';
 import { useToastStore } from '@/core/toast/store';
@@ -47,7 +48,7 @@ function assertReplacementCurrent(replacement: BlankReplacement) {
 }
 
 export function getBlankReplacementConfirmation(replacement: BlankReplacement) {
-  if(replacement.cadSheet)return {saveUnavailable:'Use Save CAD drawing before replacing this drawing, or discard it explicitly.'};
+  if(replacement.cadSheet)return window.isSecureContext&&window.showSaveFilePicker?{}:{saveUnavailable:'Download the CAD drawing before replacing it, or discard it explicitly.'};
   const { document, writer } = replacement.owner;
   const standalone = writer.documentMeta?.mode === 'blankDocument';
   const hasPipingEdits = Object.keys(replacement.pipingEdits).length > 0;
@@ -71,6 +72,14 @@ export async function saveBeforeBlankReplacement(replacement: BlankReplacement):
   assertReplacementCurrent(replacement);
   const confirmation = getBlankReplacementConfirmation(replacement);
   if (confirmation?.saveUnavailable) throw new Error(confirmation.saveUnavailable);
+  if(replacement.cadSheet){
+    const {bytes,name}=captureStandaloneCadFile();
+    const handle=await window.showSaveFilePicker!({suggestedName:name,types:[{description:'Native CAD drawing',accept:{'application/json':['.json']}}]});
+    assertReplacementCurrent(replacement);
+    await FileAdapter.writeHandle(handle,bytes);
+    assertReplacementCurrent(replacement);
+    return;
+  }
   const { document, writer } = replacement.owner;
   if (writer.documentMeta?.mode === 'blankDocument') {
     const name = `${safeDownloadBaseName(writer.documentMeta.title)}.pdfhub.zip`;
