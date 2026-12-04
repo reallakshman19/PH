@@ -1,6 +1,6 @@
 import { ENGINEERING_PROJECT_BYTE_LIMIT, parseEngineeringProject, type EngineeringData, type EngineeringProjectV1 } from '@/core/engineering-workspace/projectCodec';
 import { parseSchematicProject, type SchematicPage, type SchematicProjectV1 } from '@/core/schematic/schematicProjectCodec';
-import { parseCadProject, type CadPathEdit, type CadProjectV1 } from '@/core/cad-geometry/cadProjectCodec';
+import { parseCadProject, type CadPathEdit, type CadProject } from '@/core/cad-geometry/cadProjectCodec';
 import { assertCanvasJoinReferences, parseNtsJoinProject, type NtsJoinProjectV1 } from '@/core/pipe-join/ntsJoinProject';
 import type { NtsJoin } from '@/core/pipe-join/ntsJoin';
 import JSZip from 'jszip';
@@ -28,7 +28,7 @@ export interface PdfHubWriterProjectManifestV1 {
   documentFingerprint: string;
   documentMode?: WriterDocumentMode;
   /** Sparse source-bound CAD state for standalone projects; never a PDF annotation. */
-  cadProject?: CadProjectV1;
+  cadProject?: CadProject;
   schematicProject?: SchematicProjectV1;
   ntsJoinProject?: NtsJoinProjectV1;
   source?: {
@@ -143,13 +143,13 @@ export async function exportPdfHubWriterProject(
     throw new Error('PDF overlay projects require originalPdfBytes.');
   }
 
-  let cadProject: CadProjectV1 | undefined;
+  let cadProject: CadProject | undefined;
   if (input.cadPathEdits?.length) {
     if (documentMode !== 'pdfOverlay' || !originalPdfSha256 || input.originalPdfPlacement === 'host-pdf-prefix') {
       throw new Error('CAD edits require a standalone PDF-backed project.');
     }
     cadProject = parseCadProject(
-      { version: 1, sourcePdfSha256: originalPdfSha256, edits: input.cadPathEdits },
+      { version: input.cadPathEdits.some(edit => edit.transform) ? 2 : 1, sourcePdfSha256: originalPdfSha256, edits: input.cadPathEdits },
       originalPdfSha256,
     );
   }
