@@ -3,7 +3,7 @@ import { useEditorStore } from '../editor/store';
 import { useCalloutStore } from '../callout/store';
 import { useWriterV2Store } from '../writer-v2/writerV2Store';
 import { getDocumentSessionGeneration, useSessionStore } from '../session/store';
-import { captureAppearance, type AppearanceSnapshot } from './appearance';
+import { captureAppearance } from './appearance';
 import type { AppearanceField } from './appearanceCapabilities';
 import { planAppearanceTransfer } from './appearanceQueries';
 

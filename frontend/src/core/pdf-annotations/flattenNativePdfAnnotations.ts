@@ -1,5 +1,6 @@
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { buildNativePolylineAppearance } from './nativePolylineAppearance';
+import { buildNativeHighlightAppearance } from './nativeHighlightAppearance';
 import { buildNativeSquareAppearance } from './nativeSquareAppearance';
 
 type PdfLib = Awaited<ReturnType<typeof pdfLib>>;
@@ -32,13 +33,14 @@ function normalAppearance(
   const ap = annotation.lookupMaybe(lib.PDFName.of('AP'), lib.PDFDict);
   const normalRaw = ap?.get(lib.PDFName.of('N'));
   if (!normalRaw) {
-    if ((subtype !== 'PolyLine' && subtype !== 'Square') || annotation.get(lib.PDFName.of('IRT'))) return null;
+    if (!subtype || !['PolyLine','Line','Square','Circle','Highlight'].includes(subtype) || annotation.get(lib.PDFName.of('IRT'))) return null;
     try {
       const rect = numbers(annotation, 'Rect', lib, 4);
       if (!rect) throw new Error('invalid /Rect');
-      const generated = subtype === 'Square'
-        ? buildNativeSquareAppearance(doc, annotation, rect, lib)
-        : buildNativePolylineAppearance(doc, annotation, rect, lib);
+      const generated = subtype === 'Square' || subtype === 'Circle'
+        ? buildNativeSquareAppearance(doc, annotation, rect, lib, subtype)
+        : subtype === 'Highlight' ? buildNativeHighlightAppearance(doc, annotation, rect, lib)
+        : buildNativePolylineAppearance(doc, annotation, rect, lib, subtype === 'Line' ? 'Line' : 'PolyLine');
       if (!generated) return NO_VISIBLE_MARK;
       const { bounds, stream } = generated;
       // The synthesized form already uses PDF page coordinates. Keep the

@@ -52,10 +52,19 @@ export function buildNativePolylineAppearance(
   annotation: PDFDict,
   rect: readonly number[],
   lib: PdfLib,
+  shape: 'PolyLine' | 'Line' = 'PolyLine',
 ) {
-  const vertices = annotation.lookupMaybe(lib.PDFName.of('Vertices'), lib.PDFArray);
-  if (!vertices || vertices.size() < 4 || vertices.size() % 2 !== 0) throw new Error('invalid /Vertices');
-  const coordinates = readNumbers(vertices, 'Vertices', lib);
+  if (shape === 'Line' && ['LL','LLE','LLO','Cap','CP','CO','Measure','IT','OC'].some(key => annotation.has(lib.PDFName.of(key)))) {
+    // A simple line generator must not erase measurement captions, leader
+    // offsets or optional-content semantics.
+    const intent = annotation.lookupMaybe(lib.PDFName.of('IT'),lib.PDFName)?.decodeText();
+    if (['LL','LLE','LLO','Cap','CP','CO','Measure','OC'].some(key=>annotation.has(lib.PDFName.of(key)))
+      || (intent && intent !== 'LineArrow')) throw Error('unsupported native line leader, caption or measurement');
+  }
+  const geometryKey = shape === 'Line' ? 'L' : 'Vertices';
+  const vertices = annotation.lookupMaybe(lib.PDFName.of(geometryKey), lib.PDFArray);
+  if (!vertices || vertices.size() < 4 || vertices.size() % 2 !== 0 || (shape==='Line' && vertices.size()!==4)) throw new Error('invalid /'+geometryKey);
+  const coordinates = readNumbers(vertices, geometryKey, lib);
   const points: Point[] = [];
   for (let index = 0; index < coordinates.length; index += 2) {
     const x = coordinates[index];

@@ -43,6 +43,25 @@ async function nativeFixture() {
 }
 
 describe('native /AP vector flattened export', () => {
+  it('reconstructs native Line, Circle and Highlight with absent appearance streams', async () => {
+    const doc=await PDFDocument.create(),page=doc.addPage([300,400]);
+    const refs=[
+      {Type:'Annot',Subtype:'Line',Rect:[10,20,110,50],L:[10,20,110,50],C:[0,0,1],BS:{W:2,S:'D',D:[3,2]},LE:['None','OpenArrow']},
+      {Type:'Annot',Subtype:'Circle',Rect:[40,80,130,140],C:[1,0,0],IC:[0,1,0],BS:{W:2,S:'S'}},
+      {Type:'Annot',Subtype:'Highlight',Rect:[30,160,150,180],QuadPoints:[30,180,150,180,30,160,150,160],C:[1,1,0],CA:0.5},
+    ].map(row=>doc.context.register(doc.context.obj(row)));
+    page.node.set(PDFName.of('Annots'),doc.context.obj(refs));
+    const bytes=await doc.save(),out=await PDFDocument.load(await flattenNativePdfAnnotations(bytes));
+    expect(out.getPage(0).node.Annots()).toBeUndefined();
+    const forms=out.getPage(0).node.Resources()!.lookup(PDFName.of('XObject'),PDFDict);
+    const paints=forms.keys().map(key=>new TextDecoder().decode(decodePDFRawStream(forms.lookup(key,PDFStream) as PDFRawStream).decode()));
+    expect(paints).toHaveLength(3);
+    expect(paints.some(p=>p.includes('0 0 1 RG')&&p.includes('[3 2] 0 d'))).toBe(true);
+    expect(paints.some(p=>p.includes('0 1 0 rg')&&p.split(' c').length===5)).toBe(true);
+    expect(paints.some(p=>p.includes('/HighlightBlend gs')&&p.includes('1 1 0 rg'))).toBe(true);
+    expect((await PDFDocument.load(bytes)).getPage(0).node.Annots()?.size()).toBe(3);
+  });
+
   it.each(['line', 'perimeter-takeoff'] as const)('flattens an app-created multi-vertex %s', async (type) => {
     const source = await PDFDocument.create();
     source.addPage([300, 400]);

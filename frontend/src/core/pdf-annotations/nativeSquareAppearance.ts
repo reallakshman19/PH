@@ -8,7 +8,7 @@ type PDFDocument = import('pdf-lib').PDFDocument;
  * A zero-width unfilled review rectangle (e.g. a popup hotspot) has no ink.
  */
 export function buildNativeSquareAppearance(
-  doc: PDFDocument, annotation: PDFDict, rect: readonly number[], lib: PdfLib,
+  doc: PDFDocument, annotation: PDFDict, rect: readonly number[], lib: PdfLib, shape: 'Square' | 'Circle' = 'Square',
 ) {
   const { width, dash } = readStroke(annotation, lib);
   const stroke = width > 0 ? colorCommand(annotation, 'C', lib) : null;
@@ -51,7 +51,20 @@ export function buildNativeSquareAppearance(
   const f = lib.numberToString;
   if (stroke) commands.push(stroke, f(width) + ' w', '0 J', '0 j', '10 M', '[' + dash.map(f).join(' ') + '] 0 d');
   if (fill) commands.push(fill);
-  commands.push([x, y, w, h].map(f).join(' ') + ' re', stroke ? (fill ? 'B' : 'S') : 'f', 'Q');
+  if (shape === 'Square') commands.push([x, y, w, h].map(f).join(' ') + ' re');
+  else {
+    // Same native /RD and stroke insets as Square; use the standard cubic
+    // approximation of an ellipse in page user space.
+    const rx=w/2,ry=h/2,cx=x+rx,cy=y+ry,k=0.5522847498307936;
+    commands.push(
+      [cx+rx,cy].map(f).join(' ')+' m',
+      [cx+rx,cy+k*ry,cx+k*rx,cy+ry,cx,cy+ry].map(f).join(' ')+' c',
+      [cx-k*rx,cy+ry,cx-rx,cy+k*ry,cx-rx,cy].map(f).join(' ')+' c',
+      [cx-rx,cy-k*ry,cx-k*rx,cy-ry,cx,cy-ry].map(f).join(' ')+' c',
+      [cx+k*rx,cy-ry,cx+rx,cy-k*ry,cx+rx,cy].map(f).join(' ')+' c','h',
+    );
+  }
+  commands.push(stroke ? (fill ? 'B' : 'S') : 'f', 'Q');
   return {
     bounds,
     stream: doc.context.flateStream(commands.join('\n') + '\n', {
