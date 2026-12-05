@@ -5,7 +5,7 @@ import type { PdfAnnotation } from '@/core/annotations/types';
 import type { NativeDeletionAuthorization } from '@/core/annotations/nativeIntegrity';
 import type { PlacedElement } from '@/core/callout/types';
 import { writeNativePdfAnnotations, type DeferredNativeAnnotationEdit } from '@/core/pdf-annotations/nativeAnnotationWriter';
-import { flattenNativePdfAnnotationsWithPageCount } from '@/core/pdf-annotations/flattenNativePdfAnnotations';
+import { flattenNativePdfAnnotationsWithPageCount, type RetainedNativeAnnotation } from '@/core/pdf-annotations/flattenNativePdfAnnotations';
 import { writeCustomBookmarksToPdfOutlines } from '@/core/pdf/pdfOutlines';
 import { applyAcroFormUpdatesToPdf } from '@/core/pdf-forms/acroFormEngine';
 import type { AcroFormFieldValue } from '@/core/pdf-forms/types';
@@ -20,6 +20,8 @@ export interface ComposeCommittedPdfInput {
   nativeDeletionAuthorization?: NativeDeletionAuthorization;
   /** Retain unsupported appearance edits in the live session and report them on the exported copy. */
   preserveUnsupportedNativeEdits?: boolean;
+  /** User-facing best-effort flat copy: leave unsupported native families editable and report them. */
+  preserveUnsupportedFlattening?: boolean;
   /** Optional custom user bookmarks to append to native PDF `/Outlines`. */
   customBookmarks?: readonly AppBookmark[];
   /** Optional dirty interactive AcroForm values to write before saving/exporting. */
@@ -38,6 +40,7 @@ export interface ComposeCommittedPdfResult {
   hadWriterElements: boolean;
   writerExportWarnings: CalloutExportWarning[];
   deferredNativeEdits?: DeferredNativeAnnotationEdit[];
+  retainedNativeAnnotations?: RetainedNativeAnnotation[];
 }
 
 /**
@@ -83,7 +86,7 @@ export async function composeCommittedPdf(
   // substitutes over the native originals and did not remove /Annots. Baking
   // the real appearance Form XObjects preserves CAD vectors and removes
   // editable annotation identities only in this explicit export path.
-  const flattened = await flattenNativePdfAnnotationsWithPageCount(nextBytes);
+  const flattened = await flattenNativePdfAnnotationsWithPageCount(nextBytes, undefined, { preserveUnsupportedAnnotations: input.preserveUnsupportedFlattening });
   nextBytes = flattened.bytes;
   let serializedPageCount: number | undefined = flattened.pageCount;
 
@@ -129,6 +132,7 @@ export async function composeCommittedPdf(
     hadWriterElements: writerElements.length > 0,
     writerExportWarnings,
     ...(deferredNativeEdits?.length ? { deferredNativeEdits } : {}),
+    ...(flattened.retainedAnnotations?.length ? { retainedNativeAnnotations: flattened.retainedAnnotations } : {}),
   };
 }
 

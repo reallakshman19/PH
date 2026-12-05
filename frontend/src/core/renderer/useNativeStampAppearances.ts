@@ -96,7 +96,7 @@ export function useNativeAppearancePreviews(doc: PDFDocumentProxy, annotations: 
   const editKey = JSON.stringify(annotations.filter(item=>item.data.nativeAppearanceDirty
     && item.data.nativeAppearanceImported && item.data.nativeAppearanceRef && !item.data.nativeCopySource
     && !item.data.nativeBoxShapeGenerated
-    && ['shape-rect','shape-ellipse','shape-cloud','line','arrow'].includes(item.type)).map(item=>({
+    && (['shape-rect','shape-ellipse','shape-cloud','line','arrow'].includes(item.type) || (item.type==='stamp'&&item.data.nativeStampAppearanceKind==='imported'))).map(item=>({
       id:item.id,type:item.type,pageNumber:item.pageNumber,rect:item.rect,createdAt:item.createdAt,updatedAt:item.updatedAt,
       data:Object.fromEntries(['nativeAppearanceRef','backgroundColor','borderColor','borderWidth','borderStyle','opacity',
         'points','paths','rotation','text','content','lineStartCap','lineEndCap','textMarkupQuads'].map(k=>[k,item.data[k]])),

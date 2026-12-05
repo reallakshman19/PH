@@ -155,16 +155,21 @@ export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }>
     replaceManagedAnnotations: true,
     nativeDeletionAuthorization,
     preserveUnsupportedNativeEdits: true,
+    preserveUnsupportedFlattening: true,
     ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
     ...(formFieldValues ? { formFieldValues, flattenFormFields: true } : {}),
   });
   assertCurrent();
   const notifyDeferred = () => {
-    if (!base.deferredNativeEdits?.length) return;
-    const detail = base.deferredNativeEdits.map(edit => `Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): ${edit.reason}`).join('\n');
+    const deferred=base.deferredNativeEdits??[],retained=base.retainedNativeAnnotations??[];
+    if (!deferred.length&&!retained.length) return;
+    const detail = [
+      ...deferred.map(edit=>`Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): original appearance retained; pending edit stays open. ${edit.reason}`),
+      ...retained.map(edit=>`Page ${edit.pageNumber}, ${edit.subtype} (${edit.annotationId}): annotation and review family remain editable. ${edit.reason}`),
+    ].join('\n');
     useToastStore.getState().addToast({
-      type: 'info', title: 'Flattened export with warnings',
-      message: 'The copy retains the original appearance of these annotations. Their pending edits remain in the open document:\n' + detail,
+      type: 'info', title: retained.length ? 'Partially flattened export — annotations retained' : 'Flattened export with warnings',
+      message: (retained.length ? 'The output is not fully flattened. Unsupported annotation families remain editable.\n' : 'Pending appearance edits remain in the open document.\n') + detail,
       duration: 20000,
     });
   };

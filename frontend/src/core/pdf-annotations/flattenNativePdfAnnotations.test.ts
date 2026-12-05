@@ -3,7 +3,7 @@ import {
   PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream, PDFString,
   decodePDFRawStream, rgb, degrees,
 } from 'pdf-lib';
-import { flattenNativePdfAnnotations, noRotateCompensation } from './flattenNativePdfAnnotations';
+import { flattenNativePdfAnnotations, flattenNativePdfAnnotationsWithPageCount, noRotateCompensation } from './flattenNativePdfAnnotations';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
 
@@ -43,6 +43,29 @@ async function nativeFixture() {
 }
 
 describe('native /AP vector flattened export', () => {
+  it('best-effort export preserves an unsupported native review family and flattens unrelated art',async()=>{
+    const doc=await PDFDocument.create(),page=doc.addPage([300,400]),k=PDFName.of;
+    const form=doc.context.register(doc.context.flateStream('q 0 0 1 rg 0 0 20 20 re f Q',{Type:'XObject',Subtype:'Form',BBox:[0,0,20,20],Resources:{}}));
+    const root=doc.context.obj({Type:'Annot',Subtype:'Stamp',NM:PDFString.of('unresolved'),Rect:[20,20,60,50]});
+    const rootRef=doc.context.register(root);
+    const reply=doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Text',NM:PDFString.of('reply'),Rect:[20,20,40,40],IRT:rootRef,AP:{N:form}}));
+    const popup=doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Popup',Rect:[70,20,140,80],Parent:rootRef}));
+    root.set(k('Popup'),popup);
+    const supported=doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Square',Rect:[140,20,160,40],AP:{N:form}}));
+    page.node.set(k('Annots'),doc.context.obj([reply,popup,supported,rootRef]));
+    const input=await doc.save();
+    await expect(flattenNativePdfAnnotations(input)).rejects.toThrow(/missing normal/);
+    const result=await flattenNativePdfAnnotationsWithPageCount(input,undefined,{preserveUnsupportedAnnotations:true});
+    expect(result.retainedAnnotations).toEqual([{pageNumber:1,annotationId:'unresolved',subtype:'Stamp',reason:expect.stringContaining('missing normal /AP')}]);
+    const saved=await PDFDocument.load(result.bytes),entries=saved.getPage(0).node.Annots()!;
+    expect(entries.asArray().map(ref=>ref.toString())).toEqual([reply,popup,rootRef].map(ref=>ref.toString()));
+    expect(saved.getPage(0).node.Resources()!.lookup(k('XObject'),PDFDict).keys()).toHaveLength(1);
+    expect((await PDFDocument.load(input)).getPage(0).node.Annots()?.size()).toBe(4);
+    const redact=doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Redact',Rect:[180,20,220,50]}));
+    page.node.Annots()!.push(redact);
+    await expect(flattenNativePdfAnnotationsWithPageCount(await doc.save(),undefined,{preserveUnsupportedAnnotations:true})).rejects.toThrow(/secure content removal/);
+  });
+
   it('reconstructs missing plain FreeText and directional text markup with existing renderers', async () => {
     const doc=await PDFDocument.create(),page=doc.addPage([300,400]);
     const entries=[

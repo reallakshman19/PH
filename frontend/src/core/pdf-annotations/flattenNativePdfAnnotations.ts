@@ -165,14 +165,22 @@ export async function flattenNativePdfAnnotations(
   return (await flattenNativePdfAnnotationsWithPageCount(bytes, pageIndices, options)).bytes;
 }
 
+export interface RetainedNativeAnnotation {
+  pageNumber: number;
+  annotationId: string;
+  subtype: string;
+  reason: string;
+}
+
 /** Returns the page count of the same PDF document being serialized. */
 export async function flattenNativePdfAnnotationsWithPageCount(
   bytes: Uint8Array,
   pageIndices?: readonly number[],
-  options?: { preserveFileAttachments?: boolean },
-): Promise<{ bytes: Uint8Array; pageCount: number }> {
+  options?: { preserveFileAttachments?: boolean; preserveUnsupportedAnnotations?: boolean },
+): Promise<{ bytes: Uint8Array; pageCount: number; retainedAnnotations?: RetainedNativeAnnotation[] }> {
   const lib = await pdfLib();
   const pdf = await lib.PDFDocument.load(bytes);
+  const retainedAnnotations: RetainedNativeAnnotation[] = [];
 
   for (const [index, page] of pdf.getPages().entries()) {
     if (pageIndices && !pageIndices.includes(index)) {
@@ -184,14 +192,18 @@ export async function flattenNativePdfAnnotationsWithPageCount(
     // not review markup: flattening appearance-bearing annotations must not
     // silently destroy engineering cross-references. A candidate archival copy
     // also keeps file-attachment annotations so their payload remains accessible.
-    const links: Array<import('pdf-lib').PDFObject> = [];
+    const retained = new Set<number>();
+    const retainedFamilySeeds = new Set<number>();
+    const drawings = new Map<number, () => void>();
     for (let i = 0; i < annots.size(); i++) {
-      const annotation = annots.lookupMaybe(i, lib.PDFDict);
-      if (!annotation) continue;
+      const original = annots.lookupMaybe(i, lib.PDFDict);
+      if (!original) continue;
+      // Appearance synthesis may add temporary /AP or /CA entries. Do not
+      // change the source root if this annotation later needs preservation.
+      const annotation = original.clone();
       const subtype = annotation.lookupMaybe(lib.PDFName.of('Subtype'), lib.PDFName)?.decodeText();
       if (subtype === 'Link' || (options?.preserveFileAttachments && subtype === 'FileAttachment')) {
-        const link = annots.get(i);
-        if (link) links.push(link);
+        retained.add(i);
         continue;
       }
       if (subtype === 'Redact') {
@@ -201,6 +213,7 @@ export async function flattenNativePdfAnnotationsWithPageCount(
         throw new Error('Cannot safely flatten a native /Redact annotation: secure content removal is required.');
       }
       if (!isVisible(annotation, lib) || subtype === 'Popup') continue;
+      try {
       // Viewer-rendered native text and directional markup may legitimately
       // lack /AP. Reuse the existing reader and appearance generators.
       const existingNormal = annotation.lookupMaybe(lib.PDFName.of('AP'),lib.PDFDict)?.get(lib.PDFName.of('N'));
@@ -246,12 +259,12 @@ export async function flattenNativePdfAnnotationsWithPageCount(
           const y = Math.min(rect[1], rect[3]);
           const w = Math.min(Math.abs(rect[2] - rect[0]), 22);
           const h = Math.min(Math.abs(rect[3] - rect[1]), 22);
-          if (w && h) page.drawRectangle({
+          if (w && h) drawings.set(i,()=>page.drawRectangle({
             x, y, width: w, height: h,
             color: lib.rgb(1, 0.89, 0.32),
             borderColor: lib.rgb(0.48, 0.38, 0.12),
             borderWidth: 1,
-          });
+          }));
           continue;
         }
         if (annotation.get(lib.PDFName.of('IRT'))) continue;
@@ -268,6 +281,7 @@ export async function flattenNativePdfAnnotationsWithPageCount(
 
       // Preserve the exact original appearance stream and its font/image
       // resources; only its placement CTM is appended to the parent page.
+      drawings.set(i,()=>{
       const xObjectName = page.node.newXObject('PdfHubFlatAnnot', appearance.ref);
       const alpha = annotation.lookupMaybe(lib.PDFName.of('CA'), lib.PDFNumber)?.asNumber();
       const alphaName = alpha !== undefined && Number.isFinite(alpha)
@@ -289,9 +303,46 @@ export async function flattenNativePdfAnnotationsWithPageCount(
         lib.drawObject(xObjectName),
         lib.popGraphicsState(),
       );
+      });
+      } catch (error) {
+        if (!options?.preserveUnsupportedAnnotations) throw error;
+        retainedFamilySeeds.add(i);
+        const raw=annots.get(i);
+        const name=original.lookupMaybe(lib.PDFName.of('NM'),lib.PDFString,lib.PDFHexString)?.decodeText();
+        retainedAnnotations.push({pageNumber:index+1,annotationId:name??raw?.toString()??String(i),
+          subtype:subtype??'unknown',reason:error instanceof Error?error.message:String(error)});
+      }
     }
-    if (links.length) page.node.set(lib.PDFName.of('Annots'), pdf.context.obj(links));
+    // Resolve family relationships before any page paint. A failed root can
+    // have a reply or popup earlier in /Annots; keeping it while also baking
+    // that reply would duplicate the annotation and break the review graph.
+    if (retainedFamilySeeds.size) {
+      const byDict=new Map<PDFDict,number>();
+      for(let i=0;i<annots.size();i++){const dict=annots.lookupMaybe(i,lib.PDFDict);if(dict)byDict.set(dict,i);}
+      const graph=new Map<number,number[]>();
+      const connect=(a:number,b:number)=>{
+        const aa=graph.get(a)??[],bb=graph.get(b)??[];aa.push(b);bb.push(a);graph.set(a,aa);graph.set(b,bb);
+      };
+      for(const [dict,i] of byDict){
+        const subtype=dict.lookupMaybe(lib.PDFName.of('Subtype'),lib.PDFName)?.decodeText();
+        for(const key of ['IRT','Popup',...(subtype==='Popup'?['Parent']:[])]){
+          const raw=dict.get(lib.PDFName.of(key));
+          const related=raw?pdf.context.lookup(raw):undefined;
+          const other=related instanceof lib.PDFDict?byDict.get(related):undefined;
+          if(other!==undefined)connect(i,other);
+        }
+      }
+      const queue=[...retainedFamilySeeds],visited=new Set(queue);
+      for(let i=0;i<queue.length;i++){
+        retained.add(queue[i]);
+        for(const j of graph.get(queue[i])??[])if(!visited.has(j)){visited.add(j);queue.push(j);}
+      }
+    }
+    for(const [i,draw] of drawings)if(!retained.has(i))draw();
+    const remaining=annots.asArray().filter((_,i)=>retained.has(i));
+    if(remaining.length)page.node.set(lib.PDFName.of('Annots'),pdf.context.obj(remaining));
     else page.node.delete(lib.PDFName.of('Annots'));
   }
-  return { bytes: new Uint8Array(await pdf.save()), pageCount: pdf.getPageCount() };
+  return { bytes: new Uint8Array(await pdf.save()), pageCount: pdf.getPageCount(),
+    ...(retainedAnnotations.length?{retainedAnnotations}:{}) };
 }
