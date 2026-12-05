@@ -260,6 +260,31 @@ describe('native imported rich text source-only editing', () => {
       .not.toBe(source.lookup(PDFName.of('AP'), PDFDict).get(PDFName.of('N'))?.toString());
   });
 
+  it('moves a same-size rich textbox while changing its own text and typography', async () => {
+    const { bytes, source, edit } = await edited(await richSource('textbox'));
+    const moved = { ...edit, rect: { ...edit.rect, x: edit.rect.x + 12 }, data: { ...edit.data, fontSize: 11 } };
+    const sourceRef = source.data.nativeSourceRef!;
+    const result = await writeNativePdfAnnotations(bytes, [moved], {
+      replaceManagedAnnotations: true, nativeDeletionAuthorization: {
+        sourceRevision: await FileAdapter.hashBytes(bytes), sourcePageIds: ['p1'], tombstones: [],
+        verifiedEditFields: [
+          {pageNumber:1,sourceRef,field:'rect',value:moved.rect},
+          {pageNumber:1,sourceRef,field:'text',value:moved.data.text},
+          {pageNumber:1,sourceRef,field:'fontSize',value:11},
+        ],
+      },
+    });
+    const reopened = (await readNativePdfAnnotations(result.bytes)).annotations[0];
+    expect(reopened.rect).toEqual(moved.rect);
+    expect(reopened.data.text).toBe(moved.data.text);
+    expect(reopened.data.fontSize).toBe(11);
+    const doc = await PDFDocument.load(result.bytes);
+    const root = doc.getPage(0).node.lookup(PDFName.of('Annots'),PDFArray).lookup(0,PDFDict);
+    const rich = root.get(PDFName.of('RC')) as PDFString | PDFHexString;
+    expect(rich.decodeText()).toContain('font-size:11pt');
+    expect(root.lookup(PDFName.of('AP'),PDFDict).get(PDFName.of('N'))).toBeTruthy();
+  });
+
   it('rejects simultaneous geometry and rich-text edits without silently stretching source artwork', async () => {
     const { bytes, edit } = await edited();
     const moved = {
