@@ -31,6 +31,18 @@ describe('psIsonoteTable', () => {
     expect(result.warnings).toEqual([expect.stringContaining('quote commas')]);
   });
 
+  it('preserves adjacent quoted TSV fields and embedded tabs', () => {
+    const parsed = parsePsIsonoteTable([
+      'Find\tLabel\tCallout',
+      '"VALVE-12"\t"Area A"\t"Inspect\tthen lock"',
+    ].join('\n'));
+    expect(parsed.delimiter).toBe('\t');
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.mappings).toMatchObject([
+      { psNo: 'VALVE-12', family: 'Area A', isonote: 'Inspect then lock', literalFind: true },
+    ]);
+  });
+
   it('extracts stable line number stems from Navis and CAD pipe line designations', () => {
     expect(extractPipeLineStem('/ASIM-1835-6"-W8810193-33421')).toBe('8810193');
     expect(extractPipeLineStem('ASIM-1835-1/2"-P8810265-31441C4-PP')).toBe('8810265');

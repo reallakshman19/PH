@@ -181,7 +181,10 @@ function cleanIsonote(value: string): string {
 
 function isClosingQuoteAhead(source: string, index: number, delimiter: string): boolean {
   let cursor = index + 1;
-  while (cursor < source.length && (source[cursor] === ' ' || source[cursor] === '\t')) {
+  while (
+    cursor < source.length && source[cursor] !== delimiter
+    && (source[cursor] === ' ' || source[cursor] === '\t')
+  ) {
     cursor += 1;
   }
   if (cursor >= source.length) return true;

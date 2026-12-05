@@ -131,7 +131,9 @@ describe('ISO Note batch, real PDF round trip', () => {
     const parsed = parsePsIsonoteTable('"XXX", "", "Gap \u2265 10mm"');
     const scanResult = await scanPsIsonoteReferences(input, parsed.mappings, scope);
     expect(scanResult.references).toHaveLength(1);
-    const { recipe, callouts } = buildPsIsonoteAnnotationRecipe(scanResult, { fontSize: 12 });
+    const { recipe, callouts } = buildPsIsonoteAnnotationRecipe(scanResult, {
+      fontSize: 12, backgroundColor: '#fef3c7', borderColor: '#1d4ed8', textColor: '#991b1b',
+    });
     expect(callouts[0].professionalModel?.style.fontSize).toBe(12);
 
     const result = await executeMacroRecipe(recipe, {
@@ -159,6 +161,22 @@ describe('ISO Note batch, real PDF round trip', () => {
       expect(renderedNote).toBeDefined();
       expect(Math.abs(renderedNote!.x - callouts[0].box.x)).toBeLessThan(30);
       expect(Math.abs(renderedNote!.y - callouts[0].box.y)).toBeLessThan(60);
+      const { geometry } = await PdfRendererAdapter.extractPageVectors(outPage);
+      const viewport = outPage.getViewport({ scale: 1 });
+      const prefix = font.widthOfTextAtSize('LINE-', 12);
+      const tagWidth = font.widthOfTextAtSize('XXX', 12);
+      const [expectedX, expectedY] = viewport.convertToViewportPoint(400 + prefix + tagWidth / 2, 385);
+      // The original glyphs provide an independent anchor in PDF user space.
+      // Allow a small tolerance for PDF.js's proportional substring geometry.
+      const leader = geometry.lines.find((line) => line.strokeColor === '#1d4ed8'
+        && [line.start, line.end].some((point) =>
+          Math.abs(point.x - expectedX) < 6 && Math.abs(point.y - expectedY) < 6));
+      expect(leader, 'reopened leader terminates on the original target text').toBeDefined();
+      expect(geometry.paths).toEqual(expect.arrayContaining([expect.objectContaining({
+        fillColor: '#fef3c7', strokeColor: '#1d4ed8',
+      })]));
+      const ops = await outPage.getOperatorList();
+      expect(JSON.stringify(ops.argsArray)).toContain('#991b1b');
       outPage.cleanup();
     } finally {
       await outLease.release();

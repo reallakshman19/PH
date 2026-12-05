@@ -168,6 +168,8 @@ function indexLiteralFindMappings(mappings: PsIsonoteMapping[]): LiteralFindNode
 }
 
 const FIND_WORD = /[\p{L}\p{N}_]/u;
+const FIND_IDENTIFIER_SEPARATOR = /[./-]/;
+const STRUCTURED_FIND_IDENTIFIER = /^[\p{L}\p{N}_]+(?:[./-][\p{L}\p{N}_]+)+$/u;
 
 interface ProjectedItem {
   item: TextLayerItem;
@@ -272,6 +274,13 @@ function scanLiteralSequence(
       if (!next) break;
       node = next;
       if (!node.ends || FIND_WORD.test(chars[end + 1] ?? '')) continue;
+      // Bare tokens may intentionally target a field in a compound pipe label.
+      // A structured identifier already names the full tag; do not match a
+      // different tag that has another joined prefix or suffix.
+      if (STRUCTURED_FIND_IDENTIFIER.test(node.ends.psNo) && (
+        (FIND_IDENTIFIER_SEPARATOR.test(chars[start - 1] ?? '') && FIND_WORD.test(chars[start - 2] ?? ''))
+        || (FIND_IDENTIFIER_SEPARATOR.test(chars[end + 1] ?? '') && FIND_WORD.test(chars[end + 2] ?? ''))
+      )) continue;
       match = { mapping: node.ends, end };
     }
     if (!match) continue;
@@ -287,9 +296,10 @@ function scanLiteralSequence(
       const proj = first.projected;
       const startRatio = first.offset / first.length;
       const spanRatio = (last.offset - first.offset + 1) / first.length;
-      if (Math.abs(proj.uy) <= 1e-3 && proj.ux >= 0) {
-        rect.x += proj.item.width * startRatio;
-        rect.width = Math.max(1, proj.item.width * spanRatio);
+      if (Math.abs(proj.uy) <= 1e-3) {
+        const totalWidth = rect.width;
+        rect.x += totalWidth * (proj.ux < 0 ? 1 - startRatio - spanRatio : startRatio);
+        rect.width = Math.max(1, totalWidth * spanRatio);
       } else if (Math.abs(proj.ux) <= 1e-3) {
         const totalHeight = rect.height;
         rect.y = proj.uy < 0

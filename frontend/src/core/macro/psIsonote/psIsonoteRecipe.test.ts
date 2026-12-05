@@ -238,6 +238,18 @@ describe('psIsonoteRecipe', () => {
     ]);
   });
 
+  it('matches structured Find identifiers exactly while tolerating terminal punctuation', () => {
+    const mapping: PsIsonoteMapping = { psNo: 'VBL-20106', literalFind: true, isonote: 'Inspect', sourceRow: 1 };
+    const items = [
+      textItem('exact', '(VBL-20106).', 20, 40, 100),
+      textItem('prefix', '11-VBL-20106', 20, 80, 100),
+      textItem('decimal', 'VBL-20106.1', 20, 120, 100),
+      textItem('slash', 'VBL-20106/2', 20, 160, 100),
+      textItem('hyphen', 'VBL-20106-A', 20, 200, 100),
+    ];
+    expect(findPsIsonoteReferencesInTextItems(items, [mapping], 1).map((ref) => ref.rect.y)).toEqual([40]);
+  });
+
   it('uses found text as Tag header for label-less literal Find and honors fontSize option without box overlap', () => {
     const litMapping: PsIsonoteMapping = {
       psNo: 'SL-111039.1',
