@@ -15,6 +15,7 @@ export interface SessionMacroRunOptions {
   dryRun?: boolean;
   abortSignal?: AbortSignal;
   resourceLimits?: Partial<MacroResourceLimits>;
+  now?: Date;
   /** Exact Test Run source identity; verified again after queue waiting. */
   expectedPreview?: MacroPreviewIdentity;
 }
@@ -86,7 +87,7 @@ async function runMacroRecipeAgainstSessionNow(
       currentPage: session.viewState.currentPage,
       fileName: session.fileName,
       donorFiles,
-      now: new Date(),
+      now: options?.now ?? new Date(),
       options: {
         abortSignal: options?.abortSignal,
         resourceLimits: options?.resourceLimits,

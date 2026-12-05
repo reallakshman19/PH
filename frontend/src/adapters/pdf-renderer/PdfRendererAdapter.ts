@@ -63,6 +63,11 @@ export interface TextLayerItem {
   width: number;
   height: number;
   fontSize: number;
+  dirX?: number;
+  dirY?: number;
+  baseX?: number;
+  baseY?: number;
+  advance?: number;
 }
 
 export interface SearchHitRect {
@@ -306,20 +311,60 @@ export class PdfRendererAdapter {
 
         const tx = Util.transform(viewport.transform, item.transform);
         const fontSize = Math.hypot(tx[2], tx[3]);
-        const width = Math.max(4, item.width * scale);
+        const advance = Math.max(4, item.width * scale);
         const emHeight = Math.max(8, fontSize);
         const descender = emHeight * 0.2;
-        const height = emHeight + descender;
+        const dirLen = Math.hypot(tx[0], tx[1]);
+        const dirX = dirLen > 1e-6 ? tx[0] / dirLen : 1;
+        const dirY = dirLen > 1e-6 ? tx[1] / dirLen : 0;
+
+        // Horizontal upright text preserves exact historical box coordinates.
+        if (Math.abs(dirY) <= 1e-3 && dirX >= 0) {
+          return [{
+            id: `page-${page.pageNumber}-text-${index}`,
+            sourceIndex: index,
+            text: item.str,
+            x: tx[4],
+            y: tx[5] - emHeight,
+            width: advance,
+            height: emHeight + descender,
+            fontSize,
+            dirX,
+            dirY,
+            baseX: tx[4],
+            baseY: tx[5],
+            advance,
+          }];
+        }
+
+        const upLen = Math.hypot(tx[2], tx[3]);
+        const upX = upLen > 1e-6 ? tx[2] / upLen : -dirY;
+        const upY = upLen > 1e-6 ? tx[3] / upLen : dirX;
+        const corners = [
+          { x: tx[4] - upX * descender, y: tx[5] - upY * descender },
+          { x: tx[4] + upX * emHeight, y: tx[5] + upY * emHeight },
+          { x: tx[4] + dirX * advance - upX * descender, y: tx[5] + dirY * advance - upY * descender },
+          { x: tx[4] + dirX * advance + upX * emHeight, y: tx[5] + dirY * advance + upY * emHeight },
+        ];
+        const minX = Math.min(...corners.map((c) => c.x));
+        const maxX = Math.max(...corners.map((c) => c.x));
+        const minY = Math.min(...corners.map((c) => c.y));
+        const maxY = Math.max(...corners.map((c) => c.y));
 
         return [{
           id: `page-${page.pageNumber}-text-${index}`,
           sourceIndex: index,
           text: item.str,
-          x: tx[4],
-          y: tx[5] - emHeight,
-          width,
-          height,
+          x: minX,
+          y: minY,
+          width: Math.max(4, maxX - minX),
+          height: Math.max(4, maxY - minY),
           fontSize,
+          dirX,
+          dirY,
+          baseX: tx[4],
+          baseY: tx[5],
+          advance,
         }];
       });
     } catch (err) {

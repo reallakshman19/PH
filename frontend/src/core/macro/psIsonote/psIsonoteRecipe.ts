@@ -115,6 +115,10 @@ function normalizeReferenceText(text: string): string {
     .replace(/\s+/g, '');
 }
 
+function normalizeLiteralDashes(text: string): string {
+  return text.replace(/[‐‑‒–—−]/g, '-');
+}
+
 function classifyMatch(
   rawMatchedText: string,
   psNo: string,
@@ -151,8 +155,9 @@ function indexLiteralFindMappings(mappings: PsIsonoteMapping[]): LiteralFindNode
   const root: LiteralFindNode = { next: new Map() };
   for (const mapping of mappings) {
     if (!mapping.literalFind) continue;
+    const key = normalizeLiteralDashes(mapping.psNo).replace(/\s+/g, ' ').trim().toUpperCase();
     let node = root;
-    for (const char of mapping.psNo) {
+    for (const char of key) {
       let next = node.next.get(char);
       if (!next) node.next.set(char, next = { next: new Map() });
       node = next;
@@ -164,6 +169,164 @@ function indexLiteralFindMappings(mappings: PsIsonoteMapping[]): LiteralFindNode
 
 const FIND_WORD = /[\p{L}\p{N}_]/u;
 
+interface ProjectedItem {
+  item: TextLayerItem;
+  ux: number;
+  uy: number;
+  perp: number;
+  along: number;
+  advance: number;
+  fontSize: number;
+}
+
+function projectItem(item: TextLayerItem): ProjectedItem {
+  const ux = item.dirX ?? 1;
+  const uy = item.dirY ?? 0;
+  const fontSize = Math.max(6, item.fontSize || item.height || 10);
+  if (item.baseX !== undefined && item.baseY !== undefined && (Math.abs(uy) > 1e-3 || ux < 0)) {
+    const perp = -item.baseX * uy + item.baseY * ux;
+    const along = item.baseX * ux + item.baseY * uy;
+    const advance = item.advance ?? Math.max(item.width, item.height);
+    return { item, ux, uy, perp, along, advance, fontSize };
+  }
+  return {
+    item,
+    ux: 1,
+    uy: 0,
+    perp: item.y + item.height,
+    along: item.x,
+    advance: item.advance ?? item.width,
+    fontSize,
+  };
+}
+
+function deduplicateOverlappingTextItems(items: TextLayerItem[]): TextLayerItem[] {
+  const buckets = new Map<string, TextLayerItem[]>();
+  const deduped: TextLayerItem[] = [];
+  for (const item of items) {
+    const trimmed = item.text.trim();
+    if (!trimmed) {
+      deduped.push(item);
+      continue;
+    }
+    const key = `${trimmed.toUpperCase()}:${Math.round(item.x)}:${Math.round(item.y)}`;
+    const nearby = buckets.get(key) ?? [];
+    const duplicate = nearby.some((existing) =>
+      Math.abs(existing.x - item.x) <= 0.6
+      && Math.abs(existing.y - item.y) <= 0.6
+      && Math.abs(existing.width - item.width) <= 1.5
+      && Math.abs(existing.height - item.height) <= 1.5,
+    );
+    if (duplicate) continue;
+    nearby.push(item);
+    buckets.set(key, nearby);
+    deduped.push(item);
+  }
+  return deduped;
+}
+
+function scanLiteralSequence(
+  root: LiteralFindNode,
+  line: ProjectedItem[],
+  pageNumber: number,
+  mappingHashes: ReadonlyMap<string, string>,
+  joinHyphenWrapped = false,
+): PsIsonoteTextReference[] {
+  const references: PsIsonoteTextReference[] = [];
+  const chars: string[] = [];
+  const positions: Array<{ projected: ProjectedItem; offset: number; length: number }> = [];
+  for (const [index, entry] of line.entries()) {
+    const { item } = entry;
+    const clean = normalizeLiteralDashes(item.text.trim().replace(/\s+/g, ' '));
+    const parts = Array.from(clean);
+    const previous = line[index - 1];
+    const gap = previous ? entry.along - (previous.along + previous.advance) : 0;
+    const sameAxis = previous
+      ? previous.ux * entry.ux + previous.uy * entry.uy > 0.96
+        && Math.abs(previous.perp - entry.perp) <= Math.max(3, 0.35 * Math.min(previous.fontSize, entry.fontSize))
+      : true;
+    const wrappedJoin = joinHyphenWrapped && previous && !sameAxis && /[-/]$/.test(previous.item.text.trim());
+    const noGap = Boolean(
+      previous && !/\s$/.test(previous.item.text) && !/^\s/.test(item.text)
+      && ((sameAxis && gap < Math.max(1.2, Math.min(previous.fontSize, entry.fontSize) * 0.16)) || wrappedJoin),
+    );
+    if (index > 0 && !noGap) {
+      chars.push(' ');
+      positions.push({ projected: entry, offset: 0, length: parts.length });
+    }
+    parts.forEach((char, offset) => {
+      for (const upper of char.toUpperCase()) {
+        chars.push(upper);
+        positions.push({ projected: entry, offset, length: parts.length });
+      }
+    });
+  }
+  for (let start = 0; start < chars.length; start++) {
+    if (FIND_WORD.test(chars[start - 1] ?? '')) continue;
+    let node = root;
+    // If both "Valve" and "Valve 1" are listed, keep the longer literal at
+    // this exact position rather than attaching two callouts to the same text.
+    let match: { mapping: PsIsonoteMapping; end: number } | undefined;
+    for (let end = start; end < chars.length; end++) {
+      const next = node.next.get(chars[end]);
+      if (!next) break;
+      node = next;
+      if (!node.ends || FIND_WORD.test(chars[end + 1] ?? '')) continue;
+      match = { mapping: node.ends, end };
+    }
+    if (!match) continue;
+    const { mapping, end } = match;
+    const first = positions[start];
+    const last = positions[end];
+    const matchedItems = [...new Set(positions.slice(start, end + 1).map(({ projected }) => projected.item))];
+    const rect = unionRects(matchedItems);
+    if (!rect) continue;
+    if (matchedItems.length === 1) {
+      // PDF.js supplies item, not character bounds. Distinguish multiple
+      // matches in one item using proportional offsets on that text run.
+      const proj = first.projected;
+      const startRatio = first.offset / first.length;
+      const spanRatio = (last.offset - first.offset + 1) / first.length;
+      if (Math.abs(proj.uy) <= 1e-3 && proj.ux >= 0) {
+        rect.x += proj.item.width * startRatio;
+        rect.width = Math.max(1, proj.item.width * spanRatio);
+      } else if (Math.abs(proj.ux) <= 1e-3) {
+        const totalHeight = rect.height;
+        rect.y = proj.uy < 0
+          ? rect.y + totalHeight * (1 - startRatio - spanRatio)
+          : rect.y + totalHeight * startRatio;
+        rect.height = Math.max(1, totalHeight * spanRatio);
+      }
+    }
+    references.push({
+      psNo: mapping.psNo,
+      pageNumber,
+      rect,
+      mapping: { ...mapping },
+      mappingHash: mappingHashes.get(mapping.psNo) ?? '',
+      occurrenceId: '',
+      existingMarkerState: 'none',
+      rawMatchedText: chars.slice(start, end + 1).join(''),
+      matchMethod: matchedItems.length > 1 ? 'joined-text-items' : 'exact',
+      textItemCount: matchedItems.length,
+    });
+    start = end;
+  }
+  return references;
+}
+
+function rectsNearlySame(
+  left: PsIsonoteTextReference['rect'],
+  right: PsIsonoteTextReference['rect'],
+): boolean {
+  return (
+    Math.abs(left.x - right.x) <= 2
+    && Math.abs(left.y - right.y) <= 2
+    && Math.abs(left.width - right.width) <= 3
+    && Math.abs(left.height - right.height) <= 3
+  );
+}
+
 function findLiteralReferences(
   root: LiteralFindNode,
   sourceItems: TextLayerItem[],
@@ -171,81 +334,98 @@ function findLiteralReferences(
   mappingHashes: ReadonlyMap<string, string>,
 ): PsIsonoteTextReference[] {
   if (!root.next.size) return [];
-  const references: PsIsonoteTextReference[] = [];
-  const items = sourceItems.filter((item) => item.text.trim());
-  const lines: TextLayerItem[][] = [];
-  for (const item of items) {
-    const line = lines.at(-1);
-    const previous = line?.at(-1);
-    // Only bridge items that share a baseline and are close in reading order.
-    if (line && previous && Math.abs(previous.y + previous.height - item.y - item.height) <= 3
-      && item.x >= previous.x + previous.width - 3
-      && item.x - previous.x - previous.width <= Math.max(6, item.fontSize ?? 0)) {
-      line.push(item);
+  const items = deduplicateOverlappingTextItems(sourceItems)
+    .filter((item) => item.text.trim())
+    .map(projectItem);
+
+  const baselineGroups: Array<{ ux: number; uy: number; perp: number; fontSize: number; entries: ProjectedItem[] }> = [];
+  for (const entry of items) {
+    const match = baselineGroups.find((group) =>
+      group.ux * entry.ux + group.uy * entry.uy > 0.96
+      && Math.abs(group.perp - entry.perp) <= Math.max(3, 0.35 * Math.min(group.fontSize, entry.fontSize)),
+    );
+    if (match) {
+      match.entries.push(entry);
     } else {
-      lines.push([item]);
+      baselineGroups.push({
+        ux: entry.ux,
+        uy: entry.uy,
+        perp: entry.perp,
+        fontSize: entry.fontSize,
+        entries: [entry],
+      });
     }
   }
 
-  for (const line of lines) {
-    const chars: string[] = [];
-    const positions: Array<{ item: TextLayerItem; offset: number; length: number }> = [];
-    for (const [index, item] of line.entries()) {
-      const clean = item.text.trim().replace(/\s+/g, ' ');
-      const parts = Array.from(clean);
-      const previous = line[index - 1];
-      const noGap = previous && !/\s$/.test(previous.text) && !/^\s/.test(item.text)
-        && item.x - previous.x - previous.width < 1;
-      if (index > 0 && !noGap) {
-        chars.push(' ');
-        positions.push({ item, offset: 0, length: parts.length });
+  const runs: ProjectedItem[][] = [];
+  for (const group of baselineGroups) {
+    group.entries.sort((left, right) => left.along - right.along);
+    let currentRun: ProjectedItem[] = [];
+    for (const entry of group.entries) {
+      const previous = currentRun.at(-1);
+      if (!previous) {
+        currentRun.push(entry);
+        continue;
       }
-      parts.forEach((char, offset) => {
-        for (const upper of char.toUpperCase()) {
-          chars.push(upper);
-          positions.push({ item, offset, length: parts.length });
-        }
-      });
+      const gap = entry.along - (previous.along + previous.advance);
+      const minFs = Math.min(previous.fontSize, entry.fontSize);
+      if (gap >= -Math.max(4, minFs * 0.45) && gap <= Math.max(8, minFs * 1.1)) {
+        currentRun.push(entry);
+      } else {
+        runs.push(currentRun);
+        currentRun = [entry];
+      }
     }
-    for (let start = 0; start < chars.length; start++) {
-      if (FIND_WORD.test(chars[start - 1] ?? '')
-        || (/[./-]/.test(chars[start - 1] ?? '') && FIND_WORD.test(chars[start - 2] ?? ''))) continue;
-      let node = root;
-      // If both "Valve" and "Valve 1" are listed, keep the longer literal at
-      // this exact position rather than attaching two callouts to the same text.
-      let match: { mapping: PsIsonoteMapping; end: number } | undefined;
-      for (let end = start; end < chars.length; end++) {
-        const next = node.next.get(chars[end]);
-        if (!next) break;
-        node = next;
-        if (!node.ends || FIND_WORD.test(chars[end + 1] ?? '')
-          || (/[./-]/.test(chars[end + 1] ?? '') && FIND_WORD.test(chars[end + 2] ?? ''))) continue;
-        match = { mapping: node.ends, end };
-      }
-      if (!match) continue;
-      const { mapping, end } = match;
-      const first = positions[start];
-      const last = positions[end];
-      const matchedItems = [...new Set(positions.slice(start, end + 1).map(({ item }) => item))];
-      const rect = unionRects(matchedItems);
-      if (!rect) continue;
-      if (matchedItems.length === 1) {
-        // PDF.js supplies item, not character bounds. Distinguish multiple
-        // matches in one item using proportional offsets on that text run.
-        rect.x += first.item.width * first.offset / first.length;
-        rect.width = Math.max(1, first.item.width * (last.offset - first.offset + 1) / first.length);
-      }
-      references.push({
-        psNo: mapping.psNo, pageNumber, rect, mapping: { ...mapping },
-        mappingHash: mappingHashes.get(mapping.psNo) ?? '',
-        occurrenceId: '', existingMarkerState: 'none',
-        rawMatchedText: chars.slice(start, end + 1).join(''),
-        matchMethod: matchedItems.length > 1 ? 'joined-text-items' : 'exact',
-        textItemCount: matchedItems.length,
+    if (currentRun.length > 0) runs.push(currentRun);
+  }
+
+  const references: PsIsonoteTextReference[] = [];
+  for (const run of runs) {
+    references.push(...scanLiteralSequence(root, run, pageNumber, mappingHashes, false));
+  }
+
+  // Secondary stacked-label pass: bridges wrapped tags ("11-VBL-" + "20106") and tight
+  // vertically stacked multi-line identifiers/labels ("PT" + "NO").
+  const singleHorizRuns = runs
+    .filter((run) => run.length === 1 && Math.abs(run[0].uy) <= 1e-3 && run[0].ux >= 0)
+    .map((run) => run[0])
+    .sort((a, b) => a.item.y - b.item.y || a.item.x - b.item.x);
+
+  for (let i = 0; i < singleHorizRuns.length; i += 1) {
+    const topEntry = singleHorizRuns[i];
+    if (topEntry.item.text.trim().length > 48) continue;
+    const stackedChain: ProjectedItem[] = [topEntry];
+    let tail = topEntry;
+    for (let k = 0; k < 2; k += 1) {
+      const tailBottom = tail.item.y + tail.item.height;
+      const tailCenterX = tail.item.x + tail.item.width / 2;
+      const next = singleHorizRuns.find((candidate, candidateIdx) => {
+        if (candidateIdx <= i || stackedChain.includes(candidate)) return false;
+        if (Math.abs(candidate.fontSize - tail.fontSize) > 1.5) return false;
+        const dyTop = candidate.item.y - tail.item.y;
+        const gapY = candidate.item.y - tailBottom;
+        if (dyTop <= tail.fontSize * 0.5 || gapY > tail.fontSize * 0.9) return false;
+        const candCenterX = candidate.item.x + candidate.item.width / 2;
+        return (
+          Math.abs(candCenterX - tailCenterX) <= Math.max(12, tail.fontSize * 1.2)
+          || Math.abs(candidate.item.x - tail.item.x) <= Math.max(8, tail.fontSize)
+        );
       });
-      start = end;
+      if (!next) break;
+      stackedChain.push(next);
+      tail = next;
+    }
+    if (stackedChain.length < 2) continue;
+    const stackedRefs = scanLiteralSequence(root, stackedChain, pageNumber, mappingHashes, true)
+      .filter((ref) => ref.textItemCount >= 2);
+    for (const ref of stackedRefs) {
+      const duplicate = references.some((existing) =>
+        existing.psNo === ref.psNo && rectsNearlySame(existing.rect, ref.rect),
+      );
+      if (!duplicate) references.push(ref);
     }
   }
+
   return references;
 }
 
@@ -270,12 +450,13 @@ export function findPsIsonoteReferencesInTextItems(
   options: { tolerance?: 'stem' | 'exact' | boolean, pipeLineStemLength?: [number, number] } = {},
   literalIndex = indexLiteralFindMappings(mappings),
 ): PsIsonoteTextReference[] {
+  const uniqueItems = deduplicateOverlappingTextItems(items);
   const legacyMappings = mappings.filter((mapping) => !mapping.literalFind);
   const mappingByPs = new Map(legacyMappings.map((mapping) => [mapping.psNo, mapping]));
   let fullText = '';
   const itemSpans: Array<{ start: number; end: number; item: TextLayerItem }> = [];
 
-  for (const item of items) {
+  for (const item of uniqueItems) {
     const start = fullText.length;
     fullText += item.text;
     const end = fullText.length;
@@ -283,7 +464,7 @@ export function findPsIsonoteReferencesInTextItems(
     fullText += ' ';
   }
 
-  const references = findLiteralReferences(literalIndex, items, pageNumber, mappingHashes);
+  const references = findLiteralReferences(literalIndex, uniqueItems, pageNumber, mappingHashes);
   PS_REFERENCE_PATTERN.lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -492,7 +673,10 @@ export async function scanPsIsonoteReferences(
           })),
         );
 
+        const seenOccurrenceIds = new Set<string>();
         for (const reference of pageReferences) {
+          if (seenOccurrenceIds.has(reference.occurrenceId)) continue;
+          seenOccurrenceIds.add(reference.occurrenceId);
           const subject = psIsonoteMarkerSubject(reference.psNo);
           const currentMarker = pageMarkers.find((marker) =>
             marker.psNo === subject &&
@@ -575,7 +759,7 @@ function boxesOverlap(
 }
 
 export function formatCalloutTag(mapping: PsIsonoteMapping, includeFamily = true): string {
-  const familyText = includeFamily && mapping.family ? mapping.family : mapping.literalFind ? 'Callout' : mapping.psNo;
+  const familyText = includeFamily && mapping.family ? mapping.family : mapping.psNo;
   if (mapping.tagNo && mapping.tagNo.trim()) {
     const cleanTagNo = mapping.tagNo.trim().replace(/^Tag\s*(No\.?)?\s*/i, '');
     if (includeFamily && mapping.family) {
@@ -652,6 +836,9 @@ export function planPsIsonoteCallouts(
   const gap = options.gap ?? 8;
   const margin = options.pageMargin ?? 12;
   const includeFamily = options.includeFamily ?? true;
+  const backgroundColor = options.backgroundColor;
+  const borderColor = options.borderColor;
+  const textColor = options.textColor;
   const planned: PlannedPsIsonoteCallout[] = [];
   const byPage = new Map<number, PlannedPsIsonoteCallout[]>();
 
@@ -706,7 +893,11 @@ export function planPsIsonoteCallouts(
         targetPoint,
         pageNumber,
         preferredWidth: c.box.width,
+        fontSize,
         preferredPlacement: (placement !== 'auto' ? placement : undefined) as 'left' | 'right' | undefined,
+        backgroundColor,
+        borderColor,
+        textColor,
       };
     });
 
@@ -740,6 +931,7 @@ export function planPsIsonoteCallouts(
           input.confidence,
           input.targetPoint,
           callout.box,
+          { fontSize, backgroundColor, borderColor, textColor },
         );
         callout.layoutStatus = result?.status ?? 'unplaceable';
       }

@@ -107,13 +107,24 @@ interface RouteEvaluation {
   penalty: number;
 }
 
+function isOwnTargetTextObstacle(obs: Obstacle, targetPoint: Point): boolean {
+  if ('kind' in obs && obs.kind === 'segment') return false;
+  if (obs.source !== 'existing-text') return false;
+  if (obs.rect.width >= 300 || obs.rect.height >= 100) return false;
+  return (
+    targetPoint.x >= obs.rect.x - 1
+    && targetPoint.x <= obs.rect.x + obs.rect.width + 1
+    && targetPoint.y >= obs.rect.y - 1
+    && targetPoint.y <= obs.rect.y + obs.rect.height + 1
+  );
+}
+
 function evaluateRoute(
   route: Point[],
-  _box: Rect,
+  targetPoint: Point,
   options: PageLayoutOptions,
   currentPlaced: PlacedLayoutResult[],
 ): RouteEvaluation {
-  void _box;
   const diagnostics: LayoutDiagnostic[] = [];
   let isValid = true;
   let penalty = 0;
@@ -162,6 +173,7 @@ function evaluateRoute(
   const policy = options.policy ?? PIPING_ISO_PLACEMENT_POLICY;
   const obstacles = options.obstacles ?? [];
   for (const obs of obstacles) {
+    if (isOwnTargetTextObstacle(obs, targetPoint)) continue;
     if ('kind' in obs && obs.kind === 'segment') {
       if (polylineIntersectsSegment(route, obs.start, obs.end, obs.clearance)) {
         if (obs.type === 'hard' || policy.prohibited.has(obs.source as ObstacleKind)) {
@@ -365,7 +377,7 @@ export function evaluateCandidate(
 
   for (let idx = 0; idx < routes.length; idx += 1) {
     const r = routes[idx];
-    const rEval = evaluateRoute(r, box, options, placedOnly);
+    const rEval = evaluateRoute(r, occurrence.targetPoint, options, placedOnly);
     // Explicit CAD aesthetic rule: heavily favor oblique horizontal shelf leader (idx === 0) over orthogonal vertical staircases
     if (idx !== 0) {
       rEval.penalty += 150;
@@ -394,6 +406,19 @@ export function evaluateCandidate(
   const leaderPoints = routeResult.route;
   const leaderStart = leaderPoints[0] ?? boxAnchor;
   const leaderEnd = leaderPoints[leaderPoints.length - 1] ?? occurrence.targetPoint;
+
+  if (
+    rectsOverlap(box, { x: occurrence.targetPoint.x - 2, y: occurrence.targetPoint.y - 2, width: 4, height: 4 }, 0)
+    || polylineIntersectsRect(leaderPoints, box, true)
+  ) {
+    isValid = false;
+    diagnostics.push({
+      type: 'hard-collision',
+      source: 'callout-box',
+      message: 'Candidate box or leader overlaps its own box or target point.',
+      penalty: 1000,
+    });
+  }
 
   return {
     placementClass: placement,
@@ -499,7 +524,13 @@ export function solvePageLayout(
 
   for (const occurrence of sortedOccurrences) {
     const width = occurrence.preferredWidth ?? 200;
-    const dims = calculateCalloutBoxDimensions(occurrence.tag, occurrence.note, occurrence.confidence, width);
+    const dims = calculateCalloutBoxDimensions(
+      occurrence.tag,
+      occurrence.note,
+      occurrence.confidence,
+      width,
+      occurrence.fontSize,
+    );
 
     const nextBeam: BeamNode[] = [];
     const seenKeys = new Set<string>();
@@ -561,8 +592,12 @@ export function solvePageLayout(
           occurrence.targetPoint,
           candidate.box,
           {
+            fontSize: occurrence.fontSize,
             isReview: hasSoftOverlap || !candidate.isValid,
             leaderPath: candidate.leaderPoints ? { points: candidate.leaderPoints as [Point, Point, ...Point[]], anchorRadius: 1.2 } : undefined,
+            backgroundColor: occurrence.backgroundColor,
+            borderColor: occurrence.borderColor,
+            textColor: occurrence.textColor,
           },
         );
         const resultItem: PlacedLayoutResult = {

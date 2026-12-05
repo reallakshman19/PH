@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
 import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
+import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { executeMacroRecipe } from '../executor';
 import { buildDefaultStep } from '../schema/opSchema';
@@ -116,5 +117,151 @@ describe('ISO Note batch, real PDF round trip', () => {
     expect(result.success).toBe(false);
     expect(result.logs.join(' ')).toContain('ISO Note candidate rejected');
     expect(result.finalBytes).toEqual(input);
+  });
+
+  it.each([0, 90, 180, 270])('places and verifies literal Find callouts at accurate viewport coordinates on %i-deg rotated cropped PDFs with Unicode notes', async (angle) => {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const page = pdf.addPage([900, 900]);
+    page.setCropBox(100, 100, 700, 600);
+    page.setRotation(degrees(angle));
+    page.drawText('LINE-XXX-1', { x: 400, y: 380, size: 12, font });
+    const input = await pdf.save();
+
+    const parsed = parsePsIsonoteTable('"XXX", "", "Gap \u2265 10mm"');
+    const scanResult = await scanPsIsonoteReferences(input, parsed.mappings, scope);
+    expect(scanResult.references).toHaveLength(1);
+    const { recipe, callouts } = buildPsIsonoteAnnotationRecipe(scanResult, { fontSize: 12 });
+    expect(callouts[0].professionalModel?.style.fontSize).toBe(12);
+
+    const result = await executeMacroRecipe(recipe, {
+      workingBytes: input,
+      pageCount: 1,
+      fileName: 'rotated-cropped.pdf',
+      selectedPages: [],
+    });
+    expect(result.success, result.logs.join('\n')).toBe(true);
+
+    const verification = await verifyPsIsonoteOutput({
+      outputBytes: result.finalBytes,
+      outputDocumentKey: null,
+      expectedPageCount: 1,
+      requirePairedNote: true,
+      expectedMarkers: callouts.map((c) => ({ ...c, visibleNoteText: c.professionalModel!.note })),
+    });
+    expect(verification.verified).toBe(true);
+
+    const outLease = await PdfRendererAdapter.acquireDocument(result.finalBytes);
+    try {
+      const outPage = await outLease.doc.getPage(1);
+      const items = await PdfRendererAdapter.getPageTextItems(outPage, 1);
+      const renderedNote = items.find((it) => it.text.includes('Gap'));
+      expect(renderedNote).toBeDefined();
+      expect(Math.abs(renderedNote!.x - callouts[0].box.x)).toBeLessThan(30);
+      expect(Math.abs(renderedNote!.y - callouts[0].box.y)).toBeLessThan(60);
+      outPage.cleanup();
+    } finally {
+      await outLease.release();
+    }
+  });
+
+  it('deduplicates duplicate overstruck CAD labels on the same page before batch verification', async () => {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const page = pdf.addPage([792, 612]);
+    page.drawText('11-VBL-20105', { x: 200, y: 350, size: 12, font });
+    page.drawText('11-VBL-20105', { x: 200, y: 350, size: 12, font });
+    const input = await pdf.save();
+
+    const parsed = parsePsIsonoteTable('"11-VBL-20105","","Check valve"');
+    const scanResult = await scanPsIsonoteReferences(input, parsed.mappings, scope);
+    expect(scanResult.references).toHaveLength(1);
+    const { recipe } = buildPsIsonoteAnnotationRecipe(scanResult);
+    const result = await executeMacroRecipe(recipe, {
+      workingBytes: input,
+      pageCount: 1,
+      fileName: 'dup.pdf',
+      selectedPages: [],
+    });
+    expect(result.success, result.logs.join('\n')).toBe(true);
+    expect(result.logs).toContain('Placed and verified 1 ISO Note callout(s).');
+  });
+
+  it('applies custom box fill/border and font colors as well as transparent box fill to exported PDFs', async () => {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const page = pdf.addPage([792, 612]);
+    page.drawText('LINE-CLR-01', { x: 140, y: 360, size: 12, font });
+    const input = await pdf.save();
+
+    const parsed = parsePsIsonoteTable('"LINE-CLR-01","","Paint yellow fill with blue border"');
+    const scanResult = await scanPsIsonoteReferences(input, parsed.mappings, scope);
+    expect(scanResult.references).toHaveLength(1);
+
+    const customBuilt = buildPsIsonoteAnnotationRecipe(scanResult, {
+      backgroundColor: '#fef3c7',
+      borderColor: '#1d4ed8',
+      textColor: '#991b1b',
+    });
+    expect(customBuilt.callouts[0].professionalModel?.style).toMatchObject({
+      backgroundColor: '#fef3c7',
+      borderColor: '#1d4ed8',
+      leaderColor: '#1d4ed8',
+      textColor: '#991b1b',
+    });
+
+    const customExec = await executeMacroRecipe(customBuilt.recipe, {
+      workingBytes: input,
+      pageCount: 1,
+      fileName: 'colored.pdf',
+      selectedPages: [],
+    });
+    expect(customExec.success, customExec.logs.join('\n')).toBe(true);
+
+    const customVerification = await verifyPsIsonoteOutput({
+      outputBytes: customExec.finalBytes,
+      outputDocumentKey: null,
+      expectedPageCount: 1,
+      requirePairedNote: true,
+      expectedMarkers: customBuilt.callouts.map((c) => ({ ...c, visibleNoteText: c.professionalModel!.note })),
+    });
+    expect(customVerification.verified).toBe(true);
+
+    const outLease = await PdfRendererAdapter.acquireDocument(customExec.finalBytes);
+    try {
+      const outPage = await outLease.doc.getPage(1);
+      const ops = await outPage.getOperatorList();
+      const serializedOps = JSON.stringify(ops.argsArray);
+      expect(serializedOps).toContain('#fef3c7');
+      expect(serializedOps).toContain('#1d4ed8');
+      expect(serializedOps).toContain('#991b1b');
+      outPage.cleanup();
+    } finally {
+      await outLease.release();
+    }
+
+    const transparentBuilt = buildPsIsonoteAnnotationRecipe(scanResult, {
+      backgroundColor: 'transparent',
+      textColor: '#065f46',
+    });
+    expect(transparentBuilt.callouts[0].professionalModel?.style.backgroundColor).toBe('transparent');
+    const transparentExec = await executeMacroRecipe(transparentBuilt.recipe, {
+      workingBytes: input,
+      pageCount: 1,
+      fileName: 'transparent.pdf',
+      selectedPages: [],
+    });
+    expect(transparentExec.success, transparentExec.logs.join('\n')).toBe(true);
+    const transLease = await PdfRendererAdapter.acquireDocument(transparentExec.finalBytes);
+    try {
+      const transPage = await transLease.doc.getPage(1);
+      const ops = await transPage.getOperatorList();
+      const serializedOps = JSON.stringify(ops.argsArray);
+      expect(serializedOps).toContain('#065f46');
+      expect(serializedOps).not.toContain('NaN');
+      transPage.cleanup();
+    } finally {
+      await transLease.release();
+    }
   });
 });

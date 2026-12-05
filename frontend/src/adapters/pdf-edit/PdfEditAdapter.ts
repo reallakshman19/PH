@@ -5,6 +5,7 @@ import { readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotati
 import { computeCalloutPath } from '@/core/annotations/callout-geometry';
 import { raceWithAbort, throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { resolveLegacyPageTextTokens } from '@/core/text/legacyPageTextTokens';
+import { createMarkupSpace, viewPointToPdf } from '@/core/pdf-annotations/markupGeometry';
 
 type PDFPageT = import('pdf-lib').PDFPage;
 type PdfColor = import('pdf-lib').Color;
@@ -48,20 +49,28 @@ function normalizePageIndices(pageIndices: number[]): number[] {
   return Array.from(new Set(pageIndices)).sort((a, b) => a - b);
 }
 
-function hexToRgb(hex: string, lib: PdfLibNs): PdfColor {
-  const normalized = hex.replace('#', '').trim();
+function optionalHexToRgb(hex: string | undefined, lib: PdfLibNs): PdfColor | undefined {
+  if (typeof hex !== 'string') return undefined;
+  const trimmed = hex.trim().toLowerCase();
+  if (!trimmed || trimmed === 'transparent' || trimmed === 'none') return undefined;
+  const normalized = trimmed.replace('#', '');
   const safe =
     normalized.length === 3
       ? normalized
           .split('')
           .map((char) => char + char)
           .join('')
-      : normalized.padEnd(6, '0').slice(0, 6);
+      : normalized;
 
+  if (!/^[0-9a-f]{6}$/.test(safe)) return undefined;
   const red = parseInt(safe.slice(0, 2), 16) / 255;
   const green = parseInt(safe.slice(2, 4), 16) / 255;
   const blue = parseInt(safe.slice(4, 6), 16) / 255;
   return lib.rgb(red, green, blue);
+}
+
+function hexToRgb(hex: string, lib: PdfLibNs): PdfColor {
+  return optionalHexToRgb(hex, lib) ?? lib.rgb(0, 0, 0);
 }
 
 function drawArrowHead(
@@ -175,6 +184,15 @@ function drawLineCap(
     borderColor: color,
     borderWidth: Math.max(0.5, thickness * 0.5),
   });
+}
+
+function canEncodeWithFont(font: import('pdf-lib').PDFFont, text: string): boolean {
+  try {
+    font.encodeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export class PdfEditAdapter {
@@ -718,81 +736,144 @@ export class PdfEditAdapter {
     const helvetica = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.Helvetica), signal, 'draw professional callouts: embed regular font');
     const helveticaBold = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.HelveticaBold), signal, 'draw professional callouts: embed bold font');
 
+    let needsUnicodeRegular = false;
+    let needsUnicodeBold = false;
+    for (const options of calloutOps) {
+      for (const primitive of options.callout.primitives) {
+        if (primitive.type !== 'text') continue;
+        if (primitive.fontWeight === 'bold') {
+          if (!canEncodeWithFont(helveticaBold, primitive.text)) needsUnicodeBold = true;
+        } else if (!canEncodeWithFont(helvetica, primitive.text)) {
+          needsUnicodeRegular = true;
+        }
+      }
+    }
+
+    let unicodeRegular: import('pdf-lib').PDFFont | null = null;
+    let unicodeBold: import('pdf-lib').PDFFont | null = null;
+    if (needsUnicodeRegular || needsUnicodeBold) {
+      const [{ loadArchivalFontkit }, { loadArchivalFontAsset }] = await Promise.all([
+        import('@/core/pdfa/lazyFontkit'),
+        import('@/core/pdfa/assets/archivalFontBundle'),
+      ]);
+      pdfDoc.registerFontkit(await awaitPdfOperation(loadArchivalFontkit(), signal, 'draw professional callouts: load fontkit'));
+      if (needsUnicodeRegular) {
+        unicodeRegular = await awaitPdfOperation(
+          pdfDoc.embedFont(loadArchivalFontAsset('sansRegular'), { subset: true }),
+          signal,
+          'draw professional callouts: embed unicode regular font',
+        );
+      }
+      if (needsUnicodeBold) {
+        unicodeBold = await awaitPdfOperation(
+          pdfDoc.embedFont(loadArchivalFontAsset('sansBold'), { subset: true }),
+          signal,
+          'draw professional callouts: embed unicode bold font',
+        );
+      }
+    }
+
     for (const options of calloutOps) {
       for (const pageIndex of options.pages) {
         pdfCheckpoint(signal, 'draw professional callouts: draw page');
         if (pageIndex < 0 || pageIndex >= pdfDoc.getPageCount()) continue;
         const page = pdfDoc.getPage(pageIndex);
-        const pageHeight = page.getHeight();
+        const crop = page.getCropBox();
+        const space = createMarkupSpace(crop, page.getRotation().angle);
+        const textRotate = space.rotation !== 0 ? lib.degrees(space.rotation) : undefined;
 
         if (options.marker) {
           // An invisible, independently extractable witness, written in the same
           // transaction as the visible callout. Keep it inside the crop box.
-          const crop = page.getCropBox();
           const size = Math.min(2, Math.max(1, crop.width - 4) / helvetica.widthOfTextAtSize(options.marker, 1));
           page.drawText(options.marker, { x: crop.x + 2, y: crop.y + 2, font: helvetica, size, opacity: 0 });
         }
 
         for (const primitive of options.callout.primitives) {
           if (primitive.type === 'line') {
+            const color = optionalHexToRgb(primitive.color, lib);
+            if (!color) continue;
+            const start = viewPointToPdf(primitive.start.x, primitive.start.y, space);
+            const end = viewPointToPdf(primitive.end.x, primitive.end.y, space);
             page.drawLine({
-              start: { x: primitive.start.x, y: pageHeight - primitive.start.y },
-              end: { x: primitive.end.x, y: pageHeight - primitive.end.y },
+              start,
+              end,
               thickness: primitive.width,
-              color: hexToRgb(primitive.color, lib),
+              color,
             });
           } else if (primitive.type === 'arrow') {
-            const color = hexToRgb(primitive.color, lib);
+            const color = optionalHexToRgb(primitive.color, lib);
+            if (!color) continue;
+            const start = viewPointToPdf(primitive.start.x, primitive.start.y, space);
+            const end = viewPointToPdf(primitive.end.x, primitive.end.y, space);
             page.drawLine({
-              start: { x: primitive.start.x, y: pageHeight - primitive.start.y },
-              end: { x: primitive.end.x, y: pageHeight - primitive.end.y },
+              start,
+              end,
               thickness: primitive.width,
               color,
             });
             drawArrowHead(
               page,
-              primitive.start.x,
-              pageHeight - primitive.start.y,
-              primitive.end.x,
-              pageHeight - primitive.end.y,
+              start.x,
+              start.y,
+              end.x,
+              end.y,
               color,
               primitive.width,
               primitive.headStyle === 'open' ? 'open' : 'filled',
               lib,
             );
           } else if (primitive.type === 'circle') {
+            const fillColor = optionalHexToRgb(primitive.fillColor, lib);
+            const borderColor = optionalHexToRgb(primitive.borderColor, lib);
+            if (!fillColor && (!borderColor || primitive.borderWidth <= 0)) continue;
+            const center = viewPointToPdf(primitive.center.x, primitive.center.y, space);
             page.drawEllipse({
-              x: primitive.center.x,
-              y: pageHeight - primitive.center.y,
+              x: center.x,
+              y: center.y,
               xScale: primitive.radius,
               yScale: primitive.radius,
-              color: hexToRgb(primitive.fillColor, lib),
-              borderColor: hexToRgb(primitive.borderColor, lib),
-              borderWidth: primitive.borderWidth,
+              ...(fillColor ? { color: fillColor } : {}),
+              ...(borderColor && primitive.borderWidth > 0
+                ? { borderColor, borderWidth: primitive.borderWidth }
+                : {}),
             });
           } else if (primitive.type === 'rectangle') {
+            const fillColor = optionalHexToRgb(primitive.fillColor, lib);
+            const borderColor = optionalHexToRgb(primitive.borderColor, lib);
+            if (!fillColor && (!borderColor || primitive.borderWidth <= 0)) continue;
+            const p1 = viewPointToPdf(primitive.rect.x, primitive.rect.y, space);
+            const p2 = viewPointToPdf(primitive.rect.x + primitive.rect.width, primitive.rect.y + primitive.rect.height, space);
+            const rx = Math.min(p1.x, p2.x);
+            const ry = Math.min(p1.y, p2.y);
             page.drawRectangle({
-              x: primitive.rect.x,
-              y: pageHeight - primitive.rect.y - primitive.rect.height,
-              width: primitive.rect.width,
-              height: primitive.rect.height,
-              color: hexToRgb(primitive.fillColor, lib),
-              borderColor: hexToRgb(primitive.borderColor, lib),
-              borderWidth: primitive.borderWidth,
+              x: rx,
+              y: ry,
+              width: Math.abs(p2.x - p1.x),
+              height: Math.abs(p2.y - p1.y),
+              ...(fillColor ? { color: fillColor } : {}),
+              ...(borderColor && primitive.borderWidth > 0
+                ? { borderColor, borderWidth: primitive.borderWidth }
+                : {}),
             });
           } else if (primitive.type === 'text') {
-            const font = primitive.fontWeight === 'bold' ? helveticaBold : helvetica;
+            const isBold = primitive.fontWeight === 'bold';
+            const stdFont = isBold ? helveticaBold : helvetica;
+            const font = canEncodeWithFont(stdFont, primitive.text)
+              ? stdFont
+              : ((isBold ? unicodeBold : unicodeRegular) ?? stdFont);
+            const pos = viewPointToPdf(primitive.position.x, primitive.position.y, space);
             page.drawText(primitive.text, {
-              x: primitive.position.x,
-              y: pageHeight - primitive.position.y,
+              x: pos.x,
+              y: pos.y,
               font,
               size: primitive.fontSize,
-              color: hexToRgb(primitive.color, lib),
+              color: optionalHexToRgb(primitive.color, lib) ?? lib.rgb(0, 0, 0),
+              rotate: textRotate,
             });
           }
         }
         if (options.markerEnd) {
-          const crop = page.getCropBox();
           page.drawText(options.markerEnd, { x: crop.x + 2, y: crop.y + 6, font: helvetica, size: 2, opacity: 0 });
         }
       }

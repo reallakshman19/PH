@@ -228,4 +228,31 @@ describe('psIsonoteTable', () => {
     const input = ['PS,NOTE', 'PS-100001,ok'].join('\n');
     expect(() => parsePsIsonoteTable(input, { signal: controller.signal })).toThrow(/cancelled/i);
   });
+
+  it('supports spaced CSV, 2-column Find headers, literal Find aliases, inch marks, and PS-letter literals', () => {
+    expect(parsePsIsonoteTable('"XXX", "", "YY, YY"').mappings).toMatchObject([
+      { psNo: 'XXX', literalFind: true, isonote: 'YY, YY', sourceRow: 1 },
+    ]);
+    expect(parsePsIsonoteTable('Find,Callout\n"XXX","","YYYY"').mappings).toMatchObject([
+      { psNo: 'XXX', literalFind: true, isonote: 'YYYY', sourceRow: 2 },
+    ]);
+    expect(parsePsIsonoteTable('PS No.,Family,ISONOTE\n"XXX","","YYYY"').mappings).toMatchObject([
+      { psNo: 'XXX', literalFind: true, isonote: 'YYYY', sourceRow: 2 },
+    ]);
+    expect(parsePsIsonoteTable('"Find","","YYYY"').mappings).toMatchObject([
+      { psNo: 'FIND', literalFind: true, isonote: 'YYYY', sourceRow: 1 },
+    ]);
+    expect(parsePsIsonoteTable('"Support","","Note"').mappings).toMatchObject([
+      { psNo: 'SUPPORT', literalFind: true, isonote: 'Note', sourceRow: 1 },
+    ]);
+    expect(parsePsIsonoteTable('"PS-AB","","YYYY"').mappings).toMatchObject([
+      { psNo: 'PS-AB', literalFind: true, isonote: 'YYYY', sourceRow: 1 },
+    ]);
+    expect(parsePsIsonoteTable('"6"-PIPE","","YYYY"').mappings).toMatchObject([
+      { psNo: '6"-PIPE', literalFind: true, isonote: 'YYYY', sourceRow: 1 },
+    ]);
+    expect(parsePsIsonoteTable('"X\u2013Y","","YYYY"').mappings).toMatchObject([
+      { psNo: 'X-Y', literalFind: true, isonote: 'YYYY', sourceRow: 1 },
+    ]);
+  });
 });

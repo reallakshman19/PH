@@ -42,6 +42,9 @@ export interface PsIsonoteScopeIdentity {
   includeFamily: boolean;
   tolerance?: 'stem' | 'exact' | boolean;
   pipeLineStemLength?: [number, number];
+  backgroundColor?: string;
+  borderColor?: string;
+  textColor?: string;
 }
 
 export interface CreatePsIsonoteAuditIdentityOptions {

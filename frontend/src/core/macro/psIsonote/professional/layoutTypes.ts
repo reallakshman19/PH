@@ -74,7 +74,11 @@ export interface OccurrenceInput {
   targetPoint: Point;
   pageNumber: number;
   preferredWidth?: number;
+  fontSize?: number;
   preferredPlacement?: PlacementClass;
+  backgroundColor?: string;
+  borderColor?: string;
+  textColor?: string;
 }
 
 export interface PlacedLayoutResult {
