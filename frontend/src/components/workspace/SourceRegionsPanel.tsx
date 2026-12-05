@@ -16,12 +16,9 @@ import {
   type SourceRegion, type SourceRegionRect,
 } from '@/core/engineering-workspace/sourceRegions';
 import { resolveRegionProfile, suggestRegionProfile, type RegionProfileSuggestion } from '@/core/engineering-v3/regionProfile';
-import { profileForRegion } from '@/core/engineering-v3/contracts';
 import { acquireRegion } from '@/core/engineering-v3/acquisition';
 import { dispatchRegionBatch } from '@/core/engineering-v3/regionDispatcher';
-import { createEditSession, dispatchEngineering } from '@/core/engineering-v3/editing';
-import { collectLegacyCadMigration } from '@/core/engineering-v3/legacyCadMigration';
-import { editsForCadPreview } from '@/core/cad-modeling/cadProjectEditsStore';
+import { recoverNativeSourceScope } from '@/core/engineering-v3/sourceNativeSession';
 import { extractSymbolTemplate } from '@/core/engineering-v3/symbolTemplates';
 import { engineeringSessions } from '@/core/engineering-v3/sharedProject';
 import { loadProject, persistProject, restoreSessions } from '@/core/engineering-v3/projectPersistence';
@@ -523,37 +520,10 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         if(!currentRevision())return;
         const documentId=current.owner.session.documentKey??region.id;
         const revision=current.owner.session.activeRevisionId??documentId;
-        const key=JSON.stringify([revision,region.id,region.rect]);
-        const sessions=engineeringSessions(documentId);
-        let maySeed=true;
-        let migrationNote='';
-        if(!sessions.has(key)&&typeof indexedDB!=='undefined'){
-          try{
-            const saved=await loadProject(documentId);
-            if(!currentRevision())return;
-            if(saved)restoreSessions(saved,sessions);
-          }catch{
-            if(!currentRevision())return;
-            maySeed=false;
-            migrationNote=' Local recovery could not be checked; existing CAD was not imported automatically.';
-          }
-        }
-        if(maySeed&&!sessions.has(key)){
-          const resolved=resolveRegionProfile(region);
-          const source={input:{documentId,revision,region},paths:[],text:[],ocr:[],raster:[],notes:['Source not acquired']};
-          const engineeringProfile=resolved.engineeringProfile??{...profileForRegion(region),purpose:resolved.purpose};
-          const empty=createEditSession({acquired:source,profile:engineeringProfile,routes:[],remainingPathIds:[],notes:[]},undefined,{...resolved,engineeringProfile});
-          const legacy=editsForCadPreview(current.owner);
-          const migrated=legacy.length?await collectLegacyCadMigration(result.scene,legacy,[],ctl.signal):undefined;
-          if(!currentRevision())return;
-          if(migrated?.edits.length&&!sessions.has(key)){
-            const imported=dispatchEngineering(empty,{type:'native-transaction',commands:migrated.edits.map(after=>({id:after.pathId,after}))});
-            // Initial migration is part of the opened source state, not an edit
-            // to undo. A saved V3 session wins even when it has no CAD entities.
-            sessions.set(key,{...imported,past:[],future:[]});
-            migrationNote=` Restored ${migrated.edits.length} matching CAD edits into V3.`;
-          }
-        }
+        const recovered=await recoverNativeSourceScope(result,region,ctl.signal);
+        if(!currentRevision())return;
+        const migrationNote=recovered.restored?` Restored ${recovered.restored} matching CAD edits into V3.`
+          :recovered.localRecoveryUnavailable?' Local recovery could not be checked; existing CAD was not imported automatically.':'';
         const saved=saveSourceRegion(current.owner,region);
         setDraft(saved);
         const cameraId=JSON.stringify([documentId,revision,saved.id,saved.rect,layer]);

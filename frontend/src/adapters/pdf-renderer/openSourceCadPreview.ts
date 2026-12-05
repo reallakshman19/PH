@@ -63,13 +63,6 @@ async function withCadPathEdits(preview: SourceScenePreview, wholePage=false, en
   return {...preview,verifiedPathHashes,withheldEdits};
 }
 
-export async function portGuidedSourceCadPreview(preview: SourceScenePreview, signal: AbortSignal) {
-  const ported=await withCadPathEdits({...preview,independentPage:true});
-  if(signal.aborted || !publishSourceScene(ported)) return false;
-  useCanvasPresentation.getState().openSourceScene();
-  return true;
-}
-
 let latest: AbortController | undefined;
 
 /** Builds a preview without writing a PDF annotation, project revision, or pipe model. */
@@ -160,6 +153,7 @@ export async function prepareEngineeringNativeCadPreview(
   signal:AbortSignal,entries?:readonly import('@/core/cad-geometry/cadProjectCodec').CadPathEdit[],
 ):Promise<SourceScenePreview|null>{
   if(signal.aborted||!isDocumentMutationOwnerCurrent(preview.owner))return null;
-  const editable=await withCadPathEdits({...preview,sourceRegion:region,fullPageReference:true,independentPage:true},false,entries);
+  const rect=region.rect,whole=rect.x===0&&rect.y===0&&rect.width===preview.scene.width&&rect.height===preview.scene.height;
+  const editable=await withCadPathEdits({...preview,sourceRegion:whole?undefined:region,fullPageReference:true,independentPage:true},whole,entries);
   return signal.aborted||!isDocumentMutationOwnerCurrent(preview.owner)?null:editable;
 }

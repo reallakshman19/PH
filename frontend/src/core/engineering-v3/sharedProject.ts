@@ -1,3 +1,4 @@
+import {noteV3ScopeOpened} from './projectBackupState';
 import type {EditSession} from './editing';
 import {makeArchive,regionStorageKey,sessionDocument,type EngineeringProjectArchive} from './projectArchive';
 import {loadProject,persistProject,restoreSessions} from './projectPersistence';
@@ -31,7 +32,9 @@ export function installEngineeringProject(archive:EngineeringProjectArchive,docu
     const doc=row.document,input=doc.base.acquired.input;
     if(input.documentId!==archive.documentId)continue;
     const base={...doc.base,acquired:{...doc.base.acquired,input:{...input,documentId,revision:activeRevisionId}}};
-    target.set(regionStorageKey(base),sessionDocument({...doc,base}));
+    const key=regionStorageKey(base),session=sessionDocument({...doc,base});
+    target.set(key,session);
+    noteV3ScopeOpened(documentId,key,session.present);
   }
   if(typeof indexedDB!=='undefined'&&target.size){
     void persistProject(documentId,target).catch(()=>{});

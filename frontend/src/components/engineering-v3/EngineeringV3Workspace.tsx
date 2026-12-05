@@ -1,3 +1,5 @@
+import {downloadBlob} from '@/core/document/download';
+import {noteV3ScopeChanged,noteV3ScopeOpened,noteV3ZipHandoff} from '@/core/engineering-v3/projectBackupState';
 import {collectLegacyCadMigration} from '@/core/engineering-v3/legacyCadMigration';
 import {readGuidedSourceCadPreview} from '@/adapters/pdf-renderer/openSourceCadPreview';
 import {isDocumentMutationOwnerCurrent} from '@/core/session/mutationOwner';
@@ -79,7 +81,7 @@ function profileSignature(p:RegionProfile):string{
   return JSON.stringify([p.purpose??null,p.view,p.representation,p.scale,p.source,p.drafting??null,p.strokeFocus??null,p.connectBranches??null,p.schematicDashedSignals??null,p.recognizeFittings??null,p.excludedRects??null,p.excludedMasks??null]);
 }
 
-export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,autoRun=false,reprocess=false,nativeEntry,cameraKey,onLocateSourcePath,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;autoRun?:boolean;reprocess?:boolean;nativeEntry?:SourceScenePreview;cameraKey?:object;onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;onBack:()=>void}){
+export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,autoRun=false,reprocess=false,nativeEntry,cameraKey,onLocateSourcePath,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;autoRun?:boolean;reprocess?:boolean;nativeEntry?:SourceScenePreview;cameraKey?:object;onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;onBack?:()=>void}){
   const docId=owner.session.documentKey??region.id,revision=owner.session.activeRevisionId??docId;
   const engData=useEngineeringData();
   const sourceRegions=useMemo(()=>engData.regions??[],[engData.regions]);
@@ -152,8 +154,10 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       if(session)engineeringSessions(docId).set(key,session);
       const recovered=await loadProject(docId).catch(()=>undefined);
       if(recovered)restoreSessions(recovered,engineeringSessions(docId));
-      const blob=await exportProjectZip(makeArchive(docId,engineeringSessions(docId))),url=URL.createObjectURL(blob),a=document.createElement('a');
-      a.href=url;a.download='engineering-v3-project.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      const archive=makeArchive(docId,engineeringSessions(docId));
+      const blob=await exportProjectZip(archive);
+      downloadBlob(blob,'engineering-v3-project.zip');
+      noteV3ZipHandoff(archive);
     }catch(e){setNotice(String(e));}
   }
   async function importFile(file:File){
@@ -164,6 +168,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         setNotice('This project belongs to another PDF. Open its source PDF to restore the drawing.');return;
       }
       restoreSessions(archive,engineeringSessions(docId),true);
+      for(const {key,document} of archive.regions)noteV3ScopeOpened(docId,key,document);
       const restored=engineeringSessions(docId).get(key);
       if(restored){setSession(restored);setProfile(restored.present.base.profile);setSelected([]);}
       setProjectTick(t=>t+1);
@@ -172,7 +177,10 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     }catch(e){setNotice(String(e));}
   }
   function currentSession(){return engineeringSessions(docId).get(key)??session;}
-  function commitSession(next:EditSession){engineeringSessions(docId).set(key,next);setSession(next);}
+  function commitSession(next:EditSession,track=true){
+    if(track)noteV3ScopeChanged(docId,key,currentSession()?.present,next.present);
+    engineeringSessions(docId).set(key,next);setSession(next);
+  }
   function ensureSession(){
     const current=currentSession();if(current)return current;
     const adv=region.recognition?.advanced;
@@ -190,7 +198,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       source:profile.source,
     });
     const empty=createEditSession({acquired:{input:{documentId:docId,revision,region},paths:[],text:[],ocr:[],raster:[],notes:['Source not acquired']},profile,routes:[],remainingPathIds:[],notes:[]},initialOptions,{...resolved,engineeringProfile:profile});
-    commitSession(empty);return empty;
+    commitSession(empty,false);return empty;
   }
   function command(c:EngineeringCommand){
     try{const next=dispatchEngineering(ensureSession(),c);commitSession(next);setNotice('');}
@@ -438,7 +446,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const [angle,setAngle]=useState('90'),[factor,setFactor]=useState('1.5'),[dx,setDx]=useState('10'),[dy,setDy]=useState('0');
   const [constructionDistance,setConstructionDistance]=useState('5'),[constructionEnd,setConstructionEnd]=useState<'start'|'end'>('end');
   return <section aria-label="Engineering V3 workspace" className="relative flex min-h-0 flex-1 flex-col overflow-auto p-2 text-xs gap-2">
-    <div className="flex flex-wrap gap-2 items-center"><button className={btn} onClick={onBack}>Back to Source Regions</button><strong>Engineering V3 · {region.name} · Page {region.pageNumber}</strong><button className={btn} onClick={()=>void saveZip()}>Save V3 project ZIP</button><button className={btn} onClick={()=>importInput.current?.click()}>Open V3 project</button><input ref={importInput} type="file" accept=".zip,.json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void importFile(f);}}/><span role="status">{storageNotice}</span></div>
+    <div className="flex flex-wrap gap-2 items-center">{onBack&&<button className={btn} onClick={onBack}>Back to Source Regions</button>}<strong>Engineering V3 · {region.name} · Page {region.pageNumber}</strong><button className={btn} onClick={()=>void saveZip()}>Save V3 project ZIP</button><button className={btn} onClick={()=>importInput.current?.click()}>Open V3 project</button><input ref={importInput} type="file" accept=".zip,.json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void importFile(f);}}/><span role="status">{storageNotice}</span></div>
     <div className="flex flex-wrap gap-2 items-end border rounded p-2">
       <label>Purpose <select aria-label="Purpose" className={field} value={profile.purpose??'unknown'} onChange={e=>{
         const purpose=e.target.value as NonNullable<RegionProfile['purpose']>;
