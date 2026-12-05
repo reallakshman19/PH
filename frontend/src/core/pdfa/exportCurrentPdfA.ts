@@ -11,7 +11,7 @@ import {
   createDefaultExportWorkerClient,
   type ExportWorkerClient,
 } from '@/core/export/exportWorkerClient';
-import { composeArchivalSourcePdf } from './composeArchivalSource';
+import { composeArchivalSourcePdf, type ArchivalSourceBuildResult } from './composeArchivalSource';
 import { exportPdfA } from './pdfaExporter';
 import type {
   ExportPdfAResult,
@@ -32,7 +32,7 @@ export async function exportCurrentPdfA(
   input: ExportCurrentPdfAInput,
 ): Promise<ExportPdfAResult> {
   const startedAt = Date.now();
-  const source = input.pdfBytes
+  const source: ArchivalSourceBuildResult = input.pdfBytes
     ? { bytes: input.pdfBytes, fileName: input.fileName || 'document.pdf' }
     : await composeArchivalSourcePdf(input.options);
 
@@ -48,6 +48,18 @@ export async function exportCurrentPdfA(
     ? await runExportPdfAViaWorker(workerPayload, input.workerClient, input.signal)
     : await exportPdfA(workerPayload, { signal: input.signal });
 
+  // Distinguish fidelity warnings from the independent archival-conformance
+  // checks. An export can be structurally valid while retaining original art
+  // rather than a pending appearance edit.
+  if (source.deferredNativeEdits?.length) {
+    result.internalPreflightReport.remainingWarnings.push(...source.deferredNativeEdits.map(edit => ({
+      id: 'native-edit-deferred-' + edit.pageNumber + '-' + edit.annotationId,
+      category: 'annotations' as const, severity: 'warning' as const, autoFixable: false,
+      title: 'Original annotation appearance retained',
+      detail: `${edit.type} (${edit.annotationId}): ${edit.reason}. Pending edit remains in the open document.`,
+      pages: [edit.pageNumber],
+    })));
+  }
   const elapsedMs = Date.now() - startedAt;
   if (result.internalPreflightReport.internalChecksPassed) {
     log('pdfa', 'PDF/A candidate: internal checks passed; independent validation required', {

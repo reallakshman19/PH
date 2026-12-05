@@ -30,7 +30,7 @@ import {
   type DocumentMutationOwner,
 } from '@/core/session/mutationOwner';
 import { error as logError, warn } from '@/core/logger/service';
-import type { Toast } from '@/core/toast/store';
+import { useToastStore, type Toast } from '@/core/toast/store';
 
 export type AddToastFn = (toast: Omit<Toast, 'id'>) => void;
 
@@ -154,16 +154,32 @@ export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }>
     writerElements: legacyElements,
     replaceManagedAnnotations: true,
     nativeDeletionAuthorization,
+    preserveUnsupportedNativeEdits: true,
+    preserveUnsupportedFlattening: true,
     ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
     ...(formFieldValues ? { formFieldValues, flattenFormFields: true } : {}),
   });
   assertCurrent();
-  if (!writer || !writer.elements.some(element => !element.hidden)) return { bytes: base.bytes };
+  const notifyDeferred = () => {
+    const deferred=base.deferredNativeEdits??[],retained=base.retainedNativeAnnotations??[];
+    if (!deferred.length&&!retained.length) return;
+    const detail = [
+      ...deferred.map(edit=>`Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): original appearance retained; pending edit stays open. ${edit.reason}`),
+      ...retained.map(edit=>`Page ${edit.pageNumber}, ${edit.subtype} (${edit.annotationId}): annotation and review family remain editable. ${edit.reason}`),
+    ].join('\n');
+    useToastStore.getState().addToast({
+      type: 'info', title: retained.length ? 'Partially flattened export — annotations retained' : 'Flattened export with warnings',
+      message: (retained.length ? 'The output is not fully flattened. Unsupported annotation families remain editable.\n' : 'Pending appearance edits remain in the open document.\n') + detail,
+      duration: 20000,
+    });
+  };
+  if (!writer || !writer.elements.some(element => !element.hidden)) { notifyDeferred(); return { bytes: base.bytes }; }
   if (base.pageCount !== session.pageCount) {
     throw new Error('PDF export changed the page count before drawing the Writer layer.');
   }
   const bytes = await exportCurrentWriterPdf({ snapshot: writer, pdfBytes: base.bytes });
   assertCurrent();
+  notifyDeferred();
   return { bytes };
 }
 

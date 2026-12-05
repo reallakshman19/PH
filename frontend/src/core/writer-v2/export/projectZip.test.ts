@@ -67,6 +67,14 @@ function asset(id: string): WriterAssetRecordV2 {
 }
 
 describe('PDF Hub writer project ZIP', () => {
+  it('round-trips source-only CAD appearance edits without changing original PDF bytes', async () => {
+    const bytes=await blankPdfBytes();
+    const edit={pageNumber:1,pathId:'cad-op-path-1-1',pathSha256:'sha256:'+'a'.repeat(64),x:0,y:0,hidden:false,appearance:{strokeColor:'#ff0000',strokeWidth:3}};
+    const exported=await exportPdfHubWriterProject({originalPdfBytes:bytes,documentFingerprint:'doc-1',elements:[],assets:[],cadPathEdits:[edit]});
+    expect(exported.manifest.cadProject?.version).toBe(3);
+    const imported=await importPdfHubWriterProject(exported.bytes);
+    expect(imported.manifest.cadProject?.edits).toEqual([edit]);
+  });
   it('roundtrips optional V3 geometry using the existing engineering member catalog',async()=>{
     const acquired:AcquiredRegion={input:{documentId:'doc-1',revision:'doc-1',region:{id:'r',name:'R',pageNumber:1,view:'plan',scale:'nts',lines:'centerline',rect:{x:0,y:0,width:100,height:100}}},paths:[],text:[],ocr:[],raster:[],notes:[]};
     const base:RegionResult={acquired,profile:profileForRegion(acquired.input.region),routes:[{id:'p',kind:'centerline',sourceIds:[],curve:{kind:'line',line:{a:{x:0,y:0},b:{x:10,y:0}}}}],remainingPathIds:[],notes:[]};

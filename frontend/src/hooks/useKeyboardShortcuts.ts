@@ -1,3 +1,4 @@
+import { cancelMatchProperties, copyAnnotationProperties, matchPropertiesActive, pasteAnnotationProperties } from '@/core/annotations/matchPropertiesController';
 import { activeCadSheet } from '@/core/engineering-canvas/standaloneDocument';
 import { stepStandaloneV3 } from '@/core/engineering-v3/standaloneLive';
 import { useEffect } from 'react';
@@ -55,6 +56,15 @@ export const useKeyboardShortcuts = () => {
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target?.isContentEditable;
+
+      const appearanceMode = ['annotate', 'draw'].includes(useEditorStore.getState().activeMode);
+      if (!isTypingTarget && event.key === 'Escape' && matchPropertiesActive()) {
+        event.preventDefault(); cancelMatchProperties(); return;
+      }
+      if (!isTypingTarget && appearanceMode && useWriterV2Store.getState().selectedIds.length === 0 && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey) {
+        if (event.key.toLowerCase() === 'c') { event.preventDefault(); copyAnnotationProperties(); return; }
+        if (event.key.toLowerCase() === 'v') { event.preventDefault(); void pasteAnnotationProperties(); return; }
+      }
 
       const zoomSteps = [25, 50, 75, 100, 125, 150, 200, 300, 400];
 

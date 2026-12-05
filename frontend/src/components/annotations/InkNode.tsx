@@ -1,3 +1,4 @@
+import { readStrokeColor, readStrokeWidth, readAppearanceOpacity } from '../../core/annotations/readers';
 import React from 'react';
 import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { SelectionHandles } from './shared/SelectionHandles';
@@ -21,8 +22,8 @@ export const InkNode: React.FC<AnnotationNodeProps<'ink'>> = ({
   onTransformStart,
 }) => {
   const paths: Array<Array<{ x: number; y: number } | number>> = annotation.data?.paths ?? [];
-  const strokeColor = annotation.data?.borderColor ?? '#000000';
-  const strokeWidth = (annotation.data?.borderWidth ?? 2) * scale;
+  const strokeColor = readStrokeColor(annotation);
+  const strokeWidth = readStrokeWidth(annotation) * scale;
 
   // Ink paths are stored in absolute page-space coordinates (divided by scale at draw time).
   // The SVG container is positioned at annotation.rect.x/y in page space, so we must render
@@ -92,7 +93,7 @@ export const InkNode: React.FC<AnnotationNodeProps<'ink'>> = ({
             stroke={annotation.data?.borderStyle === 'none' ? 'none' : strokeColor}
             strokeWidth={strokeWidth}
             strokeDasharray={annotation.data?.borderStyle === 'dashed' ? `${3 * scale} ${2 * scale}` : annotation.data?.borderStyle === 'dotted' ? `${scale} ${scale}` : undefined}
-            opacity={annotation.data?.opacity ?? 1}
+            opacity={readAppearanceOpacity(annotation)}
             strokeLinecap="round"
             strokeLinejoin="round"
           />

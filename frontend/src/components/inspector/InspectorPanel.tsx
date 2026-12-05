@@ -1,4 +1,7 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
+import { summarizeAppearance } from '@/core/annotations/appearanceQueries';
+import { getEditableAppearanceFields, type AppearanceField } from '@/core/annotations/appearanceCapabilities';
+import { readAppearanceOpacity, readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotations/readers';
 import { useShallow } from 'zustand/react/shallow';
 import { getState as getRedactionState, subscribe as subscribeRedaction } from '@/core/redaction/store';
 import { useEditorStore } from '@/core/editor/store';
@@ -22,7 +25,7 @@ import {
 import { ANNOTATION_TYPES } from '@/core/annotations/annotationTypes';
 import {
   getAnnotationDefaultFields, readAnnotationDefaultProperties, resetAnnotationToolDefaults,
-  saveAnnotationToolDefaults, supportsAnnotationRepeat, useAnnotationToolPreferences,
+  saveAnnotationToolDefaults, useAnnotationToolPreferences,
 } from '@/core/annotations/toolPreferences';
 import { FREE_TEXT_FONTS, freeTextFace, type FreeTextFace } from '@/core/annotations/freeTextTypography';
 import { normalizeCalloutTextRuns, replaceCalloutPlainText } from '@/core/annotations/calloutTextRuns';
@@ -1041,8 +1044,14 @@ const StyleTab: React.FC<{
   const richTextReadOnly = isNativeRichTextReadOnly(annotation);
   const stampArtworkReadOnly = isImportedStampArtworkReadOnly(annotation);
   const boxArtworkReadOnly = isImportedBoxArtworkReadOnly(annotation);
-  const isTransparentBg = annotation.data.backgroundColor === 'transparent';
-  const currentOpacity = typeof annotation.data.opacity === 'number' ? annotation.data.opacity : 1;
+  const isTransparentBg = readFillColor(annotation) === 'transparent';
+  const currentOpacity = readAppearanceOpacity(annotation);
+  const allAnnotations = useAnnotationStore(s => s.annotations);
+  const selectedIds = useAnnotationStore(s => s.selectedAnnotationIds);
+  const selection = useMemo(() => { const ids = new Set(selectedIds); return allAnnotations.filter(a => ids.has(a.id)); }, [allAnnotations, selectedIds]);
+  const summary = useMemo(() => summarizeAppearance(selection), [selection]);
+  const mixed = (field: AppearanceField) => summary.get(field)?.mixed === true;
+  const mixedFields = getEditableAppearanceFields(annotation.type).filter(mixed);
   const { updateStyleForSelection } = useAnnotationStore(useShallow((state) => ({
     updateStyleForSelection: state.updateStyleForSelection,
   })));
@@ -1052,25 +1061,25 @@ const StyleTab: React.FC<{
     pendingStyleEdit.current = updateStyleForSelection(dataPatch);
   };
 
-  const fields = getAnnotationDefaultFields(annotation.type);
-  const legacyStyle = !supportsAnnotationRepeat(annotation.type);
+  const fields = getEditableAppearanceFields(annotation.type);
   const noteColor = annotation.type === 'comment' || annotation.type === 'sticky-note';
-  const hasFill = legacyStyle || fields.includes('backgroundColor');
-  const hasStroke = legacyStyle || fields.includes('borderColor');
-  const hasBorderStyle = legacyStyle || fields.includes('borderStyle');
-  const hasBorderWidth = legacyStyle || fields.includes('borderWidth');
-  const hasOpacity = legacyStyle || fields.includes('opacity');
+  const hasFill = fields.includes('backgroundColor');
+  const hasStroke = fields.includes('borderColor');
+  const hasBorderStyle = fields.includes('borderStyle');
+  const hasBorderWidth = fields.includes('borderWidth');
+  const hasOpacity = fields.includes('opacity');
   const allowsTransparentFill = hasFill && annotation.type !== 'highlight' && !noteColor;
   const isTextLike = fields.includes('textColor');
   const isLineLike = fields.includes('lineEndCap');
   const isCallout = annotation.type === 'callout';
   const defaultLineEndCap = annotation.type === 'arrow' ? 'arrow' : 'none';
-  const canSaveDefaults = singleSelection && fields.length > 0 && !stampArtworkReadOnly && !boxArtworkReadOnly && !richTextReadOnly;
+  const canSaveDefaults = singleSelection && getAnnotationDefaultFields(annotation.type).length > 0 && !stampArtworkReadOnly && !boxArtworkReadOnly && !richTextReadOnly;
 
   return (
     <div className="p-4 space-y-4">
       {canSaveDefaults && <AnnotationDefaultControls key={annotation.id} annotation={annotation} pendingStyleEdit={pendingStyleEdit} />}
       <Section title="Appearance">
+        {mixedFields.length > 0 && <p role="status" className="text-xs text-slate-500">Mixed properties: {mixedFields.join(', ')}. Changes apply to compatible selected objects.</p>}
         {stampArtworkReadOnly && <p className="text-xs text-amber-700 dark:text-amber-300">
           {annotation.data.nativeStampRotationReadOnly
             ? "This stamp's rotated artwork is preserved. Further rotation and copy are unavailable because its saved base appearance could not be verified."
@@ -1141,7 +1150,8 @@ const StyleTab: React.FC<{
             {hasFill && <div>
               <LabeledColorInput
                 label={noteColor ? 'Note Color' : annotation.type === 'highlight' ? 'Highlight Color' : 'Background'}
-                value={readColor(annotation.data.backgroundColor, noteColor ? '#fde047' : '#ffffff')}
+                mixed={mixed('backgroundColor')}
+                value={readColor(readFillColor(annotation), noteColor ? '#fde047' : '#ffffff')}
                 disabled={allowsTransparentFill && isTransparentBg}
                 onChange={(value) => applyToSelection(noteColor ? { backgroundColor: value, borderColor: value } : { backgroundColor: value })}
               />
@@ -1162,7 +1172,8 @@ const StyleTab: React.FC<{
             {hasStroke && <div>
               <LabeledColorInput
                 label={hasFill ? 'Border' : 'Stroke Color'}
-                value={readColor(annotation.data.borderColor, '#60a5fa')}
+                mixed={mixed('borderColor')}
+                value={readColor(readStrokeColor(annotation), '#60a5fa')}
                 onChange={(value) => applyToSelection({ borderColor: value })}
               />
             </div>}
@@ -1172,7 +1183,7 @@ const StyleTab: React.FC<{
         {hasBorderStyle && <div className="my-2">
           <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Border Style</span>
           <BorderStylePicker
-            value={typeof annotation.data.borderStyle === 'string' ? annotation.data.borderStyle : 'solid'}
+            value={mixed('borderStyle') ? '' : typeof annotation.data.borderStyle === 'string' ? annotation.data.borderStyle : 'solid'}
             onChange={(val) => applyToSelection({ borderStyle: val })}
             allowNone={!isLineLike}
           />
@@ -1180,7 +1191,8 @@ const StyleTab: React.FC<{
 
         {hasBorderWidth && <LabeledNumberInput
           label="Border Width"
-          value={typeof annotation.data.borderWidth === 'number' ? annotation.data.borderWidth : 1}
+          mixed={mixed('borderWidth')}
+          value={readStrokeWidth(annotation)}
           onChange={(value) => {
             const next = Number(value);
             if (!Number.isNaN(next)) applyToSelection({ borderWidth: next });
@@ -1194,7 +1206,7 @@ const StyleTab: React.FC<{
               Opacity / Translucency
             </span>
             <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              {Math.round(currentOpacity * 100)}%
+              {mixed('opacity') ? 'Mixed' : `${Math.round(currentOpacity * 100)}%`}
             </span>
           </div>
           <input
@@ -1245,11 +1257,13 @@ const StyleTab: React.FC<{
           <TwoColumnRow>
             <LabeledColorInput
               label="Text Color"
+              mixed={mixed('textColor')}
               value={readColor(annotation.data.textColor, '#0f172a')}
               onChange={(value) => applyToSelection({ textColor: value })}
             />
             <LabeledNumberInput
               label="Font Size"
+              mixed={mixed('fontSize')}
               value={typeof annotation.data.fontSize === 'number' ? annotation.data.fontSize : 12}
               onChange={(value) => {
                 const next = Number(value);
@@ -1259,6 +1273,7 @@ const StyleTab: React.FC<{
           </TwoColumnRow>
             {fields.includes('fontFamily') && <LabeledSelect
               label="Font"
+              mixed={mixed('fontFamily')}
               value={freeTextFace(annotation.data.fontFamily)}
               onChange={(value) => applyToSelection({ fontFamily: FREE_TEXT_FONTS[value as FreeTextFace].css })}
               options={Object.entries(FREE_TEXT_FONTS).map(([value, font]) => ({ value, label: font.label }))}
@@ -1275,6 +1290,7 @@ const StyleTab: React.FC<{
             </TwoColumnRow>}
             {fields.includes('textAlign') && <LabeledSelect
             label="Text Align"
+            mixed={mixed('textAlign')}
             value={typeof annotation.data.textAlign === 'string' ? annotation.data.textAlign : 'left'}
             onChange={(value) => applyToSelection({ textAlign: value })}
             options={[
@@ -1488,29 +1504,32 @@ const LineCapPicker: React.FC<{
 
 const LabeledNumberInput: React.FC<{
   label: string;
+  mixed?: boolean;
   value: number;
   onChange: (value: string) => void;
   disabled?: boolean;
-}> = ({ label, value, onChange, disabled = false }) => (
+}> = ({ label, value, onChange, disabled = false, mixed = false }) => (
   <LabeledInputShell label={label}>
-    <input type="number" className={baseInputClass} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+    <input type="number" className={baseInputClass} value={mixed ? '' : value} placeholder={mixed ? 'Mixed' : undefined} disabled={disabled} onChange={(e) => { if (e.target.value !== '') onChange(e.target.value); }} />
   </LabeledInputShell>
 );
 
 const LabeledSelect: React.FC<{
   label: string;
+  mixed?: boolean;
   value: string;
   onChange: (value: string) => void;
   options: Array<{ label: string; value: string }>;
   disabled?: boolean;
-}> = ({ label, value, onChange, options, disabled = false }) => (
+}> = ({ label, value, onChange, options, disabled = false, mixed = false }) => (
   <LabeledInputShell label={label}>
     <select
       className={baseInputClass}
-      value={value}
+      value={mixed ? '' : value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
     >
+      {mixed && <option value="" disabled>Mixed</option>}
       {options.map((option) => (
         <option key={option.value} value={option.value}>
           {option.label}
@@ -1667,13 +1686,15 @@ const LabeledTextarea: React.FC<{
 
 const LabeledColorInput: React.FC<{
   label: string;
+  mixed?: boolean;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
-}> = ({ label, value, onChange, disabled }) => {
+}> = ({ label, value, onChange, disabled, mixed = false }) => {
   const safeColor = /^#[0-9a-fA-F]{6}$/.test(value) ? value : '#ffffff';
   return (
     <LabeledInputShell label={label}>
+      {mixed && <span className="block text-xs">Mixed — choose a new colour</span>}
       <input
         type="color"
         disabled={disabled}

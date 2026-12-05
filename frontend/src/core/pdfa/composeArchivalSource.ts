@@ -9,6 +9,7 @@
 
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { composeCommittedPdf } from '@/core/document/commitPipeline';
+import type { DeferredNativeAnnotationEdit } from '@/core/pdf-annotations/nativeAnnotationWriter';
 import { getVerifiedNativeAuthorization } from '@/core/document/fileSaveWorkflow';
 import { useSessionStore } from '@/core/session/store';
 import { useAnnotationStore } from '@/core/annotations/store';
@@ -22,6 +23,7 @@ import type { PdfARemediationOptions } from './types';
 export interface ArchivalSourceBuildResult {
   bytes: Uint8Array;
   fileName: string;
+  deferredNativeEdits?: DeferredNativeAnnotationEdit[];
 }
 
 function dataUrlToBytes(dataUrl: string): Uint8Array {
@@ -113,6 +115,7 @@ export async function composeArchivalSourcePdf(
   const annotationsState = useAnnotationStore.getState();
   const legacyWriter = useCalloutStore.getState();
 
+  let deferredNativeEdits: DeferredNativeAnnotationEdit[] | undefined;
   let workingBytes: Uint8Array | null = session.workingBytes
     ? new Uint8Array(session.workingBytes)
     : null;
@@ -139,7 +142,9 @@ export async function composeArchivalSourcePdf(
         writerElements: legacyWriter.elements,
         replaceManagedAnnotations: true,
         nativeDeletionAuthorization: auth,
+        preserveUnsupportedNativeEdits: true,
       });
+      deferredNativeEdits = committed.deferredNativeEdits;
       workingBytes = new Uint8Array(committed.bytes);
     }
   }
@@ -173,5 +178,6 @@ export async function composeArchivalSourcePdf(
   return {
     bytes: workingBytes,
     fileName: session.fileName || 'document.pdf',
+    ...(deferredNativeEdits?.length ? { deferredNativeEdits } : {}),
   };
 }

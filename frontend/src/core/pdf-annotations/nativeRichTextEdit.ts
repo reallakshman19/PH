@@ -124,3 +124,36 @@ export function editNativeRichText(
   }
   return new XMLSerializer().serializeToString(document);
 }
+
+
+/** Apply only explicitly chosen typography to the destination XHTML. Keep
+ * paragraphs, span boundaries, characters and unselected declarations intact.
+ * The existing text editor validates the same supported XHTML structure. */
+export function formatNativeRichText(xml: string, plain: string, properties: Readonly<Record<string, unknown>>): string {
+  editNativeRichText(xml, plain, plain);
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const body = doc.documentElement.localName === 'body' ? doc.documentElement : doc.getElementsByTagNameNS('*', 'body')[0];
+  const declarations = new Map<string, string>();
+  const size = properties.fontSize;
+  if (typeof size === 'number' && Number.isFinite(size) && size >= 1 && size <= 144) declarations.set('font-size', size + 'pt');
+  const family = properties.fontFamily;
+  if (typeof family === 'string' && /^[a-zA-Z0-9 ,_-]+$/.test(family)) declarations.set('font-family', family);
+  const color = properties.textColor;
+  if (typeof color === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)) declarations.set('color', color);
+  if (properties.fontWeight === 'normal' || properties.fontWeight === 'bold') declarations.set('font-weight', properties.fontWeight);
+  if (properties.fontStyle === 'normal' || properties.fontStyle === 'italic') declarations.set('font-style', properties.fontStyle);
+  if (properties.textAlign === 'left' || properties.textAlign === 'center' || properties.textAlign === 'right') declarations.set('text-align', properties.textAlign);
+  if (!declarations.size) return xml;
+  const elements = [body, ...Array.from(body.getElementsByTagNameNS('*', '*'))];
+  for (const el of elements) {
+    if (el.localName === 'br') continue;
+    const existing = (el.getAttribute('style') ?? '').split(';').filter(value => value.trim());
+    const retained = existing.filter(value => !declarations.has(value.split(':')[0].trim().toLowerCase()));
+    // Apply to nested spans as well: inherited body changes alone would not
+    // override an explicitly styled destination run.
+    el.setAttribute('style', [...retained, ...Array.from(declarations, ([key, value]) => key + ':' + value)].join(';'));
+  }
+  const output = new XMLSerializer().serializeToString(doc);
+  editNativeRichText(output, plain, plain);
+  return output;
+}

@@ -1,62 +1,13 @@
-import { openDB, type DBSchema } from 'idb';
 import { create } from 'zustand';
 import { validateDefaultStampWording } from '../pdf-annotations/stampTextLayout';
 import { isAnnotationType, type AnnotationType } from './annotationTypes';
-import { FREE_TEXT_FONTS, freeTextFace, MAX_FREE_TEXT_FONT_SIZE, MIN_FREE_TEXT_FONT_SIZE } from './freeTextTypography';
 import type { AnnotationData } from './types';
 
-const stroke = ['borderColor', 'borderWidth', 'opacity'] as const;
-const box = ['backgroundColor', ...stroke, 'borderStyle'] as const;
-const freeText = [
-  ...box, 'textColor', 'fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'textAlign', 'autoSize',
-] as const;
-const line = [...stroke, 'borderStyle', 'lineStartCap', 'lineEndCap'] as const;
-
-// An empty list means the placement can repeat but the appearance is fixed.
-// A null entry belongs to a separate workflow without manual annotation placement.
-const toolFields = {
-  highlight: ['backgroundColor', 'opacity'],
-  underline: ['borderColor', 'opacity'],
-  strikeout: ['borderColor', 'opacity'],
-  squiggly: stroke,
-  comment: ['backgroundColor'],
-  'sticky-note': ['backgroundColor'],
-  textbox: freeText,
-  callout: [...freeText, 'leaderStyle', 'arrowHead'],
-  'shape-rect': box,
-  'shape-ellipse': box,
-  'shape-polygon': box,
-  'shape-cloud': ['backgroundColor', ...stroke],
-  ink: stroke,
-  line,
-  arrow: line,
-  'perimeter-takeoff': stroke,
-  stamp: ['backgroundColor', 'borderColor', 'textColor', 'fontSize', 'opacity'],
-  redaction: [],
-  'area-takeoff': null,
-  'piping-support': null,
-  'piping-valve': null,
-} as const satisfies Record<AnnotationType, readonly (keyof AnnotationData)[] | null>;
-
-type StyleField = NonNullable<(typeof toolFields)[AnnotationType]>[number];
-
-interface DefaultProperties {
-  properties: AnnotationData;
-  stampWording?: string;
-}
-
-interface ToolPreference {
-  tool: AnnotationType;
-  keepSelected?: boolean;
-  defaults?: DefaultProperties;
-}
-
-type Preferences = Partial<Record<AnnotationType, ToolPreference>>;
-type StorageStatus = 'idle' | 'loading' | 'available' | 'session-only';
-
-interface ToolPreferenceDb extends DBSchema {
-  tools: { key: AnnotationType; value: ToolPreference };
-}
+import { openAppearancePreferenceDatabase, type Preferences, type StorageStatus, type ToolPreference } from '../appearance-tools/preferenceDatabase';
+import { isNote, isRecord, readStyleValue } from '../appearance-tools/validation';
+import { loadAppearancePreferences } from '../appearance-tools/preferences';
+export * from '../appearance-tools/preferences';
+import { toolFields, type StyleField } from './appearanceCapabilities';
 
 export const useAnnotationToolPreferences = create<{ tools: Preferences; storage: StorageStatus }>(() => ({
   tools: {},
@@ -69,41 +20,6 @@ export function supportsAnnotationRepeat(tool: string): tool is AnnotationType {
 
 export function getAnnotationDefaultFields(tool: AnnotationType): readonly StyleField[] {
   return toolFields[tool] ?? [];
-}
-
-const isNote = (tool: AnnotationType) => tool === 'comment' || tool === 'sticky-note';
-const enumValues = {
-  borderStyle: ['solid', 'dashed', 'dotted', 'none'],
-  fontWeight: ['normal', 'bold'],
-  fontStyle: ['normal', 'italic'],
-  textAlign: ['left', 'center', 'right'],
-  leaderStyle: ['straight', 'elbow'],
-  arrowHead: ['open', 'filled', 'circle', 'square', 'slash', 'diamond', 'none'],
-  lineStartCap: ['none', 'arrow', 'circle', 'square'],
-  lineEndCap: ['none', 'arrow', 'circle', 'square'],
-} satisfies Partial<Record<StyleField, string[]>>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function readStyleValue(tool: AnnotationType, field: StyleField, value: unknown): string | number | boolean | undefined {
-  if (field === 'autoSize') return typeof value === 'boolean' ? value : undefined;
-  if (field === 'fontSize' || field === 'opacity' || field === 'borderWidth') {
-    if (typeof value !== 'number' || !Number.isFinite(value)) return;
-    const min = field === 'fontSize' ? (tool === 'stamp' ? 8 : MIN_FREE_TEXT_FONT_SIZE) : 0;
-    const max = field === 'opacity' ? 1 : tool === 'stamp' ? 36 : MAX_FREE_TEXT_FONT_SIZE;
-    return value >= min && value <= max ? value : undefined;
-  }
-  if (typeof value !== 'string') return;
-  if (field === 'fontFamily') return FREE_TEXT_FONTS[freeTextFace(value)].css;
-  if (field === 'backgroundColor' || field === 'borderColor' || field === 'textColor') {
-    if (field === 'backgroundColor' && value === 'transparent' && tool !== 'highlight' && !isNote(tool)) return value;
-    return /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined;
-  }
-  // The line renderers support the three drawn patterns; they have no hidden stroke mode.
-  if (field === 'borderStyle' && value === 'none' && (tool === 'line' || tool === 'arrow')) return;
-  return enumValues[field].includes(value) ? value : undefined;
 }
 
 export function readAnnotationDefaultProperties(tool: AnnotationType, value: unknown): AnnotationData {
@@ -139,7 +55,7 @@ async function readPreference(value: unknown): Promise<ToolPreference | null> {
   return preference;
 }
 
-let database: ReturnType<typeof openDB<ToolPreferenceDb>> | undefined;
+let database: ReturnType<typeof openAppearancePreferenceDatabase> | undefined;
 let initialization: Promise<void> | undefined;
 
 export function loadAnnotationToolPreferences(): Promise<void> {
@@ -147,17 +63,14 @@ export function loadAnnotationToolPreferences(): Promise<void> {
   useAnnotationToolPreferences.setState({ storage: 'loading' });
   initialization = (async () => {
     try {
-      database = openDB<ToolPreferenceDb>('pdf-hub-annotation-tool-preferences', 1, {
-        upgrade(db) {
-          db.createObjectStore('tools', { keyPath: 'tool' });
-        },
-      });
+      database = openAppearancePreferenceDatabase();
       const db = await database;
       const records = await Promise.all((await db.getAll('tools')).map(readPreference));
       const tools: Preferences = {};
       for (const record of records) {
         if (record) tools[record.tool] = record;
       }
+      await loadAppearancePreferences();
       useAnnotationToolPreferences.setState({ tools, storage: 'available' });
     } catch {
       useAnnotationToolPreferences.setState({ storage: 'session-only' });
@@ -212,4 +125,15 @@ export function newAnnotationToolData(tool: AnnotationType, builtIn: AnnotationD
   if (isNote(tool) && defaults.properties.backgroundColor) data.borderColor = defaults.properties.backgroundColor;
   if (tool === 'stamp' && defaults.stampWording !== undefined) data.text = defaults.stampWording;
   return data;
+}
+
+
+/** Merge compatible appearance into a placement tool, never copy text/geometry. */
+export async function saveCrossTypeAppearanceDefaults(type: AnnotationType, properties: AnnotationData): Promise<boolean> {
+  await loadAnnotationToolPreferences();
+  const accepted = readAnnotationDefaultProperties(type, properties);
+  if (!Object.keys(accepted).length) return false;
+  const existing = useAnnotationToolPreferences.getState().tools[type]?.defaults;
+  await updatePreference(type, { defaults: { ...existing, properties: { ...existing?.properties, ...accepted } } });
+  return true;
 }

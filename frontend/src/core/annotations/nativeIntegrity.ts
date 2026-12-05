@@ -36,7 +36,7 @@ export type NativeEditableField =
   | 'rect' | 'text' | 'calloutTextRuns' | 'anchor' | 'knee' | 'leaderStyle' | 'arrowHead'
   | 'rotation' | 'fontSize' | 'fontWeight' | 'fontStyle' | 'fontFamily'
   | 'textColor' | 'textAlign' | 'borderColor' | 'backgroundColor'
-  | 'borderWidth' | 'borderStyle' | 'opacity';
+  | 'borderWidth' | 'borderStyle' | 'opacity' | 'lineStartCap' | 'lineEndCap' | 'leaders';
 
 export interface NativeEditProvenance {
   sourceRevision: string;
@@ -70,7 +70,7 @@ export const nativeEditableFields: readonly NativeEditableField[] = [
   'rect', 'text', 'calloutTextRuns', 'anchor', 'knee', 'leaderStyle', 'arrowHead',
   'rotation', 'fontSize', 'fontWeight', 'fontStyle', 'fontFamily',
   'textColor', 'textAlign', 'borderColor', 'backgroundColor',
-  'borderWidth', 'borderStyle', 'opacity',
+  'borderWidth', 'borderStyle', 'opacity', 'lineStartCap', 'lineEndCap', 'leaders',
 ];
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);

@@ -221,6 +221,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const editBackend:CadEditBackend={
     edits:projection?.edits??[],getEdits:()=>{const current=currentSession();return current?projectUnifiedCad(current.present).edits:[];},
     execute:(commands,intent)=>{const next=dispatchEngineering(ensureSession(),{type:'native-transaction',commands,intent});commitSession(next);},
+    isProjectedRoute:id=>projection?.bindings.has(id)??false,
     step,canUndo:!!session?.past.length,canRedo:!!session?.future.length,
     initialSelection:selected.map(id=>projection?.bindings.has(id)?id:[...(projection?.bindings??[])].find(([,ids])=>ids.includes(id))?.[0]??id),onSelection:updateSelection,
   };

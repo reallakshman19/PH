@@ -125,6 +125,24 @@ describe('native callout leader geometry', () => {
     expect(values((await nativeRoot(second)).dictionary, 'CL')).toEqual([60, 735, 90, 632, 140, 632]);
   });
 
+  it('combines an authorized leader edit, body resize, text and typography in one save', async () => {
+    const bytes = await richCallout();
+    const [original] = (await readNativePdfAnnotations(bytes)).annotations;
+    const edit: PdfAnnotation = { ...original, rect: { ...original.rect, width: original.rect.width+24, height: original.rect.height+8 },
+      data: { ...original.data, knee: {x:70,y:694}, text:'Updated destination', fontSize:10,
+        nativeInterop:{fidelityClass:'MUTATED_USER_EDIT',reason:'USER_EDITED',richText:true} } };
+    const changed = await write(bytes,original,edit,['rect','knee','text','fontSize']);
+    const {dictionary,form}=await nativeRoot(changed);
+    expect(values(dictionary,'CL').slice(0,4)).toEqual([40,45,70,98]);
+    expect(dictionary.lookup(name('Contents'),lib.PDFString,lib.PDFHexString).decodeText()).toBe('Updated destination');
+    const rc=dictionary.lookup(name('RC'),lib.PDFString,lib.PDFHexString).decodeText();
+    expect(rc).toContain('Updated destination');expect(rc).toContain('font-size:10pt');
+    expect(originalCalloutBody(form,lib)?.stream.dict.get(name('PDFHubTextUnderlay'))).toBeDefined();
+    const [reopened]= (await readNativePdfAnnotations(changed)).annotations;
+    expect(reopened.rect.width).toBeCloseTo(edit.rect.width);
+    expect(reopened.rect.height).toBeCloseTo(edit.rect.height);
+  });
+
   it('keeps text editing available after moving an imported leader', async () => {
     const bytes = await richCallout();
     const [original] = (await readNativePdfAnnotations(bytes)).annotations;

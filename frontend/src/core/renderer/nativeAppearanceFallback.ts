@@ -1,5 +1,8 @@
 import { displayOptionalContent } from '@/adapters/pdf-renderer/displayOptionalContent';
 import { AnnotationMode, getDocument, type PDFDocumentProxy } from 'pdfjs-dist';
+import type { PdfAnnotation } from '@/core/annotations/types';
+import { parseRootAnnotation } from '@/core/pdf-annotations/nativeAnnotationReader';
+import { editedNativePaintDictionary } from '@/core/pdf-annotations/nativePaintEdit';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 
 /**
@@ -18,6 +21,7 @@ export async function renderIsolatedNativeAppearances(
   doc: PDFDocumentProxy,
   sourcePageNumber: number,
   requestedRefs: readonly string[],
+  edits: readonly PdfAnnotation[] = [],
 ): Promise<Map<string, string>> {
   const lib = await pdfLib();
   // PDF.js getData returns the exact loaded revision, even if the document
@@ -30,7 +34,10 @@ export async function renderIsolatedNativeAppearances(
   const annotations = source.node.lookupMaybe(lib.PDFName.of('Annots'), lib.PDFArray);
   if (!annotations) return new Map();
 
-  const wanted = new Set(requestedRefs);
+  const wanted = new Set([...requestedRefs,...edits.flatMap(edit => edit.data.nativeAppearanceRef ? [edit.data.nativeAppearanceRef] : [])]);
+  const originalWanted = new Set(requestedRefs);
+  const editsByRef = new Map<string,PdfAnnotation[]>();
+  for(const edit of edits){const ref=edit.data.nativeAppearanceRef;if(!ref)continue;const list=editsByRef.get(ref)??[];list.push(edit);editsByRef.set(ref,list);}
   const materialized: Array<{ ref: string; pageNumber: number }> = [];
   const originalCount = pdf.getPageCount();
   const media = source.getMediaBox();
@@ -55,14 +62,30 @@ export async function renderIsolatedNativeAppearances(
     const height = Math.abs(y1 - y0);
     if (width < 0.1 || height < 0.1) continue;
 
-    const page = pdf.addPage([media.width, media.height]);
-    page.setMediaBox(media.x, media.y, media.width, media.height);
-    page.setCropBox(left, bottom, width, height);
-    page.setRotation(lib.degrees(rotation));
-    // A single indirect /Annot reference means other source annotations
-    // cannot contaminate this preview, even when their /Rects overlap.
-    page.node.set(lib.PDFName.of('Annots'), pdf.context.obj([raw]));
-    materialized.push({ ref, pageNumber: originalCount + materialized.length + 1 });
+    const append = (id:string, appearance?:import('pdf-lib').PDFDict) => {
+      const page = pdf.addPage([media.width, media.height]);
+      page.setMediaBox(media.x, media.y, media.width, media.height);
+      page.setCropBox(left, bottom, width, height);
+      page.setRotation(lib.degrees(rotation));
+      // Never put changed paint into the original annotation dictionary.
+      if (appearance) appearance.set(lib.PDFName.of('P'),page.ref);
+      page.node.set(lib.PDFName.of('Annots'), pdf.context.obj([appearance?pdf.context.register(appearance):raw]));
+      materialized.push({ ref:id, pageNumber: originalCount + materialized.length + 1 });
+    };
+    if (originalWanted.has(ref)) append(ref);
+    for(const edit of editsByRef.get(ref)??[]){
+      try {
+        const model=parseRootAnnotation(dict,source,sourcePageNumber,index,lib);
+        const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+        if(!model||model.type!==edit.type||edit.data.nativeCopySource||!same(model.rect,edit.rect)
+          || ['points','paths','rotation','text','content','lineStartCap','lineEndCap','textMarkupQuads'].some(k=>!same(model.data[k],edit.data[k])))continue;
+        const painted=editedNativePaintDictionary(pdf,dict,model,edit,lib);
+        append(edit.id,painted);
+      } catch {
+        // The live overlay remains available for unsupported edits. The
+        // writer independently retains the original when it cannot edit AP.
+      }
+    }
   }
   if (materialized.length === 0) return new Map();
 

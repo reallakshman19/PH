@@ -3,6 +3,8 @@ import * as pdfLib from 'pdf-lib';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { writeNativePdfAnnotations } from '../nativeAnnotationWriter';
 import { readNativePdfAnnotations } from '../nativeAnnotationReader';
+import { createMarkupSpace, viewPointToPdf } from '../markupGeometry';
+import { computeCalloutPath } from '@/core/annotations/callout-geometry';
 import { createExportWorkerMessageHandler } from '@/core/export/exportWorkerEntrypoint';
 import { ExportWorkerClient, type ExportWorkerLike } from '@/core/export/exportWorkerClient';
 import type { ExportWorkerRequest, ExportWorkerResponse } from '@/core/export/exportWorkerTypes';
@@ -84,6 +86,25 @@ function createMultiLeaderCallout(id = 'callout-cad-1'): PdfAnnotation {
 }
 
 describe('Worker-Backed ISO 32000-1 /AP Stream PDF Serialization (Mini-Phase N.4)', () => {
+  it.each([0,90,180,270])('paints secondary branch in correct crop/rotation space at %s degrees', async rotation=>{
+    const doc=await pdfLib.PDFDocument.create(),page=doc.addPage([700,700]);
+    page.setCropBox(20,30,500,500);page.setRotation(pdfLib.degrees(rotation));
+    const item=createMultiLeaderCallout();
+    const bytes=(await writeNativePdfAnnotations(await doc.save(),[item])).bytes;
+    const saved=await pdfLib.PDFDocument.load(bytes),p=saved.getPage(0),k=pdfLib.PDFName.of;
+    const root=p.node.Annots()!.lookup(0,pdfLib.PDFDict);
+    const rect=root.lookup(k('Rect'),pdfLib.PDFArray).asArray().map(v=>saved.context.lookup(v,pdfLib.PDFNumber).asNumber());
+    const form=root.lookup(k('AP'),pdfLib.PDFDict).lookup(k('N'),pdfLib.PDFStream) as pdfLib.PDFRawStream;
+    const program=new TextDecoder().decode(pdfLib.decodePDFRawStream(form).decode());
+    const branch=item.data.leaders![1],space=createMarkupSpace(p.getCropBox(),p.getRotation().angle);
+    const f=(v:number)=>String(Number(v.toFixed(5)));
+    const expected=computeCalloutPath(branch.anchor,item.rect,{leaderStyle:branch.leaderStyle,kneePoint:branch.knee}).points.map((pt,i)=>{
+      const point=viewPointToPdf(pt.x,pt.y,space);
+      return f(point.x-rect[0])+' '+f(point.y-rect[1])+(i?' l':' m');
+    }).join('\n');
+    expect(program).toContain(expected);
+  });
+
   it('FALSIFY-PDF-01: Export serializes callouts with valid ISO 32000-1 /Subtype /FreeText, /IT /FreeTextCallout, /CL coordinates, and /AP (/N) stream rendering ASME landing shelf', async () => {
     const baseBytes = await createBasePdfBytes();
     const callout = createMultiLeaderCallout('callout-cad-1');

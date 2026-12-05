@@ -166,8 +166,38 @@ describe('native rich text after replacing trailing sheets', () => {
     expect(reread.annotations).toEqual(expect.arrayContaining([expect.objectContaining({
       id: 'new-note', pageNumber: 3, data: expect.objectContaining({ text: 'This supported edit must survive' }),
     })]));
+    const flat = await composeCommittedPdf({ ...input, preserveUnsupportedNativeEdits: true });
+    expect(flat.deferredNativeEdits).toEqual(composed.deferredNativeEdits);
+    const flatDoc = await lib.PDFDocument.load(flat.bytes);
+    expect(flatDoc.getPage(0).node.has(key('Annots'))).toBe(false);
+    expect(flatDoc.getPage(0).node.Resources()!.has(key('XObject'))).toBe(true);
     expect(blocked.data.text).toBe('Pending text');
     expect(await FileAdapter.hashBytes(baseBytes)).toBe(hash);
+  });
+
+  it('retains more than 32 unsupported originals in a single save while preserving a supported edit', async () => {
+    const lib=await import('pdf-lib'), key=lib.PDFName.of;
+    const doc=await lib.PDFDocument.create(),page=doc.addPage([300,800]);
+    const refs=[];
+    for(let i=0;i<35;i++)refs.push(doc.context.register(doc.context.obj({
+      Type:'Annot',Subtype:'FreeText',Rect:[10,10+i*20,180,28+i*20],P:page.ref,
+      NM:lib.PDFString.of('unsupported-'+i),Contents:lib.PDFString.of('Original'),
+      RC:lib.PDFHexString.fromText('<body><p><strong>Original</strong></p></body>'),
+      DA:lib.PDFString.of('/Helv 9 Tf 0 0 0 rg'),
+    })));
+    page.node.set(key('Annots'),doc.context.obj(refs));
+    const baseBytes=await doc.save();
+    const {annotations:original}=await readNativePdfAnnotations(baseBytes);
+    expect(original).toHaveLength(35);
+    const annotations:PdfAnnotation[]=original.map(a=>({...a,data:{...a.data,text:'Pending',nativeInterop:{fidelityClass:'MUTATED_USER_EDIT',reason:'USER_EDITED',richText:true}}}));
+    annotations.push({id:'supported',type:'comment',pageNumber:1,rect:{x:200,y:30,width:20,height:20},data:{text:'Keep this edit'},createdAt:1,updatedAt:1});
+    const nativeDeletionAuthorization={sourceRevision:await FileAdapter.hashBytes(baseBytes),sourcePageIds:['page'],tombstones:[],
+      verifiedEditFields:original.map(a=>({pageNumber:1,sourceRef:a.data.nativeSourceRef!,field:'text' as const,value:'Pending'}))};
+    const result=await composeEditablePdf({baseBytes,annotations,writerElements:[],replaceManagedAnnotations:true,nativeDeletionAuthorization,preserveUnsupportedNativeEdits:true});
+    expect(result.deferredNativeEdits).toHaveLength(35);
+    const reopened=(await readNativePdfAnnotations(result.bytes)).annotations;
+    expect(reopened.filter(a=>a.data.text==='Original')).toHaveLength(35);
+    expect(reopened.some(a=>a.id==='supported'&&a.data.text==='Keep this edit')).toBe(true);
   });
 
   it('does not allow a stale cache to authorize replacing real source text', async () => {

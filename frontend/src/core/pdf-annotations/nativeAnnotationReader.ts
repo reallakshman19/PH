@@ -377,7 +377,7 @@ function readPageAnnotationRecords(
   return records;
 }
 
-function parseRootAnnotation(
+export function parseRootAnnotation(
   dict: PDFDict,
   page: PDFPage,
   pageNumber: number,

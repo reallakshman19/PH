@@ -1,3 +1,4 @@
+import { readFillColor, readStrokeColor, readStrokeWidth, readAppearanceOpacity } from '../../core/annotations/readers';
 import React from 'react';
 import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { SelectionHandles } from './shared/SelectionHandles';
@@ -57,9 +58,9 @@ export function computeParametricCloudPath(
 export const ShapeCloudNode: React.FC<AnnotationNodeProps<'shape-cloud'>> = ({
   annotation, rect, scale, isSelected, onSelect, onTransformStart,
 }) => {
-  const bg = annotation.data?.backgroundColor ?? 'transparent';
-  const border = annotation.data?.borderColor ?? '#3b82f6';
-  const width = annotation.data?.borderWidth ?? 2;
+  const bg = readFillColor(annotation);
+  const border = readStrokeColor(annotation);
+  const width = readStrokeWidth(annotation);
   const arcRadius = (annotation.data?.cloudArcRadius ?? 8) * scale;
   const inverted = Boolean(annotation.data?.cloudInverted);
   const pathD = computeParametricCloudPath(rect.width, rect.height, arcRadius, inverted);
@@ -70,7 +71,7 @@ export const ShapeCloudNode: React.FC<AnnotationNodeProps<'shape-cloud'>> = ({
       style={{
         position: 'absolute',
         left: rect.x, top: rect.y, width: rect.width, height: rect.height,
-        opacity: annotation.data?.opacity ?? 1,
+        opacity: readAppearanceOpacity(annotation),
         cursor: 'pointer', pointerEvents: 'all',
       }}
       onPointerDown={e => { onSelect(e); onTransformStart(e, 'move'); }}

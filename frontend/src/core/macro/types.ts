@@ -18,7 +18,10 @@ export type InsertPosition =
 import type { ContentBlock } from './layout/LayoutEngine';
 import type { MacroExecutionBudget, MacroResourceLimits } from './resourceBudget';
 
+import type { AppearanceReplacementRule } from '../annotations/appearanceQueries';
+
 export type MacroStep =
+  | { op: 'replace_annotation_properties'; selector: PageSelector; rules: AppearanceReplacementRule[] }
   | {
       op: 'add_content_page';
       position: InsertPosition;

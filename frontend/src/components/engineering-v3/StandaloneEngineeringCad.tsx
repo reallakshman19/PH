@@ -41,7 +41,7 @@ export default function StandaloneEngineeringCad({sheet}:{sheet:CadSheet}){
  }
  const current=()=>currentStandaloneV3(sheet)??session;
  const projection=projectUnifiedCad(session.present);
- const backend:CadEditBackend={edits:projection.edits,getEdits:()=>projectUnifiedCad(current().present).edits,execute:(commands,intent)=>commit(dispatchEngineering(current(),{type:'native-transaction',commands,intent})),step:direction=>stepStandaloneV3(sheet,direction),canUndo:session.past.length>0,canRedo:session.future.length>0,onSelection:setSelection};
+ const backend:CadEditBackend={edits:projection.edits,getEdits:()=>projectUnifiedCad(current().present).edits,execute:(commands,intent)=>commit(dispatchEngineering(current(),{type:'native-transaction',commands,intent})),step:direction=>stepStandaloneV3(sheet,direction),isProjectedRoute:id=>projection.bindings.has(id),canUndo:session.past.length>0,canRedo:session.future.length>0,onSelection:setSelection};
  const quantities=useMemo(()=>showMto?deriveQuantities(editedModel(session.present)):undefined,[session,showMto]);
  async function save(){
   try{downloadBlob(await saveStandaloneV3File(sheet,current()),standaloneV3FileName(sheet));setNotice('Canvas V3 drawing saved.');}

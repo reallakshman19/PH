@@ -1,3 +1,4 @@
+import { parseCadPaintPatch, type CadPaintPatch } from '../engineering-canvas/pathAppearance';
 import type { SourceScenePath } from './sourceScene';
 import type { AffineMatrix2D } from './types';
 import { isPathTransform, transformNativePath } from '../engineering-canvas/pathTransforms';
@@ -19,6 +20,8 @@ export interface CadPathEdit {
   /** Independent authored geometry, rather than a source-path delta. */
   native?: NativePathData;
   nativeOrder?: number;
+  /** Local appearance-only override for a harvested source path. */
+  appearance?: CadPaintPatch;
 }
 
 export interface CadProjectV1 {
@@ -70,7 +73,8 @@ export function parseCadEdits(values:unknown,version:1|2|3,nativeOnly=false):Cad
       || (edit.transform !== undefined && (version === 1 || !isPathTransform(edit.transform)))
       || (nativeId ? version !== 3 || edit.native === undefined || typeof edit.nativeOrder !== 'number' || !Number.isSafeInteger(edit.nativeOrder) || edit.nativeOrder < 0 : edit.native !== undefined || edit.nativeOrder !== undefined)
       || (nativeOnly && (!nativeId || edit.pageNumber!==1))
-      || (!nativeId && !edit.hidden && edit.x === 0 && edit.y === 0 && !edit.transform)) return invalid();
+      || (edit.appearance !== undefined && (version !== 3 || Boolean(nativeId)))
+      || (!nativeId && !edit.hidden && edit.x === 0 && edit.y === 0 && !edit.transform && edit.appearance === undefined)) return invalid();
     let native:NativePathData|undefined;
     if(nativeId){
       try{
@@ -79,10 +83,12 @@ export function parseCadEdits(values:unknown,version:1|2|3,nativeOnly=false):Cad
         if(edit.transform)transformNativePath(shape,edit.transform);
       }catch{return invalid();}
     }
+    let appearance: CadPaintPatch | undefined;
+    if (edit.appearance !== undefined) { try { appearance = parseCadPaintPatch(edit.appearance); } catch { return invalid(); } if (!Object.keys(appearance).length) return invalid(); }
     seen.add(edit.pathId);
     return { pageNumber: edit.pageNumber, pathId: edit.pathId, pathSha256: edit.pathSha256, x: edit.x, y: edit.y, hidden: edit.hidden,
       ...(edit.transform ? { transform: [...edit.transform] as AffineMatrix2D } : {}),
-      ...(native ? {native,nativeOrder:edit.nativeOrder} : {}) };
+      ...(native ? {native,nativeOrder:edit.nativeOrder} : {}), ...(appearance ? {appearance} : {}) };
   });
 }
 

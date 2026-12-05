@@ -27,7 +27,6 @@ import {
 } from './pageAnchor';
 import {
   guardNativeInteropAnnotationPatch,
-  guardNativeInteropStylePatch,
   markNativeAppearanceDirty,
 } from './nativeInteropFidelity';
 export { hasNativeRichTextSemantics } from './nativeInteropFidelity';
@@ -44,6 +43,7 @@ import {
   type NativeDeletionTombstone,
   type NativeIntegrityState,
 } from './nativeIntegrity';
+import { prepareAppearanceData, type AppearanceUpdate } from './appearance';
 import type { ReviewReply } from '../review/types';
 import type {
   AnnotationData,
@@ -134,6 +134,7 @@ interface AnnotationActions {
   deleteReviewReply: (id: string, replyId: string) => void;
   toggleLockSelection: () => void;
   updateStyleForSelection: (stylePatch: Partial<AnnotationStyle> & Partial<AnnotationData>) => Promise<boolean>;
+  applyAppearancePatches: (updates: readonly AppearanceUpdate[], historyLabel?: string) => Promise<boolean>;
   setPageCalibration: (pageNumber: number, calibration: ScaleCalibration) => void;
   setAllPagesCalibration: (calibration: ScaleCalibration) => void;
   getPageCalibration: (pageNumber: number) => ScaleCalibration;
@@ -1305,61 +1306,34 @@ export const useAnnotationStore =
     });
   },
   updateStyleForSelection: (stylePatch) => {
-    const targetIds = [
-      ...get().selectedAnnotationIds,
-    ];
-
+    const targetIds = new Set(get().selectedAnnotationIds);
+    const generation = getDocumentSessionGeneration();
     return runMutation((state) => {
-      if (targetIds.length === 0) return state;
-
-      const selectedSet = new Set(targetIds);
-      const nextAnnotations = state.annotations.map((annotation) => {
-        if (!selectedSet.has(annotation.id)) return annotation;
-        if (annotation.data.locked === true && !('locked' in stylePatch)) return annotation;
-
-        const guardedStylePatch = guardNativeInteropStylePatch(annotation, stylePatch);
-        const patch: AnnotationData = {};
-        const directKeys = [
-          'backgroundColor', 'borderColor', 'borderWidth', 'borderStyle', 'borderRadius',
-          'opacity', 'textColor', 'fontSize', 'fontWeight', 'fontStyle', 'fontFamily',
-          'textAlign', 'lineHeight', 'autoSize', 'leaderStyle', 'arrowHead',
-          'lineStartCap', 'lineEndCap', 'locked',
-          'shelfStyle', 'shelfLength', 'leaders',
-        ] as const;
-        for (const key of directKeys) {
-          if (Object.prototype.hasOwnProperty.call(guardedStylePatch, key)) {
-            Object.assign(patch, { [key]: guardedStylePatch[key] });
-          }
-        }
-        if (guardedStylePatch.fill !== undefined) patch.backgroundColor = guardedStylePatch.fill;
-        if (guardedStylePatch.stroke !== undefined) patch.borderColor = guardedStylePatch.stroke;
-        if (guardedStylePatch.strokeWidth !== undefined) patch.borderWidth = guardedStylePatch.strokeWidth;
-        if (Object.keys(patch).length === 0) return annotation;
-        const guarded = guardNativeInteropAnnotationPatch(annotation, { data: { ...annotation.data, ...patch } });
-        if (!guarded.data) return annotation;
-        return withNativeEditProvenance(
-          annotation,
-          markNativeAppearanceDirty(annotation, {
-            ...annotation, data: guarded.data, updatedAt: Date.now(),
-          }),
-          useSessionStore.getState().documentKey,
-          uuidv4(),
-        );
-      });
-
-      if (
-        nextAnnotations.every(
-          (annotation, index) => annotation === state.annotations[index],
-        )
-      ) {
-        return state;
+      if (generation !== getDocumentSessionGeneration()) return null;
+      const updates: AnnotationUpdates = [];
+      for (const annotation of state.annotations) {
+        if (!targetIds.has(annotation.id)) continue;
+        const data = prepareAppearanceData(annotation, stylePatch, true);
+        if (data) updates.push({ id: annotation.id, data: { data } });
       }
+      return patchAnnotations(state, updates);
+    }, 'Edit annotation appearance');
+  },
 
-      return annotationSnapshot(
-        state,
-        nextAnnotations,
-      );
-    });
+  applyAppearancePatches: (updates, historyLabel = 'Match annotation properties') => {
+    const generation = getDocumentSessionGeneration();
+    const byId = new Map(updates.map(({ id, patch }) => [id, { ...patch }]));
+    return runMutation((state) => {
+      if (generation !== getDocumentSessionGeneration()) return null;
+      const prepared: AnnotationUpdates = [];
+      for (const annotation of state.annotations) {
+        const patch = byId.get(annotation.id);
+        if (!patch) continue;
+        const data = prepareAppearanceData(annotation, patch);
+        if (data) prepared.push({ id: annotation.id, data: { data } });
+      }
+      return patchAnnotations(state, prepared);
+    }, historyLabel);
   },
 
   setPageCalibration: (pageNumber, calibration) => {

@@ -530,6 +530,29 @@ describe('annotation store', () => {
     expect(items[1].data.locked).toBe(true);
   });
 
+  it('applies explicit target-specific appearance patches without changing selection, geometry or content', async () => {
+    const store = useAnnotationStore.getState();
+    store.setAnnotations([
+      { ...baseAnnotation('line', 1, 10, 20), type: 'line', data: { points: [1, 2, 3, 4] } },
+      { ...baseAnnotation('box', 1, 40, 20), data: { text: 'Keep' } },
+      { ...baseAnnotation('locked', 1, 70, 20), data: { locked: true } },
+    ]);
+    store.setSelection(['box']);
+    expect(await store.applyAppearancePatches([
+      { id: 'line', patch: { borderColor: '#ff0000', backgroundColor: '#ffffff' } },
+      { id: 'box', patch: { fontSize: 18, text: 'Do not copy' } },
+      { id: 'locked', patch: { fontSize: 20 } },
+    ])).toBe(true);
+    const state = useAnnotationStore.getState();
+    expect(state.selectedAnnotationIds).toEqual(['box']);
+    expect(state.annotations[0].data).toMatchObject({ borderColor: '#ff0000', points: [1, 2, 3, 4] });
+    expect(state.annotations[0].data.backgroundColor).toBeUndefined();
+    expect(state.annotations[1].data).toMatchObject({ fontSize: 18, text: 'Keep' });
+    expect(state.annotations[2].data).toMatchObject({ locked: true });
+    expect(state.annotations[2].data.fontSize).toBeUndefined();
+    expect(await store.applyAppearancePatches([{ id: 'box', patch: { fontSize: 18 } }])).toBe(false);
+  });
+
   it('alignSelection ignores locked annotations and moves unlocked records', () => {
     const store = useAnnotationStore.getState();
     store.setAnnotations([

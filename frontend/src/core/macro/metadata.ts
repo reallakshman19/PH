@@ -26,6 +26,7 @@ export interface MacroOpMetadata {
  * Keyed by op name — must match registry.ts keys exactly.
  */
 export const MACRO_OP_METADATA: Record<string, MacroOpMetadata> = {
+  replace_annotation_properties: { op: 'replace_annotation_properties', mode: 'client', category: 'annotation', label: 'Replace Annotation Properties', description: 'Apply appearance replacement rules across pages', requiresDocument: true, requiresSelection: false },
   // ── Client-safe page operations ────────────────────────────────
   rotate_pages:      { op: 'rotate_pages',      mode: 'client', category: 'page',        label: 'Rotate Pages',        description: 'Rotate selected pages by 90°/180°/270°',    requiresDocument: true,  requiresSelection: false },
   extract_pages:     { op: 'extract_pages',      mode: 'client', category: 'page',        label: 'Extract Pages',       description: 'Extract pages to a new PDF',                 requiresDocument: true,  requiresSelection: false },

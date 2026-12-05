@@ -82,6 +82,7 @@ export type NativeAppearancePreviewState = 'loading' | 'ready' | 'unavailable';
  */
 export function useNativeAppearancePreviews(doc: PDFDocumentProxy, annotations: PdfAnnotation[]): {
   images: Record<string, string>;
+  editedImages?: Record<string, string>;
   state: NativeAppearancePreviewState;
 } {
   const requests = annotations
@@ -90,6 +91,28 @@ export function useNativeAppearancePreviews(doc: PDFDocumentProxy, annotations: 
         && ['textbox', 'callout', 'line', 'arrow', 'shape-rect', 'shape-ellipse', 'shape-cloud'].includes(item.type))))
     .map((item) => ({ ref: item.data.nativeAppearanceRef!, page: item.data.nativeCopySource?.pageNumber ?? item.pageNumber }));
   const requestKey = JSON.stringify(requests.sort((a, b) => a.page - b.page || a.ref.localeCompare(b.ref)));
+  // Only request actual paint changes in imported drawing artwork. The
+  // native renderer resolves each target against the PDF source model.
+  const editKey = JSON.stringify(annotations.filter(item=>item.data.nativeAppearanceDirty
+    && item.data.nativeAppearanceImported && item.data.nativeAppearanceRef && !item.data.nativeCopySource
+    && !item.data.nativeBoxShapeGenerated
+    && (['shape-rect','shape-ellipse','shape-cloud','line','arrow'].includes(item.type) || (item.type==='stamp'&&item.data.nativeStampAppearanceKind==='imported'))).map(item=>({
+      id:item.id,type:item.type,pageNumber:item.pageNumber,rect:item.rect,createdAt:item.createdAt,updatedAt:item.updatedAt,
+      data:Object.fromEntries(['nativeAppearanceRef','backgroundColor','borderColor','borderWidth','borderStyle','opacity',
+        'points','paths','rotation','text','content','lineStartCap','lineEndCap','textMarkupQuads'].map(k=>[k,item.data[k]])),
+    })));
+  const [editedResult,setEditedResult]=useState<{doc:PDFDocumentProxy;key:string;images:Record<string,string>}|null>(null);
+  useEffect(()=>{
+    let active=true;
+    const edits=JSON.parse(editKey) as PdfAnnotation[];
+    if(edits.length)void Promise.all([...new Set(edits.map(e=>e.pageNumber))].map(page=>
+      renderIsolatedNativeAppearances(doc,page,[],edits.filter(e=>e.pageNumber===page))))
+      .then(results=>{if(active)setEditedResult({doc,key:editKey,images:Object.fromEntries(results.flatMap(result=>[...result]))});})
+      .catch(error=>{if(active){logError('annotation','Could not render edited native appearances',{error:String(error)});setEditedResult({doc,key:editKey,images:{}});}});
+    return ()=>{active=false;};
+  },[doc,editKey]);
+  const editedImages=editedResult?.doc===doc&&editedResult.key===editKey?editedResult.images:{};
+
   const [result, setResult] = useState<{
     doc: PDFDocumentProxy;
     requestKey: string;
@@ -128,7 +151,7 @@ export function useNativeAppearancePreviews(doc: PDFDocumentProxy, annotations: 
   // another file's appearance while the new document's images are loading.
   if (!requests.length) return { images: {}, state: 'unavailable' };
   if (result?.doc !== doc || result.requestKey !== requestKey) return { images: {}, state: 'loading' };
-  return { images: result.images, state: Object.keys(result.images).length ? 'ready' : 'unavailable' };
+  return { images: result.images, ...(Object.keys(editedImages).length ? { editedImages } : {}), state: Object.keys(result.images).length ? 'ready' : 'unavailable' };
 }
 
 export function useNativeAnnotationAppearances(doc: PDFDocumentProxy, annotations: PdfAnnotation[]): Record<string, string> {

@@ -30,7 +30,7 @@ const NATIVE_AP_VISUAL_KEYS = [
   'textAlign', 'textColor', 'lineHeight', 'backgroundColor', 'borderColor',
   'borderWidth', 'borderStyle', 'borderRadius', 'opacity', 'style',
   'anchor', 'knee', 'leaderStyle', 'arrowHead', 'points', 'paths',
-  'lineStartCap', 'lineEndCap', 'rotation', 'nativeMarkupTurn',
+  'lineStartCap', 'lineEndCap', 'leaders', 'shelfStyle', 'shelfLength', 'rotation', 'nativeMarkupTurn',
   'nativeBoxShapeTurn', 'textMarkupQuads',
 ] as const satisfies readonly (keyof AnnotationData)[];
 

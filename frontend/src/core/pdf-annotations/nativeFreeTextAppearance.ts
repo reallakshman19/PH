@@ -3,6 +3,7 @@ import { normalizeCalloutTextRuns } from '@/core/annotations/calloutTextRuns';
 import { editorPdfFontName, embedEditorPdfFont } from '@/core/pdf-fonts/editorPdfFont';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { computeCalloutPath } from '@/core/annotations/callout-geometry';
+import { viewPointToPdf, type MarkupSpace } from './markupGeometry';
 import { calloutBodyRect } from './freeTextGeometry';
 import { makeTextlessUnderlay } from './nativeAppearanceUnderlay';
 import { computeFileHash } from '@/core/document/fileHash';
@@ -172,6 +173,7 @@ export async function attachNativeFreeTextAppearance(
   borderWidth: number,
   lib: Lib,
   preserveGraphicsFrom?: PDFDict,
+  pageSpace?: MarkupSpace,
 ): Promise<void> {
   if (annotation.type !== 'textbox' && annotation.type !== 'callout') return;
   if (dict.get(lib.PDFName.of('AP'))) return;
@@ -421,14 +423,20 @@ export async function attachNativeFreeTextAppearance(
         }
       }
       if (Array.isArray(annotation.data.leaders) && annotation.data.leaders.length > 1) {
-        const bodyBox = { x: body[0], y: body[1], width: body[2] - body[0], height: body[3] - body[1] };
         for (const branch of annotation.data.leaders.slice(1)) {
-          const localAnchor = { x: branch.anchor.x - left, y: branch.anchor.y - bottom };
-          const localKnee = branch.knee ? { x: branch.knee.x - left, y: branch.knee.y - bottom } : null;
-          const branchPath = computeCalloutPath(localAnchor, bodyBox, {
+          // Branches use editor-space coordinates (crop-relative, y-down).
+          // Route in that space first, then transform the entire path.
+          // Mixing a PDF body rectangle with view-space points mirrors or
+          // displaces secondary branches, particularly on rotated pages.
+          const path = computeCalloutPath(branch.anchor, annotation.rect, {
             leaderStyle: branch.leaderStyle ?? 'straight',
-            kneePoint: localKnee,
+            kneePoint: branch.knee,
           });
+          const local = (point: { x:number; y:number }) => {
+            const p = pageSpace ? viewPointToPdf(point.x, point.y, pageSpace) : point;
+            return { x:p.x-left, y:p.y-bottom };
+          };
+          const branchPath = { points:path.points.map(local), anchorPoint:local(path.anchorPoint) };
           if (branchPath.points.length >= 2) {
             commands.push(`${rgb(stroke)} RG`, `${f(Math.max(borderWidth, 0.5))} w`, `${f(branchPath.points[0].x)} ${f(branchPath.points[0].y)} m`);
             for (const pt of branchPath.points.slice(1)) commands.push(`${f(pt.x)} ${f(pt.y)} l`);
