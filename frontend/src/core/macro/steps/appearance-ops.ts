@@ -1,3 +1,4 @@
+import type { MacroStep } from '../types';
 import { macroRegistry, type StepResult } from '../registry';
 import { resolvePageSelector } from './page-ops';
 import { readNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationReader';
@@ -7,7 +8,7 @@ import { prepareAppearanceData } from '@/core/annotations/appearance';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import type { PdfAnnotation } from '@/core/annotations/types';
 
-macroRegistry.register('replace_annotation_properties', async (step, ctx, state): Promise<StepResult> => {
+macroRegistry.register<Extract<MacroStep, { op: 'replace_annotation_properties' }>>('replace_annotation_properties', async (step, ctx, state): Promise<StepResult> => {
   const signal = ctx.options?.abortSignal;
   throwIfAborted(signal, 'replace annotation properties');
   if (!Array.isArray(step.rules) || !step.rules.length || step.rules.some(r => !readAppearanceRule(r))) {

@@ -129,8 +129,8 @@ export function loadAnnotationToolPreferences(): Promise<void> {
       for (const record of records) {
         if (record) tools[record.tool] = record;
       }
-      useAnnotationToolPreferences.setState({ tools, storage: 'available' });
       useAppearancePreferences.setState(readAppearancePreferences(await db.get('appearance', 'settings')));
+      useAnnotationToolPreferences.setState({ tools, storage: 'available' });
     } catch {
       useAnnotationToolPreferences.setState({ storage: 'session-only' });
     }
