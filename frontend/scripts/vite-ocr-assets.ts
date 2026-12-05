@@ -85,7 +85,7 @@ export function bundledOcrAssets(): Plugin {
           `Language data: @tesseract.js-data packages ${OCR_LANGUAGE_DATA_VERSION}, 4.0.0_best_int directory.`,
           'Upstream integerized models: https://github.com/naptha/tessdata',
           'Source models (Apache-2.0): https://github.com/tesseract-ocr/tessdata_best',
-          'PDF Hub republishes the pinned OCR asset bytes without modification.',
+          'DocSpace republishes the pinned OCR asset bytes without modification.',
           '',
         ].join('\n'),
       });

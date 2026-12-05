@@ -7,7 +7,7 @@ let activeSessionBlocker:
     null;
 
 /**
- * One PDF Hub tab owns at most one active document session. A persistent
+ * One DocSpace tab owns at most one active document session. A persistent
  * revision session without persistent journal coverage installs a shared
  * cross-context blocker here so another tab's GC cannot collect its bytes.
  */

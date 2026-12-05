@@ -659,7 +659,7 @@ export async function exportPdfA(
     const now = new Date();
     await doc.attach(manifestPayload, 'pdfhub-archival-summary.json', {
       mimeType: 'application/json',
-      description: 'Doc hub archival metadata and source digest summary',
+      description: 'DocSpace archival metadata and source digest summary',
       creationDate: now,
       modificationDate: now,
       afRelationship: lib.AFRelationship.Supplement,
@@ -724,7 +724,7 @@ export async function exportPdfA(
     schemaVersion: 2,
     validationStatus: 'independent-validation-required',
     validationScope: 'pdf-hub-internal-preflight-only',
-    generator: 'Doc hub PDF/A Candidate Exporter',
+    generator: 'DocSpace PDF/A Candidate Exporter',
     generatedAt: normalizeXmpTimestamp(new Date()),
     targetConformance: options.targetConformance,
     isoStandard: profile.isoStandard,

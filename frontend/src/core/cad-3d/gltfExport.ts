@@ -43,7 +43,7 @@ export function serializeMeshToGltf(mesh: CadExtrudedMesh3D, meshName = 'Extrude
   const gltfDoc = {
     asset: {
       version: '2.0',
-      generator: 'Doc hub 3D CAD Engine',
+      generator: 'DocSpace 3D CAD Engine',
     },
     scene: 0,
     scenes: [

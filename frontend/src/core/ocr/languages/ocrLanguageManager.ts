@@ -10,7 +10,7 @@ export interface OcrLanguageInfo {
 }
 
 /**
- * Standard supported language catalog for Tesseract.js in PDF Hub.
+ * Standard supported language catalog for Tesseract.js in DocSpace.
  */
 export const SUPPORTED_OCR_LANGUAGES: readonly OcrLanguageInfo[] = [
   { code: 'eng', name: 'English', nativeName: 'English', script: 'Latin', approxSizeMb: 4.1 },

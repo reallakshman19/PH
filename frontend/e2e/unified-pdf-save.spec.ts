@@ -306,7 +306,7 @@ test('a disk close failure is not picker cancellation or a completed Save', asyn
   expect(Buffer.from(await readBoundFile(page))).toEqual(Buffer.from(source));
 });
 
-test('blocks overwrite of a file edited outside PDF Hub and leaves an editable copy available', async ({ page, browser }) => {
+test('blocks overwrite of a file edited outside DocSpace and leaves an editable copy available', async ({ page, browser }) => {
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto('./');
   const bytes = await buildTestPdf({ bodyLines: ['Bound source marker'] });

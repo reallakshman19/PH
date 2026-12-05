@@ -66,7 +66,7 @@ function asset(id: string): WriterAssetRecordV2 {
   };
 }
 
-describe('PDF Hub writer project ZIP', () => {
+describe('DocSpace writer project ZIP', () => {
   it('round-trips source-only CAD appearance edits without changing original PDF bytes', async () => {
     const bytes=await blankPdfBytes();
     const edit={pageNumber:1,pathId:'cad-op-path-1-1',pathSha256:'sha256:'+'a'.repeat(64),x:0,y:0,hidden:false,appearance:{strokeColor:'#ff0000',strokeWidth:3}};

@@ -92,7 +92,7 @@ export async function buildWriterDocxDocument(
   const footer = writerFooterAppearance(input.pageSetup);
   const document = new Document({
     ...(footer.pageNumbers ? { features: { updateFields: true } } : {}),
-    creator: 'Doc hub Writer V2',
+    creator: 'DocSpace Writer V2',
     title: input.title ?? 'Writer V2 DOCX Export',
     styles: {
       default: {

@@ -170,7 +170,7 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
           {isTable ? (preview.continuationPageCount ? `All rows included; ${preview.continuationPageCount} continuation page(s) will be appended on export.` : 'All rows fit.') : 'All text fits.'} {fragment?.painted ? 'Review the preview on this page.' : 'No flow content on this page.'}
         </div>}
         {preview?.warnings?.map((warning,index)=><div key={index} role="status">{warning}</div>)}
-        {!drawing && proposed && <div>Approval allows Doc hub to paint in the marked area. Choose clear space so nothing underneath is covered.</div>}
+        {!drawing && proposed && <div>Approval allows DocSpace to paint in the marked area. Choose clear space so nothing underneath is covered.</div>}
       </>}
       {busy && <div role="status">Updating Auto-flow…</div>}
       {(error || previewError) && <div role="alert">{error || previewError}</div>}

@@ -204,7 +204,7 @@ export async function serializePsIsonoteMappingSnapshotCsv(
 
 function packageReadme(report: PsIsonoteAuditReport, pdfName: string): string {
   return [
-    'Doc hub PS ISONOTE audit evidence package',
+    'DocSpace PS ISONOTE audit evidence package',
     '',
     `Package schema: ${PS_ISONOTE_EVIDENCE_PACKAGE_SCHEMA_VERSION}`,
     `Run ID: ${report.identity.runId}`,

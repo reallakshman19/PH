@@ -26,6 +26,13 @@ import { isMockEnabled } from '@/core/mock/isMockEnabled';
 import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { useMockPdf } from '@/hooks/useMockPdf';
 
+const brandIconUrl = `${import.meta.env.BASE_URL}docspace-icon.png`;
+
+function BrandIcon() {
+  return <img data-testid="docspace-brand-icon" src={brandIconUrl} width={34} height={34}
+    alt="" className="shrink-0" />;
+}
+
 export const TopNav: React.FC = () => {
   const { isDarkMode, toggleDarkMode } = useDarkMode();
   const { fileName, isDirty, viewState, setZoom } = useSessionStore(useShallow((state) => ({
@@ -226,16 +233,11 @@ export const TopNav: React.FC = () => {
         {/* Logo */}
         <a
           href="#"
+          aria-label={APP_BRAND}
           className="flex items-center gap-2 shrink-0 no-underline"
           onClick={(e) => e.preventDefault()}
         >
-          <div className="w-[30px] h-[30px] rounded-lg bg-blue-600 flex items-center justify-center shrink-0">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="text-white">
-              <path d="M3 2h7l3 3v9H3V2z" stroke="white" strokeWidth="1.3" strokeLinejoin="round" fill="none" />
-              <path d="M10 2v3h3" stroke="white" strokeWidth="1.3" strokeLinejoin="round" />
-              <path d="M5 7h6M5 9.5h4" stroke="white" strokeWidth="1.1" strokeLinecap="round" />
-            </svg>
-          </div>
+          <BrandIcon />
         </a>
 
         {/* File chip */}
@@ -253,7 +255,7 @@ export const TopNav: React.FC = () => {
           </div>
         ) : (
           <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-            PDF<span className="text-blue-600">Hub</span>
+            {APP_BRAND}
           </span>
         )}
 
@@ -281,18 +283,13 @@ export const TopNav: React.FC = () => {
         <div className="flex items-center gap-4 shrink-0">
           <a
             href="#"
+            aria-label={APP_BRAND}
             className="flex items-center gap-2 no-underline"
             onClick={(e) => e.preventDefault()}
           >
-            <div className="w-[30px] h-[30px] rounded-lg bg-blue-600 flex items-center justify-center shrink-0">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="text-white">
-                <path d="M3 2h7l3 3v9H3V2z" stroke="white" strokeWidth="1.3" strokeLinejoin="round" fill="none" />
-                <path d="M10 2v3h3" stroke="white" strokeWidth="1.3" strokeLinejoin="round" />
-                <path d="M5 7h6M5 9.5h4" stroke="white" strokeWidth="1.1" strokeLinecap="round" />
-              </svg>
-            </div>
+            <BrandIcon />
             <span className="text-[14px] font-bold text-slate-900 dark:text-slate-100 tracking-tight hidden lg:block">
-              PDF<span className="text-blue-600">Hub</span>
+              {APP_BRAND}
             </span>
           </a>
 
