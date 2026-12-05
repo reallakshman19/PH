@@ -129,7 +129,7 @@ export function MatchPropertiesControls() {
           <div className="font-medium">Find and Replace Property</div>
           <select aria-label="Property to replace" value={field} onChange={e => { setField(e.target.value as AppearanceField); setReplacement(''); }}>
             {!available.includes(field) && <option value={field}>Choose property</option>}
-            {available.map(f => <option key={f} value={f}>{labels[f]}</option>)}
+            {fields.filter(f => f !== field || available.includes(f)).map(f => <option key={f} value={f}>{labels[f]}</option>)}
           </select>
           <p className="text-xs">Find: {String(snapshot?.properties[field] ?? '—')}</p>
           <input aria-label="Replacement value" className="w-full rounded border p-1" value={replacement} onChange={e => setReplacement(e.target.value)} placeholder="Replacement (e.g. #ff0000, 2, dashed)"/>
@@ -140,6 +140,7 @@ export function MatchPropertiesControls() {
             <input aria-label="Rule find value" value={findValue} onChange={e => setFindValue(e.target.value)} placeholder="Find value (or use source)" className="w-full border rounded p-1"/>
             <button className={buttonClass} onClick={() => { const rule = readAppearanceRule({ field, find: findValue || String(snapshot?.properties[field] ?? ''), replace: replacement, ...(sameType && snapshot ? { type: snapshot.type } : {}) }); if (rule) { setRules(old => [...old, rule]); setFindValue(''); setNotice('Rule added.'); } else setNotice('Invalid rule values.'); }}>Add rule</button>
             {rules.map((r, index) => <div key={index} className="flex items-center justify-between text-xs"><span>{labels[r.field]}: {r.find} → {r.replace}{r.type ? ` (${r.type})` : ''}</span><button className={buttonClass} onClick={() => setRules(old => old.filter((_, i) => i !== index))}>Remove</button></div>)}
+            <button className={buttonClass} disabled={!rules.length} onClick={async () => { const selector = scope === 'document' ? { mode: 'all' } : scope === 'range' ? { mode: 'range', from, to } : scope === 'selection' ? { mode: 'list', pages: [...new Set(annotations.filter(a => selected.includes(a.id)).map(a => a.pageNumber))] } : { mode: 'current' }; try { await navigator.clipboard.writeText(JSON.stringify({ op: 'replace_annotation_properties', selector, rules }, null, 2)); setNotice('Macro step copied. Paste into a recipe. Selection scope becomes its page list.'); } catch { setNotice('Clipboard unavailable.'); } }}>Copy macro step</button>
             <button className={buttonClass} disabled={!ruleUpdates.length || busy} onClick={async () => { setBusy(true); try { setNotice(await useAnnotationStore.getState().applyAppearancePatches(ruleUpdates, 'Replace annotation properties (multiple rules)') ? 'Rules applied in one operation.' : 'No changes applied.'); } finally { setBusy(false); } }}>Apply rules ({ruleUpdates.length})</button>
           </fieldset>
           <p role="status" className="text-xs">{notice}</p>

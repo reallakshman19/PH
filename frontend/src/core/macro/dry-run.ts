@@ -224,7 +224,7 @@ export async function simulateMacroDryRun(
           op === 'rotate_pages' || op === 'draw_text_on_pages'
           || op === 'header_footer_text' || op === 'inject_rich_text'
           || op === 'insert_image' || op === 'adjust_image'
-          || op === 'draw_redaction_box' || op === 'place_rich_textbox'
+          || op === 'draw_redaction_box' || op === 'place_rich_textbox' || op === 'replace_annotation_properties'
           || op === 'place_professional_callout' || op === 'place_isonote_batch' || op === 'place_table'
         ) {
           modifiedBytes = true;

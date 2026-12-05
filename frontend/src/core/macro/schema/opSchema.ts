@@ -97,6 +97,7 @@ const HEIGHT_FIELD: MacroFieldSchema = {
 };
 
 const OP_SCHEMAS: MacroOpSchema[] = [
+  { op: 'replace_annotation_properties', label: 'Replace Annotation Properties', category: 'content', description: 'Replace matching annotation appearance values on selected pages, without copying text or geometry.', fields: [PAGE_SELECTOR_FIELD, { name: 'rules', label: 'Replacement rules', kind: 'json', required: true, help: 'Array of {field, find, replace, type?}; values are strings. Rules match original properties.' }] },
   {
     op: 'select_pages',
     label: 'Select Pages',
@@ -889,6 +890,9 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
           status: 'REVIEWED',
         },
       };
+
+    case 'replace_annotation_properties':
+      return { op, selector: { mode: 'all' }, rules: [{ field: 'borderColor', find: '#ff0000', replace: '#0000ff' }] };
 
     case 'draw_redaction_box':
       return {

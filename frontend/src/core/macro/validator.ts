@@ -1,3 +1,4 @@
+import { readAppearanceRule } from '../annotations/appearanceQueries';
 import type {
   InsertPosition,
   MacroCondition,
@@ -42,6 +43,7 @@ const KNOWN_MACRO_OPS = new Set<MacroStep['op']>([
   'place_table',
   'adjust_image',
   'draw_redaction_box',
+  'replace_annotation_properties',
   'conditional',
   'apply_template_vars',
 ]);
@@ -58,6 +60,7 @@ const REQUIRED_SELECTOR_OPS = new Set<MacroStep['op']>([
   'insert_image',
   'inject_rich_text',
   'draw_redaction_box',
+  'replace_annotation_properties',
 ]);
 
 const OPTIONAL_SELECTOR_OPS = new Set<MacroStep['op']>([
@@ -169,6 +172,12 @@ export class MacroValidator {
     }
 
     switch (step.op) {
+      case 'replace_annotation_properties':
+        if (!Array.isArray(step.rules) || !step.rules.length || step.rules.some(rule => !readAppearanceRule(rule))) {
+          pushError(errors, stepIndex, step.op, `${path}.rules`, 'Provide valid appearance replacement rules.');
+        }
+        break;
+
       case 'select_pages':
         validatePageSelector(step.selector, stepIndex, step.op, `${path}.selector`, errors);
         break;

@@ -28,6 +28,7 @@ export const SUPPORTED_MACRO_OPS: MacroStep['op'][] = [
   'place_table',
   'adjust_image',
   'draw_redaction_box',
+  'replace_annotation_properties',
   'conditional',
   'apply_template_vars',
 ];
