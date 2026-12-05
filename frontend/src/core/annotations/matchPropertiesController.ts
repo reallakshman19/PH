@@ -109,7 +109,7 @@ export function pasteAnnotationProperties(): Promise<boolean> {
 }
 
 useEditorStore.subscribe((state, previous) => {
-  if (state.activeTool !== 'select' || (state.activeMode !== previous.activeMode && state.activeMode !== 'annotate' && state.activeMode !== 'draw')) cancelMatchProperties();
+  if (matchPropertiesActive() && (state.activeTool !== 'select' || (state.activeMode !== previous.activeMode && state.activeMode !== 'annotate' && state.activeMode !== 'draw'))) cancelMatchProperties();
 });
 useCalloutStore.subscribe(state => {
   if (state.activeTool !== 'select' && matchPropertiesActive()) cancelMatchProperties();

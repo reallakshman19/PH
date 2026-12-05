@@ -25,7 +25,7 @@ import {
 import { ANNOTATION_TYPES } from '@/core/annotations/annotationTypes';
 import {
   getAnnotationDefaultFields, readAnnotationDefaultProperties, resetAnnotationToolDefaults,
-  saveAnnotationToolDefaults, supportsAnnotationRepeat, useAnnotationToolPreferences,
+  saveAnnotationToolDefaults, useAnnotationToolPreferences,
 } from '@/core/annotations/toolPreferences';
 import { FREE_TEXT_FONTS, freeTextFace, type FreeTextFace } from '@/core/annotations/freeTextTypography';
 import { normalizeCalloutTextRuns, replaceCalloutPlainText } from '@/core/annotations/calloutTextRuns';
@@ -1065,7 +1065,7 @@ const StyleTab: React.FC<{
   };
 
   const fields = getEditableAppearanceFields(annotation.type);
-    const noteColor = annotation.type === 'comment' || annotation.type === 'sticky-note';
+  const noteColor = annotation.type === 'comment' || annotation.type === 'sticky-note';
   const hasFill = fields.includes('backgroundColor');
   const hasStroke = fields.includes('borderColor');
   const hasBorderStyle = fields.includes('borderStyle');
