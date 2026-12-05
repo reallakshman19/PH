@@ -149,7 +149,7 @@ export async function exportPdfHubWriterProject(
       throw new Error('CAD edits require a standalone PDF-backed project.');
     }
     cadProject = parseCadProject(
-      { version: input.cadPathEdits.some(edit => edit.native) ? 3 : input.cadPathEdits.some(edit => edit.transform) ? 2 : 1, sourcePdfSha256: originalPdfSha256, edits: input.cadPathEdits },
+      { version: input.cadPathEdits.some(edit => edit.native || edit.appearance) ? 3 : input.cadPathEdits.some(edit => edit.transform) ? 2 : 1, sourcePdfSha256: originalPdfSha256, edits: input.cadPathEdits },
       originalPdfSha256,
     );
   }

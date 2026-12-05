@@ -20,6 +20,10 @@ import {
   type WriterDistributeMode,
   type WriterSelectionActionResult,
 } from '@/core/writer-v2/writerSelectionActions';
+import { useMatchProperties } from '@/core/annotations/matchPropertiesController';
+import { loadAnnotationToolPreferences, useAppearancePreferences } from '@/core/annotations/toolPreferences';
+import { captureWriterAppearance } from '@/core/writer-v2/writerAppearance';
+import { applyWriterAppearance, copyWriterAppearance, selectSimilarWriterAppearance, writerAppearanceSource } from '@/core/writer-v2/writerAppearanceActions';
 import { WriterGeometryQuickPanel } from './WriterGeometryQuickPanel';
 
 export const WriterSelectionQuickActions: React.FC = () => {
@@ -28,6 +32,11 @@ export const WriterSelectionQuickActions: React.FC = () => {
   const completeSaveOperation = useSessionStore((state) => state.completeSaveOperation);
   const failSaveOperation = useSessionStore((state) => state.failSaveOperation);
   const selectedCount = selectedIds.length;
+  const clipboard=useMatchProperties(s=>s.clipboard);
+  const presets=useAppearancePreferences(s=>s.presets);
+  const [presetId,setPresetId]=React.useState('');
+  const [appearanceNotice,setAppearanceNotice]=React.useState('');
+  React.useEffect(()=>{void loadAnnotationToolPreferences();},[]);
   const editableCount = React.useMemo(() => {
     const ids = new Set(selectedIds);
     return elements.filter((element) => ids.has(element.id) && !element.locked && !element.hidden).length;
@@ -86,6 +95,18 @@ export const WriterSelectionQuickActions: React.FC = () => {
       </span>
 
       <WriterGeometryQuickPanel />
+      <details className="relative text-xs">
+        <summary className="cursor-pointer whitespace-nowrap px-1">Appearance</summary>
+        <div className="absolute left-0 top-full z-50 min-w-48 space-y-1 rounded border bg-white p-2 shadow dark:bg-slate-900">
+          <button type="button" className="block" onClick={()=>setAppearanceNotice(copyWriterAppearance().message)}>Copy appearance</button>
+          <button type="button" className="block disabled:opacity-40" disabled={!clipboard} onClick={async()=>setAppearanceNotice((await applyWriterAppearance(clipboard)).message)}>Paste appearance</button>
+          <button type="button" className="block disabled:opacity-40" disabled={selectedCount<2} onClick={async()=>{const source=writerAppearanceSource();setAppearanceNotice((await applyWriterAppearance(source?captureWriterAppearance(source):undefined)).message);}}>Match selection</button>
+          <button type="button" className="block" onClick={()=>setAppearanceNotice(selectSimilarWriterAppearance().message)}>Select similar</button>
+          <select aria-label="Writer appearance preset" value={presetId} onChange={e=>setPresetId(e.target.value)}><option value="">Appearance preset</option>{presets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <button type="button" className="block disabled:opacity-40" disabled={!presets.some(p=>p.id===presetId)} onClick={async()=>setAppearanceNotice((await applyWriterAppearance(presets.find(p=>p.id===presetId)?.snapshot)).message)}>Apply preset</button>
+          <p role="status">{appearanceNotice}</p>
+        </div>
+      </details>
       <QuickAction label="Copy" title="Copy selected Writer elements" onClick={() => { void run(copySelectedWriterElementsToClipboard()); }} />
       <QuickAction label="Paste" title="Paste copied Writer elements" onClick={() => { void run(pasteWriterClipboardElements()); }} />
       <QuickAction label="Duplicate" title="Duplicate selected Writer elements" onClick={() => { void run(duplicateSelectedWriterElements()); }} />

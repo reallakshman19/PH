@@ -320,7 +320,8 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     const painted=withCadPaint(path,edit?.appearance);
     return edit?.transform?transformNativePath(painted,edit.transform):painted;
   }
-  const activeAppearance=activeSelection?captureCadAppearance(effectivePath(activeSelection.id)??paths.get(activeSelection.id)!):undefined;
+  const activePath=activeSelection?effectivePath(activeSelection.id):undefined;
+  const activeAppearance=activePath?captureCadAppearance(activePath):undefined;
   function copyAppearance(){
     if(!activeAppearance){setError('Select a painted vector path.');return;}
     useMatchProperties.setState({clipboard:activeAppearance});setError('Path appearance copied.');
