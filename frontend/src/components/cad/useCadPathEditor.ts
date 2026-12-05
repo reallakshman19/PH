@@ -1,7 +1,7 @@
 import { captureCadAppearance, matchesCadAppearance, planCadPaint, withCadPaint } from '@/core/engineering-canvas/pathAppearance';
-import type { AppearanceSnapshot } from '@/core/annotations/appearance';
-import { useMatchProperties } from '@/core/annotations/matchPropertiesController';
-import { useAppearancePreferences } from '@/core/annotations/toolPreferences';
+import type { AppearanceSnapshot } from '@/core/appearance-tools/contracts';
+import { useMatchProperties } from '@/core/appearance-tools/interactionState';
+import { useAppearancePreferences } from '@/core/appearance-tools/preferences';
 import { useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';

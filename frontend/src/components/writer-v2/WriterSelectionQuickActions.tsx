@@ -20,8 +20,8 @@ import {
   type WriterDistributeMode,
   type WriterSelectionActionResult,
 } from '@/core/writer-v2/writerSelectionActions';
-import { useMatchProperties } from '@/core/annotations/matchPropertiesController';
-import { loadAnnotationToolPreferences, saveAppearancePreset, useAppearancePreferences } from '@/core/annotations/toolPreferences';
+import { useMatchProperties } from '@/core/appearance-tools/interactionState';
+import { loadAppearancePreferences, saveAppearancePreset, useAppearancePreferences } from '@/core/appearance-tools/preferences';
 import { captureWriterAppearance } from '@/core/writer-v2/writerAppearance';
 import { applyWriterAppearance, copyWriterAppearance, selectSimilarWriterAppearance, writerAppearanceSource } from '@/core/writer-v2/writerAppearanceActions';
 import { WriterGeometryQuickPanel } from './WriterGeometryQuickPanel';
@@ -38,7 +38,7 @@ export const WriterSelectionQuickActions: React.FC = () => {
   const [presetName,setPresetName]=React.useState('');
   const [similarScope,setSimilarScope]=React.useState<'page'|'document'|'selection'>('page');
   const [appearanceNotice,setAppearanceNotice]=React.useState('');
-  React.useEffect(()=>{void loadAnnotationToolPreferences();},[]);
+  React.useEffect(()=>{void loadAppearancePreferences();},[]);
   const editableCount = React.useMemo(() => {
     const ids = new Set(selectedIds);
     return elements.filter((element) => ids.has(element.id) && !element.locked && !element.hidden).length;

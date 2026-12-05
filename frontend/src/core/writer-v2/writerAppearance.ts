@@ -1,7 +1,7 @@
 import type { WriterElementV2 } from './types';
 import type { WriterElementPatch } from './writerCommands';
-import type { AppearanceSnapshot } from '../annotations/appearance';
-import type { AppearanceField } from '../annotations/appearanceCapabilities';
+import type { AppearanceSnapshot } from '../appearance-tools/contracts';
+import type { AppearanceField } from '../appearance-tools/contracts';
 import { readWriterCss, readWriterLogicalLength } from './editor/writerParagraphTypography';
 import { plainTextFromSerializedEditorState } from './editor/writerEditorState';
 

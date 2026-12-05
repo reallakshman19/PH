@@ -2,9 +2,9 @@ import { useWriterV2Store } from './writerV2Store';
 import { dispatchDurableWriterHelperLatest } from './durableWriterHelperDispatch';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '../session/mutationOwner';
 import { captureWriterAppearance, matchesWriterAppearance, planWriterAppearance } from './writerAppearance';
-import { useAppearancePreferences } from '../annotations/toolPreferences';
-import { useMatchProperties } from '../annotations/matchPropertiesController';
-import type { AppearanceSnapshot } from '../annotations/appearance';
+import { useAppearancePreferences } from '../appearance-tools/preferences';
+import { useMatchProperties } from '../appearance-tools/interactionState';
+import type { AppearanceSnapshot } from '../appearance-tools/contracts';
 import type { WriterSelectionActionResult } from './writerSelectionActions';
 
 export function writerAppearanceSource(){

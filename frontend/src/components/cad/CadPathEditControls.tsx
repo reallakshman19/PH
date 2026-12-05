@@ -1,5 +1,5 @@
-import { useMatchProperties } from '@/core/annotations/matchPropertiesController';
-import { loadAnnotationToolPreferences, saveAppearancePreset, useAppearancePreferences } from '@/core/annotations/toolPreferences';
+import { useMatchProperties } from '@/core/appearance-tools/interactionState';
+import { loadAppearancePreferences, saveAppearancePreset, useAppearancePreferences } from '@/core/appearance-tools/preferences';
 import { useEffect, useMemo, useState } from 'react';
 import { CAD_NUDGE_STEPS, type CadMoveAxis, type CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { MAX_OFFSET_PT } from '@/core/cad-geometry/cadProjectCodec';
@@ -164,7 +164,7 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
   const presets=useAppearancePreferences(s=>s.presets);
   const [presetId,setPresetId]=useState('');
   const [presetName,setPresetName]=useState('');
-  useEffect(()=>{void loadAnnotationToolPreferences();},[]);
+  useEffect(()=>{void loadAppearancePreferences();},[]);
   const [entityFilter,setEntityFilter]=useState('');
   const [entityPage,setEntityPage]=useState(0);
   const matching=useMemo(()=>{

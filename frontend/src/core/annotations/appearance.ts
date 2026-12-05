@@ -63,10 +63,8 @@ export function resolveAppearance(annotation: PdfAnnotation): AnnotationData {
   return result;
 }
 
-export interface AppearanceSnapshot {
-  type: PdfAnnotation['type'];
-  properties: AnnotationData;
-}
+export type { AppearanceSnapshot } from '../appearance-tools/contracts';
+import type { AppearanceSnapshot } from '../appearance-tools/contracts';
 
 export function captureAppearance(source: PdfAnnotation): AppearanceSnapshot {
   return { type: source.type, properties: resolveAppearance(source) };

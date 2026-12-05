@@ -1,4 +1,3 @@
-import { create } from 'zustand';
 import { useAnnotationStore } from './store';
 import { useEditorStore } from '../editor/store';
 import { useCalloutStore } from '../callout/store';
@@ -8,18 +7,8 @@ import { captureAppearance, type AppearanceSnapshot } from './appearance';
 import type { AppearanceField } from './appearanceCapabilities';
 import { planAppearanceTransfer } from './appearanceQueries';
 
-interface MatchState {
-  phase: 'idle' | 'source' | 'targets';
-  source: AppearanceSnapshot | null;
-  sourceId: string | null;
-  generation: number;
-  fields: readonly AppearanceField[] | undefined;
-  clipboard: AppearanceSnapshot | null;
-  message: string;
-}
-export const useMatchProperties = create<MatchState>(() => ({
-  phase: 'idle', source: null, sourceId: null, generation: -1, fields: undefined, clipboard: null, message: '',
-}));
+import { useMatchProperties } from '../appearance-tools/interactionState';
+export { useMatchProperties } from '../appearance-tools/interactionState';
 
 export function cancelMatchProperties(): void {
   useMatchProperties.setState({ phase: 'idle', source: null, sourceId: null, generation: -1, message: '' });

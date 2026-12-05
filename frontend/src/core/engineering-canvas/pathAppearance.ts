@@ -1,7 +1,7 @@
 import type { CadHarvestedPath } from '../cad-geometry/types';
 import type { SourceScenePath } from '../cad-geometry/sourceScene';
-import type { AppearanceSnapshot } from '../annotations/appearance';
-import type { AppearanceField } from '../annotations/appearanceCapabilities';
+import type { AppearanceSnapshot } from '../appearance-tools/contracts';
+import type { AppearanceField } from '../appearance-tools/contracts';
 import { expandBounds, pathGeometryBounds, pathPaintBounds } from './pathBounds';
 
 export type CadPaintPatch = Partial<Pick<CadHarvestedPath, 'strokeColor'|'fillColor'|'strokeWidth'|'strokeAlpha'|'fillAlpha'|'dashArray'|'dashPhase'>>;
