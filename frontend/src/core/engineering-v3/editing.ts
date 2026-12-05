@@ -298,6 +298,8 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
         }
       };
       const updatedRoutes:Route[]=[];
+      const retainedCompoundIds=new Set<string>();
+      let unresolvedCompound=0;
       for(const cand of next.routes){
         if(keep.has(cand.id)){updatedRoutes.push(cand);continue;}
         if(cand.sourceIntervals?.length&&ownedIntervals.length&&oldOwned.some(oldR=>oldR.sourceIntervals?.length&&intervalsOverlap(oldR.sourceIntervals,cand.sourceIntervals!))){
@@ -308,10 +310,28 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
           }
           const isFull=slices.length===1&&slices[0].f0<=1e-5&&slices[0].f1>=1-1e-5;
           if(!isFull){
-            slices.forEach((s,idx)=>{
+            if(cand.sourceIntervals.length!==1||cand.kind==='raster-stroke'){
+              // Compound and raster lineage is not a parameter map: paired
+              // faces can cover the same curve and raster IDs can be crop-local.
+              // Preserve proven prior fragments instead of inventing a new cut.
+              unresolvedCompound++;
+              for(const prior of base.routes){
+                if(!prior.sourceIntervals?.length||retainedCompoundIds.has(prior.id)
+                  ||overlay.removed.includes(prior.id)||keep.has(prior.id)||!overlaps(prior,cand)
+                  ||intervalsOverlap(prior.sourceIntervals,ownedIntervals))continue;
+                retainedCompoundIds.add(prior.id);
+                if(!updatedRoutes.some(r=>r.id===prior.id))updatedRoutes.push(prior);
+              }
+              continue;
+            }
+            slices.forEach(s=>{
               const sliceRoute:Route={
                 ...cand,
-                id:JSON.stringify([cand.id,'remnant',idx]),
+                // Deleting the first remnant must not rename another remnant
+                // to the deleted one's ID on the next reconstruction.
+                id:JSON.stringify([cand.id,'remnant-source',s.intervals.map(iv=>[
+                  iv.pageId??iv.pageNumber??null,iv.pathId,iv.segmentIndex,iv.t0,iv.t1,
+                ]).map(interval=>JSON.stringify(interval)).sort()]),
                 curve:sliceCurveFraction(cand.curve,s.f0,s.f1),
                 sourceIntervals:s.intervals,
               };
@@ -330,7 +350,15 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
         if(matchedOld)remapFromOld(cand,matchedOld);
         updatedRoutes.push(cand);
       }
-      base={...next,routes:updatedRoutes};break;
+      const seenRoutes=new Set<string>();
+      const routes=updatedRoutes.filter(route=>{
+        if(seenRoutes.has(route.id))return false;
+        seenRoutes.add(route.id);return true;
+      });
+      base={...next,routes,notes:unresolvedCompound?[
+        ...next.notes,
+        `Retained verified prior geometry for ${unresolvedCompound} partially owned compound or raster route(s); no new cut was inferred.`,
+      ]:next.notes};break;
     }
     case 'calibrate':{
       const mmPerPt=command.mmPerPt!==undefined&&Number.isFinite(command.mmPerPt)&&command.mmPerPt>0?command.mmPerPt:undefined;

@@ -110,7 +110,7 @@ export function negotiatePdfHubSdkApiVersion(
   ) {
     throw new PdfHubSdkClientError(
       'VERSION_MISMATCH',
-      `PDF Hub host API version ${String(hostVersion)} is not supported by client ${PDF_HUB_SDK_CLIENT_VERSION}.`,
+      `Doc hub host API version ${String(hostVersion)} is not supported by client ${PDF_HUB_SDK_CLIENT_VERSION}.`,
       [
         `client-supported=${PDF_HUB_SDK_CLIENT_SUPPORTED_API_VERSIONS.join(',')}`,
         `host=${String(hostVersion)}`,
@@ -125,7 +125,7 @@ export function negotiatePdfHubSdkApiVersion(
   ) {
     throw new PdfHubSdkClientError(
       'VERSION_MISMATCH',
-      `PDF Hub host API version ${hostVersion} is not accepted by this integration.`,
+      `Doc hub host API version ${hostVersion} is not accepted by this integration.`,
       [
         `accepted=${acceptedApiVersions.join(',')}`,
         `host=${hostVersion}`,
@@ -153,7 +153,7 @@ export function connectPdfHubSdk<
   if (candidate === undefined) {
     throw new PdfHubSdkClientError(
       'HOST_UNAVAILABLE',
-      'PDFHubSDK is not installed on the current global object. Load the PDF Hub host before connecting, or inject a host explicitly.',
+      'PDFHubSDK is not installed on the current global object. Load the Doc hub host before connecting, or inject a host explicitly.',
     );
   }
 

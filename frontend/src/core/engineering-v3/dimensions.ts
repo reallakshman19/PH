@@ -45,8 +45,12 @@ export interface DimensionOptions {unit?:'mm'|'cm'|'m'|'in';maxOffsetPt?:number;
 /** Rank written dimension candidates using a parallel witness line, extension geometry
  * at both ends, and projected endpoint correspondence. Candidate output never overwrites edits.
  */
-export function findDimensionCandidates(result:RegionResult,options:DimensionOptions={}):DimensionCandidate[]{
-  const labels=dimensionTexts(result).flatMap(t=>{const value=parseLengthMm(t.text,options.unit);return value===undefined?[]:[{...t,value}];});
+export function findDimensionCandidates(
+  result:RegionResult,
+  options:DimensionOptions={},
+  relatedLabels:readonly (DimensionText & {value:number})[]=[],
+):DimensionCandidate[]{
+  const labels=[...dimensionTexts(result).flatMap(t=>{const value=parseLengthMm(t.text,options.unit);return value===undefined?[]:[{...t,value}];}),...relatedLabels];
   const paths=result.acquired.paths.flatMap(p=>{const b=pathGeometryBounds(p);return b?[{...p,bounds:b}]:[];});
   const scene=new NativePathScene(paths),placements=new Map<string,PathPlacement>();
   const cache=new Map<string,{id:string;a:Point2D;b:Point2D}[]>();

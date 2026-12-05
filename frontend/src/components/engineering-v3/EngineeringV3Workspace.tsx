@@ -5,20 +5,20 @@ import {
   type RecognitionGroup,
   type SourceRegion,
 } from '@/core/engineering-workspace/sourceRegions';
-import type {DocumentMutationOwner} from '@/core/session/mutationOwner';
+import {assertDocumentMutationOwner,type DocumentMutationOwner} from '@/core/session/mutationOwner';
 import {useOcrStore} from '@/core/ocr/ocrStore';
 import {projectRectWithAffineTransform} from '@/core/ocr/ocrViewportGeometry';
 import {acquireRegion} from '@/core/engineering-v3/acquisition';
 import {profileForRegion,type Box,type RegionProfile,type ScopedExclusionMask} from '@/core/engineering-v3/contracts';
 import {createEditSession,dispatchEngineering,editedModel,undoEngineering,redoEngineering,type EngineeringCommand,type EditSession} from '@/core/engineering-v3/editing';
 import {resolveRegionProfile} from '@/core/engineering-v3/regionProfile';
-import {beginRegionGeneration,dispatchRegionRecognition} from '@/core/engineering-v3/regionDispatcher';
+import {beginRegionGeneration,dispatchRegionBatch,dispatchRegionRecognition} from '@/core/engineering-v3/regionDispatcher';
 import {deriveQuantities,quantitiesCsv,QuantityIndex} from '@/core/engineering-v3/quantities';
 import type {RouteAttributes} from '@/core/engineering-v3/topology';
 import type {ComponentKind} from '@/core/engineering-v3/components';
 import {pointAt} from '@/core/engineering-v3/geometry';
 import {loadProject,persistProject,restoreSessions} from '@/core/engineering-v3/projectPersistence';
-import {makeArchive,exportProjectZip,importProjectFile} from '@/core/engineering-v3/projectArchive';
+import {makeArchive,exportProjectZip,importProjectFile,isArchiveGeometryOmitted} from '@/core/engineering-v3/projectArchive';
 import {editsForCadPreview,executeCadTransaction} from '@/core/cad-modeling/cadProjectEditsStore';
 import {nativeEditsToRoutes,routeCadEdits} from '@/core/engineering-v3/nativeInterop';
 import {buildMixedCopyCommand,buildMixedDeleteCommand,buildMixedTransformCommand,projectUnifiedCad} from '@/core/engineering-v3/unifiedCad';
@@ -265,7 +265,55 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     job.current?.abort();const ctl=new AbortController();job.current=ctl;setBusy(true);setNotice('');
     const generation=beginRegionGeneration(region.id);
     try{
-      const prior=currentSession()?.present;
+      const sessions = engineeringSessions(docId);
+      if (!sessions.has(key) && typeof indexedDB !== 'undefined') {
+        const recovered = await loadProject(docId);
+        ctl.signal.throwIfAborted();
+        assertDocumentMutationOwner(owner);
+        if (recovered) restoreSessions(recovered, sessions);
+      }
+      const allRegions = [...sourceRegions.filter(r => r.id !== region.id), region];
+      const {edgesByPrimary} = detectAndResolveGroupCycles(allRegions, recognitionGroups);
+      const linked = new Set<string>();
+      function collect(id: string) {
+        for (const edge of edgesByPrimary.get(id) ?? []) {
+          if (edge.relationship === 'exclusion' || linked.has(edge.regionId) || edge.regionId === region.id) continue;
+          linked.add(edge.regionId);
+          collect(edge.regionId);
+        }
+      }
+      collect(region.id);
+      const correctedPages = corrected?.documentFingerprint === docId
+        ? new Map(corrected.pages.flatMap(p => {
+          const index = p.pageIndex;
+          if (index === undefined || p.geometryProvenance !== 'pdf-user-space-v2'
+            || (p.pageId && p.pageId !== owner.session.pageGraph?.pages[index]?.pageId)) return [];
+          return [[index + 1, p] as const];
+        }))
+        : undefined;
+      const context = linked.size ? await dispatchRegionBatch({
+        documentId: docId,
+        revisionId: revision,
+        selectedRegions: allRegions.filter(r => linked.has(r.id)),
+        allRegions,
+        groups: recognitionGroups,
+        pagesByNumber: new Map([[page.pageNumber, page]]),
+        ocrPagesByNumber: correctedPages,
+        document: pdf,
+        owner,
+        signal: ctl.signal,
+      }) : undefined;
+      ctl.signal.throwIfAborted();
+      assertDocumentMutationOwner(owner);
+      const contextWarning = context?.errorsByRegion.size
+        ? ` · ${context.errorsByRegion.size} linked region(s) could not be read` : '';
+      const sourceSession = currentSession();
+      const confirmCommit = () => {
+        ctl.signal.throwIfAborted();
+        assertDocumentMutationOwner(owner);
+        if (currentSession() !== sourceSession) throw new Error('Kept newer engineering edits. Run recognition again to refresh the source.');
+      };
+      const prior=sourceSession?.present;
       const effectivePurpose=profile.view==='schematic'?'schematic':profile.purpose;
       const resolvedBase=resolveRegionProfile(region,{
         ...(effectivePurpose?{purpose:effectivePurpose}:{}),
@@ -273,29 +321,29 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         source:profile.source,
       });
       const effectiveResolved={...resolvedBase,engineeringProfile:profile};
-      if(!reprocess&&prior&&!prior.base.acquired.notes.includes('Source not acquired')&&prior.base.profile.source===profile.source&&!readOcr){
+      if(!reprocess&&prior&&!prior.base.acquired.notes.includes('Source not acquired')&&!isArchiveGeometryOmitted(prior.base.acquired)&&prior.base.profile.source===profile.source&&!readOcr){
         const res=await dispatchRegionRecognition({
           documentId:docId,
           revisionId:revision,
           region,
-          allRegions:sourceRegions,
+          allRegions,
           groups:recognitionGroups,
           profile:effectiveResolved,
           page,
           document:pdf,
           owner,
-          existingSession:currentSession(),
+          existingSession:sourceSession,
           acquiredOverride:prior.base.acquired,
           signal:ctl.signal,
           generation,
-        });
-        ctl.signal.throwIfAborted();
+        }, context?.resultsByRegion);
+        confirmCommit();
         if(res.stale||res.cancelled)return;
         if(res.session)commitSession(res.session);
-        setNotice((res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:''));
+        setNotice((res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:'') + contextWarning);
         return;
       }
-      const ocr=corrected?.documentFingerprint===docId?corrected.pages.find(p=>p.pageIndex===page.pageNumber-1&&p.geometryProvenance==='pdf-user-space-v2'&&(!p.pageId||p.pageId===owner.session.pageGraph?.pages[page.pageNumber-1]?.pageId)):undefined;
+      const ocr=correctedPages?.get(page.pageNumber);
       let acquired=await acquireRegion(page,{documentId:docId,revision,region},profile,ocr,ctl.signal);
       if(readOcr){
         try{
@@ -311,19 +359,19 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         documentId:docId,
         revisionId:revision,
         region,
-        allRegions:sourceRegions,
+        allRegions,
         groups:recognitionGroups,
         profile:effectiveResolved,
         ocrPage:ocr,
         page,
         document:pdf,
         owner,
-        existingSession:currentSession(),
+        existingSession:sourceSession,
         acquiredOverride:acquired,
         signal:ctl.signal,
         generation,
-      });
-      ctl.signal.throwIfAborted();
+      }, context?.resultsByRegion);
+      confirmCommit();
       if(res.stale||res.cancelled)return;
       if(res.session){
         commitSession(res.session);
@@ -332,7 +380,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         commitSession(current?dispatchEngineering(current,{type:'replace-reconstruction',result:res.regionResult,resolvedProfile:effectiveResolved}):createEditSession(res.regionResult,undefined,effectiveResolved));
       }
       setTab(res.profile.purpose==='material-table'?'mto':'canvas');
-      setNotice((res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:''));
+      setNotice((res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:'') + contextWarning);
     }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
     finally{if(job.current===ctl){job.current=null;setBusy(false);}}
   }

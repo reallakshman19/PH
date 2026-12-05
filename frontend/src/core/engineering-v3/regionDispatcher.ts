@@ -1,6 +1,9 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { pathSegments, segmentEnvelope } from '../engineering-canvas/curveIntersections';
 import { sceneIntersects } from '../cad-geometry/sourceScene';
+import { transformPoint } from '../cad-geometry/matrix';
+import { pathGeometryBounds } from '../engineering-canvas/pathBounds';
+import { transformNativePath } from '../engineering-canvas/pathTransforms';
 import {
   detectAndResolveGroupCycles,
   resolveRegionPageNumber,
@@ -26,7 +29,6 @@ import type {
 import { contentFromOcrPage } from '../engineering-canvas/ocrCanvasBridge';
 import type { AffineMatrix2D } from '../cad-geometry/types';
 import {
-  associateLengths,
   dimensionTexts,
   findDimensionCandidates,
   parseLengthMm,
@@ -232,17 +234,27 @@ function pageTransformSignature(request: RecognitionRequest): string {
   return `${vt}|${r.ocrProfile ?? 'ocr-none'}|${cleanup}`;
 }
 
+// OCR results are published as immutable snapshots. A rerun may have equal
+// counts and status while changing a token or its geometry.
+const ocrSnapshotIds = new WeakMap<OcrPageResult, number>();
+let ocrSnapshotSerial = 0;
 function ocrSignature(ocrPage?: OcrPageResult): string {
   if (!ocrPage) return 'no-ocrPage';
-  return `ocr:${ocrPage.pageIndex}:${ocrPage.status}:${ocrPage.words?.length ?? 0}:${ocrPage.lines?.length ?? 0}`;
+  let snapshotId = ocrSnapshotIds.get(ocrPage);
+  if (snapshotId === undefined) {
+    snapshotId = ++ocrSnapshotSerial;
+    ocrSnapshotIds.set(ocrPage, snapshotId);
+  }
+  return `ocr:${snapshotId}`;
 }
 
 export function buildAcquisitionCacheKey(request: RecognitionRequest, profile: ResolvedRegionProfile): string {
   const r = request.region;
   const pageToken = r.pageId ?? `p-${r.pageNumber}`;
-  const scope = profile.source === 'native' && !request.ocrPage
-    ? 'page-vector'
-    : stableRectKey(r.rect);
+  // This cache stores cropped acquisitions, even for native-only requests.
+  // Only pageVectorCache may share data between different rectangles.
+  const { x, y, width, height } = r.rect;
+  const scope = JSON.stringify([x, y, width, height]);
   return [
     request.documentId,
     pageToken,
@@ -280,6 +292,7 @@ export function buildRecognitionCacheKey(
     source: profile.source,
     targets: profile.targets,
     eng: profile.engineeringProfile,
+    dimensionUnit: region.recognition?.advanced?.dimensionUnit,
     ocr: profile.ocrProfile,
     sym: region.recognition?.symbolTemplate?.id ?? null,
     symV: region.recognition?.symbolTemplate?.version ?? null,
@@ -633,7 +646,11 @@ export async function dispatchRegionRecognition(
     edges.map(e => ({
       id: e.regionId,
       rel: e.relationship,
-      gen: priorResults?.get(e.regionId)?.recognitionKey ?? 'none',
+      transform: e.transform,
+      scopeRect: e.scopeRect,
+      targets: e.targets,
+      gen: priorResults?.get(e.regionId)?.generation ?? 0,
+      key: priorResults?.get(e.regionId)?.recognitionKey ?? 'none',
     })),
   );
   const recKey = buildRecognitionCacheKey(acqKey, request.region, profile, depVersions);
@@ -706,10 +723,8 @@ export async function dispatchRegionRecognition(
   // Collect related-region context strictly preserving source page/frame identity (C00.06a).
   const contextSchedules: MaterialSchedule[] = [];
   const contextTemplates: SymbolTemplateDefinition[] = [];
-  const contextLengthOverrides: Record<string, number> = {};
-  const contextDimTexts: DimensionText[] = [];
+  const contextDimTexts: (DimensionText & {value:number})[] = [];
   const contextDimPaths: RegionResult['acquired']['paths'][number][] = [];
-  let contextDimUnit: 'mm' | 'cm' | 'm' | 'in' | undefined;
 
   const collectDimContext = (
     relRegion: SourceRegion,
@@ -718,24 +733,36 @@ export async function dispatchRegionRecognition(
   ): DimensionText[] => {
     if (!prior?.regionResult) return [];
     const scale = transform?.scale ?? 1;
-    const ox = transform?.offsetX ?? 0;
-    const oy = transform?.offsetY ?? 0;
-    const raw = dimensionTexts(prior.regionResult);
-    const mapped = transform
-      ? raw.map(t => ({
-        ...t,
-        center: {
-          x: (t.center.x - relRegion.rect.x) * scale + relRegion.rect.x + ox,
-          y: (t.center.y - relRegion.rect.y) * scale + relRegion.rect.y + oy,
-        },
-      }))
-      : raw;
-    contextDimTexts.push(...mapped);
-    for (const p of prior.regionResult.acquired.paths) {
-      if (!contextDimPaths.some(existing => existing.id === p.id)) contextDimPaths.push(p);
+    const offsetX = transform?.offsetX ?? 0;
+    const offsetY = transform?.offsetY ?? 0;
+    const matrix: AffineMatrix2D | undefined = transform
+      ? [scale, 0, 0, scale, relRegion.rect.x * (1 - scale) + offsetX, relRegion.rect.y * (1 - scale) + offsetY]
+      : undefined;
+    if (matrix && (!(scale > 0) || !matrix.every(Number.isFinite))) return [];
+    const namespace = [relRegion.pageId ?? relRegion.pageNumber, relRegion.id];
+    const mapped = dimensionTexts(prior.regionResult).map(t => ({
+      ...t,
+      id: `ctx-dim/${JSON.stringify([...namespace, t.id])}`,
+      center: matrix ? transformPoint(t.center, matrix) : t.center,
+    }));
+    const unit = relRegion.recognition?.advanced?.dimensionUnit ?? 'mm';
+    for (const label of mapped) {
+      const value = parseLengthMm(label.text, unit);
+      if (value !== undefined && Number.isFinite(value)) contextDimTexts.push({ ...label, value });
     }
-    if (!contextDimUnit && relRegion.recognition?.advanced?.dimensionUnit) {
-      contextDimUnit = relRegion.recognition.advanced.dimensionUnit;
+    for (const path of prior.regionResult.acquired.paths) {
+      if (!matrix) {
+        if (!contextDimPaths.some(existing => existing.id === path.id)) contextDimPaths.push(path);
+        continue;
+      }
+      // Never register a clip in a different source-page coordinate frame.
+      if (path.clips?.length) continue;
+      const bounds = pathGeometryBounds(path);
+      if (!bounds) continue;
+      const id = `ctx-path/${JSON.stringify([...namespace, path.id])}`;
+      if (!contextDimPaths.some(existing => existing.id === id)) {
+        contextDimPaths.push(transformNativePath({ ...path, id, bounds }, matrix));
+      }
     }
     return mapped;
   };
@@ -968,43 +995,27 @@ export async function dispatchRegionRecognition(
     });
   }
 
-  // Populate dimension overrides from related `dimensions` context regions when routes exist (IR-206 / IR-210).
-  if (
-    shouldRunPipingOrSchematic
-    && profile.purpose !== 'schematic'
-    && regionResult.routes.length > 0
-    && contextDimTexts.length > 0
-  ) {
-    const seenPathIds = new Set(regionResult.acquired.paths.map(p => p.id));
-    const mergedPaths = [
-      ...regionResult.acquired.paths,
-      ...contextDimPaths.filter(p => !seenPathIds.has(p.id)),
-    ];
-    const mergedText = [
-      ...regionResult.acquired.text,
-      ...contextDimTexts
-        .filter(t => !regionResult.acquired.text.some(
-          existing => existing.text.trim() === t.text.trim()
-            && Math.hypot((existing.x + existing.width / 2) - t.center.x, (existing.y + existing.height / 2) - t.center.y) < 2,
-        ))
-        .map(t => ({
-          id: `ctx-dim/${t.id}`,
-          text: t.text,
-          x: t.center.x - 2,
-          y: t.center.y - 2,
-          width: 4,
-          height: 4,
-          fontSize: 8,
-          angleRad: t.angle ?? 0,
-        })),
-    ];
-    const unit = request.region.recognition?.advanced?.dimensionUnit ?? contextDimUnit ?? 'mm';
-    const dimCands = findDimensionCandidates(
-      { ...regionResult, acquired: { ...regionResult.acquired, paths: mergedPaths, text: mergedText } },
-      { unit },
-    );
-    const associated = associateLengths(dimCands);
-    Object.assign(contextLengthOverrides, associated.lengths);
+  // Collect related dimensions as candidate evidence, not as manual
+  // overrides. Replacing/removing a dependency must not pin an old length.
+  const unit = request.region.recognition?.advanced?.dimensionUnit
+    ?? request.existingSession?.present.options.dimensions?.unit ?? 'mm';
+  let contextDimensions: ReturnType<typeof findDimensionCandidates> = [];
+  if (shouldRunPipingOrSchematic && profile.purpose !== 'schematic'
+    && regionResult.routes.length > 0 && contextDimTexts.length > 0) {
+    const ids = new Set(regionResult.acquired.paths.map(p => p.id));
+    const paths = [...regionResult.acquired.paths, ...contextDimPaths.filter(p => !ids.has(p.id))];
+    const nativeLabels = dimensionTexts(regionResult);
+    const labels = contextDimTexts.filter(t => !nativeLabels.some(native =>
+      parseLengthMm(native.text, unit) === t.value && Math.hypot(
+        native.center.x - t.center.x, native.center.y - t.center.y,
+      ) < 2));
+    contextDimensions = findDimensionCandidates(
+      { ...regionResult, acquired: { ...regionResult.acquired, paths } },
+      { ...request.existingSession?.present.options.dimensions, unit },
+      labels,
+    ).filter(candidate => candidate.labelId.startsWith('ctx-dim/')
+      || candidate.dimensionPathId.startsWith('ctx-path/')
+      || !ids.has(candidate.dimensionPathId.slice(0, candidate.dimensionPathId.lastIndexOf('/'))));
   }
 
   // Extract dimension/coordinate content for `dimensions` / `coordinates` / context consumption.
@@ -1047,18 +1058,12 @@ export async function dispatchRegionRecognition(
     }
   }
 
-  const existingRouteLengths = request.existingSession?.present.options.spatial?.routeLengthsMm;
-  const mergedLengths = Object.keys(contextLengthOverrides).length
-    ? { ...contextLengthOverrides, ...existingRouteLengths }
-    : existingRouteLengths;
   const engOptions: EngineeringOptions = {
     ...(contextSchedules.length ? { materialSchedules: contextSchedules } : {}),
     ...(contextTemplates.length ? { symbolTemplates: contextTemplates } : {}),
-    ...(mergedLengths && Object.keys(mergedLengths).length
-      ? { spatial: { ...request.existingSession?.present.options.spatial, routeLengthsMm: mergedLengths } }
-      : {}),
+    contextDimensions,
     ...(request.region.recognition?.advanced?.dimensionUnit
-      ? { dimensions: { unit: request.region.recognition.advanced.dimensionUnit } }
+      ? { dimensions: { ...request.existingSession?.present.options.dimensions, unit: request.region.recognition.advanced.dimensionUnit } }
       : {}),
   };
 

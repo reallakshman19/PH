@@ -77,8 +77,8 @@ export function buildPdfAXmpPacket(
   const author = escapeXmlText(metadata.author);
   const subject = escapeXmlText(metadata.subject);
   const keywords = escapeXmlText(metadata.keywords);
-  const creatorTool = escapeXmlText(metadata.creatorTool || 'PDF Hub Archival Engine');
-  const producer = escapeXmlText(metadata.producer || 'PDF Hub PDF/A Compliance Pipeline');
+  const creatorTool = escapeXmlText(metadata.creatorTool || 'Doc hub Archival Engine');
+  const producer = escapeXmlText(metadata.producer || 'Doc hub PDF/A Compliance Pipeline');
   const lang = escapeXmlText(metadata.language || 'x-default');
 
   const lines: string[] = [

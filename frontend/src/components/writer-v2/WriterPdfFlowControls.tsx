@@ -169,7 +169,7 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
         {preview && !preview.unplacedRows && preview.remainingLines === 0 && <div role="status">
           {isTable ? 'All rows fit.' : 'All text fits.'} {fragment?.painted ? 'Review the preview on this page.' : 'No flow content on this page.'}
         </div>}
-        {!drawing && proposed && <div>Approval allows PDF Hub to paint in the marked area. Choose clear space so nothing underneath is covered.</div>}
+        {!drawing && proposed && <div>Approval allows Doc hub to paint in the marked area. Choose clear space so nothing underneath is covered.</div>}
       </>}
       {busy && <div role="status">Updating Auto-flow…</div>}
       {(error || previewError) && <div role="alert">{error || previewError}</div>}

@@ -288,10 +288,15 @@ export const WriterV2ToolbarControls: React.FC = () => {
     }
 
     try {
-      beginExportOperation('Exporting editable PDF Hub project…');
+      beginExportOperation('Exporting editable Doc hub project…');
       await autosaveCurrentWriterDraft(undefined, { force: true });
 
+      const liveSession = useSessionStore.getState();
       const fingerprint = documentKey ?? documentMeta?.documentFingerprint;
+      if (sourceBytes && (liveSession.documentKey !== fingerprint
+        || (liveSession.workingBytes ?? liveSession.originalBytes) !== sourceBytes)) {
+        throw new Error('The open PDF changed during project export. Save Project again.');
+      }
       const ocrStore = useOcrStore.getState();
       const hasOcrData = Boolean(
         ocrStore.result || ocrStore.corrections.length || ocrStore.regions.length,
@@ -314,7 +319,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
       const ntsJoinsOmitted = ntsJoinsNeedSourceRevision(sourceBytes) || ntsJoinsNeedGeometryRevision(sourceBytes);
       const bytes = await exportCurrentWriterProject({
         originalPdfBytes: sourceBytes,
-        documentFingerprint: fingerprint ?? documentKey ?? documentMeta?.documentFingerprint,
+        documentFingerprint: fingerprint,
+        sourceRevisionId: liveSession.activeRevisionId ?? fingerprint,
         ocrProject,
         ...(cadPathEdits?.length ? { cadPathEdits } : {}),
         ...(schematicPages?.length ? { schematicPages } : {}),
@@ -345,8 +351,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
       });
       const included = [cadPathEdits?.length ? 'CAD path edits' : '', schematicPages?.length ? 'schematic review' : '', engineering ? 'Canvas/MTO data' : '', ntsJoins?.length ? 'NTS joins' : ''].filter(Boolean).join(' and ');
       completeSaveOperation(omitted
-        ? `Editable PDF Hub project exported with warning: not included from an earlier PDF or Canvas revision: ${omitted}.`
-        : included ? `Editable PDF Hub project exported with ${included}.` : 'Editable PDF Hub project exported.');
+        ? `Editable Doc hub project exported with warning: not included from an earlier PDF or Canvas revision: ${omitted}.`
+        : included ? `Editable Doc hub project exported with ${included}.` : 'Editable Doc hub project exported.');
     } catch (error) {
       failSaveOperation(error instanceof Error ? error.message : String(error));
     }
@@ -641,9 +647,9 @@ export const WriterV2ToolbarControls: React.FC = () => {
         label="Save Project"
         disabled={!hasWriterSurface}
         onClick={() => {
-          void runWithWriterPreflight('PDF Hub Project ZIP', exportProjectZip);
+          void runWithWriterPreflight('Doc hub Project ZIP', exportProjectZip);
         }}
-        title="Export editable PDF Hub project (.pdfhub.zip)"
+        title="Export editable Doc hub project (.pdfhub.zip)"
       />
       <ResponsiveBtn
         icon={SlidersHorizontal}
@@ -675,7 +681,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
                 void runWithWriterPreflight('Editable PDF', exportEditablePdf);
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-              title="Save as editable .pdf - flattened for viewing, re-openable for editing in PDF Hub"
+              title="Save as editable .pdf - flattened for viewing, re-openable for editing in Doc hub"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Editable PDF</span>

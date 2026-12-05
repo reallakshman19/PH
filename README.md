@@ -1,4 +1,4 @@
-# Pdf-Hub
+# Doc hub
 
 A client-side PDF editor and toolkit. It runs entirely in the browser — there
 is no backend. PDFs are opened, rendered, annotated, and exported all on the

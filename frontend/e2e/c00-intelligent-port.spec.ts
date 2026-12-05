@@ -79,6 +79,28 @@ test('C00 intelligent Port Region UI, group links, batch port, and fresh-profile
   const v3 = page.getByRole('region', { name: 'Engineering V3 workspace' });
   await expect(v3).toBeVisible({ timeout: 20_000 });
   await expect(v3.getByText(/\d+ routes · \d+ components/)).toBeVisible({ timeout: 20_000 });
+  await v3.getByRole('button', { name: 'select', exact: true }).click();
+  await v3.getByRole('combobox', { name: 'Route', exact: true }).selectOption({ index: 1 });
+  const routeLength = v3.getByRole('spinbutton', { name: 'Length mm', exact: true });
+  await routeLength.fill('1550');
+  await routeLength.blur();
+  await expect(v3.getByText('Saved locally')).toBeVisible();
+  await v3.getByRole('button', { name: 'Back to Source Regions' }).click();
+
+  // Re-porting the selected regions must retain operator-written engineering values.
+  await regions.getByRole('button', { name: 'Port Selected Regions', exact: true }).click();
+  await expect(regions.getByText(/Ported 2 region\(s\)/)).toBeVisible({ timeout: 20_000 });
+  await regions.getByRole('button', { name: 'Main ISO-01', exact: true }).click();
+  // Draft settings change the object identity but not the region identity.
+  await regions.getByText('Advanced settings', { exact: true }).click();
+  await regions.getByLabel('NTS Auto Join (sheet mm)', { exact: true }).fill('36');
+  await expect(regions.getByRole('button', { name: 'Reprocess Region', exact: true })).toBeEnabled();
+  await regions.getByLabel('NTS Auto Join (sheet mm)', { exact: true }).fill('35');
+  await regions.getByRole('button', { name: 'Reprocess Region', exact: true }).click();
+  await expect(v3.getByText(/\d+ reconstructed routes/)).toBeVisible({ timeout: 20_000 });
+  await v3.getByRole('button', { name: 'select', exact: true }).click();
+  await v3.getByRole('combobox', { name: 'Route', exact: true }).selectOption({ index: 1 });
+  await expect(routeLength).toHaveValue('1550');
   await v3.getByRole('button', { name: 'Back to Source Regions' }).click();
 
   // 5) Save Project ZIP & reopen in a clean browser context (C00-T11 / C00-T23)
@@ -116,4 +138,61 @@ test('C00 intelligent Port Region UI, group links, batch port, and fresh-profile
   } finally {
     await cleanContext.close();
   }
+});
+
+
+test('single Port Region reads linked dimensions outside the primary crop', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1650, height: 1200 });
+  await stubNativeFilePickers(page);
+  const doc = await PDFDocument.create();
+  const sheet = doc.addPage([600, 420]);
+  const line = (x0: number, y0: number, x1: number, y1: number, thickness: number) =>
+    sheet.drawLine({ start: { x: x0, y: y0 }, end: { x: x1, y: y1 }, thickness, color: rgb(0, 0, 0) });
+  line(80, 240, 280, 240, 3);
+  line(80, 270, 280, 270, 0.35);
+  line(80, 240, 80, 274, 0.35);
+  line(280, 240, 280, 274, 0.35);
+  sheet.drawText('1200 mm', { x: 158, y: 271, size: 9 });
+
+  await page.goto('./');
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: 'Browse Files' }).click(),
+  ]);
+  await chooser.setFiles({ name: 'linked-dimension.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await doc.save()) });
+  const normalPdf = page.getByRole('region', { name: 'Normal PDF' });
+  await expect(normalPdf.locator('[data-page="1"] canvas').first()).toBeVisible();
+  await normalPdf.getByRole('button', { name: 'Open Canvas & MTO' }).click();
+  await page.getByRole('button', { name: 'Source Regions', exact: true }).click();
+  const regions = page.getByRole('region', { name: 'Source Regions', exact: true });
+  const sourcePage = regions.getByTestId('source-region-page');
+  await expect(sourcePage).toBeVisible();
+
+  await regions.getByRole('button', { name: 'New rectangle' }).click();
+  await drawBox(page, sourcePage, 0.09, 0.412, 0.53, 0.55);
+  await regions.getByLabel('Name', { exact: true }).fill('Pipe section');
+  await regions.getByLabel('Purpose', { exact: true }).selectOption('piping');
+  await regions.getByLabel('Representation', { exact: true }).selectOption('thick-line');
+  await regions.getByLabel('Recognition source', { exact: true }).selectOption('native');
+  await regions.getByRole('button', { name: 'Save region', exact: true }).click();
+
+  await regions.getByRole('button', { name: 'New rectangle' }).click();
+  await drawBox(page, sourcePage, 0.08, 0.29, 0.55, 0.44);
+  await regions.getByLabel('Name', { exact: true }).fill('Dimension witnesses');
+  await regions.getByLabel('Purpose', { exact: true }).selectOption('dimensions');
+  await regions.getByLabel('Recognition source', { exact: true }).selectOption('native');
+  await regions.getByRole('button', { name: 'Save region', exact: true }).click();
+
+  await regions.getByRole('button', { name: 'Pipe section', exact: true }).click();
+  await regions.getByText('Recognition group & related regions', { exact: true }).click();
+  await regions.getByLabel('Relation role', { exact: true }).selectOption('dimensions');
+  await regions.getByLabel('Dimension witnesses (p.1)', { exact: true }).check();
+  await regions.getByRole('button', { name: 'Port Region', exact: true }).click();
+
+  const v3 = page.getByRole('region', { name: 'Engineering V3 workspace' });
+  await expect(v3.getByText(/1 routes · \d+ components/)).toBeVisible({ timeout: 20_000 });
+  await v3.getByRole('button', { name: 'select', exact: true }).click();
+  await v3.getByRole('combobox', { name: 'Route', exact: true }).selectOption({ index: 1 });
+  await expect(v3.getByRole('spinbutton', { name: 'Length mm', exact: true })).toHaveValue('1200');
 });

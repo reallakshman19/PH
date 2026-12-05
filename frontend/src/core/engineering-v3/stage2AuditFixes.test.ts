@@ -79,6 +79,8 @@ describe('Stage 2 audit defect regressions (F1, F2, F6, IR-206, IR-207)', () => 
       diagnostics: [],
     };
     const k1 = buildAcquisitionCacheKey({ documentId: 'doc-f1', revisionId: 'rev-1', region: r1, ocrPage }, p1);
+    const correctedOcr = { ...ocrPage, words: (ocrPage.words ?? []).map(word => ({ ...word, text: 'CORRECTED', normalizedText: 'CORRECTED' })) };
+    expect(buildAcquisitionCacheKey({ documentId: 'doc-f1', revisionId: 'rev-1', region: r1, ocrPage: correctedOcr }, p1)).not.toBe(k1);
     const k2 = buildAcquisitionCacheKey({ documentId: 'doc-f1', revisionId: 'rev-1', region: r2 }, p2);
     expect(k1).not.toBe(k2);
 
@@ -107,6 +109,25 @@ describe('Stage 2 audit defect regressions (F1, F2, F6, IR-206, IR-207)', () => 
     expect(res1.regionResult?.acquired.ocr.length).toBeGreaterThan(0);
     expect(res2.regionResult?.acquired.ocr).toHaveLength(0);
     expect(res2.regionResult?.acquired.raster).toHaveLength(0);
+  });
+
+  it.each([false, true])('reuses one native page extraction without sharing disjoint cropped acquisitions (reverse %s)', async (reverse) => {
+    const left = makeRegion('left', 0, 0, 100, 100, { purpose: 'piping', source: 'native' });
+    const right = makeRegion('right', 200, 200, 100, 100, { purpose: 'piping', source: 'native' });
+    const extract = vi.spyOn(PdfRendererAdapter, 'extractPageVectors').mockResolvedValue({
+      geometry: { paths: [linePath('left-only', 10, 10, 90, 10), linePath('right-only', 210, 210, 290, 210)],
+        outside: 0, imageOps: 0, clipOps: 0, layers: [], pageNumber: 1, width: 500, height: 500 },
+      textAnchors: [],
+      imageXObjectCount: 0,
+    } as never);
+    const order = reverse ? [right, left, right] : [left, right, left];
+    for (const region of order) {
+      const result = await dispatchRegionRecognition({
+        documentId: 'doc-native', revisionId: 'r1', region, page: makeFakePage(),
+      });
+      expect(result.regionResult?.acquired.paths.map(path => path.id)).toEqual([region.id + '-only']);
+    }
+    expect(extract).toHaveBeenCalledTimes(1);
   });
 
   it('F1b: triggers auto raster fallback when a page contains image XObjects alongside a vector border path', async () => {
@@ -192,6 +213,53 @@ describe('Stage 2 audit defect regressions (F1, F2, F6, IR-206, IR-207)', () => 
     expect(routesAfter.some(r => r.sourceIntervals?.some(iv => iv.pathId === 'p2' && iv.t0 < 0.15))).toBe(false);
   });
 
+  it('keeps the untouched right remnant when the left remnant is deleted and the route is rebuilt', () => {
+    const acq: AcquiredRegion = {
+      input: { documentId: 'doc', revision: 'rev', region: makeRegion('route', 0, 0, 200, 150) },
+      paths: [linePath('pipe', 0, 50, 100, 50)], text: [], ocr: [], raster: [], notes: [],
+    };
+    const complete = reconstructRegion(acq, profileForRegion(acq.input.region));
+    const candidate = complete.routes[0];
+    const [interval] = candidate.sourceIntervals!;
+    const middle: Route = {
+      ...candidate, id: 'middle', curve: { kind: 'line', line: { a: {x: 40, y: 50}, b: {x: 60, y: 50} } },
+      sourceIntervals: [{ ...interval, t0: 0.4, t1: 0.6 }],
+    };
+    let session = createEditSession({ ...complete, routes: [middle] });
+    session = dispatchEngineering(session, { type: 'delete', routeIds: ['middle'] });
+    const rebuild = { type: 'replace-reconstruction', result: complete } as const;
+    session = dispatchEngineering(session, rebuild);
+    const [left, right] = editableRoutes(session.present);
+    expect(left.sourceIntervals?.[0].t1).toBeCloseTo(0.4);
+    expect(right.sourceIntervals?.[0].t0).toBeCloseTo(0.6);
+    session = dispatchEngineering(session, { type: 'delete', routeIds: [left.id] });
+    for (let i = 0; i < 2; i++) {
+      session = dispatchEngineering(session, rebuild);
+      expect(editableRoutes(session.present)).toEqual([right]);
+    }
+  });
+
+  it('does not invent quarter-span cuts from paired parallel source intervals', () => {
+    const source = (pathId: string, t0: number, t1: number) => ({ pathId, segmentIndex: 0, t0, t1 });
+    const acq: AcquiredRegion = {
+      input: { documentId: 'doc', revision: 'rev', region: makeRegion('paired', 0, 0, 200, 150) },
+      paths: [], text: [], ocr: [], raster: [], notes: [],
+    };
+    const model = reconstructRegion(acq, profileForRegion(acq.input.region));
+    const route = (id: string, a: number, b: number): Route => ({
+      id, kind: 'paired-boundary', sourceIds: ['edge-a', 'edge-b'],
+      curve: { kind: 'line', line: { a: { x: a, y: 50 }, b: { x: b, y: 50 } } },
+      sourceIntervals: [source('edge-a', a / 100, b / 100), source('edge-b', a / 100, b / 100)],
+    });
+    const left = route('left', 0, 50);
+    const right = route('right', 50, 100);
+    let session = createEditSession({ ...model, routes: [left, right] });
+    session = dispatchEngineering(session, { type: 'delete', routeIds: [left.id] });
+    session = dispatchEngineering(session, { type: 'replace-reconstruction', result: { ...model, routes: [route('complete', 0, 100)] } });
+    expect(editableRoutes(session.present)).toEqual([right]);
+    expect(session.present.base.notes.join(' ')).toMatch(/no new cut was inferred/);
+  });
+
   it('F6: recognizes multi-segment extracted SymbolTemplates inside a larger route network', () => {
     const tplRegion = makeRegion('sym', 0, 0, 50, 50, { purpose: 'symbol-example' });
     const symAcq: AcquiredRegion = {
@@ -234,8 +302,8 @@ describe('Stage 2 audit defect regressions (F1, F2, F6, IR-206, IR-207)', () => 
     expect(matched?.portMap).toHaveLength(2);
   });
 
-  it('IR-206: populates contextLengthOverrides from a related dimensions context region', async () => {
-    const dimReg = makeRegion('reg-dim', 0, 0, 200, 120, { purpose: 'dimensions', source: 'native' });
+  it('IR-206: refreshes related dimension evidence in its own units and preserves manual lengths', async () => {
+    const dimReg = makeRegion('reg-dim', 0, 0, 200, 120, { purpose: 'dimensions', source: 'native', advanced: { dimensionUnit: 'cm' } });
     const pipeReg = makeRegion('reg-pipe', 0, 0, 200, 120, { purpose: 'piping', source: 'native' });
     const group: RecognitionGroup = {
       id: 'g-dim',
@@ -250,7 +318,7 @@ describe('Stage 2 audit defect regressions (F1, F2, F6, IR-206, IR-207)', () => 
         linePath('w2', 120, 40, 120, 60, 0.25),
         linePath('dim-line', 20, 60, 120, 60, 0.25, 'P-DIM'),
       ],
-      text: [{ id: 'lbl', text: '2400 mm', x: 60, y: 62, width: 20, height: 6, fontSize: 6, angleRad: 0 }],
+      text: [{ id: 'lbl', text: '240', x: 60, y: 62, width: 20, height: 6, fontSize: 6, angleRad: 0 }],
       ocr: [],
       raster: [],
       notes: [],
@@ -281,6 +349,53 @@ describe('Stage 2 audit defect regressions (F1, F2, F6, IR-206, IR-207)', () => 
       acquiredOverride: pipeAcq,
     }, priorMap);
     expect(pipeRes.model?.spatial.routes[0]?.lengthMm).toBe(2400);
+
+    const newDim = await dispatchRegionRecognition({
+      documentId: 'doc-d', revisionId: 'rev-d', region: dimReg,
+      allRegions: [pipeReg, dimReg], groups: [group],
+      acquiredOverride: { ...dimAcq, text: dimAcq.text.map(t => ({ ...t, text: '320' })) },
+    });
+    const reprocess = {
+      documentId: 'doc-d', revisionId: 'rev-d', region: pipeReg,
+      allRegions: [pipeReg, dimReg], groups: [group], acquiredOverride: pipeAcq,
+    };
+    const updated = await dispatchRegionRecognition({
+      ...reprocess, existingSession: pipeRes.session!,
+    }, new Map([[dimReg.id, newDim]]));
+    expect(updated.model?.spatial.routes[0]?.lengthMm).toBe(3200);
+
+    const independent = await dispatchRegionRecognition({
+      ...reprocess, groups: [], existingSession: updated.session!,
+    });
+    expect(independent.model?.spatial.routes[0]?.lengthMm).toBeUndefined();
+
+    const manual = dispatchEngineering(updated.session!, { type: 'length', routeId: updated.regionResult!.routes[0].id, lengthMm: 1111 });
+    const anchored = await dispatchRegionRecognition({
+      ...reprocess, existingSession: manual,
+    }, new Map([[dimReg.id, newDim]]));
+    expect(anchored.model?.spatial.routes[0]?.lengthMm).toBe(1111);
+
+    const foreign = { ...dimReg, id: 'foreign', pageNumber: 2, rect: { ...dimReg.rect, x: 200 } };
+    const foreignGroup: RecognitionGroup = {
+      ...group, relatedRegions: [{ id: 'reg-foreign', regionId: foreign.id, relationship: 'dimensions', transform: { offsetX: -200, offsetY: 0 } }],
+    };
+    const foreignDim = await dispatchRegionRecognition({
+      documentId: 'doc-d', revisionId: 'rev-d', region: foreign,
+      acquiredOverride: {
+        ...dimAcq,
+        input: { ...dimAcq.input, region: foreign },
+        paths: [
+          linePath('w1', 220, 40, 220, 60, 0.25),
+          linePath('w2', 320, 40, 320, 60, 0.25),
+          linePath('dim-line', 220, 60, 320, 60, 0.25, 'P-DIM'),
+        ],
+        text: dimAcq.text.map(t => ({ ...t, x: t.x + 200 })),
+      },
+    });
+    const registered = await dispatchRegionRecognition({
+      ...reprocess, allRegions: [pipeReg, foreign], groups: [foreignGroup],
+    }, new Map([[foreign.id, foreignDim]]));
+    expect(registered.model?.spatial.routes[0]?.lengthMm).toBe(2400);
   });
 
   it('IR-207: preserves fitting sourceIds and remainingPathIds ancestry across fragmented fitting bars', () => {

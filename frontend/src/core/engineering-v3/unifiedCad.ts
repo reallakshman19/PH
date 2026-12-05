@@ -137,7 +137,9 @@ export function applyUnifiedCad(doc:EditDocument,commands:CadEditTransaction,int
         if(curves.length===1&&ids.length===1&&old&&Math.abs(curveLength(old.curve)-curveLength(curve))>1e-6){
           const sub=projectCurveSubInterval(old.curve,curve,doc.options.topology?.tolerancePt??doc.base.profile.tolerancePt);
           if(sub&&(sub[0]>1e-6||sub[1]<1-1e-6)){
-            if(old.sourceIntervals?.length){
+            // A cut is precise only for a native route with one source segment.
+            // Keep the whole lineage on compound trims to avoid claiming fabricated tails.
+            if(old.sourceIntervals?.length===1&&old.kind!=='raster-stroke'){
               sourceIntervals=sliceSourceIntervals(old.sourceIntervals,sub[0],sub[1]);
               if(sub[0]>1e-6){
                 const tailLo=sliceSourceIntervals(old.sourceIntervals,0,sub[0]);

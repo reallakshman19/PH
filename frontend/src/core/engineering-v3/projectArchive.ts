@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import {parseNativePathData} from '../engineering-canvas/nativePaths';
 import {sanitizeRegionRecognition} from '../engineering-workspace/sourceRegions';
 import type {EditDocument,EditSession} from './editing';
-import type {AcquiredRegion,RasterTrace,RegionResult,Route} from './contracts';
+import type {AcquiredRegion,RegionInput,RegionResult,Route} from './contracts';
 import type {CadHarvestedPath,CadTextAnchor} from '../cad-geometry/types';
 import type {CadContent} from '../engineering-canvas/cadContent';
 export interface ProjectRegion {key:string;document:EditDocument}
@@ -41,32 +41,32 @@ interface SharedSourceBucket{
   paths:Record<string,CadHarvestedPath>;
   texts:Record<string,CadTextAnchor>;
   ocr:Record<string,CadContent>;
-  raster:Record<string,RasterTrace>;
 }
-const sourceBucketKey=(r:RegionResult['acquired']['input']['region'])=>r.pageId?`page:${r.pageId}`:`num:${r.pageNumber}`;
+const sourceBucketKey=({documentId,revision,region}:RegionInput)=>
+  JSON.stringify([documentId,revision,region.pageId?`page:${region.pageId}`:`num:${region.pageNumber}`]);
 const contentRefKey=(c:CadContent,idx:number)=>c.source?.targetId??`${c.kind}:${idx}:${c.matrix.join(',')}`;
 
 /** Deduplicate page-level raw PDF vectors/text/OCR across multiple regions before encoding JSON (C00.11a / IR-212). */
 export function compactArchiveForExport(archive:EngineeringProjectArchive):unknown{
   if(archive.regions.length<2)return archive;
   const sharedSources:Record<string,SharedSourceBucket>={};
-  const getBucket=(key:string):SharedSourceBucket=>sharedSources[key]??(sharedSources[key]={paths:{},texts:{},ocr:{},raster:{}});
+  const getBucket=(key:string):SharedSourceBucket=>sharedSources[key]??(sharedSources[key]={paths:{},texts:{},ocr:{}});
   const compactRegions=archive.regions.map(entry=>{
     const acq=entry.document.base.acquired;
-    const bKey=sourceBucketKey(acq.input.region);
+    const bKey=sourceBucketKey(acq.input);
     const bucket=getBucket(bKey);
     const pathRefs=acq.paths.map(p=>{if(!bucket.paths[p.id])bucket.paths[p.id]=p;return p.id;});
     const textRefs=acq.text.map(t=>{if(!bucket.texts[t.id])bucket.texts[t.id]=t;return t.id;});
     const ocrRefs=acq.ocr.map((c,i)=>{const id=contentRefKey(c,i);if(!bucket.ocr[id])bucket.ocr[id]=c;return id;});
-    const rasterRefs=acq.raster.map(r=>{if(!bucket.raster[r.id])bucket.raster[r.id]=r;return r.id;});
     return {
       key:entry.key,
       document:{
         ...entry.document,
         base:{
           ...entry.document.base,
-          acquired:{...acq,paths:[],text:[],ocr:[],raster:[]},
-          sourceBucket:bKey,pathRefs,textRefs,ocrRefs,rasterRefs,
+          // Raster trace IDs are crop-local. Keep their geometry with this exact region.
+          acquired:{...acq,paths:[],text:[],ocr:[]},
+          sourceBucket:bKey,pathRefs,textRefs,ocrRefs,
         },
       },
     };
@@ -74,6 +74,8 @@ export function compactArchiveForExport(archive:EngineeringProjectArchive):unkno
   return {...archive,sharedSources,regions:compactRegions};
 }
 
+const BULK_GEOMETRY_OMITTED = 'Bulk source geometry omitted in embedded fallback due to 16 MiB member limit; import the V3 recovery companion ZIP or reacquire from source PDF.';
+export const isArchiveGeometryOmitted=(acquired:AcquiredRegion)=>acquired.archiveGeometryOmitted===true||acquired.notes.includes(BULK_GEOMETRY_OMITTED);
 /** Retain 100% of V3 routes, edits, profiles, exclusions and templates while dropping bulky raw paths for oversized fallback exports (C00.11a). */
 export function stripBulkSourceGeometry(archive:EngineeringProjectArchive):EngineeringProjectArchive{
   return {
@@ -87,7 +89,8 @@ export function stripBulkSourceGeometry(archive:EngineeringProjectArchive):Engin
           acquired:{
             ...entry.document.base.acquired,
             paths:[],text:[],ocr:[],raster:[],
-            notes:[...entry.document.base.acquired.notes,'Bulk source geometry omitted in embedded fallback due to 16 MiB member limit; import the V3 recovery companion ZIP or reacquire from source PDF.'],
+            archiveGeometryOmitted:true,
+            notes:[...entry.document.base.acquired.notes,BULK_GEOMETRY_OMITTED],
           } satisfies AcquiredRegion,
         },
       },

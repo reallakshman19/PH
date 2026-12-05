@@ -5,7 +5,7 @@ import type {SymbolTemplateDefinition} from '../engineering-workspace/sourceRegi
 import type {RegionResult} from './contracts';
 import {coordinateCallouts,slopeCallouts} from './callouts';
 import type {MaterialSchedule} from './materialSchedule';
-import {dimensionTexts,associateLengths,findDimensionCandidates,type DimensionOptions} from './dimensions';
+import {dimensionTexts,associateLengths,findDimensionCandidates,type DimensionCandidate,type DimensionOptions} from './dimensions';
 import {interpretSpatial,dominantDirections,type SpatialOptions, type PartialPoint3} from './spatial';
 import {reconstructTopology,type TopologyOptions} from './topology';
 import {recognizeComponents,type ComponentKind,type SymbolTemplate} from './components';
@@ -25,6 +25,8 @@ export interface EngineeringOptions {
   symbolTemplates?:readonly SymbolTemplateDefinition[];
   spatial?:SpatialOptions;
   dimensions?:DimensionOptions;
+  /** Source-backed related-region evidence, replaced each time dependencies are dispatched. */
+  contextDimensions?:readonly DimensionCandidate[];
   topology?:TopologyOptions;
   anchors?:Readonly<Record<string,PartialPoint3>>;
 }
@@ -53,6 +55,16 @@ export function buildEngineeringModel(result:RegionResult,options:EngineeringOpt
   const templates=toComponentTemplates([...(result.profile.symbolTemplates??[]),...(options.symbolTemplates??[])]);
   const schematic=result.profile.view==='schematic'?deriveSchematic(result,options.schematicLegacy,options.schematicKinds,templates):undefined;
   const dimensions=schematic?[]:findDimensionCandidates(result,options.dimensions);
+  if(!schematic&&options.contextDimensions?.length){
+    const routeIds=new Set(result.routes.map(r=>r.id));
+    const labels=new Set(dimensions.map(d=>d.id));
+    for(const candidate of options.contextDimensions){
+      if(routeIds.has(candidate.routeId)&&!labels.has(candidate.id)){
+        dimensions.push(candidate);
+        labels.add(candidate.id);
+      }
+    }
+  }
   const direct=associateLengths(dimensions,options.spatial?.routeLengthsMm);
   const topology=reconstructTopology(result.routes,{tolerancePt:result.profile.tolerancePt,...options.topology,...(schematic?{autoJoin:false}:{})});
   const chains=solveLengthChains(result.routes,topology.graph,direct.lengths,schematic?[]:options.lengthChains??[],options.spatial?.routeLengthsMm);

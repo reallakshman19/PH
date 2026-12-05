@@ -20,8 +20,8 @@ import { acquireRegion } from '@/core/engineering-v3/acquisition';
 import { dispatchRegionBatch } from '@/core/engineering-v3/regionDispatcher';
 import { extractSymbolTemplate } from '@/core/engineering-v3/symbolTemplates';
 import { engineeringSessions } from '@/core/engineering-v3/sharedProject';
-import { persistProject } from '@/core/engineering-v3/projectPersistence';
-import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
+import { loadProject, persistProject, restoreSessions } from '@/core/engineering-v3/projectPersistence';
+import { assertDocumentMutationOwner, captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { SourceCadPreview } from '@/components/cad/SourceCadPreview';
 import { guidedNtsIssue } from '@/core/engineering-workspace/guidedPipePreview';
 import { GuidedNtsPreview } from './GuidedNtsPreview';
@@ -182,6 +182,9 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const recognitionGroups = data.recognitionGroups ?? [];
   const selectedId = draft?.id;
   const savedSelection = rows.find(region=>region===draft);
+  const canReprocessDraft = Boolean(draft?.rect && rows.some(region=>region.id===draft.id
+    && region.rect.x===draft.rect?.x && region.rect.y===draft.rect?.y
+    && region.rect.width===draft.rect?.width && region.rect.height===draft.rect?.height));
   const selected = !stale && current && draft?.pageNumber===pageNumber && draft.rect
     && draft.rect.width>=4 && draft.rect.height>=4 && fitsSourcePage(draft.rect,current.width,current.height)
     ? {...draft,name:draft.name.trim()||`Page ${pageNumber} selection`,rect:draft.rect}
@@ -320,7 +323,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   }
 
   async function handleBatchPort(reprocess: boolean) {
-    if (!current) return;
+    if (!current || stale) return;
     const targets = allSavedRegions.filter(r => visibleMultiSelectedIds.includes(r.id));
     if (!targets.length) {
       setNotice('Select one or more saved regions first.');
@@ -332,6 +335,17 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       const revision = current.owner.session.activeRevisionId ?? docId;
       const pagesByNumber = new Map<number, PDFPageProxy>([[current.page.pageNumber, current.page]]);
       const existingSessions = engineeringSessions(docId);
+      if (typeof indexedDB !== 'undefined') {
+        const recovered = await loadProject(docId);
+        assertDocumentMutationOwner(current.owner);
+        if (recovered) restoreSessions(recovered, existingSessions);
+      }
+      const keyFor = (r: SourceRegion) => JSON.stringify([revision, r.id, r.rect]);
+      const targetsById = new Map(targets.map(r => [r.id, r]));
+      const sessionsByRegionId = new Map(targets.flatMap(r => {
+        const session = existingSessions.get(keyFor(r));
+        return session ? [[r.id, session] as const] : [];
+      }));
       const batch = await dispatchRegionBatch({
         documentId: docId,
         revisionId: revision,
@@ -341,28 +355,36 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         pagesByNumber,
         document: current.doc,
         owner: current.owner,
-        sessionsByRegionId: reprocess
-          ? new Map(targets.flatMap(t => {
-            const found = [...existingSessions.values()].find(s => s.present.base.acquired.input.region.id === t.id);
-            return found ? [[t.id, found]] : [];
-          }))
-          : undefined,
+        sessionsByRegionId,
       });
+      assertDocumentMutationOwner(current.owner);
+      let updated = 0;
+      let changedWhileRunning = 0;
       for (const res of batch.resultsByRegion.values()) {
-        if (res.session) {
-          const regionObj = targets.find(t => t.id === res.regionId);
-          if (!regionObj?.rect) continue;
-          const k = JSON.stringify([revision, res.regionId, regionObj.rect]);
-          existingSessions.set(k, res.session);
+        const regionObj = targetsById.get(res.regionId);
+        if (!regionObj || res.stale || res.cancelled || res.errors.length) continue;
+        if (!res.session) {
+          updated++;
+          continue;
         }
+        const key = keyFor(regionObj);
+        if (existingSessions.get(key) !== sessionsByRegionId.get(regionObj.id)) {
+          changedWhileRunning++;
+          continue;
+        }
+        existingSessions.set(key, res.session);
+        updated++;
       }
-      if (typeof indexedDB !== 'undefined' && existingSessions.size) {
-        void persistProject(docId, existingSessions).catch(() => {});
+      let storageWarning = '';
+      if (typeof indexedDB !== 'undefined' && updated) {
+        try { await persistProject(docId, existingSessions); }
+        catch { storageWarning = ' Local save unavailable. Export a project ZIP to retain changes.'; }
       }
       const errCount = batch.errorsByRegion.size;
       const warnSuffix = batch.cycleWarnings.length ? ` Warnings: ${batch.cycleWarnings.join(' ')}` : '';
+      const conflictSuffix = changedWhileRunning ? ` Kept newer edits in ${changedWhileRunning} region(s).` : '';
       setNotice(
-        `${reprocess ? 'Reprocessed' : 'Ported'} ${batch.resultsByRegion.size} region(s) in dependency order${errCount ? ` (${errCount} had warnings)` : ''}.${warnSuffix}`,
+        `${reprocess ? 'Reprocessed' : 'Ported'} ${updated} region(s) in dependency order${errCount ? ` (${errCount} had errors)` : ''}.${conflictSuffix}${warnSuffix}${storageWarning}`,
       );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Batch region processing failed.');
@@ -644,7 +666,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           onClick={handleDuplicateRegion}>Duplicate region</button>
         <button className={button} type="button" disabled={!canRun}
           onClick={()=>handlePortOrReprocessV3(false)}>Port Region</button>
-        {savedSelection && <button className={button} type="button" disabled={!canRun}
+        {canReprocessDraft && <button className={button} type="button" disabled={!canRun}
           onClick={()=>handlePortOrReprocessV3(true)}>Reprocess Region</button>}
         <button className={button} type="button" disabled={previewing || stale} onClick={()=>{
           try {

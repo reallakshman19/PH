@@ -21,6 +21,8 @@ import {
 export interface ExportCurrentWriterProjectInput {
   originalPdfBytes?: Uint8Array | null;
   documentFingerprint?: string;
+  /** Revision of the exact PDF bytes supplied for this project. */
+  sourceRevisionId?: string;
   /** Optional same-document OCR snapshot captured by the Save Project caller. */
   ocrProject?: OcrProjectPayloadV1 | null;
   cadPathEdits?: readonly CadPathEdit[];
@@ -47,7 +49,7 @@ export async function exportCurrentWriterProject(
     ?? state.documentMeta?.documentFingerprint;
 
   if (!documentFingerprint) {
-    throw new Error('Cannot export PDF Hub project without documentFingerprint.');
+    throw new Error('Cannot export Doc hub project without documentFingerprint.');
   }
 
   if (state.documentMeta?.mode !== 'blankDocument' && !input.originalPdfBytes) {
@@ -86,7 +88,10 @@ export async function exportCurrentWriterProject(
   if (input.originalPdfBytes?.length) {
     try {
       const m = await import('@/core/engineering-v3/sharedProject');
-      engineeringV3 = await m.captureEngineeringProject(documentFingerprint);
+      engineeringV3 = await m.captureEngineeringProject(documentFingerprint, input.sourceRevisionId);
+      if (!engineeringV3 && m.engineeringSessions(documentFingerprint).size) {
+        captureWarnings.push('Canvas V3 edits from another PDF revision were kept locally but not included in this project.');
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       captureWarnings.push(`Canvas V3 capture failed: ${message}`);

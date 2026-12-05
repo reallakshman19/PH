@@ -81,6 +81,8 @@ export interface AcquiredRegion {
   ocr:readonly CadContent[];
   raster:readonly RasterTrace[];
   imageXObjectCount?:number;
+  /** Slim project archives keep editable routes but omit bulky source geometry. */
+  archiveGeometryOmitted?:true;
   notes:readonly string[];
 }
 export interface CurvePiece {

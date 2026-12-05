@@ -621,7 +621,7 @@ export async function createDefaultTesseractWorker(
       settled = true;
       clearTimeout(deadline);
       const detail = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
-      reject(new Error(`Could not start the OCR engine. Reload PDF Hub if retrying does not help.${detail ? ` (${detail})` : ''}`));
+      reject(new Error(`Could not start the OCR engine. Reload Doc hub if retrying does not help.${detail ? ` (${detail})` : ''}`));
     };
     const deadline = setTimeout(() => failStartup('Timed out loading the bundled OCR assets'), STARTUP_TIMEOUT_MS);
     void tesseract.createWorker(language, undefined, {
