@@ -1,3 +1,4 @@
+import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
@@ -36,6 +37,7 @@ test('C01/C02 Engineering V3 renders native content, supports 3D extrusion, cali
   const regions = engineering.getByRole('region', { name: 'Source Regions' });
   await expect(regions.getByLabel('Read-only PDF source page 1')).toBeVisible();
 
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByRole('button', { name: 'Engineering V3 · whole page', exact: true }).click();
   const v3 = page.getByRole('region', { name: 'Engineering V3 workspace' });
   await expect(v3).toBeVisible();

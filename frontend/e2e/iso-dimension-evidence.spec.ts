@@ -1,3 +1,4 @@
+import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import {expect,test} from '@playwright/test';
 import {PDFDocument,StandardFonts,clip,endPath,lineTo,moveTo,rectangle,setLineWidth,stroke} from 'pdf-lib';
 import {stubNativeFilePickers} from './fixtures/stubNativeFilePickers';
@@ -18,6 +19,7 @@ test('shows a drawn ISO dimension span on demand without creating an annotation 
   await pdfArea.getByRole('button',{name:'Open Canvas & MTO'}).click();
   const pane=page.getByRole('region',{name:'Canvas and MTO'});
   await pane.getByRole('button',{name:'Source Regions',exact:true}).click();
+  await expandRegionTools(pane, 'More canvas tools');
   await pane.getByRole('button',{name:'Engineering V3 · whole page',exact:true}).click();
   const workspace=pane.getByRole('region',{name:'Engineering V3 workspace'});
   await workspace.getByLabel('Purpose',{exact:true}).selectOption('piping');

@@ -1,4 +1,4 @@
-import { drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
+import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { test, expect } from '@playwright/test';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -67,8 +67,10 @@ test('Layer 1-4 PDF Vector-to-Canvas Porting, Region Capture, Polyline Split/Edi
   const takeoff = page.getByTestId('pdf-vector-port-panel');
   await takeoff.getByRole('button', { name: 'Pipe Runs', exact: true }).click();
   const regions=await openPortRegion(page,takeoff);
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByLabel('Canvas output').selectOption('pipeAnnotations');
   await drawSourceRectangle(page,regions,[30,100,260,290]);
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByRole('button',{name:'Port selection/region'}).click();
 
   await expect(page.getByTestId('vector-port-status')).toContainText('Ported region: 1 polylines, 0 lines', {

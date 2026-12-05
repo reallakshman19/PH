@@ -1,6 +1,6 @@
 import {expect,test} from '@playwright/test';
 import {PDFDocument,rgb} from 'pdf-lib';
-import {drawSourceRectangle,openPortRegion} from './fixtures/sourceRegionSelection';
+import { expandRegionTools, drawSourceRectangle,openPortRegion} from './fixtures/sourceRegionSelection';
 import {stubNativeFilePickers} from './fixtures/stubNativeFilePickers';
 
 test('saved crops select Plan, ISO, Assembly Section and Pipe Cross-Section independently without altering the source PDF',async({page,browser})=>{
@@ -34,10 +34,10 @@ test('saved crops select Plan, ISO, Assembly Section and Pipe Cross-Section inde
     await regions.getByRole('textbox',{name:'Name',exact:true}).fill(name);
     await regions.getByRole('combobox',{name:'View',exact:true}).selectOption(view);
     await regions.getByRole('combobox',{name:'Purpose',exact:true}).selectOption('piping');
+    await expandRegionTools(regions, 'Region options');
     await regions.getByRole('combobox',{name:'Representation',exact:true}).selectOption(view==='assembly-section'?'pipe-od':'centerline');
     if(name==='Confirmed cut')await regions.getByRole('checkbox',{name:/drawing identifies/}).check();
-    await regions.getByRole('button',{name:'Save region',exact:true}).click();
-    await regions.getByRole('button',{name:'Port Region',exact:true}).click();
+    await regions.getByRole('button',{name:'Save & open in Canvas V3',exact:true}).click();
     await expect(work.getByTestId('v3-engine-used')).toHaveAttribute('data-view',view);
     if(view==='assembly-section'){
       await expect(work.getByTestId('v3-engine-used')).toContainText('assembly-section-v3');
