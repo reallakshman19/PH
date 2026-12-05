@@ -2,7 +2,7 @@ import { fitPlanCalibration, type PlanWitness } from '@/core/scaled-plan/planCal
 import { isOcrRegionImageCleanup, type OcrRegionImageCleanup } from '@/core/ocr/ocrRegionModel';
 
 // Coordinates are PDF.js page view-space points at scale 1, including intrinsic rotation.
-export const REGION_VIEWS = ['unknown', 'plan', 'elevation', 'section', 'isometric', 'schematic'] as const;
+export const REGION_VIEWS = ['unknown', 'plan', 'elevation', 'assembly-section', 'section', 'isometric', 'schematic'] as const;
 export const REGION_SCALES = ['unknown', 'nts', 'scaled'] as const;
 export const REGION_LINES = ['unknown', 'centerline', 'paired-outlines', 'hidden-line', 'drafting'] as const;
 export const REGION_OCR_PROFILES = ['clean-text','low-contrast','ruled-table','equation'] as const;
@@ -106,6 +106,7 @@ export interface SymbolTemplateDefinition {
 
 export interface RegionRecognition {
   purpose: RegionPurpose;
+  sectionCutConfirmed?: boolean;
   discipline?: EngineeringDiscipline;
   source?: RecognitionSource;
   targets?: RecognitionTarget[];
@@ -379,7 +380,7 @@ export function sanitizeRegionRecognition(raw: unknown, warnings: string[] = [])
     return undefined;
   }
   const knownKeys = new Set([
-    'purpose', 'discipline', 'source', 'targets', 'representation', 'scaleBasis',
+    'purpose', 'discipline', 'source', 'targets', 'representation', 'scaleBasis', 'sectionCutConfirmed',
     'groupId', 'relatedRegionIds', 'parentRegionId', 'advanced', 'symbolTemplate',
   ]);
   for (const key of Object.keys(raw)) {
@@ -392,6 +393,7 @@ export function sanitizeRegionRecognition(raw: unknown, warnings: string[] = [])
     warnings.push('Unrecognized region purpose fell back to unknown (General CAD).');
   }
   const out: RegionRecognition = { purpose };
+  if (raw.sectionCutConfirmed === true) out.sectionCutConfirmed = true;
   if (raw.discipline !== undefined) {
     if (member(ENGINEERING_DISCIPLINES, raw.discipline)) out.discipline = raw.discipline;
     else warnings.push('Ignored unrecognized engineering discipline.');
@@ -470,7 +472,10 @@ export function parseSourceRegionWithWarnings(raw: unknown): { region: SourceReg
   const warnings: string[] = [];
   if (raw.recognition !== undefined) {
     const recognition = sanitizeRegionRecognition(raw.recognition, warnings);
-    if (recognition) region.recognition = recognition;
+    if (recognition) {
+      if(region.view!=='section')delete recognition.sectionCutConfirmed;
+      region.recognition = recognition;
+    }
   }
   return { region, warnings };
 }
@@ -755,6 +760,7 @@ export function duplicateSourceRegionDraft(region: SourceRegion): SourceRegion {
     ...(region.recognition ? {
       recognition: {
         ...region.recognition,
+        sectionCutConfirmed:undefined,
         ...(region.recognition.targets ? { targets: [...region.recognition.targets] } : {}),
         ...(region.recognition.relatedRegionIds ? { relatedRegionIds: [...region.recognition.relatedRegionIds] } : {}),
         ...(region.recognition.advanced ? { advanced: { ...region.recognition.advanced } } : {}),

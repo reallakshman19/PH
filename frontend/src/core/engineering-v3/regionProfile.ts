@@ -14,6 +14,8 @@ export type RecognitionEngineId =
   | 'native-cad'
   | 'piping-v3'
   | 'schematic-v3'
+  | 'section-v3'
+  | 'assembly-section-v3'
   | 'structural-v3'
   | 'equipment-v3'
   | 'ocr-table'
@@ -208,23 +210,26 @@ export function resolveRegionProfile(
     }
     : region;
   const rec = effectiveRegion.recognition;
-  const primaryEngine = PRIMARY_ENGINE_BY_PURPOSE[purpose] ?? 'native-cad';
+  const section = effectiveRegion.view==='section';
+  const assembly = effectiveRegion.view==='assembly-section';
+  const primaryEngine = section?'section-v3':assembly?'assembly-section-v3':PRIMARY_ENGINE_BY_PURPOSE[purpose] ?? 'native-cad';
   const discipline: EngineeringDiscipline =
     rec?.discipline && rec.discipline !== 'unknown'
       ? rec.discipline
       : DEFAULT_DISCIPLINE_BY_PURPOSE[purpose];
   const source: RecognitionSource = rec?.source ?? 'auto';
   const targets: RecognitionTarget[] =
-    rec?.targets !== undefined
+    section?['native-geometry']:assembly?['native-geometry','dimensions']:rec?.targets !== undefined
       ? [...rec.targets]
       : [...DEFAULT_TARGETS_BY_PURPOSE[purpose]];
-  const secondaryEngines = secondaryEnginesFor(purpose, primaryEngine, targets, effectiveRegion);
-  const ocrProfile = defaultOcrProfileForPurpose(purpose, effectiveRegion);
+  const secondaryEngines = section||assembly?[]:secondaryEnginesFor(purpose, primaryEngine, targets, effectiveRegion);
+  const ocrProfile = section||assembly?undefined:defaultOcrProfileForPurpose(purpose, effectiveRegion);
   const advisories: string[] = [];
+  if(assembly)advisories.push('Assembly section: editable 2D linework and printed dimension evidence, not pipe-wall, quantity or XYZ recognition.');
   if (purpose === 'structural' || purpose === 'equipment' || (purpose === 'mixed' && (targets.includes('supports') || targets.includes('equipment')))) {
     advisories.push('Structural/equipment recognition in this phase retains editable native geometry without fabricating unsupported components.');
   }
-  const engineeringProfile = USES_ENGINEERING_PROFILE.has(purpose)
+  const engineeringProfile = section||assembly||USES_ENGINEERING_PROFILE.has(purpose)
     ? { ...profileForRegion(effectiveRegion), purpose, targets }
     : undefined;
 

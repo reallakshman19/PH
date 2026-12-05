@@ -475,6 +475,13 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     stopDrawing();setPreviewing(true);setError('');setNotice('');
     try {
       const currentRevision=()=>!ctl.signal.aborted && isDocumentMutationOwnerCurrent(current.owner);
+      if(action==='port'&&(region.view==='section'||region.view==='assembly-section')&&!explicitConversion){
+        const saved=saveSourceRegion(current.owner,region);
+        setDraft(saved);
+        setV3Region({region:saved,frame:current,autoRun:true});
+        useCadModelingStore.getState().setVectorRoiStatus('Opening '+(region.view==='section'?'Pipe Cross-Section':'Assembly Section')+' in Canvas V3. No annotations were added.');
+        return;
+      }
       if(action==='port'&&versionThreePipe){
         const previous=region.recognition;
         const purpose=previous?.purpose==='mixed'||previous?.purpose==='schematic'||region.view==='schematic'?(previous?.purpose==='mixed'?'mixed':'schematic'):'piping';
@@ -703,7 +710,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         }}>Remove region</button>
         {draft.recognition && <button className={button} type="button" disabled={previewing}
           onClick={()=>setDraft(prev=>prev?resetRegionRecognitionField(prev,'purpose'):prev)}>Reset recognition</button>}
-        {(activePurpose==='piping' || activePurpose==='mixed' || activePurpose==='schematic' || activePurpose==='structural' || activePurpose==='equipment' || activePurpose==='general-cad' || activePurpose==='dimensions' || activePurpose==='coordinates') && <div className="w-full flex flex-wrap gap-2 items-center border-t pt-1">
+        {(draft.view==='assembly-section' || activePurpose==='piping' || activePurpose==='mixed' || activePurpose==='schematic' || activePurpose==='structural' || activePurpose==='equipment' || activePurpose==='general-cad' || activePurpose==='dimensions' || activePurpose==='coordinates') && <div className="w-full flex flex-wrap gap-2 items-center border-t pt-1">
           <label>Source <select aria-label="Recognition source" className={field} value={draft.recognition?.source ?? 'auto'} disabled={previewing}
             onChange={e=>patchRecognition({ source: e.target.value as RecognitionSource })}>
             {RECOGNITION_SOURCES.map(s=><option key={s} value={s}>{optionLabel(s)}</option>)}
@@ -718,7 +725,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
               {RECOGNITION_SCALE_BASES.map(s=><option key={s} value={s}>{optionLabel(s)}</option>)}
             </select>
           </label>}
-          {(activePurpose==='piping' || activePurpose==='mixed') && <label>Representation
+          {(draft.view==='assembly-section' || activePurpose==='piping' || activePurpose==='mixed') && <label>Representation
             <select aria-label="Representation" className={field} value={draft.recognition?.representation ?? 'auto'} disabled={previewing}
               onChange={e=>patchRecognition({ representation: e.target.value as RecognitionRepresentation })}>
               {RECOGNITION_REPRESENTATIONS.map(rep=><option key={rep} value={rep}>{optionLabel(rep)}</option>)}
@@ -896,8 +903,15 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           {!selected && <p className="w-full">Select a saved region or draw a rectangle on the source PDF.</p>}
           {draft && <>
             <label>View <select aria-label="View" className={field} value={draft.view} disabled={previewing}
-              onChange={e=>setDraft({...draft,view:e.target.value as Draft['view']})}>
-              {REGION_VIEWS.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
+              onChange={e=>{
+                const view=e.target.value as Draft['view'];
+                setDraft({...draft,view,...(draft.recognition&&view!=='section'?{recognition:{...draft.recognition,sectionCutConfirmed:undefined}}:{})});
+              }}>
+              {REGION_VIEWS.map(value=><option key={value} value={value}>{value==='section'?'Pipe Cross-Section':value==='assembly-section'?'Assembly Section':optionLabel(value)}</option>)}</select></label>
+            {draft.view==='section'&&<label><input type="checkbox"
+              checked={draft.recognition?.sectionCutConfirmed===true} disabled={previewing}
+              onChange={e=>patchRecognition({sectionCutConfirmed:e.target.checked?true:undefined})}/>
+              The drawing identifies this region as a pipe cross-section</label>}
             <label>Scale <select aria-label="Scale" className={field} value={draft.scale} disabled={previewing}
               onChange={e=>setDraft({...draft,scale:e.target.value as Draft['scale']})}>
               {REGION_SCALES.map(value=><option key={value} value={value}>
@@ -1001,7 +1015,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
             stopDrawing();
             if(rect.width<4||rect.height<4) {setError('Draw a larger rectangle (at least 4 × 4 PDF points).');return;}
             setError('');
-            setDraft(value=>value?{...value,rect,calibration:undefined}:value);
+            setDraft(value=>value?{...value,rect,calibration:undefined,...(value.recognition?{recognition:{...value.recognition,sectionCutConfirmed:undefined}}:{})}:value);
           }}
           onPointerCancel={stopDrawing} onLostPointerCapture={()=>{if(capture.current)stopDrawing();}}>
           <SourcePageRaster image={current.image} pageNumber={pageNumber} />

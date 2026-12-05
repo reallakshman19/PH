@@ -60,7 +60,7 @@ export function editableRoutes(doc:EditDocument):Route[]{
   return [...map.values()];
 }
 export function editedModel(doc:EditDocument){
-  const routes=editableRoutes(doc);
+  const routes=doc.base.profile.view==='section'?[]:editableRoutes(doc);
   return buildEngineeringModel({...doc.base,routes},{
     ...doc.options,
     spatial:{...doc.options.spatial,routeLengthsMm:{...doc.options.spatial?.routeLengthsMm,...doc.overlay.lengths}},

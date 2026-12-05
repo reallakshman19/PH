@@ -6,8 +6,40 @@ import {curveLength,dist,dot,lerp,mergeIntervals,pointAt,sliceSourceIntervals,su
 
 export interface StrokeClusterResult {
   thresholdPt:number;
+  basis:'connected'|'separated-iso';
   pieces:CurvePiece[];
   clusters:readonly {minPt:number;maxPt:number;count:number;totalLength:number}[];
+}
+
+/** A dimension-driven plot can have real symbol/valve gaps at every bend.
+ * The alternative evidence is strong pen separation plus at least two
+ * substantial isometric axes. It selects ink families, never creates joins. */
+function fragmentedIsoPenScore(heavy:readonly CurvePiece[],light:readonly CurvePiece[],contrast:number,profile:RegionProfile):number|undefined {
+  if(profile.view!=='isometric'||profile.scale!=='dimension-driven'||contrast<3)return;
+  const weighted=heavy.flatMap(piece=>{
+    if(piece.curve.kind!=='line')return [];
+    const {a,b}=piece.curve.line,length=dist(a,b);
+    return length>Math.max(2,profile.tolerancePt*6)?[{angle:Math.atan2(b.y-a.y,b.x-a.x),length}]:[];
+  }).sort((a,b)=>b.length-a.length);
+  if(weighted.length<3)return;
+  // One plotted elbow can contribute many tiny chord pieces. Count each original
+  // path once for the population comparison; raw piece count reflects tessellation.
+  const plottedLengths=(pieces:readonly CurvePiece[])=>{
+    const lengths=new Map<string,number>();
+    for(const piece of pieces)lengths.set(piece.pathId,(lengths.get(piece.pathId)??0)+curveLength(piece.curve));
+    return [...lengths.values()].sort((a,b)=>a-b);
+  };
+  const heavyLengths=plottedLengths(heavy),lightLengths=plottedLengths(light);
+  if(heavyLengths.length<3||lightLengths.length<heavyLengths.length*2)return;
+  if(heavyLengths[Math.floor(heavyLengths.length/2)]<Math.max(3,lightLengths[Math.floor(lightLengths.length/2)]*2))return;
+  const unit=Math.PI/3,slop=Math.PI/36;
+  const weights=[0,0,0],total=heavyLengths.reduce((sum,value)=>sum+value,0);
+  for(const {length,angle} of weighted){
+    const turns=(angle-weighted[0].angle)/unit,k=Math.round(turns);
+    if(Math.abs(turns-k)*unit<=slop)weights[(k%3+3)%3]+=length;
+  }
+  const coverage=weights.reduce((sum,value)=>sum+value,0)/total;
+  return coverage>=.7&&weights.filter(weight=>weight>=total*.12).length>=2?coverage*Math.log(contrast):undefined;
 }
 
 /** Adaptive 1D log-width stroke-family clustering without hardcoded sample-PDF widths.
@@ -43,6 +75,7 @@ export function clusterStrokeFamilies(pieces:readonly CurvePiece[],profile:Regio
   pushCluster(start,sortedWidths[sortedWidths.length-1]);
 
   let chosen:{thresholdPt:number;pieces:CurvePiece[];connectedRatio:number;score:number}|undefined;
+  let fragmented:{thresholdPt:number;pieces:CurvePiece[];score:number}|undefined;
   for(const thresholdPt of candidateThresholds){
     const heavy=open.filter(p=>p.strokeWidth>=thresholdPt),light=open.filter(p=>p.strokeWidth<thresholdPt);
     if(heavy.length<3||light.length<2)continue;
@@ -69,20 +102,25 @@ export function clusterStrokeFamilies(pieces:readonly CurvePiece[],profile:Regio
     }
     const connectedRatio=total>0?connectedLength/total:0;
     // Valves, flanges and reducers may interrupt an otherwise coherent plotted network.
-    if(maxCount<3||connectedRatio<.55)continue;
+    if(maxCount<3||connectedRatio<.55){
+      const fallback=fragmentedIsoPenScore(heavy,light,minHeavy/typicalLight,profile);
+      if(fallback!==undefined&&(!fragmented||fallback>fragmented.score))fragmented={thresholdPt,pieces:heavy,score:fallback};
+      continue;
+    }
     const score=connectedRatio*Math.log(minHeavy/typicalLight);
     if(!chosen||(score>chosen.score&&connectedRatio>=chosen.connectedRatio-.05)){
       chosen={thresholdPt,pieces:heavy,connectedRatio,score};
     }
   }
-  return chosen?{thresholdPt:chosen.thresholdPt,pieces:chosen.pieces,clusters}:undefined;
+  const selected=chosen??fragmented;
+  return selected?{thresholdPt:selected.thresholdPt,pieces:selected.pieces,clusters,basis:chosen?'connected':'separated-iso'}:undefined;
 }
 
 /** Select a distinct stroke family for mixed views with a clearly separated, connected
  * pipe-stroke cluster. Thinner paths stay editable in Native CAD. */
 export function selectPipeStrokeFamily(pieces:readonly CurvePiece[],profile:RegionProfile){
   const clustered=clusterStrokeFamilies(pieces,profile);
-  return clustered?{thresholdPt:clustered.thresholdPt,pieces:clustered.pieces}:undefined;
+  return clustered?{thresholdPt:clustered.thresholdPt,pieces:clustered.pieces,basis:clustered.basis}:undefined;
 }
 const eligible=(r:Route)=>r.curve.kind==='line'&&!r.componentHint&&!r.graphicalEndWidthsPt;
 const sameStyle=(a:Route,b:Route)=>a.kind===b.kind&&a.layer===b.layer&&a.graphicalWidthPt===b.graphicalWidthPt;
