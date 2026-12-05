@@ -2,8 +2,22 @@ import type {CadHarvestedPath,CadTextAnchor,Point2D} from '../cad-geometry/types
 import type {SceneRect} from '../cad-geometry/sourceScene';
 import type {PathSegment} from '../engineering-canvas/curveIntersections';
 import type {CadContent} from '../engineering-canvas/cadContent';
-import type {SourceRegion} from '../engineering-workspace/sourceRegions';
+import type {RecognitionTarget,RegionPurpose,SourceRegion,SymbolTemplateDefinition} from '../engineering-workspace/sourceRegions';
 
+export interface SourceInterval {
+  pathId:string;
+  segmentIndex:number;
+  t0:number;
+  t1:number;
+  pageId?:string;
+  pageNumber?:number;
+}
+export interface ScopedExclusionMask {
+  id?:string;
+  rect:Box;
+  targets?:readonly RecognitionTarget[];
+  pageId?:string;
+}
 export type Representation='centerline'|'pipe-od'|'thick-line'|'mixed';
 export interface RegionProfile {
   view:'isometric'|'plan'|'elevation'|'schematic';
@@ -21,11 +35,40 @@ export interface RegionProfile {
   connectBranches?:boolean;
   schematicDashedSignals?:boolean;
   recognizeFittings?:boolean;
+  purpose?:RegionPurpose;
+  targets?:readonly RecognitionTarget[];
+  excludedRects?:readonly Box[];
+  excludedMasks?:readonly ScopedExclusionMask[];
+  symbolTemplates?:readonly SymbolTemplateDefinition[];
 }
 export function profileForRegion(region:SourceRegion):RegionProfile{
-  return {view:region.view==='isometric'?'isometric':region.view==='elevation'?'elevation':region.view==='schematic'?'schematic':'plan',
-    representation:region.lines==='paired-outlines'?'pipe-od':region.lines==='centerline'?'centerline':'mixed',
-    source:'auto',scale:region.scale,tolerancePt:.35,minPairWidthPt:1,maxPairWidthPt:50,thickStrokePt:2};
+  const rec=region.recognition,adv=rec?.advanced;
+  const view=rec?.purpose==='schematic'?'schematic'
+    :region.view==='isometric'?'isometric'
+    :region.view==='elevation'?'elevation'
+    :region.view==='schematic'?'schematic':'plan';
+  const representation=rec?.representation&&rec.representation!=='auto'
+    ?rec.representation
+    :region.lines==='paired-outlines'?'pipe-od':region.lines==='centerline'?'centerline':'mixed';
+  const scale=rec?.scaleBasis==='written-dimensions'?'dimension-driven'
+    :rec?.scaleBasis&&rec.scaleBasis!=='unknown'?rec.scaleBasis
+    :region.scale;
+  const profile:RegionProfile={
+    view,representation,source:rec?.source??'auto',scale,
+    tolerancePt:adv?.tolerancePt??.35,
+    minPairWidthPt:adv?.minPairWidthPt??1,
+    maxPairWidthPt:adv?.maxPairWidthPt??50,
+    thickStrokePt:adv?.thickStrokePt??2,
+  };
+  if(adv?.layers?.length)profile.layers=adv.layers;
+  if(adv?.drafting!==undefined)profile.drafting=adv.drafting;
+  if(adv?.strokeFocus!==undefined)profile.strokeFocus=adv.strokeFocus;
+  if(adv?.connectBranches!==undefined)profile.connectBranches=adv.connectBranches;
+  if(adv?.schematicDashedSignals!==undefined)profile.schematicDashedSignals=adv.schematicDashedSignals;
+  if(adv?.recognizeFittings!==undefined)profile.recognizeFittings=adv.recognizeFittings;
+  if(rec?.purpose!==undefined)profile.purpose=rec.purpose;
+  if(rec?.symbolTemplate)profile.symbolTemplates=[rec.symbolTemplate];
+  return profile;
 }
 export interface RegionInput {
   documentId:string; revision:string; region:SourceRegion;
@@ -37,10 +80,14 @@ export interface AcquiredRegion {
   text:readonly CadTextAnchor[];
   ocr:readonly CadContent[];
   raster:readonly RasterTrace[];
+  imageXObjectCount?:number;
+  /** Slim project archives keep editable routes but omit bulky source geometry. */
+  archiveGeometryOmitted?:true;
   notes:readonly string[];
 }
 export interface CurvePiece {
   id:string; pathId:string; curve:PathSegment; memberIds?:readonly string[];
+  interval?:SourceInterval; memberIntervals?:readonly SourceInterval[];
   layer?:string; strokeWidth:number; style:string;
   paint:CadHarvestedPath['paintingOp']; closed:boolean; clipped:boolean; dashed:boolean; 
 }
@@ -49,6 +96,7 @@ export interface Route {
   kind:'centerline'|'paired-boundary'|'thick-stroke'|'filled-outline'|'raster-stroke';
   curve:PathSegment;
   sourceIds:readonly string[];
+  sourceIntervals?:readonly SourceInterval[];
   graphicalWidthPt?:number;
   graphicalEndWidthsPt?:readonly [number,number];
   schematicKind?:'process'|'signal'|'unknown';

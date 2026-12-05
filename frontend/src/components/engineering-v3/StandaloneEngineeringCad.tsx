@@ -1,11 +1,12 @@
 import {useState,useMemo,useRef,useEffect} from 'react';
 import type {CadSheet} from '@/core/engineering-canvas/standaloneDocument';
+import {captureBlankReplacement,openStandaloneCad} from '@/core/document/newBlankDocument';
 import {captureDocumentMutationOwner} from '@/core/session/mutationOwner';
 import {editsForCadPreview} from '@/core/cad-modeling/cadProjectEditsStore';
 import type {CadEditBackend} from '@/core/engineering-canvas/cadEditBackend';
 import type {SourceScenePreview} from '@/core/cad-modeling/sourceSceneStore';
 import {SourceCadPreview} from '../cad/SourceCadPreview';
-import {standaloneV3Session,convertStandaloneSelection} from '@/core/engineering-v3/standalone';
+import {standaloneV3Session,convertStandaloneSelection,migrateLegacyStandaloneCad} from '@/core/engineering-v3/standalone';
 import {dispatchEngineering,undoEngineering,redoEngineering,editedModel,type EditSession} from '@/core/engineering-v3/editing';
 import {projectUnifiedCad} from '@/core/engineering-v3/unifiedCad';
 import {engineeringSessions} from '@/core/engineering-v3/sharedProject';
@@ -15,7 +16,7 @@ import {deriveQuantities,quantitiesCsv} from '@/core/engineering-v3/quantities';
 import {downloadBlob} from '@/core/document/download';
 const btn='rounded border px-2 py-1';
 export default function StandaloneEngineeringCad({sheet,onBack}:{sheet:CadSheet;onBack:()=>void}){
- const owner=useMemo(()=>captureDocumentMutationOwner(),[sheet]);
+ const owner=useMemo(()=>{const id=sheet.id;void id;return captureDocumentMutationOwner();},[sheet.id]);
  const [initial]=useState(()=>standaloneV3Session(sheet,editsForCadPreview(owner)));
  const key=regionStorageKey(initial.present.base),cache=engineeringSessions(sheet.id);
  const [session,setSession]=useState(()=>cache.get(key)??initial);
@@ -34,7 +35,7 @@ export default function StandaloneEngineeringCad({sheet,onBack}:{sheet:CadSheet;
  const backend:CadEditBackend={edits:projection.edits,getEdits:()=>projectUnifiedCad(current().present).edits,execute:(commands,intent)=>commit(dispatchEngineering(current(),{type:'native-transaction',commands,intent})),step:direction=>commit(direction==='undo'?undoEngineering(current()):redoEngineering(current())),canUndo:session.past.length>0,canRedo:session.future.length>0,onSelection:setSelection};
  const quantities=useMemo(()=>showMto?deriveQuantities(editedModel(session.present)):undefined,[session,showMto]);
  async function save(){try{cache.set(key,current());downloadBlob(await exportProjectZip(makeArchive(sheet.id,cache)),sheet.title+'.v3.zip');}catch(e){setNotice(String(e));}}
- async function open(file:File){try{const {archive,notes}=await importProjectFile(file);const row=archive.regions.find(r=>r.document.base.acquired.input.region.rect.width===sheet.width&&r.document.base.acquired.input.region.rect.height===sheet.height&&r.document.base.acquired.input.region.id.startsWith('standalone-'));if(!row){setNotice('Open a standalone V3 drawing with matching sheet dimensions.');return;}
+ async function open(file:File){try{if(file.name.toLowerCase().endsWith('.json')){const parsedJson=JSON.parse(await file.text()) as {format?:string};if(parsedJson?.format==='pdfhub-cad'){const migrated=migrateLegacyStandaloneCad(sheet,parsedJson);if(!migrated.compatible||!migrated.session){openStandaloneCad(migrated.parsed,captureBlankReplacement());setNotice('Opened legacy CAD drawing on its own sheet.');return;}const base={...migrated.session.present.base,acquired:{...migrated.session.present.base.acquired,input:initial.present.base.acquired.input}};commit(sessionDocument({...migrated.session.present,base}));setNotice(`Migrated ${migrated.parsed.entities.length} legacy CAD entities to Engineering V3.`);return;}}const {archive,notes}=await importProjectFile(file);const row=archive.regions.find(r=>r.document.base.acquired.input.region.rect.width===sheet.width&&r.document.base.acquired.input.region.rect.height===sheet.height&&r.document.base.acquired.input.region.id.startsWith('standalone-'));if(!row){setNotice('Open a standalone V3 drawing with matching sheet dimensions.');return;}
  const doc=row.document,base={...doc.base,acquired:{...doc.base.acquired,input:initial.present.base.acquired.input}};commit(sessionDocument({...doc,base}));setNotice(notes.join(' ')||'V3 drawing opened.');}catch(e){setNotice(String(e));}}
  return <section className="flex min-h-0 flex-1 flex-col" aria-label="Standalone Engineering V3">
  <header className="flex flex-wrap items-center gap-2 border-b p-2 text-xs"><strong>{sheet.title} · Engineering V3</strong>

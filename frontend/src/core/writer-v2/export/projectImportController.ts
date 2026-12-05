@@ -613,7 +613,10 @@ export async function commitStagedWriterProjectImport(
       // Publish optional engineering data only after successful ordinary project publication.
       // A failure in this optional subsystem must not undo the opened PDF/Writer/OCR document.
       try{const {installEngineeringProject}=await import('@/core/engineering-v3/sharedProject');
-        if(useSessionStore.getState().documentKey===fingerprint)installEngineeringProject(project.engineeringV3,fingerprint);
+        const current=useSessionStore.getState();
+        if(isDocumentOpenIntentCurrent(intent)&&current.documentKey===fingerprint){
+          installEngineeringProject(project.engineeringV3,fingerprint,current.activeRevisionId??fingerprint);
+        }
       }catch(error){useToastStore.getState().addToast({type:'info',title:'Canvas V3 recovery note',message:String(error),duration:9000});}
     }
     return {

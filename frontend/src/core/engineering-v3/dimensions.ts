@@ -4,7 +4,7 @@ import {pathGeometryBounds} from '../engineering-canvas/pathBounds';
 import {pathSegments} from '../engineering-canvas/curveIntersections';
 import {transformPoint} from '../cad-geometry/matrix';
 import type {RegionResult} from './contracts';
-import {dist,dot,sub,lerp} from './geometry';
+import {dist,dot,sub,lerp,inside,activeExclusionRects,SpatialEnvelopeGrid} from './geometry';
 
 export interface DimensionText {id:string;text:string;center:Point2D;angle?:number}
 export interface DimensionCandidate {
@@ -20,12 +20,23 @@ export function parseLengthMm(text:string,unit:'mm'|'cm'|'m'|'in'='mm'):number|u
   return Number.isFinite(value)&&value>0?value*multiplier:undefined;
 }
 export function dimensionTexts(result:RegionResult):DimensionText[]{
-  const rows:DimensionText[]=result.acquired.text.map(t=>({id:t.id,text:t.text,center:{x:t.x+t.width/2,y:t.y+t.height/2},angle:t.angleRad}));
+  const excluded=activeExclusionRects(result.profile);
+  const keep=(center:Point2D)=>!excluded.some(b=>inside(center,b));
+  const rows:DimensionText[]=result.acquired.text
+    .map(t=>({id:t.id,text:t.text,center:{x:t.x+t.width/2,y:t.y+t.height/2},angle:t.angleRad}))
+    .filter(r=>keep(r.center));
+  const rowGrid=new SpatialEnvelopeGrid<DimensionText>(20);
+  for(const r of rows)rowGrid.insert(r,{x:r.center.x,y:r.center.y,width:0,height:0});
   for(const [i,c] of result.acquired.ocr.entries()){
     if(c.kind!=='text')continue;
     const center=transformPoint({x:c.width/2,y:c.height/2},c.matrix);
-    if(rows.some(r=>r.text.trim()===c.text.trim()&&dist(r.center,center)<Math.max(2,c.height)))continue;
-    rows.push({id:c.source?.targetId??'ocr/'+i,text:c.text,center});
+    if(!keep(center))continue;
+    const radius=Math.max(2,c.height);
+    if(rowGrid.query({x:center.x-radius,y:center.y-radius,width:2*radius,height:2*radius})
+      .some(r=>r.text.trim()===c.text.trim()&&dist(r.center,center)<radius))continue;
+    const entry={id:c.source?.targetId??'ocr/'+i,text:c.text,center};
+    rows.push(entry);
+    rowGrid.insert(entry,{x:center.x,y:center.y,width:0,height:0});
   }
   return rows;
 }
@@ -34,8 +45,12 @@ export interface DimensionOptions {unit?:'mm'|'cm'|'m'|'in';maxOffsetPt?:number;
 /** Rank written dimension candidates using a parallel witness line, extension geometry
  * at both ends, and projected endpoint correspondence. Candidate output never overwrites edits.
  */
-export function findDimensionCandidates(result:RegionResult,options:DimensionOptions={}):DimensionCandidate[]{
-  const labels=dimensionTexts(result).flatMap(t=>{const value=parseLengthMm(t.text,options.unit);return value===undefined?[]:[{...t,value}];});
+export function findDimensionCandidates(
+  result:RegionResult,
+  options:DimensionOptions={},
+  relatedLabels:readonly (DimensionText & {value:number})[]=[],
+):DimensionCandidate[]{
+  const labels=[...dimensionTexts(result).flatMap(t=>{const value=parseLengthMm(t.text,options.unit);return value===undefined?[]:[{...t,value}];}),...relatedLabels];
   const paths=result.acquired.paths.flatMap(p=>{const b=pathGeometryBounds(p);return b?[{...p,bounds:b}]:[];});
   const scene=new NativePathScene(paths),placements=new Map<string,PathPlacement>();
   const cache=new Map<string,{id:string;a:Point2D;b:Point2D}[]>();
@@ -43,6 +58,8 @@ export function findDimensionCandidates(result:RegionResult,options:DimensionOpt
     let lines=cache.get(p.id);if(!lines){lines=pathSegments(p).flatMap((s,i)=>s.kind==='line'?[{id:p.id+'/'+i,a:s.line.a,b:s.line.b}]:[]);cache.set(p.id,lines);}return lines;
   }).filter(l=>Math.max(l.a.x,l.b.x)>=rect.x&&Math.min(l.a.x,l.b.x)<=rect.x+rect.width&&Math.max(l.a.y,l.b.y)>=rect.y&&Math.min(l.a.y,l.b.y)<=rect.y+rect.height);
   const maxOffset=options.maxOffsetPt??50,labelDistance=options.labelDistancePt??12,tol=options.endpointTolerancePt??2;
+  const labelGrid=new SpatialEnvelopeGrid<typeof labels[number]>(Math.max(24,labelDistance*2));
+  for(const label of labels)labelGrid.insert(label,{x:label.center.x,y:label.center.y,width:0,height:0});
   const out:DimensionCandidate[]=[];
   for(const r of result.routes){
     if(r.curve.kind!=='line')continue;
@@ -66,7 +83,7 @@ export function findDimensionCandidates(result:RegionResult,options:DimensionOpt
         return y1<=Math.min(0,offset)+tol&&y2>=Math.max(0,offset)-tol;
       });};
       if(!witness(0)||!witness(length))continue;
-      for(const label of labels){
+      for(const label of labelGrid.query(bounds(l.a,l.b,labelDistance+tol))){
         const q=dot(sub(label.center,a),u),normal=dot(sub(label.center,a),n);
         if(q<lo-tol||q>hi+tol||Math.abs(normal-offset)>labelDistance)continue;
         const labelError=dist(label.center,lerp(l.a,l.b,.5)),endError=Math.abs(lo)+Math.abs(hi-length);

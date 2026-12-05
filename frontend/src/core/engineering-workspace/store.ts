@@ -7,7 +7,11 @@ import {
   type EngineeringData, type EngineeringObject, type EngineeringOrigin, type EngineeringProjectV1,
 } from './projectCodec';
 
-import { isScaledPlanRegion, MAX_SOURCE_REGIONS, parseSourceRegion, parseSourceRegionCalibration, sameSourceRegionBasis, type SourceRegion, type SourceRegionCalibration } from './sourceRegions';
+import {
+  detectAndResolveGroupCycles, duplicateSourceRegionDraft, isScaledPlanRegion, MAX_RECOGNITION_GROUPS, MAX_SOURCE_REGIONS,
+  parseRecognitionGroups, parseSourceRegion, parseSourceRegionCalibration, sameSourceRegionBasis,
+  syncRegionGroupLinks, type RecognitionGroup, type SourceRegion, type SourceRegionCalibration,
+} from './sourceRegions';
 
 const EMPTY: EngineeringData = { objects:[], calibrations:{} };
 const INVALID = 'Canvas/MTO data belongs to an earlier PDF revision. It was not attached to the changed drawing.';
@@ -31,7 +35,10 @@ export function captureEngineeringData(bytes:Uint8Array|null|undefined): Enginee
   const s=useEngineeringStore.getState();
   return matches(s, bytes) && hasData(s.current) ? s.current : undefined;
 }
-function hasData(data:EngineeringData) { return data.objects.length > 0 || Object.keys(data.calibrations).length > 0 || Boolean(data.regions?.length); }
+function hasData(data:EngineeringData) {
+  return data.objects.length > 0 || Object.keys(data.calibrations).length > 0
+    || Boolean(data.regions?.length) || Boolean(data.recognitionGroups?.length);
+}
 export function engineeringDataStale(bytes:Uint8Array|null|undefined) {
   const s=useEngineeringStore.getState();
   return s.generation===getDocumentSessionGeneration() && !matches(s, bytes) && hasData(s.current);
@@ -57,7 +64,8 @@ export function noteEngineeringProjectZipHandoff(
 
 export function restoreEngineeringProject(project?:EngineeringProjectV1) {
   const current=project ? { objects:project.objects, calibrations:project.calibrations,
-    ...(project.regions?.length ? {regions:project.regions} : {}) } : EMPTY;
+    ...(project.regions?.length ? {regions:project.regions} : {}),
+    ...(project.recognitionGroups?.length ? {recognitionGroups:project.recognitionGroups} : {}) } : EMPTY;
   useEngineeringStore.setState({generation:getDocumentSessionGeneration(),bytes:currentPdfSourceBytes(),
     current,previous:[],zipSnapshot:current,traceOwner:null});
 }
@@ -139,7 +147,17 @@ export function setEngineeringCalibration(owner:DocumentMutationOwner, page:numb
 }
 
 export function saveSourceRegion(owner:DocumentMutationOwner, input:SourceRegion) {
-  const region = parseSourceRegion({...input,calibration:undefined});
+  const pageId = input.pageId ?? owner.session.pageGraph?.pages[input.pageNumber - 1]?.pageId;
+  let region = parseSourceRegion({...input, ...(pageId ? { pageId } : {}), calibration:undefined});
+  if (region.recognition && (region.recognition.parentRegionId === region.id || region.recognition.relatedRegionIds?.includes(region.id))) {
+    const rec = { ...region.recognition };
+    if (rec.parentRegionId === region.id) delete rec.parentRegionId;
+    if (rec.relatedRegionIds?.includes(region.id)) {
+      const next = rec.relatedRegionIds.filter(id => id !== region.id);
+      if (next.length) rec.relatedRegionIds = next; else delete rec.relatedRegionIds;
+    }
+    region = { ...region, recognition: rec };
+  }
   let saved=region;
   validPage(owner, region.pageNumber);
   write(owner, prior => {
@@ -166,9 +184,98 @@ export function saveSourceRegionCalibration(owner:DocumentMutationOwner, current
   return saved;
 }
 
+export function duplicateSourceRegion(owner:DocumentMutationOwner, id:string): SourceRegion | undefined {
+  let created: SourceRegion | undefined;
+  write(owner, prior => {
+    const source = prior.regions?.find(item => item.id === id);
+    if (!source) return prior;
+    const regions = prior.regions ?? [];
+    if (regions.length >= MAX_SOURCE_REGIONS) throw new Error('Source region limit reached.');
+    created = parseSourceRegion(duplicateSourceRegionDraft(source));
+    return { ...prior, regions: [...regions, created] };
+  });
+  return created;
+}
+
+export function saveRecognitionGroup(owner:DocumentMutationOwner, input:RecognitionGroup): RecognitionGroup {
+  let saved!: RecognitionGroup;
+  write(owner, prior => {
+    const validIds = new Set((prior.regions ?? []).map(r => r.id));
+    const [parsed] = parseRecognitionGroups([input], validIds);
+    if (!parsed) throw new Error('Invalid recognition group.');
+    const selfOverlap = parsed.primaryRegionIds.find(pid =>
+      parsed.relatedRegions.some(rel => rel.regionId === pid && rel.relationship !== 'alternate-view'),
+    );
+    if (selfOverlap) throw new Error(`Region "${selfOverlap}" cannot depend on itself in group "${parsed.name}".`);
+    saved = {
+      ...parsed,
+      relatedRegions: parsed.relatedRegions.map(rel => ({
+        ...rel,
+        id: rel.id ?? `rel-${crypto.randomUUID()}`,
+      })),
+    };
+    const groups = prior.recognitionGroups ?? [];
+    const exists = groups.some(g => g.id === saved.id);
+    if (!exists && groups.length >= MAX_RECOGNITION_GROUPS) throw new Error('Recognition group limit reached.');
+    const nextGroups = exists ? groups.map(g => g.id === saved.id ? saved : g) : [...groups, saved];
+    const syncedRegions = prior.regions ? syncRegionGroupLinks(prior.regions, nextGroups) : undefined;
+    // Validate cycle safety so callers never store broken dependency graphs.
+    detectAndResolveGroupCycles(syncedRegions ?? [], nextGroups);
+    return {
+      ...prior,
+      ...(syncedRegions ? { regions: syncedRegions } : {}),
+      recognitionGroups: nextGroups,
+    };
+  });
+  return saved;
+}
+
+export function removeRecognitionGroup(owner:DocumentMutationOwner, id:string) {
+  write(owner, prior => {
+    if (!prior.recognitionGroups?.some(g => g.id === id)) return prior;
+    const nextGroups = prior.recognitionGroups.filter(g => g.id !== id);
+    const nextRegions = prior.regions?.map(r => {
+      if (r.recognition?.groupId !== id) return r;
+      const rec = { ...r.recognition };
+      delete rec.groupId;
+      return { ...r, recognition: rec };
+    });
+    return {
+      ...prior,
+      ...(nextRegions ? { regions: nextRegions } : {}),
+      recognitionGroups: nextGroups.length ? nextGroups : undefined,
+    };
+  });
+}
+
 export function removeSourceRegion(owner:DocumentMutationOwner, id:string) {
-  write(owner, prior => prior.regions?.some(item => item.id === id)
-    ? {...prior, regions: prior.regions.filter(item => item.id !== id)} : prior);
+  write(owner, prior => {
+    if (!prior.regions?.some(item => item.id === id)) return prior;
+    const regions = prior.regions
+      .filter(item => item.id !== id)
+      .map(item => {
+        if (!item.recognition) return item;
+        const rel = item.recognition.relatedRegionIds?.filter(rid => rid !== id);
+        const parentMatches = item.recognition.parentRegionId === id;
+        if (rel?.length === item.recognition.relatedRegionIds?.length && !parentMatches) return item;
+        const rec = { ...item.recognition };
+        if (rel?.length) rec.relatedRegionIds = rel; else delete rec.relatedRegionIds;
+        if (parentMatches) delete rec.parentRegionId;
+        return { ...item, recognition: rec };
+      });
+    const recognitionGroups = prior.recognitionGroups
+      ?.map(group => ({
+        ...group,
+        primaryRegionIds: group.primaryRegionIds.filter(rid => rid !== id),
+        relatedRegions: group.relatedRegions.filter(rel => rel.regionId !== id),
+      }))
+      .filter(group => group.primaryRegionIds.length > 0 || group.relatedRegions.length > 0);
+    return {
+      ...prior,
+      regions,
+      ...(recognitionGroups?.length ? { recognitionGroups } : { recognitionGroups: undefined }),
+    };
+  });
 }
 
 export function undoEngineeringBatch() {

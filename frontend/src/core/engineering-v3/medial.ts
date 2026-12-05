@@ -4,8 +4,9 @@ import {thinBinaryImage} from '../raster-vectorize/zhangSuenThinning';
 import {traceSkeletonToPolylines} from '../raster-vectorize/polylineTracer';
 import {binarizeGrayscale} from '../raster-vectorize/imageThreshold';
 import type {PixelPolyline} from '../raster-vectorize/types';
+import {segmentEnvelope} from '../engineering-canvas/curveIntersections';
 import type {Box,Route,RegionProfile,CurvePiece} from './contracts';
-import {pointAt,dist,clipCurve} from './geometry';
+import {boxesOverlap,curveLength,dist,expandBox,mergeIntervals,pointAt,clipCurve,SpatialEnvelopeGrid} from './geometry';
 
 /** Two-pass chamfer distance to background. Width is a graphical estimate, never physical OD. */
 export function distanceToBackground(mask:Uint8Array,w:number,h:number):Float32Array{
@@ -99,30 +100,57 @@ export function fillMask(path:CadHarvestedPath,box:Box,pxPerPt:number){
 export function medialRoutes(paths:readonly CadHarvestedPath[],pieces:readonly CurvePiece[],profile:RegionProfile,region:Box,paired:readonly Route[]):Route[]{
   const covered=new Set(paired.flatMap(r=>r.sourceIds)),byPath=new Map<string,CurvePiece[]>();
   for(const p of pieces){const group=byPath.get(p.pathId)??[];group.push(p);byPath.set(p.pathId,group);}
+  const pairedGrid=new SpatialEnvelopeGrid<Route>(Math.max(16,profile.maxPairWidthPt));
+  const pairedBoxes=paired.map(r=>({r,box:expandBox(segmentEnvelope(r.curve),Math.max(profile.tolerancePt,(r.graphicalWidthPt??0)*.6))}));
+  pairedBoxes.forEach(({r,box})=>pairedGrid.insert(r,box));
+  const overlapsPaired=(a:Point2D,b:Point2D)=>{
+    const qBox=expandBox({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y)},profile.tolerancePt);
+    const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+    for(const candidate of pairedGrid.query(qBox)){
+      const pad=Math.max(profile.tolerancePt*2,(candidate.graphicalWidthPt??0)*.55);
+      let nearMid=false,nearA=false,nearB=false;
+      for(let i=0;i<=8;i++){
+        const pt=pointAt(candidate.curve,i/8);
+        if(dist(mid,pt)<=pad)nearMid=true;
+        if(dist(a,pt)<=pad)nearA=true;
+        if(dist(b,pt)<=pad)nearB=true;
+      }
+      if(nearMid&&nearA&&nearB)return true;
+    }
+    return false;
+  };
   const routes:Route[]=[];
   for(const path of paths){
     if(!path.paintingOp.includes('fill')||path.clips?.length)continue;
     const group=byPath.get(path.id)??[];
     if(!group.length||group.every(p=>covered.has(p.id)))continue;
-    // A simple two-wall outline is better represented by its analytic pair.
+    const totalPerimeter=group.reduce((s,p)=>s+curveLength(p.curve),0);
+    const coveredPerimeter=group.filter(p=>covered.has(p.id)).reduce((s,p)=>s+curveLength(p.curve),0);
+    // A simple or predominantly paired outline is better represented by its analytic pair.
     if(group.length<=4&&group.some(p=>covered.has(p.id)))continue;
+    if(totalPerimeter>0&&coveredPerimeter>=totalPerimeter*.5)continue;
     const edges=edgesOf(path);if(!edges.length)continue;
     let x=Infinity,y=Infinity,right=-Infinity,bottom=-Infinity;
     for(const e of edges)for(const p of [e.a,e.b]){x=Math.min(x,p.x);y=Math.min(y,p.y);right=Math.max(right,p.x);bottom=Math.max(bottom,p.y);}
     x=Math.max(x,region.x);y=Math.max(y,region.y);right=Math.min(right,region.x+region.width);bottom=Math.min(bottom,region.y+region.height);
     const box={x,y,width:right-x,height:bottom-y};if(box.width<=0||box.height<=0)continue;
-    const px=Math.min(4,Math.sqrt(1_000_000/(box.width*box.height)),2048/Math.max(box.width,box.height));
+    const area=box.width*box.height;
+    const maxPx=area<=250_000?6:4;
+    const px=Math.min(maxPx,Math.sqrt(1_000_000/area),2048/Math.max(box.width,box.height));
     const {mask,w,h}=fillMask(path,box,px),distance=distanceToBackground(mask,w,h);
     const traces=traceSkeletonToPolylines(thinBinaryImage(mask,w,h),w,h,{rdpEpsilonPx:.7,minLengthPx:2});
     const widths=traceWidths(traces,distance,w,h,1/px);
+    const sourceIntervals=mergeIntervals(group.flatMap(p=>p.memberIntervals??(p.interval?[p.interval]:[])));
     traces.forEach((trace,i)=>{
       const width=widths[i];
       for(let j=2;j<trace.points.length;j+=2){
         const a={x:box.x+(trace.points[j-2]-1.5)/px,y:box.y+(trace.points[j-1]-1.5)/px};
         const b={x:box.x+(trace.points[j]-1.5)/px,y:box.y+(trace.points[j+1]-1.5)/px};
         if(dist(a,b)<profile.tolerancePt)continue;
+        if(!boxesOverlap(region,{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y)}))continue;
+        if(overlapsPaired(a,b))continue;
         for(const [k,curve] of clipCurve({kind:'line',line:{a,b}},region).entries()){
-          routes.push({id:JSON.stringify(['medial',path.id,i,j,k]),kind:'filled-outline',curve,graphicalWidthPt:width||undefined,sourceIds:group.map(p=>p.id),layer:path.layerName});
+          routes.push({id:JSON.stringify(['medial',path.id,i,j,k]),kind:'filled-outline',curve,graphicalWidthPt:width||undefined,sourceIds:group.map(p=>p.id),...(sourceIntervals.length?{sourceIntervals}:{}),layer:path.layerName});
         }
       }
     });

@@ -30,15 +30,20 @@ export async function acquireRegion(page:PDFPageProxy,input:RegionInput,profile:
   if(profile.source==='raster'||profile.source==='hybrid'||(profile.source==='auto'&&(images>0||!paths.length))){
     try{
       const image=await PdfRendererAdapter.rasterizePageRegion(page,{scale:2,regionRect:input.region.rect,signal,includeNativeAnnotations:false});
+      const viewport=page.getViewport({scale:1});
+      const canvasW=Math.floor(viewport.width*2),canvasH=Math.floor(viewport.height*2);
+      const pxX=Math.max(0,Math.min(Math.max(0,canvasW-1),Math.floor(input.region.rect.x*2)));
+      const pxY=Math.max(0,Math.min(Math.max(0,canvasH-1),Math.floor(input.region.rect.y*2)));
+      const cropRect={x:pxX/2,y:pxY/2,width:image.width/2,height:image.height/2};
       const traced=await vectorizeRasterImage(image,{method:'bradley',minLengthPx:4,rdpEpsilonPx:.75},signal);
-      const widths=rasterStrokeWidths(image,traced,input.region.rect);
+      const widths=rasterStrokeWidths(image,traced,cropRect);
       traced.forEach((p,i)=>{
-        const flat=pixelPolylineToPdfPoints(p,image.width,image.height,input.region.rect);
+        const flat=pixelPolylineToPdfPoints(p,image.width,image.height,cropRect);
         const points=Array.from({length:flat.length/2},(_,j)=>({x:flat[j*2],y:flat[j*2+1]}));
         if(points.length>1)raster.push({id:'raster/'+i,points,graphicalWidthPt:widths[i]||undefined});
       });
     }catch(e){signal?.throwIfAborted();notes.push('Raster acquisition: '+String(e));}
   }
   signal?.throwIfAborted();
-  return {input,paths,text,ocr,raster,notes};
+  return {input,paths,text,ocr,raster,imageXObjectCount:images,notes};
 }

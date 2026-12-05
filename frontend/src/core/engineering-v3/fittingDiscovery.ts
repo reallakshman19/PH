@@ -1,6 +1,6 @@
 import type {Point2D} from '../cad-geometry/types';
 import type {AcquiredRegion,CurvePiece,RegionProfile,Route} from './contracts';
-import {dist,dot,sub,lerp,pointAt} from './geometry';
+import {dist,dot,sub,lerp,mergeIntervals,pointAt} from './geometry';
 import {selectMatching} from './matching';
 
 type Feature={id:string;pathId:string;point:Point2D;port:Point2D;width:number;layer?:string};
@@ -85,9 +85,20 @@ export function discoverFittings(acquired:AcquiredRegion,pieces:readonly CurvePi
     c.pieceIds.forEach(id=>consumed.add(id));
     // Match the adjacent pipe layer if both connections have the same layer; otherwise
     // leave the fitting on its native symbol layer for later explicit editing.
-    const adjacent=pipePieces.filter(p=>!p.closed&&!c.pieceIds.includes(p.id)&&[c.a,c.b].some(at=>[0,1].some(t=>dist(pointAt(p.curve,t),at)<=tol)));
+    const adjacent:CurvePiece[]=[];
+    for(const at of [c.a,c.b])for(let gx=-1;gx<=1;gx++)for(let gy=-1;gy<=1;gy++){
+      for(const entry of ends.get(key(cell(at.x)+gx,cell(at.y)+gy))??[]){
+        if(!c.pieceIds.includes(entry.p.id)&&dist(entry.point,at)<=tol)adjacent.push(entry.p);
+      }
+    }
     const layers=[...new Set(adjacent.map(p=>p.layer))];
-    routes.push({id:JSON.stringify(['fitting',c.kind,...c.pieceIds.slice().sort()]),kind:'centerline',curve:{kind:'line',line:{a:c.a,b:c.b}},sourceIds:c.pieceIds,componentHint:c.kind,layer:layers.length===1?layers[0]:c.layer});
+    const byPiece=new Map(pieces.map(p=>[p.id,p]));
+    const expandedSourceIds=[...new Set(c.pieceIds.flatMap(id=>byPiece.get(id)?.memberIds??[id]))];
+    const sourceIntervals=mergeIntervals(c.pieceIds.flatMap(id=>{
+      const piece=byPiece.get(id);
+      return piece?(piece.memberIntervals??(piece.interval?[piece.interval]:[])):[];
+    }));
+    routes.push({id:JSON.stringify(['fitting',c.kind,...c.pieceIds.slice().sort()]),kind:'centerline',curve:{kind:'line',line:{a:c.a,b:c.b}},sourceIds:expandedSourceIds,...(sourceIntervals.length?{sourceIntervals}:{}),componentHint:c.kind,layer:layers.length===1?layers[0]:c.layer});
   }
   return {routes,consumed};
 }

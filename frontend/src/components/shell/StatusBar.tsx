@@ -1,3 +1,4 @@
+import { APP_BRAND } from '../../core/appBrand';
 import React, { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSessionStore } from '@/core/session/store';
@@ -85,7 +86,7 @@ export const StatusBar: React.FC = () => {
     <div className="flex items-center h-7 min-h-7 shrink-0 px-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 font-mono text-[11px] text-slate-500 dark:text-slate-400 z-10">
       {/* Left items */}
       <div className="flex items-center">
-        <span className="px-1.5">PDF Hub</span>
+        <span className="px-1.5">{APP_BRAND}</span>
         {effectiveIsDirty && (
           <span className="w-1.5 h-1.5 rounded-full bg-amber-500 ml-1 shrink-0" title="Unsaved changes" />
         )}

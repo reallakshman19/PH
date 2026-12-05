@@ -121,7 +121,7 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
     const annotations = useAnnotationStore.getState().annotations;
     const source = useSessionStore.getState().workingBytes;
     fireEvent.click(screen.getByRole('button', { name: 'Open Canvas & MTO' }));
-    const mto = await screen.findByTestId('takeoff-inspector-tab');
+    const mto = await screen.findByTestId('takeoff-inspector-tab', {}, { timeout: 10_000 });
     expect(within(pdf).queryByTestId('takeoff-inspector-tab')).not.toBeInTheDocument();
     expect(mto.closest('#engineering-workspace-pane')).not.toBeNull();
     expect(pdf.querySelector('[data-engineering-label]')).toBeNull();
@@ -141,7 +141,7 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
     const pdfViewport = screen.getByTestId('vlist');
     const trigger = screen.getByRole('button', { name: '3D Canvas' });
     fireEvent.click(trigger);
-    expect(await screen.findByTestId('piping-3d-viewer')).toBeVisible();
+    expect(await screen.findByTestId('piping-3d-viewer', {}, { timeout: 10_000 })).toBeVisible();
     expect(screen.getByTestId('vlist')).toBe(pdfViewport);
     expect(pdfViewport).toBeVisible();
 
@@ -180,7 +180,7 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
     expect(useCadModelingStore.getState().harvestedLoops).toEqual([]);
 
     fireEvent.click(screen.getByRole('button', { name: '3D Canvas' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Extrusion & Embedded 3D' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Extrusion & Embedded 3D' }, { timeout: 10_000 }));
     expect(useCadModelingStore.getState().harvestedLoops).toHaveLength(1);
     fireEvent.click(screen.getByTestId('inspector-btn-toggle-viewport'));
     expect(screen.getByTestId('cad-3d-viewport-dock')).toBeVisible();

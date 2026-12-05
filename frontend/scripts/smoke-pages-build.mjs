@@ -16,9 +16,9 @@ try {
   const response = await page.goto(url.href, { waitUntil: 'load', timeout: 60_000 });
   if (!response?.ok()) throw new Error('Production entry point did not return HTTP 200');
   await page.getByTestId('theme-toggle').waitFor({ state: 'visible', timeout: 30_000 });
-  await page.waitForFunction(() => document.title === 'PDF Hub');
+  await page.waitForFunction(() => document.title === 'Doc hub');
   if (failures.length) throw new Error('Production page errors: ' + failures.join('; '));
-  console.log('Production PDF Hub shell loaded at ' + url.pathname);
+  console.log('Production Doc hub shell loaded at ' + url.pathname);
 } finally {
   await browser.close();
 }

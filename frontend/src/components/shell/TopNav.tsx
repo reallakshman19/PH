@@ -1,3 +1,4 @@
+import { APP_BRAND } from '../../core/appBrand';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
@@ -158,10 +159,10 @@ export const TopNav: React.FC = () => {
 
   React.useEffect(() => {
     if (fileName) {
-      document.title = `${isDirty ? '* ' : ''}${fileName} - PDF Hub`;
+      document.title = `${isDirty ? '* ' : ''}${fileName} - ${APP_BRAND}`;
       return;
     }
-    document.title = 'PDF Hub';
+    document.title = APP_BRAND;
   }, [fileName, isDirty]);
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {

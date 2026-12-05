@@ -29,7 +29,7 @@ export function parseMaterialRows(id:string,title:string,grid:readonly (readonly
   const value=(k:string)=>row[columns[k]]??'';
   const populated=row.filter(Boolean);
   if(populated.length===1&&!value('item')&&!value('quantity')){section=populated[0];continue;}
-  if(!value('description')||!value('item'))continue;
+  if(!value('description'))continue;
   rows.push({id:JSON.stringify([id,++serial]),item:value('item'),description:value('description'),size:value('size'),code:value('code'),quantity:value('quantity'),section});
  }
  return {id,title,rows};

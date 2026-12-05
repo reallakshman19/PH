@@ -2,12 +2,13 @@ import {selectMatching} from './matching';
 import {consolidateBoundaries} from './boundaryChains';
 import {proposeStraightCenterline} from '../scaled-plan/straightCenterline';
 import {segmentEnvelope,type PathSegment} from '../engineering-canvas/curveIntersections';
-import {dist,dot,sub,lerp,pointAt,reverse,curveLength} from './geometry';
-import type {CurvePiece,RegionProfile,Route,Box,RasterTrace} from './contracts';
+import {boxesOverlap,dist,dot,sub,lerp,pointAt,reverse,curveLength,mergeIntervals,sliceSourceIntervals,expandBox,SpatialEnvelopeGrid} from './geometry';
+import type {CurvePiece,RegionProfile,Route,Box,RasterTrace,SourceInterval} from './contracts';
 type Pair={a:CurvePiece;b:CurvePiece;curve:PathSegment;width:number;score:number;endWidths?:readonly [number,number]};
 const finite=(n:number)=>Number.isFinite(n)&&n>0;
-const route=(kind:Route['kind'],curve:PathSegment,ids:readonly string[],width?:number,layer?:string):Route=>({
-  id:JSON.stringify([kind,...[...ids].sort()]),kind,curve,sourceIds:ids,graphicalWidthPt:width,layer});
+const pieceIntervals=(p:CurvePiece):readonly SourceInterval[]=>p.memberIntervals??(p.interval?[p.interval]:[]);
+const route=(kind:Route['kind'],curve:PathSegment,ids:readonly string[],width?:number,layer?:string,sourceIntervals?:readonly SourceInterval[]):Route=>({
+  id:JSON.stringify([kind,...[...ids].sort()]),kind,curve,sourceIds:ids,...(sourceIntervals?.length?{sourceIntervals}:{}),graphicalWidthPt:width,layer});
 const stroked=(p:CurvePiece)=>p.paint.includes('stroke');
 const filled=(p:CurvePiece)=>p.paint.includes('fill');
 function widthAllowed(n:number,p:RegionProfile){return finite(n)&&n>=p.minPairWidthPt&&n<=p.maxPairWidthPt;}
@@ -88,17 +89,18 @@ export function pairBoundaries(pieces:readonly CurvePiece[],p:RegionProfile,box:
   }
   pairs.sort((a,b)=>b.score-a.score||a.width-b.width||a.a.id.localeCompare(b.a.id)||a.b.id.localeCompare(b.b.id));
   return selectMatching(pairs.map(q=>({...q,left:q.a.id,right:q.b.id,weight:q.score}))).map(q=>({
-    ...route(fillOnly?'filled-outline':'paired-boundary',q.curve,[...(q.a.memberIds??[q.a.id]),...(q.b.memberIds??[q.b.id])],q.width,q.a.layer),
+    ...route(fillOnly?'filled-outline':'paired-boundary',q.curve,[...(q.a.memberIds??[q.a.id]),...(q.b.memberIds??[q.b.id])],q.width,q.a.layer,mergeIntervals([...pieceIntervals(q.a),...pieceIntervals(q.b)])),
     ...(q.endWidths?{graphicalEndWidthsPt:q.endWidths,componentHint:'reducer' as const}:{})
   }));
 }
 export function centerlines(pieces:readonly CurvePiece[],p:RegionProfile,thick=false):Route[]{
   return pieces.filter(x=>stroked(x)&&!x.clipped&&!x.closed&&(!thick||x.strokeWidth>=p.thickStrokePt))
-    .map(x=>route(thick?'thick-stroke':'centerline',x.curve,x.memberIds??[x.id],thick?x.strokeWidth:undefined,x.layer));
+    .map(x=>route(thick?'thick-stroke':'centerline',x.curve,x.memberIds??[x.id],thick?x.strokeWidth:undefined,x.layer,pieceIntervals(x)));
 }
 export function rasterRoutes(traces:readonly RasterTrace[]):Route[]{
   return traces.flatMap(t=>t.points.slice(1).flatMap((b,i)=>{
-    const a=t.points[i];return dist(a,b)>1e-8?[route('raster-stroke',{kind:'line',line:{a,b}},[t.id+'/'+i],t.graphicalWidthPt)]:[];
+    const a=t.points[i];
+    return dist(a,b)>1e-8?[route('raster-stroke',{kind:'line',line:{a,b}},[t.id+'/'+i],t.graphicalWidthPt,undefined,[{pathId:t.id,segmentIndex:i,t0:0,t1:1}])]:[];
   }));
 }
 /** Only full-shape geometric overlap suppresses a secondary route; retain partial overlaps for editing. */
@@ -118,24 +120,66 @@ function subtractLine(r:Route,a:Route,tol:number):Route[]{
   const t=[dot(sub(q.a,s.a),u)/length,dot(sub(q.b,s.a),u)/length].sort((x,y)=>x-y);
   const lo=Math.max(0,t[0]),hi=Math.min(1,t[1]);
   if((hi-lo)*length<=tol)return [r];
-  return [[0,lo],[hi,1]].filter(([x,y])=>(y-x)*length>tol).map(([x,y])=>({
-    ...r,id:JSON.stringify([r.id,x,y]),curve:{kind:'line',line:{a:lerp(s.a,s.b,x),b:lerp(s.a,s.b,y)}}
-  }));
+  return [[0,lo],[hi,1]].filter(([x,y])=>(y-x)*length>tol).map(([x,y])=>{
+    const sliced=sliceSourceIntervals(r.sourceIntervals,x,y);
+    return {
+      ...r,
+      ...(sliced?.length?{sourceIntervals:sliced}:{}),
+      id:JSON.stringify([r.id,x,y]),
+      curve:{kind:'line',line:{a:lerp(s.a,s.b,x),b:lerp(s.a,s.b,y)}},
+    };
+  });
+}
+function corridorMatches(primary:Route,raster:Route,tol:number):boolean{
+  if(primary.layer!==undefined&&raster.layer!==undefined&&primary.layer!==raster.layer)return false;
+  if(sameRoute(primary,raster,tol))return true;
+  if(raster.kind!=='raster-stroke'||primary.curve.kind==='line')return false;
+  // Compare traced raster polyline segment against a curved pipe corridor (ellipse / cubic).
+  const curveSamples=Array.from({length:17},(_,i)=>pointAt(primary.curve,i/16));
+  return [0,.25,.5,.75,1].every(t=>{
+    const p=pointAt(raster.curve,t);
+    return curveSamples.some(q=>dist(p,q)<=tol);
+  });
 }
 export function reconcile(primary:readonly Route[],secondary:readonly Route[],tol:number):Route[]{
   const result=[...primary];
+  const grid=new SpatialEnvelopeGrid<number>(Math.max(16,tol*16));
+  const boxes=result.map((r,idx)=>{
+    const box=expandBox(segmentEnvelope(r.curve),Math.max(tol,(r.graphicalWidthPt??0)*.6+4));
+    grid.insert(idx,box);
+    return box;
+  });
   for(const r of secondary){
-    let fragments=[r];
-    for(let i=0;i<result.length&&fragments.length;i++){
-      const a=result[i],next:Route[]=[];
-      for(const f of fragments){
-        const tails=sameRoute(a,f,tol)?[]:subtractLine(f,a,tol);
-        if(tails.length!==1||tails[0]!==f)result[i]={...result[i],sourceIds:[...new Set([...result[i].sourceIds,...f.sourceIds])].sort()};
-        next.push(...tails);
+    const isRaster=r.kind==='raster-stroke';
+    const fragments=[r];
+    for(let fIdx=0;fIdx<fragments.length;fIdx++){
+      const f=fragments[fIdx];
+      const fPad=isRaster?Math.max(tol,8+(f.graphicalWidthPt??0)*.25):tol;
+      const fBox=expandBox(segmentEnvelope(f.curve),fPad);
+      const candidates=grid.query(fBox).sort((a,b)=>a-b);
+      let replaced=false;
+      for(const i of candidates){
+        if(!boxesOverlap(fBox,boxes[i]))continue;
+        const a=result[i];
+        const effTol=isRaster?Math.max(tol,Math.min(8,(a.graphicalWidthPt??0)*.55+(f.graphicalWidthPt??0)*.25)):tol;
+        const tails=corridorMatches(a,f,effTol)?[]:subtractLine(f,a,effTol);
+        if(tails.length!==1||tails[0]!==f){
+          const intervals=mergeIntervals([...(result[i].sourceIntervals??[]),...(f.sourceIntervals??[])]);
+          result[i]={...result[i],sourceIds:[...new Set([...result[i].sourceIds,...f.sourceIds])].sort(),...(intervals.length?{sourceIntervals:intervals}:{})};
+          fragments.splice(fIdx,1,...tails);
+          replaced=true;
+          break;
+        }
       }
-      fragments=next;
+      if(replaced)fIdx--;
     }
-    result.push(...fragments);
+    for(const frag of fragments){
+      const nextIdx=result.length;
+      const box=expandBox(segmentEnvelope(frag.curve),Math.max(tol,(frag.graphicalWidthPt??0)*.6+4));
+      result.push(frag);
+      boxes.push(box);
+      grid.insert(nextIdx,box);
+    }
   }
   return result;
 }
