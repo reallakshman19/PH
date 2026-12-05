@@ -15,10 +15,12 @@ export function wrapImportedStampOpacity(doc:Doc,source:Dict,before:number,after
   if(!Number.isFinite(before)||!Number.isFinite(after)||after<0||after>1)throw Error('Invalid stamp opacity');
   const key=lib.PDFName.of;
   const ap=source.lookupMaybe(key('AP'),lib.PDFDict);
-  if(!ap||ap.keys().some(k=>k.decodeText()!=='N'))throw Error('Unsupported stamp appearance states');
-  const raw=ap.get(key('N'));
+  if(!ap||!ap.has(key('N')))throw Error('Missing stamp appearance');
+  const memo=new Map<Stream,Ref>();
+  function wrap(raw:import('pdf-lib').PDFObject):Ref {
   const normal=doc.context.lookup(raw);
   if(!(normal instanceof lib.PDFRawStream)||normal.dict.lookupMaybe(key('Subtype'),lib.PDFName)?.decodeText()!=='Form')throw Error('Missing normal stamp form');
+  const cached=memo.get(normal);if(cached)return cached;
   const numbers=(dict:Dict,name:string,count:number)=>{
     const arr=dict.lookupMaybe(key(name),lib.PDFArray);
     if(!arr||arr.size()!==count)return null;
@@ -73,5 +75,17 @@ export function wrapImportedStampOpacity(doc:Doc,source:Dict,before:number,after
   const form=doc.context.register(doc.context.flateStream(outerProgram,{
     Type:'XObject',Subtype:'Form',BBox:bounds,Resources:{XObject:{StampGroup:groupRef},ExtGState:{Opacity:gs}},[marker]:groupRef,
   }));
-  return doc.context.obj({N:form}) as Dict;
+  memo.set(normal,form);return form;
+  }
+  const result=ap.clone();
+  for(const state of ['N','R','D']){
+    const raw=ap.get(key(state));if(!raw)continue;
+    const value=doc.context.lookup(raw);
+    if(value instanceof lib.PDFDict){
+      const states=value.clone();
+      for(const name of value.keys())states.set(name,wrap(value.get(name)!));
+      result.set(key(state),states);
+    }else result.set(key(state),wrap(raw));
+  }
+  return result;
 }

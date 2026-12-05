@@ -622,7 +622,7 @@ async function writeNativePdfAnnotationsStrict(
               }
               cloneOrigin = { ...copyOrigin, dict: edited, model: { ...copyOrigin.model, data: sourceData } };
             } catch (error) {
-              throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely edit copied native artwork: ' + (error instanceof Error ? error.message : String(error)));
+              throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely copy this modified native appearance: ' + (error instanceof Error ? error.message : String(error)));
             }
           }
         }

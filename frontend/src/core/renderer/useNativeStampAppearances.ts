@@ -151,7 +151,7 @@ export function useNativeAppearancePreviews(doc: PDFDocumentProxy, annotations: 
   // another file's appearance while the new document's images are loading.
   if (!requests.length) return { images: {}, state: 'unavailable' };
   if (result?.doc !== doc || result.requestKey !== requestKey) return { images: {}, state: 'loading' };
-  return { images: result.images, editedImages, state: Object.keys(result.images).length ? 'ready' : 'unavailable' };
+  return { images: result.images, ...(Object.keys(editedImages).length ? { editedImages } : {}), state: Object.keys(result.images).length ? 'ready' : 'unavailable' };
 }
 
 export function useNativeAnnotationAppearances(doc: PDFDocumentProxy, annotations: PdfAnnotation[]): Record<string, string> {

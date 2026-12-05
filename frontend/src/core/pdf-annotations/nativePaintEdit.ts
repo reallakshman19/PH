@@ -50,7 +50,7 @@ export function editedNativePaintDictionary(doc:PDFDocument,dict:PDFDict,source:
   // Generated appearance provenance belongs to the original, not an
   // externally changed or cloned graph. Existing specialized paths handle
   // these objects, and a rotated stamp uses its separately preserved base.
-  if(['PDFHubGeneratedMarkupAPFingerprint','PDFHubBaseAP'].some(k=>dict.has(key(k))))throw Error('Native generated/rotated appearance requires its specialized path');
+  if(['PDFHubGeneratedMarkupAPFingerprint','PDFHubGeneratedBoxAPFingerprint','PDFHubBaseAP'].some(k=>dict.has(key(k))))throw Error('Native generated/rotated appearance requires its specialized path');
   const result=dict.clone();
   if (target.type==='stamp' && changes.opacity && Object.keys(changes).length===1) {
     try { result.set(key('AP'),wrapImportedStampOpacity(doc,dict,changes.opacity.before,changes.opacity.after,lib)); }

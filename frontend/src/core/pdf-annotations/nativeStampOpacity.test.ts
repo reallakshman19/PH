@@ -5,6 +5,22 @@ import {readNativePdfAnnotations} from './nativeAnnotationReader';
 import {writeNativePdfAnnotations} from './nativeAnnotationWriter';
 const k=lib.PDFName.of;
 describe('imported image stamp opacity',()=>{
+  it('retains named normal, rollover and down states and reuses shared forms',async()=>{
+    const doc=await lib.PDFDocument.create();
+    const form=doc.context.register(doc.context.flateStream('q 0 0 1 rg 0 0 20 10 re f Q',{Type:'XObject',Subtype:'Form',BBox:[0,0,20,10],Resources:{}}));
+    const root=doc.context.obj({Subtype:'Stamp',AP:{N:{On:form,Off:form},R:form,D:form},AS:'On'});
+    const first=wrapImportedStampOpacity(doc,root,1,.6,lib);
+    const states=first.lookup(k('N'),lib.PDFDict);
+    expect(states.get(k('On'))?.toString()).toBe(states.get(k('Off'))?.toString());
+    expect(first.get(k('R'))?.toString()).toBe(first.get(k('D'))?.toString());
+    expect(first.get(k('R'))?.toString()).toBe(states.get(k('On'))?.toString());
+    const next=root.clone();next.set(k('AP'),first);
+    const second=wrapImportedStampOpacity(doc,next,.6,.2,lib);
+    const normal=second.lookup(k('N'),lib.PDFDict).lookup(k('On'),lib.PDFStream);
+    const gs=normal.dict.lookup(k('Resources'),lib.PDFDict).lookup(k('ExtGState'),lib.PDFDict).lookup(k('Opacity'),lib.PDFDict);
+    expect(gs.lookup(k('ca'),lib.PDFNumber).asNumber()).toBe(.2);
+    expect(root.lookup(k('AP'),lib.PDFDict).get(k('R'))).toBe(form);
+  });
   it('preserves the same image and isolated group across repeated editable saves',async()=>{
     const doc=await lib.PDFDocument.create(),page=doc.addPage([300,400]);
     const image=doc.context.register(doc.context.flateStream(Uint8Array.of(255,0,0),{Type:'XObject',Subtype:'Image',Width:1,Height:1,ColorSpace:'DeviceRGB',BitsPerComponent:8}));
