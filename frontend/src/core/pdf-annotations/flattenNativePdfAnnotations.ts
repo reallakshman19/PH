@@ -1,3 +1,4 @@
+import { createMarkupSpace } from './markupGeometry';
 import { parseRootAnnotation } from './nativeAnnotationReader';
 import { attachNativeFreeTextAppearance } from './nativeFreeTextAppearance';
 import { attachNativeMarkupAppearance } from './nativeMarkupAppearance';
@@ -220,7 +221,7 @@ export async function flattenNativePdfAnnotationsWithPageCount(
           const orientation=annotation.lookupMaybe(lib.PDFName.of('Rotate'),lib.PDFNumber)?.asNumber()??0;
           if (orientation%360 || annotation.has(lib.PDFName.of('OC'))) throw Error('Unsupported native FreeText rotation or optional content');
           await attachNativeFreeTextAppearance(pdf,annotation,model,rect,color(readStrokeColor(model)),
-            fill==='transparent'?undefined:color(fill),1,readStrokeWidth(model),lib);
+            fill==='transparent'?undefined:color(fill),1,readStrokeWidth(model),lib,undefined,createMarkupSpace(page.getCropBox(),page.getRotation().angle));
         } else {
           const quads=annotation.lookupMaybe(lib.PDFName.of('QuadPoints'),lib.PDFArray);
           if (!quads || quads.size()%8 || !quads.size()) throw Error('Invalid native markup quadrilateral');

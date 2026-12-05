@@ -2,7 +2,7 @@ import { FREE_TEXT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypogr
 import { normalizeCalloutTextRuns } from '@/core/annotations/calloutTextRuns';
 import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
 import { readAppearanceOpacity, readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotations/readers';
-import { primaryCalloutLeader } from '@/core/annotations/callout-geometry';
+import { computeCalloutPath, primaryCalloutLeader } from '@/core/annotations/callout-geometry';
 import { restoreNativeCalloutDecoration } from '@/core/annotations/nativeInteropFidelity';
 import { getAnnotationPagePoints } from '@/core/annotations/pointsSpace';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
@@ -3230,7 +3230,7 @@ async function registerNativeAnnotation(
       : annotation;
     try {
       await attachNativeFreeTextAppearance(doc, dict, paintAnnotation, appearanceRect, stroke, fill, opacity, borderWidth, lib,
-        (onlyTextChanged || richContentAndTypography) && sourceHasAppearance ? sourceDict! : undefined);
+        (onlyTextChanged || richContentAndTypography) && sourceHasAppearance ? sourceDict! : undefined, geometry.space);
     } catch (error) {
       if (sourceHasAppearance && (richContentAndTypography || onlyTextChanged)) throw new UnsupportedNativeAppearanceEdit(annotation, error instanceof Error ? error.message : String(error));
       throw error;
@@ -4239,14 +4239,11 @@ function calloutAllPoints(
   if (primary) points.push(...primary);
 
   if (Array.isArray(annotation.data.leaders)) {
-    for (const leader of annotation.data.leaders) {
-      if (leader.anchor) {
-        const a = annotationPointToPdf(leader.anchor.x, leader.anchor.y, geometry);
-        points.push(a.x, a.y);
-      }
-      if (leader.knee) {
-        const k = annotationPointToPdf(leader.knee.x, leader.knee.y, geometry);
-        points.push(k.x, k.y);
+    for (const leader of annotation.data.leaders.slice(1)) {
+      const path=computeCalloutPath(leader.anchor,annotation.rect,{leaderStyle:leader.leaderStyle??'straight',kneePoint:leader.knee});
+      for(const point of path.points){
+        const p=annotationPointToPdf(point.x,point.y,geometry);
+        points.push(p.x,p.y);
       }
     }
   }

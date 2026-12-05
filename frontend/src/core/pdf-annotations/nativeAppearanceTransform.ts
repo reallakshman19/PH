@@ -88,7 +88,9 @@ export function transformNativeAppearance(doc:PDFDocument,source:PDFDict,changes
     // deliberately preserved: their colour conversion is not a device RGB equation.
     const resolveSpace=(name:string):DeviceSpace|undefined=>{
       const direct=device(name);
-      const alias=colorSpaces?.lookupMaybe(key(name),lib.PDFName)?.decodeText();
+      const raw=colorSpaces?.get(key(name));
+      const resolved=raw?doc.context.lookup(raw):undefined;
+      const alias=resolved instanceof lib.PDFName?resolved.decodeText():undefined;
       const space=direct??(alias?device(alias):undefined);
       if(space&&colorSpaces?.has(key(space==='DeviceRGB'?'DefaultRGB':space==='DeviceGray'?'DefaultGray':'DefaultCMYK')))return;
       return space;
