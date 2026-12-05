@@ -3147,7 +3147,8 @@ async function registerNativeAnnotation(
       // Source point order does not prove text direction: even a convex paired
       // quadrilateral may start at the bottom edge. Also preserve viewer
       // authority for an existing visual mask with no appearance.
-      const styleOnly = annotation.type !== 'redaction' && sourceModel?.type === annotation.type && sameModel('rect')
+      const styleOnly = annotation.type !== 'redaction' && supportsMarkupAppearanceQuads(nativeQuads)
+        && sourceModel?.type === annotation.type && sameModel('rect')
         && sameModel('textMarkupQuads') && ['backgroundColor', 'borderColor', 'opacity'].some(field => !sameModel(field))
         && appearanceFieldsEquivalent(sourceDict!, dict, ROOT_APPEARANCE_KEYS.filter(key => !['C', 'CA', 'Contents'].includes(key)), lib);
       if (!styleOnly && !appearanceFieldsEquivalent(sourceDict!, dict, ROOT_APPEARANCE_KEYS.filter((key) => key !== 'Contents'), lib)

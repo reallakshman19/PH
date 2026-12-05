@@ -217,7 +217,8 @@ describe('InspectorPanel - CAD Callout Leaders & Replayability (Mini-Phase N.3)'
         const i = cycle * 10 + step;
         const stepType = step % 4;
         if (stepType === 0) {
-          const nextStyle = shelfStyles[i % shelfStyles.length];
+          const currentStyle = useAnnotationStore.getState().annotations[0]?.data.shelfStyle;
+          const nextStyle = shelfStyles[(shelfStyles.indexOf(currentStyle ?? 'none') + 1) % shelfStyles.length];
           useAnnotationStore.getState().updateStyleForSelection({ shelfStyle: nextStyle });
         } else if (stepType === 1) {
           useAnnotationStore.getState().updateStyleForSelection({ shelfLength: 10 + (i % 30) });
@@ -235,8 +236,8 @@ describe('InspectorPanel - CAD Callout Leaders & Replayability (Mini-Phase N.3)'
           });
         } else {
           useAnnotationStore.getState().updateStyleForSelection({
-            arrowHead: step % 2 === 0 ? 'circle' : 'diamond',
-            leaderStyle: step % 2 === 0 ? 'straight' : 'elbow',
+            arrowHead: useAnnotationStore.getState().annotations[0]?.data.arrowHead === 'circle' ? 'diamond' : 'circle',
+            leaderStyle: useAnnotationStore.getState().annotations[0]?.data.leaderStyle === 'straight' ? 'elbow' : 'straight',
           });
         }
       }

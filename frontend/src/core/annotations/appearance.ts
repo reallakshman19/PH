@@ -4,7 +4,7 @@ import { freeTextFace } from './freeTextTypography';
 import { primaryCalloutLeader } from './callout-geometry';
 import { getEditableAppearanceFields, getTransferableAppearanceFields, type AppearanceField } from './appearanceCapabilities';
 import { readAppearanceOpacity, readFillColor, readStrokeColor, readStrokeWidth } from './readers';
-import { guardNativeInteropAnnotationPatch, guardNativeInteropStylePatch, isImportedBoxArtworkReadOnly, isImportedStampArtworkReadOnly, isNativeRichTextReadOnly } from './nativeInteropFidelity';
+import { guardNativeInteropAnnotationPatch, guardNativeInteropStylePatch, isImportedBoxArtworkReadOnly, isImportedStampArtworkReadOnly } from './nativeInteropFidelity';
 
 export type AppearancePatch = Partial<AnnotationStyle> & Partial<AnnotationData>;
 export interface AppearanceUpdate { id: string; patch: AppearancePatch }

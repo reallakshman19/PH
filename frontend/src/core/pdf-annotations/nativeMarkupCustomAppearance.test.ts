@@ -41,9 +41,14 @@ describe('imported markup with absent optional fields', () => {
       .toEqual([50, 230, 150, 230, 50, 200, 150, 200]);
   });
 
-  it('still rejects resize and recolor of no-appearance imported markup', async () => {
+  it('preserves viewer-provided markup paint for a style-only edit but rejects combined geometry edits', async () => {
     const bytes = await fixture('Highlight', false);
     const item = (await readNativePdfAnnotations(bytes)).annotations[0];
+    const recolored = await writeNativePdfAnnotations(bytes, [{ ...item, data: { ...item.data, backgroundColor: '#123456' } }]);
+    const after = await root(recolored.bytes);
+    expect(after.get(PDFName.of('AP'))).toBeUndefined();
+    expect((await readNativePdfAnnotations(recolored.bytes)).annotations[0].data.backgroundColor).toBe('#123456');
+    expect(after.lookup(PDFName.of('QuadPoints'), PDFArray).toString()).toBe((await root(bytes)).lookup(PDFName.of('QuadPoints'), PDFArray).toString());
     await expect(writeNativePdfAnnotations(bytes, [{ ...item, rect: { ...item.rect, width: item.rect.width * 2 } }]))
       .rejects.toThrow(/safely/i);
     await expect(writeNativePdfAnnotations(bytes, [{ ...item, rect: { ...item.rect, x: item.rect.x + 10 },
