@@ -1,3 +1,7 @@
+import { captureCadAppearance, matchesCadAppearance, planCadPaint, withCadPaint } from '@/core/engineering-canvas/pathAppearance';
+import type { AppearanceSnapshot } from '@/core/annotations/appearance';
+import { useMatchProperties } from '@/core/annotations/matchPropertiesController';
+import { useAppearancePreferences } from '@/core/annotations/toolPreferences';
 import { useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
@@ -91,8 +95,8 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     setError(e instanceof Error?e.message:'The CAD edit could not be applied.');
   }
   function makeEdit(base:Selection,before:CadPathEdit|undefined,x:number,y:number,hidden:boolean,transform?:AffineMatrix2D):CadEditCommand {
-    const next=x||y||hidden||transform||before?.native
-      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden,...(transform?{transform}:{}),...(before?.native?{native:before.native,nativeOrder:before.nativeOrder}:{})}
+    const next=x||y||hidden||transform||before?.native||before?.appearance
+      ? {pageNumber:scene.pageNumber,pathId:base.id,pathSha256:base.digest,x,y,hidden,...(transform?{transform}:{}),...(before?.native?{native:before.native,nativeOrder:before.nativeOrder}:{}),...(before?.appearance?{appearance:before.appearance}:{})}
       : undefined;
     return {id:base.id,before,after:next};
   }
@@ -189,7 +193,8 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     const source=paths.get(activeSelection.id);
     if(!source)return;
     try{
-      const shape=current?.transform?transformNativePath(source,current.transform):source;
+      const painted=withCadPaint(source,current?.appearance);
+      const shape=current?.transform?transformNativePath(painted,current.transform):painted;
       await createNative(copyNativeGeometry(shape),(current?.x??0)+10,(current?.y??0)+10);
     }catch(e){report(e);}
   }
@@ -309,16 +314,66 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       clearSelection();
     }catch(e){report(e);}
   }
+  function effectivePath(id:string) {
+    const path=paths.get(id), edit=latestById.get(id);
+    if (!path || edit?.hidden) return;
+    const painted=withCadPaint(path,edit?.appearance);
+    return edit?.transform?transformNativePath(painted,edit.transform):painted;
+  }
+  const activeAppearance=activeSelection?captureCadAppearance(effectivePath(activeSelection.id)??paths.get(activeSelection.id)!):undefined;
+  function copyAppearance(){
+    if(!activeAppearance){setError('Select a painted vector path.');return;}
+    useMatchProperties.setState({clipboard:activeAppearance});setError('Path appearance copied.');
+  }
+  function applyAppearance(source:AppearanceSnapshot|undefined){
+    if(!source||!selections.length)return;
+    try{
+      const fields=useAppearancePreferences.getState().matchFields;
+      const commands:CadEditCommand[]=[];
+      for(const s of selections){
+        const before=latestById.get(s.id),path=paths.get(s.id);
+        if(!path||before?.hidden||path.content)continue;
+        const base=withCadPaint(path,before?.appearance);
+        const scale=before?.transform?Math.hypot(before.transform[0],before.transform[1]):1;
+        const paint=planCadPaint(source,base,fields,scale);
+        if(!Object.keys(paint).length)continue;
+        const after:CadPathEdit=before?{...before}:{pageNumber:scene.pageNumber,pathId:s.id,pathSha256:s.digest,x:0,y:0,hidden:false};
+        if(after.native){after.native={...after.native,...paint};materializeNativePath(after.pathId,after.native);}
+        else after.appearance={...after.appearance,...paint};
+        commands.push({id:s.id,before,after});
+      }
+      if(commands.length)executeCadTransaction(owner,commands);
+      setError(commands.length?`Appearance applied to ${commands.length} path(s).`:'No compatible changes.');
+    }catch(e){report(e);}
+  }
+  async function selectSimilarAppearance(){
+    if(!activeAppearance)return;
+    const settings=useAppearancePreferences.getState(), token=++request.current;
+    try{
+      const found:Selection[]=[];
+      const verified=new Map(previewHashes.get(preview)??preview.verifiedPathHashes);
+      for(const path of allPaths){
+        const rendered=effectivePath(path.id);if(!rendered||!matchesCadAppearance(activeAppearance,rendered,settings.criteria,settings.sameType))continue;
+        const local=latestById.get(path.id),digest=local?.native?local.pathSha256:verified.get(path.id)??await cadPathSha256(path);
+        if(request.current!==token)return;
+        if(local&&local.pathSha256!==digest)continue;
+        verified.set(path.id,digest);found.push({id:path.id,digest});
+      }
+      if(request.current!==token)return;
+      previewHashes.set(preview,verified);setHashes(verified);
+      setSelection(found[0]??null);setAdditional(found.slice(1));setError(`Selected ${found.length} similar path(s).`);
+    }catch(e){report(e);}
+  }
   function step(direction:'undo'|'redo'){
     try{stepCadEditHistory(owner,direction);setError('');}
     catch(e){report(e);}
   }
   return {
-    selected:activeSelection?.id??null, selectedIds, current, latestById, nativePaths, draw, importContent, editContentText, copy, remove, modifyPoint, resizeEnd, split, canConstruct, construct, resizeBoundary, error, report, clearSelection, selectPath, captureMove, commitMove,
+    selected:activeSelection?.id??null, activeAppearance, copyAppearance, applyAppearance, selectSimilarAppearance, selectedIds, current, latestById, nativePaths, draw, importContent, editContentText, copy, remove, modifyPoint, resizeEnd, split, canConstruct, construct, resizeBoundary, error, report, clearSelection, selectPath, captureMove, commitMove,
     pickEdited:(id:string)=>selectPath(latestById.has(id)?paths.get(id)??null:null),
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
     nudge, toggleHidden,
-    reset:()=>runBatch((s,b)=>makeEdit(s,b,0,0,false)), transform,
+    reset:()=>runBatch((s,b)=>{const command=makeEdit(s,b,0,0,false);if(command.after&&!command.after.native)return {id:s.id,before:b};return command;}), transform,
     canUndo:activeHistory&&undo.length>0, canRedo:activeHistory&&redo.length>0,
     undo:()=>step('undo'), redo:()=>step('redo'),
   };

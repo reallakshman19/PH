@@ -54,6 +54,7 @@ export function sameCadPathEdit(a?: CadPathEdit, b?: CadPathEdit): boolean {
     && a.pathSha256 === b.pathSha256 && a.x === b.x && a.y === b.y && a.hidden === b.hidden
     && samePathTransform(a.transform,b.transform)
     && a.nativeOrder===b.nativeOrder
+    && JSON.stringify(a.appearance)===JSON.stringify(b.appearance)
     && (a.native===b.native || JSON.stringify(a.native)===JSON.stringify(b.native)));
 }
 

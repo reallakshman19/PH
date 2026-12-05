@@ -2,6 +2,7 @@ import type { SceneRect, SourceScenePath } from '../cad-geometry/sourceScene';
 import { sceneIntersects } from '../cad-geometry/sourceScene';
 import { expandBounds, pathGeometryBounds, pathPaintBounds } from './pathBounds';
 import type { AffineMatrix2D } from '../cad-geometry/types';
+import { withCadPaint, type CadPaintPatch } from './pathAppearance';
 import { transformNativePath } from './pathTransforms';
 
 export interface PathPlacement {
@@ -9,6 +10,7 @@ export interface PathPlacement {
   readonly y: number;
   readonly hidden: boolean;
   readonly transform?: AffineMatrix2D;
+  readonly appearance?: CadPaintPatch;
 }
 
 interface IndexedPath {
@@ -103,16 +105,17 @@ export class NativePathScene {
   }
 
   private placed(entry:IndexedPath,edit?:PathPlacement):NativePathEntity {
-    if(!edit?.transform&&!(edit?.x||edit?.y)){
+    if(!edit?.appearance&&!edit?.transform&&!(edit?.x||edit?.y)){
       let entity=this.originalEntities.get(entry);
       if(!entity){entity=translated(entry);this.originalEntities.set(entry,entity);}
       return entity;
     }
-    if (!edit?.transform) return translated(entry,edit?.x,edit?.y);
+    const painted = withCadPaint(entry.shape, edit?.appearance);
+    if (!edit?.transform) return translated(entry,edit?.x,edit?.y,painted);
     const transform = edit.transform;
     let cached=this.transformed.get(edit);
     if (cached?.source!==entry.shape || !cached.transform.every((v,i) => v===transform[i])) {
-      cached={source:entry.shape,transform:[...transform],rendered:transformNativePath(entry.shape,transform)};
+      cached={source:entry.shape,transform:[...transform],rendered:transformNativePath(painted,transform)};
       this.transformed.set(edit,cached);
     }
     return translated(entry,edit.x,edit.y,cached.rendered);
@@ -129,7 +132,7 @@ export class NativePathScene {
     const overrides = new Map<string,NativePathEntity | undefined>();
     for (const [id,edit] of placements) {
       const entry = this.byId.get(id);
-      if (!entry || (!edit.hidden && !edit.transform && !edit.x && !edit.y)) continue;
+      if (!entry || (!edit.hidden && !edit.transform && !edit.x && !edit.y && !edit.appearance)) continue;
       const entity = edit.hidden ? undefined : this.placed(entry,edit);
       overrides.set(id,entity);
       if (entity) entries.push(entity);
