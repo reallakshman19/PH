@@ -1,6 +1,7 @@
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { readAppearanceOpacity, readStrokeWidth } from '@/core/annotations/readers';
 import { nativeHexColor, transformNativeAppearance, type NativePaintChanges } from './nativeAppearanceTransform';
+import { wrapImportedStampOpacity } from './nativeStampOpacity';
 import { readStroke } from './nativeAnnotationAppearanceStyle';
 
 type Lib=typeof import('pdf-lib');
@@ -51,7 +52,10 @@ export function editedNativePaintDictionary(doc:PDFDocument,dict:PDFDict,source:
   // these objects, and a rotated stamp uses its separately preserved base.
   if(['PDFHubGeneratedMarkupAPFingerprint','PDFHubBaseAP'].some(k=>dict.has(key(k))))throw Error('Native generated/rotated appearance requires its specialized path');
   const result=dict.clone();
-  result.set(key('AP'),transformNativeAppearance(doc,dict,changes,lib).appearance);
+  if (target.type==='stamp' && changes.opacity && Object.keys(changes).length===1) {
+    try { result.set(key('AP'),wrapImportedStampOpacity(doc,dict,changes.opacity.before,changes.opacity.after,lib)); }
+    catch { result.set(key('AP'),transformNativeAppearance(doc,dict,changes,lib).appearance); }
+  } else result.set(key('AP'),transformNativeAppearance(doc,dict,changes,lib).appearance);
   if(changes.stroke)result.set(key('C'),doc.context.obj([...changes.stroke.after]));
   if(changes.fill)result.set(key(target.type==='highlight'?'C':'IC'),doc.context.obj([...changes.fill.after]));
   if(changes.opacity)result.set(key('CA'),lib.PDFNumber.of(changes.opacity.after));

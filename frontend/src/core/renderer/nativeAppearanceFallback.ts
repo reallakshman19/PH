@@ -36,6 +36,8 @@ export async function renderIsolatedNativeAppearances(
 
   const wanted = new Set([...requestedRefs,...edits.flatMap(edit => edit.data.nativeAppearanceRef ? [edit.data.nativeAppearanceRef] : [])]);
   const originalWanted = new Set(requestedRefs);
+  const editsByRef = new Map<string,PdfAnnotation[]>();
+  for(const edit of edits){const ref=edit.data.nativeAppearanceRef;if(!ref)continue;const list=editsByRef.get(ref)??[];list.push(edit);editsByRef.set(ref,list);}
   const materialized: Array<{ ref: string; pageNumber: number }> = [];
   const originalCount = pdf.getPageCount();
   const media = source.getMediaBox();
@@ -71,7 +73,7 @@ export async function renderIsolatedNativeAppearances(
       materialized.push({ ref:id, pageNumber: originalCount + materialized.length + 1 });
     };
     if (originalWanted.has(ref)) append(ref);
-    for(const edit of edits.filter(e=>e.data.nativeAppearanceRef===ref)){
+    for(const edit of editsByRef.get(ref)??[]){
       try {
         const model=parseRootAnnotation(dict,source,sourcePageNumber,index,lib);
         const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);

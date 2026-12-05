@@ -125,8 +125,11 @@ export function transformNativeAppearance(doc:PDFDocument,source:PDFDict,changes
     }
     let replacement=raw;
     if(edits.length||resourceChanged){
-      let out=program;
-      for(const edit of edits.reverse())out=out.slice(0,edit.start)+edit.text+out.slice(edit.end);
+      // Linear assembly avoids quadratic copies for dense CAD appearance streams.
+      const chunks:string[]=[];let cursor=0;
+      for(const edit of edits){chunks.push(program.slice(cursor,edit.start),edit.text);cursor=edit.end;}
+      chunks.push(program.slice(cursor));
+      const out=chunks.join('');
       const rebuilt=doc.context.flateStream(Uint8Array.from(out,c=>c.charCodeAt(0)),{});
       for(const k of stream.dict.keys()){
         if(['Length','Filter','DecodeParms','Resources'].includes(k.decodeText())||k.decodeText().startsWith('PDFHub'))continue;

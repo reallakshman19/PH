@@ -16,8 +16,7 @@ import {
   attachNativeMarkupAppearance,
   attachNativeStampAppearance,
 } from './nativeMarkupAppearance';
-import { transformNativeAppearance } from './nativeAppearanceTransform';
-import { editedNativePaintDictionary, nativePaintChanges, NATIVE_PAINT_FIELDS } from './nativePaintEdit';
+import { editedNativePaintDictionary, NATIVE_PAINT_FIELDS } from './nativePaintEdit';
 import { editNativeRichText, formatNativeRichText, UnsupportedNativeRichTextEdit } from './nativeRichTextEdit';
 import { attachNativeFreeTextAppearance } from './nativeFreeTextAppearance';
 import { rewriteNativeCalloutLeader } from './nativeCalloutLeaderAppearance';
@@ -3063,8 +3062,8 @@ async function registerNativeAnnotation(
       ['backgroundColor','borderColor','borderWidth','borderStyle','opacity'].includes(field)||sameModel(field))
     && appearanceFieldsEquivalent(sourceDict,dict,ROOT_APPEARANCE_KEYS.filter(k=>!['C','IC','CA','BS','Border'].includes(k)),lib)) {
     try {
-      const changes = nativePaintChanges(sourceModel, annotation, sourceDict, lib);
-      if(Object.keys(changes).length)dict.set(lib.PDFName.of('AP'),transformNativeAppearance(doc,sourceDict,changes,lib).appearance);
+      const painted = editedNativePaintDictionary(doc,sourceDict,sourceModel,annotation,lib);
+      dict.set(lib.PDFName.of('AP'),painted.get(lib.PDFName.of('AP'))!);
     } catch {
       // Existing generated-appearance and deferred-edit paths remain available.
     }
