@@ -1,3 +1,4 @@
+import {findIsoDimensionSpans} from '@/core/engineering-v3/dimensions';
 import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {PDFDocumentProxy,PDFPageProxy} from 'pdfjs-dist';
 import {
@@ -110,6 +111,9 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const tableJob=useRef<AbortController|null>(null);
   const updateSelection=useCallback((ids:readonly string[])=>setSelected(old=>old.length===ids.length&&old.every((id,i)=>id===ids[i])?old:[...ids]),[]);
   const model=useMemo(()=>session?editedModel(session.present):undefined,[session]);
+  const [reviewDimensions,setReviewDimensions]=useState(false);
+  const isoEvidence=useMemo(()=>reviewDimensions&&tab==='canvas'&&model?.result.profile.view==='isometric'
+    ?findIsoDimensionSpans(model.result):[],[reviewDimensions,tab,model]);
   const quantities=useMemo(()=>{
     void projectTick;
     if(!model)return undefined;
@@ -475,6 +479,15 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         <label>Plane depth / level mm <input type="number" className={field+' w-24'} key={model.result.profile.view} defaultValue={model.result.profile.view==='plan'?options?.spatial?.modelOrigin?.z??'':options?.spatial?.modelOrigin?.y??''} onBlur={e=>updateSpatial({modelOrigin:{...options?.spatial?.modelOrigin,[model.result.profile.view==='plan'?'z':'y']:numeric(e.target.value)}})}/></label>
         {model.result.profile.view==='isometric'&&<button className={btn} onClick={()=>updateSpatial({isoAxes:{x:{x:Math.sqrt(3)/2,y:.5},y:{x:-Math.sqrt(3)/2,y:.5},z:{x:0,y:-1}}})}>Use standard ISO axes</button>}
       </div>
+      {tab==='canvas'&&model.result.profile.view==='isometric'&&<details className="rounded border p-2" onToggle={event=>setReviewDimensions(event.currentTarget.open)}>
+        <summary>Review printed dimension evidence</summary>
+        {reviewDimensions&&<>
+          <p>Labels and witness lines as drawn. This review does not assign a pipe length or change coordinates.</p>
+          {isoEvidence.length?<ul aria-label="Observed ISO dimensions">
+            {isoEvidence.map(span=><li key={span.id}><strong>{span.printedText}</strong> · {span.baselineSegmentIds.length} baseline segments · two observed witnesses</li>)}
+          </ul>:<p>No unambiguous contiguous baseline and witness combination was found in this region.</p>}
+        </>}
+      </details>}
       {tab==='canvas'&&<div className="flex flex-wrap lg:flex-nowrap gap-2 min-h-[450px]">
         <V3Viewport
           routes={model.result.routes.filter(r=>!session.present.hiddenRoutes?.includes(r.id))}

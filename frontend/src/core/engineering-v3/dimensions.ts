@@ -1,10 +1,10 @@
-import type {Point2D} from '../cad-geometry/types';
+import type {CadHarvestedPath,Point2D} from '../cad-geometry/types';
 import {NativePathScene,type PathPlacement} from '../engineering-canvas/pathScene';
 import {pathGeometryBounds} from '../engineering-canvas/pathBounds';
 import {pathSegments} from '../engineering-canvas/curveIntersections';
 import {transformPoint} from '../cad-geometry/matrix';
 import type {RegionResult} from './contracts';
-import {dist,dot,sub,lerp,inside,activeExclusionRects,sourceClipMayAffectPath,SpatialEnvelopeGrid} from './geometry';
+import {dist,dot,sub,lerp,inside,boxesOverlap,activeExclusionRects,sourceClipMayAffectPath,SpatialEnvelopeGrid} from './geometry';
 
 export interface DimensionText {id:string;text:string;center:Point2D;angle?:number}
 export interface DimensionCandidate {
@@ -14,9 +14,10 @@ export interface DimensionCandidate {
   dimensionPathIds?:readonly [string,string];
   witnessPathIds?:readonly [string,string];
 }
+const WRITTEN_DIMENSION=/^(\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)\s*(mm|cm|m|in|")?$/i;
 /** Bare numbers use the explicitly selected drawing unit. No bore/tag parsing here. */
 export function parseLengthMm(text:string,unit:'mm'|'cm'|'m'|'in'='mm'):number|undefined{
-  const m=text.trim().match(/^(\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)\s*(mm|cm|m|in|")?$/i);
+  const m=text.trim().match(WRITTEN_DIMENSION);
   if(!m)return;
   const value=Number(m[1].replace(/,/g,'')),suffix=(m[2]?.toLowerCase()??unit);
   const multiplier=suffix==='m'?1000:suffix==='cm'?10:suffix==='in'||suffix==='"'?25.4:1;
@@ -60,6 +61,21 @@ function finiteIntersection(a:Point2D,b:Point2D,c:Point2D,d:Point2D):Point2D|und
   const t=cross(offset,v)/det,j=cross(offset,u)/det,epsilon=1e-7;
   if(t< -epsilon||j< -epsilon||t>1+epsilon||j>1+epsilon)return;
   return lerp(a,b,Math.max(0,Math.min(1,t)));
+}
+
+function sourceDimensionLines(p:CadHarvestedPath,iso:boolean):DimensionLine[]{
+  const pieces=pathSegments(p);
+  const style=iso&&p.paintingOp==='stroke'&&!p.dashArray?.some(n=>n>0)&&(p.strokeAlpha??1)>0&&
+    !sourceClipMayAffectPath(p,pieces)?{width:p.strokeWidth,color:p.strokeColor,layer:p.layerName}:undefined;
+  return pieces.flatMap((s,i)=>{
+    if(s.kind!=='line')return [];
+    const a=s.line.a,b=s.line.b;
+    // A closed two-vertex PDF stroke retraces the same segment, not a
+    // second independent witness. Keep both for the unchanged legacy search.
+    const prior=pieces[0],duplicate=i===1&&pieces.length===2&&prior.kind==='line'&&
+      dist(prior.line.a,b)<1e-7&&dist(prior.line.b,a)<1e-7;
+    return [{id:p.id+'/'+i,a,b,isoStyle:duplicate?undefined:style}];
+  });
 }
 
 function splitIsoCandidates(
@@ -152,18 +168,7 @@ export function findDimensionCandidates(
   const linesIn=(rect:ReturnType<typeof bounds>)=>scene.query(rect,placements).flatMap(({shape:p})=>{
     let lines=cache.get(p.id);
     if(!lines){
-      const pieces=pathSegments(p);
-      const style=iso&&p.paintingOp==='stroke'&&!p.dashArray?.some(n=>n>0)&&(p.strokeAlpha??1)>0&&
-        !sourceClipMayAffectPath(p,pieces)?{width:p.strokeWidth,color:p.strokeColor,layer:p.layerName}:undefined;
-      lines=pieces.flatMap((s,i)=>{
-        if(s.kind!=='line')return [];
-        const a=s.line.a,b=s.line.b;
-        // A closed two-vertex PDF stroke retraces the same segment, not a
-        // second independent witness. Keep both for the unchanged legacy search.
-        const prior=pieces[0],duplicate=i===1&&pieces.length===2&&prior.kind==='line'&&
-          dist(prior.line.a,b)<1e-7&&dist(prior.line.b,a)<1e-7;
-        return [{id:p.id+'/'+i,a,b,isoStyle:duplicate?undefined:style}];
-      });
+      lines=sourceDimensionLines(p,iso);
       cache.set(p.id,lines);
     }
     return lines;
@@ -239,4 +244,126 @@ export function associateLengths(candidates:readonly DimensionCandidate[],overri
   }
   for(const [id,value] of Object.entries(overrides))if(value!==undefined&&Number.isFinite(value)&&value>0)lengths[id]=value;
   return {lengths,ambiguous};
+}
+
+export interface IsoDimensionWitnessRay {
+  sourceSegmentId:string;
+  /** Intersection with the actual painted baseline end, not an inferred pipe reference. */
+  baselinePoint:Point2D;
+  /** The observed finite endpoint of the witness toward the measurement reference. */
+  observedEnd:Point2D;
+  direction:Point2D;
+}
+export interface IsoDimensionSpan {
+  id:string;
+  labelId:string;
+  printedText:string;
+  /** Only a suffix present in the source text, never an assumed document unit. */
+  printedUnit?:string;
+  baselineSegmentIds:readonly string[];
+  baselineStart:Point2D;
+  baselineEnd:Point2D;
+  witnesses:readonly [IsoDimensionWitnessRay,IsoDimensionWitnessRay];
+}
+
+interface BaselineChain {
+  ordered:{line:DimensionLine;lo:Point2D;hi:Point2D}[];
+  u:Point2D;
+}
+
+function collinearChains(lines:readonly DimensionLine[],tol:number):BaselineChain[]{
+  const endpoints=new SpatialEnvelopeGrid<{i:number;at:Point2D}>();
+  for(const [i,l] of lines.entries())for(const at of [l.a,l.b])endpoints.insert({i,at},bounds(at,at));
+  const neighbors=lines.map((line,i)=>{
+    const u=sub(line.b,line.a),len=dist(line.a,line.b);
+    return [line.a,line.b].map(at=>{
+      const candidates=endpoints.query(bounds(at,at,tol)).filter(e=>{
+        if(e.i===i||dist(at,e.at)>tol)return false;
+        const other=lines[e.i],v=sub(other.b,other.a);
+        return sameStyle(line,other)&&Math.abs(dot(u,v))/(len*dist(other.a,other.b))>=diagonalBaselineCos&&
+          Math.abs(cross(u,sub(e.at,at)))/len<=tol;
+      });
+      return [...new Set(candidates.map(e=>e.i))];
+    });
+  });
+  const seen=new Set<number>(),out:BaselineChain[]=[];
+  for(const i of lines.keys()){
+    if(seen.has(i))continue;
+    const queue=[i];seen.add(i);
+    for(let k=0;k<queue.length;k++)for(const j of neighbors[queue[k]].flat()){
+      if(!seen.has(j)){queue.push(j);seen.add(j);}
+    }
+    if(queue.length<2||queue.some(j=>neighbors[j].some(end=>end.length>1)))continue;
+    const component=queue.map(j=>lines[j]).sort((a,b)=>dist(b.a,b.b)-dist(a.a,a.b)||a.id.localeCompare(b.id));
+    const first=component[0],v=sub(first.b,first.a),length=dist(first.a,first.b);
+    if(component.some(p=>!sameStyle(first,p)||[p.a,p.b].some(q=>Math.abs(cross(v,sub(q,first.a)))/length>tol)))continue;
+    const sign=v.x< -1e-8||Math.abs(v.x)<=1e-8&&v.y<0?-1:1;
+    const u={x:sign*v.x/length,y:sign*v.y/length};
+    const ord=(p:Point2D)=>dot(sub(p,first.a),u);
+    const ordered=component.map(line=>
+      ord(line.a)<=ord(line.b)?{line,lo:line.a,hi:line.b}:{line,lo:line.b,hi:line.a})
+      .sort((a,b)=>ord(a.lo)-ord(b.lo)||a.line.id.localeCompare(b.line.id));
+    if(ordered.slice(1).some((q,j)=>dist(ordered[j].hi,q.lo)>tol))continue;
+    out.push({ordered,u});
+  }
+  return out;
+}
+
+/** Collect source-only pen and text evidence. These spans are deliberately not
+ * length candidates: an unpainted witness reference or fragmented pipe chain
+ * must be resolved separately before any physical association. */
+export function findIsoDimensionSpans(
+  result:RegionResult,options:Pick<DimensionOptions,'labelDistancePt'|'endpointTolerancePt'>={},
+):IsoDimensionSpan[]{
+  if(result.profile.view!=='isometric')return [];
+  const labelDistance=Math.min(12,options.labelDistancePt??12),endTol=Math.min(2,options.endpointTolerancePt??2);
+  const joinTol=Math.max(.015,Math.min(.35,result.profile.tolerancePt));
+  if(labelDistance<=joinTol||endTol<=0)return [];
+  const crop=result.acquired.input.region.rect,masks=activeExclusionRects(result.profile);
+  const lines=result.acquired.paths.flatMap(p=>sourceDimensionLines(p,true)).filter(l=>
+    l.isoStyle&&dist(l.a,l.b)>joinTol*2&&inside(l.a,crop)&&inside(l.b,crop)&&
+    !masks.some(m=>boxesOverlap(m,bounds(l.a,l.b))));
+  const chain=collinearChains(lines,joinTol);
+  if(!chain.length)return [];
+  const nativeById=new Map(result.acquired.text.map(t=>[t.id,t]));
+  const textGrid=new SpatialEnvelopeGrid<DimensionText>();
+  for(const row of dimensionTexts(result))textGrid.insert(row,bounds(row.center,row.center));
+  const segmentGrid=new SpatialEnvelopeGrid<DimensionLine>();
+  for(const line of lines)segmentGrid.insert(line,bounds(line.a,line.b));
+  const output:IsoDimensionSpan[]=[];
+  for(const {ordered,u} of chain){
+    const first=ordered[0],last=ordered[ordered.length-1],baseStart=first.lo,baseEnd=last.hi;
+    const spanPt=dot(sub(baseEnd,baseStart),u),normal={x:-u.y,y:u.x};
+    const occupants=textGrid.query(bounds(baseStart,baseEnd,labelDistance)).filter(t=>{
+      const offset=sub(t.center,baseStart),q=dot(offset,u);
+      return q>joinTol&&q<spanPt-joinTol&&Math.abs(dot(offset,normal))<=labelDistance;
+    });
+    if(occupants.length!==1)continue;
+    const label=occupants[0],native=nativeById.get(label.id),token=label.text.trim().match(WRITTEN_DIMENSION);
+    if(!native||!token||Math.abs(dot(sub(label.center,baseStart),normal))<=joinTol)continue;
+    const ray=(part:typeof first,edge:Point2D)=>{
+      return segmentGrid.query(bounds(edge,edge,endTol)).flatMap(w=>{
+        const length=dist(w.a,w.b),along=Math.abs(dot(sub(w.b,w.a),normal))/length;
+        if(along<obliqueSinMin||along>obliqueSinMax)return [];
+        const baselinePoint=finiteIntersection(part.lo,part.hi,w.a,w.b);
+        if(!baselinePoint||dist(baselinePoint,edge)>endTol)return [];
+        const d1=dist(baselinePoint,w.a),d2=dist(baselinePoint,w.b);
+        if(Math.abs(d1-d2)<=endTol)return [];
+        const observedEnd=d1>d2?w.a:w.b,size=Math.max(d1,d2),d=sub(observedEnd,baselinePoint);
+        return [{style:w,evidence:{sourceSegmentId:w.id,baselinePoint,observedEnd,direction:{x:d.x/size,y:d.y/size}}}];
+      });
+    };
+    const left=ray(first,baseStart),right=ray(last,baseEnd);
+    if(left.length!==1||right.length!==1)continue;
+    const l=left[0],r=right[0];
+    if(l.style.id===r.style.id||!sameStyle(l.style,r.style)||
+      dot(l.evidence.direction,r.evidence.direction)<diagonalBaselineCos)continue;
+    const baselineSegmentIds=ordered.map(q=>q.line.id),witnesses=[l.evidence,r.evidence] as const;
+    output.push({id:JSON.stringify(['iso-dimension-span',...baselineSegmentIds,l.style.id,r.style.id,label.id]),
+      labelId:label.id,printedText:label.text, ...(token[2]?{printedUnit:token[2]}:{}),
+      baselineSegmentIds,baselineStart:baseStart,baselineEnd:baseEnd,witnesses});
+  }
+  const owners=new Map<string,number>();
+  for(const span of output)owners.set(span.labelId,(owners.get(span.labelId)??0)+1);
+  return output.filter(span=>owners.get(span.labelId)===1).sort((a,b)=>a.id.localeCompare(b.id));
 }
