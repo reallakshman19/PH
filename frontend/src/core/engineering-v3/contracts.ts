@@ -20,7 +20,7 @@ export interface ScopedExclusionMask {
 }
 export type Representation='centerline'|'pipe-od'|'thick-line'|'mixed';
 export interface RegionProfile {
-  view:'isometric'|'plan'|'elevation'|'schematic'|'section';
+  view:'isometric'|'plan'|'elevation'|'schematic'|'section'|'assembly-section';
   sectionCutConfirmed?:boolean;
   representation:Representation;
   source:'auto'|'native'|'raster'|'hybrid';
@@ -44,7 +44,7 @@ export interface RegionProfile {
 }
 export function profileForRegion(region:SourceRegion):RegionProfile{
   const rec=region.recognition,adv=rec?.advanced;
-  const view=region.view==='section'?'section':rec?.purpose==='schematic'?'schematic'
+  const view=region.view==='section'||region.view==='assembly-section'?region.view:rec?.purpose==='schematic'?'schematic'
     :region.view==='isometric'?'isometric'
     :region.view==='elevation'?'elevation'
     :region.view==='schematic'?'schematic':'plan';
