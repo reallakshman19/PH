@@ -17,6 +17,7 @@ import { computeDraftingTelemetry } from './draftingMath';
 
 export interface VectorRegionPortOptions {
   editableCanvasObjects?: boolean;
+  pipeOutput?:'engineering'|'annotations';
   mode: 'pipe' | 'cad';
   includeTextLabels: boolean;
   attachBranchLabels: boolean;

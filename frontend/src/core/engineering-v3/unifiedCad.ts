@@ -35,7 +35,7 @@ function equivalent(a:PathSegment,b:PathSegment,tol=1e-6):boolean{
     [0,.25,.5,.75,1].every(t=>dist(pointAt(a,t),pointAt(b,1-t))<=tol);
 }
 /** Virtual CAD entries are a projection of engineering routes, never written into
- * the legacy CAD file format. The V2 editor uses these IDs as local selection tokens. */
+ * the legacy CAD file format. Native CAD uses these IDs as selection tokens. */
 export function projectUnifiedCad(doc:EditDocument){
   const saved=cache.get(doc);if(saved)return saved;
   const routes=routesOf(doc),byId=new Map(routes.map(r=>[r.id,r])),bindings=new Map<string,readonly string[]>(),grouped=new Set<string>();

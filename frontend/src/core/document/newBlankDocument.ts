@@ -1,3 +1,4 @@
+import {v3BackupChanges,v3BackupState} from '@/core/engineering-v3/projectBackupState';
 import { v4 as uuid } from 'uuid';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { pdfSaveWriteAccessMessage, requestPdfSaveWriteAccess } from '@/adapters/file/pdfSavePermission';
@@ -26,8 +27,10 @@ import type { BlankDocumentRequest } from './blankDocumentTypes';
 import { performEditablePdfSave } from './fileSaveWorkflow';
 
 export function captureBlankReplacement() {
+  const owner=captureWriterPersistenceOwner();
   return {
-    owner: captureWriterPersistenceOwner(),
+    owner,
+    v3Backup:v3BackupState(owner.document.session.documentKey),
     annotations: useAnnotationStore.getState().annotations,
     callouts: useCalloutStore.getState().elements,
     formValues: useAcroFormStore.getState().values,
@@ -49,7 +52,8 @@ function assertReplacementCurrent(replacement: BlankReplacement) {
     || usePipingTableStore.getState().dirtyCells !== replacement.pipingEdits
     || activeCadSheet() !== replacement.cadSheet || useCadProjectEdits.getState().edits !== replacement.cad.edits
     || useSchematicProject.getState().pages !== replacement.schematic.pages
-    || useEngineeringStore.getState().current !== replacement.engineering.current) {
+    || useEngineeringStore.getState().current !== replacement.engineering.current
+    || v3BackupState(replacement.owner.document.session.documentKey)!==replacement.v3Backup) {
     throw new Error('The current document or its edits changed. Review the workspace and try again.');
   }
 }
@@ -65,13 +69,14 @@ export function getBlankReplacementConfirmation(replacement: BlankReplacement) {
     || document.session.isReviewDirty || document.session.isSessionDirty;
   const { cad, schematic } = replacement;
   const engineeringChanged = hasEngineeringProjectChanges(replacement.engineering, document.generation);
-  const hasCanvasChanges = engineeringChanged || (cad.generation === document.generation &&
+  const v3Changes=v3BackupChanges(replacement.v3Backup,document.session.activeRevisionId??document.session.documentKey);
+  const hasCanvasChanges = v3Changes.total>0 || engineeringChanged || (cad.generation === document.generation &&
     countProjectZipChanges(cad.edits, cad.zipCoverage, edit => edit.pathId, sameCadPathEdit) > 0)
     || (schematic.generation === document.generation &&
       countProjectZipChanges(schematic.pages, schematic.zipCoverage, page => page.pageNumber, sameSchematicPage) > 0);
   if (hasCanvasChanges) {
     const source = document.session.workingBytes ?? document.session.originalBytes;
-    const olderRevision = (engineeringChanged && replacement.engineering.bytes !== source)
+    const olderRevision = v3Changes.total>v3Changes.current || (engineeringChanged && replacement.engineering.bytes !== source)
       || (cad.generation === document.generation && cad.edits.length > 0 && cad.source !== source)
       || (schematic.generation === document.generation && schematic.pages.length > 0 && schematic.bytes !== source);
     return { saveUnavailable: olderRevision

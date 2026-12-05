@@ -37,6 +37,7 @@ export interface ExportCurrentWriterProjectInput {
   useWorker?: boolean;
   workerClient?: Pick<ExportWorkerClient, 'packProjectZip'>;
   onRecoveryCompanion?: (companion: V3RecoveryCompanionFile) => void;
+  onCanvasV3Packed?: (archive: NonNullable<ExportPdfHubProjectInput['engineeringV3']>) => void;
 }
 
 export async function exportCurrentWriterProject(
@@ -130,6 +131,7 @@ export async function exportCurrentWriterProject(
   for (const message of [...captureWarnings, ...(result.compatibilityWarnings ?? [])]) {
     useToastStore.getState().addToast({type:'info',title:'Project saved with a Canvas V3 note',message,duration:9000});
   }
+  if(engineeringV3&&(!result.v3RecoveryCompanion||input.onRecoveryCompanion)) input.onCanvasV3Packed?.(engineeringV3);
   return result.bytes;
 }
 

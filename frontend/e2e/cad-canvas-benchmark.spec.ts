@@ -106,6 +106,7 @@ async function portRegion(
   if (mode === 'CAD Shapes') await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
   const regions=await openPortRegion(page,takeoff);
   await drawSourceRectangle(page,regions,[x1,y1,x2,y2],[width,height]);
+  if(mode==='Pipe Runs')await regions.getByLabel('Canvas output').selectOption('pipeAnnotations');
   await regions.getByRole('button',{name:'Port selection/region'}).click();
   await expect(takeoff.getByTestId('vector-port-status')).toHaveText(status);
   const canvas = page.getByTestId('workspace-3d-canvas-container');

@@ -48,6 +48,43 @@ describe('V3 isolated representation reconstruction',()=>{
     expect(r.routes).toHaveLength(1);
     expect(r.routes[0].graphicalWidthPt).toBe(10);
   });
+  it('uses the configured stroke-width floor in raster-only thick-line mode and retains the original traces',()=>{
+    const a={...scene([]),raster:[
+      {id:'pipe',points:[pt(10,20),pt(90,20)],graphicalWidthPt:2},
+      {id:'arrow-leader',points:[pt(10,40),pt(90,40)],graphicalWidthPt:.75},
+      {id:'unknown',points:[pt(10,60),pt(90,60)]},
+      {id:'invalid',points:[pt(10,80),pt(90,80)],graphicalWidthPt:Infinity},
+    ]};
+    const profile=profileForRegion(a.input.region);
+    const result=reconstructRegion(a,{...profile,view:'isometric',representation:'thick-line'});
+    expect(result.routes.map(r=>r.sourceIds)).toEqual([['pipe/0']]);
+    expect(result.acquired.raster).toBe(a.raster);
+    expect(result.notes).toContainEqual(expect.stringContaining('3 raster traces below the 2.00 pt'));
+    expect(reconstructRegion(a,{...profile,representation:'centerline'}).routes).toHaveLength(4);
+  });
+  it('does not use a full-width raster pass to bridge a masked drafting mark or a visible gap',()=>{
+    const a={...scene([]),raster:[
+      {id:'left',points:[pt(10,20),pt(43,20)],graphicalWidthPt:3},
+      {id:'right',points:[pt(48,20),pt(90,20)],graphicalWidthPt:3},
+      {id:'heavy-symbol',points:[pt(20,70),pt(32,70)],graphicalWidthPt:3},
+    ]};
+    const result=reconstructRegion(a,{...profileForRegion(a.input.region),view:'isometric',representation:'thick-line',
+      excludedRects:[{x:18,y:65,width:17,height:10}]});
+    expect(result.routes.map(r=>r.sourceIds)).toEqual([['left/0'],['right/0']]);
+    expect(result.routes.map(r=>r.curve)).toEqual([
+      {kind:'line',line:{a:pt(10,20),b:pt(43,20)}},{kind:'line',line:{a:pt(48,20),b:pt(90,20)}}]);
+    expect(result.acquired.raster).toHaveLength(3);
+  });
+  it('does not infer a pipe tee from a raster ISO terminal touching the middle of another route',()=>{
+    const a={...scene([]),raster:[
+      {id:'header',points:[pt(10,40),pt(90,40)],graphicalWidthPt:3},
+      {id:'projected-end',points:[pt(50,10),pt(50,40)],graphicalWidthPt:3},
+    ]};
+    const profile={...profileForRegion(a.input.region),representation:'thick-line' as const};
+    const result=reconstructRegion(a,{...profile,view:'isometric'});
+    expect(result.routes.map(r=>r.sourceIds)).toEqual([['header/0'],['projected-end/0']]);
+    expect(result.routes[0].curve).toEqual({kind:'line',line:{a:pt(10,40),b:pt(90,40)}});
+  });
   it('keeps explicitly layered dimensions out of OD pairing but retains their source geometry',()=>{
     const a=scene([line('a',pt(10,20),pt(90,20)),line('b',pt(10,30),pt(90,30)),{...line('d',pt(10,22),pt(90,22)),layerName:'P-DIM'}]);
     const profile={...profileForRegion(a.input.region),representation:'pipe-od' as const};
