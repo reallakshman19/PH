@@ -3942,9 +3942,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             rawRect,
           );
 
-          const sourceAppearance = annotation.data.nativeAppearanceRef
+          const editedAppearance = nativePreviews.editedImages?.[annotation.id];
+          const sourceAppearance = editedAppearance ?? (annotation.data.nativeAppearanceRef
             ? nativePreviews.images[annotation.data.nativeAppearanceRef]
-            : undefined;
+            : undefined);
           // Do not draw substitute text or geometry while original artwork
           // is loading. A failed original preview also remains selectable
           // without presenting distorted substitute artwork as PDF contents.
@@ -3954,7 +3955,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             ['textbox', 'callout', 'line', 'arrow', 'shape-rect', 'shape-ellipse', 'shape-cloud'].includes(annotation.type)
             && annotation.type !== 'stamp'
             && annotation.data.nativeAppearanceImported === true
-            && annotation.data.nativeAppearanceDirty !== true
+            && (annotation.data.nativeAppearanceDirty !== true || Boolean(editedAppearance))
             && !calloutDraft
             && typeof annotation.data.nativeAppearanceRef === 'string'
             && Boolean(annotation.data.nativeAppearanceRect)
@@ -3965,7 +3966,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           return (
             <PreviewComponent
               key={annotation.id}
-              annotation={displayAnnotation}
+              annotation={editedAppearance ? { ...displayAnnotation, data:{ ...displayAnnotation.data, opacity:1 } } : displayAnnotation}
               rect={scaledRect}
               scale={scale}
               isSelected={selected}

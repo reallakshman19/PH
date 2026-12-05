@@ -62,6 +62,22 @@ describe('native appearance copy-on-write',()=>{
     expect(paint(0)).toContain('1 0 0 RG');expect(paint(1)).toContain('0 0 1 RG');
   });
 
+  it('reuses one transformed child for 512 uses in a complex shared Form graph',async()=>{
+    const doc=await PDFDocument.create();
+    const leaf=doc.context.register(doc.context.flateStream('q 1 0 0 RG 2 w 0 0 m 10 10 l S Q',{Type:'XObject',Subtype:'Form',BBox:[0,0,10,10],Resources:{}}));
+    const forms=Object.fromEntries(Array.from({length:128},(_,i)=>['F'+i,leaf]));
+    const commands=Array.from({length:512},(_,i)=>'q 1 0 0 1 '+(i%32)*12+' '+Math.floor(i/32)*12+' cm /F'+(i%128)+' Do Q').join('\n');
+    const parent=doc.context.register(doc.context.flateStream(commands,{Type:'XObject',Subtype:'Form',BBox:[0,0,400,200],Resources:{XObject:forms}}));
+    const root=doc.context.obj({AP:{N:parent}}) as PDFDict;
+    const result=transformNativeAppearance(doc,root,{stroke:{before:[1,0,0],after:[0,0,1]}},lib);
+    const edited=result.appearance.lookup(k('N'),PDFStream);
+    const children=edited.dict.lookup(k('Resources'),PDFDict).lookup(k('XObject'),PDFDict);
+    expect(new Set(children.keys().map(key=>children.get(key)?.toString())).size).toBe(1);
+    expect(read(edited)).toBe(commands);
+    expect(read(children.lookup(k('F0'),PDFStream))).toContain('0 0 1 RG');
+    expect(read(doc.context.lookup(leaf,PDFStream))).toContain('1 0 0 RG');
+  });
+
   it('does not treat literal string contents or text paint as drawing style',async()=>{
     const doc=await PDFDocument.create();
     const form=doc.context.flateStream('BT /F1 12 Tf (1 0 0 RG) Tj ET',{Type:'XObject',Subtype:'Form',BBox:[0,0,10,10]});
