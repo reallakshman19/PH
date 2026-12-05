@@ -120,4 +120,61 @@ describe('Professional Vector Callout Core (Layer 1)', () => {
     );
     expect(plan.box.height).toBeGreaterThanOrEqual(180);
   });
+
+  it('applies custom box background, border/leader, and font colors while preserving review fallback', () => {
+    const customPlan = buildVectorCalloutPlan(
+      'callout-colors',
+      'PS-103',
+      'Tag-103',
+      'Apply coating',
+      'HIGH',
+      { x: 80, y: 120 },
+      { x: 220, y: 120, width: 180 },
+      {
+        isReview: true,
+        backgroundColor: '#FEF3C7',
+        borderColor: '#1D4ED8',
+        textColor: '#991B1B',
+      },
+    );
+
+    expect(customPlan.style.backgroundColor).toBe('#fef3c7');
+    expect(customPlan.style.borderColor).toBe('#1d4ed8');
+    expect(customPlan.style.leaderColor).toBe('#1d4ed8');
+    expect(customPlan.style.textColor).toBe('#991b1b');
+
+    const rect = customPlan.primitives.find((p) => p.type === 'rectangle');
+    expect(rect && rect.type === 'rectangle' ? rect.fillColor : null).toBe('#fef3c7');
+    expect(rect && rect.type === 'rectangle' ? rect.borderColor : null).toBe('#1d4ed8');
+
+    const texts = customPlan.primitives.filter((p) => p.type === 'text');
+    expect(texts.length).toBeGreaterThan(0);
+    for (const t of texts) {
+      if (t.type === 'text') expect(t.color).toBe('#991b1b');
+    }
+
+    const transparentReviewStyle = getStyleContract(true, 10, {
+      backgroundColor: 'transparent',
+      textColor: '#065f46',
+    });
+    expect(transparentReviewStyle.backgroundColor).toBe('transparent');
+    expect(transparentReviewStyle.textColor).toBe('#065f46');
+    expect(transparentReviewStyle.borderColor).toBe('#b91c1c');
+    expect(transparentReviewStyle.leaderColor).toBe('#b91c1c');
+
+    const transparentBorderStyle = getStyleContract(false, 10, {
+      borderColor: 'transparent',
+    });
+    expect(transparentBorderStyle.borderColor).toBe('transparent');
+    expect(transparentBorderStyle.leaderColor).toBe('#000000');
+
+    const invalidFallback = getStyleContract(false, 10, {
+      backgroundColor: 'not-a-color',
+      borderColor: 'auto',
+      textColor: 'transparent',
+    });
+    expect(invalidFallback.backgroundColor).toBe('#ffffff');
+    expect(invalidFallback.borderColor).toBe('#000000');
+    expect(invalidFallback.textColor).toBe('#0f172a');
+  });
 });
