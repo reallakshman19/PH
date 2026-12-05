@@ -59,7 +59,7 @@ export const useKeyboardShortcuts = () => {
       if (!isTypingTarget && event.key === 'Escape' && matchPropertiesActive()) {
         event.preventDefault(); cancelMatchProperties(); return;
       }
-      if (!isTypingTarget && appearanceMode && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey) {
+      if (!isTypingTarget && appearanceMode && useWriterV2Store.getState().selectedIds.length === 0 && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey) {
         if (event.key.toLowerCase() === 'c') { event.preventDefault(); copyAnnotationProperties(); return; }
         if (event.key.toLowerCase() === 'v') { event.preventDefault(); void pasteAnnotationProperties(); return; }
       }

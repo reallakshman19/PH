@@ -24,6 +24,7 @@ export function MatchPropertiesControls() {
   const clipboard = useMatchProperties(s => s.clipboard);
   const annotations = useAnnotationStore(s => s.annotations);
   const selected = useAnnotationStore(s => s.selectedAnnotationIds);
+  const activeId = useAnnotationStore(s => s.activeAnnotationId);
   const documentKey = useSessionStore(s => s.documentKey);
   const page = useSessionStore(s => s.viewState.currentPage);
   const pageCount = useSessionStore(s => s.pageCount);
@@ -38,14 +39,15 @@ export function MatchPropertiesControls() {
   const [replacement, setReplacement] = React.useState('');
   const [notice, setNotice] = React.useState('');
   const [busy, setBusy] = React.useState(false);
-  const source = selected.length === 1 ? annotations.find(a => a.id === selected[0]) : undefined;
+  const source = annotations.find(a => a.id === (selected.length === 1 ? selected[0] : activeId) && selected.includes(a.id));
   const snapshot = source ? captureAppearance(source) : null;
   const available = snapshot ? fields.filter(f => snapshot.properties[f] !== undefined) : [];
   const resolvedScope: AppearanceScope = scope === 'page' ? { kind: 'page', page } : scope === 'range'
-    ? { kind: 'range', from: Math.max(1, from), to: Math.min(pageCount || 1, to) }
+    ? { kind: 'range', from: Math.max(1, Math.min(pageCount || 1, from)), to: Math.max(1, Math.min(pageCount || 1, to)) }
     : scope === 'selection' ? { kind: 'selection', ids: selected } : { kind: 'document' };
-  const similar = snapshot ? findSimilar(annotations, resolvedScope, snapshot, { fields: criteria, sameType }) : [];
-  const replacements = snapshot ? planPropertyReplacement(annotations, resolvedScope, snapshot, field, replacement, sameType) : [];
+  const effectiveCriteria = criteria.filter(f => available.includes(f));
+  const similar = open && snapshot ? findSimilar(annotations, resolvedScope, snapshot, { fields: effectiveCriteria, sameType }) : [];
+  const replacements = open && snapshot ? planPropertyReplacement(annotations, resolvedScope, snapshot, field, replacement, sameType) : [];
   React.useEffect(() => { setOpen(false); setNotice(''); }, [documentKey]);
   React.useEffect(() => {
     if (!open) return;
@@ -59,7 +61,7 @@ export function MatchPropertiesControls() {
     beginMatchProperties(chosen);
   };
   return <div className="flex items-center gap-1 shrink-0">
-    <button type="button" className={buttonClass} disabled={!documentKey} aria-pressed={phase !== 'idle'}
+    <button type="button" className={buttonClass} disabled={!documentKey || (phase === 'idle' && !chosen.length)} aria-pressed={phase !== 'idle'}
       title="Match Properties" onClick={() => phase === 'idle' ? start() : cancelMatchProperties()}>
       <Paintbrush className="w-4 h-4" />{phase === 'idle' ? 'Match Properties' : 'Done'}
     </button>
@@ -73,7 +75,7 @@ export function MatchPropertiesControls() {
         <section role="dialog" aria-label="Annotation property tools" aria-modal="true" className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded bg-white dark:bg-slate-900 p-4 text-sm shadow-lg space-y-3">
           <div className="flex items-center justify-between"><h2 className="font-semibold">Property tools</h2><button className={buttonClass} onClick={() => setOpen(false)}>Close</button></div>
           <div className="flex flex-wrap gap-2">
-            <button className={buttonClass} disabled={!source} onClick={() => setNotice(copyAnnotationProperties() ? 'Properties copied.' : 'No transferable properties.')}>Copy Properties</button>
+            <button className={buttonClass} disabled={selected.length !== 1 || !source} onClick={() => setNotice(copyAnnotationProperties() ? 'Properties copied.' : 'No transferable properties.')}>Copy Properties</button>
             <button className={buttonClass} disabled={!clipboard || !selected.length || busy} onClick={async () => {
               setBusy(true); try { setNotice(await pasteAnnotationProperties() ? 'Properties pasted.' : 'No compatible changes.'); } finally { setBusy(false); }
             }}>Paste Properties</button>
@@ -85,7 +87,7 @@ export function MatchPropertiesControls() {
             </label>)}</div>
           </fieldset>
           <hr/>
-          <p className="text-xs">Select exactly one source object for similar selection or property replacement.</p>
+          <p className="text-xs">Select a source object. For a multi-selection, the active object supplies the search properties.</p>
           <label className="flex gap-2 items-center">Scope <select value={scope} onChange={e => setScope(e.target.value as typeof scope)}>
             <option value="page">Current page</option><option value="document">Entire document</option><option value="range">Page range</option><option value="selection">Selection</option>
           </select></label>

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { useAnnotationStore } from './store';
 import { useEditorStore } from '../editor/store';
+import { useCalloutStore } from '../callout/store';
+import { useWriterV2Store } from '../writer-v2/writerV2Store';
 import { getDocumentSessionGeneration, useSessionStore } from '../session/store';
 import { captureAppearance, type AppearanceSnapshot } from './appearance';
 import type { AppearanceField } from './appearanceCapabilities';
@@ -40,6 +42,10 @@ export function beginMatchProperties(fields?: readonly AppearanceField[]): void 
   const source = selected ? captureAppearance(selected) : null;
   const valid = !!source && Object.keys(source.properties).length > 0;
   useEditorStore.getState().setActiveTool('select');
+  useCalloutStore.getState().setActiveTool('select');
+  useCalloutStore.getState().clearSelection();
+  useWriterV2Store.getState().setActiveWriterTool('select');
+  useWriterV2Store.getState().dispatchWriterCommand({ type: 'CLEAR_WRITER_SELECTION' });
   useAnnotationStore.getState().clearSelection();
   useMatchProperties.setState({
     phase: valid ? 'targets' : 'source', source: valid ? source : null,
@@ -63,15 +69,23 @@ export function handleMatchPropertiesPick(id: string): boolean {
     useMatchProperties.setState({ phase: 'targets', source: snapshot, sourceId: id, message: 'Select destination objects; Esc or Done to finish.' });
     return true;
   }
-  if (!state.source || id === state.sourceId) return true;
-  const updates = planAppearanceTransfer(state.source, [annotation], state.fields);
+  return handleMatchPropertiesTargets([id]);
+}
+
+export function handleMatchPropertiesTargets(ids: readonly string[]): boolean {
+  if (!matchPropertiesActive()) return false;
+  const state = useMatchProperties.getState();
+  if (state.phase !== 'targets' || !state.source) return true;
+  const targets = new Set(ids.filter(id => id !== state.sourceId));
+  const annotations = useAnnotationStore.getState().annotations.filter(a => targets.has(a.id));
+  const updates = planAppearanceTransfer(state.source, annotations, state.fields);
   if (!updates.length) {
     useMatchProperties.setState({ message: 'No compatible changes on this destination; select another.' });
     return true;
   }
   void useAnnotationStore.getState().applyAppearancePatches(updates).then(changed => {
     const current = useMatchProperties.getState();
-    if (matchPropertiesActive() && current.source === state.source) useMatchProperties.setState({ message: changed ? 'Properties matched. Select another destination or Done.' : 'No change applied. Select another destination.' });
+    if (matchPropertiesActive() && current.source === state.source) useMatchProperties.setState({ message: changed ? `Properties applied to ${updates.length} destination(s). Select another or Done.` : 'No change applied. Select another destination.' });
   });
   return true;
 }
@@ -96,6 +110,9 @@ export function pasteAnnotationProperties(): Promise<boolean> {
 
 useEditorStore.subscribe((state, previous) => {
   if (state.activeTool !== 'select' || (state.activeMode !== previous.activeMode && state.activeMode !== 'annotate' && state.activeMode !== 'draw')) cancelMatchProperties();
+});
+useCalloutStore.subscribe(state => {
+  if (state.activeTool !== 'select' && matchPropertiesActive()) cancelMatchProperties();
 });
 useSessionStore.subscribe(() => {
   const state = useMatchProperties.getState();

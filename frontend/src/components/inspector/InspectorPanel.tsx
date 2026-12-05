@@ -1049,8 +1049,9 @@ const StyleTab: React.FC<{
   const allAnnotations = useAnnotationStore(s => s.annotations);
   const selectedIds = useAnnotationStore(s => s.selectedAnnotationIds);
   const selection = allAnnotations.filter(a => selectedIds.includes(a.id));
+  const selectionAppearances = selection.map(a => captureAppearance(a).properties);
   const mixed = (field: AppearanceField) => {
-    const values = selection.map(a => captureAppearance(a).properties[field]).filter(v => v !== undefined);
+    const values = selectionAppearances.map(a => a[field]).filter(v => v !== undefined);
     return values.length > 1 && values.some(v => !Object.is(v, values[0]));
   };
   const mixedFields = getEditableAppearanceFields(annotation.type).filter(mixed);
@@ -1064,19 +1065,18 @@ const StyleTab: React.FC<{
   };
 
   const fields = getEditableAppearanceFields(annotation.type);
-  const legacyStyle = false;
-  const noteColor = annotation.type === 'comment' || annotation.type === 'sticky-note';
-  const hasFill = legacyStyle || fields.includes('backgroundColor');
-  const hasStroke = legacyStyle || fields.includes('borderColor');
-  const hasBorderStyle = legacyStyle || fields.includes('borderStyle');
-  const hasBorderWidth = legacyStyle || fields.includes('borderWidth');
-  const hasOpacity = legacyStyle || fields.includes('opacity');
+    const noteColor = annotation.type === 'comment' || annotation.type === 'sticky-note';
+  const hasFill = fields.includes('backgroundColor');
+  const hasStroke = fields.includes('borderColor');
+  const hasBorderStyle = fields.includes('borderStyle');
+  const hasBorderWidth = fields.includes('borderWidth');
+  const hasOpacity = fields.includes('opacity');
   const allowsTransparentFill = hasFill && annotation.type !== 'highlight' && !noteColor;
   const isTextLike = fields.includes('textColor');
   const isLineLike = fields.includes('lineEndCap');
   const isCallout = annotation.type === 'callout';
   const defaultLineEndCap = annotation.type === 'arrow' ? 'arrow' : 'none';
-  const canSaveDefaults = singleSelection && fields.length > 0 && !stampArtworkReadOnly && !boxArtworkReadOnly && !richTextReadOnly;
+  const canSaveDefaults = singleSelection && getAnnotationDefaultFields(annotation.type).length > 0 && !stampArtworkReadOnly && !boxArtworkReadOnly && !richTextReadOnly;
 
   return (
     <div className="p-4 space-y-4">

@@ -25,7 +25,7 @@ import {
   moveAnnotationVertex,
 } from '@/core/annotations/vertexEditing';
 import type { PdfAnnotation, Rect, AnnotationType, AnnotationData, Point2D, AnnotationNodeProps } from '@/core/annotations/types';
-import { handleMatchPropertiesPick, matchPropertiesActive, useMatchProperties } from '@/core/annotations/matchPropertiesController';
+import { handleMatchPropertiesPick, handleMatchPropertiesTargets, matchPropertiesActive, useMatchProperties } from '@/core/annotations/matchPropertiesController';
 import { normalizeCalloutTextRuns, type CalloutTextRun } from '@/core/annotations/calloutTextRuns';
 
 import { isAnnotationType } from '@/core/annotations/annotationTypes';
@@ -2905,7 +2905,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   };
 
   const handleTextSelectionMouseUp = (event: Pick<MouseEvent, 'button'>) => {
-    if (event.button !== 0 || !canPlaceAnnotation()) return;
+    if (matchPropertiesActive() || event.button !== 0 || !canPlaceAnnotation()) return;
     if (!(isSelectTool || isTextMarkTool || isNoteTool) || !pageRef.current) return;
     if (isTextMarkTool && !hasViewportBasis()) return;
 
@@ -3131,6 +3131,11 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         .filter((annotation) => intersects(annotation.rect, currentMarquee))
         .map((annotation) => annotation.id);
 
+      if (matchPropertiesActive()) {
+        handleMatchPropertiesTargets(hitIds);
+        setMarquee(null);
+        return;
+      }
       if (event.metaKey || event.ctrlKey) {
         hitIds.forEach((id) => onToggleSelection(id));
       } else if (hitIds.length > 0) {
@@ -3503,7 +3508,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         className="absolute inset-0"
         style={{
           pointerEvents: !isHand && (isSelectTool || isTextMarkTool || isNoteTool || isInkTool) ? 'auto' : 'none',
-          userSelect: !isHand && (isSelectTool || isTextMarkTool || isNoteTool) ? 'text' : 'none',
+          userSelect: !matchingProperties && !isHand && (isSelectTool || isTextMarkTool || isNoteTool) ? 'text' : 'none',
         }}
         onMouseDown={startMarquee}
         onMouseUp={handleTextSelectionMouseUp}
@@ -3540,7 +3545,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 : 'false'
             }
             onDoubleClick={(event) => {
-              if (!isSelectTool) return;
+              if (matchPropertiesActive() || !isSelectTool) return;
               const sourceIndex =
                 item.sourceIndex;
               if (
@@ -3577,7 +3582,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             }}
             onPointerUp={(event) => {
               if (
-                !isSelectTool
+                matchPropertiesActive() || !isSelectTool
                 || event.pointerType !== 'touch'
               ) {
                 return;
