@@ -1,3 +1,6 @@
+import {collectLegacyCadMigration} from '@/core/engineering-v3/legacyCadMigration';
+import {readGuidedSourceCadPreview} from '@/adapters/pdf-renderer/openSourceCadPreview';
+import {isDocumentMutationOwnerCurrent} from '@/core/session/mutationOwner';
 import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {PDFDocumentProxy,PDFPageProxy} from 'pdfjs-dist';
 import {
@@ -76,7 +79,7 @@ function profileSignature(p:RegionProfile):string{
   return JSON.stringify([p.purpose??null,p.view,p.representation,p.scale,p.source,p.drafting??null,p.strokeFocus??null,p.connectBranches??null,p.schematicDashedSignals??null,p.recognizeFittings??null,p.excludedRects??null,p.excludedMasks??null]);
 }
 
-export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,autoRun=false,reprocess=false,onLocateSourcePath,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;autoRun?:boolean;reprocess?:boolean;onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;onBack:()=>void}){
+export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,autoRun=false,reprocess=false,nativeEntry,cameraKey,onLocateSourcePath,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;autoRun?:boolean;reprocess?:boolean;nativeEntry?:SourceScenePreview;cameraKey?:object;onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;onBack:()=>void}){
   const docId=owner.session.documentKey??region.id,revision=owner.session.activeRevisionId??docId;
   const engData=useEngineeringData();
   const sourceRegions=useMemo(()=>engData.regions??[],[engData.regions]);
@@ -95,7 +98,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     setProfile(incomingProfile);
   }
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[selected,setSelected]=useState<string[]>([]),[readOcr,setReadOcr]=useState(false);
-  const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>('canvas');
+  const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>(nativeEntry?'native':'canvas');
   const [nativeRefresh,setNativeRefresh]=useState(0);
   const [extrusionOpen,setExtrusionOpen]=useState(false);
   const [chainTotal,setChainTotal]=useState(''),[slopeRatio,setSlopeRatio]=useState(''),[slopeDirection,setSlopeDirection]=useState<1|-1>(1),[slopeBasis,setSlopeBasis]=useState<'horizontal'|'centerline'>('horizontal');
@@ -107,6 +110,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const corrected=useOcrStore(s=>s.correctedResult);
   const autoTriggered=useRef(false);
   const [readingTable,setReadingTable]=useState(false);
+  const cadMigration=useRef<AbortController|null>(null);
   const tableJob=useRef<AbortController|null>(null);
   const updateSelection=useCallback((ids:readonly string[])=>setSelected(old=>old.length===ids.length&&old.every((id,i)=>id===ids[i])?old:[...ids]),[]);
   const model=useMemo(()=>session?editedModel(session.present):undefined,[session]);
@@ -119,7 +123,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     index.update(key,model);return index.summary();
   },[model,allRegions,key,docId,revision,projectTick]);
   const viewport=page.getViewport({scale:1});
-  useEffect(()=>()=>{job.current?.abort();tableJob.current?.abort();},[]);
+  useEffect(()=>()=>{job.current?.abort();tableJob.current?.abort();cadMigration.current?.abort();},[]);
   useEffect(()=>{
     let live=true;
     void loadProject(docId).then(project=>{
@@ -200,19 +204,32 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     setProfile(next.present.base.profile);
   }
   const projection=session?projectUnifiedCad(session.present):undefined;
-  const editBackend:CadEditBackend|undefined=session&&projection?{
-    edits:projection.edits,getEdits:()=>{const current=currentSession();return current?projectUnifiedCad(current.present).edits:[];},
+  const editBackend:CadEditBackend={
+    edits:projection?.edits??[],getEdits:()=>{const current=currentSession();return current?projectUnifiedCad(current.present).edits:[];},
     execute:(commands,intent)=>{const next=dispatchEngineering(ensureSession(),{type:'native-transaction',commands,intent});commitSession(next);},
-    step,canUndo:session.past.length>0,canRedo:session.future.length>0,
-    initialSelection:selected.map(id=>projection.bindings.has(id)?id:[...projection.bindings].find(([,ids])=>ids.includes(id))?.[0]??id),onSelection:updateSelection,
-  }:undefined;
-  function importLegacyCad(){
+    step,canUndo:!!session?.past.length,canRedo:!!session?.future.length,
+    initialSelection:selected.map(id=>projection?.bindings.has(id)?id:[...(projection?.bindings??[])].find(([,ids])=>ids.includes(id))?.[0]??id),onSelection:updateSelection,
+  };
+  async function importLegacyCad(){
+    cadMigration.current?.abort();
+    const ctl=new AbortController();
+    cadMigration.current=ctl;
     try{
-      const current=ensureSession(),existing=projectUnifiedCad(current.present).edits,byId=new Map(existing.map(e=>[e.pathId,e]));
-      const entries=editsForCadPreview(owner).filter(e=>e.pageNumber===region.pageNumber&&!byId.has(e.pathId));
-      if(entries.length)commitSession(dispatchEngineering(current,{type:'native-transaction',commands:entries.map(after=>({id:after.pathId,after}))}));
-      setNativeRefresh(v=>v+1);setTab('native');setNotice(entries.length+' existing CAD objects copied into the V3 project.');
-    }catch(e){setNotice(String(e));}
+      const source=nativeEntry??await readGuidedSourceCadPreview(page,owner,region.rect,reference,ctl.signal);
+      if(!source||ctl.signal.aborted||!isDocumentMutationOwnerCurrent(owner))return;
+      const existing=editBackend.getEdits();
+      const migrated=await collectLegacyCadMigration(source.scene,editsForCadPreview(owner),existing,ctl.signal);
+      if(ctl.signal.aborted||!isDocumentMutationOwnerCurrent(owner))return;
+      const latest=new Set(editBackend.getEdits().map(edit=>edit.pathId));
+      const entries=migrated.edits.filter(edit=>!latest.has(edit.pathId));
+      if(entries.length){
+        commitSession(dispatchEngineering(ensureSession(),{type:'native-transaction',commands:entries.map(after=>({id:after.pathId,after}))}));
+        setNativeRefresh(v=>v+1);
+      }
+      setTab('native');
+      setNotice(entries.length+' matching CAD edits copied into V3. Existing V3 edits kept.');
+    }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
+    finally{if(cadMigration.current===ctl)cadMigration.current=null;}
   }
   function importNativeRoutes(){
     try{
@@ -455,11 +472,11 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       {(profile.purpose==='unknown'||profile.purpose==='general-cad')&&<span>General CAD purpose retains source shapes without pipe reconstruction; select Piping or P&amp;ID / PEFS to reconstruct routes.</span>}
     </div>
     {notice&&<p role="status">{notice}</p>}
-    <div className="flex gap-1"><button className={btn} onClick={importLegacyCad}>Import existing CAD edits</button><button className={btn} onClick={()=>step('undo')}>Undo project edit</button><button className={btn} onClick={()=>step('redo')}>Redo project edit</button></div>
+    <div className="flex gap-1"><button className={btn} onClick={()=>void importLegacyCad()}>Import existing CAD edits</button><button className={btn} onClick={()=>step('undo')}>Undo project edit</button><button className={btn} onClick={()=>step('redo')}>Redo project edit</button></div>
     <div className="flex flex-wrap gap-1 items-center" role="group" aria-label="Canvas workspace tools">
-      {([['canvas','Engineering routes'],['native','Native CAD'],['mto','MTO'],['3d','3D']] as const).map(([t,label])=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>{if(t==='native')ensureSession();setTab(t);}}>{label}</button>)}
+      {([['canvas','Engineering routes'],['native','Native CAD'],['mto','MTO'],['3d','3D']] as const).map(([t,label])=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{label}</button>)}
     </div>
-    {tab==='native'&&editBackend&&<Suspense fallback={<p>Loading native CAD…</p>}><V3NativeCad key={nativeRefresh} page={page} owner={owner} region={region} reference={reference} backend={editBackend} onLocateSourcePath={onLocateSourcePath}/></Suspense>}
+    {tab==='native'&&editBackend&&<Suspense fallback={<p>Loading native CAD…</p>}><V3NativeCad key={nativeRefresh} page={page} owner={owner} region={region} reference={reference} backend={editBackend} nativeEntry={nativeEntry} cameraKey={cameraKey} onLocateSourcePath={onLocateSourcePath}/></Suspense>}
     {tab!=='native'&&!model&&<p>Reconstruct this region to display engineering routes, quantities and 3D.</p>}
     {model&&session&&tab!=='native'&&<>
       <div className="flex flex-wrap gap-1 items-center">

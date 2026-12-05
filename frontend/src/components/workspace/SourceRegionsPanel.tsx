@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
-import { portGuidedSourceCadPreview, readGuidedSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
+import { readGuidedSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import {
   duplicateSourceRegion, engineeringDataStale, removeRecognitionGroup, removeSourceRegion,
@@ -16,8 +16,12 @@ import {
   type SourceRegion, type SourceRegionRect,
 } from '@/core/engineering-workspace/sourceRegions';
 import { resolveRegionProfile, suggestRegionProfile, type RegionProfileSuggestion } from '@/core/engineering-v3/regionProfile';
+import { profileForRegion } from '@/core/engineering-v3/contracts';
 import { acquireRegion } from '@/core/engineering-v3/acquisition';
 import { dispatchRegionBatch } from '@/core/engineering-v3/regionDispatcher';
+import { createEditSession, dispatchEngineering } from '@/core/engineering-v3/editing';
+import { collectLegacyCadMigration } from '@/core/engineering-v3/legacyCadMigration';
+import { editsForCadPreview } from '@/core/cad-modeling/cadProjectEditsStore';
 import { extractSymbolTemplate } from '@/core/engineering-v3/symbolTemplates';
 import { engineeringSessions } from '@/core/engineering-v3/sharedProject';
 import { loadProject, persistProject, restoreSessions } from '@/core/engineering-v3/projectPersistence';
@@ -147,7 +151,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const [mtoRegion,setMtoRegion]=useState<SourceRegion>();
   const [ocrReview,setOcrReview]=useState<{region:SourceRegion;frame:Frame}>();
   const [batchReview,setBatchReview]=useState(false);
-  const [v3Region,setV3Region]=useState<{region:SourceRegion;frame:Frame;autoRun?:boolean;reprocess?:boolean;reprocessSeq?:number}>();
+  const [v3Region,setV3Region]=useState<{region:SourceRegion;frame:Frame;autoRun?:boolean;reprocess?:boolean;reprocessSeq?:number;nativeEntry?:SourceScenePreview;cameraKey?:object}>();
+  const nativeCamera=useRef<{key:string;value:object}|undefined>(undefined);
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const [suggestion, setSuggestion] = useState<RegionProfileSuggestion>();
@@ -515,10 +520,46 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         const reference=await PdfRendererAdapter.rasterizePageRegion(current.page,{
           scale:Math.min(1.5,2400/Math.max(current.width,current.height)),signal:ctl.signal,
         });
-        if(await portGuidedSourceCadPreview({...result,reference,layer,sourceRegion:region,fullPageReference:true},ctl.signal)) {
-          useCadModelingStore.getState().setVectorRoiStatus('CAD region loaded in Canvas. No annotations were added.');
-          onPorted();
+        if(!currentRevision())return;
+        const documentId=current.owner.session.documentKey??region.id;
+        const revision=current.owner.session.activeRevisionId??documentId;
+        const key=JSON.stringify([revision,region.id,region.rect]);
+        const sessions=engineeringSessions(documentId);
+        let maySeed=true;
+        let migrationNote='';
+        if(!sessions.has(key)&&typeof indexedDB!=='undefined'){
+          try{
+            const saved=await loadProject(documentId);
+            if(!currentRevision())return;
+            if(saved)restoreSessions(saved,sessions);
+          }catch{
+            if(!currentRevision())return;
+            maySeed=false;
+            migrationNote=' Local recovery could not be checked; existing CAD was not imported automatically.';
+          }
         }
+        if(maySeed&&!sessions.has(key)){
+          const resolved=resolveRegionProfile(region);
+          const source={input:{documentId,revision,region},paths:[],text:[],ocr:[],raster:[],notes:['Source not acquired']};
+          const engineeringProfile=resolved.engineeringProfile??{...profileForRegion(region),purpose:resolved.purpose};
+          const empty=createEditSession({acquired:source,profile:engineeringProfile,routes:[],remainingPathIds:[],notes:[]},undefined,{...resolved,engineeringProfile});
+          const legacy=editsForCadPreview(current.owner);
+          const migrated=legacy.length?await collectLegacyCadMigration(result.scene,legacy,[],ctl.signal):undefined;
+          if(!currentRevision())return;
+          if(migrated?.edits.length&&!sessions.has(key)){
+            const imported=dispatchEngineering(empty,{type:'native-transaction',commands:migrated.edits.map(after=>({id:after.pathId,after}))});
+            // Initial migration is part of the opened source state, not an edit
+            // to undo. A saved V3 session wins even when it has no CAD entities.
+            sessions.set(key,{...imported,past:[],future:[]});
+            migrationNote=` Restored ${migrated.edits.length} matching CAD edits into V3.`;
+          }
+        }
+        const saved=saveSourceRegion(current.owner,region);
+        setDraft(saved);
+        const cameraId=JSON.stringify([documentId,revision,saved.id,saved.rect,layer]);
+        if(nativeCamera.current?.key!==cameraId)nativeCamera.current={key:cameraId,value:{}};
+        setV3Region({region:saved,frame:current,cameraKey:nativeCamera.current.value,nativeEntry:{...result,reference,layer,sourceRegion:saved,fullPageReference:true}});
+        useCadModelingStore.getState().setVectorRoiStatus('CAD region loaded in Canvas V3. No annotations were added.'+migrationNote);
       } else setPreview({source:{...result,sourceRegion:region}, ...(action==='nts' ? {ntsRegion:region} : {})});
     } catch (reason) {
       if (!ctl.signal.aborted) setError(reason instanceof Error ? reason.message : 'CAD preview could not be prepared.');
@@ -536,7 +577,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     const region:SourceRegion={id:'v3-page-'+pageNumber,pageNumber,name:'Whole page '+pageNumber,rect,view:draft?.view??'unknown',scale:draft?.scale??'unknown',lines:draft?.lines??'unknown'};
     setV3Region({region,frame:current});
   }
-  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace key={JSON.stringify([current.owner.session.activeRevisionId,v3Region.region.id,v3Region.region.rect,v3Region.autoRun?'auto':'manual',v3Region.reprocessSeq??0])} document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={current.image} autoRun={v3Region.autoRun} reprocess={v3Region.reprocess} onLocateSourcePath={onLocateSourcePath} onBack={()=>setV3Region(undefined)}/></Suspense>;
+  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace key={JSON.stringify([current.owner.session.activeRevisionId,v3Region.region.id,v3Region.region.rect,v3Region.autoRun?'auto':'manual',v3Region.reprocessSeq??0])} document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={v3Region.nativeEntry?.reference??current.image} nativeEntry={v3Region.nativeEntry} cameraKey={v3Region.cameraKey} autoRun={v3Region.autoRun} reprocess={v3Region.reprocess} onLocateSourcePath={onLocateSourcePath} onBack={()=>setV3Region(undefined)}/></Suspense>;
   if (batchReview && pdf) {
     return <SourceRegionBatchReview pdf={pdf} regions={data.regions??[]} onBack={()=>setBatchReview(false)}/>;
   }

@@ -92,21 +92,20 @@ async function selectCadRegion(page:Page,port:ReturnType<Page['getByTestId']>){
 test('Port Region reports geometry outside the selection and adds no annotations', async ({ page }) => {
   const port = await open(page);
   await selectCadRegion(page,port);
-  await expect(page.getByTestId('source-cad-count')).toHaveText('Page 1 region: 1 source path');
+  const workspace=page.getByRole('region',{name:'Engineering V3 workspace'});
+  await expect(workspace.getByTestId('source-cad-count')).toHaveText('Page 1 region: 1 source path');
   await expect(page.getByTestId('source-cad-receipt')).toContainText('1 outside selection');
   await expect(port.getByTestId('vector-port-status')).toContainText('No annotations were added');
 });
 
-test('Back restores the source view and zoom after panning a ported region', async ({page})=>{
+test('Canvas V3 restores region display, zoom and pan across tools and Back', async ({page})=>{
   await page.setViewportSize({width:1440,height:1050});
   const port=await open(page);
   const pdfViewport=page.getByRole('region',{name:'PDF viewport'});
   const pdfScroll=await pdfViewport.evaluate(el=>[el.scrollLeft,el.scrollTop]);
   await selectCadRegion(page,port);
-  const preview=page.getByTestId('source-cad-preview'),canvas=preview.getByTestId('source-cad-canvas');
-  const nav=page.getByRole('navigation',{name:'Canvas navigation'});
-  const back=nav.getByRole('button',{name:'Back',exact:true});
-  await expect(back).toBeDisabled();
+  const workspace=page.getByRole('region',{name:'Engineering V3 workspace'});
+  const preview=workspace.getByTestId('source-cad-preview'),canvas=preview.getByTestId('source-cad-canvas');
   await preview.getByRole('button',{name:'Fit Page',exact:true}).click();
   await expect(preview.getByTestId('source-cad-count')).toHaveText('Page 1 region: 1 source path');
   await preview.getByRole('button',{name:'Fit Region',exact:true}).click();
@@ -119,37 +118,98 @@ test('Back restores the source view and zoom after panning a ported region', asy
   await zoom.selectOption('4');
   const viewport=preview.getByTestId('source-cad-viewport');
   const scroll=()=>viewport.evaluate(el=>[el.scrollLeft,el.scrollTop]);
-  const before=await scroll();
   await preview.getByRole('button',{name:'Pan',exact:true}).click();
-  const bounds=await canvas.boundingBox();
-  if(!bounds)throw new Error('CAD viewport unavailable');
-  const x=bounds.x+bounds.width*.6,y=bounds.y+bounds.height*.55;
-  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x-95,y,{steps:7});await page.mouse.up();
-  await expect.poll(async()=>(await scroll())[0]).toBeGreaterThan(before[0]);
+  await canvas.scrollIntoViewIfNeeded();
+  const anchor=await canvas.evaluate(el=>{
+    const rect=el.getBoundingClientRect();
+    const x=Math.min(innerWidth-25,rect.right-25,Math.max(130,rect.left+rect.width*.62));
+    const min=Math.max(0,rect.top),max=Math.min(innerHeight,rect.bottom);
+    for(let y=min+12;y<max-12;y+=16)if(document.elementFromPoint(x,y)===el)return{x,y};
+    throw new Error('No visible CAD pan target');
+  });
+  const origin=await scroll();
+  await page.mouse.move(anchor.x,anchor.y);await page.mouse.down();await page.mouse.move(anchor.x-95,anchor.y,{steps:7});await page.mouse.up();
+  await expect.poll(async()=>(await scroll())[0]).toBeGreaterThan(origin[0]);
   await expect(preview.getByTestId('source-cad-selected')).toHaveCount(0);
   await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
   const panned=await scroll();
 
-  await page.getByRole('button',{name:/Extrusion & Embedded 3D/}).click();
-  await expect(nav).toContainText('PDF › Canvas › Extrusion');
-  await back.click();
+  await workspace.getByRole('button',{name:'Engineering routes',exact:true}).click();
+  await expect(preview).toHaveCount(0);
+  await workspace.getByRole('button',{name:'Native CAD',exact:true}).click();
   await expect(preview.getByRole('button',{name:'Paths only',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(zoom).toHaveValue('4');
   await expect.poll(scroll).toEqual(panned);
-
-  // An unclassified crop doesn't own a scale basis. The calibrated-region
-  // flow is exercised separately in scaled-source-region.spec.ts.
   await expect(preview.getByRole('button',{name:'Scaled Plan',exact:true})).toHaveCount(0);
-  const reopenOrigin=await scroll();
 
-  await page.getByRole('button',{name:'Return to 2D',exact:true}).click();
+  await workspace.getByRole('button',{name:'Back to Source Regions',exact:true}).click();
+  await expect(workspace).toHaveCount(0);
   await expect.poll(()=>pdfViewport.evaluate(el=>[el.scrollLeft,el.scrollTop])).toEqual(pdfScroll);
-  const trigger=page.getByRole('button',{name:'3D Canvas',exact:true});
-  await expect(trigger).toBeFocused();
-  await trigger.click();
+  await page.getByRole('button',{name:'Port selection/region',exact:true}).click();
   await expect(preview.getByRole('button',{name:'Paths only',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(zoom).toHaveValue('4');
-  await expect.poll(scroll).toEqual(reopenOrigin);
+  await expect.poll(scroll).toEqual(panned);
+});
+
+test('matching legacy PDF CAD edits migrate and V3 changes survive normal Save Project',async({page,browser})=>{
+  const {readFile}=await import('node:fs/promises'),{default:JSZip}=await import('jszip');
+  let original:Buffer|undefined;
+  const port=await open(page,bytes=>{original=bytes;});
+  await port.getByTestId('port-page-vectors-btn').click();
+  const legacy=page.getByTestId('source-cad-preview');
+  await legacy.getByRole('button',{name:'Paths only'}).click();
+  const canvas=legacy.getByTestId('source-cad-canvas');
+  const dims=await canvas.evaluate(el=>({w:el.clientWidth,h:el.clientHeight}));
+  const scale=Math.min(dims.w/500,dims.h/400);
+  await canvas.click({position:{x:100*scale,y:100*scale}});
+  const selected=await legacy.getByTestId('source-cad-selected').textContent();
+  const pathId=selected!.replace('Selected: ','');
+  await legacy.getByRole('button',{name:'Hide path'}).click();
+  await expect(legacy.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+  await page.getByRole('button',{name:'Return to 2D'}).click();
+
+  await selectCadRegion(page,port);
+  const workspace=page.getByRole('region',{name:'Engineering V3 workspace'});
+  const preview=workspace.getByTestId('source-cad-preview');
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+  await expect(port.getByTestId('vector-port-status')).toContainText('Restored 1 matching CAD edits');
+  await expect(preview.getByRole('button',{name:'Undo preview edit'})).toHaveCount(0);
+  await preview.getByRole('button',{name:'Paths only'}).click();
+  await preview.getByRole('button',{name:'Edit paths'}).click();
+  await preview.getByLabel('Edited CAD paths').selectOption(pathId);
+  await preview.getByRole('button',{name:'Restore visibility',exact:true}).click();
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
+  await workspace.getByRole('button',{name:'Undo project edit',exact:true}).click();
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+  await workspace.getByRole('button',{name:'Redo project edit',exact:true}).click();
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
+  await workspace.getByRole('button',{name:'Back to Source Regions',exact:true}).click();
+  await page.getByRole('button',{name:'Port selection/region',exact:true}).click();
+  await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
+  await workspace.getByRole('button',{name:'Back to Source Regions',exact:true}).click();
+
+  await page.getByRole('button',{name:'Close Canvas & MTO',exact:true}).click();
+  await page.getByRole('tab',{name:'Write',exact:true}).click();
+  const [download]=await Promise.all([page.waitForEvent('download',d=>d.suggestedFilename().endsWith('.pdfhub.zip')),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
+  const archive=await readFile(await download.path()),zip=await JSZip.loadAsync(archive);
+  expect(Buffer.from(await zip.file('original.pdf')!.async('uint8array')).equals(original!)).toBe(true);
+  const fresh=await browser.newContext({viewport:page.viewportSize()??undefined});
+  try{
+    const restored=await fresh.newPage();await stubNativeFilePickers(restored);
+    await restored.goto(new URL('/Pdf-Hub/',page.url()).href);
+    await restored.getByRole('tab',{name:'Write',exact:true}).click();
+    await restored.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'cad-v3-region.pdfhub.zip',mimeType:'application/zip',buffer:archive});
+    await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
+    const inspector=restored.getByTestId('pdf-vector-port-panel');
+    if(!(await inspector.isVisible()))await restored.getByTitle('Takeoff',{exact:true}).click();
+    await inspector.getByRole('button',{name:'CAD Shapes',exact:true}).click();
+    const regions=await openPortRegion(restored,inspector);
+    await regions.getByRole('list',{name:'Saved source regions'}).getByRole('button',{name:'Page 1 selection',exact:true}).click();
+    await regions.getByRole('button',{name:'Port selection/region',exact:true}).click();
+    const reopened=restored.getByRole('region',{name:'Engineering V3 workspace'}).getByTestId('source-cad-preview');
+    await expect(reopened.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
+    await expect(reopened.getByTestId('source-cad-count')).toHaveText('Page 1 region: 1 source path');
+  }finally{await fresh.close();}
 });
 
 test('Escape cancels a pending whole-page plan-area capture without leaving Canvas', async ({page}) => {

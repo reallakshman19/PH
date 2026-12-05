@@ -149,7 +149,17 @@ export async function readEngineeringNativeCadPreview(
   reference:ImageData,signal:AbortSignal,entries?:readonly import('@/core/cad-geometry/cadProjectCodec').CadPathEdit[],
 ):Promise<SourceScenePreview|null>{
   const preview=await readGuidedSourceCadPreview(page,owner,region.rect,reference,signal);
-  if(!preview||signal.aborted||!isDocumentMutationOwnerCurrent(owner))return null;
+  if(!preview)return null;
+  return prepareEngineeringNativeCadPreview(preview,region,signal,entries);
+}
+
+/** Reuse a contained scene already read by Source Regions; verify V3 edits
+ * against its actual source before presenting the editable tools. */
+export async function prepareEngineeringNativeCadPreview(
+  preview:SourceScenePreview,region:import('@/core/engineering-workspace/sourceRegions').SourceRegion,
+  signal:AbortSignal,entries?:readonly import('@/core/cad-geometry/cadProjectCodec').CadPathEdit[],
+):Promise<SourceScenePreview|null>{
+  if(signal.aborted||!isDocumentMutationOwnerCurrent(preview.owner))return null;
   const editable=await withCadPathEdits({...preview,sourceRegion:region,fullPageReference:true,independentPage:true},false,entries);
-  return signal.aborted||!isDocumentMutationOwnerCurrent(owner)?null:editable;
+  return signal.aborted||!isDocumentMutationOwnerCurrent(preview.owner)?null:editable;
 }

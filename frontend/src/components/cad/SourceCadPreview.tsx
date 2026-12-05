@@ -59,9 +59,10 @@ const NO_PATHS: SourceScenePath[] = [];
 
 const NativeExtrusionPanel=lazy(()=>import('./NativeExtrusionPanel'));
 
-export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,editBackend}:{
+export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,editBackend,cameraKey}:{
   preview:SourceScenePreview;
   readOnly?:boolean;
+  cameraKey?:object;
   editBackend?:import('@/core/engineering-canvas/cadEditBackend').CadEditBackend;
   onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
 }) {
@@ -72,7 +73,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,edit
     if(sheet&&sheet.id===standalone?.id)useStandaloneCad.setState({sheet:{...sheet,grid,snap:grid&&snap}});
   }
   const gridStep=72/25.4*5;
-  const viewport=useSourceCadViewport(preview);
+  const viewport=useSourceCadViewport(preview,cameraKey);
   const {display,setDisplay,layer,setLayer,zoom,hand,setHand,bounds,offset,host,scale,visible,extent}=viewport;
   const editor=useCadPathEditor(preview,editBackend);
   const {selected,clearSelection}=editor;
