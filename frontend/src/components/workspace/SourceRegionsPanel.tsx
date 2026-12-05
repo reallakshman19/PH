@@ -194,7 +194,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const resolvedDraft = selected ? resolveRegionProfile(selected) : draft?.recognition ? resolveRegionProfile({ ...draft, rect: draft.rect ?? { x: 0, y: 0, width: 10, height: 10 } }) : undefined;
   const activePurpose: RegionPurpose = draft?.recognition?.purpose ?? resolvedDraft?.purpose ?? 'unknown';
   const ntsIssue = selected ? guidedNtsIssue(selected) : null;
-  const explicitConversion=portOptions?.mode==='pipe' || portOptions?.editableCanvasObjects===true;
+  const versionThreePipe=portOptions?.mode==='pipe'&&portOptions.pipeOutput!=='annotations';
+  const explicitConversion=portOptions?.mode==='pipe'?portOptions.pipeOutput==='annotations':portOptions?.editableCanvasObjects===true;
   const visibleMultiSelectedIds = multiSelectedIds.filter(id => allSavedRegions.some(r => r.id === id));
   const canRun=Boolean(selected) && !previewing && !drawing;
 
@@ -474,6 +475,19 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     stopDrawing();setPreviewing(true);setError('');setNotice('');
     try {
       const currentRevision=()=>!ctl.signal.aborted && isDocumentMutationOwnerCurrent(current.owner);
+      if(action==='port'&&versionThreePipe){
+        const previous=region.recognition;
+        const purpose=previous?.purpose==='mixed'||previous?.purpose==='schematic'||region.view==='schematic'?(previous?.purpose==='mixed'?'mixed':'schematic'):'piping';
+        const layers=portOptions?.selectedLayer?[portOptions.selectedLayer]:previous?.advanced?.layers;
+        const engineeringRegion:SourceRegion={...region,recognition:{...previous,purpose,
+          ...(layers?{advanced:{...previous?.advanced,layers}}:{})}};
+        if(!currentRevision())return;
+        const saved=saveSourceRegion(current.owner,engineeringRegion);
+        setDraft(saved);
+        setV3Region({region:saved,frame:current,autoRun:true});
+        useCadModelingStore.getState().setVectorRoiStatus('Opening Pipe Runs in Canvas V3. No annotations were added.');
+        return;
+      }
       if(action==='port' && portOptions && explicitConversion) {
         const [{portPdfPageVectorsToAnnotations},{commitVectorPort},{resolvePageDisplayCalibration}]=await Promise.all([
           import('@/adapters/pdf-renderer/pdfVectorToCanvasService'),
@@ -863,15 +877,17 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         hidden={mode!==id} className={mode===id?'mb-2 flex flex-wrap items-center gap-2 rounded border p-2 text-xs':''}>
         {mode===id && id==='canvas' && <>
           <label>Canvas output <select className={field} disabled={previewing}
-            value={portOptions?.mode==='pipe'?'pipe':portOptions?.editableCanvasObjects?'editable':'linked'}
+            value={portOptions?.mode==='pipe'?(versionThreePipe?'pipe':'pipeAnnotations'):portOptions?.editableCanvasObjects?'editable':'linked'}
             onChange={event=>{
               const output=event.target.value;
               onPortOptionsChange({includeTextLabels:false,attachBranchLabels:false,...portOptions,
-                mode:output==='pipe'?'pipe':'cad',editableCanvasObjects:output==='editable'});
+                mode:output==='pipe'||output==='pipeAnnotations'?'pipe':'cad',editableCanvasObjects:output==='editable',
+                pipeOutput:output==='pipeAnnotations'?'annotations':'engineering'});
             }}>
             <option value="linked">Source-linked CAD Shapes</option>
             <option value="editable">Editable CAD Shapes</option>
             <option value="pipe">Pipe Runs · Engineering V3</option>
+            <option value="pipeAnnotations">Place pipe runs as PDF annotations</option>
           </select></label>
           {portOptions?.selectedLayer && <button className={button} type="button" disabled={previewing}
             onClick={()=>onPortOptionsChange({...portOptions,selectedLayer:undefined})}>

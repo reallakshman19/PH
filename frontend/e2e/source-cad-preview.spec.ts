@@ -99,6 +99,25 @@ test('Port Region reports geometry outside the selection and adds no annotations
   await expect(port.getByTestId('vector-port-status')).toContainText('No annotations were added');
 });
 
+test('Pipe Runs ports to V3 by default; only explicit conversion places PDF annotations',async({page})=>{
+  const port=await open(page);
+  await port.getByRole('button',{name:'Pipe Runs',exact:true}).click();
+  const regions=await openPortRegion(page,port);
+  await drawSourceRectangle(page,regions,[20,70,270,135]);
+  await expect(regions.getByLabel('Canvas output')).toHaveValue('pipe');
+  await regions.getByRole('button',{name:'Port selection/region'}).click();
+  const workspace=page.getByRole('region',{name:'Engineering V3 workspace'});
+  await expect(workspace.getByLabel('Purpose',{exact:true})).toHaveValue('piping');
+  await expect(workspace.getByText(/1 routes ·/)).toBeVisible({timeout:15000});
+  await expect(port.getByTestId('vector-port-status')).toContainText('No annotations were added');
+  await expect(page.getByRole('region',{name:'Normal PDF'}).locator('[data-annotation-type]')).toHaveCount(0);
+
+  await workspace.getByRole('button',{name:'Back to Source Regions'}).click();
+  await regions.getByLabel('Canvas output').selectOption('pipeAnnotations');
+  await regions.getByRole('button',{name:'Port selection/region'}).click();
+  await expect(port.getByTestId('vector-port-status')).toContainText('Ported region:');
+  await expect(page.getByRole('button',{name:'Pipe Runs · Loaded Geometry'})).toBeVisible();
+});
 test('Canvas V3 restores region display, zoom and pan across tools and Back', async ({page})=>{
   await page.setViewportSize({width:1440,height:1050});
   const port=await open(page);
