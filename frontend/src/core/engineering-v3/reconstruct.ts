@@ -39,7 +39,7 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
   const rawFocused=selectPipeStrokeFamily(eligible,profile);
   const consolidated=consolidateFragmentedLines(eligible,profile);
   const focused=rawFocused
-    ?{thresholdPt:rawFocused.thresholdPt,pieces:consolidated.filter(p=>p.strokeWidth>=rawFocused.thresholdPt&&p.paint.includes('stroke')&&!p.closed&&!p.clipped&&!p.dashed)}
+    ?{thresholdPt:rawFocused.thresholdPt,basis:rawFocused.basis,pieces:consolidated.filter(p=>p.strokeWidth>=rawFocused.thresholdPt&&p.paint.includes('stroke')&&!p.closed&&!p.clipped&&!p.dashed)}
     :undefined;
   const effectiveProfile:RegionProfile=focused?{...profile,thickStrokePt:focused.thresholdPt}:profile;
   const pipePieces=focused?.pieces??(profile.representation==='thick-line'?consolidated.filter(p=>p.strokeWidth>=effectiveProfile.thickStrokePt):consolidated);
@@ -83,7 +83,7 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
   const representedPaths=new Set(rawPieces.map(p=>p.pathId));
   for(const path of acquired.paths)if(!representedPaths.has(path.id))remainingPathIds.push(path.id);
   const notes=[...acquired.notes];
-  if(focused)notes.push(`Mixed ISO: selected connected heavy-stroke pipe family (>= ${focused.thresholdPt.toFixed(2)} pt); thinner source paths remain available in Native CAD. Use all stroke families to reconstruct them.`);
+  if(focused)notes.push(`Mixed: selected ${focused.basis==='connected'?'connected heavy-stroke':'separated isometric-axis heavy-stroke'} family (>= ${focused.thresholdPt.toFixed(2)} pt); thinner source paths remain available in Native CAD. Use all stroke families to reconstruct them.`);
   if(pieces.some(p=>p.clipped))notes.push('Source-clipped paths retained in the source scene.');
   if(profile.representation==='pipe-od'&&raster.some(r=>r.sourceIds.some(id=>!used.has(id))))notes.push('Unpaired raster boundaries remain in the acquisition snapshot.');
   return {acquired,profile,routes,remainingPathIds,draftingPathIds:[...new Set(allPieces.filter(p=>drafting.has(p.id)).map(p=>p.pathId))],notes};

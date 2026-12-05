@@ -6,6 +6,8 @@ import {acquireRegion} from './acquisition';
 import {extractPieces,sourceClipMayAffectPath} from './geometry';
 import {profileForRegion,type AcquiredRegion} from './contracts';
 import {reconstructRegion} from './reconstruct';
+import {selectPipeStrokeFamily} from './network';
+import {buildRouteGraph} from './routeGraph';
 
 const p=(x:number,y:number):Point2D=>({x,y});
 function polygon(points:Point2D[],closed=true):CadPathSubpath{
@@ -21,6 +23,34 @@ const scene=(paths:CadHarvestedPath[]):AcquiredRegion=>({input:{documentId:'synt
 function line(id:string,a:Point2D,b:Point2D,width=2.159,clips:CadPathClip[]=[rect(0,0,300,300)]):CadHarvestedPath{
   return {id,paintingOp:'stroke',strokeWidth:width,strokeColor:'#000000',clips,subpaths:[polygon([a,b],false)]};
 }
+describe('dimension-driven ISO pen families with real drawing gaps',()=>{
+  const heavy=[
+    line('plot-A',p(35,68),p(95,68+60/Math.sqrt(3)),2.1),
+    line('plot-B',p(104,108),p(104,169),2.1),
+    line('plot-C',p(114,175),p(176,175-62/Math.sqrt(3)),2.1),
+    line('plot-D',p(184,135),p(220,135-36/Math.sqrt(3)),2.1),
+  ];
+  const thin=Array.from({length:38},(_,i)=>line('draft-'+i,p(15+i*6,221),p(20+i*6,231),.3));
+  const dimension=line('dimension-line',p(131,109),p(131,168),.3);
+  const input=scene([...heavy,...thin,dimension]);
+  const profile={...profileForRegion(input.input.region),scale:'dimension-driven' as const,representation:'mixed' as const};
+  it('recovers a separated stroke family without turning drafting lines or symbol gaps into pipes',()=>{
+    const result=reconstructRegion(input,profile);
+    expect(result.routes.map(r=>r.sourceIntervals?.[0]?.pathId).sort()).toEqual(['plot-A','plot-B','plot-C','plot-D']);
+    expect(result.remainingPathIds).toContain('dimension-line');
+    expect(result.notes).toContainEqual(expect.stringContaining('separated isometric-axis heavy-stroke'));
+    expect(buildRouteGraph(result.routes).nodes).toHaveLength(8);
+    expect(reconstructRegion(input,{...profile,strokeFocus:'all'}).routes.some(r=>r.sourceIntervals?.some(x=>x.pathId==='dimension-line'))).toBe(true);
+  });
+  it('does not select an unproven fragmented family from weight alone or in another view',()=>{
+    const noAxes=scene([...heavy.map((_,i)=>line('bold-'+i,p(35,52+i*26),p(100,52+i*26),2.1)),...thin,dimension]);
+    expect(selectPipeStrokeFamily(extractPieces(noAxes,profile),profile)).toBeUndefined();
+    const lower=scene([...heavy.map(path=>({...path,strokeWidth:.65})),...thin,dimension]);
+    expect(selectPipeStrokeFamily(extractPieces(lower,profile),profile)).toBeUndefined();
+    const plan={...profile,view:'plan' as const};
+    expect(selectPipeStrokeFamily(extractPieces(input,plan),plan)).toBeUndefined();
+  });
+});
 describe('ISO source clip proof and stroke extraction',()=>{
   it('admits broad nested nonzero rectangles without mutating original native clips or paint',()=>{
     const source=line('s',p(35,45),p(250,90),2.159,[rect(0,0,300,300),rect(5,7,295,290)]);
