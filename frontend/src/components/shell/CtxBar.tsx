@@ -1,3 +1,5 @@
+import { MatchPropertiesControls } from './MatchPropertiesControls';
+import { cancelMatchProperties } from '@/core/annotations/matchPropertiesController';
 import { beginOcrAreaSelection } from '@/core/ocr/ocrWorkspaceActions';
 import React from 'react';
 import { createPortal } from 'react-dom';
@@ -292,12 +294,14 @@ const AnnotateSection: React.FC = () => {
 
   const handleToolClick = (tool: ActiveTool) => {
     if (loadingOriginalAnnotations || isToolDisabled(tool)) return;
+    cancelMatchProperties();
     setCalloutActiveTool('select');
     setActiveTool(activeTool === tool ? 'select' : tool);
     setMoreOpen(false);
   };
 
   const handleOcrClick = () => {
+    cancelMatchProperties();
     if (calloutActiveTool === 'ocr-region') {
       setCalloutActiveTool('select');
     } else if (documentKey) {
@@ -526,6 +530,7 @@ const DrawSection: React.FC = () => {
 
   const handleToolClick = (tool: ActiveTool) => {
     if (isToolDisabled(tool)) return;
+    cancelMatchProperties();
     setCalloutActiveTool('select');
     setActiveTool(activeTool === tool ? 'select' : tool);
   };
@@ -638,8 +643,8 @@ export const CtxBar: React.FC = () => {
     >
       {activeMode === 'file' && <FileSection />}
       {activeMode === 'view' && <ViewSection />}
-      {activeMode === 'annotate' && <><KeepAnnotationTool /><AnnotateSection /></>}
-      {activeMode === 'draw' && <><KeepAnnotationTool /><DrawSection /></>}
+      {activeMode === 'annotate' && <><KeepAnnotationTool /><MatchPropertiesControls /><CtxSep /><AnnotateSection /></>}
+      {activeMode === 'draw' && <><KeepAnnotationTool /><MatchPropertiesControls /><CtxSep /><DrawSection /></>}
       {activeMode === 'write' && <WriteSection />}
       {activeMode === 'organize' && <OrganizeSection />}
       {activeMode === 'generate' && <GenerateSection />}

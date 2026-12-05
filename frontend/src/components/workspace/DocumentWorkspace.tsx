@@ -25,6 +25,7 @@ import {
   moveAnnotationVertex,
 } from '@/core/annotations/vertexEditing';
 import type { PdfAnnotation, Rect, AnnotationType, AnnotationData, Point2D, AnnotationNodeProps } from '@/core/annotations/types';
+import { handleMatchPropertiesPick, matchPropertiesActive, useMatchProperties } from '@/core/annotations/matchPropertiesController';
 import { normalizeCalloutTextRuns, type CalloutTextRun } from '@/core/annotations/calloutTextRuns';
 
 import { isAnnotationType } from '@/core/annotations/annotationTypes';
@@ -1936,6 +1937,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     calloutHasPendingOcr ||
     (activeMode !== 'write' && calloutActiveTool !== 'select');
   const annotationMode = activeMode === 'annotate' || activeMode === 'draw';
+  const matchingProperties = useMatchProperties((state) => state.phase !== 'idle');
   const isSelectTool = activeTool === 'select' || (!annotationMode && activeTool !== 'hand');
   const matrixTool = activeTool as ActiveTool;
   const isHand = activeTool === 'hand';
@@ -2328,6 +2330,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     annotation: PdfAnnotation,
     mode: 'move' | 'resize' | 'move-all',
   ) => {
+    if (matchPropertiesActive()) { event.preventDefault(); event.stopPropagation(); return; }
     if (pendingCalloutLeaders.current.has(annotation.id) || annotation.data.locked === true || (mode === 'resize' && annotation.data.nativeCalloutResizeReadOnly)) return;
     cancelGestureRef.current?.();
 
@@ -3891,7 +3894,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             );
           }
 
-          const selected = selectedAnnotationIds.includes(annotation.id);
+          const selected = !matchingProperties && selectedAnnotationIds.includes(annotation.id);
           const vertexDraft = draftVertices[annotation.id];
           const rawRect = vertexDraft?.rect ?? draftRects[annotation.id] ?? annotation.rect;
           const linePoints = draftLinePoints[annotation.id];
@@ -3961,7 +3964,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               rect={scaledRect}
               scale={scale}
               isSelected={selected}
-              isEditing={activeEdit?.id === annotation.id}
+              isEditing={!matchingProperties && activeEdit?.id === annotation.id}
               editingValue={activeEdit?.value ?? ''}
               pageRotation={rotation}
               nativeAppearanceUrl={sourceAppearance}
@@ -3971,6 +3974,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               onSelect={(event: React.PointerEvent<HTMLDivElement>) => {
                 event.stopPropagation();
                 clearTextSelectionDraft();
+                if (handleMatchPropertiesPick(annotation.id)) { event.preventDefault(); return; }
                 if (event.metaKey || event.ctrlKey) {
                   onToggleSelection(annotation.id);
                 } else {
@@ -3979,7 +3983,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               }}
               onTransformStart={(event: React.PointerEvent<HTMLDivElement>, mode: 'move' | 'resize' | 'move-all') => startTransform(event, annotation, mode)}
               onDoubleClick={() => {
-                if (!isCurrentPage() || annotation.data?.locked === true || pendingCalloutLeaders.current.has(annotation.id)) return;
+                if (matchPropertiesActive() || !isCurrentPage() || annotation.data?.locked === true || pendingCalloutLeaders.current.has(annotation.id)) return;
                 const edit = { identity: pageIdentity, id: annotation.id, value: readText(annotation) };
                 editingRef.current = edit;
                 setEditingState(edit);

@@ -1,4 +1,7 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
+import { captureAppearance } from '@/core/annotations/appearance';
+import { getEditableAppearanceFields, type AppearanceField } from '@/core/annotations/appearanceCapabilities';
+import { readAppearanceOpacity, readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotations/readers';
 import { useShallow } from 'zustand/react/shallow';
 import { getState as getRedactionState, subscribe as subscribeRedaction } from '@/core/redaction/store';
 import { useEditorStore } from '@/core/editor/store';
@@ -1041,8 +1044,16 @@ const StyleTab: React.FC<{
   const richTextReadOnly = isNativeRichTextReadOnly(annotation);
   const stampArtworkReadOnly = isImportedStampArtworkReadOnly(annotation);
   const boxArtworkReadOnly = isImportedBoxArtworkReadOnly(annotation);
-  const isTransparentBg = annotation.data.backgroundColor === 'transparent';
-  const currentOpacity = typeof annotation.data.opacity === 'number' ? annotation.data.opacity : 1;
+  const isTransparentBg = readFillColor(annotation) === 'transparent';
+  const currentOpacity = readAppearanceOpacity(annotation);
+  const allAnnotations = useAnnotationStore(s => s.annotations);
+  const selectedIds = useAnnotationStore(s => s.selectedAnnotationIds);
+  const selection = allAnnotations.filter(a => selectedIds.includes(a.id));
+  const mixed = (field: AppearanceField) => {
+    const values = selection.map(a => captureAppearance(a).properties[field]).filter(v => v !== undefined);
+    return values.length > 1 && values.some(v => !Object.is(v, values[0]));
+  };
+  const mixedFields = getEditableAppearanceFields(annotation.type).filter(mixed);
   const { updateStyleForSelection } = useAnnotationStore(useShallow((state) => ({
     updateStyleForSelection: state.updateStyleForSelection,
   })));
@@ -1052,8 +1063,8 @@ const StyleTab: React.FC<{
     pendingStyleEdit.current = updateStyleForSelection(dataPatch);
   };
 
-  const fields = getAnnotationDefaultFields(annotation.type);
-  const legacyStyle = !supportsAnnotationRepeat(annotation.type);
+  const fields = getEditableAppearanceFields(annotation.type);
+  const legacyStyle = false;
   const noteColor = annotation.type === 'comment' || annotation.type === 'sticky-note';
   const hasFill = legacyStyle || fields.includes('backgroundColor');
   const hasStroke = legacyStyle || fields.includes('borderColor');
@@ -1071,6 +1082,7 @@ const StyleTab: React.FC<{
     <div className="p-4 space-y-4">
       {canSaveDefaults && <AnnotationDefaultControls key={annotation.id} annotation={annotation} pendingStyleEdit={pendingStyleEdit} />}
       <Section title="Appearance">
+        {mixedFields.length > 0 && <p role="status" className="text-xs text-slate-500">Mixed properties: {mixedFields.join(', ')}. Changes apply to compatible selected objects.</p>}
         {stampArtworkReadOnly && <p className="text-xs text-amber-700 dark:text-amber-300">
           {annotation.data.nativeStampRotationReadOnly
             ? "This stamp's rotated artwork is preserved. Further rotation and copy are unavailable because its saved base appearance could not be verified."
@@ -1141,7 +1153,7 @@ const StyleTab: React.FC<{
             {hasFill && <div>
               <LabeledColorInput
                 label={noteColor ? 'Note Color' : annotation.type === 'highlight' ? 'Highlight Color' : 'Background'}
-                value={readColor(annotation.data.backgroundColor, noteColor ? '#fde047' : '#ffffff')}
+                value={readColor(readFillColor(annotation), noteColor ? '#fde047' : '#ffffff')}
                 disabled={allowsTransparentFill && isTransparentBg}
                 onChange={(value) => applyToSelection(noteColor ? { backgroundColor: value, borderColor: value } : { backgroundColor: value })}
               />
@@ -1162,7 +1174,7 @@ const StyleTab: React.FC<{
             {hasStroke && <div>
               <LabeledColorInput
                 label={hasFill ? 'Border' : 'Stroke Color'}
-                value={readColor(annotation.data.borderColor, '#60a5fa')}
+                value={readColor(readStrokeColor(annotation), '#60a5fa')}
                 onChange={(value) => applyToSelection({ borderColor: value })}
               />
             </div>}
@@ -1180,7 +1192,7 @@ const StyleTab: React.FC<{
 
         {hasBorderWidth && <LabeledNumberInput
           label="Border Width"
-          value={typeof annotation.data.borderWidth === 'number' ? annotation.data.borderWidth : 1}
+          value={readStrokeWidth(annotation)}
           onChange={(value) => {
             const next = Number(value);
             if (!Number.isNaN(next)) applyToSelection({ borderWidth: next });
@@ -1194,7 +1206,7 @@ const StyleTab: React.FC<{
               Opacity / Translucency
             </span>
             <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              {Math.round(currentOpacity * 100)}%
+              {mixed('opacity') ? 'Mixed' : `${Math.round(currentOpacity * 100)}%`}
             </span>
           </div>
           <input

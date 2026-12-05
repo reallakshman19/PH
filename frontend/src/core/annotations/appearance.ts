@@ -12,7 +12,7 @@ function same(a: unknown, b: unknown): boolean {
 
 const aliases = { fill: 'backgroundColor', stroke: 'borderColor', strokeWidth: 'borderWidth' } as const;
 const storedAliases = { backgroundColor: 'fillColor', borderColor: 'strokeColor', borderWidth: 'strokeWidth' } as const;
-const note = (a: PdfAnnotation) => a.type === 'comment' || a.type === 'sticky-note';
+const note = (a: Pick<PdfAnnotation, 'type'>) => a.type === 'comment' || a.type === 'sticky-note';
 
 // Keep style extraction limited to attributes that are actually representable.
 // Arbitrary original artwork and protected rich-text runs are not a uniform style.
@@ -53,8 +53,21 @@ export function resolveAppearance(annotation: PdfAnnotation): AnnotationData {
   return result;
 }
 
+export interface AppearanceSnapshot {
+  type: PdfAnnotation['type'];
+  properties: AnnotationData;
+}
+
+export function captureAppearance(source: PdfAnnotation): AppearanceSnapshot {
+  return { type: source.type, properties: resolveAppearance(source) };
+}
+
 export function buildAppearancePatch(source: PdfAnnotation, target: PdfAnnotation, fields?: readonly AppearanceField[]): AppearancePatch {
-  const appearance = resolveAppearance(source);
+  return buildSnapshotPatch(captureAppearance(source), target, fields);
+}
+
+export function buildSnapshotPatch(source: AppearanceSnapshot, target: PdfAnnotation, fields?: readonly AppearanceField[]): AppearancePatch {
+  const appearance = source.properties;
   const result: AppearancePatch = {};
   for (const field of getTransferableAppearanceFields(target.type)) {
     if (fields && !fields.includes(field)) continue;
