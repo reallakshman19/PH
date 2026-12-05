@@ -86,7 +86,7 @@ export function prepareAppearanceData(annotation: PdfAnnotation, requested: Appe
   // Explicit Match/Paste formatting of a native rich FreeText object uses
   // the destination's own XHTML, not source text or a flattened replacement.
   // Existing generic Inspector edit semantics remain unchanged.
-  const richTypography = !inspector && isNativeRichTextReadOnly(annotation)
+  const richTypography = !inspector && annotation.data.nativeInterop?.richText === true
     && (annotation.type === 'textbox' || annotation.type === 'callout')
     && Boolean(annotation.data.nativeSourceRef) && !annotation.data.nativeCopySource;
   const typography = ['fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'textColor', 'textAlign'];

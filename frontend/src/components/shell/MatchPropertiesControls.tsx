@@ -62,7 +62,7 @@ export function MatchPropertiesControls() {
   };
   return <div className="flex items-center gap-1 shrink-0">
     <button type="button" className={buttonClass} disabled={!documentKey || (phase === 'idle' && !chosen.length)} aria-pressed={phase !== 'idle'}
-      title="Match Properties" onClick={() => phase === 'idle' ? start() : cancelMatchProperties()}>
+      title="Match annotation appearance" onClick={() => phase === 'idle' ? start() : cancelMatchProperties()}>
       <Paintbrush className="w-4 h-4" />{phase === 'idle' ? 'Match Properties' : 'Done'}
     </button>
     <button type="button" className={buttonClass} disabled={!documentKey} title="Property tools and settings"

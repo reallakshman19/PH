@@ -2030,7 +2030,7 @@ function attachCreatedLineAppearance(doc: PDFDocument, dict: PDFDict, annotation
   const style = annotation.data.borderStyle ?? 'solid'; const width = annotation.data.borderWidth ?? 2;
   const opacity = annotation.data.opacity ?? 1; const color = annotation.data.borderColor;
   const validCap = (cap: unknown) => cap === undefined || ['none', 'arrow', 'circle', 'square'].includes(String(cap));
-  if (!['solid', 'dashed', 'dotted'].includes(style) || !Number.isFinite(width) || width <= 0
+  if (!['solid', 'dashed', 'dotted'].includes(style) || !Number.isFinite(width) || width < 0
     || !Number.isFinite(opacity) || opacity < 0 || opacity > 1 || !validCap(annotation.data.lineStartCap) || !validCap(annotation.data.lineEndCap)
     || (color !== undefined && !/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color))) {
     throw new Error('Cannot safely render this line: unsupported color, border, opacity or ending.');
@@ -2051,8 +2051,8 @@ function attachCreatedLineAppearance(doc: PDFDocument, dict: PDFDict, annotation
   const commands = ['q', '/GS0 gs', `${rgb} RG`, `${rgb} rg`, `${f(width)} w`, '1 J', '1 j'];
   if (style === 'dashed') commands.push('[3 2] 0 d');
   if (style === 'dotted') commands.push('[1 1] 0 d');
-  commands.push(`${local(line[0], line[1])} m`, `${local(line[2], line[3])} l`, 'S', '[] 0 d');
-  for (let i = 0; i < 2; i += 1) {
+  commands.push(`${local(line[0], line[1])} m`, `${local(line[2], line[3])} l`, width > 0 ? 'S' : 'n', '[] 0 d');
+  for (let i = 0; width > 0 && i < 2; i += 1) {
     const ending = endings[i]; if (ending === 'None') continue;
     const x = line[i * 2]; const y = line[i * 2 + 1]; const sign = i === 0 ? 1 : -1;
     if (ending === 'ClosedArrow') {
@@ -2702,7 +2702,8 @@ async function registerNativeAnnotation(
   }
   const geometry = toPdfGeometry(annotation, page);
   const stroke = readColor(readStrokeColor(annotation), DEFAULT_STROKE);
-  const effectiveFill = readFillColor(annotation, 'transparent');
+  const effectiveFill = sourceDict && annotation.data.backgroundColor === undefined && !sourceDict.get(lib.PDFName.of('IC'))
+    ? 'transparent' : readFillColor(annotation, 'transparent');
   const fill = effectiveFill === 'transparent' ? undefined : readColor(effectiveFill, DEFAULT_FILL);
   const opacity = annotation.type === 'redaction' ? 1 : clamp(readAppearanceOpacity(annotation), 0, 1);
   const borderWidth = Math.max(0, readStrokeWidth(annotation));
@@ -3038,7 +3039,7 @@ async function registerNativeAnnotation(
       .every(field => drawingStyleFields.includes(field) || sameModel(field))
     && !['RD', 'BE', 'Measure', 'CO', 'LL', 'LLE', 'LLO', 'Cap', 'CP', 'Rotate', 'MK', 'AS', 'OC']
       .some(key => sourceDict.get(lib.PDFName.of(key)))
-    && !(sourceDict.lookupMaybe(lib.PDFName.of('F'), lib.PDFNumber)?.asNumber()! & 16)
+    && !((sourceDict.lookupMaybe(lib.PDFName.of('F'), lib.PDFNumber)?.asNumber() ?? 0) & 16)
     && (!sourceDict.get(lib.PDFName.of('IT')) || sourceDict.lookupMaybe(lib.PDFName.of('IT'), lib.PDFName)?.decodeText() === 'LineArrow'));
   if (drawingStyleOnly && sourceDict && sourceModel && drawingGenerator) {
     const originalAP = sourceDict.get(lib.PDFName.of('AP'));
