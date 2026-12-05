@@ -181,10 +181,10 @@ function supportsMarkupAppearanceQuads(values: number[]): boolean {
 }
 
 /**
- * Writes PDF Hub annotations as native PDF /Annot dictionaries.
+ * Writes Doc hub annotations as native PDF /Annot dictionaries.
  *
  * The writer never draws annotation appearance into the page content stream.
- * Existing non-PDF-Hub annotations are preserved. PDF Hub annotations are
+ * Existing non-PDF-Hub annotations are preserved. Doc hub annotations are
  * upserted by /NM so repeated saves do not duplicate them.
  */
 export async function writeNativePdfAnnotations(
@@ -918,7 +918,7 @@ function nativeRichTextMutationError(
 ): Error {
   return new Error(
     `NATIVE_RICH_TEXT_EDIT_UNSUPPORTED: ${annotationId}: ${field}. `
-    + 'This annotation contains native /RC rich text that PDF Hub preserves read-only.',
+    + 'This annotation contains native /RC rich text that Doc hub preserves read-only.',
   );
 }
 
@@ -2717,7 +2717,7 @@ async function registerNativeAnnotation(
   const contents = annotationText(annotation);
   const author =
     annotation.data.review?.author
-    ?? (typeof annotation.data.author === 'string' ? annotation.data.author : 'PDF Hub');
+    ?? (typeof annotation.data.author === 'string' ? annotation.data.author : 'Doc hub');
   const modifiedAt = annotation.data.review?.updatedAt ?? annotation.updatedAt;
   const createdAt = annotation.data.review?.createdAt ?? annotation.createdAt;
 

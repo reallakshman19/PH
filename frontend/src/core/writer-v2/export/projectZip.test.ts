@@ -1,3 +1,6 @@
+import {makeArchive,regionStorageKey} from '@/core/engineering-v3/projectArchive';
+import {createEditSession} from '@/core/engineering-v3/editing';
+import {profileForRegion,type AcquiredRegion,type RegionResult} from '@/core/engineering-v3/contracts';
 import { describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import JSZip from 'jszip';
@@ -64,6 +67,18 @@ function asset(id: string): WriterAssetRecordV2 {
 }
 
 describe('PDF Hub writer project ZIP', () => {
+  it('roundtrips optional V3 geometry using the existing engineering member catalog',async()=>{
+    const acquired:AcquiredRegion={input:{documentId:'doc-1',revision:'doc-1',region:{id:'r',name:'R',pageNumber:1,view:'plan',scale:'nts',lines:'centerline',rect:{x:0,y:0,width:100,height:100}}},paths:[],text:[],ocr:[],raster:[],notes:[]};
+    const base:RegionResult={acquired,profile:profileForRegion(acquired.input.region),routes:[{id:'p',kind:'centerline',sourceIds:[],curve:{kind:'line',line:{a:{x:0,y:0},b:{x:10,y:0}}}}],remainingPathIds:[],notes:[]};
+    const session=createEditSession(base,{spatial:{routeLengthsMm:{p:1000}}});
+    const engineeringV3=makeArchive('doc-1',new Map([[regionStorageKey(base),session]]));
+    const exported=await exportPdfHubWriterProject({originalPdfBytes:await blankPdfBytes(),documentFingerprint:'doc-1',elements:[],engineeringV3});
+    const zip=await JSZip.loadAsync(exported.bytes);
+    expect(zip.file('engineering.json')).not.toBeNull();expect(zip.file('engineering-v3.json')).toBeNull();
+    const imported=await importPdfHubWriterProject(exported.bytes);
+    expect(imported.engineeringV3?.regions[0].document.base.routes).toEqual(base.routes);
+    expect(imported.engineeringV3?.regions[0].document.options.spatial?.routeLengthsMm?.p).toBe(1000);
+  });
   it('exports manifest with both source metadata and files map', async () => {
     const exported = await exportPdfHubWriterProject({
       originalPdfBytes: await blankPdfBytes(),

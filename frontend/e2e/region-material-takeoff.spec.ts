@@ -34,6 +34,7 @@ test('MTO reads the source table and Canvas receives the single checked row',asy
   await port.getByRole('button',{name:'Pipe Runs',exact:true}).click();
   await port.getByRole('checkbox',{name:'Auto Branch Tags'}).check();
   const regions=await openPortRegion(page,port);
+  await regions.getByLabel('Canvas output').selectOption('pipeAnnotations');
   await regions.getByRole('button',{name:'Next source page'}).click();
   await expect(regions.getByLabel('Read-only PDF source page 2')).toBeVisible();
   await drawSourceRectangle(page,regions,[50,368,496,446],[600,520]);
