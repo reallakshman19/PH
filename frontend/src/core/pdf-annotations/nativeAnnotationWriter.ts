@@ -16,6 +16,7 @@ import {
   attachNativeMarkupAppearance,
   attachNativeStampAppearance,
 } from './nativeMarkupAppearance';
+import { nativeHexColor, transformNativeAppearance, type NativePaintChanges } from './nativeAppearanceTransform';
 import { editNativeRichText, formatNativeRichText, UnsupportedNativeRichTextEdit } from './nativeRichTextEdit';
 import { attachNativeFreeTextAppearance } from './nativeFreeTextAppearance';
 import { rewriteNativeCalloutLeader } from './nativeCalloutLeaderAppearance';
@@ -2997,6 +2998,38 @@ async function registerNativeAnnotation(
   if (sourceDict && !dict.get(lib.PDFName.of('AP')) && isPureAppearanceRectTransform(sourceDict, dict, lib)) {
     const originalAppearance = sourceDict.get(lib.PDFName.of('AP'));
     if (originalAppearance) dict.set(lib.PDFName.of('AP'), originalAppearance);
+  }
+  // Source-value-matched direct paint editing for imported drawings. The
+  // original Form graph remains untouched; only the target's /AP is replaced.
+  if (sourceDict && sourceModel && sourceDict.get(lib.PDFName.of('AP'))
+    && !dict.get(lib.PDFName.of('AP')) && !regenerateBox
+    && ['shape-rect','shape-ellipse','shape-polygon','shape-cloud','line','arrow','ink','highlight','underline','strikeout','squiggly'].includes(annotation.type)
+    && annotation.type===sourceModel.type && sameModel('rect')
+    && !annotation.data.nativeCopySource
+    && ['backgroundColor','borderColor','borderWidth','borderStyle','opacity'].some(field=>!sameModel(field))
+    && [...nativeEditableFields,'points','paths','rotation','content','textMarkupQuads'].every(field=>
+      ['backgroundColor','borderColor','borderWidth','borderStyle','opacity'].includes(field)||sameModel(field))
+    && appearanceFieldsEquivalent(sourceDict,dict,ROOT_APPEARANCE_KEYS.filter(k=>!['C','IC','CA','BS','Border'].includes(k)),lib)) {
+    try {
+      const changes:NativePaintChanges={};
+      for(const [field,role] of [['borderColor','stroke'],['backgroundColor','fill']] as const){
+        if(sameModel(field))continue;
+        const before=nativeHexColor(sourceModel.data[field]),after=nativeHexColor(annotation.data[field]);
+        if(!before||!after)throw Error('Non-solid colour cannot be transformed');
+        changes[role]={before,after};
+      }
+      if(!sameModel('borderWidth'))changes.width={before:readStrokeWidth(sourceModel),after:borderWidth};
+      if(!sameModel('opacity'))changes.opacity={before:readAppearanceOpacity(sourceModel),after:opacity};
+      if(!sameModel('borderStyle')){
+        const dash=(style:unknown)=>style==='solid'?[]:style==='dashed'?[3,2]:style==='dotted'?[1,1]:undefined;
+        const before=dash(sourceModel.data.borderStyle??'solid'),after=dash(annotation.data.borderStyle??'solid');
+        if(!before||!after)throw Error('Unsupported native dash mapping');
+        changes.dash={before,after};
+      }
+      if(Object.keys(changes).length)dict.set(lib.PDFName.of('AP'),transformNativeAppearance(doc,sourceDict,changes,lib).appearance);
+    } catch {
+      // Existing generated-appearance and deferred-edit paths remain available.
+    }
   }
   if (markupOrMask(annotation.type) && sourceDict?.get(lib.PDFName.of('AP')) && !dict.get(lib.PDFName.of('AP'))) {
     // Contents is comment metadata for text markups and visual masks. Its

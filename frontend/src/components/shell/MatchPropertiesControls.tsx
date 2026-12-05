@@ -21,6 +21,11 @@ const fields = Object.keys(labels) as AppearanceField[];
 const buttonClass = 'inline-flex items-center gap-1 rounded px-2 py-1 text-xs whitespace-nowrap hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40';
 
 export function MatchPropertiesControls() {
+  const documentKey = useSessionStore(s => s.documentKey);
+  return <MatchPropertiesPanel key={documentKey ?? 'no-document'}/>;
+}
+
+function MatchPropertiesPanel() {
   const phase = useMatchProperties(s => s.phase);
   const message = useMatchProperties(s => s.message);
   const clipboard = useMatchProperties(s => s.clipboard);
@@ -53,14 +58,13 @@ export function MatchPropertiesControls() {
   const source = annotations.find(a => a.id === (selected.length === 1 ? selected[0] : activeId) && selected.includes(a.id));
   const snapshot = source ? captureAppearance(source) : null;
   const available = snapshot ? fields.filter(f => snapshot.properties[f] !== undefined) : [];
-  const resolvedScope: AppearanceScope = scope === 'page' ? { kind: 'page', page } : scope === 'range'
+  const resolvedScope: AppearanceScope = React.useMemo(() => scope === 'page' ? { kind: 'page', page } : scope === 'range'
     ? { kind: 'range', from: Math.max(1, Math.min(pageCount || 1, from)), to: Math.max(1, Math.min(pageCount || 1, to)) }
-    : scope === 'selection' ? { kind: 'selection', ids: selected } : { kind: 'document' };
+    : scope === 'selection' ? { kind: 'selection', ids: selected } : { kind: 'document' }, [scope, page, pageCount, from, to, selected]);
   const effectiveCriteria = criteria.filter(f => available.includes(f));
   const similar = open && snapshot ? findSimilar(annotations, resolvedScope, snapshot, { fields: effectiveCriteria, sameType }) : [];
   const replacements = open && snapshot ? planPropertyReplacement(annotations, resolvedScope, snapshot, field, replacement, sameType) : [];
-  const ruleUpdates = React.useMemo(() => open ? planPropertyReplacements(annotations, resolvedScope, rules) : [], [open, annotations, scope, page, from, to, selected, rules]);
-  React.useEffect(() => { setOpen(false); setNotice(''); setRules([]); setFindValue(''); }, [documentKey]);
+  const ruleUpdates = React.useMemo(() => open ? planPropertyReplacements(annotations, resolvedScope, rules) : [], [open, annotations, resolvedScope, rules]);
   React.useEffect(() => {
     if (!open) return;
     const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
