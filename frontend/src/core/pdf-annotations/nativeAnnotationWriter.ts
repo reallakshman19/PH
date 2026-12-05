@@ -2751,6 +2751,13 @@ async function registerNativeAnnotation(
     && !sourceModel.data.nativeAppearanceImported && !sourceModel.data.nativeInterop?.richText
     && ['calloutTextRuns', 'arrowHead', 'leaders'].some(field => !sameModel(field));
   const leaderGeometryFields = ['rect', 'anchor', 'knee', 'leaderStyle'];
+  const calloutTextFields = ['text','fontSize','fontFamily','fontWeight','fontStyle','textColor','textAlign'];
+  const changedCalloutTextFields = calloutTextFields.filter(field => !sameModel(field));
+  const combinedCalloutText = Boolean(verifiedSourceEdit?.geometry && sourceDict && sourceModel
+    && annotation.type === 'callout' && sourceModel.type === 'callout'
+    && annotation.data.nativeInterop?.fidelityClass === 'MUTATED_USER_EDIT'
+    && hasNativeRichText(sourceDict, lib) && changedCalloutTextFields.length
+    && (annotation.data.leaders?.length ?? 1) <= 1);
   const bodyScale = sourceBody && {
     x: (geometry.rect[2] - geometry.rect[0]) / (sourceBody[2] - sourceBody[0]),
     y: (geometry.rect[3] - geometry.rect[1]) / (sourceBody[3] - sourceBody[1]),
@@ -2763,7 +2770,7 @@ async function registerNativeAnnotation(
     && (rectMatchesSource || (annotation.data.leaders?.length ?? 1) <= 1)
     && leaderGeometryFields.some((field) => !sameModel(field))
     && [...nativeEditableFields, 'locked', 'content', 'nativeOrientationAdjustment', 'shelfStyle', 'shelfLength', 'leaders']
-      .every((field) => leaderGeometryFields.includes(field) || sameModel(field));
+      .every((field) => leaderGeometryFields.includes(field) || (combinedCalloutText && calloutTextFields.includes(field)) || sameModel(field));
   const editedLeader = canEditCalloutGeometry && bodyScale && sourceBody && sourceLeader
     ? calloutCoordinates(annotation, geometry, {
         x: geometry.rect[0] + (sourceLeader[sourceLeader.length - 2] - sourceBody[0]) * bodyScale.x,
@@ -2904,7 +2911,8 @@ async function registerNativeAnnotation(
   );
   if ((unchangedRichText || textOnlyFromSource || editedLeader) && sourceDict) {
     for (const key of [...ROOT_APPEARANCE_KEYS, ...FREE_TEXT_LEADER_KEYS]) {
-      if (key === 'Contents' && textOnlyFromSource) continue;
+      if ((key === 'Contents' && (textOnlyFromSource || (editedLeader && combinedCalloutText)))
+        || (editedLeader && combinedCalloutText && ['DA','Q'].includes(key))) continue;
       const original = sourceDict.get(lib.PDFName.of(key));
       if (original) base[key] = original;
       else delete base[key];
@@ -2928,10 +2936,24 @@ async function registerNativeAnnotation(
     lib,
   );
   if (editedLeader && sourceDict?.get(lib.PDFName.of('AP')) && sourceBody) {
-    const repaint = bodyResized ? async (appearance: PDFRef, oldBounds: PdfRect, bounds: PdfRect) => {
+    if (combinedCalloutText) {
+      const originalRich = readTextObject(sourceDict, 'RC', lib);
+      const originalText = readTextObject(sourceDict, 'Contents', lib);
+      if (originalRich === null || originalText === null) throw new UnsupportedNativeAppearanceEdit(annotation, 'Native callout text is unavailable.');
+      try {
+        const edited = originalText === contents ? originalRich : editNativeRichText(originalRich, originalText, contents);
+        const typography = changedCalloutTextFields.filter(field => field !== 'text');
+        dict.set(lib.PDFName.of('RC'), pdfText(lib, typography.length
+          ? formatNativeRichText(edited, contents, Object.fromEntries(typography.map(field => [field, annotation.data[field]])))
+          : edited));
+      } catch (error) {
+        throw new UnsupportedNativeAppearanceEdit(annotation, error instanceof Error ? error.message : String(error));
+      }
+    }
+    const repaint = (bodyResized || combinedCalloutText) ? async (appearance: PDFRef, oldBounds: PdfRect, bounds: PdfRect) => {
       const body = geometry.rect;
       const sourceOpacity = sourceDict.get(lib.PDFName.of('CA'));
-      const richText = sourceDict.get(lib.PDFName.of('RC'));
+      const richText = (combinedCalloutText ? dict : sourceDict).get(lib.PDFName.of('RC'));
       const artwork = doc.context.obj({
         Rect: [0, 0, oldBounds[2] - oldBounds[0], oldBounds[3] - oldBounds[1]],
         AP: { N: appearance }, ...(sourceOpacity && { CA: sourceOpacity }),
@@ -2948,8 +2970,12 @@ async function registerNativeAnnotation(
       if (!(normal instanceof lib.PDFRef)) throw new Error('Cannot render native callout: missing resized body appearance.');
       return normal;
     } : undefined;
-    if (!await rewriteNativeCalloutLeader(doc, sourceDict, dict, editedLeader, sourceBody as PdfRect, geometry.rect, lib, repaint)) {
-      throw new UnsupportedNativeAppearanceEdit(annotation, `Cannot safely edit native callout on page ${annotation.pageNumber} (${annotation.id}): the original leader could not be isolated.`);
+    try {
+      if (!await rewriteNativeCalloutLeader(doc, sourceDict, dict, editedLeader, sourceBody as PdfRect, geometry.rect, lib, repaint)) {
+        throw Error('The original leader could not be isolated.');
+      }
+    } catch (error) {
+      throw new UnsupportedNativeAppearanceEdit(annotation, `Cannot safely edit native callout on page ${annotation.pageNumber} (${annotation.id}): ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   const boxType = annotation.type === 'shape-rect' || annotation.type === 'shape-ellipse';
@@ -3003,6 +3029,7 @@ async function registerNativeAnnotation(
   // original Form graph remains untouched; only the target's /AP is replaced.
   if (sourceDict && sourceModel && sourceDict.get(lib.PDFName.of('AP'))
     && !dict.get(lib.PDFName.of('AP')) && !regenerateBox && !trustedGeneratedMarkup
+    && !sourceDict.get(lib.PDFName.of(MARKUP_GENERATED_AP_KEY))
     && (['shape-rect','shape-ellipse','shape-polygon','shape-cloud','line','arrow','ink','highlight','underline','strikeout','squiggly'].includes(annotation.type)
       || (annotation.type==='stamp' && !sourceDict.get(lib.PDFName.of('PDFHubBaseAP')) && !sameModel('opacity')
         && ['backgroundColor','borderColor','borderWidth','borderStyle','textColor','fontSize'].every(sameModel)))

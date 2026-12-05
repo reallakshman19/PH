@@ -43,6 +43,19 @@ async function nativeFixture() {
 }
 
 describe('native /AP vector flattened export', () => {
+  it('reconstructs missing plain FreeText and directional text markup with existing renderers', async () => {
+    const doc=await PDFDocument.create(),page=doc.addPage([300,400]);
+    const entries=[
+      {Type:'Annot',Subtype:'FreeText',Rect:[20,20,180,65],Contents:PDFString.of('Native note'),DA:PDFString.of('/Helv 10 Tf 0 g')},
+      {Type:'Annot',Subtype:'Underline',Rect:[20,80,180,100],QuadPoints:[20,100,180,100,20,80,180,80],C:[1,0,0]},
+      {Type:'Annot',Subtype:'StrikeOut',Rect:[20,110,180,130],QuadPoints:[20,130,180,130,20,110,180,110],C:[0,0,1]},
+      {Type:'Annot',Subtype:'Squiggly',Rect:[20,140,180,160],QuadPoints:[20,160,180,160,20,140,180,140],C:[0,1,0]},
+    ].map(item=>doc.context.register(doc.context.obj(item)));
+    page.node.set(PDFName.of('Annots'),doc.context.obj(entries));
+    const flat=await PDFDocument.load(await flattenNativePdfAnnotations(await doc.save()));
+    expect(flat.getPage(0).node.Annots()).toBeUndefined();
+    expect(flat.getPage(0).node.Resources()!.lookup(PDFName.of('XObject'),PDFDict).keys()).toHaveLength(4);
+  });
   it('reconstructs native Line, Circle and Highlight with absent appearance streams', async () => {
     const doc=await PDFDocument.create(),page=doc.addPage([300,400]);
     const refs=[

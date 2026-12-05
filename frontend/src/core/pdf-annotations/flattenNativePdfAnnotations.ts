@@ -1,3 +1,7 @@
+import { parseRootAnnotation } from './nativeAnnotationReader';
+import { attachNativeFreeTextAppearance } from './nativeFreeTextAppearance';
+import { attachNativeMarkupAppearance } from './nativeMarkupAppearance';
+import { readAppearanceOpacity, readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotations/readers';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { buildNativePolylineAppearance } from './nativePolylineAppearance';
 import { buildNativePathFallbackAppearance } from './nativePathFallbackAppearance';
@@ -196,6 +200,39 @@ export async function flattenNativePdfAnnotationsWithPageCount(
         throw new Error('Cannot safely flatten a native /Redact annotation: secure content removal is required.');
       }
       if (!isVisible(annotation, lib) || subtype === 'Popup') continue;
+      // Viewer-rendered native text and directional markup may legitimately
+      // lack /AP. Reuse the existing reader and appearance generators.
+      const existingNormal = annotation.lookupMaybe(lib.PDFName.of('AP'),lib.PDFDict)?.get(lib.PDFName.of('N'));
+      if (!existingNormal && !annotation.get(lib.PDFName.of('IRT')) && ['FreeText','Underline','StrikeOut','Squiggly'].includes(subtype ?? '')) {
+        const model = parseRootAnnotation(annotation,page,index+1,i,lib);
+        const rect = numbers(annotation,'Rect',lib,4) as [number,number,number,number] | null;
+        if (!model || !rect) throw Error(`Cannot flatten native ${subtype} annotation on page ${index+1}: invalid geometry`);
+        const color = (value:string) => /^#[0-9a-f]{6}$/i.test(value)
+          ? {r:parseInt(value.slice(1,3),16)/255,g:parseInt(value.slice(3,5),16)/255,b:parseInt(value.slice(5,7),16)/255}
+          : {r:0,g:0,b:0};
+        const fill = readFillColor(model);
+        // The existing flatten placement applies the root /CA. Generate the
+        // missing form at full alpha so opacity is not multiplied twice.
+        const alpha = readAppearanceOpacity(model);
+        if (alpha === 0) continue;
+        if (!annotation.has(lib.PDFName.of('CA'))) annotation.set(lib.PDFName.of('CA'),lib.PDFNumber.of(alpha));
+        if (subtype === 'FreeText') {
+          const orientation=annotation.lookupMaybe(lib.PDFName.of('Rotate'),lib.PDFNumber)?.asNumber()??0;
+          if (orientation%360 || annotation.has(lib.PDFName.of('OC'))) throw Error('Unsupported native FreeText rotation or optional content');
+          await attachNativeFreeTextAppearance(pdf,annotation,model,rect,color(readStrokeColor(model)),
+            fill==='transparent'?undefined:color(fill),1,readStrokeWidth(model),lib);
+        } else {
+          const quads=annotation.lookupMaybe(lib.PDFName.of('QuadPoints'),lib.PDFArray);
+          if (!quads || quads.size()%8 || !quads.size()) throw Error('Invalid native markup quadrilateral');
+          const values=quads.asArray().map(value=>pdf.context.lookup(value,lib.PDFNumber).asNumber());
+          for(let q=0;q<values.length;q+=8){
+            const pts=[0,1,3,2].map(j=>({x:values[q+j*2],y:values[q+j*2+1]}));
+            const cross=pts.map((a,j)=>{const b=pts[(j+1)%4],c=pts[(j+2)%4];return (b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);});
+            if(!cross.every(v=>v>1e-9)&&!cross.every(v=>v< -1e-9))throw Error('Unsupported native markup point order');
+          }
+          attachNativeMarkupAppearance(pdf,annotation,model,rect,values,color(readStrokeColor(model)),1,readStrokeWidth(model),lib);
+        }
+      }
       const appearance = normalAppearance(pdf, annotation, lib, subtype, index + 1);
       if (appearance === NO_VISIBLE_MARK) continue;
       if (!appearance) {
