@@ -1307,9 +1307,9 @@ export const useAnnotationStore =
   },
   updateStyleForSelection: (stylePatch) => {
     const targetIds = new Set(get().selectedAnnotationIds);
-    const generation = getDocumentSessionGeneration(useSessionStore.getState());
+    const generation = getDocumentSessionGeneration();
     return runMutation((state) => {
-      if (generation !== getDocumentSessionGeneration(useSessionStore.getState())) return null;
+      if (generation !== getDocumentSessionGeneration()) return null;
       const updates: AnnotationUpdates = [];
       for (const annotation of state.annotations) {
         if (!targetIds.has(annotation.id)) continue;
@@ -1321,10 +1321,10 @@ export const useAnnotationStore =
   },
 
   applyAppearancePatches: (updates, historyLabel = 'Match annotation properties') => {
-    const generation = getDocumentSessionGeneration(useSessionStore.getState());
+    const generation = getDocumentSessionGeneration();
     const byId = new Map(updates.map(({ id, patch }) => [id, { ...patch }]));
     return runMutation((state) => {
-      if (generation !== getDocumentSessionGeneration(useSessionStore.getState())) return null;
+      if (generation !== getDocumentSessionGeneration()) return null;
       const prepared: AnnotationUpdates = [];
       for (const annotation of state.annotations) {
         const patch = byId.get(annotation.id);

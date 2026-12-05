@@ -1,3 +1,4 @@
+import { readFillColor, readStrokeColor, readStrokeWidth, readAppearanceOpacity } from '../../core/annotations/readers';
 import React from 'react';
 import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { SelectionHandles } from './shared/SelectionHandles';
@@ -16,14 +17,8 @@ export const TextboxNode: React.FC<AnnotationNodeProps<'textbox'>> = ({
   const sideways = ((contentRotation % 180) + 180) % 180 === 90;
   const bodyWidth = sideways ? rect.height : rect.width;
   const bodyHeight = sideways ? rect.width : rect.height;
-  const borderWidth = typeof annotation.data?.borderWidth === 'number'
-    ? annotation.data.borderWidth
-    : (annotation.data?.borderColor && annotation.data.borderColor.toLowerCase() !== '#ffffff' ? 1.5 : 0);
-  const rawBorderColor = annotation.data?.borderColor;
-  const borderColor =
-    rawBorderColor && rawBorderColor.toLowerCase() !== '#ffffff'
-      ? rawBorderColor
-      : (annotation.data?.textColor ?? '#60a5fa');
+  const borderWidth = readStrokeWidth(annotation);
+  const borderColor = readStrokeColor(annotation);
   const hasBorder = borderWidth > 0;
   const isTransparentBg = annotation.data?.backgroundColor === 'transparent';
   return (
@@ -39,10 +34,10 @@ export const TextboxNode: React.FC<AnnotationNodeProps<'textbox'>> = ({
         width: bodyWidth,
         height: isEditing ? 'auto' : bodyHeight,
         minHeight: isEditing ? bodyHeight : undefined,
-        opacity: annotation.data?.opacity ?? 1,
+        opacity: readAppearanceOpacity(annotation),
         background: isEditing
-          ? (isTransparentBg ? 'transparent' : (annotation.data?.backgroundColor ?? (hasBorder ? '#ffffff' : 'transparent')))
-          : (isTransparentBg ? 'transparent' : (annotation.data?.backgroundColor ?? (hasBorder ? '#ffffff' : 'transparent'))),
+          ? (isTransparentBg ? 'transparent' : readFillColor(annotation))
+          : (isTransparentBg ? 'transparent' : readFillColor(annotation)),
         border: isEditing ? 'none' : (hasBorder ? `${borderWidth}px solid ${borderColor}` : 'none'),
         color: annotation.data?.textColor ?? '#0f172a',
         fontFamily: annotation.data?.fontFamily ?? 'Helvetica, Arial, sans-serif',
@@ -78,7 +73,7 @@ export const TextboxNode: React.FC<AnnotationNodeProps<'textbox'>> = ({
             fontStyle: annotation.data?.fontStyle ?? 'normal',
             textAlign: annotation.data?.textAlign ?? 'left',
             color: annotation.data?.textColor ?? '#0f172a',
-            backgroundColor: isTransparentBg ? 'transparent' : (annotation.data?.backgroundColor ?? (hasBorder ? '#ffffff' : 'transparent')),
+            backgroundColor: isTransparentBg ? 'transparent' : readFillColor(annotation),
           }}
           bounds={{ width: bodyWidth, height: bodyHeight, y: rect.y }}
           scale={scale}

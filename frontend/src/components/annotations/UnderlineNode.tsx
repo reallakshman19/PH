@@ -1,3 +1,4 @@
+import { readStrokeColor, readAppearanceOpacity } from '../../core/annotations/readers';
 import React from 'react';
 import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { hasKnownMarkupOrientation, orientedTextMarkupQuads, pointOnTextMarkupQuad, textMarkupPreviewRotation } from './shared/textMarkupQuads';
@@ -9,7 +10,7 @@ import { hasKnownMarkupOrientation, orientedTextMarkupQuads, pointOnTextMarkupQu
 export const UnderlineNode: React.FC<AnnotationNodeProps<'underline'>> = ({
   annotation, rect, isSelected, pageRotation, onSelect, onTransformStart,
 }) => {
-  const color = annotation.data?.borderColor ?? '#000000';
+  const color = readStrokeColor(annotation);
   const orientation = textMarkupPreviewRotation(pageRotation, annotation.data.nativeMarkupRotationSourceHash,
     annotation.data.nativeMarkupPreviewOffset, annotation.data.nativeMarkupTurn, annotation.data.nativeMarkupDraft);
   const quads = orientedTextMarkupQuads(annotation.data?.textMarkupQuads, rect.width, rect.height, orientation, hasKnownMarkupOrientation(annotation.data))
@@ -26,7 +27,7 @@ export const UnderlineNode: React.FC<AnnotationNodeProps<'underline'>> = ({
       }}
       onPointerDown={e => { onSelect(e); onTransformStart(e, 'move'); }}
     >
-      <svg width={rect.width} height={rect.height} style={{ overflow: 'visible', opacity: annotation.data?.opacity ?? 1 }}>
+      <svg width={rect.width} height={rect.height} style={{ overflow: 'visible', opacity: readAppearanceOpacity(annotation) }}>
         {quads.map((quad, index) => {
           const start = pointOnTextMarkupQuad(quad, 0, quad.height * 0.83);
           const end = pointOnTextMarkupQuad(quad, quad.width, quad.height * 0.83);

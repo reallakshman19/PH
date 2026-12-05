@@ -1,3 +1,4 @@
+import { readFillColor, readStrokeColor, readStrokeWidth, readAppearanceOpacity } from '../../core/annotations/readers';
 import React from 'react';
 import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { getAnnotationLocalPoints } from '../../core/annotations/pointsSpace';
@@ -19,11 +20,11 @@ export const ShapePolygonNode: React.FC<AnnotationNodeProps<'shape-polygon'>> = 
     onInsertMidpointVertex,
     onDeleteVertex,
   } = props;
-  const bg = annotation.data?.backgroundColor ?? 'transparent';
-  const border = annotation.data?.borderColor ?? '#3b82f6';
-  const width = (annotation.data?.borderWidth ?? 2) * scale;
+  const bg = readFillColor(annotation);
+  const border = readStrokeColor(annotation);
+  const width = readStrokeWidth(annotation) * scale;
   const style = annotation.data?.borderStyle ?? 'solid';
-  const opacity = annotation.data?.opacity ?? 1;
+  const opacity = readAppearanceOpacity(annotation);
   const dash = style === 'dashed' ? `${3 * scale} ${2 * scale}` : style === 'dotted' ? `${scale} ${scale}` : undefined;
   const points = getAnnotationLocalPoints(annotation).map((p) => p * scale);
   const canEditVertices = isSelected && !annotation.data?.locked && Boolean(onVertexDragStart);

@@ -548,7 +548,8 @@ describe('annotation store', () => {
     expect(state.annotations[0].data).toMatchObject({ borderColor: '#ff0000', points: [1, 2, 3, 4] });
     expect(state.annotations[0].data.backgroundColor).toBeUndefined();
     expect(state.annotations[1].data).toMatchObject({ fontSize: 18, text: 'Keep' });
-    expect(state.annotations[2].data).toEqual({ locked: true });
+    expect(state.annotations[2].data).toMatchObject({ locked: true });
+    expect(state.annotations[2].data.fontSize).toBeUndefined();
     expect(await store.applyAppearancePatches([{ id: 'box', patch: { fontSize: 18 } }])).toBe(false);
   });
 

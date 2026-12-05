@@ -1,3 +1,4 @@
+import { readFillColor, readStrokeColor, readStrokeWidth, readAppearanceOpacity } from '../../core/annotations/readers';
 import React from 'react';
 import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { getAnnotationLocalPoints, getAnnotationPageVertices } from '../../core/annotations/pointsSpace';
@@ -20,11 +21,11 @@ export const AreaTakeoffNode: React.FC<AnnotationNodeProps<'shape-polygon' | 'ar
   onSelect,
   onTransformStart,
 }) => {
-  const bg = annotation.data?.backgroundColor ?? 'rgba(59, 130, 246, 0.15)'; // Semi-transparent blue fill default
-  const border = annotation.data?.borderColor ?? '#2563eb';
-  const width = (annotation.data?.borderWidth ?? 2) * scale;
+  const bg = readFillColor(annotation); // Semi-transparent blue fill default
+  const border = readStrokeColor(annotation);
+  const width = readStrokeWidth(annotation) * scale;
   const style = annotation.data?.borderStyle ?? 'solid';
-  const opacity = annotation.data?.opacity ?? 1;
+  const opacity = readAppearanceOpacity(annotation);
   const dash = style === 'dashed' ? `${3 * scale} ${2 * scale}` : style === 'dotted' ? `${scale} ${scale}` : undefined;
 
   const vertices = getAnnotationPageVertices(annotation);

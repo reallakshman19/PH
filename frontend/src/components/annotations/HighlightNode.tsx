@@ -1,3 +1,4 @@
+import { readFillColor, readAppearanceOpacity } from '../../core/annotations/readers';
 import React from 'react';
 import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { axisAlignedTextMarkupQuads } from './shared/textMarkupQuads';
@@ -18,8 +19,8 @@ export const HighlightNode: React.FC<AnnotationNodeProps<'highlight'>> = ({
   onSelect,
   onTransformStart,
 }) => {
-  const color   = annotation.data?.backgroundColor ?? '#FFFF00';
-  const opacity = annotation.data?.opacity ?? 0.35;
+  const color   = readFillColor(annotation);
+  const opacity = readAppearanceOpacity(annotation);
   const quads = axisAlignedTextMarkupQuads(annotation.data?.textMarkupQuads, rect.width, rect.height);
 
   return (

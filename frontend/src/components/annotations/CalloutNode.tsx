@@ -1,3 +1,4 @@
+import { readFillColor, readStrokeColor, readStrokeWidth, readAppearanceOpacity } from '../../core/annotations/readers';
 import React from 'react';
 import type { AnnotationNodeProps, CalloutLeaderBranch, Point2D } from '../../core/annotations/types';
 import { calloutAttachmentForBody, computeMultiCalloutPaths, computeCadCalloutGeometry, primaryCalloutLeader } from '../../core/annotations/callout-geometry';
@@ -39,14 +40,10 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
     || (annotation.data.nativeSourceRef && !annotation.data.nativeAppearanceRef));
   const calloutRuns = protectedTypography ? undefined
     : normalizeCalloutTextRuns(annotation.data.calloutTextRuns, annotation.data.text ?? '');
-  const rawBorderColor = annotation.data?.borderColor;
-  const borderColor =
-    rawBorderColor && rawBorderColor.toLowerCase() !== '#ffffff'
-      ? rawBorderColor
-      : (annotation.data?.textColor ?? '#475569');
+  const borderColor = readStrokeColor(annotation);
   const isTransparentBg = annotation.data?.backgroundColor === 'transparent';
-  const fillColor = isTransparentBg ? 'transparent' : (annotation.data?.backgroundColor ?? '#ffffff');
-  const borderWidth = typeof annotation.data?.borderWidth === 'number' ? annotation.data.borderWidth : 1.5;
+  const fillColor = isTransparentBg ? 'transparent' : readFillColor(annotation);
+  const borderWidth = readStrokeWidth(annotation);
   const primary = primaryCalloutLeader(annotation.data);
   const effectiveAnchor = anchorPoint !== undefined ? anchorPoint : primary?.anchor;
   const effectiveKnee = kneePoint !== undefined ? kneePoint : primary?.knee;
@@ -108,7 +105,7 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
       data-native-source-ref={annotation.data.nativeSourceRef}
       data-native-selected={isSelected ? 'true' : 'false'}
       className="absolute inset-0 w-full h-full pointer-events-none"
-      style={{ opacity: annotation.data?.opacity ?? 1 }}
+      style={{ opacity: readAppearanceOpacity(annotation) }}
     >
       {paths.length > 0 && (
         <svg
@@ -243,7 +240,7 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
           height: isEditing ? 'auto' : visualBox.height,
           minHeight: isEditing ? visualBox.height : undefined,
           background: isEditing
-            ? (isTransparentBg ? 'transparent' : (annotation.data?.backgroundColor ?? '#ffffff'))
+            ? (isTransparentBg ? 'transparent' : readFillColor(annotation))
             : fillColor,
           border: isEditing ? 'none' : `${borderWidth}px solid ${borderColor}`,
           borderRadius: 4,
@@ -284,7 +281,7 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
               fontStyle: annotation.data?.fontStyle ?? 'normal',
               textAlign: annotation.data?.textAlign ?? 'left',
               color: annotation.data?.textColor ?? '#111827',
-              backgroundColor: isTransparentBg ? 'transparent' : (annotation.data?.backgroundColor ?? '#ffffff'),
+              backgroundColor: isTransparentBg ? 'transparent' : readFillColor(annotation),
             }}
             bounds={{ width: visualBox.width, height: visualBox.height, y: visualBox.y }}
             scale={scale}

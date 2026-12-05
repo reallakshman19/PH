@@ -1,3 +1,4 @@
+import { readStrokeColor, readStrokeWidth, readAppearanceOpacity } from '../../core/annotations/readers';
 import React from 'react';
 import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { getAnnotationLocalPoints } from '../../core/annotations/pointsSpace';
@@ -14,8 +15,8 @@ export const ArrowNode: React.FC<AnnotationNodeProps<'arrow'>> = ({
   onTransformStart,
   onVertexDragStart,
 }) => {
-  const color = annotation.data?.borderColor ?? '#111827';
-  const width = (annotation.data?.borderWidth ?? 2) * scale;
+  const color = readStrokeColor(annotation);
+  const width = readStrokeWidth(annotation) * scale;
   const localPoints = getAnnotationLocalPoints(annotation);
   const points = (localPoints.length >= 4 ? localPoints : [0, rect.height / (2 * scale), rect.width / scale, rect.height / (2 * scale)]).map((value) => value * scale);
   const startCap = readLineCap(annotation.data?.lineStartCap, 'none');
@@ -39,7 +40,7 @@ export const ArrowNode: React.FC<AnnotationNodeProps<'arrow'>> = ({
         onTransformStart(e, 'move');
       }}
     >
-      <svg width="100%" height="100%" style={{ overflow: 'visible', opacity: annotation.data?.opacity ?? 1 }}>
+      <svg width="100%" height="100%" style={{ overflow: 'visible', opacity: readAppearanceOpacity(annotation) }}>
         <defs>
           {startCap !== 'none' && (
             <LineCapMarker id={markerStartId} cap={startCap} color={color} />
