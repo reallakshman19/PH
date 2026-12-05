@@ -287,6 +287,7 @@ export function buildRecognitionCacheKey(
   dependencyVersions: string,
 ): string {
   const digest = JSON.stringify({
+    engine: profile.primaryEngine,
     purpose: profile.purpose,
     discipline: profile.discipline,
     source: profile.source,
@@ -731,7 +732,7 @@ export async function dispatchRegionRecognition(
     prior: RecognitionResult | undefined,
     transform?: RecognitionGroupRelation['transform'],
   ): DimensionText[] => {
-    if (!prior?.regionResult) return [];
+    if (!prior?.regionResult||prior.regionResult.profile.view==='section') return [];
     const scale = transform?.scale ?? 1;
     const offsetX = transform?.offsetX ?? 0;
     const offsetY = transform?.offsetY ?? 0;
@@ -825,12 +826,12 @@ export async function dispatchRegionRecognition(
   // Handle OCR-backed regions (`material-table`, `text-notes`, `drawing-metadata`, or explicit OCR request).
   let ocrResult: GuidedRegionOcrResult | undefined;
   let materialSchedule: MaterialSchedule | undefined;
-  const needsOcrEngine =
+  const needsOcrEngine = profile.primaryEngine!=='section-v3' && (
     profile.primaryEngine === 'ocr-table'
     || profile.primaryEngine === 'ocr-text'
     || profile.primaryEngine === 'metadata-v3'
     || (profile.purpose === 'mixed' && (profile.targets.includes('tables') || profile.targets.includes('text') || profile.targets.includes('material-items')))
-    || (profile.purpose === 'general-cad' && (profile.secondaryEngines.includes('ocr-table') || profile.secondaryEngines.includes('ocr-text')));
+    || (profile.purpose === 'general-cad' && (profile.secondaryEngines.includes('ocr-table') || profile.secondaryEngines.includes('ocr-text'))));
 
   if (needsOcrEngine) {
     if (request.document && request.page && request.owner) {
@@ -941,6 +942,10 @@ export async function dispatchRegionRecognition(
     ...baseEngProfile,
     purpose: profile.purpose,
     targets: profile.targets,
+    ...(profile.primaryEngine==='section-v3'?{
+      sectionCutConfirmed:request.region.view==='section'&&request.region.recognition?.sectionCutConfirmed===true
+        &&profile.purpose!=='schematic',
+    }:{}),
     ...(exclusionMasks.length ? { excludedMasks: exclusionMasks, excludedRects: exclusionMasks.map(m => m.rect) } : {}),
     ...(contextTemplates.length || baseEngProfile.symbolTemplates?.length
       ? { symbolTemplates: [...(baseEngProfile.symbolTemplates ?? []), ...contextTemplates] }
@@ -949,7 +954,8 @@ export async function dispatchRegionRecognition(
 
   // Determine whether reconstruction worker should run for this purpose/targets.
   const shouldRunPipingOrSchematic =
-    profile.primaryEngine === 'piping-v3'
+    profile.primaryEngine === 'section-v3'
+    || profile.primaryEngine === 'piping-v3'
     || profile.primaryEngine === 'schematic-v3'
     || (profile.primaryEngine === 'mixed-v3'
       && (profile.targets.includes('pipe-routes') || profile.targets.includes('process-links') || profile.targets.includes('signal-links')));

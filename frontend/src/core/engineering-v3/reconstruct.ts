@@ -1,3 +1,4 @@
+import {recognizePipeSections} from './sectionRecognition';
 import {schematicRoutes} from './schematic';
 import {selectPipeStrokeFamily,consolidateStraightRoutes,splitUniqueBranches} from './network';
 import {consolidateChordArcs} from './chordArcs';
@@ -11,6 +12,15 @@ import type {AcquiredRegion,RegionProfile,RegionResult,Route,CurvePiece} from '.
 
 /** The acquisition snapshot is reusable when the representation or view profile changes. */
 export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile):RegionResult{
+  if(profile.view==='section'){
+    const section=profile.sectionCutConfirmed===true?recognizePipeSections(acquired,profile):undefined;
+    const note=!section
+      ?'Section selected. Identify this crop as a pipe cross-section from the source drawing to review outlines.'
+      :section.candidates.length
+        ?section.candidates.length+' concentric outline candidate(s); sheet geometry only, not a physical pipe measurement.'
+        :'No supported concentric native outlines found in this section. Source geometry remains editable.';
+    return {acquired,profile,section,routes:[],remainingPathIds:acquired.paths.map(p=>p.id),notes:[...acquired.notes,note]};
+  }
   if(profile.purpose==='exclusion'||profile.purpose==='material-table'||profile.purpose==='text-notes'||profile.purpose==='drawing-metadata'||profile.purpose==='general-cad'||profile.purpose==='unknown'||profile.purpose==='structural'||profile.purpose==='equipment'){
     const note=profile.purpose==='exclusion'
       ?'Exclusion region: omitted from engineering recognition; original source geometry preserved.'
@@ -39,7 +49,7 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
   const rawFocused=selectPipeStrokeFamily(eligible,profile);
   const consolidated=consolidateFragmentedLines(eligible,profile);
   const focused=rawFocused
-    ?{thresholdPt:rawFocused.thresholdPt,pieces:consolidated.filter(p=>p.strokeWidth>=rawFocused.thresholdPt&&p.paint.includes('stroke')&&!p.closed&&!p.clipped&&!p.dashed)}
+    ?{thresholdPt:rawFocused.thresholdPt,basis:rawFocused.basis,pieces:consolidated.filter(p=>p.strokeWidth>=rawFocused.thresholdPt&&p.paint.includes('stroke')&&!p.closed&&!p.clipped&&!p.dashed)}
     :undefined;
   const effectiveProfile:RegionProfile=focused?{...profile,thickStrokePt:focused.thresholdPt}:profile;
   const pipePieces=focused?.pieces??(profile.representation==='thick-line'?consolidated.filter(p=>p.strokeWidth>=effectiveProfile.thickStrokePt):consolidated);
@@ -83,7 +93,7 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
   const representedPaths=new Set(rawPieces.map(p=>p.pathId));
   for(const path of acquired.paths)if(!representedPaths.has(path.id))remainingPathIds.push(path.id);
   const notes=[...acquired.notes];
-  if(focused)notes.push(`Mixed ISO: selected connected heavy-stroke pipe family (>= ${focused.thresholdPt.toFixed(2)} pt); thinner source paths remain available in Native CAD. Use all stroke families to reconstruct them.`);
+  if(focused)notes.push(`Mixed: selected ${focused.basis==='connected'?'connected heavy-stroke':'separated isometric-axis heavy-stroke'} family (>= ${focused.thresholdPt.toFixed(2)} pt); thinner source paths remain available in Native CAD. Use all stroke families to reconstruct them.`);
   if(pieces.some(p=>p.clipped))notes.push('Source-clipped paths retained in the source scene.');
   if(profile.representation==='pipe-od'&&raster.some(r=>r.sourceIds.some(id=>!used.has(id))))notes.push('Unpaired raster boundaries remain in the acquisition snapshot.');
   return {acquired,profile,routes,remainingPathIds,draftingPathIds:[...new Set(allPieces.filter(p=>drafting.has(p.id)).map(p=>p.pathId))],notes};

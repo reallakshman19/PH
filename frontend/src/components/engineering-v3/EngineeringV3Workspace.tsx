@@ -78,7 +78,7 @@ function initialProfileFor(region: SourceRegion, allRegions: readonly SourceRegi
 }
 
 function profileSignature(p:RegionProfile):string{
-  return JSON.stringify([p.purpose??null,p.view,p.representation,p.scale,p.source,p.drafting??null,p.strokeFocus??null,p.connectBranches??null,p.schematicDashedSignals??null,p.recognizeFittings??null,p.excludedRects??null,p.excludedMasks??null]);
+  return JSON.stringify([p.purpose??null,p.view,p.sectionCutConfirmed??null,p.representation,p.scale,p.source,p.drafting??null,p.strokeFocus??null,p.connectBranches??null,p.schematicDashedSignals??null,p.recognizeFittings??null,p.excludedRects??null,p.excludedMasks??null]);
 }
 
 export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,autoRun=false,reprocess=false,nativeEntry,cameraKey,onLocateSourcePath,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;autoRun?:boolean;reprocess?:boolean;nativeEntry?:SourceScenePreview;cameraKey?:object;onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;onBack?:()=>void}){
@@ -340,7 +340,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       };
       const prior=sourceSession?.present;
       const effectivePurpose=profile.view==='schematic'?'schematic':profile.purpose;
-      const resolvedBase=resolveRegionProfile(region,{
+      const resolvedBase=resolveRegionProfile(profile.view==='section'||region.view==='section'?{...region,view:profile.view}:region,{
         ...(effectivePurpose?{purpose:effectivePurpose}:{}),
         representation:profile.representation,
         source:profile.source,
@@ -365,7 +365,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         confirmCommit();
         if(res.stale||res.cancelled)return;
         if(res.session)commitSession(res.session);
-        setNotice((res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:'') + contextWarning);
+        setNotice(res.profile.primaryEngine==='section-v3'?contextWarning.trim():(res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:'') + contextWarning);
         return;
       }
       const ocr=correctedPages?.get(page.pageNumber);
@@ -405,7 +405,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         commitSession(current?dispatchEngineering(current,{type:'replace-reconstruction',result:res.regionResult,resolvedProfile:effectiveResolved}):createEditSession(res.regionResult,undefined,effectiveResolved));
       }
       setTab(res.profile.purpose==='material-table'?'mto':'canvas');
-      setNotice((res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:'') + contextWarning);
+      setNotice(res.profile.primaryEngine==='section-v3'?contextWarning.trim():(res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:'') + contextWarning);
     }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
     finally{if(job.current===ctl){job.current=null;setBusy(false);}}
   }
@@ -465,7 +465,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
           ['drawing-metadata','Drawing metadata'],
         ] as const).map(([v,l])=><option key={v} value={v}>{l}</option>)}
       </select></label>
-      <label>View <select className={field} value={profile.view} onChange={e=>setProfile({...profile,view:e.target.value as RegionProfile['view'],...(e.target.value==='schematic'?{purpose:'schematic'}:profile.purpose==='unknown'||profile.purpose==='general-cad'||profile.purpose==='schematic'?{purpose:'piping'}:{})})}>{['isometric','plan','elevation','schematic'].map(v=><option key={v} value={v}>{v==='schematic'?'P&ID / PEFS':v}</option>)}</select></label>
+      <label>View <select className={field} value={profile.view} onChange={e=>setProfile({...profile,view:e.target.value as RegionProfile['view'],...(e.target.value==='schematic'?{purpose:'schematic'}:profile.purpose==='unknown'||profile.purpose==='general-cad'||profile.purpose==='schematic'?{purpose:'piping'}:{})})}>{['isometric','plan','elevation','schematic','section'].map(v=><option key={v} value={v}>{v==='schematic'?'P&ID / PEFS':v==='section'?'Section':v}</option>)}</select></label>
       {profile.view==='schematic'&&<label><input type="checkbox" checked={!!profile.schematicDashedSignals} onChange={e=>setProfile({...profile,schematicDashedSignals:e.target.checked})}/> Interpret dashed links as signals</label>}
       <label>Representation <select className={field} value={profile.representation} onChange={e=>setProfile({...profile,representation:e.target.value as RegionProfile['representation']})}>{[['centerline','Centerline'],['pipe-od','Pipe OD'],['thick-line','Thick line'],['mixed','Mixed']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
       <label>Scale <select className={field} value={profile.scale} onChange={e=>setProfile({...profile,scale:e.target.value as RegionProfile['scale']})}>{['nts','scaled','dimension-driven','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>
@@ -482,11 +482,22 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     {notice&&<p role="status">{notice}</p>}
     <div className="flex gap-1"><button className={btn} onClick={()=>void importLegacyCad()}>Import existing CAD edits</button><button className={btn} onClick={()=>step('undo')}>Undo project edit</button><button className={btn} onClick={()=>step('redo')}>Redo project edit</button></div>
     <div className="flex flex-wrap gap-1 items-center" role="group" aria-label="Canvas workspace tools">
-      {([['canvas','Engineering routes'],['native','Native CAD'],['mto','MTO'],['3d','3D']] as const).map(([t,label])=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{label}</button>)}
+      {([['canvas',model?.result.profile.view==='section'?'Section results':'Engineering routes'],['native','Native CAD'],['mto','MTO'],['3d','3D']] as const).filter(([t])=>model?.result.profile.view!=='section'||t==='canvas'||t==='native').map(([t,label])=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{label}</button>)}
     </div>
     {tab==='native'&&editBackend&&<Suspense fallback={<p>Loading native CAD…</p>}><V3NativeCad key={nativeRefresh} page={page} owner={owner} region={region} reference={reference} backend={editBackend} nativeEntry={nativeEntry} cameraKey={cameraKey} onLocateSourcePath={onLocateSourcePath}/></Suspense>}
     {tab!=='native'&&!model&&<p>Reconstruct this region to display engineering routes, quantities and 3D.</p>}
-    {model&&session&&tab!=='native'&&<>
+    {model&&session&&<p data-testid="v3-engine-used" data-view={model.result.profile.view} data-representation={model.result.profile.representation}>
+      Engine used: {model.result.profile.view==='section'?'Pipe cross-section':session.present.resolvedProfile?.primaryEngine??'not recorded'}
+      {model.result.profile.view!=='section'&&` · ${model.result.profile.view} · ${model.result.profile.representation}`}
+    </p>}
+    {model?.result.profile.view==='section'&&tab!=='native'&&<section aria-label="Pipe cross-section results" className="rounded border p-2">
+      <p>{model.result.notes.at(-1)}</p>
+      {model.result.section?.candidates?.length ? <ul>{model.result.section.candidates.map(c=><li key={c.id}>
+        Outer radius {c.outer.radiusPt.toFixed(3)} pt · Inner radius {c.inner.radiusPt.toFixed(3)} pt
+      </li>)}</ul>:null}
+      <p>Sheet points only. No pipe lengths, quantities or 3D coordinates are inferred.</p>
+    </section>}
+    {model&&session&&tab!=='native'&&model.result.profile.view!=='section'&&<>
       <div className="flex flex-wrap gap-1 items-center">
         
         <button className={btn} onClick={()=>step('undo')}>Undo</button><button className={btn} onClick={()=>step('redo')}>Redo</button>

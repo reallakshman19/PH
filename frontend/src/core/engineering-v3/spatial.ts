@@ -63,6 +63,7 @@ function scaleFor(result:RegionResult,options:SpatialOptions):number|undefined{
   }
 }
 export function interpretSpatial(result:RegionResult,options:SpatialOptions={}):SpatialResult{
+  if(result.profile.view==='section')return {routes:[],notes:['Section evidence has no physical XYZ.']};
   if(result.profile.view==='schematic')return {routes:result.routes.map(r=>({routeId:r.id,start:{},end:{}})),notes:['Logical schematic; physical XYZ is not inferred.']};
   const notes:string[]=[],scale=scaleFor(result,options),view=result.profile.view;
   const origin=options.sheetOrigin??{x:result.acquired.input.region.rect.x,y:result.acquired.input.region.rect.y};

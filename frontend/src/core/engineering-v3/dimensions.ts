@@ -4,12 +4,15 @@ import {pathGeometryBounds} from '../engineering-canvas/pathBounds';
 import {pathSegments} from '../engineering-canvas/curveIntersections';
 import {transformPoint} from '../cad-geometry/matrix';
 import type {RegionResult} from './contracts';
-import {dist,dot,sub,lerp,inside,activeExclusionRects,SpatialEnvelopeGrid} from './geometry';
+import {dist,dot,sub,lerp,inside,activeExclusionRects,sourceClipMayAffectPath,SpatialEnvelopeGrid} from './geometry';
 
 export interface DimensionText {id:string;text:string;center:Point2D;angle?:number}
 export interface DimensionCandidate {
   id:string;valueMm:number;routeId:string;labelId:string;dimensionPathId:string;
   offsetPt:number;endpointErrorPt:number;score:number;
+  /** Exact split baseline and extension segment IDs; legacy candidates have one baseline. */
+  dimensionPathIds?:readonly [string,string];
+  witnessPathIds?:readonly [string,string];
 }
 /** Bare numbers use the explicitly selected drawing unit. No bore/tag parsing here. */
 export function parseLengthMm(text:string,unit:'mm'|'cm'|'m'|'in'='mm'):number|undefined{
@@ -41,6 +44,97 @@ export function dimensionTexts(result:RegionResult):DimensionText[]{
   return rows;
 }
 function bounds(a:Point2D,b:Point2D,padding=0){return {x:Math.min(a.x,b.x)-padding,y:Math.min(a.y,b.y)-padding,width:Math.abs(a.x-b.x)+2*padding,height:Math.abs(a.y-b.y)+2*padding};}
+type DimensionLine={id:string;a:Point2D;b:Point2D;isoStyle?:{width:number;color?:string;layer?:string}};
+type NumericLabel=DimensionText&{value:number};
+const cross=(a:Point2D,b:Point2D)=>a.x*b.y-a.y*b.x;
+const diagonalBaselineCos=Math.cos(3*Math.PI/180);
+const obliqueSinMin=Math.sin(15*Math.PI/180),obliqueSinMax=Math.cos(8*Math.PI/180);
+const sameStyle=(a:DimensionLine,b:DimensionLine)=>a.isoStyle&&b.isoStyle&&
+  a.isoStyle.color===b.isoStyle.color&&a.isoStyle.layer===b.isoStyle.layer&&
+  Math.abs(a.isoStyle.width-b.isoStyle.width)<=Math.max(.04,.15*Math.max(a.isoStyle.width,b.isoStyle.width));
+
+/** Intersect only ink actually represented by both finite segments. */
+function finiteIntersection(a:Point2D,b:Point2D,c:Point2D,d:Point2D):Point2D|undefined{
+  const u=sub(b,a),v=sub(d,c),offset=sub(c,a),det=cross(u,v);
+  if(Math.abs(det)<1e-9)return;
+  const t=cross(offset,v)/det,j=cross(offset,u)/det,epsilon=1e-7;
+  if(t< -epsilon||j< -epsilon||t>1+epsilon||j>1+epsilon)return;
+  return lerp(a,b,Math.max(0,Math.min(1,t)));
+}
+
+function splitIsoCandidates(
+  routeId:string,a:Point2D,b:Point2D,u:Point2D,n:Point2D,length:number,
+  lines:readonly DimensionLine[],texts:SpatialEnvelopeGrid<DimensionText>,
+  numeric:ReadonlyMap<string,NumericLabel>,widths:ReadonlyMap<string,{width:number;height:number}>,
+  maxOffset:number,labelDistance:number,tol:number,
+):DimensionCandidate[]{
+  const nearbyLabels=texts.query(bounds(a,b,maxOffset+labelDistance));
+  if(!nearbyLabels.some(label=>numeric.has(label.id)&&widths.has(label.id)))return [];
+  const toLocal=(p:Point2D)=>{const q=sub(p,a);return {x:dot(q,u),y:dot(q,n)};};
+  const endTol=Math.min(2,tol),baselineTol=Math.min(.4,endTol*.3);
+  const parts=lines.filter(l=>l.isoStyle&&dist(l.a,l.b)>endTol).map(l=>{
+    const p=toLocal(l.a),q=toLocal(l.b),[lo,hi]=p.x<=q.x?[p,q]:[q,p],dir=sub(hi,lo);
+    return {...l,lo,hi,dir,len:dist(lo,hi)};
+  });
+  const baselines=parts.filter(p=>p.dir.x/p.len>=diagonalBaselineCos&&
+    Math.abs((p.lo.y+p.hi.y)/2)>endTol&&Math.abs((p.lo.y+p.hi.y)/2)<=maxOffset);
+  const oblique=parts.filter(p=>Math.abs(p.dir.y/p.len)>=obliqueSinMin&&Math.abs(p.dir.y/p.len)<=obliqueSinMax);
+  if(baselines.length<2||oblique.length<2)return [];
+  const found:DimensionCandidate[]=[];
+  const first={x:0,y:0},last={x:length,y:0};
+  const baselineAligned=(edge:typeof parts[number],other:typeof parts[number])=>
+    sameStyle(edge,other)&&dot(edge.dir,other.dir)/(edge.len*other.len)>=diagonalBaselineCos&&
+    [other.lo,other.hi].every(p=>Math.abs(cross(edge.dir,sub(p,edge.lo)))/edge.len<=baselineTol);
+  function witnesses(part:typeof parts[number],outer:Point2D,t:number){
+    return oblique.flatMap(w=>{
+      const onBase=finiteIntersection(part.lo,part.hi,w.lo,w.hi);
+      if(!onBase||dist(onBase,outer)>endTol)return [];
+      // A witness may terminate on either side of the endpoint, but it must
+      // reach the finite route axis or land on its endpoint within the same tolerance.
+      const onAxis=finiteIntersection(first,last,w.lo,w.hi);
+      const endpoint={x:t,y:0};
+      const reached=onAxis??([w.lo,w.hi].filter(p=>dist(p,endpoint)<=endTol)
+        .sort((p,q)=>dist(p,endpoint)-dist(q,endpoint))[0]);
+      if(!reached||dist(reached,endpoint)>endTol)return [];
+      return [{w,onBase,reached,shift:sub(onBase,reached),error:dist(reached,endpoint)+dist(onBase,outer)}];
+    });
+  }
+
+  for(const label of nearbyLabels){
+    const printed=numeric.get(label.id),extent=widths.get(label.id);
+    if(!printed||!extent)continue;
+    if(label.angle!==undefined&&Math.abs(Math.cos(label.angle)*u.x+Math.sin(label.angle)*u.y)<Math.cos(20*Math.PI/180))continue;
+    const at=toLocal(label.center),width=Math.abs(u.x)*extent.width+Math.abs(u.y)*extent.height;
+    if(!Number.isFinite(width)||width<=0)continue;
+    const near=(end:Point2D)=>Math.abs(end.y-at.y)<=labelDistance&&Math.abs(end.x-at.x)<=width*.8+endTol;
+    const left=baselines.filter(l=>l.hi.x<at.x&&near(l.hi));
+    const right=baselines.filter(r=>r.lo.x>at.x&&near(r.lo));
+    for(const l of left)for(const r of right){
+      if(!baselineAligned(l,r))continue;
+      const gap=r.lo.x-l.hi.x,mid=(r.lo.x+l.hi.x)/2,offset=(r.lo.y+l.hi.y)/2;
+      if(gap<Math.max(endTol,width*.45)||gap>width*1.25+2*endTol||
+        Math.abs(at.x-mid)>Math.max(endTol,width*.2))continue;
+      if(nearbyLabels.some(other=>{
+        if(other.id===label.id)return false;
+        const p=toLocal(other.center);
+        return p.x>l.hi.x&&p.x<r.lo.x&&Math.abs(p.y-offset)<=labelDistance;
+      }))continue;
+      if(baselines.some(c=>c.id!==l.id&&c.id!==r.id&&c.lo.x<mid&&c.hi.x>mid&&baselineAligned(l,c)))continue;
+      const w1=witnesses(l,l.lo,0),w2=witnesses(r,r.hi,length);
+      if(w1.length!==1||w2.length!==1)continue;
+      const x=w1[0],y=w2[0],len1=dist(x.onBase,x.reached),len2=dist(y.onBase,y.reached);
+      if(x.w.id===y.w.id||!sameStyle(x.w,y.w)||len1<=endTol||len2<=endTol||
+        dot(x.shift,y.shift)/(len1*len2)<diagonalBaselineCos||dist(x.shift,y.shift)>endTol)continue;
+      const endpointErrorPt=x.error+y.error,labelError=Math.hypot(at.x-mid,at.y-offset);
+      const baseline=[l.id,r.id] as const,witness=[x.w.id,y.w.id] as const;
+      found.push({id:JSON.stringify(['iso-split',routeId,...baseline,...witness,label.id]),
+        routeId,labelId:label.id,valueMm:printed.value,dimensionPathId:[...baseline,...witness].find(id=>id.startsWith('ctx-path/'))??l.id,
+        dimensionPathIds:baseline,witnessPathIds:witness,offsetPt:Math.abs(offset),endpointErrorPt,score:1/(1+labelError+endpointErrorPt)});
+    }
+  }
+  return found;
+}
+
 export interface DimensionOptions {unit?:'mm'|'cm'|'m'|'in';maxOffsetPt?:number;labelDistancePt?:number;endpointTolerancePt?:number}
 /** Rank written dimension candidates using a parallel witness line, extension geometry
  * at both ends, and projected endpoint correspondence. Candidate output never overwrites edits.
@@ -50,23 +144,47 @@ export function findDimensionCandidates(
   options:DimensionOptions={},
   relatedLabels:readonly (DimensionText & {value:number})[]=[],
 ):DimensionCandidate[]{
-  const labels=[...dimensionTexts(result).flatMap(t=>{const value=parseLengthMm(t.text,options.unit);return value===undefined?[]:[{...t,value}];}),...relatedLabels];
+  const texts=dimensionTexts(result),iso=result.profile.view==='isometric';
+  const labels=[...texts.flatMap(t=>{const value=parseLengthMm(t.text,options.unit);return value===undefined?[]:[{...t,value}];}),...relatedLabels];
   const paths=result.acquired.paths.flatMap(p=>{const b=pathGeometryBounds(p);return b?[{...p,bounds:b}]:[];});
   const scene=new NativePathScene(paths),placements=new Map<string,PathPlacement>();
-  const cache=new Map<string,{id:string;a:Point2D;b:Point2D}[]>();
+  const cache=new Map<string,DimensionLine[]>();
   const linesIn=(rect:ReturnType<typeof bounds>)=>scene.query(rect,placements).flatMap(({shape:p})=>{
-    let lines=cache.get(p.id);if(!lines){lines=pathSegments(p).flatMap((s,i)=>s.kind==='line'?[{id:p.id+'/'+i,a:s.line.a,b:s.line.b}]:[]);cache.set(p.id,lines);}return lines;
+    let lines=cache.get(p.id);
+    if(!lines){
+      const pieces=pathSegments(p);
+      const style=iso&&p.paintingOp==='stroke'&&!p.dashArray?.some(n=>n>0)&&(p.strokeAlpha??1)>0&&
+        !sourceClipMayAffectPath(p,pieces)?{width:p.strokeWidth,color:p.strokeColor,layer:p.layerName}:undefined;
+      lines=pieces.flatMap((s,i)=>{
+        if(s.kind!=='line')return [];
+        const a=s.line.a,b=s.line.b;
+        // A closed two-vertex PDF stroke retraces the same segment, not a
+        // second independent witness. Keep both for the unchanged legacy search.
+        const prior=pieces[0],duplicate=i===1&&pieces.length===2&&prior.kind==='line'&&
+          dist(prior.line.a,b)<1e-7&&dist(prior.line.b,a)<1e-7;
+        return [{id:p.id+'/'+i,a,b,isoStyle:duplicate?undefined:style}];
+      });
+      cache.set(p.id,lines);
+    }
+    return lines;
   }).filter(l=>Math.max(l.a.x,l.b.x)>=rect.x&&Math.min(l.a.x,l.b.x)<=rect.x+rect.width&&Math.max(l.a.y,l.b.y)>=rect.y&&Math.min(l.a.y,l.b.y)<=rect.y+rect.height);
   const maxOffset=options.maxOffsetPt??50,labelDistance=options.labelDistancePt??12,tol=options.endpointTolerancePt??2;
   const labelGrid=new SpatialEnvelopeGrid<typeof labels[number]>(Math.max(24,labelDistance*2));
   for(const label of labels)labelGrid.insert(label,{x:label.center.x,y:label.center.y,width:0,height:0});
-  const out:DimensionCandidate[]=[];
+  const out:DimensionCandidate[]=[],split:DimensionCandidate[]=[];
+  const textGrid=new SpatialEnvelopeGrid<DimensionText>(Math.max(24,labelDistance*2));
+  const numeric=new Map(labels.map(t=>[t.id,t]));
+  const widths=new Map(result.acquired.text.map(t=>[t.id,{width:t.width,height:t.height}]));
+  if(iso)for(const t of [...texts,...relatedLabels]){
+    textGrid.insert(t,{x:t.center.x,y:t.center.y,width:0,height:0});
+  }
   for(const r of result.routes){
     if(r.curve.kind!=='line')continue;
     const {a,b}=r.curve.line,d=sub(b,a),length=dist(a,b);
     if(length<1e-8)continue;
     const u={x:d.x/length,y:d.y/length},n={x:-u.y,y:u.x};
     const lines=linesIn(bounds(a,b,maxOffset+tol));
+    if(iso&&numeric.size)split.push(...splitIsoCandidates(r.id,a,b,u,n,length,lines,textGrid,numeric,widths,maxOffset,labelDistance,tol));
     for(const l of lines){
       const v=sub(l.b,l.a),len=dist(l.a,l.b);
       if(len<1e-8||Math.abs(dot(v,u)/len)<Math.cos(3*Math.PI/180))continue;
@@ -91,6 +209,15 @@ export function findDimensionCandidates(
       }
     }
   }
+  const count=(id:(c:DimensionCandidate)=>string)=>{
+    const m=new Map<string,number>();
+    for(const c of split){const key=id(c);m.set(key,(m.get(key)??0)+1);}
+    return m;
+  };
+  const byRoute=count(c=>c.routeId),byLabel=count(c=>c.labelId);
+  const usedRoutes=new Set(out.map(c=>c.routeId)),usedLabels=new Set(out.map(c=>c.labelId));
+  out.push(...split.filter(c=>byRoute.get(c.routeId)===1&&byLabel.get(c.labelId)===1&&
+    !usedRoutes.has(c.routeId)&&!usedLabels.has(c.labelId)));
   return out.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
 }
 

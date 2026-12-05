@@ -475,6 +475,13 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     stopDrawing();setPreviewing(true);setError('');setNotice('');
     try {
       const currentRevision=()=>!ctl.signal.aborted && isDocumentMutationOwnerCurrent(current.owner);
+      if(action==='port'&&region.view==='section'&&!explicitConversion){
+        const saved=saveSourceRegion(current.owner,region);
+        setDraft(saved);
+        setV3Region({region:saved,frame:current,autoRun:true});
+        useCadModelingStore.getState().setVectorRoiStatus('Opening Section in Canvas V3. No annotations were added.');
+        return;
+      }
       if(action==='port'&&versionThreePipe){
         const previous=region.recognition;
         const purpose=previous?.purpose==='mixed'||previous?.purpose==='schematic'||region.view==='schematic'?(previous?.purpose==='mixed'?'mixed':'schematic'):'piping';
@@ -896,8 +903,15 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           {!selected && <p className="w-full">Select a saved region or draw a rectangle on the source PDF.</p>}
           {draft && <>
             <label>View <select aria-label="View" className={field} value={draft.view} disabled={previewing}
-              onChange={e=>setDraft({...draft,view:e.target.value as Draft['view']})}>
+              onChange={e=>{
+                const view=e.target.value as Draft['view'];
+                setDraft({...draft,view,...(draft.recognition&&view!=='section'?{recognition:{...draft.recognition,sectionCutConfirmed:undefined}}:{})});
+              }}>
               {REGION_VIEWS.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
+            {draft.view==='section'&&<label><input type="checkbox"
+              checked={draft.recognition?.sectionCutConfirmed===true} disabled={previewing}
+              onChange={e=>patchRecognition({sectionCutConfirmed:e.target.checked?true:undefined})}/>
+              The drawing identifies this region as a pipe cross-section</label>}
             <label>Scale <select aria-label="Scale" className={field} value={draft.scale} disabled={previewing}
               onChange={e=>setDraft({...draft,scale:e.target.value as Draft['scale']})}>
               {REGION_SCALES.map(value=><option key={value} value={value}>
@@ -1001,7 +1015,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
             stopDrawing();
             if(rect.width<4||rect.height<4) {setError('Draw a larger rectangle (at least 4 × 4 PDF points).');return;}
             setError('');
-            setDraft(value=>value?{...value,rect,calibration:undefined}:value);
+            setDraft(value=>value?{...value,rect,calibration:undefined,...(value.recognition?{recognition:{...value.recognition,sectionCutConfirmed:undefined}}:{})}:value);
           }}
           onPointerCancel={stopDrawing} onLostPointerCapture={()=>{if(capture.current)stopDrawing();}}>
           <SourcePageRaster image={current.image} pageNumber={pageNumber} />

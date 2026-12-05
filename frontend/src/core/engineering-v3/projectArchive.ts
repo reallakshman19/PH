@@ -26,7 +26,7 @@ function result(x:unknown):x is RegionResult{
   const r=i.region.rect;
   return finite(r.x)&&finite(r.y)&&finite(r.width)&&finite(r.height)&&r.width>0&&r.height>0
     &&Array.isArray(a.paths)&&Array.isArray(a.text)&&Array.isArray(a.ocr)&&Array.isArray(a.raster)&&strings(a.notes)
-    &&['plan','elevation','isometric','schematic'].includes(String(p.view))&&['centerline','pipe-od','thick-line','mixed'].includes(String(p.representation))
+    &&['plan','elevation','isometric','schematic','section'].includes(String(p.view))&&['centerline','pipe-od','thick-line','mixed'].includes(String(p.representation))
     &&['auto','native','raster','hybrid'].includes(String(p.source))&&['nts','scaled','dimension-driven','unknown'].includes(String(p.scale))
     &&['tolerancePt','minPairWidthPt','maxPairWidthPt','thickStrokePt'].every(k=>finite(p[k]));
 }
@@ -115,6 +115,22 @@ function reviveDocument(x:unknown,warnings:string[]):EditDocument{
     const sanitized=sanitizeRegionRecognition(region.recognition,recWarnings);
     warnings.push(...recWarnings);
     if(sanitized)region.recognition=sanitized;else delete region.recognition;
+  }
+  const section=x.base.section;
+  if(section!==undefined&&section!==null){
+    // Cached results from an opened project are advisory. Do not render invalid
+    // entries, or evidence copied from a different region or non-section profile.
+    const pathIds=new Set(x.base.acquired.paths.map(p=>p.id));
+    const ring=(r:unknown)=>object(r)&&typeof r.sourcePathId==='string'&&pathIds.has(r.sourcePathId)
+      &&finite(r.radiusPt)&&r.radiusPt>0;
+    if(x.base.profile.view!=='section'||x.base.profile.sectionCutConfirmed!==true
+      ||region.view!=='section'||!object(region.recognition)||region.recognition.sectionCutConfirmed!==true
+      ||!object(section)||!Array.isArray(section.candidates)||section.candidates.length>pathIds.size
+      ||!section.candidates.every(c=>object(c)&&typeof c.id==='string'&&point(c.center)
+        &&ring(c.outer)&&ring(c.inner)&&c.provenance==='native-vector-concentric-outlines')){
+      delete (x.base as unknown as Record<string,unknown>).section;
+      if(x.base.profile.view==='section') x.base.notes=['Section evidence not restored. Reprocess this region from the original PDF.'];
+    }
   }
   if(x.cadEdits!==undefined){
     if(!object(x.cadEdits))throw Error('Unreadable native CAD entities.');

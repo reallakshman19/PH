@@ -20,7 +20,8 @@ export interface ScopedExclusionMask {
 }
 export type Representation='centerline'|'pipe-od'|'thick-line'|'mixed';
 export interface RegionProfile {
-  view:'isometric'|'plan'|'elevation'|'schematic';
+  view:'isometric'|'plan'|'elevation'|'schematic'|'section';
+  sectionCutConfirmed?:boolean;
   representation:Representation;
   source:'auto'|'native'|'raster'|'hybrid';
   scale:'nts'|'scaled'|'dimension-driven'|'unknown';
@@ -43,7 +44,7 @@ export interface RegionProfile {
 }
 export function profileForRegion(region:SourceRegion):RegionProfile{
   const rec=region.recognition,adv=rec?.advanced;
-  const view=rec?.purpose==='schematic'?'schematic'
+  const view=region.view==='section'?'section':rec?.purpose==='schematic'?'schematic'
     :region.view==='isometric'?'isometric'
     :region.view==='elevation'?'elevation'
     :region.view==='schematic'?'schematic':'plan';
@@ -60,6 +61,7 @@ export function profileForRegion(region:SourceRegion):RegionProfile{
     maxPairWidthPt:adv?.maxPairWidthPt??50,
     thickStrokePt:adv?.thickStrokePt??2,
   };
+  if(view==='section'&&rec?.sectionCutConfirmed===true)profile.sectionCutConfirmed=true;
   if(adv?.layers?.length)profile.layers=adv.layers;
   if(adv?.drafting!==undefined)profile.drafting=adv.drafting;
   if(adv?.strokeFocus!==undefined)profile.strokeFocus=adv.strokeFocus;
@@ -109,6 +111,7 @@ export interface RegionResult {
   routes:readonly Route[];
   remainingPathIds:readonly string[];
   draftingPathIds?:readonly string[];
+  section?:import('./sectionRecognition').PipeSectionRecognition;
   notes:readonly string[];
 }
 export type Box=SceneRect;
