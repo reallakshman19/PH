@@ -212,12 +212,16 @@ export async function flattenNativePdfAnnotationsWithPageCount(
         // as secure content redaction.
         throw new Error('Cannot safely flatten a native /Redact annotation: secure content removal is required.');
       }
-      if (!isVisible(annotation, lib) || subtype === 'Popup') continue;
+      if (subtype === 'Popup') continue;
       try {
+      if (!isVisible(annotation, lib)) continue;
       // Viewer-rendered native text and directional markup may legitimately
       // lack /AP. Reuse the existing reader and appearance generators.
       const existingNormal = annotation.lookupMaybe(lib.PDFName.of('AP'),lib.PDFDict)?.get(lib.PDFName.of('N'));
       if (!existingNormal && !annotation.get(lib.PDFName.of('IRT')) && ['FreeText','Underline','StrikeOut','Squiggly'].includes(subtype ?? '')) {
+        if (annotation.has(lib.PDFName.of('OC'))) {
+          throw new Error(`Cannot synthesize native ${subtype} annotation on page ${index+1}: optional content /OC`);
+        }
         const model = parseRootAnnotation(annotation,page,index+1,i,lib);
         const rect = numbers(annotation,'Rect',lib,4) as [number,number,number,number] | null;
         if (!model || !rect) throw Error(`Cannot flatten native ${subtype} annotation on page ${index+1}: invalid geometry`);
@@ -232,7 +236,7 @@ export async function flattenNativePdfAnnotationsWithPageCount(
         if (!annotation.has(lib.PDFName.of('CA'))) annotation.set(lib.PDFName.of('CA'),lib.PDFNumber.of(alpha));
         if (subtype === 'FreeText') {
           const orientation=annotation.lookupMaybe(lib.PDFName.of('Rotate'),lib.PDFNumber)?.asNumber()??0;
-          if (orientation%360 || annotation.has(lib.PDFName.of('OC'))) throw Error('Unsupported native FreeText rotation or optional content');
+          if (orientation%360) throw Error('Unsupported native FreeText rotation');
           await attachNativeFreeTextAppearance(pdf,annotation,model,rect,color(readStrokeColor(model)),
             fill==='transparent'?undefined:color(fill),1,readStrokeWidth(model),lib,undefined,createMarkupSpace(page.getCropBox(),page.getRotation().angle));
         } else {
@@ -279,11 +283,15 @@ export async function flattenNativePdfAnnotationsWithPageCount(
         throw new Error(`Cannot flatten native ${subtype ?? 'unknown'} annotation on page ${index + 1}: invalid appearance geometry`);
       }
 
+      // Complete all fallible appearance checks before queuing page paint.
+      // A failed placement must be classified together with its review family.
+      const compensation = (annotation.lookupMaybe(lib.PDFName.of('F'), lib.PDFNumber)?.asNumber() ?? 0) & 16
+        ? noRotateCompensation(rect!, page.getRotation().angle) : null;
+      const alpha = annotation.lookupMaybe(lib.PDFName.of('CA'), lib.PDFNumber)?.asNumber();
       // Preserve the exact original appearance stream and its font/image
       // resources; only its placement CTM is appended to the parent page.
       drawings.set(i,()=>{
       const xObjectName = page.node.newXObject('PdfHubFlatAnnot', appearance.ref);
-      const alpha = annotation.lookupMaybe(lib.PDFName.of('CA'), lib.PDFNumber)?.asNumber();
       const alphaName = alpha !== undefined && Number.isFinite(alpha)
         && alpha >= 0 && alpha < 1
           ? page.node.newExtGState('PdfHubFlatAnnotAlpha', pdf.context.obj({
@@ -293,12 +301,7 @@ export async function flattenNativePdfAnnotationsWithPageCount(
       page.pushOperators(
         lib.pushGraphicsState(),
         ...(alphaName ? [lib.setGraphicsState(alphaName)] : []),
-        ...((annotation.lookupMaybe(lib.PDFName.of('F'), lib.PDFNumber)?.asNumber() ?? 0) & 16
-          ? (() => {
-              const compensation = noRotateCompensation(rect!, page.getRotation().angle);
-              return compensation ? [lib.concatTransformationMatrix(...compensation)] : [];
-            })()
-          : []),
+        ...(compensation ? [lib.concatTransformationMatrix(...compensation)] : []),
         lib.concatTransformationMatrix(...transform),
         lib.drawObject(xObjectName),
         lib.popGraphicsState(),
@@ -308,7 +311,10 @@ export async function flattenNativePdfAnnotationsWithPageCount(
         if (!options?.preserveUnsupportedAnnotations) throw error;
         retainedFamilySeeds.add(i);
         const raw=annots.get(i);
-        const name=original.lookupMaybe(lib.PDFName.of('NM'),lib.PDFString,lib.PDFHexString)?.decodeText();
+        const rawName=original.get(lib.PDFName.of('NM'));
+        const resolvedName=rawName?pdf.context.lookup(rawName):undefined;
+        const name=resolvedName instanceof lib.PDFString||resolvedName instanceof lib.PDFHexString
+          ? resolvedName.decodeText():undefined;
         retainedAnnotations.push({pageNumber:index+1,annotationId:name??raw?.toString()??String(i),
           subtype:subtype??'unknown',reason:error instanceof Error?error.message:String(error)});
       }

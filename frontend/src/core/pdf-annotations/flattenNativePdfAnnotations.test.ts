@@ -66,6 +66,44 @@ describe('native /AP vector flattened export', () => {
     await expect(flattenNativePdfAnnotationsWithPageCount(await doc.save(),undefined,{preserveUnsupportedAnnotations:true})).rejects.toThrow(/secure content removal/);
   });
 
+  it('retains a NoRotate annotation family when unsupported page rotation prevents its paint', async () => {
+    const doc=await PDFDocument.create(),page=doc.addPage([300,400]),k=PDFName.of;
+    // Keep a genuine normal Form while exercising an unsupported rotation from an imported page.
+    page.node.set(k('Rotate'),doc.context.obj(45));
+    const normal=doc.context.register(doc.context.flateStream('q 0 0 1 rg 0 0 20 20 re f Q',
+      {Type:'XObject',Subtype:'Form',BBox:[0,0,20,20],Resources:{}}));
+    const root=doc.context.obj({Type:'Annot',Subtype:'Stamp',NM:PDFString.of('unsupported-placement'),
+      Rect:[20,20,60,50],F:16,AP:{N:normal}});
+    const rootRef=doc.context.register(root);
+    const reply=doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Text',Rect:[20,20,40,40],
+      IRT:rootRef,AP:{N:normal}}));
+    const supported=doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Square',Rect:[140,20,160,40],AP:{N:normal}}));
+    page.node.set(k('Annots'),doc.context.obj([reply,supported,rootRef]));
+    const input=await doc.save();
+    await expect(flattenNativePdfAnnotations(input)).rejects.toThrow(/NoRotate/);
+    const best=await flattenNativePdfAnnotationsWithPageCount(input,undefined,{preserveUnsupportedAnnotations:true});
+    expect(best.retainedAnnotations).toMatchObject([{annotationId:'unsupported-placement',subtype:'Stamp',reason:expect.stringContaining('NoRotate')}]);
+    const saved=await PDFDocument.load(best.bytes),outPage=saved.getPage(0);
+    expect(outPage.node.Annots()!.asArray().map(ref=>ref.toString())).toEqual([reply,rootRef].map(ref=>ref.toString()));
+    expect(outPage.node.Resources()!.lookup(k('XObject'),PDFDict).keys()).toHaveLength(1);
+  });
+
+  it.each(['Underline','StrikeOut','Squiggly'])('does not unconditionally paint a layer-controlled %s without an appearance',async subtype=>{
+    const doc=await PDFDocument.create(),page=doc.addPage([300,400]),k=PDFName.of;
+    const layer=doc.context.register(doc.context.obj({Type:'OCG',Name:PDFString.of('Review layer')}));
+    const annotation=doc.context.register(doc.context.obj({Type:'Annot',Subtype:subtype,NM:PDFString.of('layer-review'),
+      Rect:[20,80,180,100],QuadPoints:[20,100,180,100,20,80,180,80],C:[1,0,0],OC:layer}));
+    page.node.set(k('Annots'),doc.context.obj([annotation]));
+    const input=await doc.save();
+    await expect(flattenNativePdfAnnotations(input)).rejects.toThrow(/optional content \/OC/);
+    const best=await flattenNativePdfAnnotationsWithPageCount(input,undefined,{preserveUnsupportedAnnotations:true});
+    expect(best.retainedAnnotations).toMatchObject([{annotationId:'layer-review',subtype}]);
+    const saved=await PDFDocument.load(best.bytes),out=saved.getPage(0).node.Annots();
+    expect(out?.size()).toBe(1);
+    expect(out?.lookup(0,PDFDict).get(k('OC'))?.toString()).toBe(layer.toString());
+    expect(out?.lookup(0,PDFDict).has(k('AP'))).toBe(false);
+  });
+
   it('reconstructs missing plain FreeText and directional text markup with existing renderers', async () => {
     const doc=await PDFDocument.create(),page=doc.addPage([300,400]);
     const entries=[

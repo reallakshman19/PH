@@ -87,14 +87,20 @@ check(
   0,
   { includeTests: false },
 );
-// Verify macro register-all imports exactly 4 step modules
-check(
-  'macro register-all has 4 step imports',
-  "import '\\./",
-  'core/macro/steps',
-  4,
-  { includeTests: false },
-);
+// Check exact side-effect registration inventory, including duplicates and omissions.
+const macroStepDirectory = path.join(srcDir, 'core', 'macro', 'steps');
+const macroRegisterAll = readFileSync(path.join(macroStepDirectory, 'register-all.ts'), 'utf8');
+const expectedMacroSteps = ['appearance-ops', 'conditional-ops', 'content-ops', 'document-ops', 'page-ops'];
+const actualMacroSteps = [...macroRegisterAll.matchAll(/^\s*import\s+['"]\.\/([^'"]+)['"]\s*;?/gm)]
+  .map(match => match[1]).sort();
+const macroStepsMatch = actualMacroSteps.length === expectedMacroSteps.length
+  && expectedMacroSteps.every((module, index) => actualMacroSteps[index] === module);
+console.log(`
+${macroStepsMatch ? '✅ PASS' : '❌ FAIL'}  [macro register-all imports the exact step inventory] ${actualMacroSteps.join(', ')}`);
+if (!macroStepsMatch) {
+  console.log(`   Expected: ${expectedMacroSteps.join(', ')}`);
+  failCount += 1;
+}
 
 console.log(`\n${failCount === 0 ? '✅ All checks passed' : `❌ ${failCount} check(s) failed`}\n`);
 
