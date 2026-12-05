@@ -1,5 +1,5 @@
 import { useMatchProperties } from '@/core/annotations/matchPropertiesController';
-import { loadAnnotationToolPreferences, useAppearancePreferences } from '@/core/annotations/toolPreferences';
+import { loadAnnotationToolPreferences, saveAppearancePreset, useAppearancePreferences } from '@/core/annotations/toolPreferences';
 import { useEffect, useMemo, useState } from 'react';
 import { CAD_NUDGE_STEPS, type CadMoveAxis, type CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { MAX_OFFSET_PT } from '@/core/cad-geometry/cadProjectCodec';
@@ -163,6 +163,7 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
   const clipboard=useMatchProperties(s=>s.clipboard);
   const presets=useAppearancePreferences(s=>s.presets);
   const [presetId,setPresetId]=useState('');
+  const [presetName,setPresetName]=useState('');
   useEffect(()=>{void loadAnnotationToolPreferences();},[]);
   const [entityFilter,setEntityFilter]=useState('');
   const [entityPage,setEntityPage]=useState(0);
@@ -208,8 +209,10 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
       <div className="flex flex-wrap items-center gap-1" aria-label="CAD appearance tools">
         <button type="button" className={button} disabled={!editor.activeAppearance} onClick={()=>editor.copyAppearance()}>Copy appearance</button>
         <button type="button" className={button} disabled={!clipboard} onClick={()=>{onEditAction();editor.applyAppearance(clipboard??undefined);}}>Paste appearance</button>
-        <button type="button" className={button} disabled={!editor.activeAppearance||!multiple} onClick={()=>{onEditAction();editor.applyAppearance(editor.activeAppearance);}}>Match selection</button>
+        <button type="button" className={button} disabled={!editor.activeAppearance||!multiple} onClick={()=>{onEditAction();editor.applyAppearance(editor.activeAppearance,true);}}>Match selection</button>
         <button type="button" className={button} disabled={!editor.activeAppearance} onClick={()=>{onEditAction();void editor.selectSimilarAppearance();}}>Select similar paths</button>
+        <input aria-label="CAD preset name" placeholder="Preset name" className={field} value={presetName} onChange={e=>setPresetName(e.target.value)}/>
+        <button type="button" className={button} disabled={!editor.activeAppearance||!presetName.trim()} onClick={async()=>{if(editor.activeAppearance&&await saveAppearancePreset(presetName,editor.activeAppearance))setPresetName('');}}>Save preset</button>
         <select aria-label="CAD appearance preset" className="rounded border" value={presetId} onChange={e=>setPresetId(e.target.value)}><option value="">Appearance preset</option>{presets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
         <button type="button" className={button} disabled={!presets.some(p=>p.id===presetId)} onClick={()=>{onEditAction();editor.applyAppearance(presets.find(p=>p.id===presetId)?.snapshot);}}>Apply preset</button>
       </div>

@@ -326,12 +326,13 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     if(!activeAppearance){setError('Select a painted vector path.');return;}
     useMatchProperties.setState({clipboard:activeAppearance});setError('Path appearance copied.');
   }
-  function applyAppearance(source:AppearanceSnapshot|undefined){
+  function applyAppearance(source:AppearanceSnapshot|undefined,excludeSource=false){
     if(!source||!selections.length)return;
     try{
       const fields=useAppearancePreferences.getState().matchFields;
       const commands:CadEditCommand[]=[];
       for(const s of selections){
+        if(excludeSource&&s.id===activeSelection?.id)continue;
         const before=latestById.get(s.id),path=paths.get(s.id);
         if(!path||before?.hidden||path.content)continue;
         const base=withCadPaint(path,before?.appearance);

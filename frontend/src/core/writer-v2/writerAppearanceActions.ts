@@ -17,7 +17,7 @@ export function copyWriterAppearance():WriterSelectionActionResult{
   useMatchProperties.setState({clipboard:captureWriterAppearance(item)});
   return {changed:true,ids:[item.id],message:'Writer appearance copied.'};
 }
-export async function applyWriterAppearance(source:AppearanceSnapshot|null|undefined):Promise<WriterSelectionActionResult>{
+export async function applyWriterAppearance(source:AppearanceSnapshot|null|undefined,excludeId?:string):Promise<WriterSelectionActionResult>{
   if(!source)return {changed:false,ids:[],message:'No appearance copied.'};
   const owner=captureDocumentMutationOwner();
   const initial=useWriterV2Store.getState(), ids=new Set(initial.selectedIds);
@@ -26,7 +26,7 @@ export async function applyWriterAppearance(source:AppearanceSnapshot|null|undef
   const result=await dispatchDurableWriterHelperLatest('Match Writer appearance',state=>{
     if(!isDocumentMutationOwnerCurrent(owner)||state.currentDocumentFingerprint!==initial.currentDocumentFingerprint)return null;
     const updates=state.elements.flatMap(element=>{
-      if(!ids.has(element.id)||state.editingId===element.id)return [];
+      if(!ids.has(element.id)||element.id===excludeId||state.editingId===element.id)return [];
       const patch=planWriterAppearance(source,element,fields);
       return patch?[{id:element.id,patch}]:[];
     });
@@ -35,13 +35,13 @@ export async function applyWriterAppearance(source:AppearanceSnapshot|null|undef
   });
   return {changed:result.changed,ids:result.changed?affected:[],message:result.changed?`Applied appearance to ${affected.length} Writer object(s).`:'No compatible changes. Finish active text editing before applying object typography.'};
 }
-export function selectSimilarWriterAppearance():WriterSelectionActionResult{
+export function selectSimilarWriterAppearance(scope:'page'|'document'|'selection'='page'):WriterSelectionActionResult{
   const source=writerAppearanceSource(),state=useWriterV2Store.getState(),settings=useAppearancePreferences.getState();
   if(!source)return {changed:false,ids:[],message:'Select a Writer source object.'};
   const snapshot=captureWriterAppearance(source);
   const selected=new Set(state.selectedIds);
   const ids=state.elements.filter(e=>!e.hidden&&e.documentFingerprint===source.documentFingerprint
-    &&(settings.scope==='document'||(settings.scope==='selection'?selected.has(e.id):e.pageIndex===source.pageIndex))
+    &&(scope==='document'||(scope==='selection'?selected.has(e.id):e.pageIndex===source.pageIndex))
     &&(!settings.sameType||e.type===source.type)&&matchesWriterAppearance(snapshot,e,settings.criteria,settings.sameType)).map(e=>e.id);
   state.dispatchWriterCommand({type:'SET_WRITER_SELECTION',ids});
   return {changed:ids.length>0,ids,message:`Selected ${ids.length} similar Writer object(s).`};

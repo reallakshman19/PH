@@ -75,8 +75,9 @@ export function planWriterAppearance(source:AppearanceSnapshot,target:WriterElem
     let changed=false;
     for(const node of serialized.nodes){
       const css=readWriterCss(typeof node.style==='string'?node.style:undefined);
-      for(const [k,v] of cssPatch)if(css.get(k)!==v){css.set(k,v);changed=true;}
-      if(changed)node.style=[...css].map(([k,v])=>k+': '+v).join('; ');
+      let nodeChanged=false;
+      for(const [k,v] of cssPatch)if(css.get(k)!==v){css.set(k,v);nodeChanged=true;}
+      if(nodeChanged){changed=true;node.style=[...css].map(([k,v])=>k+': '+v).join('; ');}
     }
     if(changed){
       const json=JSON.stringify(serialized.doc);
