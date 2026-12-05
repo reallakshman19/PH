@@ -2729,7 +2729,7 @@ async function registerNativeAnnotation(
     : JSON.stringify(annotation.data[field]) === JSON.stringify(sourceModel?.data[field]);
   const calloutFormattingChanged = annotation.type === 'callout' && sourceModel?.type === 'callout'
     && !sourceModel.data.nativeAppearanceImported && !sourceModel.data.nativeInterop?.richText
-    && !sameModel('calloutTextRuns');
+    && ['calloutTextRuns', 'arrowHead', 'leaders'].some(field => !sameModel(field));
   const leaderGeometryFields = ['rect', 'anchor', 'knee', 'leaderStyle'];
   const bodyScale = sourceBody && {
     x: (geometry.rect[2] - geometry.rect[0]) / (sourceBody[2] - sourceBody[0]),
@@ -3092,7 +3092,12 @@ async function registerNativeAnnotation(
     }
   }
   // Range formatting can change the paint with identical /Contents and /DA.
-  if (calloutFormattingChanged || typographyOnly) dict.delete(lib.PDFName.of('AP'));
+  const generatedFreeTextStyleChanged = Boolean(sourceModel && sourceDict
+    && (annotation.type === 'textbox' || annotation.type === 'callout') && sourceModel.type === annotation.type
+    && !sourceModel.data.nativeAppearanceImported && !sourceModel.data.nativeInterop?.richText
+    && ['fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'textColor', 'textAlign', 'backgroundColor', 'borderColor', 'borderWidth', 'opacity']
+      .some(field => !sameModel(field)));
+  if (calloutFormattingChanged || typographyOnly || generatedFreeTextStyleChanged) dict.delete(lib.PDFName.of('AP'));
   if ((annotation.type === 'textbox' || annotation.type === 'callout')
     && !dict.get(lib.PDFName.of('AP'))
     && (!sourceDict
@@ -3100,7 +3105,7 @@ async function registerNativeAnnotation(
       || Boolean(annotation.data.rotation)
       || !appearanceFieldsEquivalent(sourceDict, dict, ROOT_APPEARANCE_KEYS, lib))) {
     const sourceHasAppearance = Boolean(sourceDict?.get(lib.PDFName.of('AP')));
-    const onlyTextChanged = !calloutFormattingChanged && sourceDict && sourceHasAppearance
+    const onlyTextChanged = !calloutFormattingChanged && !generatedFreeTextStyleChanged && sourceDict && sourceHasAppearance
       && appearanceFieldsEquivalent(sourceDict, dict, ROOT_APPEARANCE_KEYS.filter((key) => key !== 'Contents'), lib);
     if (sourceHasAppearance && !onlyTextChanged && !typographyOnly && hasNativeRichText(sourceDict, lib)) {
       throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely edit native appearance: its geometry or style changed together with the rich text.');

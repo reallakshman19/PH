@@ -56,6 +56,7 @@ export function parseReplacement(field: AppearanceField, text: string): string |
     textAlign: ['left', 'center', 'right'],
     lineStartCap: ['none', 'arrow', 'circle', 'square'],
     lineEndCap: ['none', 'arrow', 'circle', 'square'],
+    arrowHead: ['open', 'filled', 'circle', 'square', 'slash', 'diamond', 'none'],
   };
   if (field === 'fontFamily') return value || undefined;
   return choices[field]?.includes(value) ? value : undefined;

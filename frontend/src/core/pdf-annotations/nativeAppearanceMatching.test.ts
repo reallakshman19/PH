@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream } from 'pdf-lib';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
 import { formatNativeRichText } from './nativeRichTextEdit';
@@ -28,7 +28,7 @@ describe('native appearance matching', () => {
     expect(reopened.data.borderWidth).toBe(3);
     const output = await PDFDocument.load(second.bytes);
     const root = output.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
-    const form = root.lookup(PDFName.of('AP'), PDFDict).lookup(PDFName.of('N'), PDFRawStream);
+    const form = root.lookup(PDFName.of('AP'), PDFDict).lookup(PDFName.of('N'), PDFStream) as PDFRawStream;
     const content = new TextDecoder().decode(decodePDFRawStream(form).decode());
     expect(content).toContain('0 0 1 RG');
     expect(content).toContain('3 w');

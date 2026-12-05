@@ -33,6 +33,16 @@ describe('annotation appearance', () => {
     expect(buildAppearancePatch(a('sticky-note'), a('shape-rect')).backgroundColor).toBeUndefined();
     expect(buildAppearancePatch(a('shape-rect'), a('highlight')).backgroundColor).toBeUndefined();
   });
+  it('changes app callout arrowheads and text-run formatting without copying any geometry or text', () => {
+    const target = a('callout', { text: 'Keep me', fontSize: 10,
+      calloutTextRuns: [{ text: 'Keep ', face: 'sans', fontSize: 10 }, { text: 'me', face: 'serif', fontSize: 12 }],
+      leaders: [{ id: 'a', anchor: { x: 1, y: 2 }, knee: { x: 3, y: 4 }, arrowHead: 'open' },
+        { id: 'b', anchor: { x: 5, y: 6 }, arrowHead: 'open' }] });
+    const result = prepareAppearanceData(target, { arrowHead: 'filled', fontSize: 18 });
+    expect(result?.leaders).toEqual(target.data.leaders?.map(branch => ({ ...branch, arrowHead: 'filled' })));
+    expect(result?.calloutTextRuns).toEqual([{ text: 'Keep ', face: 'sans', fontSize: 18 }, { text: 'me', face: 'serif', fontSize: 18 }]);
+    expect(result?.text).toBe('Keep me');
+  });
   it('preserves protected artwork and ignores no-op changes', () => {
     const stamp = a('stamp', { hasCustomAppearance: true, nativeStampAppearanceKind: 'imported' });
     expect(resolveAppearance(stamp)).toEqual({});

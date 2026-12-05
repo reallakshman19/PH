@@ -1,4 +1,7 @@
 import type { AnnotationData, AnnotationStyle, PdfAnnotation } from './types';
+import { normalizeCalloutTextRuns, isCalloutRunSize } from './calloutTextRuns';
+import { freeTextFace } from './freeTextTypography';
+import { primaryCalloutLeader } from './callout-geometry';
 import { getEditableAppearanceFields, getTransferableAppearanceFields, type AppearanceField } from './appearanceCapabilities';
 import { readAppearanceOpacity, readFillColor, readStrokeColor, readStrokeWidth } from './readers';
 import { guardNativeInteropAnnotationPatch, guardNativeInteropStylePatch, isImportedBoxArtworkReadOnly, isImportedStampArtworkReadOnly, isNativeRichTextReadOnly } from './nativeInteropFidelity';
@@ -40,6 +43,13 @@ export function resolveAppearance(annotation: PdfAnnotation): AnnotationData {
       case 'borderStyle': value = d.borderStyle ?? 'solid'; break;
       case 'lineStartCap': value = d.lineStartCap ?? 'none'; break;
       case 'lineEndCap': value = d.lineEndCap ?? (annotation.type === 'arrow' ? 'arrow' : 'none'); break;
+      case 'arrowHead': {
+        const primary = primaryCalloutLeader(d);
+        const head = primary?.arrowHead ?? d.arrowHead ?? 'open';
+        // Do not pretend that heterogeneous branch arrowheads form one style.
+        value = d.leaders?.some(branch => (branch.arrowHead ?? 'open') !== head) ? undefined : head;
+        break;
+      }
       case 'fontFamily': value = d.fontFamily ?? 'Helvetica, Arial, sans-serif'; break;
       case 'fontSize': value = d.fontSize ?? (annotation.type === 'callout' ? 10 : annotation.type === 'stamp' ? 13 : 12); break;
       case 'fontWeight': value = d.fontWeight ?? 'normal'; break;
@@ -47,7 +57,7 @@ export function resolveAppearance(annotation: PdfAnnotation): AnnotationData {
       case 'textAlign': value = d.textAlign ?? 'left'; break;
       case 'textColor': value = d.textColor ?? (annotation.type === 'textbox' ? '#0f172a' : annotation.type === 'stamp' ? '#b91c1c' : '#111827'); break;
     }
-    if (isNativeRichTextReadOnly(annotation) && ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'textAlign', 'textColor'].includes(field)) continue;
+    if (annotation.data.nativeInterop?.richText && ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'textAlign', 'textColor'].includes(field)) continue;
     if (value !== undefined) Object.assign(result, { [field]: value });
   }
   return result;
@@ -109,6 +119,12 @@ export function prepareAppearanceData(annotation: PdfAnnotation, requested: Appe
   const next: AnnotationData = { ...annotation.data };
   const setField = (field: string, value: unknown) => {
     if (!allowed.has(field) || value === undefined) return;
+    if (!inspector && field === 'arrowHead') {
+      if (annotation.type !== 'callout' || annotation.data.nativeAppearanceImported || annotation.data.nativeInterop?.richText
+        || !['open', 'filled', 'circle', 'square', 'slash', 'diamond', 'none'].includes(String(value))) return;
+      const arrowHead = value as NonNullable<AnnotationData['arrowHead']>;
+      if (next.leaders) next.leaders = next.leaders.map(branch => ({ ...branch, arrowHead }));
+    }
     Object.assign(next, { [field]: value });
     const legacy = storedAliases[field as keyof typeof storedAliases];
     if (legacy && Object.hasOwn(annotation.data, legacy)) Object.assign(next, { [legacy]: value });
@@ -117,6 +133,17 @@ export function prepareAppearanceData(annotation: PdfAnnotation, requested: Appe
   for (const field of allowed) if (Object.hasOwn(guarded, field)) setField(field, guarded[field]);
   for (const [alias, field] of Object.entries(aliases)) {
     if (!Object.hasOwn(guarded, field) && Object.hasOwn(guarded, alias)) setField(field, guarded[alias]);
+  }
+  if (!inspector && annotation.type === 'callout' && !annotation.data.nativeInterop?.richText && !annotation.data.nativeAppearanceImported) {
+    const runs = normalizeCalloutTextRuns(annotation.data.calloutTextRuns, annotation.data.text ?? '');
+    if (runs && (Object.hasOwn(guarded, 'fontFamily') || Object.hasOwn(guarded, 'fontSize'))) {
+      const nextRuns = runs.map(run => ({
+        ...run,
+        ...(typeof guarded.fontFamily === 'string' ? { face: freeTextFace(guarded.fontFamily) } : {}),
+        ...(isCalloutRunSize(guarded.fontSize) ? { fontSize: guarded.fontSize } : {}),
+      }));
+      next.calloutTextRuns = normalizeCalloutTextRuns(nextRuns, annotation.data.text ?? '');
+    }
   }
   if (Object.keys(next).every(key => same(next[key], annotation.data[key]))) return;
   if (richTypography) {

@@ -59,7 +59,7 @@ export function getEditableAppearanceFields(type: AnnotationType): readonly Appe
 export function getTransferableAppearanceFields(type: AnnotationType): readonly AppearanceField[] {
   return getEditableAppearanceFields(type).filter(field =>
     field !== 'autoSize' && field !== 'leaderStyle' && field !== 'borderRadius'
-    && field !== 'lineHeight' && field !== 'arrowHead'
+    && field !== 'lineHeight'
     && !((type === 'textbox' || type === 'callout') && field === 'borderStyle'),
   );
 }

@@ -13,7 +13,7 @@ const labels: Partial<Record<AppearanceField, string>> = {
   backgroundColor: 'Fill / note colour', borderColor: 'Stroke colour', borderWidth: 'Line width',
   borderStyle: 'Line pattern', opacity: 'Opacity', textColor: 'Text colour',
   fontSize: 'Font size', fontFamily: 'Font family', fontWeight: 'Font weight', fontStyle: 'Font style',
-  textAlign: 'Text alignment', lineStartCap: 'Start cap', lineEndCap: 'End cap',
+  textAlign: 'Text alignment', lineStartCap: 'Start cap', lineEndCap: 'End cap', arrowHead: 'Callout arrowhead',
 };
 const fields = Object.keys(labels) as AppearanceField[];
 const buttonClass = 'inline-flex items-center gap-1 rounded px-2 py-1 text-xs whitespace-nowrap hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40';
