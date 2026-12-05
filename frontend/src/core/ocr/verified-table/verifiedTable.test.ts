@@ -44,6 +44,19 @@ describe('ruled table ownership', () => {
     }
   });
 
+  it('retains curved grid topology under uneven illumination and deterministic speckles',()=>{
+    const input=makeRuledTable('complete');
+    for(let y=0;y<input.height;y++)for(let x=0;x<input.width;x++){
+      const i=y*input.width+x;
+      input.gray[i]=input.gray[i]<100?110+Math.round(25*x/input.width):200+Math.round(50*x/input.width);
+      if(input.gray[i]>169&&(x*173+y*233)%997===0)input.gray[i]=145;
+    }
+    const grid=detectRuledTableGrid(input.gray,input.width,input.height);
+    expect(grid?.columns).toHaveLength(4);expect(grid?.rows).toHaveLength(5);
+    for(const [i,x] of grid!.columns.entries())expect(Math.abs(x-input.columns[i])).toBeLessThanOrEqual(3);
+    expect(mapVerifiedTableCells(grid!,input.width,input.height,input.width,input.height)?.flat()).toHaveLength(12);
+  });
+
   it.each(['blank', 'merged'] as const)('withholds the grid for a %s region', kind => {
     const input = makeRuledTable(kind);
     expect(detectRuledTableGrid(input.gray, input.width, input.height)).toBeUndefined();

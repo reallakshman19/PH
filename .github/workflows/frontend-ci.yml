@@ -67,6 +67,10 @@ jobs:
         working-directory: frontend
         run: node scripts/writer-v2-disabled-tools-audit.mjs
 
+      - name: Independent Table Pro Node tests
+        working-directory: frontend/packages/table-pro
+        run: pnpm --dir ../.. exec tsc -p "$PWD/tsconfig.json" && node scripts/build-offline.mjs && node --test tests/*.test.mjs
+
       - name: Portable test suite
         working-directory: frontend
         run: pnpm exec vitest run --pool=forks --maxWorkers=1

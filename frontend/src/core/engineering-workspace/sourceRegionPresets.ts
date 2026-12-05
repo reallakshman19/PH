@@ -32,8 +32,8 @@ const nameKey=(name:string)=>name.toLowerCase();
 
 function reusableRecognition(recognition: RegionRecognition | undefined): PresetRecognitionSettings | undefined {
   if (!recognition) return undefined;
-  const { groupId: _g, relatedRegionIds: _r, parentRegionId: _p, symbolTemplate: _s, ...rest } = recognition;
-  void _g; void _r; void _p; void _s;
+  const { groupId: _g, relatedRegionIds: _r, parentRegionId: _p, symbolTemplate: _s, sectionCutConfirmed: _cut, ...rest } = recognition;
+  void _g; void _r; void _p; void _s; void _cut;
   return Object.keys(rest).length ? rest : undefined;
 }
 

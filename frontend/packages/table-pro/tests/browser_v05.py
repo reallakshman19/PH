@@ -1,0 +1,28 @@
+from pathlib import Path
+from playwright.sync_api import sync_playwright,expect
+from openpyxl import Workbook,load_workbook
+from openpyxl.styles import Font,PatternFill,Alignment
+from docx import Document
+from docx.oxml import OxmlElement
+from docx.shared import Pt
+import tempfile,os,io,json,time
+import xlsxwriter
+root=Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory() as tmp:
+ d=Path(tmp);w=Workbook();s=w.active;s.title='Design';s.merge_cells('A1:C1');s['A1']='DESIGN DATA';s.merge_cells('A2:A3');s['A2']='P-101';s['B2']='001';s['C2']='=1+1';s['B3']='25';s['C3']='MPa';s['B2'].font=Font(bold=True);s['B2'].fill=PatternFill('solid',fgColor='AABBCC');s['B2'].alignment=Alignment(horizontal='right');s.print_title_rows='1:1';w.create_sheet('Second')['A1']='SECOND SHEET';w.save(d/'input.xlsx')
+ shared=xlsxwriter.Workbook(str(d/'shared.xlsx'));sh=shared.add_worksheet('Shared');sh.write_string('A1','001');sh.write_formula('B1','=1+1',None,2);sh.write_rich_string('C1',shared.add_format({'bold':True}),'Bold',' plain');shared.close()
+ word=Document();t=word.add_table(rows=3,cols=3);t.cell(0,0).merge(t.cell(0,2)).text='DESIGN DATA';t.cell(1,0).merge(t.cell(2,0)).text='P-101';t.cell(1,1).text='001';p=t.cell(1,2).paragraphs[0];p.add_run('25').bold=True;p.add_run('2').font.superscript=True;p.add_run().add_break();p.add_run('MPa');t.cell(2,1).text='30';t.cell(2,2).text='=1+1';t.rows[0]._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'));word.add_table(rows=1,cols=1).cell(0,0).text='SECOND TABLE';word.save(d/'input.docx')
+ with sync_playwright() as pw:
+  b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),args=['--no-sandbox']);page=b.new_page(accept_downloads=True);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.set_content((root/'table-pro-offline.html').read_text());
+  cell=lambda r,c:page.locator(f'td[data-row="{r}"][data-col="{c}"]')
+  def load(path):page.locator('#file').set_input_files(str(path));
+  def save(button,path):
+   with page.expect_download() as dl:page.locator('#'+button).click()
+   dl.value.save_as(str(path))
+  load(d/'input.xlsx');expect(cell(0,0)).to_have_text('DESIGN DATA');expect(cell(0,0)).to_have_attribute('colspan','3');expect(cell(1,0)).to_have_attribute('rowspan','2');expect(cell(1,1)).to_have_text('001');expect(cell(1,2)).to_have_text('=1+1');expect(cell(1,1)).to_have_css('background-color','rgb(170, 187, 204)');save('xlsxExport',d/'output.xlsx');out=load_workbook(d/'output.xlsx');s=out.active;assert str(s.merged_cells)=='A1:C1 A2:A3',str(s.merged_cells);assert s['B2'].value=='001' and s['C2'].value=='=1+1' and s['C2'].data_type=='s';assert s['B2'].font.bold and s['B2'].fill.fgColor.rgb=='FFAABBCC';assert s.print_title_rows=='$1:$1';load(d/'output.xlsx');expect(cell(1,2)).to_have_text('=1+1');page.locator('#officeIndex').fill('2');load(d/'input.xlsx');expect(cell(0,0)).to_have_text('SECOND SHEET');page.locator('#officeIndex').fill('1');
+  load(d/'shared.xlsx');expect(cell(0,0)).to_have_text('001');expect(cell(0,1)).to_have_text('2');expect(cell(0,2)).to_have_text('Bold plain');expect(cell(0,2).locator('span').first).to_have_css('font-weight','700');expect(page.locator('#recoveryText')).to_contain_text('=1+1');
+  load(d/'input.docx');expect(cell(0,0)).to_have_text('DESIGN DATA');expect(cell(0,0)).to_have_attribute('colspan','3');expect(cell(1,0)).to_have_attribute('rowspan','2');expect(cell(1,2)).to_have_text('252\nMPa');save('docxExport',d/'output.docx');out=Document(d/'output.docx');t=out.tables[0];assert t.cell(0,0).text=='DESIGN DATA' and t.cell(0,2).text=='DESIGN DATA';assert t.cell(1,0).text==t.cell(2,0).text=='P-101';assert t.cell(1,2).text=='252\nMPa';assert t.rows[0]._tr.trPr.find('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}tblHeader') is not None;assert t.cell(1,2).paragraphs[0].runs[0].bold and t.cell(1,2).paragraphs[0].runs[1].font.superscript;load(d/'output.docx');expect(cell(1,2)).to_have_text('252\nMPa');page.locator('#officeIndex').fill('2');
+  load(d/'input.docx');expect(cell(0,0)).to_have_text('SECOND TABLE');page.locator('#officeIndex').fill('1');
+  (d/'large.csv').write_text('\n'.join(','.join(f'R{r}C{c}' for c in range(20)) for r in range(1000)));start=time.perf_counter();load(d/'large.csv');expect(cell(0,0)).to_have_text('R0C0');assert page.locator('#grid td').count()==1600;page.locator('#jumpRow').fill('1000');page.locator('#jumpRow').press('Tab');expect(cell(999,19)).to_have_text('R999C19');cell(999,19).click();page.locator('#editor').fill('updated');page.locator('#apply').click();expect(cell(999,19)).to_have_text('updated');page.locator('#undo').click();expect(cell(999,19)).to_have_text('R999C19');page.locator('#redo').click();expect(cell(999,19)).to_have_text('updated');# Merge straddling a row-window boundary must remain fully visible and editable.
+  page.locator('#jumpRow').fill('80');page.locator('#jumpRow').press('Tab');cell(79,0).click();page.locator('#grid').press('Shift+ArrowDown');page.locator('#merge').click();expect(cell(79,0)).to_have_attribute('rowspan','2');expect(cell(79,0)).to_have_text('R79C0\nR80C0');assert not errors,errors
+  print('PASS: independent openpyxl XLSX and python-docx DOCX inputs; native export parsed independently; merges, rich text, literal formulas, leading zeros, repeat headers and sheet/table selection. Large table: 20,000 logical cells, 1,600 mounted cells initially, last-row edit/undo/redo and cross-window merge passed; shared strings and cached formula recovery passed; total scenario %.2fs; zero JS errors.'%(time.perf_counter()-start));b.close()

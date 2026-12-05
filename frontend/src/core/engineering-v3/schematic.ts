@@ -1,8 +1,9 @@
-import type {CurvePiece,RegionProfile,RegionResult,Route} from './contracts';
+import type {AcquiredRegion,CurvePiece,RegionProfile,RegionResult,Route} from './contracts';
 import type {Point2D} from '../cad-geometry/types';
 import {pathSegments} from '../engineering-canvas/curveIntersections';
 import {pathGeometryBounds} from '../engineering-canvas/pathBounds';
 import {schematicGroups,type SchematicGraph,type SchematicNode,type SchematicLinkKind,type SchematicNodeKind} from '../schematic/connectivity';
+import {applySourceDotJunctions} from './schematicJunctions';
 import {buildRouteGraph} from './routeGraph';
 import {dimensionTexts,type DimensionText} from './dimensions';
 import {curveLength,dist,pointAt} from './geometry';
@@ -12,18 +13,23 @@ import {matchSymbols,matchMultiSegmentSymbols,type SymbolTemplate} from './compo
 const signalLayer=(s:string)=>/(?:^|[-_ .])(?:signal|signals|instrument|instr|control|pneumatic|electrical)(?:$|[-_ .])/i.test(s);
 const processLayer=(s:string)=>/(?:^|[-_ .])(?:process|pipe|piping|pipeline|utility)(?:$|[-_ .])/i.test(s);
 /** Source style classifies links, not physical pipes. Unlayered solid and dashed lines
- * remain unclassified ('unknown') unless explicitly classified by layer or user override. */
-export function schematicRoutes(pieces:readonly CurvePiece[],profile:RegionProfile):Route[]{
+ * remain unclassified unless classified by layer or user override, or a filled source
+ * dot directly witnesses a compatible set of unlayered solid legs. */
+export function schematicRoutes(pieces:readonly CurvePiece[],profile:RegionProfile,acquired?:AcquiredRegion,allPieces=pieces):Route[]{
  const open=pieces.filter(p=>p.paint.includes('stroke')&&!p.closed&&!p.clipped&&curveLength(p.curve)>profile.tolerancePt);
- const routes:Route[]=open.map(p=>{
+ const base:Route[]=open.map(p=>{
   const layer=p.layer??'',kind=signalLayer(layer)?'signal':processLayer(layer)?'process':p.dashed&&profile.schematicDashedSignals?'signal':'unknown';
   return {id:JSON.stringify(['schematic',p.id]),kind:'centerline',curve:p.curve,sourceIds:p.memberIds??[p.id],layer:p.layer,schematicKind:kind};
  });
+ const routes=acquired&&profile.connectBranches!==false?applySourceDotJunctions(base,open,allPieces,acquired,profile):base;
  // Do not join signal and process paths at a graphical crossing. Preserve the
  // original geometry of unknown styles; allow manual reclassification later.
  const groups=new Map<string,Route[]>();
  for(const r of routes){const key=JSON.stringify([r.schematicKind,r.layer]);const list=groups.get(key)??[];list.push(r);groups.set(key,list);}
- const out=[...groups.values()].flatMap(rs=>rs[0].schematicKind==='process'&&profile.connectBranches!==false?splitUniqueBranches(rs,profile.tolerancePt):rs);
+ const out=[...groups.values()].flatMap(rs=>{
+  if(rs[0].schematicKind!=='process'||profile.connectBranches===false)return rs;
+  return [...splitUniqueBranches(rs.filter(r=>!r.schematicJunctions),profile.tolerancePt),...rs.filter(r=>r.schematicJunctions)];
+ });
  return out;
 }
 export interface SchematicDevice {id:string;kind:Exclude<SchematicNodeKind,'junction'>;label:string;point:Point2D;sourcePathIds:readonly string[];portNodeIds:readonly string[];matchedTemplateId?:string}
@@ -51,7 +57,7 @@ export function deriveSchematic(
  for(const route of result.routes){
   const kind=overrides[route.id]??route.schematicKind??'unknown';
   if(kind==='unknown'){unclassified.push(route.id);continue;}
-  const list=groups.get(kind)??[];list.push(route);groups.set(kind,list);
+  const list=groups.get(kind)??[];list.push(kind===route.schematicKind?route:{...route,schematicKind:kind as SchematicLinkKind,schematicJunctions:undefined});groups.set(kind,list);
  }
  for(const [kind,rs] of groups){
   const g=buildRouteGraph(rs,result.profile.tolerancePt),byRoute=new Map(rs.map(r=>[r.id,r]));

@@ -1,3 +1,6 @@
+import { layoutWriterCellText } from '@/core/writer-v2/table-pro/writerTableRichText';
+import type { WriterTableResolvedCell } from '@/core/writer-v2/table-pro/writerTableVisualStyles';
+import type { FontMetrics } from '../../../packages/table-pro/src/document-layout.js';
 import React from 'react';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import type { WriterTableSelection } from '@/core/writer-v2/table-pro/writerTableSelection';
@@ -5,6 +8,38 @@ import {
   buildWriterTableVisualModel,
   writerTableCellStyleToCss,
 } from '@/core/writer-v2/table-pro/writerTableVisualStyles';
+
+let measureContext: CanvasRenderingContext2D | null | undefined;
+const browserMetrics: FontMetrics = {
+  width(text, run) {
+    // jsdom has no canvas implementation; deterministic fallback also works before fonts load.
+    if (measureContext === undefined) {
+      measureContext = typeof CanvasRenderingContext2D !== 'undefined'
+        ? document.createElement('canvas').getContext('2d') : null;
+    }
+    const size = (run.size ?? 14) * (run.script && run.script !== 'normal' ? .72 : 1);
+    if (!measureContext) return Array.from(text).length * size * .56;
+    measureContext.font = `${run.italic ? 'italic' : 'normal'} ${run.bold ? 'bold' : 'normal'} ${size}px ${run.fontFamily || 'Arial'}`;
+    return measureContext.measureText(text).width;
+  },
+};
+function CellText({cell, zoom}: {cell: WriterTableResolvedCell; zoom: number}) {
+  const layout = layoutWriterCellText({text:cell.text,runs:cell.runs,style:cell.style,
+    widthPt:cell.width/zoom,heightPt:cell.height/zoom,metrics:browserMetrics});
+  if (!cell.runs?.length && layout.parts.length <= 1 && layout.scale >= .999) return <span style={{whiteSpace:'pre-wrap'}}>{cell.text}</span>;
+  // Keep the complete plain text accessible; positioned runs supply the visual display.
+  return <span aria-label={cell.text} title={layout.scale < .999 ? 'Text fitted to cell; resize for larger text.' : undefined}
+    style={{position:'absolute',inset:0,pointerEvents:'none'}}>
+    {layout.parts.map((part,i)=><span key={i} aria-hidden="true" style={{
+      position:'absolute',left:part.xPt*zoom,top:part.yPt*zoom,
+      fontSize:part.sizePt*zoom,lineHeight:`${part.sizePt*zoom}px`,
+      fontFamily:part.run.fontFamily, fontWeight:part.run.bold ? 700 : 400,
+      fontStyle:part.run.italic ? 'italic' : 'normal',color:part.run.color,
+      textDecoration:[part.run.underline?'underline':'',part.run.strikethrough?'line-through':''].filter(Boolean).join(' ') || 'none',
+      whiteSpace:'pre',
+    }}>{part.run.text}</span>)}
+  </span>;
+}
 
 export interface WriterTableBoxContentProps {
   element: WriterElementV2;
@@ -38,6 +73,7 @@ export const WriterTableBoxContent: React.FC<WriterTableBoxContentProps> = ({
     );
   }
 
+  const zoom = element.rect.width > 0 ? width / element.rect.width : 1;
   const selectedKeys = new Set(
     selection?.elementId === element.id
       ? selection.cells.map((cell) => `${cell.rowIndex}:${cell.columnIndex}`)
@@ -73,12 +109,10 @@ export const WriterTableBoxContent: React.FC<WriterTableBoxContentProps> = ({
             top: cell.y,
             width: cell.width,
             height: cell.height,
-            ...writerTableCellStyleToCss(cell.style),
+            ...writerTableCellStyleToCss(cell.style, zoom),
           }}
         >
-          <span className="min-w-0 truncate">
-            {cell.text}
-          </span>
+          <CellText cell={cell} zoom={zoom}/>
         </div>
       ))}
 
@@ -97,25 +131,12 @@ export const WriterTableBoxContent: React.FC<WriterTableBoxContentProps> = ({
               top: cell.y,
               width: cell.width,
               height: cell.height,
-              ...writerTableCellStyleToCss(cell.style),
+              ...writerTableCellStyleToCss(cell.style, zoom),
               outline: selected ? '2px solid #3B82F6' : undefined,
               outlineOffset: selected ? '-2px' : undefined,
             }}
           >
-            <span
-              className={[
-                'min-w-0',
-                cell.style.alignment === 'right' ? 'text-right' : '',
-                cell.style.alignment === 'center' ? 'text-center' : '',
-                cell.style.alignment === 'justify' ? 'text-justify' : '',
-              ].join(' ')}
-              style={{
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-              }}
-            >
-              {cell.text}
-            </span>
+            <CellText cell={cell} zoom={zoom}/>
           </div>
         );
       })}

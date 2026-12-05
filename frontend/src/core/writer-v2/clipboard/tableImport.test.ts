@@ -29,10 +29,14 @@ describe('writer-v2 table import', () => {
       <table>
         <tr><td colspan="2">Merged</td></tr>
         <tr><td rowspan="2">A</td><td>B</td></tr>
+        <tr><td><b>C</b><sup>2</sup></td></tr>
       </table>
     `);
 
     expect(table?.rows[0].cells[0].colSpan).toBe(2);
     expect(table?.rows[1].cells[0].rowSpan).toBe(2);
+    expect(table?.rows[2].cells[0].mergedInto).toEqual({rowIndex:1,columnIndex:0});
+    expect(table?.rows[2].cells[1].text).toBe('C2');
+    expect(table?.rows[2].cells[1].runs?.some(run=>run.script==='super')).toBe(true);
   });
 });

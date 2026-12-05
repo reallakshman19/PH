@@ -1,3 +1,4 @@
+import type { TextRun } from '../../../../packages/table-pro/src/content.js';
 import type { WriterElementV2, WriterTableCellStyle, WriterTableBorder } from '../types';
 import type { WriterCommand } from '../writerCommands';
 import type { WriterTableSelection } from './writerTableSelection';
@@ -217,6 +218,7 @@ export function buildUpdateTableCellTextCommand(
   rowIndex: number,
   columnIndex: number,
   text: string,
+  richRuns?: TextRun[],
 ): WriterTableCommandBridgeResult {
   const result = updateWriterTableCellText(
     elements,
@@ -224,6 +226,7 @@ export function buildUpdateTableCellTextCommand(
     rowIndex,
     columnIndex,
     text,
+    richRuns,
   );
 
   return toSingleElementUpdateCommand(

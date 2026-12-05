@@ -18,4 +18,3 @@ export function buildPath(shape: Pick<SourceScenePath, 'subpaths'|'analytic'>, d
   }
   return path;
 }
-

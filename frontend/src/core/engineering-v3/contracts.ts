@@ -20,7 +20,8 @@ export interface ScopedExclusionMask {
 }
 export type Representation='centerline'|'pipe-od'|'thick-line'|'mixed';
 export interface RegionProfile {
-  view:'isometric'|'plan'|'elevation'|'schematic';
+  view:'isometric'|'plan'|'elevation'|'schematic'|'section'|'assembly-section';
+  sectionCutConfirmed?:boolean;
   representation:Representation;
   source:'auto'|'native'|'raster'|'hybrid';
   scale:'nts'|'scaled'|'dimension-driven'|'unknown';
@@ -43,7 +44,7 @@ export interface RegionProfile {
 }
 export function profileForRegion(region:SourceRegion):RegionProfile{
   const rec=region.recognition,adv=rec?.advanced;
-  const view=rec?.purpose==='schematic'?'schematic'
+  const view=region.view==='section'||region.view==='assembly-section'?region.view:rec?.purpose==='schematic'?'schematic'
     :region.view==='isometric'?'isometric'
     :region.view==='elevation'?'elevation'
     :region.view==='schematic'?'schematic':'plan';
@@ -60,6 +61,7 @@ export function profileForRegion(region:SourceRegion):RegionProfile{
     maxPairWidthPt:adv?.maxPairWidthPt??50,
     thickStrokePt:adv?.thickStrokePt??2,
   };
+  if(view==='section'&&rec?.sectionCutConfirmed===true)profile.sectionCutConfirmed=true;
   if(adv?.layers?.length)profile.layers=adv.layers;
   if(adv?.drafting!==undefined)profile.drafting=adv.drafting;
   if(adv?.strokeFocus!==undefined)profile.strokeFocus=adv.strokeFocus;
@@ -89,7 +91,15 @@ export interface CurvePiece {
   id:string; pathId:string; curve:PathSegment; memberIds?:readonly string[];
   interval?:SourceInterval; memberIntervals?:readonly SourceInterval[];
   layer?:string; strokeWidth:number; style:string;
-  paint:CadHarvestedPath['paintingOp']; closed:boolean; clipped:boolean; dashed:boolean; 
+  paint:CadHarvestedPath['paintingOp']; closed:boolean; clipped:boolean; dashed:boolean;
+}
+/** Allow only subpixel source-path quantization at a printed junction's edge.
+ * This is not the general endpoint join tolerance, and it never moves the ink. */
+export const sourceDotEndpointRadius=(radius:number):number=>radius+Math.min(.02,radius*.02);
+export interface SchematicJunctionWitness {
+  sourcePathId:string;
+  point:Point2D;
+  radius:number;
 }
 export interface Route {
   id:string;
@@ -97,18 +107,29 @@ export interface Route {
   curve:PathSegment;
   sourceIds:readonly string[];
   sourceIntervals?:readonly SourceInterval[];
+  /** Pixel traces never become native source ownership. Optional on pre-attribution projects. */
+  acquisitionSource?:'native'|'raster'|'authored'|'mixed';
   graphicalWidthPt?:number;
   graphicalEndWidthsPt?:readonly [number,number];
   schematicKind?:'process'|'signal'|'unknown';
+  /** Auto-inferred unlayered process route: only witnessed ends may join. */
+  schematicJunctions?:readonly [SchematicJunctionWitness|null,SchematicJunctionWitness|null];
   componentHint?:'reducer'|'valve'|'flange';
   layer?:string;
   /** Engineering OD/length are intentionally not derived from graphical widths. */
+}
+export interface RasterAttribution {
+  nativeCandidates:number; rasterCandidates:number;
+  coveredRasterCandidates:number; trimmedRasterCandidates:number;
+  retainedRasterCandidates:number; ambiguousRasterCandidates:number;
 }
 export interface RegionResult {
   acquired:AcquiredRegion; profile:RegionProfile;
   routes:readonly Route[];
   remainingPathIds:readonly string[];
   draftingPathIds?:readonly string[];
+  rasterAttribution?:RasterAttribution;
+  section?:import('./sectionRecognition').PipeSectionRecognition;
   notes:readonly string[];
 }
 export type Box=SceneRect;

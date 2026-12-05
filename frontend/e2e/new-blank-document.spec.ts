@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import JSZip from 'jszip';
 
 async function openChooser(page: Page, fromFile = false) {
   if (fromFile) await page.getByRole('tab', { name: 'File' }).click();
@@ -209,15 +210,16 @@ test('standalone native CAD creates, edits, saves and reopens without PDF pages'
   await expect(workspace.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
   const [download]=await Promise.all([page.waitForEvent('download'),workspace.getByRole('button',{name:'Save CAD drawing'}).click()]);
   const bytes=await readFile(await download.path());
-  const saved=JSON.parse(bytes.toString('utf8'));
-  expect(saved.format).toBe('pdfhub-cad');
-  expect(saved.entities).toHaveLength(1);
-  expect(saved.entities[0].native).toBeTruthy();
-  expect(saved.sheet.calibration.unit).toBe('mm');
+  expect(download.suggestedFilename()).toMatch(/[.]v3[.]zip$/);
+  const zip=await JSZip.loadAsync(bytes);
+  const saved=JSON.parse(await zip.file('engineering-v3/project.json')!.async('text'));
+  const metadata=JSON.parse(await zip.file('engineering-v3/standalone-sheet.json')!.async('text'));
+  expect(Object.values(saved.regions[0].document.cadEdits)).toHaveLength(1);
+  expect(metadata.sheet.calibration.unit).toBe('mm');
   const fresh=await browser.newContext();
   try{
     const reopened=await fresh.newPage();await reopened.goto('/');
-    await reopened.getByLabel('Open CAD drawing file').setInputFiles({name:'native.pdfhub.cad.json',mimeType:'application/json',buffer:bytes});
+    await reopened.getByLabel('Open CAD drawing file').setInputFiles({name:'native.v3.zip',mimeType:'application/zip',buffer:bytes});
     await expect(reopened.getByRole('region',{name:'Standalone CAD workspace'})).toBeVisible();
     await expect(reopened.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
     await expect(reopened.locator('[data-page="1"]')).toHaveCount(0);
@@ -277,8 +279,9 @@ test('PDF Open and drop protect an unsaved standalone drawing until explicit dis
   await expect.poll(()=>confirmations).toEqual([expect.stringContaining('Discard the current CAD drawing')]);
   await expect(count).toContainText('1 CAD edit');
   const [download]=await Promise.all([page.waitForEvent('download'),workspace.getByRole('button',{name:'Save CAD drawing'}).click()]);
-  const saved=JSON.parse(await readFile(await download.path(),'utf8'));
-  expect(saved.entities).toHaveLength(1);
+  const saved=await JSZip.loadAsync(await readFile(await download.path()));
+  const project=JSON.parse(await saved.file('engineering-v3/project.json')!.async('text'));
+  expect(Object.values(project.regions[0].document.cadEdits)).toHaveLength(1);
 
   discard=true;
   const transfer=await page.evaluateHandle(bytes=>{

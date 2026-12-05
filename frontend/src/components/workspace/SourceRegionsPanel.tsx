@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
-import { portGuidedSourceCadPreview, readGuidedSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
+import { readGuidedSourceCadPreview } from '@/adapters/pdf-renderer/openSourceCadPreview';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import {
   duplicateSourceRegion, engineeringDataStale, removeRecognitionGroup, removeSourceRegion,
@@ -18,6 +18,7 @@ import {
 import { resolveRegionProfile, suggestRegionProfile, type RegionProfileSuggestion } from '@/core/engineering-v3/regionProfile';
 import { acquireRegion } from '@/core/engineering-v3/acquisition';
 import { dispatchRegionBatch } from '@/core/engineering-v3/regionDispatcher';
+import { recoverNativeSourceScope } from '@/core/engineering-v3/sourceNativeSession';
 import { extractSymbolTemplate } from '@/core/engineering-v3/symbolTemplates';
 import { engineeringSessions } from '@/core/engineering-v3/sharedProject';
 import { loadProject, persistProject, restoreSessions } from '@/core/engineering-v3/projectPersistence';
@@ -147,7 +148,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const [mtoRegion,setMtoRegion]=useState<SourceRegion>();
   const [ocrReview,setOcrReview]=useState<{region:SourceRegion;frame:Frame}>();
   const [batchReview,setBatchReview]=useState(false);
-  const [v3Region,setV3Region]=useState<{region:SourceRegion;frame:Frame;autoRun?:boolean;reprocess?:boolean;reprocessSeq?:number}>();
+  const [v3Region,setV3Region]=useState<{region:SourceRegion;frame:Frame;autoRun?:boolean;reprocess?:boolean;reprocessSeq?:number;nativeEntry?:SourceScenePreview;cameraKey?:object}>();
+  const nativeCamera=useRef<{key:string;value:object}|undefined>(undefined);
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const [suggestion, setSuggestion] = useState<RegionProfileSuggestion>();
@@ -192,7 +194,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const resolvedDraft = selected ? resolveRegionProfile(selected) : draft?.recognition ? resolveRegionProfile({ ...draft, rect: draft.rect ?? { x: 0, y: 0, width: 10, height: 10 } }) : undefined;
   const activePurpose: RegionPurpose = draft?.recognition?.purpose ?? resolvedDraft?.purpose ?? 'unknown';
   const ntsIssue = selected ? guidedNtsIssue(selected) : null;
-  const explicitConversion=portOptions?.mode==='pipe' || portOptions?.editableCanvasObjects===true;
+  const versionThreePipe=portOptions?.mode==='pipe'&&portOptions.pipeOutput!=='annotations';
+  const explicitConversion=portOptions?.mode==='pipe'?portOptions.pipeOutput==='annotations':portOptions?.editableCanvasObjects===true;
   const visibleMultiSelectedIds = multiSelectedIds.filter(id => allSavedRegions.some(r => r.id === id));
   const canRun=Boolean(selected) && !previewing && !drawing;
 
@@ -472,6 +475,26 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     stopDrawing();setPreviewing(true);setError('');setNotice('');
     try {
       const currentRevision=()=>!ctl.signal.aborted && isDocumentMutationOwnerCurrent(current.owner);
+      if(action==='port'&&(region.view==='section'||region.view==='assembly-section')&&!explicitConversion){
+        const saved=saveSourceRegion(current.owner,region);
+        setDraft(saved);
+        setV3Region({region:saved,frame:current,autoRun:true});
+        useCadModelingStore.getState().setVectorRoiStatus('Opening '+(region.view==='section'?'Pipe Cross-Section':'Assembly Section')+' in Canvas V3. No annotations were added.');
+        return;
+      }
+      if(action==='port'&&versionThreePipe){
+        const previous=region.recognition;
+        const purpose=previous?.purpose==='mixed'||previous?.purpose==='schematic'||region.view==='schematic'?(previous?.purpose==='mixed'?'mixed':'schematic'):'piping';
+        const layers=portOptions?.selectedLayer?[portOptions.selectedLayer]:previous?.advanced?.layers;
+        const engineeringRegion:SourceRegion={...region,recognition:{...previous,purpose,
+          ...(layers?{advanced:{...previous?.advanced,layers}}:{})}};
+        if(!currentRevision())return;
+        const saved=saveSourceRegion(current.owner,engineeringRegion);
+        setDraft(saved);
+        setV3Region({region:saved,frame:current,autoRun:true});
+        useCadModelingStore.getState().setVectorRoiStatus('Opening Pipe Runs in Canvas V3. No annotations were added.');
+        return;
+      }
       if(action==='port' && portOptions && explicitConversion) {
         const [{portPdfPageVectorsToAnnotations},{commitVectorPort},{resolvePageDisplayCalibration}]=await Promise.all([
           import('@/adapters/pdf-renderer/pdfVectorToCanvasService'),
@@ -515,10 +538,19 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         const reference=await PdfRendererAdapter.rasterizePageRegion(current.page,{
           scale:Math.min(1.5,2400/Math.max(current.width,current.height)),signal:ctl.signal,
         });
-        if(await portGuidedSourceCadPreview({...result,reference,layer,sourceRegion:region,fullPageReference:true},ctl.signal)) {
-          useCadModelingStore.getState().setVectorRoiStatus('CAD region loaded in Canvas. No annotations were added.');
-          onPorted();
-        }
+        if(!currentRevision())return;
+        const documentId=current.owner.session.documentKey??region.id;
+        const revision=current.owner.session.activeRevisionId??documentId;
+        const recovered=await recoverNativeSourceScope(result,region,ctl.signal);
+        if(!currentRevision())return;
+        const migrationNote=recovered.restored?` Restored ${recovered.restored} matching CAD edits into V3.`
+          :recovered.localRecoveryUnavailable?' Local recovery could not be checked; existing CAD was not imported automatically.':'';
+        const saved=saveSourceRegion(current.owner,region);
+        setDraft(saved);
+        const cameraId=JSON.stringify([documentId,revision,saved.id,saved.rect,layer]);
+        if(nativeCamera.current?.key!==cameraId)nativeCamera.current={key:cameraId,value:{}};
+        setV3Region({region:saved,frame:current,cameraKey:nativeCamera.current.value,nativeEntry:{...result,reference,layer,sourceRegion:saved,fullPageReference:true}});
+        useCadModelingStore.getState().setVectorRoiStatus('CAD region loaded in Canvas V3. No annotations were added.'+migrationNote);
       } else setPreview({source:{...result,sourceRegion:region}, ...(action==='nts' ? {ntsRegion:region} : {})});
     } catch (reason) {
       if (!ctl.signal.aborted) setError(reason instanceof Error ? reason.message : 'CAD preview could not be prepared.');
@@ -536,7 +568,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     const region:SourceRegion={id:'v3-page-'+pageNumber,pageNumber,name:'Whole page '+pageNumber,rect,view:draft?.view??'unknown',scale:draft?.scale??'unknown',lines:draft?.lines??'unknown'};
     setV3Region({region,frame:current});
   }
-  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace key={JSON.stringify([current.owner.session.activeRevisionId,v3Region.region.id,v3Region.region.rect,v3Region.autoRun?'auto':'manual',v3Region.reprocessSeq??0])} document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={current.image} autoRun={v3Region.autoRun} reprocess={v3Region.reprocess} onLocateSourcePath={onLocateSourcePath} onBack={()=>setV3Region(undefined)}/></Suspense>;
+  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace key={JSON.stringify([current.owner.session.activeRevisionId,v3Region.region.id,v3Region.region.rect,v3Region.autoRun?'auto':'manual',v3Region.reprocessSeq??0])} document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={v3Region.nativeEntry?.reference??current.image} nativeEntry={v3Region.nativeEntry} cameraKey={v3Region.cameraKey} autoRun={v3Region.autoRun} reprocess={v3Region.reprocess} onLocateSourcePath={onLocateSourcePath} onBack={()=>setV3Region(undefined)}/></Suspense>;
   if (batchReview && pdf) {
     return <SourceRegionBatchReview pdf={pdf} regions={data.regions??[]} onBack={()=>setBatchReview(false)}/>;
   }
@@ -678,7 +710,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         }}>Remove region</button>
         {draft.recognition && <button className={button} type="button" disabled={previewing}
           onClick={()=>setDraft(prev=>prev?resetRegionRecognitionField(prev,'purpose'):prev)}>Reset recognition</button>}
-        {(activePurpose==='piping' || activePurpose==='mixed' || activePurpose==='schematic' || activePurpose==='structural' || activePurpose==='equipment' || activePurpose==='general-cad' || activePurpose==='dimensions' || activePurpose==='coordinates') && <div className="w-full flex flex-wrap gap-2 items-center border-t pt-1">
+        {(draft.view==='assembly-section' || activePurpose==='piping' || activePurpose==='mixed' || activePurpose==='schematic' || activePurpose==='structural' || activePurpose==='equipment' || activePurpose==='general-cad' || activePurpose==='dimensions' || activePurpose==='coordinates') && <div className="w-full flex flex-wrap gap-2 items-center border-t pt-1">
           <label>Source <select aria-label="Recognition source" className={field} value={draft.recognition?.source ?? 'auto'} disabled={previewing}
             onChange={e=>patchRecognition({ source: e.target.value as RecognitionSource })}>
             {RECOGNITION_SOURCES.map(s=><option key={s} value={s}>{optionLabel(s)}</option>)}
@@ -693,7 +725,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
               {RECOGNITION_SCALE_BASES.map(s=><option key={s} value={s}>{optionLabel(s)}</option>)}
             </select>
           </label>}
-          {(activePurpose==='piping' || activePurpose==='mixed') && <label>Representation
+          {(draft.view==='assembly-section' || activePurpose==='piping' || activePurpose==='mixed') && <label>Representation
             <select aria-label="Representation" className={field} value={draft.recognition?.representation ?? 'auto'} disabled={previewing}
               onChange={e=>patchRecognition({ representation: e.target.value as RecognitionRepresentation })}>
               {RECOGNITION_REPRESENTATIONS.map(rep=><option key={rep} value={rep}>{optionLabel(rep)}</option>)}
@@ -852,15 +884,17 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         hidden={mode!==id} className={mode===id?'mb-2 flex flex-wrap items-center gap-2 rounded border p-2 text-xs':''}>
         {mode===id && id==='canvas' && <>
           <label>Canvas output <select className={field} disabled={previewing}
-            value={portOptions?.mode==='pipe'?'pipe':portOptions?.editableCanvasObjects?'editable':'linked'}
+            value={portOptions?.mode==='pipe'?(versionThreePipe?'pipe':'pipeAnnotations'):portOptions?.editableCanvasObjects?'editable':'linked'}
             onChange={event=>{
               const output=event.target.value;
               onPortOptionsChange({includeTextLabels:false,attachBranchLabels:false,...portOptions,
-                mode:output==='pipe'?'pipe':'cad',editableCanvasObjects:output==='editable'});
+                mode:output==='pipe'||output==='pipeAnnotations'?'pipe':'cad',editableCanvasObjects:output==='editable',
+                pipeOutput:output==='pipeAnnotations'?'annotations':'engineering'});
             }}>
             <option value="linked">Source-linked CAD Shapes</option>
             <option value="editable">Editable CAD Shapes</option>
             <option value="pipe">Pipe Runs · Engineering V3</option>
+            <option value="pipeAnnotations">Place pipe runs as PDF annotations</option>
           </select></label>
           {portOptions?.selectedLayer && <button className={button} type="button" disabled={previewing}
             onClick={()=>onPortOptionsChange({...portOptions,selectedLayer:undefined})}>
@@ -869,8 +903,15 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           {!selected && <p className="w-full">Select a saved region or draw a rectangle on the source PDF.</p>}
           {draft && <>
             <label>View <select aria-label="View" className={field} value={draft.view} disabled={previewing}
-              onChange={e=>setDraft({...draft,view:e.target.value as Draft['view']})}>
-              {REGION_VIEWS.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
+              onChange={e=>{
+                const view=e.target.value as Draft['view'];
+                setDraft({...draft,view,...(draft.recognition&&view!=='section'?{recognition:{...draft.recognition,sectionCutConfirmed:undefined}}:{})});
+              }}>
+              {REGION_VIEWS.map(value=><option key={value} value={value}>{value==='section'?'Pipe Cross-Section':value==='assembly-section'?'Assembly Section':optionLabel(value)}</option>)}</select></label>
+            {draft.view==='section'&&<label><input type="checkbox"
+              checked={draft.recognition?.sectionCutConfirmed===true} disabled={previewing}
+              onChange={e=>patchRecognition({sectionCutConfirmed:e.target.checked?true:undefined})}/>
+              The drawing identifies this region as a pipe cross-section</label>}
             <label>Scale <select aria-label="Scale" className={field} value={draft.scale} disabled={previewing}
               onChange={e=>setDraft({...draft,scale:e.target.value as Draft['scale']})}>
               {REGION_SCALES.map(value=><option key={value} value={value}>
@@ -974,7 +1015,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
             stopDrawing();
             if(rect.width<4||rect.height<4) {setError('Draw a larger rectangle (at least 4 × 4 PDF points).');return;}
             setError('');
-            setDraft(value=>value?{...value,rect,calibration:undefined}:value);
+            setDraft(value=>value?{...value,rect,calibration:undefined,...(value.recognition?{recognition:{...value.recognition,sectionCutConfirmed:undefined}}:{})}:value);
           }}
           onPointerCancel={stopDrawing} onLostPointerCapture={()=>{if(capture.current)stopDrawing();}}>
           <SourcePageRaster image={current.image} pageNumber={pageNumber} />

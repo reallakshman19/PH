@@ -1,3 +1,8 @@
+import { createVerifiedTableOutputGrid } from '@/core/ocr/verified-table/verifiedTableOutputGrid';
+import { OcrTableGridInteractiveAdjuster } from './canvas/OcrTableGridInteractiveAdjuster';
+import type { OcrTableBlock } from '@/core/ocr/types';
+import { verifiedTableToWriter, availableTableReading } from '@/core/ocr/verified-table/verifiedTableToWriter';
+import { insertOcrTableIntoCurrentWriter } from '@/core/ocr/ocrWriterBridge';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/Button';
@@ -10,6 +15,8 @@ import { rasterizeOcrRegionToPageInput } from '@/core/ocr/ocrRegionRasterBridge'
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { readVerifiedTable } from '@/core/ocr/verified-table/verifiedTableClient';
 import type { VerifiedTableNativeSource } from '@/core/ocr/verified-table/verifiedTableNativeSource';
+import type { DraftRect } from '@/core/ocr/verified-table/verifiedTableGeometry';
+import type { OcrEnginePageInput } from '@/core/ocr/engines/ocrEngineContract';
 import type { VerifiedTableDraft } from '@/core/ocr/verified-table/verifiedTableClient';
 import { NativeTableFormulaReview } from './NativeTableFormulaReview';
 import { useSessionStore } from '@/core/session/store';
@@ -79,8 +86,14 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
     draft: VerifiedTableDraft;
     cropUrl: string;
     nativeSource?: VerifiedTableNativeSource;
+    pageInput:OcrEnginePageInput;
   } | null>(null);
   const [running, setRunning] = React.useState(false);
+  const [inserting, setInserting] = React.useState(false);
+  const [outputGrid,setOutputGrid]=React.useState<OcrTableBlock|null>(null);
+  const [adjusting,setAdjusting]=React.useState(false);
+  const [correctedCrop,setCorrectedCrop]=React.useState<{id:string;rect:DraftRect}|null>(null);
+  const [rereadResult,setRereadResult]=React.useState<VerifiedTableDraft['rows'][number][number]|null>(null);
   const [notice, setNotice] = React.useState<{ message: string; error?: boolean } | null>(null);
   const [comparePaddle, setComparePaddle] = React.useState(false);
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -123,12 +136,14 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
         setSelected(draft.rows[0]?.[0]?.id ?? null);
         setEdits(new Map());
         setConfirmed(new Map());
+        setOutputGrid(null);setAdjusting(false);
       }
       const { pixelToPdfTransform, rasterWidth, rasterHeight } = pageInput;
       const nativeSource = pixelToPdfTransform && rasterWidth === draft.width && rasterHeight === draft.height
         ? { pdfBytes, pageIndex: region.pageIndex, pixelToPdfTransform, rasterWidth, rasterHeight }
         : undefined;
-      setReview({ draft, cropUrl, nativeSource });
+      setReview({ draft, cropUrl, nativeSource,pageInput });
+      setCorrectedCrop(null);setRereadResult(null);
     } catch (error) {
       if (!controller.signal.aborted && isCurrent()) {
         setNotice({ error: true, message: error instanceof Error ? error.message : 'Table OCR did not finish.' });
@@ -144,9 +159,35 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
   const cells = review?.draft.rows.flat() ?? [];
   const cell = cells.find(({ id }) => selected === id);
   const reviewedValue = (entry: VerifiedTableDraft['rows'][number][number]) =>
-    confirmed.get(entry.id) ?? edits.get(entry.id) ?? entry.text;
+    confirmed.get(entry.id) ?? edits.get(entry.id) ?? availableTableReading(entry);
   const cellValue = cell ? reviewedValue(cell) : '';
+  const insertTable = async () => {
+    if(!review || inserting || running || !isCurrent())return;
+    setInserting(true);
+    try {
+      const {element,warnings}=verifiedTableToWriter(region,review.draft,reviewedValue,review.nativeSource?.pixelToPdfTransform,outputGrid??undefined);
+      const result=await insertOcrTableIntoCurrentWriter(element,isCurrent);
+      if(isCurrent())setNotice({message:result.changed?'Table inserted into Writer. '+warnings.join(' '):result.reason,error:!result.changed});
+    }catch(error){if(isCurrent())setNotice({message:error instanceof Error?error.message:String(error),error:true});}
+    finally{setInserting(false);}
+  };
   const tesseractText = cell?.tesseractText ?? cell?.text ?? '';
+  const activeCrop=cell&&correctedCrop?.id===cell.id?correctedCrop.rect:undefined;
+  const rereadCell=async()=>{
+    if(!cell||!review||active.current||!isCurrent())return;
+    const controller=new AbortController();active.current=controller;setRunning(true);setNotice(null);setRereadResult(null);
+    try{
+      const result=await readVerifiedTable(review.pageInput,controller.signal,{
+        comparePaddle,cellPreprocessing:plan.cellPreprocessing,languageHints:plan.recognition.languageHints,
+        reread:{cellId:cell.id,sourceRect:activeCrop},
+      });
+      if(controller.signal.aborted||!isCurrent())return;
+      const candidate=result?.rows.flat().find(c=>c.id===cell.id);
+      if(candidate)setRereadResult(candidate);
+      else setNotice({message:'Cell reread unavailable. Existing values are unchanged.'});
+    }catch(error){if(!controller.signal.aborted&&isCurrent())setNotice({message:error instanceof Error?error.message:String(error),error:true});}
+    finally{if(active.current===controller){active.current=null;if(isCurrent())setRunning(false);}}
+  };
 
   const update = (id: string, value: string) => {
     setEdits((previous) => new Map(previous).set(id, value));
@@ -224,6 +265,33 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
           {cell && (
             <div className="space-y-2">
               <CellSource cropUrl={review.cropUrl} draft={review.draft} cell={cell} />
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" disabled={running||inserting} onClick={()=>void rereadCell()}>Reread selected cell</Button>
+                <Button size="sm" variant="secondary" disabled={running||inserting} onClick={()=>{
+                  setCorrectedCrop(activeCrop?null:{id:cell.id,rect:{...cell.sourceRect}});setRereadResult(null);
+                }}>{activeCrop?'Reset source crop':'Adjust source crop'}</Button>
+              </div>
+              {activeCrop&&<div className="space-y-1">
+                <p>Correct the selected source crop in original raster pixels. Output grid dimensions and prior readings remain unchanged.</p>
+                <div className="grid grid-cols-2 gap-1">
+                  {(['x','y','width','height'] as const).map(key=><label key={key}>{key}
+                    <input type="number" aria-label={'Source crop '+key} className="w-full rounded border p-1"
+                      disabled={running} value={activeCrop[key]} min={key==='width'?3:key==='height'?4:0}
+                      onChange={event=>{const value=event.currentTarget.valueAsNumber;if(Number.isFinite(value)){
+                        setCorrectedCrop({id:cell.id,rect:{...activeCrop,[key]:value}});setRereadResult(null);
+                      }}}/>
+                  </label>)}
+                </div>
+                {activeCrop.x>=0&&activeCrop.y>=0&&activeCrop.width>=3&&activeCrop.height>=4&&activeCrop.x+activeCrop.width<=review.draft.width&&activeCrop.y+activeCrop.height<=review.draft.height&&
+                  <CellSource cropUrl={review.cropUrl} draft={review.draft} cell={{...cell,sourceRect:activeCrop}} label="Adjusted source cell crop"/>}
+              </div>}
+              {rereadResult?.id===cell.id&&<div role="group" aria-label="Selected cell reread">
+                {[...new Set([rereadResult.text,rereadResult.tesseractText,...(rereadResult.alternatives??[]),rereadResult.paddleText].filter((v):v is string=>typeof v==='string'&&v.length>0))].map(value=>
+                  <div key={value} className="flex flex-wrap gap-1 items-center"><span>{value}</span>
+                    <Button size="sm" variant="secondary" onClick={()=>update(cell.id,value)}>Use reread value</Button>
+                  </div>)}
+                {!rereadResult.text&&!rereadResult.tesseractText&&!rereadResult.paddleText&&!rereadResult.alternatives?.length&&<p>No new reading. Existing value retained.</p>}
+              </div>}
               {review.nativeSource && (
                 <NativeTableFormulaReview key={review.cropUrl + cell.id} source={review.nativeSource}
                   cellRect={cell.sourceRect} disabled={running} isCurrent={isCurrent}
@@ -262,6 +330,19 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
               }}>{cellValue ? 'Confirm cell' : 'Confirm blank'}</Button>
             </div>
           )}
+          <Button size="sm" variant="secondary" disabled={running||inserting} onClick={()=>{
+            if(!outputGrid)setOutputGrid(createVerifiedTableOutputGrid(review.draft));
+            setAdjusting(v=>!v);
+          }}>{adjusting?'Hide output grid':'Adjust output grid'}</Button>
+          {adjusting&&outputGrid&&<div className="space-y-1 overflow-x-auto">
+            <p>Drag boundaries to adjust Writer row heights and column widths. Original OCR cell crops and values are unchanged.</p>
+            <div className="relative bg-white text-slate-900" style={{width:outputGrid.rect.width,height:outputGrid.rect.height}}>
+              {outputGrid.rows.flatMap(row=>row.cells.map(entry=><div key={entry.id} className="absolute overflow-hidden border border-slate-200 p-1 text-[10px]" style={{left:entry.bbox.x,top:entry.bbox.y,width:entry.bbox.width,height:entry.bbox.height}}>{reviewedValue(cells.find(c=>c.id===entry.id)!)}</div>))}
+              <OcrTableGridInteractiveAdjuster table={outputGrid} scale={1} onTableUpdate={setOutputGrid} disabled={running||inserting}/>
+            </div>
+            <Button size="sm" variant="secondary" onClick={()=>setOutputGrid(createVerifiedTableOutputGrid(review.draft))}>Reset output grid</Button>
+          </div>}
+          <Button size="sm" disabled={inserting||running} onClick={()=>void insertTable()}>{inserting?'Inserting…':'Insert Table'}</Button>
           <Button
             size="sm"
             variant="secondary"
@@ -281,10 +362,11 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
   );
 }
 
-function CellSource({ cropUrl, draft, cell }: {
+function CellSource({ cropUrl, draft, cell, label='Original PDF cell crop' }: {
   cropUrl: string;
   draft: VerifiedTableDraft;
   cell: VerifiedTableDraft['rows'][number][number];
+  label?:string;
 }) {
   const { x, y, width, height } = cell.sourceRect;
   const horizontal = draft.width === width ? 0 : x * 100 / (draft.width - width);
@@ -292,7 +374,7 @@ function CellSource({ cropUrl, draft, cell }: {
   return (
     <div
       role="img"
-      aria-label="Original PDF cell crop"
+      aria-label={label}
       className="max-w-full rounded border border-slate-300 bg-white bg-no-repeat"
       style={{
         width: Math.min(360, width, 140 * width / height),

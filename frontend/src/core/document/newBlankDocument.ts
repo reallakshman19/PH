@@ -1,3 +1,4 @@
+import {v3BackupChanges,v3BackupState} from '@/core/engineering-v3/projectBackupState';
 import { v4 as uuid } from 'uuid';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { pdfSaveWriteAccessMessage, requestPdfSaveWriteAccess } from '@/adapters/file/pdfSavePermission';
@@ -11,7 +12,7 @@ import { useAcroFormStore } from '@/core/pdf-forms/store';
 import { inspectPdfSignatureRisk } from '@/core/pdf-signatures/signatureRisk';
 import { beginDocumentOpenIntent, isDocumentOpenIntentCurrent } from '@/core/session/documentOpenIntent';
 import { activeCadSheet,useStandaloneCad,makeStandaloneCad,type StandaloneCadFile } from '@/core/engineering-canvas/standaloneDocument';
-import { captureStandaloneCadFile } from '@/core/engineering-canvas/standalonePersistence';
+import { captureStandaloneV3File, currentStandaloneV3, standaloneV3FileName } from '@/core/engineering-v3/standaloneLive';
 import { restoreStandaloneCadEdits,sameCadPathEdit,useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
 import { countProjectZipChanges } from '@/core/cad-modeling/projectZipCoverage';
 import { hasEngineeringProjectChanges, useEngineeringStore } from '@/core/engineering-workspace/store';
@@ -26,13 +27,17 @@ import type { BlankDocumentRequest } from './blankDocumentTypes';
 import { performEditablePdfSave } from './fileSaveWorkflow';
 
 export function captureBlankReplacement() {
+  const cadSheet=activeCadSheet();
+  const owner=captureWriterPersistenceOwner();
   return {
-    owner: captureWriterPersistenceOwner(),
+    owner,
+    v3Backup:v3BackupState(owner.document.session.documentKey),
     annotations: useAnnotationStore.getState().annotations,
     callouts: useCalloutStore.getState().elements,
     formValues: useAcroFormStore.getState().values,
     pipingEdits: usePipingTableStore.getState().dirtyCells,
-    cadSheet: activeCadSheet(),
+    cadSheet,
+    standaloneV3: cadSheet?currentStandaloneV3(cadSheet):undefined,
     cad: useCadProjectEdits.getState(),
     schematic: useSchematicProject.getState(),
     engineering: useEngineeringStore.getState(),
@@ -48,8 +53,10 @@ function assertReplacementCurrent(replacement: BlankReplacement) {
     || useAcroFormStore.getState().values !== replacement.formValues
     || usePipingTableStore.getState().dirtyCells !== replacement.pipingEdits
     || activeCadSheet() !== replacement.cadSheet || useCadProjectEdits.getState().edits !== replacement.cad.edits
+    || (replacement.cadSheet && currentStandaloneV3(replacement.cadSheet) !== replacement.standaloneV3)
     || useSchematicProject.getState().pages !== replacement.schematic.pages
-    || useEngineeringStore.getState().current !== replacement.engineering.current) {
+    || useEngineeringStore.getState().current !== replacement.engineering.current
+    || v3BackupState(replacement.owner.document.session.documentKey)!==replacement.v3Backup) {
     throw new Error('The current document or its edits changed. Review the workspace and try again.');
   }
 }
@@ -65,13 +72,14 @@ export function getBlankReplacementConfirmation(replacement: BlankReplacement) {
     || document.session.isReviewDirty || document.session.isSessionDirty;
   const { cad, schematic } = replacement;
   const engineeringChanged = hasEngineeringProjectChanges(replacement.engineering, document.generation);
-  const hasCanvasChanges = engineeringChanged || (cad.generation === document.generation &&
+  const v3Changes=v3BackupChanges(replacement.v3Backup,document.session.activeRevisionId??document.session.documentKey);
+  const hasCanvasChanges = v3Changes.total>0 || engineeringChanged || (cad.generation === document.generation &&
     countProjectZipChanges(cad.edits, cad.zipCoverage, edit => edit.pathId, sameCadPathEdit) > 0)
     || (schematic.generation === document.generation &&
       countProjectZipChanges(schematic.pages, schematic.zipCoverage, page => page.pageNumber, sameSchematicPage) > 0);
   if (hasCanvasChanges) {
     const source = document.session.workingBytes ?? document.session.originalBytes;
-    const olderRevision = (engineeringChanged && replacement.engineering.bytes !== source)
+    const olderRevision = v3Changes.total>v3Changes.current || (engineeringChanged && replacement.engineering.bytes !== source)
       || (cad.generation === document.generation && cad.edits.length > 0 && cad.source !== source)
       || (schematic.generation === document.generation && schematic.pages.length > 0 && schematic.bytes !== source);
     return { saveUnavailable: olderRevision
@@ -95,8 +103,9 @@ export async function saveBeforeBlankReplacement(replacement: BlankReplacement):
   const confirmation = getBlankReplacementConfirmation(replacement);
   if (confirmation?.saveUnavailable) throw new Error(confirmation.saveUnavailable);
   if(replacement.cadSheet){
-    const {bytes,name}=captureStandaloneCadFile();
-    const handle=await window.showSaveFilePicker!({suggestedName:name,types:[{description:'Native CAD drawing',accept:{'application/json':['.json']}}]});
+    const handle=await window.showSaveFilePicker!({suggestedName:standaloneV3FileName(replacement.cadSheet),types:[{description:'Canvas V3 drawing',accept:{'application/zip':['.zip']}}]});
+    assertReplacementCurrent(replacement);
+    const {bytes}=await captureStandaloneV3File(replacement.cadSheet);
     assertReplacementCurrent(replacement);
     await FileAdapter.writeHandle(handle,bytes);
     assertReplacementCurrent(replacement);

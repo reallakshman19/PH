@@ -1,3 +1,5 @@
+import { useShallow } from 'zustand/react/shallow';
+import { useV3ProjectBackup,v3BackupChanges } from '@/core/engineering-v3/projectBackupState';
 import { useMemo } from 'react';
 import { sameCadPathEdit, useCadProjectEdits } from '@/core/cad-modeling/cadProjectEditsStore';
 import { countProjectZipChanges, type ProjectZipCoverage } from '@/core/cad-modeling/projectZipCoverage';
@@ -28,6 +30,9 @@ function backupLine<T>(
 export function CanvasProjectBackup({ onOpenSaveProject }: { onOpenSaveProject?: () => void }) {
   const generation = useSessionStore(getDocumentSessionGeneration);
   const source = useSessionStore(state => state.workingBytes ?? state.originalBytes);
+  const {documentKey,activeRevisionId}=useSessionStore(useShallow(s=>({documentKey:s.documentKey,activeRevisionId:s.activeRevisionId})));
+  const v3=useV3ProjectBackup(s=>documentKey?s.documents.get(documentKey):undefined);
+  const v3Changes=v3?v3BackupChanges(v3,activeRevisionId??documentKey):{total:0,current:0};
   const cad = useCadProjectEdits();
   const schematic = useSchematicProject();
   const cadChanges = useMemo(() => countProjectZipChanges(
@@ -38,6 +43,10 @@ export function CanvasProjectBackup({ onOpenSaveProject }: { onOpenSaveProject?:
     sameSchematicPage,
   ), [schematic.pages, schematic.zipCoverage]);
   const lines = [
+    v3Changes.total?{warning:true,message:v3Changes.total>v3Changes.current
+      ?'Canvas V3 has edits on an earlier PDF revision. Review a recovery ZIP before closing.'
+      :'Canvas V3 edits: '+v3Changes.current+(v3Changes.current===1?' scope':' scopes')+' to back up.'}
+      :v3?.kind?{warning:false,message:v3.kind==='opened'?'Canvas V3 edits match the opened project ZIP.':'Canvas V3 edits match the ZIP last sent to your browser. Check Downloads before closing.'}:null,
     cad.generation === generation ? backupLine('CAD path edits', cadChanges, cad.edits.length, cad.zipCoverage,
       cad.edits.length > 0 && cad.source !== source, 'change') : null,
     schematic.generation === generation ? backupLine('Schematic edits', schematicChanges,

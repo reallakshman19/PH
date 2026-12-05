@@ -1,14 +1,8 @@
-import type {EditSession} from './editing';
+import {noteV3ScopeOpened} from './projectBackupState';
 import {makeArchive,regionStorageKey,sessionDocument,type EngineeringProjectArchive} from './projectArchive';
 import {loadProject,persistProject,restoreSessions} from './projectPersistence';
-/** Module-scoped in-memory snapshots for the current source revision. This module is loaded
- * lazily by common Save Project; no OCR or Writer editing dependencies. */
-const projects=new Map<string,Map<string,EditSession>>();
-export function engineeringSessions(documentId:string):Map<string,EditSession>{
-  let map=projects.get(documentId);
-  if(!map){map=new Map();projects.set(documentId,map);}
-  return map;
-}
+import {engineeringSessions} from './projectSessions';
+export {engineeringSessions} from './projectSessions';
 export async function captureEngineeringProject(documentId:string,sourceRevisionId=documentId):Promise<EngineeringProjectArchive|undefined>{
   const map=engineeringSessions(documentId);
   if(typeof indexedDB!=='undefined'){
@@ -31,7 +25,9 @@ export function installEngineeringProject(archive:EngineeringProjectArchive,docu
     const doc=row.document,input=doc.base.acquired.input;
     if(input.documentId!==archive.documentId)continue;
     const base={...doc.base,acquired:{...doc.base.acquired,input:{...input,documentId,revision:activeRevisionId}}};
-    target.set(regionStorageKey(base),sessionDocument({...doc,base}));
+    const key=regionStorageKey(base),session=sessionDocument({...doc,base});
+    target.set(key,session);
+    noteV3ScopeOpened(documentId,key,session.present);
   }
   if(typeof indexedDB!=='undefined'&&target.size){
     void persistProject(documentId,target).catch(()=>{});

@@ -48,8 +48,8 @@ export function extractColumnDividers(table: OcrTableBlock): ColumnDivider[] {
     dividers.push({
       index: c,
       x: divX,
-      minX: prevDivX + minColWidth,
-      maxX: nextDivX - minColWidth,
+      minX: prevDivX + Math.min(minColWidth,(nextDivX-prevDivX)/2),
+      maxX: nextDivX - Math.min(minColWidth,(nextDivX-prevDivX)/2),
     });
   }
 
@@ -90,8 +90,8 @@ export function extractRowDividers(table: OcrTableBlock): RowDivider[] {
     dividers.push({
       index: r,
       y: divY,
-      minY: prevDivY + minRowHeight,
-      maxY: nextDivY - minRowHeight,
+      minY: prevDivY + Math.min(minRowHeight,(nextDivY-prevDivY)/2),
+      maxY: nextDivY - Math.min(minRowHeight,(nextDivY-prevDivY)/2),
     });
   }
 
@@ -124,7 +124,7 @@ export function adjustColumnDivider(
           ...cell,
           bbox: {
             ...cell.bbox,
-            width: Math.max(10, oldW + shift),
+            width: Math.max(0, oldW + shift),
           },
         };
       } else if (cIdx === dividerIndex + 1) {
@@ -135,7 +135,7 @@ export function adjustColumnDivider(
           bbox: {
             ...cell.bbox,
             x: clampedX,
-            width: Math.max(10, oldW - shift),
+            width: Math.max(0, oldW - shift),
           },
         };
       }
@@ -178,7 +178,7 @@ export function adjustRowDivider(
         ...cell,
         bbox: {
           ...cell.bbox,
-          height: Math.max(8, (cell.bbox?.height ?? 15) + shift),
+          height: Math.max(0, (cell.bbox?.height ?? 15) + shift),
         },
       }));
       return { ...row, cells: updatedCells };
@@ -189,7 +189,7 @@ export function adjustRowDivider(
         bbox: {
           ...cell.bbox,
           y: clampedY,
-          height: Math.max(8, (cell.bbox?.height ?? 15) - shift),
+          height: Math.max(0, (cell.bbox?.height ?? 15) - shift),
         },
       }));
       return { ...row, cells: updatedCells };

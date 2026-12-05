@@ -26,7 +26,7 @@ export async function readVerifiedTable(
       const bytes = pageInput.imageBytes.slice();
       worker.postMessage({
         bytes, comparePaddle: options?.comparePaddle === true, cellPreprocessing: options?.cellPreprocessing,
-        languageHints: options?.languageHints,
+        languageHints: options?.languageHints, reread: options?.reread,
       }, [bytes.buffer]);
     });
     return await raceWithAbort(result, deadline, 'read verified table');

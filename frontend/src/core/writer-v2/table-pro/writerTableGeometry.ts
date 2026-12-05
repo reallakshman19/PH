@@ -1,7 +1,7 @@
+import { buildWriterTableVisualModel } from './writerTableVisualStyles';
 import type {
   PdfRect,
   WriterElementV2,
-  WriterTableData,
 } from '../types';
 import type {
   WriterTableCellAddress,
@@ -71,76 +71,27 @@ export function computeWriterTableGridLayout(input: {
   minRowHeight?: number;
   headerHeight?: number;
 }): WriterTableGridLayout | null {
-  const tableData = input.element.tableData;
-
-  if (!isValidTableData(tableData)) {
-    return null;
-  }
-
   const rect = input.rect ?? input.element.rect;
-  const minColumnWidth = input.minColumnWidth ?? 16;
-  const minRowHeight = input.minRowHeight ?? 16;
-  const hasHeaderRow = tableData.hasHeaderRow !== false;
-  const headerHeight = hasHeaderRow
-    ? Math.max(minRowHeight, input.headerHeight ?? 24)
-    : 0;
-
-  const bodyHeight = Math.max(minRowHeight, rect.height - headerHeight);
-
-  const columnWidths = normalizeColumnWidths({
-    tableData,
-    fallbackTotalWidth: rect.width,
-    minColumnWidth,
+  const visual = buildWriterTableVisualModel({
+    element: input.element, width: rect.width, height: rect.height,
+    minColumnWidth: input.minColumnWidth, minRowHeight: input.minRowHeight,
+    defaultHeaderHeight: input.headerHeight,
   });
-
-  const rowHeights = normalizeRowHeights({
-    tableData,
-    fallbackTotalHeight: bodyHeight,
-    minRowHeight,
-  });
-
+  if (!visual) return null;
+  const { hasHeaderRow, headerHeight, columnWidths, bodyRowHeights: rowHeights } = visual;
+  const bodyHeight = rect.height - headerHeight;
   const columnX = buildColumnPositions(rect.x, columnWidths);
-  const rowY = buildRowBottomPositions({
-    bodyTopY: rect.y + bodyHeight,
-    rowHeights,
-  });
-
-  const cells: WriterTableGridCell[] = [];
-
-  for (let rowIndex = 0; rowIndex < tableData.rows.length; rowIndex += 1) {
-    for (let columnIndex = 0; columnIndex < tableData.columns.length; columnIndex += 1) {
-      const cell = tableData.rows[rowIndex]?.cells[columnIndex];
-
-      if (cell?.mergedInto) {
-        continue;
-      }
-
-      const colSpan = clampSpan(
-        cell?.colSpan,
-        columnIndex,
-        tableData.columns.length,
-      );
-
-      const rowSpan = clampSpan(
-        cell?.rowSpan,
-        rowIndex,
-        tableData.rows.length,
-      );
-
-      cells.push({
-        rowIndex,
-        columnIndex,
-        colSpan,
-        rowSpan,
-        rect: {
-          x: columnX[columnIndex] ?? rect.x,
-          y: rowY[rowIndex + rowSpan - 1] ?? rect.y,
-          width: sumSpan(columnWidths, columnIndex, colSpan),
-          height: sumSpan(rowHeights, rowIndex, rowSpan),
-        },
-      });
-    }
-  }
+  const rowY = buildRowBottomPositions({ bodyTopY: rect.y + bodyHeight, rowHeights });
+  // Rendering uses a top-left origin; the existing Writer interaction overlay
+  // uses bottom-left local coordinates. Convert each exact rendered cell once.
+  const cells: WriterTableGridCell[] = visual.bodyCells.map(cell => ({
+    rowIndex: cell.rowIndex, columnIndex: cell.columnIndex,
+    colSpan: cell.colSpan ?? 1, rowSpan: cell.rowSpan ?? 1,
+    rect: {
+      x: rect.x + cell.x, y: rect.y + rect.height - cell.y - cell.height,
+      width: cell.width, height: cell.height,
+    },
+  }));
 
   const columnHandles: WriterTableColumnHandle[] = [];
 
@@ -179,7 +130,7 @@ export function computeWriterTableGridLayout(input: {
     },
     hasHeaderRow,
     headerHeight,
-    rowHeight: rowHeights[0] ?? minRowHeight,
+    rowHeight: rowHeights[0] ?? 0,
     rowHeights,
     columnWidths,
     cells,
@@ -297,62 +248,6 @@ export function computeResizedColumnWidths(input: {
   return widths;
 }
 
-function normalizeColumnWidths(input: {
-  tableData: WriterTableData;
-  fallbackTotalWidth: number;
-  minColumnWidth: number;
-}): number[] {
-  const columnCount = input.tableData.columns.length;
-  const fallbackWidth = Math.max(
-    input.minColumnWidth,
-    input.fallbackTotalWidth / Math.max(1, columnCount),
-  );
-
-  const rawWidths = input.tableData.columns.map((column) =>
-    Math.max(input.minColumnWidth, column.width ?? fallbackWidth),
-  );
-
-  const rawTotal = rawWidths.reduce((sum, width) => sum + width, 0);
-
-  if (rawTotal <= 0) {
-    return input.tableData.columns.map(() => fallbackWidth);
-  }
-
-  const scale = input.fallbackTotalWidth / rawTotal;
-
-  return rawWidths.map((width) =>
-    Math.max(input.minColumnWidth, width * scale),
-  );
-}
-
-function normalizeRowHeights(input: {
-  tableData: WriterTableData;
-  fallbackTotalHeight: number;
-  minRowHeight: number;
-}): number[] {
-  const rowCount = Math.max(1, input.tableData.rows.length);
-  const fallbackHeight = Math.max(
-    input.minRowHeight,
-    input.fallbackTotalHeight / rowCount,
-  );
-
-  const rawHeights = input.tableData.rows.map((row) =>
-    Math.max(input.minRowHeight, row.height ?? fallbackHeight),
-  );
-
-  const rawTotal = rawHeights.reduce((sum, height) => sum + height, 0);
-
-  if (rawTotal <= 0) {
-    return input.tableData.rows.map(() => fallbackHeight);
-  }
-
-  const scale = input.fallbackTotalHeight / rawTotal;
-
-  return rawHeights.map((height) =>
-    Math.max(input.minRowHeight, height * scale),
-  );
-}
-
 function buildColumnPositions(
   startX: number,
   columnWidths: number[],
@@ -382,38 +277,6 @@ function buildRowBottomPositions(input: {
   }
 
   return positions;
-}
-
-function clampSpan(
-  span: number | undefined,
-  startIndex: number,
-  count: number,
-): number {
-  const raw = span && span > 1 ? Math.trunc(span) : 1;
-  return Math.max(1, Math.min(raw, count - startIndex));
-}
-
-function sumSpan(
-  values: number[],
-  startIndex: number,
-  span: number,
-): number {
-  let total = 0;
-
-  for (let index = startIndex; index < startIndex + span; index += 1) {
-    total += values[index] ?? 0;
-  }
-
-  return total;
-}
-
-function isValidTableData(
-  tableData: WriterTableData | undefined,
-): tableData is WriterTableData {
-  return !!tableData
-    && Array.isArray(tableData.columns)
-    && tableData.columns.length > 0
-    && Array.isArray(tableData.rows);
 }
 
 function pointInRect(

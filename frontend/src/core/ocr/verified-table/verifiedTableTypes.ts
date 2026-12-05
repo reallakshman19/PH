@@ -8,6 +8,8 @@ export interface VerifiedTableOptions {
   comparePaddle?: boolean;
   cellPreprocessing?: OcrPreprocessingOptions;
   languageHints?: readonly string[];
+  /** Optional single-cell reread; the original crop is used unless explicitly adjusted. */
+  reread?: { cellId:string; sourceRect?:DraftRect };
 }
 
 export interface VerifiedTableCell {

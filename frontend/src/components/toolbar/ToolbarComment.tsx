@@ -205,6 +205,7 @@ export const ToolbarComment: React.FC = () => {
           variant={getToolVariant('comment')}
           size="icon"
           title={disabledTitle('comment', 'Comment Box')}
+          aria-label="Comment Box"
           aria-disabled={isToolDisabled('comment')}
           className={disabledClass('comment')}
           onClick={() => handleToolClick('comment')}

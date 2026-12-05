@@ -47,7 +47,7 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: './src/test/setup.ts',
-    exclude: ['**/node_modules/**', '**/dist/**', '**/e2e/**', 'e2e-report.spec.ts'],
+    exclude: ['**/node_modules/**', '**/dist/**', '**/e2e/**', 'packages/table-pro/tests/**', 'e2e-report.spec.ts'],
     pool: 'threads',
     coverage: {
       provider: 'v8',

@@ -114,6 +114,30 @@ describe('OcrReviewWorkspace', () => {
     });
   });
 
+  it('inserts the existing document table immediately when a Writer callback is supplied', async () => {
+    useOcrStore.getState().setOcrResult(
+      createOcrDemoResult('simple-table', 'review-doc'),
+    );
+
+    const onInsertWriterElements=vi.fn(async()=>{});
+    render(
+      <OcrReviewWorkspace onInsertWriterElements={onInsertWriterElements}
+        {...defaultProps}
+      />,
+    );
+
+    expect(screen.getByTestId('ocr-review-workspace-table')).toBeTruthy();
+    expect(screen.getByTestId('ocr-table-review-panel')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('ocr-table-accept'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-table-accepted-summary')).toBeTruthy();
+      expect(onInsertWriterElements).toHaveBeenCalledWith([expect.objectContaining({type:'tableBox'})]);
+      expect(defaultProps.onWriterInsertionQueueChange).not.toHaveBeenCalled();
+    });
+  });
+
   it('does not render stale OCR result from another document', () => {
     useOcrStore.getState().setOcrResult(
       createOcrDemoResult('clean-text', 'old-doc'),

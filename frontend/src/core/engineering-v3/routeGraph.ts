@@ -1,15 +1,41 @@
+import {sourceDotEndpointRadius} from './contracts';
 import type {Point2D} from '../cad-geometry/types';
-import type {Route} from './contracts';
+import type {Route,SchematicJunctionWitness} from './contracts';
 import type {Axis,PartialPoint3,SpatialRoute} from './spatial';
-import {pointAt,dist} from './geometry';
+import {pointAt,dist,sub} from './geometry';
 export interface RouteNode {id:string;point:Point2D;layer?:string;schematicKind?:Route['schematicKind'];ports:{routeId:string;end:'start'|'end'}[]}
 export interface RouteEdge {routeId:string;start:string;end:string}
 export interface RouteGraph {nodes:RouteNode[];edges:RouteEdge[]}
+/** Archive/runtime input is untrusted. A moved or reshaped route may no
+ * longer support its saved source witness; in that case preserve a free end. */
+function currentWitness(value:unknown,point:Point2D,route:Route,tol:number):SchematicJunctionWitness|undefined {
+  if(!value||typeof value!=='object'||route.schematicKind!=='process'||route.curve.kind!=='line')return;
+  const w=value as Partial<SchematicJunctionWitness>;
+  if(typeof w.sourcePathId!=='string'||!w.sourcePathId||!w.point||!Number.isFinite(w.point.x)||!Number.isFinite(w.point.y)||
+    typeof w.radius!=='number'||!Number.isFinite(w.radius)||w.radius<.55||w.radius>4||dist(point,w.point)>sourceDotEndpointRadius(w.radius)+1e-8)return;
+  const {a,b}=route.curve.line,d=sub(b,a),offset=sub(w.point,a),len=dist(a,b);
+  if(len<=1e-8||Math.abs(d.x*offset.y-d.y*offset.x)/len>Math.min(w.radius*.35,Math.min(.5,Math.max(.08,tol))))return;
+  return w as SchematicJunctionWitness;
+}
 /** Endpoint graph; interior intersections are not physical connections by default. */
 export function buildRouteGraph(routes:readonly Route[],tolerancePt=.35):RouteGraph{
   const nodes:RouteNode[]=[],edges:RouteEdge[]=[],bins=new Map<string,RouteNode[]>();
+  const witnessed=new Map<string,RouteNode>();
   const tol=Math.max(1e-8,tolerancePt),cell=(n:number)=>Math.floor(n/tol),key=(x:number,y:number)=>x+','+y;
   function node(point:Point2D,route:Route,end:'start'|'end'):string{
+    // A source dot is the only authority for an inferred route's connectivity.
+    // Its unwitnessed end must not enter the ordinary tolerance bins.
+    if(route.schematicJunctions!==undefined){
+      const ends=route.schematicJunctions;
+      const evidence=Array.isArray(ends)&&ends.length===2?currentWitness(ends[end==='start'?0:1],point,route,tol):undefined;
+      const id=evidence?JSON.stringify(['source-dot',route.schematicKind,evidence.sourcePathId]):JSON.stringify([route.id,end]);
+      let q=witnessed.get(id);
+      if(!q){
+        q={id,point:evidence?.point??point,layer:route.layer,schematicKind:route.schematicKind,ports:[]};
+        nodes.push(q);witnessed.set(id,q);
+      }
+      q.ports.push({routeId:route.id,end});return id;
+    }
     const near:RouteNode[]=[];
     for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)
       for(const q of bins.get(key(cell(point.x)+x,cell(point.y)+y))??[])

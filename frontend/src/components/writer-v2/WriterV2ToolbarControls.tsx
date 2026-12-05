@@ -1,3 +1,5 @@
+import type {EngineeringProjectArchive} from '@/core/engineering-v3/projectArchive';
+import {noteV3ZipHandoff} from '@/core/engineering-v3/projectBackupState';
 import { captureEngineeringData, engineeringDataStale, noteEngineeringProjectZipHandoff } from '@/core/engineering-workspace/store';
 import { captureNtsJoins, ntsJoinsNeedGeometryRevision, ntsJoinsNeedSourceRevision } from '@/core/pipe-join/ntsJoinStore';
 import { captureSchematicPages, noteSchematicProjectZipHandoff, schematicNeedsOriginalRevision } from '@/core/schematic/schematicProjectStore';
@@ -317,6 +319,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
       const schematicOmitted = schematicNeedsOriginalRevision(sourceBytes);
       const ntsJoins = captureNtsJoins(sourceBytes);
       const ntsJoinsOmitted = ntsJoinsNeedSourceRevision(sourceBytes) || ntsJoinsNeedGeometryRevision(sourceBytes);
+      let canvasV3Packed:EngineeringProjectArchive|undefined;
       const bytes = await exportCurrentWriterProject({
         originalPdfBytes: sourceBytes,
         documentFingerprint: fingerprint,
@@ -331,6 +334,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
         // recovery until worker correctness and timeout fallback are proven.
         useWorker: false,
         onRecoveryCompanion: companion => downloadWriterBytes(companion.bytes, `${baseName}-${companion.fileName}`, companion.mimeType),
+        onCanvasV3Packed: archive=>{canvasV3Packed=archive;},
       });
 
       downloadWriterBytes(
@@ -339,6 +343,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
         'application/zip',
       );
 
+      if(canvasV3Packed)noteV3ZipHandoff(canvasV3Packed);
       if (!cadEditsOmitted) noteCadProjectZipHandoff(zipGeneration, sourceBytes, cadPathEdits);
       if (!schematicOmitted) noteSchematicProjectZipHandoff(zipGeneration, sourceBytes, schematicPages);
       if (!engineeringOmitted) noteEngineeringProjectZipHandoff(zipGeneration, sourceBytes, engineering);
