@@ -63,7 +63,7 @@ export const WorkspacePage: React.FC = () => {
         leftRail={<LeftRail />}
         sidebar={<SidebarPanel />}
         workspace={
-          standaloneCad ? <StandaloneCadWorkspace key={standaloneCad.id} sheet={standaloneCad}/> : isBlankDocument ? (
+          standaloneCad ? <StandaloneCadWorkspace key={documentGeneration+':'+standaloneCad.id} sheet={standaloneCad}/> : isBlankDocument ? (
             <WriterBlankDocumentCanvas
               documentMeta={documentMeta}
               scale={viewState.zoom / 100}

@@ -1,3 +1,4 @@
+import { APP_BRAND } from '../core/appBrand';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useNavigate } from 'react-router-dom';
@@ -54,7 +55,7 @@ export const LandingPage: React.FC = () => {
           <div className="grid gap-10 md:grid-cols-[1.35fr_1fr] md:items-center">
             <div className="space-y-5">
               <p className="inline-flex rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-blue-700">
-                DocCraft Workspace
+                {APP_BRAND} Workspace
               </p>
               <h1 className="text-4xl font-black leading-tight tracking-tight text-slate-900 md:text-5xl">
                 PDF workbench for review, organize, and macro actions.

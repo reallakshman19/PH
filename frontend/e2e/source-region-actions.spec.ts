@@ -107,16 +107,17 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   expect(await rect()).toEqual(originalRect);
   await expect(region.getByLabel('Lines represent')).toHaveValue('centerline');
   await button('Port selection/region').click();
-  const canvas=page.getByTestId('workspace-3d-canvas-container');
+  const canvas=page.getByRole('region',{name:'Engineering V3 workspace'});
   await expect(canvas.getByTestId('source-cad-count')).toHaveText('Page 131 region: 2 source paths');
   await expect(canvas.getByTestId('source-cad-receipt')).toContainText('1 crossing boundary and withheld');
   await expect(nav).toHaveValue('1');
   await expect(normal.locator('[data-annotation-type]')).toHaveCount(0);
 
-  await page.getByRole('button',{name:'Source Regions',exact:true}).click();
+  await canvas.getByRole('button',{name:'Back to Source Regions',exact:true}).click();
+  expect(await rect()).toEqual(originalRect);
   await expect(button('Port selection/region')).toBeEnabled();
   await button('Remove region').click();
-  await expect(region.getByRole('status').filter({hasText:'Rectangle discarded.'})).toBeVisible();
+  await expect(region.getByRole('status').filter({hasText:'Region removed.'})).toBeVisible();
   await expect(region.getByRole('list',{name:'Saved source regions'})).toHaveCount(0);
 });
 

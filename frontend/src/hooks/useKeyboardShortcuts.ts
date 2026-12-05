@@ -1,4 +1,6 @@
 import { cancelMatchProperties, copyAnnotationProperties, matchPropertiesActive, pasteAnnotationProperties } from '@/core/annotations/matchPropertiesController';
+import { activeCadSheet } from '@/core/engineering-canvas/standaloneDocument';
+import { stepStandaloneV3 } from '@/core/engineering-v3/standaloneLive';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSessionStore } from '@/core/session/store';
@@ -78,6 +80,8 @@ export const useKeyboardShortcuts = () => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
         if (isTypingTarget) return;
         event.preventDefault();
+        const sheet = activeCadSheet();
+        if (sheet) { stepStandaloneV3(sheet, 'undo'); return; }
         const writer = useWriterV2Store.getState();
         if (writer.documentMeta?.mode === 'blankDocument') {
           writer.undoWriter();
@@ -93,6 +97,8 @@ export const useKeyboardShortcuts = () => {
       ) {
         if (isTypingTarget) return;
         event.preventDefault();
+        const sheet = activeCadSheet();
+        if (sheet) { stepStandaloneV3(sheet, 'redo'); return; }
         const writer = useWriterV2Store.getState();
         if (writer.documentMeta?.mode === 'blankDocument') {
           writer.redoWriter();

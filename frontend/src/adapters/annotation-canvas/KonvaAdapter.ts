@@ -1,6 +1,7 @@
 import Konva from 'konva';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { getAnnotationLocalPoints } from '@/core/annotations/pointsSpace';
+import { warn } from '@/core/logger/service';
 import { deserializeKonvaNodeToAnnotation, serializeAnnotationToKonvaConfig } from './serializer';
 
 interface SerializedKonvaChild {
@@ -338,12 +339,10 @@ export class KonvaAdapter {
         break;
       default: {
         const unknownType = (annotation as { type: string }).type;
-        void import('@/core/logger/service').then(({ warn }) => {
-          warn('annotation', 'Fallback renderer used — type not implemented in KonvaAdapter', {
-            type: unknownType,
-            id: annotation.id,
-            pageNumber: annotation.pageNumber,
-          });
+        warn('annotation', 'Fallback renderer used — type not implemented in KonvaAdapter', {
+          type: unknownType,
+          id: annotation.id,
+          pageNumber: annotation.pageNumber,
         });
         node = new Konva.Rect({
           ...config,

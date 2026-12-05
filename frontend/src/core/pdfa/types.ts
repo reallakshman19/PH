@@ -251,8 +251,8 @@ export function createDefaultPdfAMetadata(
     author: overrides.author?.trim() ?? '',
     subject: overrides.subject?.trim() ?? '',
     keywords: overrides.keywords?.trim() ?? '',
-    creatorTool: overrides.creatorTool?.trim() || 'PDF Hub Archival Engine',
-    producer: overrides.producer?.trim() || 'PDF Hub PDF/A Compliance Pipeline',
+    creatorTool: overrides.creatorTool?.trim() || 'Doc hub Archival Engine',
+    producer: overrides.producer?.trim() || 'Doc hub PDF/A Compliance Pipeline',
     language: overrides.language?.trim() || 'en-US',
     createDateIso: overrides.createDateIso
       ? normalizeXmpTimestamp(overrides.createDateIso)

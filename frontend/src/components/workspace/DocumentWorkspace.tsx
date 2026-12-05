@@ -1512,7 +1512,7 @@ export const DocumentWorkspace: React.FC = () => {
   };
 
   const locateCadSourcePath = (preview: SourceScenePreview, pathId: string) => {
-    if (useSourceSceneStore.getState().preview !== preview || !isDocumentMutationOwnerCurrent(preview.owner)) return;
+    if ((!preview.independentPage && useSourceSceneStore.getState().preview !== preview) || !isDocumentMutationOwnerCurrent(preview.owner)) return;
     const { scene, owner } = preview;
     const path = scene.paths.find(candidate => candidate.id === pathId);
     const pageId = owner.session.pageGraph?.pages[scene.pageNumber - 1]?.pageId;

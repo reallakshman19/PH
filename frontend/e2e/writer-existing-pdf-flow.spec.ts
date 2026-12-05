@@ -141,7 +141,7 @@ test('existing PDFs flow only into approved space, preserve rotated geometry, an
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 30 / 570, box.y + box.height * 54 / 380, { steps: 8 });
   await page.mouse.up();
-  await expect(page.getByText(/Approval allows PDF Hub to paint/)).toBeVisible();
+  await expect(page.getByText(/Approval allows Doc hub to paint/)).toBeVisible();
   const approvedBox = (await pageOverlay(page, 2).getByTestId('writer-pdf-flow-slot').boundingBox())!;
   expect(approvedBox.width / box.width).toBeCloseTo(500 / 570, 2);
   expect(approvedBox.height / box.height).toBeCloseTo(288 / 380, 2);

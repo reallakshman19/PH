@@ -5,7 +5,7 @@ import type { CadExtrudedMesh3D } from './types';
  */
 export function serializeMeshToObj(mesh: CadExtrudedMesh3D, objectName = 'ExtrudedPart'): string {
   const lines: string[] = [
-    `# PDF Hub 3D CAD Engine - Wavefront OBJ Export`,
+    `# Doc hub 3D CAD Engine - Wavefront OBJ Export`,
     `# Object: ${objectName} (ID: ${mesh.id})`,
     `# Vertices: ${mesh.vertexCount}`,
     `# Triangles: ${mesh.triangleCount}`,

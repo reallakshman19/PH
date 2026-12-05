@@ -2,8 +2,8 @@ import { captureCadAppearance, matchesCadAppearance, planCadPaint, withCadPaint 
 import type { AppearanceSnapshot } from '@/core/appearance-tools/contracts';
 import { useMatchProperties } from '@/core/appearance-tools/interactionState';
 import { useAppearancePreferences } from '@/core/appearance-tools/preferences';
-import { useMemo, useRef, useState } from 'react';
-import { useShallow } from 'zustand/react/shallow';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type {CadEditBackend,CadEditIntent} from '@/core/engineering-canvas/cadEditBackend';
 import { cadPathSha256, type CadPathEdit } from '@/core/cad-geometry/cadProjectCodec';
 import type { CadContent } from '@/core/engineering-canvas/cadContent';
 import { nativeContentPath, copyNativeGeometry, draftNativePath, materializeNativePath, modifyNativeControlPoint, nativePathId, type NativeControlPoint, type DraftKind, type NativePathData } from '@/core/engineering-canvas/nativePaths';
@@ -32,32 +32,40 @@ function nativeShape(edit:CadPathEdit):SourceScenePath {
 }
 const previewHashes = new WeakMap<SourceScenePreview,ReadonlyMap<string,string>>();
 
-export function useCadPathEditor(preview:SourceScenePreview) {
+export function useCadPathEditor(preview:SourceScenePreview,backend?:CadEditBackend) {
   const {scene,owner}=preview;
-  const edits=useCadProjectEdits(s=>s.edits);
-  const [selection,setSelection]=useState<Selection|null>(null);
-  const [additional,setAdditional]=useState<Selection[]>([]);
+  const legacyEdits=useCadProjectEdits(s=>s.edits);
+  const edits=backend?.edits??legacyEdits;
+  const getEdits=()=>backend?backend.getEdits():editsForCadPreview(owner);
+  const execute=(commands:readonly CadEditCommand[],intent?:CadEditIntent)=>backend?backend.execute(commands,intent):executeCadTransaction(owner,commands);
+  const writeOne=(command:CadEditCommand,intent?:CadEditIntent)=>backend?backend.execute([command],intent):executeCadEdit(owner,command);
+  const initial=()=>{const selected=backend?.initialSelection??[];return selected.flatMap(id=>{const e=edits.find(e=>e.pathId===id&&e.native);return e?[{id,digest:e.pathSha256}]:[];});};
+  const [selection,setSelection]=useState<Selection|null>(()=>initial()[0]??null);
+  const [additional,setAdditional]=useState<Selection[]>(()=>initial().slice(1));
   const [error,setError]=useState('');
   const [hashes,setHashes]=useState(()=>previewHashes.get(preview)??preview.verifiedPathHashes);
   const undo=useCadProjectEdits(s=>s.undo);
   const redo=useCadProjectEdits(s=>s.redo);
-  const activeHistory=edits===editsForCadPreview(owner);
+  const activeHistory=backend?true:edits===editsForCadPreview(owner);
   const request=useRef(0);
 
   const latestById=useMemo(()=>new Map(
-    (edits===editsForCadPreview(owner)?edits:[])
+    (backend||edits===editsForCadPreview(owner)?edits:[])
       .filter(edit=>edit.pageNumber===scene.pageNumber&&(edit.native||hashes.get(edit.pathId)===edit.pathSha256))
       .map(edit=>[edit.pathId,edit]),
-  ),[edits,hashes,owner,scene.pageNumber]);
-  const nativePaths=useCadProjectEdits(useShallow(state=>(state.edits===editsForCadPreview(owner)?state.edits:[])
+  ),[edits,hashes,owner,scene.pageNumber,backend]);
+  const nativePaths=useMemo(()=>(backend||edits===editsForCadPreview(owner)?edits:[])
     .filter(e=>e.native&&e.pageNumber===scene.pageNumber)
-    .sort((a,b)=>(a.nativeOrder??0)-(b.nativeOrder??0)||a.pathId.localeCompare(b.pathId)).map(nativeShape)));
+    .sort((a,b)=>(a.nativeOrder??0)-(b.nativeOrder??0)||a.pathId.localeCompare(b.pathId)).map(nativeShape),[edits,owner,scene.pageNumber,backend]);
   const allPaths=useMemo(()=>[...scene.paths,...nativePaths],[scene.paths,nativePaths]);
   const paths=useMemo(()=>new Map(allPaths.map(path=>[path.id,path])),[allPaths]);
   const activeSelection=selection&&paths.has(selection.id)?selection:null;
   const current=activeSelection?latestById.get(activeSelection.id):undefined;
   const selections=activeSelection?[activeSelection,...additional.filter(s=>s.id!==activeSelection.id&&paths.has(s.id))]:[];
   const selectedIds=useMemo(()=>new Set(activeSelection?[activeSelection.id,...additional.filter(s=>s.id!==activeSelection.id&&paths.has(s.id)).map(s=>s.id)]:[]),[activeSelection,additional,paths]);
+
+  const onSelection=backend?.onSelection;
+  useEffect(()=>{onSelection?.([...selectedIds]);},[onSelection,selectedIds]);
 
   function clearSelection(){
     request.current++;
@@ -80,7 +88,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     try{
       const hash=hashes.get(path.id)??await cadPathSha256(path);
       if(request.current!==token)return;
-      const saved=editsForCadPreview(owner).find(edit=>edit.pathId===path.id);
+      const saved=getEdits().find(edit=>edit.pathId===path.id);
       if(saved&&saved.pathSha256!==hash)throw new Error('A saved edit no longer matches this source path. It was not applied or overwritten.');
       const existing=previewHashes.get(preview)??preview.verifiedPathHashes;
       const verified=existing.get(path.id)===hash?existing:new Map(existing).set(path.id,hash);
@@ -102,7 +110,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
   }
   function write(base:Selection,before:CadPathEdit|undefined,x:number,y:number,hidden:boolean,transform?:AffineMatrix2D){
     try{
-      executeCadEdit(owner,makeEdit(base,before,x,y,hidden,transform));
+      writeOne(makeEdit(base,before,x,y,hidden,transform));
       setError('');
     }catch(e){report(e);}
   }
@@ -133,7 +141,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       const minX=Math.min(...entries.map(e=>e.box.x+e.x)),minY=Math.min(...entries.map(e=>e.box.y+e.y));
       const maxX=Math.max(...entries.map(e=>e.box.x+e.x+e.box.width)),maxY=Math.max(...entries.map(e=>e.box.y+e.y+e.box.height));
       const pivot={x:minX+(maxX-minX)/2,y:minY+(maxY-minY)/2};
-      executeCadTransaction(owner,entries.map(({s,source,before,x,y})=>{
+      execute(entries.map(({s,source,before,x,y})=>{
         // Matrices precede the translation, so use the common world pivot in each local frame.
         const matrix=composePathTransform(before?.transform,{x:pivot.x-x,y:pivot.y-y},command);
         transformNativePath(source,matrix);
@@ -142,18 +150,18 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       setError('');
     }catch(e){report(e);}
   }
-  async function createNative(data:NativePathData,x=0,y=0){
+  async function createNative(data:NativePathData,x=0,y=0,intent?:CadEditIntent){
     const id=nativePathId(scene.pageNumber);
     const shape=materializeNativePath(id,data);
     const digest=await cadPathSha256(shape);
-    const nativeOrder=editsForCadPreview(owner).reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
+    const nativeOrder=getEdits().reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
     const next:CadPathEdit={pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x,y,hidden:false,native:data,nativeOrder};
-    executeCadEdit(owner,{id,after:next});
+    writeOne({id,after:next},intent);
     setSelection({id,digest});setAdditional([]);setError('');
   }
   async function importContent(items:readonly CadContent[]){
     try{
-      const existing=editsForCadPreview(owner);
+      const existing=getEdits();
       const sourceKey=(content:CadContent)=>content.source?JSON.stringify([content.source.documentFingerprint,content.source.pageNumber,content.source.targetId,content.source.kind]):undefined;
       const keys=new Set(existing.flatMap(e=>e.native?.content?[sourceKey(e.native.content)]:[]).filter(Boolean));
       const commands:CadEditCommand[]=[];
@@ -165,11 +173,11 @@ export function useCadPathEditor(preview:SourceScenePreview) {
         commands.push({id,after:{pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x:0,y:0,hidden:false,native,nativeOrder:0}});
         if(key)keys.add(key);
       }
-      if(editsForCadPreview(owner)!==existing)throw Error('Drawing changed during import; repeat the import.');
+      if(getEdits()!==existing)throw Error('Drawing changed during import; repeat the import.');
       if(!commands.length){setError('No new content in this region.');return;}
       let order=existing.reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
       const ordered=commands.map(c=>({...c,after:{...c.after!,nativeOrder:order++}}));
-      executeCadTransaction(owner,ordered);
+      execute(ordered);
       const first=ordered[0].after;setSelection({id:first.pathId,digest:first.pathSha256});setAdditional([]);setError('');
     }catch(e){report(e);}
   }
@@ -181,7 +189,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
         ?{...content,cells:content.cells.map(c=>c.id===cellId?{...c,text}:c)}:content;
       const native=nativeContentPath(next,current.native.layerName);
       materializeNativePath(current.pathId,native);
-      executeCadEdit(owner,{id:current.pathId,before:current,after:{...current,native}});
+      writeOne({id:current.pathId,before:current,after:{...current,native}});
       setError('');
     }catch(e){report(e);}
   }
@@ -195,7 +203,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     try{
       const painted=withCadPaint(source,current?.appearance);
       const shape=current?.transform?transformNativePath(painted,current.transform):painted;
-      await createNative(copyNativeGeometry(shape),(current?.x??0)+10,(current?.y??0)+10);
+      await createNative(copyNativeGeometry(shape),(current?.x??0)+10,(current?.y??0)+10,{kind:'copy',sources:[activeSelection.id]});
     }catch(e){report(e);}
   }
   function modifyPoint(handle:NativeControlPoint,next:Point2D,expected=current){
@@ -204,7 +212,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       const native=modifyNativeControlPoint(expected.native,handle,next);
       const shape=materializeNativePath(expected.pathId,native);
       if(expected.transform)transformNativePath(shape,expected.transform);
-      executeCadEdit(owner,{id:activeSelection.id,before:expected,after:{...expected,native}});
+      writeOne({id:activeSelection.id,before:expected,after:{...expected,native}});
       setError('');
     }catch(e){report(e);}
   }
@@ -216,7 +224,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       const native=resizeLineEnd(current.native,end,distance/scale);
       const shape=materializeNativePath(current.pathId,native);
       if(current.transform)transformNativePath(shape,current.transform);
-      executeCadEdit(owner,{id:current.pathId,before:current,after:{...current,native}});
+      writeOne({id:current.pathId,before:current,after:{...current,native}});
       setError('');
     }catch(e){report(e);}
   }
@@ -229,11 +237,11 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       const a=materializeNativePath(before.pathId,left),b=materializeNativePath(id,right);
       if(before.transform){transformNativePath(a,before.transform);transformNativePath(b,before.transform);}
       const digest=await cadPathSha256(b);
-      const order=editsForCadPreview(owner).reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
-      executeCadTransaction(owner,[
+      const order=getEdits().reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
+      execute([
         {id:before.pathId,before,after:{...before,native:left}},
         {id,after:{...before,pathId:id,pathSha256:digest,native:right,nativeOrder:order}},
-      ]);
+      ],{kind:'split',sources:[before.pathId]});
       setError('');
     }catch(e){report(e);}
   }
@@ -259,22 +267,22 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       };
       if(kind==='join'){
         const native=joinNativePolylines(a,b!);
-        executeCadTransaction(owner,[replacement(entries[0],native),{id:entries[1].pathId,before:entries[1]}]);
+        execute([replacement(entries[0],native),{id:entries[1].pathId,before:entries[1]}],{kind:'join',sources:entries.map(e=>e.pathId)});
         setSelection({id:entries[0].pathId,digest:entries[0].pathSha256});setAdditional([]);
       }else{
         const result=kind==='offset'?[offsetNativePath(a,distance)]:
           kind==='fillet'?filletNativeLines(a,b!,distance):chamferNativeLines(a,b!,distance);
         const native=result[result.length-1],id=nativePathId(scene.pageNumber);
         const digest=await cadPathSha256(materializeNativePath(id,native));
-        const order=editsForCadPreview(owner).reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
+        const order=getEdits().reduce((max,e)=>Math.max(max,e.nativeOrder??-1),-1)+1;
         const after:CadPathEdit={pageNumber:scene.pageNumber,pathId:id,pathSha256:digest,x:0,y:0,hidden:false,native,nativeOrder:order};
         // A copy-style offset preserves its input; ensure it has not changed during hashing.
         if(kind==='offset'){
-          const current=editsForCadPreview(owner).find(e=>e.pathId===entries[0].pathId);
+          const current=getEdits().find(e=>e.pathId===entries[0].pathId);
           if(current!==entries[0])throw Error('The selected path changed during the operation.');
-          executeCadEdit(owner,{id,after});
+          writeOne({id,after},{kind:'offset',sources:[entries[0].pathId]});
         }else{
-          executeCadTransaction(owner,[replacement(entries[0],result[0]),replacement(entries[1],result[1]),{id,after}]);
+          execute([replacement(entries[0],result[0]),replacement(entries[1],result[1]),{id,after}],{kind,sources:entries.map(e=>e.pathId)});
         }
         setSelection({id,digest});setAdditional([]);
       }
@@ -289,12 +297,12 @@ export function useCadPathEditor(preview:SourceScenePreview) {
       materializeNativePath(target.pathId,native);
       const after={...target,native,x:0,y:0};
       delete after.transform;
-      executeCadEdit(owner,{id:target.pathId,before:target,after});
+      writeOne({id:target.pathId,before:target,after});
       setAdditional([]);setError('');
     }catch(e){report(e);}
   }
   function runBatch(build:(s:Selection,before:CadPathEdit|undefined)=>CadEditCommand){
-    try{executeCadTransaction(owner,selections.map(s=>build(s,latestById.get(s.id))));setError('');}
+    try{execute(selections.map(s=>build(s,latestById.get(s.id))));setError('');}
     catch(e){report(e);}
   }
   function nudge(dx:number,dy:number){
@@ -307,7 +315,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
   function remove(){
     if(!selections.length)return;
     try{
-      executeCadTransaction(owner,selections.map(s=>{
+      execute(selections.map(s=>{
         const before=latestById.get(s.id);
         return before?.native?{id:s.id,before}:makeEdit(s,before,before?.x??0,before?.y??0,true,before?.transform);
       }));
@@ -331,10 +339,12 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     try{
       const fields=useAppearancePreferences.getState().matchFields;
       const commands:CadEditCommand[]=[];
+      let projectedRoutes=0;
       for(const s of selections){
         if(excludeSource&&s.id===activeSelection?.id)continue;
         const before=latestById.get(s.id),path=paths.get(s.id);
         if(!path||before?.hidden||path.content)continue;
+        if(backend?.isProjectedRoute?.(s.id)){projectedRoutes++;continue;}
         const base=withCadPaint(path,before?.appearance);
         const scale=before?.transform?Math.hypot(before.transform[0],before.transform[1]):1;
         const paint=planCadPaint(source,base,fields,scale);
@@ -344,8 +354,9 @@ export function useCadPathEditor(preview:SourceScenePreview) {
         else after.appearance={...after.appearance,...paint};
         commands.push({id:s.id,before,after});
       }
-      if(commands.length)executeCadTransaction(owner,commands);
-      setError(commands.length?`Appearance applied to ${commands.length} path(s).`:'No compatible changes.');
+      if(commands.length)execute(commands);
+      const applied=commands.length?`Appearance applied to ${commands.length} path(s).`:'No compatible changes.';
+      setError(projectedRoutes?`${applied} Engineering route styles were left unchanged.`:applied);
     }catch(e){report(e);}
   }
   async function selectSimilarAppearance(){
@@ -367,7 +378,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     }catch(e){report(e);}
   }
   function step(direction:'undo'|'redo'){
-    try{stepCadEditHistory(owner,direction);setError('');}
+    try{if(backend)backend.step(direction);else stepCadEditHistory(owner,direction);setError('');}
     catch(e){report(e);}
   }
   return {
@@ -376,7 +387,7 @@ export function useCadPathEditor(preview:SourceScenePreview) {
     move:(x:number,y:number)=>update(x,y,current?.hidden??false),
     nudge, toggleHidden,
     reset:()=>runBatch((s,b)=>{const command=makeEdit(s,b,0,0,false);if(command.after&&!command.after.native)return {id:s.id,before:b};return command;}), transform,
-    canUndo:activeHistory&&undo.length>0, canRedo:activeHistory&&redo.length>0,
+    canUndo:backend?backend.canUndo:activeHistory&&undo.length>0, canRedo:backend?backend.canRedo:activeHistory&&redo.length>0,
     undo:()=>step('undo'), redo:()=>step('redo'),
   };
 }
