@@ -732,7 +732,7 @@ export async function dispatchRegionRecognition(
     prior: RecognitionResult | undefined,
     transform?: RecognitionGroupRelation['transform'],
   ): DimensionText[] => {
-    if (!prior?.regionResult||prior.regionResult.profile.view==='section') return [];
+    if (!prior?.regionResult||(prior.regionResult.profile.view==='section'||prior.regionResult.profile.view==='assembly-section')) return [];
     const scale = transform?.scale ?? 1;
     const offsetX = transform?.offsetX ?? 0;
     const offsetY = transform?.offsetY ?? 0;
@@ -826,7 +826,7 @@ export async function dispatchRegionRecognition(
   // Handle OCR-backed regions (`material-table`, `text-notes`, `drawing-metadata`, or explicit OCR request).
   let ocrResult: GuidedRegionOcrResult | undefined;
   let materialSchedule: MaterialSchedule | undefined;
-  const needsOcrEngine = profile.primaryEngine!=='section-v3' && (
+  const needsOcrEngine = profile.primaryEngine!=='section-v3' && profile.primaryEngine!=='assembly-section-v3' && (
     profile.primaryEngine === 'ocr-table'
     || profile.primaryEngine === 'ocr-text'
     || profile.primaryEngine === 'metadata-v3'
@@ -955,6 +955,7 @@ export async function dispatchRegionRecognition(
   // Determine whether reconstruction worker should run for this purpose/targets.
   const shouldRunPipingOrSchematic =
     profile.primaryEngine === 'section-v3'
+    || profile.primaryEngine === 'assembly-section-v3'
     || profile.primaryEngine === 'piping-v3'
     || profile.primaryEngine === 'schematic-v3'
     || (profile.primaryEngine === 'mixed-v3'

@@ -26,7 +26,7 @@ function result(x:unknown):x is RegionResult{
   const r=i.region.rect;
   return finite(r.x)&&finite(r.y)&&finite(r.width)&&finite(r.height)&&r.width>0&&r.height>0
     &&Array.isArray(a.paths)&&Array.isArray(a.text)&&Array.isArray(a.ocr)&&Array.isArray(a.raster)&&strings(a.notes)
-    &&['plan','elevation','isometric','schematic','section'].includes(String(p.view))&&['centerline','pipe-od','thick-line','mixed'].includes(String(p.representation))
+    &&['plan','elevation','isometric','schematic','section','assembly-section'].includes(String(p.view))&&['centerline','pipe-od','thick-line','mixed'].includes(String(p.representation))
     &&['auto','native','raster','hybrid'].includes(String(p.source))&&['nts','scaled','dimension-driven','unknown'].includes(String(p.scale))
     &&['tolerancePt','minPairWidthPt','maxPairWidthPt','thickStrokePt'].every(k=>finite(p[k]));
 }

@@ -3,11 +3,12 @@ import {PDFDocument,rgb} from 'pdf-lib';
 import {drawSourceRectangle,openPortRegion} from './fixtures/sourceRegionSelection';
 import {stubNativeFilePickers} from './fixtures/stubNativeFilePickers';
 
-test('saved crops select Plan, ISO and Section independently without altering the source PDF',async({page,browser})=>{
+test('saved crops select Plan, ISO, Assembly Section and Pipe Cross-Section independently without altering the source PDF',async({page,browser})=>{
   await stubNativeFilePickers(page);
   const doc=await PDFDocument.create(),sheet=doc.addPage([500,400]),ink=rgb(0,0,0);
   sheet.drawLine({start:{x:45,y:300},end:{x:100,y:300},thickness:2,color:ink});
   sheet.drawLine({start:{x:150,y:280},end:{x:200,y:310},thickness:2,color:ink});
+  for(const x of [80,94])sheet.drawLine({start:{x,y:110},end:{x,y:175},thickness:1,color:ink});
   // Two identical-looking pairs; only the one identified by the operator from
   // the source as a pipe cut is eligible. This guards against clean P&ID glyphs.
   for(const x of [270,410])for(const size of [24,17])sheet.drawCircle({x,y:300,size,borderWidth:.5,borderColor:ink});
@@ -25,6 +26,7 @@ test('saved crops select Plan, ISO and Section independently without altering th
   for(const [name,view,rect] of [
     ['Plan crop','plan',[30,70,115,130]],
     ['ISO crop','isometric',[135,70,210,140]],
+    ['Assembly cut','assembly-section',[59,210,118,307]],
     ['Confirmed cut','section',[235,66,304,134]],
     ['Unconfirmed rings','section',[375,66,446,134]],
   ] as const){
@@ -32,12 +34,18 @@ test('saved crops select Plan, ISO and Section independently without altering th
     await regions.getByRole('textbox',{name:'Name',exact:true}).fill(name);
     await regions.getByRole('combobox',{name:'View',exact:true}).selectOption(view);
     await regions.getByRole('combobox',{name:'Purpose',exact:true}).selectOption('piping');
-    await regions.getByRole('combobox',{name:'Representation',exact:true}).selectOption('centerline');
+    await regions.getByRole('combobox',{name:'Representation',exact:true}).selectOption(view==='assembly-section'?'pipe-od':'centerline');
     if(name==='Confirmed cut')await regions.getByRole('checkbox',{name:/drawing identifies/}).check();
     await regions.getByRole('button',{name:'Save region',exact:true}).click();
     await regions.getByRole('button',{name:'Port Region',exact:true}).click();
     await expect(work.getByTestId('v3-engine-used')).toHaveAttribute('data-view',view);
-    if(view==='section'){
+    if(view==='assembly-section'){
+      await expect(work.getByTestId('v3-engine-used')).toContainText('assembly-section-v3');
+      await expect(work.getByRole('region',{name:'Assembly section evidence'})).toBeVisible();
+      await expect(work.getByText('1 2D segments')).toBeVisible();
+      await expect(work.getByRole('button',{name:'Export coordinates TSV'})).toHaveCount(0);
+      await expect(work.getByRole('button',{name:'MTO',exact:true})).toHaveCount(0);
+    }else if(view==='section'){
       const result=work.getByRole('region',{name:'Pipe cross-section results'});
       if(name==='Confirmed cut'){
         await expect(result).toContainText('Outer radius 24.000 pt');
@@ -62,7 +70,7 @@ test('saved crops select Plan, ISO and Section independently without altering th
   expect(Buffer.from(await zip.file('original.pdf')!.async('uint8array')).equals(original)).toBe(true);
   const {regions: saved}=JSON.parse(await zip.file('engineering.json')!.async('text'));
   expect(saved.map((r:{name:string;view:string;recognition:{sectionCutConfirmed?:boolean}})=>[r.name,r.view,r.recognition.sectionCutConfirmed??false]))
-    .toEqual(expect.arrayContaining([['Plan crop','plan',false],['ISO crop','isometric',false],['Confirmed cut','section',true],['Unconfirmed rings','section',false]]));
+    .toEqual(expect.arrayContaining([['Plan crop','plan',false],['ISO crop','isometric',false],['Assembly cut','assembly-section',false],['Confirmed cut','section',true],['Unconfirmed rings','section',false]]));
   const fresh=await browser.newContext();
   try{
     const reopened=await fresh.newPage();
@@ -80,6 +88,9 @@ test('saved crops select Plan, ISO and Section independently without altering th
     await expect(reopenedRegions.getByRole('checkbox',{name:/drawing identifies/})).toBeChecked();
     await list.getByRole('button',{name:'Unconfirmed rings',exact:true}).click();
     await expect(reopenedRegions.getByRole('checkbox',{name:/drawing identifies/})).not.toBeChecked();
+    await list.getByRole('button',{name:'Assembly cut',exact:true}).click();
+    await expect(reopenedRegions.getByRole('combobox',{name:'View',exact:true})).toHaveValue('assembly-section');
+    await expect(reopenedRegions.getByRole('checkbox',{name:/drawing identifies/})).toHaveCount(0);
     await list.getByRole('button',{name:'ISO crop',exact:true}).click();
     await expect(reopenedRegions.getByRole('combobox',{name:'View',exact:true})).toHaveValue('isometric');
   }finally{await fresh.close();}

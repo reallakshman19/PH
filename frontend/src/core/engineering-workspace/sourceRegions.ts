@@ -2,7 +2,7 @@ import { fitPlanCalibration, type PlanWitness } from '@/core/scaled-plan/planCal
 import { isOcrRegionImageCleanup, type OcrRegionImageCleanup } from '@/core/ocr/ocrRegionModel';
 
 // Coordinates are PDF.js page view-space points at scale 1, including intrinsic rotation.
-export const REGION_VIEWS = ['unknown', 'plan', 'elevation', 'section', 'isometric', 'schematic'] as const;
+export const REGION_VIEWS = ['unknown', 'plan', 'elevation', 'assembly-section', 'section', 'isometric', 'schematic'] as const;
 export const REGION_SCALES = ['unknown', 'nts', 'scaled'] as const;
 export const REGION_LINES = ['unknown', 'centerline', 'paired-outlines', 'hidden-line', 'drafting'] as const;
 export const REGION_OCR_PROFILES = ['clean-text','low-contrast','ruled-table','equation'] as const;

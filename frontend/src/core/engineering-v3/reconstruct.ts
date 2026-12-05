@@ -21,7 +21,8 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
         :'No supported concentric native outlines found in this section. Source geometry remains editable.';
     return {acquired,profile,section,routes:[],remainingPathIds:acquired.paths.map(p=>p.id),notes:[...acquired.notes,note]};
   }
-  if(profile.purpose==='exclusion'||profile.purpose==='material-table'||profile.purpose==='text-notes'||profile.purpose==='drawing-metadata'||profile.purpose==='general-cad'||profile.purpose==='unknown'||profile.purpose==='structural'||profile.purpose==='equipment'){
+  const assembly=profile.view==='assembly-section';
+  if(!assembly&&(profile.purpose==='exclusion'||profile.purpose==='material-table'||profile.purpose==='text-notes'||profile.purpose==='drawing-metadata'||profile.purpose==='general-cad'||profile.purpose==='unknown'||profile.purpose==='structural'||profile.purpose==='equipment')){
     const note=profile.purpose==='exclusion'
       ?'Exclusion region: omitted from engineering recognition; original source geometry preserved.'
       :profile.purpose==='material-table'
@@ -46,14 +47,17 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
   }
   // Cluster stroke families before merging collinear fragments so multi-segment chains
   // preserve plotter segmentation & length connectivity signals (C02.06 / C02.07).
-  const rawFocused=selectPipeStrokeFamily(eligible,profile);
+  const rawFocused=assembly?undefined:selectPipeStrokeFamily(eligible,profile);
   const consolidated=consolidateFragmentedLines(eligible,profile);
   const focused=rawFocused
     ?{thresholdPt:rawFocused.thresholdPt,basis:rawFocused.basis,pieces:consolidated.filter(p=>p.strokeWidth>=rawFocused.thresholdPt&&p.paint.includes('stroke')&&!p.closed&&!p.clipped&&!p.dashed)}
     :undefined;
   const effectiveProfile:RegionProfile=focused?{...profile,thickStrokePt:focused.thresholdPt}:profile;
   const pipePieces=focused?.pieces??(profile.representation==='thick-line'?consolidated.filter(p=>p.strokeWidth>=effectiveProfile.thickStrokePt):consolidated);
-  const fittings=discoverFittings(acquired,consolidated,effectiveProfile,pipePieces),pieces=consolidateChordArcs(consolidated.filter(p=>!fittings.consumed.has(p.id)),effectiveProfile);
+  // Assembly sections share the orthographic line/outline machinery without
+  // assuming that visible intersections or silhouettes are physical fittings.
+  const fittings=assembly?null:discoverFittings(acquired,consolidated,effectiveProfile,pipePieces);
+  const pieces=consolidateChordArcs(consolidated.filter(p=>!fittings?.consumed.has(p.id)),effectiveProfile);
   const unused=(p:CurvePiece,used:ReadonlySet<string>)=>!pieceUsed(p,used);
   let routes:Route[]=[];
   if(focused)routes=centerlines(pieces,effectiveProfile,true);
@@ -90,9 +94,15 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
       strokeWidth:0,style:'raster',paint:'stroke',closed:false,clipped:false,dashed:false}));
     routes=reconcile(routes,pairBoundaries(rasterPieces,effectiveProfile,rect),effectiveProfile.tolerancePt);
   }else routes=reconcile(routes,raster,effectiveProfile.tolerancePt);
-  routes.push(...fittings.routes);
+  if(fittings)routes.push(...fittings.routes);
+  if(assembly)routes=routes.map(route=>{
+    if(route.componentHint===undefined)return route;
+    const linework={...route};
+    delete linework.componentHint;
+    return linework;
+  });
   if(focused||profile.representation==='thick-line'||profile.representation==='centerline')routes=consolidateStraightRoutes(routes,effectiveProfile.tolerancePt);
-  if(profile.connectBranches!==false&&(focused||profile.representation==='thick-line')){
+  if(!assembly&&profile.connectBranches!==false&&(focused||profile.representation==='thick-line')){
     // In an ISO scan a projected terminal touching the interior of another
     // stroke is not independent evidence of a tee. Keep exact drawn ends;
     // only the native routes can participate in the existing inferred split.
@@ -103,11 +113,12 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
       :splitUniqueBranches(routes,effectiveProfile.tolerancePt);
   }
   const used=new Set(routes.flatMap(r=>r.sourceIds));
-  const consumedIds=new Set(consolidated.filter(c=>fittings.consumed.has(c.id)).flatMap(c=>c.memberIds??[c.id]));
+  const consumedIds=new Set(consolidated.filter(c=>fittings?.consumed.has(c.id)).flatMap(c=>c.memberIds??[c.id]));
   const remainingPathIds=[...new Set(rawPieces.filter(p=>!used.has(p.id)||consumedIds.has(p.id)).map(p=>p.pathId))];
   const representedPaths=new Set(rawPieces.map(p=>p.pathId));
   for(const path of acquired.paths)if(!representedPaths.has(path.id))remainingPathIds.push(path.id);
   const notes=[...acquired.notes];
+  if(assembly)notes.push('Assembly section linework is a 2D drawing observation; no fittings, pipe walls, or physical quantities are inferred.');
   if(focused)notes.push(`Mixed: selected ${focused.basis==='connected'?'connected heavy-stroke':'separated isometric-axis heavy-stroke'} family (>= ${focused.thresholdPt.toFixed(2)} pt); thinner source paths remain available in Native CAD. Use all stroke families to reconstruct them.`);
   if(restrictRasterWidth&&selectedRaster.length<acquired.raster.length)notes.push(
     `${acquired.raster.length-selectedRaster.length} raster traces below the ${effectiveProfile.thickStrokePt.toFixed(2)} pt stroke threshold or without a measured width were not converted to pipe routes. The source is unchanged.`);
