@@ -73,8 +73,14 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
     // Prefer analytic pairs where available; complex fallback routes fill uncovered geometry.
     routes=reconcile(routes,medial,Math.max(effectiveProfile.tolerancePt,.5));
   }
+  // Apply the selected sheet-width threshold to raster-only crops too. Unknown
+  // widths are not heavy evidence. All acquired traces remain in the snapshot.
+  const restrictRasterWidth=!!focused||profile.representation==='thick-line';
+  const selectedRaster=restrictRasterWidth?acquired.raster.filter(t=>
+    t.graphicalWidthPt!==undefined&&Number.isFinite(t.graphicalWidthPt)&&t.graphicalWidthPt>0
+      &&t.graphicalWidthPt>=effectiveProfile.thickStrokePt):acquired.raster;
   // Scanned OD uses traced boundaries, not one pipe per traced wall.
-  let raster=rasterRoutes(acquired.raster.filter(t=>!(focused||profile.representation==='thick-line'&&pieces.some(p=>p.strokeWidth>=effectiveProfile.thickStrokePt))||(t.graphicalWidthPt??0)>=effectiveProfile.thickStrokePt));
+  let raster=rasterRoutes(selectedRaster);
   const exclusionRects=activeExclusionRects(profile);
   if(exclusionRects.length){
     raster=raster.flatMap(r=>excludeBoxesFromCurve(r.curve,exclusionRects).map((curve,i)=>({...r,id:i===0?r.id:JSON.stringify([r.id,'ex',i]),curve})));
@@ -86,7 +92,16 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
   }else routes=reconcile(routes,raster,effectiveProfile.tolerancePt);
   routes.push(...fittings.routes);
   if(focused||profile.representation==='thick-line'||profile.representation==='centerline')routes=consolidateStraightRoutes(routes,effectiveProfile.tolerancePt);
-  if(profile.connectBranches!==false&&(focused||profile.representation==='thick-line'))routes=splitUniqueBranches(routes,effectiveProfile.tolerancePt);
+  if(profile.connectBranches!==false&&(focused||profile.representation==='thick-line')){
+    // In an ISO scan a projected terminal touching the interior of another
+    // stroke is not independent evidence of a tee. Keep exact drawn ends;
+    // only the native routes can participate in the existing inferred split.
+    const hasRasterIso=profile.view==='isometric'&&routes.some(r=>r.kind==='raster-stroke');
+    routes=hasRasterIso
+      ?[...splitUniqueBranches(routes.filter(r=>r.kind!=='raster-stroke'),effectiveProfile.tolerancePt),
+        ...routes.filter(r=>r.kind==='raster-stroke')]
+      :splitUniqueBranches(routes,effectiveProfile.tolerancePt);
+  }
   const used=new Set(routes.flatMap(r=>r.sourceIds));
   const consumedIds=new Set(consolidated.filter(c=>fittings.consumed.has(c.id)).flatMap(c=>c.memberIds??[c.id]));
   const remainingPathIds=[...new Set(rawPieces.filter(p=>!used.has(p.id)||consumedIds.has(p.id)).map(p=>p.pathId))];
@@ -94,6 +109,8 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
   for(const path of acquired.paths)if(!representedPaths.has(path.id))remainingPathIds.push(path.id);
   const notes=[...acquired.notes];
   if(focused)notes.push(`Mixed: selected ${focused.basis==='connected'?'connected heavy-stroke':'separated isometric-axis heavy-stroke'} family (>= ${focused.thresholdPt.toFixed(2)} pt); thinner source paths remain available in Native CAD. Use all stroke families to reconstruct them.`);
+  if(restrictRasterWidth&&selectedRaster.length<acquired.raster.length)notes.push(
+    `${acquired.raster.length-selectedRaster.length} raster traces below the ${effectiveProfile.thickStrokePt.toFixed(2)} pt stroke threshold or without a measured width were not converted to pipe routes. The source is unchanged.`);
   if(pieces.some(p=>p.clipped))notes.push('Source-clipped paths retained in the source scene.');
   if(profile.representation==='pipe-od'&&raster.some(r=>r.sourceIds.some(id=>!used.has(id))))notes.push('Unpaired raster boundaries remain in the acquisition snapshot.');
   return {acquired,profile,routes,remainingPathIds,draftingPathIds:[...new Set(allPieces.filter(p=>drafting.has(p.id)).map(p=>p.pathId))],notes};
