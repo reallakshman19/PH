@@ -51,6 +51,16 @@ function toComponentTemplates(defs:readonly SymbolTemplateDefinition[]):SymbolTe
 }
 /** Common downstream engineering model for each representation and view. */
 export function buildEngineeringModel(result:RegionResult,options:EngineeringOptions={}){
+  if(result.profile.view==='assembly-section'){
+    const topology={...reconstructTopology(result.routes,{tolerancePt:result.profile.tolerancePt,autoJoin:false}),branchCandidates:[]};
+    return {
+      result,schematic:undefined,dimensions:findDimensionCandidates(result,options.dimensions),
+      callouts:[],slopes:[],coordinateAssociations:[],coordinateConflicts:[],chainNotes:[],
+      associated:associateLengths([]),spatial:interpretSpatial(result),topology,
+      components:[],physicalElbows:{},materialLinks:{},
+      solved:solveCoordinates({nodeIds:[],fixed:{},deltas:[],positions:[]}),directions:dominantDirections(result.routes),
+    };
+  }
   const labels=dimensionTexts(result),callouts=coordinateCallouts(labels),slopes=slopeCallouts(labels);
   const templates=toComponentTemplates([...(result.profile.symbolTemplates??[]),...(options.symbolTemplates??[])]);
   const schematic=result.profile.view==='schematic'?deriveSchematic(result,options.schematicLegacy,options.schematicKinds,templates):undefined;

@@ -475,11 +475,11 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     stopDrawing();setPreviewing(true);setError('');setNotice('');
     try {
       const currentRevision=()=>!ctl.signal.aborted && isDocumentMutationOwnerCurrent(current.owner);
-      if(action==='port'&&region.view==='section'&&!explicitConversion){
+      if(action==='port'&&(region.view==='section'||region.view==='assembly-section')&&!explicitConversion){
         const saved=saveSourceRegion(current.owner,region);
         setDraft(saved);
         setV3Region({region:saved,frame:current,autoRun:true});
-        useCadModelingStore.getState().setVectorRoiStatus('Opening Section in Canvas V3. No annotations were added.');
+        useCadModelingStore.getState().setVectorRoiStatus('Opening '+(region.view==='section'?'Pipe Cross-Section':'Assembly Section')+' in Canvas V3. No annotations were added.');
         return;
       }
       if(action==='port'&&versionThreePipe){
@@ -710,7 +710,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         }}>Remove region</button>
         {draft.recognition && <button className={button} type="button" disabled={previewing}
           onClick={()=>setDraft(prev=>prev?resetRegionRecognitionField(prev,'purpose'):prev)}>Reset recognition</button>}
-        {(activePurpose==='piping' || activePurpose==='mixed' || activePurpose==='schematic' || activePurpose==='structural' || activePurpose==='equipment' || activePurpose==='general-cad' || activePurpose==='dimensions' || activePurpose==='coordinates') && <div className="w-full flex flex-wrap gap-2 items-center border-t pt-1">
+        {(draft.view==='assembly-section' || activePurpose==='piping' || activePurpose==='mixed' || activePurpose==='schematic' || activePurpose==='structural' || activePurpose==='equipment' || activePurpose==='general-cad' || activePurpose==='dimensions' || activePurpose==='coordinates') && <div className="w-full flex flex-wrap gap-2 items-center border-t pt-1">
           <label>Source <select aria-label="Recognition source" className={field} value={draft.recognition?.source ?? 'auto'} disabled={previewing}
             onChange={e=>patchRecognition({ source: e.target.value as RecognitionSource })}>
             {RECOGNITION_SOURCES.map(s=><option key={s} value={s}>{optionLabel(s)}</option>)}
@@ -725,7 +725,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
               {RECOGNITION_SCALE_BASES.map(s=><option key={s} value={s}>{optionLabel(s)}</option>)}
             </select>
           </label>}
-          {(activePurpose==='piping' || activePurpose==='mixed') && <label>Representation
+          {(draft.view==='assembly-section' || activePurpose==='piping' || activePurpose==='mixed') && <label>Representation
             <select aria-label="Representation" className={field} value={draft.recognition?.representation ?? 'auto'} disabled={previewing}
               onChange={e=>patchRecognition({ representation: e.target.value as RecognitionRepresentation })}>
               {RECOGNITION_REPRESENTATIONS.map(rep=><option key={rep} value={rep}>{optionLabel(rep)}</option>)}
@@ -907,7 +907,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
                 const view=e.target.value as Draft['view'];
                 setDraft({...draft,view,...(draft.recognition&&view!=='section'?{recognition:{...draft.recognition,sectionCutConfirmed:undefined}}:{})});
               }}>
-              {REGION_VIEWS.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
+              {REGION_VIEWS.map(value=><option key={value} value={value}>{value==='section'?'Pipe Cross-Section':value==='assembly-section'?'Assembly Section':optionLabel(value)}</option>)}</select></label>
             {draft.view==='section'&&<label><input type="checkbox"
               checked={draft.recognition?.sectionCutConfirmed===true} disabled={previewing}
               onChange={e=>patchRecognition({sectionCutConfirmed:e.target.checked?true:undefined})}/>
