@@ -83,7 +83,22 @@ export function buildSnapshotPatch(source: AppearanceSnapshot, target: PdfAnnota
 /** Shared preparation for existing Inspector edits and explicit target-specific appearance operations. */
 export function prepareAppearanceData(annotation: PdfAnnotation, requested: AppearancePatch, inspector = false): AnnotationData | undefined {
   if (annotation.data.locked === true && !(inspector && Object.hasOwn(requested, 'locked'))) return;
-  const guarded = guardNativeInteropStylePatch(annotation, requested);
+  // Explicit Match/Paste formatting of a native rich FreeText object uses
+  // the destination's own XHTML, not source text or a flattened replacement.
+  // Existing generic Inspector edit semantics remain unchanged.
+  const richTypography = !inspector && isNativeRichTextReadOnly(annotation)
+    && (annotation.type === 'textbox' || annotation.type === 'callout')
+    && Boolean(annotation.data.nativeSourceRef) && !annotation.data.nativeCopySource;
+  const typography = ['fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'textColor', 'textAlign'];
+  const guarded = richTypography
+    ? Object.fromEntries(Object.entries(requested).filter(([field, value]) => typography.includes(field)
+      && (field !== 'fontSize' || (typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 144))
+      && (field !== 'fontFamily' || (typeof value === 'string' && /^[a-zA-Z0-9 ,_-]+$/.test(value)))
+      && (field !== 'textColor' || (typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)))
+      && (field !== 'fontWeight' || value === 'normal' || value === 'bold')
+      && (field !== 'fontStyle' || value === 'normal' || value === 'italic')
+      && (field !== 'textAlign' || value === 'left' || value === 'center' || value === 'right'))) as AppearancePatch
+    : guardNativeInteropStylePatch(annotation, requested);
   const allowed = new Set<string>(inspector ? getEditableAppearanceFields(annotation.type) : getTransferableAppearanceFields(annotation.type));
   if (inspector) {
     allowed.add('locked');
@@ -104,6 +119,9 @@ export function prepareAppearanceData(annotation: PdfAnnotation, requested: Appe
     if (!Object.hasOwn(guarded, field) && Object.hasOwn(guarded, alias)) setField(field, guarded[alias]);
   }
   if (Object.keys(next).every(key => same(next[key], annotation.data[key]))) return;
+  if (richTypography) {
+    next.nativeInterop = { ...annotation.data.nativeInterop, fidelityClass: 'MUTATED_USER_EDIT', reason: 'USER_EDITED', richText: true };
+  }
   const result = guardNativeInteropAnnotationPatch(annotation, { data: next }).data;
   if (!result || Object.keys(result).every(key => same(result[key], annotation.data[key]))) return;
   return result;
