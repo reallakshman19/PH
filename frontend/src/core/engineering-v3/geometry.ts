@@ -1,8 +1,9 @@
-import type {Point2D,CadPathClip} from '../cad-geometry/types';
+import type {Point2D,CadHarvestedPath,CadPathClip} from '../cad-geometry/types';
 import {evaluateCubicBezier} from '../cad-geometry/arcFitting';
 import {clipOutline} from '../scaled-plan/straightCenterline';
 import {pathSegments,segmentEnvelope,unitPolynomialRoots,lineEllipseHits,type PathSegment,type Cubic} from '../engineering-canvas/curveIntersections';
 import {ellipsePoint} from '../engineering-canvas/analyticEllipse';
+import {pathPaintBounds} from '../engineering-canvas/pathBounds';
 import type {AcquiredRegion,Box,CurvePiece,RegionProfile,SourceInterval} from './contracts';
 
 export const sub=(a:Point2D,b:Point2D):Point2D=>({x:a.x-b.x,y:a.y-b.y});
@@ -241,15 +242,73 @@ export function activeExclusionRects(profile:RegionProfile):Box[]{
   }
   return rects;
 }
-/** A source clip is retained on the native path; do not derive untrimmed engineering lengths from it. */
-function hasSourceClip(clips:readonly CadPathClip[]|undefined):boolean{return Boolean(clips?.length);}
+/** A single nonzero rectangle must be proved from its operations, not a corner bbox.
+ * Corner order matters: a bowtie or part-rectangle can have identical extrema. */
+function sourceClipRect(clip:CadPathClip):Box|undefined{
+  if(clip.rule!=='nonzero'||clip.subpaths.length!==1)return;
+  const subpath=clip.subpaths[0],ops=subpath.operations,first=ops[0];
+  if(first?.type!=='move')return;
+  const closes=ops.at(-1)?.type==='close',body=ops.slice(1,closes?-1:undefined);
+  if(body.length!==3&&body.length!==4)return;
+  const corners:Point2D[]=[first.point];
+  for(const op of body){
+    if(op.type!=='line')return;
+    corners.push(op.point);
+  }
+  const same=(a:Point2D,b:Point2D)=>a.x===b.x&&a.y===b.y;
+  if(corners.length===5&&!same(corners.pop()!,corners[0]))return;
+  // PDF clipping uses the filled path: a final straight closure may be implicit.
+  if(corners.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))return;
+  const axes=corners.map((a,i)=>{
+    const b=corners[(i+1)%corners.length];
+    return a.x===b.x&&a.y!==b.y?'y':a.y===b.y&&a.x!==b.x?'x':undefined;
+  });
+  if(axes.some((axis,i)=>!axis||axis===axes[(i+1)%axes.length]))return;
+  const x=Math.min(...corners.map(p=>p.x)),y=Math.min(...corners.map(p=>p.y));
+  return {x,y,width:Math.max(...corners.map(p=>p.x))-x,height:Math.max(...corners.map(p=>p.y))-y};
+}
+
+/** A source clip is retained unchanged. Engineering may use the untrimmed shape
+ * only if each clip provably contains the full centerline/fill and stroke. */
+export function sourceClipMayAffectPath(path:CadHarvestedPath,segments=pathSegments(path)):boolean{
+  if(!path.clips?.length)return false;
+  if(!segments.length)return true;
+  let x=Infinity,y=Infinity,right=-Infinity,bottom=-Infinity;
+  // Cubic control hull and the whole analytic ellipse are conservative even for cropped pieces.
+  for(const segment of segments){
+    const b=segmentEnvelope(segment);
+    x=Math.min(x,b.x);y=Math.min(y,b.y);right=Math.max(right,b.x+b.width);bottom=Math.max(bottom,b.y+b.height);
+  }
+  if(![x,y,right,bottom].every(Number.isFinite))return true;
+  if(path.paintingOp.includes('stroke')&&(!Number.isFinite(path.strokeWidth)||path.strokeWidth<=0))return true;
+  // The extractor records the average of both CTM column norms, rounded to
+  // 0.001 pt. Twice that average bounds the largest transformed stroke radius.
+  const paint=pathPaintBounds({...path,strokeWidth:(path.strokeWidth+.0005)*2},{x,y,width:right-x,height:bottom-y});
+  return !paint||!path.clips.every(clip=>{
+    const rect=sourceClipRect(clip);
+    return rect&&paint.x>rect.x&&paint.y>rect.y&&paint.x+paint.width<rect.x+rect.width&&paint.y+paint.height<rect.y+rect.height;
+  });
+}
+
+/** A solid stroke of A -> B -> close retraces identical geometry. Admit only
+ * its forward interval as a centerline; never reopen a genuine closed polyline. */
+function redundantStrokeClosure(path:CadHarvestedPath):boolean{
+  if(path.analytic||path.paintingOp!=='stroke'||path.subpaths.length!==1||path.dashArray?.some(n=>n>0))return false;
+  const {isClosed,operations:ops}=path.subpaths[0];
+  return ops[0]?.type==='move'&&ops[1]?.type==='line'&&
+    ((isClosed&&ops.length===2)||(ops.length===3&&ops[2].type==='close'));
+}
+
 export function extractPieces(scene:AcquiredRegion,profile:RegionProfile):CurvePiece[]{
   const result:CurvePiece[]=[];
   const exclusions=activeExclusionRects(profile);
   const pageId=scene.input.region.pageId,pageNumber=scene.input.region.pageNumber;
   for(const path of scene.paths){
     if(path.content||path.paintingOp==='clip-only'||profile.layers&&!profile.layers.includes(path.layerName??''))continue;
-    const segments=pathSegments(path);
+    const original=pathSegments(path),clipped=sourceClipMayAffectPath(path,original);
+    const redundantClose=redundantStrokeClosure(path);
+    const closed=!redundantClose&&path.subpaths.some(s=>s.isClosed||s.operations.some(op=>op.type==='close'));
+    const segments=redundantClose?original.slice(0,1):original;
     segments.forEach((curve,i)=>{
       let pieces=splitCurveWithRanges(curve,scene.input.region.rect,true);
       for(const box of exclusions){
@@ -268,7 +327,7 @@ export function extractPieces(scene:AcquiredRegion,profile:RegionProfile):CurveP
           ...(pageId?{pageId}:{}),...(pageNumber?{pageNumber}:{})};
         result.push({id:path.id+'/'+i+'/'+j,pathId:path.id,curve:part.segment,interval,layer:path.layerName,
           strokeWidth:path.strokeWidth,style:JSON.stringify([path.layerName,path.strokeColor,path.dashArray,path.strokeWidth]),
-          paint:path.paintingOp,closed:path.subpaths.some(p=>p.isClosed),dashed:Boolean(path.dashArray?.some(n=>n>0)),clipped:hasSourceClip(path.clips)});
+          paint:path.paintingOp,closed,dashed:Boolean(path.dashArray?.some(n=>n>0)),clipped});
       });
     });
   }
