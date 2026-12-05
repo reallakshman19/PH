@@ -42,6 +42,19 @@ describe('dimension-driven ISO pen families with real drawing gaps',()=>{
     expect(buildRouteGraph(result.routes).nodes).toHaveLength(8);
     expect(reconstructRegion(input,{...profile,strokeFocus:'all'}).routes.some(r=>r.sourceIntervals?.some(x=>x.pathId==='dimension-line'))).toBe(true);
   });
+  it('counts a chorded elbow as one plotted source instead of many short pen samples',()=>{
+    const points=Array.from({length:10},(_,i)=>{
+      const a=i*Math.PI/18;
+      return p(70+10*Math.cos(a),192+10*Math.sin(a));
+    });
+    const elbow=line('segmented-elbow',points[0],points[1],2.1);
+    elbow.subpaths=[polygon(points,false)];
+    const plotted=scene([...heavy,elbow,...thin,dimension]);
+    const pieces=extractPieces(plotted,profile);
+    expect(pieces.filter(piece=>piece.pathId==='segmented-elbow')).toHaveLength(9);
+    expect(selectPipeStrokeFamily(pieces,profile)?.basis).toBe('separated-iso');
+    expect(reconstructRegion(plotted,profile).routes.every(route=>(route.sourceIntervals??[]).every(i=>!i.pathId.startsWith('draft-')&&i.pathId!=='dimension-line'))).toBe(true);
+  });
   it('does not select an unproven fragmented family from weight alone or in another view',()=>{
     const noAxes=scene([...heavy.map((_,i)=>line('bold-'+i,p(35,52+i*26),p(100,52+i*26),2.1)),...thin,dimension]);
     expect(selectPipeStrokeFamily(extractPieces(noAxes,profile),profile)).toBeUndefined();

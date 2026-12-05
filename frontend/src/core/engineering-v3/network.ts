@@ -15,15 +15,22 @@ export interface StrokeClusterResult {
  * The alternative evidence is strong pen separation plus at least two
  * substantial isometric axes. It selects ink families, never creates joins. */
 function fragmentedIsoPenScore(heavy:readonly CurvePiece[],light:readonly CurvePiece[],contrast:number,profile:RegionProfile):number|undefined {
-  if(profile.view!=='isometric'||profile.scale!=='dimension-driven'||contrast<3||light.length<heavy.length*2)return;
+  if(profile.view!=='isometric'||profile.scale!=='dimension-driven'||contrast<3)return;
   const weighted=heavy.flatMap(piece=>{
     if(piece.curve.kind!=='line')return [];
     const {a,b}=piece.curve.line,length=dist(a,b);
     return length>Math.max(2,profile.tolerancePt*6)?[{angle:Math.atan2(b.y-a.y,b.x-a.x),length}]:[];
   }).sort((a,b)=>b.length-a.length);
   if(weighted.length<3)return;
-  const heavyLengths=heavy.map(piece=>curveLength(piece.curve)).sort((a,b)=>a-b);
-  const lightLengths=light.map(piece=>curveLength(piece.curve)).sort((a,b)=>a-b);
+  // One plotted elbow can contribute many tiny chord pieces. Count each original
+  // path once for the population comparison; raw piece count reflects tessellation.
+  const plottedLengths=(pieces:readonly CurvePiece[])=>{
+    const lengths=new Map<string,number>();
+    for(const piece of pieces)lengths.set(piece.pathId,(lengths.get(piece.pathId)??0)+curveLength(piece.curve));
+    return [...lengths.values()].sort((a,b)=>a-b);
+  };
+  const heavyLengths=plottedLengths(heavy),lightLengths=plottedLengths(light);
+  if(heavyLengths.length<3||lightLengths.length<heavyLengths.length*2)return;
   if(heavyLengths[Math.floor(heavyLengths.length/2)]<Math.max(3,lightLengths[Math.floor(lightLengths.length/2)]*2))return;
   const unit=Math.PI/3,slop=Math.PI/36;
   const weights=[0,0,0],total=heavyLengths.reduce((sum,value)=>sum+value,0);
