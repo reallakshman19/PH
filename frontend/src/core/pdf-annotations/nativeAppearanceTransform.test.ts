@@ -78,6 +78,15 @@ describe('native appearance copy-on-write',()=>{
     expect(read(doc.context.lookup(leaf,PDFStream))).toContain('1 0 0 RG');
   });
 
+  it('resolves named device colour spaces across q/Q without changing other component setters',async()=>{
+    const doc=await PDFDocument.create();
+    const program='q /RGBalias CS 1 0 0 SC q /DeviceGray CS .5 SC 0 0 m 1 1 l S Q 0 1 0 SC 1 1 m 2 2 l S Q';
+    const form=doc.context.register(doc.context.flateStream(program,{Type:'XObject',Subtype:'Form',BBox:[0,0,20,20],Resources:{ColorSpace:{RGBalias:'DeviceRGB'}}}));
+    const root=doc.context.obj({AP:{N:form}}) as PDFDict;
+    const result=transformNativeAppearance(doc,root,{stroke:{before:[1,0,0],after:[0,0,1]}},lib);
+    expect(read(result.appearance.lookup(k('N'),PDFStream))).toBe(program.replace('1 0 0 SC','0 0 1 SC'));
+    expect(read(doc.context.lookup(form,PDFStream))).toBe(program);
+  });
   it('does not treat literal string contents or text paint as drawing style',async()=>{
     const doc=await PDFDocument.create();
     const form=doc.context.flateStream('BT /F1 12 Tf (1 0 0 RG) Tj ET',{Type:'XObject',Subtype:'Form',BBox:[0,0,10,10]});

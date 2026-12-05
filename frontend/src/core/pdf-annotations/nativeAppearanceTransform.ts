@@ -10,6 +10,9 @@ export interface NativePaintChanges {
   stroke?:Change<RGB>; fill?:Change<RGB>; width?:Change<number>; dash?:Change<readonly number[]>; opacity?:Change<number>;
 }
 type Role=keyof NativePaintChanges;
+type DeviceSpace='DeviceGray'|'DeviceRGB'|'DeviceCMYK';
+const device=(name:string):DeviceSpace|undefined=>['DeviceGray','DeviceRGB','DeviceCMYK'].includes(name)?name as DeviceSpace:undefined;
+const components=(space:DeviceSpace,value:RGB):number[]|undefined=>space==='DeviceRGB'?[...value]:space==='DeviceCMYK'?[1-value[0],1-value[1],1-value[2],0]:near(value[0],value[1])&&near(value[1],value[2])?[value[0]]:undefined;
 const near=(a:number,b:number)=>Math.abs(a-b)<0.002;
 const equal=(a:readonly number[],b:readonly number[])=>a.length===b.length&&a.every((v,i)=>near(v,b[i]));
 const f=(n:number)=>String(Number(n.toFixed(6)));
@@ -79,6 +82,21 @@ export function transformNativeAppearance(doc:PDFDocument,source:PDFDict,changes
     const xObjects=resources?.lookupMaybe(key('XObject'),lib.PDFDict);
     const states=resources?.lookupMaybe(key('ExtGState'),lib.PDFDict);
     const nextObjects=xObjects?.clone(),nextStates=states?.clone();
+    const colorSpaces=resources?.lookupMaybe(key('ColorSpace'),lib.PDFDict);
+    // Named device aliases can be edited in their existing component space.
+    // ICCBased, Indexed, Separation, DeviceN and Pattern resources are
+    // deliberately preserved: their colour conversion is not a device RGB equation.
+    const resolveSpace=(name:string):DeviceSpace|undefined=>{
+      const direct=device(name);
+      const alias=colorSpaces?.lookupMaybe(key(name),lib.PDFName)?.decodeText();
+      const space=direct??(alias?device(alias):undefined);
+      if(space&&colorSpaces?.has(key(space==='DeviceRGB'?'DefaultRGB':space==='DeviceGray'?'DefaultGray':'DefaultCMYK')))return;
+      return space;
+    };
+    type Spaces={stroke?:DeviceSpace;fill?:DeviceSpace};
+    let spaces:Spaces={};
+    const graphics:Spaces[]=[];
+    const hasColorSpaceOps=ops.some(o=>['SC','SCN','sc','scn'].includes(o.operator.raw));
     const edits:{start:number;end:number;text:string}[]=[];
     let resourceChanged=false;
     // If a setter can flow from graphics into text, do not treat that form's
@@ -87,11 +105,28 @@ export function transformNativeAppearance(doc:PDFDocument,source:PDFDict,changes
     for(const {operator,operands,inText} of ops){
       const op=operator.raw,nums=numeric(operands);
       const replace=(role:Role,text:string)=>{edits.push({start:operands[0]?.rawStart??operator.rawStart,end:operator.rawEnd,text});changed.add(role);};
+      if(op==='q')graphics.push({...spaces});
+      else if(op==='Q')spaces=graphics.pop()??{};
+      else if((op==='CS'||op==='cs')&&operands.length===1&&operands[0].kind==='name'){
+        spaces[op==='CS'?'stroke':'fill']=resolveSpace(operands[0].nameValue??operands[0].raw.slice(1));
+      }
       if(!hasText&&!inText&&nums){
-        const value=rgb(op,nums);
         const role=op===op.toUpperCase()?'stroke':'fill';
+        const direct=op==='RG'||op==='rg'?'DeviceRGB':op==='G'||op==='g'?'DeviceGray':op==='K'||op==='k'?'DeviceCMYK':undefined;
+        if(direct)spaces[role]=resolveSpace(direct);
+        const indirect=['SC','SCN','sc','scn'].includes(op);
+        const space=(direct||indirect)?spaces[role]:undefined;
+        const value=space?rgb(space==='DeviceRGB'?'RG':space==='DeviceGray'?'G':'K',nums):undefined;
         const c=changes[role];
-        if(value&&c&&equal(value,c.before))replace(role,c.after.map(f).join(' ')+(role==='stroke'?' RG':' rg'));
+        if(value&&c&&equal(value,c.before)){
+          // When component setters follow, preserve the active colour space;
+          // otherwise a later unchanged sc/SC would consume the wrong arity.
+          if(indirect||hasColorSpaceOps){
+            const output=space&&components(space,c.after);
+            if(output)replace(role,output.map(f).join(' ')+' '+op);
+            else throw Error('Requested colour cannot be represented in the active device space');
+          }else replace(role,c.after.map(f).join(' ')+(role==='stroke'?' RG':' rg'));
+        }
         if(op==='w'&&nums.length===1&&changes.width&&near(nums[0],changes.width.before))replace('width',f(changes.width.after)+' w');
       }
       if(!hasText&&op==='d'&&changes.dash&&operands[0]?.raw==='['&&operands.at(-2)?.raw===']'&&operands.at(-1)?.kind==='number'){
