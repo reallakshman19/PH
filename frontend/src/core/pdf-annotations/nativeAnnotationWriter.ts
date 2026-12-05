@@ -3002,8 +3002,10 @@ async function registerNativeAnnotation(
   // Source-value-matched direct paint editing for imported drawings. The
   // original Form graph remains untouched; only the target's /AP is replaced.
   if (sourceDict && sourceModel && sourceDict.get(lib.PDFName.of('AP'))
-    && !dict.get(lib.PDFName.of('AP')) && !regenerateBox
-    && ['shape-rect','shape-ellipse','shape-polygon','shape-cloud','line','arrow','ink','highlight','underline','strikeout','squiggly'].includes(annotation.type)
+    && !dict.get(lib.PDFName.of('AP')) && !regenerateBox && !trustedGeneratedMarkup
+    && (['shape-rect','shape-ellipse','shape-polygon','shape-cloud','line','arrow','ink','highlight','underline','strikeout','squiggly'].includes(annotation.type)
+      || (annotation.type==='stamp' && !sourceDict.get(lib.PDFName.of('PDFHubBaseAP')) && !sameModel('opacity')
+        && ['backgroundColor','borderColor','borderWidth','borderStyle','textColor','fontSize'].every(sameModel)))
     && annotation.type===sourceModel.type && sameModel('rect')
     && !annotation.data.nativeCopySource
     && ['backgroundColor','borderColor','borderWidth','borderStyle','opacity'].some(field=>!sameModel(field))

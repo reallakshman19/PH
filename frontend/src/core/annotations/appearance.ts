@@ -98,7 +98,18 @@ export function prepareAppearanceData(annotation: PdfAnnotation, requested: Appe
     && (annotation.type === 'textbox' || annotation.type === 'callout')
     && Boolean(annotation.data.nativeSourceRef) && !annotation.data.nativeCopySource;
   const typography = ['fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'textColor', 'textAlign'];
-  const guarded = richTypography
+  const nativePaintTarget = !inspector && Boolean(annotation.data.nativeSourceRef && !annotation.data.nativeIdentityAmbiguous && !annotation.data.nativeCopySource)
+    && (isImportedBoxArtworkReadOnly(annotation) || isImportedStampArtworkReadOnly(annotation));
+  const guarded = nativePaintTarget
+    ? Object.fromEntries(Object.entries(requested).filter(([field, value]) => {
+        if (field === 'opacity') return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+        if (annotation.type === 'stamp') return false;
+        if (field === 'borderColor' || field === 'backgroundColor') return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+          && typeof annotation.data[field] === 'string' && /^#[0-9a-f]{6}$/i.test(annotation.data[field] as string);
+        if (field === 'borderWidth') return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+        return field === 'borderStyle' && ['solid','dashed','dotted'].includes(String(value));
+      })) as AppearancePatch
+    : richTypography
     ? Object.fromEntries(Object.entries(requested).filter(([field, value]) => typography.includes(field)
       && (field !== 'fontSize' || (typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 144))
       && (field !== 'fontFamily' || (typeof value === 'string' && /^[a-zA-Z0-9 ,_-]+$/.test(value)))

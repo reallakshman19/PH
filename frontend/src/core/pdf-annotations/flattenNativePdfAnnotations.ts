@@ -1,5 +1,6 @@
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { buildNativePolylineAppearance } from './nativePolylineAppearance';
+import { buildNativePathFallbackAppearance } from './nativePathFallbackAppearance';
 import { buildNativeHighlightAppearance } from './nativeHighlightAppearance';
 import { buildNativeSquareAppearance } from './nativeSquareAppearance';
 
@@ -33,13 +34,14 @@ function normalAppearance(
   const ap = annotation.lookupMaybe(lib.PDFName.of('AP'), lib.PDFDict);
   const normalRaw = ap?.get(lib.PDFName.of('N'));
   if (!normalRaw) {
-    if (!subtype || !['PolyLine','Line','Square','Circle','Highlight'].includes(subtype) || annotation.get(lib.PDFName.of('IRT'))) return null;
+    if (!subtype || !['PolyLine','Line','Square','Circle','Highlight','Polygon','Ink'].includes(subtype) || annotation.get(lib.PDFName.of('IRT'))) return null;
     try {
       const rect = numbers(annotation, 'Rect', lib, 4);
       if (!rect) throw new Error('invalid /Rect');
       const generated = subtype === 'Square' || subtype === 'Circle'
         ? buildNativeSquareAppearance(doc, annotation, rect, lib, subtype)
         : subtype === 'Highlight' ? buildNativeHighlightAppearance(doc, annotation, rect, lib)
+        : subtype === 'Polygon' || subtype === 'Ink' ? buildNativePathFallbackAppearance(doc, annotation, rect, lib, subtype)
         : buildNativePolylineAppearance(doc, annotation, rect, lib, subtype === 'Line' ? 'Line' : 'PolyLine');
       if (!generated) return NO_VISIBLE_MARK;
       const { bounds, stream } = generated;

@@ -2,6 +2,9 @@ import {describe,expect,it} from 'vitest';
 import {PDFDocument,PDFName,PDFDict,PDFStream,PDFRawStream,decodePDFRawStream} from 'pdf-lib';
 import * as lib from 'pdf-lib';
 import {transformNativeAppearance} from './nativeAppearanceTransform';
+import {readNativePdfAnnotations} from './nativeAnnotationReader';
+import {writeNativePdfAnnotations} from './nativeAnnotationWriter';
+import {prepareAppearanceData} from '../annotations/appearance';
 const k=PDFName.of;
 const read=(stream:PDFStream)=>new TextDecoder().decode(decodePDFRawStream(stream as PDFRawStream).decode());
 describe('native appearance copy-on-write',()=>{
@@ -22,6 +25,25 @@ describe('native appearance copy-on-write',()=>{
     expect(state.lookup(k('CA'),lib.PDFNumber).asNumber()).toBe(.8);
     expect(gs.lookup(k('CA'),lib.PDFNumber).asNumber()).toBe(.5);
     expect(root.lookup(k('AP'),PDFDict).lookup(k('N'),PDFStream)).toBe(parent);
+  });
+  it('writes matched imported vector paint without changing a second root sharing the form',async()=>{
+    const doc=await PDFDocument.create(),page=doc.addPage([300,400]);
+    const shared=doc.context.register(doc.context.flateStream('q 1 0 0 RG 2 w 0 0 40 30 re S Q',{Type:'XObject',Subtype:'Form',BBox:[0,0,40,30],Resources:{}}));
+    const refs=[20,100].map((x,i)=>doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Square',P:page.ref,NM:lib.PDFString.of('square-'+i),Rect:[x,20,x+40,50],C:[1,0,0],BS:{W:2,S:'S'},AP:{N:shared}})));
+    page.node.set(k('Annots'),doc.context.obj(refs));
+    const bytes=await doc.save();
+    const items=(await readNativePdfAnnotations(bytes)).annotations;
+    const data=prepareAppearanceData(items[0],{borderColor:'#0000ff'});
+    expect(data?.borderColor).toBe('#0000ff');
+    const out=await writeNativePdfAnnotations(bytes,[{...items[0],data:data!}]);
+    const saved=await PDFDocument.load(out.bytes),roots=saved.getPage(0).node.Annots()!;
+    const paints=new Map<string,string>();
+    for(let i=0;i<roots.size();i++){
+      const root=roots.lookup(i,PDFDict);
+      paints.set(root.lookup(k('NM'),lib.PDFString).decodeText(),read(root.lookup(k('AP'),PDFDict).lookup(k('N'),PDFStream)));
+    }
+    expect(paints.get('square-0')).toContain('0 0 1 RG');
+    expect(paints.get('square-1')).toContain('1 0 0 RG');
   });
   it('does not treat literal string contents or text paint as drawing style',async()=>{
     const doc=await PDFDocument.create();

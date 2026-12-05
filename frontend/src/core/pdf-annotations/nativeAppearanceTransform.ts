@@ -96,7 +96,7 @@ export function transformNativeAppearance(doc:PDFDocument,source:PDFDict,changes
       }
       if(!hasText&&op==='d'&&changes.dash&&operands[0]?.raw==='['&&operands.at(-2)?.raw===']'&&operands.at(-1)?.kind==='number'){
         const dash=numeric(operands.slice(1,-2));
-        if(dash&&equal(dash,changes.dash.before))replace('dash','['+changes.dash.after.map(f).join(' ')+'] 0 d');
+        if(dash&&equal(dash,changes.dash.before))replace('dash','['+changes.dash.after.map(f).join(' ')+'] '+operands.at(-1)!.raw+' d');
       }
       if(op==='Do'&&operands.length===1&&operands[0].kind==='name'){
         const name=key(operands[0].nameValue??operands[0].raw.slice(1)),child=xObjects?.get(name);
