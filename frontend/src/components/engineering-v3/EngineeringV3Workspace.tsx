@@ -72,14 +72,28 @@ function initialProfileFor(region: SourceRegion, allRegions: readonly SourceRegi
   };
 }
 
-export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,autoRun=false,onLocateSourcePath,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;autoRun?:boolean;onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;onBack:()=>void}){
+function profileSignature(p:RegionProfile):string{
+  return JSON.stringify([p.purpose??null,p.view,p.representation,p.scale,p.source,p.drafting??null,p.strokeFocus??null,p.connectBranches??null,p.schematicDashedSignals??null,p.recognizeFittings??null,p.excludedRects??null,p.excludedMasks??null]);
+}
+
+export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,autoRun=false,reprocess=false,onLocateSourcePath,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;autoRun?:boolean;reprocess?:boolean;onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;onBack:()=>void}){
   const docId=owner.session.documentKey??region.id,revision=owner.session.activeRevisionId??docId;
   const engData=useEngineeringData();
-  const sourceRegions=engData.regions??[];
-  const recognitionGroups=engData.recognitionGroups??[];
+  const sourceRegions=useMemo(()=>engData.regions??[],[engData.regions]);
+  const recognitionGroups=useMemo(()=>engData.recognitionGroups??[],[engData.recognitionGroups]);
   const key=JSON.stringify([revision,region.id,region.rect]);
+  const incomingProfile=useMemo(()=>initialProfileFor(region,sourceRegions,recognitionGroups),[region,sourceRegions,recognitionGroups]);
+  const incomingSig=useMemo(()=>profileSignature(incomingProfile),[incomingProfile]);
+  const [seenIncomingSig,setSeenIncomingSig]=useState(incomingSig);
   const [session,setSession]=useState(()=>engineeringSessions(docId).get(key));
-  const [profile,setProfile]=useState<RegionProfile>(()=>engineeringSessions(docId).get(key)?.present.base.profile??initialProfileFor(region,sourceRegions,recognitionGroups));
+  const [profile,setProfile]=useState<RegionProfile>(()=>{
+    const saved=engineeringSessions(docId).get(key)?.present.base.profile;
+    return !reprocess&&saved&&profileSignature(saved)===incomingSig?saved:incomingProfile;
+  });
+  if(seenIncomingSig!==incomingSig){
+    setSeenIncomingSig(incomingSig);
+    setProfile(incomingProfile);
+  }
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[selected,setSelected]=useState<string[]>([]),[readOcr,setReadOcr]=useState(false);
   const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>('canvas');
   const [nativeRefresh,setNativeRefresh]=useState(0);
@@ -112,11 +126,16 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       if(!live||!project)return;
       restoreSessions(project,engineeringSessions(docId));
       const saved=engineeringSessions(docId).get(key);
-      if(saved){setSession(current=>current??saved);if(!job.current)setProfile(current=>engineeringSessions(docId).get(key)?.present.base.profile??current);}
+      if(saved){
+        setSession(current=>current??saved);
+        if(!job.current&&!reprocess&&!autoRun&&profileSignature(saved.present.base.profile)===incomingSig){
+          setProfile(saved.present.base.profile);
+        }
+      }
       setProjectTick(t=>t+1);
     }).catch(()=>{if(live)setStorageNotice('Local recovery unavailable. Project ZIP export remains available.');});
     return()=>{live=false;};
-  },[key,docId]);
+  },[key,docId,reprocess,autoRun,incomingSig]);
   useEffect(()=>{
     if(!session)return;
     engineeringSessions(docId).set(key,session);
@@ -247,13 +266,14 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     const generation=beginRegionGeneration(region.id);
     try{
       const prior=currentSession()?.present;
+      const effectivePurpose=profile.view==='schematic'?'schematic':profile.purpose;
       const resolvedBase=resolveRegionProfile(region,{
-        ...(profile.purpose?{purpose:profile.purpose}:{}),
+        ...(effectivePurpose?{purpose:effectivePurpose}:{}),
         representation:profile.representation,
         source:profile.source,
       });
       const effectiveResolved={...resolvedBase,engineeringProfile:profile};
-      if(prior&&!prior.base.acquired.notes.includes('Source not acquired')&&prior.base.profile.source===profile.source&&!readOcr){
+      if(!reprocess&&prior&&!prior.base.acquired.notes.includes('Source not acquired')&&prior.base.profile.source===profile.source&&!readOcr){
         const res=await dispatchRegionRecognition({
           documentId:docId,
           revisionId:revision,
@@ -316,12 +336,16 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
     finally{if(job.current===ctl){job.current=null;setBusy(false);}}
   }
+  const runRef=useRef(run);
   useEffect(()=>{
-    if(autoRun&&!autoTriggered.current){
-      autoTriggered.current=true;
-      void run();
-    }
+    runRef.current=run;
   });
+  useEffect(()=>{
+    if(!autoRun||autoTriggered.current)return;
+    autoTriggered.current=true;
+    void runRef.current();
+    return()=>{autoTriggered.current=false;};
+  },[autoRun,incomingSig,reprocess]);
   const expandedSelection=[...new Set(selected.flatMap(id=>projection?.bindings.get(id)??[id]))];
   const route=model?.result.routes.find(r=>r.id===expandedSelection[0]),component=model?.components.find(c=>c.routeIds.length===1&&c.routeIds[0]===route?.id);
   const attrs=component?.attributes??{};
@@ -456,7 +480,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
             <label>Slope rise / run <input className={field+' w-20'} value={slopeRatio} onChange={e=>setSlopeRatio(e.target.value)}/></label><select className={field} value="" onChange={e=>{const s=model.slopes.find(s=>s.id===e.target.value);if(s)setSlopeRatio(String(s.ratio));}}><option value="">Printed slope</option>{model.slopes.map(s=><option key={s.id} value={s.id}>{s.text}</option>)}</select><select className={field} value={slopeDirection} onChange={e=>setSlopeDirection(e.target.value==='-1'?-1:1)}><option value={1}>Rises start → end</option><option value={-1}>Falls start → end</option></select><select className={field} value={slopeBasis} onChange={e=>setSlopeBasis(e.target.value as 'horizontal'|'centerline')}><option value="horizontal">Written horizontal run</option><option value="centerline">Written centerline length</option></select><button className={btn} onClick={()=>{const ratio=numeric(slopeRatio);if(options&&ratio!==undefined&&ratio>=0)command({type:'options',options:{...options,slopeConstraints:{...options.slopeConstraints,[route.id]:{routeId:route.id,ratio,direction:slopeDirection,lengthBasis:slopeBasis}}}});}}>Apply slope</button><button className={btn} onClick={()=>{if(options){const next={...options.slopeConstraints};delete next[route.id];command({type:'options',options:{...options,slopeConstraints:next}});}}}>Clear slope</button>{component&&model.physicalElbows[component.id]&&<p>Physical elbow: {(model.physicalElbows[component.id].angleRad*180/Math.PI).toFixed(1)}° · R {model.physicalElbows[component.id].radiusMm.toFixed(2)} mm</p>}</div>}
             <label>Length mm <input className={field+' w-full'} type="number" key={model.associated.lengths[route.id]??''} defaultValue={model.associated.lengths[route.id]??''} onBlur={e=>command({type:'length',routeId:route.id,lengthMm:numeric(e.target.value)})}/></label>
             {(['physicalId','lineTag','boreMm','outsideDiameterMm','wallThicknessMm','endOutsideDiameterMm','endWallThicknessMm','bendRadiusMm','material','rating'] as const).map(n=><label key={n} className="block">{n==='physicalId'?'Physical component ID (same ID in other views)':n}<input className={field+' w-full'} key={String(attrs[n]??'')} defaultValue={attrs[n]??''} onBlur={e=>setAttribute(n,e.target.value)}/></label>)}
-            {component&&<label>Component <select className={field} value={component.kind} onChange={e=>command({type:'component',componentId:component.id,kind:e.target.value as ComponentKind})}>{['pipe','elbow','tee','reducer','flange','valve','support','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>}
+            {component&&<label>Component <select className={field} value={component.kind} onChange={e=>command({type:'component',componentId:component.id,kind:e.target.value as ComponentKind})}>{['pipe','elbow','tee','reducer','flange','valve','support','gasket','bolt','instrument','other','unknown'].map(v=><option key={v}>{v}</option>)}</select></label>}
             {component&&model.materialLinks[component.id]&&<button className={btn} onClick={()=>command({type:'clear-material-link',componentId:component.id})}>Clear material association</button>}
             {component&&component.nodeIds.some(nid=>model.coordinateAssociations.some(a=>a.nodeId===nid))&&<button className={btn} onClick={()=>{for(const nid of component.nodeIds)command({type:'clear-coordinate-link',targetId:nid});}}>Clear coordinate association</button>}
             <div className="flex flex-wrap gap-1"><label>Angle <input className={field+' w-16'} type="number" value={angle} onChange={e=>setAngle(e.target.value)}/></label><button className={btn} onClick={()=>{const current=currentSession();if(!current)return;const cmd=buildMixedTransformCommand(current.present,selectedIds,selectedNative,{pivot:pointAt(route.curve,0),degrees:numeric(angle),connected:true});if(cmd)command(cmd);}}>Rotate</button><label>Scale <input className={field+' w-16'} type="number" value={factor} onChange={e=>setFactor(e.target.value)}/></label><button className={btn} onClick={()=>{const current=currentSession();if(!current)return;const cmd=buildMixedTransformCommand(current.present,selectedIds,selectedNative,{pivot:pointAt(route.curve,0),factor:numeric(factor),connected:true});if(cmd)command(cmd);}}>Scale</button>{(['x','y'] as const).map(axis=><button key={axis} className={btn} onClick={()=>{const current=currentSession();if(!current)return;const cmd=buildMixedTransformCommand(current.present,selectedIds,selectedNative,{pivot:pointAt(route.curve,0),mirror:axis,connected:true});if(cmd)command(cmd);}}>Mirror {axis.toUpperCase()}</button>)}<label>ΔX <input className={field+' w-16'} type="number" value={dx} onChange={e=>setDx(e.target.value)}/></label><label>ΔY <input className={field+' w-16'} type="number" value={dy} onChange={e=>setDy(e.target.value)}/></label><button className={btn} onClick={()=>{const current=currentSession();if(!current)return;const cmd=buildMixedTransformCommand(current.present,selectedIds,selectedNative,{delta:{x:numeric(dx)??0,y:numeric(dy)??0},connected:true});if(cmd)command(cmd);}}>Move</button><button className={btn} onClick={()=>{const current=currentSession();if(!current)return;void buildMixedCopyCommand(current.present,selectedIds,selectedNative,{x:numeric(dx)??0,y:numeric(dy)??0}).then(cmd=>{if(cmd)command(cmd);});}}>Copy</button></div><div className="flex flex-wrap gap-1"><button className={btn} onClick={()=>command({type:'split',routeId:route.id,t:.5})}>Split midpoint</button><button className={btn} onClick={()=>{const current=currentSession();if(!current)return;const cmd=buildMixedTransformCommand(current.present,selectedIds,selectedNative,{pivot:pointAt(route.curve,0),degrees:90,connected:true});if(cmd)command(cmd);}}>Rotate 90°</button><button className={btn} onClick={()=>{const current=currentSession();if(!current)return;const cmd=buildMixedDeleteCommand(current.present,selectedIds,selectedNative);if(cmd)command(cmd);}}>Delete</button>{selectedIds.length===2&&<button className={btn} onClick={()=>command({type:'merge',routeIds:[selectedIds[0],selectedIds[1]]})}>Merge</button>}</div>

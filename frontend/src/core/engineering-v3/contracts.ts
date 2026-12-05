@@ -80,6 +80,7 @@ export interface AcquiredRegion {
   text:readonly CadTextAnchor[];
   ocr:readonly CadContent[];
   raster:readonly RasterTrace[];
+  imageXObjectCount?:number;
   notes:readonly string[];
 }
 export interface CurvePiece {

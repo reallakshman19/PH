@@ -278,7 +278,10 @@ describe('C00 Intelligent Port Region & Foundations (C00-T01 .. C00-T25)', () =>
     const unmaskedProf: RegionProfile = { ...baseProf, excludedMasks: undefined, excludedRects: undefined };
     session = dispatchEngineering(session, { type: 'reprocess', profile: unmaskedProf });
     const afterRestore = editedModel(session.present);
-    expect(afterRestore.result.routes.some(r => r.sourceIntervals?.some(iv => iv.pathId === 'pipe-1'))).toBe(false);
+    const pipeRoutes = afterRestore.result.routes.filter(r => r.sourceIntervals?.some(iv => iv.pathId === 'pipe-1'));
+    expect(pipeRoutes.length).toBe(1);
+    expect(pipeRoutes[0].sourceIntervals!.every(iv => iv.t0 >= 0.32 && iv.t1 <= 1.0001)).toBe(true);
+    expect(pipeRoutes[0].sourceIntervals!.some(iv => iv.t1 <= 0.32)).toBe(false);
   });
 
   it('C00-T12 & C00-T18 (IR-209) & C00-T25 (IR-207): interval ownership suppresses split alternatives [A,B]->[A],[B], preserves authored & cleared links, and reverses via Undo', () => {

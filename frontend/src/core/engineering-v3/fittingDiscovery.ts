@@ -93,11 +93,12 @@ export function discoverFittings(acquired:AcquiredRegion,pieces:readonly CurvePi
     }
     const layers=[...new Set(adjacent.map(p=>p.layer))];
     const byPiece=new Map(pieces.map(p=>[p.id,p]));
+    const expandedSourceIds=[...new Set(c.pieceIds.flatMap(id=>byPiece.get(id)?.memberIds??[id]))];
     const sourceIntervals=mergeIntervals(c.pieceIds.flatMap(id=>{
       const piece=byPiece.get(id);
       return piece?(piece.memberIntervals??(piece.interval?[piece.interval]:[])):[];
     }));
-    routes.push({id:JSON.stringify(['fitting',c.kind,...c.pieceIds.slice().sort()]),kind:'centerline',curve:{kind:'line',line:{a:c.a,b:c.b}},sourceIds:c.pieceIds,...(sourceIntervals.length?{sourceIntervals}:{}),componentHint:c.kind,layer:layers.length===1?layers[0]:c.layer});
+    routes.push({id:JSON.stringify(['fitting',c.kind,...c.pieceIds.slice().sort()]),kind:'centerline',curve:{kind:'line',line:{a:c.a,b:c.b}},sourceIds:expandedSourceIds,...(sourceIntervals.length?{sourceIntervals}:{}),componentHint:c.kind,layer:layers.length===1?layers[0]:c.layer});
   }
   return {routes,consumed};
 }

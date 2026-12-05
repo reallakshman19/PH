@@ -23,7 +23,15 @@ import type {
   ScopedExclusionMask,
   SourceInterval,
 } from './contracts';
-import { dimensionTexts, parseLengthMm, type DimensionText } from './dimensions';
+import { contentFromOcrPage } from '../engineering-canvas/ocrCanvasBridge';
+import type { AffineMatrix2D } from '../cad-geometry/types';
+import {
+  associateLengths,
+  dimensionTexts,
+  findDimensionCandidates,
+  parseLengthMm,
+  type DimensionText,
+} from './dimensions';
 import {
   createEditSession,
   dispatchEngineering,
@@ -146,6 +154,7 @@ interface CachedRecognition {
 }
 
 const acquisitionCache = new Map<string, CachedAcquisition>();
+const pageVectorCache = new Map<string, CachedAcquisition>();
 const recognitionCache = new Map<string, CachedRecognition>();
 const latestGenerationByRegion = new Map<string, number>();
 
@@ -162,12 +171,16 @@ function touchLru<T>(map: Map<string, T>, key: string, value: T, limit: number) 
 export function clearRegionDispatcherCaches(documentId?: string): void {
   if (!documentId) {
     acquisitionCache.clear();
+    pageVectorCache.clear();
     recognitionCache.clear();
     return;
   }
   const prefix = `${documentId}|`;
   for (const key of [...acquisitionCache.keys()]) {
     if (key.startsWith(prefix)) acquisitionCache.delete(key);
+  }
+  for (const key of [...pageVectorCache.keys()]) {
+    if (key.startsWith(prefix)) pageVectorCache.delete(key);
   }
   for (const key of [...recognitionCache.keys()]) {
     if (key.startsWith(prefix)) recognitionCache.delete(key);
@@ -180,6 +193,12 @@ export function invalidatePageAcquisitionCache(documentId: string, pageIdOrNumbe
     const parts = key.split('|');
     if (parts[0] === documentId && parts[1] === token) {
       acquisitionCache.delete(key);
+    }
+  }
+  for (const key of [...pageVectorCache.keys()]) {
+    const parts = key.split('|');
+    if (parts[0] === documentId && parts[1] === token) {
+      pageVectorCache.delete(key);
     }
   }
   for (const key of [...recognitionCache.keys()]) {
@@ -213,18 +232,37 @@ function pageTransformSignature(request: RecognitionRequest): string {
   return `${vt}|${r.ocrProfile ?? 'ocr-none'}|${cleanup}`;
 }
 
+function ocrSignature(ocrPage?: OcrPageResult): string {
+  if (!ocrPage) return 'no-ocrPage';
+  return `ocr:${ocrPage.pageIndex}:${ocrPage.status}:${ocrPage.words?.length ?? 0}:${ocrPage.lines?.length ?? 0}`;
+}
+
 export function buildAcquisitionCacheKey(request: RecognitionRequest, profile: ResolvedRegionProfile): string {
   const r = request.region;
   const pageToken = r.pageId ?? `p-${r.pageNumber}`;
-  const scope = profile.source === 'raster' || profile.source === 'hybrid'
-    ? stableRectKey(r.rect)
-    : 'page-vector';
+  const scope = profile.source === 'native' && !request.ocrPage
+    ? 'page-vector'
+    : stableRectKey(r.rect);
   return [
     request.documentId,
     pageToken,
     request.revisionId,
     profile.source,
     scope,
+    pageTransformSignature(request),
+    ocrSignature(request.ocrPage),
+    request.sourceVersion ?? 'v0',
+  ].join('|');
+}
+
+function buildPageVectorCacheKey(request: RecognitionRequest): string {
+  const r = request.region;
+  const pageToken = r.pageId ?? `p-${r.pageNumber}`;
+  return [
+    request.documentId,
+    pageToken,
+    request.revisionId,
+    'native-page',
     pageTransformSignature(request),
     request.sourceVersion ?? 'v0',
   ].join('|');
@@ -291,12 +329,16 @@ function scopeAcquiredToRegion(fullPage: AcquiredRegion, input: RegionInput): Ac
     const cy = c.matrix[5];
     return rectContainsPoint(rect, cx, cy);
   });
+  const raster = fullPage.raster.filter(trace =>
+    trace.points.some(pt => rectContainsPoint(rect, pt.x, pt.y)),
+  );
   return {
     input,
     paths,
     text,
     ocr,
-    raster: fullPage.raster,
+    raster,
+    ...(fullPage.imageXObjectCount !== undefined ? { imageXObjectCount: fullPage.imageXObjectCount } : {}),
     notes: [...fullPage.notes],
   };
 }
@@ -488,23 +530,30 @@ async function resolveAcquired(
 
   const engProfile = defaultEngineProfile(request.region, profile);
   if (profile.source !== 'raster') {
-    const view = request.page.getViewport({ scale: 1 });
-    const wholePageInput: RegionInput = {
-      documentId: request.documentId,
-      revision: request.revisionId,
-      region: {
-        ...request.region,
-        rect: { x: 0, y: 0, width: Math.max(1, view.width), height: Math.max(1, view.height) },
-      },
-    };
-    const fullAcquired = await acquireRegion(
-      request.page,
-      wholePageInput,
-      { ...engProfile, source: 'native' },
-      request.ocrPage,
-      request.signal,
-    );
-    if (profile.source === 'hybrid' || (profile.source === 'auto' && !fullAcquired.paths.length)) {
+    const pageKey = buildPageVectorCacheKey(request);
+    let fullAcquired = pageVectorCache.get(pageKey)?.acquired;
+    if (!fullAcquired) {
+      const view = request.page.getViewport({ scale: 1 });
+      const wholePageInput: RegionInput = {
+        documentId: request.documentId,
+        revision: request.revisionId,
+        region: {
+          ...request.region,
+          rect: { x: 0, y: 0, width: Math.max(1, view.width), height: Math.max(1, view.height) },
+        },
+      };
+      fullAcquired = await acquireRegion(
+        request.page,
+        wholePageInput,
+        { ...engProfile, source: 'native' },
+        undefined,
+        request.signal,
+      );
+      touchLru(pageVectorCache, pageKey, { key: pageKey, acquired: fullAcquired }, MAX_ACQUISITION_CACHE);
+    }
+    const scoped = scopeAcquiredToRegion(fullAcquired, input);
+    const hasImages = (fullAcquired.imageXObjectCount ?? 0) > 0;
+    if (profile.source === 'hybrid' || (profile.source === 'auto' && (hasImages || !scoped.paths.length))) {
       const hybridAcquired = await acquireRegion(
         request.page,
         input,
@@ -515,9 +564,19 @@ async function resolveAcquired(
       touchLru(acquisitionCache, acqKey, { key: acqKey, acquired: hybridAcquired }, MAX_ACQUISITION_CACHE);
       return { acquired: hybridAcquired, cacheHit: false };
     }
-    touchLru(acquisitionCache, acqKey, { key: acqKey, acquired: fullAcquired }, MAX_ACQUISITION_CACHE);
+    let finalAcquired = scoped;
+    if (request.ocrPage && request.ocrPage.pageNumber === input.region.pageNumber) {
+      try {
+        const vt = request.page.getViewport({ scale: 1 }).transform as AffineMatrix2D;
+        const ocr = contentFromOcrPage(request.ocrPage, request.documentId, vt, input.region.rect);
+        finalAcquired = { ...scoped, ocr };
+      } catch (err) {
+        finalAcquired = { ...scoped, notes: [...scoped.notes, 'OCR projection: ' + String(err)] };
+      }
+    }
+    touchLru(acquisitionCache, acqKey, { key: acqKey, acquired: finalAcquired }, MAX_ACQUISITION_CACHE);
     return {
-      acquired: scopeAcquiredToRegion(fullAcquired, input),
+      acquired: finalAcquired,
       cacheHit: false,
     };
   }
@@ -648,6 +707,38 @@ export async function dispatchRegionRecognition(
   const contextSchedules: MaterialSchedule[] = [];
   const contextTemplates: SymbolTemplateDefinition[] = [];
   const contextLengthOverrides: Record<string, number> = {};
+  const contextDimTexts: DimensionText[] = [];
+  const contextDimPaths: RegionResult['acquired']['paths'][number][] = [];
+  let contextDimUnit: 'mm' | 'cm' | 'm' | 'in' | undefined;
+
+  const collectDimContext = (
+    relRegion: SourceRegion,
+    prior: RecognitionResult | undefined,
+    transform?: RecognitionGroupRelation['transform'],
+  ): DimensionText[] => {
+    if (!prior?.regionResult) return [];
+    const scale = transform?.scale ?? 1;
+    const ox = transform?.offsetX ?? 0;
+    const oy = transform?.offsetY ?? 0;
+    const raw = dimensionTexts(prior.regionResult);
+    const mapped = transform
+      ? raw.map(t => ({
+        ...t,
+        center: {
+          x: (t.center.x - relRegion.rect.x) * scale + relRegion.rect.x + ox,
+          y: (t.center.y - relRegion.rect.y) * scale + relRegion.rect.y + oy,
+        },
+      }))
+      : raw;
+    contextDimTexts.push(...mapped);
+    for (const p of prior.regionResult.acquired.paths) {
+      if (!contextDimPaths.some(existing => existing.id === p.id)) contextDimPaths.push(p);
+    }
+    if (!contextDimUnit && relRegion.recognition?.advanced?.dimensionUnit) {
+      contextDimUnit = relRegion.recognition.advanced.dimensionUnit;
+    }
+    return mapped;
+  };
 
   for (const rel of edges) {
     if (rel.relationship === 'exclusion') continue;
@@ -682,7 +773,9 @@ export async function dispatchRegionRecognition(
       if (!sameFrame) {
         notes.push(`Cross-page ${rel.relationship} region "${relRegion.name}" linked without frame transform; skipped direct XY matching.`);
       } else if (prior?.regionResult) {
-        obs.texts = dimensionTexts(prior.regionResult);
+        obs.texts = rel.relationship === 'dimensions'
+          ? collectDimContext(relRegion, prior, rel.transform)
+          : dimensionTexts(prior.regionResult);
         obs.callouts = coordinateCallouts(obs.texts);
       }
     }
@@ -697,6 +790,8 @@ export async function dispatchRegionRecognition(
       contextSchedules.push(prior.materialSchedule);
     } else if (relationship === 'legend' && (prior?.symbolTemplate ?? relRegion.recognition?.symbolTemplate)) {
       contextTemplates.push((prior?.symbolTemplate ?? relRegion.recognition?.symbolTemplate)!);
+    } else if (relationship === 'dimensions' && sameSourcePage(request.region, relRegion) && prior?.regionResult) {
+      collectDimContext(relRegion, prior);
     }
   }
 
@@ -873,6 +968,45 @@ export async function dispatchRegionRecognition(
     });
   }
 
+  // Populate dimension overrides from related `dimensions` context regions when routes exist (IR-206 / IR-210).
+  if (
+    shouldRunPipingOrSchematic
+    && profile.purpose !== 'schematic'
+    && regionResult.routes.length > 0
+    && contextDimTexts.length > 0
+  ) {
+    const seenPathIds = new Set(regionResult.acquired.paths.map(p => p.id));
+    const mergedPaths = [
+      ...regionResult.acquired.paths,
+      ...contextDimPaths.filter(p => !seenPathIds.has(p.id)),
+    ];
+    const mergedText = [
+      ...regionResult.acquired.text,
+      ...contextDimTexts
+        .filter(t => !regionResult.acquired.text.some(
+          existing => existing.text.trim() === t.text.trim()
+            && Math.hypot((existing.x + existing.width / 2) - t.center.x, (existing.y + existing.height / 2) - t.center.y) < 2,
+        ))
+        .map(t => ({
+          id: `ctx-dim/${t.id}`,
+          text: t.text,
+          x: t.center.x - 2,
+          y: t.center.y - 2,
+          width: 4,
+          height: 4,
+          fontSize: 8,
+          angleRad: t.angle ?? 0,
+        })),
+    ];
+    const unit = request.region.recognition?.advanced?.dimensionUnit ?? contextDimUnit ?? 'mm';
+    const dimCands = findDimensionCandidates(
+      { ...regionResult, acquired: { ...regionResult.acquired, paths: mergedPaths, text: mergedText } },
+      { unit },
+    );
+    const associated = associateLengths(dimCands);
+    Object.assign(contextLengthOverrides, associated.lengths);
+  }
+
   // Extract dimension/coordinate content for `dimensions` / `coordinates` / context consumption.
   if (profile.primaryEngine === 'dimensions-v3' || profile.primaryEngine === 'coordinates-v3' || profile.targets.includes('dimensions') || profile.targets.includes('coordinates')) {
     const dimTexts = dimensionTexts(regionResult);
@@ -913,10 +1047,16 @@ export async function dispatchRegionRecognition(
     }
   }
 
+  const existingRouteLengths = request.existingSession?.present.options.spatial?.routeLengthsMm;
+  const mergedLengths = Object.keys(contextLengthOverrides).length
+    ? { ...contextLengthOverrides, ...existingRouteLengths }
+    : existingRouteLengths;
   const engOptions: EngineeringOptions = {
     ...(contextSchedules.length ? { materialSchedules: contextSchedules } : {}),
     ...(contextTemplates.length ? { symbolTemplates: contextTemplates } : {}),
-    ...(Object.keys(contextLengthOverrides).length ? { spatial: { routeLengthsMm: contextLengthOverrides } } : {}),
+    ...(mergedLengths && Object.keys(mergedLengths).length
+      ? { spatial: { ...request.existingSession?.present.options.spatial, routeLengthsMm: mergedLengths } }
+      : {}),
     ...(request.region.recognition?.advanced?.dimensionUnit
       ? { dimensions: { unit: request.region.recognition.advanced.dimensionUnit } }
       : {}),

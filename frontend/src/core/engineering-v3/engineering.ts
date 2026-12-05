@@ -28,7 +28,7 @@ export interface EngineeringOptions {
   topology?:TopologyOptions;
   anchors?:Readonly<Record<string,PartialPoint3>>;
 }
-const VALID_COMPONENT_KINDS=new Set<ComponentKind>(['pipe','elbow','tee','reducer','flange','valve','support','unknown']);
+const VALID_COMPONENT_KINDS=new Set<ComponentKind>(['pipe','elbow','tee','reducer','flange','valve','support','gasket','bolt','instrument','other','unknown']);
 function toComponentTemplates(defs:readonly SymbolTemplateDefinition[]):SymbolTemplate[]{
   return defs.flatMap(d=>{
     if(!d.segments?.length)return [];
@@ -50,7 +50,8 @@ function toComponentTemplates(defs:readonly SymbolTemplateDefinition[]):SymbolTe
 /** Common downstream engineering model for each representation and view. */
 export function buildEngineeringModel(result:RegionResult,options:EngineeringOptions={}){
   const labels=dimensionTexts(result),callouts=coordinateCallouts(labels),slopes=slopeCallouts(labels);
-  const schematic=result.profile.view==='schematic'?deriveSchematic(result,options.schematicLegacy,options.schematicKinds):undefined;
+  const templates=toComponentTemplates([...(result.profile.symbolTemplates??[]),...(options.symbolTemplates??[])]);
+  const schematic=result.profile.view==='schematic'?deriveSchematic(result,options.schematicLegacy,options.schematicKinds,templates):undefined;
   const dimensions=schematic?[]:findDimensionCandidates(result,options.dimensions);
   const direct=associateLengths(dimensions,options.spatial?.routeLengthsMm);
   const topology=reconstructTopology(result.routes,{tolerancePt:result.profile.tolerancePt,...options.topology,...(schematic?{autoJoin:false}:{})});
@@ -71,7 +72,6 @@ export function buildEngineeringModel(result:RegionResult,options:EngineeringOpt
     }
   }
   for(const [id,p] of Object.entries(options.anchors??{}))fixed[id]={...fixed[id],...p};
-  const templates=toComponentTemplates([...(result.profile.symbolTemplates??[]),...(options.symbolTemplates??[])]);
   // Apply manual component kind overrides before physical elbow and material derivation (IR-207).
   const components=schematic?[]:recognizeComponents(result.routes,topology,options.topology?.attributes,templates).map(c=>({
     ...(result.profile.view==='isometric'||result.profile.scale!=='scaled'?{...c,projectedAngleDeg:c.projectedAngleDeg??c.angleDeg,angleDeg:undefined}:c),

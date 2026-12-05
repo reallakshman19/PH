@@ -5,7 +5,7 @@ import type {Route} from './contracts';
 import type {EngineeringTopology,RouteAttributes} from './topology';
 import {pointAt,dist,dot,sub} from './geometry';
 
-export type ComponentKind='pipe'|'elbow'|'tee'|'reducer'|'flange'|'valve'|'support'|'unknown';
+export type ComponentKind='pipe'|'elbow'|'tee'|'reducer'|'flange'|'valve'|'support'|'gasket'|'bolt'|'instrument'|'other'|'unknown';
 export interface Component {id:string;kind:ComponentKind;routeIds:readonly string[];nodeIds:readonly string[];point?:Point2D;angleDeg?:number;projectedAngleDeg?:number;attributes:RouteAttributes;graphicalEndWidthsPt?:readonly [number,number];matchedTemplateId?:string;portMap?:readonly {nodeId?:string;templatePortId:string}[]}
 export interface SymbolTemplate {
   id:string;kind:ComponentKind;ports:number;segments:readonly {a:Point2D;b:Point2D}[];
@@ -81,6 +81,79 @@ export function matchSymbols(shape:SymbolShape,templates:readonly SymbolTemplate
     return [{templateId:t.id,kind:t.kind,error,...(portMap?.length?{portMap}:{})}];
   }).sort((a,b)=>a.error-b.error||a.templateId.localeCompare(b.templateId));
 }
+function curveSegments(route:Route):{a:Point2D;b:Point2D}[]{
+  if(route.curve.kind==='line')return [{a:route.curve.line.a,b:route.curve.line.b}];
+  const steps=4,out:{a:Point2D;b:Point2D}[]=[];
+  let prev=pointAt(route.curve,0);
+  for(let i=1;i<=steps;i++){const next=pointAt(route.curve,i/steps);if(dist(prev,next)>1e-6)out.push({a:prev,b:next});prev=next;}
+  return out;
+}
+/** Match multi-segment symbol templates across connected route subgraphs before single-segment fallback (F6). */
+export function matchMultiSegmentSymbols(
+  routes:readonly Route[],
+  topology:EngineeringTopology,
+  templates:readonly SymbolTemplate[],
+){
+  const multi=templates.filter(t=>t.segments.length>1);
+  if(!multi.length||routes.length<2)return [];
+  const counts=new Set(multi.map(t=>t.segments.length));
+  const maxSegs=Math.max(...counts);
+  const byId=new Map(routes.map(r=>[r.id,r]));
+  const edges=new Map(topology.graph.edges.map(e=>[e.routeId,e]));
+  const adj=new Map<string,Set<string>>();
+  for(const n of topology.graph.nodes){
+    for(const p of n.ports){
+      const set=adj.get(p.routeId)??new Set<string>();
+      for(const q of n.ports)if(q.routeId!==p.routeId)set.add(q.routeId);
+      adj.set(p.routeId,set);
+    }
+  }
+  const seenKeys=new Set<string>();
+  const proposals:{routeIds:string[];nodeIds:string[];point:Point2D;match:SymbolMatch}[]=[];
+  const collect=(currentIds:string[])=>{
+    if(currentIds.length>=2&&counts.has(currentIds.length)){
+      const key=[...currentIds].sort().join('|');
+      if(!seenKeys.has(key)){
+        seenKeys.add(key);
+        const subRoutes=currentIds.map(id=>byId.get(id)!);
+        const segments=subRoutes.flatMap(curveSegments);
+        if(counts.has(segments.length)){
+          const subSet=new Set(currentIds);
+          const nodeUse=new Map<string,{point:Point2D;internal:number;total:number}>();
+          for(const rid of currentIds){
+            const e=edges.get(rid);if(!e)continue;
+            for(const nid of [e.start,e.end]){
+              const node=topology.graph.nodes.find(n=>n.id===nid);if(!node)continue;
+              const prev=nodeUse.get(nid)??{point:node.point,internal:0,total:node.ports.length};
+              prev.internal++;nodeUse.set(nid,prev);
+            }
+          }
+          const portNodes=[...nodeUse.entries()].filter(([,v])=>v.internal===1||v.total>v.internal);
+          const matches=matchSymbols({id:key,ports:portNodes.length,segments,portPoints:portNodes.map(([,v])=>v.point)},multi);
+          const best=matches[0];
+          if(best&&best.error<=0.25){
+            const pts=segments.flatMap(s=>[s.a,s.b]);
+            const cx=pts.reduce((s,p)=>s+p.x,0)/Math.max(1,pts.length),cy=pts.reduce((s,p)=>s+p.y,0)/Math.max(1,pts.length);
+            proposals.push({routeIds:[...subSet],nodeIds:portNodes.map(([nid])=>nid),point:{x:cx,y:cy},match:best});
+          }
+        }
+      }
+    }
+    if(currentIds.length>=maxSegs)return;
+    const frontier=new Set<string>();
+    for(const rid of currentIds)for(const next of adj.get(rid)??[])if(!currentIds.includes(next))frontier.add(next);
+    for(const next of [...frontier].sort())collect([...currentIds,next]);
+  };
+  for(const r of routes)collect([r.id]);
+  proposals.sort((a,b)=>a.match.error-b.match.error||b.routeIds.length-a.routeIds.length||a.routeIds[0].localeCompare(b.routeIds[0]));
+  const usedRoutes=new Set<string>(),accepted:typeof proposals=[];
+  for(const p of proposals){
+    if(p.routeIds.some(id=>usedRoutes.has(id)))continue;
+    p.routeIds.forEach(id=>usedRoutes.add(id));
+    accepted.push(p);
+  }
+  return accepted;
+}
 export function recognizeComponents(
   routes:readonly Route[],
   topology:EngineeringTopology,
@@ -88,7 +161,21 @@ export function recognizeComponents(
   templates:readonly SymbolTemplate[]=[],
 ):Component[]{
   const components:Component[]=[],byId=new Map(routes.map(r=>[r.id,r])),edges=new Map(topology.graph.edges.map(e=>[e.routeId,e]));
+  const groupedMatches=matchMultiSegmentSymbols(routes,topology,templates);
+  const groupedRouteIds=new Set(groupedMatches.flatMap(m=>m.routeIds));
+  for(const m of groupedMatches){
+    const mergedAttrs=Object.assign({},...m.routeIds.map(id=>attributes[id])) as RouteAttributes;
+    const portMap=m.match.portMap?.map(pm=>({...(m.nodeIds[pm.shapePortIndex]?{nodeId:m.nodeIds[pm.shapePortIndex]}:{}),templatePortId:pm.templatePortId}));
+    components.push({
+      id:JSON.stringify(['component',...m.routeIds.slice().sort()]),
+      kind:m.match.kind,routeIds:m.routeIds,nodeIds:m.nodeIds,point:m.point,
+      angleDeg:m.match.rotationRad!==undefined?m.match.rotationRad*180/Math.PI:undefined,
+      attributes:mergedAttrs,matchedTemplateId:m.match.templateId,
+      ...(portMap?{portMap}:{}),
+    });
+  }
   for(const r of routes){
+    if(groupedRouteIds.has(r.id))continue;
     let kind:ComponentKind=r.componentHint??'pipe',angleDeg:number|undefined;
     if(r.curve.kind==='ellipse'){
       const sweep=Math.abs(r.curve.ellipse.sweep)*180/Math.PI;
@@ -124,7 +211,7 @@ export function recognizeComponents(
   for(const n of topology.graph.nodes){
     const ids=[...new Set(n.ports.map(p=>p.routeId))];
     if(ids.length===3){components.push({id:JSON.stringify(['tee',n.id]),kind:'tee',routeIds:ids,nodeIds:[n.id],point:n.point,attributes:{}});continue;}
-    if(ids.length!==2)continue;
+    if(ids.length!==2||ids.every(id=>groupedRouteIds.has(id)))continue;
     const [a,b]=n.ports,r=byId.get(a.routeId),s=byId.get(b.routeId);
     if(!r||!s||r.curve.kind!=='line'||s.curve.kind!=='line')continue;
     const u=sub(pointAt(r.curve,a.end==='start'?1:0),n.point),v=sub(pointAt(s.curve,b.end==='start'?1:0),n.point);

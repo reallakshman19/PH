@@ -15,7 +15,17 @@ export async function captureEngineeringProject(documentId:string):Promise<Engin
     const recovered=await loadProject(documentId);
     if(recovered)restoreSessions(recovered,map);
   }
-  const selected=new Map([...map].filter(([,s])=>s.present.base.acquired.input.documentId===documentId&&s.present.base.acquired.input.revision===documentId));
+  const byRegionRect=new Map<string,[string,EditSession]>();
+  for(const [k,s] of map){
+    const input=s.present.base.acquired.input;
+    if(input.documentId!==documentId)continue;
+    const dedupeKey=JSON.stringify([input.region.id,input.region.rect]);
+    const existing=byRegionRect.get(dedupeKey);
+    if(!existing||input.revision===documentId||s.present.serial>=existing[1].present.serial){
+      byRegionRect.set(dedupeKey,[k,s]);
+    }
+  }
+  const selected=new Map([...byRegionRect.values()]);
   return selected.size?makeArchive(documentId,selected):undefined;
 }
 /** The common archive contains the source PDF. Rebind region document identifiers after
@@ -24,7 +34,7 @@ export function installEngineeringProject(archive:EngineeringProjectArchive,docu
   const target=engineeringSessions(documentId);
   for(const row of archive.regions){
     const doc=row.document,input=doc.base.acquired.input;
-    if(input.documentId!==archive.documentId||input.revision!==archive.documentId)continue;
+    if(input.documentId!==archive.documentId)continue;
     const base={...doc.base,acquired:{...doc.base.acquired,input:{...input,documentId,revision:documentId}}};
     target.set(regionStorageKey(base),sessionDocument({...doc,base}));
   }

@@ -10,7 +10,7 @@ import type {EditDocument,EngineeringCommand} from './editing';
 import type {Route} from './contracts';
 import {routeToNativePath} from './canvasProjection';
 import {buildRouteGraph} from './routeGraph';
-import {pointAt,dist,curveLength,sliceSourceIntervals} from './geometry';
+import {pointAt,dist,curveLength,sliceSourceIntervals,projectCurveSubInterval} from './geometry';
 import {reshapeEndpoints} from './editingGeometry';
 import {IDENTITY_MATRIX,multiplyAffineMatrices} from '../cad-geometry/matrix';
 import type {AffineMatrix2D,Point2D} from '../cad-geometry/types';
@@ -78,12 +78,19 @@ export function applyUnifiedCad(doc:EditDocument,commands:CadEditTransaction,int
   const changes=commands.filter(c=>!same(c.before,c.after));if(!changes.length)return doc;
   for(const c of changes)if(!same(current.get(c.id),c.before))throw Error('CAD selection changed; repeat the edit.');
   const routes=routesOf(doc),byId=new Map(routes.map(r=>[r.id,r]));
-  const replacements={...doc.overlay.replacements},removed=new Set(doc.overlay.removed),attributes={...doc.overlay.attributes},lengths={...doc.overlay.lengths};
+  const replacements={...doc.overlay.replacements},removed=new Set(doc.overlay.removed),retiredRoutes=[...(doc.overlay.retiredRoutes??[])],attributes={...doc.overlay.attributes},lengths={...doc.overlay.lengths};
   const cadEdits={...doc.cadEdits},cadGroups={...doc.cadGroups},hidden=new Set(doc.hiddenRoutes??[]);
   const attrs=(id:string)=>({...doc.options.topology?.attributes?.[id],...attributes[id]});
   const written=(id:string)=>Object.hasOwn(lengths,id)?lengths[id]:doc.options.spatial?.routeLengthsMm?.[id];
   const put=(r:Route)=>{replacements[r.id]=r;removed.delete(r.id);};
-  const remove=(id:string)=>{removed.add(id);hidden.delete(id);};
+  const retire=(hit:Route|undefined)=>{
+    if(!hit||(!hit.sourceIds.length&&!hit.sourceIntervals?.length))return;
+    if(!retiredRoutes.some(r=>r.id===hit.id))retiredRoutes.push(hit);
+  };
+  const remove=(id:string)=>{
+    removed.add(id);hidden.delete(id);
+    retire(byId.get(id)??doc.base.routes.find(r=>r.id===id));
+  };
   const affected=new Set<string>(),targets=new Map<string,Point2D>();
   const graph=buildRouteGraph(routes,doc.options.topology?.tolerancePt??doc.base.profile.tolerancePt);
   const edges=new Map(graph.edges.map(e=>[e.routeId,e]));
@@ -124,9 +131,25 @@ export function applyUnifiedCad(doc:EditDocument,commands:CadEditTransaction,int
         const t0=splitTotalLen>0?splitAcc/splitTotalLen:0;
         const t1=splitTotalLen>0?(splitAcc+segLen)/splitTotalLen:1;
         splitAcc+=segLen;
-        const sourceIntervals=curves.length>ids.length
+        let sourceIntervals=curves.length>ids.length
           ?(prior.sourceIntervals?.length?sliceSourceIntervals(prior.sourceIntervals,t0,t1):undefined)
           :old?.sourceIntervals;
+        if(curves.length===1&&ids.length===1&&old&&Math.abs(curveLength(old.curve)-curveLength(curve))>1e-6){
+          const sub=projectCurveSubInterval(old.curve,curve,doc.options.topology?.tolerancePt??doc.base.profile.tolerancePt);
+          if(sub&&(sub[0]>1e-6||sub[1]<1-1e-6)){
+            if(old.sourceIntervals?.length){
+              sourceIntervals=sliceSourceIntervals(old.sourceIntervals,sub[0],sub[1]);
+              if(sub[0]>1e-6){
+                const tailLo=sliceSourceIntervals(old.sourceIntervals,0,sub[0]);
+                if(tailLo?.length)retire({...old,id:`${old.id}#trim-lo`,sourceIntervals:tailLo});
+              }
+              if(sub[1]<1-1e-6){
+                const tailHi=sliceSourceIntervals(old.sourceIntervals,sub[1],1);
+                if(tailHi?.length)retire({...old,id:`${old.id}#trim-hi`,sourceIntervals:tailHi});
+              }
+            }
+          }
+        }
         // Preserve physical data for unchanged rigid moves. A changed length or split
         // requires a new written dimension; keep the previous attribute data recoverable.
         put({
@@ -178,7 +201,7 @@ export function applyUnifiedCad(doc:EditDocument,commands:CadEditTransaction,int
     const a=targets.get(edge.start),b=targets.get(edge.end),r=byId.get(edge.routeId);
     if(r&&(a||b))put({...r,curve:reshapeEndpoints(r.curve,a??pointAt(r.curve,0),b??pointAt(r.curve,1))});
   }
-  return {...doc,cadEdits,cadGroups,hiddenRoutes:[...hidden],overlay:{...doc.overlay,replacements,removed:[...removed],attributes,lengths}};
+  return {...doc,cadEdits,cadGroups,hiddenRoutes:[...hidden],overlay:{...doc.overlay,replacements,removed:[...removed],...(retiredRoutes.length?{retiredRoutes}:{}),attributes,lengths}};
 }
 
 /** Transforms a native CAD edit (including native content frames) around an optional world pivot. */

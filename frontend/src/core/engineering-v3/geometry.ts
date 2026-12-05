@@ -141,6 +141,89 @@ export function sliceSourceIntervals(
   }
   return out;
 }
+export interface SurvivingIntervalSlice{f0:number;f1:number;intervals:SourceInterval[]}
+const sameIntervalSource=(a:SourceInterval,b:SourceInterval)=>
+  a.pathId===b.pathId&&a.segmentIndex===b.segmentIndex
+  &&(!a.pageId||!b.pageId||a.pageId===b.pageId)
+  &&(!a.pageNumber||!b.pageNumber||a.pageNumber===b.pageNumber);
+/** Subtract owned intervals from candidate route intervals, preserving surviving normalized curve slices. */
+export function survivingCurveSlices(
+  candIntervals:readonly SourceInterval[],
+  ownedIntervals:readonly SourceInterval[],
+  eps=1e-6,
+):SurvivingIntervalSlice[]{
+  if(!candIntervals.length)return [];
+  const total=candIntervals.reduce((sum,iv)=>sum+Math.max(1e-6,Math.abs(iv.t1-iv.t0)),0);
+  if(total<=1e-9)return [];
+  const pieces:SurvivingIntervalSlice[]=[];
+  let acc=0;
+  for(const iv of candIntervals){
+    const lo=Math.min(iv.t0,iv.t1),hi=Math.max(iv.t0,iv.t1),weight=Math.max(1e-6,hi-lo);
+    let ranges:Array<readonly [number,number]>=[[lo,hi]];
+    for(const own of ownedIntervals){
+      if(!sameIntervalSource(iv,own))continue;
+      const o0=Math.min(own.t0,own.t1),o1=Math.max(own.t0,own.t1);
+      ranges=ranges.flatMap(([r0,r1])=>{
+        if(o1<=r0+eps||o0>=r1-eps)return [[r0,r1] as const];
+        const kept:Array<readonly [number,number]>=[];
+        if(o0-r0>eps)kept.push([r0,o0] as const);
+        if(r1-o1>eps)kept.push([o1,r1] as const);
+        return kept;
+      });
+      if(!ranges.length)break;
+    }
+    for(const [s0,s1] of ranges){
+      const frac0=(acc+(iv.t1>=iv.t0?s0-lo:hi-s1))/total;
+      const frac1=(acc+(iv.t1>=iv.t0?s1-lo:hi-s0))/total;
+      pieces.push({f0:Math.min(frac0,frac1),f1:Math.max(frac0,frac1),intervals:[{...iv,t0:s0,t1:s1}]});
+    }
+    acc+=weight;
+  }
+  pieces.sort((a,b)=>a.f0-b.f0||a.f1-b.f1);
+  const merged:SurvivingIntervalSlice[]=[];
+  for(const p of pieces){
+    const prev=merged[merged.length-1];
+    if(prev&&p.f0<=prev.f1+1e-6){
+      merged[merged.length-1]={f0:prev.f0,f1:Math.max(prev.f1,p.f1),intervals:mergeIntervals([...prev.intervals,...p.intervals],eps)};
+    }else merged.push(p);
+  }
+  return merged;
+}
+/** Extract sub-curve over normalized parameter interval [t0, t1]. */
+export function sliceCurveFraction(s:PathSegment,t0:number,t1:number):PathSegment{
+  const lo=Math.max(0,Math.min(1,t0)),hi=Math.max(lo,Math.min(1,t1));
+  if(s.kind==='line')return {kind:'line',line:{a:pointAt(s,lo),b:pointAt(s,hi)}};
+  if(s.kind==='ellipse')return {kind:'ellipse',ellipse:{...s.ellipse,start:s.ellipse.start+s.ellipse.sweep*lo,sweep:s.ellipse.sweep*(hi-lo)}};
+  return {kind:'cubic',cubic:slice(s.cubic,lo,hi)};
+}
+function projectPointOnSegment(s:PathSegment,p:Point2D,tol:number):number|undefined{
+  if(s.kind==='line'){
+    const {a,b}=s.line,dx=b.x-a.x,dy=b.y-a.y,lenSq=dx*dx+dy*dy;
+    if(lenSq<=1e-12)return dist(a,p)<=tol?0:undefined;
+    const t=((p.x-a.x)*dx+(p.y-a.y)*dy)/lenSq;
+    const clamped=Math.max(0,Math.min(1,t));
+    return dist(lerp(a,b,clamped),p)<=Math.max(tol,1e-3)?clamped:undefined;
+  }
+  let bestT=0,bestD=Infinity;
+  const steps=s.kind==='ellipse'?64:48;
+  for(let i=0;i<=steps;i++){const t=i/steps,d=dist(pointAt(s,t),p);if(d<bestD){bestD=d;bestT=t;}}
+  let lo=Math.max(0,bestT-1/steps),hi=Math.min(1,bestT+1/steps);
+  for(let iter=0;iter<16;iter++){
+    const m1=lo+(hi-lo)/3,m2=hi-(hi-lo)/3;
+    if(dist(pointAt(s,m1),p)<=dist(pointAt(s,m2),p))hi=m2;else lo=m1;
+  }
+  const t=(lo+hi)/2;
+  return dist(pointAt(s,t),p)<=Math.max(tol,1e-2)?t:undefined;
+}
+/** Map a trimmed sub-curve back onto its parent curve parameter range [t0, t1]. */
+export function projectCurveSubInterval(parent:PathSegment,child:PathSegment,tol=1e-2):readonly [number,number]|undefined{
+  if(parent.kind!==child.kind)return undefined;
+  const tA=projectPointOnSegment(parent,pointAt(child,0),tol);
+  const tB=projectPointOnSegment(parent,pointAt(child,1),tol);
+  if(tA===undefined||tB===undefined)return undefined;
+  const lo=Math.min(tA,tB),hi=Math.max(tA,tB);
+  return hi-lo>1e-6?[lo,hi] as const:undefined;
+}
 export function intervalsOverlap(a:readonly SourceInterval[],b:readonly SourceInterval[],eps=1e-6):boolean{
   for(const x of a)for(const y of b){
     if(x.pathId!==y.pathId||x.segmentIndex!==y.segmentIndex)continue;

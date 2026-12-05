@@ -147,7 +147,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const [mtoRegion,setMtoRegion]=useState<SourceRegion>();
   const [ocrReview,setOcrReview]=useState<{region:SourceRegion;frame:Frame}>();
   const [batchReview,setBatchReview]=useState(false);
-  const [v3Region,setV3Region]=useState<{region:SourceRegion;frame:Frame;autoRun?:boolean}>();
+  const [v3Region,setV3Region]=useState<{region:SourceRegion;frame:Frame;autoRun?:boolean;reprocess?:boolean;reprocessSeq?:number}>();
   const [preview, setPreview] = useState<{source:SourceScenePreview; ntsRegion?:SourceRegion}>();
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const [suggestion, setSuggestion] = useState<RegionProfileSuggestion>();
@@ -307,7 +307,13 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       if (reprocess) {
         setNotice(`Reprocessing "${saved.name}" with current recognition profile...`);
       }
-      setV3Region({ region: saved, frame: current, autoRun: true });
+      setV3Region(prev=>({
+        region:saved,
+        frame:current,
+        autoRun:true,
+        reprocess,
+        reprocessSeq:(prev?.reprocessSeq??0)+1,
+      }));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Region could not be saved or ported.');
     }
@@ -344,7 +350,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       });
       for (const res of batch.resultsByRegion.values()) {
         if (res.session) {
-          const regionObj = targets.find(t => t.id === res.regionId) ?? current.page as unknown as SourceRegion;
+          const regionObj = targets.find(t => t.id === res.regionId);
+          if (!regionObj?.rect) continue;
           const k = JSON.stringify([revision, res.regionId, regionObj.rect]);
           existingSessions.set(k, res.session);
         }
@@ -507,7 +514,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     const region:SourceRegion={id:'v3-page-'+pageNumber,pageNumber,name:'Whole page '+pageNumber,rect,view:draft?.view??'unknown',scale:draft?.scale??'unknown',lines:draft?.lines??'unknown'};
     setV3Region({region,frame:current});
   }
-  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace key={JSON.stringify([current.owner.session.activeRevisionId,v3Region.region.id,v3Region.region.rect,v3Region.autoRun?'auto':'manual'])} document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={current.image} autoRun={v3Region.autoRun} onLocateSourcePath={onLocateSourcePath} onBack={()=>setV3Region(undefined)}/></Suspense>;
+  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace key={JSON.stringify([current.owner.session.activeRevisionId,v3Region.region.id,v3Region.region.rect,v3Region.autoRun?'auto':'manual',v3Region.reprocessSeq??0])} document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={current.image} autoRun={v3Region.autoRun} reprocess={v3Region.reprocess} onLocateSourcePath={onLocateSourcePath} onBack={()=>setV3Region(undefined)}/></Suspense>;
   if (batchReview && pdf) {
     return <SourceRegionBatchReview pdf={pdf} regions={data.regions??[]} onBack={()=>setBatchReview(false)}/>;
   }
@@ -602,7 +609,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           onChange={e=>{
             const purpose=e.target.value as RegionPurpose;
             const sync: Partial<Pick<SourceRegion, 'view' | 'ocrProfile'>> = {};
-            if (purpose === 'schematic' && draft.view === 'unknown') sync.view = 'schematic';
+            if (purpose === 'schematic') sync.view = 'schematic';
+            else if (draft.view === 'schematic') sync.view = 'plan';
             if (purpose === 'material-table' && !draft.ocrProfile) sync.ocrProfile = 'ruled-table';
             if ((purpose === 'text-notes' || purpose === 'drawing-metadata') && !draft.ocrProfile) sync.ocrProfile = 'clean-text';
             patchRecognition({ purpose }, sync);

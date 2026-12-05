@@ -6,7 +6,7 @@ import type {BranchCandidate,RouteAttributes} from './topology';
 import type {ComponentKind} from './components';
 import type {EngineeringOptions} from './engineering';
 import {buildEngineeringModel} from './engineering';
-import {pointAt,dist,dot,sub,reverse,intervalsOverlap,mergeIntervals,sliceSourceIntervals} from './geometry';
+import {pointAt,dist,dot,sub,reverse,intervalsOverlap,mergeIntervals,sliceSourceIntervals,survivingCurveSlices,sliceCurveFraction} from './geometry';
 import type {ResolvedRegionProfile} from './regionProfile';
 import {applyUnifiedCad,type UnifiedCadData} from './unifiedCad';
 import type {CadEditTransaction} from '../cad-modeling/cadProjectEditsStore';
@@ -169,7 +169,7 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
       for(const addition of result.additions){
         const route=byId.get(addition.sourceRouteId);if(!route)continue;
         const id=nextId(command.operation.kind);
-        put({...route,id,sourceIds:[],curve:addition.curve,componentHint:undefined,graphicalEndWidthsPt:undefined});
+        put({...route,id,sourceIds:[],sourceIntervals:undefined,curve:addition.curve,componentHint:undefined,graphicalEndWidthsPt:undefined});
         overlay.attributes[id]={...attrs(route.id),physicalId:undefined};
         if(command.operation.kind==='offset'){
           const length=knownLength(doc,route.id);
@@ -183,7 +183,7 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
       if(!finitePoint(command.delta))return doc;
       for(const sourceId of new Set(command.routeIds)){
         const route=byId.get(sourceId);if(!route)continue;
-        const id=nextId('copy');put({...route,id,sourceIds:[],curve:transformCurve(route.curve,[1,0,0,1,command.delta.x,command.delta.y])});
+        const id=nextId('copy');put({...route,id,sourceIds:[],sourceIntervals:undefined,curve:transformCurve(route.curve,[1,0,0,1,command.delta.x,command.delta.y])});
         overlay.attributes[id]={...attrs(sourceId),physicalId:undefined};
         const length=knownLength(doc,sourceId);if(length!==undefined)overlay.lengths[id]=length;
       }
@@ -267,6 +267,7 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
       for(const r of base.routes)if(overlay.removed.includes(r.id))retiredMap.set(r.id,r);
       const retired=[...retiredMap.values()];
       const oldOwned=[...edited,...retired];
+      const ownedIntervals=oldOwned.flatMap(r=>r.sourceIntervals??[]);
       const keep=new Set(edited.map(r=>r.id));
       const overlaps=(a:Route,b:Route)=>{
         if(a.sourceIntervals?.length&&b.sourceIntervals?.length)return intervalsOverlap(a.sourceIntervals,b.sourceIntervals);
@@ -274,38 +275,62 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
         const bSet=new Set(b.sourceIds);
         return a.sourceIds.some(id=>bSet.has(id));
       };
+      const remapFromOld=(cand:Route,oldR:Route)=>{
+        if(overlay.attributes[oldR.id]&&!overlay.attributes[cand.id]){
+          overlay.attributes[cand.id]={...overlay.attributes[oldR.id]};
+        }
+        if(Object.hasOwn(overlay.lengths,oldR.id)&&!Object.hasOwn(overlay.lengths,cand.id)){
+          overlay.lengths[cand.id]=overlay.lengths[oldR.id];
+        }
+        const oldCompId=JSON.stringify(['component',oldR.id]);
+        const newCompId=JSON.stringify(['component',cand.id]);
+        if(overlay.componentKinds[oldCompId]&&!overlay.componentKinds[newCompId]){
+          overlay.componentKinds[newCompId]=overlay.componentKinds[oldCompId];
+        }
+        if(overlay.clearedMaterialLinks?.includes(oldCompId)&&!overlay.clearedMaterialLinks.includes(newCompId)){
+          overlay.clearedMaterialLinks=[...overlay.clearedMaterialLinks,newCompId];
+        }
+        if(options.materialLinks?.[oldCompId]&&!options.materialLinks[newCompId]){
+          options={...options,materialLinks:{...options.materialLinks,[newCompId]:options.materialLinks[oldCompId]}};
+        }
+        if(overlay.clearedCoordinateLinks?.includes(oldR.id)&&!overlay.clearedCoordinateLinks.includes(cand.id)){
+          overlay.clearedCoordinateLinks=[...overlay.clearedCoordinateLinks,cand.id];
+        }
+      };
+      const updatedRoutes:Route[]=[];
       for(const cand of next.routes){
-        if(keep.has(cand.id))continue;
-        if(oldOwned.some(oldRoute=>overlaps(oldRoute,cand))){
+        if(keep.has(cand.id)){updatedRoutes.push(cand);continue;}
+        if(cand.sourceIntervals?.length&&ownedIntervals.length&&oldOwned.some(oldR=>oldR.sourceIntervals?.length&&intervalsOverlap(oldR.sourceIntervals,cand.sourceIntervals!))){
+          const slices=survivingCurveSlices(cand.sourceIntervals,ownedIntervals);
+          if(!slices.length){
+            if(!overlay.removed.includes(cand.id))overlay.removed.push(cand.id);
+            continue;
+          }
+          const isFull=slices.length===1&&slices[0].f0<=1e-5&&slices[0].f1>=1-1e-5;
+          if(!isFull){
+            slices.forEach((s,idx)=>{
+              const sliceRoute:Route={
+                ...cand,
+                id:JSON.stringify([cand.id,'remnant',idx]),
+                curve:sliceCurveFraction(cand.curve,s.f0,s.f1),
+                sourceIntervals:s.intervals,
+              };
+              const matchedOld=base.routes.find(oldR=>oldR.id!==sliceRoute.id&&!overlay.removed.includes(oldR.id)&&overlaps(oldR,sliceRoute));
+              if(matchedOld)remapFromOld(sliceRoute,matchedOld);
+              updatedRoutes.push(sliceRoute);
+            });
+            continue;
+          }
+        }else if(oldOwned.some(oldRoute=>overlaps(oldRoute,cand))){
           if(!overlay.removed.includes(cand.id))overlay.removed.push(cand.id);
           continue;
         }
         // Remap manual annotations, lengths, component kinds and cleared links onto replacement IDs.
         const matchedOld=base.routes.find(oldR=>oldR.id!==cand.id&&!overlay.removed.includes(oldR.id)&&overlaps(oldR,cand));
-        if(matchedOld){
-          if(overlay.attributes[matchedOld.id]&&!overlay.attributes[cand.id]){
-            overlay.attributes[cand.id]={...overlay.attributes[matchedOld.id]};
-          }
-          if(Object.hasOwn(overlay.lengths,matchedOld.id)&&!Object.hasOwn(overlay.lengths,cand.id)){
-            overlay.lengths[cand.id]=overlay.lengths[matchedOld.id];
-          }
-          const oldCompId=JSON.stringify(['component',matchedOld.id]);
-          const newCompId=JSON.stringify(['component',cand.id]);
-          if(overlay.componentKinds[oldCompId]&&!overlay.componentKinds[newCompId]){
-            overlay.componentKinds[newCompId]=overlay.componentKinds[oldCompId];
-          }
-          if(overlay.clearedMaterialLinks?.includes(oldCompId)&&!overlay.clearedMaterialLinks.includes(newCompId)){
-            overlay.clearedMaterialLinks=[...overlay.clearedMaterialLinks,newCompId];
-          }
-          if(options.materialLinks?.[oldCompId]&&!options.materialLinks[newCompId]){
-            options={...options,materialLinks:{...options.materialLinks,[newCompId]:options.materialLinks[oldCompId]}};
-          }
-          if(overlay.clearedCoordinateLinks?.includes(matchedOld.id)&&!overlay.clearedCoordinateLinks.includes(cand.id)){
-            overlay.clearedCoordinateLinks=[...overlay.clearedCoordinateLinks,cand.id];
-          }
-        }
+        if(matchedOld)remapFromOld(cand,matchedOld);
+        updatedRoutes.push(cand);
       }
-      base=next;break;
+      base={...next,routes:updatedRoutes};break;
     }
     case 'calibrate':{
       const mmPerPt=command.mmPerPt!==undefined&&Number.isFinite(command.mmPerPt)&&command.mmPerPt>0?command.mmPerPt:undefined;

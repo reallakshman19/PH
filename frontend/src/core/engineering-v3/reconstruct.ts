@@ -78,7 +78,8 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
   if(focused||profile.representation==='thick-line'||profile.representation==='centerline')routes=consolidateStraightRoutes(routes,effectiveProfile.tolerancePt);
   if(profile.connectBranches!==false&&(focused||profile.representation==='thick-line'))routes=splitUniqueBranches(routes,effectiveProfile.tolerancePt);
   const used=new Set(routes.flatMap(r=>r.sourceIds));
-  const remainingPathIds=[...new Set(rawPieces.filter(p=>!(used.has(p.id))||fittings.consumed.has(p.id)).map(p=>p.pathId))];
+  const consumedIds=new Set(consolidated.filter(c=>fittings.consumed.has(c.id)).flatMap(c=>c.memberIds??[c.id]));
+  const remainingPathIds=[...new Set(rawPieces.filter(p=>!used.has(p.id)||consumedIds.has(p.id)).map(p=>p.pathId))];
   const representedPaths=new Set(rawPieces.map(p=>p.pathId));
   for(const path of acquired.paths)if(!representedPaths.has(path.id))remainingPathIds.push(path.id);
   const notes=[...acquired.notes];

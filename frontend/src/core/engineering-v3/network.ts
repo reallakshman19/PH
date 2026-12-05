@@ -45,7 +45,7 @@ export function clusterStrokeFamilies(pieces:readonly CurvePiece[],profile:Regio
   let chosen:{thresholdPt:number;pieces:CurvePiece[];connectedRatio:number;score:number}|undefined;
   for(const thresholdPt of candidateThresholds){
     const heavy=open.filter(p=>p.strokeWidth>=thresholdPt),light=open.filter(p=>p.strokeWidth<thresholdPt);
-    if(heavy.length<3||light.length<Math.max(3,Math.ceil(heavy.length*1.15)))continue;
+    if(heavy.length<3||light.length<2)continue;
     const minHeavy=heavy.reduce((m,p)=>Math.min(m,p.strokeWidth),Infinity);
     const lightWidths=light.map(p=>p.strokeWidth).sort((a,b)=>a-b);
     const typicalLight=lightWidths[Math.floor((lightWidths.length-1)*.9)];

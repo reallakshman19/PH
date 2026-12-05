@@ -45,5 +45,5 @@ export async function acquireRegion(page:PDFPageProxy,input:RegionInput,profile:
     }catch(e){signal?.throwIfAborted();notes.push('Raster acquisition: '+String(e));}
   }
   signal?.throwIfAborted();
-  return {input,paths,text,ocr,raster,notes};
+  return {input,paths,text,ocr,raster,imageXObjectCount:images,notes};
 }

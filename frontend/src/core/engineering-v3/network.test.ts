@@ -39,4 +39,11 @@ describe('network-aware engineering reconstruction',()=>{
   const r=[route('h',p(0,10),p(40,10)),route('h2',p(0,10.2),p(40,10.2)),route('b',p(10,0),p(10,10))];
   expect(splitUniqueBranches(r,.35)).toEqual(r);
  });
+ it('F5a: clusters connected heavy pipes even when thin drafting clutter is sparser than 1.15x heavy count',()=>{
+  const heavy=[line('h1',p(10,20),p(30,20),2.2),line('h2',p(30,20),p(60,20),2.2),line('h3',p(60,20),p(60,50),2.2),line('h4',p(60,50),p(90,50),2.2)];
+  const thin=[line('t1',p(10,80),p(40,80),.35),line('t2',p(10,90),p(40,90),.35),line('t3',p(10,100),p(40,100),.35)];
+  const s=scene([...heavy,...thin]),r=reconstructRegion(s,profileForRegion(s.input.region));
+  expect(r.routes.every(rt=>rt.kind==='thick-stroke')).toBe(true);
+  expect(thin.every(t=>r.remainingPathIds.includes(t.id))).toBe(true);
+ });
 });
