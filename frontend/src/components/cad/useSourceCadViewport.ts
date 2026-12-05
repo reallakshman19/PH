@@ -9,19 +9,19 @@ type Viewport = { zoom:number; mode:Mode; origin:Point };
 type Pinch = { distance:number; zoom:number; anchor:Point };
 export type SourceDisplay = 'source'|'overlay'|'paths'|'schematic'|'plan';
 const start = {x:0,y:0};
-const cameraCache = new WeakMap<SourceScenePreview,Viewport>();
-const displayCache = new WeakMap<SourceScenePreview,{display:SourceDisplay;layer:string}>();
+const cameraCache = new WeakMap<object,Viewport>();
+const displayCache = new WeakMap<object,{display:SourceDisplay;layer:string}>();
 const between=(a:Point,b:Point)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
 const dist=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const pinnedZoom=(n:number)=>Math.max(1,Math.min(8,n));
 
-export function useSourceCadViewport(preview:SourceScenePreview) {
-  const initial=cameraCache.get(preview);
+export function useSourceCadViewport(preview:SourceScenePreview,cameraKey:object=preview) {
+  const initial=cameraCache.get(cameraKey);
   const [zoom,setZoom]=useState(initial?.zoom??1);
   const [mode,setMode]=useState<Mode>(initial?.mode??'region');
   const [hand,setHand]=useState(false);
-  const [display,setDisplay]=useState<SourceDisplay>(displayCache.get(preview)?.display??(preview.standalone?'paths':'source'));
-  const [layer,setLayer]=useState(displayCache.get(preview)?.layer??preview.layer??'');
+  const [display,setDisplay]=useState<SourceDisplay>(displayCache.get(cameraKey)?.display??(preview.standalone?'paths':'source'));
+  const [layer,setLayer]=useState(displayCache.get(cameraKey)?.layer??preview.layer??'');
   const [bounds,setBounds]=useState({width:0,height:0});
   const [offset,setOffset]=useState<Point>(start);
   const host=useRef<HTMLDivElement>(null);
@@ -45,7 +45,7 @@ export function useSourceCadViewport(preview:SourceScenePreview) {
     const observer=new ResizeObserver(measure);observer.observe(el);
     return ()=>observer.disconnect();
   },[]);
-  useLayoutEffect(()=>{displayCache.set(preview,{display,layer});},[preview,display,layer]);
+  useLayoutEffect(()=>{displayCache.set(cameraKey,{display,layer});},[cameraKey,display,layer]);
   useLayoutEffect(()=>{
     const el=host.current;
     if(!el||!bounds.width||!bounds.height)return;
@@ -56,15 +56,15 @@ export function useSourceCadViewport(preview:SourceScenePreview) {
     }
     const off={x:el.scrollLeft,y:el.scrollTop};
     setOffset(prev=>prev.x===off.x&&prev.y===off.y?prev:off);
-    cameraCache.set(preview,{zoom,mode,origin:{x:off.x/scale,y:off.y/scale}});
-  },[bounds,mode,preview,scale,zoom]);
+    cameraCache.set(cameraKey,{zoom,mode,origin:{x:off.x/scale,y:off.y/scale}});
+  },[bounds,mode,cameraKey,scale,zoom]);
 
   function syncScroll(){
     const el=host.current;
     if(!el||!bounds.width||!bounds.height)return;
     const off={x:el.scrollLeft,y:el.scrollTop};
     setOffset(prev=>prev.x===off.x&&prev.y===off.y?prev:off);
-    cameraCache.set(preview,{zoom,mode,origin:{x:off.x/scale,y:off.y/scale}});
+    cameraCache.set(cameraKey,{zoom,mode,origin:{x:off.x/scale,y:off.y/scale}});
   }
   useLayoutEffect(()=>{scrollCommit.current=syncScroll;});
   useLayoutEffect(()=>()=>{if(scrollFrame.current!==null)cancelAnimationFrame(scrollFrame.current);},[]);

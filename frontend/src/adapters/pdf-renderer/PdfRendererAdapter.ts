@@ -834,11 +834,29 @@ export class PdfRendererAdapter {
         if (!isTransformItem(item) || !item.str.trim()) continue;
         const tx = Util.transform(viewport.transform, item.transform);
         const fontSize = Math.hypot(tx[2], tx[3]);
-        const width = Math.max(4, item.width);
+        const angleRad = Math.atan2(tx[1], tx[0]);
+        const advance = Math.max(4, item.width);
         const emHeight = Math.max(8, fontSize);
-        const height = emHeight * 1.2;
-        const x = tx[4];
-        const y = tx[5] - emHeight;
+        const ux = Math.cos(angleRad);
+        const uy = Math.sin(angleRad);
+        const vLen = Math.hypot(tx[2], tx[3]);
+        const vx = vLen > 1e-6 ? tx[2] / vLen : uy;
+        const vy = vLen > 1e-6 ? tx[3] / vLen : -ux;
+        const corners = [
+          { s: 0, h: -0.2 * emHeight },
+          { s: advance, h: -0.2 * emHeight },
+          { s: advance, h: emHeight },
+          { s: 0, h: emHeight },
+        ].map(({ s, h }) => ({
+          x: tx[4] + s * ux + h * vx,
+          y: tx[5] + s * uy + h * vy,
+        }));
+        const xs = corners.map((c) => c.x);
+        const ys = corners.map((c) => c.y);
+        const x = Math.min(...xs);
+        const y = Math.min(...ys);
+        const width = Math.max(4, Math.max(...xs) - x);
+        const height = Math.max(8, Math.max(...ys) - y);
 
         if (options.regionRect) {
           const r = options.regionRect;
@@ -855,7 +873,7 @@ export class PdfRendererAdapter {
           width,
           height,
           fontSize,
-          angleRad: Math.atan2(tx[1], tx[0]),
+          angleRad,
         });
       }
     }

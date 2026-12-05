@@ -1,3 +1,13 @@
+import { buildPath } from '@/core/engineering-canvas/buildCanvasPath';
+import {
+  clipPath,
+  cachedPath,
+  prepareSurface,
+  syncContentImages,
+  drawSourcePath,
+  hitTestSourcePath,
+  type CachedPath,
+} from '@/core/engineering-canvas/canvasPrimitives';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { CadMoveAxis, CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
@@ -5,7 +15,7 @@ import { sceneIntersects, type SourceScenePath } from '@/core/cad-geometry/sourc
 import type { Point2D } from '@/core/cad-geometry/types';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { contentFromOcrPage } from '@/core/engineering-canvas/ocrCanvasBridge';
-import { frameForRect,type CadContent } from '@/core/engineering-canvas/cadContent';
+import { frameForRect } from '@/core/engineering-canvas/cadContent';
 import { activeCadSheet,useStandaloneCad } from '@/core/engineering-canvas/standaloneDocument';
 import { nativeControlPoints, modifyNativeControlPoint, materializeNativePath, type NativeControlPoint, type DraftKind } from '@/core/engineering-canvas/nativePaths';
 import { worldToPathPoint } from '@/core/engineering-canvas/pathOperations';
@@ -44,91 +54,16 @@ import { useCadPathDrag } from './useCadPathDrag';
 import { insidePlan } from '@/core/scaled-plan/planCalibration';
 
 
-function buildPath(shape: Pick<SourceScenePath, 'subpaths'|'analytic'>, dx: number, dy: number) {
-  const path = new Path2D();
-  if(shape.analytic){
-    const e=shape.analytic;
-    path.ellipse(e.center.x+dx,e.center.y+dy,e.rx,e.ry,e.rotation,e.start,e.start+e.sweep,e.sweep<0);
-    if(Math.abs(e.sweep)>=2*Math.PI-1e-12)path.closePath();
-    return path;
-  }
-  for (const sub of shape.subpaths) for (const op of sub.operations) {
-    switch (op.type) {
-      case 'move': path.moveTo(op.point.x + dx, op.point.y + dy); break;
-      case 'line': path.lineTo(op.point.x + dx, op.point.y + dy); break;
-      case 'curve': path.bezierCurveTo(op.p1.x+dx, op.p1.y+dy, op.p2.x+dx, op.p2.y+dy, op.p3.x+dx, op.p3.y+dy); break;
-      case 'close': path.closePath(); break;
-    }
-  }
-  return path;
-}
-
-// Clip coordinates belong to the source page, not to a moved CAD entity.
-const clipCache = new WeakMap<NonNullable<SourceScenePath['clips']>[number], Path2D>();
-function clipPath(clip: NonNullable<SourceScenePath['clips']>[number]): Path2D {
-  let path = clipCache.get(clip);
-  if (!path) {
-    path = buildPath(clip, 0, 0);
-    clipCache.set(clip, path);
-  }
-  return path;
-}
-function applyStrokeState(ctx: CanvasRenderingContext2D, shape: SourceScenePath) {
-  ctx.lineCap = shape.lineCap ?? 'butt';
-  ctx.lineJoin = shape.lineJoin ?? 'miter';
-  ctx.miterLimit = shape.miterLimit ?? 10;
-  ctx.setLineDash(shape.dashArray ?? []);
-  ctx.lineDashOffset = shape.dashPhase ?? 0;
-}
-
 const NO_EDITS = new Map<never, never>();
-const NO_PATHS:SourceScenePath[]=[];
-type CachedPath = { dx: number; dy: number; path: Path2D };
-function cachedPath(cache:WeightedCache<SourceScenePath,CachedPath>,shape:SourceScenePath,dx:number,dy:number):Path2D{
-  const prior=cache.get(shape);
-  if(prior?.dx===dx&&prior.dy===dy)return prior.path;
-  const path=buildPath(shape,dx,dy);
-  const weight=4+shape.subpaths.reduce((n,s)=>n+s.operations.length*3,0);
-  cache.set(shape,{dx,dy,path},weight);
-  return path;
-}
-function prepareSurface(node:HTMLCanvasElement,ctx:CanvasRenderingContext2D,width:number,height:number){
-  // Retain the backing store across frames. Resize only when physical dimensions change.
-  const dpr=Math.min(2,window.devicePixelRatio||1,Math.sqrt(8_000_000/Math.max(1,width*height)));
-  const w=Math.max(1,Math.ceil(width*dpr)),h=Math.max(1,Math.ceil(height*dpr));
-  if(node.width!==w)node.width=w;
-  if(node.height!==h)node.height=h;
-  ctx.resetTransform();ctx.clearRect(0,0,w,h);
-  return dpr;
-}
-
-function drawContent(ctx:CanvasRenderingContext2D,c:CadContent,dx:number,dy:number,images:ReadonlyMap<string,HTMLImageElement>){
-  ctx.save();ctx.translate(dx,dy);ctx.transform(...c.matrix);
-  ctx.beginPath();ctx.rect(0,0,c.width,c.height);ctx.clip();
-  ctx.fillStyle='#111111';ctx.textBaseline='middle';
-  const text=(value:string,x:number,y:number,w:number,h:number)=>{
-    ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
-    const lines=value.split(/\r?\n/),size=Math.max(.1,h/Math.max(1,lines.length)*.75);
-    ctx.font=`${size}px sans-serif`;
-    lines.forEach((line,i)=>ctx.fillText(line,x+w*.02,y+(i+.5)*h/lines.length,w*.96));ctx.restore();
-  };
-  if(c.kind==='text')text(c.text,0,0,c.width,c.height);
-  else if(c.kind==='table'){
-    ctx.strokeStyle='#555555';ctx.lineWidth=.5;
-    for(const cell of c.cells){const r=cell.rect;ctx.strokeRect(r.x,r.y,r.width,r.height);text(cell.text,r.x,r.y,r.width,r.height);}
-  }else{
-    const image=images.get(c.png);
-    if(image?.complete&&image.naturalWidth)ctx.drawImage(image,0,0,c.width,c.height);
-    else{ctx.fillStyle='#eeeeee';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#555555';text('Image',0,0,c.width,c.height);}
-  }
-  ctx.restore();
-}
+const NO_PATHS: SourceScenePath[] = [];
 
 const NativeExtrusionPanel=lazy(()=>import('./NativeExtrusionPanel'));
 
-export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
+export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,editBackend,cameraKey}:{
   preview:SourceScenePreview;
   readOnly?:boolean;
+  cameraKey?:object;
+  editBackend?:import('@/core/engineering-canvas/cadEditBackend').CadEditBackend;
   onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
 }) {
   const { scene, reference, standalone } = preview;
@@ -138,9 +73,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     if(sheet&&sheet.id===standalone?.id)useStandaloneCad.setState({sheet:{...sheet,grid,snap:grid&&snap}});
   }
   const gridStep=72/25.4*5;
-  const viewport=useSourceCadViewport(preview);
+  const viewport=useSourceCadViewport(preview,cameraKey);
   const {display,setDisplay,layer,setLayer,zoom,hand,setHand,bounds,offset,host,scale,visible,extent}=viewport;
-  const editor=useCadPathEditor(preview);
+  const editor=useCadPathEditor(preview,editBackend);
   const {selected,clearSelection}=editor;
   const corrected=useOcrStore(s=>s.correctedResult);
   const [imageRevision,setImageRevision]=useState(0);
@@ -203,17 +138,10 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
   const pickMiter = useMemo(() => scene.paths.reduce((max, shape) =>
     Math.max(max, (shape.lineJoin ?? 'miter') === 'miter' ? shape.miterLimit ?? 10 : 1), 1), [scene.paths]);
   const localPaths=readOnly?NO_PATHS:editor.nativePaths;
-  useEffect(()=>{
-    const wanted=new Set(localPaths.flatMap(p=>p.content?.kind==='image'?[p.content.png]:[]));
-    for(const key of images.current.keys())if(!wanted.has(key))images.current.delete(key);
-    const pending:HTMLImageElement[]=[];
-    for(const key of wanted){
-      let img=images.current.get(key);
-      if(!img){img=new Image();images.current.set(key,img);img.src=key;}
-      if(!img.complete){img.onload=()=>setImageRevision(n=>n+1);img.onerror=()=>setImageRevision(n=>n+1);pending.push(img);}
-    }
-    return ()=>{pending.forEach(img=>{img.onload=null;img.onerror=null;});};
-  },[localPaths]);
+  useEffect(
+    () => syncContentImages(images.current, localPaths.map((p) => p.content), () => setImageRevision((n) => n + 1)),
+    [localPaths],
+  );
   const localScene=useMemo(()=>new NativePathScene(localPaths),[localPaths]);
   const placedSource = useMemo(() => nativeScene.preparePlacements(latestById), [nativeScene, latestById]);
   const placedLocal = useMemo(() => localScene.preparePlacements(latestById), [localScene, latestById]);
@@ -235,13 +163,8 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
     for(let i=candidates.length-1;i>=0;i--){
       const entity=candidates[i],shape=entity.renderShape;
       const path=cachedPath(pathCache,shape,entity.dx,entity.dy);
-      const item={shape:entity.shape,renderShape:shape,path};
-      if (shape.clips?.some(clip => !ctx.isPointInPath(clipPath(clip), x, y, clip.rule))) continue;
-      applyStrokeState(ctx, shape);
-      ctx.lineWidth=Math.max(shape.strokeWidth,4/scale);
-      if((shape.paintingOp.includes('fill')&&(shape.fillAlpha??1)>0&&ctx.isPointInPath(path,x,y,shape.paintingOp.includes('even-odd')?'evenodd':'nonzero'))
-        ||(shape.paintingOp.includes('stroke')&&(shape.strokeAlpha??1)>0&&ctx.isPointInStroke(path,x,y))){
-        hit=item;break;
+      if (hitTestSourcePath(ctx, path, shape, x, y, scale, 4)) {
+        hit={shape:entity.shape,renderShape:shape,path};break;
       }
     }
     ctx.restore();
@@ -389,28 +312,16 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false}:{
       const { renderShape:shape, dx, dy, bounds: box } = entity;
       if (!sceneIntersects(expandBounds(region, 2/scale), box)) continue;
       const path = cachedPath(pathCache, shape, dx, dy);
-      ctx.save();
-      for (const clip of shape.clips ?? []) ctx.clip(clipPath(clip), clip.rule);
-      if(shape.content){
-        drawContent(ctx,shape.content,dx,dy,images.current);
-        if(editor.selectedIds.has(shape.id)){ctx.strokeStyle='#be123c';ctx.lineWidth=1.5/scale;ctx.stroke(path);}
-        ctx.restore();continue;
-      }
-      const op = shape.paintingOp;
-      const color = editor.selectedIds.has(shape.id) ? '#be123c' : display === 'overlay' ? '#0369a1' : undefined;
-      if (op.includes('fill')) {
-        ctx.globalAlpha = shape.fillAlpha ?? 1;
-        ctx.fillStyle = color ?? shape.fillColor ?? '#111';
-        ctx.fill(path, op.includes('even-odd') ? 'evenodd' : 'nonzero');
-      }
-      if (op.includes('stroke') || editor.selectedIds.has(shape.id)) {
-        ctx.strokeStyle = color ?? shape.strokeColor ?? '#111';
-        ctx.lineWidth = editor.selectedIds.has(shape.id) ? Math.max(2/scale, shape.strokeWidth) : Math.max(.2/scale, shape.strokeWidth);
-        ctx.globalAlpha = editor.selectedIds.has(shape.id) ? 1 : shape.strokeAlpha ?? 1;
-        applyStrokeState(ctx, shape);
-        ctx.stroke(path);
-      }
-      ctx.restore();
+      drawSourcePath(ctx, path, shape, {
+        dx,
+        dy,
+        scale,
+        selected: editor.selectedIds.has(shape.id),
+        selectedColor: '#be123c',
+        selectedWidthPx: 2,
+        overrideColor: display === 'overlay' ? '#0369a1' : undefined,
+        images: images.current,
+      });
     }
     ctx.restore();
   }, [bounds, scale, visible, region, extent, viewport.mode, display, raster, scene.width, scene.height, placedSource, placedLocal, pathCache, layer, selected, editor.selectedIds, standalone,showGrid,gridStep,imageRevision, allowPlan, schematic.graph, schematic.trace, planBox, planA, planB, planMeasurement, planFirst, centerlineAttempt, elbowDraft]);

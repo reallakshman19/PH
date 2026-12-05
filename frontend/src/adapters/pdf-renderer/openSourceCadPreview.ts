@@ -46,9 +46,9 @@ async function nativeContentForPage(page:PDFPageProxy,scene:SourceScene,owner:Do
   }catch(e){if(signal.aborted)throw e;return [];}
 }
 
-async function withCadPathEdits(preview: SourceScenePreview, wholePage=false): Promise<SourceScenePreview> {
+async function withCadPathEdits(preview: SourceScenePreview, wholePage=false, entries?:readonly import('@/core/cad-geometry/cadProjectCodec').CadPathEdit[]): Promise<SourceScenePreview> {
   const {owner,scene}=preview;
-  const pending = editsForCadPreview(owner).filter(edit => edit.pageNumber === scene.pageNumber);
+  const pending = (entries??editsForCadPreview(owner)).filter(edit => edit.pageNumber === scene.pageNumber);
   const paths = pending.length ? new Map(scene.paths.map(path => [path.id, path])) : new Map();
   const verifiedPathHashes = new Map<string, string>();
   let withheldEdits = 0;
@@ -61,13 +61,6 @@ async function withCadPathEdits(preview: SourceScenePreview, wholePage=false): P
     else withheldEdits++;
   }));
   return {...preview,verifiedPathHashes,withheldEdits};
-}
-
-export async function portGuidedSourceCadPreview(preview: SourceScenePreview, signal: AbortSignal) {
-  const ported=await withCadPathEdits({...preview,independentPage:true});
-  if(signal.aborted || !publishSourceScene(ported)) return false;
-  useCanvasPresentation.getState().openSourceScene();
-  return true;
 }
 
 let latest: AbortController | undefined;
@@ -140,4 +133,27 @@ export async function readGuidedSourceCadPreview(
   const nativeContent=await nativeContentForPage(page,scene,owner,signal);
   if(signal.aborted||!isDocumentMutationOwnerCurrent(owner))return null;
   return { id: crypto.randomUUID(), scene, reference, owner, verifiedPathHashes: new Map(), withheldEdits: 0,nativeContent,viewportTransform:viewport.transform as AffineMatrix2D };
+}
+
+/** Native CAD editing within Engineering V3. Reuse the same editable preview and existing
+ * project edits, without opening a different global workspace or changing the PDF page. */
+export async function readEngineeringNativeCadPreview(
+  page:PDFPageProxy,owner:DocumentMutationOwner,region:import('@/core/engineering-workspace/sourceRegions').SourceRegion,
+  reference:ImageData,signal:AbortSignal,entries?:readonly import('@/core/cad-geometry/cadProjectCodec').CadPathEdit[],
+):Promise<SourceScenePreview|null>{
+  const preview=await readGuidedSourceCadPreview(page,owner,region.rect,reference,signal);
+  if(!preview)return null;
+  return prepareEngineeringNativeCadPreview(preview,region,signal,entries);
+}
+
+/** Reuse a contained scene already read by Source Regions; verify V3 edits
+ * against its actual source before presenting the editable tools. */
+export async function prepareEngineeringNativeCadPreview(
+  preview:SourceScenePreview,region:import('@/core/engineering-workspace/sourceRegions').SourceRegion,
+  signal:AbortSignal,entries?:readonly import('@/core/cad-geometry/cadProjectCodec').CadPathEdit[],
+):Promise<SourceScenePreview|null>{
+  if(signal.aborted||!isDocumentMutationOwnerCurrent(preview.owner))return null;
+  const rect=region.rect,whole=rect.x===0&&rect.y===0&&rect.width===preview.scene.width&&rect.height===preview.scene.height;
+  const editable=await withCadPathEdits({...preview,sourceRegion:whole?undefined:region,fullPageReference:true,independentPage:true},whole,entries);
+  return signal.aborted||!isDocumentMutationOwnerCurrent(preview.owner)?null:editable;
 }

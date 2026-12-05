@@ -82,6 +82,7 @@ export function EngineeringWorkspacePane({
           <SourceRegions key={sourceRevision} pdf={pdf} initialPage={pageNumber} sampleTour={sampleTour}
             visible={showRegions} portOptions={regionPort?.revision===sourceRevision?regionPort.options:undefined}
             mode={regionMode} entry={sourceEntry} onModeChange={setRegionMode} onPortOptionsChange={setOutput}
+            onLocateSourcePath={onLocateSourcePath}
             onOpenMto={()=>{setShowRegions(false);openTakeoffWorkspace();}}
             onPorted={() => setShowRegions(false)} />
         </React.Suspense>

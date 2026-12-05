@@ -106,6 +106,7 @@ async function portRegion(
   if (mode === 'CAD Shapes') await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
   const regions=await openPortRegion(page,takeoff);
   await drawSourceRectangle(page,regions,[x1,y1,x2,y2],[width,height]);
+  if(mode==='Pipe Runs')await regions.getByLabel('Canvas output').selectOption('pipeAnnotations');
   await regions.getByRole('button',{name:'Port selection/region'}).click();
   await expect(takeoff.getByTestId('vector-port-status')).toHaveText(status);
   const canvas = page.getByTestId('workspace-3d-canvas-container');
@@ -335,7 +336,7 @@ test('R01 mobile 3D load can be closed while pending and resets on same-file reo
     window.showOpenFilePicker = async () => [{ kind: 'file', name: file.name, getFile: async () => file } as FileSystemFileHandle];
   }, Array.from(bytes));
   await page.keyboard.press('Control+o');
-  await expect(page).toHaveTitle('r01-reopened.pdf - PDF Hub');
+  await expect(page).toHaveTitle('r01-reopened.pdf - Doc hub');
   await expect(page.locator('[data-page="1"]')).toBeVisible();
   await record(testInfo, 'mobile 3D views after same-file reopen', 0, await page.getByTestId('workspace-3d-canvas-container').count(), 'views');
 });

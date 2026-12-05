@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy,Suspense,useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEngineeringInputs } from '@/core/engineering-workspace/inputs';
 import { harvestLoopsFromAnnotations } from '@/core/cad-modeling/annotationLoops';
@@ -10,7 +10,7 @@ import type { FullXmlBuilderModel } from '@/core/pipeline-geometry/types';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
 import { clearSourceScene, useSourceSceneStore, type SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
-import { SourceCadPreview } from './SourceCadPreview';
+import {usePdfStore} from '@/core/session/pdfStore';
 import { useReviewStore } from '@/core/review/store';
 import { Cad3DInspectorSection } from '../inspector/Cad3DInspectorSection';
 import { Piping3DViewer } from '../inspector/Piping3DViewer';
@@ -21,6 +21,8 @@ import { MeasuredJoinPanel } from './MeasuredJoinPanel';
 import { EMPTY_JOIN_GEOMETRY, useNtsJoinStore, visibleNtsJoins } from '@/core/pipe-join/ntsJoinStore';
 import type { JoinCandidate } from '@/core/pipe-join/ntsJoin';
 import { Cad3DViewportDock } from './Cad3DViewportDock';
+
+const WholePdfCanvasV3=lazy(()=>import('../engineering-v3/WholePdfCanvasV3'));
 
 export default function Cad3DWorkspace({pageNumber:normalPdfPage,onOpenSaveProject,onLocateSourcePath}:{
   pageNumber:number;onOpenSaveProject?:()=>void;
@@ -33,12 +35,16 @@ export default function Cad3DWorkspace({pageNumber:normalPdfPage,onOpenSaveProje
   const pageNumber=scopePage ?? normalPdfPage;
   usePipingModelSync();
   useSessionStore(useShallow(state => [state.documentKey, state.activeRevisionId, state.pageGraph, state.workingBytes]));
+  const pdf=usePdfStore(s=>s.pdfDoc);
   const source = useSourceSceneStore(state => state.preview);
   const validSource = source && isDocumentMutationOwnerCurrent(source.owner);
   useEffect(() => {
     if (source && !validSource && useSourceSceneStore.getState().preview === source) clearSourceScene();
   }, [source, validSource]);
   const currentSource = validSource && sourceIds === null && (source.independentPage || source.scene.pageNumber === pageNumber) ? source : null;
+
+  const wholeSource=currentSource&&currentSource.scene.region.x===0&&currentSource.scene.region.y===0
+    &&currentSource.scene.region.width===currentSource.scene.width&&currentSource.scene.region.height===currentSource.scene.height?currentSource:null;
 
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinBasis, setJoinBasis] = useState<'nts' | 'measured'>('nts');
@@ -232,7 +238,7 @@ export default function Cad3DWorkspace({pageNumber:normalPdfPage,onOpenSaveProje
       ) : view === 'shapes' ? (
         <>
           <CanvasProjectBackup onOpenSaveProject={onOpenSaveProject} />
-          {currentSource ? <SourceCadPreview key={currentSource.id} preview={currentSource} onLocateSourcePath={onLocateSourcePath} /> : <CadShapePreview shapes={shapes} />}
+          {pdf&&wholeSource ? <Suspense fallback={<p role="status">Loading Canvas V3…</p>}><WholePdfCanvasV3 key={wholeSource.id} document={pdf} source={wholeSource} onLocateSourcePath={onLocateSourcePath}/></Suspense> : <CadShapePreview shapes={shapes} />}
         </>
       ) : (
         <div className="flex min-h-0 flex-1 flex-wrap content-start items-start gap-3 overflow-auto p-2 sm:p-3">

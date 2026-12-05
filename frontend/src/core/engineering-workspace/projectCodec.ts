@@ -1,6 +1,11 @@
 import type { AnnotationData, PdfAnnotation, ScaleCalibration } from '@/core/annotations/types';
 
-import { parseSourceRegions, type SourceRegion } from './sourceRegions';
+import {
+  parseRecognitionGroupsWithWarnings,
+  parseSourceRegionsWithWarnings,
+  type RecognitionGroup,
+  type SourceRegion,
+} from './sourceRegions';
 
 export const ENGINEERING_PROJECT_BYTE_LIMIT = 16_777_216;
 const MAX_ITEMS = 60_000;
@@ -24,6 +29,7 @@ export type EngineeringData = {
   readonly objects: readonly EngineeringObject[];
   readonly calibrations: Readonly<Record<number, ScaleCalibration>>;
   readonly regions?: readonly SourceRegion[];
+  readonly recognitionGroups?: readonly RecognitionGroup[];
 };
 export type EngineeringProjectV1 = EngineeringData & { version: 1; sourcePdfSha256: string };
 
@@ -125,7 +131,13 @@ export function parseEngineeringProject(raw: unknown, expectedHash?: string): En
   checkEngineeringBudget(objects);
   const calibrationRows = Object.entries(raw.calibrations);
   if (calibrationRows.length > 20_000 || calibrationRows.some(([p]) => !/^[1-9]\d{0,5}$/.test(p))) throw invalid();
-  const regions = raw.regions === undefined ? undefined : parseSourceRegions(raw.regions);
+  const parsedRegions = raw.regions === undefined ? undefined : parseSourceRegionsWithWarnings(raw.regions);
+  const regions = parsedRegions?.regions;
+  const regionIds = new Set((regions ?? []).map(r => r.id));
+  const recognitionGroups = raw.recognitionGroups === undefined
+    ? undefined
+    : parseRecognitionGroupsWithWarnings(raw.recognitionGroups, regionIds).groups;
   return { version:1, sourcePdfSha256:raw.sourcePdfSha256, objects, ...(regions?.length ? {regions} : {}),
+    ...(recognitionGroups?.length ? {recognitionGroups} : {}),
     calibrations: Object.fromEntries(calibrationRows.map(([p,value]) => [p,validateEngineeringCalibration(value)])) };
 }

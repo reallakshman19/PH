@@ -564,7 +564,7 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
 
         <p className="text-[11px] text-slate-600 dark:text-slate-300">
           {portMode === 'pipe'
-            ? 'Build a 3D piping preview from vector paths. Review routing and dimensions before use.'
+            ? 'Port Region opens Canvas V3 by default. Port Page places editable PDF pipe annotations. Review routing and dimensions before use.'
             : 'Compare source paths with the PDF. Save CAD edits in the project ZIP. No piping model is generated.'}
         </p>
         <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">

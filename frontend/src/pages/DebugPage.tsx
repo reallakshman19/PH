@@ -1,3 +1,4 @@
+import { APP_BRAND } from '../core/appBrand';
 import React, { useMemo, useState } from 'react';
 import { useLoggerStore } from '@/core/logger/store';
 import type { AppLogEntry } from '@/core/logger/types';
@@ -119,7 +120,7 @@ export const DebugPage: React.FC = () => {
     <div className="flex flex-col h-screen w-full bg-slate-900 text-slate-100 font-mono text-sm">
       <div className="flex items-center justify-between px-4 py-3 bg-slate-800 border-b border-slate-700">
         <div className="flex items-center gap-4">
-          <h1 className="text-lg font-bold text-slate-100">DocCraft Debug Console</h1>
+          <h1 className="text-lg font-bold text-slate-100">{APP_BRAND} Debug Console</h1>
           <span className="text-xs text-slate-400">
             {new Date().toLocaleString()}
           </span>

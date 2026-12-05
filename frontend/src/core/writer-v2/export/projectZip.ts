@@ -1,3 +1,4 @@
+import {decodeArchive,encodeArchive,exportProjectZip,stripBulkSourceGeometry,type EngineeringProjectArchive} from '@/core/engineering-v3/projectArchive';
 import { ENGINEERING_PROJECT_BYTE_LIMIT, parseEngineeringProject, type EngineeringData, type EngineeringProjectV1 } from '@/core/engineering-workspace/projectCodec';
 import { parseSchematicProject, type SchematicPage, type SchematicProjectV1 } from '@/core/schematic/schematicProjectCodec';
 import { parseCadProject, type CadPathEdit, type CadProject } from '@/core/cad-geometry/cadProjectCodec';
@@ -84,9 +85,16 @@ export interface ExportPdfHubProjectInput {
   cadPathEdits?: readonly CadPathEdit[];
   schematicPages?: readonly SchematicPage[];
   engineering?: EngineeringData;
+  engineeringV3?: EngineeringProjectArchive;
   ntsJoins?: readonly NtsJoin[];
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface V3RecoveryCompanionFile {
+  fileName: string;
+  bytes: Uint8Array;
+  mimeType: string;
 }
 
 export interface ExportPdfHubProjectResult {
@@ -95,6 +103,8 @@ export interface ExportPdfHubProjectResult {
   elementCount: number;
   assetCount: number;
   ocrProjectIncluded: boolean;
+  compatibilityWarnings?:readonly string[];
+  v3RecoveryCompanion?: V3RecoveryCompanionFile;
 }
 
 export interface ImportPdfHubProjectResult {
@@ -106,6 +116,7 @@ export interface ImportPdfHubProjectResult {
    */
   originalPdfBytes: Uint8Array;
   engineeringProject?: EngineeringProjectV1;
+  engineeringV3?: EngineeringProjectArchive;
   documentMeta?: WriterDocumentMetaV2 | null;
   elements: WriterElementV2[];
   assets: WriterAssetRecordV2[];
@@ -180,17 +191,38 @@ export async function exportPdfHubWriterProject(
     assetDirectory: 'assets/',
   };
 
-  if (input.engineering && (input.engineering.objects.length || Object.keys(input.engineering.calibrations).length || input.engineering.regions?.length)) {
-    if (documentMode !== 'pdfOverlay' || !originalPdfSha256 || input.originalPdfPlacement === 'host-pdf-prefix') {
-      throw new Error('Canvas/MTO data requires a standalone PDF-backed project.');
+  const exportWarnings:string[]=[];
+  let v3RecoveryCompanion: V3RecoveryCompanionFile | undefined;
+  const hasEngineering=Boolean(input.engineering&&(input.engineering.objects.length||Object.keys(input.engineering.calibrations).length||input.engineering.regions?.length||input.engineering.recognitionGroups?.length));
+  const hasV3=Boolean(input.engineeringV3?.regions.length&&documentMode==='pdfOverlay'&&originalPdfSha256&&input.originalPdfPlacement!=='host-pdf-prefix');
+  if(hasEngineering||hasV3){
+    if(documentMode!=='pdfOverlay'||!originalPdfSha256||input.originalPdfPlacement==='host-pdf-prefix')throw new Error('Canvas/MTO data requires a standalone PDF-backed project.');
+    const engineering=parseEngineeringProject({version:1,sourcePdfSha256:originalPdfSha256,...(input.engineering??{objects:[],calibrations:{}})},originalPdfSha256);
+    // Extend the existing engineering payload, not the shared ZIP member catalog.
+    const legacyJson=JSON.stringify(engineering);
+    const encoder=new TextEncoder();
+    let json=hasV3?JSON.stringify({...engineering,canvasV3:JSON.parse(encodeArchive(input.engineeringV3!))}):legacyJson;
+    if(encoder.encode(json).byteLength>ENGINEERING_PROJECT_BYTE_LIMIT){
+      if(hasV3){
+        const companionBlob=await exportProjectZip(input.engineeringV3!);
+        v3RecoveryCompanion={
+          fileName:'canvas-v3-recovery.v3.zip',
+          bytes:new Uint8Array(await companionBlob.arrayBuffer()),
+          mimeType:'application/zip',
+        };
+        const slimV3=stripBulkSourceGeometry(input.engineeringV3!);
+        const slimJson=JSON.stringify({...engineering,canvasV3:JSON.parse(encodeArchive(slimV3))});
+        if(encoder.encode(slimJson).byteLength<=ENGINEERING_PROJECT_BYTE_LIMIT){
+          json=slimJson;
+          exportWarnings.push('Canvas V3 raw source cache exceeded the 16 MiB engineering member budget; configurations, groups, edits and routes were kept in the ZIP and a complete Canvas V3 recovery companion was exported.');
+        }else{
+          json=legacyJson;
+          exportWarnings.push('Canvas V3 exceeded the 16 MiB engineering member budget; use the exported Canvas V3 recovery companion ZIP to restore the complete model.');
+        }
+      }
+      if(encoder.encode(json).byteLength>ENGINEERING_PROJECT_BYTE_LIMIT)throw new Error('Canvas/MTO project exceeds its 16 MiB geometry budget.');
     }
-    const engineering = parseEngineeringProject({
-      version:1, sourcePdfSha256:originalPdfSha256, ...input.engineering,
-    },originalPdfSha256);
-    const json = JSON.stringify(engineering);
-    if (new TextEncoder().encode(json).byteLength > ENGINEERING_PROJECT_BYTE_LIMIT) throw new Error('Canvas/MTO project exceeds its 16 MiB geometry budget.');
-    files.engineering = 'engineering.json';
-    zip.file(files.engineering,json);
+    files.engineering='engineering.json';zip.file(files.engineering,json);
   }
   if (ntsJoinProject) assertCanvasJoinReferences(ntsJoinProject,input.engineering);
 
@@ -313,6 +345,8 @@ export async function exportPdfHubWriterProject(
     elementCount: input.elements.length,
     assetCount: assets.length,
     ocrProjectIncluded: Boolean(input.ocrProject),
+    ...(exportWarnings.length?{compatibilityWarnings:exportWarnings}:{}),
+    ...(v3RecoveryCompanion?{v3RecoveryCompanion}:{}),
   };
 }
 
@@ -372,6 +406,7 @@ export async function importPdfHubWriterProjectFromReader(
     : null;
 
   let engineeringProject: EngineeringProjectV1 | undefined;
+  let v3Raw:unknown;
   if (manifest.files.engineering !== undefined) {
     if (manifest.files.engineering !== 'engineering.json' || !originalPdfBytes.byteLength
       || manifest.source?.originalPdfStorage || manifest.documentMode === 'blankDocument') {
@@ -379,7 +414,7 @@ export async function importPdfHubWriterProjectFromReader(
     }
     const json = await reader.readText(manifest.files.engineering);
     if (new TextEncoder().encode(json).byteLength > ENGINEERING_PROJECT_BYTE_LIMIT) throw new Error('Canvas/MTO project exceeds its 16 MiB geometry budget.');
-    engineeringProject=parseEngineeringProject(JSON.parse(json),manifest.source?.originalPdfSha256);
+    const raw=JSON.parse(json);engineeringProject=parseEngineeringProject(raw,manifest.source?.originalPdfSha256);v3Raw=raw.canvasV3;
   } else if (reader.has('engineering.json')) {
     throw new Error('Canvas/MTO member is not referenced by the project.');
   }
@@ -419,6 +454,15 @@ export async function importPdfHubWriterProjectFromReader(
 
   const ocrProject = await readOcrProjectPayloadFromReader(reader);
   const compatibilityWarnings: string[] = [];
+  let engineeringV3:EngineeringProjectArchive|undefined;
+  if(v3Raw!==undefined&&originalPdfBytes.byteLength){
+    try{
+      const decoded=decodeArchive(JSON.stringify(v3Raw));
+      if(decoded.archive.documentId===manifest.documentFingerprint)engineeringV3=decoded.archive;
+      else compatibilityWarnings.push('Engineering V3 data belongs to another source; existing project content was opened.');
+      compatibilityWarnings.push(...decoded.notes);
+    }catch(e){compatibilityWarnings.push('Engineering V3: '+String(e));}
+  }
   if (manifest.files.originalPdf && !manifest.source?.originalPdfSha256) {
     compatibilityWarnings.push('Legacy Writer project source PDF has no SHA-256 integrity record (unverified source bytes).');
   }
@@ -440,6 +484,7 @@ export async function importPdfHubWriterProjectFromReader(
     manifest,
     originalPdfBytes,
     engineeringProject,
+    engineeringV3,
     documentMeta: documentMeta
       ? {
           ...documentMeta,
