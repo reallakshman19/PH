@@ -98,7 +98,7 @@ export function prepareAppearanceData(annotation: PdfAnnotation, requested: Appe
     && (annotation.type === 'textbox' || annotation.type === 'callout')
     && Boolean(annotation.data.nativeSourceRef) && !annotation.data.nativeCopySource;
   const typography = ['fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'textColor', 'textAlign'];
-  const nativePaintTarget = !inspector && Boolean(annotation.data.nativeSourceRef && !annotation.data.nativeIdentityAmbiguous && !annotation.data.nativeCopySource)
+  const nativePaintTarget = !inspector && Boolean(annotation.data.nativeSourceRef && !annotation.data.nativeIdentityAmbiguous)
     && (isImportedBoxArtworkReadOnly(annotation) || isImportedStampArtworkReadOnly(annotation));
   const guarded = nativePaintTarget
     ? Object.fromEntries(Object.entries(requested).filter(([field, value]) => {

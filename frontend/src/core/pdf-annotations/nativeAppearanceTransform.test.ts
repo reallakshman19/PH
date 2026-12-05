@@ -45,6 +45,23 @@ describe('native appearance copy-on-write',()=>{
     expect(paints.get('square-0')).toContain('0 0 1 RG');
     expect(paints.get('square-1')).toContain('1 0 0 RG');
   });
+  it('styles an imported duplicate before first save without restyling the original',async()=>{
+    const doc=await PDFDocument.create(),page=doc.addPage([300,400]);doc.addPage([300,400]);
+    const form=doc.context.register(doc.context.flateStream('q 1 0 0 RG 2 w 0 0 40 30 re S Q',{Type:'XObject',Subtype:'Form',BBox:[0,0,40,30],Resources:{}}));
+    page.node.set(k('Annots'),doc.context.obj([doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Square',P:page.ref,NM:lib.PDFString.of('original'),Rect:[20,20,60,50],C:[1,0,0],BS:{W:2,S:'S'},AP:{N:form}}))]));
+    const bytes=await doc.save(),[source]=(await readNativePdfAnnotations(bytes)).annotations;
+    const data={...source.data};delete data.nativeOriginalName;
+    const copy={...source,id:'copy',pageNumber:2,rect:{...source.rect,x:source.rect.x+10},
+      data:{...data,nativeCopySource:{pageNumber:1,nativeName:'original',requiresSource:true},borderColor:'#0000ff'}};
+    // The source model is still red and the destination owns its own paint.
+    const result=await writeNativePdfAnnotations(bytes,[source,copy]);
+    const reopened=(await readNativePdfAnnotations(result.bytes)).annotations;
+    expect(reopened.map(a=>a.data.borderColor)).toEqual(['#ff0000','#0000ff']);
+    const saved=await PDFDocument.load(result.bytes);
+    const paint=(i:number)=>read(saved.getPage(i).node.Annots()!.lookup(0,PDFDict).lookup(k('AP'),PDFDict).lookup(k('N'),PDFStream));
+    expect(paint(0)).toContain('1 0 0 RG');expect(paint(1)).toContain('0 0 1 RG');
+  });
+
   it('does not treat literal string contents or text paint as drawing style',async()=>{
     const doc=await PDFDocument.create();
     const form=doc.context.flateStream('BT /F1 12 Tf (1 0 0 RG) Tj ET',{Type:'XObject',Subtype:'Form',BBox:[0,0,10,10]});

@@ -16,7 +16,8 @@ import {
   attachNativeMarkupAppearance,
   attachNativeStampAppearance,
 } from './nativeMarkupAppearance';
-import { nativeHexColor, transformNativeAppearance, type NativePaintChanges } from './nativeAppearanceTransform';
+import { transformNativeAppearance } from './nativeAppearanceTransform';
+import { editedNativePaintDictionary, nativePaintChanges, NATIVE_PAINT_FIELDS } from './nativePaintEdit';
 import { editNativeRichText, formatNativeRichText, UnsupportedNativeRichTextEdit } from './nativeRichTextEdit';
 import { attachNativeFreeTextAppearance } from './nativeFreeTextAppearance';
 import { rewriteNativeCalloutLeader } from './nativeCalloutLeaderAppearance';
@@ -604,7 +605,29 @@ async function writeNativePdfAnnotationsStrict(
           }
           copyForClone = { ...adjustedCopy, data };
         }
-        rootRef = registerCopiedNativeAnnotation(doc, page, annots, copyForClone, copyOrigin, lib);
+        // For an imported vector copy, transform an independent appearance
+        // dictionary before the existing clone path maps its geometry and
+        // review graph. The actual source dictionary and resources stay intact.
+        let cloneOrigin = copyOrigin;
+        if (!rewriteGeneratedBox && !textChanged && COPY_APPEARANCE_FIELDS.some(key =>
+          JSON.stringify(adjustedCopy.data[key]) !== JSON.stringify(copyOrigin.model.data[key]))) {
+          const paintFields: readonly string[] = NATIVE_PAINT_FIELDS;
+          const changedFields = COPY_APPEARANCE_FIELDS.filter(key => JSON.stringify(adjustedCopy.data[key]) !== JSON.stringify(copyOrigin.model.data[key]));
+          if (changedFields.every(key => paintFields.includes(key))) {
+            try {
+              const edited = editedNativePaintDictionary(doc, copyOrigin.dict, copyOrigin.model, adjustedCopy, lib);
+              const sourceData = { ...copyOrigin.model.data };
+              for (const key of NATIVE_PAINT_FIELDS) {
+                if (Object.hasOwn(adjustedCopy.data,key)) Object.assign(sourceData,{[key]:adjustedCopy.data[key]});
+                else delete sourceData[key];
+              }
+              cloneOrigin = { ...copyOrigin, dict: edited, model: { ...copyOrigin.model, data: sourceData } };
+            } catch (error) {
+              throw new UnsupportedNativeAppearanceEdit(annotation, 'Cannot safely edit copied native artwork: ' + (error instanceof Error ? error.message : String(error)));
+            }
+          }
+        }
+        rootRef = registerCopiedNativeAnnotation(doc, page, annots, copyForClone, cloneOrigin, lib);
         if (rewriteGeneratedBox) {
           const copiedDict = doc.context.lookup(rootRef, lib.PDFDict);
           const sourceRotation = doc.getPage(copyOrigin.model.pageNumber - 1).getRotation().angle;
@@ -3040,21 +3063,7 @@ async function registerNativeAnnotation(
       ['backgroundColor','borderColor','borderWidth','borderStyle','opacity'].includes(field)||sameModel(field))
     && appearanceFieldsEquivalent(sourceDict,dict,ROOT_APPEARANCE_KEYS.filter(k=>!['C','IC','CA','BS','Border'].includes(k)),lib)) {
     try {
-      const changes:NativePaintChanges={};
-      for(const [field,role] of [['borderColor','stroke'],['backgroundColor','fill']] as const){
-        if(sameModel(field))continue;
-        const before=nativeHexColor(sourceModel.data[field]),after=nativeHexColor(annotation.data[field]);
-        if(!before||!after)throw Error('Non-solid colour cannot be transformed');
-        changes[role]={before,after};
-      }
-      if(!sameModel('borderWidth'))changes.width={before:readStrokeWidth(sourceModel),after:borderWidth};
-      if(!sameModel('opacity'))changes.opacity={before:readAppearanceOpacity(sourceModel),after:opacity};
-      if(!sameModel('borderStyle')){
-        const dash=(style:unknown)=>style==='solid'?[]:style==='dashed'?[3,2]:style==='dotted'?[1,1]:undefined;
-        const before=dash(sourceModel.data.borderStyle??'solid'),after=dash(annotation.data.borderStyle??'solid');
-        if(!before||!after)throw Error('Unsupported native dash mapping');
-        changes.dash={before,after};
-      }
+      const changes = nativePaintChanges(sourceModel, annotation, sourceDict, lib);
       if(Object.keys(changes).length)dict.set(lib.PDFName.of('AP'),transformNativeAppearance(doc,sourceDict,changes,lib).appearance);
     } catch {
       // Existing generated-appearance and deferred-edit paths remain available.
