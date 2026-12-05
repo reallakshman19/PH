@@ -5,40 +5,7 @@ import { isAnnotationType, type AnnotationType } from './annotationTypes';
 import { FREE_TEXT_FONTS, freeTextFace, MAX_FREE_TEXT_FONT_SIZE, MIN_FREE_TEXT_FONT_SIZE } from './freeTextTypography';
 import type { AnnotationData } from './types';
 
-const stroke = ['borderColor', 'borderWidth', 'opacity'] as const;
-const box = ['backgroundColor', ...stroke, 'borderStyle'] as const;
-const freeText = [
-  ...box, 'textColor', 'fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'textAlign', 'autoSize',
-] as const;
-const line = [...stroke, 'borderStyle', 'lineStartCap', 'lineEndCap'] as const;
-
-// An empty list means the placement can repeat but the appearance is fixed.
-// A null entry belongs to a separate workflow without manual annotation placement.
-const toolFields = {
-  highlight: ['backgroundColor', 'opacity'],
-  underline: ['borderColor', 'opacity'],
-  strikeout: ['borderColor', 'opacity'],
-  squiggly: stroke,
-  comment: ['backgroundColor'],
-  'sticky-note': ['backgroundColor'],
-  textbox: freeText,
-  callout: [...freeText, 'leaderStyle', 'arrowHead'],
-  'shape-rect': box,
-  'shape-ellipse': box,
-  'shape-polygon': box,
-  'shape-cloud': ['backgroundColor', ...stroke],
-  ink: stroke,
-  line,
-  arrow: line,
-  'perimeter-takeoff': stroke,
-  stamp: ['backgroundColor', 'borderColor', 'textColor', 'fontSize', 'opacity'],
-  redaction: [],
-  'area-takeoff': null,
-  'piping-support': null,
-  'piping-valve': null,
-} as const satisfies Record<AnnotationType, readonly (keyof AnnotationData)[] | null>;
-
-type StyleField = NonNullable<(typeof toolFields)[AnnotationType]>[number];
+import { toolFields, type StyleField } from './appearanceCapabilities';
 
 interface DefaultProperties {
   properties: AnnotationData;

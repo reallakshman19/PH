@@ -1,0 +1,97 @@
+import type { AnnotationData, AnnotationStyle, PdfAnnotation } from './types';
+import { getEditableAppearanceFields, getTransferableAppearanceFields, type AppearanceField } from './appearanceCapabilities';
+import { readAppearanceOpacity, readFillColor, readStrokeColor, readStrokeWidth } from './readers';
+import { guardNativeInteropAnnotationPatch, guardNativeInteropStylePatch, isImportedBoxArtworkReadOnly, isImportedStampArtworkReadOnly, isNativeRichTextReadOnly } from './nativeInteropFidelity';
+
+export type AppearancePatch = Partial<AnnotationStyle> & Partial<AnnotationData>;
+export interface AppearanceUpdate { id: string; patch: AppearancePatch }
+
+function same(a: unknown, b: unknown): boolean {
+  return Object.is(a, b) || (a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b));
+}
+
+const aliases = { fill: 'backgroundColor', stroke: 'borderColor', strokeWidth: 'borderWidth' } as const;
+const storedAliases = { backgroundColor: 'fillColor', borderColor: 'strokeColor', borderWidth: 'strokeWidth' } as const;
+const note = (a: PdfAnnotation) => a.type === 'comment' || a.type === 'sticky-note';
+
+// Keep style extraction limited to attributes that are actually representable.
+// Arbitrary original artwork and protected rich-text runs are not a uniform style.
+export function resolveAppearance(annotation: PdfAnnotation): AnnotationData {
+  if (isImportedBoxArtworkReadOnly(annotation) || isImportedStampArtworkReadOnly(annotation)
+    || (annotation.type === 'stamp' && (annotation.data.restraintType || annotation.data.componentType))) return {};
+  const result: AnnotationData = {};
+  const d = annotation.data;
+  for (const field of getTransferableAppearanceFields(annotation.type)) {
+    let value: unknown = d[field];
+    switch (field) {
+      case 'backgroundColor':
+        value = note(annotation) ? d.borderColor ?? d.backgroundColor ?? '#fde047' : readFillColor(annotation);
+        break;
+      case 'borderColor':
+        // Squiggly native fallback depends on markup provenance; do not invent it.
+        if (annotation.type === 'squiggly' && d.borderColor === undefined && d.strokeColor === undefined) break;
+        value = readStrokeColor(annotation); break;
+      case 'borderWidth':
+        if (annotation.type === 'squiggly' && d.borderWidth === undefined && d.strokeWidth === undefined) break;
+        value = readStrokeWidth(annotation); break;
+      case 'opacity':
+        if (annotation.type !== 'squiggly') value = readAppearanceOpacity(annotation);
+        break;
+      case 'borderStyle': value = d.borderStyle ?? 'solid'; break;
+      case 'lineStartCap': value = d.lineStartCap ?? 'none'; break;
+      case 'lineEndCap': value = d.lineEndCap ?? (annotation.type === 'arrow' ? 'arrow' : 'none'); break;
+      case 'fontFamily': value = d.fontFamily ?? 'Helvetica, Arial, sans-serif'; break;
+      case 'fontSize': value = d.fontSize ?? (annotation.type === 'callout' ? 10 : annotation.type === 'stamp' ? 13 : 12); break;
+      case 'fontWeight': value = d.fontWeight ?? 'normal'; break;
+      case 'fontStyle': value = d.fontStyle ?? 'normal'; break;
+      case 'textAlign': value = d.textAlign ?? 'left'; break;
+      case 'textColor': value = d.textColor ?? (annotation.type === 'textbox' ? '#0f172a' : annotation.type === 'stamp' ? '#b91c1c' : '#111827'); break;
+    }
+    if (isNativeRichTextReadOnly(annotation) && ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'textAlign', 'textColor'].includes(field)) continue;
+    if (value !== undefined) Object.assign(result, { [field]: value });
+  }
+  return result;
+}
+
+export function buildAppearancePatch(source: PdfAnnotation, target: PdfAnnotation, fields?: readonly AppearanceField[]): AppearancePatch {
+  const appearance = resolveAppearance(source);
+  const result: AppearancePatch = {};
+  for (const field of getTransferableAppearanceFields(target.type)) {
+    if (fields && !fields.includes(field)) continue;
+    // A note icon color is not a shape fill. Never transfer across those roles.
+    if (field === 'backgroundColor' && note(source) !== note(target)) continue;
+    if (field === 'backgroundColor' && target.type === 'highlight' && appearance[field] === 'transparent') continue;
+    if (field === 'borderStyle' && (target.type === 'line' || target.type === 'arrow') && appearance[field] === 'none') continue;
+    if (appearance[field] !== undefined) Object.assign(result, { [field]: appearance[field] });
+  }
+  return result;
+}
+
+/** Shared preparation for existing Inspector edits and explicit target-specific appearance operations. */
+export function prepareAppearanceData(annotation: PdfAnnotation, requested: AppearancePatch, inspector = false): AnnotationData | undefined {
+  if (annotation.data.locked === true && !(inspector && Object.hasOwn(requested, 'locked'))) return;
+  const guarded = guardNativeInteropStylePatch(annotation, requested);
+  const allowed = new Set<string>(inspector ? getEditableAppearanceFields(annotation.type) : getTransferableAppearanceFields(annotation.type));
+  if (inspector) {
+    allowed.add('locked');
+    // Existing callout geometry editing is a separate, explicit Inspector action.
+    if (annotation.type === 'callout') for (const field of ['shelfStyle', 'shelfLength', 'leaders']) allowed.add(field);
+    if (note(annotation)) allowed.add('borderColor');
+  }
+  const next: AnnotationData = { ...annotation.data };
+  const setField = (field: string, value: unknown) => {
+    if (!allowed.has(field) || value === undefined) return;
+    Object.assign(next, { [field]: value });
+    const legacy = storedAliases[field as keyof typeof storedAliases];
+    if (legacy && Object.hasOwn(annotation.data, legacy)) Object.assign(next, { [legacy]: value });
+    if (field === 'backgroundColor' && note(annotation) && !Object.hasOwn(guarded, 'borderColor')) next.borderColor = value as string;
+  };
+  for (const field of allowed) if (Object.hasOwn(guarded, field)) setField(field, guarded[field]);
+  for (const [alias, field] of Object.entries(aliases)) {
+    if (!Object.hasOwn(guarded, field) && Object.hasOwn(guarded, alias)) setField(field, guarded[alias]);
+  }
+  if (Object.keys(next).every(key => same(next[key], annotation.data[key]))) return;
+  const result = guardNativeInteropAnnotationPatch(annotation, { data: next }).data;
+  if (!result || Object.keys(result).every(key => same(result[key], annotation.data[key]))) return;
+  return result;
+}
