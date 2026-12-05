@@ -91,6 +91,9 @@ export interface CurvePiece {
   layer?:string; strokeWidth:number; style:string;
   paint:CadHarvestedPath['paintingOp']; closed:boolean; clipped:boolean; dashed:boolean; 
 }
+/** Allow only subpixel source-path quantization at a printed junction's edge.
+ * This is not the general endpoint join tolerance, and it never moves the ink. */
+export const sourceDotEndpointRadius=(radius:number):number=>radius+Math.min(.02,radius*.02);
 export interface SchematicJunctionWitness {
   sourcePathId:string;
   point:Point2D;

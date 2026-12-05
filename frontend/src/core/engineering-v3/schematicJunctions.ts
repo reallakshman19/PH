@@ -1,3 +1,4 @@
+import {sourceDotEndpointRadius} from './contracts';
 import type {CadHarvestedPath,Point2D} from '../cad-geometry/types';
 import {pathSegments,segmentEnvelope} from '../engineering-canvas/curveIntersections';
 import {pathGeometryBounds} from '../engineering-canvas/pathBounds';
@@ -41,15 +42,16 @@ function incidence(piece:CurvePiece,marker:Marker,tol:number):Touch|undefined {
   const allowed=Math.min(marker.radius*.35,tol);
   const t=dot(v,w)/(len*len);
   if(Math.abs(v.x*w.y-v.y*w.x)/len>allowed)return;
-  if(t*len< -marker.radius||(t-1)*len>marker.radius)return;
+  const edge=sourceDotEndpointRadius(marker.radius);
+  if(t*len< -edge||(t-1)*len>edge)return;
   const arms:Point2D[]=[];
   const extent=Math.max(marker.radius*2,tol*2);
   const u={x:v.x/len,y:v.y/len};
   if(t*len>=extent)arms.push({x:-u.x,y:-u.y});
   if((1-t)*len>=extent)arms.push(u);
   // An endpoint under the dot is an endpoint witness. Do not trim/extend its ink.
-  if(dist(a,marker.point)<=marker.radius)return {piece,t:0,arms};
-  if(dist(b,marker.point)<=marker.radius)return {piece,t:1,arms};
+  if(dist(a,marker.point)<=edge)return {piece,t:0,arms};
+  if(dist(b,marker.point)<=edge)return {piece,t:1,arms};
   return {piece,t:Math.max(0,Math.min(1,t)),arms};
 }
 

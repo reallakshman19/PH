@@ -1,3 +1,4 @@
+import {sourceDotEndpointRadius} from './contracts';
 import type {Point2D} from '../cad-geometry/types';
 import type {Route,SchematicJunctionWitness} from './contracts';
 import type {Axis,PartialPoint3,SpatialRoute} from './spatial';
@@ -11,7 +12,7 @@ function currentWitness(value:unknown,point:Point2D,route:Route,tol:number):Sche
   if(!value||typeof value!=='object'||route.schematicKind!=='process'||route.curve.kind!=='line')return;
   const w=value as Partial<SchematicJunctionWitness>;
   if(typeof w.sourcePathId!=='string'||!w.sourcePathId||!w.point||!Number.isFinite(w.point.x)||!Number.isFinite(w.point.y)||
-    typeof w.radius!=='number'||!Number.isFinite(w.radius)||w.radius<.55||w.radius>4||dist(point,w.point)>w.radius+1e-8)return;
+    typeof w.radius!=='number'||!Number.isFinite(w.radius)||w.radius<.55||w.radius>4||dist(point,w.point)>sourceDotEndpointRadius(w.radius)+1e-8)return;
   const {a,b}=route.curve.line,d=sub(b,a),offset=sub(w.point,a),len=dist(a,b);
   if(len<=1e-8||Math.abs(d.x*offset.y-d.y*offset.x)/len>Math.min(w.radius*.35,Math.min(.5,Math.max(.08,tol))))return;
   return w as SchematicJunctionWitness;

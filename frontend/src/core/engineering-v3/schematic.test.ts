@@ -79,6 +79,19 @@ describe('logical P&ID interpretation',()=>{
    expect(schematic?.unclassified).toHaveLength(1);
   }finally{await doc.destroy();}
  });
+ it('rejoins three round-off-separated dot terminals without bridging a real gap',()=>{
+  const marker={...cubicDot('printed-dot',50,40,2.7),paintingOp:'fill-even-odd' as const};
+  const west=line('west',p(10,40),p(47.292,40));
+  const east=line('east',p(52.705,40),p(91,40));
+  const north=(tip:number)=>line('north',p(50,10),p(50,tip));
+  const unrelated=line('dashed-crossing',p(65,20),p(65,55),undefined,[2,2]);
+  const {r,sch}=reconstruct([west,east,north(37.297),marker,unrelated]);
+  const joint=sch.graph.nodes.find(n=>n.point.x===50&&n.point.y===40)!;
+  expect(sch.graph.links.filter(l=>l.kind==='process'&&(l.from===joint.id||l.to===joint.id))).toHaveLength(3);
+  expect(sch.unclassified).toHaveLength(1);
+  expect(r.routes.find(r=>r.sourceIntervals?.[0]?.pathId==='west')?.curve).toEqual({kind:'line',line:{a:p(10,40),b:p(47.292,40)}});
+  expect(reconstruct([west,east,north(37.25),marker,unrelated]).sch.processGroups).toHaveLength(0);
+ });
  it('does not infer process from bare, hollow, oversized or clipped junction appearances',()=>{
   const hollow={...cubicDot('hollow',50,40),paintingOp:'stroke' as const};
   const clipped=cubicDot('clipped',50,40);
