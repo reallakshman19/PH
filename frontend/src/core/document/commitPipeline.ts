@@ -18,6 +18,8 @@ export interface ComposeCommittedPdfInput {
   /** Caller has loaded the complete managed annotation model for these bytes. */
   replaceManagedAnnotations?: boolean;
   nativeDeletionAuthorization?: NativeDeletionAuthorization;
+  /** Retain unsupported appearance edits in the live session and report them on the exported copy. */
+  preserveUnsupportedNativeEdits?: boolean;
   /** Optional custom user bookmarks to append to native PDF `/Outlines`. */
   customBookmarks?: readonly AppBookmark[];
   /** Optional dirty interactive AcroForm values to write before saving/exporting. */
@@ -52,6 +54,7 @@ export async function composeCommittedPdf(
 
   let nextBytes: Uint8Array = new Uint8Array(input.baseBytes);
   const writerExportWarnings: CalloutExportWarning[] = [];
+  let deferredNativeEdits: DeferredNativeAnnotationEdit[] | undefined;
 
   if (writerElements.length > 0) {
     const rawBytes = await bakeCalloutElementsIntoPdf(nextBytes, writerElements, {
@@ -70,8 +73,10 @@ export async function composeCommittedPdf(
       replaceManagedAnnotations: input.replaceManagedAnnotations,
       nativeDeletionAuthorization: input.nativeDeletionAuthorization,
       sourceBytesForAuthorization: input.baseBytes,
+      preserveUnsupportedNativeEdits: input.preserveUnsupportedNativeEdits,
     });
     nextBytes = new Uint8Array(native.bytes);
+    deferredNativeEdits = native.deferredNativeEdits;
   }
 
   // The old PdfEditAdapter.exportWithAnnotations drew simplified HTML/SVG
@@ -118,11 +123,12 @@ export async function composeCommittedPdf(
     bytes: new Uint8Array(nextBytes.buffer as ArrayBuffer, nextBytes.byteOffset, nextBytes.byteLength),
     pageCount,
     documentKey,
-    committedAnnotationCount: annotations.length,
+    committedAnnotationCount: annotations.length - (deferredNativeEdits?.length ?? 0),
     committedWriterElementCount: writerElements.length,
     hadAnnotations: annotations.length > 0,
     hadWriterElements: writerElements.length > 0,
     writerExportWarnings,
+    ...(deferredNativeEdits?.length ? { deferredNativeEdits } : {}),
   };
 }
 
@@ -133,7 +139,7 @@ export async function composeCommittedPdf(
  * serialized as editable native PDF /Annot objects.
  */
 export async function composeEditablePdf(
-  input: ComposeCommittedPdfInput & { preserveUnsupportedNativeEdits?: boolean },
+  input: ComposeCommittedPdfInput,
 ): Promise<ComposeCommittedPdfResult> {
   const annotations = Array.isArray(input.annotations) ? input.annotations : [];
   const writerElements = Array.isArray(input.writerElements) ? input.writerElements : [];

@@ -30,7 +30,7 @@ import {
   type DocumentMutationOwner,
 } from '@/core/session/mutationOwner';
 import { error as logError, warn } from '@/core/logger/service';
-import type { Toast } from '@/core/toast/store';
+import { useToastStore, type Toast } from '@/core/toast/store';
 
 export type AddToastFn = (toast: Omit<Toast, 'id'>) => void;
 
@@ -154,16 +154,27 @@ export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }>
     writerElements: legacyElements,
     replaceManagedAnnotations: true,
     nativeDeletionAuthorization,
+    preserveUnsupportedNativeEdits: true,
     ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
     ...(formFieldValues ? { formFieldValues, flattenFormFields: true } : {}),
   });
   assertCurrent();
-  if (!writer || !writer.elements.some(element => !element.hidden)) return { bytes: base.bytes };
+  const notifyDeferred = () => {
+    if (!base.deferredNativeEdits?.length) return;
+    const detail = base.deferredNativeEdits.map(edit => `Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): ${edit.reason}`).join('\n');
+    useToastStore.getState().addToast({
+      type: 'info', title: 'Flattened export with warnings',
+      message: 'The copy retains the original appearance of these annotations. Their pending edits remain in the open document:\n' + detail,
+      duration: 20000,
+    });
+  };
+  if (!writer || !writer.elements.some(element => !element.hidden)) { notifyDeferred(); return { bytes: base.bytes }; }
   if (base.pageCount !== session.pageCount) {
     throw new Error('PDF export changed the page count before drawing the Writer layer.');
   }
   const bytes = await exportCurrentWriterPdf({ snapshot: writer, pdfBytes: base.bytes });
   assertCurrent();
+  notifyDeferred();
   return { bytes };
 }
 

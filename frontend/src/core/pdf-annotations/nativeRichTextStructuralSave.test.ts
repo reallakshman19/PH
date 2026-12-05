@@ -166,6 +166,11 @@ describe('native rich text after replacing trailing sheets', () => {
     expect(reread.annotations).toEqual(expect.arrayContaining([expect.objectContaining({
       id: 'new-note', pageNumber: 3, data: expect.objectContaining({ text: 'This supported edit must survive' }),
     })]));
+    const flat = await composeCommittedPdf({ ...input, preserveUnsupportedNativeEdits: true });
+    expect(flat.deferredNativeEdits).toEqual(composed.deferredNativeEdits);
+    const flatDoc = await lib.PDFDocument.load(flat.bytes);
+    expect(flatDoc.getPage(0).node.has(key('Annots'))).toBe(false);
+    expect(flatDoc.getPage(0).node.Resources()!.has(key('XObject'))).toBe(true);
     expect(blocked.data.text).toBe('Pending text');
     expect(await FileAdapter.hashBytes(baseBytes)).toBe(hash);
   });
