@@ -1,5 +1,6 @@
 import type {CurvePiece,RegionProfile,Route} from './contracts';
 import {centerlines} from './representation';
+import {sourceOfEngineeringRoute} from './rasterAttribution';
 import {buildRouteGraph} from './routeGraph';
 import {findBranches} from './topology';
 import {curveLength,dist,dot,lerp,mergeIntervals,pointAt,sliceSourceIntervals,sub} from './geometry';
@@ -85,7 +86,7 @@ export function selectPipeStrokeFamily(pieces:readonly CurvePiece[],profile:Regi
   return clustered?{thresholdPt:clustered.thresholdPt,pieces:clustered.pieces}:undefined;
 }
 const eligible=(r:Route)=>r.curve.kind==='line'&&!r.componentHint&&!r.graphicalEndWidthsPt;
-const sameStyle=(a:Route,b:Route)=>a.kind===b.kind&&a.layer===b.layer&&a.graphicalWidthPt===b.graphicalWidthPt;
+const sameStyle=(a:Route,b:Route)=>a.kind===b.kind&&sourceOfEngineeringRoute(a)===sourceOfEngineeringRoute(b)&&a.layer===b.layer&&a.graphicalWidthPt===b.graphicalWidthPt;
 /** Merge uninterrupted straight routes, but never merge through a branch or a curved
  * fitting. Source IDs remain the authority; geometrical widths remain graphical. */
 export function consolidateStraightRoutes(routes:readonly Route[],tol:number):Route[]{

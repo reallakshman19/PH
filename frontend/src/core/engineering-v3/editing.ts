@@ -1,6 +1,7 @@
 import type {Point2D,AffineMatrix2D} from '../cad-geometry/types';
 import type {RegionProfile,RegionResult,Route} from './contracts';
 import {reconstructRegion} from './reconstruct';
+import {sourceOfEngineeringRoute} from './rasterAttribution';
 import {buildRouteGraph} from './routeGraph';
 import type {BranchCandidate,RouteAttributes} from './topology';
 import type {ComponentKind} from './components';
@@ -169,7 +170,7 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
       for(const addition of result.additions){
         const route=byId.get(addition.sourceRouteId);if(!route)continue;
         const id=nextId(command.operation.kind);
-        put({...route,id,sourceIds:[],sourceIntervals:undefined,curve:addition.curve,componentHint:undefined,graphicalEndWidthsPt:undefined});
+        put({...route,id,sourceIds:[],sourceIntervals:undefined,acquisitionSource:'authored',curve:addition.curve,componentHint:undefined,graphicalEndWidthsPt:undefined});
         overlay.attributes[id]={...attrs(route.id),physicalId:undefined};
         if(command.operation.kind==='offset'){
           const length=knownLength(doc,route.id);
@@ -183,7 +184,7 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
       if(!finitePoint(command.delta))return doc;
       for(const sourceId of new Set(command.routeIds)){
         const route=byId.get(sourceId);if(!route)continue;
-        const id=nextId('copy');put({...route,id,sourceIds:[],sourceIntervals:undefined,curve:transformCurve(route.curve,[1,0,0,1,command.delta.x,command.delta.y])});
+        const id=nextId('copy');put({...route,id,sourceIds:[],sourceIntervals:undefined,acquisitionSource:'authored',curve:transformCurve(route.curve,[1,0,0,1,command.delta.x,command.delta.y])});
         overlay.attributes[id]={...attrs(sourceId),physicalId:undefined};
         const length=knownLength(doc,sourceId);if(length!==undefined)overlay.lengths[id]=length;
       }
@@ -213,7 +214,8 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
       const common=Object.fromEntries(Object.entries(aa).filter(([k,v])=>v===bb[k as keyof RouteAttributes])) as RouteAttributes;
       remove(a.id);remove(b.id);
       const sourceIntervals=mergeIntervals([...(a.sourceIntervals??[]),...(b.sourceIntervals??[])]);
-      put({...a,id,curve:{kind:'line',line:{a:start,b:end}},sourceIds:[...new Set([...a.sourceIds,...b.sourceIds])],
+      const aSource=sourceOfEngineeringRoute(a),bSource=sourceOfEngineeringRoute(b);
+      put({...a,id,acquisitionSource:aSource===bSource?aSource:'mixed',curve:{kind:'line',line:{a:start,b:end}},sourceIds:[...new Set([...a.sourceIds,...b.sourceIds])],
         ...(sourceIntervals.length?{sourceIntervals}:{}),
         graphicalWidthPt:a.graphicalWidthPt===b.graphicalWidthPt?a.graphicalWidthPt:undefined,graphicalEndWidthsPt:undefined,componentHint:undefined});
       overlay.attributes[id]={...common,physicalId:undefined};
@@ -310,7 +312,7 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
           }
           const isFull=slices.length===1&&slices[0].f0<=1e-5&&slices[0].f1>=1-1e-5;
           if(!isFull){
-            if(cand.sourceIntervals.length!==1||cand.kind==='raster-stroke'){
+            if(cand.sourceIntervals.length!==1||sourceOfEngineeringRoute(cand)!=='native'){
               // Compound and raster lineage is not a parameter map: paired
               // faces can cover the same curve and raster IDs can be crop-local.
               // Preserve proven prior fragments instead of inventing a new cut.

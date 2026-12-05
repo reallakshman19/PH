@@ -10,6 +10,7 @@ import type {EditDocument,EngineeringCommand} from './editing';
 import type {Route} from './contracts';
 import {routeToNativePath} from './canvasProjection';
 import {buildRouteGraph} from './routeGraph';
+import {sourceOfEngineeringRoute} from './rasterAttribution';
 import {pointAt,dist,curveLength,sliceSourceIntervals,projectCurveSubInterval} from './geometry';
 import {reshapeEndpoints} from './editingGeometry';
 import {IDENTITY_MATRIX,multiplyAffineMatrices} from '../cad-geometry/matrix';
@@ -139,7 +140,7 @@ export function applyUnifiedCad(doc:EditDocument,commands:CadEditTransaction,int
           if(sub&&(sub[0]>1e-6||sub[1]<1-1e-6)){
             // A cut is precise only for a native route with one source segment.
             // Keep the whole lineage on compound trims to avoid claiming fabricated tails.
-            if(old.sourceIntervals?.length===1&&old.kind!=='raster-stroke'){
+            if(old.sourceIntervals?.length===1&&sourceOfEngineeringRoute(old)==='native'){
               sourceIntervals=sliceSourceIntervals(old.sourceIntervals,sub[0],sub[1]);
               if(sub[0]>1e-6){
                 const tailLo=sliceSourceIntervals(old.sourceIntervals,0,sub[0]);
@@ -186,7 +187,7 @@ export function applyUnifiedCad(doc:EditDocument,commands:CadEditTransaction,int
       if(prior&&curves.length){
         curves.forEach((curve,i)=>{
           const id=i===0?change.id:JSON.stringify(['cad-part',change.id,i]);
-          put({...prior,id,curve,sourceIds:[],sourceIntervals:undefined,componentHint:undefined,graphicalEndWidthsPt:undefined});
+          put({...prior,id,curve,sourceIds:[],sourceIntervals:undefined,acquisitionSource:'authored',componentHint:undefined,graphicalEndWidthsPt:undefined});
           attributes[id]=sharedAttributes();
           lengths[id]=(intent.kind==='copy'||intent.kind==='offset'&&prior.curve.kind==='line')?written(prior.id):undefined;
           ordered.push(id);

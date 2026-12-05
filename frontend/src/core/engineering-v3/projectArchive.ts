@@ -13,6 +13,7 @@ const point=(x:unknown)=>object(x)&&finite(x.x)&&finite(x.y);
 const strings=(x:unknown)=>Array.isArray(x)&&x.every(v=>typeof v==='string');
 function route(x:unknown):x is Route{
   if(!object(x)||typeof x.id!=='string'||!strings(x.sourceIds)||!object(x.curve)||!['centerline','paired-boundary','thick-stroke','filled-outline','raster-stroke'].includes(String(x.kind)))return false;
+  if(x.acquisitionSource!==undefined&&x.acquisitionSource!==null&&!['native','raster','authored','mixed'].includes(String(x.acquisitionSource)))return false;
   const c=x.curve;
   if(c.kind==='line')return object(c.line)&&point(c.line.a)&&point(c.line.b);
   if(c.kind==='cubic')return object(c.cubic)&&['p0','p1','p2','p3'].every(k=>point((c.cubic as Record<string,unknown>)[k]));

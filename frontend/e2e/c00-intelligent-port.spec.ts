@@ -196,3 +196,68 @@ test('single Port Region reads linked dimensions outside the primary crop', asyn
   await v3.getByRole('combobox', { name: 'Route', exact: true }).selectOption({ index: 1 });
   await expect(v3.getByRole('spinbutton', { name: 'Length mm', exact: true })).toHaveValue('1200');
 });
+
+test('mixed PDF keeps native and raster route evidence separate through V3 project save', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1650, height: 1200 });
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1200;
+    canvas.height = 840;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, 1200, 840);
+    context.fillStyle = '#000';
+    // One raster-only line and one line also represented by native PDF paint.
+    context.fillRect(160, 416, 200, 8);
+    context.fillRect(120, 236, 380, 8);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const doc = await PDFDocument.create();
+  const sheet = doc.addPage([600, 420]);
+  sheet.drawImage(await doc.embedPng(Buffer.from(png, 'base64')), { x: 0, y: 0, width: 600, height: 420 });
+  sheet.drawLine({ start: { x: 60, y: 300 }, end: { x: 250, y: 300 }, thickness: 4, color: rgb(0, 0, 0) });
+  const bytes = Buffer.from(await doc.save());
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: 'Browse Files' }).click(),
+  ]);
+  await chooser.setFiles({ name: 'hybrid-provenance.pdf', mimeType: 'application/pdf', buffer: bytes });
+  const normalPdf = page.getByRole('region', { name: 'Normal PDF' });
+  await expect(normalPdf.locator('[data-page="1"] canvas').first()).toBeVisible();
+  await normalPdf.getByRole('button', { name: 'Open Canvas & MTO' }).click();
+  await page.getByRole('button', { name: 'Source Regions', exact: true }).click();
+  const regions = page.getByRole('region', { name: 'Source Regions', exact: true });
+  const sourcePage = regions.getByTestId('source-region-page');
+  await expect(sourcePage).toBeVisible();
+  await regions.getByRole('button', { name: 'New rectangle' }).click();
+  await drawBox(page, sourcePage, .05, .22, .55, .60);
+  await regions.getByLabel('Purpose', { exact: true }).selectOption('piping');
+  await regions.getByLabel('View', { exact: true }).selectOption('plan');
+  await regions.getByLabel('Representation', { exact: true }).selectOption('centerline');
+  await regions.getByLabel('Recognition source', { exact: true }).selectOption('hybrid');
+  await regions.getByRole('button', { name: 'Port Region', exact: true }).click();
+  const v3 = page.getByRole('region', { name: 'Engineering V3 workspace' });
+  await expect(v3.getByLabel('Geometry sources', { exact: true })).toContainText(/Native candidates: 1 · Raster candidates: [1-9]/, { timeout: 30_000 });
+  await v3.getByRole('button', { name: 'select', exact: true }).click();
+  const chooserRoute = v3.getByRole('combobox', { name: 'Route', exact: true });
+  const native = chooserRoute.getByRole('option', { name: /centerline/ }).first();
+  const traced = chooserRoute.getByRole('option', { name: /raster-stroke/ }).first();
+  await chooserRoute.selectOption({ value: (await native.getAttribute('value'))! });
+  await expect(v3.getByLabel('Route source', { exact: true })).toHaveText('Geometry: Native PDF geometry');
+  await chooserRoute.selectOption({ value: (await traced.getAttribute('value'))! });
+  await expect(v3.getByLabel('Route source', { exact: true })).toHaveText('Geometry: Raster trace');
+  const [download] = await Promise.all([page.waitForEvent('download'), v3.getByRole('button', { name: 'Save V3 project ZIP', exact: true }).click()]);
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(await readFile((await download.path())!));
+  const archived = JSON.parse(await zip.file('engineering-v3/project.json')!.async('text'));
+  const base = archived.regions[0].document.base;
+  expect(base.rasterAttribution.nativeCandidates).toBe(1);
+  expect(base.rasterAttribution.rasterCandidates).toBeGreaterThan(0);
+  const nativeRoute = base.routes.find((r: { kind: string }) => r.kind === 'centerline');
+  const rasterRoute = base.routes.find((r: { acquisitionSource?: string }) => r.acquisitionSource === 'raster');
+  expect(nativeRoute.sourceIntervals.every((i: { pathId: string }) => !i.pathId.startsWith('raster/'))).toBe(true);
+  expect(rasterRoute.sourceIntervals.every((i: { pathId: string }) => i.pathId.startsWith('raster/'))).toBe(true);
+});

@@ -17,6 +17,7 @@ import {deriveQuantities,quantitiesCsv,QuantityIndex} from '@/core/engineering-v
 import type {RouteAttributes} from '@/core/engineering-v3/topology';
 import type {ComponentKind} from '@/core/engineering-v3/components';
 import {pointAt} from '@/core/engineering-v3/geometry';
+import {sourceOfEngineeringRoute} from '@/core/engineering-v3/rasterAttribution';
 import {loadProject,persistProject,restoreSessions} from '@/core/engineering-v3/projectPersistence';
 import {makeArchive,exportProjectZip,importProjectFile,isArchiveGeometryOmitted} from '@/core/engineering-v3/projectArchive';
 import {editsForCadPreview,executeCadTransaction} from '@/core/cad-modeling/cadProjectEditsStore';
@@ -420,6 +421,8 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   },[projection,selected.length,selectedIds,selectedNative]);
   const [angle,setAngle]=useState('90'),[factor,setFactor]=useState('1.5'),[dx,setDx]=useState('10'),[dy,setDy]=useState('0');
   const [constructionDistance,setConstructionDistance]=useState('5'),[constructionEnd,setConstructionEnd]=useState<'start'|'end'>('end');
+  const attribution=model?.result.rasterAttribution;
+  const routeSource=route?sourceOfEngineeringRoute(route):undefined;
   return <section aria-label="Engineering V3 workspace" className="relative flex min-h-0 flex-1 flex-col overflow-auto p-2 text-xs gap-2">
     <div className="flex flex-wrap gap-2 items-center"><button className={btn} onClick={onBack}>Back to Source Regions</button><strong>Engineering V3 · {region.name} · Page {region.pageNumber}</strong><button className={btn} onClick={()=>void saveZip()}>Save V3 project ZIP</button><button className={btn} onClick={()=>importInput.current?.click()}>Open V3 project</button><input ref={importInput} type="file" accept=".zip,.json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void importFile(f);}}/><span role="status">{storageNotice}</span></div>
     <div className="flex flex-wrap gap-2 items-end border rounded p-2">
@@ -468,6 +471,12 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         
         <button className={btn} onClick={importNativeRoutes}>Import authored CAD routes</button><button className={btn} onClick={()=>void publishNativeRoutes()}>Export selected to legacy CAD</button><button className={btn} onClick={()=>{const output=exportV3Coordinates(model);download('engineering-v3-coordinates.tsv',output.tsv,'text/tab-separated-values');setNotice(output.rows.length+' coordinate rows exported; '+output.missing.length+' routes have incomplete XYZ.');}}>Export coordinates TSV</button><button className={btn} onClick={()=>download('engineering-v3-coordinates.json',JSON.stringify(exportV3Coordinates(model),null,2),'application/json')}>Export partial XYZ / topology</button><span>{model.result.routes.length} routes · {model.components.length} components</span>
       </div>
+      {attribution&&attribution.rasterCandidates>0&&<p aria-label="Geometry sources" className="rounded border p-2">
+        Native candidates: {attribution.nativeCandidates} · Raster candidates: {attribution.rasterCandidates} ·
+        Covered by native: {attribution.coveredRasterCandidates} · Uncovered portions kept: {attribution.trimmedRasterCandidates} ·
+        Retained raster candidates: {attribution.retainedRasterCandidates}
+        {attribution.ambiguousRasterCandidates>0&&<> ({attribution.ambiguousRasterCandidates} compound overlaps to inspect)</>}
+      </p>}
       <div className="flex flex-wrap items-center gap-2 border rounded p-2">
         {region.calibration&&<button className={btn} onClick={()=>{try{const fit=fitPlanCalibration(region.rect,...region.calibration!);command({type:'calibrate',mmPerPt:fit.mmPerPoint});setNotice('Existing printed-dimension calibration applied.');}catch(e){setNotice(String(e));}}}>Use saved plan calibration</button>}
         <label>Scale mm/pt <input className={field+' w-24'} type="number" min="0" key={options?.spatial?.mmPerPt} defaultValue={options?.spatial?.mmPerPt??''} onBlur={e=>command({type:'calibrate',mmPerPt:numeric(e.target.value)})}/></label>
@@ -523,6 +532,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
             <button className={btn} onClick={()=>{const current=currentSession();if(!current)return;const cmd=buildMixedDeleteCommand(current.present,[],selectedNative);if(cmd)command(cmd);}}>Delete</button>
           </div>}
           {route&&<div key={route.id} className="space-y-1">
+            <p aria-label="Route source">Geometry: {routeSource==='raster'?'Raster trace':routeSource==='authored'?'Drawn in Canvas':routeSource==='mixed'?'Mixed native and traced geometry':'Native PDF geometry'}</p>
             {model.schematic&&<label>Logical link <select className={field} value={options?.schematicKinds?.[route.id]??route.schematicKind??'unknown'} onChange={e=>{if(options)command({type:'options',options:{...options,schematicKinds:{...options.schematicKinds,[route.id]:e.target.value as 'process'|'signal'|'unknown'}}});}}><option>process</option><option>signal</option><option>unknown</option></select></label>}
             {!model.schematic&&<div className="space-y-1"><label>Written chain total mm <input className={field+' w-20'} value={chainTotal} onChange={e=>setChainTotal(e.target.value)}/></label><button className={btn} onClick={()=>{const total=numeric(chainTotal);if(options&&total&&selectedIds.length>1)command({type:'options',options:{...options,lengthChains:[...(options.lengthChains??[]),{id:crypto.randomUUID(),routeIds:selectedIds,totalMm:total}]}});}}>Associate selected chain</button>{options?.lengthChains?.map(c=><div key={c.id}>{c.totalMm} mm / {c.routeIds.length} spans <button className={btn} onClick={()=>command({type:'options',options:{...options,lengthChains:options.lengthChains?.filter(x=>x.id!==c.id)}})}>Remove</button></div>)}{model.chainNotes.map((n,i)=><p key={i}>{n}</p>)}
             <label>Slope rise / run <input className={field+' w-20'} value={slopeRatio} onChange={e=>setSlopeRatio(e.target.value)}/></label><select className={field} value="" onChange={e=>{const s=model.slopes.find(s=>s.id===e.target.value);if(s)setSlopeRatio(String(s.ratio));}}><option value="">Printed slope</option>{model.slopes.map(s=><option key={s.id} value={s.id}>{s.text}</option>)}</select><select className={field} value={slopeDirection} onChange={e=>setSlopeDirection(e.target.value==='-1'?-1:1)}><option value={1}>Rises start → end</option><option value={-1}>Falls start → end</option></select><select className={field} value={slopeBasis} onChange={e=>setSlopeBasis(e.target.value as 'horizontal'|'centerline')}><option value="horizontal">Written horizontal run</option><option value="centerline">Written centerline length</option></select><button className={btn} onClick={()=>{const ratio=numeric(slopeRatio);if(options&&ratio!==undefined&&ratio>=0)command({type:'options',options:{...options,slopeConstraints:{...options.slopeConstraints,[route.id]:{routeId:route.id,ratio,direction:slopeDirection,lengthBasis:slopeBasis}}}});}}>Apply slope</button><button className={btn} onClick={()=>{if(options){const next={...options.slopeConstraints};delete next[route.id];command({type:'options',options:{...options,slopeConstraints:next}});}}}>Clear slope</button>{component&&model.physicalElbows[component.id]&&<p>Physical elbow: {(model.physicalElbows[component.id].angleRad*180/Math.PI).toFixed(1)}° · R {model.physicalElbows[component.id].radiusMm.toFixed(2)} mm</p>}</div>}

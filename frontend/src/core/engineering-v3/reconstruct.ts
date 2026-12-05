@@ -5,8 +5,9 @@ import {consolidateFragmentedLines} from './boundaryChains';
 import {discoverFittings} from './fittingDiscovery';
 import {separateDrafting} from './drafting';
 import {medialRoutes} from './medial';
-import {activeExclusionRects,excludeBoxesFromCurve,extractPieces,reconcileDuplicatePieces} from './geometry';
+import {activeExclusionRects,excludeBoxesFromCurve,extractPieces,projectCurveSubInterval,reconcileDuplicatePieces,sliceSourceIntervals} from './geometry';
 import {centerlines,pairBoundaries,rasterRoutes,reconcile} from './representation';
+import {reconcileRasterWithNative} from './rasterAttribution';
 import type {AcquiredRegion,RegionProfile,RegionResult,Route,CurvePiece} from './contracts';
 
 /** The acquisition snapshot is reusable when the representation or view profile changes. */
@@ -32,7 +33,7 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
     const routes=schematicRoutes(eligible,profile),used=new Set(routes.flatMap(r=>r.sourceIds));
     const represented=new Set(allPieces.filter(p=>pieceUsed(p,used)).map(p=>p.pathId));
     const remaining=new Set(rawPieces.filter(p=>!used.has(p.id)&&!represented.has(p.pathId)).map(p=>p.pathId));
-    return {acquired,profile,routes,remainingPathIds:acquired.paths.filter(p=>!represented.has(p.id)||remaining.has(p.id)).map(p=>p.id),draftingPathIds:[...new Set(allPieces.filter(p=>drafting.has(p.id)).map(p=>p.pathId))],notes:[...acquired.notes,'Schematic interpretation: process/signal connectivity is logical; no physical pipe lengths or 3D are inferred.']};
+    return {acquired,profile,routes,remainingPathIds:acquired.paths.filter(p=>!represented.has(p.id)||remaining.has(p.id)).map(p=>p.id),draftingPathIds:[...new Set(allPieces.filter(p=>drafting.has(p.id)).map(p=>p.pathId))],notes:[...acquired.notes,'Schematic interpretation: process/signal connectivity is logical; no physical pipe lengths or 3D are inferred.',...(acquired.raster.length?['Raster traces remain reference evidence; this schematic pass only reconstructs native routes.']:[])]};
   }
   // Cluster stroke families before merging collinear fragments so multi-segment chains
   // preserve plotter segmentation & length connectivity signals (C02.06 / C02.07).
@@ -67,14 +68,19 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
   let raster=rasterRoutes(acquired.raster.filter(t=>!(focused||profile.representation==='thick-line'&&pieces.some(p=>p.strokeWidth>=effectiveProfile.thickStrokePt))||(t.graphicalWidthPt??0)>=effectiveProfile.thickStrokePt));
   const exclusionRects=activeExclusionRects(profile);
   if(exclusionRects.length){
-    raster=raster.flatMap(r=>excludeBoxesFromCurve(r.curve,exclusionRects).map((curve,i)=>({...r,id:i===0?r.id:JSON.stringify([r.id,'ex',i]),curve})));
+    raster=raster.flatMap(r=>excludeBoxesFromCurve(r.curve,exclusionRects).map((curve,i)=>{
+      const sub=projectCurveSubInterval(r.curve,curve);
+      return {...r,id:i===0?r.id:JSON.stringify([r.id,'ex',i]),curve,
+        sourceIntervals:sub?sliceSourceIntervals(r.sourceIntervals,...sub):undefined};
+    }));
   }
-  if(profile.representation==='pipe-od'){
-    const rasterPieces:CurvePiece[]=raster.map(r=>({id:r.sourceIds[0],pathId:r.sourceIds[0],curve:r.curve,
-      strokeWidth:0,style:'raster',paint:'stroke',closed:false,clipped:false,dashed:false}));
-    routes=reconcile(routes,pairBoundaries(rasterPieces,effectiveProfile,rect),effectiveProfile.tolerancePt);
-  }else routes=reconcile(routes,raster,effectiveProfile.tolerancePt);
-  routes.push(...fittings.routes);
+  const rasterCandidates=profile.representation==='pipe-od'
+    ?pairBoundaries(raster.map(r=>({id:r.id,pathId:r.sourceIds[0],curve:r.curve,memberIds:r.sourceIds,
+      memberIntervals:r.sourceIntervals,strokeWidth:0,style:'raster',paint:'stroke',closed:false,clipped:false,dashed:false})),
+      effectiveProfile,rect)
+    :raster;
+  const combined=reconcileRasterWithNative([...routes,...fittings.routes],rasterCandidates,effectiveProfile.tolerancePt);
+  routes=combined.routes;
   if(focused||profile.representation==='thick-line'||profile.representation==='centerline')routes=consolidateStraightRoutes(routes,effectiveProfile.tolerancePt);
   if(profile.connectBranches!==false&&(focused||profile.representation==='thick-line'))routes=splitUniqueBranches(routes,effectiveProfile.tolerancePt);
   const used=new Set(routes.flatMap(r=>r.sourceIds));
@@ -86,5 +92,6 @@ export function reconstructRegion(acquired:AcquiredRegion,profile:RegionProfile)
   if(focused)notes.push(`Mixed ISO: selected connected heavy-stroke pipe family (>= ${focused.thresholdPt.toFixed(2)} pt); thinner source paths remain available in Native CAD. Use all stroke families to reconstruct them.`);
   if(pieces.some(p=>p.clipped))notes.push('Source-clipped paths retained in the source scene.');
   if(profile.representation==='pipe-od'&&raster.some(r=>r.sourceIds.some(id=>!used.has(id))))notes.push('Unpaired raster boundaries remain in the acquisition snapshot.');
-  return {acquired,profile,routes,remainingPathIds,draftingPathIds:[...new Set(allPieces.filter(p=>drafting.has(p.id)).map(p=>p.pathId))],notes};
+  if(combined.attribution.ambiguousRasterCandidates)notes.push('Partly overlapping compound raster routes were retained as candidates; no unsupported split was inferred.');
+  return {acquired,profile,routes,remainingPathIds,rasterAttribution:combined.attribution,draftingPathIds:[...new Set(allPieces.filter(p=>drafting.has(p.id)).map(p=>p.pathId))],notes};
 }

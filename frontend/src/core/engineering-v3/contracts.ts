@@ -97,6 +97,8 @@ export interface Route {
   curve:PathSegment;
   sourceIds:readonly string[];
   sourceIntervals?:readonly SourceInterval[];
+  /** Pixel traces never become native source ownership. Optional on pre-attribution projects. */
+  acquisitionSource?:'native'|'raster'|'authored'|'mixed';
   graphicalWidthPt?:number;
   graphicalEndWidthsPt?:readonly [number,number];
   schematicKind?:'process'|'signal'|'unknown';
@@ -104,11 +106,17 @@ export interface Route {
   layer?:string;
   /** Engineering OD/length are intentionally not derived from graphical widths. */
 }
+export interface RasterAttribution {
+  nativeCandidates:number; rasterCandidates:number;
+  coveredRasterCandidates:number; trimmedRasterCandidates:number;
+  retainedRasterCandidates:number; ambiguousRasterCandidates:number;
+}
 export interface RegionResult {
   acquired:AcquiredRegion; profile:RegionProfile;
   routes:readonly Route[];
   remainingPathIds:readonly string[];
   draftingPathIds?:readonly string[];
+  rasterAttribution?:RasterAttribution;
   notes:readonly string[];
 }
 export type Box=SceneRect;

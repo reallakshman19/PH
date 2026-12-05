@@ -48,6 +48,20 @@ describe('V3 isolated representation reconstruction',()=>{
     expect(r.routes).toHaveLength(1);
     expect(r.routes[0].graphicalWidthPt).toBe(10);
   });
+  it('does not mix hybrid raster ownership into native reconstruction',()=>{
+    const input={...scene([line('native-pipe',pt(20,20),pt(80,20))]),raster:[
+      {id:'raster/0',points:[pt(20,20.15),pt(80,20.15)]},
+      {id:'raster/1',points:[pt(20,30),pt(80,30)]},
+    ]};
+    const result=reconstructRegion(input,{...profileForRegion(input.input.region),source:'hybrid'});
+    expect(result.routes).toHaveLength(2);
+    const native=result.routes.find(route=>route.kind==='centerline')!;
+    const raster=result.routes.find(route=>route.acquisitionSource==='raster')!;
+    expect(native.sourceIntervals?.map(iv=>iv.pathId)).toEqual(['native-pipe']);
+    expect(raster.sourceIntervals?.map(iv=>iv.pathId)).toEqual(['raster/1']);
+    expect(result.rasterAttribution?.coveredRasterCandidates).toBe(1);
+    expect(result.acquired.raster).toHaveLength(2);
+  });
   it('keeps explicitly layered dimensions out of OD pairing but retains their source geometry',()=>{
     const a=scene([line('a',pt(10,20),pt(90,20)),line('b',pt(10,30),pt(90,30)),{...line('d',pt(10,22),pt(90,22)),layerName:'P-DIM'}]);
     const profile={...profileForRegion(a.input.region),representation:'pipe-od' as const};
