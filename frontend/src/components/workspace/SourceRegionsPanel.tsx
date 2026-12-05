@@ -125,10 +125,12 @@ function SourcePageRaster({image,pageNumber}:{image:ImageData;pageNumber:number}
     aria-label={`Read-only PDF source page ${pageNumber}`} />;
 }
 
-export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible=true, portOptions, mode, entry, onModeChange, onPortOptionsChange, onOpenMto, onPorted }: {
+export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible=true, portOptions, mode, entry, onModeChange, onPortOptionsChange, onLocateSourcePath, onOpenMto, onPorted }: {
   pdf: PDFDocumentProxy | null; initialPage: number; sampleTour?:boolean; visible?:boolean;
   portOptions?:VectorRegionPortOptions; mode:SourceRegionMode; entry:number; onModeChange:(mode:SourceRegionMode)=>void;
-  onPortOptionsChange:(options:VectorRegionPortOptions)=>void; onOpenMto:()=>void; onPorted:()=>void;
+  onPortOptionsChange:(options:VectorRegionPortOptions)=>void;
+  onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
+  onOpenMto:()=>void; onPorted:()=>void;
 }) {
   const tabsId=useId();
   const [zoom,setZoom]=useState(1);
@@ -505,7 +507,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     const region:SourceRegion={id:'v3-page-'+pageNumber,pageNumber,name:'Whole page '+pageNumber,rect,view:draft?.view??'unknown',scale:draft?.scale??'unknown',lines:draft?.lines??'unknown'};
     setV3Region({region,frame:current});
   }
-  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace key={JSON.stringify([current.owner.session.activeRevisionId,v3Region.region.id,v3Region.region.rect,v3Region.autoRun?'auto':'manual'])} document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={current.image} autoRun={v3Region.autoRun} onBack={()=>setV3Region(undefined)}/></Suspense>;
+  if(v3Region && current===v3Region.frame && visible) return <Suspense fallback={<p role="status">Loading Engineering V3…</p>}><EngineeringV3Workspace key={JSON.stringify([current.owner.session.activeRevisionId,v3Region.region.id,v3Region.region.rect,v3Region.autoRun?'auto':'manual'])} document={current.doc} page={current.page} owner={current.owner} region={v3Region.region} reference={current.image} autoRun={v3Region.autoRun} onLocateSourcePath={onLocateSourcePath} onBack={()=>setV3Region(undefined)}/></Suspense>;
   if (batchReview && pdf) {
     return <SourceRegionBatchReview pdf={pdf} regions={data.regions??[]} onBack={()=>setBatchReview(false)}/>;
   }

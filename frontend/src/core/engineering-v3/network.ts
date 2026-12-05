@@ -4,35 +4,85 @@ import {buildRouteGraph} from './routeGraph';
 import {findBranches} from './topology';
 import {curveLength,dist,dot,lerp,mergeIntervals,pointAt,sliceSourceIntervals,sub} from './geometry';
 
-/** Select a distinct stroke family only for a thick-line interpretation or a mixed
- * isometric with a clearly separated, connected heavy-stroke network. No graphical
- * measurement becomes a physical pipe diameter. The caller retains all source paths. */
-export function selectPipeStrokeFamily(pieces:readonly CurvePiece[],profile:RegionProfile){
-  if(profile.strokeFocus==='all'||profile.drafting==='include'||profile.representation!=='mixed'||profile.view!=='isometric')return undefined;
+export interface StrokeClusterResult {
+  thresholdPt:number;
+  pieces:CurvePiece[];
+  clusters:readonly {minPt:number;maxPt:number;count:number;totalLength:number}[];
+}
+
+/** Adaptive 1D log-width stroke-family clustering without hardcoded sample-PDF widths.
+ * Evaluates natural pen-weight gaps across isometric, plan, and elevation views while
+ * requiring both stroke-weight separation and a connected heavy network. */
+export function clusterStrokeFamilies(pieces:readonly CurvePiece[],profile:RegionProfile):StrokeClusterResult|undefined{
+  if(profile.strokeFocus==='all'||profile.drafting==='include'||profile.representation!=='mixed'||profile.view==='schematic')return undefined;
   const open=pieces.filter(p=>p.paint.includes('stroke')&&!p.closed&&!p.clipped&&!p.dashed&&Number.isFinite(p.strokeWidth)&&p.strokeWidth>0);
-  const heavy=open.filter(p=>p.strokeWidth>=profile.thickStrokePt),light=open.filter(p=>p.strokeWidth<profile.thickStrokePt);
-  if(heavy.length<3||light.length<heavy.length*2)return undefined;
-  const minHeavy=heavy.reduce((m,p)=>Math.min(m,p.strokeWidth),Infinity),lightWidths=light.map(p=>p.strokeWidth).sort((a,b)=>a-b);
-  const typicalLight=lightWidths[Math.floor((lightWidths.length-1)*.95)];
-  if(minHeavy<typicalLight*2.5)return undefined;
-  const routes=centerlines(heavy,profile,true),graph=buildRouteGraph(routes,profile.tolerancePt),byId=new Map(routes.map(r=>[r.id,r]));
-  const neighbors=new Map<string,string[]>();
-  for(const e of graph.edges)for(const n of [e.start,e.end]){const a=neighbors.get(n)??[];a.push(e.routeId);neighbors.set(n,a);}
-  const routeNodes=new Map(graph.edges.map(e=>[e.routeId,[e.start,e.end]])),seen=new Set<string>();
-  let connectedLength=0,maxCount=0,total=0;
-  for(const route of routes){
-    const length=curveLength(route.curve);total+=length;if(seen.has(route.id))continue;
-    const queue=[route.id];seen.add(route.id);let size=0;
-    for(let i=0;i<queue.length;i++){
-      const id=queue[i];size+=curveLength(byId.get(id)!.curve);
-      for(const n of routeNodes.get(id)??[])for(const next of neighbors.get(n)??[])if(!seen.has(next)){seen.add(next);queue.push(next);}
-    }
-    if(queue.length>=2)connectedLength+=size;
-    maxCount=Math.max(maxCount,queue.length);
+  if(open.length<6)return undefined;
+  const sortedWidths=[...new Set(open.map(p=>Math.round(p.strokeWidth*1000)/1000))].sort((a,b)=>a-b);
+  if(sortedWidths.length<2)return undefined;
+
+  const candidateThresholds:number[]=[];
+  for(let i=0;i+1<sortedWidths.length;i++){
+    const lo=sortedWidths[i],hi=sortedWidths[i+1];
+    if(lo>0&&hi/lo>=1.35)candidateThresholds.push(Math.sqrt(lo*hi));
   }
-  // Valves, flanges and reducers may interrupt an otherwise coherent plotted network.
-  if(maxCount<3||connectedLength<total*.6)return undefined;
-  return {thresholdPt:profile.thickStrokePt,pieces:heavy};
+  if(!candidateThresholds.length)return undefined;
+
+  // Build coarse stroke clusters separated at natural >=1.35x jumps for diagnostics.
+  const clusters:{minPt:number;maxPt:number;count:number;totalLength:number}[]=[];
+  let start=sortedWidths[0];
+  const pushCluster=(minPt:number,maxPt:number)=>{
+    const members=open.filter(p=>p.strokeWidth>=minPt-1e-4&&p.strokeWidth<=maxPt+1e-4);
+    clusters.push({minPt,maxPt,count:members.length,totalLength:members.reduce((s,p)=>s+curveLength(p.curve),0)});
+  };
+  for(let i=0;i+1<sortedWidths.length;i++){
+    if(sortedWidths[i+1]/sortedWidths[i]>=1.35){
+      pushCluster(start,sortedWidths[i]);
+      start=sortedWidths[i+1];
+    }
+  }
+  pushCluster(start,sortedWidths[sortedWidths.length-1]);
+
+  let chosen:{thresholdPt:number;pieces:CurvePiece[];connectedRatio:number;score:number}|undefined;
+  for(const thresholdPt of candidateThresholds){
+    const heavy=open.filter(p=>p.strokeWidth>=thresholdPt),light=open.filter(p=>p.strokeWidth<thresholdPt);
+    if(heavy.length<3||light.length<Math.max(3,Math.ceil(heavy.length*1.15)))continue;
+    const minHeavy=heavy.reduce((m,p)=>Math.min(m,p.strokeWidth),Infinity);
+    const lightWidths=light.map(p=>p.strokeWidth).sort((a,b)=>a-b);
+    const typicalLight=lightWidths[Math.floor((lightWidths.length-1)*.9)];
+    if(typicalLight<=0||minHeavy<typicalLight*1.45)continue;
+
+    const splitProfile:RegionProfile={...profile,thickStrokePt:thresholdPt};
+    const routes=centerlines(heavy,splitProfile,true),graph=buildRouteGraph(routes,profile.tolerancePt),byId=new Map(routes.map(r=>[r.id,r]));
+    const neighbors=new Map<string,string[]>();
+    for(const e of graph.edges)for(const n of [e.start,e.end]){const a=neighbors.get(n)??[];a.push(e.routeId);neighbors.set(n,a);}
+    const routeNodes=new Map(graph.edges.map(e=>[e.routeId,[e.start,e.end]])),seen=new Set<string>();
+    let connectedLength=0,maxCount=0,total=0;
+    for(const route of routes){
+      const length=curveLength(route.curve);total+=length;if(seen.has(route.id))continue;
+      const queue=[route.id];seen.add(route.id);let size=0;
+      for(let i=0;i<queue.length;i++){
+        const id=queue[i];size+=curveLength(byId.get(id)!.curve);
+        for(const n of routeNodes.get(id)??[])for(const next of neighbors.get(n)??[])if(!seen.has(next)){seen.add(next);queue.push(next);}
+      }
+      if(queue.length>=2)connectedLength+=size;
+      maxCount=Math.max(maxCount,queue.length);
+    }
+    const connectedRatio=total>0?connectedLength/total:0;
+    // Valves, flanges and reducers may interrupt an otherwise coherent plotted network.
+    if(maxCount<3||connectedRatio<.55)continue;
+    const score=connectedRatio*Math.log(minHeavy/typicalLight);
+    if(!chosen||(score>chosen.score&&connectedRatio>=chosen.connectedRatio-.05)){
+      chosen={thresholdPt,pieces:heavy,connectedRatio,score};
+    }
+  }
+  return chosen?{thresholdPt:chosen.thresholdPt,pieces:chosen.pieces,clusters}:undefined;
+}
+
+/** Select a distinct stroke family for mixed views with a clearly separated, connected
+ * pipe-stroke cluster. Thinner paths stay editable in Native CAD. */
+export function selectPipeStrokeFamily(pieces:readonly CurvePiece[],profile:RegionProfile){
+  const clustered=clusterStrokeFamilies(pieces,profile);
+  return clustered?{thresholdPt:clustered.thresholdPt,pieces:clustered.pieces}:undefined;
 }
 const eligible=(r:Route)=>r.curve.kind==='line'&&!r.componentHint&&!r.graphicalEndWidthsPt;
 const sameStyle=(a:Route,b:Route)=>a.kind===b.kind&&a.layer===b.layer&&a.graphicalWidthPt===b.graphicalWidthPt;

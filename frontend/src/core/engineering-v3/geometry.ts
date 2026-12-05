@@ -1,7 +1,7 @@
 import type {Point2D,CadPathClip} from '../cad-geometry/types';
 import {evaluateCubicBezier} from '../cad-geometry/arcFitting';
 import {clipOutline} from '../scaled-plan/straightCenterline';
-import {pathSegments,unitPolynomialRoots,lineEllipseHits,type PathSegment,type Cubic} from '../engineering-canvas/curveIntersections';
+import {pathSegments,segmentEnvelope,unitPolynomialRoots,lineEllipseHits,type PathSegment,type Cubic} from '../engineering-canvas/curveIntersections';
 import {ellipsePoint} from '../engineering-canvas/analyticEllipse';
 import type {AcquiredRegion,Box,CurvePiece,RegionProfile,SourceInterval} from './contracts';
 
@@ -201,4 +201,92 @@ export function reverse(s:PathSegment):PathSegment{
   if(s.kind==='line')return {kind:'line',line:{a:s.line.b,b:s.line.a}};
   if(s.kind==='ellipse')return {kind:'ellipse',ellipse:{...s.ellipse,start:s.ellipse.start+s.ellipse.sweep,sweep:-s.ellipse.sweep}};
   const c=s.cubic;return {kind:'cubic',cubic:{p0:c.p3,p1:c.p2,p2:c.p1,p3:c.p0}};
+}
+export function expandBox(b:Box,pad:number):Box{
+  return {x:b.x-pad,y:b.y-pad,width:b.width+2*pad,height:b.height+2*pad};
+}
+export function boxesOverlap(a:Box,b:Box):boolean{
+  return a.x<=b.x+b.width&&a.x+a.width>=b.x&&a.y<=b.y+b.height&&a.y+a.height>=b.y;
+}
+/** Lightweight deterministic 2D AABB spatial hash grid replacing O(N^2) region sweeps. */
+export class SpatialEnvelopeGrid<T>{
+  private readonly cells=new Map<string,T[]>();
+  private readonly cellSize:number;
+  constructor(cellSize=24){this.cellSize=Math.max(1,cellSize);}
+  private range(box:Box){
+    const s=this.cellSize;
+    return [Math.floor(box.x/s),Math.floor((box.x+box.width)/s),Math.floor(box.y/s),Math.floor((box.y+box.height)/s)] as const;
+  }
+  insert(item:T,box:Box):void{
+    const [x0,x1,y0,y1]=this.range(box);
+    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){
+      const k=x+','+y,bucket=this.cells.get(k);
+      if(bucket)bucket.push(item);else this.cells.set(k,[item]);
+    }
+  }
+  query(box:Box):T[]{
+    const [x0,x1,y0,y1]=this.range(box),seen=new Set<T>();
+    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){
+      for(const item of this.cells.get(x+','+y)??[])seen.add(item);
+    }
+    return [...seen];
+  }
+}
+function sameCurveWithinTol(a:PathSegment,b:PathSegment,tol:number):boolean{
+  if(a.kind!==b.kind)return false;
+  const direct=dist(pointAt(a,0),pointAt(b,0))+dist(pointAt(a,1),pointAt(b,1))<=
+    dist(pointAt(a,0),pointAt(b,1))+dist(pointAt(a,1),pointAt(b,0));
+  return [0,.25,.5,.75,1].every(t=>dist(pointAt(a,t),pointAt(b,direct?t:1-t))<=tol);
+}
+function subsumedLine(longer:PathSegment,shorter:PathSegment,tol:number):boolean{
+  if(longer.kind!=='line'||shorter.kind!=='line')return false;
+  const A=longer.line,B=shorter.line,lenA=dist(A.a,A.b),lenB=dist(B.a,B.b);
+  if(lenA<1e-8||lenB>lenA+tol)return false;
+  const u={x:(A.b.x-A.a.x)/lenA,y:(A.b.y-A.a.y)/lenA},n={x:-u.y,y:u.x};
+  if(Math.abs(dot(sub(B.a,A.a),n))>tol||Math.abs(dot(sub(B.b,A.a),n))>tol)return false;
+  const ta=dot(sub(B.a,A.a),u),tb=dot(sub(B.b,A.a),u);
+  return Math.min(ta,tb)>=-tol&&Math.max(ta,tb)<=lenA+tol;
+}
+const intervalsOfPiece=(p:CurvePiece):readonly SourceInterval[]=>p.memberIntervals??(p.interval?[p.interval]:[]);
+/** Deduplicates overlaid exact and near-duplicate plotter primitives, retaining all source intervals. */
+export function reconcileDuplicatePieces(pieces:readonly CurvePiece[],tol:number):CurvePiece[]{
+  if(pieces.length<2)return [...pieces];
+  const cellSize=Math.max(12,tol*12),grid=new SpatialEnvelopeGrid<number>(cellSize);
+  // Process longest segments first so any subsumed overlapping duplicate merges cleanly into the longer span.
+  const ordered=pieces.map((p,idx)=>({p,idx,len:curveLength(p.curve),box:segmentEnvelope(p.curve)}))
+    .sort((a,b)=>b.len-a.len||a.idx-b.idx);
+  const kept:CurvePiece[]=[];
+  const keptBoxes:Box[]=[];
+  const keptOrigIdx:number[]=[];
+  for(const item of ordered){
+    const p=item.p,queryBox=expandBox(item.box,tol);
+    let matched=-1;
+    for(const kIdx of grid.query(queryBox)){
+      const existing=kept[kIdx];
+      if(!boxesOverlap(queryBox,keptBoxes[kIdx]))continue;
+      if(existing.paint!==p.paint||existing.closed!==p.closed||existing.clipped!==p.clipped||existing.dashed!==p.dashed||existing.layer!==p.layer)continue;
+      if(Math.abs(existing.strokeWidth-p.strokeWidth)>Math.max(.15,.15*Math.max(existing.strokeWidth,p.strokeWidth)))continue;
+      if(sameCurveWithinTol(existing.curve,p.curve,tol)||subsumedLine(existing.curve,p.curve,tol)){
+        matched=kIdx;break;
+      }
+    }
+    if(matched>=0){
+      const existing=kept[matched];
+      const memberIds=[...new Set([...(existing.memberIds??[existing.id]),...(p.memberIds??[p.id])])].sort();
+      const memberIntervals=mergeIntervals([...intervalsOfPiece(existing),...intervalsOfPiece(p)]);
+      kept[matched]={
+        ...existing,
+        memberIds,
+        ...(memberIntervals.length?{memberIntervals}:{}),
+      };
+    }else{
+      const nextIdx=kept.length;
+      kept.push(p);
+      keptBoxes.push(item.box);
+      keptOrigIdx.push(item.idx);
+      grid.insert(nextIdx,item.box);
+    }
+  }
+  // Restore original harvest order deterministically.
+  return kept.map((piece,i)=>({piece,order:keptOrigIdx[i]})).sort((a,b)=>a.order-b.order).map(x=>x.piece);
 }

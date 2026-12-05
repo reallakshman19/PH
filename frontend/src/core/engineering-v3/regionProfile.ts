@@ -253,6 +253,16 @@ export interface RegionProfileSuggestion {
 
 const INSTRUMENT_TAG_RE = /^(?:[PFTL][ITCASR]{1,3}|PSV|XV|HV|MOV|SDV|ESDV|BDV|PCV|FCV|LCV|TCV|UZV)[- ]?\d+[A-Z0-9-]*$/i;
 
+function clusterUniqueCoords(values: number[], tol = 2.5): number[] {
+  if (!values.length) return [];
+  const sorted = [...values].sort((a, b) => a - b);
+  const clusters = [sorted[0]];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] - clusters[clusters.length - 1] > tol) clusters.push(sorted[i]);
+  }
+  return clusters;
+}
+
 /**
  * Suggest a region purpose from available source geometry/text without requiring
  * confidence gates or overriding explicit user labels.
@@ -268,8 +278,9 @@ export function suggestRegionProfile(input: {
     ...(input.ocr ?? []).flatMap(c => (c.kind === 'text' ? [c.text.trim()] : [])),
   ].filter(Boolean);
 
-  let horizontalLines = 0;
-  let verticalLines = 0;
+  const hSpans: { y: number; x0: number; x1: number; len: number }[] = [];
+  const vSpans: { x: number; y0: number; y1: number; len: number }[] = [];
+  let diagonalLines = 0;
   let closedShapes = 0;
   const openStrokeWidths: number[] = [];
 
@@ -278,34 +289,27 @@ export function suggestRegionProfile(input: {
     const isClosed = Boolean(path.analytic) || path.subpaths.some(s => s.isClosed);
     if (isClosed) closedShapes++;
     for (const sub of path.subpaths) {
-      if (sub.isClosed || sub.operations.length < 2) continue;
+      if (sub.operations.length < 2) continue;
       for (let i = 1; i < sub.points.length; i++) {
         const a = sub.points[i - 1];
         const b = sub.points[i];
         const dx = Math.abs(b.x - a.x);
         const dy = Math.abs(b.y - a.y);
-        if (dx + dy < 2) continue;
-        if (dy <= dx * 0.05) horizontalLines++;
-        else if (dx <= dy * 0.05) verticalLines++;
+        const len = Math.hypot(dx, dy);
+        if (len < 2) continue;
+        if (dy <= dx * 0.05) hSpans.push({ y: (a.y + b.y) / 2, x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), len });
+        else if (dx <= dy * 0.05) vSpans.push({ x: (a.x + b.x) / 2, y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y), len });
+        else if (!sub.isClosed && Math.min(dx, dy) / Math.max(dx, dy) > 0.25) diagonalLines++;
       }
-      if (Number.isFinite(path.strokeWidth) && path.strokeWidth > 0) {
+      if (!sub.isClosed && Number.isFinite(path.strokeWidth) && path.strokeWidth > 0) {
         openStrokeWidths.push(path.strokeWidth);
       }
     }
   }
 
-  // Dense orthogonal grid -> table
-  if (horizontalLines >= 4 && verticalLines >= 3 && paths.length >= 6) {
-    return {
-      purpose: 'material-table',
-      discipline: 'piping',
-      ocrProfile: 'ruled-table',
-      reason: 'Dense horizontal and vertical table grid detected.',
-    };
-  }
-
-  // Instrument bubbles / tags + closed shapes + lines -> P&ID / PEFS
   const instrumentTagCount = texts.filter(t => INSTRUMENT_TAG_RE.test(t)).length;
+
+  // Instrument bubbles / tags + closed shapes + lines -> P&ID / PEFS (prioritized over frame lines)
   if (instrumentTagCount >= 2 && closedShapes >= 2 && paths.length >= 4) {
     return {
       purpose: 'schematic',
@@ -316,19 +320,59 @@ export function suggestRegionProfile(input: {
     };
   }
 
-  // Repeated thick connected lines -> piping
+  // Genuine ruled table: multiple aligned same-width horizontal rows crossed by shared vertical columns,
+  // not a broad ISO/piping sheet with diagonal isometric geometry.
+  const longH = hSpans.filter(s => s.len >= 20);
+  const longV = vSpans.filter(s => s.len >= 12);
+  const hRowLevels = clusterUniqueCoords(longH.map(s => s.y), 2.5);
+  const vColLevels = clusterUniqueCoords(longV.map(s => s.x), 2.5);
+  const maxHLen = longH.reduce((m, s) => Math.max(m, s.len), 0);
+  const regularRows = maxHLen > 0 ? longH.filter(s => s.len >= maxHLen * 0.65).length : 0;
+  const maxVLen = longV.reduce((m, s) => Math.max(m, s.len), 0);
+  const regularCols = maxVLen > 0 ? longV.filter(s => s.len >= maxVLen * 0.55).length : 0;
+  const isRuledTableGrid =
+    hRowLevels.length >= 4 &&
+    vColLevels.length >= 3 &&
+    regularRows >= 3 &&
+    regularCols >= 2 &&
+    diagonalLines < 3 &&
+    paths.length >= 6;
+
+  if (isRuledTableGrid) {
+    return {
+      purpose: 'material-table',
+      discipline: 'piping',
+      ocrProfile: 'ruled-table',
+      reason: 'Regular multi-row and multi-column ruled table grid detected.',
+    };
+  }
+
+  // Repeated separated thick line family or isometric diagonal piping -> piping
+  const orthoCount = hSpans.length + vSpans.length;
+  const viewGuess: SourceRegion['view'] | undefined =
+    diagonalLines >= 3 && diagonalLines >= orthoCount * 0.15 ? 'isometric' : undefined;
   if (openStrokeWidths.length >= 3) {
     const sorted = [...openStrokeWidths].sort((a, b) => a - b);
     const thin = sorted[Math.floor(sorted.length * 0.25)];
-    const thickCount = sorted.filter(w => w >= Math.max(1.2, thin * 2)).length;
-    if (thickCount >= 3) {
+    const thickCount = sorted.filter(w => w >= thin * 1.45 && (w - thin) >= 0.15).length;
+    if (thickCount >= 3 || (diagonalLines >= 4 && paths.length >= 4)) {
       return {
         purpose: 'piping',
         discipline: 'piping',
+        ...(viewGuess ? { view: viewGuess } : {}),
         representation: 'thick-line',
-        reason: 'Repeated thick connected line family detected.',
+        reason: viewGuess === 'isometric' ? 'Isometric diagonal piping network detected.' : 'Repeated thick connected line family detected.',
       };
     }
+  }
+  if (diagonalLines >= 4 && paths.length >= 4) {
+    return {
+      purpose: 'piping',
+      discipline: 'piping',
+      view: 'isometric',
+      representation: 'centerline',
+      reason: 'Diagonal isometric geometry detected.',
+    };
   }
 
   // Mostly text -> notes

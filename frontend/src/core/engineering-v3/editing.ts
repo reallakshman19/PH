@@ -1,5 +1,5 @@
 import type {Point2D,AffineMatrix2D} from '../cad-geometry/types';
-import type {RegionResult,Route} from './contracts';
+import type {RegionProfile,RegionResult,Route} from './contracts';
 import {reconstructRegion} from './reconstruct';
 import {buildRouteGraph} from './routeGraph';
 import type {BranchCandidate,RouteAttributes} from './topology';
@@ -46,6 +46,7 @@ export type EngineeringCommand=
   |{type:'add';route:Route;attributes?:RouteAttributes}
   |{type:'import-native';routes:readonly Route[]}
   |{type:'delete';routeIds:readonly string[]}
+  |{type:'calibrate';mmPerPt?:number;scale?:RegionProfile['scale']}
   |{type:'reprocess';profile:RegionResult['profile'];resolvedProfile?:ResolvedRegionProfile}
   |{type:'replace-reconstruction';result:RegionResult;resolvedProfile?:ResolvedRegionProfile}
   |{type:'options';options:EngineeringOptions};
@@ -305,6 +306,15 @@ function apply(doc:EditDocument,command:EngineeringCommand):EditDocument{
         }
       }
       base=next;break;
+    }
+    case 'calibrate':{
+      const mmPerPt=command.mmPerPt!==undefined&&Number.isFinite(command.mmPerPt)&&command.mmPerPt>0?command.mmPerPt:undefined;
+      options={...options,spatial:{...options.spatial,mmPerPt}};
+      if(command.scale&&command.scale!==base.profile.scale){
+        base={...base,profile:{...base.profile,scale:command.scale}};
+        if(resolvedProfile)resolvedProfile={...resolvedProfile,engineeringProfile:base.profile};
+      }
+      break;
     }
     case 'options':{options=command.options;break;}
   }

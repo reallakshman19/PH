@@ -14,15 +14,18 @@ export function coordinateCallouts(texts:readonly DimensionText[],rowGapPt=18):C
   return Object.keys(coordinates).length?[{id:t.id,point:t.center,coordinates,text:t.text}]:[];
  }).sort((a,b)=>a.point.y-b.point.y||a.point.x-b.point.x);
  const out:CoordinateCallout[]=[],used=new Set<string>();
- for(const part of parts){
+ for(let idx=0;idx<parts.length;idx++){
+  const part=parts[idx];
   if(used.has(part.id))continue;
   used.add(part.id);const members=[part],coordinates={...part.coordinates};
   // Only combine complementary axes in a compact, aligned stack. A repeated axis
   // starts a new callout, even if it has the same value.
-  for(const next of parts){
+  for(let j=idx+1;j<parts.length;j++){
+   const next=parts[j];
    if(used.has(next.id)||Object.keys(coordinates).length===3)continue;
    const last=members[members.length-1],dy=next.point.y-last.point.y;
-   if(dy<=0||dy>rowGapPt||Math.abs(next.point.x-part.point.x)>rowGapPt)continue;
+   if(dy>rowGapPt)break;
+   if(dy<=0||Math.abs(next.point.x-part.point.x)>rowGapPt)continue;
    if(Object.keys(next.coordinates).some(k=>coordinates[k as Axis]!==undefined))continue;
    Object.assign(coordinates,next.coordinates);members.push(next);used.add(next.id);
   }

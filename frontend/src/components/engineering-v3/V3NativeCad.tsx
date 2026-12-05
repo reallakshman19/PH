@@ -7,7 +7,7 @@ import type {SourceScenePreview} from '@/core/cad-modeling/sourceSceneStore';
 import {readEngineeringNativeCadPreview} from '@/adapters/pdf-renderer/openSourceCadPreview';
 import {SourceCadPreview} from '../cad/SourceCadPreview';
 
-export default function V3NativeCad({page,owner,region,reference,backend}:{page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;backend:CadEditBackend}){
+export default function V3NativeCad({page,owner,region,reference,backend,onLocateSourcePath}:{page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;backend:CadEditBackend;onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void}){
   const [preview,setPreview]=useState<SourceScenePreview|null>(null),[notice,setNotice]=useState(''),[attempt,setAttempt]=useState(0);
   const [sourceEntries]=useState(()=>backend.getEdits().filter(e=>!e.native));
   useEffect(()=>{
@@ -19,6 +19,6 @@ export default function V3NativeCad({page,owner,region,reference,backend}:{page:
   },[page,owner,region,reference,attempt,sourceEntries]);
   return <section className="relative flex min-h-[540px] flex-1 flex-col" aria-label="V3 native CAD tools">
     <p className="p-1">Native drafting and engineering routes share the same V3 project and history. Select a reconstructed route here to edit it with the native CAD tools.</p>
-    {preview?<SourceCadPreview preview={preview} editBackend={backend}/>:<div role="status">{notice||'Loading native CAD tools…'}{notice&&<button type="button" className="rounded border px-2 py-1" onClick={()=>{setNotice('');setPreview(null);setAttempt(v=>v+1);}}>Retry</button>}</div>}
+    {preview?<SourceCadPreview preview={preview} editBackend={backend} onLocateSourcePath={onLocateSourcePath}/>:<div role="status">{notice||'Loading native CAD tools…'}{notice&&<button type="button" className="rounded border px-2 py-1" onClick={()=>{setNotice('');setPreview(null);setAttempt(v=>v+1);}}>Retry</button>}</div>}
   </section>;
 }

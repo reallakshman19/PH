@@ -1,17 +1,19 @@
 import type {CadPathEdit} from '../cad-geometry/cadProjectCodec';
+import {cadPathSha256} from '../cad-geometry/cadProjectCodec';
 import type {CadEditTransaction} from '../cad-modeling/cadProjectEditsStore';
 import type {CadEditIntent} from '../engineering-canvas/cadEditBackend';
-import {materializeNativePath,copyNativeGeometry} from '../engineering-canvas/nativePaths';
-import {transformNativePath} from '../engineering-canvas/pathTransforms';
+import {materializeNativePath,copyNativeGeometry,nativePathId} from '../engineering-canvas/nativePaths';
+import {transformNativePath,composePathTransform} from '../engineering-canvas/pathTransforms';
 import {pathSegments,type PathSegment} from '../engineering-canvas/curveIntersections';
 import {joinNativePolylines} from '../engineering-canvas/pathConstruction';
-import type {EditDocument} from './editing';
+import type {EditDocument,EngineeringCommand} from './editing';
 import type {Route} from './contracts';
 import {routeToNativePath} from './canvasProjection';
 import {buildRouteGraph} from './routeGraph';
-import {pointAt,dist,curveLength} from './geometry';
+import {pointAt,dist,curveLength,sliceSourceIntervals} from './geometry';
 import {reshapeEndpoints} from './editingGeometry';
-import type {Point2D} from '../cad-geometry/types';
+import {IDENTITY_MATRIX,multiplyAffineMatrices} from '../cad-geometry/matrix';
+import type {AffineMatrix2D,Point2D} from '../cad-geometry/types';
 import type {RouteAttributes} from './topology';
 
 export interface UnifiedCadData {
@@ -113,12 +115,28 @@ export function applyUnifiedCad(doc:EditDocument,commands:CadEditTransaction,int
       const curves=world(after);
       if(!curves.length){ids.forEach(remove);if(after.native)cadEdits[change.id]=after;continue;}
       const ordered:string[]=[];
+      const splitTotalLen=curves.reduce((sum,c)=>sum+Math.max(1e-9,curveLength(c)),0);
+      let splitAcc=0;
       curves.forEach((curve,i)=>{
         const old=byId.get(ids[i]??''),id=old?.id??JSON.stringify(['cad-part',change.id,i]);
         const prior=old??byId.get(ids[0])!;
+        const segLen=Math.max(1e-9,curveLength(curve));
+        const t0=splitTotalLen>0?splitAcc/splitTotalLen:0;
+        const t1=splitTotalLen>0?(splitAcc+segLen)/splitTotalLen:1;
+        splitAcc+=segLen;
+        const sourceIntervals=curves.length>ids.length
+          ?(prior.sourceIntervals?.length?sliceSourceIntervals(prior.sourceIntervals,t0,t1):undefined)
+          :old?.sourceIntervals;
         // Preserve physical data for unchanged rigid moves. A changed length or split
         // requires a new written dimension; keep the previous attribute data recoverable.
-        put({...prior,id,curve,sourceIds:old?.sourceIds??[],graphicalWidthPt:prior.graphicalWidthPt});
+        put({
+          ...prior,
+          id,
+          curve,
+          sourceIds:old?.sourceIds??prior.sourceIds,
+          ...(sourceIntervals?.length?{sourceIntervals}:{sourceIntervals:undefined}),
+          graphicalWidthPt:prior.graphicalWidthPt,
+        });
         if(!old)attributes[id]={...attrs(prior.id),physicalId:undefined};
         if(intent?.kind==='split'||intent?.kind==='fillet'||intent?.kind==='chamfer'||!old||Math.abs(curveLength(prior.curve)-curveLength(curve))>1e-6)lengths[id]=undefined;
         if(intent?.kind==='split')attributes[id]={...attrs(id),physicalId:undefined};
@@ -143,7 +161,7 @@ export function applyUnifiedCad(doc:EditDocument,commands:CadEditTransaction,int
       if(prior&&curves.length){
         curves.forEach((curve,i)=>{
           const id=i===0?change.id:JSON.stringify(['cad-part',change.id,i]);
-          put({...prior,id,curve,sourceIds:[],componentHint:undefined,graphicalEndWidthsPt:undefined});
+          put({...prior,id,curve,sourceIds:[],sourceIntervals:undefined,componentHint:undefined,graphicalEndWidthsPt:undefined});
           attributes[id]=sharedAttributes();
           lengths[id]=(intent.kind==='copy'||intent.kind==='offset'&&prior.curve.kind==='line')?written(prior.id):undefined;
           ordered.push(id);
@@ -161,4 +179,119 @@ export function applyUnifiedCad(doc:EditDocument,commands:CadEditTransaction,int
     if(r&&(a||b))put({...r,curve:reshapeEndpoints(r.curve,a??pointAt(r.curve,0),b??pointAt(r.curve,1))});
   }
   return {...doc,cadEdits,cadGroups,hiddenRoutes:[...hidden],overlay:{...doc.overlay,replacements,removed:[...removed],attributes,lengths}};
+}
+
+/** Transforms a native CAD edit (including native content frames) around an optional world pivot. */
+export function transformNativeEdit(
+  edit:CadPathEdit,
+  options:{delta?:Point2D;pivot?:Point2D;degrees?:number;factor?:number;mirror?:'x'|'y'},
+):CadPathEdit{
+  const pivot=options.pivot??{x:0,y:0};
+  const hasLinear=
+    (options.degrees!==undefined&&Number.isFinite(options.degrees)&&options.degrees!==0)||
+    (options.factor!==undefined&&Number.isFinite(options.factor)&&options.factor>0&&options.factor!==1)||
+    Boolean(options.mirror);
+  if(!hasLinear){
+    const dx=options.delta&&Number.isFinite(options.delta.x)?options.delta.x:0;
+    const dy=options.delta&&Number.isFinite(options.delta.y)?options.delta.y:0;
+    return {...edit,x:edit.x+dx,y:edit.y+dy};
+  }
+  let m:AffineMatrix2D=multiplyAffineMatrices(edit.transform??IDENTITY_MATRIX,[1,0,0,1,edit.x,edit.y]);
+  if(options.degrees!==undefined&&Number.isFinite(options.degrees))m=composePathTransform(m,pivot,{type:'rotate',degrees:options.degrees});
+  if(options.factor!==undefined&&Number.isFinite(options.factor)&&options.factor>0)m=composePathTransform(m,pivot,{type:'scale',factor:options.factor});
+  if(options.mirror)m=composePathTransform(m,pivot,{type:'mirror',axis:options.mirror});
+  const dx=options.delta&&Number.isFinite(options.delta.x)?options.delta.x:0;
+  const dy=options.delta&&Number.isFinite(options.delta.y)?options.delta.y:0;
+  return {...edit,transform:m,x:dx,y:dy};
+}
+
+/** Builds an atomic mixed batch command transforming selected engineering routes and native CAD objects. */
+export function buildMixedTransformCommand(
+  doc:EditDocument,
+  routeIds:readonly string[],
+  nativeIds:readonly string[],
+  options:{delta?:Point2D;pivot?:Point2D;degrees?:number;factor?:number;mirror?:'x'|'y';connected?:boolean},
+):EngineeringCommand|null{
+  const commands:EngineeringCommand[]=[];
+  if(routeIds.length){
+    commands.push({type:'transform',routeIds,...options});
+  }
+  if(nativeIds.length){
+    const byId=new Map(projectUnifiedCad(doc).edits.map(e=>[e.pathId,e]));
+    const tx:CadEditTransaction[number][]=[];
+    for(const id of nativeIds){
+      const before=byId.get(id);
+      if(!before||before.hidden)continue;
+      tx.push({id,before,after:transformNativeEdit(before,options)});
+    }
+    if(tx.length)commands.push({type:'native-transaction',commands:tx});
+  }
+  if(!commands.length)return null;
+  return commands.length===1?commands[0]:{type:'batch',commands};
+}
+
+/** Builds an atomic mixed batch command deleting selected engineering routes and native CAD objects. */
+export function buildMixedDeleteCommand(
+  doc:EditDocument,
+  routeIds:readonly string[],
+  nativeIds:readonly string[],
+):EngineeringCommand|null{
+  const commands:EngineeringCommand[]=[];
+  if(routeIds.length)commands.push({type:'delete',routeIds});
+  if(nativeIds.length){
+    const byId=new Map(projectUnifiedCad(doc).edits.map(e=>[e.pathId,e]));
+    const tx:CadEditTransaction[number][]=[];
+    for(const id of nativeIds){
+      const before=byId.get(id);
+      if(!before||before.hidden)continue;
+      if(before.native&&(before.pathId.startsWith('cad-local-path-')||before.native.content)){
+        tx.push({id,before});
+      }else{
+        tx.push({id,before,after:{...before,hidden:true}});
+      }
+    }
+    if(tx.length)commands.push({type:'native-transaction',commands:tx});
+  }
+  if(!commands.length)return null;
+  return commands.length===1?commands[0]:{type:'batch',commands};
+}
+
+/** Builds an atomic mixed batch command duplicating selected engineering routes and native CAD objects. */
+export async function buildMixedCopyCommand(
+  doc:EditDocument,
+  routeIds:readonly string[],
+  nativeIds:readonly string[],
+  delta:Point2D,
+):Promise<EngineeringCommand|null>{
+  const commands:EngineeringCommand[]=[];
+  if(routeIds.length)commands.push({type:'copy',routeIds,delta});
+  if(nativeIds.length){
+    const page=doc.base.acquired.input.region.pageNumber;
+    const existing=projectUnifiedCad(doc).edits;
+    const byId=new Map(existing.map(e=>[e.pathId,e]));
+    let order=existing.reduce((n,e)=>Math.max(n,(e.nativeOrder??-1)+1),0);
+    const tx:CadEditTransaction[number][]=[];
+    for(const id of nativeIds){
+      const before=byId.get(id);
+      if(!before||before.hidden||!before.native)continue;
+      const copyId=nativePathId(page);
+      const canonical=materializeNativePath(copyId,before.native);
+      const sha=await cadPathSha256(canonical);
+      const next:CadPathEdit={
+        pageNumber:page,
+        pathId:copyId,
+        pathSha256:sha,
+        x:before.x+delta.x,
+        y:before.y+delta.y,
+        ...(before.transform?{transform:[...before.transform] as AffineMatrix2D}:{}),
+        hidden:false,
+        native:structuredClone(before.native),
+        nativeOrder:order++,
+      };
+      tx.push({id:copyId,after:next});
+    }
+    if(tx.length)commands.push({type:'native-transaction',commands:tx});
+  }
+  if(!commands.length)return null;
+  return commands.length===1?commands[0]:{type:'batch',commands};
 }

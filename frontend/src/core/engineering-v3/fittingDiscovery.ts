@@ -85,7 +85,12 @@ export function discoverFittings(acquired:AcquiredRegion,pieces:readonly CurvePi
     c.pieceIds.forEach(id=>consumed.add(id));
     // Match the adjacent pipe layer if both connections have the same layer; otherwise
     // leave the fitting on its native symbol layer for later explicit editing.
-    const adjacent=pipePieces.filter(p=>!p.closed&&!c.pieceIds.includes(p.id)&&[c.a,c.b].some(at=>[0,1].some(t=>dist(pointAt(p.curve,t),at)<=tol)));
+    const adjacent:CurvePiece[]=[];
+    for(const at of [c.a,c.b])for(let gx=-1;gx<=1;gx++)for(let gy=-1;gy<=1;gy++){
+      for(const entry of ends.get(key(cell(at.x)+gx,cell(at.y)+gy))??[]){
+        if(!c.pieceIds.includes(entry.p.id)&&dist(entry.point,at)<=tol)adjacent.push(entry.p);
+      }
+    }
     const layers=[...new Set(adjacent.map(p=>p.layer))];
     const byPiece=new Map(pieces.map(p=>[p.id,p]));
     const sourceIntervals=mergeIntervals(c.pieceIds.flatMap(id=>{
