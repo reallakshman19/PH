@@ -193,8 +193,10 @@ export function useAnnotationPersistence({
       const hasSourceEditClaims = Boolean(stored?.some((item) => {
         if (!item.data.nativeSourceRef || !item.data.nativeEditProvenance || item.data.nativeCopySource) return false;
         const source = sourceByRef.get(`${item.pageNumber}\u0000${item.data.nativeSourceRef}`);
-        return !source || nativeEditableFields.some(field =>
-          !sameNativeValue(nativeFieldValue(item, field), nativeFieldValue(source, field)));
+        return !source || nativeEditableFields.some(field => {
+          const value = field === 'leaders' ? restoreNativeCalloutDecoration(item.data, source).leaders : nativeFieldValue(item, field);
+          return !sameNativeValue(value, nativeFieldValue(source, field));
+        });
       }));
       if (validTombstones.length || hasSourceEditClaims) {
         try {
@@ -299,7 +301,9 @@ export function useAnnotationPersistence({
             const attested = verifiedFields.get(nativeSourceKey(source)) ?? [];
             let unresolved = false;
             for (const field of nativeEditableFields) {
-              const value = nativeFieldValue(item, field);
+              // Legacy rich-callout decoration is already restored from the source.
+              // Do not misclassify discarded stale branch cache as a user edit.
+              const value = field === 'leaders' ? data.leaders : nativeFieldValue(item, field);
               if (sameNativeValue(value, nativeFieldValue(source, field))) continue;
               if (claimed.has(field) && attested.some(proof =>
                 proof.field === field && sameNativeValue(proof.value, value))) {

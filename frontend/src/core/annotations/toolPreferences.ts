@@ -5,6 +5,8 @@ import { isAnnotationType, type AnnotationType } from './annotationTypes';
 import { FREE_TEXT_FONTS, freeTextFace, MAX_FREE_TEXT_FONT_SIZE, MIN_FREE_TEXT_FONT_SIZE } from './freeTextTypography';
 import type { AnnotationData } from './types';
 
+import { APPEARANCE_FIELDS, getTransferableAppearanceFields, type AppearanceField } from './appearanceCapabilities';
+import type { AppearanceSnapshot } from './appearance';
 import { toolFields, type StyleField } from './appearanceCapabilities';
 
 interface DefaultProperties {
@@ -23,6 +25,7 @@ type StorageStatus = 'idle' | 'loading' | 'available' | 'session-only';
 
 interface ToolPreferenceDb extends DBSchema {
   tools: { key: AnnotationType; value: ToolPreference };
+  appearance: { key: 'settings'; value: AppearancePreferences };
 }
 
 export const useAnnotationToolPreferences = create<{ tools: Preferences; storage: StorageStatus }>(() => ({
@@ -114,9 +117,10 @@ export function loadAnnotationToolPreferences(): Promise<void> {
   useAnnotationToolPreferences.setState({ storage: 'loading' });
   initialization = (async () => {
     try {
-      database = openDB<ToolPreferenceDb>('pdf-hub-annotation-tool-preferences', 1, {
+      database = openDB<ToolPreferenceDb>('pdf-hub-annotation-tool-preferences', 2, {
         upgrade(db) {
-          db.createObjectStore('tools', { keyPath: 'tool' });
+          if (!db.objectStoreNames.contains('tools')) db.createObjectStore('tools', { keyPath: 'tool' });
+          if (!db.objectStoreNames.contains('appearance')) db.createObjectStore('appearance');
         },
       });
       const db = await database;
@@ -126,6 +130,7 @@ export function loadAnnotationToolPreferences(): Promise<void> {
         if (record) tools[record.tool] = record;
       }
       useAnnotationToolPreferences.setState({ tools, storage: 'available' });
+      useAppearancePreferences.setState(readAppearancePreferences(await db.get('appearance', 'settings')));
     } catch {
       useAnnotationToolPreferences.setState({ storage: 'session-only' });
     }
@@ -179,4 +184,104 @@ export function newAnnotationToolData(tool: AnnotationType, builtIn: AnnotationD
   if (isNote(tool) && defaults.properties.backgroundColor) data.borderColor = defaults.properties.backgroundColor;
   if (tool === 'stamp' && defaults.stampWording !== undefined) data.text = defaults.stampWording;
   return data;
+}
+
+
+export interface NamedAppearancePreset { id: string; name: string; snapshot: AppearanceSnapshot }
+export interface AppearancePreferences {
+  matchFields: AppearanceField[];
+  criteria: AppearanceField[];
+  sameType: boolean;
+  scope: 'page' | 'document' | 'range' | 'selection';
+  presets: NamedAppearancePreset[];
+}
+const appearanceDefaults = (): AppearancePreferences => ({
+  matchFields: [...APPEARANCE_FIELDS], criteria: ['borderColor'], sameType: true, scope: 'page', presets: [],
+});
+export const useAppearancePreferences = create<AppearancePreferences>(appearanceDefaults);
+
+export function sanitizeAppearanceSnapshot(input: unknown): AppearanceSnapshot | undefined {
+  if (!isRecord(input) || typeof input.type !== 'string' || !isAnnotationType(input.type) || !isRecord(input.properties)) return;
+  const type = input.type;
+  const properties: AnnotationData = {};
+  for (const field of getTransferableAppearanceFields(type)) {
+    if (field === 'borderRadius' || field === 'lineHeight') continue;
+    const raw = input.properties[field];
+    const value = readStyleValue(type, field, raw);
+    if (value !== undefined) Object.assign(properties, { [field]: value });
+  }
+  return Object.keys(properties).length ? { type, properties } : undefined;
+}
+
+export function readAppearancePreferences(input: unknown): AppearancePreferences {
+  const defaults = appearanceDefaults();
+  if (!isRecord(input)) return defaults;
+  const fields = (value: unknown, fallback: AppearanceField[]) => Array.isArray(value)
+    ? [...new Set(value.filter((f): f is AppearanceField => typeof f === 'string' && APPEARANCE_FIELDS.includes(f as AppearanceField)))] : fallback;
+  const presets: NamedAppearancePreset[] = [];
+  if (Array.isArray(input.presets)) for (const entry of input.presets) {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || typeof entry.name !== 'string' || !entry.name.trim()
+      || presets.some(p => p.id === entry.id)) continue;
+    const snapshot = sanitizeAppearanceSnapshot(entry.snapshot);
+    if (snapshot) presets.push({ id: entry.id, name: entry.name.trim().slice(0, 120), snapshot });
+  }
+  return {
+    matchFields: fields(input.matchFields, defaults.matchFields), criteria: fields(input.criteria, defaults.criteria),
+    sameType: typeof input.sameType === 'boolean' ? input.sameType : defaults.sameType,
+    scope: ['page', 'document', 'range', 'selection'].includes(String(input.scope)) ? input.scope as AppearancePreferences['scope'] : defaults.scope,
+    presets,
+  };
+}
+
+let appearanceWrite = Promise.resolve();
+export async function updateAppearancePreferences(patch: Partial<AppearancePreferences>): Promise<void> {
+  await loadAnnotationToolPreferences();
+  const next = readAppearancePreferences({ ...useAppearancePreferences.getState(), ...patch });
+  useAppearancePreferences.setState(next);
+  // Serialize writes so an older asynchronous save cannot overwrite a newer edit.
+  appearanceWrite = appearanceWrite.then(async () => {
+    if (!database || useAnnotationToolPreferences.getState().storage !== 'available') return;
+    try { await (await database).put('appearance', next, 'settings'); }
+    catch { useAnnotationToolPreferences.setState({ storage: 'session-only' }); }
+  });
+  return appearanceWrite;
+}
+
+export async function saveAppearancePreset(name: string, snapshot: AppearanceSnapshot, id = crypto.randomUUID()): Promise<boolean> {
+  await loadAnnotationToolPreferences();
+  const valid = sanitizeAppearanceSnapshot(snapshot);
+  if (!valid || !name.trim()) return false;
+  const presets = useAppearancePreferences.getState().presets.filter(p => p.id !== id);
+  await updateAppearancePreferences({ presets: [...presets, { id, name: name.trim().slice(0, 120), snapshot: valid }] });
+  return true;
+}
+
+export async function deleteAppearancePreset(id: string): Promise<void> {
+  await loadAnnotationToolPreferences();
+  await updateAppearancePreferences({ presets: useAppearancePreferences.getState().presets.filter(p => p.id !== id) });
+}
+
+export function exportAppearancePresets(): string {
+  return JSON.stringify({ version: 1, presets: useAppearancePreferences.getState().presets }, null, 2);
+}
+
+export async function importAppearancePresets(json: string): Promise<{ imported: number; rejected: number }> {
+  await loadAnnotationToolPreferences();
+  const parsed: unknown = JSON.parse(json);
+  if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.presets)) throw new Error('Unsupported appearance preset file.');
+  const accepted = readAppearancePreferences({ presets: parsed.presets }).presets;
+  const existing = useAppearancePreferences.getState().presets;
+  const additions = accepted.map(p => ({ ...p, id: crypto.randomUUID() }));
+  await updateAppearancePreferences({ presets: [...existing, ...additions] });
+  return { imported: additions.length, rejected: parsed.presets.length - additions.length };
+}
+
+/** Merge compatible appearance into a placement tool, never copy text/geometry. */
+export async function saveCrossTypeAppearanceDefaults(type: AnnotationType, properties: AnnotationData): Promise<boolean> {
+  await loadAnnotationToolPreferences();
+  const accepted = readAnnotationDefaultProperties(type, properties);
+  if (!Object.keys(accepted).length) return false;
+  const existing = useAnnotationToolPreferences.getState().tools[type]?.defaults;
+  await updatePreference(type, { defaults: { ...existing, properties: { ...existing?.properties, ...accepted } } });
+  return true;
 }

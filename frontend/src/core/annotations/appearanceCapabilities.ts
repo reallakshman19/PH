@@ -63,3 +63,7 @@ export function getTransferableAppearanceFields(type: AnnotationType): readonly 
     && !((type === 'textbox' || type === 'callout') && field === 'borderStyle'),
   );
 }
+
+/** Common configurable fields for transfer, queries, rules and persistence. */
+export const APPEARANCE_FIELDS = [...new Set(Object.keys(toolFields).flatMap(type =>
+  getTransferableAppearanceFields(type as AnnotationType)))];

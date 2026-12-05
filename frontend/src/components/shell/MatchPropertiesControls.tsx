@@ -4,9 +4,11 @@ import { Paintbrush, Settings2 } from 'lucide-react';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { useSessionStore } from '@/core/session/store';
 import { useCalloutStore } from '@/core/callout/store';
-import { captureAppearance } from '@/core/annotations/appearance';
+import { loadAnnotationToolPreferences, updateAppearancePreferences, useAppearancePreferences, saveAppearancePreset, deleteAppearancePreset, importAppearancePresets, exportAppearancePresets, saveCrossTypeAppearanceDefaults, getAnnotationDefaultFields } from '@/core/annotations/toolPreferences';
+import { ANNOTATION_TYPES, type AnnotationType } from '@/core/annotations/annotationTypes';
+import { buildSnapshotPatch, captureAppearance } from '@/core/annotations/appearance';
 import type { AppearanceField } from '@/core/annotations/appearanceCapabilities';
-import { findSimilar, planPropertyReplacement, type AppearanceScope } from '@/core/annotations/appearanceQueries';
+import { findSimilar, planPropertyReplacement, planPropertyReplacements, planAppearanceTransfer, readAppearanceRule, type AppearanceReplacementRule, type AppearanceScope } from '@/core/annotations/appearanceQueries';
 import { beginMatchProperties, cancelMatchProperties, copyAnnotationProperties, pasteAnnotationProperties, useMatchProperties } from '@/core/annotations/matchPropertiesController';
 
 const labels: Partial<Record<AppearanceField, string>> = {
@@ -29,10 +31,19 @@ export function MatchPropertiesControls() {
   const page = useSessionStore(s => s.viewState.currentPage);
   const pageCount = useSessionStore(s => s.pageCount);
   const [open, setOpen] = React.useState(false);
-  const [chosen, setChosen] = React.useState<AppearanceField[]>(fields);
-  const [criteria, setCriteria] = React.useState<AppearanceField[]>(['borderColor']);
-  const [sameType, setSameType] = React.useState(true);
-  const [scope, setScope] = React.useState<'page' | 'document' | 'range' | 'selection'>('page');
+  const chosen = useAppearancePreferences(s => s.matchFields);
+  const criteria = useAppearancePreferences(s => s.criteria);
+  const sameType = useAppearancePreferences(s => s.sameType);
+  const scope = useAppearancePreferences(s => s.scope);
+  const presets = useAppearancePreferences(s => s.presets);
+  const [presetId, setPresetId] = React.useState('');
+  const [presetName, setPresetName] = React.useState('');
+  const [defaultType, setDefaultType] = React.useState<AnnotationType>('shape-rect');
+  const [rules, setRules] = React.useState<AppearanceReplacementRule[]>([]);
+  const [findValue, setFindValue] = React.useState('');
+  const inputFile = React.useRef<HTMLInputElement>(null);
+  const preset = presets.find(p => p.id === presetId);
+  React.useEffect(() => { void loadAnnotationToolPreferences(); }, []);
   const [from, setFrom] = React.useState(1);
   const [to, setTo] = React.useState(1);
   const [field, setField] = React.useState<AppearanceField>('borderColor');
@@ -48,7 +59,8 @@ export function MatchPropertiesControls() {
   const effectiveCriteria = criteria.filter(f => available.includes(f));
   const similar = open && snapshot ? findSimilar(annotations, resolvedScope, snapshot, { fields: effectiveCriteria, sameType }) : [];
   const replacements = open && snapshot ? planPropertyReplacement(annotations, resolvedScope, snapshot, field, replacement, sameType) : [];
-  React.useEffect(() => { setOpen(false); setNotice(''); }, [documentKey]);
+  const ruleUpdates = React.useMemo(() => open ? planPropertyReplacements(annotations, resolvedScope, rules) : [], [open, annotations, scope, page, from, to, selected, rules]);
+  React.useEffect(() => { setOpen(false); setNotice(''); setRules([]); setFindValue(''); }, [documentKey]);
   React.useEffect(() => {
     if (!open) return;
     const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
@@ -81,21 +93,35 @@ export function MatchPropertiesControls() {
             }}>Paste Properties</button>
             <button className={buttonClass} disabled={!chosen.length} onClick={start}>Start Match</button>
           </div>
+          <fieldset className="space-y-1"><legend className="font-medium">Named appearance presets</legend>
+            <div className="flex gap-1"><input aria-label="Preset name" value={presetName} onChange={e => setPresetName(e.target.value)} className="min-w-0 flex-1 border rounded px-1"/>
+              <button className={buttonClass} disabled={!snapshot || !presetName.trim()} onClick={async () => { if (snapshot && await saveAppearancePreset(presetName, snapshot)) { setNotice('Preset saved.'); setPresetName(''); } }}>Save</button></div>
+            <select aria-label="Appearance preset" value={presetId} onChange={e => setPresetId(e.target.value)}><option value="">Choose preset</option>{presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+            <div className="flex flex-wrap gap-1">
+              <button className={buttonClass} disabled={!preset || !selected.length} onClick={async () => { if (!preset) return; const ids = new Set(selected); const updates = planAppearanceTransfer(preset.snapshot, annotations.filter(a => ids.has(a.id)), chosen); setNotice(await useAnnotationStore.getState().applyAppearancePatches(updates, 'Apply appearance preset') ? 'Preset applied.' : 'No compatible changes.'); }}>Apply preset</button>
+              <button className={buttonClass} disabled={!preset} onClick={() => { void deleteAppearancePreset(presetId); setPresetId(''); }}>Delete</button>
+              <button className={buttonClass} onClick={() => inputFile.current?.click()}>Import JSON</button>
+              <button className={buttonClass} onClick={() => { const url = URL.createObjectURL(new Blob([exportAppearancePresets()], { type: 'application/json' })); const link = document.createElement('a'); link.href = url; link.download = 'annotation-appearance-presets.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }}>Export JSON</button>
+              <input ref={inputFile} type="file" accept=".json,application/json" hidden onChange={async e => { const file = e.target.files?.[0]; e.target.value = ''; if (!file) return; try { const result = await importAppearancePresets(await file.text()); setNotice(`Imported ${result.imported}; ignored ${result.rejected} invalid entries.`); } catch { setNotice('Invalid preset file.'); } }}/>
+            </div>
+            <div className="flex gap-1 items-center"><select aria-label="Default destination tool" value={defaultType} onChange={e => setDefaultType(e.target.value as AnnotationType)}>{ANNOTATION_TYPES.filter(t => getAnnotationDefaultFields(t).length).map(t => <option key={t} value={t}>{t}</option>)}</select>
+              <button className={buttonClass} disabled={!preset && !snapshot} onClick={async () => { const basis = preset?.snapshot ?? snapshot; if (!basis || !source && !preset) return; const target = { ...(source ?? { id: '', pageNumber: 1, rect: { x: 0, y: 0, width: 1, height: 1 }, createdAt: 0, updatedAt: 0 }), type: defaultType, data: {} }; const patch = buildSnapshotPatch(basis, target, chosen); setNotice(await saveCrossTypeAppearanceDefaults(defaultType, patch) ? 'Tool defaults updated.' : 'No compatible defaults.'); }}>Set as tool default</button></div>
+          </fieldset>
           <fieldset><legend className="font-medium">Match fields</legend>
             <div className="grid grid-cols-2 gap-1">{fields.map(f => <label key={f} className="flex gap-1 items-center text-xs">
-              <input type="checkbox" checked={chosen.includes(f)} onChange={e => setChosen(old => e.target.checked ? [...old, f] : old.filter(x => x !== f))}/>{labels[f]}
+              <input type="checkbox" checked={chosen.includes(f)} onChange={e => void updateAppearancePreferences({ matchFields: e.target.checked ? [...chosen, f] : chosen.filter(x => x !== f) })}/>{labels[f]}
             </label>)}</div>
           </fieldset>
           <hr/>
           <p className="text-xs">Select a source object. For a multi-selection, the active object supplies the search properties.</p>
-          <label className="flex gap-2 items-center">Scope <select value={scope} onChange={e => setScope(e.target.value as typeof scope)}>
+          <label className="flex gap-2 items-center">Scope <select value={scope} onChange={e => void updateAppearancePreferences({ scope: e.target.value as typeof scope })}>
             <option value="page">Current page</option><option value="document">Entire document</option><option value="range">Page range</option><option value="selection">Selection</option>
           </select></label>
           {scope === 'range' && <div className="flex gap-2"><label>From <input className="w-16" type="number" min={1} max={pageCount} value={from} onChange={e => setFrom(Number(e.target.value))}/></label><label>To <input className="w-16" type="number" min={1} max={pageCount} value={to} onChange={e => setTo(Number(e.target.value))}/></label></div>}
-          <label className="flex gap-2"><input type="checkbox" checked={sameType} onChange={e => setSameType(e.target.checked)}/>Same object type</label>
+          <label className="flex gap-2"><input type="checkbox" checked={sameType} onChange={e => void updateAppearancePreferences({ sameType: e.target.checked })}/>Same object type</label>
           <fieldset><legend className="font-medium">Select Similar criteria</legend>
             <div className="grid grid-cols-2 gap-1">{available.map(f => <label key={f} className="flex gap-1 items-center text-xs">
-              <input type="checkbox" checked={criteria.includes(f)} onChange={e => setCriteria(old => e.target.checked ? [...old, f] : old.filter(x => x !== f))}/>{labels[f]}
+              <input type="checkbox" checked={criteria.includes(f)} onChange={e => void updateAppearancePreferences({ criteria: e.target.checked ? [...criteria, f] : criteria.filter(x => x !== f) })}/>{labels[f]}
             </label>)}</div>
           </fieldset>
           <button className={buttonClass} disabled={!snapshot || !similar.length} onClick={() => { cancelMatchProperties(); useAnnotationStore.getState().setSelection(similar.map(a => a.id)); setOpen(false); }}>Select Similar ({similar.length})</button>
@@ -110,6 +136,12 @@ export function MatchPropertiesControls() {
           <button className={buttonClass} disabled={!replacements.length || busy} onClick={async () => {
             setBusy(true); try { setNotice(await useAnnotationStore.getState().applyAppearancePatches(replacements, 'Replace annotation properties') ? 'Replacement applied.' : 'No changes applied.'); } finally { setBusy(false); }
           }}>Replace ({replacements.length})</button>
+          <fieldset className="space-y-1"><legend className="font-medium">Multiple replacement rules (original values)</legend>
+            <input aria-label="Rule find value" value={findValue} onChange={e => setFindValue(e.target.value)} placeholder="Find value (or use source)" className="w-full border rounded p-1"/>
+            <button className={buttonClass} onClick={() => { const rule = readAppearanceRule({ field, find: findValue || String(snapshot?.properties[field] ?? ''), replace: replacement, ...(sameType && snapshot ? { type: snapshot.type } : {}) }); if (rule) { setRules(old => [...old, rule]); setFindValue(''); setNotice('Rule added.'); } else setNotice('Invalid rule values.'); }}>Add rule</button>
+            {rules.map((r, index) => <div key={index} className="flex items-center justify-between text-xs"><span>{labels[r.field]}: {r.find} → {r.replace}{r.type ? ` (${r.type})` : ''}</span><button className={buttonClass} onClick={() => setRules(old => old.filter((_, i) => i !== index))}>Remove</button></div>)}
+            <button className={buttonClass} disabled={!ruleUpdates.length || busy} onClick={async () => { setBusy(true); try { setNotice(await useAnnotationStore.getState().applyAppearancePatches(ruleUpdates, 'Replace annotation properties (multiple rules)') ? 'Rules applied in one operation.' : 'No changes applied.'); } finally { setBusy(false); } }}>Apply rules ({ruleUpdates.length})</button>
+          </fieldset>
           <p role="status" className="text-xs">{notice}</p>
         </section>
       </div>, document.body)}

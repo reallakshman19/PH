@@ -1,8 +1,9 @@
 import type { PdfAnnotation } from './types';
-import type { AppearanceField } from './appearanceCapabilities';
+import { APPEARANCE_FIELDS, type AppearanceField } from './appearanceCapabilities';
+import { isAnnotationType } from './annotationTypes';
 import { buildSnapshotPatch, captureAppearance, prepareAppearanceData, type AppearanceSnapshot, type AppearanceUpdate } from './appearance';
 
-export type AppearanceScope = { kind: 'selection'; ids: readonly string[] } | { kind: 'page'; page: number } | { kind: 'range'; from: number; to: number } | { kind: 'document' };
+export type AppearanceScope = { kind: 'selection'; ids: readonly string[] } | { kind: 'page'; page: number } | { kind: 'range'; from: number; to: number } | { kind: 'document' } | { kind: 'pages'; pages: readonly number[] };
 export interface AppearanceCriteria { fields: readonly AppearanceField[]; sameType: boolean }
 
 export function annotationsInScope(items: readonly PdfAnnotation[], scope: AppearanceScope): PdfAnnotation[] {
@@ -11,6 +12,7 @@ export function annotationsInScope(items: readonly PdfAnnotation[], scope: Appea
     const ids = new Set(scope.ids);
     return items.filter(a => ids.has(a.id));
   }
+  if (scope.kind === 'pages') { const pages = new Set(scope.pages); return items.filter(a => pages.has(a.pageNumber)); }
   if (scope.kind === 'page') return items.filter(a => a.pageNumber === scope.page);
   return items.filter(a => a.pageNumber >= Math.min(scope.from, scope.to) && a.pageNumber <= Math.max(scope.from, scope.to));
 }
@@ -48,7 +50,7 @@ export function parseReplacement(field: AppearanceField, text: string): string |
   if (field === 'borderWidth' || field === 'fontSize' || field === 'opacity' || field === 'borderRadius' || field === 'lineHeight') {
     if (!value) return;
     const n = Number(value);
-    return Number.isFinite(n) && n >= 0 && (field !== 'opacity' || n <= 1) && (field !== 'fontSize' || n > 0) ? n : undefined;
+    return Number.isFinite(n) && n >= 0 && (field !== 'opacity' || n <= 1) && (field !== 'fontSize' || (n >= 6 && n <= 144)) ? n : undefined;
   }
   const choices: Partial<Record<AppearanceField, readonly string[]>> = {
     borderStyle: ['solid', 'dashed', 'dotted', 'none'],
@@ -67,4 +69,55 @@ export function planPropertyReplacement(items: readonly PdfAnnotation[], scope: 
   if (value === undefined || equals(value, source.properties[field])) return [];
   const targets = findSimilar(items, scope, source, { fields: [field], sameType });
   return planAppearanceTransfer({ type: source.type, properties: { [field]: value } }, targets, [field]);
+}
+
+
+export interface AppearanceReplacementRule {
+  field: AppearanceField;
+  find: string;
+  replace: string;
+  type?: PdfAnnotation['type'];
+}
+
+/** JSON recipes and interactive rules share validation. Rules refer to original
+ * values, not the result of another rule; first matching rule per field wins. */
+export function readAppearanceRule(input: unknown): AppearanceReplacementRule | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return;
+  const r = input as Record<string, unknown>;
+  if (!APPEARANCE_FIELDS.includes(r.field as AppearanceField) || typeof r.find !== 'string' || typeof r.replace !== 'string') return;
+  const field = r.field as AppearanceField;
+  if (parseReplacement(field, r.find) === undefined || parseReplacement(field, r.replace) === undefined) return;
+  if (r.type !== undefined && (typeof r.type !== 'string' || !isAnnotationType(r.type))) return;
+  return { field, find: r.find, replace: r.replace, ...(r.type !== undefined && { type: r.type as PdfAnnotation['type'] }) };
+}
+
+export function planPropertyReplacements(items: readonly PdfAnnotation[], scope: AppearanceScope, rules: readonly AppearanceReplacementRule[]): AppearanceUpdate[] {
+  const compiled = rules.flatMap(input => {
+    const rule = readAppearanceRule(input);
+    return rule ? [{ ...rule, before: parseReplacement(rule.field, rule.find), after: parseReplacement(rule.field, rule.replace) }] : [];
+  });
+  return annotationsInScope(items, scope).flatMap(target => {
+    if (target.data.locked || target.data.nativeIdentityAmbiguous || !compiled.length) return [];
+    const snapshot = captureAppearance(target);
+    const patch: AppearanceUpdate['patch'] = {};
+    for (const r of compiled) {
+      if (Object.hasOwn(patch, r.field) || (r.type && r.type !== target.type)
+        || !equals(snapshot.properties[r.field], r.before) || equals(r.before, r.after)) continue;
+      Object.assign(patch, buildSnapshotPatch({ type: target.type, properties: { [r.field]: r.after } }, target, [r.field]));
+    }
+    return prepareAppearanceData(target, patch) ? [{ id: target.id, patch }] : [];
+  });
+}
+
+export function summarizeAppearance(items: readonly PdfAnnotation[]) {
+  const values = new Map<AppearanceField, { value: unknown; mixed: boolean; count: number }>();
+  for (const item of items) {
+    for (const [key, value] of Object.entries(captureAppearance(item).properties)) {
+      const field = key as AppearanceField;
+      const previous = values.get(field);
+      if (previous) { previous.mixed ||= !equals(previous.value, value); previous.count++; }
+      else values.set(field, { value, mixed: false, count: 1 });
+    }
+  }
+  return values;
 }
