@@ -1,3 +1,5 @@
+import { useActiveStandaloneCad } from '@/core/engineering-canvas/standaloneDocument';
+import { stepStandaloneV3, useStandaloneV3History } from '@/core/engineering-v3/standaloneLive';
 import { APP_BRAND } from '../../core/appBrand';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
@@ -64,13 +66,16 @@ export const TopNav: React.FC = () => {
   })));
   const useLocalWriterHistory =
     activeMode === 'write' && documentMeta?.mode === 'blankDocument';
-  const canUndo = useLocalWriterHistory
+  const cadSheet = useActiveStandaloneCad();
+  const canvasHistory = useStandaloneV3History();
+  const canUndo = cadSheet ? Boolean(canvasHistory?.past.length) : useLocalWriterHistory
     ? writerUndoStack.length > 0
     : documentUndoStack.length > 0;
-  const canRedo = useLocalWriterHistory
+  const canRedo = cadSheet ? Boolean(canvasHistory?.future.length) : useLocalWriterHistory
     ? writerRedoStack.length > 0
     : documentRedoStack.length > 0;
   const handleUndo = () => {
+    if (cadSheet) { stepStandaloneV3(cadSheet, 'undo'); return; }
     if (useLocalWriterHistory) {
       undoWriter();
       return;
@@ -78,6 +83,7 @@ export const TopNav: React.FC = () => {
     void applyUndo();
   };
   const handleRedo = () => {
+    if (cadSheet) { stepStandaloneV3(cadSheet, 'redo'); return; }
     if (useLocalWriterHistory) {
       redoWriter();
       return;

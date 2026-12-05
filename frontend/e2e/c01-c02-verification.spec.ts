@@ -101,7 +101,7 @@ test('C01/C02 Engineering V3 renders native content, supports 3D extrusion, cali
   await expect(normal.locator('[data-annotation-type]')).toHaveCount(0);
 });
 
-test('C01 Standalone Engineering V3 migrates legacy .pdfhub.cad.json drawings cleanly', async ({ page }) => {
+test('C01 V3 is the standalone editor and reopens legacy native JSON without an editor switch', async ({ page, browser }) => {
   await page.setViewportSize({ width: 1440, height: 960 });
   await stubNativeFilePickers(page);
   await page.goto('./');
@@ -124,19 +124,29 @@ test('C01 Standalone Engineering V3 migrates legacy .pdfhub.cad.json drawings cl
   // Export legacy standalone CAD JSON
   const [dl] = await Promise.all([
     page.waitForEvent('download'),
-    workspace.getByRole('button', { name: 'Save CAD drawing' }).click(),
+    workspace.getByRole('button', { name: 'Export native CAD JSON' }).click(),
   ]);
   const legacyJson = Buffer.from(await readFile(await dl.path(), 'utf8'));
 
-  // Enter Engineering V3 standalone view and import the legacy CAD JSON
-  await workspace.getByRole('button', { name: 'Engineering V3' }).click();
   const v3Standalone = page.getByRole('region', { name: 'Standalone Engineering V3' });
   await expect(v3Standalone).toBeVisible();
-  const [openChooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    v3Standalone.getByRole('button', { name: 'Open V3 drawing' }).click(),
-  ]);
-  await openChooser.setFiles({ name: 'legacy-drawing.pdfhub.cad.json', mimeType: 'application/json', buffer: legacyJson });
-  await expect(v3Standalone).toContainText('Migrated 1 legacy CAD entities to Engineering V3.');
+  await expect(page.getByRole('button', { name: 'Legacy CAD', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(v3Standalone.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
+  await page.keyboard.press('Control+Shift+z');
   await expect(v3Standalone.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+  const [savedViaShortcut] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+  expect(savedViaShortcut.suggestedFilename()).toMatch(/[.]v3[.]zip$/);
+  const fresh = await browser.newContext();
+  try {
+    const reopened = await fresh.newPage();
+    await reopened.goto('./');
+    await reopened.getByLabel('Open CAD drawing file').setInputFiles({
+      name: 'legacy-drawing.pdfhub.cad.json', mimeType: 'application/json', buffer: legacyJson,
+    });
+    const canvasV3 = reopened.getByRole('region', { name: 'Standalone Engineering V3' });
+    await expect(canvasV3).toBeVisible();
+    await expect(canvasV3.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
+  } finally { await fresh.close(); }
+
 });

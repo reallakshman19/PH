@@ -1,14 +1,7 @@
-import type {EditSession} from './editing';
 import {makeArchive,regionStorageKey,sessionDocument,type EngineeringProjectArchive} from './projectArchive';
 import {loadProject,persistProject,restoreSessions} from './projectPersistence';
-/** Module-scoped in-memory snapshots for the current source revision. This module is loaded
- * lazily by common Save Project; no OCR or Writer editing dependencies. */
-const projects=new Map<string,Map<string,EditSession>>();
-export function engineeringSessions(documentId:string):Map<string,EditSession>{
-  let map=projects.get(documentId);
-  if(!map){map=new Map();projects.set(documentId,map);}
-  return map;
-}
+import {engineeringSessions} from './projectSessions';
+export {engineeringSessions} from './projectSessions';
 export async function captureEngineeringProject(documentId:string,sourceRevisionId=documentId):Promise<EngineeringProjectArchive|undefined>{
   const map=engineeringSessions(documentId);
   if(typeof indexedDB!=='undefined'){
