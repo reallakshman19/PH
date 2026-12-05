@@ -18,6 +18,10 @@ export interface VectorCalloutPlanOptions {
   fontSize?: number;
   isReview?: boolean;
   leaderPath?: LeaderPath;
+  backgroundColor?: string;
+  borderColor?: string;
+  textColor?: string;
+  leaderColor?: string;
 }
 
 export function assertValidRect(rect: Rect, label: string): void {
@@ -67,7 +71,12 @@ export function buildVectorCalloutPlan(
   const fontSize = options.fontSize ?? 10;
   const width = options.width ?? initialBox.width ?? 200;
   
-  const style = getStyleContract(isReview, fontSize);
+  const style = getStyleContract(isReview, fontSize, {
+    backgroundColor: options.backgroundColor,
+    borderColor: options.borderColor,
+    textColor: options.textColor,
+    leaderColor: options.leaderColor,
+  });
   const dims = calculateCalloutBoxDimensions(tag, note, confidence, width, style.fontSize);
   
   const requestedHeight = initialBox.height ?? 0;

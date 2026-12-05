@@ -203,4 +203,73 @@ describe('psIsonoteRecipe', () => {
     );
     expect(exactReferences).toHaveLength(0);
   });
+
+  it('matches composite delimited tags, out-of-order splits, stacked wrapped tags, Unicode dashes, and deduplicates overstrikes', () => {
+    const mappings: PsIsonoteMapping[] = [
+      { psNo: 'P1110108', literalFind: true, isonote: 'Line check', sourceRow: 1 },
+      { psNo: '11-VBL-20106', literalFind: true, isonote: 'Wrapped valve', sourceRow: 2 },
+      { psNo: 'PT NO', literalFind: true, isonote: 'Header', sourceRow: 3 },
+      { psNo: 'XXX', literalFind: true, isonote: 'Split reversed', sourceRow: 4 },
+      { psNo: 'X-Y', literalFind: true, isonote: 'En-dash', sourceRow: 5 },
+      { psNo: 'VALVE-12', literalFind: true, isonote: 'Boundary guard', sourceRow: 6 },
+    ];
+    const items: TextLayerItem[] = [
+      textItem('comp', '2"-P1110108-96620M0-01', 20, 40, 140),
+      textItem('wrap1', '11-VBL-', 200, 100, 32),
+      textItem('wrap2', '20106', 203, 112, 24),
+      textItem('stk1', 'PT', 300, 100, 12),
+      textItem('stk2', 'NO', 300, 112, 14),
+      textItem('rev1', 'X', 416, 200, 8),
+      textItem('rev2', 'XX', 400, 200, 16),
+      textItem('dash', 'X\u2013Y', 50, 260, 22),
+      textItem('guard1', 'VALVE-12', 50, 320, 48),
+      textItem('guard1_dup', 'VALVE-12', 50, 320, 48),
+      textItem('guard2', 'VALVE-12A', 150, 320, 54),
+    ];
+
+    const refs = findPsIsonoteReferencesInTextItems(items, mappings, 1);
+    expect(refs.map((r) => r.psNo).sort()).toEqual([
+      '11-VBL-20106',
+      'P1110108',
+      'PT NO',
+      'VALVE-12',
+      'X-Y',
+      'XXX',
+    ]);
+  });
+
+  it('matches structured Find identifiers exactly while tolerating terminal punctuation', () => {
+    const mapping: PsIsonoteMapping = { psNo: 'VBL-20106', literalFind: true, isonote: 'Inspect', sourceRow: 1 };
+    const items = [
+      textItem('exact', '(VBL-20106).', 20, 40, 100),
+      textItem('prefix', '11-VBL-20106', 20, 80, 100),
+      textItem('decimal', 'VBL-20106.1', 20, 120, 100),
+      textItem('slash', 'VBL-20106/2', 20, 160, 100),
+      textItem('hyphen', 'VBL-20106-A', 20, 200, 100),
+    ];
+    expect(findPsIsonoteReferencesInTextItems(items, [mapping], 1).map((ref) => ref.rect.y)).toEqual([40]);
+  });
+
+  it('uses found text as Tag header for label-less literal Find and honors fontSize option without box overlap', () => {
+    const litMapping: PsIsonoteMapping = {
+      psNo: 'SL-111039.1',
+      literalFind: true,
+      isonote: '-875 R',
+      sourceRow: 1,
+    };
+    const detected = reference('SL-111039.1', 200, litMapping);
+    const { callouts } = buildPsIsonoteAnnotationRecipe(scan([detected]), { fontSize: 16 });
+    const model = callouts[0].professionalModel!;
+    expect(model.tag).toBe('Tag: SL-111039.1');
+    expect(model.style.fontSize).toBe(16);
+    const box = callouts[0].box;
+    const overlapsTarget = !(
+      box.x + box.width <= detected.rect.x
+      || detected.rect.x + detected.rect.width <= box.x
+      || box.y + box.height <= detected.rect.y
+      || detected.rect.y + detected.rect.height <= box.y
+    );
+    expect(overlapsTarget).toBe(false);
+    expect(box.x + box.width / 2).toBeGreaterThan(detected.rect.x + detected.rect.width / 2);
+  });
 });

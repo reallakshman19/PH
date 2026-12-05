@@ -91,32 +91,85 @@ export interface ProfessionalCalloutModel {
  * - Sharp architectural square corners (cornerRadius 0)
  * - Deep black / jet slate borders and typography (#000000 / #0f172a)
  */
-export function getStyleContract(isReview = false, fontSize = 10): StyleContract {
-  if (isReview) {
-    return {
-      version: 'v1',
-      isReview: true,
-      backgroundColor: '#ffffff', // Solid white masking background
-      textColor: '#0f172a',       // Jet slate engineering typography
-      borderColor: '#b91c1c',     // Crisp architectural crimson accent for review state
-      leaderColor: '#b91c1c',
-      fontSize,
-      fontFamily: 'Helvetica',
-      borderWidth: 1.0,           // Clear precise 1.0pt review weight
-      cornerRadius: 0,            // Square engineering corners
-    };
+export interface CalloutStyleOverrides {
+  backgroundColor?: string;
+  borderColor?: string;
+  textColor?: string;
+  leaderColor?: string;
+}
+
+/**
+ * Normalizes a CSS/PDF hex color string (optionally accepting 'transparent').
+ * Returns undefined for unset/'auto'/malformed inputs so callers fall back cleanly.
+ */
+export function normalizeCalloutColor(
+  value: string | undefined,
+  allowTransparent = false,
+): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'auto' || lower === 'default') return undefined;
+  if (allowTransparent && (lower === 'transparent' || lower === 'none')) {
+    return 'transparent';
   }
+  const hex = lower.startsWith('#') ? lower.slice(1) : lower;
+  if (/^[0-9a-f]{3}$/.test(hex)) {
+    return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`;
+  }
+  if (/^[0-9a-f]{6}$/.test(hex)) {
+    return `#${hex}`;
+  }
+  return undefined;
+}
+
+export function getStyleContract(
+  isReview = false,
+  fontSize = 10,
+  overrides?: CalloutStyleOverrides,
+): StyleContract {
+  const base: StyleContract = isReview
+    ? {
+        version: 'v1',
+        isReview: true,
+        backgroundColor: '#ffffff', // Solid white masking background
+        textColor: '#0f172a',       // Jet slate engineering typography
+        borderColor: '#b91c1c',     // Crisp architectural crimson accent for review state
+        leaderColor: '#b91c1c',
+        fontSize,
+        fontFamily: 'Helvetica',
+        borderWidth: 1.0,           // Clear precise 1.0pt review weight
+        cornerRadius: 0,            // Square engineering corners
+      }
+    : {
+        version: 'v1',
+        isReview: false,
+        backgroundColor: '#ffffff', // Solid white masking background
+        textColor: '#0f172a',       // Jet slate engineering typography
+        borderColor: '#000000',     // Solid CAD black ruled box
+        leaderColor: '#000000',     // Solid CAD black leader line
+        fontSize,
+        fontFamily: 'Helvetica',
+        borderWidth: 0.75,          // 0.75pt (0.25mm) standard CAD line weight
+        cornerRadius: 0,            // Square engineering corners
+      };
+
+  if (!overrides) return base;
+
+  const backgroundColor = normalizeCalloutColor(overrides.backgroundColor, true);
+  const borderColor = normalizeCalloutColor(overrides.borderColor, true);
+  const textColor = normalizeCalloutColor(overrides.textColor, false);
+  const leaderColor =
+    normalizeCalloutColor(overrides.leaderColor, false) ??
+    (borderColor && borderColor !== 'transparent' ? borderColor : undefined);
+
   return {
-    version: 'v1',
-    isReview: false,
-    backgroundColor: '#ffffff', // Solid white masking background
-    textColor: '#0f172a',       // Jet slate engineering typography
-    borderColor: '#000000',     // Solid CAD black ruled box
-    leaderColor: '#000000',     // Solid CAD black leader line
-    fontSize,
-    fontFamily: 'Helvetica',
-    borderWidth: 0.75,          // 0.75pt (0.25mm) standard CAD line weight
-    cornerRadius: 0,            // Square engineering corners
+    ...base,
+    ...(backgroundColor !== undefined ? { backgroundColor } : {}),
+    ...(borderColor !== undefined ? { borderColor } : {}),
+    ...(textColor !== undefined ? { textColor } : {}),
+    ...(leaderColor !== undefined ? { leaderColor } : {}),
   };
 }
 

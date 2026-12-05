@@ -179,6 +179,38 @@ function cleanIsonote(value: string): string {
   return cleanCell(value).replace(/\s+/g, ' ');
 }
 
+function isClosingQuoteAhead(source: string, index: number, delimiter: string): boolean {
+  let cursor = index + 1;
+  while (
+    cursor < source.length && source[cursor] !== delimiter
+    && (source[cursor] === ' ' || source[cursor] === '\t')
+  ) {
+    cursor += 1;
+  }
+  if (cursor >= source.length) return true;
+  const next = source[cursor];
+  return next === delimiter || next === '\n' || next === '\r';
+}
+
+function hasClosingQuoteOnPhysicalLine(source: string, startQuoteIndex: number, delimiter: string): boolean {
+  for (let cursor = startQuoteIndex + 1; cursor < source.length; cursor += 1) {
+    const ch = source[cursor];
+    if (ch === '\n' || ch === '\r') {
+      break;
+    }
+    if (ch === '"') {
+      if (source[cursor + 1] === '"') {
+        cursor += 1;
+        continue;
+      }
+      if (isClosingQuoteAhead(source, cursor, delimiter)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function countDelimiterOutsideQuotes(line: string, delimiter: string): number {
   let count = 0;
   let quoted = false;
@@ -189,6 +221,10 @@ function countDelimiterOutsideQuotes(line: string, delimiter: string): number {
     if (char === '"') {
       if (quoted && line[index + 1] === '"') {
         index += 1;
+      } else if (quoted && isClosingQuoteAhead(line, index, delimiter)) {
+        quoted = false;
+      } else if (quoted && hasClosingQuoteOnPhysicalLine(line, index, delimiter)) {
+        // Inch mark (e.g. 6"-PIPE) inside a quoted cell that closes later on this line.
       } else if (quoted) {
         quoted = false;
       } else if (atCellStart) {
@@ -235,6 +271,7 @@ function parseDelimitedText(text: string, delimiter: string): string[][] {
   let row: string[] = [];
   let cell = '';
   let quoted = false;
+  let atCellStart = true;
   const source = text.replace(/^\uFEFF/, '');
   for (let index = 0; index < source.length; index += 1) {
     const char = source[index];
@@ -243,8 +280,23 @@ function parseDelimitedText(text: string, delimiter: string): string[][] {
       if (quoted && source[index + 1] === '"') {
         cell += '"';
         index += 1;
-      } else if (quoted || cell === '') {
-        quoted = !quoted;
+      } else if (quoted && isClosingQuoteAhead(source, index, delimiter)) {
+        quoted = false;
+      } else if (
+        quoted
+        && !cell.includes('\n')
+        && !cell.includes('\r')
+        && hasClosingQuoteOnPhysicalLine(source, index, delimiter)
+      ) {
+        // Treat internal inch marks like 6" inside "6"-PIPE" as literal text when the
+        // closing delimiter-aligned quote follows later on the same line.
+        cell += '"';
+      } else if (quoted) {
+        quoted = false;
+      } else if (atCellStart) {
+        cell = '';
+        quoted = true;
+        atCellStart = false;
       } else {
         cell += '"';
       }
@@ -254,6 +306,7 @@ function parseDelimitedText(text: string, delimiter: string): string[][] {
     if (!quoted && char === delimiter) {
       row.push(cleanCell(cell));
       cell = '';
+      atCellStart = true;
       continue;
     }
 
@@ -265,9 +318,13 @@ function parseDelimitedText(text: string, delimiter: string): string[][] {
       rows.push(row);
       row = [];
       cell = '';
+      atCellStart = true;
       continue;
     }
 
+    if (!quoted && !/\s/.test(char)) {
+      atCellStart = false;
+    }
     cell += char;
   }
 
@@ -375,15 +432,30 @@ export function parsePsIsonoteTable(text: string, options: PsIsonoteParseOptions
 
   const firstRow = rows[0];
   const normalizedFirst = firstRow.map(normalizeHeader);
-  const hasFindHeader = FIND_HEADER_ALIASES.has(normalizedFirst[0]);
-  const hasLegacyHeader = normalizedFirst.some((header) => PS_HEADER_ALIASES.has(header))
+  const canHaveHeader = rows.length > 1;
+  const hasThreeColFindHeader = canHaveHeader
+    && firstRow.length === 3
+    && FIND_HEADER_ALIASES.has(normalizedFirst[0])
+    && ISONOTE_HEADER_ALIASES.has(normalizedFirst[2] ?? '');
+  const hasTwoColFindHeader = canHaveHeader
+    && firstRow.length === 2
+    && FIND_HEADER_ALIASES.has(normalizedFirst[0])
+    && ISONOTE_HEADER_ALIASES.has(normalizedFirst[1] ?? '');
+  const hasFindHeader = hasThreeColFindHeader || hasTwoColFindHeader;
+  const hasLegacyHeader = canHaveHeader
+    && normalizedFirst.some((header) => PS_HEADER_ALIASES.has(header))
     && normalizedFirst.some((header) => ISONOTE_HEADER_ALIASES.has(header));
-  const hasHeader = hasLegacyHeader
-    || (hasFindHeader && ISONOTE_HEADER_ALIASES.has(normalizedFirst[2] ?? ''));
-  if (hasFindHeader && !hasHeader) {
+  const hasHeader = hasLegacyHeader || hasFindHeader;
+  if (
+    canHaveHeader
+    && firstRow.length === 3
+    && FIND_HEADER_ALIASES.has(normalizedFirst[0])
+    && FAMILY_HEADER_ALIASES.has(normalizedFirst[1] ?? '')
+    && !hasHeader
+  ) {
     throw new Error('Use Find, Label, Callout as the three column headings.');
   }
-  const positional = !hasLegacyHeader && firstRow.length === 3;
+  const positional = !hasLegacyHeader && (firstRow.length === 3 || hasTwoColFindHeader);
 
   const headers = hasHeader
     ? firstRow
@@ -392,17 +464,18 @@ export function parsePsIsonoteTable(text: string, options: PsIsonoteParseOptions
 
   let psColumn = findHeaderIndex(headers, PS_HEADER_ALIASES);
   let isonoteColumn = findHeaderIndex(headers, ISONOTE_HEADER_ALIASES);
-  const familyColumn = positional ? 1 : findHeaderIndex(headers, FAMILY_HEADER_ALIASES);
+  let familyColumn = positional ? (hasTwoColFindHeader ? -1 : 1) : findHeaderIndex(headers, FAMILY_HEADER_ALIASES);
   const tagNoColumn = findHeaderIndex(headers, TAG_NO_HEADER_ALIASES);
   const confidenceColumn = findHeaderIndex(headers, CONFIDENCE_HEADER_ALIASES);
   const pipeColumn = findHeaderIndex(headers, PIPE_HEADER_ALIASES);
 
   if (positional) {
     psColumn = 0;
-    isonoteColumn = 2;
+    isonoteColumn = hasTwoColFindHeader ? 1 : 2;
   } else {
     if (psColumn < 0) psColumn = inferPsColumn(dataRows);
     if (isonoteColumn < 0) isonoteColumn = inferIsonoteColumn(dataRows, psColumn);
+    if (hasTwoColFindHeader) familyColumn = -1;
   }
 
   if (psColumn < 0) {
@@ -429,17 +502,28 @@ export function parsePsIsonoteTable(text: string, options: PsIsonoteParseOptions
   dataRows.forEach((row, dataIndex) => {
     throwIfAborted(options.signal, 'parse PS/ISONOTE table');
     const sourceRow = dataIndex + (hasHeader ? 2 : 1);
-    if (positional && row.length !== 3) {
-      pushWarning(`Row ${sourceRow}: expected Find, optional Label, and Callout. Keep the middle cell blank if unused; quote commas within text.`);
+    const rawRow = row;
+    const expectedPositionalCols = hasTwoColFindHeader ? 2 : 3;
+    const twoColWithBlankMiddle = hasTwoColFindHeader && rawRow.length === 3 && !cleanCell(rawRow[1] ?? '');
+    if (positional && rawRow.length !== expectedPositionalCols && !twoColWithBlankMiddle) {
+      pushWarning(
+        hasTwoColFindHeader
+          ? `Row ${sourceRow}: expected Find and Callout columns; quote commas within text.`
+          : `Row ${sourceRow}: expected Find, optional Label, and Callout. Keep the middle cell blank if unused; quote commas within text.`,
+      );
       return;
     }
-    const rawPs = row[psColumn] ?? '';
+    const effectiveIsonoteCol = twoColWithBlankMiddle ? 2 : isonoteColumn;
+    const rawPs = rawRow[psColumn] ?? '';
     const legacyPs = normalizePsNumber(rawPs);
-    // Keep positional PS rows backward-compatible when their first field is fully a PS
-    // identifier; a numeric generic identifier or phrase containing 'PS' is not a PS row.
-    const literalFind = positional && (hasFindHeader || !/^PS\s*[-‐‑‒–—−]\s*[A-Z0-9]{2,12}(?:\s*[./]\s*[A-Z0-9]{1,12})*$/i.test(rawPs));
-    const psNo = literalFind ? rawPs.replace(/\s+/g, ' ').toUpperCase() : legacyPs;
-    const isonote = cleanIsonote(row[isonoteColumn] ?? '');
+    const isLegacyPsToken = /^PS\s*[-‐‑‒–—−]\s*[0-9]{2,12}(?:\s*[./]\s*[A-Z0-9]{1,12})*$/i.test(rawPs);
+    // Keep positional PS rows backward-compatible when their first field is a numeric PS
+    // identifier; non-PS tokens (including "PS-AB") or rows in a <=3-column table without a
+    // valid PS identifier fall back cleanly to literal Find matching.
+    const literalFind = (positional && (hasFindHeader || !isLegacyPsToken))
+      || (!positional && firstRow.length <= 3 && !legacyPs && rawPs.trim().length > 0);
+    const psNo = literalFind ? normalizeDash(rawPs).replace(/\s+/g, ' ').toUpperCase() : legacyPs;
+    const isonote = cleanIsonote(rawRow[effectiveIsonoteCol] ?? '');
     const family = familyColumn >= 0 ? cleanCell(row[familyColumn] ?? '') : '';
     const tagNo = tagNoColumn >= 0 ? cleanCell(row[tagNoColumn] ?? '') : '';
     const confidence = confidenceColumn >= 0 ? cleanCell(row[confidenceColumn] ?? '') : '';

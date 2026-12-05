@@ -17,7 +17,11 @@ export class TemplateVarEngine {
   }
 
   expandStep<T extends MacroStep>(step: T, vars: Record<string, string>): T {
-    return this.expandUnknown(step, vars) as T;
+    return this.expandValue(step, vars);
+  }
+
+  expandValue<T>(value: T, vars: Record<string, string>): T {
+    return this.expandUnknown(value, vars) as T;
   }
 
   private expandUnknown(value: unknown, vars: Record<string, string>): unknown {

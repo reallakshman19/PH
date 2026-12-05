@@ -17,6 +17,7 @@ import { useSessionStore } from '@/core/session/store';
 import { downloadBlob } from '@/core/document/download';
 import { snapshotMacroPreview } from '@/core/macro/previewIdentity';
 import { runMacroRecipeAgainstSession } from '@/core/macro/sessionRunner';
+import { templateVarEngine } from '@/core/macro/template-vars';
 import type { MacroRecipe, PageSelector } from '@/core/macro/types';
 import {
   buildPsIsonoteAnnotationRecipe,
@@ -82,6 +83,9 @@ interface AuditArtifact {
   noteWidth: number;
   fontSize: number;
   includeFamily: boolean;
+  backgroundColor: string;
+  borderColor?: string;
+  textColor: string;
   report: PsIsonoteAuditReport;
 }
 
@@ -168,6 +172,10 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
   const [noteWidth, setNoteWidth] = React.useState(220);
   const [fontSize, setFontSize] = React.useState(10);
   const [includeFamily, setIncludeFamily] = React.useState(true);
+  const [boxFillColor, setBoxFillColor] = React.useState('#ffffff');
+  const [isBoxTransparent, setIsBoxTransparent] = React.useState(false);
+  const [customBorderColor, setCustomBorderColor] = React.useState<string | undefined>(undefined);
+  const [textColor, setTextColor] = React.useState('#0f172a');
   const [skipExisting, setSkipExisting] = React.useState(true);
   const [tolerance, setTolerance] = React.useState<'stem' | 'exact'>('exact');
   const [pipeLineStemMin, setPipeLineStemMin] = React.useState(6);
@@ -191,14 +199,20 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
 
   const parsedState = React.useMemo(() => parseSource(sourceText), [sourceText]);
   const selectedPagesKey = selectedPages.join(',');
+  const backgroundColor = isBoxTransparent ? 'transparent' : boxFillColor;
+  const borderColor = customBorderColor;
+
   const recipeOptions = React.useMemo<PsIsonoteRecipeOptions>(() => ({
     placement,
     noteWidth,
     fontSize,
     includeFamily,
+    backgroundColor,
+    ...(borderColor !== undefined ? { borderColor } : {}),
+    textColor,
     tolerance,
     pipeLineStemLength: [pipeLineStemMin, pipeLineStemMax] as [number, number],
-  }), [fontSize, includeFamily, noteWidth, placement, tolerance, pipeLineStemMin, pipeLineStemMax]);
+  }), [backgroundColor, borderColor, fontSize, includeFamily, noteWidth, placement, textColor, tolerance, pipeLineStemMin, pipeLineStemMax]);
 
   const scanResult = scanArtifact &&
     scanArtifact.documentBytes === workingBytes &&
@@ -222,7 +236,10 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
     auditArtifact.placement === placement &&
     auditArtifact.noteWidth === noteWidth &&
     auditArtifact.fontSize === fontSize &&
-    auditArtifact.includeFamily === includeFamily
+    auditArtifact.includeFamily === includeFamily &&
+    auditArtifact.backgroundColor === backgroundColor &&
+    auditArtifact.borderColor === borderColor &&
+    auditArtifact.textColor === textColor
     ? auditArtifact.report
     : null;
 
@@ -241,9 +258,12 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
     noteWidth,
     fontSize,
     includeFamily,
+    ...(backgroundColor !== '#ffffff' ? { backgroundColor } : {}),
+    ...(borderColor !== undefined ? { borderColor } : {}),
+    ...(textColor !== '#0f172a' ? { textColor } : {}),
     tolerance,
     pipeLineStemLength: [pipeLineStemMin, pipeLineStemMax] as [number, number],
-  }), [fontSize, includeFamily, noteWidth, placement, scope, selectedPages, skipExisting, tolerance, viewState.currentPage, pipeLineStemMin, pipeLineStemMax]);
+  }), [backgroundColor, borderColor, fontSize, includeFamily, noteWidth, placement, scope, selectedPages, skipExisting, textColor, tolerance, viewState.currentPage, pipeLineStemMin, pipeLineStemMax]);
 
   const runScan = React.useCallback(async (): Promise<PsIsonoteScanResult> => {
     if (!workingBytes) throw new Error('Open a PDF before searching for Find text.');
@@ -316,6 +336,9 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
       noteWidth,
       fontSize,
       includeFamily,
+      backgroundColor,
+      borderColor,
+      textColor,
       report: buildPsIsonoteAuditReport(parsedState.result.mappings, options.result, {
         identity,
         phase: options.phase,
@@ -324,7 +347,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
         ...(options.failureMessage ? { failureMessage: options.failureMessage } : {}),
       }),
     });
-  }, [buildScopeIdentity, fileName, fontSize, includeFamily, noteWidth, parsedState.result, placement, scope, selectedPagesKey, skipExisting, sourceText, tolerance, viewState.currentPage]);
+  }, [backgroundColor, borderColor, buildScopeIdentity, fileName, fontSize, includeFamily, noteWidth, parsedState.result, placement, scope, selectedPagesKey, skipExisting, sourceText, textColor, tolerance, viewState.currentPage]);
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -417,8 +440,10 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
         throw new Error('No Find entries matched the searchable PDF text. Check the text in column 1 and confirm that the PDF has a text layer (not just a scanned image).');
       }
 
+      const runNow = new Date();
       const execution = await runMacroRecipeAgainstSession(recipe, {
         saveOutputs: false,
+        now: runNow,
         expectedPreview: { ...inputSnapshot, recipeSignature: JSON.stringify(recipe) },
       });
       if (execution.success === false) {
@@ -430,15 +455,27 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
       outputDocumentKey = outputSession.documentKey;
       if (!outputBytes) throw new Error('Annotation completed without an output working copy.');
 
+      const runVars = templateVarEngine.buildDefaultVars({
+        fileName: outputSession.fileName ?? fileName ?? 'document',
+        pageCount: inputPageCount,
+        now: runNow,
+      });
+
       verification = await verifyPsIsonoteOutput({
         outputBytes,
         outputDocumentKey: outputDocumentKey ?? null,
         expectedPageCount: inputPageCount,
         requirePairedNote: true,
-        expectedMarkers: built.callouts.map((callout) => ({
-          ...callout,
-          visibleNoteText: callout.professionalModel?.note ?? `ISO Note: ${callout.mapping.isonote}`,
-        })),
+        expectedMarkers: built.callouts.map((callout) => {
+          const expandedModel = callout.professionalModel
+            ? templateVarEngine.expandValue(callout.professionalModel, runVars)
+            : undefined;
+          return {
+            ...callout,
+            ...(expandedModel ? { professionalModel: expandedModel } : {}),
+            visibleNoteText: expandedModel?.note ?? templateVarEngine.expand(`ISO Note: ${callout.mapping.isonote}`, runVars),
+          };
+        }),
       });
       if (!verification.verified) {
         // Fail closed: a readable PDF with a missing/duplicate marker is not a
@@ -666,6 +703,113 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
             }}
           />
         </label>
+      </div>
+
+      <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50/70 p-2 dark:border-slate-800 dark:bg-slate-900/50">
+        <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+          Callout box &amp; font colors
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
+            <label htmlFor="isonote-box-color" className="block">
+              Text box color
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                id="isonote-box-color"
+                aria-label="Text box color"
+                type="color"
+                disabled={isBoxTransparent}
+                className="h-7 w-9 cursor-pointer rounded border border-slate-300 bg-white p-0.5 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900"
+                value={boxFillColor}
+                onChange={(event) => {
+                  setBoxFillColor(event.target.value);
+                  setIsBoxTransparent(false);
+                  clearRunArtifacts();
+                }}
+              />
+              <span className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                {isBoxTransparent ? 'Transparent' : boxFillColor}
+              </span>
+            </div>
+            <label className="flex items-center gap-1 text-[10px] text-slate-600 dark:text-slate-400">
+              <input
+                type="checkbox"
+                checked={isBoxTransparent}
+                onChange={(event) => {
+                  setIsBoxTransparent(event.target.checked);
+                  clearRunArtifacts();
+                }}
+              />
+              Transparent background
+            </label>
+          </div>
+
+          <div className="space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
+            <label htmlFor="isonote-font-color" className="block">
+              Font color
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                id="isonote-font-color"
+                aria-label="Font color"
+                type="color"
+                className="h-7 w-9 cursor-pointer rounded border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900"
+                value={textColor}
+                onChange={(event) => {
+                  setTextColor(event.target.value);
+                  clearRunArtifacts();
+                }}
+              />
+              <span className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                {textColor}
+              </span>
+              {textColor !== '#0f172a' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTextColor('#0f172a');
+                    clearRunArtifacts();
+                  }}
+                  className="text-[10px] text-sky-600 hover:underline dark:text-sky-400"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="col-span-2 flex items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+            <label htmlFor="isonote-border-color" className="flex items-center gap-1.5">
+              <span>Box border color</span>
+              <input
+                id="isonote-border-color"
+                aria-label="Box border color"
+                type="color"
+                className="h-6 w-8 cursor-pointer rounded border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900"
+                value={customBorderColor ?? '#000000'}
+                onChange={(event) => {
+                  setCustomBorderColor(event.target.value);
+                  clearRunArtifacts();
+                }}
+              />
+              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                {customBorderColor ?? 'Auto'}
+              </span>
+            </label>
+            <label className="flex items-center gap-1 text-[10px] text-slate-600 dark:text-slate-400">
+              <input
+                type="checkbox"
+                checked={customBorderColor === undefined}
+                onChange={(event) => {
+                  setCustomBorderColor(event.target.checked ? undefined : '#000000');
+                  clearRunArtifacts();
+                }}
+              />
+              Auto border
+            </label>
+          </div>
+        </div>
       </div>
 
       <div className="block text-[11px] text-slate-600 dark:text-slate-400">
