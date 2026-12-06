@@ -1,3 +1,4 @@
+import { openEnggTools } from './fixtures/enggTools';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
@@ -219,6 +220,7 @@ test('standalone native CAD creates, edits, saves and reopens without PDF pages'
   const fresh=await browser.newContext();
   try{
     const reopened=await fresh.newPage();await reopened.goto('/');
+    await openEnggTools(reopened);
     await reopened.getByLabel('Open CAD drawing file').setInputFiles({name:'native.v3.zip',mimeType:'application/zip',buffer:bytes});
     await expect(reopened.getByRole('region',{name:'Standalone CAD workspace'})).toBeVisible();
     await expect(reopened.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');

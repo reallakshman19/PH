@@ -1,3 +1,4 @@
+import { openEnggTools } from './fixtures/enggTools';
 import { expect, test, type Page } from '@playwright/test';
 import { degrees, PDFDocument, rgb } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
@@ -18,6 +19,8 @@ async function openSheets(page:Page) {
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'guided-two-sheets.pdf',mimeType:'application/pdf',buffer:bytes});
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
+  await expect(page.getByRole('group',{ name:'Engineering tools' })).toHaveCount(0);
+  await openEnggTools(page);
   return bytes;
 }
 
@@ -199,6 +202,7 @@ test('suggests a schematic from source evidence but lets the user choose a diffe
   await page.goto('./');
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'schematic-evidence.pdf',mimeType:'application/pdf',buffer:Buffer.from(await doc.save())});
+  await openEnggTools(page);
   await page.getByRole('button',{name:'Convert to Canvas',exact:true}).click();
   await page.getByRole('button',{name:'Use whole page',exact:true}).click();
   const review=page.getByRole('region',{name:'Review Canvas region'});
@@ -210,14 +214,15 @@ test('suggests a schematic from source evidence but lets the user choose a diffe
   await expect(page.getByTestId('v3-engine-used')).toContainText('native-cad');
 });
 
-test('three separate toolbar icons start separate main-PDF paths and return keyboard focus',async({page})=>{
+test('dedicated Engg toolbar icons start separate main-PDF paths and return keyboard focus',async({page})=>{
   await page.setViewportSize({width:1536,height:1030});
   await openSheets(page);
-  const tools=page.getByRole('group',{name:'PDF region tools'});
+  const tools=page.getByRole('group',{name:'Engineering tools'});
   const convert=tools.getByRole('button',{name:'Convert to Canvas',exact:true});
   const mto=tools.getByRole('button',{name:'Read MTO',exact:true});
   const ocr=tools.getByRole('button',{name:'Region based OCR',exact:true});
-  for(const button of [convert,mto,ocr]){
+  const cad=tools.getByRole('button',{name:'Open CAD drawing',exact:true});
+  for(const button of [cad,convert,mto,ocr]){
     await expect(button).toBeVisible();
     await expect(button.locator('svg[aria-hidden=true]')).toHaveCount(1);
   }
@@ -248,10 +253,13 @@ test('three separate toolbar icons start separate main-PDF paths and return keyb
 test('320px toolbar and focused region flow are reachable without a second viewer',async({page})=>{
   await page.setViewportSize({width:320,height:760});
   await openSheets(page);
-  const tools=page.getByRole('group',{name:'PDF region tools'});
+  const tools=page.getByRole('group',{name:'Engineering tools'});
   const mto=tools.getByRole('button',{name:'Read MTO',exact:true});
   const ocr=tools.getByRole('button',{name:'Region based OCR',exact:true});
   const convert=tools.getByRole('button',{name:'Convert to Canvas',exact:true});
+  for (const button of [convert, mto, ocr, tools.getByRole('button',{name:'Open CAD drawing',exact:true})]) {
+    await expect(button).toBeInViewport();
+  }
   await mto.click();
   await page.getByRole('button',{name:'Use whole page'}).click();
   const material=page.getByRole('region',{name:'Material table review'});
@@ -284,6 +292,7 @@ test('MTO exports an edited table and OCR reviews the same PDF without a cross-t
   await page.goto('./');
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'standalone-material-and-text.pdf',mimeType:'application/pdf',buffer:bytes});
+  await openEnggTools(page);
   await page.getByRole('button',{name:'Read MTO',exact:true}).click();
   await crop(page,1,[.065,.132,.82,.49]);
   const mto=page.getByRole('region',{name:'Material table review'});

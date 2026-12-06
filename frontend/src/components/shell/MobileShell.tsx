@@ -44,6 +44,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
 }) => {
   const capabilities = useCapabilities();
   const documentKey = useSessionStore((state) => state.documentKey);
+  const enggActive = useEditorStore((state) => state.activeMode === 'engg');
   const fileName = useSessionStore((state) => state.fileName);
   const boundaryResetKey = documentKey ?? fileName ?? '';
 
@@ -140,7 +141,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       </div>
 
       {/* Context Toolbar */}
-      {(fileName || isBlankDocument) && (
+      {(fileName || isBlankDocument || enggActive) && (
         <div className="border-t border-slate-200 dark:border-slate-800 shrink-0">
           <CtxBar />
         </div>

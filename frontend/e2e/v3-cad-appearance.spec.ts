@@ -1,3 +1,4 @@
+import { openEnggTools } from './fixtures/enggTools';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import JSZip from 'jszip';
@@ -16,7 +17,12 @@ test('V3 standalone CAD records appearance in its own undo history and drawing Z
   const fixture = { format: 'pdfhub-cad', version: 1, sheet: { id: 'appearance-two-lines', title: 'Two lines', width: 400, height: 300,
     grid: false, snap: false, calibration: { unit: 'mm', scaleRatio: 1, precision: 2 } }, entities: [source, target] };
   await page.goto('/');
-  await page.getByLabel('Open CAD drawing file').setInputFiles({
+  const tools = await openEnggTools(page);
+  for (const name of ['Convert to Canvas', 'Read MTO', 'Region based OCR']) {
+    await expect(tools.getByRole('button', { name, exact: true })).toBeDisabled();
+  }
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), tools.getByRole('button', { name: 'Open CAD drawing', exact: true }).click()]);
+  await chooser.setFiles({
     name: 'appearance.pdfhub.cad.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(fixture)),
   });
   const drawing = page.getByRole('region', { name: 'Standalone Engineering V3' });

@@ -2,7 +2,7 @@ import type { AnnotationType } from '@/core/annotations/annotationTypes';
 import type { PageId } from '@/core/pages/types';
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 
-export type ActiveMode = 'file' | 'view' | 'annotate' | 'draw' | 'write' | 'organize' | 'generate';
+export type ActiveMode = 'file' | 'view' | 'annotate' | 'draw' | 'write' | 'organize' | 'engg' | 'generate';
 
 export type ActiveTool = 'select' | 'hand' | AnnotationType;
 
