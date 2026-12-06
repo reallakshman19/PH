@@ -37,6 +37,7 @@ import {
 } from '@/core/revision-store/registry';
 import {
   registerHistoryJournalStore,
+  rememberConfirmedHistoryManifest,
 } from '@/core/document-history/journal/registry';
 import type {
   HistoryJournalStore,
@@ -422,6 +423,7 @@ export async function admitAndOpenPdfFile(
         options.signal,
         'open PDF: initialize history journal',
       );
+      rememberConfirmedHistoryManifest(journalStore,manifest);
 
       historyJournalStoreId = journalStore.id;
       historyJournalId = journalId;

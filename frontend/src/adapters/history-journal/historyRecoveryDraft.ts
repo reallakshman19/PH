@@ -1,5 +1,7 @@
 import { assertHistoryJournalManifest, cloneHistoryJournalManifest, type HistoryJournalManifest } from '@/core/document-history/journal/types';
 
+import { readLocalRecoveryInventory, type LocalRecoveryInventory } from '@/core/document/localRecoveryInventory';
+
 export interface PendingHistoryDraft {
   version: 1;
   baseline: HistoryJournalManifest;
@@ -10,6 +12,7 @@ export interface HistoryRecoveryDraftStorage {
   read(journalId: string): Promise<PendingHistoryDraft | null>;
   retain(draft: PendingHistoryDraft): Promise<void>;
   clearIfCurrent(draft: PendingHistoryDraft): Promise<void>;
+  list?(journalId:string):Promise<LocalRecoveryInventory<PendingHistoryDraft>>;
 }
 
 export function equalManifest(a: HistoryJournalManifest | null, b: HistoryJournalManifest | null): boolean {
@@ -53,6 +56,7 @@ export function createOpfsHistoryRecoveryStorage(storeId: string): HistoryRecove
     try {
       const dir = await folder(false);
       const file = await (await dir.getFileHandle(name(id))).getFile();
+      if(!file.size)return null;
       const draft = JSON.parse(await file.text()) as PendingHistoryDraft;
       validateHistoryRecoveryDraft(draft,id);
       return draft;
@@ -69,6 +73,18 @@ export function createOpfsHistoryRecoveryStorage(storeId: string): HistoryRecove
   }
   return {
     read: id => serialized(id, () => read(id)),
+    list: id=>serialized(id,async()=>{
+      if(!globalThis.navigator?.storage?.getDirectory)return {records:[],warnings:[]};
+      let dir:FileSystemDirectoryHandle;
+      try{dir=await folder(false);}catch(cause){
+        if(cause instanceof DOMException&&cause.name==='NotFoundError')return {records:[],warnings:[]};
+        throw cause;
+      }
+      return readLocalRecoveryInventory(dir,n=>n===name(id)||n.startsWith(name(id)+'.conflict-'),raw=>{
+        const draft=JSON.parse(raw) as PendingHistoryDraft;
+        validateHistoryRecoveryDraft(draft,id);return draft;
+      });
+    }),
     retain: draft => {
       const id = draft.latest.journalId;
       validateHistoryRecoveryDraft(draft,id);

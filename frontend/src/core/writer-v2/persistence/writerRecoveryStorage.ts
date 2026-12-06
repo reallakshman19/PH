@@ -1,4 +1,5 @@
 import type {WriterAssetRecordV2,WriterDocumentRecordV2} from './indexedDbWriterStore';
+import { readLocalRecoveryInventory,type LocalRecoveryInventory } from '@/core/document/localRecoveryInventory';
 
 export interface WriterRecoverySnapshot {
   version:1;
@@ -13,6 +14,7 @@ export interface WriterRecoveryStorage {
   read(key:string):Promise<WriterRecoverySnapshot|null>;
   retain(snapshot:WriterRecoverySnapshot):Promise<void>;
   clearIfCurrent(snapshot:WriterRecoverySnapshot):Promise<void>;
+  list?(key:string):Promise<LocalRecoveryInventory<WriterRecoverySnapshot>>;
 }
 
 const name=(key:string)=>encodeURIComponent(key)+'.json';
@@ -60,6 +62,18 @@ async function write(dir:FileSystemDirectoryHandle,fileName:string,value:WriterR
 
 export const writerRecoveryStorage:WriterRecoveryStorage={
   read:key=>serialized(key,()=>read(key)),
+  list:key=>serialized(key,async()=>{
+    if(!globalThis.navigator?.storage?.getDirectory)return {records:[],warnings:[]};
+    let dir:FileSystemDirectoryHandle;
+    try{dir=await folder(false);}catch(cause){
+      if(cause instanceof DOMException&&cause.name==='NotFoundError')return {records:[],warnings:[]};
+      throw cause;
+    }
+    return readLocalRecoveryInventory(dir,n=>n===name(key)||n.startsWith(name(key)+'.disputed-'),raw=>{
+      const value=JSON.parse(raw) as WriterRecoverySnapshot;
+      validate(value,key);return value;
+    });
+  }),
   retain:snapshot=>{
     const key=snapshot.documentFingerprint;
     validate(snapshot,key);

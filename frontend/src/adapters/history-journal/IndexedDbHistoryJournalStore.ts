@@ -71,6 +71,10 @@ implements HistoryJournalStore {
     );
   }
 
+  async listRecoveryDrafts(journalId:string) {
+    return this.recovery.list?this.recovery.list(journalId):{records:[],warnings:[]};
+  }
+
   async retainRecoveryDraft(baseline: HistoryJournalManifest, latest: HistoryJournalManifest): Promise<void> {
     await this.recovery.retain({version:1,baseline,latest});
   }
@@ -90,7 +94,9 @@ implements HistoryJournalStore {
       const current = await tx.store.get(manifest.journalId);
       if (!current || (!equalManifest(current,draft.baseline) && !equalManifest(current,draft.latest))) {
         await tx.done;
-        throw new Error('History changed during recovery; both versions retained.');
+        warn('history','History changed during recovery; both versions retained',{journalId:manifest.journalId});
+        if(strict||!current)throw new Error('History changed during recovery; both versions retained.');
+        return cloneHistoryJournalManifest(current);
       }
       if (!equalManifest(current,draft.latest)) await tx.store.put(cloneHistoryJournalManifest(draft.latest));
       await tx.done;

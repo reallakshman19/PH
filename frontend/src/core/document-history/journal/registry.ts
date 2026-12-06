@@ -35,6 +35,7 @@ function overlayFor(primary: HistoryJournalStore) {
   const pending = new Map<string, Pending>();
   const store: HistoryJournalStore = {
     id: primary.id, capabilities: primary.capabilities,
+    ...(primary.listRecoveryDrafts?{listRecoveryDrafts:(id:string)=>primary.listRecoveryDrafts!(id)}:{}),
     async load(id) {
       const draft = pending.get(id);
       return draft ? cloneHistoryJournalManifest(draft.latest) : primary.load(id);
