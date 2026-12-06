@@ -133,7 +133,7 @@ export function clearPageLabelRanges<TPage extends PageNode>(
 
 /**
  * Attaches already-resolved labels read from an existing PDF without claiming
- * that PDF Hub knows the original PageLabels range structure.
+ * that DocSpace knows the original PageLabels range structure.
  */
 export function applyResolvedPageLabels<TPage extends PageNode>(
   graph: PageGraph<TPage>,

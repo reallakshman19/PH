@@ -256,7 +256,7 @@ describe('TEST-10-01: Native Annotation Interoperability Fixtures & Semantic Ora
     expect(requiredPdfText(stateDict!.lookup(PDFName.of('State')))).toBe('Completed');
 
     // Simulate a standards-capable external writer that preserves standard
-    // annotation fields but strips every PDF Hub private key.
+    // annotation fields but strips every DocSpace private key.
     for (let index = 0; index < externalAnnots.size(); index += 1) {
       const dict = externalAnnots.lookup(index);
       for (const key of [...dict.keys()]) {
@@ -391,7 +391,7 @@ describe('TEST-10-01: Native Annotation Interoperability Fixtures & Semantic Ora
     expect(returned.annotations[0].data.review?.status).toBe('rejected');
     expect(returned.annotations[0].data.review?.statusAuthor).toBe('Lead Reviewer');
 
-    // No PDF Hub semantic change: preserve both native state transitions exactly
+    // No DocSpace semantic change: preserve both native state transitions exactly
     // rather than collapsing the external history to one state object.
     const save2 = await writeNativePdfAnnotations(externallyEdited, returned.annotations);
     const doc2 = await PDFDocument.load(save2.bytes);
@@ -430,7 +430,7 @@ describe('TEST-10-01: Native Annotation Interoperability Fixtures & Semantic Ora
     expect(secondStateDict2.get(PDFName.of('IRT')).toString()).toBe(firstStateRef2?.toString());
     expect(requiredPdfText(secondStateDict2.lookup(PDFName.of('State')))).toBe('Rejected');
 
-    // PDF Hub's first status change by Current User follows the current ISO
+    // DocSpace's first status change by Current User follows the current ISO
     // contract: direct /IRT to the original review root, with distinct actor provenance.
     const currentUserResolved = withAnnotationReviewStatus(
       returned.annotations[0],
@@ -468,7 +468,7 @@ describe('TEST-10-01: Native Annotation Interoperability Fixtures & Semantic Ora
     expect(currentUserStateIrt3?.toString()).toBe(rootRef3?.toString());
 
     // A second status change by the same Current User must also point directly
-    // to the original review root; PDF Hub does not emit the older state-to-state form.
+    // to the original review root; DocSpace does not emit the older state-to-state form.
     const currentUserOpen = withAnnotationReviewStatus(
       read3.annotations[0],
       'open',
@@ -1130,7 +1130,7 @@ describe('TEST-10-01: Native Annotation Interoperability Fixtures & Semantic Ora
     expect(quads3?.[3]).toBeCloseTo(0);
   });
 
-  it('prefers external FreeText CL/Q/Border/F over stale PDF Hub type and style cache', async () => {
+  it('prefers external FreeText CL/Q/Border/F over stale DocSpace type and style cache', async () => {
     const baseBytes = await createEmptyPdf();
     const textbox = createDeterministicAnnotation('textbox', {
       id: 'phase10-field-symmetry-freetext-1',

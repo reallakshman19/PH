@@ -245,7 +245,7 @@ export async function runUnifiedOcrPipeline(
     });
 
     pdfUaTree = buildPdfUaStructureTree(ocrDocument, {
-      title: 'DocCraft Orchestrated Document',
+      title: 'DocSpace Orchestrated Document',
     });
   }
 

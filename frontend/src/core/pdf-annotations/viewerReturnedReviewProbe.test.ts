@@ -366,7 +366,7 @@ async function rawGraphSummary(bytes: Uint8Array) {
 }
 
 describe.skipIf(!PROBE_ENABLED)('Phase 10 externally returned review journey', () => {
-  it('preserves returned semantics through two subsequent PDF Hub saves', async () => {
+  it('preserves returned semantics through two subsequent DocSpace saves', async () => {
     expect(RETURNED_PDF, 'PHASE10_RETURNED_REVIEW_PDF must be set').toBeTruthy();
     expect(REPORT_PATH, 'PHASE10_RETURN_REPORT_PATH must be set').toBeTruthy();
 

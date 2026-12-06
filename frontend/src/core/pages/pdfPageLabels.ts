@@ -12,7 +12,7 @@ import { warn } from '../logger/service';
  *
  * PDF.js owns parsing of the PDF /PageLabels number tree, including the
  * standard /D, /r, /R, /a, /A styles plus /P prefixes and /St restarts.
- * PDF Hub deliberately consumes the resolved labels rather than introducing
+ * DocSpace deliberately consumes the resolved labels rather than introducing
  * a second PDF parser solely for page-label metadata.
  *
  * A malformed/inconsistent label tree fails soft to null so document

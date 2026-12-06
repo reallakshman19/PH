@@ -1,5 +1,5 @@
 /*
- * Canonical page-domain types for PDF Hub.
+ * Canonical page-domain types for DocSpace.
  *
  * Page identity is stable; physical position is mutable.  Do not use the
  * current page index/number as identity.  PDF logical PageLabels are also a
@@ -70,7 +70,7 @@ export interface PageNode {
 export interface PageGraph<TPage extends PageNode = PageNode> {
   pages: TPage[];
   /**
-   * Canonical PDF Hub labeling rules. Undefined means no canonical range model
+   * Canonical DocSpace labeling rules. Undefined means no canonical range model
    * has been established (for example, third-party labels read only as resolved
    * strings). [] means the document is explicitly configured with no PageLabels.
    */

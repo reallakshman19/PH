@@ -6,7 +6,7 @@
  *
  *   frontend/src/core/ocr/ocrStore.ts
  *
- * Do not extend this legacy store for new OCR/Doc Hub work.
+ * Do not extend this legacy store for new OCR/DocSpace work.
  */
 
 import {

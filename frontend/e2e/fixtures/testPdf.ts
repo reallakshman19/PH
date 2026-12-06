@@ -1,6 +1,6 @@
 /**
  * Builds a small, real (not mocked) PDF with embedded, extractable vector
- * text so PDF Hub's real text-search/annotation pipeline has something to
+ * text so DocSpace's real text-search/annotation pipeline has something to
  * find. Used as the "open a PDF" input across the e2e journeys.
  */
 export async function buildTestPdf(options: {

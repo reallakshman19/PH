@@ -133,7 +133,7 @@ describe('CAD 2D-to-3D Extrusion Engine & OBJ Export - Mini-Phase P.2', () => {
       const mesh = extrudePolygonTo3D(poly, { depth: 10 });
       const objText = serializeMeshToObj(mesh, 'TestPrism');
 
-      expect(objText).toContain('# Doc hub 3D CAD Engine - Wavefront OBJ Export');
+      expect(objText).toContain('# DocSpace 3D CAD Engine - Wavefront OBJ Export');
       expect(objText).toContain('o TestPrism');
 
       // Check vertex and normal lines

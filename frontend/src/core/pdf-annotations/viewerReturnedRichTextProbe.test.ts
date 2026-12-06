@@ -183,7 +183,7 @@ function externalDelta(
 describe.skipIf(!PROBE_ENABLED)(
   'Phase 10 externally returned rich-text preservation journey',
   () => {
-    it('preserves returned native rich text through two PDF Hub no-op saves', async () => {
+    it('preserves returned native rich text through two DocSpace no-op saves', async () => {
       expect(
         RETURNED_PDF,
         'PHASE10_RETURNED_RICH_TEXT_PDF must be set',

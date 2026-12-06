@@ -29,7 +29,7 @@ function toPointLayout(t:Table,l:DocumentLayout):PointTableLayout{
 /** Page-local displayed coordinates use bottom-left, matching WriterPdfFlowSlot. */
 export function localToDisplayed(p:Point,rect:PointRect):Point{return {x:rect.x+p.x,y:rect.y+rect.height-p.y};}
 export function displayedToLocal(p:Point,rect:PointRect):Point{return {x:p.x-rect.x,y:rect.y+rect.height-p.y};}
-/** Same basis as PDF Hub pdfFlowPageBasis.ts; no zoom or device-pixel factor. */
+/** Same basis as DocSpace pdfFlowPageBasis.ts; no zoom or device-pixel factor. */
 export function displayedToPdf(p:Point,b:PageBasis):Point{const s=b.userUnit;switch(b.rotation){case 0:return{x:b.x+p.x/s,y:b.y+p.y/s};case 90:return{x:b.x+(b.height-p.y)/s,y:b.y+p.x/s};case 180:return{x:b.x+(b.width-p.x)/s,y:b.y+(b.height-p.y)/s};case 270:return{x:b.x+p.y/s,y:b.y+(b.width-p.x)/s};}}
 export function pdfToDisplayed(p:Point,b:PageBasis):Point{const x=(p.x-b.x)*b.userUnit,y=(p.y-b.y)*b.userUnit;switch(b.rotation){case 0:return{x,y};case 90:return{x:y,y:b.height-x};case 180:return{x:b.width-x,y:b.height-y};case 270:return{x:b.width-y,y:x};}}
 export function hitTestPoint(l:PointTableLayout,p:Point):string|undefined{return l.cells.find(c=>p.x>=c.x&&p.x<c.x+c.width&&p.y>=c.y&&p.y<c.y+c.height)?.id;}

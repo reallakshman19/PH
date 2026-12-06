@@ -130,7 +130,7 @@ for (const item of commands) {
 }
 
 const report = {
-  name: 'PDF Hub Macro Enhancement Certification',
+  name: 'DocSpace Macro Enhancement Certification',
   startedAt,
   finishedAt: new Date().toISOString(),
   finalVerdict: failed ? 'FAIL' : 'PASS',

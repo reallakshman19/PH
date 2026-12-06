@@ -107,14 +107,14 @@ describe('native callout leader geometry', () => {
     expect(values((await nativeRoot(output)).dictionary, 'CL')).toEqual([40, 45, 85, 89, 140, 97]);
   });
 
-  it('edits the leader again after reopening a PDF Hub-created callout', async () => {
+  it('edits the leader again after reopening a DocSpace-created callout', async () => {
     const pdf = await lib.PDFDocument.create();
     pdf.addPage([612, 792]);
     const created: PdfAnnotation = {
       id: 'rich-callout', type: 'callout', pageNumber: 1,
       rect: { x: 140, y: 140, width: 120, height: 40 },
       data: {
-        text: 'PDF Hub callout', anchor: { x: 40, y: 40 }, knee: { x: 90, y: 160 }, leaderStyle: 'elbow', arrowHead: 'open',
+        text: 'DocSpace callout', anchor: { x: 40, y: 40 }, knee: { x: 90, y: 160 }, leaderStyle: 'elbow', arrowHead: 'open',
       }, createdAt: 1, updatedAt: 1,
     };
     const first = (await writeNativePdfAnnotations(await pdf.save(), [created])).bytes;

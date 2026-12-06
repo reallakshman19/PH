@@ -385,7 +385,7 @@ export function getDemoTextLines(
     'Writer OCR Demo',
     'This page verifies searchable text export',
     'The corrected OCR layer should remain selectable',
-    'Ready for PDF Hub QA certification',
+    'Ready for DocSpace QA certification',
   ];
 }
 

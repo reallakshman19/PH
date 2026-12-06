@@ -403,7 +403,7 @@ async function catalogStructures() {
   doc.setTitle(
     'Phase 9 Catalog Structures',
   );
-  doc.setAuthor('PDF Hub');
+  doc.setAuthor('DocSpace');
   doc.setSubject(
     'Deterministic fidelity fixture',
   );
@@ -605,7 +605,7 @@ async function incrementalUpdateInput() {
     base.byteLength;
   const incrementalObject =
     Buffer.from(
-      `\n${nextObjectNumber} 0 obj\n<< /Producer (PDF Hub Phase 9) /Phase9Revision (incremental-update-1) >>\nendobj\n`,
+      `\n${nextObjectNumber} 0 obj\n<< /Producer (DocSpace Phase 9) /Phase9Revision (incremental-update-1) >>\nendobj\n`,
       'ascii',
     );
   const xrefOffset =

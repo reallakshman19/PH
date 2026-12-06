@@ -29,7 +29,7 @@ function annotation(
 }
 
 describe('readNativePdfAnnotations', () => {
-  it('round-trips PDF Hub annotation type, custom data, Unicode text and replies', async () => {
+  it('round-trips DocSpace annotation type, custom data, Unicode text and replies', async () => {
     const source = await createPdf();
 
     const written = await writeNativePdfAnnotations(source, [
@@ -91,7 +91,7 @@ describe('readNativePdfAnnotations', () => {
     expect(mask?.type).toBe('redaction');
   });
 
-  it('imports supported external standard annotations without PDF Hub metadata', async () => {
+  it('imports supported external standard annotations without DocSpace metadata', async () => {
     const doc = await PDFDocument.create();
     const page = doc.addPage([300, 400]);
 
@@ -150,7 +150,7 @@ describe('readNativePdfAnnotations', () => {
     expect(byId('unnamed')?.data.noteIcon).toBe('Note');
   });
 
-  it('does not mark PDF Hub authored notes as icon notes', async () => {
+  it('does not mark DocSpace authored notes as icon notes', async () => {
     const written = await writeNativePdfAnnotations(await createPdf(), [
       annotation('own-note', 'sticky-note', { text: 'mine', author: 'Me' }, { x: 20, y: 30, width: 24, height: 24 }),
     ]);

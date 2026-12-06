@@ -108,7 +108,7 @@ function template(): HeaderFooterTemplate {
 const context = {
   fileName: 'report.pdf',
   title: 'Project Report',
-  author: 'PDF Hub',
+  author: 'DocSpace',
   now: new Date('2026-09-19T10:11:12.000Z'),
   metadata: { project: 'Orion' },
   variables: { discipline: 'Process' },
@@ -194,7 +194,7 @@ describe('professional header/footer template resolution', () => {
     });
     expect(body?.footer?.right).toMatchObject({
       kind: 'text',
-      text: 'PDF Hub',
+      text: 'DocSpace',
     });
   });
 

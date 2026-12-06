@@ -290,7 +290,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
     }
 
     try {
-      beginExportOperation('Exporting editable Doc hub project…');
+      beginExportOperation('Exporting editable DocSpace project…');
       await autosaveCurrentWriterDraft(undefined, { force: true });
 
       const liveSession = useSessionStore.getState();
@@ -356,8 +356,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
       });
       const included = [cadPathEdits?.length ? 'CAD path edits' : '', schematicPages?.length ? 'schematic review' : '', engineering ? 'Canvas/MTO data' : '', ntsJoins?.length ? 'NTS joins' : ''].filter(Boolean).join(' and ');
       completeSaveOperation(omitted
-        ? `Editable Doc hub project exported with warning: not included from an earlier PDF or Canvas revision: ${omitted}.`
-        : included ? `Editable Doc hub project exported with ${included}.` : 'Editable Doc hub project exported.');
+        ? `Editable DocSpace project exported with warning: not included from an earlier PDF or Canvas revision: ${omitted}.`
+        : included ? `Editable DocSpace project exported with ${included}.` : 'Editable DocSpace project exported.');
     } catch (error) {
       failSaveOperation(error instanceof Error ? error.message : String(error));
     }
@@ -652,9 +652,9 @@ export const WriterV2ToolbarControls: React.FC = () => {
         label="Save Project"
         disabled={!hasWriterSurface}
         onClick={() => {
-          void runWithWriterPreflight('Doc hub Project ZIP', exportProjectZip);
+          void runWithWriterPreflight('DocSpace Project ZIP', exportProjectZip);
         }}
-        title="Export editable Doc hub project (.pdfhub.zip)"
+        title="Export editable DocSpace project (ZIP)"
       />
       <ResponsiveBtn
         icon={SlidersHorizontal}
@@ -686,7 +686,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
                 void runWithWriterPreflight('Editable PDF', exportEditablePdf);
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-              title="Save as editable .pdf - flattened for viewing, re-openable for editing in Doc hub"
+              title="Save as editable .pdf - flattened for viewing, re-openable for editing in DocSpace"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Editable PDF</span>
@@ -699,7 +699,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
                 fileInputRef.current?.click();
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-              title="Open an editable .pdf or .pdfhub.zip project"
+              title="Open an editable PDF or project ZIP"
             >
               <FolderOpen className="w-3.5 h-3.5" />
               <span>Open Project</span>

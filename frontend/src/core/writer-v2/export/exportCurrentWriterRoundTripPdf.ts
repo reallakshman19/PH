@@ -12,7 +12,7 @@ export interface ExportCurrentWriterRoundTripPdfInput {
 /**
  * Save the current Writer session as a single editable `.pdf` (Option C):
  * flattened for universal viewing, with the editable project embedded so it can
- * be re-opened and edited in PDF Hub.
+ * be re-opened and edited in DocSpace.
  */
 export async function exportCurrentWriterRoundTripPdf(
   input: ExportCurrentWriterRoundTripPdfInput,
