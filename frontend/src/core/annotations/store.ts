@@ -13,6 +13,7 @@ import { getDocumentSessionGeneration, useSessionStore } from '../session/store'
 import { captureDocumentMutationOwner, isDocumentSessionOwnerCurrent, isDocumentMutationOwnerCurrent } from '../session/mutationOwner';
 import { useToastStore } from '../toast/store';
 import type { PageGraph, PageNode } from '../pages/types';
+import { remapAfterRotate } from './pageRemapper';
 import { remapAnnotationGeometry, translateCalloutLeaderData, planAnnotationGroupTransform, planAnnotationGroupLayout, type GroupLayoutOperation, type AnnotationGroupTransform } from './geometryTransform';
 import { useWriterV2Store } from '../writer-v2/writerV2Store';
 import { useThumbnailRevisionStore } from '../thumbnails/thumbnailRevisionStore';
@@ -1149,7 +1150,10 @@ export const useAnnotationStore =
           const sourceRotation = recreate
             ? sourceClipboardRotation(current.clipboardPageSnapshot,annotation.pageNumber)
             : session.pageGraph?.pages[annotation.pageNumber - 1]?.rotation;
-          const targetRotation = targetGraph?.pages[destination - 1]?.rotation;
+          // Construct the original intended placement first, then transform
+          // it into the destination's live display basis. Native resource
+          // coordinates remain in their original donor PDF basis.
+          const targetRotation = intent?.rotation ?? targetGraph?.pages[destination - 1]?.rotation;
           if(recreate&&!origin&&sourceRotation!==undefined&&targetRotation!==undefined){
             recreatePortableOrientation(annotation,data,sourceRotation,targetRotation);
           }
@@ -1187,8 +1191,15 @@ export const useAnnotationStore =
             targetGraph,
             destination,
           );
+          const liveRotation=targetGraph?.pages[destination-1]?.rotation;
+          const angle=intent&&liveRotation!==undefined?((liveRotation-intent.rotation)%360+360)%360:0;
+          const placed=angle&&intent?remapAfterRotate([copy],[{
+            pageIndex:destination-1,angle,
+            width:intent.rotation%180===0?intent.width:intent.height,
+            height:intent.rotation%180===0?intent.height:intent.width,
+          }])[0]:copy;
           outcomes.set(annotation.id,{id:annotation.id,status:'changed'});
-          return [copy];
+          return [placed];
           } catch (cause) {
             outcomes.set(annotation.id,{id:annotation.id,status:'unresolved',reason:String(cause)});
             logError('annotation','Clipboard item could not be copied; source retained',{id:annotation.id,error:String(cause)});

@@ -187,7 +187,8 @@ function cloneAnnotation(
 }
 
 /** A positional paste intent is captured before async source preparation.
- * Resolve only the same page and coordinate basis, never its former index. */
+ * Resolve the same page identity, never its former index. Rotation is a
+ * remappable basis change; changed unrotated dimensions are not. */
 export interface ClipboardPageIntent {
   readonly pageId: PageId;
   readonly rotation: PageNode['rotation'];
@@ -201,7 +202,5 @@ export function captureClipboardPageIntent(graph: PageGraph<PageNode> | null, pa
 export function resolveClipboardPageIntent(graph: PageGraph<PageNode> | null, intent: ClipboardPageIntent): number | undefined {
   const number = pageNumberForAnnotationPageId(graph,intent.pageId);
   const page = number === undefined ? undefined : graph?.pages[number - 1];
-  // The incoming model uses the captured display coordinate basis. If that
-  // basis changed, preserve the clipboard for explicit placement on the new basis.
-  return page && page.rotation===intent.rotation && page.width===intent.width && page.height===intent.height ? number : undefined;
+  return page && page.width===intent.width && page.height===intent.height ? number : undefined;
 }

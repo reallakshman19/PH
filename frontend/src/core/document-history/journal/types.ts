@@ -295,7 +295,7 @@ export function cloneHistoryJournalManifest(
  * checkpoint bodies are shared. Public deep-clone behavior is unchanged. */
 export function forkHistoryJournalManifest(manifest:HistoryJournalManifest):HistoryJournalManifest{
   assertHistoryJournalManifest(manifest);
-  const compact={...manifest,checkpoints:manifest.checkpoints.map(({statePayload,...checkpoint})=>checkpoint)};
+  const compact={...manifest,checkpoints:manifest.checkpoints.map(checkpoint=>({...checkpoint,statePayload:undefined}))};
   const next=JSON.parse(JSON.stringify(compact)) as HistoryJournalManifest;
   next.checkpoints.forEach((checkpoint,index)=>{
     const payload=manifest.checkpoints[index].statePayload;

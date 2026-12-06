@@ -146,7 +146,8 @@ export function remapAfterRotate(
     const data = { ...annotation.data };
     if (data.anchor) data.anchor = rotate(data.anchor);
     if (data.knee) data.knee = rotate(data.knee);
-    if (data.points) data.points = transformPairs(data.points, annotation.type === 'line' || annotation.type === 'arrow');
+    if (data.leaders) data.leaders = data.leaders.map(leader=>({...leader,anchor:rotate(leader.anchor),...(leader.knee?{knee:rotate(leader.knee)}:{})}));
+    if (data.points) data.points = transformPairs(data.points, data.coordinateSpace==='rect-local' || (data.coordinateSpace!=='page' && (annotation.type === 'line' || annotation.type === 'arrow')));
     if (data.paths) data.paths = data.paths.map((path) => transformPairs(path));
     if (data.textMarkupQuads && rect.width > 0 && rect.height > 0) {
       const absolute = data.textMarkupQuads.map((value, index) => index % 2 === 0

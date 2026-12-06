@@ -37,9 +37,11 @@ export function writerHistoryState(input: {
   selectedIds: string[];
   activeId: string | null;
   documentMeta?: { mode: 'pdfOverlay' | 'blankDocument' } | null;
+  documentMode?: WriterHistoryState['documentMode'];
 }): WriterHistoryState {
+  const documentMode=input.documentMeta?.mode??input.documentMode;
   return {
-    ...(input.documentMeta?.mode ? { documentMode: input.documentMeta.mode } : {}),
+    ...(documentMode ? { documentMode } : {}),
     elements: cloneWriterElements(input.elements),
     selectedIds: [...input.selectedIds],
     activeId: input.activeId,

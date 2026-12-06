@@ -5,6 +5,7 @@ import { captureNtsJoins, ntsJoinsNeedGeometryRevision, ntsJoinsNeedSourceRevisi
 import { captureSchematicPages, noteSchematicProjectZipHandoff, schematicNeedsOriginalRevision } from '@/core/schematic/schematicProjectStore';
 import { captureCadProjectEdits, cadProjectEditsNeedSourceRevision, noteCadProjectZipHandoff } from '@/core/cad-modeling/cadProjectEditsStore';
 import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEditor';
+import { enqueueDocumentOperation } from '@/core/commands/documentOperationQueue';
 import { WriterDocxOrderDialog } from './WriterDocxOrderDialog';
 import React from 'react';
 import { createPortal } from 'react-dom';
@@ -303,6 +304,14 @@ export const WriterV2ToolbarControls: React.FC = () => {
     }
 
     try {
+      const owner=captureDocumentMutationOwner();
+      // Wait for a just-issued rich box creation before capturing its model.
+      // Do not hold the queue while flushing the editor: flush itself can
+      // publish a durable Writer operation.
+      await enqueueDocumentOperation(()=>undefined);
+      if(!isDocumentMutationOwnerCurrent(owner))throw new Error('The open PDF changed before project export.');
+      await flushWriterEditorForSave();
+      if(!isDocumentMutationOwnerCurrent(owner))throw new Error('The open PDF changed during Writer edit capture.');
       beginExportOperation('Exporting editable DocPlane project…');
       await autosaveCurrentWriterDraft(undefined, { force: true });
 
@@ -715,7 +724,9 @@ export const WriterV2ToolbarControls: React.FC = () => {
         label="Save Project"
         disabled={!hasWriterSurface}
         onClick={() => {
-          void runWithWriterPreflight('DocPlane Project ZIP', exportProjectZip);
+          // Editable recovery ZIPs preserve empty, clipped and hidden objects.
+          // Visual export preflight belongs to rendered output, not project backup.
+          void exportProjectZip();
         }}
         title="Export editable DocPlane project (ZIP)"
       />

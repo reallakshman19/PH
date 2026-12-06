@@ -153,9 +153,10 @@ describe('markup clipboard page safety', () => {
       useSessionStore.setState({pageGraph:next});
       resume();
       const result=await paste;
-      expect(result.committed).toBe(operation==='reorder');
+      expect(result.committed).toBe(operation!=='delete');
       const pasted=useAnnotationStore.getState().annotations;
       if(operation==='reorder')expect(pasted[0]).toMatchObject({pageId:'target-p1',pageNumber:2});
+      else if(operation==='rotate')expect(pasted[0]).toMatchObject({pageId:'target-p1',pageNumber:1,rect:{x:442,y:28,width:20,height:100}});
       else expect(pasted).toHaveLength(0);
       expect(useAnnotationStore.getState().clipboard).toHaveLength(1);
     }finally{resume();spy.mockRestore();}

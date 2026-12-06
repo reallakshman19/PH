@@ -29,6 +29,7 @@ import { useOcrStore } from '@/core/ocr/ocrStore';
 import { useHistoryStore } from '../store';
 import {
   cloneAnnotationHistoryPair,
+  writerHistoryState,
   type StateHistorySnapshot,
 } from '../stateTransaction';
 import {
@@ -305,6 +306,12 @@ describe('commitDurableStateTransaction', () => {
     });
   });
 
+  it.each(['pdfOverlay','blankDocument'] as const)('retains Writer mode through repeated snapshot construction: %s',mode=>{
+    const fromLive=writerHistoryState({elements:[],selectedIds:[],activeId:null,documentMeta:{mode}});
+    expect(writerHistoryState(fromLive)).toEqual(fromLive);
+    expect(fromLive.documentMode).toBe(mode);
+  });
+
   it('retains the actual applied model and matching undo cursor when rollback itself fails',async()=>{
     const journal=await openJournalAwareSession();
     vi.spyOn(journal,'save').mockRejectedValueOnce(new Error('publication failed'));
@@ -318,6 +325,7 @@ describe('commitDurableStateTransaction', () => {
     })).resolves.toBe(true);
     expect(current).toBe(after);
     expect(useHistoryStore.getState().peekUndo()?.after.annotations[0].data.text).toBe('after');
+    expect(useHistoryStore.getState().peekUndo()?.after.writer?.documentMode).toBe('pdfOverlay');
     expect(hasVolatileHistory(journal.id,'history-state')).toBe(true);
   });
 
