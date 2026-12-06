@@ -83,6 +83,7 @@ export const MobileSheet: React.FC<MobileSheetProps> = ({
     <div
       role="dialog"
       aria-modal="true"
+      aria-label={title}
       aria-hidden={!isOpen}
       className={[
         'fixed inset-0 z-50 flex flex-col justify-end pointer-events-none transition-all duration-300',

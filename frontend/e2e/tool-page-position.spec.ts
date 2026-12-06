@@ -169,10 +169,11 @@ test('keeps page identity through rotate, history, export and deletion', async (
 
 test('search navigates on request and stays out of edits and ordinary page navigation', async ({ page }) => {
   await page.keyboard.press('Control+f');
-  const search = page.getByPlaceholder('Search or run command…');
+  const search = page.getByPlaceholder('Find in document');
+  await expect(search).toBeFocused();
   await search.fill('RetentionNeedle');
   await search.press('Enter');
-  await expect(page.getByTestId('search-hud-match-count')).toContainText('of 2');
+  await expect(page.getByTestId('topnav-search-match-badge')).toHaveText(/^[12]\/2$/);
   await expectPage(page, 1);
 
   await goToPage(page, 8);
@@ -181,8 +182,8 @@ test('search navigates on request and stays out of edits and ordinary page navig
   await expect(page.getByText('Rotated 1 page(s) by 90°.')).toBeVisible();
   await expectPage(page, 8);
 
-  await expect(page.getByTestId('search-hud-match-count')).toContainText('of 2');
-  await page.getByTestId('search-hud-next').click();
+  await expect(page.getByTestId('topnav-search-match-badge')).toHaveText(/^[12]\/2$/);
+  await page.getByRole('button', { name: 'Next match', exact: true }).click();
   await expectPage(page, 12);
 });
 

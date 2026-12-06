@@ -23,6 +23,7 @@ export interface SearchIndexProgress {
   revisionId: string | null;
   indexedPages: number;
   failedPages: number;
+  pagesWithoutText?: number;
   pendingPages: number;
   totalPages: number;
   complete: boolean;
@@ -59,6 +60,8 @@ export interface SearchOptions {
   caseSensitive: boolean;
   wholeWord: boolean;
   useRegex: boolean;
+  usePattern?: boolean;
+  pageRange?: readonly [number, number];
 }
 
 export interface PageTextItem {

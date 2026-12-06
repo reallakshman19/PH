@@ -95,7 +95,6 @@ import EquationOverlay from '@/components/viewer/EquationOverlay';
 import { AcroFormOverlay } from '@/components/viewer/AcroFormOverlay';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
 import { SearchHighlightOverlay } from '@/components/viewer/SearchHighlightOverlay';
-import { SearchFloatingHud } from '@/components/viewer/SearchFloatingHud';
 import { error as logError } from '@/core/logger/service';
 import { SnapIndicatorOverlay } from '../annotations/SnapIndicatorOverlay';
 import {
@@ -1782,7 +1781,6 @@ export const DocumentWorkspace: React.FC = () => {
         {!guidedState && showDraftingHud && (
           <ContinuousModelingHud className="!absolute !bottom-4 !left-1/2 !-translate-x-1/2" />
         )}
-        {!guidedState && <SearchFloatingHud />}
       </div>
 
       {showScaleDialog && pdfDoc && (
