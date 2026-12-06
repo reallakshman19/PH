@@ -7,6 +7,7 @@ import { captureCadProjectEdits, cadProjectEditsNeedSourceRevision, noteCadProje
 import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEditor';
 import { WriterDocxOrderDialog } from './WriterDocxOrderDialog';
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { useWriterV2Store, type WriterV2Tool } from '@/core/writer-v2/writerV2Store';
@@ -69,6 +70,7 @@ interface ResponsiveBtnProps {
   active?: boolean;
   disabled?: boolean;
   title: string;
+  menu?: { expanded: boolean; id: string };
   onClick: React.MouseEventHandler<HTMLButtonElement>;
 }
 
@@ -78,6 +80,7 @@ const ResponsiveBtn: React.FC<ResponsiveBtnProps> = ({
   active,
   disabled,
   title,
+  menu,
   onClick,
 }) => {
   const isMobile = useIsMobile();
@@ -90,6 +93,9 @@ const ResponsiveBtn: React.FC<ResponsiveBtnProps> = ({
         disabled={disabled}
         title={title}
         aria-label={label}
+        aria-haspopup={menu ? 'menu' : undefined}
+        aria-expanded={menu?.expanded}
+        aria-controls={menu?.expanded ? menu.id : undefined}
         className={isMobile ? 'h-8 w-8 min-w-[32px] md:h-8 md:w-8' : undefined}
       >
         {isMobile ? (
@@ -115,7 +121,14 @@ export const WriterV2ToolbarControls: React.FC = () => {
   } | null>(null);
   const standaloneImportGenerationRef = React.useRef(0);
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
-  const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const moreTriggerRef = React.useRef<HTMLDivElement>(null);
+  const moreMenuRef = React.useRef<HTMLDivElement>(null);
+  const moreMenuId = React.useId();
+  const [moreMenuPosition, setMoreMenuPosition] = React.useState<React.CSSProperties>({});
+  const closeMoreMenu = (restoreFocus = true) => {
+    setMoreMenuOpen(false);
+    if (restoreFocus) moreTriggerRef.current?.querySelector('button')?.focus({ preventScroll: true });
+  };
   const [pendingPreflight, setPendingPreflight] = React.useState<{
     label: string;
     result: WriterExportPreflightResult;
@@ -374,16 +387,66 @@ export const WriterV2ToolbarControls: React.FC = () => {
     };
   }, []);
 
+  React.useLayoutEffect(() => {
+    if (!moreMenuOpen) return;
+    const reposition = () => {
+      const trigger = moreTriggerRef.current?.getBoundingClientRect();
+      const menu = moreMenuRef.current;
+      if (!trigger || !menu) return;
+      const margin = 8;
+      const gap = 4;
+      const width = Math.max(0, Math.min(224, window.innerWidth - margin * 2));
+      const below = Math.max(0, window.innerHeight - trigger.bottom - margin - gap);
+      const above = Math.max(0, trigger.top - margin - gap);
+      const placeAbove = below < menu.scrollHeight && above > below;
+      const maxHeight = placeAbove ? above : below;
+      setMoreMenuPosition({
+        width,
+        maxHeight,
+        left: Math.max(margin, Math.min(trigger.right - width, window.innerWidth - width - margin)),
+        top: placeAbove ? Math.max(margin, trigger.top - Math.min(menu.scrollHeight, maxHeight) - gap) : trigger.bottom + gap,
+      });
+    };
+    reposition();
+    moreMenuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
+    return () => {
+      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', reposition, true);
+    };
+  }, [moreMenuOpen]);
+
   React.useEffect(() => {
     if (!moreMenuOpen) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (!moreTriggerRef.current?.contains(event.target) && !moreMenuRef.current?.contains(event.target)) {
         setMoreMenuOpen(false);
       }
     };
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [moreMenuOpen]);
+
+  const handleMoreMenuKey = (event: React.KeyboardEvent) => {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') event.preventDefault();
+      event.stopPropagation();
+      closeMoreMenu();
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const items = Array.from(moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? []);
+    if (!items.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : current < 0 ? (event.key === 'ArrowDown' ? 0 : items.length - 1)
+      : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[next]?.focus();
+  };
 
   const importProjectFile = async (file: File) => {
     beginExportOperation('Opening editable Writer project…');
@@ -663,26 +726,31 @@ export const WriterV2ToolbarControls: React.FC = () => {
         onClick={toggleToolsHub}
         title="Toggle Writer Objects, Templates, and Search Hub"
       />
-      <div className="relative" ref={moreMenuRef}>
+      <div ref={moreTriggerRef}>
         <ResponsiveBtn
           icon={MoreHorizontal}
           label="More"
           active={moreMenuOpen}
+          menu={{ expanded: moreMenuOpen, id: moreMenuId }}
           onClick={() => setMoreMenuOpen((prev) => !prev)}
           title="More Writer exports, comments, and project import"
         />
-        {moreMenuOpen && (
+        {moreMenuOpen && createPortal(
           <div
+            id={moreMenuId}
+            ref={moreMenuRef}
             role="menu"
             aria-label="More Writer tools and exports"
-            className="absolute right-0 top-full mt-1 w-52 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1 z-50"
+            onKeyDown={handleMoreMenuKey}
+            className="fixed z-[10000] overflow-y-auto rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1"
+            style={moreMenuPosition}
           >
             <button
               type="button"
               role="menuitem"
               disabled={!sourceBytes}
               onClick={() => {
-                setMoreMenuOpen(false);
+                closeMoreMenu();
                 void runWithWriterPreflight('Editable PDF', exportEditablePdf);
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
@@ -695,7 +763,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
               type="button"
               role="menuitem"
               onClick={() => {
-                setMoreMenuOpen(false);
+                closeMoreMenu();
                 fileInputRef.current?.click();
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -709,7 +777,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
               type="button"
               role="menuitem"
               onClick={() => {
-                setMoreMenuOpen(false);
+                closeMoreMenu();
                 exportCommentSummary('csv');
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -721,7 +789,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
               type="button"
               role="menuitem"
               onClick={() => {
-                setMoreMenuOpen(false);
+                closeMoreMenu();
                 exportCommentSummary('markdown');
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -733,7 +801,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
               type="button"
               role="menuitem"
               onClick={() => {
-                setMoreMenuOpen(false);
+                closeMoreMenu();
                 exportCommentSummary('json');
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -741,7 +809,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
               <ListChecks className="w-3.5 h-3.5" />
               <span>Comments JSON</span>
             </button>
-          </div>
+          </div>,
+          document.body,
         )}
       </div>
 
