@@ -185,20 +185,20 @@ export async function planLiveRevisionGarbageCollection(
 }
 
 export function executeRevisionGarbageCollection(
-  plan:
-    RevisionGarbageCollectionPlan,
+  plan: RevisionGarbageCollectionPlan,
+  options: { maxDeletes?: number } = {},
 ): Promise<RevisionGarbageCollectionResult> {
   return enqueueDocumentOperation(
     () =>
       executeRevisionGarbageCollectionWithinQueue(
-        plan,
+        plan, Math.max(1, Math.min(128, Math.floor(options.maxDeletes ?? 32) || 32)),
       ),
   );
 }
 
 async function executeRevisionGarbageCollectionWithinQueue(
-  plan:
-    RevisionGarbageCollectionPlan,
+  plan: RevisionGarbageCollectionPlan,
+  maxDeletes: number,
 ): Promise<RevisionGarbageCollectionResult> {
   if (!plan.safeToDelete) {
     throw new RevisionGarbageCollectionError(
@@ -278,43 +278,26 @@ async function executeRevisionGarbageCollectionWithinQueue(
           ),
       );
     const deleted: string[] = [];
-
-    for (
-      const revisionId of remaining
-    ) {
+    const deletedSet = new Set<string>();
+    let failed: RevisionGarbageCollectionResult['failed'];
+    // Bound storage work per invocation. A failing unreferenced item does not
+    // prevent removing other independent candidates; retry from a fresh plan.
+    for (const revisionId of remaining.slice(0, maxDeletes)) {
       try {
-        await revisionStore.remove(
-          revisionId,
-        );
+        await revisionStore.remove(revisionId);
         deleted.push(revisionId);
+        deletedSet.add(revisionId);
       } catch (error) {
-        return {
-          status: 'partial',
-          storeId: plan.storeId,
-          deleted,
-          remaining:
-            remaining.filter(
-              (candidate) =>
-                !deleted.includes(
-                  candidate,
-                ),
-            ),
-          failed: {
-            revisionId,
-            message:
-              error instanceof Error
-                ? error.message
-                : String(error),
-          },
-        };
+        failed ??= { revisionId, message: error instanceof Error ? error.message : String(error) };
       }
     }
-
+    const outstanding = remaining.filter(id => !deletedSet.has(id));
     return {
-      status: 'completed',
+      status: outstanding.length ? 'partial' : 'completed',
       storeId: plan.storeId,
       deleted,
-      remaining: [],
+      remaining: outstanding,
+      ...(failed ? { failed } : {}),
     };
   } finally {
     gcClearance?.release();
