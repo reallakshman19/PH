@@ -4045,7 +4045,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           );
 
           const editedAppearance = nativePreviews.editedImages?.[annotation.id];
-          const sourceAppearance = editedAppearance ?? (annotation.data.nativeAppearanceRef
+          const sourceAppearance = editedAppearance ?? (annotation.data.nativeAppearanceRef&&!annotation.data.nativeCopySource?.assetId
             ? nativePreviews.images[annotation.data.nativeAppearanceRef]
             : undefined);
           // Do not draw substitute text or geometry while original artwork

@@ -348,6 +348,7 @@ async function writeNativePdfAnnotationsStrict(
     const source = annotation.data.nativeCopySource!;
     if (source.ambiguous) throw new Error('Cannot safely copy an annotation with an ambiguous native identity.');
     if(source.assetId){
+      try{
       let pending=externalSources.get(source.assetId);
       if(!pending){
         pending=(async()=>{
@@ -372,6 +373,10 @@ async function writeNativePdfAnnotationsStrict(
       const mapState=(r:ReviewStateRecord)=>({...r,dict:transferred.get(r.dict)!});
       copyOrigins.set(annotation,{dict:transferred.get(dict)!,model,sourcePage,replies:mappedReplies,
         states:{...states,records:states.records.map(mapState),rootStateRecords:states.rootStateRecords.map(mapState)}});
+      }catch(cause){
+        if(!options.preserveUnsupportedNativeEdits)throw cause;
+        deferredNativeEdits.push({annotationId:annotation.id,pageNumber:annotation.pageNumber,type:annotation.type,reason:'Native clipboard source retained: '+String(cause)});
+      }
       continue;
     }
     if (source.pageNumber < 1 || source.pageNumber > doc.getPageCount()) {
@@ -483,6 +488,7 @@ async function writeNativePdfAnnotationsStrict(
     for (const candidate of pageAnnotations) {
       try {
       let annotation = candidate;
+      if(annotation.data.nativeCopySource?.assetId&&!copyOrigins.has(candidate))continue;
       if (annotation.data.nativeIdentityAmbiguous) {
         throw new Error('Cannot safely save annotations with a duplicate native name on the same page.');
       }

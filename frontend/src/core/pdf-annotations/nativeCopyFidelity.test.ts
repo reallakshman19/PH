@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { useSessionStore } from '@/core/session/store';
 import { degrees, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRef, PDFStream, PDFString } from 'pdf-lib';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -54,6 +55,32 @@ function bySubtype(annots: PDFArray, subtype: string) {
 }
 
 describe('cross-page native annotation copy', () => {
+  it('pastes imported artwork from the live multi-document clipboard and reopens the written PDF',async()=>{
+    const bytes=await fixture(true);
+    const original=(await readNativePdfAnnotations(bytes)).annotations.find(a=>a.type==='stamp')!;
+    const sourceKey='native-clipboard-source',targetKey='native-clipboard-target';
+    const graph=(key:string)=>({pages:[{pageId:key+'-page',documentKey:key,originalPageNumber:1,currentIndex:0,width:300,height:400,rotation:0 as const}]});
+    const store=useAnnotationStore.getState();
+    useSessionStore.getState().clearDocument();
+    useSessionStore.getState().openDocument({documentKey:sourceKey,fileName:'source.pdf',bytes,pageCount:1,pageGraph:graph(sourceKey)});
+    useAnnotationStore.setState({nativeIntegrity:{status:'COMPLETE',documentKey:sourceKey},hydratedDocumentKey:sourceKey});
+    store.setAnnotations([original]);store.setSelection([original.id]);store.copySelection();
+    const target=await PDFDocument.create();target.addPage([300,400]);
+    const targetBytes=await target.save();
+    useSessionStore.getState().openDocument({documentKey:targetKey,fileName:'target.pdf',bytes:targetBytes,pageCount:1,pageGraph:graph(targetKey)});
+    useAnnotationStore.setState({nativeIntegrity:{status:'COMPLETE',documentKey:targetKey},hydratedDocumentKey:targetKey});
+    store.setAnnotations([]);store.pasteClipboard(1);
+    await vi.waitFor(()=>expect(useAnnotationStore.getState().annotations).toHaveLength(1),{timeout:10000});
+    const copy=useAnnotationStore.getState().annotations[0];
+    expect(copy.data.nativeCopySource?.assetId).toMatch(/^[a-f0-9]{64}$/);
+    expect(copy.data.nativeSourceRef).toBeUndefined();
+    const output=await writeNativePdfAnnotations(targetBytes,[copy]);
+    const reopened=(await readNativePdfAnnotations(output.bytes)).annotations.find(a=>a.id===copy.id)!;
+    expect(reopened.data.review?.replies.map(r=>r.content)).toEqual(['first reply','nested reply']);
+    expect(reopened.rect).toEqual(copy.rect);
+    useSessionStore.getState().clearDocument();
+  });
+
   it('transfers an isolated imported stamp, nested appearance resources and reply graph into a different cropped PDF',async()=>{
     const donor=await PDFDocument.load(await fixture(true));
     const page=donor.getPage(0);

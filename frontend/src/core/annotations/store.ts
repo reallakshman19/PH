@@ -84,6 +84,25 @@ interface AnnotationState {
   pageCalibrations: Record<number, ScaleCalibration>;
 }
 
+// Keep the exact immutable source bytes only while the copied objects remain
+// referenced by the clipboard. Build and persist a minimal resource capsule
+// lazily, only when an imported object actually crosses documents.
+const nativeClipboardBytes=new WeakMap<PdfAnnotation,Uint8Array>();
+type ExternalClipboardOrigin={source:NonNullable<AnnotationData['nativeCopySource']>;model?:PdfAnnotation;persistent:boolean};
+async function prepareExternalClipboardOrigin(item:PdfAnnotation):Promise<ExternalClipboardOrigin>{
+  const prior=item.data.nativeCopySource;
+  if(prior?.assetId)return {source:prior,persistent:true};
+  const bytes=nativeClipboardBytes.get(item);
+  if(!bytes)throw new Error('Original native PDF is no longer available.');
+  const {createNativeAnnotationClipboardCapsule}=await import('@/core/pdf-annotations/nativeAnnotationWriter');
+  const {retainNativeClipboardSource}=await import('@/core/pdf-annotations/nativeClipboardSource');
+  const source=prior?{...item,pageNumber:prior.pageNumber,id:prior.nativeName,data:{...item.data,nativeOriginalName:prior.nativeName}}:item;
+  const capsule=await createNativeAnnotationClipboardCapsule(bytes,source);
+  const backing=await retainNativeClipboardSource(capsule.bytes);
+  return {source:{assetId:backing.assetId,pageNumber:1,nativeName:capsule.model.data.nativeOriginalName??capsule.model.id,requiresSource:true},
+    model:capsule.model,persistent:backing.persistent};
+}
+
 function markupNeedsStableClipboardPage(annotation: PdfAnnotation): boolean {
   return ['highlight', 'underline', 'strikeout', 'squiggly', 'redaction'].includes(annotation.type)
     && (annotation.data.nativeMarkupDraft !== undefined || Boolean(annotation.data.nativeMarkupRotationSourceHash
@@ -959,6 +978,12 @@ export const useAnnotationStore =
       );
 
       const session = useSessionStore.getState();
+      if(session.workingBytes&&!session.isEncryptedSource){
+        for(const item of copied)if(!portableAnnotation(item)&&!item.data.nativeIdentityAmbiguous
+          &&(item.data.nativeSourceRef||item.data.nativeCopySource?.requiresSource)){
+          nativeClipboardBytes.set(item,session.workingBytes);
+        }
+      }
       return { clipboard: copied, clipboardDocumentKey: session.documentKey,
         clipboardPageSnapshot: clipboardPageSnapshot(session.pageGraph) };
     }),
@@ -968,11 +993,14 @@ export const useAnnotationStore =
     const session = useSessionStore.getState();
     const documentChanged = current.clipboardDocumentKey !== session.documentKey;
     const currentSnapshot = clipboardPageSnapshot(session.pageGraph);
+    const generation = getDocumentSessionGeneration();
+    const applyPrepared=(external:Map<string,ExternalClipboardOrigin>)=>{
+    if(generation!==getDocumentSessionGeneration()||useSessionStore.getState().documentKey!==session.documentKey)return;
     const sourceClipboard = current.clipboard.filter(annotation => {
       // Native references must remain bound to their source revision.
       const destination = targetPage ?? annotation.pageNumber;
       const pageCount = session.pageGraph?.pages.length ?? 0;
-      if (documentChanged) return Boolean(session.documentKey && current.clipboardPageSnapshot && portableAnnotation(annotation)
+      if (documentChanged) return Boolean(session.documentKey && current.clipboardPageSnapshot && (portableAnnotation(annotation)||external.has(annotation.id))
         && Number.isInteger(destination) && destination >= 1 && destination <= pageCount
         && session.pageGraph?.pages[destination-1]?.documentKey===session.documentKey
         && sourceClipboardRotation(current.clipboardPageSnapshot,annotation.pageNumber)!==undefined);
@@ -990,7 +1018,7 @@ export const useAnnotationStore =
     if (skipped) useToastStore.getState().addToast({ type: 'info', title: sourceClipboard.length ? 'Clipboard items retained' : 'Copy markup again',
       message: `${skipped} item(s) require their original document or page layout. Compatible items will be pasted; the complete clipboard remains available.`, duration: 6000 });
     if (!sourceClipboard.length) return;
-    const generation = getDocumentSessionGeneration();
+    if([...external.values()].some(item=>!item.persistent))useToastStore.getState().addToast({type:'info',title:'Native clipboard retained in this session',message:'Independent resource storage is unavailable. Save an editable PDF copy before closing.',duration:12000});
 
     runMutation((state) => {
       if (generation !== getDocumentSessionGeneration()
@@ -1004,13 +1032,26 @@ export const useAnnotationStore =
           const offsetX = 18;
           const offsetY = 18;
           const clonedData = cloneAnnotationData(annotation, now, { x: offsetX, y: offsetY });
-          const data = documentChanged ? detachPortableNativeData(clonedData) : clonedData;
+          const origin=external.get(annotation.id);
+          const data = documentChanged&&!origin ? detachPortableNativeData(clonedData) : clonedData;
+          if(origin){
+            data.nativeCopySource=origin.source;
+            delete data.nativeSourceRef;
+            delete data.nativeOriginalName;
+            if(origin.model){
+              data.nativeAppearanceRef=origin.model.data.nativeAppearanceRef;
+              // Reader-derived capsule references, not foreign object numbers.
+              data.nativeAppearanceRect=origin.model.data.nativeAppearanceRect;
+              data.nativeAppearanceBodyRect=origin.model.data.nativeAppearanceBodyRect;
+              data.nativeAppearancePageRotation=origin.model.data.nativeAppearancePageRotation;
+            }
+          }
           const destination = targetPage ?? annotation.pageNumber;
           const sourceRotation = documentChanged
             ? sourceClipboardRotation(current.clipboardPageSnapshot,annotation.pageNumber)
             : targetGraph?.pages[annotation.pageNumber - 1]?.rotation;
           const targetRotation = targetGraph?.pages[destination - 1]?.rotation;
-          if(documentChanged&&sourceRotation!==undefined&&targetRotation!==undefined){
+          if(documentChanged&&!origin&&sourceRotation!==undefined&&targetRotation!==undefined){
             recreatePortableOrientation(annotation,data,sourceRotation,targetRotation);
           }
           if (!documentChanged && annotation.data.nativeMarkupRotationSourceHash && sourceRotation !== undefined && targetRotation !== undefined) {
@@ -1062,6 +1103,21 @@ export const useAnnotationStore =
         pasted[0]?.id ?? null,
       );
     }, 'Paste annotation group');
+    };
+    const candidates=documentChanged?current.clipboard.filter(item=>!portableAnnotation(item)&&!item.data.nativeIdentityAmbiguous
+      && (item.data.nativeCopySource?.assetId||nativeClipboardBytes.has(item))):[];
+    if(!candidates.length){applyPrepared(new Map());return;}
+    // A failed resource extraction never discards the remaining clipboard.
+    // Process sequentially to avoid parsing multiple large source PDFs at once.
+    void (async()=>{
+      const origins=new Map<string,ExternalClipboardOrigin>();
+      for(const item of candidates){
+        if(generation!==getDocumentSessionGeneration())return;
+        try{origins.set(item.id,await prepareExternalClipboardOrigin(item));}
+        catch(cause){logError('annotation','Native clipboard resource retained without paste',{id:item.id,error:String(cause)});}
+      }
+      applyPrepared(origins);
+    })().catch(cause=>logError('annotation','Native clipboard preparation failed',{error:String(cause)}));
   },
 
   duplicateSelection: () => {
