@@ -54,7 +54,7 @@ export function GuidedPdfOcr({document,page,owner,region,onBack,onRedraw,onHando
     </div>
     <form id={formId} onSubmit={start} className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto">
       <p className="text-sm">Read only the selected area. Review the result before copying it or explicitly sending it to another tool.</p>
-      <fieldset className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <fieldset className="grid gap-2 @md:grid-cols-2 @3xl:grid-cols-4">
         <legend className="mb-2 text-sm font-semibold">What would you like to read?</legend>
         {choices.map(value=><label key={value} className="flex min-w-0 cursor-pointer items-start gap-2 rounded border p-3 text-sm has-checked:border-blue-600 dark:border-slate-700">
           <input className="mt-1" type="radio" name={fieldName} value={value} checked={profile===value}

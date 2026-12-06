@@ -293,7 +293,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
     finally{if(tableJob.current===ctl){tableJob.current=null;setReadingTable(false);}}
   }
-  async function run(){
+  async function run(showCanvas = false){
     job.current?.abort();const ctl=new AbortController();job.current=ctl;setBusy(true);setNotice('');
     const generation=beginRegionGeneration(region.id);
     try{
@@ -372,7 +372,8 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         confirmCommit();
         if(res.stale||res.cancelled)return;
         if(res.session)commitSession(res.session);
-        if(res.profile.primaryEngine==='assembly-section-v3'||res.profile.primaryEngine==='section-v3')setTab('canvas');
+        if(showCanvas || res.profile.primaryEngine==='assembly-section-v3'||res.profile.primaryEngine==='section-v3')
+          setTab(res.profile.primaryEngine==='native-cad'?'native':'canvas');
         setNotice(res.profile.primaryEngine==='section-v3'?contextWarning.trim():(res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:'') + contextWarning);
         return;
       }
@@ -412,7 +413,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         const current=currentSession();
         commitSession(current?dispatchEngineering(current,{type:'replace-reconstruction',result:res.regionResult,resolvedProfile:effectiveResolved}):createEditSession(res.regionResult,undefined,effectiveResolved));
       }
-      const nativeFocus=compactRecognition&&res.profile.primaryEngine==='native-cad';
+      const nativeFocus=(compactRecognition||showCanvas)&&res.profile.primaryEngine==='native-cad';
       setTab(res.profile.primaryEngine==='ocr-table'?'mto':nativeFocus?'native':'canvas');
       setNotice(nativeFocus
         ? (res.regionResult?.acquired.paths.length ? 'Native linework ready to edit.' : 'No native linework detected in the selected area.') + contextWarning
@@ -459,7 +460,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const attribution=model?.result.rasterAttribution;
   const routeSource=route?sourceOfEngineeringRoute(route):undefined;
   return <section aria-label="Engineering V3 workspace" className="relative flex min-h-0 flex-1 flex-col overflow-auto p-2 text-xs gap-2">
-    <div className="flex flex-wrap gap-2 items-center">{onBack&&<button className={btn} onClick={onBack}>Back to Source Regions</button>}<strong>Engineering V3 · {region.name} · Page {region.pageNumber}</strong><button className={btn} onClick={()=>void saveZip()}>Save V3 project ZIP</button><button className={btn} onClick={()=>importInput.current?.click()}>Open V3 project</button><input ref={importInput} type="file" accept=".zip,.json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void importFile(f);}}/><span role="status">{storageNotice}</span></div>
+    <div className="flex flex-wrap gap-2 items-center">{onBack&&<button className={btn} onClick={onBack}>Back to Source Regions</button>}<strong>Engineering V3 · {region.name} · Page {region.pageNumber}</strong><button type="button" className={btn+' font-semibold'} onClick={()=>void run(true)} disabled={busy}>Convert to Canvas</button><button className={btn} onClick={()=>void saveZip()}>Save V3 project ZIP</button><button className={btn} onClick={()=>importInput.current?.click()}>Open V3 project</button><input ref={importInput} type="file" accept=".zip,.json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void importFile(f);}}/><span role="status">{storageNotice}</span></div>
     <details open={!compactRecognition || undefined} className="rounded border p-2" style={!compactRecognition?{display:'contents'}:undefined}>
       <summary className={compactRecognition?"cursor-pointer font-semibold":"hidden"}>Recognition settings</summary>
     <div className="flex flex-wrap gap-2 items-end border rounded p-2">

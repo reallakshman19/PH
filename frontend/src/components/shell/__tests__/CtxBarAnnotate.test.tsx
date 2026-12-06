@@ -126,8 +126,15 @@ describe('CtxBar annotate mode', () => {
     expect(annot?.data.backgroundColor).toBe('transparent');
   });
 
-  it('opens ScaleCalibrationDialog when Scale button is clicked', () => {
-    render(<CtxBar />);
+  it('keeps Scale off Annotate and Draw, and opens calibration in Engg', () => {
+    const { rerender } = render(<CtxBar />);
+    expect(screen.queryByRole('button', { name: 'Scale' })).toBeNull();
+    useEditorStore.setState({ activeMode: 'draw' });
+    rerender(<CtxBar />);
+    expect(screen.queryByRole('button', { name: 'Scale' })).toBeNull();
+    useSessionStore.getState().openDocument({documentKey:'scale-tool',fileName:'scale.pdf',bytes:new Uint8Array([1]),pageCount:1});
+    useEditorStore.setState({ activeMode: 'engg' });
+    rerender(<CtxBar />);
     const scaleBtn = screen.getByRole('button', { name: 'Scale' });
     expect(scaleBtn).toBeTruthy();
     fireEvent.click(scaleBtn);

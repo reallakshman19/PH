@@ -34,7 +34,7 @@ export function useEnggTools() {
   return React.useContext(EnggContext);
 }
 
-export function EnggTools({ mobile }: { mobile: boolean }) {
+export function EnggTools({ mobile, scaleTool }: { mobile: boolean; scaleTool?: React.ReactNode }) {
   const context = useEnggTools();
   const pdfTools = context?.pdfTools;
   const [workspaceToolsOpen, setWorkspaceToolsOpen] = React.useState(false);
@@ -55,10 +55,11 @@ export function EnggTools({ mobile }: { mobile: boolean }) {
           <Icon size={16} aria-hidden="true" />{label}
         </button>
       ))}
+      {scaleTool && <div className="flex items-center">{scaleTool}</div>}
       <button type="button" disabled={!workspaceToolsAvailable} aria-expanded={showWorkspaceTools}
         aria-controls={workspaceToolsId}
         onClick={() => setWorkspaceToolsOpen((open) => !open)}
-        className={`rounded border px-2 text-left text-xs font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800 ${mobile ? "col-span-2 min-h-11" : "h-7"}`}>
+        className={`rounded border px-2 text-left text-xs font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800 ${mobile ? "min-h-11" : "h-7"}`}>
         Workspace tools
       </button>
     </div>

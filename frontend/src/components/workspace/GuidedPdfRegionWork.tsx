@@ -48,7 +48,7 @@ export function GuidedPdfRegionWork({tool,pdf,owner,crop,onBack,onRedraw,onHando
     {error?<p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">{error}</p>
       :<p role="status" className="mt-2 text-sm">Opening {label}…</p>}
   </section>;
-  return <section ref={workspace} tabIndex={-1} aria-label={label+' workspace'} className="absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col overflow-hidden bg-white dark:bg-slate-950">
+  return <section ref={workspace} tabIndex={-1} aria-label={label+' workspace'} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-slate-950">
     <ErrorBoundary zone={label}>
       <Suspense fallback={loading}>
         {!page?loading:tool==='mto'
