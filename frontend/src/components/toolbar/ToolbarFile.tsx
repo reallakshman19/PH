@@ -276,7 +276,7 @@ export const ToolbarFile: React.FC = () => {
         </Button>
       </Tooltip>
 
-      {workingBytes && recoveryIncomplete && <Button variant="ghost" size="sm" onClick={() => void downloadCurrentAnnotationRecovery(addToast)}>Download recovery data</Button>}
+      {workingBytes && (recoveryIncomplete || isDirty) && <Button variant="ghost" size="sm" onClick={() => void downloadCurrentAnnotationRecovery(addToast)}>Download recovery data</Button>}
 
       <Tooltip content="Export flattened PDF">
         <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={() => void handleFlattenedExport('annotated')} disabled={!workingBytes}>

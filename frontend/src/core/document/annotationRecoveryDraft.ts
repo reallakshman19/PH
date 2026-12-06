@@ -18,6 +18,11 @@ const pending = new Map<string, Promise<void>>();
 const folderName = 'docplane-annotation-recovery';
 const fileName = (key: string, slot: RecoveryDraftSlot) => encodeURIComponent(key) + '-' + slot + '.json';
 
+async function withDraftLock<T>(name: string, work: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request('docplane-recovery:' + name, work) : work();
+}
+
 async function folder(create: boolean): Promise<FileSystemDirectoryHandle> {
   if (!globalThis.navigator?.storage?.getDirectory) throw new Error('Independent recovery storage unavailable');
   return (await navigator.storage.getDirectory()).getDirectoryHandle(folderName, { create });
@@ -50,7 +55,7 @@ export async function writeAnnotationRecoveryDraft(key: string, snapshot: Annota
   // Capture now, not after asynchronous filesystem acquisition.
   const draft: AnnotationRecoveryDraft = { ...snapshot, version: 1, documentKey: key, slot, updatedAt: Date.now(), incomplete };
   const serialized = JSON.stringify(draft);
-  const job = (pending.get(name) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+  const job = (pending.get(name) ?? Promise.resolve()).catch(() => undefined).then(() => withDraftLock(name, async () => {
     const dir = await folder(true);
     const handle = await dir.getFileHandle(name, { create: true });
     const previous = await handle.getFile();
@@ -72,7 +77,7 @@ export async function writeAnnotationRecoveryDraft(key: string, snapshot: Annota
       try { await stream.abort(); } catch { /* preserve previous committed file */ }
       throw cause;
     }
-  });
+  }));
   pending.set(name, job);
   const release = () => { if (pending.get(name) === job) pending.delete(name); };
   void job.then(release, release);
@@ -83,7 +88,7 @@ export async function writeAnnotationRecoveryDraft(key: string, snapshot: Annota
  * Never delete the disputed recovery slot automatically. */
 export async function clearSupersededAnnotationDraft(key: string, confirmedAt: number, confirmed: AnnotationSnapshot): Promise<void> {
   const name = fileName(key, 'working');
-  const job = (pending.get(name) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+  const job = (pending.get(name) ?? Promise.resolve()).catch(() => undefined).then(() => withDraftLock(name, async () => {
     try {
       const dir = await folder(false);
       const file = await (await dir.getFileHandle(name)).getFile();
@@ -94,7 +99,7 @@ export async function clearSupersededAnnotationDraft(key: string, confirmedAt: n
         await dir.removeEntry(name);
       }
     } catch { /* failed cleanup must never fail Save */ }
-  });
+  }));
   pending.set(name, job);
   const release = () => { if (pending.get(name) === job) pending.delete(name); };
   void job.then(release, release);

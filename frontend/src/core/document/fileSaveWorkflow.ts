@@ -356,6 +356,7 @@ export async function performEditablePdfSave(
         const details = [...recoveryWarnings, ...(composed.deferredNativeEdits ?? []).map((edit) =>
           `Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): original retained; pending edit remains open. ${edit.reason}`)].join('\n');
         const message = `Download started for ${outputName}. The original file was not overwritten. Unresolved edits remain open:\n${details}`;
+        warn('session', 'Editable PDF recovery copy prepared', { warningCount: new Set([...recoveryWarnings, ...(composed.deferredNativeEdits ?? []).map(edit => edit.reason)]).size, warnings: details });
         FileAdapter.downloadBytes(bytes, outputName);
         useSessionStore.setState({ isDirty: true, saveState: { status: 'idle', completedAt: Date.now(), message } });
         sessionActions.recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', message);
