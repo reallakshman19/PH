@@ -13,6 +13,7 @@ import {
 import type { ReviewMetadata, ReviewReply } from '@/core/review/types';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { copyNativeResourceDictionaries } from './nativeResourceGraph';
+import {isNativeFreeTextRigidTransform} from '@/core/annotations/freeTextRigidGeometry';
 import { loadNativeClipboardSource } from './nativeClipboardSource';
 import {
   attachNativeMarkupAppearance,
@@ -497,7 +498,7 @@ async function writeNativePdfAnnotationsStrict(
         && (item.data.nativeOriginalName ?? item.id) === nativeName);
       const sourceRef = sourceModel?.data.nativeSourceRef;
       if (sourceModel && sourceRef && annotation.data.nativeSourceRef === sourceRef && !annotation.data.nativeCopySource) {
-        const restored = restoreNativeCalloutDecoration(annotation.data, sourceModel);
+        const restored = restoreNativeCalloutDecoration(annotation.data, sourceModel,annotation.rect);
         if (restored !== annotation.data) annotation = { ...annotation, data: restored };
         // Recovery may have kept an older protected snapshot even after the
         // current fields were reconciled to this exact source object. The
@@ -2878,6 +2879,40 @@ async function registerNativeAnnotation(
     : annotation.type === 'stamp' && sourceDict
       ? readPdfNumberArray(sourceDict, 'PDFHubBaseRect', lib) ?? sourceRect
       : sourceRect;
+  if(verifiedSourceEdit?.geometry&&sourceDict&&originalSource&&sourceModel&&sourceRect?.length===4&&sourceBody?.length===4
+    &&isNativeFreeTextRigidTransform(sourceModel,annotation.rect,annotation.data)){
+    // The original Form owns all rich text, fonts, paint and custom leaders.
+    // Translate its annotation rectangle and base CL without repainting the
+    // artwork, then reuse the existing native FreeText rotation wrapper.
+    const appearance=sourceDict.lookupMaybe(lib.PDFName.of('AP'),lib.PDFDict);
+    const flags=sourceDict.lookupMaybe(lib.PDFName.of('F'),lib.PDFNumber)?.asNumber()??0;
+    if(!appearance?.lookupMaybe(lib.PDFName.of('N'),lib.PDFStream)||appearance.keys().some(key=>key.decodeText()!=='N')||(Math.trunc(flags)&16)
+      ||!numberArraysEquivalent([sourceBody[2]-sourceBody[0],sourceBody[3]-sourceBody[1]],
+        [geometry.rect[2]-geometry.rect[0],geometry.rect[3]-geometry.rect[1]],1e-4)){
+      throw new UnsupportedNativeAppearanceEdit(annotation,'Original FreeText appearance does not support this rigid transformation.');
+    }
+    const dx=geometry.rect[0]-sourceBody[0],dy=geometry.rect[1]-sourceBody[1];
+    const translate=(values:readonly number[])=>values.map((value,index)=>value+(index%2?dy:dx));
+    const dict=doc.context.obj({}) as PDFDict;
+    for(const [key,value] of sourceDict.entries()){
+      if(['PDFHubBaseRect','PDFHubBaseAP','PDFHubBaseRD','PDFHubBaseCL','PDFHubRotation','Rotate'].includes(key.decodeText()))continue;
+      dict.set(key,value);
+    }
+    dict.set(lib.PDFName.of('P'),page.ref);
+    dict.set(lib.PDFName.of('Rect'),doc.context.obj(translate(sourceRect)));
+    if(sourceLeader)dict.set(lib.PDFName.of('CL'),doc.context.obj(translate(sourceLeader)));
+    if(sourceDict.get(lib.PDFName.of('PDFHubLeaders'))&&annotation.data.leaders)
+      dict.set(lib.PDFName.of('PDFHubLeaders'),lib.PDFString.of(JSON.stringify(annotation.data.leaders)));
+    dict.set(lib.PDFName.of('PDFHubVersion'),lib.PDFNumber.of(1));
+    dict.set(lib.PDFName.of('PDFHubType'),lib.PDFString.of(annotation.type));
+    dict.set(lib.PDFName.of('PDFHubData'),pdfText(lib,JSON.stringify(serializableAnnotationData(annotation))));
+    dict.set(lib.PDFName.of('M'),lib.PDFString.of(pdfDate(annotation.updatedAt)));
+    try{applyNativeFreeTextRotation(doc,dict,annotation,geometry.rect,lib);}
+    catch(cause){throw new UnsupportedNativeAppearanceEdit(annotation,String(cause));}
+    const ref=doc.context.register(dict);
+    relinkPopupParent(originalSource,ref,lib);
+    return ref;
+  }
   const rectMatchesSource = Boolean(sourceBody && numberArraysEquivalent(sourceBody, geometry.rect, 1e-4));
   const sameModel = (field: string) => field === 'rect'
     ? JSON.stringify(annotation.rect) === JSON.stringify(sourceModel?.rect)
@@ -4918,6 +4953,7 @@ function serializableAnnotationData(annotation: PdfAnnotation): Record<string, u
   // are intentionally stripped above and below.
   delete data.nativeAppearanceDirty;
   delete data.nativeAppearanceRotation;
+  delete data.nativeFreeTextSourceRotation;
   delete data.nativeAppearancePageRotation;
   delete data.nativeStampRotationReadOnly;
   delete data.nativeStampCopySourceBasisRotation;

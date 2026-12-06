@@ -32,7 +32,11 @@ describe('page-local layout and text rotation',()=>{
     const patches=planAnnotationGroupTransform([text,callout,stamp],{kind:'rotate-clockwise'});
     expect(patches.map(p=>p.data.data?.rotation)).toEqual([90,90,0]);
     expect(patches[0].data.rect).toEqual({x:50,y:-20,width:20,height:10});
-    expect(patches[1].data.data?.leaders?.[0].anchor).toEqual({x:55,y:10});
+    const patch=patches[1].data;
+    const anchor=patch.data!.leaders![0].anchor;
+    // Renderer/writer turn the translated base around the moved body center.
+    const cx=patch.rect!.x+patch.rect!.width/2,cy=patch.rect!.y+patch.rect!.height/2;
+    expect({x:cx-(anchor.y-cy),y:cy+(anchor.x-cx)}).toEqual({x:55,y:10});
   });
   it('plans a 150000-object alignment without argument-spread limits or cross-page mixing',()=>{
     const items=Array.from({length:150000},(_,i)=>({...a(String(i),'shape-rect',i%75000,20),pageNumber:i<75000?1:2}));

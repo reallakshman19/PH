@@ -145,6 +145,9 @@ export const NativeAppearanceNode: React.FC<Props> = ({
             // source appearance to the body width and distort the artwork.
             maxWidth: 'none',
             maxHeight: 'none',
+            transform:annotation.data.nativeFreeTextSourceRotation!==undefined&&!annotation.data.nativeAppearanceDirty
+              ? `rotate(${(annotation.data.rotation??0)-annotation.data.nativeFreeTextSourceRotation}deg)`:undefined,
+            transformOrigin:`${rect.x+rect.width/2-appearance.x}px ${rect.y+rect.height/2-appearance.y}px`,
             pointerEvents: 'none',
             userSelect: 'none',
           }}

@@ -9,6 +9,7 @@ import { bytesToLatin1 } from '@/core/pdf-content-stream/lexer';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
 import { originalCalloutBody } from './nativeCalloutLeaderAppearance';
+import {planAnnotationGroupTransform} from '@/core/annotations/geometryTransform';
 
 const name = lib.PDFName.of;
 
@@ -69,6 +70,24 @@ async function write(bytes: Uint8Array, original: PdfAnnotation, edit: PdfAnnota
 }
 
 describe('native callout leader geometry', () => {
+  it('turns an imported rich callout as one rigid AP, even when individual leader editing is unavailable',async()=>{
+    const bytes=await richCallout({clipLeader:true});
+    const [original]=(await readNativePdfAnnotations(bytes)).annotations;
+    expect(original.data.nativeCalloutLeaderReadOnly).toBe(true);
+    expect(original.data.nativeFreeTextSourceRotation).toBe(0);
+    const patch=planAnnotationGroupTransform([original],{kind:'rotate-clockwise'})[0].data;
+    const edit={...original,...patch} as PdfAnnotation;
+    const output=await write(bytes,original,edit,['rotation']);
+    const {dictionary,form}=await nativeRoot(output);
+    expect(dictionary.lookup(name('RC'),lib.PDFString).decodeText()).toBe('<body><p>Original words</p></body>');
+    expect(values(dictionary,'CL')).toEqual([148,220,200,168,200,120]);
+    const originalAppearance=form.dict.lookup(name('Resources'),lib.PDFDict).lookup(name('XObject'),lib.PDFDict).lookup(name('OriginalAppearance'),lib.PDFStream);
+    expect(originalAppearance).toBeInstanceOf(lib.PDFRawStream);
+    expect(lib.decodePDFRawStream(originalAppearance as lib.PDFRawStream).decode()).toEqual(lib.decodePDFRawStream((await nativeRoot(bytes)).form).decode());
+    const [reopened]=(await readNativePdfAnnotations(output)).annotations;
+    expect(reopened.rect).toEqual(original.rect);
+    expect(reopened.data.rotation).toBe(90);
+  });
   it('rewrites only the two dragged points, saves outside the old /Rect, and retains original artwork on two successive saves', async () => {
     const bytes = await richCallout();
     const [annotation] = (await readNativePdfAnnotations(bytes)).annotations;

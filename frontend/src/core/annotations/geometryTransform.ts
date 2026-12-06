@@ -1,6 +1,7 @@
 import type { AnnotationData, PdfAnnotation, Point2D, Rect } from './types';
 import { getAnnotationLocalPoints, resolveAnnotationPointsSpace } from './pointsSpace';
 import { calculateGroupResize } from '@/core/tools/toolInteractionMatrix';
+import {translateFreeTextBaseGeometry} from './freeTextRigidGeometry';
 
 type NativeMarkupRotationData = AnnotationData & {
   nativeMarkupRotationSourceHash?: string;
@@ -259,16 +260,17 @@ function groupRotationPatch(item:PdfAnnotation, group:Rect): Partial<PdfAnnotati
     // Keep the logical body dimensions; swapping them would rotate twice.
     if(item.type==='stamp'&&(d.nativeStampRotationReadOnly
       ||(d.nativeStampAppearanceKind==='imported'&&!d.hasCustomAppearance)))return null;
-    if(item.type==='callout'&&(d.nativeCalloutLeaderReadOnly||d.nativeCalloutResizeReadOnly||d.nativeInterop?.richText||d.nativeAppearanceImported))return null;
-    if(item.type==='textbox'&&(d.nativeInterop?.richText||d.nativeAppearanceImported))return null;
+    const nativeRigid=d.nativeAppearanceImported&&d.nativeFreeTextSourceRotation!==undefined&&!d.nativeAppearanceDirty
+      &&!d.nativeCopySource?.requiresSource&&!d.nativeIdentityAmbiguous;
+    if(item.type==='callout'&&(d.nativeCalloutLeaderReadOnly||d.nativeCalloutResizeReadOnly||d.nativeInterop?.richText||d.nativeAppearanceImported)&&!nativeRigid)return null;
+    if(item.type==='textbox'&&(d.nativeInterop?.richText||d.nativeAppearanceImported)&&!nativeRigid)return null;
     if(!Number.isFinite(d.rotation??0))return null;
-    const data:AnnotationData={...d,rotation:((d.rotation??0)+90)%360};
-    if(item.type==='callout'){
-      if(d.anchor)data.anchor=rotate(d.anchor);
-      if(d.knee)data.knee=rotate(d.knee);
-      if(d.leaders)data.leaders=d.leaders.map(l=>({...l,anchor:rotate(l.anchor),...(l.knee?{knee:rotate(l.knee)}:{})}));
-    }
-    return {rect:{...item.rect,x:rotatedCenter.x-item.rect.width/2,y:rotatedCenter.y-item.rect.height/2},data};
+    const rect={...item.rect,x:rotatedCenter.x-item.rect.width/2,y:rotatedCenter.y-item.rect.height/2};
+    // Leaders are stored in the unrotated body basis. Translating that basis
+    // and advancing the angle performs exactly one physical group rotation.
+    const data:AnnotationData={...(item.type==='callout'?translateFreeTextBaseGeometry(d,rect.x-item.rect.x,rect.y-item.rect.y):d),
+      rotation:((d.rotation??0)+90)%360};
+    return {rect,data};
   }
   let patch:Partial<PdfAnnotation>|null=null;
   switch(item.type) {

@@ -216,6 +216,8 @@ export interface AnnotationData extends Record<string, unknown> {
   /** A local visual edit invalidated the cached source appearance preview. */
   nativeAppearanceDirty?: boolean;
   nativeAppearanceRotation?: number;
+  /** Reader-derived original view rotation of a rigid-transformable FreeText AP. */
+  nativeFreeTextSourceRotation?:number;
   nativeAppearancePageRotation?: number;
   /** Ephemeral source validation for native square/circle appearance rotation. */
   nativeBoxShapeImported?: boolean;

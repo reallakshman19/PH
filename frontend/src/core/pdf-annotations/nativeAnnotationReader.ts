@@ -173,6 +173,19 @@ export async function readNativePdfAnnotations(
         if (parsed.data.nativeCalloutAttachment) parsed.data.nativeAppearanceBodyRect = { ...parsed.rect };
       }
       if (parsed.type === 'textbox' || parsed.type === 'callout') {
+        // A complete normal Form AP can move/turn as one rigid object,
+        // even when its individual rich-text or leader parts are protected.
+        delete parsed.data.nativeFreeTextSourceRotation;
+        const hasBase=Boolean(record.dict.get(lib.PDFName.of('PDFHubBaseRect'))&&record.dict.get(lib.PDFName.of('PDFHubBaseAP')));
+        const appearance=record.dict.lookupMaybe(lib.PDFName.of(hasBase?'PDFHubBaseAP':'AP'),lib.PDFDict);
+        const normal=appearance?.lookupMaybe(lib.PDFName.of('N'),lib.PDFStream);
+        const foreignTurn=readNumber(record.dict,'Rotate',lib)??0;
+        const angle=parsed.data.rotation??0;
+        const flags=readNumber(record.dict,'F',lib)??0;
+        if(record.refKey&&normal&&appearance?.keys().every(key=>key.decodeText()==='N')&&!(Math.trunc(flags)&16)
+          &&Number.isInteger(angle/90)&&(!foreignTurn||(hasBase&&((foreignTurn+angle)%360+360)%360===0))){
+          parsed.data.nativeFreeTextSourceRotation=angle;
+        }
         parsed.data.nativeAppearancePageRotation = page.getRotation().angle;
         // Foreign FreeText rotation is relative to the PDF page, not an
         // application edit. Keep it out of data.rotation and PDF write proof.

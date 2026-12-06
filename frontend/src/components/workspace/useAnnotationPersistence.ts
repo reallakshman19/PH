@@ -8,6 +8,7 @@ import { debug as logDebug, error as logError, warn as logWarn } from '@/core/lo
 import { summarizeNativeAnnotationCoverage } from '@/core/pdf-annotations/nativeCoverageAudit';
 import { verifiedNativeWriteEvidence } from '@/core/annotations/nativeWriteEvidence';
 import { restoreNativeCalloutDecoration } from '@/core/annotations/nativeInteropFidelity';
+import {isNativeFreeTextRigidTransform} from '@/core/annotations/freeTextRigidGeometry';
 import {
   authorizedEditFields,
   nativeEditableFields,
@@ -209,7 +210,7 @@ export function useAnnotationPersistence({
         if (!item.data.nativeSourceRef || !item.data.nativeEditProvenance || item.data.nativeCopySource) return false;
         const source = sourceByRef.get(`${item.pageNumber}\u0000${item.data.nativeSourceRef}`);
         return !source || nativeEditableFields.some(field => {
-          const value = field === 'leaders' ? restoreNativeCalloutDecoration(item.data, source).leaders : nativeFieldValue(item, field);
+          const value = field === 'leaders' ? restoreNativeCalloutDecoration(item.data, source,item.rect).leaders : nativeFieldValue(item, field);
           return !sameNativeValue(value, nativeFieldValue(source, field));
         });
       }));
@@ -282,7 +283,7 @@ export function useAnnotationPersistence({
         // representing that native object on the source page.
         if (source && !origin) matchedSourceKeys.add(nativeSourceKey(source));
         const data = source && !origin
-          ? { ...restoreNativeCalloutDecoration(item.data, source) }
+          ? { ...restoreNativeCalloutDecoration(item.data, source,item.rect) }
           : { ...item.data };
         delete data.nativeSourceRef;
         delete data.nativeAppearanceRef;
@@ -294,6 +295,7 @@ export function useAnnotationPersistence({
         delete data.nativeAppearanceImported;
         delete data.nativeAppearanceRotation;
         delete data.nativeAppearancePageRotation;
+        delete data.nativeFreeTextSourceRotation;
         delete data.nativeStampRotationReadOnly;
         delete data.nativeBoxShapeImported;
         delete data.nativeBoxShapeHasAppearance;
@@ -416,13 +418,15 @@ export function useAnnotationPersistence({
           if (source.data.nativeAppearanceImported) data.nativeAppearanceImported = true;
           // A legacy sidecar can contain edits but no explicit AP dirty marker.
           // Do not show the stale source artwork over an edited text/shape.
-          if (!origin && source.data.nativeAppearanceImported && edited.size > 0) {
+          if (!origin && source.data.nativeAppearanceImported && edited.size > 0
+            && !isNativeFreeTextRigidTransform(source,effectiveRect,{...data,nativeSourceRef:source.data.nativeSourceRef})) {
             data.nativeAppearanceDirty = true;
           } else if (!origin) {
             delete data.nativeAppearanceDirty;
           }
           if (source.data.nativeAppearanceRotation !== undefined) data.nativeAppearanceRotation = source.data.nativeAppearanceRotation;
           if (source.data.nativeAppearancePageRotation !== undefined) data.nativeAppearancePageRotation = source.data.nativeAppearancePageRotation;
+          if(!origin&&source.data.nativeFreeTextSourceRotation!==undefined)data.nativeFreeTextSourceRotation=source.data.nativeFreeTextSourceRotation;
         }
         return { ...item, type: resolvedType, rect: effectiveRect, data };
       }).filter((item): item is PdfAnnotation => item !== null);

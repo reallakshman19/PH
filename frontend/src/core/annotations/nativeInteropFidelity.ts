@@ -3,6 +3,8 @@ import type {
   AnnotationStyle,
   PdfAnnotation,
 } from './types';
+import {isNativeFreeTextRigidTransform} from './freeTextRigidGeometry';
+import type {Rect} from './types';
 
 const RICH_TEXT_PROTECTED_DATA_KEYS = [
   'text',
@@ -45,6 +47,7 @@ export function markNativeAppearanceDirty(
   next: PdfAnnotation,
 ): PdfAnnotation {
   if (!original.data.nativeAppearanceImported || original.data.nativeAppearanceDirty) return next;
+  if(isNativeFreeTextRigidTransform(original,next.rect,next.data))return next;
   const visualDataChanged = NATIVE_AP_VISUAL_KEYS.some((key) => {
     const before = original.data[key];
     const after = next.data[key];
@@ -104,7 +107,8 @@ export function isNativeRichCallout(annotation: PdfAnnotation): boolean {
     && !annotation.data.nativeCopySource && annotation.data.nativeInterop?.richText);
 }
 
-export function restoreNativeCalloutDecoration(data: AnnotationData, source: PdfAnnotation): AnnotationData {
+export function restoreNativeCalloutDecoration(data: AnnotationData, source: PdfAnnotation,rect?:Rect): AnnotationData {
+  if(rect&&isNativeFreeTextRigidTransform(source,rect,data))return data;
   const fields = ['shelfStyle', 'shelfLength', 'leaders'] as const;
   if (!isNativeRichCallout(source) || fields.every((field) => jsonEquivalent(data[field], source.data[field]))) return data;
   const restored = { ...data };
@@ -117,7 +121,7 @@ export function guardNativeInteropAnnotationPatch(
   patch: Partial<PdfAnnotation>,
 ): Partial<PdfAnnotation> {
   if (patch.data) {
-    const data = restoreNativeCalloutDecoration(patch.data, annotation);
+    const data = restoreNativeCalloutDecoration(patch.data, annotation,patch.rect);
     if (data !== patch.data) patch = { ...patch, data };
   }
   if (patch.data?.nativeInterop?.fidelityClass === 'MUTATED_USER_EDIT') {
