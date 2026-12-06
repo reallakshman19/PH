@@ -184,3 +184,35 @@ describe('export page-count reuse', () => {
     }
   });
 });
+
+describe('independent composition recovery', () => {
+  it('retains exact native source bytes when hydration/authorization is unavailable', async () => {
+    const original = await composeEditablePdf({ baseBytes: await createPdf(), annotations: [comment], writerElements: [] });
+    const copy = await composeEditablePdf({
+      baseBytes: original.bytes, annotations: [], writerElements: [], replaceManagedAnnotations: true,
+      recoverIndependentStages: true, nativeAuthorizationWarning: 'Native hydration incomplete',
+    });
+    expect(copy.bytes).toEqual(original.bytes);
+    expect(copy.recoveryWarnings?.join(' ')).toContain('Native hydration incomplete');
+    expect((await readNativePdfAnnotations(copy.bytes)).annotations).toHaveLength(1);
+  });
+
+  it('preserves native annotation when missing deletion authority makes the normal composition fail', async () => {
+    const original = await composeEditablePdf({ baseBytes: await createPdf(), annotations: [comment], writerElements: [] });
+    const copy = await composeEditablePdf({
+      baseBytes: original.bytes, annotations: [], writerElements: [], replaceManagedAnnotations: true,
+      recoverIndependentStages: true,
+    });
+    expect(copy.bytes).toEqual(original.bytes);
+    expect(copy.recoveryWarnings?.join(' ')).toContain('Annotations not applied');
+    expect((await readNativePdfAnnotations(copy.bytes)).annotations).toHaveLength(1);
+  });
+
+  it('keeps the normal successful path free of recovery warnings', async () => {
+    const result = await composeEditablePdf({
+      baseBytes: await createPdf(), annotations: [comment], writerElements: [], recoverIndependentStages: true,
+    });
+    expect(result.recoveryWarnings).toBeUndefined();
+    expect(result.committedAnnotationCount).toBe(1);
+  });
+});
