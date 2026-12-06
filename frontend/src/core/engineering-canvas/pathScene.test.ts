@@ -93,6 +93,24 @@ describe('native path scene', () => {
     expect(scene.query(rect(100),edits)).toEqual([]);
     expect(original.query(rect(60))).toEqual([original.get('a')]);
   });
+  it('retains valid spatial queries when an unrelated path has non-finite geometry',()=>{
+    const bad=line('bad',NaN,0),good=line('good',10,10);
+    const scene=new NativePathScene([bad,good]);
+    expect(scene.get('bad',new Map())?.shape).toBe(bad);
+    expect(scene.query({x:8,y:8,width:6,height:4},new Map()).map(e=>e.shape.id)).toEqual(['good']);
+  });
+  it('refreshes transformed paint and hit bounds when an existing placement is edited',()=>{
+    const scene=new NativePathScene([line('a',0,0)]);
+    const edit={x:0,y:0,hidden:false,transform:[2,0,0,2,0,0] as NonNullable<PathPlacement['transform']>,appearance:{strokeWidth:1,strokeColor:'#000000'}};
+    const edits=new Map([['a',edit]]);
+    const first=scene.preparePlacements(edits);
+    expect(first.get('a')?.renderShape.strokeWidth).toBe(2);
+    edit.appearance.strokeWidth=5;edit.appearance.strokeColor='#ff0000';
+    const second=scene.preparePlacements(edits);
+    expect(second.get('a')?.renderShape.strokeWidth).toBe(10);
+    expect(second.get('a')?.renderShape.strokeColor).toBe('#ff0000');
+    expect(first.get('a')?.renderShape.strokeWidth).toBe(2);
+  });
   it('matches a brute-force search on a 5,000-path drawing without losing edge contacts', () => {
     const paths=Array.from({length:5000},(_,i)=>line(String(i),(i%100)*10,Math.floor(i/100)*10));
     const scene=new NativePathScene(paths);

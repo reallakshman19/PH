@@ -1,5 +1,5 @@
 import type {ScaleCalibration} from '../annotations/calibration';
-import {computeRealWorldDistance,computePolygonArea} from '../annotations/calibration';
+import {computeRealWorldDistance,computePolygonArea, isUsableScaleCalibration} from '../annotations/calibration';
 import type {SceneRect} from '../cad-geometry/sourceScene';
 import type {NativePathEntity} from './pathScene';
 import {pathGeometryBounds} from './pathBounds';
@@ -10,13 +10,15 @@ import {TAU} from './analyticEllipse';
 export interface CadMeasurement {length?:number;area?:number;kind:'straight-path'|'circle'|'arc'|'ellipse';}
 export function calibrationForRegion(region:SourceRegion|undefined):ScaleCalibration|undefined{
   if(!region||!isScaledPlanRegion(region)||!region.calibration)return undefined;
-  const fit=fitPlanCalibration(region.rect,...region.calibration);
-  return {scaleRatio:fit.scaleDenominator,unit:'mm',precision:1};
+  try {
+    const fit=fitPlanCalibration(region.rect,...region.calibration);
+    return {scaleRatio:fit.scaleDenominator,unit:'mm',precision:1};
+  } catch { return undefined; }
 }
 export function measureCadEntity(entity:NativePathEntity,scope:SceneRect,calibration:ScaleCalibration):CadMeasurement|undefined{
   const {renderShape:shape,dx,dy}=entity;
   // A content pick envelope and a clipped path are not complete measured geometry.
-  if(shape.content||shape.clips?.length||!Number.isFinite(calibration.scaleRatio)||calibration.scaleRatio<=0)return undefined;
+  if(shape.content||shape.clips?.length||!isUsableScaleCalibration(calibration))return undefined;
   const b=pathGeometryBounds(shape);
   if(!b||!insidePlan({x:b.x+dx,y:b.y+dy},scope)||!insidePlan({x:b.x+b.width+dx,y:b.y+b.height+dy},scope))return undefined;
   const unit=computeRealWorldDistance({x:0,y:0},{x:1,y:0},calibration);
@@ -35,4 +37,20 @@ export function measureCadEntity(entity:NativePathEntity,scope:SceneRect,calibra
   if(sub.isClosed)length+=computeRealWorldDistance(vertices[vertices.length-1],vertices[0],calibration);
   // Reuse existing polygon area convention (absolute signed shoelace area).
   return {kind:'straight-path',length,...(sub.isClosed&&vertices.length>=3?{area:computePolygonArea(vertices,calibration)}:{})};
+}
+
+/** Drawing-space measurements are explicitly separated from physical quantities.
+ * No scale is inferred and MTO/pipe exports continue using calibrated APIs. */
+export interface CadDisplayMeasurement extends CadMeasurement {
+  basis:'physical'|'drawing'; unit:ScaleCalibration['unit']|'pt';
+}
+export function measureCadEntityForDisplay(entity:NativePathEntity,scope:SceneRect,calibration?:ScaleCalibration):CadDisplayMeasurement|undefined {
+  const physical=isUsableScaleCalibration(calibration);
+  const measured=measureCadEntity(entity,scope,physical?calibration:{scaleRatio:72/25.4,unit:'mm',precision:2});
+  return measured?{...measured,basis:physical?'physical':'drawing',unit:physical?calibration.unit:'pt'}:undefined;
+}
+export function measureCadSpanForDisplay(a:{x:number;y:number},b:{x:number;y:number},calibration?:ScaleCalibration) {
+  return isUsableScaleCalibration(calibration)
+    ? {value:computeRealWorldDistance(a,b,calibration),unit:calibration.unit,basis:'physical' as const,precision:calibration.precision}
+    : {value:Math.hypot(b.x-a.x,b.y-a.y),unit:'pt' as const,basis:'drawing' as const,precision:2};
 }

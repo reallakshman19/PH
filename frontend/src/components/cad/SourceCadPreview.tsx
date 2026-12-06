@@ -34,8 +34,8 @@ import { drawSchematicOverlay } from './schematicOverlay';
 
 import { useEngineeringData, saveSourceRegionCalibration } from '@/core/engineering-workspace/store';
 import { isScaledPlanRegion, sameSourceRegionBasis } from '@/core/engineering-workspace/sourceRegions';
-import { measureCadEntity } from '@/core/engineering-canvas/cadMeasurement';
-import { computeRealWorldDistance, formatAreaLabel, type ScaleCalibration } from '@/core/annotations/calibration';
+import { measureCadEntityForDisplay, measureCadSpanForDisplay } from '@/core/engineering-canvas/cadMeasurement';
+import { isUsableScaleCalibration, formatAreaLabel, type ScaleCalibration } from '@/core/annotations/calibration';
 import { NativeEngineeringControls } from './NativeEngineeringControls';
 import { usePlanCalibration } from './usePlanCalibration';
 import { PlanCalibrationControls } from './PlanCalibrationControls';
@@ -113,9 +113,10 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,edit
   const [measurePoints,setMeasurePoints]=useState<Point2D[]>([]);
   const [saveScaleError,setSaveScaleError]=useState('');
   const calibration:ScaleCalibration|undefined=standalone?.calibration??(allowPlan&&plan.fit?{scaleRatio:plan.fit.scaleDenominator,unit:'mm',precision:1}:undefined);
-  const measureScope=standalone?region:allowPlan?plan.box:null;
-  const spanValue=calibration&&measureScope&&measurePoints.length===2&&measurePoints.every(p=>insidePlan(p,measureScope))
-    ?computeRealWorldDistance(measurePoints[0],measurePoints[1],calibration):undefined;
+  const physicalCalibration=isUsableScaleCalibration(calibration)?calibration:undefined;
+  const measureScope=physicalCalibration&&!standalone&&allowPlan?(plan.box??region):region;
+  const spanValue=measurePoints.length===2&&measurePoints.every(p=>insidePlan(p,measureScope))
+    ?measureCadSpanForDisplay(measurePoints[0],measurePoints[1],physicalCalibration):undefined;
   const savedCalibration=Boolean(scaledRegion?.calibration&&plan.a&&plan.b&&JSON.stringify(scaledRegion.calibration)===JSON.stringify([plan.a,plan.b]));
   function saveCalibration(){
     if(!scaledRegion||!plan.fit||!plan.a||!plan.b||plan.target)return;
@@ -150,7 +151,7 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,edit
     localPaths.find(path=>path.id===selected&&(!layer||path.layerName===layer))) : undefined;
   const selectedEntity = selectedPath ? (placedSource.get(selectedPath.id) ??
     placedLocal.get(selectedPath.id)) : undefined;
-  const entityMeasurement=calibration&&measureScope&&selectedEntity&&editor.selectedIds.size===1?measureCadEntity(selectedEntity,measureScope,calibration):undefined;
+  const entityMeasurement=selectedEntity&&editor.selectedIds.size===1?measureCadEntityForDisplay(selectedEntity,measureScope,physicalCalibration):undefined;
   const selectedBounds = selectedEntity
     ? selectionBounds(selectedEntity.bounds,region,{x:0,y:0},selectedEntity.renderShape.strokeWidth)
     : null;
@@ -432,18 +433,18 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,edit
           {!standalone&&<><button type="button" className="rounded border px-1.5 py-1" disabled={!importable.length} onClick={()=>{exitMove();void editor.importContent(importable);}}>Import existing text / tables ({importable.length})</button>{preview.fullPageReference&&<button type="button" className="rounded border px-1.5 py-1" onClick={()=>{exitMove();importReferenceCrop();}}>Import reference crop as image</button>}</>}
           {standalone&&<><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid} onChange={e=>updateGrid(e.currentTarget.checked,gridSnap)}/>5 mm grid</label><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid&&gridSnap} disabled={!showGrid} onChange={e=>updateGrid(showGrid,e.currentTarget.checked)}/>Grid snap</label></>}
           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={objectSnap} onChange={e=>setObjectSnap(e.currentTarget.checked)}/>Object snap</label>
-          {calibration&&measureScope&&<button type="button" className="rounded border px-1.5 py-1" aria-pressed={measuring} onClick={()=>{exitMove();setHand(false);setMeasuring(true);}}>Measure distance</button>}
-          {measuring&&<span role="status">Pick two points in the calibrated area ({measurePoints.length}/2).</span>}
-          {spanValue!==undefined&&calibration&&<span data-testid="cad-measured-distance">{spanValue.toFixed(calibration.precision)} {calibration.unit}</span>}
+          {<button type="button" className="rounded border px-1.5 py-1" aria-pressed={measuring} onClick={()=>{exitMove();setHand(false);setMeasuring(true);}}>Measure distance</button>}
+          {measuring&&<span role="status">Pick two points in the {physicalCalibration?'calibrated':'drawing'} area ({measurePoints.length}/2).</span>}
+          {spanValue&&<span data-testid="cad-measured-distance">{spanValue.value.toFixed(spanValue.precision)} {spanValue.unit}{spanValue.basis==='drawing'?' (drawing space)':''}</span>}
           {drawKind&&<span role="status">{drawKind==='polyline'?`${draftPoints.length} points · click to add`:drawKind==='arc'?['Pick arc center','Pick arc start / radius','Pick end direction'][draftPoints.length]:draftPoints.length?'Pick second point':'Pick first point (center for circle/ellipse)'}</span>}
           {drawKind==='polyline'&&<button type="button" className="rounded border px-1.5 py-1" disabled={draftPoints.length<2}
             onClick={()=>finishDraft('polyline',draftPoints)}>Finish polyline</button>}
           {drawKind&&<button type="button" className="rounded border px-1.5 py-1" onClick={exitMove}>Cancel drawing</button>}
         </div>}
-        {editing&&calibration&&measureScope&&<div data-testid="cad-measurement" className="flex flex-wrap gap-2">
-          <span>{standalone?'Declared sheet scale':savedCalibration?'Saved region calibration':'Session calibration'} 1:{calibration.scaleRatio.toFixed(2)}</span>
-          {entityMeasurement?.length!==undefined&&<span>Path length: {entityMeasurement.length.toFixed(calibration.precision)} {calibration.unit}</span>}
-          {entityMeasurement?.area!==undefined&&<span>{entityMeasurement.kind==='straight-path'?'Polygon shoelace area':'Area'}: {formatAreaLabel(entityMeasurement.area,calibration.unit,calibration.precision)}</span>}
+        {editing&&<div data-testid="cad-measurement" className="flex flex-wrap gap-2">
+          {physicalCalibration?<span>{standalone?'Declared sheet scale':savedCalibration?'Saved region calibration':'Session calibration'} 1:{physicalCalibration.scaleRatio.toFixed(2)}</span>:<span>Drawing space only — physical scale unspecified</span>}
+          {entityMeasurement?.length!==undefined&&<span>Path length: {entityMeasurement.length.toFixed(physicalCalibration?.precision??2)} {entityMeasurement.unit}</span>}
+          {entityMeasurement?.area!==undefined&&<span>{entityMeasurement.kind==='straight-path'?'Polygon shoelace area':'Area'}: {physicalCalibration?formatAreaLabel(entityMeasurement.area,physicalCalibration.unit,physicalCalibration.precision):`${entityMeasurement.area.toFixed(2)} pt²`}</span>}
           {selectedEntity&&!entityMeasurement&&<span>Selected geometry has no supported complete measurement in this area.</span>}
         </div>}
         {!readOnly&&editing&&selectedEntity&&editor.selectedIds.size===1&&<button type="button" className="rounded border px-2 py-1" onClick={()=>{exitMove();setExtrusionOpen(true);}}>Extrude selected profile in 3D</button>}
@@ -484,9 +485,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,edit
               const x = visible.x+(e.clientX-rect.left)/scale, y = visible.y+(e.clientY-rect.top)/scale;
               if (display === 'schematic') { schematic.click(drawingPoint({x,y})); return; }
               if (display === 'plan') { if(!allowPlan)return; if (elbow.picking) elbow.click({x,y},scale); else if (centerline.picking) centerline.click({x,y},scale); else plan.click(plan.target==='area'?{x,y}:drawingPoint({x,y})); return; }
-              if(!readOnly&&measuring&&editing&&calibration&&measureScope){
+              if(!readOnly&&measuring&&editing){
                 const p=drawingPoint({x,y});
-                if(!insidePlan(p,measureScope)){editor.report(new Error('Pick inside the calibrated area.'));return;}
+                if(!insidePlan(p,measureScope)){editor.report(new Error('Pick inside the measurement area.'));return;}
                 const next=[...measurePoints,p];setMeasurePoints(next);
                 if(next.length===2)setMeasuring(false);
                 return;
