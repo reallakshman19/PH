@@ -4,6 +4,24 @@ import type {HistoryState} from '../types';
 
 export type CheckpointWorkerResponse={result:HistoryStateCheckpointPayloadV2}|{error:string};
 
+/** Structured clone may erase symbols and custom prototypes. Keep the exact
+ * validator for such input instead of accidentally accepting a transformed
+ * record. This is a single iterative walk, without JSON serialization. */
+function preservesCheckpointShape(root:unknown):boolean{
+  const seen=new WeakSet<object>();
+  const pending:unknown[]=[root];
+  while(pending.length){
+    const value=pending.pop();
+    if(!value||typeof value!=='object'||seen.has(value))continue;
+    seen.add(value);
+    const proto=Object.getPrototypeOf(value);
+    if(Object.getOwnPropertySymbols(value).length
+      ||(!Array.isArray(value)&&proto!==Object.prototype&&proto!==null))return false;
+    for(const key of Object.keys(value))pending.push((value as Record<string,unknown>)[key]);
+  }
+  return true;
+}
+
 /** One independent job, no PDF/OCR worker ownership or transferred live
  * buffers. Infrastructure failure falls back to the canonical implementation.
  * Domain validation errors are never replaced with a partial checkpoint. */
@@ -16,7 +34,8 @@ export async function createHistoryCheckpointAsync(
   const signal=options.signal;
   signal?.throwIfAborted();
   const fallback=()=>{signal?.throwIfAborted();return createHistoryStateCheckpointPayload(input);};
-  if(count<(options.minObjects??HISTORY_POLICY.checkpointWorkerMinObjects)||(!options.createWorker&&typeof Worker==='undefined'))return fallback();
+  if(count<(options.minObjects??HISTORY_POLICY.checkpointWorkerMinObjects)||(!options.createWorker&&typeof Worker==='undefined')
+    ||!preservesCheckpointShape(input))return fallback();
   let worker:Worker;
   try{worker=options.createWorker?.()??new Worker(new URL('./stateCheckpoint.worker.ts',import.meta.url),{type:'module'});}
   catch{return fallback();}

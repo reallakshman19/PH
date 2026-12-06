@@ -360,8 +360,10 @@ export function planAnnotationGroupLayout(items:readonly PdfAnnotation[],operati
     let data=remapAnnotationGeometry(item,rect);
     // A whole-group layout operation translates all app-owned callout
     // branches. Imported callouts retain their original writer semantics.
-    if(item.type==='callout'&&!item.data.nativeAppearanceImported&&!item.data.nativeSourceRef&&!item.data.nativeCopySource?.requiresSource
-      &&!item.data.nativeCalloutLeaderReadOnly)data=translateCalloutLeaderData(data,x-item.rect.x,y-item.rect.y);
+    const appCallout=!item.data.nativeAppearanceImported&&!item.data.nativeSourceRef&&!item.data.nativeCopySource?.requiresSource&&!item.data.nativeCalloutLeaderReadOnly;
+    const rigidNative=item.data.nativeAppearanceImported&&item.data.nativeFreeTextSourceRotation!==undefined&&!item.data.nativeAppearanceDirty
+      &&!item.data.nativeCopySource?.requiresSource&&!item.data.nativeIdentityAmbiguous;
+    if(item.type==='callout'&&(appCallout||rigidNative))data=translateFreeTextBaseGeometry(data,x-item.rect.x,y-item.rect.y);
     updates.push({id:item.id,data:{rect,data}});
   };
   for(const members of pages.values()){

@@ -37,6 +37,6 @@ export function isNativeFreeTextRigidTransform(source:PdfAnnotation,rect:Rect,da
   }
   const ignored=new Set(['rotation','anchor','knee','leaders','nativeEditProvenance','nativeAppearanceDirty','nativeAppearanceRef',
     'nativeAppearanceRect','nativeAppearanceBodyRect','nativeAppearanceRotation','nativeAppearancePageRotation',
-    'nativeCalloutAttachment','nativeFreeTextSourceRotation','geometryVersion','normalizedGeometry']);
+    'nativeCalloutAttachment','nativeCalloutLeaderReadOnly','nativeCalloutResizeReadOnly','nativeFreeTextSourceRotation','geometryVersion','normalizedGeometry']);
   return [...new Set([...Object.keys(original),...Object.keys(data)])].every(key=>ignored.has(key)||same(original[key],data[key]));
 }

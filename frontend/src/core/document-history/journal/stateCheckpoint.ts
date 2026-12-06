@@ -52,7 +52,7 @@ export function projectHistoryCheckpointInput(input:HistoryState):HistoryCheckpo
     annotations:input.annotations,pageCalibrations:input.pageCalibrations};
 }
 export function createHistoryStateCheckpointPayload(
-  input: HistoryCheckpointInput,
+  input: HistoryState|HistoryCheckpointInput,
 ): HistoryStateCheckpointPayloadV2 {
   if (!input.documentKey || input.documentKey.trim().length === 0) {
     throw new Error(
