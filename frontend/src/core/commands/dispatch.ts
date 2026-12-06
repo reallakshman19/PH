@@ -2260,6 +2260,12 @@ export async function dispatchPdfCommand(
           input.signal,
         );
         assertDocumentMutationOwner(owner);
+        const pendingNative = annotationState.nativeDeletionTombstones.length > 0
+          || originalAnnotations.some(item => item.data.nativeCopySource || item.data.nativeEditProvenance);
+        if (pendingNative && command.source === 'macro-runner') {
+          return structuralRecoveryCopy(input, context, { bytes: nextBytes, pageCount: rebuiltPageGraph.pages.length },
+            'Macro output was generated before pending native edits could be materialized.');
+        }
         const writerElements = activePdfOverlayWriterElements();
         const sourceLineage = command.payload.pageLineage;
         const sourceGraph = sourceLineage
@@ -2288,7 +2294,9 @@ export async function dispatchPdfCommand(
           : writerElements
             ? rebindWriterElementsByPageIndex(writerElements, rebuiltPageGraph)
             : undefined;
-        const result = await applyMutation(
+        let result: Awaited<ReturnType<typeof applyMutation>>;
+        try {
+        result = await applyMutation(
           input,
           context.workingBytes,
           nextBytes,
@@ -2305,6 +2313,10 @@ export async function dispatchPdfCommand(
               : { rebindByPageIndex: true, clearIfPageCountChanged: true },
           },
         );
+        } catch (cause) {
+          if (command.source !== 'macro-runner' || !isDocumentMutationTransactionError(cause)) throw cause;
+          return structuralRecoveryCopy(input, context, { bytes: nextBytes, pageCount: rebuiltPageGraph.pages.length }, cause.message);
+        }
         documentBus.emit({ type: 'DOCUMENT_REPLACED' });
         return commandSuccess(
           command,

@@ -20,6 +20,7 @@ function validationFailure(
 ): CommandResult {
   return {
     success: false,
+    outcome: 'not_completed',
     commandId: input.command.id,
     commandType: input.command.type,
     source: input.command.source,
@@ -43,7 +44,8 @@ async function executeNow(
       validation.errors.join(' '),
     );
   }
-  const result = await dispatchPdfCommand(input, owner);
+  const raw = await dispatchPdfCommand(input, owner);
+  const result: CommandResult = { ...raw, outcome: raw.outcome ?? (raw.success ? (raw.warnings?.length ? 'completed_with_warnings' : 'completed') : 'not_completed') };
   if (result.warnings?.length) warn('session', 'Command completed with recovery warnings', {
     commandType: result.commandType, commandId: result.commandId, outcome: result.outcome,
     warnings: [...new Set(result.warnings)],

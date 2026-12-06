@@ -161,6 +161,22 @@ describe('sessionRunner slice 12', () => {
     });
   });
 
+  it('queues a separate recovered working copy without reporting an in-place macro success', async () => {
+    commandExecute.mockResolvedValueOnce({
+      success: true, mutated: false, outcome: 'recovered', message: 'Original retained',
+      artifacts: [{ kind: 'pdf', name: 'sample-macro-recovery.pdf', bytes: new Uint8Array([9,9,9]) }],
+    });
+    const result = await runMacroRecipeAgainstSession(recipe, { saveOutputs: false });
+    expect(result.success).toBe(false);
+    expect(result.recoveryOutcome).toBe('recovered');
+    expect(result.outputFiles).toHaveLength(1);
+    expect(useMacroOutputQueueStore.getState().outputs[0]).toMatchObject({
+      name: 'sample-macro-recovery.pdf', sourceDocumentKey: 'sample-doc',
+    });
+    expect(useSessionStore.getState().workingBytes).toEqual(new Uint8Array([1,2,3]));
+    expect(FileAdapter.savePdfBytes).not.toHaveBeenCalled();
+  });
+
   it('does not publish output PDFs when the working-copy commit fails', async () => {
     commandExecute.mockResolvedValueOnce({
       success: false,

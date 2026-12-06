@@ -46,6 +46,7 @@ export interface MacroExecutionResult {
   currentPage?: number;
   pageLineage?: MacroPageLineageEntry[];
   rolledBack?: boolean;
+  recoveryOutcome?: 'recovered';
   cancelled?: boolean;
   timedOut?: boolean;
   dryRunDiff?: MacroDryRunDiff;
