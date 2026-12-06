@@ -1,4 +1,4 @@
-import { isOcrTestRuntime } from '../ocrOutputPolicy';
+import { isOcrTestRuntime, canRunOcrEngine } from '../ocrOutputPolicy';
 import type {
   OcrEngine,
   OcrEngineRegistry,
@@ -25,3 +25,11 @@ export function createOcrEngineRegistry(
 }
 
 export const defaultOcrEngineRegistry = createOcrEngineRegistry();
+
+/** Ordered real alternatives. Explicit fixture selection is still limited to
+ * the existing test runtime; never choose fixture output as recovery. */
+export function resolveOcrEngineCandidates(registry:OcrEngineRegistry,requested:string,fallback:readonly string[]=['tesseract-js']):OcrEngine[]{
+  return [...new Set([requested,...fallback])]
+    .filter(id=>id===requested||!['mock','demo-fixture'].includes(id))
+    .flatMap(id=>{const engine=canRunOcrEngine(id)?registry.getEngine(id):null;return engine?[engine]:[];});
+}

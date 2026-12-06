@@ -1,7 +1,7 @@
 
-import { assertOcrOutput, canRunOcrEngine } from './ocrOutputPolicy';
+import { assertOcrOutput } from './ocrOutputPolicy';
 import type { OcrEnginePageInput, OcrEngineRegistry } from './engines/ocrEngineContract';
-import { defaultOcrEngineRegistry } from './engines/ocrEngineRegistry';
+import { defaultOcrEngineRegistry,resolveOcrEngineCandidates } from './engines/ocrEngineRegistry';
 import type { OcrProfile, OcrProfileId } from './ocrProfiles';
 import { getOcrProfile } from './ocrProfiles';
 import type {
@@ -79,9 +79,7 @@ export async function runOcrRegion(
   const defaultEngine = isTest ? 'mock' : 'tesseract-js';
   const registry = input.registry ?? defaultOcrEngineRegistry;
   const engineId = input.engineId ?? defaultEngine;
-  const candidates = [...new Set([engineId, ...(input.fallbackEngineIds ?? ['tesseract-js'])])]
-    .filter(id => id===engineId || !['mock','demo-fixture'].includes(id))
-    .flatMap(id => {const engine=canRunOcrEngine(id)?registry.getEngine(id):null;return engine?[engine]:[];});
+  const candidates=resolveOcrEngineCandidates(registry,engineId,input.fallbackEngineIds);
   if(!candidates.length)throw new OcrRegionRunnerError(`OCR engine not found: ${engineId}`);
 
   const validation = validateOcrRegion(input.region, {
