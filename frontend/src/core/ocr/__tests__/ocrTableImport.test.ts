@@ -44,6 +44,13 @@ describe('shared OCR table import',()=>{
   expect(result.elements[0].tableData?.hasHeaderRow).toBe(false);
   expect(result.elements[0].tableData?.rows[0].cells[0].text).toBe('Schedule');
  });
+ it('retains low-confidence text during whole-document conversion',()=>{
+  const result=convertOcrDocumentToWriterElements({documentFingerprint:'doc',createdAt:'',engineId:'tesseract-js',profileId:'default',diagnostics:[],pages:[{
+    status:'partial',pageIndex:0,pageNumber:1,blocks:[{id:'low',type:'paragraph',text:'Available reading',confidence:.1,rect:{x:10,y:10,width:100,height:20}}],
+  }]},{minConfidence:.99});
+  expect(result.elements[0].plainText).toBe('Available reading');
+  expect(result.warnings?.join(' ')).toContain('low-confidence');
+ });
  it('preserves all physical texts when inconsistent geometry forces span packing',()=>{
   const source=complex();source.rows[2].cells[0].bbox.x=0;
   const result=importOcrTable(source);

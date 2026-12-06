@@ -37,6 +37,19 @@ describe('chart persistence and exports',()=>{
   expect(sheet).toContain('<c r="A2"><v>5000</v></c>');expect(sheet).toContain('<c r="B2"><v>50000</v></c>');expect(sheet).toContain('<c r="C3"/>');
  });
 
+ it('keeps unavailable curve readings as warned editable samples and continues the other curves',()=>{
+  const d=newChartDraft();
+  d.x={label:'X',scale:'linear',anchors:[{point:{x:0,y:1},value:'0'},{point:{x:1,y:1},value:'10'}]};
+  d.y={label:'Y',scale:'linear',anchors:[{point:{x:0,y:1},value:'0'},{point:{x:0,y:0},value:'10'}]};
+  const broken={id:'bad',color:'#000',get segments():never{throw new Error('Curve unavailable');}};
+  d.samples=batchSamples(d,[broken,{id:'ok',color:'#000',segments:[{kind:'line',a:{x:0,y:1},b:{x:1,y:0}}]}],'x',[5],'left','partial');
+  expect(d.samples).toHaveLength(2);
+  expect(d.samples[0]).toMatchObject({located:false,warning:expect.stringContaining('Curve unavailable')});
+  expect(chartMatrix(d).rows[0][2]).toBeNull();
+  expect(chartMatrix(d).rows[1][2]).toBeCloseTo(5);
+  expect(chartMatrix(d).headers.at(-1)).toBe('Warning');
+  expect(readChartJson(JSON.stringify({version:1,draft:d}))?.samples[0].warning).toContain('Curve unavailable');
+ });
  it('round trips partial and dual-axis data without review requirements',()=>{const d=appendPastedRows(newChartDraft(),'1\t\n\t20','A','right');expect(readChartJson(JSON.stringify({version:1,draft:d}))).toEqual(d);});
  it('rejects malformed JSON without affecting existing data',()=>{expect(readChartJson('{')).toBeNull();expect(decodeChartDraft({samples:[null]})).toBeNull();});
  it('creates an editable native Writer table with blank cells',()=>{const d=appendPastedRows(newChartDraft(),'1\t','A','left');const table=chartWriterTable(d,400);expect(table.columns.map(c=>c.label)).toEqual(['Series','X','Y','Method']);expect(table.rows[0].cells.map(c=>c.text)).toEqual(['A','1','','manual']);});

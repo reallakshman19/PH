@@ -4,9 +4,9 @@ import { formatValue,sampleValues,type ChartDraft } from './manualChart';
 import type { WriterTableData } from '../writer-v2/types';
 export type ChartCell=string|number|null;
 export function chartMatrix(d:ChartDraft):{headers:string[];rows:ChartCell[][]}{
- const dual=d.samples.some(s=>s.yAxis==='right'),category=d.samples.some(s=>s.category!==undefined),pie=d.samples.some(s=>s.pieShare!==undefined);
- return {headers:['Series',d.x.label||'X',d.y.label||'Y',...(dual?[d.yRight?.label||'Y right']:[]),...(category?['Category']:[]),...(pie?['Pie share (%)']:[]),'Method'],
- rows:d.samples.map(s=>{const v=sampleValues(d,s);return [s.series,v.x,s.yAxis==='right'?null:v.y,...(dual?[s.yAxis==='right'?v.y:null]:[]),...(category?[s.category??'']:[]),...(pie?[s.pieShare??null]:[]),s.method??'manual'];})};
+ const dual=d.samples.some(s=>s.yAxis==='right'),category=d.samples.some(s=>s.category!==undefined),pie=d.samples.some(s=>s.pieShare!==undefined),warned=d.samples.some(s=>s.warning);
+ return {headers:['Series',d.x.label||'X',d.y.label||'Y',...(dual?[d.yRight?.label||'Y right']:[]),...(category?['Category']:[]),...(pie?['Pie share (%)']:[]),'Method',...(warned?['Warning']:[])],
+ rows:d.samples.map(s=>{const v=sampleValues(d,s);return [s.series,v.x,s.yAxis==='right'?null:v.y,...(dual?[s.yAxis==='right'?v.y:null]:[]),...(category?[s.category??'']:[]),...(pie?[s.pieShare??null]:[]),s.method??'manual',...(warned?[s.warning??'']:[])];})};
 }
 export function chartWriterTable(d:ChartDraft,width:number,wide=false):WriterTableData{
  const {headers,rows}=(wide?wideBatch(d):null)??chartMatrix(d);
@@ -27,7 +27,7 @@ export async function chartXlsx(d:ChartDraft,wide=false):Promise<Uint8Array>{
  const sheet=[headers,...rows].map((row,i)=>'<row r="'+(i+1)+'">'+row.map((v,j)=>{
   const r=excelColumn(j)+(i+1);
   if(v===null)return '<c r="'+r+'"/>';
-  if(typeof v==='number')return '<c r="'+r+'"><v>'+v+'</v></c>';
+  if(typeof v==='number')return Number.isFinite(v)?'<c r="'+r+'"><v>'+v+'</v></c>':'<c r="'+r+'"/>';
   return '<c r="'+r+'" t="inlineStr"><is><t xml:space="preserve">'+xml(v)+'</t></is></c>';
  }).join('')+'</row>').join('');
  zip.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
