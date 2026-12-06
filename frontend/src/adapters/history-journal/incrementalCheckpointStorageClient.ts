@@ -1,6 +1,7 @@
 import {HISTORY_POLICY} from '@/core/document-history/historyPolicy';
 import {assertHistoryJournalManifest,type HistoryJournalManifest} from '@/core/document-history/journal/types';
 import {splitHistoryManifest,joinHistoryManifest,type EncodedHistoryManifest,type StoredHistoryManifest,type StoredCheckpointPayload} from './incrementalCheckpointStorage';
+import {snapshotHistoryCheckpoint,isImmutableHistoryCheckpoint,type HistoryStateCheckpointPayload} from '@/core/document-history/journal/stateCheckpoint';
 
 export type ManifestCodecRequest={kind:'encode';manifest:HistoryJournalManifest}|{kind:'decode';header:StoredHistoryManifest;payloads:StoredCheckpointPayload[]};
 export type ManifestCodecResult=EncodedHistoryManifest|HistoryJournalManifest;
@@ -28,19 +29,78 @@ async function execute(request:ManifestCodecRequest,substantial:boolean):Promise
     try{worker.postMessage(request);}catch{recover();}
   });
 }
-export async function encodeHistoryManifestAsync(manifest:HistoryJournalManifest):Promise<EncodedHistoryManifest>{
-  // Preserve strict checkpoint shape validation before structured-clone can
-  // normalize prototypes or strip symbols. Capture the invocation's state.
-  assertHistoryJournalManifest(manifest);
-  const snapshot=structuredClone(manifest);
-  let count=0;
-  for(const checkpoint of snapshot.checkpoints){
-    count+=(checkpoint.statePayload?.annotations.length??0)+(checkpoint.statePayload?.writer.elements.length??0);
+const encoded=new WeakMap<HistoryStateCheckpointPayload,string>();
+// Cache only exact content from validated storage reads, bounded by bytes.
+const decoded=new Map<string,HistoryStateCheckpointPayload>();
+let cachedChars=0;
+const MAX_CACHED_CHARS=8*1024*1024;
+function rememberPayload(json:string,payload:HistoryStateCheckpointPayload){
+  encoded.set(payload,json);
+  if(json.length>MAX_CACHED_CHARS||decoded.has(json))return;
+  while(cachedChars+json.length>MAX_CACHED_CHARS&&decoded.size){
+    const first=decoded.keys().next().value!;
+    decoded.delete(first);cachedChars-=first.length;
   }
-  return execute({kind:'encode',manifest:snapshot},count>=HISTORY_POLICY.checkpointWorkerMinObjects) as Promise<EncodedHistoryManifest>;
+  decoded.set(json,payload);cachedChars+=json.length;
+}
+export async function encodeHistoryManifestAsync(manifest:HistoryJournalManifest):Promise<EncodedHistoryManifest>{
+  assertHistoryJournalManifest(manifest);
+  const cached=new Map<string,StoredCheckpointPayload>();
+  const snapshots=new Map<string,HistoryStateCheckpointPayload>();
+  const ids=new Set<string>();
+  let count=0;
+  const compact={...manifest,checkpoints:manifest.checkpoints.map(checkpoint=>{
+    if(ids.has(checkpoint.checkpointId))throw new Error('Duplicate history checkpoint identity.');
+    ids.add(checkpoint.checkpointId);
+    const payload=checkpoint.statePayload;
+    if(!payload)return {...checkpoint};
+    const json=isImmutableHistoryCheckpoint(payload)?encoded.get(payload):undefined;
+    if(json!==undefined){
+      cached.set(checkpoint.checkpointId,{journalId:manifest.journalId,checkpointId:checkpoint.checkpointId,payloadJson:json});
+      return {...checkpoint,statePayload:undefined};
+    }
+    const owned=snapshotHistoryCheckpoint(payload);
+    snapshots.set(checkpoint.checkpointId,owned);
+    count+=owned.annotations.length+owned.writer.elements.length;
+    return {...checkpoint,statePayload:owned};
+  })};
+  // Only new payloads cross the worker boundary. Capture mutable metadata
+  // synchronously and keep immutable retained content out of the clone.
+  const result=await execute({kind:'encode',manifest:structuredClone(compact)},count>=HISTORY_POLICY.checkpointWorkerMinObjects) as EncodedHistoryManifest;
+  for(const record of result.payloads){
+    const payload=snapshots.get(record.checkpointId);
+    if(payload&&record.payloadJson!==undefined)rememberPayload(record.payloadJson,payload);
+    cached.set(record.checkpointId,record);
+  }
+  const payloads=[...ids].flatMap(id=>{const record=cached.get(id);return record?[record]:[];});
+  return {header:{...result.header,payloadCheckpointIds:payloads.map(p=>p.checkpointId)},payloads};
 }
 export async function decodeHistoryManifestAsync(header:StoredHistoryManifest,payloads:StoredCheckpointPayload[]):Promise<HistoryJournalManifest>{
+  // Validate the original index before projecting cached payloads out.
+  const index=header.payloadCheckpointIds;
+  if(index!==undefined&&(!Array.isArray(index)||new Set(index).size!==index.length))throw new Error('Invalid history checkpoint index.');
+  const known=new Map<string,HistoryStateCheckpointPayload>();
+  const records=new Map(payloads.filter(p=>p.journalId===header.journalId).map(p=>[p.checkpointId,p]));
+  for(const id of index??[]){
+    const json=records.get(id)?.payloadJson;
+    const value=json===undefined?undefined:decoded.get(json);
+    if(value)known.set(id,value);
+  }
+  const checkpointIds=new Set(header.checkpoints.map(c=>c.checkpointId));
+  for(const id of known.keys())if(!checkpointIds.has(id))throw new Error('History checkpoint index references unknown checkpoints.');
+  const remaining=payloads.filter(p=>p.journalId!==header.journalId||!known.has(p.checkpointId));
+  const projected=index===undefined?header:{...header,payloadCheckpointIds:index.filter(id=>!known.has(id))};
   let chars=0;
-  for(const record of payloads)chars+=record.payloadJson?.length??0;
-  return execute({kind:'decode',header,payloads},chars>=HISTORY_POLICY.manifestCodecWorkerMinChars) as Promise<HistoryJournalManifest>;
+  for(const record of remaining)chars+=record.payloadJson?.length??0;
+  const result=await execute({kind:'decode',header:projected,payloads:remaining},chars>=HISTORY_POLICY.manifestCodecWorkerMinChars) as HistoryJournalManifest;
+  for(const checkpoint of result.checkpoints){
+    const id=checkpoint.checkpointId;
+    const payload=known.get(id)??checkpoint.statePayload;
+    if(!payload)continue;
+    checkpoint.statePayload=snapshotHistoryCheckpoint(payload);
+    const json=records.get(id)?.payloadJson;
+    if(json!==undefined&&index?.includes(id))rememberPayload(json,checkpoint.statePayload);
+  }
+  assertHistoryJournalManifest(result);
+  return result;
 }

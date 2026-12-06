@@ -19,7 +19,7 @@ import {
 } from './stateCheckpoint';
 import {
   assertHistoryJournalManifest,
-  cloneHistoryJournalManifest,
+  forkHistoryJournalManifest,
   resolveHistoryJournalActiveTransactionId,
   type HistoryJournalManifest,
   type HistoryJournalRevisionRef,
@@ -219,7 +219,8 @@ export async function prepareHistoryJournalMutation(
     );
   }
 
-  const current = await store.load(input.journalId);
+  const loaded = await store.load(input.journalId);
+  const current=loaded?forkHistoryJournalManifest(loaded):null;
   if (!current) {
     throw new Error(
       `History journal ${input.journalId} does not exist.`,
@@ -260,7 +261,7 @@ export async function prepareHistoryJournalMutation(
     storeId: input.revisionStoreId,
     revisionId: input.afterRevisionId,
   };
-  const manifest = cloneHistoryJournalManifest(current);
+  const manifest = forkHistoryJournalManifest(current);
   truncateAbandonedTail(manifest);
 
   manifest.entries.push({

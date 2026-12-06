@@ -6,7 +6,7 @@ import type {
 } from './store';
 import {
   assertHistoryJournalManifest,
-  cloneHistoryJournalManifest,
+  forkHistoryJournalManifest,
   resolveHistoryJournalActiveTransactionId,
   type HistoryJournalManifest,
 } from './types';
@@ -58,7 +58,8 @@ export async function prepareHistoryJournalNavigation(
     );
   }
 
-  const current = await store.load(input.journalId);
+  const loaded=await store.load(input.journalId);
+  const current=loaded?forkHistoryJournalManifest(loaded):null;
   if (!current) {
     throw new Error(
       `History journal ${input.journalId} does not exist.`,
@@ -137,7 +138,7 @@ export async function prepareHistoryJournalNavigation(
     );
   }
 
-  const manifest = cloneHistoryJournalManifest(current);
+  const manifest = forkHistoryJournalManifest(current);
   manifest.activeRevisionId = input.targetRevisionId;
   manifest.activeTransactionId =
     targetTransactionId;
@@ -148,7 +149,7 @@ export async function prepareHistoryJournalNavigation(
   return {
     store,
     previousManifest:
-      cloneHistoryJournalManifest(current),
+      forkHistoryJournalManifest(current),
     manifest,
   };
 }

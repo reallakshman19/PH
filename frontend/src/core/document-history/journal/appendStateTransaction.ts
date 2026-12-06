@@ -14,9 +14,10 @@ import type {
   HistoryJournalStore,
 } from './store';
 import { createHistoryCheckpointAsync } from './stateCheckpointClient';
+import {snapshotHistoryCheckpoint} from './stateCheckpoint';
 import {
   assertHistoryJournalManifest,
-  cloneHistoryJournalManifest,
+  forkHistoryJournalManifest,
   resolveHistoryJournalActiveTransactionId,
   type HistoryJournalManifest,
   type HistoryJournalRevisionRef,
@@ -146,6 +147,7 @@ export async function prepareHistoryJournalStateTransaction(
     );
   }
 
+  current=forkHistoryJournalManifest(current);
   if(!recoveredRead&&!hasVolatileHistory(store.id,input.journalId))rememberConfirmedHistoryManifest(store,current);
 
   const createdAt =
@@ -154,9 +156,9 @@ export async function prepareHistoryJournalStateTransaction(
     storeId: input.revisionStoreId,
     revisionId: input.revisionId,
   };
-  const statePayload = await createHistoryCheckpointAsync(input.after);
+  const statePayload = snapshotHistoryCheckpoint(await createHistoryCheckpointAsync(input.after));
   const manifest =
-    cloneHistoryJournalManifest(current);
+    forkHistoryJournalManifest(current);
 
   truncateAbandonedTail(manifest);
 
@@ -211,7 +213,7 @@ export async function prepareHistoryJournalStateTransaction(
   return {
     store,
     manifest,
-    previousManifest: cloneHistoryJournalManifest(current),
+    previousManifest: forkHistoryJournalManifest(current),
     ...(recoveredRead?{recoveredRead:true}:{}),
   };
 }

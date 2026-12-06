@@ -3,7 +3,7 @@ import type {
   HistoryJournalStore,
 } from './store';
 
-import { assertHistoryJournalManifest, cloneHistoryJournalManifest, type HistoryJournalManifest } from './types';
+import { assertHistoryJournalManifest, forkHistoryJournalManifest, type HistoryJournalManifest } from './types';
 
 const stores = new Map<string, HistoryJournalStore>();
 export class HistoryPublicationConflict extends Error {
@@ -36,14 +36,14 @@ export function rememberConfirmedHistoryManifest(store:HistoryJournalStore,manif
   if(!primary||(store!==primary&&store!==overlays.get(store.id)?.store))return;
   let entries=confirmed.get(primary);
   if(!entries){entries=new Map();confirmed.set(primary,entries);}
-  entries.set(manifest.journalId,cloneHistoryJournalManifest(manifest));
+  entries.set(manifest.journalId,forkHistoryJournalManifest(manifest));
 }
 
 export function lastConfirmedHistoryManifest(store:HistoryJournalStore,journalId:string):HistoryJournalManifest|null{
   const primary=stores.get(store.id);
   if(!primary||(store!==primary&&store!==overlays.get(store.id)?.store))return null;
   const manifest=confirmed.get(primary)?.get(journalId);
-  return manifest?cloneHistoryJournalManifest(manifest):null;
+  return manifest?forkHistoryJournalManifest(manifest):null;
 }
 // Only prepared, issued runtime transactions can enter this overlay. It is
 // never populated from recovery files or treated as durable storage.
@@ -66,11 +66,11 @@ function overlayFor(primary: HistoryJournalStore) {
     ...(primary.listRecoveryDrafts?{listRecoveryDrafts:(id:string)=>primary.listRecoveryDrafts!(id)}:{}),
     async listRecoveryReferences(){
       const durable=await primary.listRecoveryReferences?.()??[];
-      return [...durable,...[...pending.values()].flatMap(d=>[cloneHistoryJournalManifest(d.baseline),cloneHistoryJournalManifest(d.latest)])];
+      return [...durable,...[...pending.values()].flatMap(d=>[forkHistoryJournalManifest(d.baseline),forkHistoryJournalManifest(d.latest)])];
     },
     async load(id) {
       const draft = pending.get(id);
-      return draft ? cloneHistoryJournalManifest(draft.latest) : primary.load(id);
+      return draft ? forkHistoryJournalManifest(draft.latest) : primary.load(id);
     },
     async save(manifest) {
       const draft = pending.get(manifest.journalId);
@@ -104,7 +104,7 @@ function overlayFor(primary: HistoryJournalStore) {
       const result = await primary.listByOriginalRevision(revisionId);
       const merged = new Map(result.map(item => [item.journalId, item]));
       for (const [id, draft] of pending) if (draft.latest.originalRevisionId === revisionId) {
-        merged.set(id, cloneHistoryJournalManifest(draft.latest));
+        merged.set(id, forkHistoryJournalManifest(draft.latest));
       }
       return [...merged.values()];
     },
@@ -141,8 +141,8 @@ export function retainVolatileHistoryManifest(store: HistoryJournalStore,
   const old = entry.pending.get(next.journalId);
   if (old && JSON.stringify(old.latest) !== JSON.stringify(previous)) throw new Error('Recovery history cursor changed');
   entry.pending.set(next.journalId, {
-    baseline: old?.baseline ?? cloneHistoryJournalManifest(previous),
-    latest: cloneHistoryJournalManifest(next),
+    baseline: old?.baseline ?? forkHistoryJournalManifest(previous),
+    latest: forkHistoryJournalManifest(next),
     ...(old?.initialAdmission?{initialAdmission:true}:{}),
   });
   refreshOverlayScope(primary.id);
@@ -158,7 +158,7 @@ export function retainInitialHistoryManifest(store:HistoryJournalStore,manifest:
     throw new Error('Initial history recovery requires an issued admission manifest.');
   const entry=overlayFor(primary);
   if(entry.pending.has(manifest.journalId))throw new Error('Initial recovery journal already exists.');
-  entry.pending.set(manifest.journalId,{baseline:cloneHistoryJournalManifest(manifest),latest:cloneHistoryJournalManifest(manifest),initialAdmission:true});
+  entry.pending.set(manifest.journalId,{baseline:forkHistoryJournalManifest(manifest),latest:forkHistoryJournalManifest(manifest),initialAdmission:true});
 }
 
 /** Persist the exact in-session recovery chain through the existing journal adapter.
@@ -168,7 +168,7 @@ export async function persistVolatileHistoryManifest(storeId: string, journalId:
   const draft = overlays.get(storeId)?.pending.get(journalId);
   if (!primary?.retainRecoveryDraft || !draft) return false;
   try {
-    await primary.retainRecoveryDraft(cloneHistoryJournalManifest(draft.baseline), cloneHistoryJournalManifest(draft.latest),{initialAdmission:draft.initialAdmission});
+    await primary.retainRecoveryDraft(forkHistoryJournalManifest(draft.baseline), forkHistoryJournalManifest(draft.latest),{initialAdmission:draft.initialAdmission});
     return true;
   } catch {
     return false;
