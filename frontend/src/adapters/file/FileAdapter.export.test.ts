@@ -124,7 +124,7 @@ describe('FileAdapter copy delivery receipts', () => {
     } finally { download.mockRestore(); }
   });
 
-  it.each(['NotAllowedError', 'AbortError'])('reports a failed close (%s) without any download', async (errorName) => {
+  it.each(['NotAllowedError', 'AbortError'])('recovers a failed close (%s) with a separate download', async (errorName) => {
     const download = vi.spyOn(FileAdapter, 'downloadBytes').mockImplementation(() => undefined);
     vi.stubGlobal('isSecureContext', true);
     vi.stubGlobal('showSaveFilePicker', vi.fn().mockResolvedValue({
@@ -134,8 +134,8 @@ describe('FileAdapter copy delivery receipts', () => {
       }),
     }));
     try {
-      await expect(FileAdapter.deliverPdfCopy(new Uint8Array([1]), 'copy.pdf')).rejects.toMatchObject({ name: errorName });
-      expect(download).not.toHaveBeenCalled();
+      await expect(FileAdapter.deliverPdfCopy(new Uint8Array([1]), 'copy.pdf')).resolves.toBe('download-started');
+      expect(download).toHaveBeenCalledExactlyOnceWith(new Uint8Array([1]), 'copy.pdf');
     } finally { download.mockRestore(); }
   });
 });

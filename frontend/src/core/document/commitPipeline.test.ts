@@ -235,3 +235,16 @@ describe('independent composition recovery', () => {
     expect(result.committedAnnotationCount).toBe(1);
   });
 });
+
+describe('flattened copy recovery', () => {
+  it('produces a readable copy with warning even if native authorization is unavailable', async () => {
+    const original = await composeEditablePdf({ baseBytes: await createPdf(), annotations: [comment], writerElements: [] });
+    const result = await composeCommittedPdf({
+      baseBytes: original.bytes, annotations: [], writerElements: [], replaceManagedAnnotations: true,
+      recoverIndependentStages: true, nativeAuthorizationWarning: 'Incomplete hydration',
+    });
+    expect((await PDFDocument.load(result.bytes)).getPageCount()).toBe(1);
+    expect(result.recoveryWarnings?.join(' ')).toContain('Incomplete hydration');
+    expect((await readNativePdfAnnotations(original.bytes)).annotations).toHaveLength(1);
+  });
+});
