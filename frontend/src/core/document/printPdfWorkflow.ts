@@ -9,8 +9,8 @@ import { useCalloutStore } from '@/core/callout/store';
 import { safeDownloadBaseName } from '@/core/writer-v2/export/downloadWriterFile';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 
-type PrintablePdf = { bytes: Uint8Array; fileName: string };
-export type PreparedPrintPdf = { blob: Blob; fileName: string };
+type PrintablePdf = { bytes: Uint8Array; fileName: string; warnings?: string[] };
+export type PreparedPrintPdf = { blob: Blob; fileName: string; warnings?: string[] };
 export const PRINT_PREPARATION_TIMEOUT_MS = 60_000;
 
 interface PrintPreparationDeps {
@@ -29,31 +29,6 @@ export function hasPrintableDocument(): boolean {
 }
 
 export class PrintAnnotationRecoveryError extends Error {}
-
-function waitForNativeAnnotations(owner: DocumentMutationOwner, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const unsubscribe: (() => void)[] = [];
-    const stop = (error?: unknown) => {
-      for (const cleanup of unsubscribe) cleanup();
-      signal?.removeEventListener('abort', abort);
-      if (error !== undefined) reject(error);
-      else resolve();
-    };
-    const abort = () => stop(signal?.reason);
-    const check = () => {
-      if (!isDocumentMutationOwnerCurrent(owner)) {
-        stop(new Error('The document changed during print preparation. Open Print PDF again.'));
-        return;
-      }
-      const { nativeIntegrity } = useAnnotationStore.getState();
-      if (nativeIntegrity.documentKey === owner.session.documentKey && nativeIntegrity.status !== 'LOADING') stop();
-    };
-    if (signal?.aborted) return abort();
-    unsubscribe.push(useAnnotationStore.subscribe(check), useSessionStore.subscribe(check));
-    signal?.addEventListener('abort', abort, { once: true });
-    check();
-  });
-}
 
 function pendingOutput() {
   const session = useSessionStore.getState();
@@ -82,34 +57,30 @@ export async function resolveDefaultPrintablePdfBytes(signal?: AbortSignal): Pro
   if (!session.workingBytes) return null;
 
   const fileName = session.fileName || 'document.pdf';
-  if (session.writerRecoveryBlocked) {
-    throw new PrintAnnotationRecoveryError('The embedded Writer layer could not be recovered. Print with current edits is unavailable.');
-  }
-  const integrity = useAnnotationStore.getState().nativeIntegrity;
-  if (session.documentKey && !session.isEncryptedSource
-    && (integrity.documentKey !== session.documentKey || integrity.status === 'LOADING')) {
-    await waitForNativeAnnotations(owner, signal);
-  }
   signal?.throwIfAborted();
-
   const annotations = useAnnotationStore.getState();
   const nativeReady = Boolean(session.documentKey)
     && annotations.hydratedDocumentKey === session.documentKey
     && annotations.nativeIntegrity.documentKey === session.documentKey
     && annotations.nativeIntegrity.status === 'COMPLETE';
-
-  const pendingAuthoring = pendingOutput();
-  if (session.isEncryptedSource ? pendingAuthoring || session.isReviewDirty : !nativeReady) {
-    throw new PrintAnnotationRecoveryError(session.isEncryptedSource
-      ? 'Print with current edits is unavailable for this password-protected PDF.'
-      : 'PDF annotation recovery did not complete. Printing with current edits is blocked to protect your markup.');
+  const pendingAuthoring = pendingOutput() || session.isReviewDirty;
+  if (!pendingAuthoring && !session.writerRecoveryBlocked && (session.isEncryptedSource
+    || (nativeReady && annotations.annotations.length === 0))) {
+    return { bytes: session.workingBytes, fileName };
   }
-  if (pendingAuthoring || (!session.isEncryptedSource && nativeReady && annotations.annotations.length > 0)) {
-    const { bytes } = await buildCurrentFlattenedPdf();
-    return { bytes, fileName };
+  if (session.isEncryptedSource) return { bytes: session.workingBytes, fileName,
+    warnings: ['Protected source only; pending edits were not applied.'] };
+  try {
+    const result = await buildCurrentFlattenedPdf();
+    signal?.throwIfAborted();
+    if (!isDocumentMutationOwnerCurrent(owner)) throw new Error('The document changed during print preparation.');
+    return { ...result, fileName };
+  } catch (cause) {
+    signal?.throwIfAborted();
+    if (!isDocumentMutationOwnerCurrent(owner)) throw cause;
+    return { bytes: session.workingBytes, fileName,
+      warnings: ['Print composition unavailable; original source only. Pending edits remain open. ' + String(cause)] };
   }
-  // Nothing needs composing. Keep native annotations and vector data in the PDF.
-  return { bytes: session.workingBytes, fileName };
 }
 
 export function prepareSourceOnlyPrintPdf(owner: DocumentMutationOwner): PreparedPrintPdf | null {
@@ -186,7 +157,8 @@ export async function preparePrintPdf(signal: AbortSignal, deps: PrintPreparatio
     signal.throwIfAborted();
     if (!target) throw new Error('Open a PDF or start a blank document before printing.');
     return {
-      fileName: `${safeDownloadBaseName(target.fileName)}-print.pdf`,
+      fileName: `${safeDownloadBaseName(target.fileName)}-print${target.warnings?.length ? '-with-warnings' : ''}.pdf`,
+      ...(target.warnings?.length ? { warnings: target.warnings } : {}),
       blob: new Blob([Uint8Array.from(target.bytes)], { type: 'application/pdf' }),
     };
   } finally {

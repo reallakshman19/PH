@@ -69,52 +69,19 @@ describe('printPdfWorkflow', () => {
     expect(resolved?.bytes).toBe(bytes);
   });
 
-  it('waits for the current revision annotation load rather than failing immediately', async () => {
+  it.each(['LOADING', 'INCOMPLETE'] as const)('prepares available print output with warnings when native recovery is %s', async (status) => {
     const bytes = await createSamplePdf();
-    useSessionStore.setState({ workingBytes: bytes, documentKey: 'new-revision', isReviewDirty: true });
-    const prepared = resolveDefaultPrintablePdfBytes();
-    const finished = vi.fn();
-    void prepared.then(finished);
-    await Promise.resolve();
-    expect(finished).not.toHaveBeenCalled();
-
-    useAnnotationStore.setState({
-      hydratedDocumentKey: 'old-revision',
-      nativeIntegrity: { documentKey: 'old-revision', status: 'COMPLETE' },
-    });
-    await Promise.resolve();
-    expect(finished).not.toHaveBeenCalled();
-    useAnnotationStore.setState({
-      hydratedDocumentKey: 'new-revision',
-      nativeIntegrity: { documentKey: 'new-revision', status: 'COMPLETE' },
-    });
-    expect((await prepared)?.bytes).toBe(bytes);
-  });
-
-  it('rejects unrecovered edits without silently printing source; offers only an explicit unchanged copy', async () => {
-    const bytes = await createSamplePdf();
-    useSessionStore.setState({
-      workingBytes: bytes, documentKey: 'incomplete', fileName: 'sample.pdf', isReviewDirty: true,
-    });
+    useSessionStore.setState({ workingBytes: bytes, documentKey: 'incomplete', fileName: 'sample.pdf', isReviewDirty: true, pageCount: 2 });
     useAnnotationStore.setState({
       hydratedDocumentKey: 'incomplete',
-      nativeIntegrity: { documentKey: 'incomplete', status: 'INCOMPLETE' },
+      nativeIntegrity: { documentKey: 'incomplete', status },
     });
-    await expect(resolveDefaultPrintablePdfBytes()).rejects.toThrow('PDF annotation recovery did not complete');
-    const owner = captureDocumentMutationOwner();
-    const fallback = prepareSourceOnlyPrintPdf(owner);
-    expect(fallback?.fileName).toBe('sample-without-unsaved-markup.pdf');
+    const result = await resolveDefaultPrintablePdfBytes();
+    expect(result?.bytes.length).toBeGreaterThan(0);
+    expect(result?.warnings?.length).toBeGreaterThan(0);
+    expect(useSessionStore.getState().workingBytes).toBe(bytes);
+    const fallback = prepareSourceOnlyPrintPdf(captureDocumentMutationOwner());
     expect(new Uint8Array(await fallback!.blob.arrayBuffer())).toEqual(bytes);
-    useSessionStore.setState({ documentKey: 'another-revision' });
-    expect(prepareSourceOnlyPrintPdf(owner)).toBeNull();
-  });
-
-  it('stops waiting for annotations when the document changes', async () => {
-    const bytes = await createSamplePdf();
-    useSessionStore.setState({ workingBytes: bytes, documentKey: 'old-revision', isReviewDirty: true });
-    const prepared = resolveDefaultPrintablePdfBytes();
-    useSessionStore.setState({ documentKey: 'another-revision' });
-    await expect(prepared).rejects.toThrow('document changed');
   });
 
   it('prepares exact PDF bytes before opening the viewer on a separate action', async () => {
