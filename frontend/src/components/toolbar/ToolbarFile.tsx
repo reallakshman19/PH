@@ -248,7 +248,7 @@ export const ToolbarFile: React.FC = () => {
       </Tooltip>
 
       {isBlankWriterDocument ? (<>
-        <Tooltip content="Download an editable DocSpace project (ZIP)">
+        <Tooltip content="Download an editable DocPlane project (ZIP)">
           <Button aria-label="Save Writer Project" variant="ghost" size="sm" className="h-8 gap-1.5"
             onClick={() => void handleWriterProjectSave()}>
             <Save className="w-4 h-4" />

@@ -251,8 +251,8 @@ export function createDefaultPdfAMetadata(
     author: overrides.author?.trim() ?? '',
     subject: overrides.subject?.trim() ?? '',
     keywords: overrides.keywords?.trim() ?? '',
-    creatorTool: overrides.creatorTool?.trim() || 'DocSpace Archival Engine',
-    producer: overrides.producer?.trim() || 'DocSpace PDF/A Compliance Pipeline',
+    creatorTool: overrides.creatorTool?.trim() || 'DocPlane Archival Engine',
+    producer: overrides.producer?.trim() || 'DocPlane PDF/A Compliance Pipeline',
     language: overrides.language?.trim() || 'en-US',
     createDateIso: overrides.createDateIso
       ? normalizeXmpTimestamp(overrides.createDateIso)

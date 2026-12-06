@@ -31,13 +31,13 @@ export const SignedPdfRewriteWarningDialog: React.FC<
       <div className="space-y-4">
         {signed ? (
           <p className="text-slate-700 dark:text-slate-200">
-            This PDF contains {signatureLabel}. DocSpace rewrites PDF content during
+            This PDF contains {signatureLabel}. DocPlane rewrites PDF content during
             Save and Save As and does not currently preserve signature validity.
           </p>
         ) : (
           <p className="text-slate-700 dark:text-slate-200">
-            DocSpace could not determine whether this PDF contains digital signatures.
-            DocSpace rewrites PDF content during Save and Save As and does not currently
+            DocPlane could not determine whether this PDF contains digital signatures.
+            DocPlane rewrites PDF content during Save and Save As and does not currently
             preserve signature validity.
           </p>
         )}

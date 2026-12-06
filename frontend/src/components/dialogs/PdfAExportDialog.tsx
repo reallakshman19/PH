@@ -306,7 +306,7 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
         </div>
 
         <p className="text-xs text-slate-600 dark:text-slate-300">
-          DocSpace checks selected rules only. Before archiving, validate the exported candidate against the selected profile using a local validator such as{' '}
+          DocPlane checks selected rules only. Before archiving, validate the exported candidate against the selected profile using a local validator such as{' '}
           <a href="https://docs.verapdf.org/gui/" target="_blank" rel="noreferrer" className="text-blue-600 underline dark:text-blue-400">veraPDF</a>.
           A PDF/A label in the file metadata is not a validation result.
         </p>
@@ -340,7 +340,7 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
               )}
               <span>
                 {loadingPreflight
-                  ? 'Running DocSpace preflight…'
+                  ? 'Running DocPlane preflight…'
                   : report?.readyWithoutRemediation
                   ? 'No issues found by internal preflight'
                   : effectiveCanExport
