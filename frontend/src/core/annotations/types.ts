@@ -237,7 +237,7 @@ export interface AnnotationData extends Record<string, unknown> {
   /** Rotation needed to retain a copied text annotation's visual orientation. */
   nativeOrientationAdjustment?: number;
   /** Origin used to clone native appearance and popup graphs within a PDF. */
-  nativeCopySource?: { pageNumber: number; nativeName: string; ambiguous?: boolean; requiresSource?: boolean };
+  nativeCopySource?: { pageNumber: number; nativeName: string; ambiguous?: boolean; requiresSource?: boolean; assetId?: string };
 }
 
 export interface PdfAnnotation {

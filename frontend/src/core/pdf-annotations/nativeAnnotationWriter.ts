@@ -12,6 +12,8 @@ import {
 } from '@/core/annotations/nativeIntegrity';
 import type { ReviewMetadata, ReviewReply } from '@/core/review/types';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
+import { copyNativeResourceDictionaries } from './nativeResourceGraph';
+import { loadNativeClipboardSource } from './nativeClipboardSource';
 import {
   attachNativeMarkupAppearance,
   attachNativeStampAppearance,
@@ -135,6 +137,8 @@ interface ExistingReplyGraph {
 }
 
 interface NativeCopyOrigin {
+  /** Explicit source page basis also works for a separate resource PDF. */
+  sourcePage?: PDFPage;
   dict: PDFDict;
   replies: ExistingReplyGraph;
   states: ReviewStateGraph;
@@ -238,6 +242,67 @@ export async function writeNativePdfAnnotations(
   }
 }
 
+/** Build a minimal PDF resource capsule from one exact native annotation.
+ * No donor page content, page resources or page tree is transported. */
+export async function createNativeAnnotationClipboardCapsule(bytes:Uint8Array,sourceModel:PdfAnnotation):Promise<{
+  bytes:Uint8Array;model:PdfAnnotation;
+}>{
+  const lib=await pdfLib();
+  const donor=await lib.PDFDocument.load(bytes);
+  const read=await readNativePdfAnnotations(bytes);
+  const nativeName=sourceModel.data.nativeOriginalName??sourceModel.id;
+  const matches=read.annotations.filter(a=>a.pageNumber===sourceModel.pageNumber&&(a.data.nativeOriginalName??a.id)===nativeName
+    &&(!sourceModel.data.nativeSourceRef||a.data.nativeSourceRef===sourceModel.data.nativeSourceRef));
+  if(matches.length!==1||matches[0].data.nativeIdentityAmbiguous)throw new Error('Native clipboard source is ambiguous.');
+  const model=matches[0];
+  const sourcePage=donor.getPage(model.pageNumber-1);
+  const annots=sourcePage.node.lookupMaybe(lib.PDFName.of('Annots'),lib.PDFArray);
+  const root=annots&&findManagedRootDict(annots,nativeName,lib,model.data.nativeSourceRef);
+  if(!root||!annots)throw new Error('Native clipboard source root is missing.');
+  const replies=collectExistingReplyGraph(annots,nativeName,lib,model.data.nativeSourceRef);
+  const states=collectReviewStateGraph(annots,nativeName,lib,model.data.nativeSourceRef);
+  const roots=[root,...replies.records.map(r=>r.dict),...states.records.map(r=>r.dict)];
+  const capsule=await lib.PDFDocument.create();
+  const media=sourcePage.getMediaBox(),crop=sourcePage.getCropBox();
+  const page=capsule.addPage([media.width,media.height]);
+  page.setMediaBox(media.x,media.y,media.width,media.height);
+  page.setCropBox(crop.x,crop.y,crop.width,crop.height);
+  page.setRotation(lib.degrees(sourcePage.getRotation().angle));
+  const copied=copyNativeResourceDictionaries(donor,capsule,roots,lib);
+  const name=lib.PDFName.of;
+  const refOf=(dict:PDFDict)=>capsule.context.getObjectRef(dict)??capsule.context.register(dict);
+  const rootCopy=copied.get(root)!;
+  if(!rootCopy.has(name('NM')))rootCopy.set(name('NM'),lib.PDFString.of(nativeName));
+  const rootRef=refOf(rootCopy);
+  const refs=new Map<string,PDFRef>();
+  if(replies.rootRefKey)refs.set(replies.rootRefKey,rootRef);
+  if(states.rootRefKey)refs.set(states.rootRefKey,rootRef);
+  for(const record of [...replies.records,...states.records])refs.set(record.refKey,refOf(copied.get(record.dict)!));
+  const pageRefs:PDFRef[]=[];
+  for(const original of new Set(roots)){
+    const copy=copied.get(original)!;const ref=refOf(copy);
+    copy.set(name('P'),page.ref);pageRefs.push(ref);
+    const record=[...replies.records,...states.records].find(r=>r.dict===original);
+    if(record?.parentKey){
+      const parent=refs.get(record.parentKey);
+      if(!parent)throw new Error('Native clipboard thread has an unavailable parent.');
+      copy.set(name('IRT'),parent);
+    }
+    const popup=original.lookupMaybe(name('Popup'),lib.PDFDict);
+    if(popup){
+      const target=copied.get(popup)!;const popupRef=refOf(target);
+      target.set(name('P'),page.ref);target.set(name('Parent'),ref);
+      copy.set(name('Popup'),popupRef);pageRefs.push(popupRef);
+    }
+  }
+  page.node.set(name('Annots'),capsule.context.obj(pageRefs));
+  const output=await capsule.save();
+  const loaded=await readNativePdfAnnotations(output);
+  const copiedModel=loaded.annotations.find(a=>(a.data.nativeOriginalName??a.id)===nativeName);
+  if(!copiedModel||copiedModel.type!==sourceModel.type)throw new Error('Native clipboard capsule identity did not survive reopening.');
+  return {bytes:output,model:copiedModel};
+}
+
 async function writeNativePdfAnnotationsStrict(
   baseBytes: Uint8Array,
   annotations: PdfAnnotation[],
@@ -278,9 +343,37 @@ async function writeNativePdfAnnotationsStrict(
     ? source.scan ?? await readNativePdfAnnotations(source.bytes) : null;
   const sourceModels = sourceRead?.annotations ?? [];
   const copyOrigins = new Map<PdfAnnotation, NativeCopyOrigin>();
+  const externalSources=new Map<string,Promise<{pdf:PDFDocument;models:PdfAnnotation[]}>>();
   for (const annotation of copies) {
     const source = annotation.data.nativeCopySource!;
     if (source.ambiguous) throw new Error('Cannot safely copy an annotation with an ambiguous native identity.');
+    if(source.assetId){
+      let pending=externalSources.get(source.assetId);
+      if(!pending){
+        pending=(async()=>{
+          const bytes=await loadNativeClipboardSource(source.assetId!);
+          const [pdf,read]=await Promise.all([lib.PDFDocument.load(bytes),readNativePdfAnnotations(bytes)]);
+          return {pdf,models:read.annotations};
+        })();
+        externalSources.set(source.assetId,pending);
+      }
+      const donor=await pending;
+      const matches=donor.models.filter(item=>item.pageNumber===source.pageNumber&&(item.data.nativeOriginalName??item.id)===source.nativeName);
+      if(matches.length!==1||matches[0].data.nativeIdentityAmbiguous)throw new Error('Native clipboard source identity is unavailable or ambiguous.');
+      const model=matches[0];
+      const sourcePage=donor.pdf.getPage(model.pageNumber-1);
+      const annots=sourcePage.node.lookupMaybe(lib.PDFName.of('Annots'),lib.PDFArray);
+      const dict=annots&&findManagedRootDict(annots,source.nativeName,lib,model.data.nativeSourceRef);
+      if(!annots||!dict)throw new Error('Native clipboard source root is unavailable.');
+      const replies=collectExistingReplyGraph(annots,source.nativeName,lib,model.data.nativeSourceRef);
+      const states=collectReviewStateGraph(annots,source.nativeName,lib,model.data.nativeSourceRef);
+      const transferred=copyNativeResourceDictionaries(donor.pdf,doc,[dict,...replies.records.map(r=>r.dict),...states.records.map(r=>r.dict)],lib);
+      const mappedReplies={...replies,records:replies.records.map(r=>({...r,dict:transferred.get(r.dict)!}))};
+      const mapState=(r:ReviewStateRecord)=>({...r,dict:transferred.get(r.dict)!});
+      copyOrigins.set(annotation,{dict:transferred.get(dict)!,model,sourcePage,replies:mappedReplies,
+        states:{...states,records:states.records.map(mapState),rootStateRecords:states.rootStateRecords.map(mapState)}});
+      continue;
+    }
     if (source.pageNumber < 1 || source.pageNumber > doc.getPageCount()) {
       if (source.requiresSource) throw new Error('Cannot safely copy this annotation: its source page is unavailable.');
       continue;
@@ -633,7 +726,7 @@ async function writeNativePdfAnnotationsStrict(
         rootRef = registerCopiedNativeAnnotation(doc, page, annots, copyForClone, cloneOrigin, lib);
         if (rewriteGeneratedBox) {
           const copiedDict = doc.context.lookup(rootRef, lib.PDFDict);
-          const sourceRotation = doc.getPage(copyOrigin.model.pageNumber - 1).getRotation().angle;
+          const sourceRotation = (copyOrigin.sourcePage??doc.getPage(copyOrigin.model.pageNumber - 1)).getRotation().angle;
           const copyQuarterTurns = (page.getRotation().angle - sourceRotation) / 90;
           const turns = boxShapePendingTurns(annotation);
           const orientation = ((sourceBoxOrientation + turns - copyQuarterTurns) % 4 + 4) % 4;
@@ -712,7 +805,7 @@ async function writeNativePdfAnnotationsStrict(
       }
       if (isBox && trustedBox) {
         const turns = boxShapePendingTurns(annotation);
-        const sourcePageRotation = copyOrigin ? doc.getPage(copyOrigin.model.pageNumber - 1).getRotation().angle : page.getRotation().angle;
+        const sourcePageRotation = copyOrigin ? (copyOrigin.sourcePage??doc.getPage(copyOrigin.model.pageNumber - 1)).getRotation().angle : page.getRotation().angle;
         const copyQuarterTurns = copyOrigin ? (page.getRotation().angle - sourcePageRotation) / 90 : 0;
         const orientation = ((sourceBoxOrientation + turns - copyQuarterTurns) % 4 + 4) % 4;
         const outputShape = doc.context.lookup(rootRef, lib.PDFDict);
@@ -729,7 +822,7 @@ async function writeNativePdfAnnotationsStrict(
       }
       if (copyOrigin && markupOrMask(annotation.type) && await fingerprintNativeMarkupRotation(doc, copyOrigin.dict, lib)) {
         const copy = doc.context.lookup(rootRef, lib.PDFDict);
-        const from = doc.getPage(copyOrigin.model.pageNumber - 1).getRotation().angle;
+        const from = (copyOrigin.sourcePage??doc.getPage(copyOrigin.model.pageNumber - 1)).getRotation().angle;
         const to = page.getRotation().angle;
         const offset = readNativeMarkupPreviewOffset(copyOrigin.dict, lib) + (from - to) / 90 + (annotation.data.nativeMarkupTurn?.turns ?? 0);
         if (!Number.isInteger(offset) || !await sealNativeMarkupPreview(doc, copy, ((offset % 4) + 4) % 4, lib)) {
@@ -1789,20 +1882,20 @@ interface NativeCopyTransform {
 
 function copyWithNativeOrientation(doc: PDFDocument, target: PDFPage, annotation: PdfAnnotation, origin: NativeCopyOrigin): PdfAnnotation {
   if (annotation.type === 'stamp' && annotation.data.nativeStampAppearanceKind === 'generated') {
-    const sourcePage = doc.getPage(origin.model.pageNumber - 1);
+    const sourcePage = (origin.sourcePage??doc.getPage(origin.model.pageNumber - 1));
     const sourceBasis = origin.model.data.nativeStampBasisRotation ?? 0;
     const basis = ((sourceBasis + target.getRotation().angle - sourcePage.getRotation().angle) % 360 + 360) % 360;
     return { ...annotation, data: { ...annotation.data, nativeStampBasisRotation: basis } };
   }
   if (annotation.type !== 'textbox' && annotation.type !== 'callout') return annotation;
-  const sourcePage = doc.getPage(origin.model.pageNumber - 1);
+  const sourcePage = (origin.sourcePage??doc.getPage(origin.model.pageNumber - 1));
   const adjustment = ((origin.model.data.nativeOrientationAdjustment ?? 0)
     + sourcePage.getRotation().angle - target.getRotation().angle + 360) % 360;
   return { ...annotation, data: { ...annotation.data, nativeOrientationAdjustment: adjustment } };
 }
 
 function nativeCopyTransform(doc: PDFDocument, target: PDFPage, annotation: PdfAnnotation, origin: NativeCopyOrigin): NativeCopyTransform {
-  const source = doc.getPage(origin.model.pageNumber - 1);
+  const source = (origin.sourcePage??doc.getPage(origin.model.pageNumber - 1));
   const from = createMarkupSpace(source.getCropBox(), source.getRotation().angle);
   const to = createMarkupSpace(target.getCropBox(), target.getRotation().angle);
   const dx = annotation.rect.x - origin.model.rect.x;
