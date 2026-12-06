@@ -70,3 +70,33 @@
 .guided-canvas-shell:has([data-guided-canvas-focus]) ~ .guided-canvas-inspector-toggle {
   display: none !important;
 }
+
+/* The focused Canvas uses the drawing area rather than stacking tools above a preview. */
+.dedicated-canvas-workspace .v3-native-cad {
+  min-height: 0;
+}
+
+.dedicated-canvas-workspace .native-cad-intro {
+  display: none;
+}
+
+.dedicated-canvas-workspace .source-cad-tools {
+  max-height: 32%;
+}
+
+@media (min-width: 768px) {
+  .dedicated-canvas-workspace [data-testid="source-cad-preview"] {
+    flex-direction: row;
+  }
+
+  .dedicated-canvas-workspace .source-cad-tools {
+    width: clamp(14rem, 24vw, 20rem);
+    max-height: none;
+    border-bottom: 0;
+    border-right: 1px solid hsl(var(--border));
+  }
+
+  .dedicated-canvas-workspace [data-testid="source-cad-viewport"] {
+    min-width: 0;
+  }
+}

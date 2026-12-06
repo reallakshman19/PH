@@ -65,17 +65,15 @@ test('converts from the main PDF, routes overrides, preserves source, and restor
   const result=page.getByRole('region',{name:'Editable Canvas',exact:true});
   await expect(result.getByTestId('v3-engine-used')).toContainText('piping-v3');
   await expect(result.getByTestId('v3-engine-used')).toHaveAttribute('data-representation','pipe-od');
-  await expect(pdf).toBeVisible();
-  const dock=page.getByRole('complementary',{name:'Engineering tool panel'});
-  const [sourceBounds,resultBounds]=await Promise.all([pdf.boundingBox(),result.boundingBox()]);
-  expect(sourceBounds!.x+sourceBounds!.width).toBeLessThanOrEqual(resultBounds!.x);
+  await expect(pdf).toBeHidden();
+  await expect(page.getByRole('complementary',{name:'Engineering tool panel'})).toHaveCount(0);
+  const [workspaceBounds,resultBounds]=await Promise.all([
+    page.getByTestId('pdf-engineering-layout').boundingBox(), result.boundingBox(),
+  ]);
+  expect(resultBounds!.width).toBeCloseTo(workspaceBounds!.width,0);
+  expect(resultBounds!.height).toBeCloseTo(workspaceBounds!.height,0);
   await expect(result.getByRole('button',{name:'Convert to Canvas',exact:true})).toBeEnabled();
   await expect(result.getByRole('button',{name:'Back to PDF',exact:true})).toBeFocused();
-  await dock.getByRole('button',{name:'Collapse engineering panel'}).click();
-  await expect(result).toBeHidden();
-  expect((await pdf.boundingBox())!.width).toBeGreaterThan(sourceBounds!.width);
-  await dock.getByRole('button',{name:'Expand engineering panel'}).click();
-  await expect(result.getByTestId('v3-engine-used')).toContainText('piping-v3');
   const [download]=await Promise.all([page.waitForEvent('download'),result.getByRole('button',{name:'Save V3 project ZIP'}).click()]);
   const zip=await JSZip.loadAsync(await readFile((await download.path())!));
   const project=JSON.parse(await zip.file('engineering-v3/project.json')!.async('text'));
@@ -147,6 +145,10 @@ test('cancel and redraw do not save; rotated page falls back to editable Native 
   const native=result.getByRole('region',{name:'V3 native CAD tools'});
   const drawing=native.getByRole('img',{name:'Source-linked PDF CAD preview'});
   await expect(drawing).toBeVisible();
+  const viewport = native.getByTestId('source-cad-viewport');
+  const [canvasArea, canvasView] = await Promise.all([result.boundingBox(), viewport.boundingBox()]);
+  expect(canvasView!.width).toBeGreaterThan(canvasArea!.width * .65);
+  expect(canvasView!.height).toBeGreaterThan(canvasArea!.height * .5);
   await native.getByRole('toolbar',{name:'Native CAD drawing'}).getByRole('button',{name:'line',exact:true}).click();
   await drawing.click({position:{x:30,y:45}});
   await drawing.click({position:{x:110,y:75}});
@@ -174,7 +176,12 @@ test('narrow layout keeps open and Back to PDF in reach without a duplicate page
   const result=page.getByRole('region',{name:'Editable Canvas',exact:true});
   await expect(result.getByRole('button',{name:'Back to PDF',exact:true})).toBeInViewport();
   await expect(result.getByTestId('v3-engine-used')).toContainText('schematic-v3');
-  await expect(page.getByRole('region',{name:'Normal PDF'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Normal PDF'})).toBeHidden();
+  await expect(page.getByRole('complementary',{name:'Engineering tool panel'})).toHaveCount(0);
+  const bounds=(await result.boundingBox())!;
+  const workspace=(await page.getByTestId('pdf-engineering-layout').boundingBox())!;
+  expect(bounds.width).toBeCloseTo(workspace.width,0);
+  expect(bounds.x+bounds.width).toBeLessThanOrEqual(390);
   await result.getByRole('button',{name:'Back to PDF',exact:true}).click();
   await expect(trigger).toBeVisible();
 });

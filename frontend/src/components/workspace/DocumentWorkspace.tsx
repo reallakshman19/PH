@@ -359,7 +359,7 @@ export const DocumentWorkspace: React.FC = () => {
   if (guided && !guidedState) setGuided(undefined);
   const guidedTool=guidedState?.tool;
   const [guidedPanelCollapsed, setGuidedPanelCollapsed] = React.useState(false);
-  const showGuidedDock = Boolean(guidedState?.crop);
+  const showGuidedDock = Boolean(guidedState?.crop && !guidedState.output);
   const cancelGuided = React.useCallback(() => {
     setGuided(undefined);
     setNarrowPdfAt({request:takeoffRequest,canvas:is3DOpen});
@@ -1860,8 +1860,12 @@ export const DocumentWorkspace: React.FC = () => {
     <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className="min-h-0 min-w-0 flex-1">
         <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow}
-          focus={guidedState ? 'pdf' : undefined} />
+          focus={guidedState?.output ? 'canvas' : guidedState ? 'pdf' : undefined} />
       </div>
+      {guidedState?.output&&<div className="dedicated-canvas-workspace absolute inset-0 z-10 flex min-h-0 min-w-0" data-testid="dedicated-canvas-workspace">
+        <GuidedCanvasResult pdf={pdfDoc} owner={guidedState.owner} output={guidedState.output}
+          onBack={cancelGuided} onLocateSourcePath={locateCadSourcePath}/>
+      </div>}
       {showGuidedDock && <GuidedEnggDock
         title={guidedTool ? pdfEnggLabels[guidedTool] : pdfEnggLabels.canvas}
         collapsed={guidedPanelCollapsed}
@@ -1870,8 +1874,6 @@ export const DocumentWorkspace: React.FC = () => {
           pdf={pdfDoc} owner={guidedState.owner} crop={guidedState.crop}
           onCancel={cancelGuided} onRedraw={redrawGuided}
           onOpen={output=>setGuided(previous=>previous===guidedState ? { ...previous, output } : previous)}/>}
-        {guidedState?.output&&<GuidedCanvasResult pdf={pdfDoc} owner={guidedState.owner} output={guidedState.output}
-          onBack={cancelGuided} onLocateSourcePath={locateCadSourcePath}/>}
         {workingGuided?.crop&&workingGuided.tool!=='canvas'&&<GuidedPdfRegionWork
           tool={workingGuided.tool} pdf={pdfDoc} owner={workingGuided.owner} crop={workingGuided.crop}
           onBack={cancelGuided} onRedraw={redrawGuided} onHandoff={handOffGuided}/>}
