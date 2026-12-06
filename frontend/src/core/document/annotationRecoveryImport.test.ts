@@ -20,6 +20,19 @@ describe('portable annotation recovery', () => {
     expect(result.unresolved).toBe(1);
     expect(note.data.text).toBe('Original');
   });
+  it('recovers later disputed drafts and all portable leader branches without source identity', () => {
+    const callout = {...note,type:'callout',data:{text:'Later version',leaders:[
+      {id:'one',anchor:{x:3,y:4},knee:{x:5,y:6},arrowHead:'open'},
+      {id:'two',anchor:{x:8,y:9},nativeSourceRef:'foreign'},
+    ]}};
+    const dispute = {documentKey:'revision',annotations:[callout]};
+    const result=planAnnotationRecoveryImport({...file([]),disputedDrafts:[dispute,dispute]},options);
+    expect(result.additions).toHaveLength(1);
+    expect(result.additions[0].data.leaders).toEqual([
+      {id:'one',anchor:{x:3,y:4},knee:{x:5,y:6},arrowHead:'open'},
+      {id:'two',anchor:{x:8,y:9}},
+    ]);
+  });
   it('retains unsupported records and rejects mismatched revision geometry', () => {
     expect(planAnnotationRecoveryImport(file([{ ...note, pageNumber: 5 }, { ...note, type: 'stamp' }]), options).unresolved).toBe(3);
     expect(() => planAnnotationRecoveryImport(file([note]), { ...options, documentKey: 'other' })).toThrow(/matching original PDF/);

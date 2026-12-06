@@ -17,6 +17,39 @@ export interface AnnotationRecoveryDraft extends AnnotationSnapshot {
 const pending = new Map<string, Promise<void>>();
 const folderName = 'docplane-annotation-recovery';
 const fileName = (key: string, slot: RecoveryDraftSlot) => encodeURIComponent(key) + '-' + slot + '.json';
+const disputeArchiveName = (key: string) => encodeURIComponent(key) + '-disputed-archive.json';
+
+function draftContent(draft: AnnotationRecoveryDraft): string {
+  return JSON.stringify([draft.annotations,draft.nativeSourceKeys,draft.nativeDeletionTombstones??[],draft.incomplete]);
+}
+
+async function readDisputeArchive(dir: FileSystemDirectoryHandle, key: string): Promise<AnnotationRecoveryDraft[]> {
+  try {
+    const file = await (await dir.getFileHandle(disputeArchiveName(key))).getFile();
+    if (!file.size) return [];
+    const data: unknown = JSON.parse(await file.text());
+    if (!Array.isArray(data) || !data.every(item=>validDraft(item,key,'disputed'))) {
+      throw new Error('Disputed annotation recovery archive is invalid; original bytes retained.');
+    }
+    return data;
+  } catch (cause) {
+    if (cause instanceof DOMException && cause.name==='NotFoundError') return [];
+    throw cause;
+  }
+}
+
+async function writeDraftFile(handle: FileSystemFileHandle, content: string): Promise<void> {
+  const stream = await handle.createWritable();
+  try { await stream.write(content); await stream.close(); }
+  catch (cause) { try { await stream.abort(); } catch { /* preserve previous file */ } throw cause; }
+}
+
+async function archiveDispute(dir: FileSystemDirectoryHandle, key: string, draft: AnnotationRecoveryDraft) {
+  const archive = await readDisputeArchive(dir,key);
+  if (archive.some(item=>draftContent(item)===draftContent(draft))) return;
+  const handle = await dir.getFileHandle(disputeArchiveName(key),{create:true});
+  await writeDraftFile(handle,JSON.stringify([...archive,draft]));
+}
 
 async function withDraftLock<T>(name: string, work: () => Promise<T>): Promise<T> {
   const locks = globalThis.navigator?.locks;
@@ -50,6 +83,29 @@ export async function readAnnotationRecoveryDraft(key: string, slot: RecoveryDra
   } catch { return null; }
 }
 
+/** All retained claims for this exact source revision. The first disputed
+ * slot remains backward-compatible; later distinct snapshots are exported too. */
+export async function readDisputedAnnotationRecoveryDrafts(key: string): Promise<AnnotationRecoveryDraft[]> {
+  const name = fileName(key,'disputed');
+  await pending.get(name)?.catch(() => undefined);
+  if (!globalThis.navigator?.storage?.getDirectory) return [];
+  return withDraftLock(name, async () => {
+    let dir: FileSystemDirectoryHandle;
+    try { dir = await folder(false); }
+    catch (cause) { if (cause instanceof DOMException && cause.name==='NotFoundError') return []; throw cause; }
+    const archive = await readDisputeArchive(dir,key);
+    try {
+      const file = await (await dir.getFileHandle(name)).getFile();
+      const value: unknown = JSON.parse(await file.text());
+      if (!validDraft(value,key,'disputed')) throw new Error('Disputed recovery draft is invalid; original bytes retained.');
+      return [value,...archive.filter(item=>draftContent(item)!==draftContent(value))];
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name==='NotFoundError') return archive;
+      throw cause;
+    }
+  });
+}
+
 export async function writeAnnotationRecoveryDraft(key: string, snapshot: AnnotationSnapshot, incomplete: boolean, slot: RecoveryDraftSlot = 'working'): Promise<void> {
   const name = fileName(key, slot);
   // Capture now, not after asynchronous filesystem acquisition.
@@ -62,7 +118,12 @@ export async function writeAnnotationRecoveryDraft(key: string, snapshot: Annota
     if (previous.size > 0) {
       // Preserve an earlier disputed record; do not overwrite it with the
       // reconciled display model or a different unresolved claim.
-      if (slot === 'disputed') return;
+      if (slot === 'disputed') {
+        let old: unknown;
+        try { old = JSON.parse(await previous.text()); } catch { /* keep corrupt original intact */ }
+        if (!validDraft(old,key,slot) || draftContent(old)!==draftContent(draft)) await archiveDispute(dir,key,draft);
+        return;
+      }
       let old: unknown;
       try { old = JSON.parse(await previous.text()); } catch { /* replace invalid fallback only */ }
       if (validDraft(old, key, slot) && old.updatedAt > draft.updatedAt) return;

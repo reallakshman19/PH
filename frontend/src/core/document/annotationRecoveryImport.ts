@@ -23,6 +23,18 @@ function portableData(source: Record<string, unknown>): AnnotationData {
   }
   for (const key of ['points','textMarkupQuads']) if (numbers(source[key])) data[key] = [...source[key]];
   if (Array.isArray(source.paths) && source.paths.every(numbers)) data.paths = source.paths.map(path => [...path]);
+  if (Array.isArray(source.leaders)) {
+    const branches = source.leaders.flatMap((branch,index) => {
+      if (!record(branch)) return [];
+      const anchor = point(branch.anchor);
+      if (!anchor) return [];
+      const knee = point(branch.knee);
+      return [{id:typeof branch.id==='string' ? branch.id : 'recovered-'+index,anchor,
+        ...(knee?{knee}:{}),...(branch.leaderStyle==='straight'||branch.leaderStyle==='elbow'?{leaderStyle:branch.leaderStyle}:{}),
+        ...(['open','filled','circle','square','slash','diamond','none'].includes(String(branch.arrowHead))?{arrowHead:branch.arrowHead}:{})}];
+    });
+    if (branches.length) data.leaders = branches;
+  }
   // Do not import native identity, appearance references, review graph,
   // deletion claims, arbitrary assets, or unknown executable content.
   return data as AnnotationData;
@@ -52,12 +64,17 @@ export function planAnnotationRecoveryImport(payload: unknown, input: {
   if (payload.documentKey !== input.documentKey) throw new Error('Open the matching original PDF before importing this recovery data.');
   const candidates: unknown[] = [...payload.annotations];
   let unresolved = Array.isArray(payload.nativeDeletionTombstones) ? payload.nativeDeletionTombstones.length : 0;
-  for (const slot of ['working','disputed']) {
-    const draft = payload[slot];
+  const drafts: unknown[] = [payload.working,payload.disputed,
+    ...(Array.isArray(payload.disputedDrafts)?payload.disputedDrafts:[])];
+  const seenDrafts = new Set<string>();
+  for (const draft of drafts) {
     if (record(draft) && draft.documentKey === input.documentKey && Array.isArray(draft.annotations)) {
+      const key = JSON.stringify([draft.annotations,draft.nativeDeletionTombstones??[]]);
+      if (seenDrafts.has(key)) continue;
+      seenDrafts.add(key);
       candidates.push(...draft.annotations);
       if (Array.isArray(draft.nativeDeletionTombstones)) unresolved += draft.nativeDeletionTombstones.length;
-    }
+    } else if (draft != null) unresolved++;
   }
   const additions: PdfAnnotation[] = [];
   const seen = new Set(input.current.map(signature));
@@ -75,7 +92,7 @@ export function planAnnotationRecoveryImport(payload: unknown, input: {
     if (native && !source.nativeEditProvenance && !source.nativeCopySource) { unchanged++; continue; }
     if (!supported.has(value.type)) { unresolved++; continue; }
     const data = portableData(source);
-    if (value.type === 'callout' && !data.anchor) { unresolved++; continue; }
+    if (value.type === 'callout' && !data.anchor && !data.leaders?.length) { unresolved++; continue; }
     if (value.type === 'ink' && !data.paths?.length) { unresolved++; continue; }
     if ((value.type === 'shape-polygon' || value.type === 'shape-cloud') && !data.points?.length) { unresolved++; continue; }
     const item: PdfAnnotation = {

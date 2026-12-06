@@ -19,7 +19,7 @@ import { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 export { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 import { saveAnnotations } from '@/core/annotations/persistence';
 import { planAnnotationRecoveryImport } from './annotationRecoveryImport';
-import { writeAnnotationRecoveryDraft, readAnnotationRecoveryDraft } from './annotationRecoveryDraft';
+import { writeAnnotationRecoveryDraft, readAnnotationRecoveryDraft, readDisputedAnnotationRecoveryDrafts } from './annotationRecoveryDraft';
 import { loadAppBookmarks } from '@/core/bookmarks/persistence';
 import type { AppBookmark } from '@/core/bookmarks/types';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
@@ -463,15 +463,20 @@ export async function downloadCurrentAnnotationRecovery(addToast: AddToastFn): P
   if (!key || !owner.session.fileName) return;
   try {
     const state = useAnnotationStore.getState();
-    const [working, disputed] = await Promise.all([
+    const [working, disputed, allDisputed] = await Promise.all([
       readAnnotationRecoveryDraft(key), readAnnotationRecoveryDraft(key, 'disputed'),
+      readDisputedAnnotationRecoveryDrafts(key).catch(cause => {
+        addToast({type:'info',title:'Some recovery records unavailable',message:String(cause)+'. Downloading available records; local originals retained.'});
+        return [];
+      }),
     ]);
     assertDocumentMutationOwner(owner);
     const latest = useAnnotationStore.getState();
     if (latest !== state) throw new Error('Annotation state changed during capture; retry download.');
     const payload = { format: 'docplane-annotation-recovery-v1', documentKey: key,
       fileName: owner.session.fileName, annotations: state.annotations,
-      nativeDeletionTombstones: state.nativeDeletionTombstones, working, disputed };
+      nativeDeletionTombstones: state.nativeDeletionTombstones, working, disputed,
+      disputedDrafts: allDisputed.filter(d=>JSON.stringify(d)!==JSON.stringify(disputed)) };
     FileAdapter.downloadBytes(new TextEncoder().encode(JSON.stringify(payload)),
       owner.session.fileName.replace(/\.pdf$/i, '') + '-annotation-recovery.json', 'application/json');
     addToast({ type: 'info', title: 'Recovery data download started', message: 'Keep this data with the matching original PDF. The active document and original file are unchanged.' });

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PdfAnnotation } from '@/core/annotations/types';
-import { readAnnotationRecoveryDraft, writeAnnotationRecoveryDraft, clearSupersededAnnotationDraft } from './annotationRecoveryDraft';
+import { readAnnotationRecoveryDraft, readDisputedAnnotationRecoveryDrafts, writeAnnotationRecoveryDraft, clearSupersededAnnotationDraft } from './annotationRecoveryDraft';
 
 const annotation = (id: string): PdfAnnotation => ({
   id, type: 'comment', pageNumber: 1, rect: { x: 1, y: 2, width: 30, height: 20 },
@@ -48,6 +48,17 @@ describe('independent annotation recovery filesystem', () => {
     expect((await readAnnotationRecoveryDraft('sha256:one'))?.annotations[0].id).toBe('new');
     expect((await readAnnotationRecoveryDraft('sha256:one', 'disputed'))?.annotations[0].id).toBe('old');
     expect(await readAnnotationRecoveryDraft('sha256:two')).toBeNull();
+    await writeAnnotationRecoveryDraft('sha256:one',snapshot('do-not-overwrite'),true,'disputed');
+    await writeAnnotationRecoveryDraft('sha256:one',snapshot('third'),true,'disputed');
+    expect((await readDisputedAnnotationRecoveryDrafts('sha256:one')).map(d=>d.annotations[0].id)).toEqual(['old','do-not-overwrite','third']);
+    expect(await readDisputedAnnotationRecoveryDrafts('sha256:two')).toEqual([]);
+  });
+  it('retains previous disputed claims after a failed archive write', async () => {
+    await writeAnnotationRecoveryDraft('doc',snapshot('first'),true,'disputed');
+    await writeAnnotationRecoveryDraft('doc',snapshot('second'),true,'disputed');
+    failClose = true;
+    await expect(writeAnnotationRecoveryDraft('doc',snapshot('third'),true,'disputed')).rejects.toThrow('disk failure');
+    expect((await readDisputedAnnotationRecoveryDrafts('doc')).map(d=>d.annotations[0].id)).toEqual(['first','second']);
   });
   it('orders writes and leaves the last committed recovery intact after failed close', async () => {
     await Promise.all([writeAnnotationRecoveryDraft('doc', snapshot('a'), false), writeAnnotationRecoveryDraft('doc', snapshot('b'), false)]);
