@@ -30,7 +30,7 @@ export interface OcrRegionToWriterOptions {
   useFirstRowAsHeader?: boolean;
 
   /**
-   * For text OCR: minimum block confidence to include.
+   * For text OCR: advisory confidence threshold; recognized text is retained.
    */
   minConfidence?: number;
 }
@@ -75,9 +75,10 @@ function ocrRegionResultToTextElement(
 ): OcrRegionToWriterResult {
   const minConfidence = options.minConfidence ?? 0;
   const blocks = regionResult.blocks.filter((block) =>
-    block.type !== 'table' && (block.confidence ?? 0) >= minConfidence,
+    block.type !== 'table',
   );
 
+  const lowConfidenceCount=blocks.filter(block=>(block.confidence??0)<minConfidence).length;
   const text = blocks.length > 0
     ? blocks.map((block) => block.text).filter(Boolean).join('\n').trim()
     : regionResult.text.trim();
@@ -149,6 +150,7 @@ function ocrRegionResultToTextElement(
         code: 'OCR_REGION_CONVERTED',
         message: `OCR region converted to ${type}.`,
       },
+      ...(lowConfidenceCount?[{level:'warning' as const,code:'OCR_REGION_CONVERTED' as const,message:lowConfidenceCount+' low-confidence block(s) retained as editable text.'}]:[]),
     ],
   };
 }

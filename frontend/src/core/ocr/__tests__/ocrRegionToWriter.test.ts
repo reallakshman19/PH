@@ -47,6 +47,7 @@ describe('ocrRegionToWriter', () => {
 
     const converted = ocrRegionResultToWriterElement(regionResult, {
       outputMode: 'richTextBox',
+      minConfidence: 1.1,
       now: '2026-01-01T00:00:00.000Z',
     });
 
@@ -55,6 +56,7 @@ describe('ocrRegionToWriter', () => {
     expect(converted.element?.plainText).toContain('Writer OCR Demo');
     expect(converted.element?.rect).toEqual(region.bbox);
     expect(converted.diagnostics[0].code).toBe('OCR_REGION_CONVERTED');
+    expect(converted.diagnostics.some(d=>d.message.includes('low-confidence'))).toBe(true);
   });
 
   it('converts OCR text region to richNote', async () => {
