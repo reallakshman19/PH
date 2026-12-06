@@ -266,17 +266,17 @@ it('recovers independent new annotations without native rewrite authority', asyn
   expect(copy.recoveryWarnings?.join(' ')).toContain('Incomplete import');
 });
 
-it('recovers every compatible addition beyond the former eight-object cap',async()=>{
-  const annotations:PdfAnnotation[]=Array.from({length:18},(_,i)=>({...comment,id:'new-'+i,data:{text:'Independent '+i}}));
+it('preserves every compatible sibling in a 100-annotation recovery',async()=>{
+  const annotations:PdfAnnotation[]=Array.from({length:100},(_,i)=>({...comment,id:'new-'+i,data:{text:'Independent '+i}}));
   // This is a standalone object with an invalid native-markup orientation;
   // the actual writer rejects it, without preventing later independent objects.
   annotations[1]={...annotations[1],type:'underline',data:{nativeMarkupDraft:{basisRotation:0,turns:99}}};
   const result=await composeEditablePdf({baseBytes:await createPdf(),annotations,writerElements:[],
     recoverIndependentStages:true,nativeAuthorizationWarning:'Source hydration unavailable'});
   const reopened=(await readNativePdfAnnotations(result.bytes)).annotations;
-  expect(reopened).toHaveLength(17);
-  expect(reopened.map(item=>item.id)).toContain('new-17');
+  expect(reopened).toHaveLength(99);
+  expect(reopened.map(item=>item.id)).toContain('new-99');
   expect(reopened.map(item=>item.id)).not.toContain('new-1');
-  expect(result.annotationRecoveryOutcomes?.filter(item=>item.status==='applied')).toHaveLength(17);
+  expect(result.annotationRecoveryOutcomes?.filter(item=>item.status==='applied')).toHaveLength(99);
   expect(result.annotationRecoveryOutcomes?.find(item=>item.annotationId==='new-1')?.status).toBe('retained');
 });

@@ -128,7 +128,7 @@ describe('markup clipboard page safety', () => {
     expect(pasted.id).not.toBe(item.id);
   });
 
-  it.each(['reorder','delete','rotate'] as const)('resolves async native paste by stable destination identity: %s', async operation=>{
+  it.each(['reorder','delete','rotate','selection','switch','resize'] as const)('resolves async native paste by stable destination identity: %s', async operation=>{
     const store=useAnnotationStore.getState();
     const item:PdfAnnotation={...markup('native'),id:'foreign-stamp',type:'stamp',data:{
       nativeStampAppearanceKind:'imported',nativeCopySource:{assetId:'a'.repeat(64),pageNumber:1,nativeName:'foreign',requiresSource:true},
@@ -150,14 +150,23 @@ describe('markup clipboard page safety', () => {
       if(operation==='delete')next.pages.shift();
       if(operation==='rotate')next.pages[0].rotation=90;
       next.pages.forEach((page,index)=>{page.currentIndex=index;});
+      if (operation === 'resize') next.pages[0].width += 10;
       useSessionStore.setState({pageGraph:next});
+      if (operation === 'switch') useSessionStore.getState().clearDocument();
+      if (operation === 'selection') {
+        store.setAnnotations([{...markup('draft'), id:'newer-selection'}]);
+        store.setSelection(['newer-selection']);
+      }
       resume();
       const result=await paste;
-      expect(result.committed).toBe(operation!=='delete');
+      expect(result.committed).toBe(!['delete','switch','resize'].includes(operation));
       const pasted=useAnnotationStore.getState().annotations;
       if(operation==='reorder')expect(pasted[0]).toMatchObject({pageId:'target-p1',pageNumber:2});
       else if(operation==='rotate')expect(pasted[0]).toMatchObject({pageId:'target-p1',pageNumber:1,rect:{x:442,y:28,width:20,height:100}});
-      else expect(pasted).toHaveLength(0);
+      else if (operation === 'selection') {
+        expect(pasted).toHaveLength(2);
+        expect(useAnnotationStore.getState().selectedAnnotationIds).toEqual(['newer-selection']);
+      } else expect(pasted).toHaveLength(0);
       expect(useAnnotationStore.getState().clipboard).toHaveLength(1);
     }finally{resume();spy.mockRestore();}
   });

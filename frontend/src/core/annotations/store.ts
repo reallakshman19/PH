@@ -629,8 +629,15 @@ export const useAnnotationStore =
     const runMutation = (
       derive: AnnotationMutationDeriver,
       label = 'Edit annotations',
-      selectResult = false,
+      selectResult: boolean | ((state: AnnotationState) => boolean) = false,
     ): Promise<boolean> => {
+      // Selection is transient. A result can select its new objects only while
+      // the user is still at the original selection intent.
+      const selectionAtIntent = get();
+      const permitResultSelection = typeof selectResult === 'function' ? selectResult
+        : (current: AnnotationState) => selectResult
+          && current.selectedAnnotationIds === selectionAtIntent.selectedAnnotationIds
+          && current.activeAnnotationId === selectionAtIntent.activeAnnotationId;
       const loadPending = (state: AnnotationState) => isNativeAnnotationLoadPending(
         state.nativeIntegrity,
         useSessionStore.getState().documentKey,
@@ -661,7 +668,7 @@ export const useAnnotationStore =
           );
           useThumbnailRevisionStore.getState().bumpAllPageRevisions();
           changed = true;
-          return selectResult ? next : {...next,...mutationSelection(state,nextAnnotations)};
+          return permitResultSelection(state) ? next : {...next,...mutationSelection(state,nextAnnotations)};
         });
         return Promise.resolve(changed);
       }
@@ -703,7 +710,7 @@ export const useAnnotationStore =
             }
             applied = true;
             selectionBeforeApply = mutationSelection(current,state.annotations);
-            set(selectResult ? next : {...next,...mutationSelection(current,nextAnnotations)});
+            set(permitResultSelection(current) ? next : {...next,...mutationSelection(current,nextAnnotations)});
             appliedSelection = get().selectedAnnotationIds;
             appliedActive=get().activeAnnotationId;
             markAnnotationDirty();
@@ -1215,7 +1222,9 @@ export const useAnnotationStore =
         pasted.map((annotation) => annotation.id),
         pasted[0]?.id ?? null,
       );
-    }, 'Paste annotation group',true);
+    }, 'Paste annotation group', state =>
+      state.selectedAnnotationIds === current.selectedAnnotationIds
+      && state.activeAnnotationId === current.activeAnnotationId);
     const result=finish(committed);
     const unresolved=result.items.filter(item=>item.status==='unresolved').length;
     if(unresolved && ownsDestinationSession() && skipped===0)useToastStore.getState().addToast({

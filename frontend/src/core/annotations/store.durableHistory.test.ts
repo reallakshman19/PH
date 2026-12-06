@@ -300,6 +300,32 @@ describe('annotation store durable history', () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
   });
 
+  it('commits a durable paste without stealing a newer selection', async () => {
+    const journal = await openJournalAwareSession();
+    const store = useAnnotationStore.getState();
+    store.setAnnotations([annotation('a1'), annotation('a2')]);
+    store.setSelection(['a1']);
+    store.copySelection();
+    const originalLoad = journal.load.bind(journal);
+    let enter!: () => void;
+    let resume!: () => void;
+    const ready = new Promise<void>(resolve => { enter = resolve; });
+    const pending = new Promise<void>(resolve => { resume = resolve; });
+    vi.spyOn(journal, 'load').mockImplementationOnce(async id => {
+      enter();
+      await pending;
+      return originalLoad(id);
+    });
+    const paste = store.pasteClipboard(1);
+    await ready;
+    store.setSelection(['a2']);
+    resume();
+    await expect(paste).resolves.toMatchObject({ committed: true });
+    expect(useAnnotationStore.getState().annotations).toHaveLength(3);
+    expect(useAnnotationStore.getState().selectedAnnotationIds).toEqual(['a2']);
+    expect(useAnnotationStore.getState().activeAnnotationId).toBe('a2');
+  });
+
   it('keeps legacy no-journal annotation mutation synchronous', () => {
     useSessionStore.getState().openDocument({
       documentKey: 'legacy-doc',
