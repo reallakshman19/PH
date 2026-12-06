@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+import { downloadBlob } from '@/core/document/download';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { captureEngineeringData, currentPdfSourceBytes, useEngineeringData } from '@/core/engineering-workspace/store';
-import { buildMtoGrid, checkedMtoGeometry, reviewMtoRows, suggestedMtoColumns, type MtoColumns, type MtoGrid } from '@/core/engineering-workspace/regionMto';
+import { buildMtoGrid, checkedMtoGeometry, reviewMtoRows, suggestedMtoColumns, editableMtoFields, suggestedEditableMtoColumns, exportMtoCsv, EDITABLE_MTO_FIELDS, type EditableMtoColumns, type EditableMtoField, type MtoGrid } from '@/core/engineering-workspace/regionMto';
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 
@@ -18,29 +19,41 @@ function MaterialCrop({image}:{image:Uint8Array}) {
   return <img ref={attach} className="mt-1 max-w-full" alt="Original material table crop" />;
 }
 
-export function RegionMtoReview({document,page,owner,region,onBack,onLoaded}:{
+export function RegionMtoReview({document,page,owner,region,onBack,onLoaded,onRedraw,independent=false}:{
   document:PDFDocumentProxy; page:PDFPageProxy; owner:DocumentMutationOwner; region:SourceRegion;
-  onBack:()=>void; onLoaded:()=>void;
+  onBack:()=>void; onLoaded:()=>void; onRedraw?:()=>void; independent?:boolean;
 }) {
   const {objects}=useEngineeringData();
   const request=useRef<AbortController|null>(null);
   const [preview,setPreview]=useState<{grid:MtoGrid;image:Uint8Array}>();
-  const [columns,setColumns]=useState<MtoColumns>({tag:-1,description:-1,quantity:-1});
-  const [selection,setSelection]=useState<{basis:typeof objects;checked:number[]}>({basis:objects,checked:[]});
+  const [columns,setColumns]=useState<EditableMtoColumns>({tag:-1,description:-1,quantity:-1,unit:-1});
+  const [selection,setSelection]=useState<{basis:typeof objects;checked:number[]}>();
+  const [edits,setEdits]=useState<Record<number,Partial<Record<EditableMtoField,string>>>>({});
   const [status,setStatus]=useState('');
   const [error,setError]=useState('');
   const [reading,setReading]=useState(false);
-  const checked=selection.basis===objects?selection.checked:[];
+  const checked=selection?.basis===objects ? selection.checked : [];
   const rows=preview?reviewMtoRows(preview.grid,columns,objects,region.pageNumber):[];
-  const batch=checkedMtoGeometry(rows,checked);
-  useEffect(()=>()=>request.current?.abort(),[]);
+  const draftRows=independent && preview ? rows.map(row=>({ ...row, fields:editableMtoFields(preview.grid,row.rowNumber,columns,edits[row.rowNumber]) })) : [];
+  const conflictingTags=new Set<string>();
+  const seenTags=new Set<string>();
+  for(const row of draftRows) {
+    const tag=row.fields.tag.value.trim();
+    if(tag && seenTags.has(tag))conflictingTags.add(tag);
+    seenTags.add(tag);
+  }
+  // Review-only edits may change exports, never the identity used to select Canvas geometry.
+  const eligibleRows=rows.filter(row=>!independent || (
+    edits[row.rowNumber]?.tag===undefined && !conflictingTags.has(row.tag)
+  ));
+  const batch=checkedMtoGeometry(eligibleRows,checked);
 
-  async function read() {
+  const read=useCallback(async () => {
     request.current?.abort();
     const controller=new AbortController();
     request.current=controller;
     setReading(true);setError('');setStatus('');setPreview(undefined);
-    setSelection({basis:objects,checked:[]});
+    setSelection(undefined);setEdits({});
     try {
       const {reviewGuidedOcrRegion}=await import('@/core/ocr/guidedRegionOcr');
       const output=await reviewGuidedOcrRegion({document,page,owner,region:{...region,ocrProfile:'ruled-table'},signal:controller.signal});
@@ -49,15 +62,25 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded}:{
         setStatus('No reliable table grid found. Redraw the rectangle around one complete ruled material table, including its header and borders.');
         return;
       }
-      const grid=buildMtoGrid(output.table,output.nativeByCell);
-      setColumns(suggestedMtoColumns(grid.columns));
+      const table=output.table;
+      const grid=buildMtoGrid(table,output.nativeByCell);
+      if(independent) {
+        // Scanned headers may be useful suggestions, but the user can remap every column.
+        grid.columns=grid.columns.map((name,index)=>name===`Column ${index+1}` ? table.rows[0][index]?.text.trim()||name : name);
+      }
+      setColumns(independent ? suggestedEditableMtoColumns(grid.columns) : {...suggestedMtoColumns(grid.columns),unit:-1});
       setPreview({grid,image:output.sourceImage});
     } catch(reason) {
       if(!controller.signal.aborted)setError(reason instanceof Error?reason.message:'Could not preview the material table.');
     } finally {
       if(request.current===controller){request.current=null;setReading(false);}
     }
-  }
+  }, [document,page,owner,region,independent]);
+  useEffect(()=>{
+    let active=true;
+    if(independent)queueMicrotask(()=>{if(active)void read();});
+    return ()=>{active=false;request.current?.abort();request.current=null;};
+  },[read,independent]);
 
   function send() {
     if(!batch || !preview)return;
@@ -67,7 +90,7 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded}:{
       setError('Source PDF or Canvas geometry changed. Review the rows and check them again.');
       return;
     }
-    const live=checkedMtoGeometry(reviewMtoRows(preview.grid,columns,current.objects,region.pageNumber),checked);
+    const live=checkedMtoGeometry(reviewMtoRows(preview.grid,columns,current.objects,region.pageNumber).filter(row=>!independent || eligibleRows.some(eligible=>eligible.rowNumber===row.rowNumber)),checked);
     if(!live || live.view!==batch.view || live.ids.join()!==batch.ids.join()) {
       setError('The checked rows no longer match the same Canvas geometry.');
       return;
@@ -78,10 +101,13 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded}:{
 
   return <section aria-label="Material table review" className="min-h-0 flex-1 space-y-2 overflow-auto p-3 text-xs">
     <div className="flex flex-wrap items-center gap-2">
-      <button type="button" className={button} onClick={onBack}>Back to Source Regions</button>
-      <h3 className="font-semibold">Material table · Source page {region.pageNumber}</h3>
+      <button type="button" className={button} onClick={onBack}>{independent?'Back to PDF':'Back to Source Regions'}</button>
+      {independent&&<button type="button" className={button} onClick={onRedraw}>Redraw region</button>}
+      <h3 className="font-semibold">{independent?'Read MTO · PDF page':'Material table · Source page'} {region.pageNumber}</h3>
     </div>
-    <p>Read the marked table only. To load a row, its PDF text tag must match exactly one already-tagged Canvas object on this source page. OCR candidates do not load geometry.</p>
+    <p>{independent
+      ? 'Review and edit the captured material rows, then export what you check. This does not change your PDF. Only a unique native PDF tag can link to existing Canvas geometry.'
+      : 'Read the marked table only. To load a row, its PDF text tag must match exactly one already-tagged Canvas object on this source page. OCR candidates do not load geometry.'}</p>
     <button className={button} type="button" disabled={reading} onClick={()=>void read()}>
       {preview?'Read table again':'Read material table'}
     </button>
@@ -89,7 +115,60 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded}:{
       <button className={button} type="button" onClick={()=>{request.current?.abort();setStatus('Material table read cancelled.');}}>Cancel read</button></>}
     {status&&<p role="status">{status}</p>}
     {error&&<p role="alert">{error}</p>}
-    {preview&&<>
+    {preview&&independent&&<>
+      <p>Changing a column clears edits to that column. Reading again or redrawing starts a new review.</p>
+      <details><summary>View source crop</summary><MaterialCrop image={preview.image} /></details>
+      <div className="flex flex-wrap gap-2">
+        {EDITABLE_MTO_FIELDS.map(field=><label key={field}>{field[0].toUpperCase()+field.slice(1)} column
+          <select className="ml-1 rounded border p-1 dark:bg-slate-900" value={columns[field]} onChange={e=>{
+            setColumns({...columns,[field]:Number(e.target.value)});
+            setEdits(previous=>Object.fromEntries(Object.entries(previous).map(([key,value])=>{
+              const next={...value};delete next[field];return [key,next];
+            })));
+            setSelection(undefined);
+          }}>
+            <option value={-1}>Not selected</option>
+            {preview.grid.columns.map((column,index)=><option key={index} value={index}>{index+1}. {column}</option>)}
+          </select>
+        </label>)}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={button} disabled={!draftRows.length} onClick={()=>setSelection({basis:objects,checked:draftRows.map(row=>row.rowNumber)})}>Select all rows</button>
+        <button type="button" className={button} disabled={!checked.length} onClick={()=>setSelection(undefined)}>Clear selection</button>
+        <button type="button" className={button} disabled={!checked.length} onClick={()=>{
+          if(!isDocumentMutationOwnerCurrent(owner))return;
+          const csv=exportMtoCsv(draftRows.filter(row=>checked.includes(row.rowNumber)).map(row=>row.fields));
+          downloadBlob(new Blob([csv],{type:'text/csv;charset=utf-8'}),`material-table-page-${region.pageNumber}.csv`);
+        }}>Export checked rows as CSV</button>
+        <button type="button" className={button} disabled={!batch} onClick={send}>Load checked to Canvas</button>
+      </div>
+      <div className="overflow-x-auto">
+        <table aria-label="Editable material table" className="w-full border-collapse">
+          <thead><tr>{['Select','Row','Tag','Description','Quantity','Unit','Canvas link'].map(label=>
+            <th key={label} scope="col" className="border px-2 py-1 text-left">{label}</th>)}</tr></thead>
+          <tbody>{draftRows.map(row=><tr key={row.rowNumber}>
+            <td className="border px-2 py-1"><input type="checkbox" aria-label={`Select material row ${row.rowNumber}`}
+              checked={checked.includes(row.rowNumber)} onChange={event=>setSelection({basis:objects,checked:event.target.checked?[...checked,row.rowNumber]:checked.filter(n=>n!==row.rowNumber)})}/></td>
+            <th scope="row" className="border px-2 py-1">{row.rowNumber}</th>
+            {EDITABLE_MTO_FIELDS.map(field=><td className="border px-2 py-1" key={field}>
+              <input type="text" className="min-w-20 rounded border px-1 py-1 dark:bg-slate-900"
+                aria-label={`${field[0].toUpperCase()+field.slice(1)} row ${row.rowNumber}`} value={row.fields[field].value}
+                onChange={event=>{
+                  const value=event.target.value;
+                  setEdits(previous=>({...previous,[row.rowNumber]:{...previous[row.rowNumber],[field]:value}}));
+                  setError('');
+                }}/>
+              <div className="text-xs text-slate-600 dark:text-slate-300">{row.fields[field].evidence}</div>
+            </td>)}
+            <td className="border px-2 py-1">{edits[row.rowNumber]?.tag!==undefined?'Edited tag is not linked'
+              :conflictingTags.has(row.tag)?'Repeated tag in this table':row.status}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      {!draftRows.length&&<p role="status">No readable rows below the table header.</p>}
+      {checked.length>0&&!batch&&<p role="status">To load into Canvas, select only uniquely linked rows of one geometry type. You can still export any selected rows.</p>}
+    </>}
+    {preview&&!independent&&<>
       <details><summary>View source crop</summary><MaterialCrop image={preview.image} /></details>
       <div className="flex flex-wrap gap-2">
         {([{key:'tag',name:'Tag column'},{key:'description',name:'Description column'},{key:'quantity',name:'Quantity column'}] as const).map(({key,name})=>

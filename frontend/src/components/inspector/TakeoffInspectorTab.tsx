@@ -564,7 +564,7 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
 
         <p className="text-[11px] text-slate-600 dark:text-slate-300">
           {portMode === 'pipe'
-            ? 'Port Region opens Canvas V3 by default. Port Page places editable PDF pipe annotations. Review routing and dimensions before use.'
+            ? 'Choose PDF region opens the crop workspace. Port Page places editable PDF pipe annotations. Review routing and dimensions before use.'
             : 'Compare source paths with the PDF. Save CAD edits in the project ZIP. No piping model is generated.'}
         </p>
         <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
@@ -694,10 +694,10 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
               ...(portSelectedLayer ? {selectedLayer:portSelectedLayer} : {}),
             })}
             className="flex items-center justify-center gap-1 text-[11px] py-1"
-            title="Select or draw a rectangle in Canvas & MTO → Source Regions"
+            title="Open the workspace where you can draw or choose a PDF region"
           >
             <Crop className="w-3 h-3" />
-            <span>Port Region</span>
+            <span>Choose PDF region</span>
           </Button>
         </div>
 

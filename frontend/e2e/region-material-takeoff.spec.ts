@@ -2,7 +2,7 @@ import { expect,test } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
-import { drawSourceRectangle,openPortRegion } from './fixtures/sourceRegionSelection';
+import { expandRegionTools, drawSourceRectangle,openPortRegion } from './fixtures/sourceRegionSelection';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 test('MTO reads the source table and Canvas receives the single checked row',async({page})=>{
@@ -34,10 +34,12 @@ test('MTO reads the source table and Canvas receives the single checked row',asy
   await port.getByRole('button',{name:'Pipe Runs',exact:true}).click();
   await port.getByRole('checkbox',{name:'Auto Branch Tags'}).check();
   const regions=await openPortRegion(page,port);
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByLabel('Canvas output').selectOption('pipeAnnotations');
   await regions.getByRole('button',{name:'Next source page'}).click();
   await expect(regions.getByLabel('Read-only PDF source page 2')).toBeVisible();
   await drawSourceRectangle(page,regions,[50,368,496,446],[600,520]);
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByRole('button',{name:'Port selection/region',exact:true}).click();
   const canvas=page.getByTestId('workspace-3d-canvas-container');
   await expect(canvas.getByText('(4 nodes)',{exact:true})).toBeVisible();

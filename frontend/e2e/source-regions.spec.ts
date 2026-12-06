@@ -1,3 +1,4 @@
+import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument, rgb } from 'pdf-lib';
@@ -32,7 +33,7 @@ test('guided source region excludes crossing/outside paths and restores without 
   await regions.getByRole('button',{name:'Next source page'}).click();
   await expect(regions.getByLabel('Read-only PDF source page 2')).toBeVisible();
   await expect(nav).toHaveValue('1');
-  await regions.getByRole('button',{name:'New rectangle'}).click();
+  await regions.getByRole('button',{name:'Draw new region'}).click();
   const box=(await regions.getByTestId('source-region-page').boundingBox())!;
   await page.mouse.move(box.x+box.width*0.07,box.y+box.height*0.07);
   await page.mouse.down();
@@ -44,6 +45,7 @@ test('guided source region excludes crossing/outside paths and restores without 
   await regions.getByLabel('Lines represent').selectOption('centerline');
   await regions.getByRole('button',{name:'Save region',exact:true}).click();
   await expect(regions.getByRole('button',{name:'North run'})).toBeVisible();
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByRole('button',{name:'Preview CAD Shapes'}).click();
   const preview=engineering.getByRole('region',{name:'Guided CAD preview'});
   await expect(preview.getByTestId('source-cad-count')).toHaveText('Page 2 region: 2 source paths');
@@ -52,6 +54,7 @@ test('guided source region excludes crossing/outside paths and restores without 
   await expect(nav).toHaveValue('1');
   await expect(normal.locator('[data-annotation-type]')).toHaveCount(0);
   await preview.getByRole('button',{name:'Back to Source Regions'}).click();
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByRole('button',{name:'Preview NTS Pipe Runs'}).click();
   const nts=engineering.getByRole('region',{name:'Guided NTS pipe preview'});
   await expect(nts.getByRole('status')).toContainText('1 gap proposal for review at 6 sheet mm');
@@ -84,6 +87,7 @@ test('guided source region excludes crossing/outside paths and restores without 
     await restored.getByRole('button',{name:'Next source page'}).click();
     await restored.getByRole('button',{name:'North run'}).click();
     await expect(restored.getByLabel('Scale',{exact:true})).toHaveValue('nts');
+    await expandRegionTools(restored, 'More canvas tools');
     await restored.getByRole('button',{name:'Preview CAD Shapes'}).click();
     await expect(reopened.getByTestId('source-cad-count')).toHaveText('Page 2 region: 2 source paths');
   } finally { await fresh.close(); }

@@ -232,6 +232,19 @@ describe('C02 Geometry normalization, clustering, consolidation, and profile heu
     expect(suggestRegionProfile({ paths: tablePaths, text: [] }).purpose).toBe('material-table');
   });
 
+  it('does not count geometrically closed instrument outlines as open isometric strokes',()=>{
+    const diamond=(id:string,x:number):CadHarvestedPath=>{
+      const points=[p(x,0),p(x+10,10),p(x,20),p(x-10,10),p(x,0)];
+      return {id,strokeWidth:1,paintingOp:'stroke',subpaths:[{
+        points,isClosed:false,operations:points.map((point,i)=>i?{type:'line',point}:{type:'move',point}),
+      }]};
+    };
+    const paths=[diamond('a',40),diamond('b',90),linePath('c',p(10,35),p(100,35)),linePath('d',p(10,45),p(100,45))];
+    expect(suggestRegionProfile({paths}).purpose).toBe('unknown');
+    expect(suggestRegionProfile({paths,text:[{text:'PT-101  PT-102'}]}).purpose).toBe('schematic');
+    expect(suggestRegionProfile({paths,text:[{text:'PT-101  PT-101'}]}).purpose).toBe('unknown');
+  });
+
   it('executes SpatialEnvelopeGrid and reconcile quickly over 2,000 routes without quadratic stall', () => {
     const grid = new SpatialEnvelopeGrid<number>(20);
     const routes: Route[] = [];

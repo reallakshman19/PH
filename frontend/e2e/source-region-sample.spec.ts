@@ -1,3 +1,4 @@
+import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import { expect,test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
@@ -26,9 +27,11 @@ test('the practice project opens without upload and guides CAD and scanned-table
   await guide.getByRole('button',{name:'1. Select drawing region'}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
   await expect(regions.getByLabel('Name',{exact:true})).toHaveValue('Practice pipe centerline');
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByRole('button',{name:'Preview CAD Shapes'}).click();
   await expect(page.getByTestId('source-cad-count')).toHaveText('Page 1 region: 2 source paths');
   await page.getByRole('region',{name:'Guided CAD preview'}).getByRole('button',{name:'Back to Source Regions'}).click();
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByRole('button',{name:'Preview NTS Pipe Runs'}).click();
   const nts=page.getByRole('region',{name:'Guided NTS pipe preview'});
   await expect(nts.getByRole('status')).toContainText('1 gap proposal for review at 6 sheet mm');

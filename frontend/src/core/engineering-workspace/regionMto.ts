@@ -90,3 +90,41 @@ export function checkedMtoGeometry(rows:readonly MtoRow[],checked:readonly numbe
   if(!checked.length || links.length!==checked.length || new Set(links.map(link=>link.kind)).size!==1) return null;
   return {ids:[...new Set(links.map(link=>link.id))],view:links[0].kind};
 }
+
+export type EditableMtoField = 'tag' | 'description' | 'quantity' | 'unit';
+export const EDITABLE_MTO_FIELDS: readonly EditableMtoField[] = ['tag','description','quantity','unit'];
+export type MtoEvidence = 'PDF text' | 'OCR candidate' | 'Unread' | 'Edited';
+export type EditableMtoFields = Record<EditableMtoField, {value: string; evidence: MtoEvidence}>;
+export type EditableMtoColumns = MtoColumns & {unit: number};
+
+export function suggestedEditableMtoColumns(columns:readonly string[]):EditableMtoColumns {
+  const units=columns.flatMap((name,index)=>/^(?:uom|unit(?:\s+of\s+measure(?:ment)?)?)\.?$/i.test(name.trim())?[index]:[]);
+  return {...suggestedMtoColumns(columns),unit:units.length===1?units[0]:-1};
+}
+
+export function editableMtoFields(grid:MtoGrid,rowNumber:number,columns:EditableMtoColumns,changes?:Partial<Record<EditableMtoField,string>>):EditableMtoFields {
+  const row=grid.rows[rowNumber-2];
+  return Object.fromEntries(EDITABLE_MTO_FIELDS.map(field=>{
+    const cell=row?.[columns[field]], edit=changes?.[field];
+    return [field,edit!==undefined?{value:edit,evidence:'Edited'}
+      :cell?.native?{value:cell.native,evidence:'PDF text'}
+      :cell?.candidate?{value:cell.candidate,evidence:'OCR candidate'}
+      :{value:'',evidence:'Unread'}];
+  })) as EditableMtoFields;
+}
+
+/** A quoted CSV field can still be a spreadsheet formula. Preserve only literal quantities as numeric. */
+function quoteMtoCsv(value:string, quantity=false):string {
+  const literalNumber=quantity && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value);
+  const guarded=!literalNumber&&/^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(value)?"'"+value:value;
+  return '"'+guarded.replaceAll('"','""')+'"';
+}
+
+export function exportMtoCsv(rows: readonly EditableMtoFields[]):string {
+  const headings=['Tag','Description','Quantity','Unit','Tag evidence','Description evidence','Quantity evidence','Unit evidence'];
+  const records=rows.map(row=>[
+    ...EDITABLE_MTO_FIELDS.map(field=>quoteMtoCsv(row[field].value,field==='quantity')),
+    ...EDITABLE_MTO_FIELDS.map(field=>quoteMtoCsv(row[field].evidence)),
+  ].join(','));
+  return [headings.join(','),...records].join('\r\n')+'\r\n';
+}

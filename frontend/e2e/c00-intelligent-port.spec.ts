@@ -1,3 +1,4 @@
+import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
@@ -41,41 +42,47 @@ test('C00 intelligent Port Region UI, group links, batch port, and fresh-profile
   await expect(regions.getByTestId('source-region-page')).toBeVisible();
 
   // 1) Draw Piping ISO region with explicit Purpose & Advanced settings
-  await regions.getByRole('button', { name: 'New rectangle' }).click();
+  await regions.getByRole('button', { name: 'Draw new region' }).click();
   await drawBox(page, regions.getByTestId('source-region-page'), 0.05, 0.1, 0.65, 0.75);
   await regions.getByLabel('Name', { exact: true }).fill('Main ISO-01');
   await regions.getByLabel('Purpose', { exact: true }).selectOption('piping');
   await regions.getByLabel('View', { exact: true }).selectOption('isometric');
+  await expandRegionTools(regions, 'Region options');
   await regions.getByLabel('Representation', { exact: true }).selectOption('thick-line');
+  await expandRegionTools(regions, 'Region options');
   await regions.getByText('Advanced settings', { exact: true }).click();
   await regions.getByLabel('NTS Auto Join (sheet mm)', { exact: true }).fill('35');
   await regions.getByRole('button', { name: 'Save region', exact: true }).click();
   await expect(regions.getByRole('button', { name: 'Main ISO-01', exact: true })).toBeVisible();
 
   // 2) Draw Exclusion region inside Main ISO-01
-  await regions.getByRole('button', { name: 'New rectangle' }).click();
+  await regions.getByRole('button', { name: 'Draw new region' }).click();
   await drawBox(page, regions.getByTestId('source-region-page'), 0.2, 0.3, 0.38, 0.48);
   await regions.getByLabel('Name', { exact: true }).fill('TitleBlock Mask');
   await regions.getByLabel('Purpose', { exact: true }).selectOption('exclusion');
+  await expandRegionTools(regions, 'Region options');
   await regions.getByLabel('Parent region', { exact: true }).selectOption({ label: 'Main ISO-01' });
   await regions.getByRole('button', { name: 'Save region', exact: true }).click();
   await expect(regions.getByRole('button', { name: 'TitleBlock Mask', exact: true })).toBeVisible();
 
   // 3) Re-select Main ISO-01, create Recognition Group ISO-01, link Exclusion, and Port Selected Regions
   await regions.getByRole('button', { name: 'Main ISO-01', exact: true }).click();
+  await expandRegionTools(regions, 'Region options');
   await regions.getByText('Recognition group & related regions', { exact: true }).click();
   await regions.getByPlaceholder('New group name (e.g. ISO-01)').fill('ISO-01');
   await regions.getByRole('button', { name: 'Create group', exact: true }).click();
   await expect(regions.getByText(/Created group "ISO-01"/)).toBeVisible();
   await regions.getByRole('button', { name: 'Save region', exact: true }).click();
 
+  await expandRegionTools(regions, 'Batch actions');
   await regions.getByRole('button', { name: 'Select All', exact: true }).click();
+  await expandRegionTools(regions, 'Batch actions');
   await regions.getByRole('button', { name: 'Port Selected Regions', exact: true }).click();
   await expect(regions.getByText(/Ported 2 region\(s\)/)).toBeVisible({ timeout: 20_000 });
 
   // 4) Port Region directly opens Engineering V3 Workspace with saved ISO routes
   await regions.getByRole('button', { name: 'Main ISO-01', exact: true }).click();
-  await regions.getByRole('button', { name: 'Port Region', exact: true }).click();
+  await regions.getByRole('button', { name: 'Save & open in Canvas V3', exact: true }).click();
   const v3 = page.getByRole('region', { name: 'Engineering V3 workspace' });
   await expect(v3).toBeVisible({ timeout: 20_000 });
   await expect(v3.getByText(/\d+ routes · \d+ components/)).toBeVisible({ timeout: 20_000 });
@@ -88,10 +95,12 @@ test('C00 intelligent Port Region UI, group links, batch port, and fresh-profile
   await v3.getByRole('button', { name: 'Back to Source Regions' }).click();
 
   // Re-porting the selected regions must retain operator-written engineering values.
+  await expandRegionTools(regions, 'Batch actions');
   await regions.getByRole('button', { name: 'Port Selected Regions', exact: true }).click();
   await expect(regions.getByText(/Ported 2 region\(s\)/)).toBeVisible({ timeout: 20_000 });
   await regions.getByRole('button', { name: 'Main ISO-01', exact: true }).click();
   // Draft settings change the object identity but not the region identity.
+  await expandRegionTools(regions, 'Region options');
   await regions.getByText('Advanced settings', { exact: true }).click();
   await regions.getByLabel('NTS Auto Join (sheet mm)', { exact: true }).fill('36');
   await expect(regions.getByRole('button', { name: 'Reprocess Region', exact: true })).toBeEnabled();
@@ -131,8 +140,10 @@ test('C00 intelligent Port Region UI, group links, batch port, and fresh-profile
     const reopenedRegions = reopened.getByRole('region', { name: 'Source Regions', exact: true });
     await reopenedRegions.getByRole('button', { name: 'Main ISO-01', exact: true }).click();
     await expect(reopenedRegions.getByLabel('Purpose', { exact: true })).toHaveValue('piping');
+    await expandRegionTools(reopenedRegions, 'Region options');
     await reopenedRegions.getByText('Advanced settings', { exact: true }).click();
     await expect(reopenedRegions.getByLabel('NTS Auto Join (sheet mm)', { exact: true })).toHaveValue('35');
+    await expandRegionTools(reopenedRegions, 'Region options');
     await reopenedRegions.getByText('Recognition group & related regions', { exact: true }).click();
     await expect(reopenedRegions.getByLabel('Group', { exact: true })).toContainText('ISO-01');
   } finally {
@@ -169,26 +180,30 @@ test('single Port Region reads linked dimensions outside the primary crop', asyn
   const sourcePage = regions.getByTestId('source-region-page');
   await expect(sourcePage).toBeVisible();
 
-  await regions.getByRole('button', { name: 'New rectangle' }).click();
+  await regions.getByRole('button', { name: 'Draw new region' }).click();
   await drawBox(page, sourcePage, 0.09, 0.412, 0.53, 0.55);
   await regions.getByLabel('Name', { exact: true }).fill('Pipe section');
   await regions.getByLabel('Purpose', { exact: true }).selectOption('piping');
+  await expandRegionTools(regions, 'Region options');
   await regions.getByLabel('Representation', { exact: true }).selectOption('thick-line');
+  await expandRegionTools(regions, 'Region options');
   await regions.getByLabel('Recognition source', { exact: true }).selectOption('native');
   await regions.getByRole('button', { name: 'Save region', exact: true }).click();
 
-  await regions.getByRole('button', { name: 'New rectangle' }).click();
+  await regions.getByRole('button', { name: 'Draw new region' }).click();
   await drawBox(page, sourcePage, 0.08, 0.29, 0.55, 0.44);
   await regions.getByLabel('Name', { exact: true }).fill('Dimension witnesses');
   await regions.getByLabel('Purpose', { exact: true }).selectOption('dimensions');
+  await expandRegionTools(regions, 'Region options');
   await regions.getByLabel('Recognition source', { exact: true }).selectOption('native');
   await regions.getByRole('button', { name: 'Save region', exact: true }).click();
 
   await regions.getByRole('button', { name: 'Pipe section', exact: true }).click();
+  await expandRegionTools(regions, 'Region options');
   await regions.getByText('Recognition group & related regions', { exact: true }).click();
   await regions.getByLabel('Relation role', { exact: true }).selectOption('dimensions');
   await regions.getByLabel('Dimension witnesses (p.1)', { exact: true }).check();
-  await regions.getByRole('button', { name: 'Port Region', exact: true }).click();
+  await regions.getByRole('button', { name: 'Save & open in Canvas V3', exact: true }).click();
 
   const v3 = page.getByRole('region', { name: 'Engineering V3 workspace' });
   await expect(v3.getByText(/1 routes · \d+ components/)).toBeVisible({ timeout: 20_000 });
@@ -232,13 +247,15 @@ test('mixed PDF keeps native and raster route evidence separate through V3 proje
   const regions = page.getByRole('region', { name: 'Source Regions', exact: true });
   const sourcePage = regions.getByTestId('source-region-page');
   await expect(sourcePage).toBeVisible();
-  await regions.getByRole('button', { name: 'New rectangle' }).click();
+  await regions.getByRole('button', { name: 'Draw new region' }).click();
   await drawBox(page, sourcePage, .05, .22, .55, .60);
   await regions.getByLabel('Purpose', { exact: true }).selectOption('piping');
   await regions.getByLabel('View', { exact: true }).selectOption('plan');
+  await expandRegionTools(regions, 'Region options');
   await regions.getByLabel('Representation', { exact: true }).selectOption('centerline');
+  await expandRegionTools(regions, 'Region options');
   await regions.getByLabel('Recognition source', { exact: true }).selectOption('hybrid');
-  await regions.getByRole('button', { name: 'Port Region', exact: true }).click();
+  await regions.getByRole('button', { name: 'Save & open in Canvas V3', exact: true }).click();
   const v3 = page.getByRole('region', { name: 'Engineering V3 workspace' });
   await expect(v3.getByLabel('Geometry sources', { exact: true })).toContainText(/Native candidates: 1 · Raster candidates: [1-9]/, { timeout: 30_000 });
   await v3.getByRole('button', { name: 'select', exact: true }).click();
