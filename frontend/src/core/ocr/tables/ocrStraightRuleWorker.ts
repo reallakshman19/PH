@@ -3,9 +3,16 @@ import type { PdfRect } from '../types';
 import { findStraightRuleBands, hasStraightRuleEvidence, isBoundedStraightRuleGrid, straightRuleAxes, straightRuleLines, MAX_STRAIGHT_RULE_PIXELS } from './ocrStraightRuleGeometry';
 
 interface Request { bytes: Uint8Array; bounds: PdfRect }
-export type StraightRuleResult = { lines: SourceLine[]; tolerance: number; cleanedImage?:Uint8Array };
+export type StraightRuleResult = { lines: SourceLine[]; tolerance: number; cleanedImage?: Uint8Array<ArrayBuffer> };
 
-self.onmessage = async ({ data: { bytes, bounds } }: MessageEvent<Request>) => {
+// The application TypeScript project includes DOM globals; this module runs
+// in a dedicated worker and uses the worker's transferable overload.
+declare const self: {
+  onmessage: ((event: MessageEvent<Request>) => void) | null;
+  postMessage: (result: StraightRuleResult | null, transfer?: Transferable[]) => void;
+};
+
+self.onmessage = async ({ data: { bytes, bounds } }) => {
   let bitmap: ImageBitmap | undefined;
   let canvas: OffscreenCanvas | undefined;
   let result: StraightRuleResult | null = null;
