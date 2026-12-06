@@ -5,7 +5,7 @@ import type { CadExtrudedMesh3D } from './types';
  */
 export function serializeMeshToObj(mesh: CadExtrudedMesh3D, objectName = 'ExtrudedPart'): string {
   const lines: string[] = [
-    `# DocSpace 3D CAD Engine - Wavefront OBJ Export`,
+    `# DocPlane 3D CAD Engine - Wavefront OBJ Export`,
     `# Object: ${objectName} (ID: ${mesh.id})`,
     `# Vertices: ${mesh.vertexCount}`,
     `# Triangles: ${mesh.triangleCount}`,

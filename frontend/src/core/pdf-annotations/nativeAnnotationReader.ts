@@ -38,9 +38,9 @@ interface NativeRecord {
 }
 
 /**
- * Reads supported native PDF annotations into DocSpace's application model.
+ * Reads supported native PDF annotations into DocPlane's application model.
  *
- * DocSpace-authored annotations round-trip through custom PDFHub* metadata while
+ * DocPlane-authored annotations round-trip through custom PDFHub* metadata while
  * still remaining standard PDF /Annot objects for other viewers. External
  * annotations are imported best-effort from standard annotation fields.
  */
@@ -740,7 +740,7 @@ function nativeData(
       data.isCollapsed = !open;
     }
     // Notes authored by other tools (no PDFHubType marker) render as their
-    // standard icon; DocSpace's own notes keep their in-app appearance.
+    // standard icon; DocPlane's own notes keep their in-app appearance.
     if (readName(dict, 'Subtype', lib) === 'Text' && !readText(dict, 'PDFHubType', lib)) {
       // ISO 32000 12.5.6.4: /Name defaults to Note when absent.
       data.noteIcon = readName(dict, 'Name', lib) ?? 'Note';
@@ -1223,7 +1223,7 @@ function readAnnotationBorder(
     }
 
     // Bevelled/inset/underline styles are standards-native but not currently
-    // editable in DocSpace. Width remains usable; undefined explicitly clears
+    // editable in DocPlane. Width remains usable; undefined explicitly clears
     // any stale private borderStyle while the source BS dictionary is preserved.
     return { width, style: undefined };
   }
@@ -1268,7 +1268,7 @@ function readReviewStatus(
   if (state === 'Rejected' || state === 'Cancelled') return 'rejected';
   if (state === 'None') return 'open';
 
-  // Private metadata remains useful for older DocSpace files or producers that
+  // Private metadata remains useful for older DocPlane files or producers that
   // omit a native review state, but it must never override a recognized /State.
   const custom = readText(dict, 'PDFHubReviewStatus', lib);
   if (custom === 'resolved' || custom === 'rejected' || custom === 'open') {

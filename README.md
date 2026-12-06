@@ -1,4 +1,4 @@
-# DocSpace
+# DocPlane
 
 A client-side PDF editor and toolkit. It runs entirely in the browser — there
 is no backend. PDFs are opened, rendered, annotated, and exported all on the
@@ -8,7 +8,7 @@ manipulation.
 **Live**: https://reallakshman19.github.io/Pdf-Hub/ (deployed from `main` via
 `.github/workflows/deploy.yml`, GitHub Pages).
 
-The DocSpace name does not change existing project and CAD file compatibility or the deployed URL.
+The DocPlane name does not change existing project and CAD file compatibility or the deployed URL.
 
 ## What it does today
 

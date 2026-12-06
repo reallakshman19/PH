@@ -50,7 +50,7 @@ export async function exportCurrentWriterProject(
     ?? state.documentMeta?.documentFingerprint;
 
   if (!documentFingerprint) {
-    throw new Error('Cannot export DocSpace project without documentFingerprint.');
+    throw new Error('Cannot export DocPlane project without documentFingerprint.');
   }
 
   if (state.documentMeta?.mode !== 'blankDocument' && !input.originalPdfBytes) {

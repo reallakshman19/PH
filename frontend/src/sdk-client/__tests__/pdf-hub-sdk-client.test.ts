@@ -68,7 +68,7 @@ function captureError(
   }
 }
 
-describe('DocSpace SDK host client', () => {
+describe('DocPlane SDK host client', () => {
   afterEach(() => {
     clearGlobalHost();
     vi.restoreAllMocks();

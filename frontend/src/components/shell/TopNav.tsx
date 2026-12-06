@@ -26,7 +26,7 @@ import { isMockEnabled } from '@/core/mock/isMockEnabled';
 import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { useMockPdf } from '@/hooks/useMockPdf';
 
-const brandIconUrl = `${import.meta.env.BASE_URL}docspace-icon.png`;
+const brandIconUrl = `${import.meta.env.BASE_URL}docplane-icon.png`;
 
 function BrandIcon() {
   return <img data-testid="docspace-brand-icon" src={brandIconUrl} width={34} height={34}

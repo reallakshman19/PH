@@ -12,7 +12,7 @@ import type { WriterAssetRecordV2 } from '../persistence/indexedDbWriterStore';
  * Name of the embedded attachment that carries the editable Writer project
  * (the same ZIP payload produced by {@link exportPdfHubWriterProject}) inside a
  * flattened, universally-viewable PDF. This is the "Option C" round-trip:
- * the saved file is a normal `.pdf` everywhere, but DocSpace can re-open it and
+ * the saved file is a normal `.pdf` everywhere, but DocPlane can re-open it and
  * restore a fully editable overlay.
  */
 export const ROUND_TRIP_ATTACHMENT_NAME = 'pdfhub-project.pdfhub.zip';
@@ -36,7 +36,7 @@ export interface ExportRoundTripWriterPdfResult {
 /**
  * Produce a single `.pdf` that:
  *  1. shows the overlay flattened into the page content (opens anywhere), and
- *  2. embeds the editable project source as a PDF file attachment so DocSpace
+ *  2. embeds the editable project source as a PDF file attachment so DocPlane
  *     can restore the live, editable overlay on re-open.
  *
  * The overlay and attachment are written as an incremental update: the
@@ -77,7 +77,7 @@ export async function exportRoundTripWriterPdf(
   const now = new Date();
   await doc.attach(project.bytes, ROUND_TRIP_ATTACHMENT_NAME, {
     mimeType: 'application/zip',
-    description: 'DocSpace editable Writer overlay source',
+    description: 'DocPlane editable Writer overlay source',
     creationDate: now,
     modificationDate: now,
   });

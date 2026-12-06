@@ -891,8 +891,8 @@ export async function runPdfAPreflight(
       ? profile.part === 1
         ? 'PDF/A-1b forbids embedded files. Export preserves them; choose a different target or prepare a separate source without attachments.'
         : profile.part === 2
-        ? 'PDF/A-2 permits only embedded PDF/A-1 or PDF/A-2 files. Export preserves attachments; DocSpace does not validate their contents.'
-        : 'PDF/A-3b permits other file types subject to its association and metadata rules. DocSpace does not validate all attachments.'
+        ? 'PDF/A-2 permits only embedded PDF/A-1 or PDF/A-2 files. Export preserves attachments; DocPlane does not validate their contents.'
+        : 'PDF/A-3b permits other file types subject to its association and metadata rules. DocPlane does not validate all attachments.'
       : 'No embedded file attachments detected.',
   });
 

@@ -303,7 +303,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
     }
 
     try {
-      beginExportOperation('Exporting editable DocSpace project…');
+      beginExportOperation('Exporting editable DocPlane project…');
       await autosaveCurrentWriterDraft(undefined, { force: true });
 
       const liveSession = useSessionStore.getState();
@@ -369,8 +369,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
       });
       const included = [cadPathEdits?.length ? 'CAD path edits' : '', schematicPages?.length ? 'schematic review' : '', engineering ? 'Canvas/MTO data' : '', ntsJoins?.length ? 'NTS joins' : ''].filter(Boolean).join(' and ');
       completeSaveOperation(omitted
-        ? `Editable DocSpace project exported with warning: not included from an earlier PDF or Canvas revision: ${omitted}.`
-        : included ? `Editable DocSpace project exported with ${included}.` : 'Editable DocSpace project exported.');
+        ? `Editable DocPlane project exported with warning: not included from an earlier PDF or Canvas revision: ${omitted}.`
+        : included ? `Editable DocPlane project exported with ${included}.` : 'Editable DocPlane project exported.');
     } catch (error) {
       failSaveOperation(error instanceof Error ? error.message : String(error));
     }
@@ -715,9 +715,9 @@ export const WriterV2ToolbarControls: React.FC = () => {
         label="Save Project"
         disabled={!hasWriterSurface}
         onClick={() => {
-          void runWithWriterPreflight('DocSpace Project ZIP', exportProjectZip);
+          void runWithWriterPreflight('DocPlane Project ZIP', exportProjectZip);
         }}
-        title="Export editable DocSpace project (ZIP)"
+        title="Export editable DocPlane project (ZIP)"
       />
       <ResponsiveBtn
         icon={SlidersHorizontal}
@@ -754,7 +754,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
                 void runWithWriterPreflight('Editable PDF', exportEditablePdf);
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-              title="Save as editable .pdf - flattened for viewing, re-openable for editing in DocSpace"
+              title="Save as editable .pdf - flattened for viewing, re-openable for editing in DocPlane"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Editable PDF</span>

@@ -1,4 +1,4 @@
-/** DocSpace host boundary. The package is independent; this file is installed under
+/** DocPlane host boundary. The package is independent; this file is installed under
  * frontend/src/core/writer-v2/table-pro/. No additional document store. */
 import type { WriterElementV2 } from '../types';
 import { readPdfFlowPageBasis, type PdfFlowPageBasis } from '../export/pdfFlowPageBasis';
@@ -30,7 +30,7 @@ export function resolveWriterTableProLayout(element: TableProWriterElement, metr
 export type ResolveWriterFont = (style: TextRun) => Promise<PDFFont>;
 const fontKey = (r: TextRun) => JSON.stringify([r.fontFamily ?? '', !!r.bold, !!r.italic]);
 /** Fonts are resolved before layout. The resulting registry is shared by measurement
- * and rendering. The caller uses DocSpace's normal or archival font resolver. */
+ * and rendering. The caller uses DocPlane's normal or archival font resolver. */
 export async function prepareWriterTableProPdf(element: TableProWriterElement, regions: readonly TableRegion[], resolveFont: ResolveWriterFont, nextRegion: (i: number) => TableRegion | null = () => null) {
   const table = getWriterTableProModel(element), fonts = new Map<string, WrappedPdfLibFont<PDFFont>>();
   for (const cell of Object.values(table.cells)) {
