@@ -28,6 +28,7 @@ export const HISTORY_POLICY = {
   /** Prefer an independent checkpoint worker for substantial editable state. */
   checkpointWorkerMinObjects: 1000,
   checkpointWorkerTimeoutMs: 30_000,
+  manifestCodecWorkerMinChars: 262_144,
 
   /** Prefer immutable revision locators; byte-budget legacy snapshots only. */
   strategy: 'revision-preferred-byte-budgeted' as const,

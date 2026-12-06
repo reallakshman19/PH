@@ -248,8 +248,40 @@ export function useAnnotationPersistence({
       const unmatchedCachedNative: string[] = [];
       const unresolvedCachedEdits: string[] = [];
       const matchedSourceKeys = new Set<string>();
+      // A capsule's page/ref namespace is never that of the destination PDF.
+      // Resolve each immutable donor once and keep unresolved copies in the
+      // model rather than matching them to unrelated destination artwork.
+      const externalSources=new Map<string,PdfAnnotation[]>();
+      const externalIds=new Set((stored??[]).flatMap(item=>item.data.nativeCopySource?.assetId?[item.data.nativeCopySource.assetId]:[]));
+      const missingExternal:string[]=[];
+      if(externalIds.size){
+        const {loadNativeClipboardSource}=await import('@/core/pdf-annotations/nativeClipboardSource');
+        for(const assetId of externalIds){
+          try{externalSources.set(assetId,(await readNativePdfAnnotations(await loadNativeClipboardSource(assetId))).annotations);}
+          catch(cause){logWarn('annotation','Native clipboard recovery backing unavailable',{assetId,error:String(cause)});}
+          if(!ownsSource())return;
+          assertModelUnchanged();
+        }
+      }
       const restored = stored === null ? imported.annotations : stored.map((item) => {
         const origin = item.data.nativeCopySource;
+        if(origin?.assetId){
+          const candidates=(externalSources.get(origin.assetId)??[]).filter(source=>source.pageNumber===origin.pageNumber
+            &&(source.data.nativeOriginalName??source.id)===origin.nativeName&&!source.data.nativeIdentityAmbiguous&&source.type===item.type);
+          const data={...item.data};
+          delete data.nativeSourceRef;delete data.nativeOriginalName;delete data.nativeEditProvenance;
+          if(candidates.length!==1){missingExternal.push(item.id);return {...item,data};}
+          const source=candidates[0];
+          // User-owned copy geometry and review data stay intact. Refresh
+          // only the appearance's actual source identity and bounds.
+          for(const key of ['nativeAppearanceRef','nativeAppearanceRect','nativeAppearanceBodyRect','nativeAppearancePageRotation',
+            'nativeAppearanceRotation','nativeAppearanceImported','nativeStampAppearanceKind','nativeStampRotationReadOnly','hasCustomAppearance',
+            'nativeBoxShapeImported','nativeBoxShapeHasAppearance','nativeBoxShapeSourceHash','nativeBoxShapeGenerated','nativeBoxShapeGeneratedOrientation',
+            'nativeMarkupRotationSourceHash','nativeMarkupGeneratedAppearance'] as const){
+            if(source.data[key]!==undefined)Object.assign(data,{[key]:source.data[key]});else delete data[key];
+          }
+          return {...item,data};
+        }
         const pageNum = origin?.pageNumber ?? item.pageNumber;
         const rawKey = origin?.nativeName ?? item.data.nativeOriginalName ?? item.id;
         const normItemText = item.data.text
@@ -493,6 +525,7 @@ export function useAnnotationPersistence({
         nativeDeletionTombstones: validTombstones,
       });
       restoredCountCallback.current(hydrated.length);
+      if(missingExternal.length)useToastStore.getState().addToast({type:'info',title:'Native resource recovery',message:missingExternal.length+' copied annotation(s) have missing source artwork. Editable models remain open; restore the matching resource recovery data.',duration:12000});
       if (incomplete) {
         lastPersistedSnapshotRef.current = { documentKey, annotations: hydrated, tombstones: validTombstones };
         if (snapshot && !useFallback) void writeAnnotationRecoveryDraft(documentKey, snapshot, true, 'disputed').catch(() => undefined);

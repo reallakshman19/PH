@@ -46,6 +46,7 @@ describe('IndexedDbHistoryJournalStore', () => {
     expect(await store.load('split')).toEqual(legacy);
     await store.save(legacy);
     expect(payloadWrites).toBe(1);
+    expect(payloadStore.get(payloadKey('split','split:periodic'))?.payloadJson).toBe(JSON.stringify(checkpoint.statePayload));
     expect(manifestsStore.get('split')?.checkpoints[1].statePayload).toBeUndefined();
     expect(await store.load('split')).toEqual(legacy);
     const cursor={...legacy,updatedAt:'2026-12-06T12:00:00Z'};

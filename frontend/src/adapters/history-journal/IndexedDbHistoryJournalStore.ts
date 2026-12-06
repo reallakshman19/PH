@@ -8,14 +8,14 @@ import type {
   HistoryJournalStore,
 } from '@/core/document-history/journal/store';
 import {
-  assertHistoryJournalManifest,
   cloneHistoryJournalManifest,
   type HistoryJournalManifest,
 } from '@/core/document-history/journal/types';
 
 import { createOpfsHistoryRecoveryStorage, equalManifest, validateHistoryRecoveryDraft, type HistoryRecoveryDraftStorage } from './historyRecoveryDraft';
 import { warn } from '@/core/logger/service';
-import {splitHistoryManifest,joinHistoryManifest,planCheckpointPayloadWrites,type StoredHistoryManifest,type StoredCheckpointPayload} from './incrementalCheckpointStorage';
+import {matchesStoredHistoryManifest,planCheckpointPayloadWrites,type StoredHistoryManifest,type StoredCheckpointPayload} from './incrementalCheckpointStorage';
+import {encodeHistoryManifestAsync,decodeHistoryManifestAsync} from './incrementalCheckpointStorageClient';
 
 interface HistoryJournalDb extends DBSchema {
   manifests: {
@@ -96,7 +96,8 @@ implements HistoryJournalStore {
   /** All header and payload changes commit together. A legacy inline record
    * stays intact until the first successful incremental publication. */
   private async publish(next:HistoryJournalManifest,compare?:{expected:HistoryJournalManifest|null}):Promise<boolean>{
-    const split=splitHistoryManifest(cloneHistoryJournalManifest(next));
+    const [split,expected]=await Promise.all([encodeHistoryManifestAsync(next),
+      compare?.expected?encodeHistoryManifestAsync(compare.expected):Promise.resolve(null)]);
     const db=await this.db();
     const tx=db.transaction(['manifests','checkpointPayloads'],'readwrite');
     try{
@@ -105,7 +106,7 @@ implements HistoryJournalStore {
       const [header,old]=await Promise.all([
         headers.get(next.journalId),payloadStore.index('by-journalId').getAll(next.journalId),
       ]);
-      if(compare&&!equalManifest(header?joinHistoryManifest(header,old):null,compare.expected)){
+      if(compare&&!matchesStoredHistoryManifest(header,old,expected)){
         await tx.done;return false;
       }
       const writes=planCheckpointPayloadWrites(old,split.payloads);
@@ -127,7 +128,7 @@ implements HistoryJournalStore {
       tx.objectStore('manifests').get(journalId),tx.objectStore('checkpointPayloads').index('by-journalId').getAll(journalId),
     ]);
     await tx.done;
-    return header?joinHistoryManifest(header,payloads):null;
+    return header?decodeHistoryManifestAsync(header,payloads):null;
   }
 
   private async readInventory(originalRevisionId?:string):Promise<HistoryJournalManifest[]>{
@@ -138,7 +139,10 @@ implements HistoryJournalStore {
     const payloadStore=tx.objectStore('checkpointPayloads').index('by-journalId');
     const payloads=await Promise.all(headers.map(h=>payloadStore.getAll(h.journalId)));
     await tx.done;
-    return headers.map((header,index)=>joinHistoryManifest(header,payloads[index]));
+    // Decode sequentially to bound concurrent worker memory for inventories.
+    const manifests:HistoryJournalManifest[]=[];
+    for(let index=0;index<headers.length;index++)manifests.push(await decodeHistoryManifestAsync(headers[index],payloads[index]));
+    return manifests;
   }
 
   private async reconcile(manifest: HistoryJournalManifest, strict = false): Promise<HistoryJournalManifest> {
@@ -172,7 +176,7 @@ implements HistoryJournalStore {
     journalId: string,
   ): Promise<HistoryJournalManifest | null> {
     const manifest=await this.readPrimary(journalId);
-    if(manifest)return cloneHistoryJournalManifest(await this.reconcile(manifest));
+    if(manifest)return this.reconcile(manifest);
     // A missing pre-existing journal is not an empty journal. Only an
     // independently recorded first admission may create a new primary.
     try{
@@ -184,7 +188,7 @@ implements HistoryJournalStore {
         return cloneHistoryJournalManifest(draft.latest);
       }
       const current=await this.readPrimary(journalId);
-      return current?cloneHistoryJournalManifest(await this.reconcile(current)):null;
+      return current?this.reconcile(current):null;
     }catch(cause){
       warn('history','Initial history recovery unavailable',{journalId,reason:String(cause)});
       return null;
@@ -195,13 +199,13 @@ implements HistoryJournalStore {
     originalRevisionId: string,
   ): Promise<HistoryJournalManifest[]> {
     const manifests=await this.readInventory(originalRevisionId);
-    return Promise.all(manifests.map(async manifest => cloneHistoryJournalManifest(await this.reconcile(manifest))));
+    return Promise.all(manifests.map(manifest=>this.reconcile(manifest)));
   }
 
   async listAll(): Promise<HistoryJournalManifest[]> {
     const manifests=await this.readInventory();
     const reconciled = await Promise.all(manifests.map(manifest=>this.reconcile(manifest,true)));
-    return reconciled.sort((left,right)=>left.journalId.localeCompare(right.journalId)).map(cloneHistoryJournalManifest);
+    return reconciled.sort((left,right)=>left.journalId.localeCompare(right.journalId));
   }
 
   async remove(journalId: string): Promise<void> {
