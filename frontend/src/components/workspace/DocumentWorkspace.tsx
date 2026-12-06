@@ -769,14 +769,10 @@ export const DocumentWorkspace: React.FC = () => {
     setOpeningSample('benchmark');
     setLoadError(null);
     try {
-      const response = await fetch(`${import.meta.env.BASE_URL}benchmarks/docplane-benchmark-r01.pdf`, { signal });
+      const { loadBenchmarkPdfFile } = await import('@/adapters/file/loadBenchmarkPdfFile');
       if (!current()) return;
-      if (!response.ok) {
-        throw new Error(`Could not fetch the benchmark PDF (HTTP ${response.status}). Try again.`);
-      }
-      const bytes = await response.blob();
+      const file = await loadBenchmarkPdfFile(signal);
       if (!current()) return;
-      const file = new File([bytes], 'DocPlane Benchmark R01.pdf', { type: 'application/pdf' });
       const result = await admitAndOpenPdfFile(file, 'WORKSPACE_PICKER', { signal, openIntent: intent });
       if (current() && result.outcome !== 'ACCEPTED' && result.outcome !== 'CANCELLED') {
         setLoadError(firstAdmissionErrorMessage(result) ?? 'The benchmark PDF could not be opened. Try again.');
