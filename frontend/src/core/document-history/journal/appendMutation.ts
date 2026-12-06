@@ -32,6 +32,7 @@ export interface PrepareHistoryJournalMutationInput {
   beforeRevisionId: string | null;
   afterRevisionId: string | null;
   transactionId: string;
+  currentTransactionId?:string|null;
   command: PdfCommand;
   createdAt?: string;
   checkpointPolicy?:
@@ -40,6 +41,7 @@ export interface PrepareHistoryJournalMutationInput {
 
 export interface PreparedHistoryJournalMutation {
   store: HistoryJournalStore;
+  previousManifest: HistoryJournalManifest;
   manifest: HistoryJournalManifest;
   periodicCheckpointDecision:
     HistoryPeriodicCheckpointDecision | null;
@@ -236,6 +238,9 @@ export async function prepareHistoryJournalMutation(
     );
   }
 
+  if(input.currentTransactionId!==undefined&&resolveHistoryJournalActiveTransactionId(current)!==input.currentTransactionId)
+    throw new Error('History cursor changed elsewhere before structural mutation; working version retained.');
+
   const classification = classifyHistoryReplayability(
     input.command,
   );
@@ -329,6 +334,7 @@ export async function prepareHistoryJournalMutation(
 
   return {
     store,
+    previousManifest:current,
     manifest,
     periodicCheckpointDecision,
   };

@@ -7,6 +7,8 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { normalizeAnnotationPageAnchors } from '@/core/annotations/pageAnchor';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { useHistoryStore } from '@/core/document-history/store';
+import { publishHistoryJournalManifest } from '@/core/document-history/journal/registry';
+import { warn } from '@/core/logger/service';
 import {
   attachHistoryJournalBarrierState,
   prepareHistoryJournalMutation,
@@ -521,6 +523,7 @@ export async function commitDocumentMutation(
         sessionSnapshot.activeRevisionId,
       afterRevisionId: publishedRevisionId,
       transactionId,
+      currentTransactionId:historyState.undoStack.at(-1)?.id??historyState.baseTransactionId??null,
       command: input.command,
           createdAt: new Date(
             transactionTimestamp,
@@ -693,9 +696,7 @@ export async function commitDocumentMutation(
 
       try {
         if (!isDocumentSessionOwnerCurrent(owner)) throw new StaleDocumentMutationError();
-        await preparedJournal.store.save(
-          preparedJournal.manifest,
-        );
+        await publishHistoryJournalManifest(preparedJournal.store,preparedJournal.previousManifest,preparedJournal.manifest);
       } catch (error) {
         throw toTransactionError(
           'persistence',
@@ -709,11 +710,28 @@ export async function commitDocumentMutation(
     // Publication might have advanced our revision; session identity must
     // still match before restoring any old snapshots.
     if (!isDocumentSessionOwnerCurrent(owner)) throw new StaleDocumentMutationError();
-    useSessionStore.setState(sessionSnapshot);
-    useAnnotationStore.setState(annotationSnapshot);
-    restoreWriterSnapshot(writerSnapshot);
-    useOcrStore.setState(ocrStoreSnapshot);
-    useHistoryStore.setState(historySnapshot);
+    const failures:string[]=[];
+    const restore=(label:string,apply:()=>void)=>{try{apply();}catch(cause){failures.push(label+': '+String(cause));}};
+    restore('session',()=>useSessionStore.setState(sessionSnapshot));
+    restore('annotations',()=>useAnnotationStore.setState(annotationSnapshot));
+    restore('Writer',()=>restoreWriterSnapshot(writerSnapshot));
+    restore('OCR',()=>useOcrStore.setState(ocrStoreSnapshot));
+    // Zustand commits before invoking subscribers; a throwing subscriber
+    // does not necessarily mean the underlying model failed to restore.
+    const actualSession=useSessionStore.getState(),actualAnnotations=useAnnotationStore.getState();
+    const actualWriter=useWriterV2Store.getState(),actualOcr=useOcrStore.getState();
+    const restored=actualSession.workingBytes===sessionSnapshot.workingBytes
+      &&actualSession.activeRevisionId===sessionSnapshot.activeRevisionId
+      &&actualSession.pageGraph===sessionSnapshot.pageGraph
+      &&actualAnnotations.annotations===annotationSnapshot.annotations
+      &&actualAnnotations.nativeDeletionTombstones===annotationSnapshot.nativeDeletionTombstones
+      &&actualWriter.elements===writerSnapshot.elements&&actualWriter.assetRecords===writerSnapshot.assetRecords
+      &&actualOcr.result===ocrStoreSnapshot.result&&actualOcr.corrections===ocrStoreSnapshot.corrections&&actualOcr.regions===ocrStoreSnapshot.regions;
+    if(restored)restore('history',()=>useHistoryStore.setState(historySnapshot));
+    if(failures.length||!restored){
+      warn('history','Structural rollback reported incomplete cleanup',{restored,failures});
+      throw toTransactionError('commit',restored?'Document state restored with rollback warnings':'Document mutation rollback incomplete; actual working state retained for recovery',error);
+    }
     throw toTransactionError('commit', 'Document mutation commit failed and was rolled back', error);
   }
 

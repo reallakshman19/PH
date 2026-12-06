@@ -100,12 +100,21 @@ export async function prepareHistoryJournalStateTransaction(
   let recoveredRead=false;
   try {
     current=await store.load(input.journalId);
-    if(current&&!hasVolatileHistory(store.id,input.journalId))rememberConfirmedHistoryManifest(store,current);
   }catch(cause){
     if(!input.recoverReadFailure)throw cause;
     current=lastConfirmedHistoryManifest(store,input.journalId);
     if(!current)throw cause;
     recoveredRead=true;
+  }
+  const matchesCursor=(value:HistoryJournalManifest|null)=>Boolean(value
+    &&value.revisionStoreId===input.revisionStoreId&&value.activeRevisionId===input.revisionId
+    &&resolveHistoryJournalActiveTransactionId(value)===input.currentTransactionId);
+  // A competing publication can advance the primary before this edit even
+  // starts. Reuse only our last confirmed, exact local cursor as the recovery
+  // baseline; never treat another tab's newer state as our own.
+  if(input.recoverReadFailure&&!matchesCursor(current)&&!hasVolatileHistory(store.id,input.journalId)){
+    const confirmed=lastConfirmedHistoryManifest(store,input.journalId);
+    if(confirmed&&matchesCursor(confirmed)){current=confirmed;recoveredRead=true;}
   }
   if (!current) {
     throw new Error(
@@ -136,6 +145,8 @@ export async function prepareHistoryJournalStateTransaction(
       `History journal active transaction ${activeTransactionId ?? '(origin)'} does not match in-memory history cursor ${input.currentTransactionId ?? '(origin)'}.`,
     );
   }
+
+  if(!recoveredRead&&!hasVolatileHistory(store.id,input.journalId))rememberConfirmedHistoryManifest(store,current);
 
   const createdAt =
     input.createdAt ?? new Date().toISOString();

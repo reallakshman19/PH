@@ -305,6 +305,38 @@ describe('commitDurableStateTransaction', () => {
     });
   });
 
+  it('retains the actual applied model and matching undo cursor when rollback itself fails',async()=>{
+    const journal=await openJournalAwareSession();
+    vi.spyOn(journal,'save').mockRejectedValueOnce(new Error('publication failed'));
+    let current=state('before');
+    const before=current,after=state('after');
+    await expect(commitDurableStateTransaction({
+      command:command(),label:'Rollback fault',before,after,
+      readCurrentState:()=>current,
+      apply:()=>{current=after;useSessionStore.getState().setDirty(true);},
+      rollback:()=>{throw new Error('rollback failed');},
+    })).resolves.toBe(true);
+    expect(current).toBe(after);
+    expect(useHistoryStore.getState().peekUndo()?.after.annotations[0].data.text).toBe('after');
+    expect(hasVolatileHistory(journal.id,'history-state')).toBe(true);
+  });
+
+  it('retains a partial surviving model without issuing native mutation authority',async()=>{
+    const journal=await openJournalAwareSession();
+    vi.spyOn(journal,'save').mockRejectedValueOnce(new Error('publication failed'));
+    let current=state('before');
+    const before=current,after=state('after');
+    await expect(commitDurableStateTransaction({
+      command:command(),label:'Partial rollback',before,after,readCurrentState:()=>current,
+      apply:()=>{current=after;},rollback:()=>{current=state('partial');throw new Error('rollback failed');},
+    })).rejects.toThrow('Partial edit retained');
+    const undo=useHistoryStore.getState().peekUndo();
+    expect(undo?.after.annotations[0].data.text).toBe('partial');
+    const manifest=await resolveHistoryJournalStore(journal.id)?.load('history-state');
+    expect(manifest?.activeTransactionId).toBe(undo?.id);
+    expect(manifest?.entries.at(-1)?.nativeMutations).toBeUndefined();
+  });
+
   it('retains an applied production edit on journal failure and flushes the recovered history on the next edit', async () => {
     const journal = await openJournalAwareSession();
     vi.spyOn(journal, 'save').mockRejectedValueOnce(new Error('journal write failed'));

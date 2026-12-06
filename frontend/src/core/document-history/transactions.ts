@@ -18,7 +18,7 @@ import {
 } from '../ocr/ocrPageAnchor';
 import { recomputeOcrDerivedState, useOcrStore } from '../ocr/ocrStore';
 import { useHistoryStore } from './store';
-import { retainVolatileHistoryManifest, hasVolatileHistory } from './journal/registry';
+import { retainVolatileHistoryManifest, hasVolatileHistory, publishHistoryJournalManifest, persistVolatileHistoryManifest, HistoryPublicationConflict } from './journal/registry';
 import { warn } from '@/core/logger/service';
 import {
   prepareHistoryJournalNavigation,
@@ -204,6 +204,7 @@ function captureHistoryRestoreSnapshot() {
     writer: useWriterV2Store.getState(),
     ocr: useOcrStore.getState(),
     history: {
+      baseTransactionId:history.baseTransactionId??null,
       undoStack: [...history.undoStack],
       redoStack: [...history.redoStack],
       retainedBytes: history.retainedBytes,
@@ -292,12 +293,14 @@ async function applyHistoryDirection(
 
       if (preparedJournal) {
         try {
-          await preparedJournal.store.save(preparedJournal.manifest);
+          await publishHistoryJournalManifest(preparedJournal.store,preparedJournal.previousManifest,preparedJournal.manifest);
         } catch (cause) {
           if (!canRestore() || targetRevisionId !== currentSession.activeRevisionId
-            || !hasVolatileHistory(currentSession.historyJournalStoreId, currentSession.historyJournalId)) throw cause;
+            || (!hasVolatileHistory(currentSession.historyJournalStoreId, currentSession.historyJournalId)
+              && !(cause instanceof HistoryPublicationConflict))) throw cause;
           retainVolatileHistoryManifest(preparedJournal.store, preparedJournal.previousManifest, preparedJournal.manifest);
-          warn('history', 'Undo/redo retained in session recovery history', { direction, reason: String(cause) });
+          const persisted=await persistVolatileHistoryManifest(preparedJournal.store.id,preparedJournal.manifest.journalId);
+          warn('history', 'Undo/redo retained in recovery history', { direction, reason: String(cause),persisted });
         }
       }
 

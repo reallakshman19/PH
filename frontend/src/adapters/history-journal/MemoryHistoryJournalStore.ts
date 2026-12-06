@@ -36,6 +36,14 @@ implements HistoryJournalStore {
     );
   }
 
+  async saveIfCurrent(expected:HistoryJournalManifest|null,next:HistoryJournalManifest):Promise<boolean>{
+    const current=this.manifests.get(next.journalId)??null;
+    if(JSON.stringify(current)!==JSON.stringify(expected))return false;
+    // save() publishes synchronously before its returned promise settles.
+    await this.save(next);
+    return true;
+  }
+
   async load(
     journalId: string,
   ): Promise<HistoryJournalManifest | null> {

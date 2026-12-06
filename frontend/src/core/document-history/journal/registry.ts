@@ -5,6 +5,25 @@ import type {
 import { assertHistoryJournalManifest, cloneHistoryJournalManifest, type HistoryJournalManifest } from './types';
 
 const stores = new Map<string, HistoryJournalStore>();
+export class HistoryPublicationConflict extends Error {
+  constructor(){super('History changed elsewhere; the competing version was not overwritten.');this.name='HistoryPublicationConflict';}
+}
+const equalManifest=(a:HistoryJournalManifest|null,b:HistoryJournalManifest|null)=>JSON.stringify(a)===JSON.stringify(b);
+
+/** Use the existing adapter's atomic compare-and-save on every production
+ * publication. Legacy host adapters without CAS retain their original
+ * single-owner contract, with a comparison before writing. */
+async function compareAndSave(store:HistoryJournalStore,expected:HistoryJournalManifest|null,next:HistoryJournalManifest):Promise<boolean>{
+  if(expected && expected.journalId!==next.journalId)throw new Error('History publication identity changed.');
+  if(store.saveIfCurrent)return store.saveIfCurrent(expected,next);
+  if(!equalManifest(await store.load(next.journalId),expected))return false;
+  await store.save(next);
+  return true;
+}
+export async function publishHistoryJournalManifest(store:HistoryJournalStore,expected:HistoryJournalManifest|null,next:HistoryJournalManifest):Promise<void>{
+  if(!await compareAndSave(store,expected,next))throw new HistoryPublicationConflict();
+  rememberConfirmedHistoryManifest(store,next);
+}
 // Last successfully read or published state-transaction baseline, scoped to
 // the registered adapter instance. Never synthesize a missing journal.
 let confirmed = new WeakMap<HistoryJournalStore,Map<string,HistoryJournalManifest>>();
@@ -46,19 +65,30 @@ function overlayFor(primary: HistoryJournalStore) {
     },
     async save(manifest) {
       const draft = pending.get(manifest.journalId);
-      if (draft) {
-        const current = await primary.load(manifest.journalId);
-        if (!(draft.initialAdmission&&!current)
-          && JSON.stringify(current) !== JSON.stringify(draft.baseline)
-          && JSON.stringify(current) !== JSON.stringify(draft.latest)) {
-          throw new Error('Durable history changed elsewhere; recovery history remains in this session.');
-        }
-        if(primary.saveIfCurrent){
-          if(!await primary.saveIfCurrent(current,manifest))throw new Error('Primary history changed during recovery publication.');
-        }else await primary.save(manifest);
-      }else await primary.save(manifest);
+      if(draft){
+        if(!await store.saveIfCurrent!(draft.latest,manifest))throw new HistoryPublicationConflict();
+      }else{
+        await primary.save(manifest);
+        rememberConfirmedHistoryManifest(primary,manifest);
+      }
+    },
+    async saveIfCurrent(expected,manifest){
+      const id=manifest.journalId;
+      const draft=pending.get(id);
+      if(!draft){
+        const saved=await compareAndSave(primary,expected,manifest);
+        if(saved)rememberConfirmedHistoryManifest(primary,manifest);
+        return saved;
+      }
+      if(!equalManifest(expected,draft.latest))return false;
+      const current=await primary.load(id);
+      if(pending.get(id)!==draft)return false;
+      if(!(draft.initialAdmission&&!current)
+        &&!equalManifest(current,draft.baseline)&&!equalManifest(current,draft.latest))return false;
+      if(!await compareAndSave(primary,current,manifest))return false;
       rememberConfirmedHistoryManifest(primary,manifest);
-      pending.delete(manifest.journalId);
+      if(pending.get(id)===draft)pending.delete(id);
+      return true;
     },
     async listByOriginalRevision(revisionId) {
       const result = await primary.listByOriginalRevision(revisionId);

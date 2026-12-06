@@ -682,6 +682,7 @@ export const useAnnotationStore =
         let applied = false;
         let selectionBeforeApply: Pick<AnnotationState,'selectedAnnotationIds'|'activeAnnotationId'> | undefined;
         let appliedSelection: string[] | undefined;
+        let appliedActive:string|null|undefined;
         return {
           ...transaction,
           recoverJournalWrite: true,
@@ -695,13 +696,14 @@ export const useAnnotationStore =
             selectionBeforeApply = mutationSelection(current,state.annotations);
             set(selectResult ? next : {...next,...mutationSelection(current,nextAnnotations)});
             appliedSelection = get().selectedAnnotationIds;
+            appliedActive=get().activeAnnotationId;
             markAnnotationDirty();
             useThumbnailRevisionStore.getState().bumpAllPageRevisions();
           },
           rollback: () => {
             if (!applied) return;
             const live=get();
-            const selection=live.selectedAnnotationIds===appliedSelection && selectionBeforeApply
+            const selection=live.selectedAnnotationIds===appliedSelection && live.activeAnnotationId===appliedActive && selectionBeforeApply
               ? selectionBeforeApply : mutationSelection(live,state.annotations);
             // Rollback only durable fields. Clipboard and later selection
             // interactions are not part of an annotation history transaction.
@@ -793,7 +795,7 @@ export const useAnnotationStore =
         [normalizedAnnotation.id],
         normalizedAnnotation.id,
       );
-    }, 'Add annotation', true),
+    }, 'Edit annotations', true),
 
   addManyAnnotations: (batch, historyLabel = 'Import annotations') =>
     runMutation((state) => {
