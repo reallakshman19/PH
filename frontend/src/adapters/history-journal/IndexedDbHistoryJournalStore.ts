@@ -71,6 +71,15 @@ implements HistoryJournalStore {
     );
   }
 
+  async listRecoveryReferences():Promise<HistoryJournalManifest[]>{
+    const inventory=await this.recovery.listAll?.();
+    if(!inventory)return [];
+    // Failure to enumerate archived roots must not authorize destructive GC.
+    // This does not prevent editing, saving, or independent recovery.
+    if(inventory.warnings.length)throw new Error('Recovery archive inventory incomplete: '+inventory.warnings.join('; '));
+    return inventory.records.flatMap(({value})=>[cloneHistoryJournalManifest(value.baseline),cloneHistoryJournalManifest(value.latest)]);
+  }
+
   async listRecoveryDrafts(journalId:string) {
     return this.recovery.list?this.recovery.list(journalId):{records:[],warnings:[]};
   }
@@ -171,7 +180,8 @@ implements HistoryJournalStore {
   async remove(journalId: string): Promise<void> {
     const db = await this.db();
     // Never remove backing for a disputed or still-unpersisted draft.
-    if (await this.recovery.read(journalId)) throw new Error('Retain unresolved history recovery before removing the journal.');
+    const archived=await this.recovery.list?.(journalId);
+    if (await this.recovery.read(journalId)||archived?.records.length||archived?.warnings.length) throw new Error('Retain unresolved history recovery before removing the journal.');
     await db.delete('manifests', journalId);
   }
 

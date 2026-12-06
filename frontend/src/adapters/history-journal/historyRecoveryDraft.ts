@@ -15,6 +15,7 @@ export interface HistoryRecoveryDraftStorage {
   retain(draft: PendingHistoryDraft): Promise<void>;
   clearIfCurrent(draft: PendingHistoryDraft): Promise<void>;
   list?(journalId:string):Promise<LocalRecoveryInventory<PendingHistoryDraft>>;
+  listAll?():Promise<LocalRecoveryInventory<PendingHistoryDraft>>;
 }
 
 export function equalManifest(a: HistoryJournalManifest | null, b: HistoryJournalManifest | null): boolean {
@@ -40,7 +41,8 @@ export function validateHistoryRecoveryDraft(draft: PendingHistoryDraft, journal
  * exact baseline (or a previously committed latest manifest). */
 export function createOpfsHistoryRecoveryStorage(storeId: string): HistoryRecoveryDraftStorage {
   const folderName = 'docplane-history-recovery';
-  const name = (id: string) => encodeURIComponent(storeId) + '-' + encodeURIComponent(id) + '.json';
+  const prefix=encodeURIComponent(storeId)+'-';
+  const name = (id: string) => prefix + encodeURIComponent(id) + '.json';
   const queues = new Map<string, Promise<unknown>>();
   async function serialized<T>(id: string, task: () => Promise<T>): Promise<T> {
     const previous = queues.get(id) ?? Promise.resolve();
@@ -77,6 +79,20 @@ export function createOpfsHistoryRecoveryStorage(storeId: string): HistoryRecove
   }
   return {
     read: id => serialized(id, () => read(id)),
+    listAll:async()=>{
+      if(!globalThis.navigator?.storage?.getDirectory)return {records:[],warnings:[]};
+      let dir:FileSystemDirectoryHandle;
+      try{dir=await folder(false);}catch(cause){
+        if(cause instanceof DOMException&&cause.name==='NotFoundError')return {records:[],warnings:[]};
+        throw cause;
+      }
+      // Decode journal identity from each validated record and confirm its
+      // exact filename belongs to this adapter; do not merge claims.
+      return readLocalRecoveryInventory(dir,n=>n.startsWith(prefix)&&(n.endsWith('.json')||n.includes('.json.conflict-')),raw=>{
+        const draft=JSON.parse(raw) as PendingHistoryDraft;
+        validateHistoryRecoveryDraft(draft,draft.latest.journalId);return draft;
+      }).then(inventory=>({...inventory,records:inventory.records.filter(r=>r.name===name(r.value.latest.journalId)||r.name.startsWith(name(r.value.latest.journalId)+'.conflict-'))}));
+    },
     list: id=>serialized(id,async()=>{
       if(!globalThis.navigator?.storage?.getDirectory)return {records:[],warnings:[]};
       let dir:FileSystemDirectoryHandle;

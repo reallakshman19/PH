@@ -99,9 +99,11 @@ export async function planLiveRevisionGarbageCollection(
   const [
     inventory,
     journals,
+    recoveryReferences,
   ] = await Promise.all([
     revisionStore.listRevisionIds(),
     journalStore.listAll(),
+    journalStore.listRecoveryReferences?.()??Promise.resolve([]),
   ]);
 
   const session =
@@ -128,7 +130,7 @@ export async function planLiveRevisionGarbageCollection(
     planRevisionReachability({
       storeId: input.storeId,
       inventory,
-      journals,
+      journals:[...journals,...recoveryReferences],
       session: {
         revisionStoreId:
           session.revisionStoreId,

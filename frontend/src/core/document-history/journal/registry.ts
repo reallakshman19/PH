@@ -36,6 +36,10 @@ function overlayFor(primary: HistoryJournalStore) {
   const store: HistoryJournalStore = {
     id: primary.id, capabilities: primary.capabilities,
     ...(primary.listRecoveryDrafts?{listRecoveryDrafts:(id:string)=>primary.listRecoveryDrafts!(id)}:{}),
+    async listRecoveryReferences(){
+      const durable=await primary.listRecoveryReferences?.()??[];
+      return [...durable,...[...pending.values()].flatMap(d=>[cloneHistoryJournalManifest(d.baseline),cloneHistoryJournalManifest(d.latest)])];
+    },
     async load(id) {
       const draft = pending.get(id);
       return draft ? cloneHistoryJournalManifest(draft.latest) : primary.load(id);
