@@ -1,17 +1,12 @@
 import type { Rect } from '@/core/annotations/types';
+import { pdfPointToPageView, pageViewPointToPdf, type PdfPageSpace } from '../cad-geometry/pageSpace';
 
 /**
  * PDF.js draws the displayed crop rectangle after /Rotate; pdf-lib stores
  * annotation /Rect and /QuadPoints in unrotated default user space.
  * These functions deliberately operate only on markup/mask annotations.
  */
-export interface MarkupSpace {
-  cropX: number;
-  cropY: number;
-  cropWidth: number;
-  cropHeight: number;
-  rotation: 0 | 90 | 180 | 270;
-}
+export type MarkupSpace = Omit<PdfPageSpace, 'scale'>;
 export interface PdfPoint { x: number; y: number }
 
 export function createMarkupSpace(
@@ -33,23 +28,11 @@ export function createMarkupSpace(
 }
 
 export function viewPointToPdf(x: number, y: number, s: MarkupSpace): PdfPoint {
-  switch (s.rotation) {
-    case 0: return { x: s.cropX + x, y: s.cropY + s.cropHeight - y };
-    case 90: return { x: s.cropX + y, y: s.cropY + x };
-    case 180: return { x: s.cropX + s.cropWidth - x, y: s.cropY + y };
-    case 270: return { x: s.cropX + s.cropWidth - y, y: s.cropY + s.cropHeight - x };
-  }
+  return pageViewPointToPdf({x,y},s);
 }
 
 export function pdfPointToView(x: number, y: number, s: MarkupSpace): PdfPoint {
-  const px = x - s.cropX;
-  const py = y - s.cropY;
-  switch (s.rotation) {
-    case 0: return { x: px, y: s.cropHeight - py };
-    case 90: return { x: py, y: px };
-    case 180: return { x: s.cropWidth - px, y: py };
-    case 270: return { x: s.cropHeight - py, y: s.cropWidth - px };
-  }
+  return pdfPointToPageView({x,y},s);
 }
 
 function bounds(points: PdfPoint[]): [number, number, number, number] {

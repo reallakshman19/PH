@@ -1,6 +1,6 @@
 import type { AffineMatrix2D, CadPathSubpath, Point2D } from '../cad-geometry/types';
 import type { SourceScenePath } from '../cad-geometry/sourceScene';
-import { multiplyAffineMatrices, transformPoint, IDENTITY_MATRIX } from '../cad-geometry/matrix';
+import { multiplyAffineMatrices, transformPoint, IDENTITY_MATRIX, affineAroundPoint } from '../cad-geometry/matrix';
 import { transformContent,contentEnvelope } from './cadContent';
 import { transformEllipse, ellipseSubpath } from './analyticEllipse';
 import { expandBounds, pathGeometryBounds, pathPaintBounds } from './pathBounds';
@@ -42,7 +42,7 @@ export function composePathTransform(
   } else {
     a=command.axis==='x'?1:-1; d=command.axis==='x'?-1:1; b=c=0;
   }
-  const around:AffineMatrix2D=[a,b,c,d,pivot.x-a*pivot.x-c*pivot.y,pivot.y-b*pivot.x-d*pivot.y];
+  const around=affineAroundPoint([a,b,c,d,0,0],pivot);
   const result=multiplyAffineMatrices(previous??IDENTITY_MATRIX,around);
   if (!isPathTransform(result)) throw new Error('The resulting geometry transformation is not finite.');
   return result;

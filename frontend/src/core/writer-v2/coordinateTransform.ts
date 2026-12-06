@@ -1,3 +1,4 @@
+import { pdfPointToPageView, pageViewPointToPdf, pointBounds, type PdfPageSpace } from '../cad-geometry/pageSpace';
 import type {
   PdfPoint,
   PdfRect,
@@ -29,66 +30,19 @@ export function pdfToViewportPoint(
   point: PdfPoint,
   viewport: WriterPageViewport,
 ): ViewportPoint {
-  const { pdfWidth, pdfHeight, scale, rotation } = normalizeViewport(viewport);
-
-  switch (rotation) {
-    case 0:
-      return {
-        x: point.x * scale,
-        y: (pdfHeight - point.y) * scale,
-      };
-
-    case 90:
-      return {
-        x: point.y * scale,
-        y: point.x * scale,
-      };
-
-    case 180:
-      return {
-        x: (pdfWidth - point.x) * scale,
-        y: point.y * scale,
-      };
-
-    case 270:
-      return {
-        x: (pdfHeight - point.y) * scale,
-        y: (pdfWidth - point.x) * scale,
-      };
-  }
+  return pdfPointToPageView(point, writerPageSpace(viewport));
 }
 
 export function viewportToPdfPoint(
   point: ViewportPoint,
   viewport: WriterPageViewport,
 ): PdfPoint {
-  const { pdfWidth, pdfHeight, scale, rotation } = normalizeViewport(viewport);
+  return pageViewPointToPdf(point, writerPageSpace(viewport));
+}
 
-  switch (rotation) {
-    case 0:
-      return {
-        x: point.x / scale,
-        y: pdfHeight - point.y / scale,
-      };
-
-    case 90:
-      return {
-        x: point.y / scale,
-        y: point.x / scale,
-      };
-
-    case 180:
-      return {
-        x: pdfWidth - point.x / scale,
-        y: point.y / scale,
-      };
-
-    case 270:
-      return {
-        x: pdfWidth - point.y / scale,
-        y: pdfHeight - point.x / scale,
-      };
-  }
+function writerPageSpace(viewport: WriterPageViewport): PdfPageSpace {
+  const {pdfWidth,pdfHeight,scale,rotation}=normalizeViewport(viewport);
+  return {cropX:0,cropY:0,cropWidth:pdfWidth,cropHeight:pdfHeight,scale,rotation};
 }
 
 export function screenToPdfPoint(
@@ -227,31 +181,11 @@ function normalizeViewport(viewport: WriterPageViewport): WriterPageViewport {
 }
 
 function pointsToViewportRect(points: ViewportPoint[]): ViewportRect {
-  const xs = points.map((point) => point.x);
-  const ys = points.map((point) => point.y);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-
-  return {
-    x,
-    y,
-    width: Math.max(...xs) - x,
-    height: Math.max(...ys) - y,
-  };
+  return pointBounds(points);
 }
 
 function pointsToPdfRect(points: PdfPoint[]): PdfRect {
-  const xs = points.map((point) => point.x);
-  const ys = points.map((point) => point.y);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-
-  return {
-    x,
-    y,
-    width: Math.max(...xs) - x,
-    height: Math.max(...ys) - y,
-  };
+  return pointBounds(points);
 }
 
 function clamp(value: number, min: number, max: number): number {
