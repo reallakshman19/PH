@@ -3,39 +3,59 @@ import { createInitialHistoryJournalManifest, type HistoryJournalManifest } from
 import { IndexedDbHistoryJournalStore } from './IndexedDbHistoryJournalStore';
 import type { PendingHistoryDraft, HistoryRecoveryDraftStorage } from './historyRecoveryDraft';
 
-const manifestsStore = new Map<string, HistoryJournalManifest>();
+import type {StoredHistoryManifest,StoredCheckpointPayload} from './incrementalCheckpointStorage';
+const manifestsStore = new Map<string, StoredHistoryManifest>();
+const payloadStore = new Map<string,StoredCheckpointPayload>();
+let payloadWrites=0;
+const payloadKey=(journalId:string,checkpointId:string)=>JSON.stringify([journalId,checkpointId]);
 
-vi.mock('idb', () => ({
-  openDB: vi.fn(async (_dbName: string, _version: number, opts?: { upgrade?: (db: unknown) => void }) => {
-    const createIndex = vi.fn();
-    opts?.upgrade?.({
-      createObjectStore: vi.fn(() => ({ createIndex })),
-    });
-    return {
-      put: vi.fn(async (_storeName: string, value: HistoryJournalManifest) => {
-        manifestsStore.set(value.journalId, value);
-      }),
-      get: vi.fn(async (_storeName: string, journalId: string) => manifestsStore.get(journalId)),
-      getAllFromIndex: vi.fn(async (_storeName: string, _indexName: string, originalRevisionId: string) =>
-        [...manifestsStore.values()].filter((item) => item.originalRevisionId === originalRevisionId)),
-      getAll: vi.fn(async () => [...manifestsStore.values()]),
-      transaction: vi.fn(() => ({
-        store: {
-          get: async (id: string) => manifestsStore.get(id),
-          put: async (value: HistoryJournalManifest) => { manifestsStore.set(value.journalId,value); },
-        },
-        done: Promise.resolve(),
-      })),
-      delete: vi.fn(async (_storeName: string, journalId: string) => {
-        manifestsStore.delete(journalId);
+vi.mock('idb',()=>({
+  openDB:vi.fn(async (_name:string,_version:number,opts?:{upgrade?:(db:unknown,oldVersion:number)=>void})=>{
+    opts?.upgrade?.({createObjectStore:vi.fn(()=>({createIndex:vi.fn()}))},0);
+    const manifests={
+      get:async(id:string)=>structuredClone(manifestsStore.get(id)),
+      getAll:async()=>structuredClone([...manifestsStore.values()]),
+      put:async(value:StoredHistoryManifest)=>{manifestsStore.set(value.journalId,structuredClone(value));},
+      delete:async(id:string)=>{manifestsStore.delete(id);},
+      index:()=>({getAll:async(revisionId:string)=>structuredClone([...manifestsStore.values()].filter(m=>m.originalRevisionId===revisionId))}),
+    };
+    const payloads={
+      put:async(value:StoredCheckpointPayload)=>{payloadWrites++;payloadStore.set(payloadKey(value.journalId,value.checkpointId),structuredClone(value));},
+      delete:async(key:[string,string])=>{payloadStore.delete(payloadKey(...key));},
+      index:()=>({
+        getAll:async(id:string)=>structuredClone([...payloadStore.values()].filter(p=>p.journalId===id)),
+        getAllKeys:async(id:string)=>[...payloadStore.values()].filter(p=>p.journalId===id).map(p=>[p.journalId,p.checkpointId]),
       }),
     };
+    return {transaction:()=>({objectStore:(name:string)=>name==='manifests'?manifests:payloads,done:Promise.resolve(),abort:()=>undefined})};
   }),
 }));
 
 describe('IndexedDbHistoryJournalStore', () => {
   beforeEach(() => {
-    manifestsStore.clear();
+    manifestsStore.clear();payloadStore.clear();payloadWrites=0;
+  });
+
+  it('migrates inline checkpoints, writes only changed payloads and removes abandoned checkpoint records',async()=>{
+    const store=new IndexedDbHistoryJournalStore({id:'incremental'});
+    const baseline=createInitialHistoryJournalManifest({journalId:'split',revisionStoreId:'revs',revisionId:'sha256:rev1',fileName:'doc.pdf'});
+    const checkpoint={checkpointId:'split:periodic',kind:'PERIODIC' as const,revision:{storeId:'revs',revisionId:'sha256:rev1'},
+      createdAt:baseline.createdAt,statePayload:{schemaVersion:1 as const,annotations:[],writer:{elements:[],selectedIds:[],activeId:null}}};
+    const legacy:HistoryJournalManifest={...baseline,checkpoints:[...baseline.checkpoints,checkpoint]};
+    manifestsStore.set('split',structuredClone(legacy));
+    expect(await store.load('split')).toEqual(legacy);
+    await store.save(legacy);
+    expect(payloadWrites).toBe(1);
+    expect(manifestsStore.get('split')?.checkpoints[1].statePayload).toBeUndefined();
+    expect(await store.load('split')).toEqual(legacy);
+    const cursor={...legacy,updatedAt:'2026-12-06T12:00:00Z'};
+    expect(await store.saveIfCurrent(legacy,cursor)).toBe(true);
+    expect(payloadWrites).toBe(1);
+    expect(await store.saveIfCurrent(legacy,baseline)).toBe(false);
+    expect(await store.load('split')).toEqual(cursor);
+    await store.save(baseline);
+    expect(payloadStore.size).toBe(0);
+    expect(await store.load('split')).toEqual(baseline);
   });
 
   it('recovers an issued initial admission when the first primary write never committed',async()=>{

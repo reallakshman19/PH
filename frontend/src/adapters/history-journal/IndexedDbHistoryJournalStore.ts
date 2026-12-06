@@ -15,14 +15,20 @@ import {
 
 import { createOpfsHistoryRecoveryStorage, equalManifest, validateHistoryRecoveryDraft, type HistoryRecoveryDraftStorage } from './historyRecoveryDraft';
 import { warn } from '@/core/logger/service';
+import {splitHistoryManifest,joinHistoryManifest,planCheckpointPayloadWrites,type StoredHistoryManifest,type StoredCheckpointPayload} from './incrementalCheckpointStorage';
 
 interface HistoryJournalDb extends DBSchema {
   manifests: {
     key: string;
-    value: HistoryJournalManifest;
+    value: StoredHistoryManifest;
     indexes: {
       'by-originalRevisionId': string;
     };
+  };
+  checkpointPayloads:{
+    key:[string,string];
+    value:StoredCheckpointPayload;
+    indexes:{'by-journalId':string};
   };
 }
 
@@ -63,12 +69,7 @@ implements HistoryJournalStore {
   async save(
     manifest: HistoryJournalManifest,
   ): Promise<void> {
-    assertHistoryJournalManifest(manifest);
-    const db = await this.db();
-    await db.put(
-      'manifests',
-      cloneHistoryJournalManifest(manifest),
-    );
+    await this.publish(manifest);
   }
 
   async listRecoveryReferences():Promise<HistoryJournalManifest[]>{
@@ -89,14 +90,55 @@ implements HistoryJournalStore {
   }
 
   async saveIfCurrent(expected:HistoryJournalManifest|null,next:HistoryJournalManifest):Promise<boolean>{
-    assertHistoryJournalManifest(next);
+    return this.publish(next,{expected});
+  }
+
+  /** All header and payload changes commit together. A legacy inline record
+   * stays intact until the first successful incremental publication. */
+  private async publish(next:HistoryJournalManifest,compare?:{expected:HistoryJournalManifest|null}):Promise<boolean>{
+    const split=splitHistoryManifest(cloneHistoryJournalManifest(next));
     const db=await this.db();
-    const tx=db.transaction('manifests','readwrite');
-    const current=await tx.store.get(next.journalId)??null;
-    const matches=equalManifest(current,expected);
-    if(matches)await tx.store.put(cloneHistoryJournalManifest(next));
+    const tx=db.transaction(['manifests','checkpointPayloads'],'readwrite');
+    try{
+      const headers=tx.objectStore('manifests');
+      const payloadStore=tx.objectStore('checkpointPayloads');
+      const [header,old]=await Promise.all([
+        headers.get(next.journalId),payloadStore.index('by-journalId').getAll(next.journalId),
+      ]);
+      if(compare&&!equalManifest(header?joinHistoryManifest(header,old):null,compare.expected)){
+        await tx.done;return false;
+      }
+      const writes=planCheckpointPayloadWrites(old,split.payloads);
+      // An unchanged checkpoint payload is not written again, even during
+      // cursor navigation. Abandoned tail payloads are removed atomically.
+      await Promise.all([...writes.put.map(p=>payloadStore.put(p)),...writes.remove.map(key=>payloadStore.delete(key)),headers.put(split.header)]);
+      await tx.done;
+      return true;
+    }catch(cause){
+      try{tx.abort();}catch{/* transaction already ended */}
+      await tx.done.catch(()=>undefined);throw cause;
+    }
+  }
+
+  private async readPrimary(journalId:string):Promise<HistoryJournalManifest|null>{
+    const db=await this.db();
+    const tx=db.transaction(['manifests','checkpointPayloads'],'readonly');
+    const [header,payloads]=await Promise.all([
+      tx.objectStore('manifests').get(journalId),tx.objectStore('checkpointPayloads').index('by-journalId').getAll(journalId),
+    ]);
     await tx.done;
-    return matches;
+    return header?joinHistoryManifest(header,payloads):null;
+  }
+
+  private async readInventory(originalRevisionId?:string):Promise<HistoryJournalManifest[]>{
+    const db=await this.db();
+    const tx=db.transaction(['manifests','checkpointPayloads'],'readonly');
+    const headers=await (originalRevisionId===undefined?tx.objectStore('manifests').getAll():
+      tx.objectStore('manifests').index('by-originalRevisionId').getAll(originalRevisionId));
+    const payloadStore=tx.objectStore('checkpointPayloads').index('by-journalId');
+    const payloads=await Promise.all(headers.map(h=>payloadStore.getAll(h.journalId)));
+    await tx.done;
+    return headers.map((header,index)=>joinHistoryManifest(header,payloads[index]));
   }
 
   private async reconcile(manifest: HistoryJournalManifest, strict = false): Promise<HistoryJournalManifest> {
@@ -109,17 +151,13 @@ implements HistoryJournalStore {
       }
       // Compare again in the same IndexedDB write transaction, so a concurrent
       // tab cannot be overwritten between the comparison and the write.
-      const db = await this.db();
-      const tx = db.transaction('manifests','readwrite');
-      const current = await tx.store.get(manifest.journalId);
-      if (!current || (!equalManifest(current,draft.baseline) && !equalManifest(current,draft.latest))) {
-        await tx.done;
+      const current=await this.readPrimary(manifest.journalId);
+      if(!current||(!equalManifest(current,draft.baseline)&&!equalManifest(current,draft.latest))
+        ||(!equalManifest(current,draft.latest)&&!await this.saveIfCurrent(current,draft.latest))){
         warn('history','History changed during recovery; both versions retained',{journalId:manifest.journalId});
-        if(strict||!current)throw new Error('History changed during recovery; both versions retained.');
-        return cloneHistoryJournalManifest(current);
+        if(strict)throw new Error('History changed during recovery; both versions retained.');
+        return await this.readPrimary(manifest.journalId)??manifest;
       }
-      if (!equalManifest(current,draft.latest)) await tx.store.put(cloneHistoryJournalManifest(draft.latest));
-      await tx.done;
       // Failure to clean the fallback cannot invalidate committed recovery.
       await this.recovery.clearIfCurrent(draft).catch(() => undefined);
       return cloneHistoryJournalManifest(draft.latest);
@@ -133,11 +171,7 @@ implements HistoryJournalStore {
   async load(
     journalId: string,
   ): Promise<HistoryJournalManifest | null> {
-    const db = await this.db();
-    const manifest = await db.get(
-      'manifests',
-      journalId,
-    );
+    const manifest=await this.readPrimary(journalId);
     if(manifest)return cloneHistoryJournalManifest(await this.reconcile(manifest));
     // A missing pre-existing journal is not an empty journal. Only an
     // independently recorded first admission may create a new primary.
@@ -149,7 +183,7 @@ implements HistoryJournalStore {
         await this.recovery.clearIfCurrent(draft).catch(()=>undefined);
         return cloneHistoryJournalManifest(draft.latest);
       }
-      const current=await db.get('manifests',journalId);
+      const current=await this.readPrimary(journalId);
       return current?cloneHistoryJournalManifest(await this.reconcile(current)):null;
     }catch(cause){
       warn('history','Initial history recovery unavailable',{journalId,reason:String(cause)});
@@ -160,19 +194,12 @@ implements HistoryJournalStore {
   async listByOriginalRevision(
     originalRevisionId: string,
   ): Promise<HistoryJournalManifest[]> {
-    const db = await this.db();
-    const manifests = await db.getAllFromIndex(
-      'manifests',
-      'by-originalRevisionId',
-      originalRevisionId,
-    );
+    const manifests=await this.readInventory(originalRevisionId);
     return Promise.all(manifests.map(async manifest => cloneHistoryJournalManifest(await this.reconcile(manifest))));
   }
 
   async listAll(): Promise<HistoryJournalManifest[]> {
-    const db = await this.db();
-    const manifests =
-      await db.getAll('manifests');
+    const manifests=await this.readInventory();
     const reconciled = await Promise.all(manifests.map(manifest=>this.reconcile(manifest,true)));
     return reconciled.sort((left,right)=>left.journalId.localeCompare(right.journalId)).map(cloneHistoryJournalManifest);
   }
@@ -182,16 +209,21 @@ implements HistoryJournalStore {
     // Never remove backing for a disputed or still-unpersisted draft.
     const archived=await this.recovery.list?.(journalId);
     if (await this.recovery.read(journalId)||archived?.records.length||archived?.warnings.length) throw new Error('Retain unresolved history recovery before removing the journal.');
-    await db.delete('manifests', journalId);
+    const tx=db.transaction(['manifests','checkpointPayloads'],'readwrite');
+    const payloadStore=tx.objectStore('checkpointPayloads');
+    const keys=await payloadStore.index('by-journalId').getAllKeys(journalId);
+    await Promise.all([...keys.map(key=>payloadStore.delete(key)),tx.objectStore('manifests').delete(journalId)]);
+    await tx.done;
   }
 
   private db(): Promise<IDBPDatabase<HistoryJournalDb>> {
     if (!this.dbPromise) {
       this.dbPromise = openDB<HistoryJournalDb>(
         this.dbName,
-        1,
+        2,
         {
-          upgrade(db) {
+          upgrade(db,oldVersion) {
+            if(oldVersion<1){
             const store = db.createObjectStore(
               'manifests',
               {
@@ -203,7 +235,13 @@ implements HistoryJournalStore {
               'originalRevisionId',
               { unique: false },
             );
+            }
+            if(oldVersion<2){
+              const payloads=db.createObjectStore('checkpointPayloads',{keyPath:['journalId','checkpointId']});
+              payloads.createIndex('by-journalId','journalId',{unique:false});
+            }
           },
+          blocking:()=>{void this.dbPromise?.then(db=>{db.close();this.dbPromise=null;});},
         },
       );
     }
