@@ -25,6 +25,9 @@ export const HISTORY_POLICY = {
   /** Documents above this size will normally retain only one or two steps. */
   veryLargeDocumentThresholdBytes: 64 * MEBIBYTE,
 
+  /** Prefer an independent checkpoint worker for substantial editable state. */
+  checkpointWorkerMinObjects: 1000,
+
   /** Prefer immutable revision locators; byte-budget legacy snapshots only. */
   strategy: 'revision-preferred-byte-budgeted' as const,
 } as const;

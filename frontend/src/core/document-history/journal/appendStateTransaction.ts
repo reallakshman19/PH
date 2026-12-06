@@ -13,9 +13,7 @@ import {
 import type {
   HistoryJournalStore,
 } from './store';
-import {
-  createHistoryStateCheckpointPayload,
-} from './stateCheckpoint';
+import { createHistoryCheckpointAsync } from './stateCheckpointClient';
 import {
   assertHistoryJournalManifest,
   cloneHistoryJournalManifest,
@@ -145,10 +143,7 @@ export async function prepareHistoryJournalStateTransaction(
     storeId: input.revisionStoreId,
     revisionId: input.revisionId,
   };
-  const statePayload =
-    createHistoryStateCheckpointPayload(
-      input.after,
-    );
+  const statePayload = await createHistoryCheckpointAsync(input.after);
   const manifest =
     cloneHistoryJournalManifest(current);
 

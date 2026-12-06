@@ -43,8 +43,16 @@ const FORBIDDEN_RECOVERY_BACKING_KEYS = [
   'activeRevisionId',
 ] as const;
 
+/** Build the structured checkpoint from an immutable revision-bound model,
+ * never from PDF bytes. This projection is also the worker message contract. */
+export type HistoryCheckpointInput = Pick<HistoryState,'documentKey'|'writer'|'ocr'|'pageCount'|'pageGraph'|'selectedPageIds'|'selectedPages'|'currentPageId'|'currentPage'|'annotations'|'pageCalibrations'>;
+export function projectHistoryCheckpointInput(input:HistoryState):HistoryCheckpointInput{
+  return {documentKey:input.documentKey,writer:input.writer,ocr:input.ocr,pageCount:input.pageCount,pageGraph:input.pageGraph,
+    selectedPageIds:input.selectedPageIds,selectedPages:input.selectedPages,currentPageId:input.currentPageId,currentPage:input.currentPage,
+    annotations:input.annotations,pageCalibrations:input.pageCalibrations};
+}
 export function createHistoryStateCheckpointPayload(
-  input: HistoryState,
+  input: HistoryCheckpointInput,
 ): HistoryStateCheckpointPayloadV2 {
   if (!input.documentKey || input.documentKey.trim().length === 0) {
     throw new Error(
