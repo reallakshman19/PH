@@ -28,6 +28,9 @@ export interface ComposeCommittedPdfInput {
   formFieldValues?: Readonly<Record<string, AcroFormFieldValue>>;
   /** When true on flattened export, flattens AcroForm widgets into page graphics. */
   flattenFormFields?: boolean;
+  /** Explicit user copy recovery: never infer native deletion from missing state. */
+  recoverIndependentStages?: boolean;
+  nativeAuthorizationWarning?: string;
 }
 
 export interface ComposeCommittedPdfResult {
@@ -41,6 +44,7 @@ export interface ComposeCommittedPdfResult {
   writerExportWarnings: CalloutExportWarning[];
   deferredNativeEdits?: DeferredNativeAnnotationEdit[];
   retainedNativeAnnotations?: RetainedNativeAnnotation[];
+  recoveryWarnings?: string[];
 }
 
 /**
@@ -142,7 +146,7 @@ export async function composeCommittedPdf(
  * Writer elements are committed as document content, while annotations are
  * serialized as editable native PDF /Annot objects.
  */
-export async function composeEditablePdf(
+async function composeEditablePdfStrict(
   input: ComposeCommittedPdfInput,
 ): Promise<ComposeCommittedPdfResult> {
   const annotations = Array.isArray(input.annotations) ? input.annotations : [];
@@ -226,4 +230,64 @@ export async function composeEditablePdf(
 
 export async function makeCommittedDocumentKey(bytes: Uint8Array): Promise<string> {
   return FileAdapter.hashBytes(bytes);
+}
+
+/**
+ * Normal composition remains a single pass. If a domain fails, recover
+ * independent work on a copy, using only successful immutable byte results.
+ * Never retry native edits without their original authorization, never mark
+ * the resulting partial copy as a complete Save.
+ */
+export async function composeEditablePdf(input: ComposeCommittedPdfInput): Promise<ComposeCommittedPdfResult> {
+  if (!input.recoverIndependentStages) return composeEditablePdfStrict(input);
+  const warnings: string[] = [];
+  if (!input.nativeAuthorizationWarning) {
+    try { return await composeEditablePdfStrict(input); }
+    catch (cause) {
+      warnings.push('Combined PDF composition failed; independent recovery attempted: ' + String(cause));
+    }
+  } else {
+    warnings.push('Original annotations retained; pending native edits remain open: ' + input.nativeAuthorizationWarning);
+  }
+
+  let bytes = input.baseBytes;
+  let annotationCount = 0;
+  let writerCount = 0;
+  let deferred: DeferredNativeAnnotationEdit[] | undefined;
+  const writerWarnings: CalloutExportWarning[] = [];
+  const apply = async (label: string, patch: Partial<ComposeCommittedPdfInput>) => {
+    try {
+      const result = await composeEditablePdfStrict({
+        baseBytes: bytes, annotations: [], writerElements: [], ...patch,
+      });
+      bytes = result.bytes;
+      annotationCount += result.committedAnnotationCount;
+      writerCount += result.committedWriterElementCount;
+      writerWarnings.push(...result.writerExportWarnings);
+      if (result.deferredNativeEdits?.length) deferred = result.deferredNativeEdits;
+    } catch (cause) {
+      warnings.push(label + ' not applied; working edits retained: ' + String(cause));
+    }
+  };
+  // Native authorization binds to the original bytes: do this before any other
+  // transformation. Unverified native edits are preserved, not replayed.
+  if (!input.nativeAuthorizationWarning && (input.annotations.length || input.replaceManagedAnnotations)) {
+    await apply('Annotations', {
+      annotations: input.annotations, replaceManagedAnnotations: input.replaceManagedAnnotations,
+      nativeDeletionAuthorization: input.nativeDeletionAuthorization,
+      preserveUnsupportedNativeEdits: input.preserveUnsupportedNativeEdits,
+    });
+  }
+  if (input.writerElements.length) await apply('Callout content', { writerElements: input.writerElements });
+  if (input.formFieldValues && Object.keys(input.formFieldValues).length) {
+    await apply('Form fields', { formFieldValues: input.formFieldValues });
+  }
+  if (input.customBookmarks?.length) await apply('Bookmarks', { customBookmarks: input.customBookmarks });
+  return {
+    bytes, pageCount: await PdfEditAdapter.countPages(bytes), documentKey: await FileAdapter.hashBytes(bytes),
+    committedAnnotationCount: annotationCount, committedWriterElementCount: writerCount,
+    hadAnnotations: input.annotations.length > 0, hadWriterElements: input.writerElements.length > 0,
+    writerExportWarnings: writerWarnings, recoveryWarnings: warnings,
+    ...(deferred?.length ? { deferredNativeEdits: deferred } : {}),
+  };
 }
