@@ -1,6 +1,6 @@
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
-import { useEnggTools, type PdfEnggTool } from '@/components/shell/EnggTools';
+import { pdfEnggLabels, useEnggTools, type PdfEnggTool } from '@/components/shell/EnggTools';
 import { UploadCloud } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { v4 as uuidv4 } from 'uuid';
@@ -1703,7 +1703,7 @@ export const DocumentWorkspace: React.FC = () => {
 
         {drawingGuided && <section aria-label="Select PDF area" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
           <h2 ref={cropInstruction} tabIndex={-1} className="mr-auto text-sm font-semibold">
-            {guidedTool==='mto'?'Read MTO: drag around the material table':guidedTool==='ocr'?'Region based OCR: drag around the content':'1. Drag a rectangle on the PDF'}
+            {guidedTool==='mto'?'Read MTO: drag around the material table':guidedTool==='ocr'?'Region based OCR: drag around the content':guidedTool==='chart'?'Chart to Table: drag around the chart and axes':'1. Drag a rectangle on the PDF'}
           </h2>
           <button type="button" aria-label="Previous PDF page" disabled={viewState.currentPage<=1}
             className="rounded border px-2 py-1 text-xs disabled:opacity-50" onClick={()=>setPage(viewState.currentPage-1)}>Previous</button>
@@ -1865,7 +1865,7 @@ export const DocumentWorkspace: React.FC = () => {
           focus={guidedState ? 'pdf' : undefined} />
       </div>
       {showGuidedDock && <GuidedEnggDock
-        title={guidedTool==='mto'?'Read MTO':guidedTool==='ocr'?'Region based OCR':'Convert to Canvas'}
+        title={guidedTool ? pdfEnggLabels[guidedTool] : pdfEnggLabels.canvas}
         collapsed={guidedPanelCollapsed}
         onToggle={()=>setGuidedPanelCollapsed(value=>!value)}>
         {guidedState?.tool==='canvas' && guidedState.crop && !guidedState.output && <GuidedCanvasReview
