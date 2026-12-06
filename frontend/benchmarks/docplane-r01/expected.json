@@ -1,0 +1,419 @@
+{
+  "schema": 1,
+  "fixture": "DocPlane Benchmark R01",
+  "kind": "synthetic",
+  "pdfSha256": "55f1e5b8cbeba353bc89ae7210216fc18cb0b1edc21057fbc53bafa576eba8dc",
+  "pageSizePt": [
+    842,
+    595
+  ],
+  "coordinateSystem": "PDF points from top-left, boxes are x,y,width,height",
+  "pages": [
+    {
+      "page": 1,
+      "label": "OCR / clean scan",
+      "regions": [
+        {
+          "id": "OCR-LEFT",
+          "tool": "ocr",
+          "boxPt": [
+            80,
+            162,
+            333,
+            252
+          ],
+          "expected": {
+            "lines": [
+              "FIELD NOTE A",
+              "Record the pressure at station PS-0017.",
+              "The reading was −0.35 kPa.",
+              "Keep the 6.2 mm clearance unchanged."
+            ]
+          }
+        },
+        {
+          "id": "OCR-RIGHT",
+          "tool": "ocr",
+          "boxPt": [
+            419,
+            162,
+            340,
+            252
+          ],
+          "expected": {
+            "lines": [
+              "FIELD NOTE B",
+              "Record the bore: ⌀168.3 mm.",
+              "Check the temperature change: ΔT = 12.5 °C.",
+              "The reading at 08:05 was 0.0040 MPa."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "page": 2,
+      "label": "OCR / skew and uneven contrast",
+      "regions": [
+        {
+          "id": "OCR-LEFT",
+          "tool": "ocr",
+          "boxPt": [
+            80,
+            162,
+            333,
+            252
+          ],
+          "expected": {
+            "lines": [
+              "OBSERVATIONS",
+              "Entry 01: 6.2 h, not 62 h.",
+              "Entry 02: −9.77 m/s².",
+              "Entry 03: 11.2 km/s."
+            ]
+          }
+        },
+        {
+          "id": "OCR-RIGHT",
+          "tool": "ocr",
+          "boxPt": [
+            419,
+            162,
+            340,
+            252
+          ],
+          "expected": {
+            "lines": [
+              "CALCULATION",
+              "Use ΔP = 0.035 kPa.",
+              "The reference bore is ⌀21.30 mm.",
+              "The printed expression is GM/r²."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "page": 3,
+      "label": "Canvas V3 / schematic and scaled plan",
+      "regions": [
+        {
+          "id": "CANVAS-SCHEMATIC",
+          "tool": "canvas",
+          "boxPt": [
+            50,
+            195,
+            367,
+            232
+          ],
+          "expected": {
+            "requiredProcessJunctions": [
+              {
+                "pointPt": [
+                  180,
+                  305
+                ],
+                "degree": 3
+              }
+            ],
+            "forbiddenJunctions": [
+              [
+                299,
+                305
+              ]
+            ],
+            "physicalLength": null
+          }
+        },
+        {
+          "id": "CANVAS-PLAN",
+          "tool": "canvas",
+          "boxPt": [
+            439,
+            191,
+            348,
+            236
+          ],
+          "expected": {
+            "controlMm": 1000,
+            "holdoutMm": 600,
+            "mmPerPt": 5,
+            "pathMm": [
+              1000,
+              600,
+              400
+            ],
+            "totalMm": 2000
+          }
+        }
+      ]
+    },
+    {
+      "page": 4,
+      "label": "Canvas V3 / dimensioned isometric",
+      "regions": [
+        {
+          "id": "CANVAS-ISO",
+          "tool": "canvas",
+          "boxPt": [
+            77,
+            172,
+            708,
+            302
+          ],
+          "expected": {
+            "printedSpanMm": [
+              337,
+              810,
+              240
+            ],
+            "spanEndpointsPt": [
+              [
+                [
+                  125,
+                  373
+                ],
+                [
+                  326,
+                  257
+                ]
+              ],
+              [
+                [
+                  326,
+                  257
+                ],
+                [
+                  470,
+                  340
+                ]
+              ],
+              [
+                [
+                  470,
+                  340
+                ],
+                [
+                  470,
+                  437
+                ]
+              ]
+            ],
+            "forbidden": [
+              "derive lengths from screen scale",
+              "use the unrelated drafting line as pipe"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "page": 5,
+      "label": "Canvas V3 / rack and pipe sections",
+      "regions": [
+        {
+          "id": "CANVAS-RACK",
+          "tool": "canvas",
+          "boxPt": [
+            63,
+            202,
+            472,
+            245
+          ],
+          "expected": {
+            "circleCentersPt": [
+              [
+                156,
+                273
+              ],
+              [
+                220,
+                273
+              ],
+              [
+                280,
+                273
+              ],
+              [
+                351,
+                273
+              ],
+              [
+                429,
+                273
+              ],
+              [
+                175,
+                376
+              ],
+              [
+                260,
+                376
+              ],
+              [
+                343,
+                376
+              ],
+              [
+                431,
+                376
+              ]
+            ],
+            "pipeODmm": null,
+            "pipeIDmm": null,
+            "wallMm": null,
+            "note": "Rack location is a capability probe, not a claim of current support."
+          }
+        },
+        {
+          "id": "CANVAS-SECTION",
+          "tool": "canvas",
+          "boxPt": [
+            572,
+            204,
+            207,
+            233
+          ],
+          "expected": {
+            "centerPt": [
+              668,
+              304
+            ],
+            "outerRadiusPt": 48,
+            "innerRadiusPt": 39,
+            "userCalibrationMmPerPt": 1.25,
+            "outerDiameterMm": 120,
+            "innerDiameterMm": 97.5,
+            "wallMm": 11.25,
+            "requiresConfirmedCut": true
+          }
+        }
+      ]
+    },
+    {
+      "page": 6,
+      "label": "Table Pro / native PDF grid",
+      "regions": [
+        {
+          "id": "TABLE-NATIVE",
+          "tool": "table",
+          "boxPt": [
+            43,
+            168,
+            755,
+            194
+          ],
+          "expected": {
+            "rows": 6,
+            "columns": 12,
+            "mergedCells": [
+              {
+                "row": 1,
+                "column": 1,
+                "rowSpan": 1,
+                "columnSpan": 12
+              }
+            ],
+            "expectedCsv": "line-list.csv",
+            "doNotFoldHeadersByDefault": true
+          }
+        }
+      ]
+    },
+    {
+      "page": 7,
+      "label": "Table Pro / image-only grid",
+      "regions": [
+        {
+          "id": "TABLE-SCAN",
+          "tool": "table",
+          "boxPt": [
+            43,
+            168,
+            755,
+            194
+          ],
+          "expected": {
+            "rows": 6,
+            "columns": 12,
+            "mergedCells": [
+              {
+                "row": 1,
+                "column": 1,
+                "rowSpan": 1,
+                "columnSpan": 12
+              }
+            ],
+            "expectedCsv": "line-list.csv",
+            "doNotFoldHeadersByDefault": true
+          }
+        }
+      ]
+    },
+    {
+      "page": 8,
+      "label": "Mixed sheet / three independent regions",
+      "regions": [
+        {
+          "id": "MIX-CANVAS",
+          "tool": "canvas",
+          "boxPt": [
+            52,
+            163,
+            340,
+            132
+          ],
+          "expected": {
+            "requiredProcessJunctions": [
+              {
+                "pointPt": [
+                  139.95,
+                  230.2
+                ],
+                "degree": 3
+              }
+            ],
+            "forbiddenJunctions": [
+              [
+                233.96,
+                230.2
+              ]
+            ]
+          }
+        },
+        {
+          "id": "MIX-OCR",
+          "tool": "ocr",
+          "boxPt": [
+            444,
+            166,
+            329,
+            130
+          ],
+          "expected": {
+            "lines": [
+              "Read port PS-0040.",
+              "Test pressure: −0.35 kPa.",
+              "Hold time: 6.2 h."
+            ]
+          }
+        },
+        {
+          "id": "MIX-TABLE",
+          "tool": "table",
+          "boxPt": [
+            51,
+            348,
+            737,
+            146
+          ],
+          "expected": {
+            "rows": 4,
+            "columns": 4,
+            "expectedCsv": "materials.csv"
+          }
+        }
+      ]
+    }
+  ]
+}

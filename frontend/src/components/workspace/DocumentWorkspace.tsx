@@ -1,7 +1,7 @@
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
 import { pdfEnggLabels, useEnggTools, type PdfEnggTool } from '@/components/shell/EnggTools';
-import { UploadCloud } from 'lucide-react';
+import { TestTube, UploadCloud } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { v4 as uuidv4 } from 'uuid';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
@@ -403,7 +403,8 @@ export const DocumentWorkspace: React.FC = () => {
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const browseInFlight = React.useRef(false);
   const [openingFile, setOpeningFile] = React.useState(false);
-  const [sampleLoading,setSampleLoading]=React.useState(false);
+  const [openingSample, setOpeningSample] = React.useState<'practice' | 'benchmark' | null>(null);
+  const sampleLoading = openingSample !== null;
   const [sampleGeneration,setSampleGeneration]=React.useState<number|null>(null);
   const sampleOpen=React.useRef<AbortController|null>(null);
   React.useEffect(()=>()=>sampleOpen.current?.abort(),[]);
@@ -733,7 +734,7 @@ export const DocumentWorkspace: React.FC = () => {
     const openIntent=beginDocumentOpenIntent();
     const controller=new AbortController();
     sampleOpen.current=controller;
-    setSampleLoading(true);setLoadError(null);
+    setOpeningSample('practice');setLoadError(null);
     try {
       const {openSourceRegionSample}=await import('@/core/engineering-workspace/openSourceRegionSample');
       await openSourceRegionSample({owner,writerBefore,openIntent,signal:controller.signal});
@@ -749,11 +750,46 @@ export const DocumentWorkspace: React.FC = () => {
     } finally {
       if(sampleOpen.current===controller){
         sampleOpen.current=null;
-        if(!controller.signal.aborted)setSampleLoading(false);
+        if(!controller.signal.aborted)setOpeningSample(null);
       }
     }
   };
 
+
+  const openBenchmarkPdf = async () => {
+    if (browseInFlight.current || sampleOpen.current || mockLoading) return;
+    const owner = captureDocumentMutationOwner();
+    if (owner.session.workingBytes || owner.session.activeRevisionId) return;
+    const intent = beginDocumentOpenIntent();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const current = () => !signal.aborted && isDocumentOpenIntentCurrent(intent)
+      && isDocumentMutationOwnerCurrent(owner);
+    sampleOpen.current = controller;
+    setOpeningSample('benchmark');
+    setLoadError(null);
+    try {
+      const { loadBenchmarkPdfFile } = await import('@/adapters/file/loadBenchmarkPdfFile');
+      if (!current()) return;
+      const file = await loadBenchmarkPdfFile(signal);
+      if (!current()) return;
+      const result = await admitAndOpenPdfFile(file, 'WORKSPACE_PICKER', { signal, openIntent: intent });
+      if (current() && result.outcome !== 'ACCEPTED' && result.outcome !== 'CANCELLED') {
+        setLoadError(firstAdmissionErrorMessage(result) ?? 'The benchmark PDF could not be opened. Try again.');
+      }
+    } catch (error) {
+      if (current()) {
+        setLoadError(error instanceof Error && !(error instanceof TypeError)
+          ? error.message
+          : 'Could not download the benchmark PDF. Check your connection and try again.');
+      }
+    } finally {
+      if (sampleOpen.current === controller) {
+        sampleOpen.current = null;
+        if (!signal.aborted) setOpeningSample(null);
+      }
+    }
+  };
 
   const handleBrowse = async () => {
     if (browseInFlight.current || sampleOpen.current) return;
@@ -1274,7 +1310,7 @@ export const DocumentWorkspace: React.FC = () => {
   if (!workingBytes && !activeRevisionId) {
     return (
       <div
-        className="flex flex-col items-center justify-center h-full bg-slate-100 dark:bg-slate-950/50 p-4"
+        className="flex h-full flex-col items-center overflow-y-auto bg-slate-100 p-4 dark:bg-slate-950/50"
         onDragOver={(event) => {
           if (event.dataTransfer.types.includes('Files')) {
             event.preventDefault();
@@ -1308,7 +1344,7 @@ export const DocumentWorkspace: React.FC = () => {
         }}
       >
         <div className={[
-          "flex flex-col items-center justify-center text-center bg-white dark:bg-slate-900 w-full",
+          "my-auto flex w-full shrink-0 flex-col items-center justify-center bg-white text-center dark:bg-slate-900",
           isMobile
             ? "p-6 rounded-xl border border-slate-200 dark:border-slate-800"
             : "p-12 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-xl max-w-md"
@@ -1368,10 +1404,27 @@ export const DocumentWorkspace: React.FC = () => {
             </button>
             <button type="button" onClick={()=>void openRegionSample()} disabled={sampleLoading||openingFile||mockLoading}
               className="rounded-md border border-sky-300 px-4 py-2 text-sm font-medium text-sky-800 disabled:opacity-50 dark:border-sky-800 dark:text-sky-200">
-              {sampleLoading?'Opening practice project…':'Try Source Regions sample'}
+              {openingSample === 'practice' ? 'Opening practice project…' : 'Try Source Regions sample'}
             </button>
           </div>
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Practice CAD and OCR with a synthetic drawing and scanned table. No upload needed.</p>
+          <button
+            type="button"
+            onClick={() => void openBenchmarkPdf()}
+            disabled={sampleLoading || openingFile || mockLoading}
+            aria-describedby="benchmark-pdf-description"
+            className={[
+              "mt-4 inline-flex items-center justify-center gap-2 rounded-md border border-violet-300 px-4 py-2 text-sm font-medium text-violet-800 hover:bg-violet-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-500 disabled:opacity-50 dark:border-violet-700 dark:text-violet-200 dark:hover:bg-violet-950/40",
+              isMobile ? "h-12 w-full" : ""
+            ].join(' ')}
+          >
+            <TestTube className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {openingSample === 'benchmark' ? 'Opening benchmark PDF…' : 'Open benchmark PDF'}
+          </button>
+          <p id="benchmark-pdf-description" className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            Test OCR, Canvas V3, and tables on an eight-page sample.
+          </p>
+          {openingSample === 'benchmark' && <span role="status" className="sr-only">Opening the benchmark PDF.</span>}
           {!isMobile && (
             <p className="text-xs text-slate-400 dark:text-slate-500 mt-3">
               or paste a file with <kbd className="font-mono bg-slate-100 dark:bg-slate-800 px-1 rounded">⌘V</kbd>
