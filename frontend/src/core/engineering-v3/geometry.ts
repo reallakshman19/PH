@@ -1,5 +1,5 @@
 import type {Point2D,CadHarvestedPath,CadPathClip} from '../cad-geometry/types';
-import {evaluateCubicBezier} from '../cad-geometry/arcFitting';
+import {evaluateCubicBezier,splitCubicBezier} from '../cad-geometry/arcFitting';
 import {clipOutline} from '../scaled-plan/straightCenterline';
 import {pathSegments,segmentEnvelope,unitPolynomialRoots,lineEllipseHits,type PathSegment,type Cubic} from '../engineering-canvas/curveIntersections';
 import {ellipsePoint} from '../engineering-canvas/analyticEllipse';
@@ -16,13 +16,8 @@ export function pointAt(s:PathSegment,t:number):Point2D{
   if(s.kind==='ellipse')return ellipsePoint(s.ellipse,s.ellipse.start+s.ellipse.sweep*t);
   const c=s.cubic;return evaluateCubicBezier(c.p0,c.p1,c.p2,c.p3,t);
 }
-function split(c:Cubic,t:number):[Cubic,Cubic]{
-  const a=lerp(c.p0,c.p1,t),b=lerp(c.p1,c.p2,t),d=lerp(c.p2,c.p3,t);
-  const e=lerp(a,b,t),f=lerp(b,d,t),g=lerp(e,f,t);
-  return [{p0:c.p0,p1:a,p2:e,p3:g},{p0:g,p1:f,p2:d,p3:c.p3}];
-}
 function slice(c:Cubic,lo:number,hi:number):Cubic{
-  const left=split(c,hi)[0];return lo===0?left:split(left,lo/hi)[1];
+  const left=splitCubicBezier(c,hi)[0];return lo===0?left:splitCubicBezier(left,lo/hi)[1];
 }
 interface ParamPiece{segment:PathSegment;t0:number;t1:number}
 function splitCurveWithRanges(s:PathSegment,box:Box,keepInside:boolean):ParamPiece[]{
