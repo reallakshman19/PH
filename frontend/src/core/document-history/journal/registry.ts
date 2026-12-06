@@ -1,3 +1,4 @@
+import {withNativeResourceOperation,hasNativeResourceReferences,setNativeResourceReferenceScope} from '@/core/pdf-annotations/nativeClipboardSource';
 import type {
   HistoryJournalStore,
 } from './store';
@@ -21,8 +22,9 @@ async function compareAndSave(store:HistoryJournalStore,expected:HistoryJournalM
   return true;
 }
 export async function publishHistoryJournalManifest(store:HistoryJournalStore,expected:HistoryJournalManifest|null,next:HistoryJournalManifest):Promise<void>{
-  if(!await compareAndSave(store,expected,next))throw new HistoryPublicationConflict();
-  rememberConfirmedHistoryManifest(store,next);
+  const work=async()=>{if(!await compareAndSave(store,expected,next))throw new HistoryPublicationConflict();
+    rememberConfirmedHistoryManifest(store,next);};
+  if(manifestHasNativeResources(next)||expected&&manifestHasNativeResources(expected))await withNativeResourceOperation(work);else await work();
 }
 // Last successfully read or published state-transaction baseline, scoped to
 // the registered adapter instance. Never synthesize a missing journal.
@@ -48,6 +50,13 @@ export function lastConfirmedHistoryManifest(store:HistoryJournalStore,journalId
 type Pending = { baseline: HistoryJournalManifest; latest: HistoryJournalManifest; initialAdmission?:boolean };
 const overlays = new Map<string, { store: HistoryJournalStore; pending: Map<string, Pending> }>();
 
+function manifestHasNativeResources(manifest:HistoryJournalManifest):boolean{
+  return manifest.checkpoints.some(checkpoint=>checkpoint.statePayload&&hasNativeResourceReferences(checkpoint.statePayload.annotations));
+}
+function refreshOverlayScope(storeId:string){
+  const pending=overlays.get(storeId)?.pending;
+  setNativeResourceReferenceScope('journal:'+storeId,Boolean(pending&&[...pending.values()].some(draft=>manifestHasNativeResources(draft.baseline)||manifestHasNativeResources(draft.latest))));
+}
 function overlayFor(primary: HistoryJournalStore) {
   const existing = overlays.get(primary.id);
   if (existing) return existing;
@@ -88,6 +97,7 @@ function overlayFor(primary: HistoryJournalStore) {
       if(!await compareAndSave(primary,current,manifest))return false;
       rememberConfirmedHistoryManifest(primary,manifest);
       if(pending.get(id)===draft)pending.delete(id);
+      refreshOverlayScope(primary.id);
       return true;
     },
     async listByOriginalRevision(revisionId) {
@@ -135,6 +145,7 @@ export function retainVolatileHistoryManifest(store: HistoryJournalStore,
     latest: cloneHistoryJournalManifest(next),
     ...(old?.initialAdmission?{initialAdmission:true}:{}),
   });
+  refreshOverlayScope(primary.id);
 }
 
 /** An issued admission manifest is known even if the very first primary
@@ -199,10 +210,12 @@ export function releaseHistoryJournalStore(
   const primary=stores.get(storeId);
   if(primary)confirmed.delete(primary);
   overlays.delete(storeId);
+  refreshOverlayScope(storeId);
   stores.delete(storeId);
 }
 
 export function clearHistoryJournalStoreRegistryForTests(): void {
+  for(const id of overlays.keys())setNativeResourceReferenceScope('journal:'+id,false);
   overlays.clear();
   stores.clear();
   confirmed=new WeakMap();

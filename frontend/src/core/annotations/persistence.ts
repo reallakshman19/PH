@@ -1,3 +1,4 @@
+import {withNativeResourceOperation,hasNativeResourceReferences} from '@/core/pdf-annotations/nativeClipboardSource';
 import { openDB } from 'idb';
 import type { DBSchema, IDBPDatabase } from 'idb';
 import type { PdfAnnotation } from './types';
@@ -80,7 +81,8 @@ export const saveAnnotations = (
   options: SaveAnnotationOptions = {},
 ): Promise<void> => {
   const previous = pendingWrites.get(documentKey) ?? Promise.resolve();
-  const write = previous.catch(() => undefined).then(() => writeAnnotations(documentKey, annotations, options));
+  const work=()=>previous.catch(() => undefined).then(() => writeAnnotations(documentKey, annotations, options));
+  const write=hasNativeResourceReferences(annotations)?withNativeResourceOperation(work):work();
   pendingWrites.set(documentKey, write);
   void write.then(
     () => { if (pendingWrites.get(documentKey) === write) pendingWrites.delete(documentKey); },
@@ -197,7 +199,7 @@ export const loadAnnotationSnapshotOrNull = async (
  * record is reported as incomplete rather than mistaken for no references. */
 export async function listAnnotationNativeResourceIds():Promise<Set<string>>{
   const {nativeResourceIds}=await import('@/core/pdf-annotations/nativeClipboardRecovery');
-  await Promise.all([...pendingWrites.values()]);
+  // Inventory reads committed roots. A pending writer may be waiting on the exclusive cleanup lease.
   const db=await getDb();
   try{
     const ids=new Set<string>();

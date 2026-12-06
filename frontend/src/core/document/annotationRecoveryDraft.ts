@@ -1,3 +1,4 @@
+import {withNativeResourceOperation,hasNativeResourceReferences} from '@/core/pdf-annotations/nativeClipboardSource';
 import type { AnnotationSnapshot } from '@/core/annotations/persistence';
 import { isValidNativeDeletionTombstone } from '@/core/annotations/nativeIntegrity';
 
@@ -111,7 +112,8 @@ export async function writeAnnotationRecoveryDraft(key: string, snapshot: Annota
   // Capture now, not after asynchronous filesystem acquisition.
   const draft: AnnotationRecoveryDraft = { ...snapshot, version: 1, documentKey: key, slot, updatedAt: Date.now(), incomplete };
   const serialized = JSON.stringify(draft);
-  const job = (pending.get(name) ?? Promise.resolve()).catch(() => undefined).then(() => withDraftLock(name, async () => {
+  const previousJob=pending.get(name)??Promise.resolve();
+  const work=()=>previousJob.catch(() => undefined).then(() => withDraftLock(name, async () => {
     const dir = await folder(true);
     const handle = await dir.getFileHandle(name, { create: true });
     const previous = await handle.getFile();
@@ -139,6 +141,7 @@ export async function writeAnnotationRecoveryDraft(key: string, snapshot: Annota
       throw cause;
     }
   }));
+  const job=hasNativeResourceReferences(snapshot.annotations)?withNativeResourceOperation(work):work();
   pending.set(name, job);
   const release = () => { if (pending.get(name) === job) pending.delete(name); };
   void job.then(release, release);
@@ -173,7 +176,7 @@ export async function listAnnotationRecoveryNativeResourceIds():Promise<Set<stri
   const {nativeResourceIds}=await import('@/core/pdf-annotations/nativeClipboardRecovery');
   const ids=new Set<string>();
   if(!globalThis.navigator?.storage?.getDirectory)return ids;
-  await Promise.all([...pending.values()]);
+  // Pending writers can be queued behind cleanup. Scan only committed roots.
   let dir:FileSystemDirectoryHandle;
   try{dir=await folder(false);}catch(cause){
     if(cause instanceof DOMException&&cause.name==='NotFoundError')return ids;
