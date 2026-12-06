@@ -12,6 +12,7 @@ import { openWithPasswordRetry } from '@/core/pdf/passwordPromptBridge';
 import {
   buildCurrentFlattenedPdf,
   downloadCurrentAnnotationRecovery,
+  importCurrentAnnotationRecovery,
   performEditablePdfSave,
 } from '@/core/document/fileSaveWorkflow';
 import { useSessionStore } from '@/core/session/store';
@@ -36,6 +37,7 @@ export const ToolbarFile: React.FC = () => {
   } | null>(null);
   const [pdfADialogOpen, setPdfADialogOpen] = React.useState(false);
   const savePreflightSequence = React.useRef(0);
+  const recoveryInput = React.useRef<HTMLInputElement>(null);
   const {
     workingBytes,
     fileName,
@@ -277,6 +279,11 @@ export const ToolbarFile: React.FC = () => {
       </Tooltip>
 
       {workingBytes && (recoveryIncomplete || isDirty) && <Button variant="ghost" size="sm" onClick={() => void downloadCurrentAnnotationRecovery(addToast)}>Download recovery data</Button>}
+      {workingBytes && <>
+        <input ref={recoveryInput} type="file" accept=".json,application/json" hidden aria-label="Recovery data file"
+          onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importCurrentAnnotationRecovery(file, addToast); }} />
+        <Button variant="ghost" size="sm" onClick={() => recoveryInput.current?.click()}>Import recovery data</Button>
+      </>}
 
       <Tooltip content="Export flattened PDF">
         <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={() => void handleFlattenedExport('annotated')} disabled={!workingBytes}>

@@ -18,6 +18,7 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 export { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 import { saveAnnotations } from '@/core/annotations/persistence';
+import { planAnnotationRecoveryImport } from './annotationRecoveryImport';
 import { writeAnnotationRecoveryDraft, readAnnotationRecoveryDraft } from './annotationRecoveryDraft';
 import { loadAppBookmarks } from '@/core/bookmarks/persistence';
 import type { AppBookmark } from '@/core/bookmarks/types';
@@ -476,5 +477,31 @@ export async function downloadCurrentAnnotationRecovery(addToast: AddToastFn): P
     addToast({ type: 'info', title: 'Recovery data download started', message: 'Keep this data with the matching original PDF. The active document and original file are unchanged.' });
   } catch (cause) {
     addToast({ type: 'error', title: 'Recovery data download unavailable', message: String(cause) + '. Edits remain open.' });
+  }
+}
+
+export async function importCurrentAnnotationRecovery(file: File, addToast: AddToastFn): Promise<void> {
+  const owner = captureDocumentMutationOwner();
+  const key = owner.session.documentKey;
+  if (!key) return;
+  try {
+    const payload: unknown = JSON.parse(await file.text());
+    assertDocumentMutationOwner(owner);
+    const current = useAnnotationStore.getState();
+    const plan = planAnnotationRecoveryImport(payload, {
+      documentKey: key, pageCount: owner.session.pageCount, current: current.annotations,
+    });
+    const applied = plan.additions.length
+      ? await current.addManyAnnotations(plan.additions, 'Import annotation recovery data') : false;
+    assertDocumentMutationOwner(owner);
+    const restored = new Set(useAnnotationStore.getState().annotations.map(item => item.id));
+    const count = applied ? plan.additions.filter(item => restored.has(item.id)).length : 0;
+    const message = count + ' editable objects restored. ' + plan.unchanged + ' existing or duplicate records skipped. '
+      + (plan.additions.length - count ? 'Some objects remain in the recovery file; retry after the current document finishes loading. ' : '')
+      + plan.warnings.join(' ');
+    warn('annotation', 'Portable recovery import', { restored: count, unresolved: plan.unresolved, nativeCopies: plan.nativeCopies });
+    addToast({ type: 'info', title: 'Recovery import', message, duration: 15000 });
+  } catch (cause) {
+    addToast({ type: 'info', title: 'Recovery data retained', message: String(cause) + ' The recovery file and active document remain available.' });
   }
 }
