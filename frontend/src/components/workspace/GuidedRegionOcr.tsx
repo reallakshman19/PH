@@ -190,7 +190,12 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
   const words=result.kind==='text'?result.words:[];
   const recognizer=result.processing?.recognizerId;
   const recognizerLabel=recognizer==='native-pdf'?'Native PDF text':recognizer==='tesseract-js'?'Tesseract.js OCR':
-    recognizer==='verified-table'?'Verified table':recognizer;
+    recognizer==='verified-table'?'Verified table':recognizer==='native-table'?'Native PDF table':
+    recognizer==='ocr-straight-rules'?'Printed grid + OCR':recognizer;
+  const recoveredTable=result.kind==='table'?(result.nativeTable??result.recoveredTable):undefined;
+  const recoveredToPdf=recoveredTable&&result.kind==='table'&&result.viewportTransform
+    ?invertAffineMatrix([...result.viewportTransform]):undefined;
+  const pdfToPixel=recoveredTable&&result.pixelToPdf?invertAffineMatrix([...result.pixelToPdf]):undefined;
   const inReview=words.filter(requiresRegionWordReview);
   const previewText=words.slice(0,600).map((word,i)=>i===0?word.text:
     (word.lineId&&word.lineId!==words[i-1].lineId?'\n':' ')+word.text).join('');
@@ -261,8 +266,28 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
         </>}
         {result.kind==='table'&&<>
           <h4 className="font-semibold">Ruled table review</h4>
-          {!result.table&&<p role="status">No ruled grid detected. Insert Table reuses available word-based OCR or retains the text in an editable cell.</p>}
-          {!result.table&&!!(result.fallbackWords??result.nativeWords).length&&<p>Available text: {(result.fallbackWords??result.nativeWords).map(word=>word.text).join(' ')}</p>}
+          {!result.table&&!recoveredTable&&<p role="status">No ruled grid detected. Insert Table reuses available word-based OCR or retains the text in an editable cell.</p>}
+          {!result.table&&!recoveredTable&&!!(result.fallbackWords??result.nativeWords).length&&<p>Available text: {(result.fallbackWords??result.nativeWords).map(word=>word.text).join(' ')}</p>}
+          {recoveredTable&&<>
+            <p role="status">{result.nativeTable
+              ? 'Grid reconstructed from PDF lines. Check the cells against the selected area.'
+              : 'Printed grid reconstructed with OCR readings. Check numeric values, units and unrecognized cells.'}</p>
+            <div className="overflow-auto"><table className="w-full border-collapse" aria-label="Region table candidates"><tbody>
+              {recoveredTable.rows.map((row,i)=><tr key={row.id}>
+                {row.cells.map(cell=><td key={cell.id} rowSpan={cell.rowSpan} colSpan={cell.colSpan} className="border align-top">
+                  <button type="button" aria-label={`Row ${i+1}: ${cell.text||'No reading'}`} className="w-full p-1 text-left"
+                    disabled={!recoveredToPdf||!pdfToPixel}
+                    onClick={()=>{
+                      if(recoveredToPdf&&pdfToPixel)setHighlight(projectRectWithAffineTransform(
+                        projectRectWithAffineTransform(cell.bbox,recoveredToPdf),pdfToPixel));
+                    }}>
+                    {cell.text||'No reading'}
+                    {cell.text&&cell.confidence<.8&&<span className="block text-amber-700 dark:text-amber-300">Review</span>}
+                  </button>
+                </td>)}
+              </tr>)}
+            </tbody></table></div>
+          </>}
           {result.table&&<>
             {result.table.recognitionStatus!=='complete'&&<p role="status">Some OCR readings are unavailable. Check the original cells.</p>}
             {result.table.comparisonStatus==='partial'&&<p role="status">PaddleOCR readings are available for some cells.</p>}
