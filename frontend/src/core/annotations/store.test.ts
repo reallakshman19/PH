@@ -446,6 +446,38 @@ describe('annotation store', () => {
     expect(second?.data.review).toBeUndefined();
   });
 
+  it('preserves multi-selection when setting its active member and clears the final toggle', () => {
+    const store = useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('a',1,10,20),baseAnnotation('b',1,50,70)]);
+    store.setSelection(['a','b']);
+    store.setActiveAnnotationId('b');
+    expect(useAnnotationStore.getState().selectedAnnotationIds).toEqual(['a','b']);
+    store.toggleSelection('b');
+    expect(useAnnotationStore.getState().activeAnnotationId).toBe('a');
+    store.toggleSelection('a');
+    expect(useAnnotationStore.getState().activeAnnotationId).toBeNull();
+    store.toggleSelection('missing');
+    expect(useAnnotationStore.getState().selectedAnnotationIds).toEqual([]);
+  });
+
+  it('pastes and duplicates a group without changing its relative geometry', () => {
+    const store = useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('a',1,10,20),baseAnnotation('b',1,50,70)]);
+    store.setSelection(['a','b']);
+    store.copySelection();
+    store.pasteClipboard(1);
+    let state = useAnnotationStore.getState();
+    let copies = state.annotations.filter(a => state.selectedAnnotationIds.includes(a.id));
+    expect(copies).toHaveLength(2);
+    expect(copies[1].rect.x-copies[0].rect.x).toBe(40);
+    expect(copies[1].rect.y-copies[0].rect.y).toBe(50);
+    store.duplicateSelection();
+    state = useAnnotationStore.getState();
+    copies = state.annotations.filter(a => state.selectedAnnotationIds.includes(a.id));
+    expect(copies).toHaveLength(2);
+    expect(copies[1].rect.y-copies[0].rect.y).toBe(50);
+  });
+
   it('copySelection + pasteClipboard clones and offsets geometry including callout points', () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
     const store = useAnnotationStore.getState();

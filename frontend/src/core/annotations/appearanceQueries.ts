@@ -122,3 +122,39 @@ export function summarizeAppearance(items: readonly PdfAnnotation[]) {
   }
   return values;
 }
+
+/** The selection, not its active object, determines available fields.
+ * Separate semantic roles sharing one stored field (e.g. note and fill).
+ * Native appearance restrictions are resolved by the existing preparation path. */
+export function summarizeBulkAppearance(items: readonly PdfAnnotation[]) {
+  const fields = new Map<string, { key: string; field: AppearanceField; label: string; ids: string[]; value: unknown; mixed: boolean }>();
+  for (const item of items) {
+    const snapshot = captureAppearance(item).properties;
+    for (const [key, value] of Object.entries(snapshot)) {
+      const field = key as AppearanceField;
+      const role = field === 'backgroundColor'
+        ? item.type === 'highlight' ? 'Highlight colour'
+          : item.type === 'comment' || item.type === 'sticky-note' ? 'Note colour' : 'Fill colour'
+        : field === 'borderColor' ? 'Stroke colour'
+        : field === 'borderWidth' ? 'Line width'
+        : field === 'opacity' ? 'Opacity'
+        : field === 'borderStyle' ? 'Line style'
+        : field === 'textColor' ? 'Text colour'
+        : field === 'fontSize' ? 'Font size'
+        : field === 'fontFamily' ? 'Font'
+        : field === 'fontWeight' ? 'Font weight'
+        : field === 'fontStyle' ? 'Font style'
+        : field === 'textAlign' ? 'Text alignment'
+        : field === 'lineStartCap' ? 'Start cap'
+        : field === 'lineEndCap' ? 'End cap'
+        : field === 'arrowHead' ? 'Arrowhead' : field;
+      const id = field + ':' + role;
+      const existing = fields.get(id);
+      if (existing) {
+        existing.ids.push(item.id);
+        existing.mixed ||= !equals(existing.value, value);
+      } else fields.set(id, { key: id, field, label: role, ids: [item.id], value, mixed: false });
+    }
+  }
+  return [...fields.values()].sort((a,b) => b.ids.length-a.ids.length || a.label.localeCompare(b.label));
+}

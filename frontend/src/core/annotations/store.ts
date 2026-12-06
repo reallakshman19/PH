@@ -285,6 +285,8 @@ function annotationSnapshot(
       useSessionStore.getState().pageGraph,
     );
 
+  const selected = normalizeIds(nextSelectedIds ?? state.selectedAnnotationIds, anchoredAnnotations);
+  const active = nextActiveId === undefined ? state.activeAnnotationId : nextActiveId;
   return {
     annotations: anchoredAnnotations,
     // Undo / restored source roots revoke the deletion command. A later cache
@@ -292,14 +294,8 @@ function annotationSnapshot(
     nativeDeletionTombstones: dropRestoredNativeDeletionCommands(
       state.nativeDeletionTombstones, anchoredAnnotations,
     ),
-    selectedAnnotationIds: normalizeIds(
-      nextSelectedIds ?? state.selectedAnnotationIds,
-      anchoredAnnotations,
-    ),
-    activeAnnotationId:
-      nextActiveId !== undefined
-        ? nextActiveId
-        : normalizeIds(state.selectedAnnotationIds, anchoredAnnotations)[0] ?? null,
+    selectedAnnotationIds: selected,
+    activeAnnotationId: active && selected.includes(active) ? active : selected[0] ?? null,
   };
 }
 
@@ -815,10 +811,15 @@ export const useAnnotationStore =
     }, 'Delete annotations');
   },
   setActiveAnnotationId: (id) =>
-    set((state) => ({
-      activeAnnotationId: id,
-      selectedAnnotationIds: id ? [id] : state.selectedAnnotationIds,
-    })),
+    set((state) => {
+      if (!id) return { activeAnnotationId: null, selectedAnnotationIds: [] };
+      if (!state.annotations.some(a => a.id === id)) return state;
+      return {
+        activeAnnotationId: id,
+        selectedAnnotationIds: state.selectedAnnotationIds.includes(id)
+          ? state.selectedAnnotationIds : [id],
+      };
+    }),
 
   setSelection: (ids) =>
     set((state) => {
@@ -831,6 +832,7 @@ export const useAnnotationStore =
 
   toggleSelection: (id) =>
     set((state) => {
+      if (!state.annotations.some(a => a.id === id)) return state;
       const exists = state.selectedAnnotationIds.includes(id);
       const next = exists
         ? state.selectedAnnotationIds.filter((value) => value !== id)
@@ -838,7 +840,7 @@ export const useAnnotationStore =
 
       return {
         selectedAnnotationIds: next,
-        activeAnnotationId: next[0] ?? state.activeAnnotationId,
+        activeAnnotationId: next.includes(state.activeAnnotationId ?? '') ? state.activeAnnotationId : next[0] ?? null,
       };
     }),
 
@@ -884,11 +886,9 @@ export const useAnnotationStore =
           ? [state.activeAnnotationId]
           : [];
 
+      if (!ids.length) return state;
       const copied = selectedAnnotations(state.annotations, ids).map(
-        (annotation) => ({
-          ...annotation,
-          data: { ...annotation.data },
-        }),
+        (annotation) => structuredClone(annotation),
       );
 
       const session = useSessionStore.getState();
@@ -900,38 +900,34 @@ export const useAnnotationStore =
     const current = get();
     const session = useSessionStore.getState();
     const documentChanged = current.clipboardDocumentKey !== session.documentKey;
-    if (current.clipboard.some(markupNeedsStableClipboardPage)) {
-      const currentSnapshot = clipboardPageSnapshot(session.pageGraph);
-      const pagesValid = current.clipboard.every((annotation) => {
-        const destination = targetPage ?? annotation.pageNumber;
-        return Number.isInteger(destination) && destination >= 1 && destination <= (session.pageGraph?.pages.length ?? 0)
-          && Number.isInteger(annotation.pageNumber) && annotation.pageNumber >= 1
-          && annotation.pageNumber <= (session.pageGraph?.pages.length ?? 0);
-      });
-      if (documentChanged || !session.documentKey || !current.clipboardPageSnapshot
-        || current.clipboardPageSnapshot !== currentSnapshot || !pagesValid) {
-        useToastStore.getState().addToast({ type: 'error', title: 'Copy markup again',
-          message: 'The document or page layout changed, or page information is unavailable. Copy the markup again before pasting.', duration: 6000 });
-        return;
-      }
-    } else if (documentChanged) return;
-    const sourceClipboard = get().clipboard.map(
-      (annotation) => ({
-        ...annotation,
-        rect: { ...annotation.rect },
-        data: { ...annotation.data },
-      }),
-    );
+    const currentSnapshot = clipboardPageSnapshot(session.pageGraph);
+    const sourceClipboard = current.clipboard.filter(annotation => {
+      // Native references must remain bound to their source revision.
+      if (documentChanged) return false;
+      if (!markupNeedsStableClipboardPage(annotation)) return true;
+      const destination = targetPage ?? annotation.pageNumber;
+      const pageCount = session.pageGraph?.pages.length ?? 0;
+      return Boolean(session.documentKey && current.clipboardPageSnapshot
+        && current.clipboardPageSnapshot === currentSnapshot
+        && Number.isInteger(destination) && destination >= 1 && destination <= pageCount
+        && Number.isInteger(annotation.pageNumber) && annotation.pageNumber >= 1 && annotation.pageNumber <= pageCount);
+    }).map(annotation => structuredClone(annotation));
+    const skipped = current.clipboard.length - sourceClipboard.length;
+    if (skipped) useToastStore.getState().addToast({ type: 'info', title: 'Clipboard items retained',
+      message: `${skipped} item(s) require their original document or page layout. Compatible items will be pasted; the complete clipboard remains available.`, duration: 6000 });
+    if (!sourceClipboard.length) return;
+    const generation = getDocumentSessionGeneration();
 
     runMutation((state) => {
-      if (sourceClipboard.length === 0) return state;
+      if (generation !== getDocumentSessionGeneration()
+        || useSessionStore.getState().documentKey !== session.documentKey) return state;
 
       const now = Date.now();
       const targetGraph = useSessionStore.getState().pageGraph;
       const pasted = sourceClipboard.map(
-        (annotation, index) => {
+        (annotation) => {
           const offsetX = 18;
-          const offsetY = 18 + index * 4;
+          const offsetY = 18;
           const data = cloneAnnotationData(annotation, now, { x: offsetX, y: offsetY });
           const destination = targetPage ?? annotation.pageNumber;
           const sourceRotation = targetGraph?.pages[annotation.pageNumber - 1]?.rotation;
@@ -996,9 +992,9 @@ export const useAnnotationStore =
 
       const now = Date.now();
       const duplicated = selectedAnnotations(state.annotations, ids).map(
-        (annotation, index) => {
+        (annotation) => {
           const offsetX = 20;
-          const offsetY = 20 + index * 4;
+          const offsetY = 20;
           return {
             ...annotation,
             id: uuidv4(),

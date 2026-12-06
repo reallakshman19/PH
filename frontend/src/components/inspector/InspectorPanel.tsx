@@ -1,5 +1,5 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
-import { summarizeAppearance } from '@/core/annotations/appearanceQueries';
+import { summarizeAppearance, summarizeBulkAppearance } from '@/core/annotations/appearanceQueries';
 import { getEditableAppearanceFields, type AppearanceField } from '@/core/annotations/appearanceCapabilities';
 import { readAppearanceOpacity, readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotations/readers';
 import { useShallow } from 'zustand/react/shallow';
@@ -224,7 +224,7 @@ export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFin
         )}
 
         {activeAnnotation && inspectorTab === 'style' && (
-          <StyleTab
+          selection.length > 1 ? <BulkAppearanceTab selection={selection} /> : <StyleTab
             annotation={activeAnnotation}
             singleSelection={selection.length === 1 && selection[0].id === activeAnnotation.id}
           />
@@ -1035,6 +1035,57 @@ const AnnotationDefaultControls: React.FC<{
       {status && <p className="mt-2 text-xs" role={status.error ? 'alert' : 'status'}>{status.text}</p>}
     </Section>
   );
+};
+
+
+const BulkAppearanceTab: React.FC<{ selection: PdfAnnotation[] }> = ({ selection }) => {
+  const fields = useMemo(() => summarizeBulkAppearance(selection), [selection]);
+  const [notice, setNotice] = React.useState('');
+  const apply = async (entry: ReturnType<typeof summarizeBulkAppearance>[number], value: string | number) => {
+    const ids = new Set(entry.ids);
+    const before = useAnnotationStore.getState();
+    const candidates = before.annotations.filter(a => ids.has(a.id) && !a.data.locked);
+    const requested = candidates.map(a => ({ id: a.id, patch: { [entry.field]: value } }));
+    if (!requested.length) { setNotice('No unlocked compatible objects. Original selection retained.'); return; }
+    const changed = await before.applyAppearancePatches(requested, 'Edit selected annotation properties');
+    setNotice(changed ? `Property edit applied to compatible objects; ${entry.ids.length - candidates.length} locked object(s) preserved.`
+      : 'No compatible change applied. Original objects retained.');
+  };
+  const renderField = (entry: ReturnType<typeof summarizeBulkAppearance>[number]) => {
+    const common = entry.ids.length === selection.length;
+    const label = entry.label + (common ? '' : ` (${entry.ids.length}/${selection.length})`);
+    const field = entry.field;
+    if (field === 'backgroundColor' || field === 'borderColor' || field === 'textColor') {
+      return <LabeledColorInput label={label} mixed={entry.mixed} value={readColor(entry.value, '#000000')} onChange={v => void apply(entry,v)} />;
+    }
+    if (field === 'borderWidth' || field === 'fontSize' || field === 'opacity') {
+      return <LabeledNumberInput label={field === 'opacity' ? label + ' (%)' : label} mixed={entry.mixed}
+        value={Number(entry.value) * (field === 'opacity' ? 100 : 1)}
+        onChange={v => { const n = Number(v); if (Number.isFinite(n) && n >= 0 && (field !== 'opacity' || n <= 100) && (field !== 'fontSize' || n > 0)) void apply(entry,field === 'opacity' ? n/100 : n); }} />;
+    }
+    const choices: Partial<Record<AppearanceField, string[]>> = {
+      borderStyle: ['solid','dashed','dotted'], fontWeight: ['normal','bold'], fontStyle: ['normal','italic'],
+      textAlign: ['left','center','right'], lineStartCap: ['none','arrow','circle','square'],
+      lineEndCap: ['none','arrow','circle','square'], arrowHead: ['open','filled','circle','square','slash','diamond','none'],
+    };
+    if (field === 'fontFamily') return <LabeledSelect label={label} mixed={entry.mixed} value={freeTextFace(String(entry.value ?? ''))}
+      options={Object.entries(FREE_TEXT_FONTS).map(([value,font]) => ({value,label:font.label}))}
+      onChange={v => void apply(entry,FREE_TEXT_FONTS[v as FreeTextFace].css)} />;
+    if (!choices[field]) return null;
+    return <LabeledSelect label={label} mixed={entry.mixed} value={String(entry.value ?? '')}
+      options={choices[field]!.map(value => ({value,label:value}))} onChange={v => void apply(entry,v)} />;
+  };
+  const common = fields.filter(f => f.ids.length === selection.length);
+  const subset = fields.filter(f => f.ids.length < selection.length);
+  return <div className="p-4 space-y-3" data-testid="bulk-annotation-appearance">
+    <p className="text-xs text-slate-500">{selection.length} annotations selected. Mixed values are preserved until explicitly changed.</p>
+    <Section title="Common properties">
+      {common.length ? common.map(f => <div key={f.key}>{renderField(f)}</div>) : <p className="text-xs text-slate-500">No common appearance fields.</p>}
+    </Section>
+    {subset.length > 0 && <Section title="Compatible subsets">{subset.map(f => <div key={f.key}>{renderField(f)}</div>)}</Section>}
+    {notice && <p role="status" className="text-xs text-slate-500">{notice}</p>}
+    <p className="text-xs text-slate-500">Individual text, leader geometry and unrelated fields remain unchanged.</p>
+  </div>;
 };
 
 const StyleTab: React.FC<{

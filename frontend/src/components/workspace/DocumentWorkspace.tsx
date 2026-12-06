@@ -1463,14 +1463,8 @@ export const DocumentWorkspace: React.FC = () => {
             setSelection([id]);
             setActiveAnnotationId(id);
           }}
-          onToggleSelection={(id) => {
-            toggleSelection(id);
-            setActiveAnnotationId(id);
-          }}
-          onSetSelection={(ids) => {
-            setSelection(ids);
-            setActiveAnnotationId(ids[0] ?? null);
-          }}
+          onToggleSelection={toggleSelection}
+          onSetSelection={setSelection}
           onClearSelection={clearSelection}
           onCommitAnnotation={updateAnnotation}
           onCommitManyAnnotations={(updates) => {
@@ -3218,8 +3212,15 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         setMarquee(null);
         return;
       }
-      if (event.metaKey || event.ctrlKey) {
-        hitIds.forEach((id) => onToggleSelection(id));
+      if (event.altKey) {
+        const removed = new Set(hitIds);
+        onSetSelection(selectedAnnotationIds.filter(id => !removed.has(id)));
+      } else if (event.shiftKey) {
+        onSetSelection([...new Set([...selectedAnnotationIds, ...hitIds])]);
+      } else if (event.metaKey || event.ctrlKey) {
+        const next = new Set(selectedAnnotationIds);
+        for (const id of hitIds) { if (next.has(id)) next.delete(id); else next.add(id); }
+        onSetSelection([...next]);
       } else if (hitIds.length > 0) {
         onSetSelection(hitIds);
       } else {
@@ -4075,7 +4076,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 if (handleMatchPropertiesPick(annotation.id)) { event.preventDefault(); return; }
                 if (event.metaKey || event.ctrlKey) {
                   onToggleSelection(annotation.id);
-                } else {
+                } else if (event.shiftKey) {
+                  onSetSelection([...new Set([...selectedAnnotationIds, annotation.id])]);
+                } else if (!selected) {
                   onSetSingleSelection(annotation.id);
                 }
               }}
