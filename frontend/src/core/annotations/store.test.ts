@@ -640,6 +640,18 @@ describe('annotation store', () => {
     expect(await store.applyAppearancePatches([{ id: 'box', patch: { fontSize: 18 } }])).toBe(false);
   });
 
+  it('returns confirmed clipboard outcomes without replacing the original clipboard',async()=>{
+    const store=useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('a',1,10,20),baseAnnotation('b',1,40,20)]);
+    store.setSelection(['a','b']);store.copySelection();
+    const clipboard=useAnnotationStore.getState().clipboard;
+    const result=await store.pasteClipboard(1);
+    expect(result.committed).toBe(true);
+    expect(result.items.map(item=>item.status)).toEqual(['changed','changed']);
+    expect(useAnnotationStore.getState().annotations).toHaveLength(4);
+    expect(useAnnotationStore.getState().clipboard).toBe(clipboard);
+  });
+
   it('retains unrelated annotation references during a group mutation',async()=>{
     const store=useAnnotationStore.getState();
     store.setAnnotations([baseAnnotation('a',1,10,10),baseAnnotation('b',1,80,40),baseAnnotation('untouched',2,10,20)]);

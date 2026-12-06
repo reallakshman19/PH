@@ -209,7 +209,7 @@ interface AnnotationActions {
   setAnnotations: (annotations: PdfAnnotation[], pageCalibrations?: AnnotationState['pageCalibrations']) => void;
   applyPageRemap: (annotations: PdfAnnotation[]) => void;
   copySelection: () => void;
-  pasteClipboard: (targetPage?: number) => void;
+  pasteClipboard: (targetPage?: number) => Promise<AnnotationBatchResult>;
   duplicateSelection: () => void;
   nudgeSelectedAnnotations: (dx: number, dy: number) => Promise<AnnotationBatchResult>;
   alignSelection: (mode: AlignMode) => Promise<AnnotationBatchResult>;
@@ -720,7 +720,11 @@ export const useAnnotationStore =
         if(!entered||!current||item.status==='changed'||failure)
           outcomes.set(id,{id,status:'unresolved',reason:failure??'Operation not confirmed in the originating document.'});
       }
-      return {committed:committed&&current,items:[...outcomes.values()]};
+      const items=[...outcomes.values()];
+      const unresolved=items.filter(item=>item.status==='unresolved').length;
+      if(current&&unresolved)useToastStore.getState().addToast({type:'info',title:label,
+        message:`${items.filter(item=>item.status==='changed').length} changed; ${unresolved} could not be applied and were retained.`,duration:7000});
+      return {committed:committed&&current,items};
     };
     const runLayout=(ids:readonly string[],operation:GroupLayoutOperation,label:string)=>
       runBatch(ids,label,(state,members,outcomes)=>patchAnnotations(state,planAnnotationGroupLayout(members,operation),outcomes));
@@ -1026,8 +1030,16 @@ export const useAnnotationStore =
     const documentChanged = current.clipboardDocumentKey !== session.documentKey;
     const currentSnapshot = clipboardPageSnapshot(session.pageGraph);
     const generation = getDocumentSessionGeneration();
-    const applyPrepared=(external:Map<string,ExternalClipboardOrigin>)=>{
-    if(generation!==getDocumentSessionGeneration()||useSessionStore.getState().documentKey!==session.documentKey)return;
+    const outcomes=new Map<string,AnnotationBatchItemResult>(current.clipboard.map(item=>[item.id,{id:item.id,status:'unresolved',reason:'Source or destination page could not be resolved.'}]));
+    const finish=(committed:boolean):AnnotationBatchResult=>{
+      const sameSession=generation===getDocumentSessionGeneration()&&useSessionStore.getState().documentKey===session.documentKey;
+      if(!committed||!sameSession)for(const [id,item] of outcomes){
+        if(!sameSession||item.status==='changed')outcomes.set(id,{id,status:'unresolved',reason:'Paste was not confirmed in the originating destination.'});
+      }
+      return {committed:committed&&sameSession,items:[...outcomes.values()]};
+    };
+    const applyPrepared=async(external:Map<string,ExternalClipboardOrigin>):Promise<AnnotationBatchResult>=>{
+    if(generation!==getDocumentSessionGeneration()||useSessionStore.getState().documentKey!==session.documentKey)return finish(false);
     const sourceClipboard = current.clipboard.filter(annotation => {
       // Native references must remain bound to their source revision.
       const destination = targetPage ?? annotation.pageNumber;
@@ -1049,10 +1061,10 @@ export const useAnnotationStore =
     const skipped = current.clipboard.length - sourceClipboard.length;
     if (skipped) useToastStore.getState().addToast({ type: 'info', title: sourceClipboard.length ? 'Clipboard items retained' : 'Copy markup again',
       message: `${skipped} item(s) require their original document or page layout. Compatible items will be pasted; the complete clipboard remains available.`, duration: 6000 });
-    if (!sourceClipboard.length) return;
+    if (!sourceClipboard.length) return finish(false);
     if([...external.values()].some(item=>!item.persistent))useToastStore.getState().addToast({type:'info',title:'Native clipboard retained in this session',message:'Independent resource storage is unavailable. Save an editable PDF copy before closing.',duration:12000});
 
-    runMutation((state) => {
+    const committed=await runMutation((state) => {
       if (generation !== getDocumentSessionGeneration()
         || useSessionStore.getState().documentKey !== session.documentKey) return state;
 
@@ -1103,7 +1115,7 @@ export const useAnnotationStore =
             data.nativeStampCopySourceBasisRotation = annotation.data.nativeStampCopySourceBasisRotation ?? basis;
             data.nativeStampBasisRotation = ((basis + targetRotation - sourceRotation) % 360 + 360) % 360;
           }
-          return [annotationForTargetPage(
+          const copy=annotationForTargetPage(
             {
               ...annotation,
               id: uuidv4(),
@@ -1119,8 +1131,11 @@ export const useAnnotationStore =
             },
             targetGraph,
             destination,
-          )];
+          );
+          outcomes.set(annotation.id,{id:annotation.id,status:'changed'});
+          return [copy];
           } catch (cause) {
+            outcomes.set(annotation.id,{id:annotation.id,status:'unresolved',reason:String(cause)});
             logError('annotation','Clipboard item could not be copied; source retained',{id:annotation.id,error:String(cause)});
             return [];
           }
@@ -1135,21 +1150,29 @@ export const useAnnotationStore =
         pasted[0]?.id ?? null,
       );
     }, 'Paste annotation group');
+    return finish(committed);
     };
     const candidates=documentChanged?current.clipboard.filter(item=>!portableAnnotation(item)&&!item.data.nativeIdentityAmbiguous
       && (item.data.nativeCopySource?.assetId||nativeClipboardBytes.has(item))):[];
-    if(!candidates.length){applyPrepared(new Map());return;}
+    if(!candidates.length)return applyPrepared(new Map()).catch(cause=>{
+      logError('annotation','Clipboard paste failed',{error:String(cause)});return finish(false);
+    });
     // A failed resource extraction never discards the remaining clipboard.
     // Process sequentially to avoid parsing multiple large source PDFs at once.
-    void (async()=>{
+    return (async()=>{
       const origins=new Map<string,ExternalClipboardOrigin>();
       for(const item of candidates){
-        if(generation!==getDocumentSessionGeneration())return;
+        if(generation!==getDocumentSessionGeneration())return finish(false);
         try{origins.set(item.id,await prepareExternalClipboardOrigin(item));}
-        catch(cause){logError('annotation','Native clipboard resource retained without paste',{id:item.id,error:String(cause)});}
+        catch(cause){
+          outcomes.set(item.id,{id:item.id,status:'unresolved',reason:String(cause)});
+          logError('annotation','Native clipboard resource retained without paste',{id:item.id,error:String(cause)});
+        }
       }
-      applyPrepared(origins);
-    })().catch(cause=>logError('annotation','Native clipboard preparation failed',{error:String(cause)}));
+      return applyPrepared(origins);
+    })().catch(cause=>{
+      logError('annotation','Native clipboard preparation failed',{error:String(cause)});return finish(false);
+    });
   },
 
   duplicateSelection: () => {
