@@ -16,11 +16,12 @@ export function guidedRegionTableToWriter(region:OcrRegion,result:Extract<Guided
     }).length;
     const converted=verifiedTableToWriter(region,result.table,cell=>cell.text.trim()?cell.text:result.nativeByCell.get(cell.id)??availableTableReading(cell),result.pixelToPdf);
     if(conflicts)converted.warnings.push(`${conflicts} native/OCR differences; existing OCR candidates retained. Compare with the source if needed.`);
+    converted.warnings.push(...(result.warnings??[]));
     return converted;
   }
   const fallback=result.nativeTable?{block:result.nativeTable,warnings:['Existing native PDF vector geometry reused.']}:recoverOcrTableForInsertion({id:region.id,pageIndex:region.pageIndex,rect:region.bbox,
     words:result.fallbackWords??result.nativeWords,text:result.fallbackText,viewportTransform:result.viewportTransform});
   const imported=importOcrTable(fallback.block);
   return {element:createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region,tableData:imported.data}),
-    warnings:[...fallback.warnings,...imported.warnings]};
+    warnings:[...(result.warnings??[]),...fallback.warnings,...imported.warnings]};
 }

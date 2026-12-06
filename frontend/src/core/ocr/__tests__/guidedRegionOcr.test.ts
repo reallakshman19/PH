@@ -104,6 +104,15 @@ describe('guided Source Region Force OCR', () => {
     });
   });
 
+  it('retains native crop text when raster rendering fails',async()=>{
+    vi.mocked(rasterizePdfPageForOcr).mockRejectedValueOnce(new Error('Canvas allocation failed'));
+    const result=await review({},'none');
+    expect(result).toMatchObject({kind:'text',mode:'native',incomplete:true,words:[{text:'STALE'}]});
+    expect(result.sourceImage.length).toBe(0);
+    expect(result.warnings?.join(' ')).toContain('Canvas allocation failed');
+    expect(runOcrRegion).not.toHaveBeenCalled();
+  });
+
   it('reports a failed forced scan and still keeps native text on the ordinary path', async () => {
     vi.mocked(runOcrRegion).mockRejectedValue(new Error('OCR could not start'));
 

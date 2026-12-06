@@ -23,7 +23,7 @@ export function correctionRect(span: ExistingTextSpan, text: string,
   const size = Math.max(6, Number.isFinite(fontSize) ? fontSize : 12);
   const x0 = page.x ?? 0, y0 = page.y ?? 0;
   const preferredWidth = placement?.widthPt && Number.isFinite(placement.widthPt)
-    ? Math.max(36, placement.widthPt) : Math.max(80, span.advanceWidthPt, Math.min(340, text.length * size * 0.62 + 12));
+    ? Math.max(36, placement.widthPt) : Math.max(80, Number.isFinite(span.advanceWidthPt)?span.advanceWidthPt:0, Math.min(340, text.length * size * 0.62 + 12));
   const width = Math.min(page.width, preferredWidth);
   const lineCount = text.split(/\r\n?|\n/u).reduce((sum, line) =>
     sum + Math.max(1, Math.ceil(line.length * size * 0.55 / Math.max(1, width - 12))), 0);
@@ -32,9 +32,12 @@ export function correctionRect(span: ExistingTextSpan, text: string,
   const clamp = (v: number, max: number) => Math.max(0, Math.min(v, Math.max(0, max)));
   const below = span.originPt.y - height - Math.max(6, size * 0.4);
   const above = span.originPt.y + Math.max(size, span.sourceHeightPt) + 6;
+  const requested=placement?.point;
+  const desiredX=requested&&Number.isFinite(requested.x)?requested.x:span.originPt.x;
+  const desiredY=requested&&Number.isFinite(requested.y)?requested.y:below>=y0?below:above;
   return {
-    x: x0 + clamp(span.originPt.x - x0, page.width - width),
-    y: y0 + clamp((below >= y0 ? below : above) - y0, page.height - height),
+    x: x0 + clamp(desiredX - x0, page.width - width),
+    y: y0 + clamp(desiredY - y0, page.height - height),
     width, height, mayClip: preferredHeight > page.height,
   };
 }
