@@ -275,7 +275,10 @@ export async function runOcrPipelineRecognition(
         if(snapshot.partialResult.documentFingerprint!==input.documentFingerprint)return;
         for(const page of snapshot.partialResult.pages){
           const index=page.pageIndex??page.pageNumber-1;
-          if(requested.has(index)&&['success','complete','skipped','partial'].includes(page.status))retained.set(index,page);
+          const usable = Boolean(page.words?.some(w=>w.text.trim()) || page.blocks.some(b=>b.text?.trim()
+            || b.type==='table' && b.rows?.some(row=>row.cells.some(c=>c.text.trim()))));
+          if(requested.has(index)&&(['success','complete','skipped'].includes(page.status)
+            || page.status==='partial'&&usable))retained.set(index,page);
         }
         input.onProgress?.(snapshot);
       },

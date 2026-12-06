@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { captureAppearance } from './appearance';
-import { findSimilar, planAppearanceTransfer, planPropertyReplacement } from './appearanceQueries';
+import { findSimilar, planAppearanceTransfer, planPropertyReplacement, summarizeBulkAppearance } from './appearanceQueries';
 import type { PdfAnnotation } from './types';
 const a = (id: string, type: PdfAnnotation['type'], pageNumber: number, data: PdfAnnotation['data']): PdfAnnotation =>
   ({ id, type, pageNumber, rect: { x: 1, y: 2, width: 30, height: 40 }, createdAt: 1, updatedAt: 1, data });
@@ -19,6 +19,18 @@ describe('appearance queries', () => {
     ]);
     expect(planPropertyReplacement([source], scope, captureAppearance(source), 'borderColor', 'invalid', false)).toEqual([]);
   });
+  it('derives common properties from the whole selection and separates colour roles', () => {
+    const highlight = a('h','highlight',1,{backgroundColor:'#ffff00',opacity:0.5});
+    const rect = a('r','shape-rect',1,{backgroundColor:'#ffffff',opacity:1,borderColor:'#112233'});
+    const arrow = a('a','arrow',1,{borderColor:'#445566',opacity:1});
+    const summary = summarizeBulkAppearance([highlight,rect,arrow]);
+    expect(summary.find(f => f.field === 'opacity')).toMatchObject({ids:['h','r','a'],mixed:true});
+    expect(summary.find(f => f.label === 'Fill colour')?.ids).toEqual(['r']);
+    expect(summary.find(f => f.label === 'Highlight colour')?.ids).toEqual(['h']);
+    expect(summary.find(f => f.field === 'borderColor')).toMatchObject({ids:['r','a'],mixed:true});
+    expect(summarizeBulkAppearance([arrow,rect,highlight]).map(f=>f.key)).toEqual(summary.map(f=>f.key));
+  });
+
   it('captures appearance without copying source content or geometry', () => {
     const snapshot = captureAppearance(source);
     expect(snapshot.properties.text).toBeUndefined();

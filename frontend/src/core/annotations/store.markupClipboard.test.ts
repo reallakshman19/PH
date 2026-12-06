@@ -80,6 +80,25 @@ describe('markup clipboard page safety', () => {
     expect(useToastStore.getState().toasts.at(-1)?.title).toBe('Copy markup again');
   });
 
+  it('pastes compatible siblings when native markup cannot be copied across documents', () => {
+    const store = useAnnotationStore.getState();
+    const standalone: PdfAnnotation = { ...markup('draft'), id:'box', type:'shape-rect', data:{borderColor:'#123456'} };
+    store.setAnnotations([markup('native'), standalone]);
+    store.setSelection(['a','box']);
+    store.copySelection();
+    const targetGraph = graph();
+    targetGraph.pages = targetGraph.pages.map(p => ({...p,documentKey:'other',pageId:'other-'+p.pageId}));
+    useSessionStore.setState({documentKey:'other',pageGraph:targetGraph});
+    store.setAnnotations([]);
+    store.pasteClipboard(2);
+    const state = useAnnotationStore.getState();
+    expect(state.annotations).toHaveLength(1);
+    expect(state.annotations[0]).toMatchObject({type:'shape-rect',pageNumber:2,pageId:'other-p2'});
+    expect(state.annotations[0].data.nativeCopySource).toBeUndefined();
+    expect(state.clipboard).toHaveLength(2);
+    expect(useToastStore.getState().toasts.at(-1)?.title).toBe('Clipboard items retained');
+  });
+
   it('requires a fresh copy after a layout change but accepts one after undo restores the graph', () => {
     copy('draft'); const original = graph(); const changed = graph(); changed.pages[0].rotation = 90;
     useSessionStore.setState({ pageGraph: changed }); useAnnotationStore.getState().pasteClipboard(2);

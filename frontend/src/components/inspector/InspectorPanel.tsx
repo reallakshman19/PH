@@ -1,5 +1,6 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
 import { summarizeAppearance, summarizeBulkAppearance } from '@/core/annotations/appearanceQueries';
+import { prepareAppearanceData } from '@/core/annotations/appearance';
 import { getEditableAppearanceFields, type AppearanceField } from '@/core/annotations/appearanceCapabilities';
 import { readAppearanceOpacity, readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotations/readers';
 import { useShallow } from 'zustand/react/shallow';
@@ -1045,11 +1046,20 @@ const BulkAppearanceTab: React.FC<{ selection: PdfAnnotation[] }> = ({ selection
     const ids = new Set(entry.ids);
     const before = useAnnotationStore.getState();
     const candidates = before.annotations.filter(a => ids.has(a.id) && !a.data.locked);
-    const requested = candidates.map(a => ({ id: a.id, patch: { [entry.field]: value } }));
-    if (!requested.length) { setNotice('No unlocked compatible objects. Original selection retained.'); return; }
+    const requested = candidates.flatMap(a => {
+      const patch = { [entry.field]: value };
+      try { return prepareAppearanceData(a,patch) ? [{ id:a.id,patch }] : []; }
+      catch { return []; }
+    });
+    if (!requested.length) { setNotice('No compatible change needed or available. Original selection retained.'); return; }
     const changed = await before.applyAppearancePatches(requested, 'Edit selected annotation properties');
-    setNotice(changed ? `Property edit applied to compatible objects; ${entry.ids.length - candidates.length} locked object(s) preserved.`
-      : 'No compatible change applied. Original objects retained.');
+    const current = new Map(useAnnotationStore.getState().annotations.map(a => [a.id,a]));
+    const applied = changed ? requested.filter(r => {
+      const original = candidates.find(a=>a.id===r.id);
+      const next = current.get(r.id);
+      return original && next && JSON.stringify(original.data) !== JSON.stringify(next.data);
+    }).length : 0;
+    setNotice(`${applied} changed; ${entry.ids.length-candidates.length} locked or unavailable; ${candidates.length-applied} unchanged or unsupported. Original objects retained where not changed.`);
   };
   const renderField = (entry: ReturnType<typeof summarizeBulkAppearance>[number]) => {
     const common = entry.ids.length === selection.length;

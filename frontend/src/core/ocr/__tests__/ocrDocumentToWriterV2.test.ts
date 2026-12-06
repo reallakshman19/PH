@@ -117,14 +117,16 @@ describe('ocrDocumentToWriterV2', () => {
     expect(tableElem.tableData?.rows[1].cells[1].text).toBe('₹ 15,000');
   });
 
-  it('filters out blocks below minConfidence threshold', () => {
+  it('retains low-confidence readings with an advisory warning and no forced output colour', () => {
     const res = convertOcrDocumentToWriterElements(sampleResult, {
       minConfidence: 0.50,
     });
 
-    // The block with confidence 0.40 should be excluded
-    expect(res.elements).toHaveLength(4);
-    expect(res.elements.some((e) => e.plainText === 'Faint watermark text')).toBe(false);
+    expect(res.elements).toHaveLength(5);
+    const retained = res.elements.find(e => e.plainText === 'Faint watermark text');
+    expect(retained).toBeDefined();
+    expect(retained?.style.backgroundColor).toBeUndefined();
+    expect(res.warnings?.join(' ')).toContain('1 low-confidence block');
   });
 
   it('respects includeTables and includeText options', () => {

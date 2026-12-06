@@ -86,6 +86,18 @@ function markupNeedsStableClipboardPage(annotation: PdfAnnotation): boolean {
       || annotation.data.nativeOriginalName || annotation.data.nativeSourceRef || annotation.data.nativeCopySource));
 }
 
+/** Only standalone app geometry/text can be copied to a different PDF.
+ * Native appearance references, imported resources and engineering identities
+ * must remain attached to their source until a portable adapter exists. */
+function portableAnnotation(annotation: PdfAnnotation): boolean {
+  const types = ['textbox','callout','shape-rect','shape-ellipse','shape-polygon','shape-cloud','line','arrow','ink','sticky-note','comment'];
+  const data = annotation.data;
+  return types.includes(annotation.type) && !data.isPipeRun && !data.isDimension
+    && !data.importedFromPdfVector && !data.importedFromRasterTrace && !data.hasCustomAppearance
+    && !data.review?.replies.length
+    && !Object.entries(data).some(([key,value]) => key.startsWith('native') && value !== undefined && value !== null && value !== false);
+}
+
 function clipboardPageSnapshot(graph: PageGraph<PageNode> | null): string | null {
   if (!graph || !graph.pages.length) return null;
   const ids = new Set<string>();
@@ -903,17 +915,19 @@ export const useAnnotationStore =
     const currentSnapshot = clipboardPageSnapshot(session.pageGraph);
     const sourceClipboard = current.clipboard.filter(annotation => {
       // Native references must remain bound to their source revision.
-      if (documentChanged) return false;
-      if (!markupNeedsStableClipboardPage(annotation)) return true;
       const destination = targetPage ?? annotation.pageNumber;
       const pageCount = session.pageGraph?.pages.length ?? 0;
+      if (documentChanged) return Boolean(session.documentKey && current.clipboardPageSnapshot && portableAnnotation(annotation)
+        && Number.isInteger(destination) && destination >= 1 && destination <= pageCount);
+      if (pageCount && (!Number.isInteger(destination) || destination < 1 || destination > pageCount)) return false;
+      if (!markupNeedsStableClipboardPage(annotation)) return true;
       return Boolean(session.documentKey && current.clipboardPageSnapshot
         && current.clipboardPageSnapshot === currentSnapshot
         && Number.isInteger(destination) && destination >= 1 && destination <= pageCount
         && Number.isInteger(annotation.pageNumber) && annotation.pageNumber >= 1 && annotation.pageNumber <= pageCount);
     }).map(annotation => structuredClone(annotation));
     const skipped = current.clipboard.length - sourceClipboard.length;
-    if (skipped) useToastStore.getState().addToast({ type: 'info', title: 'Clipboard items retained',
+    if (skipped) useToastStore.getState().addToast({ type: 'info', title: sourceClipboard.length ? 'Clipboard items retained' : 'Copy markup again',
       message: `${skipped} item(s) require their original document or page layout. Compatible items will be pasted; the complete clipboard remains available.`, duration: 6000 });
     if (!sourceClipboard.length) return;
     const generation = getDocumentSessionGeneration();
@@ -929,6 +943,7 @@ export const useAnnotationStore =
           const offsetX = 18;
           const offsetY = 18;
           const data = cloneAnnotationData(annotation, now, { x: offsetX, y: offsetY });
+          if (documentChanged) delete data.nativeCopySource;
           const destination = targetPage ?? annotation.pageNumber;
           const sourceRotation = targetGraph?.pages[annotation.pageNumber - 1]?.rotation;
           const targetRotation = targetGraph?.pages[destination - 1]?.rotation;

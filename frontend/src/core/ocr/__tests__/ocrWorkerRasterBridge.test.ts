@@ -107,7 +107,8 @@ describe('ocrWorkerRasterBridge', () => {
     });
   });
 
-  it('throws when worker returns no region page input', async () => {
+  it('attempts browser recovery when worker returns no region page input, and reports invalid source', async () => {
+    const messages:string[]=[];
     const client = {
       async rasterizeRegion() {
         return [];
@@ -131,8 +132,10 @@ describe('ocrWorkerRasterBridge', () => {
         maxCanvasPixels: 16_000_000,
         useWorker: true,
         workerClient: client,
+        onProgress: progress => messages.push(progress.message ?? ''),
       }),
-    ).rejects.toThrow('returned no region page input');
+    ).rejects.toThrow('Invalid PDF structure');
+    expect(messages.some(message=>message.includes('retrying selected region'))).toBe(true);
   });
 
   it('uses progress message helper', () => {

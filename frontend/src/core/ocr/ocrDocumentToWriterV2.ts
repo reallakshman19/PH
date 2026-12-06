@@ -171,7 +171,7 @@ export function convertOcrDocumentToWriterElements(
             zIndex: 10,
             fontFamily: 'Aptos',
             fontSize: 11,
-            ...(confidence<minConfidence?{backgroundColor:'#FEF3C7'}:{}),
+ 
           },
           createdAt: timestamp,
           updatedAt: timestamp,
