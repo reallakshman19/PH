@@ -1,3 +1,4 @@
+import {withNativeResourceOperation,hasNativeResourceReferences} from '@/core/pdf-annotations/nativeClipboardSource';
 import { v4 as uuidv4 } from 'uuid';
 
 import {
@@ -84,7 +85,11 @@ export async function commitDurableStateMutation(
   });
 }
 
-async function commitDurableStateTransactionWithinQueue(
+function commitDurableStateTransactionWithinQueue(input:CommitDurableStateTransactionInput,owner:MutationOwner):Promise<boolean>{
+  const work=()=>commitOwnedStateTransaction(input,owner);
+  return hasNativeResourceReferences(input.before.annotations)||hasNativeResourceReferences(input.after.annotations)?withNativeResourceOperation(work):work();
+}
+async function commitOwnedStateTransaction(
   input: CommitDurableStateTransactionInput,
   owner: MutationOwner,
 ): Promise<boolean> {
@@ -234,7 +239,7 @@ async function commitDurableStateTransactionWithinQueue(
         input.command.type==='WRITER_CHANGE'
           ? {type:'WRITER_CHANGE',payload:{action:'Retain partially applied Writer state',elementIds:[]}}
           : {type:'ANNOTATION_CHANGE',payload:{action:'Retain partially applied annotation state',annotationIds:[]}},
-        'system',sessionSnapshot.documentKey,
+        'system',input.command.documentKey,
       );
       const surviving=complete?transaction:buildStateHistoryTransaction({
         command:recoveryCommand,label:'Retain partially applied state',before:input.before,after:actual,

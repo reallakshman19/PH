@@ -1,3 +1,4 @@
+import {withNativeResourceOperation,hasNativeResourceReferences,setNativeResourceReferenceScope} from '@/core/pdf-annotations/nativeClipboardSource';
 import { create } from 'zustand';
 import { materializePdfCommand } from '../commands/types';
 import {
@@ -93,6 +94,11 @@ interface AnnotationState {
 const nativeClipboardBytes=new WeakMap<PdfAnnotation,Uint8Array>();
 type ExternalClipboardOrigin={source:NonNullable<AnnotationData['nativeCopySource']>;model?:PdfAnnotation;persistent:boolean};
 const preparedNativeClipboard=new WeakMap<PdfAnnotation,Promise<ExternalClipboardOrigin>>();
+const preparedClipboardReferences=new WeakSet<PdfAnnotation>();
+function refreshNativeAnnotationScope(){
+  const state=useAnnotationStore.getState();
+  setNativeResourceReferenceScope('annotations',hasNativeResourceReferences(state.annotations)||hasNativeResourceReferences(state.clipboard)||state.clipboard.some(item=>preparedClipboardReferences.has(item)));
+}
 async function prepareExternalClipboardOrigin(item:PdfAnnotation):Promise<ExternalClipboardOrigin>{
   const existing=preparedNativeClipboard.get(item);
   if(existing){
@@ -109,6 +115,8 @@ async function prepareExternalClipboardOrigin(item:PdfAnnotation):Promise<Extern
     const result=await task;
     // The extracted capsule replaces the clipboard's whole-PDF dependency.
     nativeClipboardBytes.delete(item);
+    preparedClipboardReferences.add(item);
+    refreshNativeAnnotationScope();
     return result;
   }catch(cause){preparedNativeClipboard.delete(item);throw cause;}
 }
@@ -1210,7 +1218,7 @@ export const useAnnotationStore =
     });
     // A failed resource extraction never discards the remaining clipboard.
     // Process sequentially to avoid parsing multiple large source PDFs at once.
-    return (async()=>{
+    return withNativeResourceOperation(async()=>{
       const origins=new Map<string,ExternalClipboardOrigin>();
       for(const item of candidates){
         if(!ownsDestinationSession())return finish(false);
@@ -1221,7 +1229,7 @@ export const useAnnotationStore =
         }
       }
       return applyPrepared(origins);
-    })().catch(cause=>{
+    }).catch(cause=>{
       logError('annotation','Native clipboard preparation failed',{error:String(cause)});return finish(false);
     });
   },
@@ -1405,11 +1413,7 @@ useSessionStore.subscribe(() => {
   useAnnotationStore.setState({ pageCalibrations: {} });
 });
 
-/** Recovery hydration and direct model restoration may introduce references
- * before a preview is requested. Hold the tab lease for those roots too. */
+/** Track live model and clipboard references, including prepared capsules. */
 useAnnotationStore.subscribe((next,previous)=>{
-  if(next.annotations===previous.annotations&&next.clipboard===previous.clipboard)return;
-  if(next.annotations.some(a=>a.data.nativeCopySource?.assetId)||next.clipboard.some(a=>a.data.nativeCopySource?.assetId)){
-    void import('@/core/pdf-annotations/nativeClipboardSource').then(module=>module.ensureNativeResourceSessionOwnership()).catch(()=>undefined);
-  }
+  if(next.annotations!==previous.annotations||next.clipboard!==previous.clipboard)refreshNativeAnnotationScope();
 });

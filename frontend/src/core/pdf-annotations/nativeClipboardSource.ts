@@ -6,29 +6,51 @@ import {computeFileHash} from '@/core/document/fileHash';
 const memory=new Map<string,Uint8Array>();
 const validId=(id:string)=>/^[a-f0-9]{64}$/.test(id);
 const OWNERSHIP_LOCK='docplane-native-clipboard-ownership-v1';
-let ownership:Promise<boolean>|undefined;
-
-/** Hold a shared cross-tab lease for the lifetime of a resource-using tab.
- * Browser-managed locks disappear when the tab exits. A failed lease never
- * prevents editing: cleanup independently requires an exclusive lease. */
-export function ensureNativeResourceSessionOwnership():Promise<boolean>{
-  if(ownership)return ownership;
+type Ownership={ready:Promise<boolean>;release:()=>void};
+let ownership:Ownership|undefined;
+const liveScopes=new Set<string>();
+let operations=0;
+const demanded=()=>operations>0||liveScopes.size>0;
+export function hasNativeResourceReferences(items:readonly {data?:{nativeCopySource?:{assetId?:string}}}[]):boolean{
+  return items.some(item=>Boolean(item.data?.nativeCopySource?.assetId));
+}
+function acquire():Promise<boolean>{
+  if(ownership)return ownership.ready;
   const locks=globalThis.navigator?.locks;
   if(!locks?.request)return Promise.resolve(false);
-  ownership=new Promise<boolean>(resolve=>{
-    void locks.request(OWNERSHIP_LOCK,{mode:'shared'},async lock=>{
-      resolve(Boolean(lock));
-      if(lock)await new Promise<void>(()=>{});
-    }).catch(()=>{ownership=undefined;resolve(false);});
+  let finish!:()=>void;
+  const released=new Promise<void>(resolve=>{finish=resolve;});
+  const slot:Ownership={ready:Promise.resolve(false),release:finish};
+  ownership=slot;
+  slot.ready=new Promise<boolean>(resolve=>{
+    try{
+      void locks.request(OWNERSHIP_LOCK,{mode:'shared'},async lock=>{
+        resolve(Boolean(lock));
+        if(lock)await released;
+      }).catch(()=>{if(ownership===slot)ownership=undefined;resolve(false);});
+    }catch{if(ownership===slot)ownership=undefined;resolve(false);}
   });
-  return ownership;
+  return slot.ready;
+}
+function releaseIfUnused(){
+  if(!demanded()&&ownership){const old=ownership;ownership=undefined;old.release();}
+}
+/** Register live references synchronously and release the last dependency. */
+export function setNativeResourceReferenceScope(scope:string,active:boolean):void{
+  if(active){liveScopes.add(scope);void acquire();}
+  else{liveScopes.delete(scope);releaseIfUnused();}
+}
+export async function withNativeResourceOperation<T>(work:()=>Promise<T>):Promise<T>{
+  operations++;
+  try{await acquire();return await work();}
+  finally{operations--;releaseIfUnused();}
 }
 async function directory(create:boolean){
   if(!globalThis.navigator?.storage?.getDirectory)throw new Error('Native clipboard storage unavailable.');
   return (await navigator.storage.getDirectory()).getDirectoryHandle('docplane-native-clipboard',{create});
 }
 export async function retainNativeClipboardSource(bytes:Uint8Array):Promise<{assetId:string;persistent:boolean}>{
-  await ensureNativeResourceSessionOwnership();
+  return withNativeResourceOperation(async()=>{
   const assetId=await computeFileHash(bytes);
   const captured=Uint8Array.from(bytes);
   memory.set(assetId,captured);
@@ -47,16 +69,18 @@ export async function retainNativeClipboardSource(bytes:Uint8Array):Promise<{ass
     memory.delete(assetId);
     return {assetId,persistent:true};
   }catch{return {assetId,persistent:false};}
+  });
 }
 export async function loadNativeClipboardSource(assetId:string):Promise<Uint8Array>{
   if(!validId(assetId))throw new Error('Invalid native clipboard asset identity.');
-  await ensureNativeResourceSessionOwnership();
+  return withNativeResourceOperation(async()=>{
   const cached=memory.get(assetId);
   if(cached)return Uint8Array.from(cached);
   const file=await (await (await directory(false)).getFileHandle(assetId+'.pdf')).getFile();
   const bytes=new Uint8Array(await file.arrayBuffer());
   if(await computeFileHash(bytes)!==assetId)throw new Error('Native clipboard source bytes changed.');
   return bytes;
+  });
 }
 
 /** Retry failed independent storage only for memory-backed resources. A
@@ -110,6 +134,7 @@ export async function collectUnreferencedNativeClipboardSources(
   const result:NativeClipboardCleanupResult={removed:[],reclaimedBytes:0,retained:0,warnings:[]};
   const locks=globalThis.navigator?.locks;
   if(!locks?.request){result.warnings.push('Cross-tab ownership is unavailable; resources retained.');return result;}
+  if(demanded()){result.warnings.push('Native resources are currently referenced; cleanup deferred.');return result;}
   // Never wait on a live editing tab. A later explicit cleanup can retry.
   return locks.request(OWNERSHIP_LOCK,{mode:'exclusive',ifAvailable:true},async lock=>{
     if(!lock){result.warnings.push('A tab is using native resources; close resource-using tabs before cleanup.');return result;}
@@ -124,9 +149,11 @@ export async function collectUnreferencedNativeClipboardSources(
       if(!candidates.length)return result;
       const dir=await directory(false);
       for(const candidate of candidates){
+        if(demanded()){result.warnings.push('A resource operation started; cleanup deferred.');break;}
         try{
           const file=await (await dir.getFileHandle(candidate.assetId+'.pdf')).getFile();
           if(file.lastModified!==candidate.lastModified||file.size!==candidate.byteLength)continue;
+          if(demanded()){result.warnings.push('A resource operation started; cleanup deferred.');break;}
           await dir.removeEntry(candidate.assetId+'.pdf');
           result.removed.push(candidate.assetId);result.reclaimedBytes+=file.size;result.retained--;
         }catch(cause){result.warnings.push(candidate.assetId+': '+String(cause));}

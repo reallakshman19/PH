@@ -15,7 +15,7 @@ import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { copyNativeResourceDictionaries } from './nativeResourceGraph';
 import {isNativeFreeTextRigidTransform} from '@/core/annotations/freeTextRigidGeometry';
 import {supportsNativeAppearanceStates,mapNativeAppearanceStates} from './nativeAppearanceStates';
-import { loadNativeClipboardSource } from './nativeClipboardSource';
+import { loadNativeClipboardSource,withNativeResourceOperation,hasNativeResourceReferences } from './nativeClipboardSource';
 import {
   attachNativeMarkupAppearance,
   attachNativeStampAppearance,
@@ -202,6 +202,10 @@ export async function writeNativePdfAnnotations(
   annotations: PdfAnnotation[],
   options: NativeAnnotationWriteOptions = {},
 ): Promise<NativeAnnotationWriteResult> {
+  const work=()=>writeNativePdfAnnotationsOwned(baseBytes,annotations,options);
+  return hasNativeResourceReferences(annotations)?withNativeResourceOperation(work):work();
+}
+async function writeNativePdfAnnotationsOwned(baseBytes:Uint8Array,annotations:PdfAnnotation[],options:NativeAnnotationWriteOptions):Promise<NativeAnnotationWriteResult>{
   const auth = options.nativeDeletionAuthorization;
   if (!options.preserveUnsupportedNativeEdits || !options.replaceManagedAnnotations || !auth) {
     return writeNativePdfAnnotationsStrict(baseBytes, annotations, options);
