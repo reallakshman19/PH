@@ -14,7 +14,6 @@ import {
   performEditablePdfSave,
 } from '@/core/document/fileSaveWorkflow';
 import { useSessionStore } from '@/core/session/store';
-import { useAnnotationStore } from '@/core/annotations/store';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { error as logError, warn } from '@/core/logger/service';
 import { useToastStore } from '@/core/toast/store';
@@ -53,21 +52,12 @@ export const ToolbarFile: React.FC = () => {
     failSaveOperation: state.failSaveOperation,
   })));
 
-  const { nativeIntegrity, hydratedDocumentKey } = useAnnotationStore(useShallow((state) => ({
-    nativeIntegrity: state.nativeIntegrity,
-    hydratedDocumentKey: state.hydratedDocumentKey,
-  })));
   const blankWriterMeta = useWriterV2Store((state) =>
     state.documentMeta?.mode === 'blankDocument' ? state.documentMeta : null,
   );
   const isBlankWriterDocument = Boolean(blankWriterMeta);
   const addToast = useToastStore((state) => state.addToast);
 
-  const isEncryptedSource = useSessionStore((state) => state.isEncryptedSource);
-  const canRewriteNative = Boolean(workingBytes && !isEncryptedSource && hydratedDocumentKey
-    && hydratedDocumentKey === useSessionStore.getState().documentKey
-    && nativeIntegrity.documentKey === hydratedDocumentKey
-    && nativeIntegrity.status === 'COMPLETE');
   const canPrint = Boolean(workingBytes) || isBlankWriterDocument;
 
   const handleOpen = async () => {
@@ -187,7 +177,7 @@ export const ToolbarFile: React.FC = () => {
     const ownsStatus = () => isDocumentSessionOwnerCurrent(owner) &&
       useSessionStore.getState().saveState === operation;
     try {
-      const { bytes } = await buildCurrentFlattenedPdf();
+      const { bytes, warnings = [] } = await buildCurrentFlattenedPdf();
       if (!ownsStatus()) return;
       if (!isDocumentMutationOwnerCurrent(owner)) {
         const message = 'The PDF changed during export. Start the export again.';
@@ -196,24 +186,24 @@ export const ToolbarFile: React.FC = () => {
         return;
       }
       const exportName = blankWriterMeta
-        ? `${safeDownloadBaseName(blankWriterMeta.title)}.writer-flattened.pdf`
-        : `${(fileName ?? 'document.pdf').replace(/\.pdf$/i, '')}-${kind}.pdf`;
+        ? `${safeDownloadBaseName(blankWriterMeta.title)}.writer-flattened${warnings.length ? '-with-warnings' : ''}.pdf`
+        : `${(fileName ?? 'document.pdf').replace(/\.pdf$/i, '')}-${kind}${warnings.length ? '-with-warnings' : ''}.pdf`;
       const delivery = await FileAdapter.deliverPdfCopy(bytes, exportName);
       if (!ownsStatus()) return;
       if (delivery === 'saved') {
-        const message = `Exported ${exportName}.`;
+        const message = `Exported ${exportName}.` + (warnings.length ? '\n' + warnings.join('\n') : '');
         completeSaveOperation(message);
         recordSaveExportAction(command, 'success', message);
-        addToast({ type: 'success', title: 'Exported Successfully', message });
+        addToast({ type: warnings.length ? 'info' : 'success', title: warnings.length ? 'Exported with warnings' : 'Exported Successfully', message });
         return;
       }
       const cancelled = delivery === 'cancelled';
       const message = cancelled
         ? 'Export cancelled. No download started.'
-        : `Download started for ${exportName}; browser file receipt cannot be verified.`;
+        : `Download started for ${exportName}; browser file receipt cannot be verified.` + (warnings.length ? '\n' + warnings.join('\n') : '');
       useSessionStore.setState({ saveState: { status: 'idle', message } });
       if (!cancelled) recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', message);
-      addToast({ type: 'info', title: cancelled ? 'Export Cancelled' : 'Download Started', message });
+      addToast({ type: 'info', title: cancelled ? 'Export Cancelled' : warnings.length ? 'Export download with warnings' : 'Download Started', message });
     } catch (err) {
       if (!ownsStatus()) return;
       const message = err instanceof Error ? err.message : String(err);
@@ -284,7 +274,7 @@ export const ToolbarFile: React.FC = () => {
       </Tooltip>
 
       <Tooltip content="Export flattened PDF">
-        <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={() => void handleFlattenedExport('annotated')} disabled={!canRewriteNative}>
+        <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={() => void handleFlattenedExport('annotated')} disabled={!workingBytes}>
           <FileOutput className="w-4 h-4" />
         </Button>
       </Tooltip>

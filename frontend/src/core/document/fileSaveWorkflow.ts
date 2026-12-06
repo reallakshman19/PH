@@ -110,35 +110,39 @@ async function loadCustomBookmarksForSave(
   }
 }
 
-export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }> {
+export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array; warnings?: string[] }> {
   const owner = captureDocumentMutationOwner();
   await flushWriterEditorForSave();
   assertDocumentMutationOwner(owner);
   const session = useSessionStore.getState();
   const writerState = useWriterV2Store.getState();
   const blank = writerState.documentMeta?.mode === 'blankDocument';
-  const writer = blank || writerState.elements.length || writerState.assetRecords.length
-    ? captureWriterOutputSnapshot('verified-save') : null;
-  if (blank && writer) {
-    return { bytes: await exportCurrentWriterPdf({ snapshot: writer }) };
+  if (blank) {
+    return { bytes: await exportCurrentWriterPdf({ snapshot: captureWriterOutputSnapshot('verified-save') }) };
   }
-
   const workingBytes = session.workingBytes;
   if (!workingBytes) throw new Error('No working PDF is loaded');
-  if (session.writerRecoveryBlocked) {
-    throw new Error('The embedded Writer layer could not be restored. PDF export is blocked to avoid omitting it.');
+  const warnings: string[] = [];
+  if (session.isEncryptedSource) return {
+    bytes: workingBytes, warnings: ['Password-protected source retained unchanged; pending edits were not applied.'],
+  };
+  let writer: ReturnType<typeof captureWriterOutputSnapshot> | null = null;
+  if (session.writerRecoveryBlocked) warnings.push('Embedded Writer layer could not be restored; original source retained.');
+  else if (writerState.elements.length || writerState.assetRecords.length) {
+    try { writer = captureWriterOutputSnapshot('recovery-copy'); }
+    catch (cause) { warnings.push('Writer layer remains in the open document: ' + String(cause)); }
   }
   const annotations = useAnnotationStore.getState();
   const legacyElements = useCalloutStore.getState().elements;
   const acroFormState = useAcroFormStore.getState();
   const formFieldValues =
     acroFormState.documentKey === session.documentKey && acroFormState.dirtyFieldNames.length > 0
-      ? acroFormState.getChangedFieldValues()
-      : undefined;
+      ? acroFormState.getChangedFieldValues() : undefined;
   const assertCurrent = () => {
     assertDocumentMutationOwner(owner);
     if ((writer && !isWriterOutputSnapshotCurrent(writer))
       || useWriterV2Store.getState().elements !== writerState.elements
+      || useWriterV2Store.getState().assetRecords !== writerState.assetRecords
       || useAnnotationStore.getState().annotations !== annotations.annotations
       || useAnnotationStore.getState().nativeDeletionTombstones !== annotations.nativeDeletionTombstones
       || useCalloutStore.getState().elements !== legacyElements
@@ -146,7 +150,10 @@ export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }>
       throw new Error('The document changed during export. Start the export again.');
     }
   };
-  const nativeDeletionAuthorization = await getVerifiedNativeAuthorization();
+  let nativeDeletionAuthorization: Awaited<ReturnType<typeof getVerifiedNativeAuthorization>> | undefined;
+  let nativeAuthorizationWarning: string | undefined;
+  try { nativeDeletionAuthorization = await getVerifiedNativeAuthorization(); }
+  catch (cause) { nativeAuthorizationWarning = String(cause); }
   const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
   assertCurrent();
   const base = await composeCommittedPdf({
@@ -157,31 +164,27 @@ export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }>
     nativeDeletionAuthorization,
     preserveUnsupportedNativeEdits: true,
     preserveUnsupportedFlattening: true,
+    recoverIndependentStages: true,
+    ...(nativeAuthorizationWarning ? { nativeAuthorizationWarning } : {}),
     ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
     ...(formFieldValues ? { formFieldValues, flattenFormFields: true } : {}),
   });
   assertCurrent();
-  const notifyDeferred = () => {
-    const deferred=base.deferredNativeEdits??[],retained=base.retainedNativeAnnotations??[];
-    if (!deferred.length&&!retained.length) return;
-    const detail = [
-      ...deferred.map(edit=>`Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): original appearance retained; pending edit stays open. ${edit.reason}`),
-      ...retained.map(edit=>`Page ${edit.pageNumber}, ${edit.subtype} (${edit.annotationId}): annotation and review family remain editable. ${edit.reason}`),
-    ].join('\n');
-    useToastStore.getState().addToast({
-      type: 'info', title: retained.length ? 'Partially flattened export — annotations retained' : 'Flattened export with warnings',
-      message: (retained.length ? 'The output is not fully flattened. Unsupported annotation families remain editable.\n' : 'Pending appearance edits remain in the open document.\n') + detail,
-      duration: 20000,
-    });
-  };
-  if (!writer || !writer.elements.some(element => !element.hidden)) { notifyDeferred(); return { bytes: base.bytes }; }
-  if (base.pageCount !== session.pageCount) {
-    throw new Error('PDF export changed the page count before drawing the Writer layer.');
+  warnings.push(...(base.recoveryWarnings ?? []),
+    ...(base.deferredNativeEdits ?? []).map(edit => `Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): original appearance retained; pending edit stays open. ${edit.reason}`),
+    ...(base.retainedNativeAnnotations ?? []).map(edit => `Page ${edit.pageNumber}, ${edit.subtype} (${edit.annotationId}): annotation and review family remain editable. ${edit.reason}`),
+    ...(base.writerExportWarnings ?? []).map(edit => `Page ${edit.pageNumber}, callout ${edit.elementId}: ${edit.fallback}. ${edit.reason}`));
+  let bytes = base.bytes;
+  if (writer && writer.elements.some(element => !element.hidden)) {
+    try {
+      if (base.pageCount !== session.pageCount) throw new Error('Page count changed before rendering Writer');
+      bytes = await exportCurrentWriterPdf({ snapshot: writer, pdfBytes: base.bytes });
+    } catch (cause) {
+      warnings.push('Writer rendering incomplete; editable Writer content remains open: ' + String(cause));
+    }
   }
-  const bytes = await exportCurrentWriterPdf({ snapshot: writer, pdfBytes: base.bytes });
   assertCurrent();
-  notifyDeferred();
-  return { bytes };
+  return { bytes, ...(warnings.length ? { warnings } : {}) };
 }
 
 export async function performEditablePdfSave(
