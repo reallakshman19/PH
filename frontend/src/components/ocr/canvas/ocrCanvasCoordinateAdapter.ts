@@ -11,7 +11,7 @@ export interface ViewportRectStyle {
 
 /**
  * Converts a PDF user-space bounding box to viewport CSS pixel coordinates.
- * In PDF Hub, unrotated PDF user space coordinates are scaled by `viewportScale`.
+ * In DocSpace, unrotated PDF user space coordinates are scaled by `viewportScale`.
  */
 export function ocrRectToViewportStyle(
   rect: PdfRect,

@@ -118,7 +118,7 @@ describe('writeNativePdfAnnotations', () => {
     expect(reply!.get(PDFName.of('IRT'))).toBeTruthy();
   });
 
-  it('upserts PDF Hub annotations by NM instead of duplicating them across saves', async () => {
+  it('upserts DocSpace annotations by NM instead of duplicating them across saves', async () => {
     const bytes = await createPdf();
     const comment = annotation('comment-1', 'comment', {
       text: 'First text',
@@ -144,7 +144,7 @@ describe('writeNativePdfAnnotations', () => {
     expect(readString(matching[0], 'Contents')).toBe('Updated text');
   });
 
-  it('preserves pre-existing annotations not owned by PDF Hub', async () => {
+  it('preserves pre-existing annotations not owned by DocSpace', async () => {
     const source = await PDFDocument.create();
     const page = source.addPage([300, 400]);
     const existing = source.context.register(

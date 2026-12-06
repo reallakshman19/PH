@@ -1,12 +1,14 @@
-# Doc hub
+# DocSpace
 
 A client-side PDF editor and toolkit. It runs entirely in the browser — there
 is no backend. PDFs are opened, rendered, annotated, and exported all on the
 client, using `pdfjs-dist` for rendering and `pdf-lib` for byte-level PDF
 manipulation.
 
-**Live**: https://reallaksh19.github.io/Pdf-Hub/ (deployed from `main` via
+**Live**: https://reallakshman19.github.io/Pdf-Hub/ (deployed from `main` via
 `.github/workflows/deploy.yml`, GitHub Pages).
+
+The DocSpace name does not change existing project and CAD file compatibility or the deployed URL.
 
 ## What it does today
 

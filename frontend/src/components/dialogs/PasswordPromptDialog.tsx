@@ -52,7 +52,7 @@ const PasswordPromptForm: React.FC<PasswordPromptFormProps> = ({
             {activeRequest.fileName || 'This PDF'} is encrypted.
           </p>
           <p className="text-slate-500 dark:text-slate-400 mt-1">
-            Enter the document password to view, search, and print it in Doc hub.
+            Enter the document password to view, search, and print it in DocSpace.
           </p>
         </div>
       </div>

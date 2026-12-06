@@ -48,9 +48,9 @@ describe('portable annotation typography', () => {
     expect(second.paintedStyles).toEqual([['Helvetica', 12], ['Courier', 32], ['Helvetica', 12]]);
     expect((await readNativePdfAnnotations(edited.bytes)).annotations[0].data.calloutTextRuns).toEqual(editedRuns);
 
-    second.root.set(PDFName.of('Contents'), PDFString.of('Edited outside PDF Hub'));
+    second.root.set(PDFName.of('Contents'), PDFString.of('Edited outside DocSpace'));
     const [externallyEdited] = (await readNativePdfAnnotations(await second.doc.save())).annotations;
-    expect(externallyEdited.data.text).toBe('Edited outside PDF Hub');
+    expect(externallyEdited.data.text).toBe('Edited outside DocSpace');
     expect(externallyEdited.data.calloutTextRuns).toBeUndefined();
   });
 

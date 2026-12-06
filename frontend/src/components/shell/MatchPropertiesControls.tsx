@@ -88,7 +88,7 @@ function MatchPropertiesPanel() {
     {phase !== 'idle' && <span role="status" className="text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">{message}</span>}
     {open && createPortal(
       <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-3" onMouseDown={e => { if (e.target === e.currentTarget) setOpen(false); }}>
-        <section role="dialog" aria-label="Annotation property tools" aria-modal="true" className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded bg-white dark:bg-slate-900 p-4 text-sm shadow-lg space-y-3">
+        <section role="dialog" aria-label="Annotation property tools" aria-modal="true" className="annotation-property-tools w-full max-w-md max-h-[90vh] overflow-y-auto rounded bg-white dark:bg-slate-900 p-4 text-sm shadow-lg space-y-3">
           <div className="flex items-center justify-between"><h2 className="font-semibold">Property tools</h2><button className={buttonClass} onClick={() => setOpen(false)}>Close</button></div>
           <div className="flex flex-wrap gap-2">
             <button className={buttonClass} disabled={selected.length !== 1 || !source} onClick={() => setNotice(copyAnnotationProperties() ? 'Properties copied.' : 'No transferable properties.')}>Copy Properties</button>

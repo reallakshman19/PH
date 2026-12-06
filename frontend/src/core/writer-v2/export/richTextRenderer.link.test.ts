@@ -77,7 +77,7 @@ describe('richTextRenderer — links and checklists', () => {
         {
           type: 'link',
           url: 'https://pdfhub.app',
-          children: [{ type: 'text', text: 'PDF Hub', format: 1, style: '' }],
+          children: [{ type: 'text', text: 'DocSpace', format: 1, style: '' }],
         },
         { type: 'text', text: ' for more.', format: 0, style: '' },
       ],

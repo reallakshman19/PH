@@ -68,7 +68,7 @@ function captureError(
   }
 }
 
-describe('PDF Hub SDK host client', () => {
+describe('DocSpace SDK host client', () => {
   afterEach(() => {
     clearGlobalHost();
     vi.restoreAllMocks();

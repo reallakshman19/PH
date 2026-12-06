@@ -20,7 +20,7 @@ describe('writerV2Store blank document mode', () => {
     });
 
     const meta = useWriterV2Store.getState().createBlankWriterDocument({
-      title: 'New Doc Hub File',
+      title: 'New DocSpace File',
       documentFingerprint: 'blank-doc-1',
       pageSetup: WRITER_PAGE_PRESETS.Letter,
       pageCount: 2,
@@ -31,7 +31,7 @@ describe('writerV2Store blank document mode', () => {
 
     expect(meta.mode).toBe('blankDocument');
     expect(state.currentDocumentFingerprint).toBe('blank-doc-1');
-    expect(state.documentMeta?.title).toBe('New Doc Hub File');
+    expect(state.documentMeta?.title).toBe('New DocSpace File');
     expect(state.documentMeta?.pageSetup.preset).toBe('Letter');
     expect(state.documentMeta?.pageCount).toBe(2);
     expect(state.elements).toEqual([]);

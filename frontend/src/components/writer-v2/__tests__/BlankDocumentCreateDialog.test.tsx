@@ -43,7 +43,7 @@ describe('BlankDocumentCreateDialog', () => {
     );
 
     fireEvent.change(screen.getByLabelText('Document name'), {
-      target: { value: 'Doc Hub Plan' },
+      target: { value: 'DocSpace Plan' },
     });
     fireEvent.change(screen.getByLabelText('Page size'), {
       target: { value: 'Letter' },
@@ -61,7 +61,7 @@ describe('BlankDocumentCreateDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Writer document' }));
 
     expect(onCreate).toHaveBeenCalledTimes(1);
-    expect(onCreate.mock.calls[0][0].title).toBe('Doc Hub Plan');
+    expect(onCreate.mock.calls[0][0].title).toBe('DocSpace Plan');
     expect(onCreate.mock.calls[0][0].pageCount).toBe(3);
     expect(onCreate.mock.calls[0][0].pageSetup.preset).toBe('Letter');
     expect(onCreate.mock.calls[0][0].pageSetup.width).toBe(792);

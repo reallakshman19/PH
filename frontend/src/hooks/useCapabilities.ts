@@ -36,7 +36,7 @@ const getServerHealthUrl = (): string => {
 
 /**
  * Determine initial mode from build-time env.
- * Static is the default because PDF Hub is deployed as a browser-only app.
+ * Static is the default because DocSpace is deployed as a browser-only app.
  * Server probing is opt-in to avoid noisy 404s on GitHub Pages/Vite static builds.
  */
 function getInitialMode(): AppMode {
