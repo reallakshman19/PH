@@ -237,12 +237,12 @@ interface AnnotationActions {
   nudgeSelectedAnnotations: (dx: number, dy: number) => Promise<AnnotationBatchResult>;
   alignSelection: (mode: AlignMode) => Promise<AnnotationBatchResult>;
   distributeSelection: (mode: DistributeMode) => Promise<AnnotationBatchResult>;
-  setReviewStatusForSelection: (status: ReviewStatus) => void;
+  setReviewStatusForSelection: (status: ReviewStatus) => Promise<AnnotationBatchResult>;
   setReviewStatus: (id: string, status: ReviewStatus) => void;
   addReviewReply: (id: string, content: string, author?: string) => void;
   updateReviewReply: (id: string, replyId: string, content: string) => void;
   deleteReviewReply: (id: string, replyId: string) => void;
-  toggleLockSelection: () => void;
+  toggleLockSelection: () => Promise<AnnotationBatchResult>;
   updateStyleForSelection: (stylePatch: Partial<AnnotationStyle> & Partial<AnnotationData>) => Promise<boolean>;
   applyAppearancePatches: (updates: readonly AppearanceUpdate[], historyLabel?: string) => Promise<boolean>;
   applyAppearanceBatch: (updates: readonly AppearanceUpdate[], historyLabel?: string) => Promise<AnnotationBatchResult>;
@@ -1226,24 +1226,20 @@ export const useAnnotationStore =
   },
   alignSelection: mode=>runLayout(get().selectedAnnotationIds,{kind:'align',mode},'Align annotations'),
   distributeSelection: mode=>runLayout(get().selectedAnnotationIds,{kind:'distribute',mode},'Distribute annotations'),
-  setReviewStatusForSelection: (status) => {
-    const targetIds = [
-      ...get().selectedAnnotationIds,
-    ];
-    runMutation((state) => {
-      if (targetIds.length === 0) return state;
-
-      const selectedSet = new Set(targetIds);
-      const updatedAt = Date.now();
-      const nextAnnotations = state.annotations.map((annotation) =>
-        selectedSet.has(annotation.id)
-          ? withAnnotationReviewStatus(annotation, status, updatedAt)
-          : annotation,
-      );
-
-      return annotationSnapshot(state, nextAnnotations);
-    });
-  },
+  setReviewStatusForSelection:status=>runBatch(get().selectedAnnotationIds,'Update review status',(state,members,outcomes)=>{
+    const changes=new Map<string,PdfAnnotation>();
+    const now=Date.now();
+    // Review status is conversation metadata, not geometry. Retain the
+    // established ability to review locked objects without unlocking them.
+    for(const item of members){
+      try{
+        if(item.data.review?.status===status){outcomes.set(item.id,{id:item.id,status:'unchanged-or-unsupported'});continue;}
+        changes.set(item.id,withAnnotationReviewStatus(item,status,now));
+        outcomes.set(item.id,{id:item.id,status:'changed'});
+      }catch(cause){outcomes.set(item.id,{id:item.id,status:'unresolved',reason:String(cause)});}
+    }
+    return changes.size?annotationSnapshot(state,state.annotations.map(item=>changes.get(item.id)??item)):null;
+  }),
   setReviewStatus: (id, status) =>
     runMutation((state) => {
       const annotation = state.annotations.find((item) => item.id === id);
@@ -1312,49 +1308,27 @@ export const useAnnotationStore =
       return annotationSnapshot(state, next, state.selectedAnnotationIds, state.activeAnnotationId);
     }),
 
-  toggleLockSelection: () => {
-    const targetIds = [
-      ...get().selectedAnnotationIds,
-    ];
-    runMutation((state) => {
-      if (targetIds.length === 0) return state;
-
-      const selectedSet = new Set(targetIds);
-      const shouldLock = state.annotations.some(
-        (annotation) =>
-          selectedSet.has(annotation.id) && annotation.data.locked !== true,
-      );
-
-      const nextAnnotations = state.annotations.map((annotation) =>
-        selectedSet.has(annotation.id)
-          ? {
-              ...annotation,
-              data: {
-                ...annotation.data,
-                locked: shouldLock,
-              },
-              updatedAt: Date.now(),
-            }
-          : annotation,
-      );
-
-      return annotationSnapshot(state, nextAnnotations);
-    });
-  },
-  updateStyleForSelection: (stylePatch) => {
-    const targetIds = new Set(get().selectedAnnotationIds);
-    const generation = getDocumentSessionGeneration();
-    return runMutation((state) => {
-      if (generation !== getDocumentSessionGeneration()) return null;
-      const updates: AnnotationUpdates = [];
-      for (const annotation of state.annotations) {
-        if (!targetIds.has(annotation.id)) continue;
-        const data = prepareAppearanceData(annotation, stylePatch, true);
-        if (data) updates.push({ id: annotation.id, data: { data } });
-      }
-      return patchAnnotations(state, updates);
-    }, 'Edit annotation appearance');
-  },
+  toggleLockSelection:()=>runBatch(get().selectedAnnotationIds,'Change annotation locks',(state,members,outcomes)=>{
+    const shouldLock=members.some(item=>item.data.locked!==true);
+    const changes=new Map<string,PdfAnnotation>();
+    const now=Date.now();
+    for(const item of members){
+      if(Boolean(item.data.locked)===shouldLock){outcomes.set(item.id,{id:item.id,status:'unchanged-or-unsupported'});continue;}
+      changes.set(item.id,{...item,data:{...item.data,locked:shouldLock},updatedAt:now});
+      outcomes.set(item.id,{id:item.id,status:'changed'});
+    }
+    return changes.size?annotationSnapshot(state,state.annotations.map(item=>changes.get(item.id)??item)):null;
+  }),
+  updateStyleForSelection:stylePatch=>runBatch(get().selectedAnnotationIds,'Edit annotation appearance',(state,members,outcomes)=>{
+    const updates:AnnotationUpdates=[];
+    for(const annotation of members){
+      try{
+        const data=prepareAppearanceData(annotation,stylePatch,true);
+        if(data)updates.push({id:annotation.id,data:{data}});
+      }catch(cause){outcomes.set(annotation.id,{id:annotation.id,status:'unresolved',reason:String(cause)});}
+    }
+    return patchAnnotations(state,updates,outcomes);
+  }).then(result=>result.committed),
 
   applyAppearancePatches: (updates, historyLabel = 'Match annotation properties') =>
     get().applyAppearanceBatch(updates,historyLabel).then(result=>result.committed),

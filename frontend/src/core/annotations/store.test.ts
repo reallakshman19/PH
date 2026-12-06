@@ -640,6 +640,18 @@ describe('annotation store', () => {
     expect(await store.applyAppearancePatches([{ id: 'box', patch: { fontSize: 18 } }])).toBe(false);
   });
 
+  it('reports heterogeneous lock and unlock outcomes through the batch path',async()=>{
+    const store=useAnnotationStore.getState();
+    store.setAnnotations([{...baseAnnotation('locked',1,10,20),data:{locked:true}},baseAnnotation('open',1,30,20)]);
+    store.setSelection(['locked','open']);
+    const first=await store.toggleLockSelection();
+    expect(first.items.map(item=>item.status)).toEqual(['unchanged-or-unsupported','changed']);
+    expect(useAnnotationStore.getState().annotations.every(a=>a.data.locked)).toBe(true);
+    const second=await store.toggleLockSelection();
+    expect(second.items.map(item=>item.status)).toEqual(['changed','changed']);
+    expect(useAnnotationStore.getState().annotations.every(a=>!a.data.locked)).toBe(true);
+  });
+
   it('returns duplicate outcomes while keeping source geometry and lock state',async()=>{
     const store=useAnnotationStore.getState();
     const locked={...baseAnnotation('locked',1,20,30),data:{locked:true}};
