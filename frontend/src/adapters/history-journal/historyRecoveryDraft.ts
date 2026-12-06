@@ -30,8 +30,7 @@ export function validateHistoryRecoveryDraft(draft: PendingHistoryDraft, journal
     ||draft.baseline.originalRevisionId!==draft.baseline.activeRevisionId))throw new Error('Invalid initial recovery baseline.');
   for (const manifest of [draft.baseline, draft.latest]) {
     if (manifest.journalId !== journalId || manifest.revisionStoreId !== draft.baseline.revisionStoreId
-      || manifest.originalRevisionId !== draft.baseline.originalRevisionId
-      || manifest.activeRevisionId !== draft.baseline.activeRevisionId) {
+      || manifest.originalRevisionId !== draft.baseline.originalRevisionId) {
       throw new Error('History recovery draft belongs to a different revision or journal.');
     }
   }

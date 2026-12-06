@@ -123,7 +123,7 @@ function overlayFor(primary: HistoryJournalStore) {
   return entry;
 }
 
-/** Recover a known same-revision journal write, retaining its exact baseline.
+/** Recover a known same-lineage journal write, retaining its exact baseline.
  * Not a general authorization API; callers pass their already prepared manifest. */
 export function retainVolatileHistoryManifest(store: HistoryJournalStore,
   previous: HistoryJournalManifest, next: HistoryJournalManifest): void {
@@ -133,9 +133,9 @@ export function retainVolatileHistoryManifest(store: HistoryJournalStore,
   }
   assertHistoryJournalManifest(previous);
   assertHistoryJournalManifest(next);
-  if (previous.journalId !== next.journalId || previous.activeRevisionId !== next.activeRevisionId
+  if (previous.journalId !== next.journalId || previous.originalRevisionId !== next.originalRevisionId
     || previous.revisionStoreId !== next.revisionStoreId) {
-    throw new Error('Recovery requires the same immutable PDF revision');
+    throw new Error('Recovery requires the same PDF lineage and journal');
   }
   const entry = overlayFor(primary);
   const old = entry.pending.get(next.journalId);

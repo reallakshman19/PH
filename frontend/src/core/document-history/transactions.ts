@@ -295,7 +295,7 @@ async function applyHistoryDirection(
         try {
           await publishHistoryJournalManifest(preparedJournal.store,preparedJournal.previousManifest,preparedJournal.manifest);
         } catch (cause) {
-          if (!canRestore() || targetRevisionId !== currentSession.activeRevisionId
+          if (!canRestore()
             || (!hasVolatileHistory(currentSession.historyJournalStoreId, currentSession.historyJournalId)
               && !(cause instanceof HistoryPublicationConflict))) throw cause;
           retainVolatileHistoryManifest(preparedJournal.store, preparedJournal.previousManifest, preparedJournal.manifest);
