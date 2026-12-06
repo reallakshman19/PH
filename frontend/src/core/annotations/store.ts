@@ -480,6 +480,9 @@ function patchAnnotations(state: AnnotationState, updates: AnnotationUpdates, ou
     try {
     const guardedPatch = guardNativeInteropAnnotationPatch(annotation, patch);
     if (Object.keys(guardedPatch).length === 0) return annotation;
+    // Native interop may discard unsupported fields. A patch which has
+    // no effective model change must not generate an undo entry or success.
+    if(Object.entries(guardedPatch).every(([key,value])=>JSON.stringify(value)===JSON.stringify(annotation[key as keyof PdfAnnotation])))return annotation;
 
     const updated = withNativeEditProvenance(
       annotation,

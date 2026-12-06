@@ -665,17 +665,19 @@ async function writeNativePdfAnnotationsStrict(
         return true;
       };
       try {
-        assertNativeRichTextRootMutationSupported(copyOrigin?.dict??existingRoot, annotation, lib);
+        // A copy is a newly owned overlay. Its copy-specific validation below
+        // resolves the real source graph and supports independent rich-text
+        // edits; the original-object import snapshot guard is not applicable.
+        if(!copyOrigin)assertNativeRichTextRootMutationSupported(existingRoot, annotation, lib);
       } catch (error) {
         if (retainUnsupported(error)) continue;
         throw error;
       }
-      assertNativeRichTextReplyMutationsSupported(
-        copyOrigin?remapCopiedReplyGraph(copyOrigin.replies,replies,lib):replyGraph,
-        replies,
-        lib,
-        deletedReplyIds,
-      );
+      if(copyOrigin){
+        // The copy remapper verifies original reply identity and exact
+        // content; cloned replies intentionally drop their import locks.
+        remapCopiedReplyGraph(copyOrigin.replies,replies,lib);
+      }else assertNativeRichTextReplyMutationsSupported(replyGraph,replies,lib,deletedReplyIds);
       const representedReplyIds = new Set(replies.map((reply) => reply.id));
       const removeOriginal = () => removeManagedAnnotationFamily(
         annots, nativeName, replyGraph, representedReplyIds, lib, sourceRef, deletedReplyIds,

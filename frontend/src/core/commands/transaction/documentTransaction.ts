@@ -493,6 +493,7 @@ export async function commitDocumentMutation(
   const writerBefore = writerHistorySnapshot();
   const historyState = useHistoryStore.getState();
   const historySnapshot = {
+    baseTransactionId:historyState.baseTransactionId??null,
     undoStack: [...historyState.undoStack],
     redoStack: [...historyState.redoStack],
     retainedBytes: historyState.retainedBytes,
