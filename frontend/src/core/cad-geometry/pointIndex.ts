@@ -16,7 +16,8 @@ export class NearbyPointIndex<T>{
   private readonly entries:{point:Point2D;value:T}[]=[];
   private readonly overflow:{point:Point2D;value:T}[]=[];
   private readonly size:number;
-  constructor(private readonly tolerance:number){this.size=Math.max(tolerance,1e-8);}
+  private readonly tolerance:number;
+  constructor(tolerance:number){this.tolerance=geometryTolerance(tolerance,.35);this.size=Math.max(this.tolerance,1e-8);}
   private cell(p:Point2D):[number,number]|undefined{
     const x=Math.floor(p.x/this.size),y=Math.floor(p.y/this.size);
     return Number.isSafeInteger(x)&&Number.isSafeInteger(y)&&Math.abs(x)<Number.MAX_SAFE_INTEGER-2&&Math.abs(y)<Number.MAX_SAFE_INTEGER-2?[x,y]:undefined;
