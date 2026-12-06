@@ -101,6 +101,7 @@ function commandError(
 ): CommandResult {
   return {
     success: false,
+    outcome: 'not_completed',
     commandId: command.id,
     commandType: command.type,
     source: command.source,
@@ -124,6 +125,7 @@ function commandSuccess(
 ): CommandResult {
   return {
     success: true,
+    outcome: 'completed',
     commandId: command.id,
     commandType: command.type,
     source: command.source,
@@ -511,6 +513,62 @@ async function applyCommittedSessionMutation(
   );
 }
 
+/** Prepare native changes once, before transforming their source revision. */
+async function prepareStructuralAnnotationState(input: OwnedCommandInput, context: ResolvedCommandContext) {
+  const state = useAnnotationStore.getState();
+  const annotations = state.annotations;
+  const tombstones = state.nativeDeletionTombstones;
+  const pendingNative = tombstones.length > 0 || annotations.some(a =>
+    Boolean(a.data.nativeCopySource || (a.data.nativeSourceRef && a.data.nativeEditProvenance)));
+  if (!pendingNative) return { bytes: context.workingBytes, annotations, snapshot: undefined, warning: undefined };
+  try {
+    const authorization = await getVerifiedNativeAuthorization();
+    const prepared = await materializeCopiedAnnotations(context.workingBytes, annotations, authorization);
+    assertDocumentMutationOwner(input.owner);
+    throwIfAborted(input.signal, 'prepare structural annotations');
+    if (useAnnotationStore.getState().annotations !== annotations
+      || useAnnotationStore.getState().nativeDeletionTombstones !== tombstones) {
+      throw new Error('New annotation changes arrived during preparation');
+    }
+    return { ...prepared, snapshot: { annotations, tombstones }, warning: undefined };
+  } catch (cause) {
+    assertDocumentMutationOwner(input.owner);
+    throwIfAborted(input.signal, 'prepare structural annotations');
+    return { bytes: context.workingBytes, annotations, snapshot: undefined,
+      warning: 'Native edits could not be materialized: ' + String(cause) };
+  }
+}
+type StructuralPreparation = Awaited<ReturnType<typeof prepareStructuralAnnotationState>>;
+function structuralRecoveryCopy(input: OwnedCommandInput, context: ResolvedCommandContext,
+  committed: PdfMutationCommitResult, warning: string): CommandResult {
+  assertDocumentMutationOwner(input.owner);
+  throwIfAborted(input.signal, 'deliver structural recovery copy');
+  const name = context.fileName.replace(/\.pdf$/i, '') + '-' +
+    input.command.type.toLowerCase().replaceAll('_', '-') + '-source-with-warnings.pdf';
+  const message = 'Requested page operation completed in a separate source copy only; the active document is unchanged. Pending annotation, form and Writer edits remain open and may not be included. ' + warning;
+  return { ...commandSuccess(input.command, false, message, undefined, undefined,
+    [{ kind: 'pdf', name, bytes: committed.bytes }]), outcome: 'recovered', warnings: [message] };
+}
+async function finishStructuralPageMutation(input: OwnedCommandInput, context: ResolvedCommandContext,
+  pageCount: number, committed: PdfMutationCommitResult, prepared: StructuralPreparation,
+  message: string, annotations: PdfAnnotation[], writer: WriterElementV2[] | undefined,
+  graph: PageGraph<PageNode>, options?: ApplyMutationOptions): Promise<CommandResult> {
+  if (prepared.warning) return structuralRecoveryCopy(input, context, committed, prepared.warning);
+  if (prepared.snapshot && (useAnnotationStore.getState().annotations !== prepared.snapshot.annotations
+    || useAnnotationStore.getState().nativeDeletionTombstones !== prepared.snapshot.tombstones)) {
+    return structuralRecoveryCopy(input, context, committed, 'Newer annotation edits remain open.');
+  }
+  try {
+    const result = await applyCommittedSessionMutation(input, context.workingBytes, pageCount, committed,
+      annotations, writer, undefined, undefined, graph,
+      { ...options, nativeChangesMaterialized: prepared.snapshot });
+    return commandSuccess(input.command, true, message, result.nextBytes, result.nextPageCount);
+  } catch (cause) {
+    if (!isDocumentMutationTransactionError(cause)) throw cause;
+    return structuralRecoveryCopy(input, context, committed, cause.message);
+  }
+}
+
 async function executeRotatePagesCommand(
   input: OwnedCommandInput,
   context: ResolvedCommandContext,
@@ -521,17 +579,7 @@ async function executeRotatePagesCommand(
     throw new Error('Rotation handler received a non-rotation command.');
   }
 
-  const annotationState = useAnnotationStore.getState();
-  const annotationsBeforeRotation = annotationState.annotations;
-  const hasCopies = annotationsBeforeRotation.some((annotation) => annotation.data.nativeCopySource);
-  if (hasCopies && annotationState.hydratedDocumentKey !== context.documentKey) {
-    throw new Error('Wait for annotations to finish loading before rotating this page.');
-  }
-  const prepared = await materializeCopiedAnnotations(context.workingBytes, annotationsBeforeRotation);
-  assertDocumentMutationOwner(input.owner);
-  if (useAnnotationStore.getState().annotations !== annotationsBeforeRotation) {
-    throw new Error('Annotations changed while preparing the page rotation. Try again.');
-  }
+  const prepared = await prepareStructuralAnnotationState(input, context);
 
   const mutationSession = await pdfLibMutationEngine.open({
     bytes: prepared.bytes,
@@ -640,26 +688,9 @@ async function executeRotatePagesCommand(
       );
     }
 
-    const result =
-      await applyCommittedSessionMutation(
-        input,
-        context.workingBytes,
-        pageCount,
-        committed,
-        nextAnnotations,
-      nextWriterElements,
-      undefined,
-      undefined,
-      nextPageGraph,
-    );
+    return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
+      'Pages rotated', nextAnnotations, nextWriterElements, nextPageGraph);
 
-    return commandSuccess(
-      command,
-      true,
-      'Pages rotated',
-      result.nextBytes,
-      result.nextPageCount,
-    );
   } finally {
     mutationSession.dispose();
   }
@@ -758,49 +789,15 @@ export async function dispatchPdfCommand(
 
     const annotationState = useAnnotationStore.getState();
     const originalAnnotations = annotationState.annotations;
-    // Serialize issued native changes before the page permutation changes
-    // their source revision. If materialization fails, still produce an
-    // independently reordered source copy; do not retarget pending edits.
-    let commandAnnotations = originalAnnotations;
-    let mutationBytes = context.workingBytes;
-    let nativeChangesMaterialized = false;
-    let reorderCopyWarning: string | undefined;
-    const reorder = command.type === 'REORDER_PAGES' || command.type === 'REORDER_PAGES_BY_ORDER';
-    if (reorder && (annotationState.nativeDeletionTombstones.length > 0
-      || originalAnnotations.some(a => a.data.nativeSourceRef && !a.data.nativeCopySource && a.data.nativeEditProvenance))) {
-      try {
-        const authorization = await getVerifiedNativeAuthorization();
-        const prepared = await materializeCopiedAnnotations(context.workingBytes, originalAnnotations, authorization);
-        assertDocumentMutationOwner(owner);
-        if (useAnnotationStore.getState().annotations !== originalAnnotations
-          || useAnnotationStore.getState().nativeDeletionTombstones !== annotationState.nativeDeletionTombstones) {
-          throw new Error('Annotations changed during preparation');
-        }
-        mutationBytes = prepared.bytes;
-        commandAnnotations = prepared.annotations;
-        nativeChangesMaterialized = true;
-      } catch (cause) {
-        assertDocumentMutationOwner(owner);
-        throwIfAborted(input.signal, 'reorder recovery');
-        reorderCopyWarning = 'Page order changed in a separate source copy only; unsaved annotations and Writer edits remain in the open document. ' + String(cause);
-      }
-    }
     const altersPages = [
       'REORDER_PAGES', 'REORDER_PAGES_BY_ORDER', 'DELETE_PAGES', 'INSERT_BLANK_PAGE',
       'DUPLICATE_PAGES', 'INSERT_PAGES', 'REPLACE_PAGE', 'MERGE_PDF',
     ].includes(command.type);
-    if (altersPages && !nativeChangesMaterialized && !reorderCopyWarning && originalAnnotations.some((annotation) => annotation.data.nativeCopySource)) {
-      if (annotationState.hydratedDocumentKey !== context.documentKey) {
-        throw new Error('Wait for annotations to finish loading before changing pages.');
-      }
-      const prepared = await materializeCopiedAnnotations(context.workingBytes, originalAnnotations);
-      assertDocumentMutationOwner(owner);
-      if (useAnnotationStore.getState().annotations !== originalAnnotations) {
-        throw new Error('Annotations changed while preparing the page operation. Try again.');
-      }
-      mutationBytes = prepared.bytes;
-      commandAnnotations = prepared.annotations;
-    }
+    const prepared = altersPages
+      ? await prepareStructuralAnnotationState(input, context)
+      : { bytes: context.workingBytes, annotations: originalAnnotations, snapshot: undefined, warning: undefined };
+    const commandAnnotations = prepared.annotations;
+    const mutationBytes = prepared.bytes;
 
     if (usesPersistentMutationSession(command.type)) {
       commandMutationSession = await pdfLibMutationEngine.open({
@@ -868,30 +865,8 @@ export async function dispatchPdfCommand(
             pageGraph,
             nextPageGraph,
           );
-        if (nativeChangesMaterialized && (useAnnotationStore.getState().annotations !== originalAnnotations
-          || useAnnotationStore.getState().nativeDeletionTombstones !== annotationState.nativeDeletionTombstones)) {
-          reorderCopyWarning = 'A reordered copy contains the prepared annotation snapshot; newer edits remain in the open document.';
-        }
-        if (reorderCopyWarning) {
-          assertDocumentMutationOwner(owner);
-          return commandSuccess(command, false, reorderCopyWarning, undefined, undefined, [{
-            kind: 'pdf', name: context.fileName.replace(/\.pdf$/i, '') + '-reordered-source-with-warnings.pdf', bytes: committed.bytes,
-          }]);
-        }
-        const result =
-          await applyCommittedSessionMutation(
-            input,
-            context.workingBytes,
-            pageCount,
-            committed,
-          nextAnnotations,
-          nextWriterElements,
-          undefined,
-          undefined,
-          nextPageGraph,
-          { nativeChangesMaterialized: nativeChangesMaterialized ? { annotations: originalAnnotations, tombstones: annotationState.nativeDeletionTombstones } : undefined },
-        );
-        return commandSuccess(command, true, 'Page reordered', result.nextBytes, result.nextPageCount);
+        return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
+          'Page reordered', nextAnnotations, nextWriterElements, nextPageGraph);
       }
 
       case 'REORDER_PAGES_BY_ORDER': {
@@ -928,30 +903,8 @@ export async function dispatchPdfCommand(
             pageGraph,
             nextPageGraph,
           );
-        if (nativeChangesMaterialized && (useAnnotationStore.getState().annotations !== originalAnnotations
-          || useAnnotationStore.getState().nativeDeletionTombstones !== annotationState.nativeDeletionTombstones)) {
-          reorderCopyWarning = 'A reordered copy contains the prepared annotation snapshot; newer edits remain in the open document.';
-        }
-        if (reorderCopyWarning) {
-          assertDocumentMutationOwner(owner);
-          return commandSuccess(command, false, reorderCopyWarning, undefined, undefined, [{
-            kind: 'pdf', name: context.fileName.replace(/\.pdf$/i, '') + '-reordered-source-with-warnings.pdf', bytes: committed.bytes,
-          }]);
-        }
-        const result =
-          await applyCommittedSessionMutation(
-            input,
-            context.workingBytes,
-            pageCount,
-            committed,
-          nextAnnotations,
-          nextWriterElements,
-          undefined,
-          undefined,
-          nextPageGraph,
-          { nativeChangesMaterialized: nativeChangesMaterialized ? { annotations: originalAnnotations, tombstones: annotationState.nativeDeletionTombstones } : undefined },
-        );
-        return commandSuccess(command, true, 'Pages reordered', result.nextBytes, result.nextPageCount);
+        return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
+          'Pages reordered', nextAnnotations, nextWriterElements, nextPageGraph);
       }
 
       case 'EXTRACT_PAGES': {
@@ -1016,19 +969,8 @@ export async function dispatchPdfCommand(
             pageGraph,
             nextPageGraph,
           );
-        const result =
-          await applyCommittedSessionMutation(
-            input,
-            context.workingBytes,
-            pageCount,
-            committed,
-          nextAnnotations,
-          nextWriterElements,
-          undefined,
-          undefined,
-          nextPageGraph,
-        );
-        return commandSuccess(command, true, 'Pages deleted', result.nextBytes, result.nextPageCount);
+        return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
+          'Pages deleted', nextAnnotations, nextWriterElements, nextPageGraph);
       }
 
       case 'INSERT_PAGES': {
@@ -1094,19 +1036,8 @@ export async function dispatchPdfCommand(
             nextPageGraph,
           );
         assertDonorCommandCurrent(context, input, 'insert donor pages: before commit');
-        const result =
-          await applyCommittedSessionMutation(
-            input,
-            context.workingBytes,
-            pageCount,
-            committed,
-          nextAnnotations,
-          nextWriterElements,
-          undefined,
-          undefined,
-          nextPageGraph,
-        );
-        return commandSuccess(command, true, 'Pages inserted', result.nextBytes, result.nextPageCount);
+        return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
+          'Pages inserted', nextAnnotations, nextWriterElements, nextPageGraph);
       }
 
       case 'INSERT_BLANK_PAGE': {
@@ -1149,19 +1080,8 @@ export async function dispatchPdfCommand(
             pageGraph,
             nextPageGraph,
           );
-        const result =
-          await applyCommittedSessionMutation(
-            input,
-            context.workingBytes,
-            pageCount,
-            committed,
-          nextAnnotations,
-          nextWriterElements,
-          undefined,
-          undefined,
-          nextPageGraph,
-        );
-        return commandSuccess(command, true, 'Blank page inserted', result.nextBytes, result.nextPageCount);
+        return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
+          'Blank page inserted', nextAnnotations, nextWriterElements, nextPageGraph);
       }
 
       case 'REPLACE_PAGE': {
@@ -1252,26 +1172,8 @@ export async function dispatchPdfCommand(
             nextPageGraph,
           );
         assertDonorCommandCurrent(context, input, 'replace page: before commit');
-        const result =
-          await applyCommittedSessionMutation(
-            input,
-            context.workingBytes,
-            pageCount,
-            committed,
-          nextAnnotations,
-          nextWriterElements,
-          undefined,
-          undefined,
-          nextPageGraph,
-          targetPageId
-            ? {
-                ocrPagePolicy: {
-                  invalidatePageIds: [targetPageId],
-                },
-              }
-            : undefined,
-        );
-        return commandSuccess(command, true, 'Page replaced', result.nextBytes, result.nextPageCount);
+        return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
+          'Page replaced', nextAnnotations, nextWriterElements, nextPageGraph, targetPageId ? { ocrPagePolicy: { invalidatePageIds: [targetPageId] } } : undefined);
       }
 
       case 'DUPLICATE_PAGES': {
@@ -1334,19 +1236,8 @@ export async function dispatchPdfCommand(
             pageGraph,
             nextPageGraph,
           );
-        const result =
-          await applyCommittedSessionMutation(
-            input,
-            context.workingBytes,
-            pageCount,
-            committed,
-          nextAnnotations,
-          nextWriterElements,
-          undefined,
-          undefined,
-          nextPageGraph,
-        );
-        return commandSuccess(command, true, 'Pages duplicated', result.nextBytes, result.nextPageCount);
+        return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
+          'Pages duplicated', nextAnnotations, nextWriterElements, nextPageGraph);
       }
 
       case 'MERGE_PDF': {
@@ -1422,19 +1313,8 @@ export async function dispatchPdfCommand(
             nextPageGraph,
           );
         assertDonorCommandCurrent(context, input, 'merge donor PDFs: before commit');
-        const result =
-          await applyCommittedSessionMutation(
-            input,
-            context.workingBytes,
-            pageCount,
-            committed,
-          nextAnnotations,
-          nextWriterElements,
-          undefined,
-          undefined,
-          nextPageGraph,
-        );
-        return commandSuccess(command, true, isInsert ? 'Pages inserted' : 'Files merged', result.nextBytes, result.nextPageCount);
+        return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
+          isInsert ? 'Pages inserted' : 'Files merged', nextAnnotations, nextWriterElements, nextPageGraph);
       }
 
       case 'SET_PAGE_LABELS': {

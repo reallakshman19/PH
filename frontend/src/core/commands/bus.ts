@@ -1,4 +1,7 @@
 import { dispatchPdfCommand } from './dispatch';
+import { FileAdapter } from '@/adapters/file/FileAdapter';
+import { useToastStore } from '@/core/toast/store';
+import { isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
 import { captureDocumentMutationOwner, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import {
   enqueueDocumentOperation,
@@ -39,7 +42,19 @@ async function executeNow(
       validation.errors.join(' '),
     );
   }
-  return dispatchPdfCommand(input, owner);
+  const result = await dispatchPdfCommand(input, owner);
+  // Interactive callers download recovery output. API and macro callers get the artifact.
+  if (result.outcome === 'recovered' && result.artifacts?.length
+    && ['toolbar', 'thumbnail-menu', 'thumbnail-drag-drop', 'document-workspace', 'shortcut'].includes(input.command.source)
+    && isDocumentMutationOwnerCurrent(owner)) {
+    try {
+      for (const artifact of result.artifacts) if (artifact.kind === 'pdf') FileAdapter.downloadBytes(artifact.bytes, artifact.name);
+      useToastStore.getState().addToast({ type: 'info', title: 'Page operation recovered as copy', message: result.message + ' Download started; receipt is not verified.', duration: 20000 });
+    } catch (cause) {
+      useToastStore.getState().addToast({ type: 'error', title: 'Recovery delivery unavailable', message: String(cause) + '. Original document remains open.' });
+    }
+  }
+  return result;
 }
 
 export const commandBus = {

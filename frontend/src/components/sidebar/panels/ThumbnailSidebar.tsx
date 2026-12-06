@@ -29,7 +29,7 @@ import {
   type AdmittedDonorPdf,
   type AdmittedDonorSet,
 } from '@/core/admission/donorPdf';
-import { FileAdapter, type PickedPdfFileSource } from '@/adapters/file/FileAdapter';
+import type { PickedPdfFileSource } from '@/adapters/file/FileAdapter';
 import { useToastStore } from '@/core/toast/store';
 import { InsertPdfDialog } from '@/components/dialogs/InsertPdfDialog';
 import { ThumbnailActionStrip } from '@/components/sidebar/thumbnails/ThumbnailActionStrip';
@@ -566,13 +566,7 @@ const ThumbnailSidebar: React.FC = () => {
       }
       return;
     }
-    if (!result.mutated && result.artifacts?.length && isDocumentMutationOwnerCurrent(drag.owner)) {
-      for (const artifact of result.artifacts) {
-        if (artifact.kind === 'pdf') FileAdapter.downloadBytes(artifact.bytes, artifact.name);
-      }
-      addToast({ type: 'info', title: 'Reordered copy with warnings', message: result.message, duration: 20000 });
-      return;
-    }
+    if (result.outcome === 'recovered') return;
     if (isDocumentSessionOwnerCurrent(drag.owner)
         && result.nextBytes === useSessionStore.getState().workingBytes) {
       const movingSet = new Set(drag.movingPages);

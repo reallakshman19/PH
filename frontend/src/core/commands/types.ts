@@ -400,7 +400,11 @@ export interface CommandError {
   details?: string;
 }
 
+export type CommandOutcome = 'completed' | 'completed_with_warnings' | 'partially_completed' | 'recovered' | 'not_completed';
+
 export interface CommandResult {
+  outcome?: CommandOutcome;
+  warnings?: string[];
   success: boolean;
   commandId: string;
   commandType: PdfCommandType;
