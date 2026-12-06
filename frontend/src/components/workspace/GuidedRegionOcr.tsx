@@ -1,3 +1,6 @@
+import { TableCsvActions } from '@/components/ui/TableCsvActions';
+import { guidedRegionTableToWriter } from '@/core/ocr/guidedRegionTableToWriter';
+import { tableRowsForCsv } from '@/core/writer-v2/table-pro/tableCsv';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion, SourceRegionOcrProfile } from '@/core/engineering-workspace/sourceRegions';
@@ -13,6 +16,7 @@ import EquationEditor from '@/components/ocr/EquationEditor';
 import { renderToSvg } from '@/adapters/equation/MathJaxAdapter';
 import { guidedTableCellNeedsReview } from '@/core/ocr/guidedRegionBatch';
 import { projectRectWithAffineTransform } from '@/core/ocr/ocrViewportGeometry';
+import { createOcrRegion } from '@/core/ocr/ocrRegionModel';
 import type { PdfRect } from '@/core/ocr/types';
 
 export const guidedOcrLabels:Record<SourceRegionOcrProfile,string>={
@@ -86,8 +90,8 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
     if(result?.kind!=='table'||inserting.current||!sourceCurrent())return;
     inserting.current=true;setIsInserting(true);setNotice('');
     try{
-      const [{guidedRegionIntent},{guidedRegionTableToWriter},{insertOcrTableIntoCurrentWriter}]=await Promise.all([
-        import('@/core/ocr/guidedRegionOcr'),import('@/core/ocr/guidedRegionTableToWriter'),import('@/core/ocr/ocrWriterBridge'),
+      const [{guidedRegionIntent},{insertOcrTableIntoCurrentWriter}]=await Promise.all([
+        import('@/core/ocr/guidedRegionOcr'),import('@/core/ocr/ocrWriterBridge'),
       ]);
       const fingerprint=owner.session.documentKey;
       if(!fingerprint||!sourceCurrent())throw new Error('The source PDF changed.');
@@ -130,6 +134,20 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
         active.current?.abort();active.current=null;setBusy(false);setNotice('Region OCR cancelled.');
       }}>Cancel OCR</button>}
     </div>
+    {!busy&&result?.kind==='table'&&<TableCsvActions key={region.id} name={region.name+'-p'+region.pageNumber}
+      getSnapshot={() => {
+        const fingerprint=owner.session.documentKey;
+        if(!fingerprint||!sourceCurrent())return;
+        // Reuse the table applied by Insert Table; no second recognition pass.
+        const intent=createOcrRegion({id:region.id,documentFingerprint:fingerprint,pageIndex:region.pageNumber-1,
+          bbox:guidedCropBounds(page.getViewport({scale:1}),region.rect),mode:'table',geometryProvenance:'pdf-user-space-v2'});
+        const draft=guidedRegionTableToWriter(intent,result);
+        if(!draft.element.tableData)return;
+        const unresolvedIds='unresolvedIds' in draft ? draft.unresolvedIds : undefined;
+        return {rows:tableRowsForCsv(draft.element.tableData,unresolvedIds),
+          notice:(unresolvedIds?.size ? 'Unread cells are marked [unresolved]. ' : '')+
+            'Check OCR candidates against the crop. '+draft.warnings.join(' ')};
+      }} />}
     {busy&&<p role="status">Reading the selected crop…</p>}
     {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}
