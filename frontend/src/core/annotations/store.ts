@@ -9,6 +9,7 @@ import {
   commitDurableStateMutation,
 } from '../document-history/durableStateTransaction';
 import { getDocumentSessionGeneration, useSessionStore } from '../session/store';
+import { captureDocumentMutationOwner, isDocumentSessionOwnerCurrent, isDocumentMutationOwnerCurrent } from '../session/mutationOwner';
 import { useToastStore } from '../toast/store';
 import type { PageGraph, PageNode } from '../pages/types';
 import { remapAnnotationGeometry, translateCalloutLeaderData, planAnnotationGroupTransform, planAnnotationGroupLayout, type GroupLayoutOperation, type AnnotationGroupTransform } from './geometryTransform';
@@ -23,6 +24,8 @@ import {
 } from '../review/annotationReview';
 import {
   annotationForTargetPage,
+  captureClipboardPageIntent,
+  resolveClipboardPageIntent,
   normalizeAnnotationPageAnchors,
 } from './pageAnchor';
 import {
@@ -451,23 +454,10 @@ function usesDurableAnnotationHistory(): boolean {
   );
 }
 
-function annotationStateSnapshot(
-  state: AnnotationState,
-): AnnotationState {
-  return {
-    annotations: [...state.annotations],
-    hydratedDocumentKey: state.hydratedDocumentKey,
-    nativeIntegrity: state.nativeIntegrity,
-    nativeDeletionTombstones: [...state.nativeDeletionTombstones],
-    activeAnnotationId: state.activeAnnotationId,
-    selectedAnnotationIds: [
-      ...state.selectedAnnotationIds,
-    ],
-    clipboard: [...state.clipboard],
-    clipboardDocumentKey: state.clipboardDocumentKey,
-    clipboardPageSnapshot: state.clipboardPageSnapshot,
-    pageCalibrations: { ...state.pageCalibrations },
-  };
+function mutationSelection(state: AnnotationState, annotations: PdfAnnotation[]) {
+  const selectedAnnotationIds = normalizeIds(state.selectedAnnotationIds, annotations);
+  return {selectedAnnotationIds, activeAnnotationId: state.activeAnnotationId && selectedAnnotationIds.includes(state.activeAnnotationId)
+    ? state.activeAnnotationId : selectedAnnotationIds[0] ?? null};
 }
 
 function patchAnnotations(state: AnnotationState, updates: AnnotationUpdates, outcomes?: Map<string, AnnotationBatchItemResult>) {
@@ -630,6 +620,7 @@ export const useAnnotationStore =
     const runMutation = (
       derive: AnnotationMutationDeriver,
       label = 'Edit annotations',
+      selectResult = false,
     ): Promise<boolean> => {
       const loadPending = (state: AnnotationState) => isNativeAnnotationLoadPending(
         state.nativeIntegrity,
@@ -661,7 +652,7 @@ export const useAnnotationStore =
           );
           useThumbnailRevisionStore.getState().bumpAllPageRevisions();
           changed = true;
-          return next;
+          return selectResult ? next : {...next,...mutationSelection(state,nextAnnotations)};
         });
         return Promise.resolve(changed);
       }
@@ -688,10 +679,9 @@ export const useAnnotationStore =
           );
         if (!transaction) return null;
 
-        const beforeState =
-          annotationStateSnapshot(state);
-
         let applied = false;
+        let selectionBeforeApply: Pick<AnnotationState,'selectedAnnotationIds'|'activeAnnotationId'> | undefined;
+        let appliedSelection: string[] | undefined;
         return {
           ...transaction,
           recoverJournalWrite: true,
@@ -702,12 +692,21 @@ export const useAnnotationStore =
               throw new Error('The annotation source changed during edit preparation. Retry the edit.');
             }
             applied = true;
-            set(next);
+            selectionBeforeApply = mutationSelection(current,state.annotations);
+            set(selectResult ? next : {...next,...mutationSelection(current,nextAnnotations)});
+            appliedSelection = get().selectedAnnotationIds;
             markAnnotationDirty();
             useThumbnailRevisionStore.getState().bumpAllPageRevisions();
           },
           rollback: () => {
-            if (applied) set(beforeState);
+            if (!applied) return;
+            const live=get();
+            const selection=live.selectedAnnotationIds===appliedSelection && selectionBeforeApply
+              ? selectionBeforeApply : mutationSelection(live,state.annotations);
+            // Rollback only durable fields. Clipboard and later selection
+            // interactions are not part of an annotation history transaction.
+            set({annotations:state.annotations,nativeDeletionTombstones:state.nativeDeletionTombstones,
+              pageCalibrations:state.pageCalibrations,...selection});
           },
         };
       }).catch((error) => {
@@ -725,6 +724,7 @@ export const useAnnotationStore =
     const runBatch = async (
       ids:readonly string[], label:string,
       derive:(state:AnnotationStore,members:PdfAnnotation[],outcomes:Map<string,AnnotationBatchItemResult>)=>ReturnType<AnnotationMutationDeriver>,
+      selectResult = false,
     ):Promise<AnnotationBatchResult>=>{
       const generation=getDocumentSessionGeneration();
       const unique=new Set(ids);
@@ -739,7 +739,7 @@ export const useAnnotationStore =
           const members=state.annotations.filter(a=>unique.has(a.id));
           for(const a of members)outcomes.set(a.id,{id:a.id,status:a.data.locked?'locked':'unchanged-or-unsupported'});
           return derive(state,members,outcomes);
-        },label);
+        },label,selectResult);
       }catch(cause){failure=String(cause);}
       const current=generation===getDocumentSessionGeneration();
       if(!committed||!current)for(const [id,item] of outcomes){
@@ -793,7 +793,7 @@ export const useAnnotationStore =
         [normalizedAnnotation.id],
         normalizedAnnotation.id,
       );
-    }),
+    }, 'Add annotation', true),
 
   addManyAnnotations: (batch, historyLabel = 'Import annotations') =>
     runMutation((state) => {
@@ -832,7 +832,7 @@ export const useAnnotationStore =
         addedIds,
         addedIds[0] ?? null,
       );
-    }, historyLabel),
+    }, historyLabel, true),
 
   replaceAnnotations: (removeIds, insertBatch, historyLabel = 'Replace annotations') =>
     runMutation((state) => {
@@ -857,7 +857,7 @@ export const useAnnotationStore =
         ...annotationSnapshot(state, nextAnnotations, nextSelectedIds, nextSelectedIds[0] ?? null),
         nativeDeletionTombstones: tombstones,
       };
-    }, historyLabel),
+    }, historyLabel, true),
 
   updateAnnotation: (id, data) =>
     runMutation((state) => {
@@ -1022,7 +1022,7 @@ export const useAnnotationStore =
         annotations,
         [],
         null,
-      )
+      ), 'Remap annotation pages', true
     ),
 
   copySelection: () =>
@@ -1052,20 +1052,26 @@ export const useAnnotationStore =
 
   pasteClipboard: (targetPage) => {
     const current = get();
-    const session = useSessionStore.getState();
+    const owner = captureDocumentMutationOwner();
+    const session = owner.session;
     const documentChanged = current.clipboardDocumentKey !== session.documentKey;
     const currentSnapshot = clipboardPageSnapshot(session.pageGraph);
-    const generation = getDocumentSessionGeneration();
+    const destinations=new Map(current.clipboard.map(item=>[item.id,captureClipboardPageIntent(session.pageGraph,targetPage??item.pageNumber)]));
+    const ownsDestinationSession=()=>{
+      const live=useSessionStore.getState();
+      return isDocumentSessionOwnerCurrent(owner) && (live.documentKey===session.documentKey ||
+        Boolean(session.originalRevisionId && session.originalRevisionId===live.originalRevisionId));
+    };
     const outcomes=new Map<string,AnnotationBatchItemResult>(current.clipboard.map(item=>[item.id,{id:item.id,status:'unresolved',reason:'Source or destination page could not be resolved.'}]));
     const finish=(committed:boolean):AnnotationBatchResult=>{
-      const sameSession=generation===getDocumentSessionGeneration()&&useSessionStore.getState().documentKey===session.documentKey;
+      const sameSession=ownsDestinationSession();
       if(!committed||!sameSession)for(const [id,item] of outcomes){
         if(!sameSession||item.status==='changed')outcomes.set(id,{id,status:'unresolved',reason:'Paste was not confirmed in the originating destination.'});
       }
       return {committed:committed&&sameSession,items:[...outcomes.values()]};
     };
     const applyPrepared=async(external:Map<string,ExternalClipboardOrigin>):Promise<AnnotationBatchResult>=>{
-    if(generation!==getDocumentSessionGeneration()||useSessionStore.getState().documentKey!==session.documentKey)return finish(false);
+    if(!ownsDestinationSession())return finish(false);
     const sourceClipboard = current.clipboard.filter(annotation => {
       // Native references must remain bound to their source revision.
       const destination = targetPage ?? annotation.pageNumber;
@@ -1091,19 +1097,33 @@ export const useAnnotationStore =
     if([...external.values()].some(item=>!item.persistent))useToastStore.getState().addToast({type:'info',title:'Native clipboard retained in this session',message:'Independent resource storage is unavailable. Save an editable PDF copy before closing.',duration:12000});
 
     const committed=await runMutation((state) => {
-      if (generation !== getDocumentSessionGeneration()
-        || useSessionStore.getState().documentKey !== session.documentKey) return state;
+      if (!ownsDestinationSession()) return state;
 
       const now = Date.now();
       const targetGraph = useSessionStore.getState().pageGraph;
+      const sameRevision=isDocumentMutationOwnerCurrent(owner);
       const pasted = sourceClipboard.flatMap(
         (annotation) => {
           try {
+          const intent=destinations.get(annotation.id);
+          const destination=intent ? resolveClipboardPageIntent(targetGraph,intent)
+            : !session.pageGraph && sameRevision ? targetPage??annotation.pageNumber : undefined;
+          if(destination===undefined){
+            outcomes.set(annotation.id,{id:annotation.id,status:'unresolved',reason:'Destination page was removed or its coordinate basis changed; clipboard retained.'});
+            return [];
+          }
+          // A same-document native object still references the original
+          // revision. Only standalone recreation can survive changed bytes.
+          if(!documentChanged&&!sameRevision&&!portableAnnotation(annotation)){
+            outcomes.set(annotation.id,{id:annotation.id,status:'unresolved',reason:'Native source revision changed; copy the source again.'});
+            return [];
+          }
+          const recreate=documentChanged||!sameRevision;
           const offsetX = 18;
           const offsetY = 18;
           const clonedData = cloneAnnotationData(annotation, now, { x: offsetX, y: offsetY });
           const origin=external.get(annotation.id);
-          const data = documentChanged&&!origin ? detachPortableNativeData(clonedData) : clonedData;
+          const data = recreate&&!origin ? detachPortableNativeData(clonedData) : clonedData;
           if(origin){
             data.nativeCopySource=origin.source;
             delete data.nativeSourceRef;
@@ -1116,27 +1136,26 @@ export const useAnnotationStore =
               data.nativeAppearancePageRotation=origin.model.data.nativeAppearancePageRotation;
             }
           }
-          const destination = targetPage ?? annotation.pageNumber;
-          const sourceRotation = documentChanged
+          const sourceRotation = recreate
             ? sourceClipboardRotation(current.clipboardPageSnapshot,annotation.pageNumber)
-            : targetGraph?.pages[annotation.pageNumber - 1]?.rotation;
+            : session.pageGraph?.pages[annotation.pageNumber - 1]?.rotation;
           const targetRotation = targetGraph?.pages[destination - 1]?.rotation;
-          if(documentChanged&&!origin&&sourceRotation!==undefined&&targetRotation!==undefined){
+          if(recreate&&!origin&&sourceRotation!==undefined&&targetRotation!==undefined){
             recreatePortableOrientation(annotation,data,sourceRotation,targetRotation);
           }
-          if (!documentChanged && annotation.data.nativeMarkupRotationSourceHash && sourceRotation !== undefined && targetRotation !== undefined) {
+          if (!recreate && annotation.data.nativeMarkupRotationSourceHash && sourceRotation !== undefined && targetRotation !== undefined) {
             const offset = (annotation.data.nativeMarkupPreviewOffset ?? 0) + (sourceRotation - targetRotation) / 90;
             if (Number.isInteger(offset)) data.nativeMarkupPreviewOffset = ((offset % 4) + 4) % 4;
           }
           const draft = annotation.data.nativeMarkupDraft;
-          if (!documentChanged && draft && destination !== annotation.pageNumber) {
+          if (!recreate && draft && destination !== annotation.pageNumber) {
             const validRotations = sourceRotation !== undefined && targetRotation !== undefined
               && [0, 90, 180, 270].includes(sourceRotation) && [0, 90, 180, 270].includes(targetRotation);
             data.nativeMarkupDraft = { ...draft, basisRotation: validRotations
               ? ((draft.basisRotation + targetRotation! - sourceRotation!) % 360 + 360) % 360 : -1 };
           }
           const basis = annotation.data.nativeStampBasisRotation;
-          if (!documentChanged && annotation.type === 'stamp' && annotation.data.nativeStampAppearanceKind !== 'imported'
+          if (!recreate && annotation.type === 'stamp' && annotation.data.nativeStampAppearanceKind !== 'imported'
             && typeof basis === 'number' && sourceRotation !== undefined && targetRotation !== undefined) {
             data.nativeStampCopySourceBasisRotation = annotation.data.nativeStampCopySourceBasisRotation ?? basis;
             data.nativeStampBasisRotation = ((basis + targetRotation - sourceRotation) % 360 + 360) % 360;
@@ -1175,8 +1194,12 @@ export const useAnnotationStore =
         pasted.map((annotation) => annotation.id),
         pasted[0]?.id ?? null,
       );
-    }, 'Paste annotation group');
-    return finish(committed);
+    }, 'Paste annotation group',true);
+    const result=finish(committed);
+    const unresolved=result.items.filter(item=>item.status==='unresolved').length;
+    if(unresolved && ownsDestinationSession() && skipped===0)useToastStore.getState().addToast({
+      type:'info',title:'Clipboard items retained',message:`${unresolved} item(s) could not be placed in their intended page or coordinate basis. Clipboard retained.`,duration:7000});
+    return result;
     };
     const candidates=documentChanged?current.clipboard.filter(item=>!portableAnnotation(item)&&!item.data.nativeIdentityAmbiguous
       && (item.data.nativeCopySource?.assetId||nativeClipboardBytes.has(item)||preparedNativeClipboard.has(item))):[];
@@ -1188,7 +1211,7 @@ export const useAnnotationStore =
     return (async()=>{
       const origins=new Map<string,ExternalClipboardOrigin>();
       for(const item of candidates){
-        if(generation!==getDocumentSessionGeneration())return finish(false);
+        if(!ownsDestinationSession())return finish(false);
         try{origins.set(item.id,await prepareExternalClipboardOrigin(item));}
         catch(cause){
           outcomes.set(item.id,{id:item.id,status:'unresolved',reason:String(cause)});
@@ -1220,7 +1243,7 @@ export const useAnnotationStore =
       }
       if(!duplicated.length)return null;
       return annotationSnapshot(state,[...state.annotations,...duplicated],duplicated.map(a=>a.id),duplicated[0]?.id??null);
-    });
+    },true);
   },
   nudgeSelectedAnnotations: (dx,dy) => {
     const state=get();

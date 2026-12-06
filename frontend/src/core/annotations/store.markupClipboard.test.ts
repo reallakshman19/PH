@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as nativeResources from '@/core/pdf-annotations/nativeClipboardSource';
 import { useAnnotationStore } from './store';
 import { useSessionStore } from '../session/store';
 import { useToastStore } from '../toast/store';
@@ -125,6 +126,39 @@ describe('markup clipboard page safety', () => {
     expect(pasted).toMatchObject({type:'shape-rect',pageId:'other-p2',rect:{x:28,y:38,width:100,height:20},data:{borderColor:'#123456'}});
     expect(Object.keys(pasted.data).some(key=>key.startsWith('native'))).toBe(false);
     expect(pasted.id).not.toBe(item.id);
+  });
+
+  it.each(['reorder','delete','rotate'] as const)('resolves async native paste by stable destination identity: %s', async operation=>{
+    const store=useAnnotationStore.getState();
+    const item:PdfAnnotation={...markup('native'),id:'foreign-stamp',type:'stamp',data:{
+      nativeStampAppearanceKind:'imported',nativeCopySource:{assetId:'a'.repeat(64),pageNumber:1,nativeName:'foreign',requiresSource:true},
+    }};
+    store.setAnnotations([item]);store.setSelection([item.id]);store.copySelection();
+    const target=graph();
+    target.pages=target.pages.map(page=>({...page,pageId:'target-'+page.pageId,documentKey:'target'}));
+    useSessionStore.setState({documentKey:'target',pageGraph:target});
+    store.setAnnotations([]);
+    let resume!:()=>void;let entered!:()=>void;
+    const ready=new Promise<void>(resolve=>{entered=resolve;});
+    const pending=new Promise<void>(resolve=>{resume=resolve;});
+    const spy=vi.spyOn(nativeResources,'ensureNativeClipboardSourcePersistent').mockImplementationOnce(async()=>{entered();await pending;return true;});
+    try{
+      const paste=store.pasteClipboard(1);
+      await ready;
+      const next={pages:target.pages.map(page=>({...page}))};
+      if(operation==='reorder')next.pages.reverse();
+      if(operation==='delete')next.pages.shift();
+      if(operation==='rotate')next.pages[0].rotation=90;
+      next.pages.forEach((page,index)=>{page.currentIndex=index;});
+      useSessionStore.setState({pageGraph:next});
+      resume();
+      const result=await paste;
+      expect(result.committed).toBe(operation==='reorder');
+      const pasted=useAnnotationStore.getState().annotations;
+      if(operation==='reorder')expect(pasted[0]).toMatchObject({pageId:'target-p1',pageNumber:2});
+      else expect(pasted).toHaveLength(0);
+      expect(useAnnotationStore.getState().clipboard).toHaveLength(1);
+    }finally{resume();spy.mockRestore();}
   });
 
   it('requires a fresh copy after a layout change but accepts one after undo restores the graph', () => {

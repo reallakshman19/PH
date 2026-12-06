@@ -48,6 +48,7 @@ export interface ComposeCommittedPdfResult {
   deferredNativeEdits?: DeferredNativeAnnotationEdit[];
   retainedNativeAnnotations?: RetainedNativeAnnotation[];
   recoveryWarnings?: string[];
+  annotationRecoveryOutcomes?: {annotationId:string;pageNumber:number;status:'applied'|'retained';reason?:string}[];
 }
 
 /**
@@ -290,8 +291,10 @@ export async function composeEditablePdf(input: ComposeCommittedPdfInput): Promi
   let annotationCount = 0;
   let writerCount = 0;
   let deferred: DeferredNativeAnnotationEdit[] | undefined;
+  const appliedAnnotations=new Set<PdfAnnotation>();
+  const retainedReasons=new Map<PdfAnnotation,string>();
   const writerWarnings: CalloutExportWarning[] = [];
-  const apply = async (label: string, patch: Partial<ComposeCommittedPdfInput>): Promise<boolean> => {
+  const apply = async (label: string, patch: Partial<ComposeCommittedPdfInput>, reportFailure=true): Promise<boolean> => {
     try {
       const result = await composeEditablePdfStrict({
         baseBytes: bytes, annotations: [], writerElements: [], ...patch,
@@ -300,10 +303,16 @@ export async function composeEditablePdf(input: ComposeCommittedPdfInput): Promi
       annotationCount += result.committedAnnotationCount;
       writerCount += result.committedWriterElementCount;
       writerWarnings.push(...result.writerExportWarnings);
-      if (result.deferredNativeEdits?.length) deferred = result.deferredNativeEdits;
+      if (result.deferredNativeEdits?.length) deferred = [...(deferred??[]),...result.deferredNativeEdits];
+      for(const item of patch.annotations??[]){
+        const issue=result.deferredNativeEdits?.find(edit=>edit.annotationId===item.id&&edit.pageNumber===item.pageNumber);
+        if(issue)retainedReasons.set(item,issue.reason);
+        else appliedAnnotations.add(item);
+      }
       return true;
     } catch (cause) {
-      warnings.push(label + ' not applied; working edits retained: ' + String(cause));
+      if(reportFailure)warnings.push(label + ' not applied; working edits retained: ' + String(cause));
+      for(const item of patch.annotations??[])retainedReasons.set(item,String(cause));
       return false;
     }
   };
@@ -322,13 +331,19 @@ export async function composeEditablePdf(input: ComposeCommittedPdfInput): Promi
     try {
       const additions = await independentNewAnnotations(bytes, input.annotations);
       if (additions.length) {
-        // One fast attempt for independent additions, then bounded isolation.
-        // All attempts start from the most recent successfully serialized PDF.
-        const ok = await apply('Independent new annotations', { annotations: additions });
-        if (!ok) {
-          for (const item of additions.slice(0, 8)) await apply('New annotation ' + item.id, { annotations: [item] });
-          if (additions.length > 8) warnings.push('Remaining new annotations retained in the open document; individual retry limit reached.');
-        }
+        // Split only failed groups. A successful subset publishes its bytes
+        // once; each failed singleton is reported and retained. Every split
+        // strictly shrinks the work, and no sibling is skipped by a retry cap.
+        const recover=async(items:PdfAnnotation[]):Promise<void>=>{
+          const label=items.length===1?'New annotation '+items[0].id:'Independent new annotations';
+          if(await apply(label,{annotations:items},items.length===1))return;
+          if(items.length===1)return;
+          await new Promise<void>(resolve=>setTimeout(resolve,0));
+          const middle=Math.ceil(items.length/2);
+          await recover(items.slice(0,middle));
+          await recover(items.slice(middle));
+        };
+        await recover(additions);
       }
     } catch (cause) {
       warnings.push('Independent annotation recovery unavailable: ' + String(cause));
@@ -344,6 +359,9 @@ export async function composeEditablePdf(input: ComposeCommittedPdfInput): Promi
     committedAnnotationCount: annotationCount, committedWriterElementCount: writerCount,
     hadAnnotations: input.annotations.length > 0, hadWriterElements: input.writerElements.length > 0,
     writerExportWarnings: writerWarnings, recoveryWarnings: warnings,
+    annotationRecoveryOutcomes:input.annotations.map(item=>appliedAnnotations.has(item)
+      ? {annotationId:item.id,pageNumber:item.pageNumber,status:'applied' as const}
+      : {annotationId:item.id,pageNumber:item.pageNumber,status:'retained' as const,reason:retainedReasons.get(item)??'Source-bound or incompatible annotation retained in working model.'}),
     ...(deferred?.length ? { deferredNativeEdits: deferred } : {}),
   };
 }

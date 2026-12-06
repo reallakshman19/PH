@@ -277,6 +277,29 @@ describe('annotation store durable history', () => {
     });
   });
 
+  it('preserves the latest selection and clipboard during asynchronous durable preparation', async () => {
+    const journal=await openJournalAwareSession();
+    const store=useAnnotationStore.getState();
+    store.setAnnotations([annotation('a1'),annotation('a2')]);
+    store.setSelection(['a1']);
+    const originalLoad=journal.load.bind(journal);
+    let resume!:()=>void;
+    let entered!:()=>void;
+    const ready=new Promise<void>(resolve=>{entered=resolve;});
+    const pending=new Promise<void>(resolve=>{resume=resolve;});
+    vi.spyOn(journal,'load').mockImplementationOnce(async id=>{entered();await pending;return originalLoad(id);});
+    const edit=store.updateManyAnnotations([{id:'a1',data:{rect:{x:30,y:20,width:100,height:40}}}]);
+    await ready;
+    store.setSelection(['a2']);store.copySelection();
+    resume();
+    await expect(edit).resolves.toBe(true);
+    expect(useAnnotationStore.getState().activeAnnotationId).toBe('a2');
+    expect(useAnnotationStore.getState().selectedAnnotationIds).toEqual(['a2']);
+    expect(useAnnotationStore.getState().clipboard.map(item=>item.id)).toEqual(['a2']);
+    expect(useAnnotationStore.getState().annotations[0].rect.x).toBe(30);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+  });
+
   it('keeps legacy no-journal annotation mutation synchronous', () => {
     useSessionStore.getState().openDocument({
       documentKey: 'legacy-doc',

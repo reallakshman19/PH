@@ -217,8 +217,7 @@ export async function writeNativePdfAnnotations(
       const result = await writeNativePdfAnnotationsStrict(baseBytes, candidate, options);
       return deferred.length ? { ...result, deferredNativeEdits: [...deferred, ...(result.deferredNativeEdits ?? [])] } : result;
     } catch (error) {
-      if (!(error instanceof UnsupportedNativeAppearanceEdit) || deferred.length >= annotations.length
-        || (options.recoverObjectErrors && deferred.length >= 8)) throw error;
+      if (!(error instanceof UnsupportedNativeAppearanceEdit) || deferred.length >= annotations.length) throw error;
       const blocked = error.annotation;
       const ref = blocked.data.nativeSourceRef;
       if (!ref || blocked.data.nativeCopySource || blocked.data.nativeIdentityAmbiguous
@@ -240,6 +239,9 @@ export async function writeNativePdfAnnotations(
 
       candidate = candidate.map(item => item === matchingCandidate[0] ? original : item);
       deferred.push({ annotationId: blocked.id, pageNumber: blocked.pageNumber, type: blocked.type, reason: error.message });
+      // Each retry replaces one uniquely identified source object. No fixed
+      // object cap; yield between attempts so large groups remain responsive.
+      await new Promise<void>(resolve=>setTimeout(resolve,0));
     }
   }
 }

@@ -185,3 +185,23 @@ function cloneAnnotation(
     data: { ...annotation.data },
   };
 }
+
+/** A positional paste intent is captured before async source preparation.
+ * Resolve only the same page and coordinate basis, never its former index. */
+export interface ClipboardPageIntent {
+  readonly pageId: PageId;
+  readonly rotation: PageNode['rotation'];
+  readonly width: number;
+  readonly height: number;
+}
+export function captureClipboardPageIntent(graph: PageGraph<PageNode> | null, pageNumber: number): ClipboardPageIntent | undefined {
+  const page = graph?.pages[pageNumber - 1];
+  return page ? {pageId:page.pageId,rotation:page.rotation,width:page.width,height:page.height} : undefined;
+}
+export function resolveClipboardPageIntent(graph: PageGraph<PageNode> | null, intent: ClipboardPageIntent): number | undefined {
+  const number = pageNumberForAnnotationPageId(graph,intent.pageId);
+  const page = number === undefined ? undefined : graph?.pages[number - 1];
+  // The incoming model uses the captured display coordinate basis. If that
+  // basis changed, preserve the clipboard for explicit placement on the new basis.
+  return page && page.rotation===intent.rotation && page.width===intent.width && page.height===intent.height ? number : undefined;
+}
