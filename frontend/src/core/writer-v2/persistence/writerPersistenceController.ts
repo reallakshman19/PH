@@ -60,6 +60,8 @@ export async function loadWriterSessionFromPersistence(
     const matches=draft.baselineKnown&&JSON.stringify(documentRecord)===JSON.stringify(draft.baseline);
     const alreadyPublished=JSON.stringify(documentRecord)===JSON.stringify(draft.record);
     if(primaryError||matches||alreadyPublished){
+      const primaryRecord=documentRecord;
+      const primaryAssets=assetRecords;
       documentRecord=draft.record;
       const byId=new Map(assetRecords.map(a=>[a.id,a]));
       for(const asset of draft.assets)byId.set(asset.id,asset);
@@ -72,6 +74,17 @@ export async function loadWriterSessionFromPersistence(
             return adapter.recoverSession!(draft.baseline,draft.record,draft.assets);
           });
           if(published){await recovery.clearIfCurrent(draft).catch(()=>undefined);recovered=false;}
+          else if(!stale()){
+            // Another tab changed the primary between read and publication.
+            // Keep both versions and display the current primary, not a stale claim.
+            try{
+              [documentRecord,assetRecords]=await Promise.all([adapter.loadDocument(documentFingerprint),adapter.listAssets(documentFingerprint)]);
+            }catch{
+              documentRecord=primaryRecord;assetRecords=primaryAssets;
+            }
+            recovered=false;
+            useToastStore.getState().addToast({type:'info',title:'Writer recovery retained',message:'Primary content changed during recovery. Both versions remain available.',duration:10000});
+          }
         }catch(cause){warn('writer','Writer primary recovery remains pending',{documentFingerprint,reason:String(cause)});}
       }
       if(recovered&&!stale())useToastStore.getState().addToast({type:'info',title:'Writer recovery loaded',message:'The local document and image assets are available. Primary storage has not been reconciled.',duration:10000});
@@ -152,6 +165,7 @@ export async function saveWriterSessionToPersistence(
     let baselineKnown=false;
     try{baseline=await adapter.loadDocument(documentFingerprint);baselineKnown=true;}catch{/* primary may be unavailable */}
     const old=await recovery.read(documentFingerprint).catch(()=>null);
+    if(!isWriterPersistenceOwnerCurrent(owner))throw new Error('Writer save rejected: snapshot changed before persistence began.');
     const snapshot:WriterRecoverySnapshot={version:1,documentFingerprint,baselineKnown,baseline,record,assets:assetRecords};
     try{
       if(adapter.saveSession)await adapter.saveSession(record,assetRecords);

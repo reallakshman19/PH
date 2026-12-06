@@ -37,6 +37,8 @@ describe('annotation store', () => {
 
 
   it('rotates supported group members around one page pivot in one history transaction',async()=>{
+    useSessionStore.getState().openDocument({documentKey:'group-geometry',fileName:'group.pdf',bytes:new Uint8Array([1]),pageCount:1});
+    useAnnotationStore.setState({nativeIntegrity:{status:'COMPLETE',documentKey:'group-geometry'},hydratedDocumentKey:'group-geometry'});
     const store=useAnnotationStore.getState();
     const a:PdfAnnotation={...baseAnnotation('a',1,10,20),type:'shape-rect',rect:{x:10,y:20,width:20,height:10}};
     const b:PdfAnnotation={...baseAnnotation('b',1,50,20),type:'line',rect:{x:50,y:20,width:20,height:10},data:{points:[0,0,20,10],coordinateSpace:'rect-local'}};
@@ -54,6 +56,8 @@ describe('annotation store', () => {
   });
 
   it('reports one heterogeneous appearance transaction with changed, unchanged, locked and missing objects', async () => {
+    useSessionStore.getState().openDocument({documentKey:'bulk-appearance',fileName:'bulk.pdf',bytes:new Uint8Array([1]),pageCount:1});
+    useAnnotationStore.setState({nativeIntegrity:{status:'COMPLETE',documentKey:'bulk-appearance'},hydratedDocumentKey:'bulk-appearance'});
     const store = useAnnotationStore.getState();
     const a: PdfAnnotation = {...baseAnnotation('a',1,10,20),type:'shape-rect',data:{borderColor:'#123456'}};
     const b: PdfAnnotation = {...baseAnnotation('b',1,30,40),type:'line',data:{borderColor:'#abcdef',points:[0,0,50,20]}};

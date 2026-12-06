@@ -311,6 +311,24 @@ describe('commitDurableStateTransaction', () => {
     expect((await journal.load('history-state'))?.entries).toHaveLength(2);
   });
 
+  it('retains edits after a transient primary read failure using the exact last confirmed cursor',async()=>{
+    const journal=await openJournalAwareSession();
+    let value='before';
+    const edit=(before:string,after:string)=>({
+      command:command(),label:'Recover read',before:state(before),after:state(after),
+      recoverJournalWrite:true,apply:()=>{value=after;},rollback:()=>{value=before;},
+    });
+    await expect(commitDurableStateTransaction(edit('before','first'))).resolves.toBe(true);
+    vi.spyOn(journal,'load').mockRejectedValueOnce(new Error('journal read unavailable'));
+    await expect(commitDurableStateTransaction(edit('first','second'))).resolves.toBe(true);
+    expect(value).toBe('second');
+    expect(hasVolatileHistory(journal.id,'history-state')).toBe(true);
+    expect((await journal.load('history-state'))?.entries).toHaveLength(1);
+    await expect(commitDurableStateTransaction(edit('second','third'))).resolves.toBe(true);
+    expect((await journal.load('history-state'))?.entries).toHaveLength(3);
+    expect(hasVolatileHistory(journal.id,'history-state')).toBe(false);
+  });
+
   it('evaluates queued lazy mutation factories against sequential committed state', async () => {
     useSessionStore.getState().openDocument({
       documentKey: 'sha256:one',

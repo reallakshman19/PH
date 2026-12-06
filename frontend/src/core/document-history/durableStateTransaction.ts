@@ -13,7 +13,7 @@ import {
   prepareHistoryJournalStateTransaction,
 } from './journal/appendStateTransaction';
 import { useHistoryStore } from './store';
-import { retainVolatileHistoryManifest, hasVolatileHistory, persistVolatileHistoryManifest } from './journal/registry';
+import { retainVolatileHistoryManifest, hasVolatileHistory, persistVolatileHistoryManifest, rememberConfirmedHistoryManifest } from './journal/registry';
 import { warn } from '@/core/logger/service';
 import { useToastStore } from '@/core/toast/store';
 import {
@@ -120,6 +120,7 @@ async function commitDurableStateTransactionWithinQueue(
       createdAt: new Date(
         timestamp,
       ).toISOString(),
+      recoverReadFailure:input.recoverJournalWrite,
     });
 
   assertMutationOwner(owner);
@@ -152,7 +153,9 @@ async function commitDurableStateTransactionWithinQueue(
 
     if (preparedJournal) {
       try {
+        if(preparedJournal.recoveredRead)throw new Error('Primary journal read unavailable; recover against last confirmed cursor.');
         await preparedJournal.store.save(preparedJournal.manifest);
+        rememberConfirmedHistoryManifest(preparedJournal.store,preparedJournal.manifest);
       } catch (cause) {
         assertMutationOwner(owner);
         if (!input.recoverJournalWrite) throw cause;

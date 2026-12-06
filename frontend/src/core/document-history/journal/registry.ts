@@ -5,6 +5,25 @@ import type {
 import { assertHistoryJournalManifest, cloneHistoryJournalManifest, type HistoryJournalManifest } from './types';
 
 const stores = new Map<string, HistoryJournalStore>();
+// Last successfully read or published state-transaction baseline, scoped to
+// the registered adapter instance. Never synthesize a missing journal.
+let confirmed = new WeakMap<HistoryJournalStore,Map<string,HistoryJournalManifest>>();
+
+export function rememberConfirmedHistoryManifest(store:HistoryJournalStore,manifest:HistoryJournalManifest):void{
+  assertHistoryJournalManifest(manifest);
+  const primary=stores.get(store.id);
+  if(!primary||(store!==primary&&store!==overlays.get(store.id)?.store))return;
+  let entries=confirmed.get(primary);
+  if(!entries){entries=new Map();confirmed.set(primary,entries);}
+  entries.set(manifest.journalId,cloneHistoryJournalManifest(manifest));
+}
+
+export function lastConfirmedHistoryManifest(store:HistoryJournalStore,journalId:string):HistoryJournalManifest|null{
+  const primary=stores.get(store.id);
+  if(!primary||(store!==primary&&store!==overlays.get(store.id)?.store))return null;
+  const manifest=confirmed.get(primary)?.get(journalId);
+  return manifest?cloneHistoryJournalManifest(manifest):null;
+}
 // Only prepared, issued runtime transactions can enter this overlay. It is
 // never populated from recovery files or treated as durable storage.
 type Pending = { baseline: HistoryJournalManifest; latest: HistoryJournalManifest };
@@ -30,6 +49,7 @@ function overlayFor(primary: HistoryJournalStore) {
         }
       }
       await primary.save(manifest);
+      rememberConfirmedHistoryManifest(primary,manifest);
       pending.delete(manifest.journalId);
     },
     async listByOriginalRevision(revisionId) {
@@ -118,6 +138,8 @@ export function releaseHistoryJournalStore(
   storeId: string | null | undefined,
 ): void {
   if (!storeId) return;
+  const primary=stores.get(storeId);
+  if(primary)confirmed.delete(primary);
   overlays.delete(storeId);
   stores.delete(storeId);
 }
@@ -125,4 +147,5 @@ export function releaseHistoryJournalStore(
 export function clearHistoryJournalStoreRegistryForTests(): void {
   overlays.clear();
   stores.clear();
+  confirmed=new WeakMap();
 }

@@ -6,6 +6,9 @@ import {
 import type { HistoryState } from '../types';
 import {
   resolveHistoryJournalStore,
+  lastConfirmedHistoryManifest,
+  rememberConfirmedHistoryManifest,
+  hasVolatileHistory,
 } from './registry';
 import type {
   HistoryJournalStore,
@@ -35,12 +38,14 @@ export interface PrepareHistoryJournalStateTransactionInput {
   before: HistoryState;
   after: HistoryState;
   createdAt?: string;
+  recoverReadFailure?: boolean;
 }
 
 export interface PreparedHistoryJournalStateTransaction {
   store: HistoryJournalStore;
   manifest: HistoryJournalManifest;
   previousManifest: HistoryJournalManifest;
+  recoveredRead?: boolean;
 }
 
 export async function prepareHistoryJournalStateTransaction(
@@ -93,7 +98,17 @@ export async function prepareHistoryJournalStateTransaction(
     );
   }
 
-  const current = await store.load(input.journalId);
+  let current:HistoryJournalManifest|null;
+  let recoveredRead=false;
+  try {
+    current=await store.load(input.journalId);
+    if(current&&!hasVolatileHistory(store.id,input.journalId))rememberConfirmedHistoryManifest(store,current);
+  }catch(cause){
+    if(!input.recoverReadFailure)throw cause;
+    current=lastConfirmedHistoryManifest(store,input.journalId);
+    if(!current)throw cause;
+    recoveredRead=true;
+  }
   if (!current) {
     throw new Error(
       `History journal ${input.journalId} does not exist.`,
@@ -191,5 +206,6 @@ export async function prepareHistoryJournalStateTransaction(
     store,
     manifest,
     previousManifest: cloneHistoryJournalManifest(current),
+    ...(recoveredRead?{recoveredRead:true}:{}),
   };
 }
