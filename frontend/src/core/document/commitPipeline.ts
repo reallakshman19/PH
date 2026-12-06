@@ -54,7 +54,7 @@ export interface ComposeCommittedPdfResult {
  * This path intentionally burns application annotations into page content.
  * Normal Save must use composeEditablePdf() instead.
  */
-export async function composeCommittedPdf(
+async function composeCommittedPdfStrict(
   input: ComposeCommittedPdfInput,
 ): Promise<ComposeCommittedPdfResult> {
   const annotations = Array.isArray(input.annotations) ? input.annotations : [];
@@ -293,4 +293,38 @@ export async function composeEditablePdf(input: ComposeCommittedPdfInput): Promi
     writerExportWarnings: writerWarnings, recoveryWarnings: warnings,
     ...(deferred?.length ? { deferredNativeEdits: deferred } : {}),
   };
+}
+
+/** User-facing copy export. Keep the strict path for archival and mutation callers.
+ * When flattening cannot complete, recover independently and preserve the last
+ * valid PDF instead of discarding it. Warnings travel with the actual bytes.
+ */
+export async function composeCommittedPdf(input: ComposeCommittedPdfInput): Promise<ComposeCommittedPdfResult> {
+  if (!input.recoverIndependentStages) return composeCommittedPdfStrict(input);
+  if (!input.nativeAuthorizationWarning) {
+    try { return await composeCommittedPdfStrict(input); }
+    catch { /* Recover from the original immutable bytes below. */ }
+  }
+  const editable = await composeEditablePdf(input);
+  const recoveryWarnings = [...(editable.recoveryWarnings ?? [])];
+  try {
+    const flattened = await flattenNativePdfAnnotationsWithPageCount(editable.bytes, undefined, {
+      preserveUnsupportedAnnotations: true,
+    });
+    if (flattened.pageCount !== editable.pageCount) throw new Error('Flattening changed the page count');
+    if (input.flattenFormFields || Object.keys(input.formFieldValues ?? {}).length) {
+      // The editable fallback deliberately keeps form widgets interactive.
+      recoveryWarnings.push('Form fields may remain editable in this recovery copy.');
+    }
+    return {
+      ...editable, bytes: flattened.bytes, pageCount: flattened.pageCount,
+      documentKey: await FileAdapter.hashBytes(flattened.bytes),
+      retainedNativeAnnotations: flattened.retainedAnnotations,
+      recoveryWarnings,
+    };
+  } catch (cause) {
+    return { ...editable, recoveryWarnings: [
+      ...recoveryWarnings, 'Flattening incomplete; editable annotations retained: ' + String(cause),
+    ] };
+  }
 }
