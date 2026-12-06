@@ -38,3 +38,16 @@ export async function loadNativeClipboardSource(assetId:string):Promise<Uint8Arr
   if(await computeFileHash(bytes)!==assetId)throw new Error('Native clipboard source bytes changed.');
   return bytes;
 }
+
+/** Retry failed independent storage only for memory-backed resources. A
+ * successful retry releases the memory copy after the committed hash matches. */
+export async function ensureNativeClipboardSourcePersistent(assetId:string):Promise<boolean>{
+  const bytes=memory.get(assetId);
+  if(!bytes){
+    await loadNativeClipboardSource(assetId);
+    return true;
+  }
+  const retained=await retainNativeClipboardSource(bytes);
+  if(retained.assetId!==assetId)throw new Error('Native clipboard backing identity changed.');
+  return retained.persistent;
+}

@@ -640,6 +640,20 @@ describe('annotation store', () => {
     expect(await store.applyAppearancePatches([{ id: 'box', patch: { fontSize: 18 } }])).toBe(false);
   });
 
+  it('returns duplicate outcomes while keeping source geometry and lock state',async()=>{
+    const store=useAnnotationStore.getState();
+    const locked={...baseAnnotation('locked',1,20,30),data:{locked:true}};
+    store.setAnnotations([locked]);store.setSelection(['locked']);
+    const result=await store.duplicateSelection();
+    expect(result.committed).toBe(true);
+    expect(result.items).toEqual([{id:'locked',status:'changed'}]);
+    const items=useAnnotationStore.getState().annotations;
+    expect(items).toHaveLength(2);
+    expect(items[0].rect).toEqual(locked.rect);
+    expect(items[1].data.locked).toBe(true);
+    expect(items[1].rect.x).toBe(40);
+  });
+
   it('returns confirmed clipboard outcomes without replacing the original clipboard',async()=>{
     const store=useAnnotationStore.getState();
     store.setAnnotations([baseAnnotation('a',1,10,20),baseAnnotation('b',1,40,20)]);

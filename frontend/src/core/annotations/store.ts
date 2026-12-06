@@ -89,9 +89,32 @@ interface AnnotationState {
 // lazily, only when an imported object actually crosses documents.
 const nativeClipboardBytes=new WeakMap<PdfAnnotation,Uint8Array>();
 type ExternalClipboardOrigin={source:NonNullable<AnnotationData['nativeCopySource']>;model?:PdfAnnotation;persistent:boolean};
+const preparedNativeClipboard=new WeakMap<PdfAnnotation,Promise<ExternalClipboardOrigin>>();
 async function prepareExternalClipboardOrigin(item:PdfAnnotation):Promise<ExternalClipboardOrigin>{
+  const existing=preparedNativeClipboard.get(item);
+  if(existing){
+    const result=await existing;
+    if(!result.persistent&&result.source.assetId){
+      const {ensureNativeClipboardSourcePersistent}=await import('@/core/pdf-annotations/nativeClipboardSource');
+      result.persistent=await ensureNativeClipboardSourcePersistent(result.source.assetId);
+    }
+    return result;
+  }
+  const task=buildExternalClipboardOrigin(item);
+  preparedNativeClipboard.set(item,task);
+  try{
+    const result=await task;
+    // The extracted capsule replaces the clipboard's whole-PDF dependency.
+    nativeClipboardBytes.delete(item);
+    return result;
+  }catch(cause){preparedNativeClipboard.delete(item);throw cause;}
+}
+async function buildExternalClipboardOrigin(item:PdfAnnotation):Promise<ExternalClipboardOrigin>{
   const prior=item.data.nativeCopySource;
-  if(prior?.assetId)return {source:prior,persistent:true};
+  if(prior?.assetId){
+    const {ensureNativeClipboardSourcePersistent}=await import('@/core/pdf-annotations/nativeClipboardSource');
+    return {source:prior,persistent:await ensureNativeClipboardSourcePersistent(prior.assetId)};
+  }
   const bytes=nativeClipboardBytes.get(item);
   if(!bytes)throw new Error('Original native PDF is no longer available.');
   const {createNativeAnnotationClipboardCapsule}=await import('@/core/pdf-annotations/nativeAnnotationWriter');
@@ -210,7 +233,7 @@ interface AnnotationActions {
   applyPageRemap: (annotations: PdfAnnotation[]) => void;
   copySelection: () => void;
   pasteClipboard: (targetPage?: number) => Promise<AnnotationBatchResult>;
-  duplicateSelection: () => void;
+  duplicateSelection: () => Promise<AnnotationBatchResult>;
   nudgeSelectedAnnotations: (dx: number, dy: number) => Promise<AnnotationBatchResult>;
   alignSelection: (mode: AlignMode) => Promise<AnnotationBatchResult>;
   distributeSelection: (mode: DistributeMode) => Promise<AnnotationBatchResult>;
@@ -1153,7 +1176,7 @@ export const useAnnotationStore =
     return finish(committed);
     };
     const candidates=documentChanged?current.clipboard.filter(item=>!portableAnnotation(item)&&!item.data.nativeIdentityAmbiguous
-      && (item.data.nativeCopySource?.assetId||nativeClipboardBytes.has(item))):[];
+      && (item.data.nativeCopySource?.assetId||nativeClipboardBytes.has(item)||preparedNativeClipboard.has(item))):[];
     if(!candidates.length)return applyPrepared(new Map()).catch(cause=>{
       logError('annotation','Clipboard paste failed',{error:String(cause)});return finish(false);
     });
@@ -1176,46 +1199,25 @@ export const useAnnotationStore =
   },
 
   duplicateSelection: () => {
-    const invocationState = get();
-    const ids =
-      invocationState.selectedAnnotationIds.length > 0
-        ? [...invocationState.selectedAnnotationIds]
-        : invocationState.activeAnnotationId
-        ? [invocationState.activeAnnotationId]
-        : [];
-
-    runMutation((state) => {
-      if (ids.length === 0) return state;
-
-      const now = Date.now();
-      const duplicated = selectedAnnotations(state.annotations, ids).map(
-        (annotation) => {
-          const offsetX = 20;
-          const offsetY = 20;
-          return {
-            ...annotation,
-            id: uuidv4(),
-            rect: {
-              ...annotation.rect,
-              x: annotation.rect.x + offsetX,
-              y: annotation.rect.y + offsetY,
-            },
-            data: cloneAnnotationData(annotation, now, { x: offsetX, y: offsetY }),
-            createdAt: now,
-            updatedAt: now,
-          };
-        },
-      );
-
-      if (duplicated.length === 0) return state;
-
-      return annotationSnapshot(
-        state,
-        [...state.annotations, ...duplicated],
-        duplicated.map((annotation) => annotation.id),
-        duplicated[0]?.id ?? null,
-      );
-    }, 'Duplicate annotation group');
+    const invocationState=get();
+    const ids=invocationState.selectedAnnotationIds.length?invocationState.selectedAnnotationIds:invocationState.activeAnnotationId?[invocationState.activeAnnotationId]:[];
+    return runBatch(ids,'Duplicate annotation group',(state,members,outcomes)=>{
+      const now=Date.now();
+      const duplicated:PdfAnnotation[]=[];
+      for(const annotation of members){
+        try{
+          const copy:PdfAnnotation={...annotation,id:uuidv4(),
+            rect:{...annotation.rect,x:annotation.rect.x+20,y:annotation.rect.y+20},
+            data:cloneAnnotationData(annotation,now,{x:20,y:20}),createdAt:now,updatedAt:now};
+          duplicated.push(copy);
+          // Copying a locked source does not modify that source. Preserve its
+          // existing lock semantics on the new copy, as the legacy command did.
+          outcomes.set(annotation.id,{id:annotation.id,status:'changed'});
+        }catch(cause){outcomes.set(annotation.id,{id:annotation.id,status:'unresolved',reason:String(cause)});}
+      }
+      if(!duplicated.length)return null;
+      return annotationSnapshot(state,[...state.annotations,...duplicated],duplicated.map(a=>a.id),duplicated[0]?.id??null);
+    });
   },
   nudgeSelectedAnnotations: (dx,dy) => {
     const state=get();

@@ -27,8 +27,9 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { applyPageScaleCalibration } from '@/core/annotations/scaleController';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { useHistoryStore } from '../store';
-import type {
-  StateHistorySnapshot,
+import {
+  cloneAnnotationHistoryPair,
+  type StateHistorySnapshot,
 } from '../stateTransaction';
 import {
   commitDurableStateMutation,
@@ -129,6 +130,20 @@ describe('commitDurableStateTransaction', () => {
 
     return journal;
   }
+
+  it('shares unchanged snapshot objects within a history pair without retaining live top-level objects',()=>{
+    const first=state('first').annotations[0];
+    const other={...first,id:'unchanged'};
+    const changed={...first,data:{...first.data,text:'second'}};
+    const pair=cloneAnnotationHistoryPair([first,other],[changed,other]);
+    expect(pair.before).not.toBe(pair.after);
+    expect(pair.before[1]).toBe(pair.after[1]);
+    expect(pair.before[1]).not.toBe(other);
+    expect(pair.before[0]).not.toBe(pair.after[0]);
+    expect(pair.before[0].data).not.toBe(first.data);
+    expect(pair.before[0].data.text).toBe('first');
+    expect(pair.after[0].data.text).toBe('second');
+  });
 
   it('queues scale changes against the latest geometry and journals the final calibration', async () => {
     const journal = await openJournalAwareSession();
