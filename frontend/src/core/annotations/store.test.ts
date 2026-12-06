@@ -36,6 +36,24 @@ describe('annotation store', () => {
   });
 
 
+  it('reports one heterogeneous appearance transaction with changed, unchanged, locked and missing objects', async () => {
+    const store = useAnnotationStore.getState();
+    const a: PdfAnnotation = {...baseAnnotation('a',1,10,20),type:'shape-rect',data:{borderColor:'#123456'}};
+    const b: PdfAnnotation = {...baseAnnotation('b',1,30,40),type:'line',data:{borderColor:'#abcdef',points:[0,0,50,20]}};
+    const locked: PdfAnnotation = {...a,id:'locked',data:{...a.data,locked:true}};
+    store.setAnnotations([a,b,locked]);
+    const historyBefore = useHistoryStore.getState().undoStack.length;
+    const result = await store.applyAppearanceBatch(['a','b','locked','missing'].map(id=>({id,patch:{borderColor:'#abcdef'}})));
+    expect(result.committed).toBe(true);
+    expect(Object.fromEntries(result.items.map(item=>[item.id,item.status]))).toEqual({
+      a:'changed',b:'unchanged-or-unsupported',locked:'locked',missing:'missing',
+    });
+    expect(useAnnotationStore.getState().annotations.find(item=>item.id==='a')?.data.borderColor).toBe('#abcdef');
+    expect(useAnnotationStore.getState().annotations.find(item=>item.id==='b')?.data.points).toEqual([0,0,50,20]);
+    expect(useAnnotationStore.getState().annotations.find(item=>item.id==='locked')?.data.borderColor).toBe('#123456');
+    expect(useHistoryStore.getState().undoStack.length).toBe(historyBefore+1);
+  });
+
   it('records explicit, revision-matched native deletion commands rather than absence', () => {
     useSessionStore.getState().openDocument({
       documentKey: 'doc-integrity',

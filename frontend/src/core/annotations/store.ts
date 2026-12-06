@@ -62,6 +62,10 @@ export type AlignMode =
 
 export type DistributeMode = 'horizontal' | 'vertical';
 
+export type AnnotationBatchItemStatus = 'changed' | 'unchanged-or-unsupported' | 'locked' | 'missing' | 'unresolved';
+export interface AnnotationBatchItemResult { id: string; status: AnnotationBatchItemStatus; reason?: string }
+export interface AnnotationBatchResult { committed: boolean; items: AnnotationBatchItemResult[] }
+
 interface AnnotationState {
   annotations: PdfAnnotation[];
   /** Document key whose complete native annotation model has been loaded. */
@@ -107,12 +111,6 @@ function detachPortableNativeData(data: AnnotationData): AnnotationData {
   // New object in a different PDF: no native references, source claims,
   // provenance or cached native AP coordinates may reach the destination.
   return Object.fromEntries(Object.entries(data).filter(([key]) => !key.startsWith('native'))) as AnnotationData;
-}
-
-function clipboardHasNativeOrigin(annotation: PdfAnnotation): boolean {
-  return Boolean(annotation.data.nativeSourceRef || annotation.data.nativeOriginalName
-    || annotation.data.nativeCopySource?.requiresSource || annotation.data.nativeAppearanceImported
-    || annotation.data.hasCustomAppearance || annotation.data.nativeIdentityAmbiguous);
 }
 
 function clipboardPageSnapshot(graph: PageGraph<PageNode> | null): string | null {
@@ -164,6 +162,7 @@ interface AnnotationActions {
   toggleLockSelection: () => void;
   updateStyleForSelection: (stylePatch: Partial<AnnotationStyle> & Partial<AnnotationData>) => Promise<boolean>;
   applyAppearancePatches: (updates: readonly AppearanceUpdate[], historyLabel?: string) => Promise<boolean>;
+  applyAppearanceBatch: (updates: readonly AppearanceUpdate[], historyLabel?: string) => Promise<AnnotationBatchResult>;
   setPageCalibration: (pageNumber: number, calibration: ScaleCalibration) => void;
   setAllPagesCalibration: (calibration: ScaleCalibration) => void;
   getPageCalibration: (pageNumber: number) => ScaleCalibration;
@@ -386,13 +385,14 @@ function annotationStateSnapshot(
   };
 }
 
-function patchAnnotations(state: AnnotationState, updates: AnnotationUpdates) {
+function patchAnnotations(state: AnnotationState, updates: AnnotationUpdates, outcomes?: Map<string, AnnotationBatchItemResult>) {
   const patchMap = new Map(updates.map((entry) => [entry.id, entry.data]));
   const session = useSessionStore.getState();
   const nextAnnotations = state.annotations.map((annotation) => {
     const patch = patchMap.get(annotation.id);
     if (!patch) return annotation;
 
+    try {
     const guardedPatch = guardNativeInteropAnnotationPatch(annotation, patch);
     if (Object.keys(guardedPatch).length === 0) return annotation;
 
@@ -410,9 +410,16 @@ function patchAnnotations(state: AnnotationState, updates: AnnotationUpdates) {
       uuidv4(),
     );
 
-    return typeof guardedPatch.pageNumber === 'number' && guardedPatch.pageId === undefined
+    const result = typeof guardedPatch.pageNumber === 'number' && guardedPatch.pageId === undefined
       ? annotationForTargetPage(updated, session.pageGraph, guardedPatch.pageNumber)
       : updated;
+    outcomes?.set(annotation.id,{id:annotation.id,status:'changed'});
+    return result;
+    } catch (cause) {
+      if (!outcomes) throw cause;
+      outcomes.set(annotation.id,{id:annotation.id,status:'unresolved',reason:String(cause)});
+      return annotation;
+    }
   });
 
   if (nextAnnotations.every((annotation, index) => annotation === state.annotations[index])) {
@@ -945,7 +952,10 @@ export const useAnnotationStore =
       if (documentChanged) return Boolean(session.documentKey && current.clipboardPageSnapshot && portableAnnotation(annotation)
         && Number.isInteger(destination) && destination >= 1 && destination <= pageCount);
       if (pageCount && (!Number.isInteger(destination) || destination < 1 || destination > pageCount)) return false;
-      if (!markupNeedsStableClipboardPage(annotation) && !clipboardHasNativeOrigin(annotation)) return true;
+      // Ordinary native copies are resolved against the actual PDF by the
+      // existing native writer, not by an optional UI PageGraph. Only text
+      // markup's rotation basis needs the specific snapshot comparison.
+      if (!markupNeedsStableClipboardPage(annotation)) return true;
       return Boolean(session.documentKey && current.clipboardPageSnapshot
         && current.clipboardPageSnapshot === currentSnapshot
         && Number.isInteger(destination) && destination >= 1 && destination <= pageCount
@@ -1363,20 +1373,38 @@ export const useAnnotationStore =
     }, 'Edit annotation appearance');
   },
 
-  applyAppearancePatches: (updates, historyLabel = 'Match annotation properties') => {
+  applyAppearancePatches: (updates, historyLabel = 'Match annotation properties') =>
+    get().applyAppearanceBatch(updates,historyLabel).then(result=>result.committed),
+
+  applyAppearanceBatch: async (updates, historyLabel = 'Edit selected annotation properties') => {
     const generation = getDocumentSessionGeneration();
     const byId = new Map(updates.map(({ id, patch }) => [id, { ...patch }]));
-    return runMutation((state) => {
+    const outcomes = new Map<string, AnnotationBatchItemResult>();
+    for (const id of byId.keys()) outcomes.set(id,{id,status:'missing'});
+    const committed = await runMutation((state) => {
       if (generation !== getDocumentSessionGeneration()) return null;
       const prepared: AnnotationUpdates = [];
       for (const annotation of state.annotations) {
         const patch = byId.get(annotation.id);
         if (!patch) continue;
-        const data = prepareAppearanceData(annotation, patch);
-        if (data) prepared.push({ id: annotation.id, data: { data } });
+        const id = annotation.id;
+        if (annotation.data.locked) { outcomes.set(id,{id,status:'locked'}); continue; }
+        outcomes.set(id,{id,status:'unchanged-or-unsupported'});
+        try {
+          const data = prepareAppearanceData(annotation, patch);
+          if (data) prepared.push({ id, data: { data } });
+        } catch (cause) {
+          outcomes.set(id,{id,status:'unresolved',reason:String(cause)});
+        }
       }
-      return patchAnnotations(state, prepared);
+      return patchAnnotations(state, prepared, outcomes);
     }, historyLabel);
+    if (!committed || generation !== getDocumentSessionGeneration()) {
+      for (const [id,item] of outcomes) if (item.status === 'changed' || generation !== getDocumentSessionGeneration()) {
+        outcomes.set(id,{id,status:'unresolved',reason:'Operation was not confirmed in the originating document.'});
+      }
+    }
+    return {committed,items:[...outcomes.values()]};
   },
 
   setPageCalibration: (pageNumber, calibration) => {
