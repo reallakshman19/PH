@@ -248,3 +248,20 @@ describe('flattened copy recovery', () => {
     expect((await readNativePdfAnnotations(original.bytes)).annotations).toHaveLength(1);
   });
 });
+
+it('recovers independent new annotations without native rewrite authority', async () => {
+  const original = await composeEditablePdf({ baseBytes: await createPdf(), annotations: [comment], writerElements: [] });
+  const [imported] = (await readNativePdfAnnotations(original.bytes)).annotations;
+  const fresh = { ...comment, id: 'new-recovery-note', data: { text: 'New independent note' } };
+  const copy = await composeEditablePdf({
+    baseBytes: original.bytes, annotations: [
+      { ...imported, data: { ...imported.data, text: 'Unverified replacement' } }, fresh,
+      { ...comment, data: { text: 'Name collision must not overwrite source' } },
+    ], writerElements: [], replaceManagedAnnotations: true,
+    recoverIndependentStages: true, nativeAuthorizationWarning: 'Incomplete import',
+  });
+  const restored = (await readNativePdfAnnotations(copy.bytes)).annotations;
+  expect(restored).toHaveLength(2);
+  expect(restored.map(a => a.data.text)).toEqual(expect.arrayContaining(['Keep this editable', 'New independent note']));
+  expect(copy.recoveryWarnings?.join(' ')).toContain('Incomplete import');
+});

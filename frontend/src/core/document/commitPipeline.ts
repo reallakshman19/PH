@@ -1,3 +1,4 @@
+import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
 import { bakeCalloutElementsIntoPdf, type CalloutExportWarning } from '@/core/callout/exporter';
@@ -235,6 +236,38 @@ export async function makeCommittedDocumentKey(bytes: Uint8Array): Promise<strin
   return FileAdapter.hashBytes(bytes);
 }
 
+/** Identify genuinely new objects against the actual PDF dictionaries,
+ * including unparsed native roots. Never upsert a disputed source object. */
+async function independentNewAnnotations(bytes: Uint8Array, annotations: PdfAnnotation[]): Promise<PdfAnnotation[]> {
+  const lib = await pdfLib();
+  const doc = await lib.PDFDocument.load(bytes, { updateMetadata: false });
+  const namesByPage = doc.getPages().map(page => {
+    const names = new Set<string>();
+    const annots = page.node.lookupMaybe(lib.PDFName.of('Annots'), lib.PDFArray);
+    for (let i = 0; annots && i < annots.size(); i++) {
+      const dict = annots.lookupMaybe(i, lib.PDFDict);
+      if (!dict) continue;
+      const name = dict.lookupMaybe(lib.PDFName.of('NM'), lib.PDFString, lib.PDFHexString);
+      if (name) names.add(name.decodeText());
+    }
+    return names;
+  });
+  const seen = new Set<string>();
+  return annotations.filter(item => {
+    const data = item.data;
+    const names = namesByPage[item.pageNumber - 1];
+    if (!names || !item.id || seen.has(item.id) || names.has(item.id)
+      || /^(native:p|pdfhub-native-p)/.test(item.id)
+      || data.nativeSourceRef || data.nativeOriginalName || data.nativeCopySource
+      || data.nativeIdentityAmbiguous || data.nativeEditProvenance || data.nativeAppearanceImported
+      || data.nativeAppearanceRef || data.nativeBoxShapeImported
+      || data.nativeStampAppearanceKind === 'imported'
+      || data.review?.replies.length) return false;
+    seen.add(item.id);
+    return true;
+  });
+}
+
 /**
  * Normal composition remains a single pass. If a domain fails, recover
  * independent work on a copy, using only successful immutable byte results.
@@ -258,7 +291,7 @@ export async function composeEditablePdf(input: ComposeCommittedPdfInput): Promi
   let writerCount = 0;
   let deferred: DeferredNativeAnnotationEdit[] | undefined;
   const writerWarnings: CalloutExportWarning[] = [];
-  const apply = async (label: string, patch: Partial<ComposeCommittedPdfInput>) => {
+  const apply = async (label: string, patch: Partial<ComposeCommittedPdfInput>): Promise<boolean> => {
     try {
       const result = await composeEditablePdfStrict({
         baseBytes: bytes, annotations: [], writerElements: [], ...patch,
@@ -268,19 +301,38 @@ export async function composeEditablePdf(input: ComposeCommittedPdfInput): Promi
       writerCount += result.committedWriterElementCount;
       writerWarnings.push(...result.writerExportWarnings);
       if (result.deferredNativeEdits?.length) deferred = result.deferredNativeEdits;
+      return true;
     } catch (cause) {
       warnings.push(label + ' not applied; working edits retained: ' + String(cause));
+      return false;
     }
   };
   // Native authorization binds to the original bytes: do this before any other
   // transformation. Unverified native edits are preserved, not replayed.
+  let annotationsApplied = false;
   if (!input.nativeAuthorizationWarning && (input.annotations.length || input.replaceManagedAnnotations)) {
-    await apply('Annotations', {
+    annotationsApplied = await apply('Annotations', {
       annotations: input.annotations, replaceManagedAnnotations: input.replaceManagedAnnotations,
       nativeDeletionAuthorization: input.nativeDeletionAuthorization,
       preserveUnsupportedNativeEdits: input.preserveUnsupportedNativeEdits,
       recoverObjectErrors: true,
     });
+  }
+  if (!annotationsApplied && input.annotations.length) {
+    try {
+      const additions = await independentNewAnnotations(bytes, input.annotations);
+      if (additions.length) {
+        // One fast attempt for independent additions, then bounded isolation.
+        // All attempts start from the most recent successfully serialized PDF.
+        const ok = await apply('Independent new annotations', { annotations: additions });
+        if (!ok) {
+          for (const item of additions.slice(0, 8)) await apply('New annotation ' + item.id, { annotations: [item] });
+          if (additions.length > 8) warnings.push('Remaining new annotations retained in the open document; individual retry limit reached.');
+        }
+      }
+    } catch (cause) {
+      warnings.push('Independent annotation recovery unavailable: ' + String(cause));
+    }
   }
   if (input.writerElements.length) await apply('Callout content', { writerElements: input.writerElements });
   if (input.formFieldValues && Object.keys(input.formFieldValues).length) {
