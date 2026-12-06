@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { test, expect, type Page } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -59,7 +60,7 @@ test('narrow layout switches panes without covering an interactive PDF', async (
   await openDrawing(page);
   const pdf = page.getByRole('region', { name: 'Normal PDF' });
   const engineering = page.getByRole('region', { name: 'Canvas and MTO' });
-  await pdf.getByRole('button', { name: 'Open Canvas & MTO' }).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
   await expect(engineering.getByTestId('takeoff-inspector-tab')).toBeVisible();
   await expect(pdf).toBeHidden();
   await engineering.getByRole('button', { name: 'Show Normal PDF' }).click();

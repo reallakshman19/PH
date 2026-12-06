@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expect,test } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
@@ -29,7 +30,7 @@ test('MTO reads the source table and Canvas receives the single checked row',asy
   const normal=page.getByRole('region',{name:'Normal PDF'});
   const normalPage=page.locator('input[inputmode="numeric"][aria-label^="Page "]').first();
   await expect(normal.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await normal.getByRole('button',{name:'Open Canvas & MTO'}).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
   const port=page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button',{name:'Pipe Runs',exact:true}).click();
   await port.getByRole('checkbox',{name:'Auto Branch Tags'}).check();

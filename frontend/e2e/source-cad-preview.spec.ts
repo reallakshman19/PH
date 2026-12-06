@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { expect, test, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -419,7 +420,7 @@ test('explicit path edits undo, redo and reopen through the existing Save Projec
   });
   await page.getByRole('button', { name: 'Save Project', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-zip-handoff-failed', 'true');
-  await page.getByRole('button', { name: '3D Canvas', exact: true }).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: '3D Canvas', exact: true }).click();
   await expect(backup).toContainText('Canvas V3 edits: 1 scope to back up');
   await backup.getByRole('button', { name: 'Go to Save Project', exact: true }).click();
 
@@ -431,7 +432,7 @@ test('explicit path edits undo, redo and reopen through the existing Save Projec
   const edits=Object.values(canvasV3.regions[0].document.cadEdits);
   expect(edits).toMatchObject([{pageNumber:1,pathId,x:12.5,y:-8.25,hidden:true}]);
   expect(edits).toHaveLength(1);
-  await page.getByRole('button', { name: '3D Canvas', exact: true }).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: '3D Canvas', exact: true }).click();
   await expect(backup).toContainText('match the ZIP last sent to your browser');
   await preview.getByLabel('Edited CAD paths').selectOption(pathId);
   await btn('Reset to source').click();

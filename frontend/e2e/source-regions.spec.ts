@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -26,7 +27,7 @@ test('guided source region excludes crossing/outside paths and restores without 
   await expect(normal.locator('[data-page="1"] canvas').first()).toBeVisible();
   const nav=page.locator('input[inputmode="numeric"][aria-label^="Page "]').first();
   await expect(nav).toHaveValue('1');
-  await normal.getByRole('button',{name:'Open Canvas & MTO'}).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
   const engineering=page.getByRole('region',{name:'Canvas and MTO'});
   await engineering.getByRole('button',{name:'Source Regions',exact:true}).click();
   const regions=engineering.getByRole('region',{name:'Source Regions'});
@@ -81,7 +82,7 @@ test('guided source region excludes crossing/outside paths and restores without 
     await reopened.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'regions.pdfhub.zip',mimeType:'application/zip',buffer:archive});
     const reopenedPdf=reopened.getByRole('region',{name:'Normal PDF'});
     await expect(reopenedPdf.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30_000});
-    await reopenedPdf.getByRole('button',{name:'Open Canvas & MTO'}).click();
+    await (await openEngineeringWorkspaceTools(reopened)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
     await reopened.getByRole('button',{name:'Source Regions',exact:true}).click();
     const restored=reopened.getByRole('region',{name:'Source Regions'});
     await restored.getByRole('button',{name:'Next source page'}).click();

@@ -1,3 +1,4 @@
+import { EnggTools, EnggToolsProvider } from '@/components/shell/EnggTools';
 import type { ReactNode } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { render, screen, act, fireEvent } from '@testing-library/react';
@@ -1181,10 +1182,12 @@ describe('PageSurface gesture consistency', () => {
 
   it('hides CAD chrome by default on general PDFs and reveals DrawingScaleBar and ScaleCalibrationDialog when toggled', async () => {
     await act(async () => {
-      render(<DocumentWorkspace />);
+      render(<EnggToolsProvider><EnggTools mobile={false} /><DocumentWorkspace /></EnggToolsProvider>);
     });
 
     expect(screen.queryByTestId('workspace-3d-canvas-container')).toBeNull();
+    expect(screen.queryByRole('button', { name: '3D Canvas' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
     expect(screen.getByRole('button', { name: '3D Canvas' })).toBeVisible();
     expect(screen.queryByTestId('drawing-scale-bar')).toBeNull();
 
@@ -1194,6 +1197,9 @@ describe('PageSurface gesture consistency', () => {
 
     const scaleBar = await screen.findByTestId('drawing-scale-bar');
     expect(scaleBar).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('cad-tools-toggle-btn'));
+    expect(screen.queryByTestId('drawing-scale-bar')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('cad-tools-toggle-btn'));
 
     const scaleButton = screen.getByRole('button', { name: /scale:/i });
     await act(async () => {

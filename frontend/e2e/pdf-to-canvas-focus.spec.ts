@@ -1,4 +1,4 @@
-import { openEnggTools } from './fixtures/enggTools';
+import { openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
 import { expect, test, type Page } from '@playwright/test';
 import { degrees, PDFDocument, rgb } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
@@ -101,13 +101,13 @@ test('converts from the main PDF, routes overrides, preserves source, and restor
       name:'guided-reopen.pdfhub.zip',mimeType:'application/zip',buffer:fullArchive,
     });
     await expect(reopened.locator('[data-page="1"] canvas').first()).toBeVisible();
-    await reopened.getByRole('button',{name:'Open Canvas & MTO'}).click();
+    await (await openEngineeringWorkspaceTools(reopened)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
     await reopened.getByRole('button',{name:'Source Regions',exact:true}).click();
     await expect(reopened.getByRole('button',{name:'Page 1 crop',exact:true})).toBeVisible();
   } finally { await fresh.close(); }
 
   // The converted crop is available to the existing tools after returning.
-  await pdf.getByRole('button',{name:'Open Canvas & MTO'}).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
   await page.getByRole('button',{name:'Source Regions',exact:true}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
   await expect(regions.getByRole('button',{name:'Page 1 crop'})).toBeVisible();
@@ -146,7 +146,7 @@ test('cancel and redraw do not save; rotated page falls back to editable Native 
   expect(project.regions[0].document.base.acquired.input.region.pageNumber).toBe(2);
   expect(Object.values(project.regions[0].document.cadEdits)).toEqual(expect.arrayContaining([expect.objectContaining({native:expect.any(Object)})]));
   await result.getByRole('button',{name:'Back to PDF',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Open Canvas & MTO'})).toBeVisible();
+  await expect((await openEngineeringWorkspaceTools(page)).getByRole('button',{name:'Open Canvas & MTO'})).toBeVisible();
 });
 
 test('narrow layout keeps open and Back to PDF in reach without a duplicate page viewer',async({page})=>{
@@ -222,6 +222,17 @@ test('dedicated Engg toolbar icons start separate main-PDF paths and return keyb
   const mto=tools.getByRole('button',{name:'Read MTO',exact:true});
   const ocr=tools.getByRole('button',{name:'Region based OCR',exact:true});
   const cad=tools.getByRole('button',{name:'Open CAD drawing',exact:true});
+  const normalPdf=page.getByRole('region',{name:'Normal PDF'});
+  for (const name of ['3D Canvas','Open Canvas & MTO','CAD & Scale']) {
+    await expect(normalPdf.getByRole('button',{name,exact:true})).toHaveCount(0);
+    await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
+  }
+  const advanced=await openEngineeringWorkspaceTools(page);
+  for (const name of ['3D Canvas','Open Canvas & MTO','CAD & Scale']) {
+    await expect(advanced.getByRole('button',{name,exact:true})).toBeVisible();
+    await expect(normalPdf.getByRole('button',{name,exact:true})).toHaveCount(0);
+  }
+  await tools.getByRole('button',{name:'Workspace tools'}).click();
   for(const button of [cad,convert,mto,ocr]){
     await expect(button).toBeVisible();
     await expect(button.locator('svg[aria-hidden=true]')).toHaveCount(1);

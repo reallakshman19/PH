@@ -13,3 +13,14 @@ export async function openEnggTools(page: Page) {
   await engg.click();
   return page.getByRole('group', { name: 'Engineering tools' });
 }
+
+export async function openEngineeringWorkspaceTools(page: Page) {
+  const group = page.getByRole('group', { name: 'Engineering tools' });
+  if (!(await group.isVisible())) await openEnggTools(page);
+  const toggle = group.getByRole('button', { name: 'Workspace tools', exact: true });
+  await expect(toggle).toBeEnabled();
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  const toolbar = page.getByRole('toolbar', { name: 'Engineering workspace tools' });
+  await expect(toolbar).toBeVisible();
+  return toolbar;
+}

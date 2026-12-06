@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -61,7 +62,7 @@ test('isolated Pipe Runs, table undo, project reopen and explicit publish', asyn
     });
     const freshPdf=restored.getByRole('region',{name:'Normal PDF'});
     await expect(freshPdf.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
-    await freshPdf.getByRole('button',{name:'Open Canvas & MTO'}).click();
+    await (await openEngineeringWorkspaceTools(restored)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
     const m=restored.getByTestId('takeoff-inspector-tab');
     await expect(m.getByTestId('engineering-object-count')).toHaveText('1 Canvas/MTO objects');
     await expect(freshPdf.locator('[data-annotation-type]')).toHaveCount(0);

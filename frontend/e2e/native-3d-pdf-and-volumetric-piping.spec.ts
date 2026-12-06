@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { test, expect, type Download } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument } from 'pdf-lib';
@@ -49,7 +50,7 @@ test('Native 3D PDF (/Subtype /3D U3D) scan, 3D Dock WebGL2 preview, Volumetric 
 
   // 3. Open the 3D Canvas and scan the native /Subtype /3D streams.
   await expect(page.getByTestId('cad-3d-inspector-section')).toHaveCount(0);
-  await page.getByRole('toolbar', { name: 'CAD & Scale' }).getByRole('button', { name: '3D Canvas' }).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: '3D Canvas' }).click();
   await page.getByRole('button', { name: 'Extrusion & Embedded 3D' }).click();
   await expect(page.getByTestId('cad-3d-inspector-section')).toBeVisible({ timeout: 10_000 });
 
