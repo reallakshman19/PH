@@ -741,3 +741,38 @@ test.describe('compact Pages pane on a narrow touch screen', () => {
     await expect(group).toHaveCount(0);
   });
 });
+
+for (const width of [1024, 1440]) {
+  test(`Page action labels stay readable at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 620 });
+    await openPdf(page);
+    const trigger = page.getByRole('button', { name: 'Page actions' });
+    await trigger.click();
+    const group = page.getByRole('group', { name: 'Page actions' });
+    const rows = group.getByRole('button');
+    await expect(rows).toHaveCount(11);
+    await expect.poll(() => rows.evaluateAll((buttons) => {
+      const menu = buttons[0].closest('[role=group]')!;
+      const first = buttons[0].getBoundingClientRect();
+      return {
+        fullWidth: first.width >= menu.clientWidth - 22,
+        readable: buttons.every(button => {
+          const row = button.getBoundingClientRect();
+          const label = button.querySelector('span')!;
+          const text = label.getBoundingClientRect();
+          return text.width >= 58 && text.top >= row.top - 1 && text.bottom <= row.bottom + 1;
+        }),
+        separate: buttons.every((button, index) => index === 0 ||
+          button.getBoundingClientRect().top >= buttons[index - 1].getBoundingClientRect().bottom - 1),
+        withinMenu: menu.scrollWidth <= menu.clientWidth,
+      };
+    })).toEqual({ fullWidth: true, readable: true, separate: true, withinMenu: true });
+    const last = rows.last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    await last.focus();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await expect(group).toHaveCount(0);
+  });
+}
