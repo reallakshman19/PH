@@ -7,6 +7,7 @@ import type {StoredHistoryManifest,StoredCheckpointPayload} from './incrementalC
 const manifestsStore = new Map<string, StoredHistoryManifest>();
 const payloadStore = new Map<string,StoredCheckpointPayload>();
 let payloadWrites=0;
+const closeConnection=vi.fn();
 const payloadKey=(journalId:string,checkpointId:string)=>JSON.stringify([journalId,checkpointId]);
 
 vi.mock('idb',()=>({
@@ -27,13 +28,26 @@ vi.mock('idb',()=>({
         getAllKeys:async(id:string)=>[...payloadStore.values()].filter(p=>p.journalId===id).map(p=>[p.journalId,p.checkpointId]),
       }),
     };
-    return {transaction:()=>({objectStore:(name:string)=>name==='manifests'?manifests:payloads,done:Promise.resolve(),abort:()=>undefined})};
+    return {close:closeConnection,transaction:()=>({objectStore:(name:string)=>name==='manifests'?manifests:payloads,done:Promise.resolve(),abort:()=>undefined})};
   }),
 }));
 
 describe('IndexedDbHistoryJournalStore', () => {
   beforeEach(() => {
-    manifestsStore.clear();payloadStore.clear();payloadWrites=0;
+    manifestsStore.clear();payloadStore.clear();payloadWrites=0;closeConnection.mockClear();
+  });
+
+  it('closes an owned connection once and supports a later reopen', async () => {
+    const store = new IndexedDbHistoryJournalStore({id:'owned'});
+    expect(store.isCanonicalStore('owned')).toBe(true);
+    expect(new IndexedDbHistoryJournalStore({id:'owned',dbName:'custom'}).isCanonicalStore('owned')).toBe(false);
+    await store.probe();
+    await store.close();
+    await store.close();
+    expect(closeConnection).toHaveBeenCalledTimes(1);
+    await store.probe();
+    await store.close();
+    expect(closeConnection).toHaveBeenCalledTimes(2);
   });
 
   it('migrates inline checkpoints, writes only changed payloads and removes abandoned checkpoint records',async()=>{

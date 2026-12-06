@@ -66,6 +66,17 @@ implements HistoryJournalStore {
     await this.db();
   }
 
+  isCanonicalStore(storeId: string): boolean {
+    return this.id === storeId && this.dbName === `pdf-hub-history-journal-${storeId}`;
+  }
+
+  /** Release an independently acquired connection without disturbing other adapters. */
+  async close(): Promise<void> {
+    const pending = this.dbPromise;
+    this.dbPromise = null;
+    if (pending) await pending.then(db => db.close(), () => undefined);
+  }
+
   async save(
     manifest: HistoryJournalManifest,
   ): Promise<void> {

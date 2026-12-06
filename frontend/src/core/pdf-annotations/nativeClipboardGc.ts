@@ -14,14 +14,23 @@ export async function listNativeClipboardReachability():Promise<Set<string>>{
   const roots=new Set<string>();
   const include=(ids:Iterable<string>)=>{for(const id of ids)roots.add(id);};
   if(typeof indexedDB==='undefined')throw new Error('Persistent annotation and journal inventory unavailable.');
-  const canonical=new IndexedDbHistoryJournalStore({id:PRIMARY_HISTORY_JOURNAL_STORE_ID});
-  const stores=[canonical,...listRegisteredHistoryJournalStores()];
+  const registered=listRegisteredHistoryJournalStores();
+  const hasCanonical=registered.some(store=>store instanceof IndexedDbHistoryJournalStore
+    && store.isCanonicalStore(PRIMARY_HISTORY_JOURNAL_STORE_ID));
+  // An active memory journal is not a substitute for persisted recovery roots.
+  // Own and close the temporary persistent connection only when one is needed.
+  const temporary=hasCanonical?null:new IndexedDbHistoryJournalStore({id:PRIMARY_HISTORY_JOURNAL_STORE_ID});
+  const journalRoots=async (store:(typeof registered)[number])=>[
+    ...await store.listAll(),...await store.listRecoveryReferences?.()??[],
+  ];
+  const allJournals=Promise.all([
+    ...registered.map(journalRoots),
+    ...(temporary?[journalRoots(temporary).finally(()=>temporary.close())]:[]),
+  ]);
   const [sidecars,recovery,journals]=await Promise.all([
     listAnnotationNativeResourceIds(),
     listAnnotationRecoveryNativeResourceIds(),
-    Promise.all(stores.map(async store=>[
-      ...await store.listAll(),...await store.listRecoveryReferences?.()??[],
-    ])),
+    allJournals,
   ]);
   include(sidecars);include(recovery);
   for(const manifest of journals.flat())include(journalNativeResourceIds(manifest));
