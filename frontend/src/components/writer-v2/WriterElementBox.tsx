@@ -91,7 +91,7 @@ export const WriterElementBox: React.FC<WriterElementBoxProps> = ({
 
     event.stopPropagation();
 
-    if (mode === 'move') {
+    if (mode === 'move' && element.type !== 'tableBox') {
       const now = event.timeStamp || Date.now();
       if (
         lastPointerDownAtRef.current > 0
@@ -254,9 +254,9 @@ export const WriterElementBox: React.FC<WriterElementBoxProps> = ({
     // (rather than relying on the native `dblclick`, which is unreliable on a
     // drag-handling element) and open the inline editor.
     if (!drag.captured) {
-      if (!element.locked && !element.hidden && !isEditing) {
+      if (element.type !== 'tableBox' && !element.locked && !element.hidden && !isEditing) {
         const now = event.timeStamp || Date.now();
-        if (now - lastClickAtRef.current <= DOUBLE_CLICK_WINDOW_MS) {
+        if (lastClickAtRef.current > 0 && now - lastClickAtRef.current <= DOUBLE_CLICK_WINDOW_MS) {
           lastClickAtRef.current = 0;
           lastPointerDownAtRef.current = 0;
           beginEditingWriterElement(element.id);

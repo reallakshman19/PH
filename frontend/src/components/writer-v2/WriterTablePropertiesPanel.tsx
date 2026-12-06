@@ -1,6 +1,7 @@
 import { editRuns, formatRuns, runsFor, type RunStyle, type TextRun } from '../../../packages/table-pro/src/content.js';
 import { writerCellOwner } from '@/core/writer-v2/table-pro/writerTableKernelBridge';
 import React from 'react';
+import { clearWriterTableCellDraft, previewWriterTableCell, useWriterTableCellDraft } from './writerTableCellDraft';
 import {
   AlignCenter,
   AlignJustify,
@@ -65,10 +66,11 @@ interface TableDraftCommitResult {
 }
 
 function TableDraftTextInput({
-  value, runs, onCommit, resetKey, ariaLabel,
+  value, runs, onCommit, onPreview, resetKey, ariaLabel,
 }: {
   value: string; runs?: TextRun[];
   onCommit: (value: string, runs?: TextRun[]) => Promise<TableDraftCommitResult>;
+  onPreview: (token: string, text: string, runs?: TextRun[]) => void;
   resetKey: string; ariaLabel: string;
 }) {
   const [draft, setDraft] = React.useState(value);
@@ -80,23 +82,29 @@ function TableDraftTextInput({
     setDraft(value);
     setDraftRuns(runs);
   }
+  const token = React.useId();
+  React.useEffect(() => () => clearWriterTableCellDraft(token), [token, resetKey]);
   const field = React.useRef<HTMLTextAreaElement>(null);
   const cancelBlurRef = React.useRef(false);
   const [message, setMessage] = React.useState('');
   const commit = () => {
     if (cancelBlurRef.current) { cancelBlurRef.current = false; setDraft(value); setDraftRuns(runs); return; }
     if (draft === value && JSON.stringify(draftRuns) === JSON.stringify(runs)) return;
+    const preview = useWriterTableCellDraft.getState().draft;
     void onCommit(draft, draftRuns).then(result => {
       if (!result.changed) setMessage('Text not applied. Copy your draft or retry.');
       else setMessage('');
-    }).catch(() => setMessage('Text not applied. Copy your draft or retry.'));
+    }).catch(() => setMessage('Text not applied. Copy your draft or retry.'))
+      .finally(() => clearWriterTableCellDraft(token, preview));
   };
   const format = (style: RunStyle) => {
     const input = field.current;
     if (!input) return;
     const a = input.selectionStart, b = input.selectionEnd;
     const start = a === b ? 0 : a, end = a === b ? draft.length : b;
-    setDraftRuns(formatRuns(draft, draftRuns, start, end, style));
+    const nextRuns = formatRuns(draft, draftRuns, start, end, style);
+    setDraftRuns(nextRuns);
+    onPreview(token, draft, nextRuns);
     input.focus();
     input.setSelectionRange(a,b);
   };
@@ -114,13 +122,15 @@ function TableDraftTextInput({
     <textarea ref={field} rows={3} className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
       value={draft} onChange={event=>{
         const next=event.currentTarget.value;
-        if (draftRuns) setDraftRuns(editRuns(draft,draftRuns,next));
+        const nextRuns = draftRuns ? editRuns(draft, draftRuns, next) : undefined;
+        setDraftRuns(nextRuns);
         setDraft(next);
+        onPreview(token, next, nextRuns);
       }}
       onBlur={commit}
       onKeyDown={event=>{
         if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();event.currentTarget.blur();}
-        if(event.key==='Escape'){event.preventDefault();cancelBlurRef.current=true;setDraft(value);setDraftRuns(runs);setMessage('');event.currentTarget.blur();cancelBlurRef.current=false;}
+        if(event.key==='Escape'){event.preventDefault();clearWriterTableCellDraft(token);cancelBlurRef.current=true;setDraft(value);setDraftRuns(runs);setMessage('');event.currentTarget.blur();cancelBlurRef.current=false;}
       }} aria-label={ariaLabel}/>
     <div className="text-xs whitespace-pre-wrap break-words" aria-label="Cell formatting preview">
       {runsFor(draft,draftRuns).map((r,i)=><span key={i} style={{
@@ -950,6 +960,7 @@ export const WriterTablePropertiesPanel: React.FC<
           runs={currentCell?.runs}
           resetKey={`${table.documentFingerprint}:${table.id}:${currentCell?.id}`}
           onCommit={updateCellText}
+          onPreview={(token, text, runs) => { if (currentCell) previewWriterTableCell(token, table, currentCell, text, runs); }}
           ariaLabel="Selected table cell text"
         />
       </PanelSection>

@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { useSessionStore } from '@/core/session/store';
@@ -39,6 +40,55 @@ export const WriterSelectionQuickActions: React.FC = () => {
   const [similarScope,setSimilarScope]=React.useState<'page'|'document'|'selection'>('page');
   const [appearanceNotice,setAppearanceNotice]=React.useState('');
   React.useEffect(()=>{void loadAppearancePreferences();},[]);
+  const appearanceTrigger = React.useRef<HTMLButtonElement>(null);
+  const appearancePanel = React.useRef<HTMLDivElement>(null);
+  const appearanceId = React.useId();
+  const [appearanceOpen, setAppearanceOpen] = React.useState(false);
+  const showAppearance = appearanceOpen && selectedCount > 0;
+  if (!selectedCount && appearanceOpen) setAppearanceOpen(false);
+  React.useLayoutEffect(() => {
+    if (!showAppearance) return;
+    const update = () => {
+      const trigger = appearanceTrigger.current;
+      const panel = appearancePanel.current;
+      if (!trigger || !panel) return;
+      const rect = trigger.getBoundingClientRect();
+      const width = Math.min(232, window.innerWidth - 16);
+      const below = window.innerHeight - rect.bottom - 12;
+      const above = rect.top - 12;
+      const placeAbove = below < 200 && above > below;
+      Object.assign(panel.style, {
+        width: width + 'px',
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + 'px',
+        top: placeAbove ? 'auto' : rect.bottom + 4 + 'px',
+        bottom: placeAbove ? window.innerHeight - rect.top + 4 + 'px' : 'auto',
+        maxHeight: Math.max(0, placeAbove ? above : below) + 'px',
+      });
+    };
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !appearanceTrigger.current?.contains(event.target)
+        && !appearancePanel.current?.contains(event.target)) setAppearanceOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setAppearanceOpen(false);
+      appearanceTrigger.current?.focus();
+    };
+    update();
+    appearancePanel.current?.querySelector('button')?.focus({ preventScroll: true });
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', update, true);
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update, true);
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [showAppearance]);
   const editableCount = React.useMemo(() => {
     const ids = new Set(selectedIds);
     return elements.filter((element) => ids.has(element.id) && !element.locked && !element.hidden).length;
@@ -97,9 +147,12 @@ export const WriterSelectionQuickActions: React.FC = () => {
       </span>
 
       <WriterGeometryQuickPanel />
-      <details className="relative text-xs">
-        <summary className="cursor-pointer whitespace-nowrap px-1">Appearance</summary>
-        <div className="absolute left-0 top-full z-50 min-w-48 space-y-1 rounded border bg-white p-2 shadow dark:bg-slate-900">
+      <button ref={appearanceTrigger} type="button" className="whitespace-nowrap px-1 text-xs"
+        aria-expanded={showAppearance} aria-controls={showAppearance ? appearanceId : undefined}
+        onClick={() => setAppearanceOpen(open => !open)}>Appearance</button>
+      {showAppearance && createPortal(
+        <div id={appearanceId} ref={appearancePanel} role="group" aria-label="Writer appearance tools"
+          className="fixed z-[10000] space-y-1 overflow-y-auto overscroll-contain rounded border border-slate-200 bg-white p-2 text-xs text-slate-900 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
           <button type="button" className="block" onClick={()=>setAppearanceNotice(copyWriterAppearance().message)}>Copy appearance</button>
           <button type="button" className="block disabled:opacity-40" disabled={!clipboard} onClick={async()=>setAppearanceNotice((await applyWriterAppearance(clipboard)).message)}>Paste appearance</button>
           <button type="button" className="block disabled:opacity-40" disabled={selectedCount<2} onClick={async()=>{const source=writerAppearanceSource();setAppearanceNotice((await applyWriterAppearance(source?captureWriterAppearance(source):undefined,source?.id)).message);}}>Match selection</button>
@@ -110,8 +163,7 @@ export const WriterSelectionQuickActions: React.FC = () => {
           <select aria-label="Writer appearance preset" value={presetId} onChange={e=>setPresetId(e.target.value)}><option value="">Appearance preset</option>{presets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
           <button type="button" className="block disabled:opacity-40" disabled={!presets.some(p=>p.id===presetId)} onClick={async()=>setAppearanceNotice((await applyWriterAppearance(presets.find(p=>p.id===presetId)?.snapshot)).message)}>Apply preset</button>
           <p role="status">{appearanceNotice}</p>
-        </div>
-      </details>
+        </div>, document.body)}
       <QuickAction label="Copy" title="Copy selected Writer elements" onClick={() => { void run(copySelectedWriterElementsToClipboard()); }} />
       <QuickAction label="Paste" title="Paste copied Writer elements" onClick={() => { void run(pasteWriterClipboardElements()); }} />
       <QuickAction label="Duplicate" title="Duplicate selected Writer elements" onClick={() => { void run(duplicateSelectedWriterElements()); }} />

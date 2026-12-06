@@ -15,6 +15,7 @@ import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
 import { WriterPdfFlowControls, usePdfWriterFlowPreview } from './WriterPdfFlowControls';
 import { WriterElementBox } from './WriterElementBox';
+import { useWriterTableCellDraft, withWriterFlowCellDraft } from './writerTableCellDraft';
 import { SelectBoxCopyLayer } from '@/components/select-box-copy/SelectBoxCopyLayer';
 
 export interface WriterOverlayLayerProps {
@@ -56,7 +57,8 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
   const story = allElements.find(element => element.pdfFlowSlots !== undefined && !element.hidden);
   const candidate = allElements.find(element => element.pageIndex === pageIndex && selectedIds.includes(element.id)
     && ['richNote', 'richTextBox', 'tableBox'].includes(element.type) && !element.hidden && !element.locked);
-  const pdfFlow = usePdfWriterFlowPreview(story, allElements);
+  const draft = useWriterTableCellDraft(state => state.draft?.elementId === story?.id ? state.draft : null);
+  const pdfFlow = usePdfWriterFlowPreview(story, withWriterFlowCellDraft(allElements, story, draft));
   const replaceSource = Boolean(pdfFlow?.flow && story && editingId !== story.id);
   const elements = React.useMemo(
     () => getVisibleWriterElements({ elements: allElements, selectedIds: [], activeId: null, undoStack: [], redoStack: [], dirty: false }, pageIndex),
@@ -158,7 +160,8 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
         pointerEvents: activeMode === 'write' && canPlace
           ? 'auto'
           : 'none',
-        zIndex: 12,
+        // Writer boxes must be clickable above the selected native text frame in Write mode.
+        zIndex: activeMode === 'write' ? 21 : 12,
         overflow: 'visible',
         cursor: canPlace ? 'crosshair' : 'default',
       }}
@@ -219,7 +222,7 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
       ))}
       {(story || (candidate && activeMode === 'write')) && (
         <WriterPdfFlowControls pageNumber={pageNumber} viewport={viewport} story={story} candidate={candidate}
-          preview={pdfFlow?.flow} previewError={pdfFlow?.error} editEnabled={activeMode === 'write'}
+          preview={pdfFlow?.flow} previewError={pdfFlow?.error} previewPending={pdfFlow?.pending} editEnabled={activeMode === 'write'}
           controlsVisible={activeMode === 'write' && !editingId} />
       )}
     </div>
