@@ -37,7 +37,7 @@ export function isNativeFreeTextRigidTransform(source:PdfAnnotation,rect:Rect,da
   if(scaled&&!data.nativeFreeTextGroupAffine)return false;
   if(scaled&&!near(sx,sy)&&((data.rotation??0)%180!==0||(original.rotation??0)%180!==0))return false;
   if(!dx&&!dy&&!scaled&&(data.rotation??0)===(original.rotation??0))return false;
-  const point=(before:Point2D|undefined,after:Point2D|undefined)=>before===undefined?after===undefined:
+  const point=(before:Point2D|null|undefined,after:Point2D|null|undefined)=>before==null?after==null:
     Boolean(after&&near(rect.x+(before.x-source.rect.x)*sx,after.x)&&near(rect.y+(before.y-source.rect.y)*sy,after.y));
   if(source.type==='callout'){
     if(!point(original.anchor,data.anchor)||!point(original.knee,data.knee))return false;
