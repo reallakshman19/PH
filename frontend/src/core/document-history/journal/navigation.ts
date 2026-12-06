@@ -1,12 +1,12 @@
 import {
-  resolveHistoryJournalStore,
+  resolveHistoryJournalStore,lastConfirmedHistoryManifest,rememberConfirmedHistoryManifest,hasVolatileHistory,
 } from './registry';
 import type {
   HistoryJournalStore,
 } from './store';
 import {
   assertHistoryJournalManifest,
-  cloneHistoryJournalManifest,
+  forkHistoryJournalManifest,
   resolveHistoryJournalActiveTransactionId,
   type HistoryJournalManifest,
 } from './types';
@@ -58,7 +58,17 @@ export async function prepareHistoryJournalNavigation(
     );
   }
 
-  const current = await store.load(input.journalId);
+  const loaded=await store.load(input.journalId);
+  const matches=(manifest:HistoryJournalManifest|null)=>{
+    if(!manifest||manifest.revisionStoreId!==input.revisionStoreId||manifest.activeRevisionId!==input.currentRevisionId)return false;
+    const index=manifest.entries.findIndex(entry=>entry.transactionId===input.transactionId);
+    if(index<0)return false;
+    const cursor=resolveHistoryJournalActiveTransactionId(manifest);
+    return cursor===(input.direction==='undo'?input.transactionId:manifest.entries[index-1]?.transactionId??null);
+  };
+  const retained=!matches(loaded)&&!hasVolatileHistory(store.id,input.journalId)?lastConfirmedHistoryManifest(store,input.journalId):null;
+  const baseline=matches(retained)?retained:loaded;
+  const current=baseline?forkHistoryJournalManifest(baseline):null;
   if (!current) {
     throw new Error(
       `History journal ${input.journalId} does not exist.`,
@@ -137,7 +147,8 @@ export async function prepareHistoryJournalNavigation(
     );
   }
 
-  const manifest = cloneHistoryJournalManifest(current);
+  if(!hasVolatileHistory(store.id,input.journalId)&&baseline===loaded)rememberConfirmedHistoryManifest(store,current);
+  const manifest = forkHistoryJournalManifest(current);
   manifest.activeRevisionId = input.targetRevisionId;
   manifest.activeTransactionId =
     targetTransactionId;
@@ -148,7 +159,7 @@ export async function prepareHistoryJournalNavigation(
   return {
     store,
     previousManifest:
-      cloneHistoryJournalManifest(current),
+      forkHistoryJournalManifest(current),
     manifest,
   };
 }

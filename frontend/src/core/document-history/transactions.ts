@@ -18,6 +18,8 @@ import {
 } from '../ocr/ocrPageAnchor';
 import { recomputeOcrDerivedState, useOcrStore } from '../ocr/ocrStore';
 import { useHistoryStore } from './store';
+import { retainVolatileHistoryManifest, hasVolatileHistory, publishHistoryJournalManifest, persistVolatileHistoryManifest, HistoryPublicationConflict } from './journal/registry';
+import { warn } from '@/core/logger/service';
 import {
   prepareHistoryJournalNavigation,
 } from './journal/navigation';
@@ -202,6 +204,7 @@ function captureHistoryRestoreSnapshot() {
     writer: useWriterV2Store.getState(),
     ocr: useOcrStore.getState(),
     history: {
+      baseTransactionId:history.baseTransactionId??null,
       undoStack: [...history.undoStack],
       redoStack: [...history.redoStack],
       retainedBytes: history.retainedBytes,
@@ -216,12 +219,30 @@ function captureHistoryRestoreSnapshot() {
 function restoreHistoryRestoreSnapshot(
   snapshot: ReturnType<typeof captureHistoryRestoreSnapshot>,
 ): void {
-  useSessionStore.setState(snapshot.session);
-  useAnnotationStore.setState(snapshot.annotations);
-  useWriterV2Store.setState(snapshot.writer);
-  useOcrStore.setState(snapshot.ocr);
-  useHistoryStore.setState(snapshot.history);
-  documentBus.emit({ type: 'DOCUMENT_REPLACED' });
+  const failures:string[]=[];
+  const restore=(label:string,work:()=>void)=>{try{work();}catch(cause){failures.push(label+': '+String(cause));}};
+  const matching=()=>{const session=useSessionStore.getState(),annotations=useAnnotationStore.getState(),writer=useWriterV2Store.getState(),ocr=useOcrStore.getState();
+    return session.workingBytes===snapshot.session.workingBytes&&session.activeRevisionId===snapshot.session.activeRevisionId
+      &&session.documentKey===snapshot.session.documentKey&&session.pageGraph===snapshot.session.pageGraph
+      &&annotations.annotations===snapshot.annotations.annotations&&annotations.nativeDeletionTombstones===snapshot.annotations.nativeDeletionTombstones
+      &&annotations.pageCalibrations===snapshot.annotations.pageCalibrations&&writer.elements===snapshot.writer.elements
+      &&writer.assetRecords===snapshot.writer.assetRecords&&writer.documentMeta===snapshot.writer.documentMeta
+      &&ocr.result===snapshot.ocr.result&&ocr.corrections===snapshot.ocr.corrections&&ocr.regions===snapshot.ocr.regions;
+  };
+  const models=()=>{
+    restore('session',()=>useSessionStore.setState(snapshot.session));
+    restore('annotations',()=>useAnnotationStore.setState(snapshot.annotations));
+    restore('Writer',()=>useWriterV2Store.setState(snapshot.writer));
+    restore('OCR',()=>useOcrStore.setState(snapshot.ocr));
+    return matching();
+  };
+  if(!(models()||models()))throw new Error('History navigation rollback incomplete; working models retained.');
+  restore('history',()=>useHistoryStore.setState(snapshot.history));
+  const history=useHistoryStore.getState();
+  if(history.undoStack!==snapshot.history.undoStack||history.redoStack!==snapshot.history.redoStack
+    ||history.baseTransactionId!==snapshot.history.baseTransactionId||!matching())throw new Error('History navigation cursor rollback incomplete.');
+  restore('notification',()=>documentBus.emit({ type: 'DOCUMENT_REPLACED' }));
+  if(failures.length)warn('history','Navigation rollback restored state with subscriber warnings',{failures});
 }
 
 async function applyHistoryDirection(
@@ -289,14 +310,21 @@ async function applyHistoryDirection(
       }
 
       if (preparedJournal) {
-        await preparedJournal.store.save(
-          preparedJournal.manifest,
-        );
+        try {
+          await publishHistoryJournalManifest(preparedJournal.store,preparedJournal.previousManifest,preparedJournal.manifest);
+        } catch (cause) {
+          if (!canRestore()
+            || (!hasVolatileHistory(currentSession.historyJournalStoreId, currentSession.historyJournalId)
+              && !(cause instanceof HistoryPublicationConflict))) throw cause;
+          retainVolatileHistoryManifest(preparedJournal.store, preparedJournal.previousManifest, preparedJournal.manifest);
+          const persisted=await persistVolatileHistoryManifest(preparedJournal.store.id,preparedJournal.manifest.journalId);
+          warn('history', 'Undo/redo retained in recovery history', { direction, reason: String(cause),persisted });
+        }
       }
 
       return true;
     } catch (error) {
-      restoreHistoryRestoreSnapshot(restoreSnapshot);
+      if (isDocumentSessionOwnerCurrent(queuedOwner)) restoreHistoryRestoreSnapshot(restoreSnapshot);
       throw error;
     }
   });

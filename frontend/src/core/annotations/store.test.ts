@@ -36,6 +36,45 @@ describe('annotation store', () => {
   });
 
 
+  it('rotates supported group members around one page pivot in one history transaction',async()=>{
+    useSessionStore.getState().openDocument({documentKey:'group-geometry',fileName:'group.pdf',bytes:new Uint8Array([1]),pageCount:1});
+    useAnnotationStore.setState({nativeIntegrity:{status:'COMPLETE',documentKey:'group-geometry'},hydratedDocumentKey:'group-geometry'});
+    const store=useAnnotationStore.getState();
+    const a:PdfAnnotation={...baseAnnotation('a',1,10,20),type:'shape-rect',rect:{x:10,y:20,width:20,height:10}};
+    const b:PdfAnnotation={...baseAnnotation('b',1,50,20),type:'line',rect:{x:50,y:20,width:20,height:10},data:{points:[0,0,20,10],coordinateSpace:'rect-local'}};
+    const locked:PdfAnnotation={...a,id:'locked',data:{locked:true}};
+    store.setAnnotations([a,b,locked]);store.setSelection(['a','b','locked']);
+    const before=useHistoryStore.getState().undoStack.length;
+    const result=await store.transformSelection({kind:'rotate-clockwise'});
+    expect(result.committed).toBe(true);
+    expect(result.items.map(i=>i.status)).toEqual(['changed','changed','locked']);
+    const items=useAnnotationStore.getState().annotations;
+    expect(items[0].rect).toEqual({x:35,y:-5,width:10,height:20});
+    expect(items[1].rect).toEqual({x:35,y:35,width:10,height:20});
+    expect(items[2].rect).toEqual(locked.rect);
+    expect(useHistoryStore.getState().undoStack.length).toBe(before+1);
+  });
+
+  it('reports one heterogeneous appearance transaction with changed, unchanged, locked and missing objects', async () => {
+    useSessionStore.getState().openDocument({documentKey:'bulk-appearance',fileName:'bulk.pdf',bytes:new Uint8Array([1]),pageCount:1});
+    useAnnotationStore.setState({nativeIntegrity:{status:'COMPLETE',documentKey:'bulk-appearance'},hydratedDocumentKey:'bulk-appearance'});
+    const store = useAnnotationStore.getState();
+    const a: PdfAnnotation = {...baseAnnotation('a',1,10,20),type:'shape-rect',data:{borderColor:'#123456'}};
+    const b: PdfAnnotation = {...baseAnnotation('b',1,30,40),type:'line',data:{borderColor:'#abcdef',points:[0,0,50,20]}};
+    const locked: PdfAnnotation = {...a,id:'locked',data:{...a.data,locked:true}};
+    store.setAnnotations([a,b,locked]);
+    const historyBefore = useHistoryStore.getState().undoStack.length;
+    const result = await store.applyAppearanceBatch(['a','b','locked','missing'].map(id=>({id,patch:{borderColor:'#abcdef'}})));
+    expect(result.committed).toBe(true);
+    expect(Object.fromEntries(result.items.map(item=>[item.id,item.status]))).toEqual({
+      a:'changed',b:'unchanged-or-unsupported',locked:'locked',missing:'missing',
+    });
+    expect(useAnnotationStore.getState().annotations.find(item=>item.id==='a')?.data.borderColor).toBe('#abcdef');
+    expect(useAnnotationStore.getState().annotations.find(item=>item.id==='b')?.data.points).toEqual([0,0,50,20]);
+    expect(useAnnotationStore.getState().annotations.find(item=>item.id==='locked')?.data.borderColor).toBe('#123456');
+    expect(useHistoryStore.getState().undoStack.length).toBe(historyBefore+1);
+  });
+
   it('records explicit, revision-matched native deletion commands rather than absence', () => {
     useSessionStore.getState().openDocument({
       documentKey: 'doc-integrity',
@@ -446,6 +485,54 @@ describe('annotation store', () => {
     expect(second?.data.review).toBeUndefined();
   });
 
+  it('preserves multi-selection when setting its active member and clears the final toggle', () => {
+    const store = useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('a',1,10,20),baseAnnotation('b',1,50,70)]);
+    store.setSelection(['a','b']);
+    store.setActiveAnnotationId('b');
+    expect(useAnnotationStore.getState().selectedAnnotationIds).toEqual(['a','b']);
+    store.toggleSelection('b');
+    expect(useAnnotationStore.getState().activeAnnotationId).toBe('a');
+    store.toggleSelection('a');
+    expect(useAnnotationStore.getState().activeAnnotationId).toBeNull();
+    store.toggleSelection('missing');
+    expect(useAnnotationStore.getState().selectedAnnotationIds).toEqual([]);
+  });
+
+  it('pastes and duplicates a group without changing its relative geometry', () => {
+    const store = useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('a',1,10,20),baseAnnotation('b',1,50,70)]);
+    store.setSelection(['a','b']);
+    store.copySelection();
+    store.pasteClipboard(1);
+    let state = useAnnotationStore.getState();
+    let copies = state.annotations.filter(a => state.selectedAnnotationIds.includes(a.id));
+    expect(copies).toHaveLength(2);
+    expect(copies[1].rect.x-copies[0].rect.x).toBe(40);
+    expect(copies[1].rect.y-copies[0].rect.y).toBe(50);
+    store.duplicateSelection();
+    state = useAnnotationStore.getState();
+    copies = state.annotations.filter(a => state.selectedAnnotationIds.includes(a.id));
+    expect(copies).toHaveLength(2);
+    expect(copies[1].rect.y-copies[0].rect.y).toBe(50);
+  });
+
+  it('translates all callout branches and does not share nested clipboard geometry', () => {
+    const store = useAnnotationStore.getState();
+    const original: PdfAnnotation = {...baseAnnotation('branched',1,10,20),type:'callout',
+      data:{anchor:{x:1,y:2},leaders:[{id:'l1',anchor:{x:1,y:2},knee:{x:5,y:6}},{id:'l2',anchor:{x:30,y:40}}]}};
+    store.setAnnotations([original]); store.setSelection([original.id]); store.copySelection();
+    store.pasteClipboard(1);
+    const state = useAnnotationStore.getState();
+    const pasted = state.annotations.find(a=>a.id!==original.id)!;
+    expect(pasted.data.leaders).toEqual([{id:'l1',anchor:{x:19,y:20},knee:{x:23,y:24}},{id:'l2',anchor:{x:48,y:58}}]);
+    expect(pasted.data.leaders).not.toBe(state.clipboard[0].data.leaders);
+    expect(state.clipboard[0].data.leaders?.[1].anchor).toEqual({x:30,y:40});
+    store.duplicateSelection();
+    const duplicate=useAnnotationStore.getState().annotations.at(-1)!;
+    expect(duplicate.data.leaders?.[1].anchor).toEqual({x:68,y:78});
+  });
+
   it('copySelection + pasteClipboard clones and offsets geometry including callout points', () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
     const store = useAnnotationStore.getState();
@@ -551,6 +638,79 @@ describe('annotation store', () => {
     expect(state.annotations[2].data).toMatchObject({ locked: true });
     expect(state.annotations[2].data.fontSize).toBeUndefined();
     expect(await store.applyAppearancePatches([{ id: 'box', patch: { fontSize: 18 } }])).toBe(false);
+  });
+
+  it('reports heterogeneous lock and unlock outcomes through the batch path',async()=>{
+    const store=useAnnotationStore.getState();
+    store.setAnnotations([{...baseAnnotation('locked',1,10,20),data:{locked:true}},baseAnnotation('open',1,30,20)]);
+    store.setSelection(['locked','open']);
+    const first=await store.toggleLockSelection();
+    expect(first.items.map(item=>item.status)).toEqual(['unchanged-or-unsupported','changed']);
+    expect(useAnnotationStore.getState().annotations.every(a=>a.data.locked)).toBe(true);
+    const second=await store.toggleLockSelection();
+    expect(second.items.map(item=>item.status)).toEqual(['changed','changed']);
+    expect(useAnnotationStore.getState().annotations.every(a=>!a.data.locked)).toBe(true);
+  });
+
+  it('returns duplicate outcomes while keeping source geometry and lock state',async()=>{
+    const store=useAnnotationStore.getState();
+    const locked={...baseAnnotation('locked',1,20,30),data:{locked:true}};
+    store.setAnnotations([locked]);store.setSelection(['locked']);
+    const result=await store.duplicateSelection();
+    expect(result.committed).toBe(true);
+    expect(result.items).toEqual([{id:'locked',status:'changed'}]);
+    const items=useAnnotationStore.getState().annotations;
+    expect(items).toHaveLength(2);
+    expect(items[0].rect).toEqual(locked.rect);
+    expect(items[1].data.locked).toBe(true);
+    expect(items[1].rect.x).toBe(40);
+  });
+
+  it('returns confirmed clipboard outcomes without replacing the original clipboard',async()=>{
+    const store=useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('a',1,10,20),baseAnnotation('b',1,40,20)]);
+    store.setSelection(['a','b']);store.copySelection();
+    const clipboard=useAnnotationStore.getState().clipboard;
+    const result=await store.pasteClipboard(1);
+    expect(result.committed).toBe(true);
+    expect(result.items.map(item=>item.status)).toEqual(['changed','changed']);
+    expect(useAnnotationStore.getState().annotations).toHaveLength(4);
+    expect(useAnnotationStore.getState().clipboard).toBe(clipboard);
+  });
+
+  it('retains unrelated annotation references during a group mutation',async()=>{
+    const store=useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('a',1,10,10),baseAnnotation('b',1,80,40),baseAnnotation('untouched',2,10,20)]);
+    const original=useAnnotationStore.getState().annotations[2];
+    store.setSelection(['a','b']);
+    await store.alignSelection('left');
+    expect(useAnnotationStore.getState().annotations[2]).toBe(original);
+  });
+
+  it('deletes compatible siblings while retaining native objects with unavailable identity and locked objects',async()=>{
+    const store=useAnnotationStore.getState();
+    useSessionStore.setState({documentKey:'delete-partial'});
+    useAnnotationStore.setState({nativeIntegrity:{status:'INCOMPLETE',documentKey:'delete-partial'}});
+    store.setAnnotations([baseAnnotation('app',1,10,10),
+      {...baseAnnotation('native',1,50,20),data:{nativeSourceRef:'5 0 R'}},
+      {...baseAnnotation('locked',1,100,20),data:{locked:true}}]);
+    store.setSelection(['app','native','locked']);
+    const result=await store.deleteSelection();
+    expect(result.committed).toBe(true);
+    expect(result.items.map(item=>item.status)).toEqual(['changed','unresolved','locked']);
+    expect(useAnnotationStore.getState().annotations.map(item=>item.id)).toEqual(['native','locked']);
+    expect(useAnnotationStore.getState().nativeDeletionTombstones).toEqual([]);
+  });
+
+  it('aligns separately per page and returns confirmed per-object outcomes',async()=>{
+    const store=useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('p1a',1,10,10),baseAnnotation('p1b',1,80,40),
+      baseAnnotation('p2a',2,200,10),baseAnnotation('p2b',2,300,40)]);
+    store.setSelection(['p1a','p1b','p2a','p2b']);
+    const result=await store.alignSelection('left');
+    expect(result.committed).toBe(true);
+    expect(useAnnotationStore.getState().annotations.map(a=>a.rect.x)).toEqual([10,10,200,200]);
+    expect(result.items.map(a=>a.status)).toEqual(['unchanged-or-unsupported','changed','unchanged-or-unsupported','changed']);
   });
 
   it('alignSelection ignores locked annotations and moves unlocked records', () => {

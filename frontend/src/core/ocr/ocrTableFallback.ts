@@ -4,7 +4,7 @@ import { detectOcrTables } from './tables/ocrTableDetector';
 import { containsRegionRect } from './guidedRegionGeometry';
 
 /** Explicit table insertion only: reuse the OCR detector on already recognized
- * words. If it does not recover a single complete table, preserve the original
+ * words. If it recovers a partial table, preserve its actual cells and residual text. Otherwise preserve the original
  * reading as editable text instead of inventing a grid or losing residual words. */
 export function recoverOcrTableForInsertion(input:{
   id:string;pageIndex:number;rect:PdfRect;words:readonly OcrWord[];
@@ -15,20 +15,35 @@ export function recoverOcrTableForInsertion(input:{
   const project=(r:PdfRect)=>transform?projectRectWithAffineTransform(r,transform):r;
   const display=project(input.rect);
   const projected=words.map(w=>({...w,bbox:project(w.bbox)}));
-  const found=detectOcrTables({words:projected,pageWidth:display.width,pageHeight:display.height,
-    pageIndex:input.pageIndex,coordinateOrigin:transform?'top-left':'bottom-left'});
+  const warnings:string[]=[];
+  let found:OcrTableBlock[]=[];
+  try{found=detectOcrTables({words:projected,pageWidth:display.width,pageHeight:display.height,
+    pageIndex:input.pageIndex,coordinateOrigin:transform?'top-left':'bottom-left'});}
+  catch(cause){warnings.push('Table layout detection unavailable: '+String(cause));}
   if(found.length===1){
     const ids=new Set(found[0].wordIds??[]);
-    if(words.length&&words.every(w=>ids.has(w.id))){
-      return {block:{...found[0],id:input.id,rect:display,bbox:display},
-        warnings:['Ruled grid unavailable; existing OCR word-based table layout used.']};
+    const residual=words.filter(w=>!ids.has(w.id));
+    const grid=found[0];
+    if(words.some(w=>ids.has(w.id))&&grid.rows.length){
+      const rows=[...grid.rows];
+      if(residual.length){
+        const text=joinWords(residual);
+        const columns=Math.max(1,...rows.map(row=>row.cells.reduce((n,c)=>n+(c.colSpan??1),0)));
+        rows.push({id:input.id+'-residual-row',cells:[{id:input.id+'-residual-cell',text,confidence:0,bbox:display,colSpan:columns,rowSpan:1}]});
+        warnings.push('Unassigned recognized text retained in a separate editable recovery row; not assigned to guessed columns.');
+      }
+      return {block:{...grid,id:input.id,rect:display,bbox:display,rows,text:joinWords(words)},
+        warnings:[...warnings,'Ruled grid unavailable; existing OCR word-based table layout used.']};
     }
   }
   // Do not manufacture columns or discard text when the existing detector
   // finds no table, multiple tables or an incomplete grid.
-  const text=words.length?words.map((w,i)=>i===0?w.text:
-    (w.lineId&&w.lineId!==words[i-1].lineId?'\n':' ')+w.text).join(''):input.text??'';
+  const text=words.length?joinWords(words):input.text??'';
   return {block:{id:input.id,type:'table',pageIndex:input.pageIndex,rect:display,bbox:display,
     text,rows:[{id:input.id+'-row',cells:[{id:input.id+'-cell',text,confidence:0,bbox:display}]}]},
-    warnings:[text?'Grid unavailable; recognized text retained in an editable cell.':'No reading available; inserted an editable blank cell.']};
+    warnings:[...warnings,text?'Grid unavailable; recognized text retained in an editable cell.':'No reading available; inserted an editable blank cell.']};
+}
+
+function joinWords(words:readonly OcrWord[]):string{
+  return words.map((w,i)=>i===0?w.text:(w.lineId&&w.lineId!==words[i-1].lineId?'\n':' ')+w.text).join('');
 }

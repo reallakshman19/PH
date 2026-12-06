@@ -103,7 +103,7 @@ describe('PdfAExportDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('blocks PDF/A-1b export when transparency is detected until user switches or opts into rasterization', async () => {
+  it('exports an ordinary warned PDF when PDF/A-1b transparency cannot be remediated', async () => {
     const bytes = await makeTestPdf(true);
     useSessionStore.setState({
       workingBytes: bytes,
@@ -120,11 +120,11 @@ describe('PdfAExportDialog', () => {
     });
 
     const submit = screen.getByTestId('pdfa-export-submit');
-    expect(submit).toBeDisabled();
-
-    fireEvent.click(screen.getByTestId('pdfa-level-PDFA_2B'));
-    await waitFor(() => {
-      expect(submit).not.toBeDisabled();
-    });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Ordinary PDF exported with warnings' })));
+    expect(mocks.deliverPdfCopy).toHaveBeenCalledWith(expect.any(Uint8Array), 'translucent-ordinary-pdf-with-warnings.pdf');
+    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+    expect(useSessionStore.getState().workingBytes).toBe(bytes);
   });
 });

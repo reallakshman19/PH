@@ -218,7 +218,9 @@ describe('pdfPageRasterizer', () => {
     nativePage.getOperatorList = async () => { throw new Error('unavailable'); };
     const uncertain = await rasterizePdfPageForOcr(options);
     expect(uncertain.imageBytes.byteLength).toBeGreaterThan(0);
-    expect(uncertain.nativePageResult).toBeUndefined();
+    expect(uncertain.nativePageResult?.pageType).toBe('mixed');
+    expect(uncertain.nativePageResult?.words?.[0].text).toBe('CAD-427A');
+    expect(uncertain.diagnostics.some(d=>d.message.includes('Native operator inspection unavailable'))).toBe(true);
     expect(render).toHaveBeenCalledTimes(3);
   });
 

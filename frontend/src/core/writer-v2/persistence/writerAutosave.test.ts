@@ -7,7 +7,9 @@ import {
   autosaveCurrentWriterDraft,
   discardWriterDraftForCurrentDocument,
   recoverWriterDraftForCurrentDocument,
+  restoreWriterArchivedDraftForCurrentDocument,
 } from './writerAutosave';
+import type {WriterRecoverySnapshot,WriterRecoveryStorage} from './writerRecoveryStorage';
 
 function element(id: string): WriterElementV2 {
   return {
@@ -42,6 +44,25 @@ describe('writer autosave persistence', () => {
       bytes: new Uint8Array([37, 80, 68, 70]),
       pageCount: 1,
     });
+  });
+
+  it('restores an explicitly selected archive while retaining the current content and leaving the primary unchanged',async()=>{
+    const primary=createMemoryWriterPersistence();
+    const saved=element('current');
+    await primary.saveDocument({documentFingerprint:'doc-1',schemaVersion:2,elements:[saved],updatedAt:'2026-01-01T00:00:00.000Z'});
+    useWriterV2Store.getState().hydrateWriterSession({documentFingerprint:'doc-1',elements:[saved]});
+    const archive:WriterRecoverySnapshot={version:1,documentFingerprint:'doc-1',baselineKnown:true,baseline:null,
+      record:{documentFingerprint:'doc-1',schemaVersion:2,elements:[element('older')],updatedAt:'2025-01-01T00:00:00.000Z'},assets:[]};
+    const preserved:WriterRecoverySnapshot[]=[];
+    const recovery:WriterRecoveryStorage={read:async()=>null,retain:async()=>undefined,clearIfCurrent:async()=>undefined,
+      list:async()=>({records:[{name:'chosen',value:archive}],warnings:[]}),
+      archive:async(value)=>{preserved.push(structuredClone(value));return 'preserved';}};
+    const result=await restoreWriterArchivedDraftForCurrentDocument('chosen',recovery,primary);
+    expect(result.changed).toBe(true);
+    expect(preserved[0].record.elements[0].id).toBe('current');
+    expect(useWriterV2Store.getState().elements[0].id).toBe('older');
+    expect(useWriterV2Store.getState().dirty).toBe(true);
+    expect((await primary.loadDocument('doc-1'))?.elements[0].id).toBe('current');
   });
 
   it('autosaves dirty Writer elements', async () => {

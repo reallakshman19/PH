@@ -37,6 +37,9 @@ import {
 } from '@/core/revision-store/registry';
 import {
   registerHistoryJournalStore,
+  rememberConfirmedHistoryManifest,
+  retainInitialHistoryManifest,
+  persistVolatileHistoryManifest,
 } from '@/core/document-history/journal/registry';
 import type {
   HistoryJournalStore,
@@ -417,16 +420,24 @@ export async function admitAndOpenPdfFile(
         fileName: file.name,
       });
       provisionalJournal = { store: journalStore, journalId };
-      await raceWithAbort(
-        journalStore.save(manifest),
-        options.signal,
-        'open PDF: initialize history journal',
-      );
+      let primarySaved=false;
+      let recoverySaved=false;
+      try{
+        await raceWithAbort(journalStore.save(manifest),options.signal,'open PDF: initialize history journal');
+        rememberConfirmedHistoryManifest(journalStore,manifest);
+        primarySaved=true;
+      }catch(cause){
+        if(isOperationCancelledError(cause))throw cause;
+        retainInitialHistoryManifest(journalStore,manifest);
+        recoverySaved=await persistVolatileHistoryManifest(journalStore.id,journalId);
+        warn('history',recoverySaved?'Initial history retained in independent recovery storage':'Initial history retained in this session',{journalId,reason:String(cause)});
+      }
 
       historyJournalStoreId = journalStore.id;
       historyJournalId = journalId;
-      historyJournalPersistent =
-        journalStore.capabilities.persistent;
+      // Until the primary is reconciled the existing revision lease protects
+      // even a session-only admission chain.
+      historyJournalPersistent = primarySaved&&journalStore.capabilities.persistent;
       provisionalJournal = {
         store: journalStore,
         journalId,

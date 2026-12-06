@@ -438,6 +438,22 @@ describe(
       ]);
     });
 
+    it('bounds each cleanup pass and continues independent removals after a failure', async () => {
+      const revisions = new FailOnceMemoryRevisionStore({ id: STORE_ID });
+      const journals = new MemoryHistoryJournalStore({ id: JOURNAL_STORE_ID });
+      registerStores(revisions, journals);
+      await seed(revisions, ['keep', 'orphan-a', 'orphan-b', 'orphan-c', 'orphan-d']);
+      await saveJournal(journals, { journalId: 'journal-keep', original: 'keep' });
+      const plan = await planLiveRevisionGarbageCollection({ storeId: STORE_ID, journalStoreId: JOURNAL_STORE_ID });
+      const first = await executeRevisionGarbageCollection(plan, { maxDeletes: 3 });
+      expect(first.status).toBe('partial');
+      expect(first.deleted).toEqual(['orphan-a', 'orphan-c']);
+      expect(first.remaining).toEqual(['orphan-b', 'orphan-d']);
+      expect(first.failed?.revisionId).toBe('orphan-b');
+      expect((await executeRevisionGarbageCollection(plan)).status).toBe('completed');
+      expect(await revisions.listRevisionIds()).toEqual(['keep']);
+    });
+
     it('returns partial failure and safely retries the same plan', async () => {
       const revisions =
         new FailOnceMemoryRevisionStore({

@@ -23,7 +23,7 @@ let familyMapPromise: Promise<FamilyMap> | null = null;
 
 function getFamilyMap(): Promise<FamilyMap> {
   if (!familyMapPromise) {
-    familyMapPromise = pdfLib().then(({ StandardFonts }) => [
+    familyMapPromise = pdfLib().then<FamilyMap>(({ StandardFonts }) => [
       [
         /^(?:courier(?: new)?|monospace|lucida console)$/i,
         {
@@ -52,7 +52,7 @@ function getFamilyMap(): Promise<FamilyMap> {
           boldItalic: StandardFonts.HelveticaBoldOblique,
         },
       ],
-    ]);
+    ]).catch(cause=>{familyMapPromise=null;throw cause;});
   }
   return familyMapPromise;
 }

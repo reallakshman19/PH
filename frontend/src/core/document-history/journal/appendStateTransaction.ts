@@ -6,16 +6,18 @@ import {
 import type { HistoryState } from '../types';
 import {
   resolveHistoryJournalStore,
+  lastConfirmedHistoryManifest,
+  rememberConfirmedHistoryManifest,
+  hasVolatileHistory,
 } from './registry';
 import type {
   HistoryJournalStore,
 } from './store';
-import {
-  createHistoryStateCheckpointPayload,
-} from './stateCheckpoint';
+import { createHistoryCheckpointAsync } from './stateCheckpointClient';
+import {snapshotHistoryCheckpoint} from './stateCheckpoint';
 import {
   assertHistoryJournalManifest,
-  cloneHistoryJournalManifest,
+  forkHistoryJournalManifest,
   resolveHistoryJournalActiveTransactionId,
   type HistoryJournalManifest,
   type HistoryJournalRevisionRef,
@@ -35,11 +37,14 @@ export interface PrepareHistoryJournalStateTransactionInput {
   before: HistoryState;
   after: HistoryState;
   createdAt?: string;
+  recoverReadFailure?: boolean;
 }
 
 export interface PreparedHistoryJournalStateTransaction {
   store: HistoryJournalStore;
   manifest: HistoryJournalManifest;
+  previousManifest: HistoryJournalManifest;
+  recoveredRead?: boolean;
 }
 
 export async function prepareHistoryJournalStateTransaction(
@@ -92,7 +97,26 @@ export async function prepareHistoryJournalStateTransaction(
     );
   }
 
-  const current = await store.load(input.journalId);
+  let current:HistoryJournalManifest|null;
+  let recoveredRead=false;
+  try {
+    current=await store.load(input.journalId);
+  }catch(cause){
+    if(!input.recoverReadFailure)throw cause;
+    current=lastConfirmedHistoryManifest(store,input.journalId);
+    if(!current)throw cause;
+    recoveredRead=true;
+  }
+  const matchesCursor=(value:HistoryJournalManifest|null)=>Boolean(value
+    &&value.revisionStoreId===input.revisionStoreId&&value.activeRevisionId===input.revisionId
+    &&resolveHistoryJournalActiveTransactionId(value)===input.currentTransactionId);
+  // A competing publication can advance the primary before this edit even
+  // starts. Reuse only our last confirmed, exact local cursor as the recovery
+  // baseline; never treat another tab's newer state as our own.
+  if(input.recoverReadFailure&&!matchesCursor(current)&&!hasVolatileHistory(store.id,input.journalId)){
+    const confirmed=lastConfirmedHistoryManifest(store,input.journalId);
+    if(confirmed&&matchesCursor(confirmed)){current=confirmed;recoveredRead=true;}
+  }
   if (!current) {
     throw new Error(
       `History journal ${input.journalId} does not exist.`,
@@ -123,18 +147,18 @@ export async function prepareHistoryJournalStateTransaction(
     );
   }
 
+  current=forkHistoryJournalManifest(current);
+  if(!recoveredRead&&!hasVolatileHistory(store.id,input.journalId))rememberConfirmedHistoryManifest(store,current);
+
   const createdAt =
     input.createdAt ?? new Date().toISOString();
   const revision: HistoryJournalRevisionRef = {
     storeId: input.revisionStoreId,
     revisionId: input.revisionId,
   };
-  const statePayload =
-    createHistoryStateCheckpointPayload(
-      input.after,
-    );
+  const statePayload = snapshotHistoryCheckpoint(await createHistoryCheckpointAsync(input.after));
   const manifest =
-    cloneHistoryJournalManifest(current);
+    forkHistoryJournalManifest(current);
 
   truncateAbandonedTail(manifest);
 
@@ -189,5 +213,7 @@ export async function prepareHistoryJournalStateTransaction(
   return {
     store,
     manifest,
+    previousManifest: forkHistoryJournalManifest(current),
+    ...(recoveredRead?{recoveredRead:true}:{}),
   };
 }

@@ -14,8 +14,7 @@ export interface OcrWriterConversionOptions {
    */
   documentFingerprint?: string;
   /**
-   * Minimum confidence score (0 to 1) required to convert a block.
-   * Blocks below this threshold are skipped. Defaults to 0.0.
+   * Advisory confidence threshold (0 to 1). Available readings remain editable.
    */
   minConfidence?: number;
   /**
@@ -40,6 +39,7 @@ export interface OcrDocumentToWriterConversionResult {
   convertedBlockCount: number;
   tableCount: number;
   textCount: number;
+  warnings?: string[];
 }
 
 /**
@@ -74,6 +74,8 @@ export function convertOcrDocumentToWriterElements(
   const elements: WriterElementV2[] = [];
   let tableCount = 0;
   let textCount = 0;
+  const warnings:string[]=[];
+  let lowConfidenceCount=0;
 
   result.pages.forEach((rawPage, pIdx) => {
     const page = sortPageBlocksInReadingOrder(rawPage);
@@ -82,9 +84,7 @@ export function convertOcrDocumentToWriterElements(
 
     blocks.forEach((block, bIdx) => {
       const confidence = block.confidence ?? 1.0;
-      if (block.type !== 'table' && confidence < minConfidence) {
-        return;
-      }
+      if (block.type !== 'table' && confidence < minConfidence) lowConfidenceCount++;
 
       const rect = block.rect ?? block.bbox ?? { x: 50, y: 50, width: 200, height: 30 };
       const baseId = `ocr-elem-p${pageIndex}-b${bIdx}-${Date.now().toString(36)}`;
@@ -96,7 +96,16 @@ export function convertOcrDocumentToWriterElements(
         const fallback=!tableBlock.rows?.some(row=>row.cells.length)?recoverOcrTableForInsertion({
           id:tableBlock.id,pageIndex,rect,words:page.words??[],viewportTransform:page.viewportTransform,text:tableBlock.text,
         }):undefined;
-        const tableData = importOcrTable(fallback?.block??tableBlock,{viewportTransform:fallback?undefined:page.viewportTransform}).data;
+        let tableData:NonNullable<WriterElementV2['tableData']>;
+        try{
+          const imported=importOcrTable(fallback?.block??tableBlock,{viewportTransform:fallback?undefined:page.viewportTransform});
+          tableData=imported.data;warnings.push(...(fallback?.warnings??[]),...imported.warnings);
+        }catch(cause){
+          // Preserve physical cell readings, even if the logical occupancy is too large or inconsistent.
+          const text=tableBlock.rows?.map(row=>row.cells.map(cell=>cell.text??'').join('\t')).join('\n')||tableBlock.text||'';
+          tableData={hasHeaderRow:false,columns:[{id:baseId+'-column',label:'',width:Math.max(20,rect.width)}],rows:[{id:baseId+'-row',cells:[{id:baseId+'-cell',text}]}]};
+          warnings.push('Page '+(pageIndex+1)+': table retained as editable text because its grid could not be imported: '+String(cause));
+        }
 
         elements.push({
           id: baseId,
@@ -162,6 +171,7 @@ export function convertOcrDocumentToWriterElements(
             zIndex: 10,
             fontFamily: 'Aptos',
             fontSize: 11,
+ 
           },
           createdAt: timestamp,
           updatedAt: timestamp,
@@ -173,8 +183,10 @@ export function convertOcrDocumentToWriterElements(
     });
   });
 
+  if(lowConfidenceCount)warnings.push(lowConfidenceCount+' low-confidence block(s) retained as editable text.');
   return {
     elements,
+    ...(warnings.length?{warnings:[...new Set(warnings)]}:{}),
     pageCount: result.pages.length,
     convertedBlockCount: elements.length,
     tableCount,

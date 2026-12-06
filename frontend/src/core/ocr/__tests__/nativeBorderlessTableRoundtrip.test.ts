@@ -52,7 +52,9 @@ describe('actual borderless native PDF through existing OCR and Writer paths',()
   const all=data.rows.flatMap(row=>row.cells.map(c=>c.text)).join(' ');
   for(const value of expected.flat())expect(all).toContain(value);
   expect(all).toContain('UNASSIGNED-NOTE');
-  expect(data.rows).toHaveLength(1);
-  expect(data.columns).toHaveLength(1);
+  expect(data.rows).toHaveLength(4);
+  expect(data.columns).toHaveLength(3);
+  expect(data.rows.slice(0,3).map(row=>row.cells.map(cell=>cell.text))).toEqual(expected);
+  expect(data.rows[3].cells[0]).toMatchObject({text:'UNASSIGNED-NOTE',colSpan:3});
  });
 });

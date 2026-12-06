@@ -291,6 +291,8 @@ export const ToolbarOrganize: React.FC = () => {
       return null;
     }
 
+    if (result.outcome === 'recovered') return null; // Copy delivered by command bus; no in-place success.
+
     if (result.mutated) {
       if (!options?.preserveSelection) {
         clearSelectedPages();

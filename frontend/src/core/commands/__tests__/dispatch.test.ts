@@ -544,7 +544,7 @@ describe('canonical command dispatch', () => {
     expect(mutationEngineMocks.dispose).toHaveBeenCalledTimes(1);
   });
 
-  it('does not mutate any store when annotation persistence fails', async () => {
+  it('returns rotated recovery bytes without mutating stores when annotation persistence fails', async () => {
     useAnnotationStore.getState().setAnnotations([{ ...TEST_ANNOTATION, pageId: 'test-doc::stable::1' }]);
     useOcrStore.getState().hydrateOcrSession({
       documentFingerprint: 'test-doc',
@@ -561,9 +561,10 @@ describe('canonical command dispatch', () => {
       payload: { pageIndices: [0], angle: 90 },
     });
 
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
     expect(result.mutated).toBe(false);
-    expect(result.error?.details).toBe('transaction-stage=persistence');
+    expect(result.outcome).toBe('recovered');
+    expect(result.artifacts?.[0]?.bytes).toEqual(new Uint8Array([2, 2, 2]));
     expect(useSessionStore.getState().workingBytes).toEqual(new Uint8Array([1, 1, 1]));
     expect(useSessionStore.getState().documentKey).toBe('test-doc');
     expect(useAnnotationStore.getState().annotations).toEqual([{ ...TEST_ANNOTATION, pageId: 'test-doc::stable::1' }]);
@@ -2068,7 +2069,8 @@ describe('canonical command dispatch', () => {
   it.each([
     { type: 'REORDER_PAGES', payload: { fromIndex: 0, toIndex: 2 } },
     { type: 'REORDER_PAGES_BY_ORDER', payload: { order: [1, 0, 2] } },
-  ] satisfies PdfCommandDraft[])('leaves the page order and pending native deletion intact for $type', async (command) => {
+    { type: 'ROTATE_PAGES', payload: { pageIndices: [0], angle: 90 } },
+  ] satisfies PdfCommandDraft[])('delivers a structural source artifact and retains pending native deletion for $type', async (command) => {
     const state = useSessionStore.getState();
     const nativeDeletionTombstones = [{
       sourceRevision: state.documentKey!, sourceRef: '10 0 R', sourceName: 'source-note',
@@ -2076,9 +2078,12 @@ describe('canonical command dispatch', () => {
     }];
     useAnnotationStore.setState({ nativeDeletionTombstones });
     const result = await execute(command);
-    expect(result.success).toBe(false);
-    expect(result.message).toContain('The page order was not changed.');
-    expect(mutationEngineMocks.reorderPages).not.toHaveBeenCalled();
+    expect(result.success).toBe(true);
+    expect(result.mutated).toBe(false);
+    expect(result.message).toContain('separate source copy only');
+    expect(result.outcome).toBe('recovered');
+    expect(result.artifacts?.[0]?.name).toContain('-source-with-warnings.pdf');
+    expect(mutationEngineMocks.commit).toHaveBeenCalled();
     expect(useSessionStore.getState().workingBytes).toBe(state.workingBytes);
     expect(useSessionStore.getState().pageGraph).toBe(state.pageGraph);
     expect(useAnnotationStore.getState().nativeDeletionTombstones).toBe(nativeDeletionTombstones);

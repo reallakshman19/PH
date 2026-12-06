@@ -111,7 +111,7 @@ test('Ctrl+P prepares in place and opens a viewer only on explicit request', asy
   } finally { await viewer.close(); }
 });
 
-test('incomplete annotation recovery offers a separately labelled source-only print copy', async ({ page }) => {
+test('incomplete annotation recovery offers printable output with an advisory warning', async ({ page }) => {
   await page.addInitScript(() => {
     const open = IDBFactory.prototype.open;
     IDBFactory.prototype.open = function (name, version) {
@@ -130,14 +130,14 @@ test('incomplete annotation recovery offers a separately labelled source-only pr
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
   await page.keyboard.press('Control+p');
   const dialog = page.getByRole('dialog', { name: 'Print PDF' });
-  await expect(dialog.getByRole('alert')).toContainText('PDF annotation recovery did not complete');
-  await expect(dialog.getByRole('button', { name: 'Open print preview' })).toHaveCount(0);
+  await expect(dialog.getByRole('alert')).toContainText('Original annotations retained');
+  await expect(dialog.getByRole('button', { name: 'Open print preview' })).toBeEnabled();
   const [output] = await Promise.all([
     page.waitForEvent('download'),
-    dialog.getByRole('button', { name: 'Download PDF without unsaved markup' }).click(),
+    dialog.getByRole('button', { name: 'Download print PDF' }).click(),
   ]);
-  expect(output.suggestedFilename()).toBe('unrecovered-without-unsaved-markup.pdf');
-  expect(await readFile(await output.path())).toEqual(bytes);
+  expect(output.suggestedFilename()).toBe('unrecovered-print-with-warnings.pdf');
+  expect((await PDFDocument.load(await readFile(await output.path()))).getPageCount()).toBe(1);
 });
 
 test('Print requested on opening retains imported native artwork while composing', async ({ page }) => {

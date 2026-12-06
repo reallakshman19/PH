@@ -28,9 +28,15 @@ describe('production OCR admission',()=>{
     vi.stubEnv('NODE_ENV','production');
     expect(createOcrEngineRegistry().listEngines().map(engine=>engine.id)).toEqual(['tesseract-js']);
     const page={pageIndex:0,width:100,height:100,imageBytes:new Uint8Array()};
-    await expect(runOcrRegion({documentFingerprint:'source-one',region,page,engineId:'mock',registry:injected})).rejects.toThrow('OCR engine not found');
-    const { job }=await runOcrJob({id:'run',documentFingerprint:'source-one',pages:[page],engineId:'mock',registry:injected});
-    expect(job.status).toBe('failed');
+    const mockRecognition=vi.spyOn(injected.getEngine('mock')!,'recognize');
+    const realRecognition=vi.spyOn(injected.getEngine('tesseract-js')!,'recognize').mockRejectedValue(new Error('real engine unavailable in this test'));
+    try {
+      await expect(runOcrRegion({documentFingerprint:'source-one',region,page,engineId:'mock',registry:injected})).rejects.toThrow('real engine unavailable');
+      const { job }=await runOcrJob({id:'run',documentFingerprint:'source-one',pages:[page],engineId:'mock',registry:injected});
+      expect(job.status).toBe('failed');
+      expect(mockRecognition).not.toHaveBeenCalled();
+      expect(realRecognition).toHaveBeenCalled();
+    } finally { mockRecognition.mockRestore(); realRecognition.mockRestore(); }
   });
 
   it('blocks each export and Writer conversion even if a mock result bypasses UI admission',async()=>{

@@ -19,6 +19,17 @@ describe('imported rectangle appearance controls', () => {
     expect(screen.getByText(/shape's original artwork is preserved/i)).toBeInTheDocument();
     expect(screen.getByRole('spinbutton', { name: 'Border Width' })).toBeDisabled();
   });
+  it('offers common and subset fields for heterogeneous selected annotations', () => {
+    const rect: PdfAnnotation = {...shape('rect',true),data:{borderWidth:2,borderColor:'#123456',backgroundColor:'#ffffff'}};
+    const line: PdfAnnotation = {...rect,id:'line',type:'line',data:{borderWidth:4,borderColor:'#654321',points:[0,0,80,30]}};
+    useAnnotationStore.setState({annotations:[rect,line],selectedAnnotationIds:['rect','line'],activeAnnotationId:'line'});
+    render(<InspectorPanel />); fireEvent.click(screen.getByTitle('Style'));
+    expect(screen.getByTestId('bulk-annotation-appearance')).toBeInTheDocument();
+    expect(screen.getByText('Common properties')).toBeInTheDocument();
+    expect(screen.getByText('Compatible subsets')).toBeInTheDocument();
+    expect(screen.getByText('Line width')).toBeInTheDocument();
+    expect(screen.getByText('Fill colour (1/2)')).toBeInTheDocument();
+  });
   it('retains style editing for verified generated shapes and protects unverified shapes in mixed selection', () => {
     const generated = shape('generated', true); const imported = shape('imported', false);
     useAnnotationStore.setState({ annotations: [generated, imported], selectedAnnotationIds: [generated.id, imported.id], activeAnnotationId: generated.id });

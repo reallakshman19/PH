@@ -5,7 +5,8 @@ import { useWriterV2Store } from '../writer-v2/writerV2Store';
 import { getDocumentSessionGeneration, useSessionStore } from '../session/store';
 import { captureAppearance } from './appearance';
 import type { AppearanceField } from './appearanceCapabilities';
-import { planAppearanceTransfer } from './appearanceQueries';
+import { summarizeObjectWarnings } from '../cad-geometry/objectOperations';
+import { planAppearanceTransfer, planAppearanceTransferWithRecovery } from './appearanceQueries';
 
 import { useMatchProperties } from '../appearance-tools/interactionState';
 export { useMatchProperties } from '../appearance-tools/interactionState';
@@ -67,14 +68,14 @@ export function handleMatchPropertiesTargets(ids: readonly string[]): boolean {
   if (state.phase !== 'targets' || !state.source) return true;
   const targets = new Set(ids.filter(id => id !== state.sourceId));
   const annotations = useAnnotationStore.getState().annotations.filter(a => targets.has(a.id));
-  const updates = planAppearanceTransfer(state.source, annotations, state.fields);
+  const {changes:updates,warnings}=planAppearanceTransferWithRecovery(state.source,annotations,state.fields);
   if (!updates.length) {
-    useMatchProperties.setState({ message: 'No compatible changes on this destination; select another.' });
+    useMatchProperties.setState({ message: 'No compatible changes on this destination; select another.'+summarizeObjectWarnings(warnings) });
     return true;
   }
   void useAnnotationStore.getState().applyAppearancePatches(updates).then(changed => {
     const current = useMatchProperties.getState();
-    if (matchPropertiesActive() && current.source === state.source) useMatchProperties.setState({ message: changed ? `Properties applied to ${updates.length} destination(s). Select another or Done.` : 'No change applied. Select another destination.' });
+    if (matchPropertiesActive() && current.source === state.source) useMatchProperties.setState({ message: (changed ? `Properties applied to ${updates.length} destination(s). Select another or Done.` : 'No change applied. Select another destination.')+summarizeObjectWarnings(warnings) });
   });
   return true;
 }

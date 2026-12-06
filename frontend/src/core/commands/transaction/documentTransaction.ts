@@ -7,6 +7,9 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { normalizeAnnotationPageAnchors } from '@/core/annotations/pageAnchor';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { useHistoryStore } from '@/core/document-history/store';
+import { publishHistoryJournalManifest, HistoryPublicationConflict, retainVolatileHistoryManifest, persistVolatileHistoryManifest } from '@/core/document-history/journal/registry';
+import { useToastStore } from '@/core/toast/store';
+import { warn } from '@/core/logger/service';
 import {
   attachHistoryJournalBarrierState,
   prepareHistoryJournalMutation,
@@ -14,6 +17,7 @@ import {
 import type {
   HistoryRevisionLocator,
   HistoryState,
+  Transaction,
 } from '@/core/document-history/types';
 import { clonePageGraph, rekeyPageGraph } from '@/core/pages/pageGraph';
 import type { PageGraph, PageNode } from '@/core/pages/types';
@@ -76,6 +80,11 @@ export interface CommitDocumentMutationInput {
   beforeBytes: Uint8Array;
   afterBytes: Uint8Array;
   nextAnnotations?: PdfAnnotation[];
+  /** Native edits/deletions already serialized into the committed PDF. */
+  nativeChangesMaterialized?: {
+    annotations: readonly PdfAnnotation[];
+    tombstones: readonly import('@/core/annotations/nativeIntegrity').NativeDeletionTombstone[];
+  };
   nextWriterElements?: WriterElementV2[];
   nextSelectedPages?: number[];
   nextCurrentPage?: number;
@@ -341,8 +350,17 @@ export async function commitDocumentMutation(
     );
   }
 
+  const assertMaterializedAnnotationSnapshot = () => {
+    if (!input.nativeChangesMaterialized) return;
+    const current = useAnnotationStore.getState();
+    if (current.annotations !== input.nativeChangesMaterialized.annotations
+      || current.nativeDeletionTombstones !== input.nativeChangesMaterialized.tombstones) {
+      throw new DocumentMutationTransactionError('prepare', 'Native annotation changes arrived during page reorder; the active edits were retained.');
+    }
+  };
+  assertMaterializedAnnotationSnapshot();
   const annotationState = useAnnotationStore.getState();
-  const remappedTombstones = (
+  const remappedTombstones = input.nativeChangesMaterialized ? [] : (
     nextDocumentKey === sessionSnapshot.documentKey
       ? annotationState.nativeDeletionTombstones
       : annotationState.nativeDeletionTombstones
@@ -463,28 +481,17 @@ export async function commitDocumentMutation(
   }
 
   assertDocumentMutationOwner(owner);
-  const annotationSnapshot = {
-    annotations: [...annotationState.annotations],
-    pageCalibrations: { ...annotationState.pageCalibrations },
-    nativeDeletionTombstones: [...annotationState.nativeDeletionTombstones],
-    nativeIntegrity: annotationState.nativeIntegrity,
-    hydratedDocumentKey: annotationState.hydratedDocumentKey,
-    activeAnnotationId: annotationState.activeAnnotationId,
-    selectedAnnotationIds: [...annotationState.selectedAnnotationIds],
-    clipboard: [...annotationState.clipboard],
-  };
+  assertMaterializedAnnotationSnapshot();
+  const annotationSnapshot = useAnnotationStore.getState();
   const writerSnapshot = useWriterV2Store.getState();
   const ocrStoreSnapshot = useOcrStore.getState();
   const writerBefore = writerHistorySnapshot();
   const historyState = useHistoryStore.getState();
-  const historySnapshot = {
-    undoStack: [...historyState.undoStack],
-    redoStack: [...historyState.redoStack],
-    retainedBytes: historyState.retainedBytes,
-    droppedTransactions: historyState.droppedTransactions,
-    lastTrimReason: historyState.lastTrimReason,
-    overBudget: historyState.overBudget,
-  };
+  const historySnapshot = historyState;
+  type StructuralSnapshot={session:typeof sessionSnapshot;annotations:typeof annotationSnapshot;writer:typeof writerSnapshot;ocr:typeof ocrStoreSnapshot;history:typeof historySnapshot};
+  const beforeSnapshot:StructuralSnapshot={session:sessionSnapshot,annotations:annotationSnapshot,writer:writerSnapshot,ocr:ocrStoreSnapshot,history:historySnapshot};
+  const captureSnapshot=():StructuralSnapshot=>({session:useSessionStore.getState(),annotations:useAnnotationStore.getState(),writer:useWriterV2Store.getState(),ocr:useOcrStore.getState(),history:useHistoryStore.getState()});
+  let afterSnapshot:StructuralSnapshot|undefined;
 
   const transactionId = uuidv4();
   const transactionTimestamp = Date.now();
@@ -505,6 +512,7 @@ export async function commitDocumentMutation(
         sessionSnapshot.activeRevisionId,
       afterRevisionId: publishedRevisionId,
       transactionId,
+      currentTransactionId:historyState.undoStack.at(-1)?.id??historyState.baseTransactionId??null,
       command: input.command,
           createdAt: new Date(
             transactionTimestamp,
@@ -544,6 +552,7 @@ export async function commitDocumentMutation(
   };
 
   assertDocumentMutationOwner(owner);
+  assertMaterializedAnnotationSnapshot();
   try {
     useSessionStore.getState().commitMutation({
       bytes: effectiveAfterBytes,
@@ -656,6 +665,7 @@ export async function commitDocumentMutation(
     }
 
     if (!isDocumentSessionOwnerCurrent(owner)) throw new StaleDocumentMutationError();
+    afterSnapshot=captureSnapshot();
     if (preparedJournal) {
       const committedTransaction =
         useHistoryStore.getState().peekUndo();
@@ -668,23 +678,15 @@ export async function commitDocumentMutation(
         );
       }
 
-      attachHistoryJournalBarrierState({
-        manifest: preparedJournal.manifest,
-        transactionId,
-        after: committedTransaction.after,
-      });
+      attachHistoryJournalBarrierState({manifest:preparedJournal.manifest,transactionId,after:committedTransaction.after});
 
       try {
         if (!isDocumentSessionOwnerCurrent(owner)) throw new StaleDocumentMutationError();
-        await preparedJournal.store.save(
-          preparedJournal.manifest,
-        );
+        await publishHistoryJournalManifest(preparedJournal.store,preparedJournal.previousManifest,preparedJournal.manifest);
       } catch (error) {
-        throw toTransactionError(
-          'persistence',
-          'Document mutation was rolled back because history journal persistence failed',
-          error,
-        );
+        if(error instanceof HistoryPublicationConflict && isDocumentSessionOwnerCurrent(owner)){
+          await retainStructuralHistory(preparedJournal,committedTransaction);
+        }else throw toTransactionError('persistence','Document mutation history journal persistence failed',error);
       }
     }
     if (!isDocumentSessionOwnerCurrent(owner)) throw new StaleDocumentMutationError();
@@ -692,12 +694,84 @@ export async function commitDocumentMutation(
     // Publication might have advanced our revision; session identity must
     // still match before restoring any old snapshots.
     if (!isDocumentSessionOwnerCurrent(owner)) throw new StaleDocumentMutationError();
-    useSessionStore.setState(sessionSnapshot);
-    useAnnotationStore.setState(annotationSnapshot);
-    restoreWriterSnapshot(writerSnapshot);
-    useOcrStore.setState(ocrStoreSnapshot);
-    useHistoryStore.setState(historySnapshot);
-    throw toTransactionError('commit', 'Document mutation commit failed and was rolled back', error);
+    const failures:string[]=[];
+    const restore=(label:string,apply:()=>void)=>{
+      if(!isDocumentSessionOwnerCurrent(owner))throw new StaleDocumentMutationError();
+      try{apply();}catch(cause){failures.push(label+': '+String(cause));}
+    };
+    const matching=(target:StructuralSnapshot)=>{
+      const actual=captureSnapshot();
+      return actual.session.workingBytes===target.session.workingBytes
+        &&actual.session.documentKey===target.session.documentKey
+        &&actual.session.activeRevisionId===target.session.activeRevisionId
+        &&actual.session.pageCount===target.session.pageCount
+        &&actual.session.pageGraph===target.session.pageGraph
+        &&actual.annotations.annotations===target.annotations.annotations
+        &&actual.annotations.nativeDeletionTombstones===target.annotations.nativeDeletionTombstones
+        &&actual.annotations.pageCalibrations===target.annotations.pageCalibrations
+        &&actual.annotations.nativeIntegrity===target.annotations.nativeIntegrity
+        &&actual.annotations.hydratedDocumentKey===target.annotations.hydratedDocumentKey
+        &&actual.writer.elements===target.writer.elements
+        &&actual.writer.assetRecords===target.writer.assetRecords
+        &&actual.writer.documentMeta===target.writer.documentMeta
+        &&actual.writer.currentDocumentFingerprint===target.writer.currentDocumentFingerprint
+        &&actual.ocr.documentFingerprint===target.ocr.documentFingerprint
+        &&actual.ocr.result===target.ocr.result&&actual.ocr.corrections===target.ocr.corrections
+        &&actual.ocr.regions===target.ocr.regions&&actual.ocr.reviewFocus===target.ocr.reviewFocus;
+    };
+    const restoreModels=(target:StructuralSnapshot)=>{
+      restore('session',()=>useSessionStore.setState(target.session));
+      restore('annotations',()=>{
+        const live=useAnnotationStore.getState();
+        const ids=new Set(target.annotations.annotations.map(annotation=>annotation.id));
+        const selectedAnnotationIds=live.selectedAnnotationIds.filter(id=>ids.has(id));
+        useAnnotationStore.setState({...target.annotations,clipboard:live.clipboard,
+          clipboardDocumentKey:live.clipboardDocumentKey,clipboardPageSnapshot:live.clipboardPageSnapshot,
+          selectedAnnotationIds,activeAnnotationId:live.activeAnnotationId&&ids.has(live.activeAnnotationId)?live.activeAnnotationId:selectedAnnotationIds[0]??null});
+      });
+      restore('Writer',()=>restoreWriterSnapshot(target.writer));
+      restore('OCR',()=>useOcrStore.setState(target.ocr));
+      return matching(target);
+    };
+    const restoreCursor=(target:StructuralSnapshot)=>{
+      restore('history',()=>useHistoryStore.setState(target.history));
+      const live=useHistoryStore.getState();
+      return live.undoStack===target.history.undoStack&&live.redoStack===target.history.redoStack
+        &&live.baseTransactionId===target.history.baseTransactionId;
+    };
+    // Independent restoration of every store continues after a subscriber
+    // error. Retry once if a subscriber changed a model during restoration.
+    const restored=restoreModels(beforeSnapshot)||restoreModels(beforeSnapshot);
+    if(restored&&(restoreCursor(beforeSnapshot)||restoreCursor(beforeSnapshot))&&matching(beforeSnapshot)){
+      if(failures.length)warn('history','Structural rollback restored the original state despite subscriber errors',{failures});
+      throw toTransactionError('commit','Document mutation commit failed and was rolled back',error);
+    }
+    // If rolling back cannot restore a coherent before-state, finish the
+    // already materialized after-state rather than publishing the old cursor.
+    if(afterSnapshot&&(restoreModels(afterSnapshot)||restoreModels(afterSnapshot))
+      &&(restoreCursor(afterSnapshot)||restoreCursor(afterSnapshot))&&matching(afterSnapshot)){
+      useSessionStore.getState().setDirty(true);
+      const committed=afterSnapshot.history.undoStack.at(-1);
+      if(preparedJournal&&committed?.id===transactionId)await retainStructuralHistory(preparedJournal,committed);
+      warn('history','Completed structural edit retained after rollback failed',{failures,reason:String(error)});
+      return {nextBytes:effectiveAfterBytes,nextPageCount:afterPageCount,nextDocumentKey,activeRevisionId:publishedRevisionId};
+    }
+    // Do not report success or install a historical cursor over a mixed
+    // model. Retain the independently captured complete candidate if present.
+    if(afterSnapshot&&preparedJournal){
+      const committed=afterSnapshot.history.undoStack.at(-1);
+      if(committed?.id===transactionId){
+        // Archive the coherent candidate, but do not install its cursor as
+        // the live journal while the working stores are not coherent.
+        try{
+          attachRetainedStructuralCheckpoint(preparedJournal,committed);
+          await preparedJournal.store.retainRecoveryDraft?.(preparedJournal.previousManifest,preparedJournal.manifest);
+        }catch(cause){failures.push('recovery: '+String(cause));}
+      }
+    }
+    warn('history','Structural rollback could not restore a coherent snapshot',{failures,reason:String(error)});
+    useToastStore.getState().addToast({type:'info',title:'Structural recovery incomplete',message:'The working model and available recovery versions were retained. Save an editable recovery copy before closing.',duration:15000});
+    throw new DocumentMutationTransactionError('commit','Structural rollback incomplete; working model retained without claiming a restored cursor',error);
   }
 
   return {
@@ -709,6 +783,25 @@ export async function commitDocumentMutation(
   } finally {
     revisionLease?.release();
   }
+}
+
+type PreparedStructuralHistory=NonNullable<Awaited<ReturnType<typeof prepareHistoryJournalMutation>>>;
+function attachRetainedStructuralCheckpoint(prepared:PreparedStructuralHistory,transaction:Transaction):void{
+  const manifest=prepared.manifest,transactionId=transaction.id;
+  // Additional full checkpoints are needed only for recovered revisions,
+  // not for every normal structural operation.
+  if(!manifest.checkpoints.some(checkpoint=>checkpoint.transactionId===transactionId)){
+    const entry=manifest.entries.find(entry=>entry.transactionId===transactionId);
+    if(!entry)throw new Error('Structural recovery transaction is missing.');
+    manifest.checkpoints.push({checkpointId:manifest.journalId+':periodic:'+transactionId,kind:'PERIODIC',revision:entry.afterRevision,createdAt:entry.createdAt,transactionId});
+  }
+  attachHistoryJournalBarrierState({manifest,transactionId,after:transaction.after});
+}
+async function retainStructuralHistory(prepared:PreparedStructuralHistory,transaction:Transaction):Promise<void>{
+  attachRetainedStructuralCheckpoint(prepared,transaction);
+  retainVolatileHistoryManifest(prepared.store,prepared.previousManifest,prepared.manifest);
+  const persisted=await persistVolatileHistoryManifest(prepared.store.id,prepared.manifest.journalId);
+  useToastStore.getState().addToast({type:'info',title:'Structural edit retained',message:persisted?'The working revision and independent history recovery were retained.':'The working revision and undo history remain in this session; save an editable copy before closing.',duration:15000});
 }
 
 export function isDocumentMutationTransactionError(

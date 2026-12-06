@@ -110,8 +110,21 @@ describe('ocrRegionRunner', () => {
           height: 842,
         },
         engineId: 'missing',
+        registry: createOcrEngineRegistry([]),
       }),
     ).rejects.toBeInstanceOf(OcrRegionRunnerError);
+  });
+
+  it('uses an explicitly available alternative and records the actual engine',async()=>{
+    const bad:OcrEngine={...mockOcrEngine,id:'bad',async recognize(){throw new Error('worker unavailable');}};
+    const alternative:OcrEngine={...mockOcrEngine,id:'alternative',async recognize(input){
+      return {...await mockOcrEngine.recognize(input),engineId:'alternative'};
+    }};
+    const result=await runOcrRegion({documentFingerprint:'doc-region-runner',region:makeRegion('text'),
+      page:{pageIndex:0,width:595,height:842,imageBytes:new Uint8Array([1])},engineId:'bad',
+      registry:createOcrEngineRegistry([bad,alternative]),fallbackEngineIds:['alternative']});
+    expect(result.documentResult.engineId).toBe('alternative');
+    expect(result.diagnostics.some(d=>d.message.includes('worker unavailable'))).toBe(true);
   });
 
   it('throws when region is invalid', async () => {

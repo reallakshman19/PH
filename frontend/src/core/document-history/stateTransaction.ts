@@ -37,9 +37,11 @@ export function writerHistoryState(input: {
   selectedIds: string[];
   activeId: string | null;
   documentMeta?: { mode: 'pdfOverlay' | 'blankDocument' } | null;
+  documentMode?: WriterHistoryState['documentMode'];
 }): WriterHistoryState {
+  const documentMode=input.documentMeta?.mode??input.documentMode;
   return {
-    ...(input.documentMeta?.mode ? { documentMode: input.documentMeta.mode } : {}),
+    ...(documentMode ? { documentMode } : {}),
     elements: cloneWriterElements(input.elements),
     selectedIds: [...input.selectedIds],
     activeId: input.activeId,
@@ -54,6 +56,20 @@ export function cloneAnnotations(
     rect: { ...annotation.rect },
     data: { ...annotation.data },
   }));
+}
+
+/** Isolate history from live objects, while sharing unchanged annotation
+ * snapshots between the two sides of one transaction. Changed objects retain
+ * distinct snapshots; consumers still receive independent arrays. */
+export function cloneAnnotationHistoryPair(before:PdfAnnotation[],after:PdfAnnotation[]):{before:PdfAnnotation[];after:PdfAnnotation[]}{
+  const snapshots=new WeakMap<PdfAnnotation,PdfAnnotation>();
+  const capture=(item:PdfAnnotation)=>{
+    const existing=snapshots.get(item);
+    if(existing)return existing;
+    const next={...item,rect:{...item.rect},data:{...item.data}};
+    snapshots.set(item,next);return next;
+  };
+  return {before:before.map(capture),after:after.map(capture)};
 }
 
 export interface BuildStateHistoryTransactionOptions {
@@ -127,6 +143,7 @@ export function buildStateHistoryTransaction(
     ocr,
   };
 
+  const annotations=cloneAnnotationHistoryPair(input.before.annotations,input.after.annotations);
   return {
     id: options.transactionId ?? uuidv4(),
     command: input.command,
@@ -139,9 +156,7 @@ export function buildStateHistoryTransaction(
     before: {
       ...baseState,
       ocr: cloneOcrPageAnchoredState(ocr),
-      annotations: cloneAnnotations(
-        input.before.annotations,
-      ),
+      annotations: annotations.before,
       pageCalibrations: { ...(input.before.pageCalibrations ?? pageCalibrations) },
       ...(input.before.nativeDeletionTombstones ? {
         nativeDeletionTombstones: input.before.nativeDeletionTombstones.map((item) => ({ ...item })),
@@ -153,9 +168,7 @@ export function buildStateHistoryTransaction(
     after: {
       ...baseState,
       ocr: cloneOcrPageAnchoredState(ocr),
-      annotations: cloneAnnotations(
-        input.after.annotations,
-      ),
+      annotations: annotations.after,
       pageCalibrations: { ...(input.after.pageCalibrations ?? pageCalibrations) },
       ...(input.after.nativeDeletionTombstones ? {
         nativeDeletionTombstones: input.after.nativeDeletionTombstones.map((item) => ({ ...item })),

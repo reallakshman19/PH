@@ -13,6 +13,12 @@ export interface ScaleCalibration {
   precision: number;
 }
 
+export function isUsableScaleCalibration(value:ScaleCalibration|undefined):value is ScaleCalibration {
+  return Boolean(value&&Number.isFinite(value.scaleRatio)&&value.scaleRatio>0
+    && ['mm','cm','m','in','ft'].includes(value.unit)&&Number.isInteger(value.precision)
+    && value.precision>=0&&value.precision<=20);
+}
+
 export const DEFAULT_SCALE_CALIBRATION: ScaleCalibration = {
   scaleRatio: 100,
   unit: 'mm',
@@ -121,9 +127,12 @@ export function computePolygonArea(
   if (n < 3) return 0;
 
   let shoelace = 0;
+  // Translation-invariant accumulation avoids subtracting huge absolute
+  // coordinate products for small polygons far from the drawing origin.
+  const origin=vertices[0];
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
-    shoelace += vertices[i].x * vertices[j].y - vertices[j].x * vertices[i].y;
+    shoelace += (vertices[i].x-origin.x)*(vertices[j].y-origin.y) - (vertices[j].x-origin.x)*(vertices[i].y-origin.y);
   }
   const areaPts = Math.abs(shoelace) / 2;
 

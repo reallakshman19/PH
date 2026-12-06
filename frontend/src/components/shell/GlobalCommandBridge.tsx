@@ -72,6 +72,7 @@ export const GlobalCommandBridge: React.FC = () => {
     status: Extract<PdfSignatureRiskStatus, 'SIGNED' | 'UNKNOWN'>;
     signatureCount: number;
     owner: DocumentMutationOwner;
+    delivery: 'save' | 'download-editable';
   } | null>(null);
   const savePreflightSequence = React.useRef(0);
   const [printOwner, setPrintOwner] = React.useState<DocumentMutationOwner | null>(null);
@@ -116,22 +117,19 @@ export const GlobalCommandBridge: React.FC = () => {
         return;
       }
       if (owner.session.isEncryptedSource) {
-        addToast({
-          type: 'info',
-          title: 'Password-Protected PDF',
-          message: 'Encrypted source PDFs can be viewed, searched, and printed, but cannot be natively rewritten on Save.',
-        });
+        await performEditablePdfSave(owner, addToast);
         return;
       }
 
+      let delivery: 'save' | 'download-editable' = 'save';
       const sequence = ++savePreflightSequence.current;
       const isCurrent = () => sequence === savePreflightSequence.current && isDocumentMutationOwnerCurrent(owner);
       if (owner.session.saveHandle) {
         const access = await requestPdfSaveWriteAccess(owner.session.saveHandle);
         if (!isCurrent()) return;
         if (access !== 'ready') {
-          addToast({ type: 'info', title: 'Save Not Completed', message: pdfSaveWriteAccessMessage(access) });
-          return;
+          addToast({ type: 'info', title: 'Using separate copy', message: pdfSaveWriteAccessMessage(access) });
+          delivery = 'download-editable';
         }
       }
       const risk = await inspectPdfSignatureRisk(workingBytes);
@@ -143,10 +141,10 @@ export const GlobalCommandBridge: React.FC = () => {
             fileName: owner.session.fileName,
           });
         }
-        setSignatureWarning({ status: risk.status, signatureCount: risk.signatureCount, owner });
+        setSignatureWarning({ status: risk.status, signatureCount: risk.signatureCount, owner, delivery });
         return;
       }
-      await performEditablePdfSave(owner, addToast);
+      await performEditablePdfSave(owner, addToast, undefined, delivery);
     };
 
     const onTool = (event: Event) => {
@@ -299,11 +297,11 @@ export const GlobalCommandBridge: React.FC = () => {
             setSignatureWarning(null);
           }}
           onContinue={() => {
-            const owner = signatureWarning.owner;
+            const { owner, delivery } = signatureWarning;
             savePreflightSequence.current += 1;
             setSignatureWarning(null);
             if (isDocumentMutationOwnerCurrent(owner)) {
-              void performEditablePdfSave(owner, addToast);
+              void performEditablePdfSave(owner, addToast, undefined, delivery);
             }
           }}
         />

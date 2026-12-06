@@ -17,7 +17,8 @@ import { useSourceSceneStore, type SourceScenePreview } from '@/core/cad-modelin
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
-import { initializeMarkupDraft, remapAnnotationGeometry } from '@/core/annotations/geometryTransform';
+import { annotationGroupBounds, boundGroupTranslation, initializeMarkupDraft, planAnnotationGroupResize, remapAnnotationGeometry, translateCalloutLeaderData } from '@/core/annotations/geometryTransform';
+import {supportsNativeFreeTextGroupScale} from '@/core/annotations/freeTextRigidGeometry';
 import { newAnnotationToolData, supportsAnnotationRepeat, useAnnotationToolPreferences } from '@/core/annotations/toolPreferences';
 import { DEFAULT_STAMP_SIZE } from '@/core/pdf-annotations/stampTextLayout';
 import { computeRectFromPagePoints, getAnnotationPageVertices } from '@/core/annotations/pointsSpace';
@@ -37,7 +38,6 @@ import {
   isDualModalityNoteTool as matrixIsDualModalityNote,
   isCanvasPlacementTool as matrixIsCanvasPlacement,
   isFreehandInkTool as matrixIsInk,
-  calculateGroupResize,
 } from '@/core/tools/toolInteractionMatrix';
 import { TextSelectionActionBubble } from './TextSelectionActionBubble';
 import { useEditorStore } from '@/core/editor/store';
@@ -1522,14 +1522,8 @@ export const DocumentWorkspace: React.FC = () => {
             setSelection([id]);
             setActiveAnnotationId(id);
           }}
-          onToggleSelection={(id) => {
-            toggleSelection(id);
-            setActiveAnnotationId(id);
-          }}
-          onSetSelection={(ids) => {
-            setSelection(ids);
-            setActiveAnnotationId(ids[0] ?? null);
-          }}
+          onToggleSelection={toggleSelection}
+          onSetSelection={setSelection}
           onClearSelection={clearSelection}
           onCommitAnnotation={updateAnnotation}
           onCommitManyAnnotations={(updates) => {
@@ -2151,6 +2145,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   } | null>(null);
   const textItems = textLayer?.identity === pageIdentity && textLayer.scale === scale ? textLayer.items : [];
   const [draftRects, setDraftRects] = React.useState<Record<string, Rect>>({});
+  const [groupDraftData,setGroupDraftData] = React.useState<Record<string,AnnotationData>>({});
   const [draftAnchors, setDraftAnchors] = React.useState<Record<string, Point2D | null>>({});
   const [draftKnees, setDraftKnees] = React.useState<Record<string, Point2D | null>>({});
   const [draftLinePoints, setDraftLinePoints] = React.useState<Record<string, number[]>>({});
@@ -2479,26 +2474,31 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     mode: 'move' | 'resize' | 'move-all',
   ) => {
     if (matchPropertiesActive()) { event.preventDefault(); event.stopPropagation(); return; }
-    if (pendingCalloutLeaders.current.has(annotation.id) || annotation.data.locked === true || (mode === 'resize' && annotation.data.nativeCalloutResizeReadOnly)) return;
+    // Nodes emit both selection and transform start on pointer-down.
+    if ((mode === 'move' || mode === 'move-all') && (event.ctrlKey || event.metaKey || event.shiftKey
+      || useEditorStore.getState().annotationMultiSelect)) return;
+    if (pendingCalloutLeaders.current.has(annotation.id) || annotation.data.locked === true || (mode === 'resize' && annotation.data.nativeCalloutResizeReadOnly
+      && !(selectedAnnotationIds.length>1&&supportsNativeFreeTextGroupScale(annotation)))) return;
     cancelGestureRef.current?.();
 
-    event.preventDefault();
     event.preventDefault();
     event.stopPropagation();
     clearTextSelectionDraft();
 
+    const selectedSet=new Set(selectedAnnotationIds);
+    const pageById=new Map(pageAnnotations.map(item=>[item.id,item]));
     const selectedOnPage = pageAnnotations
-      .filter((item) => selectedAnnotationIds.includes(item.id) && item.data.locked !== true)
+      .filter((item) => selectedSet.has(item.id) && item.data.locked !== true
+        && (mode!=='resize'||supportsNativeFreeTextGroupScale(item)||(!item.data.nativeCalloutResizeReadOnly&&!item.data.nativeCalloutLeaderReadOnly)))
       .map((item) => item.id);
 
     const ids =
-      (mode === 'move' || mode === 'move-all') &&
-      selectedOnPage.includes(annotation.id) &&
-      selectedOnPage.length > 1
+      selectedOnPage.includes(annotation.id) && selectedOnPage.length > 1
         ? selectedOnPage
         : [annotation.id];
 
-    if (!((mode === 'move' || mode === 'move-all') && ids.length > 1)) {
+    const gestureMembers=ids.flatMap(id=>{const item=pageById.get(id);return item?[item]:[];});
+    if (ids.length <= 1 && !selectedSet.has(annotation.id)) {
       onSetSingleSelection(annotation.id);
     }
 
@@ -2508,7 +2508,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     const startPoints: Record<string, number[] | null> = {};
 
     ids.forEach((id) => {
-      const item = pageAnnotations.find((value) => value.id === id);
+      const item = pageById.get(id);
       if (!item) return;
       startRects[id] = draftRectsRef.current[id] ?? item.rect;
       startAnchors[id] = readAnchor(item, draftAnchorsRef.current[id] ?? null);
@@ -2560,18 +2560,22 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         const nextKnees: Record<string, Point2D | null> = {};
 
         const moveAnchor = current.mode === 'move-all' || current.ids.length > 1;
+        const rigidGroup = current.ids.length > 1;
+        if (rigidGroup) {
+          const members = current.ids.map(id=>({rect:current.startRects[id],
+            data:pageById.get(id)?.data}));
+          const displacement = boundGroupTranslation(members,dx,dy,current.pageWidth,current.pageHeight);
+          dx=displacement.x;dy=displacement.y;
+        }
 
         current.ids.forEach((id) => {
           const baseRect = current.startRects[id];
-          const nextRect = clampRect({
-            ...baseRect,
-            x: baseRect.x + dx,
-            y: baseRect.y + dy,
-          });
+          const translated = { ...baseRect,x:baseRect.x+dx,y:baseRect.y+dy };
+          const nextRect = rigidGroup ? translated : clampRect(translated);
           nextRects[id] = nextRect;
 
           const anchor = current.startAnchors[id];
-          const item = pageAnnotations.find((value) => value.id === id);
+          const item = pageById.get(id);
           const isCallout = item?.type === 'callout';
 
           if (anchor && isCallout && !moveAnchor) {
@@ -2580,15 +2584,15 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             nextKnees[id] = current.startKnees[id];
           } else if (anchor) {
             nextAnchors[id] = {
-              x: clamp(anchor.x + dx, 0, current.pageWidth),
-              y: clamp(anchor.y + dy, 0, current.pageHeight),
+              x: rigidGroup ? anchor.x+dx : clamp(anchor.x + dx, 0, current.pageWidth),
+              y: rigidGroup ? anchor.y+dy : clamp(anchor.y + dy, 0, current.pageHeight),
             };
 
             const knee = current.startKnees[id];
             nextKnees[id] = knee
               ? {
-                  x: clamp(knee.x + dx, 0, current.pageWidth),
-                  y: clamp(knee.y + dy, 0, current.pageHeight),
+                  x: rigidGroup ? knee.x+dx : clamp(knee.x + dx, 0, current.pageWidth),
+                  y: rigidGroup ? knee.y+dy : clamp(knee.y + dy, 0, current.pageHeight),
                 }
               : null;
           } else {
@@ -2597,27 +2601,31 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           }
         });
 
+        if (rigidGroup) {
+          const data:Record<string,AnnotationData>={};
+          for(const item of gestureMembers)if(item.type==='callout'){
+            data[item.id]=translateCalloutLeaderData(item.data,dx,dy);
+          }
+          setGroupDraftData(data);
+        }
         updateDraftRects((state) => ({ ...state, ...nextRects }));
         updateDraftAnchors((state) => ({ ...state, ...nextAnchors }));
         updateDraftKnees((state) => ({ ...state, ...nextKnees }));
       } else if (current.ids.length > 1) {
-        const items = current.ids.map((id) => {
-          const item = pageAnnotations.find((a) => a.id === id);
-          return {
-            id,
-            rect: current.startRects[id] ?? { x: 0, y: 0, width: 0, height: 0 },
-            type: item?.type ?? 'textbox',
-          };
-        });
-        const groupUnion = unionRects(items.map((i) => i.rect));
-        const resizedGroup = calculateGroupResize(groupUnion, items, dx, dy);
-        updateDraftRects((state) => ({
-          ...state,
-          ...resizedGroup,
-        }));
+        const members=gestureMembers;
+        const group=annotationGroupBounds(members);
+        const updates=planAnnotationGroupResize(members,Math.max(16,group.width+dx)/group.width,Math.max(16,group.height+dy)/group.height);
+        const rects:Record<string,Rect>={...current.startRects};
+        const data:Record<string,AnnotationData>={};
+        for(const update of updates){
+          if(update.data.rect)rects[update.id]=update.data.rect;
+          if(update.data.data)data[update.id]=update.data.data;
+        }
+        updateDraftRects(state=>({...state,...rects}));
+        setGroupDraftData(data);
       } else {
         const baseRect = current.startRects[current.targetId];
-        const target = pageAnnotations.find((item) => item.id === current.targetId);
+        const target = pageById.get(current.targetId);
         if (!target) return;
 
         const resized = clampRect({
@@ -2660,40 +2668,36 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         const liveKnees = draftKneesRef.current;
         onCommitManyAnnotations(
           current.ids.map((id) => {
-            const item = pageAnnotations.find((a) => a.id === id);
+            const item = pageById.get(id);
             const startAnchor = current.startAnchors[id];
             const liveAnchor = liveAnchors[id] ?? startAnchor;
             const startKnee = current.startKnees[id];
             const liveKnee = id in liveKnees ? liveKnees[id] : startKnee;
+            const nextRect = liveRects[id] ?? current.startRects[id];
+            const rigidData = item && current.ids.length>1 && item.type==='callout'
+              ? translateCalloutLeaderData(item.data,nextRect.x-current.startRects[id].x,nextRect.y-current.startRects[id].y)
+              : null;
             return {
               id,
               data: {
-                rect: liveRects[id] ?? current.startRects[id],
+                rect: nextRect,
                 data: {
-                  ...(item && startAnchor ? calloutPointUpdate(item, {
+                  ...(rigidData ?? (item && startAnchor ? calloutPointUpdate(item, {
                     ...(liveAnchor && { anchor: liveAnchor }),
                     ...(liveKnee && { knee: liveKnee }),
-                  }) : item?.data),
+                  }) : item?.data)),
                 },
               } as Partial<PdfAnnotation>,
             };
           }),
         );
       } else if (moved && current.ids.length > 1) {
-        const liveRects = draftRectsRef.current;
-        onCommitManyAnnotations(
-          current.ids.map((id) => {
-            const item = pageAnnotations.find((value) => value.id === id);
-            const nextRect = liveRects[id] ?? current.startRects[id];
-            return {
-              id,
-              data: {
-                rect: nextRect,
-                data: item ? remapAnnotationGeometry(item, nextRect) : {},
-              } as Partial<PdfAnnotation>,
-            };
-          }),
-        );
+        const members=gestureMembers;
+        const group=annotationGroupBounds(members);
+        let dx=(upEvent.clientX-current.startClientX)/scale;
+        let dy=(upEvent.clientY-current.startClientY)/scale;
+        if(upEvent.shiftKey){if(Math.abs(dx)>Math.abs(dy))dy=0;else dx=0;}
+        onCommitManyAnnotations(planAnnotationGroupResize(members,Math.max(16,group.width+dx)/group.width,Math.max(16,group.height+dy)/group.height));
       } else if (moved) {
         const item = pageAnnotations.find((value) => value.id === current.targetId);
         if (item) {
@@ -2741,10 +2745,12 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         return next;
       });
 
+      setGroupDraftData({});
       transformRef.current = null;
     };
 
     listenForGesture(onMove, onUp, () => {
+      setGroupDraftData({});
       transformRef.current = null;
       updateDraftRects(() => ({}));
       updateDraftAnchors(() => ({}));
@@ -3284,8 +3290,15 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         setMarquee(null);
         return;
       }
-      if (event.metaKey || event.ctrlKey) {
-        hitIds.forEach((id) => onToggleSelection(id));
+      if (event.altKey) {
+        const removed = new Set(hitIds);
+        onSetSelection(selectedAnnotationIds.filter(id => !removed.has(id)));
+      } else if (event.shiftKey) {
+        onSetSelection([...new Set([...selectedAnnotationIds, ...hitIds])]);
+      } else if (event.metaKey || event.ctrlKey) {
+        const next = new Set(selectedAnnotationIds);
+        for (const id of hitIds) { if (next.has(id)) next.delete(id); else next.add(id); }
+        onSetSelection([...next]);
       } else if (hitIds.length > 0) {
         onSetSelection(hitIds);
       } else {
@@ -4061,7 +4074,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           const vertexDraft = draftVertices[annotation.id];
           const rawRect = vertexDraft?.rect ?? draftRects[annotation.id] ?? annotation.rect;
           const linePoints = draftLinePoints[annotation.id];
-          const displayAnnotation = vertexDraft
+          const displayAnnotation = groupDraftData[annotation.id]
+            ? {...annotation,rect:rawRect,data:groupDraftData[annotation.id]}
+            : vertexDraft
             ? {
                 ...annotation,
                 rect: vertexDraft.rect,
@@ -4092,16 +4107,16 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             width: rawRect.width * scale,
             height: rawRect.height * scale,
           };
-          const anchor = readAnchor(annotation, draftAnchors[annotation.id]);
+          const anchor = readAnchor(displayAnnotation, draftAnchors[annotation.id]);
           const knee = readKnee(
-            annotation,
+            displayAnnotation,
             draftKnees[annotation.id],
             anchor,
             rawRect,
           );
 
           const editedAppearance = nativePreviews.editedImages?.[annotation.id];
-          const sourceAppearance = editedAppearance ?? (annotation.data.nativeAppearanceRef
+          const sourceAppearance = editedAppearance ?? (annotation.data.nativeAppearanceRef&&!annotation.data.nativeCopySource?.assetId
             ? nativePreviews.images[annotation.data.nativeAppearanceRef]
             : undefined);
           // Do not draw substitute text or geometry while original artwork
@@ -4139,9 +4154,11 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 event.stopPropagation();
                 clearTextSelectionDraft();
                 if (handleMatchPropertiesPick(annotation.id)) { event.preventDefault(); return; }
-                if (event.metaKey || event.ctrlKey) {
+                if (event.metaKey || event.ctrlKey || useEditorStore.getState().annotationMultiSelect) {
                   onToggleSelection(annotation.id);
-                } else {
+                } else if (event.shiftKey) {
+                  onSetSelection([...new Set([...selectedAnnotationIds, annotation.id])]);
+                } else if (!selected) {
                   onSetSingleSelection(annotation.id);
                 }
               }}

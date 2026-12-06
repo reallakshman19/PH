@@ -2,7 +2,7 @@ import { nativeTableFromGeometry, ruledTableFromGeometry } from './nativeTableFr
 import { AnnotationMode, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
-import { raceWithAbort } from '@/core/cancellation/operationCancellation';
+import { readNativePageResource } from '@/core/document-source/nativePageRead';
 import { createOcrRegion } from './ocrRegionModel';
 import { planOcrArea, planRuledTableArea } from './ocrAreaProcessing';
 import { useOcrStore } from './ocrStore';
@@ -33,7 +33,7 @@ type GuidedRegionProcessing = {
 };
 
 export type GuidedRegionOcrResult = { sourceImage:Uint8Array; nativeWords:OcrWord[]; width:number; height:number; pixelToPdf?:OcrAffineTransform;
-  processing?:GuidedRegionProcessing } & ({
+  processing?:GuidedRegionProcessing; warnings?:string[] } & ({
   kind:'text'; words:OcrWord[]; mode:'native'|'ocr'|'mixed'; incomplete:boolean;
 } | {
   kind:'table'; table:VerifiedTableDraft|null; nativeByCell:ReadonlyMap<string,string>;
@@ -76,30 +76,43 @@ export async function reviewGuidedOcrRegion(input:{
   const tablePlan=profile==='ruled-table'?planRuledTableArea(ocrRegion,policy,pageProfileId):null;
   const plan=tablePlan??planOcrArea(ocrRegion,policy,pageProfileId);
   const content=profile==='equation'?'equation':profile==='ruled-table'?'table':'text';
-  const nativeContent=forceRaster?undefined:await Promise.all([
-    raceWithAbort(page.getTextContent({disableNormalization:true}),signal,'read native source crop text'),
-    raceWithAbort(page.getOperatorList({annotationMode:AnnotationMode.DISABLE}),signal,'inspect source crop page'),
+  const warnings:string[]=[];
+  const readAvailable=async <T,>(label:string,read:()=>Promise<T>):Promise<T|undefined>=>{
+    try{return await read();}catch(cause){check();warnings.push(label+': '+String(cause));return undefined;}
+  };
+  const [textContent,operators]=forceRaster?[undefined,undefined] as const:await Promise.all([
+    readAvailable('Native text unavailable',()=>readNativePageResource(page,'text:raw',()=>page.getTextContent({disableNormalization:true}),signal)),
+    readAvailable('Native operator inspection unavailable',()=>readNativePageResource(page,'operators:no-annotations',()=>page.getOperatorList({annotationMode:AnnotationMode.DISABLE}),signal)),
   ]);
   check();
-  const native=nativeContent?convertTextContentToOcrPageResult({
+  const native=textContent?await readAvailable('Native text conversion incomplete',async()=>convertTextContentToOcrPageResult({
     pageIndex,width:viewport.width,height:viewport.height,viewportTransform:extractScaleOneViewportTransform(viewport),
-    items:nativeContent[0].items.flatMap(item=>'str'in item&&isContainedNativeItem(item,bbox)?[item]:[]),
-  }):undefined;
+    items:textContent.items.flatMap(item=>'str'in item&&isContainedNativeItem(item,bbox)?[item]:[]),
+  })):undefined;
   const nativeWords=native?scopedOcrWords(native,bbox).words??[]:[];
-  const nativeOnly=nativeWords.length>0&&nativeContent&&!containsRasterImage(nativeContent[1].fnArray)&&profile==='clean-text'
+  const nativeOnly=nativeWords.length>0&&operators&&!containsRasterImage(operators.fnArray)&&profile==='clean-text'
     &&(region.imageCleanup===undefined||region.imageCleanup==='none');
   const cleanup=nativeOnly?'none':plan.raster.preprocessing.mode??'none';
 
   // PDF.js and the OCR rasterizer share the browser viewport and canvas runtime.
   const rasterizerDocument=document as unknown as PdfRasterizerDocumentLike;
-  const ras=await rasterizePdfPageForOcr({document:rasterizerDocument,pageIndex,region:bbox,...plan.raster,
+  const ras=await readAvailable('Raster unavailable',()=>rasterizePdfPageForOcr({document:rasterizerDocument,pageIndex,region:bbox,...plan.raster,
     ...(nativeOnly?{preprocessing:{mode:'none' as const}}:{}),includeOriginal:cleanup!=='none',
-    mimeType:'image/png',signal,suppressAnnotations:true,forceOcr:forceRaster});
+    mimeType:'image/png',signal,suppressAnnotations:true,forceOcr:forceRaster}));
   check();
-  if (!ras.imageBytes.length) throw new Error('The selected crop could not be rendered.');
+  if(!ras?.imageBytes.length){
+    if(!nativeWords.length)throw new Error('The selected crop could not be rendered. '+warnings.join(' '));
+    const common={sourceImage:new Uint8Array(),nativeWords,width:region.rect.width,height:region.rect.height,warnings:[...warnings,'Native text retained; raster reading and preview unavailable.']};
+    if(tablePlan){
+      const transform=extractScaleOneViewportTransform(viewport);
+      const nativeTable=operators&&transform?await readAvailable('Native table geometry unavailable',async()=>nativeTableFromGeometry({operators,transform,rect:bbox,words:nativeWords,pageIndex})):undefined;
+      return {...common,kind:'table',table:null,nativeByCell:new Map(),fallbackWords:nativeWords,nativeTable,viewportTransform:transform};
+    }
+    return {...common,kind:'text',mode:'native',words:nativeWords,incomplete:true};
+  }
   const sourceImage=ras.originalImageBytes??ras.imageBytes;
   const pageInput=rasterizedPdfPageToOcrEnginePageInput(ras);
-  const common={sourceImage,nativeWords,width:ras.rasterWidth,height:ras.rasterHeight,pixelToPdf:pageInput.pixelToPdfTransform};
+  const common={sourceImage,nativeWords,width:ras.rasterWidth,height:ras.rasterHeight,pixelToPdf:pageInput.pixelToPdfTransform,warnings};
   const receipt=(recognizerId:string,cleanup:OcrPreprocessingMode,cellCleanup?:OcrPreprocessingMode):GuidedRegionProcessing=>({
     recognizerId,cleanup,content,width:ras.rasterWidth,height:ras.rasterHeight,
     ...(cellCleanup ? {cellCleanup} : {}),
@@ -112,7 +125,7 @@ export async function reviewGuidedOcrRegion(input:{
       comparePaddle:input.comparePaddle,
       cellPreprocessing:tablePlan.cellPreprocessing,
       languageHints:tablePlan.recognition.languageHints,
-    }); } catch { check(); }
+    }); } catch(cause) { check(); warnings.push('Ruled-table recognition unavailable: '+String(cause)); }
     check();
     const nativeByCell=new Map<string,string>();
     if(table&&pageInput.pixelToPdfTransform&&pageInput.rasterWidth===table.width&&pageInput.rasterHeight===table.height) {
@@ -125,13 +138,14 @@ export async function reviewGuidedOcrRegion(input:{
     let nativeTable:OcrTableBlock|undefined,recoveredTable:OcrTableBlock|undefined;
     let rules:Awaited<ReturnType<typeof readStraightTableRules>>=null;
     const transform=extractScaleOneViewportTransform(viewport);
-    const hasPageRaster=nativeContent?containsRasterImage(nativeContent[1].fnArray):true;
+    const hasPageRaster=operators?containsRasterImage(operators.fnArray):true;
+    let fallbackEngine=nativeWords.length?'native-pdf':engineId;
     if(!table){
       fallbackWords=nativeWords;
       // Avoid OCR only when complete native text and physical rules already
       // explain a purely digital page. Mixed pages receive region OCR first.
-      if(nativeContent&&transform&&!hasPageRaster){
-        try { nativeTable=nativeTableFromGeometry({operators:nativeContent[1],transform,rect:bbox,words:nativeWords,pageIndex}); }
+      if(operators&&transform&&!hasPageRaster){
+        try { nativeTable=nativeTableFromGeometry({operators,transform,rect:bbox,words:nativeWords,pageIndex}); }
         catch { /* Ordinary OCR remains available. */ }
       }
       // Use the same ordinary region OCR engine/profile. A strongly
@@ -140,39 +154,38 @@ export async function reviewGuidedOcrRegion(input:{
       if(!nativeTable){
         if(transform){
           try { rules=await readStraightTableRules(sourceImage,projectRectWithAffineTransform(bbox,transform),signal); }
-          catch { check(); }
+          catch(cause) { check(); warnings.push('Printed table rules unavailable: '+String(cause)); }
         }
         try {
           const scanInput=rules?.cleanedImage?{...pageInput,imageBytes:rules.cleanedImage}:pageInput;
           const run=await runOcrRegion({documentFingerprint,region:ocrRegion,page:scanInput,
             engineId,profileId:plan.profileId,recognition:plan.recognition,signal});
           check();
+          fallbackEngine=run.documentResult.engineId;
           if(run.pageResult.geometryProvenance==='pdf-user-space-v2'){
             const scan=scopedOcrWords(run.pageResult,bbox);
             const merged=native&&nativeWords.length?mergeMixedOcrPage({...native,words:nativeWords,lines:[],blocks:[]},scan):scan;
             fallbackWords=merged.words??[];
             fallbackText=run.regionResult.text;
           }
-        } catch { check(); }
+        } catch(cause) { check(); warnings.push('Table OCR fallback incomplete: '+String(cause)); }
       }
     }
     if(!table&&!nativeTable&&transform){
-      if(nativeContent){
-        // A logo or background elsewhere on the page does not invalidate
-        // the actual printed rules in this selected rectangle.
-        try { nativeTable=nativeTableFromGeometry({operators:nativeContent[1],transform,rect:bbox,words:fallbackWords??nativeWords,pageIndex}); }
-        catch { /* Existing text fallback remains available. */ }
+      if(operators){
+        try { nativeTable=nativeTableFromGeometry({operators,transform,rect:bbox,words:fallbackWords??nativeWords,pageIndex}); }
+        catch(cause) { check(); warnings.push('Native table geometry unavailable: '+String(cause)); }
       }
       if(!nativeTable&&rules&&fallbackWords?.length){
         try {
           recoveredTable=ruledTableFromGeometry({region:projectRectWithAffineTransform(bbox,transform),transform,
             words:fallbackWords,pageIndex,lines:rules.lines,tolerance:rules.tolerance,source:'ocr-straight-rules'});
-        } catch { check(); }
+        } catch(cause) { check(); warnings.push('Printed table grid recovery incomplete: '+String(cause)); }
       }
     }
     return {...common,kind:'table',table,nativeByCell,fallbackWords,fallbackText,nativeTable,recoveredTable,
       viewportTransform:transform,
-      processing:receipt(table?'verified-table':nativeTable?'native-table':recoveredTable?'ocr-straight-rules':engineId,
+      processing:receipt(table?'verified-table':nativeTable?'native-table':recoveredTable?'ocr-straight-rules':fallbackEngine,
         'none',table?tablePlan.cellPreprocessing?.mode:undefined)};
   }
   if(nativeOnly) {
@@ -186,11 +199,12 @@ export async function reviewGuidedOcrRegion(input:{
     if(result.pageResult.geometryProvenance!=='pdf-user-space-v2') throw new Error('OCR could not locate its output inside the original crop.');
     const scan=scopedOcrWords(result.pageResult,bbox);
     const merged=native&&nativeWords.length?mergeMixedOcrPage({...native,words:nativeWords,lines:[],blocks:[]},scan):scan;
-    return {...common,kind:'text',mode:nativeWords.length?'mixed':'ocr',words:merged.words??[],incomplete:merged.status==='partial',
+    return {...common,kind:'text',mode:nativeWords.length?'mixed':'ocr',words:merged.words??[],incomplete:merged.status==='partial'||warnings.length>0,
       processing:receipt(result.documentResult.engineId,cleanup)};
   } catch(error) {
     check();
     if(!nativeWords.length)throw error;
+    warnings.push('Raster recognition incomplete: '+String(error));
     return {...common,kind:'text',mode:'mixed',words:nativeWords,incomplete:true,
       processing:receipt('native-pdf','none')};
   }

@@ -1,6 +1,7 @@
 import {describe,it,expect} from 'vitest';
-import {measureCadEntity,calibrationForRegion} from './cadMeasurement';
+import {measureCadEntity,calibrationForRegion,measureCadEntityForDisplay,measureCadSpanForDisplay} from './cadMeasurement';
 import {draftNativePath,materializeNativePath,nativeContentPath} from './nativePaths';
+import {measureCurveLength} from './curveLength';
 import {NativePathScene} from './pathScene';
 import {frameForRect} from './cadContent';
 import type {SourceRegion} from '../engineering-workspace/sourceRegions';
@@ -32,6 +33,25 @@ describe('Canvas shared calibration',()=>{
     expect(measured[0].length).toBeCloseTo(60,12);expect(measured[0].area).toBeCloseTo(200,12);
     expect(measured[1].length).toBeCloseTo(20*Math.PI,12);expect(measured[1].area).toBeCloseTo(100*Math.PI,12);
     expect(measured[2].length).toBeCloseTo(5*Math.PI,12);expect(measured[2].area).toBeUndefined();
+  });
+  it('returns explicitly labelled sheet-point measurements without inventing a physical scale',()=>{
+    const path=materializeNativePath('a',draftNativePath('line',[p(10,10),p(13,14)]));
+    const entity=new NativePathScene([path]).get('a',new Map())!;
+    expect(measureCadEntityForDisplay(entity,scope)).toMatchObject({basis:'drawing',unit:'pt',length:5});
+    expect(measureCadSpanForDisplay(p(10,10),p(13,14))).toMatchObject({basis:'drawing',unit:'pt',value:5});
+    expect(measureCadEntityForDisplay(entity,scope,cal)).toMatchObject({basis:'physical',unit:'mm',length:5});
+    expect(measureCadEntityForDisplay(entity,scope,{...cal,scaleRatio:NaN})?.basis).toBe('drawing');
+  });
+  it('measures true cubic and elliptical lengths without chord conversion',()=>{
+    const cubic={p0:p(10,10),p1:p(10,14),p2:p(14,14),p3:p(14,10)};
+    expect(measureCurveLength({kind:'cubic',cubic})?.length).toBeCloseTo(8,9);
+    const path=materializeNativePath('ellipse',draftNativePath('ellipse',[p(100,100),p(104,102)]));
+    const e=path.analytic!;
+    const result=measureCadEntityForDisplay(new NativePathScene([path]).get('ellipse',new Map())!,scope);
+    expect(result?.length).toBeCloseTo(19.3768964411,7);
+    expect(result?.approximate).toBe(true);
+    const reversed=measureCurveLength({kind:'ellipse',ellipse:{...e,start:e.start+e.sweep,sweep:-e.sweep}});
+    expect(reversed?.length).toBeCloseTo(result!.length!,9);
   });
   it('does not measure content envelopes, hidden entities or clipped source paths as complete linework',()=>{
     const path=materializeNativePath('content',nativeContentPath({...frameForRect({x:10,y:10,width:30,height:10}),kind:'text',text:'100 mm'}));

@@ -153,10 +153,14 @@ export class FileAdapter {
       }
       throw err;
     }
-    // A write failure after a picker succeeds is not a picker denial. Do not
-    // initiate another output, and don't claim success until close() resolves.
-    await this.writeHandle(handle, bytes);
-    return 'saved';
+    try {
+      await this.writePdfForSave(handle, bytes);
+      return 'saved';
+    } catch (cause) {
+      warn('session', 'Copy destination write failed; falling back to download', { fileName: name, error: String(cause) });
+      this.downloadBytes(bytes, name);
+      return 'download-started';
+    }
   }
 
   static downloadBytes(bytes: Uint8Array, name: string, mimeType = 'application/pdf'): void {

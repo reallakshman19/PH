@@ -65,8 +65,15 @@ import {
   resolveHistoryJournalStore,
 } from './registry';
 import {
-  resolveHistoryJournalActiveTransactionId,
+  resolveHistoryJournalActiveTransactionId,cloneHistoryJournalManifest,createHistoryJournalId,assertHistoryJournalManifest,
+  type HistoryJournalManifest,
 } from './types';
+import {planHistoryRecovery} from './recoveryPlanner';
+import {resolveHistoryRecoveryPlan} from './recoveryResolver';
+import {captureDocumentMutationOwner,assertDocumentMutationOwner,isDocumentMutationOwnerCurrent} from '@/core/session/mutationOwner';
+import {writeAnnotationRecoveryDraft,readAnnotationRecoveryDraft} from '@/core/document/annotationRecoveryDraft';
+import {writerRecoveryStorage} from '@/core/writer-v2/persistence/writerRecoveryStorage';
+import {createWriterDocumentRecord} from '@/core/writer-v2/persistence/indexedDbWriterStore';
 import type {
   ResolvedHistoryRecoveryPlan,
 } from './recoveryResolver';
@@ -144,6 +151,86 @@ export function executeHistoryRecovery(
   return enqueueDocumentOperation(
     () => executeHistoryRecoveryUnqueued(input),
   );
+}
+
+export interface ArchivedHistoryVersion{
+  name:string;updatedAt:string;transactionCount:number;revisionId:string;
+}
+export async function listArchivedHistoryForCurrentDocument():Promise<ArchivedHistoryVersion[]>{
+  const owner=captureDocumentMutationOwner();
+  const {historyJournalStoreId,historyJournalId}=owner.session;
+  if(!historyJournalStoreId||!historyJournalId)return [];
+  const store=resolveHistoryJournalStore(historyJournalStoreId);
+  if(!store?.listRecoveryDrafts)return [];
+  const inventory=await store.listRecoveryDrafts(historyJournalId);
+  if(!isDocumentMutationOwnerCurrent(owner))return [];
+  return inventory.records.filter(({value})=>value.latest.originalRevisionId===owner.session.originalRevisionId
+    &&value.latest.revisionStoreId===owner.session.revisionStoreId)
+    .map(({name,value})=>({name,updatedAt:value.latest.updatedAt,transactionCount:value.latest.entries.length,revisionId:value.latest.activeRevisionId}))
+    .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.name.localeCompare(b.name));
+}
+
+/** Create a distinct recovery branch. Archived claims remain diagnostic and
+ * cannot acquire destructive native edit/deletion authority through cloning. */
+export function forkArchivedHistoryManifest(source:HistoryJournalManifest,journalId=createHistoryJournalId()):HistoryJournalManifest{
+  const manifest=cloneHistoryJournalManifest(source);
+  manifest.journalId=journalId;
+  manifest.entries=manifest.entries.map((entry,index)=>{
+    const copy={...entry,entryId:journalId+':entry:'+index+':'+entry.transactionId};
+    delete copy.nativeMutations;
+    return copy;
+  });
+  manifest.checkpoints=manifest.checkpoints.map((checkpoint,index)=>({
+    ...checkpoint,checkpointId:journalId+':checkpoint:'+index,
+  }));
+  assertHistoryJournalManifest(manifest);
+  return manifest;
+}
+
+/** Explicit user-selected recovery. Preserve the active editing state and
+ * source journal before installing a fork through the existing executor.
+ * The original archive and journal are never overwritten. */
+export function restoreArchivedHistoryForCurrentDocument(archiveName:string):Promise<HistoryRecoveryExecutionResult>{
+  const owner=captureDocumentMutationOwner();
+  return enqueueDocumentOperation(async()=>{
+    assertDocumentMutationOwner(owner);
+    const {historyJournalStoreId,historyJournalId,documentKey,originalRevisionId,revisionStoreId}=owner.session;
+    if(!historyJournalStoreId||!historyJournalId||!documentKey)throw new Error('No active history recovery session.');
+    const store=resolveHistoryJournalStore(historyJournalStoreId);
+    if(!store?.listRecoveryDrafts)throw new Error('Local history archive storage unavailable.');
+    const inventory=await store.listRecoveryDrafts(historyJournalId);
+    const selected=inventory.records.find(record=>record.name===archiveName)?.value.latest;
+    if(!selected||selected.originalRevisionId!==originalRevisionId||selected.revisionStoreId!==revisionStoreId)
+      throw new Error('Selected history archive does not belong to this PDF lineage.');
+    const fork=forkArchivedHistoryManifest(selected);
+    const planned=planHistoryRecovery(fork);
+    if(!planned.ok)throw new Error(planned.diagnostics.map(d=>d.message).join('; '));
+    const resolved=await resolveHistoryRecoveryPlan(planned.plan);
+    assertDocumentMutationOwner(owner);
+    const annotations=useAnnotationStore.getState();
+    const writer=useWriterV2Store.getState();
+    // Preserve the earlier working slot as well as the live editing model.
+    const oldDraft=await readAnnotationRecoveryDraft(documentKey);
+    if(oldDraft)await writeAnnotationRecoveryDraft(documentKey,oldDraft,oldDraft.incomplete,'disputed');
+    if(annotations.annotations.length||annotations.nativeDeletionTombstones.length){
+      await writeAnnotationRecoveryDraft(documentKey,{
+        annotations:annotations.annotations,nativeSourceKeys:null,nativeDeletionTombstones:annotations.nativeDeletionTombstones,
+        updatedAt:Date.now(),
+      },true,'disputed');
+    }
+    if(writer.elements.length||writer.assetRecords.length){
+      if(!writerRecoveryStorage.archive)throw new Error('Current Writer version could not be retained; current document unchanged.');
+      await writerRecoveryStorage.archive({version:1,documentFingerprint:documentKey,baselineKnown:false,baseline:null,
+        record:createWriterDocumentRecord(documentKey,writer.elements.map(e=>({...e,documentFingerprint:documentKey})),new Date().toISOString()),
+        assets:writer.assetRecords.map(a=>({...a,documentFingerprint:documentKey}))});
+    }
+    assertDocumentMutationOwner(owner);
+    if(useAnnotationStore.getState().annotations!==annotations.annotations||useWriterV2Store.getState().elements!==writer.elements
+      ||useWriterV2Store.getState().assetRecords!==writer.assetRecords)throw new Error('Current editing state changed during recovery; both versions retained.');
+    await store.save(fork);
+    assertDocumentMutationOwner(owner);
+    return executeHistoryRecoveryUnqueued({resolved,journalStoreId:historyJournalStoreId});
+  });
 }
 
 async function executeHistoryRecoveryUnqueued(
@@ -478,6 +565,9 @@ async function executeHistoryRecoveryUnqueued(
       );
     }
 
+    // Recovery establishes a durable baseline, not a fabricated undo step.
+    // Future edits append after this cursor even when the runtime stack is empty.
+    useHistoryStore.setState({baseTransactionId:plan.activeTransactionId});
     documentBus.emit({
       type: 'DOCUMENT_REPLACED',
     });

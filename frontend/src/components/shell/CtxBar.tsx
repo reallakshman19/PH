@@ -272,14 +272,12 @@ const AnnotateSection: React.FC = () => {
   const {
     selectedAnnotationIds,
     clipboard,
-    clipboardDocumentKey,
     copySelection,
     pasteClipboard,
     updateStyleForSelection,
   } = useAnnotationStore(useShallow((state) => ({
     selectedAnnotationIds: state.selectedAnnotationIds,
     clipboard: state.clipboard,
-    clipboardDocumentKey: state.clipboardDocumentKey,
     copySelection: state.copySelection,
     pasteClipboard: state.pasteClipboard,
     updateStyleForSelection: state.updateStyleForSelection,
@@ -403,7 +401,7 @@ const AnnotateSection: React.FC = () => {
         onClick={() => handleToolClick('stamp')}
       />
       <CtxBtn icon={Copy} label="Copy annotation" disabled={loadingOriginalAnnotations || selectedAnnotationIds.length === 0} onClick={copySelection} />
-      <CtxBtn icon={ClipboardPaste} label="Paste annotation" disabled={loadingOriginalAnnotations || clipboard.length === 0 || clipboardDocumentKey !== documentKey} onClick={() => pasteClipboard(currentPage)} />
+      <CtxBtn icon={ClipboardPaste} label="Paste annotation" disabled={loadingOriginalAnnotations || clipboard.length === 0} onClick={() => pasteClipboard(currentPage)} />
 
       {!loadingOriginalAnnotations && showFill && (
         <>

@@ -146,8 +146,12 @@ test('File Save retains the same native and Writer document through two fresh-se
       await expect(r.getByText('Writer layer could not be restored', { exact: true })).toBeVisible();
       await expect(r.locator('[data-text-item]').filter({ hasText: 'External revision marker' })).toBeVisible();
       await r.getByRole('tab', { name: 'File', exact: true }).click();
-      await button(r, 'Save').click();
-      await expect(r.getByText(/Cannot safely save: the embedded Writer layer could not be restored/)).toBeVisible();
+      const [recovery] = await Promise.all([r.waitForEvent('download'), button(r, 'Save').click()]);
+      expect(recovery.suggestedFilename()).toContain('-editable-with-warnings.pdf');
+      await expect(r.getByText(/Embedded Writer data could not be restored/).first()).toBeVisible();
+      const recoveredPdf = await PDFDocument.load(await readFile(await recovery.path()));
+      expect(recoveredPdf.getPageCount()).toBe(1);
+      await expect(r.locator('[data-text-item]').filter({ hasText: 'External revision marker' })).toBeVisible();
     } finally { await r.context().close(); }
   } finally { await fresh.close(); await final.close(); }
 });
@@ -286,19 +290,14 @@ test('a disk close failure is not picker cancellation or a completed Save', asyn
     };
   }, boundFile);
 
-  let downloadCount = 0;
-  page.on('download', () => { downloadCount++; });
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  await button(page, 'Save').click();
-  await expect(page.getByText('Save Failed', { exact: true })).toBeVisible();
+  const [copy] = await Promise.all([page.waitForEvent('download'), button(page, 'Save').click()]);
+  await expect(page.getByText('Save recovered as download', { exact: true })).toBeVisible();
   await expect(page.getByText(/browser could not finish saving the selected file/).first()).toBeVisible();
   await expect(page.getByText('Save Cancelled', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Saved Successfully', { exact: true })).toHaveCount(0);
   await expect(button(page, 'Save').locator('.bg-blue-500')).toHaveCount(1);
-  expect(downloadCount).toBe(0);
   expect(Buffer.from(await readBoundFile(page))).toEqual(Buffer.from(source));
-
-  const [copy] = await Promise.all([page.waitForEvent('download'), button(page, 'Download editable copy').click()]);
   const pdf = await PDFDocument.load(await readFile(await copy.path()));
   expect(pdf.getPageCount()).toBe(1);
   const annotation = pdf.getPage(0).node.Annots()!.lookup(0, PDFDict);
@@ -319,17 +318,13 @@ test('blocks overwrite of a file edited outside DocSpace and leaves an editable 
   const foreignBytes = await changed.save();
   await writeBoundFile(page, foreignBytes);
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  await button(page, 'Save').click();
-  await expect(page.getByText(/file on disk changed since it was opened or last saved/)).toBeVisible();
+  const [copy] = await Promise.all([page.waitForEvent('download'), button(page, 'Save').click()]);
+  await expect(page.getByText(/file on disk changed since it was opened or last saved/).first()).toBeVisible();
   await expect(page.getByText('Saved Successfully', { exact: true })).toHaveCount(0);
   await expect(button(page, 'Save').locator('.bg-blue-500')).toHaveCount(1);
   expect(Buffer.from(await readBoundFile(page))).toEqual(Buffer.from(foreignBytes));
 
-  const [copy] = await Promise.all([
-    page.waitForEvent('download'),
-    button(page, 'Download editable copy').click(),
-  ]);
-  expect(copy.suggestedFilename()).toBe('bound-writer-test-editable.pdf');
+  expect(copy.suggestedFilename()).toBe('bound-writer-test-editable-recovery.pdf');
   const fresh = await browser.newContext({ viewport: { width: 1440, height: 960 } });
   try {
     const copyPage = await fresh.newPage();

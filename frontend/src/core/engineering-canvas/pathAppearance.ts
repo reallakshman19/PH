@@ -1,3 +1,4 @@
+import {matchesAppearanceFields} from '../appearance-tools/comparison';
 import type { CadHarvestedPath } from '../cad-geometry/types';
 import type { SourceScenePath } from '../cad-geometry/sourceScene';
 import type { AppearanceSnapshot } from '../appearance-tools/contracts';
@@ -78,7 +79,5 @@ export function withCadPaint(path: SourceScenePath, paint?: CadPaintPatch): Sour
 
 export function matchesCadAppearance(source: AppearanceSnapshot, target: CadHarvestedPath, fields: readonly AppearanceField[], sameType: boolean): boolean {
   const actual = captureCadAppearance(target);
-  if (!actual || (sameType && actual.type !== source.type)) return false;
-  const comparable = fields.filter(f => source.properties[f] !== undefined);
-  return comparable.length > 0 && comparable.every(f => actual.properties[f] !== undefined && String(actual.properties[f]).toLowerCase() === String(source.properties[f]).toLowerCase());
+  return Boolean(actual&&matchesAppearanceFields(source,actual,fields,sameType));
 }

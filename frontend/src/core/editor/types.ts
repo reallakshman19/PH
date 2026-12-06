@@ -36,6 +36,7 @@ export interface EditorState {
   macroBuilderSource: string | null;
   mobileDrawerOpen: boolean;
   mobileSheetOpen: boolean;
+  annotationMultiSelect?: boolean;
   existingTextSelection: ExistingPdfTextSelection | null;
   cadGridMode: CadGridMode;
   cadIsoplane: IsoplaneMode;

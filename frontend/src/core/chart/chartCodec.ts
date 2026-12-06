@@ -22,7 +22,7 @@ export function decodeChartDraft(v:unknown):ChartDraft|null{
   if(!obj(row)||!num(row.id)||!Number.isSafeInteger(row.id)||row.id<1||ids.has(row.id)||!str(row.series))return null;
   const p=point(row.point);if(!p)return null;
   const s:Sample={id:row.id,series:row.series,point:p};
-  for(const k of ['overrideX','overrideY','curveId','category'] as const)if(str(row[k]))s[k]=row[k];
+  for(const k of ['overrideX','overrideY','curveId','category','warning'] as const)if(str(row[k]))s[k]=row[k];
   if(row.yAxis==='left'||row.yAxis==='right')s.yAxis=row.yAxis;
   if(str(row.batchId))s.batchId=row.batchId;
   if(row.queryAxis==='x'||row.queryAxis==='y')s.queryAxis=row.queryAxis;

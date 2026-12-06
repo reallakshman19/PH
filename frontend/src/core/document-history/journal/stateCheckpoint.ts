@@ -43,8 +43,16 @@ const FORBIDDEN_RECOVERY_BACKING_KEYS = [
   'activeRevisionId',
 ] as const;
 
+/** Build the structured checkpoint from an immutable revision-bound model,
+ * never from PDF bytes. This projection is also the worker message contract. */
+export type HistoryCheckpointInput = Pick<HistoryState,'documentKey'|'writer'|'ocr'|'pageCount'|'pageGraph'|'selectedPageIds'|'selectedPages'|'currentPageId'|'currentPage'|'annotations'|'pageCalibrations'>;
+export function projectHistoryCheckpointInput(input:HistoryState):HistoryCheckpointInput{
+  return {documentKey:input.documentKey,writer:input.writer,ocr:input.ocr,pageCount:input.pageCount,pageGraph:input.pageGraph,
+    selectedPageIds:input.selectedPageIds,selectedPages:input.selectedPages,currentPageId:input.currentPageId,currentPage:input.currentPage,
+    annotations:input.annotations,pageCalibrations:input.pageCalibrations};
+}
 export function createHistoryStateCheckpointPayload(
-  input: HistoryState,
+  input: HistoryState|HistoryCheckpointInput,
 ): HistoryStateCheckpointPayloadV2 {
   if (!input.documentKey || input.documentKey.trim().length === 0) {
     throw new Error(
@@ -89,9 +97,21 @@ export function createHistoryStateCheckpointPayload(
   ) as HistoryStateCheckpointPayloadV2;
 }
 
+const immutableCheckpoints=new WeakSet<HistoryStateCheckpointPayload>();
+export function isImmutableHistoryCheckpoint(payload:HistoryStateCheckpointPayload):boolean{return immutableCheckpoints.has(payload);}
+/** Only a validated, recursively frozen owned JSON snapshot is reusable. */
+export function snapshotHistoryCheckpoint(payload:HistoryStateCheckpointPayload):HistoryStateCheckpointPayload{
+  if(immutableCheckpoints.has(payload))return payload;
+  const snapshot=cloneHistoryStateCheckpointPayload(payload);
+  const freeze=(value:unknown):void=>{if(value&&typeof value==='object'){for(const child of Object.values(value))freeze(child);Object.freeze(value);}};
+  freeze(snapshot);
+  immutableCheckpoints.add(snapshot);
+  return snapshot;
+}
 export function assertHistoryStateCheckpointPayload(
   payload: HistoryStateCheckpointPayload,
 ): void {
+  if(immutableCheckpoints.has(payload))return;
   if (
     payload.schemaVersion
     === HISTORY_STATE_CHECKPOINT_SCHEMA_VERSION

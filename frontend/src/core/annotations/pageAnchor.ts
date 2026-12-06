@@ -27,19 +27,20 @@ export function pageNumberForAnnotationPageId(
 export function normalizeAnnotationPageAnchors(
   annotations: readonly PdfAnnotation[],
   graph: PageGraph<PageNode> | null,
+  options:{preserveUnchanged?:boolean}={},
 ): PdfAnnotation[] {
-  if (!graph) return annotations.map((annotation) => cloneAnnotation(annotation));
-
-  return annotations.map((annotation) => {
-    const pageNumber = pageNumberForAnnotationPageId(graph, annotation.pageId);
-    if (pageNumber !== undefined) {
-      return cloneAnnotation(annotation, {
-        pageNumber,
-      });
+  const preserve=options.preserveUnchanged===true;
+  if (!graph) return annotations.map(annotation=>preserve?annotation:cloneAnnotation(annotation));
+  const pageNumbers=new Map<PageId,number>();
+  for(const [index,page] of graph.pages.entries())if(!pageNumbers.has(page.pageId))pageNumbers.set(page.pageId,index+1);
+  return annotations.map(annotation=>{
+    const pageNumber=annotation.pageId?pageNumbers.get(annotation.pageId):undefined;
+    if(pageNumber!==undefined){
+      return preserve&&pageNumber===annotation.pageNumber?annotation:cloneAnnotation(annotation,{pageNumber});
     }
-
-    const pageId = pageIdForAnnotationPageNumber(graph, annotation.pageNumber);
-    return cloneAnnotation(annotation, pageId ? { pageId } : undefined);
+    const pageId=pageIdForAnnotationPageNumber(graph,annotation.pageNumber);
+    if(preserve&&(!pageId||pageId===annotation.pageId))return annotation;
+    return cloneAnnotation(annotation,pageId?{pageId}:undefined);
   });
 }
 
@@ -183,4 +184,23 @@ function cloneAnnotation(
     rect: { ...annotation.rect },
     data: { ...annotation.data },
   };
+}
+
+/** A positional paste intent is captured before async source preparation.
+ * Resolve the same page identity, never its former index. Rotation is a
+ * remappable basis change; changed unrotated dimensions are not. */
+export interface ClipboardPageIntent {
+  readonly pageId: PageId;
+  readonly rotation: PageNode['rotation'];
+  readonly width: number;
+  readonly height: number;
+}
+export function captureClipboardPageIntent(graph: PageGraph<PageNode> | null, pageNumber: number): ClipboardPageIntent | undefined {
+  const page = graph?.pages[pageNumber - 1];
+  return page ? {pageId:page.pageId,rotation:page.rotation,width:page.width,height:page.height} : undefined;
+}
+export function resolveClipboardPageIntent(graph: PageGraph<PageNode> | null, intent: ClipboardPageIntent): number | undefined {
+  const number = pageNumberForAnnotationPageId(graph,intent.pageId);
+  const page = number === undefined ? undefined : graph?.pages[number - 1];
+  return page && page.width===intent.width && page.height===intent.height ? number : undefined;
 }

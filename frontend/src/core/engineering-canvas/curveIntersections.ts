@@ -1,9 +1,10 @@
 import type { CadAnalyticEllipse,CadHarvestedPath,Point2D } from '../cad-geometry/types';
 import { ellipseContainsAngle,ellipsePoint } from './analyticEllipse';
 import { cubicPoint } from './pathBounds';
+import { splitCubicBezier, cubicBezierDerivative, type CubicControlPoints } from '../cad-geometry/arcFitting';
 
 export type Line={a:Point2D;b:Point2D};
-export type Cubic={p0:Point2D;p1:Point2D;p2:Point2D;p3:Point2D};
+export type Cubic=CubicControlPoints;
 export type Intersection={point:Point2D;t:number};
 const sub=(a:Point2D,b:Point2D)=>({x:a.x-b.x,y:a.y-b.y});
 const dot=(a:Point2D,b:Point2D)=>a.x*b.x+a.y*b.y;
@@ -133,6 +134,124 @@ export function ellipseEllipseHits(a:CadAnalyticEllipse,b:CadAnalyticEllipse):Po
   }
   return result;
 }
+const cubicControls=(c:Cubic)=>[c.p0,c.p1,c.p2,c.p3];
+const samePoint=(a:Point2D,b:Point2D)=>a.x===b.x&&a.y===b.y;
+const reversedCubic=(c:Cubic):Cubic=>({p0:c.p3,p1:c.p2,p2:c.p1,p3:c.p0});
+export interface CubicCoincidence {a:[number,number];b:[number,number]}
+/** Exact identity/reversal, including a complete subcurve of another cubic.
+ * Coincident intervals are deliberately separate from point intersections. */
+export function cubicCoincidentInterval(a:Cubic,b:Cubic):CubicCoincidence|undefined{
+  const equal=(u:Cubic,v:Cubic)=>cubicControls(u).every((p,i)=>samePoint(p,cubicControls(v)[i]));
+  if(equal(a,b))return {a:[0,1],b:[0,1]};
+  if(equal(a,reversedCubic(b)))return {a:[0,1],b:[1,0]};
+  // Recover exact de Casteljau halves, a common result of the CAD Split tool.
+  const [a0,a1]=splitCubicBezier(a,.5),[b0,b1]=splitCubicBezier(b,.5);
+  for(const [part,interval] of [[a0,[0,.5]],[a1,[.5,1]]] as [Cubic,[number,number]][]){
+    if(equal(part,b))return {a:interval,b:[0,1]};
+    if(equal(part,reversedCubic(b)))return {a:interval,b:[1,0]};
+  }
+  for(const [part,interval] of [[b0,[0,.5]],[b1,[.5,1]]] as [Cubic,[number,number]][]){
+    if(equal(part,a))return {a:[0,1],b:interval};
+    if(equal(part,reversedCubic(a)))return {a:[1,0],b:interval};
+  }
+  return undefined;
+}
+
+/** A shared strictly monotone coordinate implies equal parameters at a
+ * crossing. Solve the other coordinate polynomial, including double roots.
+ * This avoids ill-conditioned Newton iterations at supported tangencies. */
+function sharedParameterHits(a:Cubic,b:Cubic):Point2D[]|undefined{
+  const ac=cubicControls(a);
+  for(const candidate of [b,reversedCubic(b)]){
+    const bc=cubicControls(candidate);
+    for(const axis of ['x','y'] as const){
+      const v=ac.map(p=>p[axis]);
+      if(!v.every((n,i)=>n===bc[i][axis]))continue;
+      const ascending=v[3]>v[0],descending=v[3]<v[0];
+      if(!ascending&&!descending||!v.slice(1).every((n,i)=>ascending?n>=v[i]:n<=v[i]))continue;
+      const other=axis==='x'?'y':'x';
+      const diff=ac.map((p,i)=>p[other]-bc[i][other]);
+      return unitPolynomialRoots(cubicCoefficients(diff)).map(t=>cubicPoint(a.p0,a.p1,a.p2,a.p3,t));
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Isolate transverse cubic intersections using normalized control hulls.
+ * Refine original curve parameters (not polyline chords). Unresolved
+ * tangencies and coincident spans are not invented as isolated crossings.
+ */
+export function cubicCubicHits(a:Cubic,b:Cubic):Point2D[]{
+  const points=(c:Cubic)=>[c.p0,c.p1,c.p2,c.p3];
+  const all=[...points(a),...points(b)];
+  if(!all.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)))return [];
+  if(cubicCoincidentInterval(a,b))return [];
+  const origin=all[0],extent=Math.max(...all.map(p=>Math.max(Math.abs(p.x-origin.x),Math.abs(p.y-origin.y))));
+  if(!(extent>0&&Number.isFinite(extent)))return [];
+  const normalize=(c:Cubic):Cubic=>{
+    const [p0,p1,p2,p3]=points(c).map(p=>({x:(p.x-origin.x)/extent,y:(p.y-origin.y)/extent}));
+    return {p0,p1,p2,p3};
+  };
+  const A=normalize(a),B=normalize(b);
+  const shared=sharedParameterHits(A,B);
+  if(shared)return shared.map(p=>({x:origin.x+extent*p.x,y:origin.y+extent*p.y}));
+  const same=(p:Point2D,q:Point2D)=>p.x===q.x&&p.y===q.y;
+  if(points(A).every((p,i)=>same(p,points(B)[i]))||points(A).every((p,i)=>same(p,points(B)[3-i])))return [];
+  const evalC=(c:Cubic,t:number)=>cubicPoint(c.p0,c.p1,c.p2,c.p3,t);
+  const bounds=(c:Cubic)=>{
+    const p=points(c),x=Math.min(...p.map(v=>v.x)),y=Math.min(...p.map(v=>v.y));
+    const right=Math.max(...p.map(v=>v.x)),bottom=Math.max(...p.map(v=>v.y));
+    return {x,y,right,bottom,size:Math.max(right-x,bottom-y)};
+  };
+  type Piece={c:Cubic;lo:number;hi:number;box:ReturnType<typeof bounds>};
+  const piece=(c:Cubic,lo:number,hi:number):Piece=>({c,lo,hi,box:bounds(c)});
+  const bisect=(p:Piece):[Piece,Piece]=>{
+    const [left,right]=splitCubicBezier(p.c,.5),mid=(p.lo+p.hi)/2;
+    return [piece(left,p.lo,mid),piece(right,mid,p.hi)];
+  };
+  const hullOverlap=(p:Piece,q:Piece)=>p.box.x<=q.box.right&&q.box.x<=p.box.right&&
+    p.box.y<=q.box.bottom&&q.box.y<=p.box.bottom;
+  const hits:{t:number;s:number;p:Point2D}[]=[];
+  const add=(t:number,s:number)=>{
+    const p=evalC(A,t),q=evalC(B,s);
+    if(Math.hypot(p.x-q.x,p.y-q.y)>2e-12)return;
+    if(hits.some(h=>Math.abs(h.t-t)<1e-7&&Math.abs(h.s-s)<1e-7))return;
+    hits.push({t,s,p:{x:origin.x+extent*(p.x+q.x)/2,y:origin.y+extent*(p.y+q.y)/2}});
+  };
+  // Exact common endpoints are available even if the local derivatives are singular.
+  for(const t of [0,1])for(const s of [0,1])if(same(evalC(A,t),evalC(B,s)))add(t,s);
+  const refine=(p:Piece,q:Piece)=>{
+    let t=(p.lo+p.hi)/2,s=(q.lo+q.hi)/2;
+    for(let i=0;i<16;i++){
+      const delta=sub(evalC(A,t),evalC(B,s)),u=cubicBezierDerivative(A,t),v=cubicBezierDerivative(B,s);
+      const det=cross(u,v),scale=Math.hypot(u.x,u.y)*Math.hypot(v.x,v.y);
+      if(!(scale>0&&Number.isFinite(det))||Math.abs(det)<=scale*1e-9)return;
+      const dt=cross(delta,v)/det,ds=cross(delta,u)/det;
+      t-=dt;s-=ds;
+      if(!Number.isFinite(t)||!Number.isFinite(s)||t < -EPS||t > 1+EPS||s < -EPS||s > 1+EPS)return;
+      t=Math.max(0,Math.min(1,t));s=Math.max(0,Math.min(1,s));
+      if(Math.abs(dt)+Math.abs(ds)<1e-12)break;
+    }
+    if(t>=p.lo-1e-7&&t<=p.hi+1e-7&&s>=q.lo-1e-7&&s<=q.hi+1e-7)add(t,s);
+  };
+  const queue:[Piece,Piece][]=[[piece(A,0,1),piece(B,0,1)]];
+  // Bound numerical work per pair; retain found crossings if a difficult
+  // coincident/near-tangent pair exhausts the budget.
+  for(let visited=0;queue.length&&visited<4096;visited++){
+    const [p,q]=queue.pop()!;
+    if(!hullOverlap(p,q))continue;
+    if((p.hi-p.lo<=1e-5&&q.hi-q.lo<=1e-5)||Math.max(p.box.size,q.box.size)<1e-7){
+      refine(p,q);continue;
+    }
+    if(p.box.size>=q.box.size&&p.hi-p.lo>1e-8||q.hi-q.lo<=1e-8){
+      const [left,right]=bisect(p);queue.push([right,q],[left,q]);
+    }else{
+      const [left,right]=bisect(q);queue.push([p,right],[p,left]);
+    }
+  }
+  return hits.sort((u,v)=>u.t-v.t||u.s-v.s).map(h=>h.p);
+}
 export type PathSegment={kind:'line';line:Line}|{kind:'cubic';cubic:Cubic}|{kind:'ellipse';ellipse:CadAnalyticEllipse};
 export function pathSegments(path:Pick<CadHarvestedPath,'subpaths'|'analytic'>,dx=0,dy=0):PathSegment[]{
   if(path.analytic)return [{kind:'ellipse',ellipse:{...path.analytic,center:{x:path.analytic.center.x+dx,y:path.analytic.center.y+dy}}}];
@@ -162,6 +281,7 @@ export function isolatedIntersections(a:PathSegment,b:PathSegment):Point2D[]{
   if(a.kind==='ellipse'&&b.kind==='ellipse')return ellipseEllipseHits(a.ellipse,b.ellipse);
   if(a.kind==='cubic'&&b.kind==='ellipse')return cubicEllipseHits(a.cubic,b.ellipse);
   if(a.kind==='ellipse'&&b.kind==='cubic')return cubicEllipseHits(b.cubic,a.ellipse);
+  if(a.kind==='cubic'&&b.kind==='cubic')return cubicCubicHits(a.cubic,b.cubic);
   return [];
 }
 export function segmentEnvelope(s:PathSegment):{x:number;y:number;width:number;height:number}{

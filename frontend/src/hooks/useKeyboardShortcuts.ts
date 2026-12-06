@@ -156,6 +156,16 @@ export const useKeyboardShortcuts = () => {
       const writerState = useWriterV2Store.getState();
       const writerHasSelection = writerState.selectedIds.length > 0;
       const writerOwnsSelection = writerHasSelection || writerState.documentMeta?.mode === 'blankDocument';
+      if (!isTypingTarget && appearanceMode && !writerOwnsSelection && !event.shiftKey && !event.altKey
+        && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+        const annotations = useAnnotationStore.getState();
+        const session = useSessionStore.getState();
+        if (session.documentKey && (annotations.selectedAnnotationIds.length || target?.closest('[data-page]'))) {
+          event.preventDefault();
+          annotations.setSelection(annotations.annotations.filter(a=>a.pageNumber===session.viewState.currentPage).map(a=>a.id));
+          return;
+        }
+      }
 
       if (!isTypingTarget && event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && writerState.editingId === null && writerState.selectedIds.length === 1) {
         const selectedEl = writerState.elements.find((el) => el.id === writerState.selectedIds[0]);

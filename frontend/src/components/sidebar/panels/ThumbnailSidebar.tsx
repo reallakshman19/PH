@@ -567,6 +567,7 @@ const ThumbnailSidebar: React.FC<{ onCollapse?: () => void }> = ({ onCollapse })
       }
       return;
     }
+    if (result.outcome === 'recovered') return;
     if (isDocumentSessionOwnerCurrent(drag.owner)
         && result.nextBytes === useSessionStore.getState().workingBytes) {
       const movingSet = new Set(drag.movingPages);

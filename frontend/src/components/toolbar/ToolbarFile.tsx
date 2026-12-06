@@ -11,6 +11,8 @@ import {
 import { openWithPasswordRetry } from '@/core/pdf/passwordPromptBridge';
 import {
   buildCurrentFlattenedPdf,
+  downloadCurrentAnnotationRecovery,
+  importCurrentAnnotationRecovery,
   performEditablePdfSave,
 } from '@/core/document/fileSaveWorkflow';
 import { useSessionStore } from '@/core/session/store';
@@ -35,6 +37,30 @@ export const ToolbarFile: React.FC = () => {
   } | null>(null);
   const [pdfADialogOpen, setPdfADialogOpen] = React.useState(false);
   const savePreflightSequence = React.useRef(0);
+  const recoveryInput = React.useRef<HTMLInputElement>(null);
+  const historyJournalId=useSessionStore(state=>state.historyJournalId);
+  const [historyArchives,setHistoryArchives]=React.useState<import('@/core/document-history/journal/recoveryExecutor').ArchivedHistoryVersion[]>([]);
+  const [historyArchiveName,setHistoryArchiveName]=React.useState('');
+  const [historyArchiveJournal,setHistoryArchiveJournal]=React.useState<string|null>(null);
+  const browseHistoryArchives=async()=>{
+    const owner=captureDocumentMutationOwner();
+    try{
+      const {listArchivedHistoryForCurrentDocument}=await import('@/core/document-history/journal/recoveryExecutor');
+      const versions=await listArchivedHistoryForCurrentDocument();
+      if(!isDocumentMutationOwnerCurrent(owner))return;
+      setHistoryArchives(versions);setHistoryArchiveName(versions[0]?.name??'');setHistoryArchiveJournal(owner.session.historyJournalId);
+      if(!versions.length)addToast({type:'info',title:'History recovery',message:'No archived history versions found for this document.'});
+    }catch(cause){addToast({type:'info',title:'History recovery unavailable',message:String(cause)});}
+  };
+  const restoreHistoryArchive=async()=>{
+    if(historyArchiveJournal!==historyJournalId||!historyArchiveName)return;
+    try{
+      const {restoreArchivedHistoryForCurrentDocument}=await import('@/core/document-history/journal/recoveryExecutor');
+      await restoreArchivedHistoryForCurrentDocument(historyArchiveName);
+      setHistoryArchives([]);setHistoryArchiveName('');setHistoryArchiveJournal(null);
+      addToast({type:'info',title:'History archive restored',message:'Opened a separate recovery branch. Previous version retained. Original native deletion claims were not replayed.'});
+    }catch(cause){addToast({type:'info',title:'History archive retained',message:String(cause)});}
+  };
   const {
     workingBytes,
     fileName,
@@ -53,21 +79,13 @@ export const ToolbarFile: React.FC = () => {
     failSaveOperation: state.failSaveOperation,
   })));
 
-  const { nativeIntegrity, hydratedDocumentKey } = useAnnotationStore(useShallow((state) => ({
-    nativeIntegrity: state.nativeIntegrity,
-    hydratedDocumentKey: state.hydratedDocumentKey,
-  })));
   const blankWriterMeta = useWriterV2Store((state) =>
     state.documentMeta?.mode === 'blankDocument' ? state.documentMeta : null,
   );
   const isBlankWriterDocument = Boolean(blankWriterMeta);
   const addToast = useToastStore((state) => state.addToast);
 
-  const isEncryptedSource = useSessionStore((state) => state.isEncryptedSource);
-  const canRewriteNative = Boolean(workingBytes && !isEncryptedSource && hydratedDocumentKey
-    && hydratedDocumentKey === useSessionStore.getState().documentKey
-    && nativeIntegrity.documentKey === hydratedDocumentKey
-    && nativeIntegrity.status === 'COMPLETE');
+  const recoveryIncomplete = useAnnotationStore(state => state.nativeIntegrity.status === 'INCOMPLETE' || state.nativeIntegrity.status === 'FAILED');
   const canPrint = Boolean(workingBytes) || isBlankWriterDocument;
 
   const handleOpen = async () => {
@@ -130,12 +148,16 @@ export const ToolbarFile: React.FC = () => {
     }
     const sequence = ++savePreflightSequence.current;
     const isCurrent = () => sequence === savePreflightSequence.current && isDocumentMutationOwnerCurrent(owner);
+    if (owner.session.isEncryptedSource) {
+      await performEditablePdfSave(owner, addToast, undefined, delivery);
+      return;
+    }
     if (delivery === 'save' && owner.session.saveHandle) {
       const access = await requestPdfSaveWriteAccess(owner.session.saveHandle);
       if (!isCurrent()) return;
       if (access !== 'ready') {
-        addToast({ type: 'info', title: 'Save Not Completed', message: pdfSaveWriteAccessMessage(access) });
-        return;
+        addToast({ type: 'info', title: 'Using separate copy', message: pdfSaveWriteAccessMessage(access) });
+        delivery = 'download-editable';
       }
     }
     const risk = await inspectPdfSignatureRisk(currentWorkingBytes);
@@ -183,7 +205,7 @@ export const ToolbarFile: React.FC = () => {
     const ownsStatus = () => isDocumentSessionOwnerCurrent(owner) &&
       useSessionStore.getState().saveState === operation;
     try {
-      const { bytes } = await buildCurrentFlattenedPdf();
+      const { bytes, warnings = [] } = await buildCurrentFlattenedPdf();
       if (!ownsStatus()) return;
       if (!isDocumentMutationOwnerCurrent(owner)) {
         const message = 'The PDF changed during export. Start the export again.';
@@ -192,24 +214,24 @@ export const ToolbarFile: React.FC = () => {
         return;
       }
       const exportName = blankWriterMeta
-        ? `${safeDownloadBaseName(blankWriterMeta.title)}.writer-flattened.pdf`
-        : `${(fileName ?? 'document.pdf').replace(/\.pdf$/i, '')}-${kind}.pdf`;
+        ? `${safeDownloadBaseName(blankWriterMeta.title)}.writer-flattened${warnings.length ? '-with-warnings' : ''}.pdf`
+        : `${(fileName ?? 'document.pdf').replace(/\.pdf$/i, '')}-${kind}${warnings.length ? '-with-warnings' : ''}.pdf`;
       const delivery = await FileAdapter.deliverPdfCopy(bytes, exportName);
       if (!ownsStatus()) return;
       if (delivery === 'saved') {
-        const message = `Exported ${exportName}.`;
+        const message = `Exported ${exportName}.` + (warnings.length ? '\n' + warnings.join('\n') : '');
         completeSaveOperation(message);
         recordSaveExportAction(command, 'success', message);
-        addToast({ type: 'success', title: 'Exported Successfully', message });
+        addToast({ type: warnings.length ? 'info' : 'success', title: warnings.length ? 'Exported with warnings' : 'Exported Successfully', message });
         return;
       }
       const cancelled = delivery === 'cancelled';
       const message = cancelled
         ? 'Export cancelled. No download started.'
-        : `Download started for ${exportName}; browser file receipt cannot be verified.`;
+        : `Download started for ${exportName}; browser file receipt cannot be verified.` + (warnings.length ? '\n' + warnings.join('\n') : '');
       useSessionStore.setState({ saveState: { status: 'idle', message } });
       if (!cancelled) recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', message);
-      addToast({ type: 'info', title: cancelled ? 'Export Cancelled' : 'Download Started', message });
+      addToast({ type: 'info', title: cancelled ? 'Export Cancelled' : warnings.length ? 'Export download with warnings' : 'Download Started', message });
     } catch (err) {
       if (!ownsStatus()) return;
       const message = err instanceof Error ? err.message : String(err);
@@ -247,6 +269,13 @@ export const ToolbarFile: React.FC = () => {
         </Button>
       </Tooltip>
 
+      <Button variant="ghost" size="sm" onClick={()=>void (async()=>{
+        try{
+          const {cleanUnusedNativeClipboardResources}=await import('@/core/pdf-annotations/nativeClipboardGc');
+          const result=await cleanUnusedNativeClipboardResources();
+          addToast({type:'info',title:'Native resource cleanup',message:result.removed.length+' unused resource(s) removed; '+result.reclaimedBytes+' bytes reclaimed. '+result.warnings.join(' '),duration:10000});
+        }catch(cause){addToast({type:'info',title:'Native resources retained',message:String(cause)});}
+      })()}>Clean unused assets</Button>
       {isBlankWriterDocument ? (<>
         <Tooltip content="Download an editable DocPlane project (ZIP)">
           <Button aria-label="Save Writer Project" variant="ghost" size="sm" className="h-8 gap-1.5"
@@ -264,7 +293,7 @@ export const ToolbarFile: React.FC = () => {
         </Tooltip>
       </>) : (<>
       <Tooltip content="Save">
-        <Button aria-label="Save" variant="ghost" size="icon" className="h-8 w-8 relative" onClick={() => void handleSave()} disabled={!canRewriteNative}>
+        <Button aria-label="Save" variant="ghost" size="icon" className="h-8 w-8 relative" onClick={() => void handleSave()} disabled={!workingBytes}>
           <Save className="w-4 h-4" />
           {isDirty && (
             <span className="absolute top-1 right-1 w-2 h-2 bg-blue-500 rounded-full border border-white dark:border-slate-900" />
@@ -274,13 +303,29 @@ export const ToolbarFile: React.FC = () => {
 
       <Tooltip content="Download editable copy">
         <Button variant="ghost" size="icon" aria-label="Download editable copy" className="h-8 w-8"
-          onClick={() => void handleSave('download-editable')} disabled={!canRewriteNative}>
+          onClick={() => void handleSave('download-editable')} disabled={!workingBytes}>
           <Download className="w-4 h-4" />
         </Button>
       </Tooltip>
 
+      {workingBytes && (recoveryIncomplete || isDirty) && <Button variant="ghost" size="sm" onClick={() => void downloadCurrentAnnotationRecovery(addToast)}>Download recovery data</Button>}
+      {workingBytes && <>
+        <input ref={recoveryInput} type="file" accept=".json,application/json" hidden aria-label="Recovery data file"
+          onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importCurrentAnnotationRecovery(file, addToast); }} />
+        <Button variant="ghost" size="sm" onClick={() => recoveryInput.current?.click()}>Import recovery data</Button>
+        {historyJournalId&&<Button variant="ghost" size="sm" onClick={()=>void browseHistoryArchives()}>History recovery</Button>}
+        {historyArchiveJournal===historyJournalId&&historyArchives.length>0&&<>
+          <select aria-label="Archived history version" className="max-w-48 bg-transparent text-xs border rounded p-1" value={historyArchiveName}
+            onChange={event=>setHistoryArchiveName(event.target.value)}>
+            {historyArchives.map(version=><option key={version.name} value={version.name}>{new Date(version.updatedAt).toLocaleString()} · {version.transactionCount} edits</option>)}
+          </select>
+          <Button variant="ghost" size="sm" onClick={()=>void restoreHistoryArchive()}>Restore version</Button>
+          <Button variant="ghost" size="sm" onClick={()=>{setHistoryArchives([]);setHistoryArchiveName('');}}>Cancel</Button>
+        </>}
+      </>}
+
       <Tooltip content="Export flattened PDF">
-        <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={() => void handleFlattenedExport('annotated')} disabled={!canRewriteNative}>
+        <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={() => void handleFlattenedExport('annotated')} disabled={!workingBytes}>
           <FileOutput className="w-4 h-4" />
         </Button>
       </Tooltip>

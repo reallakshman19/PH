@@ -1,3 +1,4 @@
+import {withNativeResourceOperation,hasNativeResourceReferences} from '@/core/pdf-annotations/nativeClipboardSource';
 import { openDB } from 'idb';
 import type { DBSchema, IDBPDatabase } from 'idb';
 import type { PdfAnnotation } from './types';
@@ -29,6 +30,7 @@ interface AnnotationRecord {
 
 export interface AnnotationSnapshot {
   annotations: PdfAnnotation[];
+  updatedAt?: number;
   /** Legacy source baseline is diagnostic only, never deletion authorization. */
   nativeSourceKeys: string[] | null;
   nativeDeletionTombstones?: NativeDeletionTombstone[];
@@ -79,7 +81,8 @@ export const saveAnnotations = (
   options: SaveAnnotationOptions = {},
 ): Promise<void> => {
   const previous = pendingWrites.get(documentKey) ?? Promise.resolve();
-  const write = previous.catch(() => undefined).then(() => writeAnnotations(documentKey, annotations, options));
+  const work=()=>previous.catch(() => undefined).then(() => writeAnnotations(documentKey, annotations, options));
+  const write=hasNativeResourceReferences(annotations)?withNativeResourceOperation(work):work();
   pendingWrites.set(documentKey, write);
   void write.then(
     () => { if (pendingWrites.get(documentKey) === write) pendingWrites.delete(documentKey); },
@@ -93,8 +96,9 @@ const writeAnnotations = async (
   annotations: PdfAnnotation[],
   options: SaveAnnotationOptions,
 ): Promise<void> => {
+  let db: IDBPDatabase<AnnotationDbSchema> | undefined;
   try {
-    const db = await getDb();
+    db = await getDb();
     const tx = db.transaction(STORE_NAME, 'readwrite');
     // Other save paths (history, toolbar, autosave) must not erase the native
     // deletion baseline established during source hydration.
@@ -133,15 +137,18 @@ const writeAnnotations = async (
       'Failed to save annotations to IndexedDB',
       err,
     );
+  } finally {
+    db?.close?.();
   }
 };
 
 export const loadAnnotationSnapshotOrNull = async (
   documentKey: string,
 ): Promise<AnnotationSnapshot | null> => {
+  let db: IDBPDatabase<AnnotationDbSchema> | undefined;
   try {
     await pendingWrites.get(documentKey);
-    const db = await getDb();
+    db = await getDb();
     const result = await db.get(STORE_NAME, documentKey);
 
     // A malformed recovery record is not an empty cache. An empty cache
@@ -165,6 +172,7 @@ export const loadAnnotationSnapshotOrNull = async (
 
     return result ? {
       annotations: normalizeAnnotationReviews(annotations),
+      updatedAt: result.updatedAt,
       nativeSourceKeys: Array.isArray(result.nativeSourceKeys)
         && result.nativeSourceKeys.every((key) => typeof key === 'string')
         ? result.nativeSourceKeys
@@ -182,8 +190,26 @@ export const loadAnnotationSnapshotOrNull = async (
       'Failed to load annotations from IndexedDB',
       err,
     );
+  } finally {
+    db?.close?.();
   }
 };
+
+/** Enumerate all saved sidecar roots, not just the active PDF. A damaged
+ * record is reported as incomplete rather than mistaken for no references. */
+export async function listAnnotationNativeResourceIds():Promise<Set<string>>{
+  const {nativeResourceIds}=await import('@/core/pdf-annotations/nativeClipboardRecovery');
+  // Inventory reads committed roots. A pending writer may be waiting on the exclusive cleanup lease.
+  const db=await getDb();
+  try{
+    const ids=new Set<string>();
+    for(const record of await db.getAll(STORE_NAME)){
+      if(!Array.isArray(record.annotations))throw new Error('Annotation sidecar inventory is incomplete: '+record.id);
+      for(const id of nativeResourceIds(record.annotations))ids.add(id);
+    }
+    return ids;
+  }finally{db.close?.();}
+}
 
 export const loadAnnotationsOrNull = async (documentKey: string): Promise<PdfAnnotation[] | null> =>
   (await loadAnnotationSnapshotOrNull(documentKey))?.annotations ?? null;

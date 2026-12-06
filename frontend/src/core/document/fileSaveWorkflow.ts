@@ -2,6 +2,7 @@ import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEdi
 // Load these exporters with the app shell. A Pages rollout can remove a
 // previous build's hashed chunks while a tab still holds unsaved Writer edits.
 import { exportCurrentWriterPdf } from '@/core/writer-v2/export/exportCurrentWriterPdf';
+import { exportPdfHubWriterProject } from '@/core/writer-v2/export/projectZip';
 import { exportRoundTripWriterPdf } from '@/core/writer-v2/export/roundTripPdfExport';
 import { captureWriterOutputSnapshot, isWriterOutputSnapshotCurrent } from '@/core/writer-v2/export/writerOutputSnapshot';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
@@ -17,6 +18,12 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 export { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 import { saveAnnotations } from '@/core/annotations/persistence';
+import { planAnnotationRecoveryImport } from './annotationRecoveryImport';
+import { nativeResourceIds,journalNativeResourceIds,exportNativeResources,restoreNativeResources } from '@/core/pdf-annotations/nativeClipboardRecovery';
+import {useHistoryStore} from '@/core/document-history/store';
+import { writeAnnotationRecoveryDraft, readAnnotationRecoveryDraft, readDisputedAnnotationRecoveryDrafts } from './annotationRecoveryDraft';
+import { writerRecoveryStorage } from '@/core/writer-v2/persistence/writerRecoveryStorage';
+import { resolveHistoryJournalStore as resolveRecoveryHistoryStore } from '@/core/document-history/journal/registry';
 import { loadAppBookmarks } from '@/core/bookmarks/persistence';
 import type { AppBookmark } from '@/core/bookmarks/types';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
@@ -30,7 +37,7 @@ import {
   type DocumentMutationOwner,
 } from '@/core/session/mutationOwner';
 import { error as logError, warn } from '@/core/logger/service';
-import { useToastStore, type Toast } from '@/core/toast/store';
+import type { Toast } from '@/core/toast/store';
 
 export type AddToastFn = (toast: Omit<Toast, 'id'>) => void;
 
@@ -109,35 +116,39 @@ async function loadCustomBookmarksForSave(
   }
 }
 
-export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }> {
+export async function buildCurrentFlattenedPdf(options: { preserveFileAttachments?: boolean } = {}): Promise<{ bytes: Uint8Array; warnings?: string[] }> {
   const owner = captureDocumentMutationOwner();
   await flushWriterEditorForSave();
   assertDocumentMutationOwner(owner);
   const session = useSessionStore.getState();
   const writerState = useWriterV2Store.getState();
   const blank = writerState.documentMeta?.mode === 'blankDocument';
-  const writer = blank || writerState.elements.length || writerState.assetRecords.length
-    ? captureWriterOutputSnapshot('verified-save') : null;
-  if (blank && writer) {
-    return { bytes: await exportCurrentWriterPdf({ snapshot: writer }) };
+  if (blank) {
+    return { bytes: await exportCurrentWriterPdf({ snapshot: captureWriterOutputSnapshot('verified-save') }) };
   }
-
   const workingBytes = session.workingBytes;
   if (!workingBytes) throw new Error('No working PDF is loaded');
-  if (session.writerRecoveryBlocked) {
-    throw new Error('The embedded Writer layer could not be restored. PDF export is blocked to avoid omitting it.');
+  const warnings: string[] = [];
+  if (session.isEncryptedSource) return {
+    bytes: workingBytes, warnings: ['Password-protected source retained unchanged; pending edits were not applied.'],
+  };
+  let writer: ReturnType<typeof captureWriterOutputSnapshot> | null = null;
+  if (session.writerRecoveryBlocked) warnings.push('Embedded Writer layer could not be restored; original source retained.');
+  else if (writerState.elements.length || writerState.assetRecords.length) {
+    try { writer = captureWriterOutputSnapshot('recovery-copy'); }
+    catch (cause) { warnings.push('Writer layer remains in the open document: ' + String(cause)); }
   }
   const annotations = useAnnotationStore.getState();
   const legacyElements = useCalloutStore.getState().elements;
   const acroFormState = useAcroFormStore.getState();
   const formFieldValues =
     acroFormState.documentKey === session.documentKey && acroFormState.dirtyFieldNames.length > 0
-      ? acroFormState.getChangedFieldValues()
-      : undefined;
+      ? acroFormState.getChangedFieldValues() : undefined;
   const assertCurrent = () => {
     assertDocumentMutationOwner(owner);
     if ((writer && !isWriterOutputSnapshotCurrent(writer))
       || useWriterV2Store.getState().elements !== writerState.elements
+      || useWriterV2Store.getState().assetRecords !== writerState.assetRecords
       || useAnnotationStore.getState().annotations !== annotations.annotations
       || useAnnotationStore.getState().nativeDeletionTombstones !== annotations.nativeDeletionTombstones
       || useCalloutStore.getState().elements !== legacyElements
@@ -145,7 +156,10 @@ export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }>
       throw new Error('The document changed during export. Start the export again.');
     }
   };
-  const nativeDeletionAuthorization = await getVerifiedNativeAuthorization();
+  let nativeDeletionAuthorization: Awaited<ReturnType<typeof getVerifiedNativeAuthorization>> | undefined;
+  let nativeAuthorizationWarning: string | undefined;
+  try { nativeDeletionAuthorization = await getVerifiedNativeAuthorization(); }
+  catch (cause) { nativeAuthorizationWarning = String(cause); }
   const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
   assertCurrent();
   const base = await composeCommittedPdf({
@@ -156,31 +170,28 @@ export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array }>
     nativeDeletionAuthorization,
     preserveUnsupportedNativeEdits: true,
     preserveUnsupportedFlattening: true,
+    preserveFileAttachments: options.preserveFileAttachments,
+    recoverIndependentStages: true,
+    ...(nativeAuthorizationWarning ? { nativeAuthorizationWarning } : {}),
     ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
     ...(formFieldValues ? { formFieldValues, flattenFormFields: true } : {}),
   });
   assertCurrent();
-  const notifyDeferred = () => {
-    const deferred=base.deferredNativeEdits??[],retained=base.retainedNativeAnnotations??[];
-    if (!deferred.length&&!retained.length) return;
-    const detail = [
-      ...deferred.map(edit=>`Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): original appearance retained; pending edit stays open. ${edit.reason}`),
-      ...retained.map(edit=>`Page ${edit.pageNumber}, ${edit.subtype} (${edit.annotationId}): annotation and review family remain editable. ${edit.reason}`),
-    ].join('\n');
-    useToastStore.getState().addToast({
-      type: 'info', title: retained.length ? 'Partially flattened export — annotations retained' : 'Flattened export with warnings',
-      message: (retained.length ? 'The output is not fully flattened. Unsupported annotation families remain editable.\n' : 'Pending appearance edits remain in the open document.\n') + detail,
-      duration: 20000,
-    });
-  };
-  if (!writer || !writer.elements.some(element => !element.hidden)) { notifyDeferred(); return { bytes: base.bytes }; }
-  if (base.pageCount !== session.pageCount) {
-    throw new Error('PDF export changed the page count before drawing the Writer layer.');
+  warnings.push(...(base.recoveryWarnings ?? []),
+    ...(base.deferredNativeEdits ?? []).map(edit => `Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): original appearance retained; pending edit stays open. ${edit.reason}`),
+    ...(base.retainedNativeAnnotations ?? []).map(edit => `Page ${edit.pageNumber}, ${edit.subtype} (${edit.annotationId}): annotation and review family remain editable. ${edit.reason}`),
+    ...(base.writerExportWarnings ?? []).map(edit => `Page ${edit.pageNumber}, callout ${edit.elementId}: ${edit.fallback}. ${edit.reason}`));
+  let bytes = base.bytes;
+  if (writer && writer.elements.some(element => !element.hidden)) {
+    try {
+      if (base.pageCount !== session.pageCount) throw new Error('Page count changed before rendering Writer');
+      bytes = await exportCurrentWriterPdf({ snapshot: writer, pdfBytes: base.bytes });
+    } catch (cause) {
+      warnings.push('Writer rendering incomplete; editable Writer content remains open: ' + String(cause));
+    }
   }
-  const bytes = await exportCurrentWriterPdf({ snapshot: writer, pdfBytes: base.bytes });
   assertCurrent();
-  notifyDeferred();
-  return { bytes };
+  return { bytes, ...(warnings.length ? { warnings } : {}) };
 }
 
 export async function performEditablePdfSave(
@@ -196,9 +207,6 @@ export async function performEditablePdfSave(
   let stage: EditableSaveStage = 'preflight';
 
   try {
-    if (owner.session.writerRecoveryBlocked) {
-      throw new Error('Cannot safely save: the embedded Writer layer could not be restored. Keep the original PDF and recover its Writer project first.');
-    }
     await flushWriterEditorForSave();
     assertDocumentMutationOwner(owner);
     sessionActions.beginSaveOperation(delivery === 'download-editable'
@@ -214,11 +222,32 @@ export async function performEditablePdfSave(
           throw new Error('Cannot safely save: the destination changed while Save was pending. Click Save again.');
         }
       };
-      assertSaveTargetCurrent();
+      const recoveryWarnings: string[] = [];
+      const initialTargetChanged = delivery === 'save' && !confirmedTarget && session.saveHandle !== owner.session.saveHandle;
+      if (initialTargetChanged) recoveryWarnings.push('Save destination changed; a separate copy will be delivered.');
+      if (session.isEncryptedSource) {
+        const name = session.fileName.replace(/\.pdf$/i, '') + '-protected-source-copy.pdf';
+        FileAdapter.downloadBytes(session.workingBytes, name);
+        const message = 'Protected source copy download started. Encryption was preserved; pending edits were not applied and remain open.';
+        sessionActions.recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', message);
+        useSessionStore.setState({ saveState: { status: 'idle', message } });
+        addToast({ type: 'info', title: 'Source copy — pending edits retained', message });
+        return false;
+      }
       const writerState = useWriterV2Store.getState();
-      const writer = writerState.elements.length || writerState.assetRecords.length ? captureWriterOutputSnapshot('verified-save') : null;
-      if (writer && (writer.blank || writer.fingerprint !== session.documentKey)) {
-        throw new Error('Cannot safely save: Writer content belongs to a different document.');
+      let writer: ReturnType<typeof captureWriterOutputSnapshot> | null = null;
+      let writerRecoveryNeeded = false;
+      if (session.writerRecoveryBlocked) recoveryWarnings.push('Embedded Writer data could not be restored; original attachment retained.');
+      if (writerState.elements.length || writerState.assetRecords.length) {
+        try {
+          if (session.writerRecoveryBlocked) throw new Error('Original Writer attachment has not been recovered');
+          writer = captureWriterOutputSnapshot('recovery-copy');
+          if (writer.blank || writer.fingerprint !== session.documentKey) throw new Error('Writer content belongs to another document');
+        } catch (cause) {
+          writer = null;
+          writerRecoveryNeeded = writerState.currentDocumentFingerprint === session.documentKey;
+          recoveryWarnings.push('Writer layer not applied: ' + String(cause));
+        }
       }
       const annotationState = useAnnotationStore.getState();
       const currentAnnotations = annotationState.annotations;
@@ -241,7 +270,10 @@ export async function performEditablePdfSave(
       const assertSnapshotCurrent = () => {
         if (!stillCurrent()) throw new Error('Cannot safely save: the document changed during Save. Retry to include the latest edits.');
       };
-      const nativeDeletionAuthorization = await getVerifiedNativeAuthorization();
+      let nativeDeletionAuthorization: Awaited<ReturnType<typeof getVerifiedNativeAuthorization>> | undefined;
+      let nativeAuthorizationWarning: string | undefined;
+      try { nativeDeletionAuthorization = await getVerifiedNativeAuthorization(); }
+      catch (cause) { nativeAuthorizationWarning = String(cause); }
       const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
       assertSnapshotCurrent();
       stage = 'compose';
@@ -252,16 +284,22 @@ export async function performEditablePdfSave(
         replaceManagedAnnotations: true,
         nativeDeletionAuthorization,
         preserveUnsupportedNativeEdits: true,
+        recoverIndependentStages: true,
+        ...(nativeAuthorizationWarning ? { nativeAuthorizationWarning } : {}),
         ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
         ...(formFieldValues ? { formFieldValues } : {}),
       });
       let bytes = composed.bytes;
+      recoveryWarnings.push(...(composed.recoveryWarnings ?? []));
+      for (const warning of composed.writerExportWarnings ?? []) {
+        recoveryWarnings.push(`Page ${warning.pageNumber}, callout ${warning.elementId}: ${warning.fallback === 'skipped' ? 'not applied; edit remains open' : 'raster fallback used'}. ${warning.reason}`);
+      }
       if (writer) {
         stage = 'writer';
         assertSnapshotCurrent();
-        if (composed.pageCount !== session.pageCount) throw new Error('Cannot safely save: the native PDF page count changed.');
         const key = composed.documentKey;
         try {
+          if (composed.pageCount !== session.pageCount) throw new Error('PDF page count changed');
           bytes = (await exportRoundTripWriterPdf({
             pdfBytes: bytes,
             requireIncremental: true,
@@ -271,31 +309,59 @@ export async function performEditablePdfSave(
             assets: writer.assets.map(asset => ({ ...asset, documentFingerprint: key })),
           })).bytes;
         } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error);
-          throw new Error(`Cannot safely save Writer content: ${detail}`, { cause: error });
+          bytes = composed.bytes;
+          writerRecoveryNeeded = true;
+          recoveryWarnings.push('Editable Writer layer not applied: ' + String(error));
         }
         if (bytes.byteLength > FileAdapter.MAX_PDF_SIZE_BYTES) {
-          throw new Error('Cannot safely save: the editable PDF would exceed the PDF reopening size limit. Save the Writer project separately.');
+          recoveryWarnings.push('Output exceeds the current PDF reopening size limit.');
         }
       }
       assertSnapshotCurrent();
       stage = 'recovery';
-      await saveAnnotations(session.documentKey, currentAnnotations, {
-        nativeDeletionTombstones: annotationState.nativeDeletionTombstones,
-      });
+      try {
+        // Never replace a recovery sidecar with a partial or foreign hydration.
+        if (!nativeAuthorizationWarning) await saveAnnotations(session.documentKey, currentAnnotations, {
+          nativeDeletionTombstones: annotationState.nativeDeletionTombstones,
+        });
+      } catch (cause) {
+        recoveryWarnings.push('Local annotation recovery storage unavailable; edits remain open: ' + String(cause));
+      }
+      if (nativeAuthorizationWarning || composed.deferredNativeEdits?.length || recoveryWarnings.length) {
+        try {
+          await writeAnnotationRecoveryDraft(session.documentKey, {
+            annotations: currentAnnotations, nativeSourceKeys: null,
+            nativeDeletionTombstones: annotationState.nativeDeletionTombstones,
+          }, Boolean(nativeAuthorizationWarning));
+          recoveryWarnings.push('Annotation recovery draft retained locally for this PDF revision.');
+        } catch (cause) {
+          recoveryWarnings.push('Independent recovery storage unavailable; annotation edits remain open: ' + String(cause));
+        }
+      }
+      if (writerRecoveryNeeded && writerState.currentDocumentFingerprint === session.documentKey) {
+        try {
+          const project = await exportPdfHubWriterProject({
+            originalPdfBytes: session.workingBytes, documentFingerprint: session.documentKey,
+            documentMeta: writerState.documentMeta, elements: writerState.elements, assets: writerState.assetRecords,
+          });
+          assertSnapshotCurrent();
+          FileAdapter.downloadBytes(project.bytes, session.fileName.replace(/\.pdf$/i, '') + '-writer-recovery.zip', 'application/zip');
+          recoveryWarnings.push('Separate editable Writer recovery ZIP download started.');
+        } catch (cause) {
+          recoveryWarnings.push('Writer recovery ZIP unavailable; Writer edits remain open: ' + String(cause));
+        }
+      }
       assertSnapshotCurrent();
       stage = 'delivery';
-      if (composed.deferredNativeEdits?.length) {
+      if (composed.deferredNativeEdits?.length || recoveryWarnings.length) {
         if (composed.pageCount !== session.pageCount) {
           throw new Error('Cannot safely save: the editable copy has a different page count.');
         }
-        if (bytes.byteLength > FileAdapter.MAX_PDF_SIZE_BYTES) {
-          throw new Error('Cannot safely save: the editable copy would exceed the PDF reopening size limit.');
-        }
         const outputName = session.fileName.replace(/\.pdf$/i, '') + '-editable-with-warnings.pdf';
-        const details = composed.deferredNativeEdits.map((edit) =>
-          `Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): ${edit.reason}`).join('\n');
-        const message = `Download started for ${outputName}. The original file was not overwritten. The following annotations were kept as-is in the copy; their edits remain open:\n${details}`;
+        const details = [...recoveryWarnings, ...(composed.deferredNativeEdits ?? []).map((edit) =>
+          `Page ${edit.pageNumber}, ${edit.type} (${edit.annotationId}): original retained; pending edit remains open. ${edit.reason}`)].join('\n');
+        const message = `Download started for ${outputName}. The original file was not overwritten. Unresolved edits remain open:\n${details}`;
+        warn('session', 'Editable PDF recovery copy prepared', { warningCount: new Set([...recoveryWarnings, ...(composed.deferredNativeEdits ?? []).map(edit => edit.reason)]).size, warnings: details });
         FileAdapter.downloadBytes(bytes, outputName);
         useSessionStore.setState({ isDirty: true, saveState: { status: 'idle', completedAt: Date.now(), message } });
         sessionActions.recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', message);
@@ -334,10 +400,15 @@ export async function performEditablePdfSave(
             addToast({ type: 'info', title: 'Save Cancelled', message });
             return false;
           }
-          if (isFileHandleAccessError(err) || (err instanceof DOMException && err.name === 'SecurityError')) {
-            throw new Error('Cannot safely save to the chosen file: the browser denied access. Use Download editable copy to keep a separate PDF with editable annotations.', { cause: err });
-          }
-          throw err;
+          assertSnapshotCurrent();
+          const fallbackName = session.fileName.replace(/\.pdf$/i, '') + '-editable-recovery.pdf';
+          FileAdapter.downloadBytes(bytes, fallbackName);
+          const reason = err instanceof PdfDiskWriteError ? diskWriteFailure[err.stage] : String(err);
+          const message = `${reason} Separate download started for ${fallbackName}; receipt cannot be verified. Edits remain open.`;
+          useSessionStore.setState({ saveState: { status: 'idle', completedAt: Date.now(), message } });
+          sessionActions.recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', message);
+          addToast({ type: 'info', title: 'Save recovered as download', message, duration: 20000 });
+          return false;
         }
       }
       if (!isDocumentMutationOwnerCurrent(owner)) return false;
@@ -385,5 +456,90 @@ export async function performEditablePdfSave(
       message: detail,
     });
     return false;
+  }
+}
+
+/** User-invoked portable recovery data. It is deliberately not an authority
+ * token: importing native changes still requires the matching source PDF. */
+export async function downloadCurrentAnnotationRecovery(addToast: AddToastFn): Promise<void> {
+  const owner = captureDocumentMutationOwner();
+  const key = owner.session.documentKey;
+  if (!key || !owner.session.fileName) return;
+  try {
+    const state = useAnnotationStore.getState();
+    const journalStore=owner.session.historyJournalStoreId?resolveRecoveryHistoryStore(owner.session.historyJournalStoreId):null;
+    const journalId=owner.session.historyJournalId;
+    const unavailable=(cause:unknown)=>({records:[],warnings:[String(cause)]});
+    const liveHistory=useHistoryStore.getState();
+    const [working, disputed, allDisputed,writerRecovery,historyRecovery,primaryHistory] = await Promise.all([
+      readAnnotationRecoveryDraft(key), readAnnotationRecoveryDraft(key, 'disputed'),
+      readDisputedAnnotationRecoveryDrafts(key).catch(cause => {
+        addToast({type:'info',title:'Some recovery records unavailable',message:String(cause)+'. Downloading available records; local originals retained.'});
+        return [];
+      }),
+      writerRecoveryStorage.list?.(key).catch(unavailable)??Promise.resolve({records:[],warnings:[]}),
+      journalId&&journalStore?.listRecoveryDrafts?journalStore.listRecoveryDrafts(journalId).catch(unavailable):Promise.resolve({records:[],warnings:[]}),
+      journalId&&journalStore?journalStore.load(journalId).catch(()=>null):Promise.resolve(null),
+    ]);
+    const ids=nativeResourceIds(state.annotations);
+    const include=(annotations:typeof state.annotations)=>{for(const id of nativeResourceIds(annotations))ids.add(id);};
+    for(const draft of [working,disputed,...allDisputed])if(draft)include(draft.annotations);
+    for(const tx of [...liveHistory.undoStack,...liveHistory.redoStack]){include(tx.before.annotations);include(tx.after.annotations);}
+    for(const manifest of [...(primaryHistory?[primaryHistory]:[]),...historyRecovery.records.flatMap(record=>[record.value.baseline,record.value.latest])]){
+      for(const id of journalNativeResourceIds(manifest))ids.add(id);
+    }
+    const nativeResources=await exportNativeResources(ids);
+    assertDocumentMutationOwner(owner);
+    const latest = useAnnotationStore.getState();
+    if(latest.annotations!==state.annotations||latest.nativeDeletionTombstones!==state.nativeDeletionTombstones)
+      throw new Error('Annotation content changed during capture; retry download.');
+    const payload = { format: 'docplane-annotation-recovery-v1', documentKey: key,
+      fileName: owner.session.fileName, annotations: state.annotations,
+      nativeDeletionTombstones: state.nativeDeletionTombstones, working, disputed,
+      disputedDrafts: allDisputed.filter(d=>JSON.stringify(d)!==JSON.stringify(disputed)),
+      // Diagnostic records only. The annotation importer deliberately ignores
+      // these fields; they are not native edit/deletion authorization.
+      writerRecovery,historyRecovery,nativeResources };
+    FileAdapter.downloadBytes(new TextEncoder().encode(JSON.stringify(payload)),
+      owner.session.fileName.replace(/\.pdf$/i, '') + '-annotation-recovery.json', 'application/json');
+    addToast({ type: 'info', title: 'Recovery data download started', message: 'Keep this data with the matching original PDF. Available Writer and history recovery records and '+nativeResources.records.length+' native resource capsule(s) are included. '+(nativeResources.warnings.length?nativeResources.warnings.length+' resource(s) could not be included; local originals retained. ':'')+'The active document and original file are unchanged.' });
+  } catch (cause) {
+    addToast({ type: 'error', title: 'Recovery data download unavailable', message: String(cause) + '. Edits remain open.' });
+  }
+}
+
+export async function importCurrentAnnotationRecovery(file: File, addToast: AddToastFn): Promise<void> {
+  const owner = captureDocumentMutationOwner();
+  const key = owner.session.documentKey;
+  if (!key) return;
+  try {
+    const payload: unknown = JSON.parse(await file.text());
+    assertDocumentMutationOwner(owner);
+    const current = useAnnotationStore.getState();
+    const plan = planAnnotationRecoveryImport(payload, {
+      documentKey: key, pageCount: owner.session.pageCount, current: current.annotations,
+    });
+    const expected=nativeResourceIds(current.annotations);
+    for(const transaction of [...useHistoryStore.getState().undoStack,...useHistoryStore.getState().redoStack]){
+      for(const id of nativeResourceIds(transaction.before.annotations))expected.add(id);
+      for(const id of nativeResourceIds(transaction.after.annotations))expected.add(id);
+    }
+    const resources=await restoreNativeResources((payload as {nativeResources?:unknown}).nativeResources,expected);
+    assertDocumentMutationOwner(owner);
+    const applied = plan.additions.length
+      ? await current.addManyAnnotations(plan.additions, 'Import annotation recovery data') : false;
+    assertDocumentMutationOwner(owner);
+    const restored = new Set(useAnnotationStore.getState().annotations.map(item => item.id));
+    const count = applied ? plan.additions.filter(item => restored.has(item.id)).length : 0;
+    const message = count + ' editable objects restored. ' + plan.unchanged + ' existing or duplicate records skipped. '
+      + (plan.additions.length - count ? 'Some objects remain in the recovery file; retry after the current document finishes loading. ' : '')
+      + plan.warnings.join(' ')
+      +(resources.restored?' '+resources.restored+' existing native resource reference(s) restored.':'')
+      +(resources.sessionOnly?' '+resources.sessionOnly+' resource(s) retained for this session only.':'')
+      +(resources.warnings.length?' '+resources.warnings.length+' resource(s) remain unresolved.':'');
+    warn('annotation', 'Portable recovery import', { restored: count, unresolved: plan.unresolved, nativeCopies: plan.nativeCopies });
+    addToast({ type: 'info', title: 'Recovery import', message, duration: 15000 });
+  } catch (cause) {
+    addToast({ type: 'info', title: 'Recovery data retained', message: String(cause) + ' The recovery file and active document remain available.' });
   }
 }

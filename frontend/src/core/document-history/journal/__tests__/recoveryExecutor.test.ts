@@ -51,7 +51,7 @@ import type {
   ResolvedHistoryRecoveryPlan,
 } from '../recoveryResolver';
 import {
-  executeHistoryRecovery,
+  executeHistoryRecovery,forkArchivedHistoryManifest,
 } from '../recoveryExecutor';
 import type {
   HistoryJournalEntry,
@@ -369,6 +369,19 @@ describe('executeHistoryRecovery', () => {
     vi.restoreAllMocks();
   });
 
+  it('forks an archived history without modifying the source or reissuing native mutation claims',()=>{
+    const original=manifest(plan());
+    original.entries[0].nativeMutations=[];
+    const fork=forkArchivedHistoryManifest(original,'recovered-fork');
+    expect(original.journalId).toBe(JOURNAL_ID);
+    expect(original.entries[0].nativeMutations).toEqual([]);
+    expect(fork.journalId).toBe('recovered-fork');
+    expect(fork.entries[0].nativeMutations).toBeUndefined();
+    expect(fork.activeTransactionId).toBe(original.activeTransactionId);
+    expect(fork.checkpoints[1].statePayload).toEqual(original.checkpoints[1].statePayload);
+    expect(fork.checkpoints[1].checkpointId).not.toBe(original.checkpoints[1].checkpointId);
+  });
+
   it('atomically installs a checkpoint and persists only the final annotation state', async () => {
     const recoveryPlan = plan();
     recoveryPlan.state.annotations = [{
@@ -483,6 +496,7 @@ describe('executeHistoryRecovery', () => {
         .getState()
         .undoStack,
     ).toEqual([]);
+    expect(useHistoryStore.getState().baseTransactionId).toBe(recoveryPlan.activeTransactionId);
     expect(
       useAnnotationStore
         .getState()

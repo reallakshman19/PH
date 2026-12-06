@@ -1,5 +1,6 @@
 import React from 'react';
 import { loadAnnotationSnapshotOrNull, saveAnnotations } from '@/core/annotations/persistence';
+import { readAnnotationRecoveryDraft, writeAnnotationRecoveryDraft, clearSupersededAnnotationDraft } from '@/core/document/annotationRecoveryDraft';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { useToastStore } from '@/core/toast/store';
@@ -7,6 +8,7 @@ import { debug as logDebug, error as logError, warn as logWarn } from '@/core/lo
 import { summarizeNativeAnnotationCoverage } from '@/core/pdf-annotations/nativeCoverageAudit';
 import { verifiedNativeWriteEvidence } from '@/core/annotations/nativeWriteEvidence';
 import { restoreNativeCalloutDecoration } from '@/core/annotations/nativeInteropFidelity';
+import {isNativeFreeTextRigidTransform} from '@/core/annotations/freeTextRigidGeometry';
 import {
   authorizedEditFields,
   nativeEditableFields,
@@ -111,6 +113,20 @@ export function useAnnotationPersistence({
         });
       }
       if (!ownsSource()) return;
+      const fallback = await readAnnotationRecoveryDraft(documentKey);
+      if (!ownsSource()) return;
+      const useFallback = fallback && (!snapshot || fallback.updatedAt > (snapshot.updatedAt ?? 0));
+      if (useFallback) {
+        if (snapshot && fallback.incomplete) {
+          // Archive the conflicting primary before using the separate working draft.
+          try { await writeAnnotationRecoveryDraft(documentKey, snapshot, true, 'disputed'); }
+          catch { /* primary remains untouched */ }
+        }
+        snapshot = fallback;
+        cacheUnavailable = cacheUnavailable || fallback.incomplete;
+        logWarn('annotation', 'Recovered separate annotation draft; native source reconciliation still applies', { documentKey });
+      }
+      if (!ownsSource()) return;
       const stored = snapshot?.annotations ?? null;
       let imported: Awaited<ReturnType<typeof readNativePdfAnnotations>>;
       try {
@@ -194,7 +210,7 @@ export function useAnnotationPersistence({
         if (!item.data.nativeSourceRef || !item.data.nativeEditProvenance || item.data.nativeCopySource) return false;
         const source = sourceByRef.get(`${item.pageNumber}\u0000${item.data.nativeSourceRef}`);
         return !source || nativeEditableFields.some(field => {
-          const value = field === 'leaders' ? restoreNativeCalloutDecoration(item.data, source).leaders : nativeFieldValue(item, field);
+          const value = field === 'leaders' ? restoreNativeCalloutDecoration(item.data, source,item.rect).leaders : nativeFieldValue(item, field);
           return !sameNativeValue(value, nativeFieldValue(source, field));
         });
       }));
@@ -232,8 +248,40 @@ export function useAnnotationPersistence({
       const unmatchedCachedNative: string[] = [];
       const unresolvedCachedEdits: string[] = [];
       const matchedSourceKeys = new Set<string>();
+      // A capsule's page/ref namespace is never that of the destination PDF.
+      // Resolve each immutable donor once and keep unresolved copies in the
+      // model rather than matching them to unrelated destination artwork.
+      const externalSources=new Map<string,PdfAnnotation[]>();
+      const externalIds=new Set((stored??[]).flatMap(item=>item.data.nativeCopySource?.assetId?[item.data.nativeCopySource.assetId]:[]));
+      const missingExternal:string[]=[];
+      if(externalIds.size){
+        const {loadNativeClipboardSource}=await import('@/core/pdf-annotations/nativeClipboardSource');
+        for(const assetId of externalIds){
+          try{externalSources.set(assetId,(await readNativePdfAnnotations(await loadNativeClipboardSource(assetId))).annotations);}
+          catch(cause){logWarn('annotation','Native clipboard recovery backing unavailable',{assetId,error:String(cause)});}
+          if(!ownsSource())return;
+          assertModelUnchanged();
+        }
+      }
       const restored = stored === null ? imported.annotations : stored.map((item) => {
         const origin = item.data.nativeCopySource;
+        if(origin?.assetId){
+          const candidates=(externalSources.get(origin.assetId)??[]).filter(source=>source.pageNumber===origin.pageNumber
+            &&(source.data.nativeOriginalName??source.id)===origin.nativeName&&!source.data.nativeIdentityAmbiguous&&source.type===item.type);
+          const data={...item.data};
+          delete data.nativeSourceRef;delete data.nativeOriginalName;delete data.nativeEditProvenance;
+          if(candidates.length!==1){missingExternal.push(item.id);return {...item,data};}
+          const source=candidates[0];
+          // User-owned copy geometry and review data stay intact. Refresh
+          // only the appearance's actual source identity and bounds.
+          for(const key of ['nativeAppearanceRef','nativeAppearanceRect','nativeAppearanceBodyRect','nativeAppearancePageRotation',
+            'nativeAppearanceRotation','nativeAppearanceImported','nativeStampAppearanceKind','nativeStampRotationReadOnly','hasCustomAppearance',
+            'nativeBoxShapeImported','nativeBoxShapeHasAppearance','nativeBoxShapeSourceHash','nativeBoxShapeGenerated','nativeBoxShapeGeneratedOrientation',
+            'nativeMarkupRotationSourceHash','nativeMarkupGeneratedAppearance'] as const){
+            if(source.data[key]!==undefined)Object.assign(data,{[key]:source.data[key]});else delete data[key];
+          }
+          return {...item,data};
+        }
         const pageNum = origin?.pageNumber ?? item.pageNumber;
         const rawKey = origin?.nativeName ?? item.data.nativeOriginalName ?? item.id;
         const normItemText = item.data.text
@@ -267,7 +315,7 @@ export function useAnnotationPersistence({
         // representing that native object on the source page.
         if (source && !origin) matchedSourceKeys.add(nativeSourceKey(source));
         const data = source && !origin
-          ? { ...restoreNativeCalloutDecoration(item.data, source) }
+          ? { ...restoreNativeCalloutDecoration(item.data, source,item.rect) }
           : { ...item.data };
         delete data.nativeSourceRef;
         delete data.nativeAppearanceRef;
@@ -279,6 +327,7 @@ export function useAnnotationPersistence({
         delete data.nativeAppearanceImported;
         delete data.nativeAppearanceRotation;
         delete data.nativeAppearancePageRotation;
+        delete data.nativeFreeTextSourceRotation;
         delete data.nativeStampRotationReadOnly;
         delete data.nativeBoxShapeImported;
         delete data.nativeBoxShapeHasAppearance;
@@ -401,13 +450,15 @@ export function useAnnotationPersistence({
           if (source.data.nativeAppearanceImported) data.nativeAppearanceImported = true;
           // A legacy sidecar can contain edits but no explicit AP dirty marker.
           // Do not show the stale source artwork over an edited text/shape.
-          if (!origin && source.data.nativeAppearanceImported && edited.size > 0) {
+          if (!origin && source.data.nativeAppearanceImported && edited.size > 0
+            && !isNativeFreeTextRigidTransform(source,effectiveRect,{...data,nativeSourceRef:source.data.nativeSourceRef})) {
             data.nativeAppearanceDirty = true;
           } else if (!origin) {
             delete data.nativeAppearanceDirty;
           }
           if (source.data.nativeAppearanceRotation !== undefined) data.nativeAppearanceRotation = source.data.nativeAppearanceRotation;
           if (source.data.nativeAppearancePageRotation !== undefined) data.nativeAppearancePageRotation = source.data.nativeAppearancePageRotation;
+          if(!origin&&source.data.nativeFreeTextSourceRotation!==undefined)data.nativeFreeTextSourceRotation=source.data.nativeFreeTextSourceRotation;
         }
         return { ...item, type: resolvedType, rect: effectiveRect, data };
       }).filter((item): item is PdfAnnotation => item !== null);
@@ -474,17 +525,20 @@ export function useAnnotationPersistence({
         nativeDeletionTombstones: validTombstones,
       });
       restoredCountCallback.current(hydrated.length);
+      if(missingExternal.length)useToastStore.getState().addToast({type:'info',title:'Native resource recovery',message:missingExternal.length+' copied annotation(s) have missing source artwork. Editable models remain open; restore the matching resource recovery data.',duration:12000});
       if (incomplete) {
+        lastPersistedSnapshotRef.current = { documentKey, annotations: hydrated, tombstones: validTombstones };
+        if (snapshot && !useFallback) void writeAnnotationRecoveryDraft(documentKey, snapshot, true, 'disputed').catch(() => undefined);
         // Do not overwrite a potentially recoverable legacy draft with the
         // source-authoritative display model until the conflict is resolved.
-        logWarn('annotation', 'Native Save disabled pending source/cache reconciliation', {
+        logWarn('annotation', 'Native recovery incomplete; Save will preserve original objects', {
           documentKey, unmatchedCachedNative, unresolvedCachedEdits,
           invalidTombstones: invalidTombstones.length,
         });
         useToastStore.getState().addToast({
-          type: 'error',
+          type: 'info',
           title: 'Native annotation recovery incomplete',
-          message: 'Editable Save is disabled to protect original PDF annotations. The original PDF remains available to download.',
+          message: 'Save remains available. Original annotations are preserved in recovery copies; unresolved changes remain separate.',
         });
         return;
       }
@@ -495,10 +549,12 @@ export function useAnnotationPersistence({
         annotations: hydrated,
         tombstones: validTombstones,
       };
+      const baselineAt = Date.now();
       void saveAnnotations(documentKey, hydrated, {
         nativeSourceKeys: imported.annotations.map(nativeSourceKey),
         nativeDeletionTombstones: validTombstones,
-      }).catch((err) => {
+      }).then(() => { void clearSupersededAnnotationDraft(documentKey, baselineAt, { annotations: hydrated, nativeSourceKeys: null, nativeDeletionTombstones: validTombstones }); }).catch((err) => {
+        void writeAnnotationRecoveryDraft(documentKey, { annotations: hydrated, nativeSourceKeys: imported.annotations.map(nativeSourceKey), nativeDeletionTombstones: validTombstones }, false).catch(() => undefined);
         if (ownsSource()) {
           useAnnotationStore.setState({
             nativeIntegrity: {
@@ -521,7 +577,7 @@ export function useAnnotationPersistence({
       useToastStore.getState().addToast({
         type: 'error',
         title: 'Annotation loading interrupted',
-        message: 'The current annotations were not overwritten. Save and export are paused to protect the original PDF.',
+        message: 'The current annotations were not overwritten. Save and export remain available as recovery copies.',
       });
       logError('annotation', 'Failed to hydrate native annotations', {
         error: String(err), documentKey,
@@ -531,8 +587,8 @@ export function useAnnotationPersistence({
   }, [documentKey, workingBytes, generation, setAnnotations]);
 
   React.useEffect(() => {
-    if (!documentKey || hydratedDocumentKey !== documentKey
-      || useAnnotationStore.getState().nativeIntegrity.status !== 'COMPLETE') return;
+    if (!documentKey || hydratedDocumentKey !== documentKey) return;
+    const incomplete = useAnnotationStore.getState().nativeIntegrity.status !== 'COMPLETE';
     const last = lastPersistedSnapshotRef.current;
     if (last.documentKey === documentKey
       && last.annotations === annotations
@@ -546,9 +602,14 @@ export function useAnnotationPersistence({
         annotations,
         tombstones: nativeDeletionTombstones,
       };
-      void saveAnnotations(documentKey, annotations, {
-        nativeDeletionTombstones,
-      }).catch(err => {
+      const snapshot = { annotations, nativeSourceKeys: null, nativeDeletionTombstones };
+      const writeAt = Date.now();
+      const persist = incomplete
+        ? writeAnnotationRecoveryDraft(documentKey, snapshot, true)
+        : saveAnnotations(documentKey, annotations, { nativeDeletionTombstones })
+          .then(() => { void clearSupersededAnnotationDraft(documentKey, writeAt, snapshot); })
+          .catch(() => writeAnnotationRecoveryDraft(documentKey, snapshot, false));
+      void persist.catch(err => {
         logError('annotation', 'Annotation autosave failed', {
           documentKey,
           error: err instanceof Error ? err.message : String(err),

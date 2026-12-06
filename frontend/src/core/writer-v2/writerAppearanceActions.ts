@@ -1,3 +1,4 @@
+import {prepareIndependentObjectChanges,summarizeObjectWarnings} from '../cad-geometry/objectOperations';
 import { useWriterV2Store } from './writerV2Store';
 import { dispatchDurableWriterHelperLatest } from './durableWriterHelperDispatch';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '../session/mutationOwner';
@@ -22,18 +23,18 @@ export async function applyWriterAppearance(source:AppearanceSnapshot|null|undef
   const owner=captureDocumentMutationOwner();
   const initial=useWriterV2Store.getState(), ids=new Set(initial.selectedIds);
   const fields=useAppearancePreferences.getState().matchFields;
-  let affected:string[]=[];
+  let affected:string[]=[],warnings:string[]=[];
   const result=await dispatchDurableWriterHelperLatest('Match Writer appearance',state=>{
     if(!isDocumentMutationOwnerCurrent(owner)||state.currentDocumentFingerprint!==initial.currentDocumentFingerprint)return null;
-    const updates=state.elements.flatMap(element=>{
-      if(!ids.has(element.id)||element.id===excludeId||state.editingId===element.id)return [];
+    const prepared=prepareIndependentObjectChanges(state.elements.filter(element=>ids.has(element.id)&&element.id!==excludeId&&state.editingId!==element.id),element=>element.id,element=>{
       const patch=planWriterAppearance(source,element,fields);
-      return patch?[{id:element.id,patch}]:[];
+      return patch?{id:element.id,patch}:undefined;
     });
+    const updates=prepared.changes;warnings=prepared.warnings;
     affected=updates.map(u=>u.id);
     return updates.length?{type:'BATCH_UPDATE_WRITER_ELEMENTS',updates}:null;
   });
-  return {changed:result.changed,ids:result.changed?affected:[],message:result.changed?`Applied appearance to ${affected.length} Writer object(s).`:'No compatible changes. Finish active text editing before applying object typography.'};
+  return {changed:result.changed,ids:result.changed?affected:[],message:(result.changed?`Applied appearance to ${affected.length} Writer object(s).`:'No compatible changes. Finish active text editing before applying object typography.')+summarizeObjectWarnings(warnings)};
 }
 export function selectSimilarWriterAppearance(scope:'page'|'document'|'selection'='page'):WriterSelectionActionResult{
   const source=writerAppearanceSource(),state=useWriterV2Store.getState(),settings=useAppearancePreferences.getState();

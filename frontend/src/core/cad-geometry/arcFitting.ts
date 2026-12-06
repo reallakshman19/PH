@@ -111,3 +111,18 @@ export function fitArcToBezier(
     strokeWidth: bezier.strokeWidth,
   };
 }
+
+export type CubicControlPoints = Pick<CadCubicBezier,'p0'|'p1'|'p2'|'p3'>;
+/** de Casteljau subdivision preserves the original parametric curve exactly. */
+export function splitCubicBezier(c:CubicControlPoints,t:number):[CubicControlPoints,CubicControlPoints] {
+  const lerp=(a:Point2D,b:Point2D):Point2D=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+  const a=lerp(c.p0,c.p1),b=lerp(c.p1,c.p2),d=lerp(c.p2,c.p3);
+  const e=lerp(a,b),f=lerp(b,d),q=lerp(e,f);
+  return [{p0:c.p0,p1:a,p2:e,p3:q},{p0:q,p1:f,p2:d,p3:c.p3}];
+}
+
+export function cubicBezierDerivative(c:CubicControlPoints,t:number):Point2D {
+  const u=1-t;
+  return {x:3*(u*u*(c.p1.x-c.p0.x)+2*u*t*(c.p2.x-c.p1.x)+t*t*(c.p3.x-c.p2.x)),
+    y:3*(u*u*(c.p1.y-c.p0.y)+2*u*t*(c.p2.y-c.p1.y)+t*t*(c.p3.y-c.p2.y))};
+}

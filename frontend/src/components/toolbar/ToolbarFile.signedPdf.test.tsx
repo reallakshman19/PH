@@ -195,15 +195,22 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     expect(mocks.savePdfBytes).not.toHaveBeenCalled();
   });
 
-  it('disables editable Save when annotation hydration is incomplete', () => {
+  it('keeps editable Save available when annotation hydration is incomplete', async () => {
     mocks.hydratedDocumentKey = null;
     mocks.nativeIntegrity = { status: 'INCOMPLETE', documentKey: 'sha256:opened' };
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    mocks.composeEditablePdf.mockResolvedValueOnce({
+      bytes: new Uint8Array([1,2,3]), pageCount: 1, recoveryWarnings: ['Original annotations retained'],
+    });
     render(<ToolbarFile />);
     const save = screen.getByRole('button', { name: 'Save' });
-    expect(save).toBeDisabled();
+    expect(save).toBeEnabled();
     fireEvent.click(save);
-    expect(mocks.inspectPdfSignatureRisk).not.toHaveBeenCalled();
-    expect(mocks.composeEditablePdf).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledWith(expect.any(Uint8Array), 'signed-editable-with-warnings.pdf'));
+    expect(mocks.composeEditablePdf).toHaveBeenCalledWith(expect.objectContaining({
+      recoverIndependentStages: true, nativeAuthorizationWarning: expect.any(String),
+    }));
+    expect(mocks.saveAnnotations).not.toHaveBeenCalled();
     expect(mocks.savePdfBytes).not.toHaveBeenCalled();
   });
 
@@ -363,19 +370,13 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     );
   });
 
-  it('offers an editable download after picker denial without retrying through the restricted picker', async () => {
+  it('automatically downloads an editable recovery copy after picker denial', async () => {
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
     mocks.savePdfBytes.mockRejectedValueOnce(new DOMException('picker restricted', 'NotAllowedError'));
     render(<ToolbarFile />);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Save Failed',
-      message: expect.stringContaining('Download editable copy'),
-    })));
-    expect(mocks.downloadBytes).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Download editable copy' }));
-    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledWith(expect.any(Uint8Array), 'signed-editable.pdf'));
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), 'signed-editable-recovery.pdf'));
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({title: 'Save recovered as download'}));
     expect(mocks.savePdfBytes).toHaveBeenCalledTimes(1);
     expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
   });
@@ -402,7 +403,7 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     });
   });
 
-  it.each(['denied', 'prompt', 'AbortError', 'SecurityError'] as const)('keeps edits without writing or downloading when write access returns %s', async (outcome) => {
+  it.each(['denied', 'prompt', 'AbortError', 'SecurityError'] as const)('recovers to a download when write access returns %s', async (outcome) => {
     const requestPermission = vi.fn();
     if (outcome === 'denied' || outcome === 'prompt') requestPermission.mockResolvedValue(outcome);
     else requestPermission.mockRejectedValue(new DOMException('No write access', outcome));
@@ -410,16 +411,11 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
     render(<ToolbarFile />);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Save Not Completed', message: expect.stringContaining('Your edits are still open.'),
-    })));
-    expect(mocks.composeEditablePdf).not.toHaveBeenCalled();
-    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
-    expect(mocks.downloadBytes).not.toHaveBeenCalled();
-    expect(mocks.setSessionState).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Download editable copy' }));
     await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), 'signed-editable.pdf'));
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Using separate copy', message: expect.stringContaining('Your edits are still open.'),
+    }));
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
     expect(requestPermission).toHaveBeenCalledTimes(1);
   });
 
@@ -434,9 +430,9 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     await act(async () => grant('granted'));
 
     await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Save Failed', message: expect.stringContaining('destination changed'),
+      title: 'Saved with warning', message: expect.stringContaining('destination changed'),
     })));
-    expect(mocks.composeEditablePdf).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).toHaveBeenCalledOnce();
     expect(mocks.savePdfBytes).not.toHaveBeenCalled();
   });
 
@@ -451,35 +447,36 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     expect(mocks.downloadBytes).not.toHaveBeenCalled();
   });
 
-  it('does not mistake a failed disk close for picker cancellation', async () => {
+  it('recovers a failed disk close without treating it as picker cancellation or durable Save', async () => {
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
     mocks.savePdfBytes.mockRejectedValueOnce(new PdfDiskWriteError('close', new DOMException('failed to finish', 'AbortError')));
     render(<ToolbarFile />);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith({
-      type: 'error', title: 'Save Failed',
-      message: 'The browser could not finish saving the selected file. Edits remain unsaved. Check the destination or use Download editable copy.',
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), 'signed-editable-recovery.pdf'));
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Save recovered as download', message: expect.stringContaining('browser could not finish saving'),
     }));
-    expect(mocks.failSaveOperation).toHaveBeenCalledTimes(1);
     expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
-    expect(mocks.setSessionState).not.toHaveBeenCalled();
-    expect(mocks.downloadBytes).not.toHaveBeenCalled();
   });
 
-  it.each(['composition', 'recovery journal'] as const)('reports a %s failure without attempting a file write', async (stage) => {
+  it('continues delivery when the local recovery journal fails', async () => {
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
-    const error = new Error('raw processing error not suitable for user');
-    if (stage === 'composition') mocks.composeEditablePdf.mockRejectedValueOnce(error);
-    else mocks.saveAnnotations.mockRejectedValueOnce(error);
+    mocks.saveAnnotations.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
     render(<ToolbarFile />);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), 'signed-editable-with-warnings.pdf'));
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Saved with warning', message: expect.stringContaining('Local annotation recovery storage unavailable'),
+    }));
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+  });
 
-    const message = stage === 'composition'
-      ? 'Could not build the editable PDF from the current document. No PDF was written.'
-      : 'Could not update local annotation recovery data. No PDF was written.';
-    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith({ type: 'error', title: 'Save Failed', message }));
-    expect(mocks.failSaveOperation).toHaveBeenCalledExactlyOnceWith(message);
+  it('reports an unrecoverable composition failure when no bytes can be prepared', async () => {
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    mocks.composeEditablePdf.mockRejectedValueOnce(new Error('No valid PDF bytes'));
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mocks.failSaveOperation).toHaveBeenCalled());
     expect(mocks.savePdfBytes).not.toHaveBeenCalled();
     expect(mocks.downloadBytes).not.toHaveBeenCalled();
   });
@@ -581,13 +578,13 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save Anyway' }));
 
-    await waitFor(() => expect(mocks.failSaveOperation).toHaveBeenCalledWith(expect.stringContaining('Download editable copy')));
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), 'signed-editable-recovery.pdf'));
     expect(mocks.inspectPdfSignatureRisk).toHaveBeenCalledTimes(1);
     expect(mocks.savePdfBytes).toHaveBeenCalledExactlyOnceWith(
       expect.any(Uint8Array), 'signed.pdf', staleHandle,
       { expectedFingerprint: 'sha256:opened', assertSnapshotCurrent: expect.any(Function) },
     );
-    expect(mocks.downloadBytes).not.toHaveBeenCalled();
+    expect(mocks.downloadBytes).toHaveBeenCalledTimes(1);
     expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
     expect(mocks.setSaveHandle).not.toHaveBeenCalled();
   });

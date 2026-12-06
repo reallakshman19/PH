@@ -5,8 +5,10 @@ export function batchSamples(d:ChartDraft,curves:VectorCurve[],axis:'x'|'y',valu
  let id=d.samples.reduce((n,s)=>Math.max(n,s.id),0);
  return values.flatMap(value=>curves.flatMap<Sample>(curve=>{
   const common={series:curve.name??curve.id,curveId:curve.id,yAxis,batchId,queryAxis:axis,queryValue:value};
-  const hits=intersectCurve(curve,active,axis,value);
-  if(!hits.length)return [{...common,id:++id,point:{x:0,y:0},located:false,method:'manual' as const,...(axis==='x'?{overrideX:String(value)}:{overrideY:String(value)})}];
+  let hits:ReturnType<typeof intersectCurve>;
+  let warning:string|undefined;
+  try{hits=intersectCurve(curve,active,axis,value);}catch(cause){hits=[];warning='Curve reading unavailable: '+(cause instanceof Error?cause.message:String(cause));}
+  if(!hits.length)return [{...common,id:++id,point:{x:0,y:0},located:false,method:'manual' as const,...(warning?{warning}:{}),...(axis==='x'?{overrideX:String(value)}:{overrideY:String(value)})}];
   return hits.map(h=>({...common,id:++id,point:h.point,method:h.estimated?'interpolated' as const:curve.source==='raster'||curve.id.startsWith('raster-')?'raster' as const:'vector' as const}));
  }));
 }

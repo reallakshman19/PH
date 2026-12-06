@@ -15,7 +15,7 @@ import {
 } from '@/core/document-history/journal/types';
 import {
   clearHistoryJournalStoreRegistryForTests,
-  registerHistoryJournalStore,
+  registerHistoryJournalStore,resolveHistoryJournalStore,hasVolatileHistory,
 } from '@/core/document-history/journal/registry';
 import { applyRedo, applyUndo } from '@/core/document-history/transactions';
 import { useSessionStore } from '@/core/session/store';
@@ -763,7 +763,7 @@ describe('document transaction history memory', () => {
     });
   });
 
-  it('rolls application history back when durable journal save fails', async () => {
+  it.each([false,true])('rolls application history back when durable journal save fails (throwing rollback subscriber: %s)', async (subscriberFault) => {
     const revisionStore = new MemoryRevisionStore({
       id: 'journal-failure-revisions',
     });
@@ -806,6 +806,12 @@ describe('document transaction history memory', () => {
       new Error('journal quota exceeded'),
     );
 
+    let faults=0;
+    const unsubscribe=useSessionStore.subscribe((next,previous)=>{
+      if(subscriberFault&&next.documentKey==='hash-1'&&previous.documentKey==='hash-2'){
+        faults++;throw new Error('rollback subscriber failed after session restoration');
+      }
+    });
     const failed = commitDocumentMutation({
       command: command('hash-1', 'journal-failure'),
       label: 'Journal failure',
@@ -820,9 +826,10 @@ describe('document transaction history memory', () => {
     await expect(failed).rejects.toMatchObject({
       stage: 'persistence',
     });
-    await expect(failed).rejects.toThrow(
-      /history journal persistence failed/,
-    );
+    try {
+      await expect(failed).rejects.toThrow(/history journal persistence failed/);
+    } finally { unsubscribe(); }
+    expect(faults).toBe(subscriberFault?1:0);
     expect(useSessionStore.getState()).toMatchObject({
       documentKey: 'hash-1',
       activeRevisionId: 'hash-1',
@@ -842,6 +849,30 @@ describe('document transaction history memory', () => {
         },
       }],
     });
+  });
+
+  it('retains a completed structural revision independently when another writer wins publication',async()=>{
+    const revisions=new MemoryRevisionStore({id:'structural-conflict-revs'});
+    await revisions.commit({revisionId:'hash-1',source:new MemorySource({id:'initial',bytes:Uint8Array.from([1])})});
+    registerWorkingRevisionStore(revisions);
+    const journal=new MemoryHistoryJournalStore({id:'structural-conflict'});
+    registerHistoryJournalStore(journal);
+    const baseline=createInitialHistoryJournalManifest({journalId:'structural-shared',revisionStoreId:revisions.id,revisionId:'hash-1',fileName:'fixture.pdf'});
+    await journal.save(baseline);
+    useSessionStore.getState().openDocument({documentKey:'hash-1',revisionStoreId:revisions.id,originalRevisionId:'hash-1',activeRevisionId:'hash-1',
+      historyJournalStoreId:journal.id,historyJournalId:baseline.journalId,historyJournalPersistent:false,fileName:'fixture.pdf',bytes:Uint8Array.from([1]),pageCount:1});
+    const original=journal.saveIfCurrent.bind(journal);
+    const winner={...baseline,fileName:'other-tab.pdf'};
+    vi.spyOn(journal,'saveIfCurrent').mockImplementationOnce(async(expected,next)=>{
+      await journal.save(winner);return original(expected,next);
+    });
+    await expect(commitDocumentMutation({command:command('hash-1','structural-conflict'),label:'Rotate',
+      beforeBytes:Uint8Array.from([1]),afterBytes:Uint8Array.from([2]),revisionMetadata:{beforePageCount:1,afterPageCount:1}})).resolves.toMatchObject({nextDocumentKey:'hash-2'});
+    expect(useSessionStore.getState().activeRevisionId).toBe('hash-2');
+    expect(useHistoryStore.getState().peekUndo()?.after.activeRevisionId).toBe('hash-2');
+    expect(await journal.load(baseline.journalId)).toEqual(winner);
+    expect(hasVolatileHistory(journal.id,baseline.journalId)).toBe(true);
+    expect(await resolveHistoryJournalStore(journal.id)?.load(baseline.journalId)).toMatchObject({activeRevisionId:'hash-2'});
   });
 
   it('does not consume undo history when the target revision store is unavailable', async () => {

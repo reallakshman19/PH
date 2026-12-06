@@ -6,6 +6,7 @@ import type {
 } from '../replayability';
 import {
   assertHistoryStateCheckpointPayload,
+  snapshotHistoryCheckpoint,
   type HistoryStateCheckpointPayload,
 } from './stateCheckpoint';
 
@@ -288,4 +289,17 @@ export function cloneHistoryJournalManifest(
   return JSON.parse(
     JSON.stringify(manifest),
   ) as HistoryJournalManifest;
+}
+
+/** Transaction preparation copies mutable metadata; validated immutable
+ * checkpoint bodies are shared. Public deep-clone behavior is unchanged. */
+export function forkHistoryJournalManifest(manifest:HistoryJournalManifest):HistoryJournalManifest{
+  assertHistoryJournalManifest(manifest);
+  const compact={...manifest,checkpoints:manifest.checkpoints.map(checkpoint=>({...checkpoint,statePayload:undefined}))};
+  const next=JSON.parse(JSON.stringify(compact)) as HistoryJournalManifest;
+  next.checkpoints.forEach((checkpoint,index)=>{
+    const payload=manifest.checkpoints[index].statePayload;
+    if(payload)checkpoint.statePayload=snapshotHistoryCheckpoint(payload);
+  });
+  return next;
 }

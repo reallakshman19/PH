@@ -24,7 +24,9 @@ export function PrintPdfDialog({ owner, onClose }: { owner: DocumentMutationOwne
       if (controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : 'Unable to prepare this document for printing.';
       logError('session', 'Failed to prepare PDF for printing', { error: message });
-      setState({ status: 'failed', message, canPrintSource: error instanceof PrintAnnotationRecoveryError });
+      const source = prepareSourceOnlyPrintPdf(owner);
+      if (source) setState({ status: 'ready', pdf: { ...source, warnings: ['Print preparation unavailable; original source only. Pending edits remain open. ' + message] } });
+      else setState({ status: 'failed', message, canPrintSource: error instanceof PrintAnnotationRecoveryError });
     });
     return () => controller.abort();
   }, [owner]);
@@ -50,6 +52,7 @@ export function PrintPdfDialog({ owner, onClose }: { owner: DocumentMutationOwne
         {state.status === 'preparing' && <p role="status">Preparing a PDF with the current edits…</p>}
         {state.status === 'failed' && <p role="alert">{state.message}</p>}
         {state.status === 'ready' && <p role="status">Print PDF ready. Open the preview and use your PDF viewer’s Print button.</p>}
+        {state.status === 'ready' && Boolean(state.pdf.warnings?.length) && <p role="alert" className="whitespace-pre-line text-amber-700 dark:text-amber-300">{state.pdf.warnings?.join('\n')}</p>}
         {notice && <p role="alert">{notice}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>

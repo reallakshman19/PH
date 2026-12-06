@@ -1,7 +1,8 @@
 import type { OcrRecognitionSettings } from './ocrAreaProcessing';
 import type { OcrEnginePageInput } from './engines/ocrEngineContract';
 import type { OcrProfileId } from './ocrProfiles';
-import type { OcrDocumentResult } from './types';
+import type { OcrDocumentResult, OcrPageResult } from './types';
+import { assertOcrOutput, canRunOcrEngine } from './ocrOutputPolicy';
 import type { OcrJobRunnerSnapshot } from './ocrJobRunner';
 import type { OcrWorkerClient } from './workers/ocrWorkerClient';
 import type { OcrRasterWorkerClient } from './workers/ocrRasterWorkerClient';
@@ -253,6 +254,9 @@ export async function runOcrPipelineRecognition(
   },
 ): Promise<OcrDocumentResult> {
   if (input.mode === 'worker-ocr' || input.mode === 'worker-raster-worker-ocr') {
+    const retained=new Map<number,OcrPageResult>();
+    const requested=new Set(input.pageInputs.map(page=>page.pageIndex));
+    try {
     const result = await runWorkerOcrJob({
       id: input.id,
       documentFingerprint: input.documentFingerprint,
@@ -264,38 +268,51 @@ export async function runOcrPipelineRecognition(
       pages: input.pageInputs,
       signal: input.signal,
       workerClient: input.workerClient,
-      disposeClientAfterRun: input.disposeWorkerClientAfterRun ?? false,
+      disposeClientAfterRun: input.disposeWorkerClientAfterRun ?? !input.workerClient,
       requestTimeoutMs: input.workerTimeoutMs,
-      onProgress: input.onProgress,
+      onProgress: snapshot=>{
+        assertOcrOutput(snapshot.partialResult);
+        if(snapshot.partialResult.documentFingerprint!==input.documentFingerprint)return;
+        for(const page of snapshot.partialResult.pages){
+          const index=page.pageIndex??page.pageNumber-1;
+          const usable = Boolean(page.words?.some(w=>w.text.trim()) || page.blocks.some(b=>b.text?.trim()
+            || b.type==='table' && b.rows?.some(row=>row.cells.some(c=>c.text.trim()))));
+          if(requested.has(index)&&(['success','complete','skipped'].includes(page.status)
+            || page.status==='partial'&&usable))retained.set(index,page);
+        }
+        input.onProgress?.(snapshot);
+      },
     });
 
+    if(result.result.documentFingerprint!==input.documentFingerprint)throw new Error('OCR worker returned another document.');
     return result.result;
+    }catch(cause){
+      if(input.signal?.aborted||cause instanceof Error&&/abort|cancel/i.test(cause.message))throw cause;
+      // Never repeat completed pages. Keep usable partial pages too; the
+      // existing coverage retry mechanism can explicitly revisit them later.
+      const remaining=input.pageInputs.filter(page=>!retained.has(page.pageIndex));
+      const warning={level:'warning' as const,code:'OCR_PIPELINE_FALLBACK_TO_MAIN' as const,message:'OCR worker unavailable; retained '+retained.size+' page result(s), retrying unfinished pages: '+String(cause)};
+      const engineId=canRunOcrEngine(input.engineId)?input.engineId:'tesseract-js';
+      const merge=(doc:OcrDocumentResult):OcrDocumentResult=>{
+        const pages=new Map(retained);
+        for(const page of doc.pages){const index=page.pageIndex??page.pageNumber-1;if(requested.has(index)&&!pages.has(index))pages.set(index,page);}
+        return {...doc,pages:[...pages.values()].sort((a,b)=>(a.pageIndex??a.pageNumber-1)-(b.pageIndex??b.pageNumber-1)),diagnostics:[warning,...doc.diagnostics]};
+      };
+      if(!remaining.length)return merge({documentFingerprint:input.documentFingerprint,createdAt:new Date().toISOString(),engineId,profileId:input.requestedProfileId,pages:[],diagnostics:[]});
+      const recovered=await runOcrJob({id:input.id,documentFingerprint:input.documentFingerprint,engineId,
+        requestedProfileId:input.requestedProfileId,languageHints:input.languageHints,recognition:input.recognition,forceOcr:input.forceOcr,
+        selectedPageIndexes:remaining.map(page=>page.pageIndex),pages:remaining,signal:input.signal,
+        onProgress:snapshot=>input.onProgress?.({...snapshot,partialResult:merge(snapshot.partialResult),job:{...snapshot.job,progress:{...snapshot.job.progress!,totalPages:requested.size,completedPages:retained.size+(snapshot.job.progress?.completedPages??0)}}})});
+      return merge(recovered.result);
+    }
   }
 
-  let finalResult: OcrDocumentResult | null = null;
-
-  await runOcrJob({
-    id: input.id,
-    documentFingerprint: input.documentFingerprint,
-    engineId: input.engineId,
-    requestedProfileId: input.requestedProfileId,
-    languageHints: input.languageHints,
-    recognition: input.recognition,
-    forceOcr: input.forceOcr,
-    selectedPageIndexes: input.pageIndexes,
-    pages: input.pageInputs,
-    signal: input.signal,
-    onProgress: (snapshot) => {
-      finalResult = snapshot.partialResult;
-      input.onProgress?.(snapshot);
-    },
+  const final=await runOcrJob({
+    id:input.id,documentFingerprint:input.documentFingerprint,engineId:input.engineId,
+    requestedProfileId:input.requestedProfileId,languageHints:input.languageHints,recognition:input.recognition,
+    forceOcr:input.forceOcr,selectedPageIndexes:input.pageIndexes,pages:input.pageInputs,signal:input.signal,onProgress:input.onProgress,
   });
-
-  if (!finalResult) {
-    throw new Error('Main-thread OCR pipeline completed without an OCR result.');
-  }
-
-  return finalResult;
+  return final.result;
 }
 
 export function createPlaceholderOcrPageInputs(

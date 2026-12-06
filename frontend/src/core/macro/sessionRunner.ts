@@ -160,6 +160,21 @@ async function runMacroRecipeAgainstSessionNow(
       signal: options?.abortSignal,
     });
 
+    if (commitResult.outcome === 'recovered' && commitResult.artifacts?.length) {
+      const recovered = commitResult.artifacts.filter(item => item.kind === 'pdf')
+        .map(item => ({ name: item.name, bytes: item.bytes }));
+      const outputFiles = [...result.outputFiles, ...recovered];
+      // Recovery artifacts are explicitly queued, never automatically downloaded.
+      // Even when saveOutputs is false, do not discard a completed recovery copy.
+      useMacroOutputQueueStore.getState().enqueueOutputs(recovered, {
+        sourceKind: 'macro', sourceDocumentKey: documentKey, sourceRecipeId: recipe.id,
+      });
+      if (options?.saveOutputs && result.outputFiles.length) useMacroOutputQueueStore.getState().enqueueOutputs(result.outputFiles, {
+        sourceKind: 'macro', sourceDocumentKey: documentKey, sourceRecipeId: recipe.id,
+      });
+      return { ...result, status: 'failed', success: false, rolledBack: true, recoveryOutcome: 'recovered',
+        outputFiles, logs: [...result.logs, '[recovered-copy] ' + commitResult.message] } satisfies MacroExecutionResult;
+    }
     if (!commitResult.success) {
       if (commitResult.error?.code === 'CANCELLED') {
         return cancelledBeforeCommit(result);

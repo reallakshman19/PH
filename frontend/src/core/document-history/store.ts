@@ -1,3 +1,4 @@
+import {hasNativeResourceReferences,setNativeResourceReferenceScope} from '@/core/pdf-annotations/nativeClipboardSource';
 import { create } from 'zustand';
 import type {
   DocumentHistory,
@@ -20,6 +21,7 @@ interface HistoryActions {
 }
 
 export const useHistoryStore = create<DocumentHistory & HistoryActions>((set, get) => ({
+  baseTransactionId:null,
   undoStack: [],
   redoStack: [],
   retainedBytes: 0,
@@ -29,8 +31,10 @@ export const useHistoryStore = create<DocumentHistory & HistoryActions>((set, ge
 
   push: (transaction) =>
     set((state) => {
-      const retention = retainHistorySuffix([...state.undoStack, transaction]);
+      const candidates=[...state.undoStack,transaction];
+      const retention = retainHistorySuffix(candidates);
       return {
+        baseTransactionId:retention.droppedTransactions?candidates[retention.droppedTransactions-1].id:state.baseTransactionId??null,
         undoStack: retention.transactions,
         redoStack: [],
         retainedBytes: retention.retainedBytes,
@@ -66,6 +70,7 @@ export const useHistoryStore = create<DocumentHistory & HistoryActions>((set, ge
 
   clear: () =>
     set({
+      baseTransactionId:null,
       undoStack: [],
       redoStack: [],
       retainedBytes: 0,
@@ -101,3 +106,16 @@ export const useHistoryStore = create<DocumentHistory & HistoryActions>((set, ge
     };
   },
 }));
+
+const nativeHistoryReferences=new WeakMap<Transaction,boolean>();
+function hasNativeHistoryReferences(transaction:Transaction):boolean{
+  const known=nativeHistoryReferences.get(transaction);
+  if(known!==undefined)return known;
+  const found=hasNativeResourceReferences(transaction.before.annotations)||hasNativeResourceReferences(transaction.after.annotations);
+  nativeHistoryReferences.set(transaction,found);
+  return found;
+}
+useHistoryStore.subscribe((next,previous)=>{
+  if(next.undoStack===previous.undoStack&&next.redoStack===previous.redoStack)return;
+  setNativeResourceReferenceScope('history',next.undoStack.some(hasNativeHistoryReferences)||next.redoStack.some(hasNativeHistoryReferences));
+});

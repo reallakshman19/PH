@@ -80,6 +80,10 @@ export async function rasterizeForOcrWithOptionalWorker(
           onProgress: input.onProgress,
         },
       );
+    } catch(cause) {
+      if(input.signal?.aborted||cause instanceof Error&&/abort|cancel/i.test(cause.message))throw cause;
+      // Same source bytes and raster settings; no synthetic page replacement.
+      input.onProgress?.({status:'running',completedPages:0,totalPages:input.pageIndexes.length,message:'Raster worker failed; retrying with browser rasterizer.'});
     } finally {
       if (shouldDispose) {
         client.dispose();
@@ -135,6 +139,9 @@ export async function rasterizeRegionForOcrWithOptionalWorker(
       }
 
       return page;
+    } catch(cause) {
+      if(input.signal?.aborted||cause instanceof Error&&/abort|cancel/i.test(cause.message))throw cause;
+      input.onProgress?.({status:'running',completedPages:0,totalPages:1,message:'Raster worker failed; retrying selected region in browser.'});
     } finally {
       if (shouldDispose) {
         client.dispose();
@@ -151,6 +158,7 @@ export async function rasterizeRegionForOcrWithOptionalWorker(
     mimeType: input.mimeType ?? 'image/png',
     quality: input.quality,
     preprocessing: input.preprocessing,
+    signal:input.signal,
   });
 
   return rasterizedPdfPageToOcrEnginePageInput(rasterized);

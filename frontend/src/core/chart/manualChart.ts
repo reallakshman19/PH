@@ -5,7 +5,7 @@ export type Point = { x: number; y: number };
 export type Scale = 'linear' | 'log';
 export type Anchor = { point: Point; value: string };
 export type Axis = { label: string; scale: Scale; multiplier?: number; anchors: [Anchor | null, Anchor | null] };
-export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string; method?: 'vector' | 'raster' | 'manual' | 'interpolated'; curveId?: string; yAxis?: 'left'|'right'; located?: boolean; category?: string; basePoint?: Point; pieShare?: number; batchId?: string; queryAxis?: 'x'|'y'; queryValue?: number };
+export type Sample = { id: number; point: Point; series: string; overrideX?: string; overrideY?: string; method?: 'vector' | 'raster' | 'manual' | 'interpolated'; curveId?: string; yAxis?: 'left'|'right'; located?: boolean; category?: string; basePoint?: Point; pieShare?: number; batchId?: string; queryAxis?: 'x'|'y'; queryValue?: number; warning?: string };
 export type ChartDraft = { x: Axis; y: Axis; yRight?: Axis; samples: Sample[]; extraction?: ChartExtraction };
 export type ChartExtraction={vectors?:VectorCurve[];rasters?:VectorCurve[];plot?:Plot|null;labels?:Label[];names?:Record<string,string>;bridgeGaps?:boolean};
 export function newChartDraft(): ChartDraft {
@@ -61,8 +61,8 @@ function csvText(value: string): string {
 export function chartCsv(draft: ChartDraft): string {
   const dual=draft.samples.some(s=>s.yAxis==='right');
   const categorical=draft.samples.some(s=>s.category!==undefined);
-  const pie=draft.samples.some(s=>s.pieShare!==undefined);
-  return [[csvText('Series'),csvText(draft.x.label || 'X'),csvText(draft.y.label || 'Y'),...(dual?[csvText(draft.yRight?.label||'Y right')]:[]),...(categorical?[csvText('Category')]:[]),...(pie?[csvText('Pie share (%)')]:[]),csvText('Method')].join(','),
-    ...draft.samples.map(s => { const v=sampleValues(draft,s); return [csvText(s.series),formatValue(v.x),s.yAxis==='right'?'':formatValue(v.y),...(dual?[s.yAxis==='right'?formatValue(v.y):'']:[]),...(categorical?[csvText(s.category??'')]:[]),...(pie?[formatValue(s.pieShare??null)]:[]),csvText(s.method??'manual')].join(','); })
+  const pie=draft.samples.some(s=>s.pieShare!==undefined),warned=draft.samples.some(s=>s.warning);
+  return [[csvText('Series'),csvText(draft.x.label || 'X'),csvText(draft.y.label || 'Y'),...(dual?[csvText(draft.yRight?.label||'Y right')]:[]),...(categorical?[csvText('Category')]:[]),...(pie?[csvText('Pie share (%)')]:[]),csvText('Method'),...(warned?[csvText('Warning')]:[])].join(','),
+    ...draft.samples.map(s => { const v=sampleValues(draft,s); return [csvText(s.series),formatValue(v.x),s.yAxis==='right'?'':formatValue(v.y),...(dual?[s.yAxis==='right'?formatValue(v.y):'']:[]),...(categorical?[csvText(s.category??'')]:[]),...(pie?[formatValue(s.pieShare??null)]:[]),csvText(s.method??'manual'),...(warned?[csvText(s.warning??'')]:[])].join(','); })
   ].join('\r\n')+'\r\n';
 }

@@ -221,6 +221,7 @@ describe('ocrJobRunner', () => {
       id: 'job-missing-engine',
       documentFingerprint: 'doc-missing-engine',
       engineId: 'missing',
+      registry: createOcrEngineRegistry([]),
       now: '2026-01-01T00:00:00.000Z',
       pages: [
         {
@@ -235,6 +236,20 @@ describe('ocrJobRunner', () => {
 
     expect(result.job.status).toBe('failed');
     expect(result.result.diagnostics.some((item) => item.code === 'OCR_ENGINE_FAILED')).toBe(true);
+  });
+
+  it('retries a failed page with a registered alternative and retains the actual engine in diagnostics',async()=>{
+    const primary:OcrEngine={...mockOcrEngine,id:'primary',async recognize(input){
+      if(input.pages[0].pageIndex===1)throw new Error('primary failed');
+      return {...await mockOcrEngine.recognize(input),engineId:'primary'};
+    }};
+    const alternative:OcrEngine={...mockOcrEngine,id:'alternative',async recognize(input){return {...await mockOcrEngine.recognize(input),engineId:'alternative'};}};
+    const result=await runOcrJob({id:'job-fallback',documentFingerprint:'doc-fallback',engineId:'primary',
+      registry:createOcrEngineRegistry([primary,alternative]),fallbackEngineIds:['alternative'],
+      pages:[0,1].map(pageIndex=>({pageIndex,imageBytes:Uint8Array.of(1),width:595,height:842,imageCount:1}))});
+    expect(result.job.status).toBe('completed');
+    expect(result.result.pages).toHaveLength(2);
+    expect(result.result.pages[1].diagnostics?.some(d=>d.message.includes('using alternative'))).toBe(true);
   });
 
   it('marks job partial when one page engine call fails', async () => {

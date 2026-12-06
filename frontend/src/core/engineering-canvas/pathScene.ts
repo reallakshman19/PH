@@ -50,6 +50,8 @@ function withSnapCenter(shape:SourceScenePath,bounds:SceneRect):SceneRect {
 }
 
 const LEAF_SIZE = 16;
+const finiteBounds = (b:SceneRect) => [b.x,b.y,b.width,b.height,b.x+b.width,b.y+b.height].every(Number.isFinite) && b.width>=0 && b.height>=0;
+
 
 function build<T extends IndexedPath>(entries: T[]): Node<T> | undefined {
   if (!entries.length) return undefined;
@@ -88,8 +90,9 @@ function translated(entry: IndexedPath, dx=0, dy=0, renderShape=entry.shape): Na
 export class NativePathScene {
   private readonly root: Node | undefined;
   private readonly byId: ReadonlyMap<string,IndexedPath>;
+  private readonly sourceEntries: readonly IndexedPath[];
   private readonly originalEntities = new WeakMap<IndexedPath,NativePathEntity>();
-  private readonly transformed = new WeakMap<PathPlacement, {source:SourceScenePath; transform:AffineMatrix2D; rendered:SourceScenePath}>();
+  private readonly transformed = new WeakMap<PathPlacement, {source:SourceScenePath; transform:AffineMatrix2D; appearanceKey:string; rendered:SourceScenePath}>();
 
   constructor(paths: readonly SourceScenePath[]) {
     const entries = paths.map((shape,order): IndexedPath => {
@@ -101,7 +104,10 @@ export class NativePathScene {
       return { shape,order,bounds:withSnapCenter(shape,painted && cushioned ? union(painted,cushioned) : shape.bounds) };
     });
     this.byId = new Map(entries.map(entry => [entry.shape.id,entry]));
-    this.root = build(entries);
+    this.sourceEntries = entries.filter(entry=>finiteBounds(entry.bounds));
+    // A malformed record must not poison the bounds of the entire tree.
+    // All original objects remain addressable by ID.
+    try { this.root = build([...this.sourceEntries]); } catch { this.root = undefined; }
   }
 
   private placed(entry:IndexedPath,edit?:PathPlacement):NativePathEntity {
@@ -110,12 +116,12 @@ export class NativePathScene {
       if(!entity){entity=translated(entry);this.originalEntities.set(entry,entity);}
       return entity;
     }
-    const painted = withCadPaint(entry.shape, edit?.appearance);
-    if (!edit?.transform) return translated(entry,edit?.x,edit?.y,painted);
-    const transform = edit.transform;
+    if (!edit?.transform) return translated(entry,edit?.x,edit?.y,withCadPaint(entry.shape,edit?.appearance));
+    const transform = edit.transform, appearanceKey=JSON.stringify(edit.appearance??null);
     let cached=this.transformed.get(edit);
-    if (cached?.source!==entry.shape || !cached.transform.every((v,i) => v===transform[i])) {
-      cached={source:entry.shape,transform:[...transform],rendered:transformNativePath(painted,transform)};
+    if (cached?.source!==entry.shape || cached.appearanceKey!==appearanceKey || !cached.transform.every((v,i) => v===transform[i])) {
+      const painted=withCadPaint(entry.shape,edit.appearance);
+      cached={source:entry.shape,transform:[...transform],appearanceKey,rendered:transformNativePath(painted,transform)};
       this.transformed.set(edit,cached);
     }
     return translated(entry,edit.x,edit.y,cached.rendered);
@@ -137,14 +143,16 @@ export class NativePathScene {
       overrides.set(id,entity);
       if (entity) entries.push(entity);
     }
-    const root = build(entries);
+    const validEntries=entries.filter(entry=>finiteBounds(entry.bounds));
+    let root:Node<NativePathEntity>|undefined;
+    try { root=build([...validEntries]); } catch { root=undefined; }
     return {
       get: (id) => {
         if (overrides.has(id)) return overrides.get(id);
         const entry = this.byId.get(id);
         return entry && this.placed(entry);
       },
-      query: (rect,layer) => this.queryPrepared(rect,root,overrides,layer),
+      query: (rect,layer) => this.queryPrepared(rect,root,validEntries,overrides,layer),
     };
   }
 
@@ -154,10 +162,10 @@ export class NativePathScene {
   }
 
   private queryPrepared(rect: SceneRect, root: Node<NativePathEntity> | undefined,
-    overrides: ReadonlyMap<string,NativePathEntity | undefined>, layer?: string): NativePathEntity[] {
+    movedEntries: readonly NativePathEntity[], overrides: ReadonlyMap<string,NativePathEntity | undefined>, layer?: string): NativePathEntity[] {
     const base:IndexedPath[]=[],moved:NativePathEntity[]=[];
-    visit(this.root,rect,base);
-    visit(root,rect,moved);
+    if(this.root)visit(this.root,rect,base);else for(const entry of this.sourceEntries)if(sceneIntersects(rect,entry.bounds))base.push(entry);
+    if(root)visit(root,rect,moved);else for(const entry of movedEntries)if(sceneIntersects(rect,entry.bounds))moved.push(entry);
     const result:NativePathEntity[]=[];
     for(const entry of base){
       if(overrides.has(entry.shape.id)||(layer&&entry.shape.layerName!==layer))continue;

@@ -1,6 +1,6 @@
 import type { OcrRecognitionSettings } from './ocrAreaProcessing';
 
-import { assertOcrOutput, canRunOcrEngine } from './ocrOutputPolicy';
+import { assertOcrOutput } from './ocrOutputPolicy';
 import type {
   OcrAffineTransform,
   OcrDocumentResult,
@@ -25,7 +25,7 @@ import {
   type OcrPreflightResult,
 } from './ocrPreflight';
 import { getOcrProfile, type OcrProfileId } from './ocrProfiles';
-import { defaultOcrEngineRegistry } from './engines/ocrEngineRegistry';
+import { defaultOcrEngineRegistry,resolveOcrEngineCandidates } from './engines/ocrEngineRegistry';
 
 export interface OcrJobRunnerPageInput extends OcrEnginePageInput {
   imageCount?: number;
@@ -47,6 +47,7 @@ export interface RunOcrJobInput {
   selectedPageIndexes?: number[];
   pages: OcrJobRunnerPageInput[];
   registry?: OcrEngineRegistry;
+  fallbackEngineIds?:readonly string[];
   now?: string;
 
   /**
@@ -87,8 +88,9 @@ export async function runOcrJob(
   const isTest = typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
   const defaultEngine = isTest ? 'mock' : 'tesseract-js';
   const registry = input.registry ?? defaultOcrEngineRegistry;
-  const engineId = input.engineId ?? defaultEngine;
-  const engine = canRunOcrEngine(engineId) ? registry.getEngine(engineId) : null;
+  const requestedEngineId=input.engineId??defaultEngine;
+  const engines=resolveOcrEngineCandidates(registry,requestedEngineId,input.fallbackEngineIds);
+  const engineId=engines[0]?.id??requestedEngineId;
 
   const preflight = runOcrPreflight({
     documentFingerprint: input.documentFingerprint,
@@ -125,8 +127,9 @@ export async function runOcrJob(
     profileId: input.requestedProfileId ?? 'clean-scan',
     createdAt: input.now,
   });
+  if(engineId!==requestedEngineId)result.diagnostics.push({level:'warning',code:'OCR_ENGINE_FAILED',message:'Requested engine '+requestedEngineId+' unavailable; using '+engineId+'.'});
 
-  if (!engine) {
+  if (!engines.length) {
     const failedJob = updateOcrJobProgress(job, {
       status: 'failed',
       errorMessage: `OCR engine not found: ${engineId}`,
@@ -203,7 +206,7 @@ export async function runOcrJob(
   });
 
   const completedPages: OcrPageResult[] = [];
-  const documentDiagnostics: OcrDiagnostic[] = [...preflight.diagnostics];
+  const documentDiagnostics: OcrDiagnostic[] = [...result.diagnostics,...preflight.diagnostics];
 
   for (const pageIndex of preflight.queuedPageIndexes) {
     throwIfCancelled(input.signal);
@@ -282,7 +285,8 @@ export async function runOcrJob(
                 viewportTransform: page.viewportTransform,
               })
             : await recognizeSinglePage({
-                engine,
+                engines,
+                diagnostics:documentDiagnostics,
                 documentFingerprint: input.documentFingerprint,
                 page,
                 profileId: profile.id,
@@ -357,7 +361,7 @@ export async function runOcrJob(
     }
   }
 
-  const finalStatus = finalJobStatus(job);
+  const finalStatus=finalJobStatus(job)==='completed'&&completedPages.some(page=>page.status==='partial')?'partial':finalJobStatus(job);
 
   const finalJob = updateOcrJobProgress(job, {
     status: finalStatus,
@@ -402,7 +406,8 @@ export async function runOcrJob(
 }
 
 async function recognizeSinglePage(input: {
-  engine: OcrEngine;
+  engines: OcrEngine[];
+  diagnostics: OcrDiagnostic[];
   documentFingerprint: string;
   page: OcrJobRunnerPageInput;
   profileId: OcrProfileId;
@@ -410,36 +415,35 @@ async function recognizeSinglePage(input: {
   recognition?: OcrRecognitionSettings;
   signal?: AbortSignal;
 }): Promise<OcrPageResult> {
-  const engineResult = await input.engine.recognize({
-    documentFingerprint: input.documentFingerprint,
-    profile: getOcrProfile(input.profileId, input.languageHints, input.recognition),
-    pages: [input.page],
-    abortSignal: input.signal,
-  });
-
-  assertOcrOutput(engineResult);
-
-  const pageResult = engineResult.pages.find(
-    (page) => page.pageIndex === input.page.pageIndex,
-  );
-
-  if (!pageResult) {
-    throw new Error(`OCR engine returned no page result for pageIndex ${input.page.pageIndex}.`);
+  const warnings:OcrDiagnostic[]=[];
+  let lastError:unknown;
+  for(const engine of input.engines){
+    try{
+      throwIfCancelled(input.signal);
+      const doc=await engine.recognize({documentFingerprint:input.documentFingerprint,
+        profile:getOcrProfile(input.profileId,input.languageHints,input.recognition),pages:[input.page],abortSignal:input.signal});
+      throwIfCancelled(input.signal);
+      assertOcrOutput(doc);
+      if(doc.documentFingerprint!==input.documentFingerprint)throw new Error('OCR result belongs to another document.');
+      const page=doc.pages.find(p=>p.pageIndex===input.page.pageIndex);
+      if(!page)throw new Error('OCR engine returned no page result for pageIndex '+input.page.pageIndex+'.');
+      const failure=[...(page.diagnostics??[]),...doc.diagnostics].find(d=>d.level==='error'&&d.code==='OCR_ENGINE_FAILED'&&(d.pageIndex===undefined||d.pageIndex===input.page.pageIndex));
+      const usable=Boolean(page.words?.some(w=>w.text.trim())||page.blocks.some(b=>b.text?.trim()||b.type==='table'&&b.rows?.some(row=>row.cells.some(c=>c.text.trim()))));
+      const incomplete=Boolean(failure||!['complete','success','partial'].includes(page.status)||page.status==='partial'&&!usable);
+      if(incomplete&&!usable)throw new Error(failure?.message??'OCR recognition did not finish: '+page.status);
+      if(engine!==input.engines[0])warnings.push({level:'warning',code:'OCR_ENGINE_FAILED',pageIndex:input.page.pageIndex,message:'Page recovered using '+doc.engineId+'.'});
+      if(incomplete)warnings.push({level:'warning',code:'OCR_ENGINE_FAILED',pageIndex:input.page.pageIndex,message:'Available partial reading retained: '+(failure?.message??page.status)});
+      input.diagnostics.push(...warnings);
+      const viewport=cloneOcrAffineTransform(input.page.viewportTransform);
+      return {...page,...(incomplete?{status:'partial' as const}:{}),...(!page.viewportTransform&&viewport&&page.geometryProvenance==='pdf-user-space-v2'?{viewportTransform:viewport}:{}),
+        diagnostics:[...(page.diagnostics??[]),...warnings]};
+    }catch(cause){
+      throwIfCancelled(input.signal);lastError=cause;
+      warnings.push({level:'warning',code:'OCR_ENGINE_FAILED',pageIndex:input.page.pageIndex,message:engine.id+': '+String(cause)});
+    }
   }
-
-  const inputViewport = cloneOcrAffineTransform(input.page.viewportTransform);
-  if (
-    !pageResult.viewportTransform
-    && inputViewport
-    && pageResult.geometryProvenance === 'pdf-user-space-v2'
-  ) {
-    return {
-      ...pageResult,
-      viewportTransform: inputViewport,
-    };
-  }
-
-  return pageResult;
+  input.diagnostics.push(...warnings);
+  throw lastError??new Error('No OCR engine available.');
 }
 
 function createEmptyOcrDocumentResult(input: {

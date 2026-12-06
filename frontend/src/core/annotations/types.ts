@@ -216,6 +216,10 @@ export interface AnnotationData extends Record<string, unknown> {
   /** A local visual edit invalidated the cached source appearance preview. */
   nativeAppearanceDirty?: boolean;
   nativeAppearanceRotation?: number;
+  /** Reader-derived original view rotation of a rigid-transformable FreeText AP. */
+  nativeFreeTextSourceRotation?:number;
+  /** Explicit group-scale intent; field transitions are recorded with history. */
+  nativeFreeTextGroupAffine?:boolean;
   nativeAppearancePageRotation?: number;
   /** Ephemeral source validation for native square/circle appearance rotation. */
   nativeBoxShapeImported?: boolean;
@@ -237,7 +241,7 @@ export interface AnnotationData extends Record<string, unknown> {
   /** Rotation needed to retain a copied text annotation's visual orientation. */
   nativeOrientationAdjustment?: number;
   /** Origin used to clone native appearance and popup graphs within a PDF. */
-  nativeCopySource?: { pageNumber: number; nativeName: string; ambiguous?: boolean; requiresSource?: boolean };
+  nativeCopySource?: { pageNumber: number; nativeName: string; ambiguous?: boolean; requiresSource?: boolean; assetId?: string };
 }
 
 export interface PdfAnnotation {

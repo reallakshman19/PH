@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { AnnotationMode, type PDFDocumentProxy } from 'pdfjs-dist';
+import { AnnotationMode, getDocument, type PDFDocumentProxy } from 'pdfjs-dist';
+import { loadNativeClipboardSource } from '@/core/pdf-annotations/nativeClipboardSource';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { renderIsolatedNativeAppearances } from './nativeAppearanceFallback';
 import { displayOptionalContent } from '@/adapters/pdf-renderer/displayOptionalContent';
@@ -89,7 +90,8 @@ export function useNativeAppearancePreviews(doc: PDFDocumentProxy, annotations: 
     .filter((item) => typeof item.data.nativeAppearanceRef === 'string'
       && (item.type === 'stamp' || (item.data.nativeAppearanceImported === true
         && ['textbox', 'callout', 'line', 'arrow', 'shape-rect', 'shape-ellipse', 'shape-cloud'].includes(item.type))))
-    .map((item) => ({ ref: item.data.nativeAppearanceRef!, page: item.data.nativeCopySource?.pageNumber ?? item.pageNumber }));
+    .map((item) => ({ id:item.id,ref: item.data.nativeAppearanceRef!, page: item.data.nativeCopySource?.pageNumber ?? item.pageNumber,
+      assetId:item.data.nativeCopySource?.assetId }));
   const requestKey = JSON.stringify(requests.sort((a, b) => a.page - b.page || a.ref.localeCompare(b.ref)));
   // Only request actual paint changes in imported drawing artwork. The
   // native renderer resolves each target against the PDF source model.
@@ -117,41 +119,51 @@ export function useNativeAppearancePreviews(doc: PDFDocumentProxy, annotations: 
     doc: PDFDocumentProxy;
     requestKey: string;
     images: Record<string, string>;
+    externalImages:Record<string,string>;
   } | null>(null);
 
   useEffect(() => {
     let active = true;
-    const wanted = JSON.parse(requestKey) as Array<{ ref: string; page: number }>;
-    if (!wanted.length) {
-      return () => { active = false; };
-    }
-    const pageNumbers = [...new Set(wanted.map((item) => item.page))];
-    void Promise.all(pageNumbers.map(async (number) => [
-      number,
-      await sourcePageAppearances(doc, number, wanted
-        .filter((item) => item.page === number)
-        .map((item) => item.ref)),
-    ] as const))
-      .then((entries) => {
-        if (!active) return;
-        const pages = new Map(entries);
-        const next: Record<string, string> = {};
-        for (const item of wanted) {
-          const image = pages.get(item.page)?.get(item.ref);
-          if (image) next[item.ref] = image;
-        }
-        setResult({ doc, requestKey, images: next });
-      })
-      .catch(() => {
-        if (active) setResult({ doc, requestKey, images: {} });
-      });
+    const wanted = JSON.parse(requestKey) as Array<{id:string;ref:string;page:number;assetId?:string}>;
+    if (!wanted.length) return () => { active = false; };
+    void (async()=>{
+      const local=wanted.filter(item=>!item.assetId);
+      const external=wanted.filter(item=>item.assetId);
+      const next:Record<string,string>={};
+      const externalImages:Record<string,string>={};
+      for(const number of new Set(local.map(item=>item.page))){
+        try{
+          const images=await sourcePageAppearances(doc,number,local.filter(item=>item.page===number).map(item=>item.ref));
+          for(const item of local.filter(item=>item.page===number)){const image=images.get(item.ref);if(image)next[item.ref]=image;}
+        }catch(cause){logError('annotation','Local appearance preview unavailable',{pageNumber:number,error:String(cause)});}
+        if(!active)return;
+      }
+      for(const assetId of new Set(external.map(item=>item.assetId!))){
+        if(!active)return;
+        let donor:PDFDocumentProxy|undefined;
+        try{
+          const bytes=await loadNativeClipboardSource(assetId);
+          donor=await getDocument({data:Uint8Array.from(bytes)}).promise;
+          const items=external.filter(item=>item.assetId===assetId);
+          for(const page of new Set(items.map(item=>item.page))){
+            const members=items.filter(item=>item.page===page);
+            const images=await sourcePageAppearances(donor,page,members.map(item=>item.ref));
+            for(const item of members){const image=images.get(item.ref);if(image)externalImages[item.id]=image;}
+          }
+        }catch(cause){logError('annotation','Native clipboard appearance unavailable',{assetId,error:String(cause)});}
+        finally{if(donor)await donor.destroy().catch(()=>undefined);}
+      }
+      if(active)setResult({doc,requestKey,images:next,externalImages});
+    })().catch(()=>{if(active)setResult({doc,requestKey,images:{},externalImages:{}});});
     return () => { active = false; };
   }, [doc, requestKey]);
   // PDF.js object IDs are only unique within their document. Never show
   // another file's appearance while the new document's images are loading.
   if (!requests.length) return { images: {}, state: 'unavailable' };
   if (result?.doc !== doc || result.requestKey !== requestKey) return { images: {}, state: 'loading' };
-  return { images: result.images, ...(Object.keys(editedImages).length ? { editedImages } : {}), state: Object.keys(result.images).length ? 'ready' : 'unavailable' };
+  const perObject={...editedImages,...result.externalImages};
+  return {images:result.images,...(Object.keys(perObject).length?{editedImages:perObject}:{}),
+    state:Object.keys(result.images).length||Object.keys(perObject).length?'ready':'unavailable'};
 }
 
 export function useNativeAnnotationAppearances(doc: PDFDocumentProxy, annotations: PdfAnnotation[]): Record<string, string> {

@@ -21,6 +21,7 @@ export function guidedRegionTableToWriter(region:OcrRegion,result:Extract<Guided
     const unresolvedIds = new Set(result.table.rows.flat()
       .filter(cell => cell.status !== 'blank' && !reading(cell).trim()).map(cell => cell.id));
     if(conflicts)converted.warnings.push(`${conflicts} native/OCR differences; existing OCR candidates retained. Compare with the source if needed.`);
+    converted.warnings.push(...(result.warnings??[]));
     return { ...converted, unresolvedIds };
   }
   const fallback=result.nativeTable?{block:result.nativeTable,warnings:['Existing native PDF vector geometry reused.']}:result.recoveredTable?
@@ -28,5 +29,5 @@ export function guidedRegionTableToWriter(region:OcrRegion,result:Extract<Guided
     words:result.fallbackWords??result.nativeWords,text:result.fallbackText,viewportTransform:result.viewportTransform});
   const imported=importOcrTable(fallback.block);
   return {element:createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region,tableData:imported.data}),
-    warnings:[...fallback.warnings,...imported.warnings]};
+    warnings:[...(result.warnings??[]),...fallback.warnings,...imported.warnings]};
 }

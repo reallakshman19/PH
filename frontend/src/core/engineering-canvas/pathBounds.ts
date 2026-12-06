@@ -1,14 +1,11 @@
 import type { CadHarvestedPath, Point2D } from '../cad-geometry/types';
+import { evaluateCubicBezier } from '../cad-geometry/arcFitting';
 import { ellipseBounds } from './analyticEllipse';
 import type { SceneRect } from '../cad-geometry/sourceScene';
 
 /** Evaluate a cubic without replacing its original control points. */
 export function cubicPoint(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D, t: number): Point2D {
-  const u = 1 - t;
-  return {
-    x: u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x,
-    y: u*u*u*p0.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*p3.y,
-  };
+  return evaluateCubicBezier(p0,p1,p2,p3,t);
 }
 
 // Derivative roots in the open unit interval. Normalize the differences to

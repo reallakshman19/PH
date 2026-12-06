@@ -11,6 +11,7 @@ import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 export function resetInteractionState(): void {
   cancelMatchProperties();
   useEditorStore.getState().setActiveTool('select');
+  useEditorStore.getState().setAnnotationMultiSelect(false);
   useAnnotationStore.getState().clearSelection();
   useAnnotationStore.getState().setActiveAnnotationId(null);
   useCalloutStore.getState().setActiveTool('select');

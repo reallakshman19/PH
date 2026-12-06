@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { useSessionStore } from '@/core/session/store';
 import { degrees, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRef, PDFStream, PDFString } from 'pdf-lib';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
-import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
+import { createNativeAnnotationClipboardCapsule, writeNativePdfAnnotations } from './nativeAnnotationWriter';
+import {retainNativeClipboardSource} from './nativeClipboardSource';
 import { materializeCopiedAnnotations } from './materializeCopiedAnnotations';
 
 async function fixture(withReplies = false) {
@@ -53,6 +55,70 @@ function bySubtype(annots: PDFArray, subtype: string) {
 }
 
 describe('cross-page native annotation copy', () => {
+  it('pastes imported artwork from the live multi-document clipboard and reopens the written PDF',async()=>{
+    const bytes=await fixture(true);
+    const original=(await readNativePdfAnnotations(bytes)).annotations.find(a=>a.type==='stamp')!;
+    const sourceKey='native-clipboard-source',targetKey='native-clipboard-target';
+    const graph=(key:string)=>({pages:[{pageId:key+'-page',documentKey:key,originalPageNumber:1,currentIndex:0,width:300,height:400,rotation:0 as const}]});
+    const store=useAnnotationStore.getState();
+    useSessionStore.getState().clearDocument();
+    useSessionStore.getState().openDocument({documentKey:sourceKey,fileName:'source.pdf',bytes,pageCount:1,pageGraph:graph(sourceKey)});
+    useAnnotationStore.setState({nativeIntegrity:{status:'COMPLETE',documentKey:sourceKey},hydratedDocumentKey:sourceKey});
+    store.setAnnotations([original]);store.setSelection([original.id]);store.copySelection();
+    const target=await PDFDocument.create();target.addPage([300,400]);
+    const targetBytes=await target.save();
+    useSessionStore.getState().openDocument({documentKey:targetKey,fileName:'target.pdf',bytes:targetBytes,pageCount:1,pageGraph:graph(targetKey)});
+    useAnnotationStore.setState({nativeIntegrity:{status:'COMPLETE',documentKey:targetKey},hydratedDocumentKey:targetKey});
+    store.setAnnotations([]);store.pasteClipboard(1);
+    await vi.waitFor(()=>expect(useAnnotationStore.getState().annotations).toHaveLength(1),{timeout:10000});
+    const copy=useAnnotationStore.getState().annotations[0];
+    expect(copy.data.nativeCopySource?.assetId).toMatch(/^[a-f0-9]{64}$/);
+    expect(copy.data.nativeSourceRef).toBeUndefined();
+    const output=await writeNativePdfAnnotations(targetBytes,[copy]);
+    const reopened=(await readNativePdfAnnotations(output.bytes)).annotations.find(a=>a.id===copy.id)!;
+    expect(reopened.data.review?.replies.map(r=>r.content)).toEqual(['first reply','nested reply']);
+    expect(reopened.rect).toEqual(copy.rect);
+    useSessionStore.getState().clearDocument();
+  });
+
+  it('transfers an isolated imported stamp, nested appearance resources and reply graph into a different cropped PDF',async()=>{
+    const donor=await PDFDocument.load(await fixture(true));
+    const page=donor.getPage(0);
+    page.drawText('DONOR PAGE CONTENT MUST NOT TRANSFER');
+    const root=bySubtype(page.node.lookup(PDFName.of('Annots'),PDFArray),'Stamp').dict;
+    const inner=donor.context.register(donor.context.flateStream('q 0 1 0 rg 0 0 8 8 re f Q',{
+      Type:'XObject',Subtype:'Form',BBox:[0,0,8,8],Resources:{},
+    }));
+    const form=donor.context.register(donor.context.flateStream('q /Inner Do Q',{
+      Type:'XObject',Subtype:'Form',BBox:[0,0,80,30],Resources:{XObject:{Inner:inner}},
+    }));
+    root.set(PDFName.of('AP'),donor.context.obj({N:form}));
+    const sourceBytes=await donor.save();
+    const original=(await readNativePdfAnnotations(sourceBytes)).annotations.find(a=>a.type==='stamp')!;
+    const capsule=await createNativeAnnotationClipboardCapsule(sourceBytes,original);
+    const capsuleDoc=await PDFDocument.load(capsule.bytes);
+    expect(capsuleDoc.getPageCount()).toBe(1);
+    expect(capsuleDoc.getPage(0).node.get(PDFName.of('Contents'))).toBeUndefined();
+    const backing=await retainNativeClipboardSource(capsule.bytes);
+    const target=await PDFDocument.create();
+    const dest=target.addPage([500,600]);dest.setCropBox(25,30,300,400);dest.setRotation(degrees(90));
+    const targetBytes=await target.save();
+    const data={...original.data,nativeCopySource:{assetId:backing.assetId,pageNumber:1,nativeName:capsule.model.data.nativeOriginalName??capsule.model.id,requiresSource:true}};
+    delete data.nativeSourceRef;delete data.nativeOriginalName;
+    if(data.review)data.review={...data.review,replies:data.review.replies.map(r=>({...r,nativeCopySourceId:r.id}))};
+    const copy={...original,id:'foreign-copy',rect:{...original.rect,x:original.rect.x+18,y:original.rect.y+18},data};
+    const output=await writeNativePdfAnnotations(targetBytes,[copy]);
+    const reopened=await PDFDocument.load(output.bytes);
+    expect(reopened.getPageCount()).toBe(1);
+    const targetAnnots=reopened.getPage(0).node.lookup(PDFName.of('Annots'),PDFArray);
+    const resultRoot=bySubtype(targetAnnots,'Stamp').dict;
+    const wrapper=resultRoot.lookup(PDFName.of('AP'),PDFDict).lookup(PDFName.of('N'),PDFStream);
+    const normal=wrapper.dict.lookup(PDFName.of('Resources'),PDFDict).lookup(PDFName.of('XObject'),PDFDict).lookup(PDFName.of('OriginalAppearance'),PDFStream);
+    expect(normal.dict.lookup(PDFName.of('Resources'),PDFDict).lookup(PDFName.of('XObject'),PDFDict).lookup(PDFName.of('Inner'),PDFStream).getContents().length).toBeGreaterThan(0);
+    const imported=(await readNativePdfAnnotations(output.bytes)).annotations.find(a=>a.id==='foreign-copy')!;
+    expect(imported.rect).toEqual(copy.rect);
+    expect(imported.data.review?.replies.map(r=>r.content)).toEqual(['first reply','nested reply']);
+  });
   it('materializes a copied native appearance and its comment graph before a page mutation', async () => {
     const bytes = await fixture(true);
     const loaded = await readNativePdfAnnotations(bytes);

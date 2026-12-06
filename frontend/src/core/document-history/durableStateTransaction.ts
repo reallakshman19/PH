@@ -1,3 +1,4 @@
+import {withNativeResourceOperation,hasNativeResourceReferences} from '@/core/pdf-annotations/nativeClipboardSource';
 import { v4 as uuidv4 } from 'uuid';
 
 import {
@@ -13,15 +14,28 @@ import {
   prepareHistoryJournalStateTransaction,
 } from './journal/appendStateTransaction';
 import { useHistoryStore } from './store';
+import { retainVolatileHistoryManifest, hasVolatileHistory, persistVolatileHistoryManifest, publishHistoryJournalManifest, HistoryPublicationConflict } from './journal/registry';
+import { useAnnotationStore } from '@/core/annotations/store';
+import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { materializePdfCommand } from '@/core/commands/types';
+import { createHistoryCheckpointAsync } from './journal/stateCheckpointClient';
+import { cloneHistoryJournalManifest } from './journal/types';
+import type { HistoryState } from './types';
+import { warn } from '@/core/logger/service';
+import { useToastStore } from '@/core/toast/store';
 import {
-  buildStateHistoryTransaction,
-  type RecordStateTransactionInput,
+  buildStateHistoryTransaction, writerHistoryState,
+  type RecordStateTransactionInput, type StateHistorySnapshot,
 } from './stateTransaction';
 
 export interface CommitDurableStateTransactionInput
 extends RecordStateTransactionInput {
   apply: () => void | Promise<void>;
   rollback: () => void | Promise<void>;
+  /** Keep a successfully applied production edit if only its journal write fails. */
+  recoverJournalWrite?: boolean;
+  /** Optional actual-state reader for host mutations using external stores. */
+  readCurrentState?: () => StateHistorySnapshot;
 }
 
 export type DurableStateMutationFactory = () =>
@@ -71,7 +85,11 @@ export async function commitDurableStateMutation(
   });
 }
 
-async function commitDurableStateTransactionWithinQueue(
+function commitDurableStateTransactionWithinQueue(input:CommitDurableStateTransactionInput,owner:MutationOwner):Promise<boolean>{
+  const work=()=>commitOwnedStateTransaction(input,owner);
+  return hasNativeResourceReferences(input.before.annotations)||hasNativeResourceReferences(input.after.annotations)?withNativeResourceOperation(work):work();
+}
+async function commitOwnedStateTransaction(
   input: CommitDurableStateTransactionInput,
   owner: MutationOwner,
 ): Promise<boolean> {
@@ -108,6 +126,7 @@ async function commitDurableStateTransactionWithinQueue(
       transactionId,
       currentTransactionId:
         historyBefore.undoStack.at(-1)?.id
+        ?? historyBefore.baseTransactionId
         ?? null,
       command: input.command,
       before: transaction.before,
@@ -115,6 +134,7 @@ async function commitDurableStateTransactionWithinQueue(
       createdAt: new Date(
         timestamp,
       ).toISOString(),
+      recoverReadFailure:input.recoverJournalWrite,
     });
 
   assertMutationOwner(owner);
@@ -122,6 +142,7 @@ async function commitDurableStateTransactionWithinQueue(
   assertHistoryUnchanged(historyBefore);
 
   const historySnapshot = {
+    baseTransactionId:historyBefore.baseTransactionId??null,
     undoStack: [...historyBefore.undoStack],
     redoStack: [...historyBefore.redoStack],
     retainedBytes: historyBefore.retainedBytes,
@@ -146,9 +167,24 @@ async function commitDurableStateTransactionWithinQueue(
       .push(transaction);
 
     if (preparedJournal) {
-      await preparedJournal.store.save(
-        preparedJournal.manifest,
-      );
+      try {
+        if(preparedJournal.recoveredRead)throw new Error('Primary journal read unavailable; recover against last confirmed cursor.');
+        await publishHistoryJournalManifest(preparedJournal.store,preparedJournal.previousManifest,preparedJournal.manifest);
+      } catch (cause) {
+        assertMutationOwner(owner);
+        if (!input.recoverJournalWrite && !(cause instanceof HistoryPublicationConflict)) throw cause;
+        const alreadyRecovering = hasVolatileHistory(sessionSnapshot.historyJournalStoreId, sessionSnapshot.historyJournalId);
+        retainVolatileHistoryManifest(preparedJournal.store, preparedJournal.previousManifest, preparedJournal.manifest);
+        const persisted = await persistVolatileHistoryManifest(preparedJournal.store.id, preparedJournal.manifest.journalId);
+        warn('history', persisted ? 'Edit retained with independent history recovery' : 'Edit retained with session-only history', { commandId: input.command.id, reason: String(cause) });
+        if (isMutationOwnerCurrent(owner) && (!alreadyRecovering || !persisted)) useToastStore.getState().addToast({
+          type: 'info', title: 'Edit retained — history storage unavailable',
+          message: persisted
+            ? 'Undo history is retained in this session and an independent local recovery draft. It will be reconciled when primary storage is available.'
+            : 'Undo history is retained in this session; save an editable copy before closing. Independent history storage is unavailable.',
+          duration: 15000,
+        });
+      }
     }
 
     assertMutationOwner(owner);
@@ -172,25 +208,80 @@ async function commitDurableStateTransactionWithinQueue(
     }
 
     assertMutationOwner(owner);
-    useSessionStore.setState(sessionSnapshot);
-    useHistoryStore.setState(historySnapshot);
-
-    if (rollbackError) {
-      const primaryReason =
-        error instanceof Error
-          ? error.message
-          : String(error);
-      const rollbackReason =
-        rollbackError instanceof Error
-          ? rollbackError.message
-          : String(rollbackError);
-      throw new Error(
-        `State transaction failed (${primaryReason}) and rollback also failed (${rollbackReason}).`,
+    const restoreDirtyFlags=()=>useSessionStore.setState({
+      isDirty:sessionSnapshot.isDirty,isDocumentDirty:sessionSnapshot.isDocumentDirty,
+      isReviewDirty:sessionSnapshot.isReviewDirty,isSessionDirty:sessionSnapshot.isSessionDirty,
+    });
+    if (!rollbackError) {
+      restoreDirtyFlags();
+      useHistoryStore.setState(historySnapshot);
+    } else {
+      // A thrown rollback is not proof that its state was restored. Reconcile
+      // the actual model before publishing any cursor. Selection is transient.
+      const annotationState=useAnnotationStore.getState();
+      const actual=input.readCurrentState?.()??{
+        annotations:annotationState.annotations,pageCalibrations:annotationState.pageCalibrations,
+        nativeDeletionTombstones:annotationState.nativeDeletionTombstones,
+        writer:writerHistoryState(useWriterV2Store.getState()),
+      };
+      const primaryReason=String(error);
+      const rollbackReason=String(rollbackError);
+      if(sameDurableContent(actual,transaction.before)){
+        restoreDirtyFlags();
+        useHistoryStore.setState(historySnapshot);
+        throw new Error(`State transaction failed (${primaryReason}); rollback reported an error but the model matches the original state (${rollbackReason}).`);
+      }
+      const complete=sameDurableContent(actual,transaction.after);
+      useSessionStore.getState().setDirty(true);
+      // Partial effects are a recovery snapshot, not a newly issued native
+      // deletion or edit. Empty affected IDs prevent authority escalation.
+      const recoveryCommand=complete?input.command:materializePdfCommand(
+        input.command.type==='WRITER_CHANGE'
+          ? {type:'WRITER_CHANGE',payload:{action:'Retain partially applied Writer state',elementIds:[]}}
+          : {type:'ANNOTATION_CHANGE',payload:{action:'Retain partially applied annotation state',annotationIds:[]}},
+        'system',input.command.documentKey,
       );
+      const surviving=complete?transaction:buildStateHistoryTransaction({
+        command:recoveryCommand,label:'Retain partially applied state',before:input.before,after:actual,
+      },{transactionId,timestamp,session:sessionSnapshot});
+      if(!surviving)throw new Error(`State transaction and rollback failed; live changes retained, history could not be reconciled: ${rollbackReason}`);
+      useHistoryStore.setState(historySnapshot);
+      useHistoryStore.getState().push(surviving);
+      let persisted=false;
+      if(preparedJournal){
+        try{
+          const manifest=complete?preparedJournal.manifest:cloneHistoryJournalManifest(preparedJournal.manifest);
+          if(!complete){
+            const entry=manifest.entries.find(item=>item.transactionId===transactionId);
+            const checkpoint=manifest.checkpoints.find(item=>item.transactionId===transactionId&&item.kind==='BARRIER');
+            if(!entry||!checkpoint)throw new Error('Prepared recovery checkpoint missing.');
+            entry.command=recoveryCommand;
+            delete entry.nativeMutations;
+            checkpoint.statePayload=await createHistoryCheckpointAsync(surviving.after);
+          }
+          assertMutationOwner(owner);
+          retainVolatileHistoryManifest(preparedJournal.store,preparedJournal.previousManifest,manifest);
+          persisted=await persistVolatileHistoryManifest(preparedJournal.store.id,manifest.journalId);
+        }catch(cause){warn('history','Rollback reconciliation remains in session',{reason:String(cause)});}
+      }
+      assertMutationOwner(owner);
+      const message=complete?'Applied edit retained after rollback failure.':'Partial edit retained; undo now describes the surviving model.';
+      warn('history',message,{primaryReason,rollbackReason,persisted});
+      useToastStore.getState().addToast({type:'info',title:'History recovery',message:message+
+        (persisted?' Independent recovery draft saved.':' Save an editable recovery copy before closing.'),duration:15000});
+      if(complete)return true;
+      throw new Error(`${message} ${primaryReason}; rollback: ${rollbackReason}`);
     }
 
     throw error;
   }
+}
+
+function sameDurableContent(actual:StateHistorySnapshot,expected:HistoryState):boolean{
+  const model=(value:StateHistorySnapshot|HistoryState)=>({annotations:value.annotations,
+    pageCalibrations:value.pageCalibrations??{},nativeDeletionTombstones:value.nativeDeletionTombstones??[],
+    writer:{documentMode:value.writer?.documentMode,elements:value.writer?.elements??[]}});
+  return JSON.stringify(model(actual))===JSON.stringify(model(expected));
 }
 
 function assertSessionUnchanged(

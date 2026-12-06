@@ -116,7 +116,7 @@ test('downloads a separate warned copy and keeps an unsupported native text edit
   expect(download.suggestedFilename()).toBe('synthetic-native-AP-editable-with-warnings.pdf');
   const toast = page.getByRole('alert').filter({ hasText: 'Saved with warning' });
   await expect(toast).toContainText('Page 1, callout (imported-rich-callout)');
-  await expect(toast).toContainText('their edits remain open');
+  await expect(toast).toContainText('pending edit remains open');
   const stream = await download.createReadStream();
   expect(stream).toBeTruthy();
   const chunks: Buffer[] = [];
@@ -478,5 +478,12 @@ test('forged cached native geometry cannot gain Save authority by fabricating pr
   await open(page, bytes);
   await expect(page.getByText('Native annotation recovery incomplete')).toBeVisible({ timeout: 30_000 });
   await page.getByRole('tab', { name: 'File' }).click();
-  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeEnabled();
+  const [copy] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  expect(copy.suggestedFilename()).toContain('editable-with-warnings.pdf');
+  const stream = await copy.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+  expect(Buffer.concat(chunks)).toEqual(Buffer.from(bytes));
 });

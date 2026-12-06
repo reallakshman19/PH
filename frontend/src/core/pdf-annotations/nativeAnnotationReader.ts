@@ -6,6 +6,7 @@ import { isAnnotationType } from '@/core/annotations/annotationTypes';
 import type { ReviewMetadata, ReviewReply, ReviewStatus } from '@/core/review/types';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { calloutBodyRect } from './freeTextGeometry';
+import {supportsNativeAppearanceStates} from './nativeAppearanceStates';
 import { nativeCalloutEditSupport } from './nativeCalloutLeaderAppearance';
 import { fingerprintStampAppearance, verifyStampAppearanceFingerprint, verifyStampRotationFingerprint } from './nativeStampProvenance';
 import { BOX_GENERATED_AP_ORIENTATION_KEY, verifyGeneratedBoxAppearanceFingerprint } from './nativeBoxShapeProvenance';
@@ -173,6 +174,19 @@ export async function readNativePdfAnnotations(
         if (parsed.data.nativeCalloutAttachment) parsed.data.nativeAppearanceBodyRect = { ...parsed.rect };
       }
       if (parsed.type === 'textbox' || parsed.type === 'callout') {
+        // A complete normal Form AP can move/turn as one rigid object,
+        // even when its individual rich-text or leader parts are protected.
+        delete parsed.data.nativeFreeTextSourceRotation;
+        delete parsed.data.nativeFreeTextGroupAffine;
+        const hasBase=Boolean(record.dict.get(lib.PDFName.of('PDFHubBaseRect'))&&record.dict.get(lib.PDFName.of('PDFHubBaseAP')));
+        const appearance=record.dict.get(lib.PDFName.of(hasBase?'PDFHubBaseAP':'AP'));
+        const foreignTurn=readNumber(record.dict,'Rotate',lib)??0;
+        const angle=parsed.data.rotation??0;
+        const flags=readNumber(record.dict,'F',lib)??0;
+        if(record.refKey&&supportsNativeAppearanceStates(doc,appearance,lib)&&!(Math.trunc(flags)&16)
+          &&Number.isInteger(angle/90)&&(!foreignTurn||(hasBase&&((foreignTurn+angle)%360+360)%360===0))){
+          parsed.data.nativeFreeTextSourceRotation=angle;
+        }
         parsed.data.nativeAppearancePageRotation = page.getRotation().angle;
         // Foreign FreeText rotation is relative to the PDF page, not an
         // application edit. Keep it out of data.rotation and PDF write proof.

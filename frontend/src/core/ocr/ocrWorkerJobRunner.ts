@@ -115,6 +115,7 @@ export async function runWorkerOcrJob(
       },
     );
     assertOcrOutput(result);
+    if(result.documentFingerprint!==input.documentFingerprint)throw new Error('OCR worker returned a result for another document.');
 
     emit(
       createWorkerOcrJobSnapshot({
@@ -135,7 +136,7 @@ export async function runWorkerOcrJob(
       snapshots,
     };
   } catch (error) {
-    const cancelled = isAbortLikeError(error);
+    const cancelled = Boolean(input.signal?.aborted)||isAbortLikeError(error);
 
     emit(
       createWorkerOcrJobSnapshot({
@@ -143,7 +144,8 @@ export async function runWorkerOcrJob(
         engineId: input.engineId,
         documentFingerprint: input.documentFingerprint,
         status: cancelled ? 'cancelled' : 'failed',
-        completedPages: 0,
+        completedPages: completedPages.size,
+        pages: [...completedPages.values()],
         totalPages: input.pages.length,
         message: error instanceof Error
           ? error.message

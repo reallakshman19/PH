@@ -22,6 +22,7 @@ export interface EditorActions {
   setMacroBuilderSource: (source: string | null) => void;
   setMobileDrawerOpen: (open: boolean) => void;
   setMobileSheetOpen: (open: boolean) => void;
+  setAnnotationMultiSelect: (enabled: boolean) => void;
   setExistingTextSelection: (selection: ExistingPdfTextSelection | null) => void;
   setCadGridMode: (mode: CadGridMode) => void;
   setCadIsoplane: (isoplane: IsoplaneMode) => void;
@@ -45,6 +46,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set) => ({
   macroBuilderSource: null,
   mobileDrawerOpen: false,
   mobileSheetOpen: false,
+  annotationMultiSelect: false,
   existingTextSelection: null,
   cadGridMode: 'none',
   cadIsoplane: 'all',
@@ -55,13 +57,14 @@ export const useEditorStore = create<EditorState & EditorActions>((set) => ({
     const activeTool = normalizeActiveTool(tool);
     return activeTool === state.activeTool ? state : {
       activeTool,
+      ...(activeTool !== 'select' ? { annotationMultiSelect: false } : {}),
       annotationPlacementVersion: state.annotationPlacementVersion + 1,
     };
   }),
   setActiveMode: (activeMode) => set((state) => (
     activeMode !== state.activeMode && isAnnotationType(state.activeTool)
-      ? { activeMode, activeTool: 'select', annotationPlacementVersion: state.annotationPlacementVersion + 1 }
-      : { activeMode }
+      ? { activeMode, activeTool: 'select', annotationMultiSelect: false, annotationPlacementVersion: state.annotationPlacementVersion + 1 }
+      : { activeMode, ...(activeMode !== state.activeMode ? { annotationMultiSelect: false } : {}) }
   )),
   setSidebarTab: (sidebarTab) => set({ sidebarTab }),
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
@@ -71,6 +74,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set) => ({
   setMacroBuilderSource: (macroBuilderSource) => set({ macroBuilderSource }),
   setMobileDrawerOpen: (mobileDrawerOpen) => set({ mobileDrawerOpen }),
   setMobileSheetOpen: (mobileSheetOpen) => set({ mobileSheetOpen }),
+  setAnnotationMultiSelect: (annotationMultiSelect) => set({ annotationMultiSelect }),
   setExistingTextSelection: (existingTextSelection) => set({ existingTextSelection }),
   setCadGridMode: (cadGridMode) => set({ cadGridMode }),
   setCadIsoplane: (cadIsoplane) => set({ cadIsoplane }),

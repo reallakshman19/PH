@@ -184,3 +184,99 @@ describe('export page-count reuse', () => {
     }
   });
 });
+
+describe('independent composition recovery', () => {
+  it('retains exact native source bytes when hydration/authorization is unavailable', async () => {
+    const original = await composeEditablePdf({ baseBytes: await createPdf(), annotations: [comment], writerElements: [] });
+    const copy = await composeEditablePdf({
+      baseBytes: original.bytes, annotations: [], writerElements: [], replaceManagedAnnotations: true,
+      recoverIndependentStages: true, nativeAuthorizationWarning: 'Native hydration incomplete',
+    });
+    expect(copy.bytes).toEqual(original.bytes);
+    expect(copy.recoveryWarnings?.join(' ')).toContain('Native hydration incomplete');
+    expect((await readNativePdfAnnotations(copy.bytes)).annotations).toHaveLength(1);
+  });
+
+  it('preserves native annotation when missing deletion authority makes the normal composition fail', async () => {
+    const original = await composeEditablePdf({ baseBytes: await createPdf(), annotations: [comment], writerElements: [] });
+    const copy = await composeEditablePdf({
+      baseBytes: original.bytes, annotations: [], writerElements: [], replaceManagedAnnotations: true,
+      recoverIndependentStages: true,
+    });
+    expect(copy.bytes).toEqual(original.bytes);
+    expect(copy.recoveryWarnings?.join(' ')).toContain('Annotations not applied');
+    expect((await readNativePdfAnnotations(copy.bytes)).annotations).toHaveLength(1);
+  });
+
+  it('retains an unproven imported edit while applying an independent new annotation', async () => {
+    const original = await composeEditablePdf({ baseBytes: await createPdf(), annotations: [comment], writerElements: [] });
+    const [imported] = (await readNativePdfAnnotations(original.bytes)).annotations;
+    const next = { ...comment, id: 'independent-new-comment', data: { ...comment.data, text: 'Independent addition' } };
+    const copy = await composeEditablePdf({
+      baseBytes: original.bytes, annotations: [
+        { ...imported, data: { ...imported.data, text: 'Unproven edit' } }, next,
+      ], writerElements: [], replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: {
+        sourceRevision: original.documentKey, sourcePageIds: ['page-1'], tombstones: [],
+      },
+      preserveUnsupportedNativeEdits: true, recoverIndependentStages: true,
+    });
+    const result = (await readNativePdfAnnotations(copy.bytes)).annotations;
+    expect(result).toHaveLength(2);
+    expect(result.map(item => item.data.text)).toEqual(expect.arrayContaining(['Keep this editable', 'Independent addition']));
+    expect(copy.deferredNativeEdits).toEqual(expect.arrayContaining([expect.objectContaining({ annotationId: imported.id })]));
+  });
+
+  it('keeps the normal successful path free of recovery warnings', async () => {
+    const result = await composeEditablePdf({
+      baseBytes: await createPdf(), annotations: [comment], writerElements: [], recoverIndependentStages: true,
+    });
+    expect(result.recoveryWarnings).toBeUndefined();
+    expect(result.committedAnnotationCount).toBe(1);
+  });
+});
+
+describe('flattened copy recovery', () => {
+  it('produces a readable copy with warning even if native authorization is unavailable', async () => {
+    const original = await composeEditablePdf({ baseBytes: await createPdf(), annotations: [comment], writerElements: [] });
+    const result = await composeCommittedPdf({
+      baseBytes: original.bytes, annotations: [], writerElements: [], replaceManagedAnnotations: true,
+      recoverIndependentStages: true, nativeAuthorizationWarning: 'Incomplete hydration',
+    });
+    expect((await PDFDocument.load(result.bytes)).getPageCount()).toBe(1);
+    expect(result.recoveryWarnings?.join(' ')).toContain('Incomplete hydration');
+    expect((await readNativePdfAnnotations(original.bytes)).annotations).toHaveLength(1);
+  });
+});
+
+it('recovers independent new annotations without native rewrite authority', async () => {
+  const original = await composeEditablePdf({ baseBytes: await createPdf(), annotations: [comment], writerElements: [] });
+  const [imported] = (await readNativePdfAnnotations(original.bytes)).annotations;
+  const fresh = { ...comment, id: 'new-recovery-note', data: { text: 'New independent note' } };
+  const copy = await composeEditablePdf({
+    baseBytes: original.bytes, annotations: [
+      { ...imported, data: { ...imported.data, text: 'Unverified replacement' } }, fresh,
+      { ...comment, data: { text: 'Name collision must not overwrite source' } },
+    ], writerElements: [], replaceManagedAnnotations: true,
+    recoverIndependentStages: true, nativeAuthorizationWarning: 'Incomplete import',
+  });
+  const restored = (await readNativePdfAnnotations(copy.bytes)).annotations;
+  expect(restored).toHaveLength(2);
+  expect(restored.map(a => a.data.text)).toEqual(expect.arrayContaining(['Keep this editable', 'New independent note']));
+  expect(copy.recoveryWarnings?.join(' ')).toContain('Incomplete import');
+});
+
+it('preserves every compatible sibling in a 100-annotation recovery',async()=>{
+  const annotations:PdfAnnotation[]=Array.from({length:100},(_,i)=>({...comment,id:'new-'+i,data:{text:'Independent '+i}}));
+  // This is a standalone object with an invalid native-markup orientation;
+  // the actual writer rejects it, without preventing later independent objects.
+  annotations[1]={...annotations[1],type:'underline',data:{nativeMarkupDraft:{basisRotation:0,turns:99}}};
+  const result=await composeEditablePdf({baseBytes:await createPdf(),annotations,writerElements:[],
+    recoverIndependentStages:true,nativeAuthorizationWarning:'Source hydration unavailable'});
+  const reopened=(await readNativePdfAnnotations(result.bytes)).annotations;
+  expect(reopened).toHaveLength(99);
+  expect(reopened.map(item=>item.id)).toContain('new-99');
+  expect(reopened.map(item=>item.id)).not.toContain('new-1');
+  expect(result.annotationRecoveryOutcomes?.filter(item=>item.status==='applied')).toHaveLength(99);
+  expect(result.annotationRecoveryOutcomes?.find(item=>item.annotationId==='new-1')?.status).toBe('retained');
+});

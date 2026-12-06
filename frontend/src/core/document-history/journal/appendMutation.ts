@@ -9,7 +9,7 @@ import {
   type HistoryPeriodicCheckpointPolicy,
 } from './checkpointPolicy';
 import {
-  resolveHistoryJournalStore,
+  resolveHistoryJournalStore,lastConfirmedHistoryManifest,rememberConfirmedHistoryManifest,hasVolatileHistory,
 } from './registry';
 import type {
   HistoryJournalStore,
@@ -19,7 +19,7 @@ import {
 } from './stateCheckpoint';
 import {
   assertHistoryJournalManifest,
-  cloneHistoryJournalManifest,
+  forkHistoryJournalManifest,
   resolveHistoryJournalActiveTransactionId,
   type HistoryJournalManifest,
   type HistoryJournalRevisionRef,
@@ -32,6 +32,7 @@ export interface PrepareHistoryJournalMutationInput {
   beforeRevisionId: string | null;
   afterRevisionId: string | null;
   transactionId: string;
+  currentTransactionId?:string|null;
   command: PdfCommand;
   createdAt?: string;
   checkpointPolicy?:
@@ -40,6 +41,7 @@ export interface PrepareHistoryJournalMutationInput {
 
 export interface PreparedHistoryJournalMutation {
   store: HistoryJournalStore;
+  previousManifest: HistoryJournalManifest;
   manifest: HistoryJournalManifest;
   periodicCheckpointDecision:
     HistoryPeriodicCheckpointDecision | null;
@@ -217,7 +219,12 @@ export async function prepareHistoryJournalMutation(
     );
   }
 
-  const current = await store.load(input.journalId);
+  const loaded = await store.load(input.journalId);
+  const matches=(manifest:HistoryJournalManifest|null)=>Boolean(manifest&&manifest.revisionStoreId===input.revisionStoreId
+    &&manifest.activeRevisionId===input.beforeRevisionId&&(input.currentTransactionId===undefined||resolveHistoryJournalActiveTransactionId(manifest)===input.currentTransactionId));
+  const retained=!matches(loaded)&&!hasVolatileHistory(store.id,input.journalId)?lastConfirmedHistoryManifest(store,input.journalId):null;
+  const baseline=matches(retained)?retained:loaded;
+  const current=baseline?forkHistoryJournalManifest(baseline):null;
   if (!current) {
     throw new Error(
       `History journal ${input.journalId} does not exist.`,
@@ -236,6 +243,10 @@ export async function prepareHistoryJournalMutation(
     );
   }
 
+  if(input.currentTransactionId!==undefined&&resolveHistoryJournalActiveTransactionId(current)!==input.currentTransactionId)
+    throw new Error('History cursor changed elsewhere before structural mutation; working version retained.');
+
+  if(!hasVolatileHistory(store.id,input.journalId)&&baseline===loaded)rememberConfirmedHistoryManifest(store,current);
   const classification = classifyHistoryReplayability(
     input.command,
   );
@@ -255,7 +266,7 @@ export async function prepareHistoryJournalMutation(
     storeId: input.revisionStoreId,
     revisionId: input.afterRevisionId,
   };
-  const manifest = cloneHistoryJournalManifest(current);
+  const manifest = forkHistoryJournalManifest(current);
   truncateAbandonedTail(manifest);
 
   manifest.entries.push({
@@ -329,6 +340,7 @@ export async function prepareHistoryJournalMutation(
 
   return {
     store,
+    previousManifest:current,
     manifest,
     periodicCheckpointDecision,
   };

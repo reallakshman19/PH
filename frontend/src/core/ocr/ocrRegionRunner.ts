@@ -1,7 +1,7 @@
 
-import { assertOcrOutput, canRunOcrEngine } from './ocrOutputPolicy';
+import { assertOcrOutput } from './ocrOutputPolicy';
 import type { OcrEnginePageInput, OcrEngineRegistry } from './engines/ocrEngineContract';
-import { defaultOcrEngineRegistry } from './engines/ocrEngineRegistry';
+import { defaultOcrEngineRegistry,resolveOcrEngineCandidates } from './engines/ocrEngineRegistry';
 import type { OcrProfile, OcrProfileId } from './ocrProfiles';
 import { getOcrProfile } from './ocrProfiles';
 import type {
@@ -34,6 +34,8 @@ export interface RunOcrRegionInput {
   recognition?: Partial<Pick<OcrProfile, 'multiPass' | 'domainLexicon' | 'preserveInterwordSpaces' | 'languageHints'>>;
   registry?: OcrEngineRegistry;
   signal?: AbortSignal;
+  /** Ordered alternatives; test fixtures are never selected automatically. */
+  fallbackEngineIds?: readonly string[];
 }
 
 export interface OcrRegionRunnerResult {
@@ -77,11 +79,8 @@ export async function runOcrRegion(
   const defaultEngine = isTest ? 'mock' : 'tesseract-js';
   const registry = input.registry ?? defaultOcrEngineRegistry;
   const engineId = input.engineId ?? defaultEngine;
-  const engine = canRunOcrEngine(engineId) ? registry.getEngine(engineId) : null;
-
-  if (!engine) {
-    throw new OcrRegionRunnerError(`OCR engine not found: ${engineId}`);
-  }
+  const candidates=resolveOcrEngineCandidates(registry,engineId,input.fallbackEngineIds);
+  if(!candidates.length)throw new OcrRegionRunnerError(`OCR engine not found: ${engineId}`);
 
   const validation = validateOcrRegion(input.region, {
     pageIndex: input.page.pageIndex,
@@ -108,54 +107,40 @@ export async function runOcrRegion(
 
   throwIfCancelled(input.signal);
 
-  const documentResult = await engine.recognize({
-    documentFingerprint: input.documentFingerprint,
-    profile,
-    pages: [pageInput],
-    abortSignal: input.signal,
-  });
-
-  throwIfCancelled(input.signal);
-
-  assertOcrOutput(documentResult);
-
-  const pageResult = documentResult.pages.find(
-    (page) => page.pageIndex === input.page.pageIndex,
-  );
-
-  if (!pageResult) {
-    throw new OcrRegionRunnerError(
-      `OCR engine returned no result for region page ${input.page.pageIndex}.`,
-    );
+  const attemptWarnings:OcrDiagnostic[]=[];
+  let selected: {documentResult:OcrDocumentResult;pageResult:OcrPageResult;regionResult:OcrRegionResult}|undefined;
+  let failureMessage='OCR recognition did not finish.';
+  for(const engine of candidates){
+    try{
+      const documentResult=await engine.recognize({documentFingerprint:input.documentFingerprint,profile,pages:[pageInput],abortSignal:input.signal});
+      throwIfCancelled(input.signal);
+      assertOcrOutput(documentResult);
+      if(documentResult.documentFingerprint!==input.documentFingerprint)throw new Error('OCR result belongs to a different document.');
+      const pageResult=documentResult.pages.find(page=>page.pageIndex===input.page.pageIndex);
+      if(!pageResult)throw new Error('OCR engine returned no result for region page '+input.page.pageIndex+'.');
+      const regionResult=createOcrRegionResult({region:input.region,pageResult});
+      const usable=Boolean(regionResult.text||regionResult.blocks.some(block=>block.type==='table'));
+      const failure=[...(pageResult.diagnostics??[]),...documentResult.diagnostics].find(d=>d.level==='error'&&d.code==='OCR_ENGINE_FAILED'&&(d.pageIndex===undefined||d.pageIndex===input.page.pageIndex));
+      if(!['success','complete','partial'].includes(pageResult.status)||failure||pageResult.status==='partial'&&!usable){
+        if(!usable)throw new Error(failure?.message??'OCR recognition did not finish (page status: '+pageResult.status+').');
+        const partial={...pageResult,status:'partial' as const};
+        selected={documentResult,pageResult:partial,regionResult:{...regionResult,pageResult:partial}};
+        attemptWarnings.push({level:'warning',code:'OCR_ENGINE_FAILED',pageIndex:input.page.pageIndex,message:'Available partial reading retained: '+(failure?.message??pageResult.status)});
+        break;
+      }
+      selected={documentResult,pageResult,regionResult};break;
+    }catch(cause){
+      throwIfCancelled(input.signal);
+      failureMessage=cause instanceof Error?cause.message:String(cause);
+      attemptWarnings.push({level:'warning',code:'OCR_ENGINE_FAILED',pageIndex:input.page.pageIndex,message:engine.id+': '+failureMessage});
+    }
   }
-
-  const hasRecognitionResult = ['success', 'complete', 'partial'].includes(pageResult.status);
-  // A geometry/quality diagnostic can accompany recognized text. Only an
-  // engine failure or an unfinished page makes this an execution failure.
-  const failure = [
-    ...(pageResult.diagnostics ?? []),
-    ...(documentResult.diagnostics ?? []),
-  ].find((diagnostic) => diagnostic.level === 'error'
-    && (diagnostic.code === 'OCR_ENGINE_FAILED' || !hasRecognitionResult)
-    && (diagnostic.pageIndex === undefined || diagnostic.pageIndex === input.page.pageIndex));
-
-  if (failure || !hasRecognitionResult) {
-    throw new OcrRegionRunnerError(
-      failure?.message || `OCR recognition did not finish (page status: ${pageResult.status}).`,
-    );
-  }
-
-  const regionResult = createOcrRegionResult({
-    region: input.region,
-    pageResult,
-  });
-
-  if (pageResult.status === 'partial' && !regionResult.text
-    && !regionResult.blocks.some((block) => block.type === 'table')) {
-    throw new OcrRegionRunnerError('OCR recognition returned an incomplete result with no usable content.');
-  }
+  if(!selected)throw new OcrRegionRunnerError(failureMessage);
+  const {documentResult,pageResult,regionResult}=selected;
+  if(documentResult.engineId!==engineId)attemptWarnings.push({level:'warning',code:'OCR_ENGINE_FAILED',pageIndex:input.page.pageIndex,message:'Requested engine '+engineId+' unavailable or failed; used '+documentResult.engineId+'.'});
 
   const diagnostics: OcrDiagnostic[] = [
+    ...attemptWarnings,
     ...(validation.diagnostics ?? []),
     ...(documentResult.diagnostics ?? []),
     ...(pageResult.diagnostics ?? []),

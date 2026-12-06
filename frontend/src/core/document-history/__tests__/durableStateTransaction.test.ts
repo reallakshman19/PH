@@ -12,6 +12,8 @@ import {
 import {
   clearHistoryJournalStoreRegistryForTests,
   registerHistoryJournalStore,
+  resolveHistoryJournalStore,
+  hasVolatileHistory,
 } from '../journal/registry';
 import {
   createInitialHistoryJournalManifest,
@@ -25,8 +27,10 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { applyPageScaleCalibration } from '@/core/annotations/scaleController';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import { useHistoryStore } from '../store';
-import type {
-  StateHistorySnapshot,
+import {
+  cloneAnnotationHistoryPair,
+  writerHistoryState,
+  type StateHistorySnapshot,
 } from '../stateTransaction';
 import {
   commitDurableStateMutation,
@@ -127,6 +131,20 @@ describe('commitDurableStateTransaction', () => {
 
     return journal;
   }
+
+  it('shares unchanged snapshot objects within a history pair without retaining live top-level objects',()=>{
+    const first=state('first').annotations[0];
+    const other={...first,id:'unchanged'};
+    const changed={...first,data:{...first.data,text:'second'}};
+    const pair=cloneAnnotationHistoryPair([first,other],[changed,other]);
+    expect(pair.before).not.toBe(pair.after);
+    expect(pair.before[1]).toBe(pair.after[1]);
+    expect(pair.before[1]).not.toBe(other);
+    expect(pair.before[0]).not.toBe(pair.after[0]);
+    expect(pair.before[0].data).not.toBe(first.data);
+    expect(pair.before[0].data.text).toBe('first');
+    expect(pair.after[0].data.text).toBe('second');
+  });
 
   it('queues scale changes against the latest geometry and journals the final calibration', async () => {
     const journal = await openJournalAwareSession();
@@ -286,6 +304,84 @@ describe('commitDurableStateTransaction', () => {
       activeTransactionId: null,
       entries: [],
     });
+  });
+
+  it.each(['pdfOverlay','blankDocument'] as const)('retains Writer mode through repeated snapshot construction: %s',mode=>{
+    const fromLive=writerHistoryState({elements:[],selectedIds:[],activeId:null,documentMeta:{mode}});
+    expect(writerHistoryState(fromLive)).toEqual(fromLive);
+    expect(fromLive.documentMode).toBe(mode);
+  });
+
+  it('retains the actual applied model and matching undo cursor when rollback itself fails',async()=>{
+    const journal=await openJournalAwareSession();
+    vi.spyOn(journal,'save').mockRejectedValueOnce(new Error('publication failed'));
+    let current=state('before');
+    const before=current,after=state('after');
+    await expect(commitDurableStateTransaction({
+      command:command(),label:'Rollback fault',before,after,
+      readCurrentState:()=>current,
+      apply:()=>{current=after;useSessionStore.getState().setDirty(true);},
+      rollback:()=>{throw new Error('rollback failed');},
+    })).resolves.toBe(true);
+    expect(current).toBe(after);
+    expect(useHistoryStore.getState().peekUndo()?.after.annotations[0].data.text).toBe('after');
+    expect(useHistoryStore.getState().peekUndo()?.after.writer?.documentMode).toBe('pdfOverlay');
+    expect(hasVolatileHistory(journal.id,'history-state')).toBe(true);
+  });
+
+  it('retains a partial surviving model without issuing native mutation authority',async()=>{
+    const journal=await openJournalAwareSession();
+    vi.spyOn(journal,'save').mockRejectedValueOnce(new Error('publication failed'));
+    let current=state('before');
+    const before=current,after=state('after');
+    await expect(commitDurableStateTransaction({
+      command:command(),label:'Partial rollback',before,after,readCurrentState:()=>current,
+      apply:()=>{current=after;},rollback:()=>{current=state('partial');throw new Error('rollback failed');},
+    })).rejects.toThrow('Partial edit retained');
+    const undo=useHistoryStore.getState().peekUndo();
+    expect(undo?.after.annotations[0].data.text).toBe('partial');
+    const manifest=await resolveHistoryJournalStore(journal.id)?.load('history-state');
+    expect(manifest?.activeTransactionId).toBe(undo?.id);
+    expect(manifest?.entries.at(-1)?.nativeMutations).toBeUndefined();
+  });
+
+  it('retains an applied production edit on journal failure and flushes the recovered history on the next edit', async () => {
+    const journal = await openJournalAwareSession();
+    vi.spyOn(journal, 'save').mockRejectedValueOnce(new Error('journal write failed'));
+    let value = 'before';
+    const edit = (before: string, after: string) => ({
+      command: command(), label: 'Recover edit', before: state(before), after: state(after),
+      recoverJournalWrite: true,
+      apply: () => { value = after; useSessionStore.getState().setDirty(true); },
+      rollback: () => { value = before; },
+    });
+    await expect(commitDurableStateTransaction(edit('before', 'after'))).resolves.toBe(true);
+    expect(value).toBe('after');
+    expect(hasVolatileHistory(journal.id, 'history-state')).toBe(true);
+    expect((await journal.load('history-state'))?.entries).toHaveLength(0);
+    expect((await resolveHistoryJournalStore(journal.id)?.load('history-state'))?.entries).toHaveLength(1);
+    await expect(commitDurableStateTransaction(edit('after', 'later'))).resolves.toBe(true);
+    expect(value).toBe('later');
+    expect(hasVolatileHistory(journal.id, 'history-state')).toBe(false);
+    expect((await journal.load('history-state'))?.entries).toHaveLength(2);
+  });
+
+  it('retains edits after a transient primary read failure using the exact last confirmed cursor',async()=>{
+    const journal=await openJournalAwareSession();
+    let value='before';
+    const edit=(before:string,after:string)=>({
+      command:command(),label:'Recover read',before:state(before),after:state(after),
+      recoverJournalWrite:true,apply:()=>{value=after;},rollback:()=>{value=before;},
+    });
+    await expect(commitDurableStateTransaction(edit('before','first'))).resolves.toBe(true);
+    vi.spyOn(journal,'load').mockRejectedValueOnce(new Error('journal read unavailable'));
+    await expect(commitDurableStateTransaction(edit('first','second'))).resolves.toBe(true);
+    expect(value).toBe('second');
+    expect(hasVolatileHistory(journal.id,'history-state')).toBe(true);
+    expect((await journal.load('history-state'))?.entries).toHaveLength(1);
+    await expect(commitDurableStateTransaction(edit('second','third'))).resolves.toBe(true);
+    expect((await journal.load('history-state'))?.entries).toHaveLength(3);
+    expect(hasVolatileHistory(journal.id,'history-state')).toBe(false);
   });
 
   it('evaluates queued lazy mutation factories against sequential committed state', async () => {
