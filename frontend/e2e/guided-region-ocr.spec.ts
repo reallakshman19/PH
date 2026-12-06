@@ -244,10 +244,26 @@ test('degraded scanned ruled table inserts editable OCR values and preserves sou
   await expect(table.locator('td')).toHaveCount(9);
   await expect(table.getByRole('button',{name:'Row 2, column 2'})).toContainText('18.5');
   await expect(table.getByRole('button',{name:'Row 3, column 2'})).toContainText('42');
+  const [areaCsv] = await Promise.all([page.waitForEvent('download'), review.getByRole('button', { name: 'Download CSV', exact: true }).click()]);
+  const areaCsvText = await readFile(await areaCsv.path(), 'utf8');
+  expect(areaCsv.suggestedFilename()).toBe('Review crop-p1.csv');
+  expect(areaCsvText.split('\r\n').slice(0, 2)).toEqual(['"Item","Load","Unit"', '"Pump","18.5","kN"']);
+  // Do not require a specific OCR guess for the faint last unit. The Writer and
+  // project checks below verify that export did not replace or drop that value.
+  expect(areaCsvText).toMatch(/"Valve","42","[^"\r\n]+"\r\n$/);
+
   await review.getByRole('button',{name:'Insert Table',exact:true}).click();
   await expect(review.getByRole('status').filter({hasText:'Table inserted into Writer'})).toBeVisible();
   await review.getByRole('button',{name:'Back to Source Regions'}).click();
+  await page.getByRole('button', { name: 'Close Canvas & MTO' }).click({ timeout: 5000 });
   await page.getByRole('tab',{name:'Write',exact:true}).click();
+  const writerTable = page.locator('[data-writer-table-box-root]');
+  await expect(writerTable).toBeVisible();
+  await writerTable.click({ position: { x: 15, y: 15 }, timeout: 5000 });
+  const properties = page.getByRole('complementary', { name: 'Table properties' });
+  await expect(properties).toBeVisible();
+  const [writerCsv] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }), properties.getByRole('button', { name: 'Download CSV', exact: true }).click()]);
+  expect(await readFile(await writerCsv.path(), 'utf8')).toBe(areaCsvText);
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
   const zip=await JSZip.loadAsync(await readFile((await download.path())!));
   expect(await zip.file('original.pdf')!.async('nodebuffer')).toEqual(original);
@@ -257,6 +273,7 @@ test('degraded scanned ruled table inserts editable OCR values and preserves sou
   expect(model?.tableData?.rows).toHaveLength(3);
   expect(model?.tableData?.rows[1].cells[1].text).toBe('18.5');
   expect(model?.tableData?.rows[2].cells[1].text).toBe('42');
+  expect(areaCsvText).toContain(JSON.stringify(model.tableData.rows[2].cells[2].text)+'\r\n');
 });
 
 test('wide scanned line list previews merged cells and inserts a structured Writer table',async({page})=>{

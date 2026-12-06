@@ -1,3 +1,5 @@
+import { TableCsvActions } from '@/components/ui/TableCsvActions';
+import { tableRowsForCsv } from '@/core/writer-v2/table-pro/tableCsv';
 import { editRuns, formatRuns, runsFor, type RunStyle, type TextRun } from '../../../packages/table-pro/src/content.js';
 import { writerCellOwner } from '@/core/writer-v2/table-pro/writerTableKernelBridge';
 import React from 'react';
@@ -813,6 +815,13 @@ export const WriterTablePropertiesPanel: React.FC<
         </label>
       </div>
 
+      <TableCsvActions key={table.id} name={`writer-table-p${table.pageIndex+1}`} getSnapshot={async () => {
+        await tableCommitTailRef.current;
+        const state = useWriterV2Store.getState();
+        if ((state.activeId ?? state.selectedIds[0]) !== table.id) return;
+        const data = state.elements.find(el => el.id === table.id && el.documentFingerprint === table.documentFingerprint)?.tableData;
+        return data ? { rows: tableRowsForCsv(data) } : undefined;
+      }} />
       <div className="mb-3 grid grid-cols-2 gap-2">
         <label className="text-xs text-slate-600">
           Row
