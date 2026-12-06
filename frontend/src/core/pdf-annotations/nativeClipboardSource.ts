@@ -51,3 +51,28 @@ export async function ensureNativeClipboardSourcePersistent(assetId:string):Prom
   if(retained.assetId!==assetId)throw new Error('Native clipboard backing identity changed.');
   return retained.persistent;
 }
+
+/** Non-destructive storage inventory used by reachability and support tools.
+ * Include memory fallback records, even when the independent store is down. */
+export async function listNativeClipboardSourceInventory():Promise<{
+  records:{assetId:string;byteLength:number;storage:'memory'|'persistent'}[];warnings:string[];
+}>{
+  const records=new Map<string,{assetId:string;byteLength:number;storage:'memory'|'persistent'}>();
+  const warnings:string[]=[];
+  for(const [assetId,bytes] of memory)records.set(assetId,{assetId,byteLength:bytes.byteLength,storage:'memory'});
+  try{
+    const dir=await directory(false);
+    const entries=(dir as unknown as {entries?:()=>AsyncIterable<[string,FileSystemHandle]>}).entries;
+    if(!entries)throw new Error('Native resource inventory unavailable.');
+    for await(const [name,handle] of entries.call(dir)){
+      if(!name.endsWith('.pdf')||!validId(name.slice(0,-4))||handle.kind!=='file')continue;
+      const assetId=name.slice(0,-4);
+      try{
+        const file=await (handle as FileSystemFileHandle).getFile();
+        if(file.size&&!records.has(assetId))records.set(assetId,{assetId,byteLength:file.size,storage:'persistent'});
+        else if(!file.size)warnings.push(assetId+': incomplete resource file retained.');
+      }catch(cause){warnings.push(assetId+': '+String(cause));}
+    }
+  }catch(cause){if(!(cause instanceof DOMException&&cause.name==='NotFoundError'))warnings.push(String(cause));}
+  return {records:[...records.values()].sort((a,b)=>a.assetId.localeCompare(b.assetId)),warnings};
+}

@@ -19,6 +19,8 @@ import { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 export { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 import { saveAnnotations } from '@/core/annotations/persistence';
 import { planAnnotationRecoveryImport } from './annotationRecoveryImport';
+import { nativeResourceIds,journalNativeResourceIds,exportNativeResources,restoreNativeResources } from '@/core/pdf-annotations/nativeClipboardRecovery';
+import {useHistoryStore} from '@/core/document-history/store';
 import { writeAnnotationRecoveryDraft, readAnnotationRecoveryDraft, readDisputedAnnotationRecoveryDrafts } from './annotationRecoveryDraft';
 import { writerRecoveryStorage } from '@/core/writer-v2/persistence/writerRecoveryStorage';
 import { resolveHistoryJournalStore as resolveRecoveryHistoryStore } from '@/core/document-history/journal/registry';
@@ -468,7 +470,8 @@ export async function downloadCurrentAnnotationRecovery(addToast: AddToastFn): P
     const journalStore=owner.session.historyJournalStoreId?resolveRecoveryHistoryStore(owner.session.historyJournalStoreId):null;
     const journalId=owner.session.historyJournalId;
     const unavailable=(cause:unknown)=>({records:[],warnings:[String(cause)]});
-    const [working, disputed, allDisputed,writerRecovery,historyRecovery] = await Promise.all([
+    const liveHistory=useHistoryStore.getState();
+    const [working, disputed, allDisputed,writerRecovery,historyRecovery,primaryHistory] = await Promise.all([
       readAnnotationRecoveryDraft(key), readAnnotationRecoveryDraft(key, 'disputed'),
       readDisputedAnnotationRecoveryDrafts(key).catch(cause => {
         addToast({type:'info',title:'Some recovery records unavailable',message:String(cause)+'. Downloading available records; local originals retained.'});
@@ -476,20 +479,30 @@ export async function downloadCurrentAnnotationRecovery(addToast: AddToastFn): P
       }),
       writerRecoveryStorage.list?.(key).catch(unavailable)??Promise.resolve({records:[],warnings:[]}),
       journalId&&journalStore?.listRecoveryDrafts?journalStore.listRecoveryDrafts(journalId).catch(unavailable):Promise.resolve({records:[],warnings:[]}),
+      journalId&&journalStore?journalStore.load(journalId).catch(()=>null):Promise.resolve(null),
     ]);
+    const ids=nativeResourceIds(state.annotations);
+    const include=(annotations:typeof state.annotations)=>{for(const id of nativeResourceIds(annotations))ids.add(id);};
+    for(const draft of [working,disputed,...allDisputed])if(draft)include(draft.annotations);
+    for(const tx of [...liveHistory.undoStack,...liveHistory.redoStack]){include(tx.before.annotations);include(tx.after.annotations);}
+    for(const manifest of [...(primaryHistory?[primaryHistory]:[]),...historyRecovery.records.flatMap(record=>[record.value.baseline,record.value.latest])]){
+      for(const id of journalNativeResourceIds(manifest))ids.add(id);
+    }
+    const nativeResources=await exportNativeResources(ids);
     assertDocumentMutationOwner(owner);
     const latest = useAnnotationStore.getState();
-    if (latest !== state) throw new Error('Annotation state changed during capture; retry download.');
+    if(latest.annotations!==state.annotations||latest.nativeDeletionTombstones!==state.nativeDeletionTombstones)
+      throw new Error('Annotation content changed during capture; retry download.');
     const payload = { format: 'docplane-annotation-recovery-v1', documentKey: key,
       fileName: owner.session.fileName, annotations: state.annotations,
       nativeDeletionTombstones: state.nativeDeletionTombstones, working, disputed,
       disputedDrafts: allDisputed.filter(d=>JSON.stringify(d)!==JSON.stringify(disputed)),
       // Diagnostic records only. The annotation importer deliberately ignores
       // these fields; they are not native edit/deletion authorization.
-      writerRecovery,historyRecovery };
+      writerRecovery,historyRecovery,nativeResources };
     FileAdapter.downloadBytes(new TextEncoder().encode(JSON.stringify(payload)),
       owner.session.fileName.replace(/\.pdf$/i, '') + '-annotation-recovery.json', 'application/json');
-    addToast({ type: 'info', title: 'Recovery data download started', message: 'Keep this data with the matching original PDF. Available Writer and history recovery records are included. The active document and original file are unchanged.' });
+    addToast({ type: 'info', title: 'Recovery data download started', message: 'Keep this data with the matching original PDF. Available Writer and history recovery records and '+nativeResources.records.length+' native resource capsule(s) are included. '+(nativeResources.warnings.length?nativeResources.warnings.length+' resource(s) could not be included; local originals retained. ':'')+'The active document and original file are unchanged.' });
   } catch (cause) {
     addToast({ type: 'error', title: 'Recovery data download unavailable', message: String(cause) + '. Edits remain open.' });
   }
@@ -506,6 +519,13 @@ export async function importCurrentAnnotationRecovery(file: File, addToast: AddT
     const plan = planAnnotationRecoveryImport(payload, {
       documentKey: key, pageCount: owner.session.pageCount, current: current.annotations,
     });
+    const expected=nativeResourceIds(current.annotations);
+    for(const transaction of [...useHistoryStore.getState().undoStack,...useHistoryStore.getState().redoStack]){
+      for(const id of nativeResourceIds(transaction.before.annotations))expected.add(id);
+      for(const id of nativeResourceIds(transaction.after.annotations))expected.add(id);
+    }
+    const resources=await restoreNativeResources((payload as {nativeResources?:unknown}).nativeResources,expected);
+    assertDocumentMutationOwner(owner);
     const applied = plan.additions.length
       ? await current.addManyAnnotations(plan.additions, 'Import annotation recovery data') : false;
     assertDocumentMutationOwner(owner);
@@ -513,7 +533,10 @@ export async function importCurrentAnnotationRecovery(file: File, addToast: AddT
     const count = applied ? plan.additions.filter(item => restored.has(item.id)).length : 0;
     const message = count + ' editable objects restored. ' + plan.unchanged + ' existing or duplicate records skipped. '
       + (plan.additions.length - count ? 'Some objects remain in the recovery file; retry after the current document finishes loading. ' : '')
-      + plan.warnings.join(' ');
+      + plan.warnings.join(' ')
+      +(resources.restored?' '+resources.restored+' existing native resource reference(s) restored.':'')
+      +(resources.sessionOnly?' '+resources.sessionOnly+' resource(s) retained for this session only.':'')
+      +(resources.warnings.length?' '+resources.warnings.length+' resource(s) remain unresolved.':'');
     warn('annotation', 'Portable recovery import', { restored: count, unresolved: plan.unresolved, nativeCopies: plan.nativeCopies });
     addToast({ type: 'info', title: 'Recovery import', message, duration: 15000 });
   } catch (cause) {

@@ -166,3 +166,34 @@ export async function clearSupersededAnnotationDraft(key: string, confirmedAt: n
   void job.then(release, release);
   await job;
 }
+
+/** Resource roots across all working/disputed drafts, including older
+ * archived claims. Do not interpret unreadable recovery as an empty root. */
+export async function listAnnotationRecoveryNativeResourceIds():Promise<Set<string>>{
+  const {nativeResourceIds}=await import('@/core/pdf-annotations/nativeClipboardRecovery');
+  const ids=new Set<string>();
+  if(!globalThis.navigator?.storage?.getDirectory)return ids;
+  await Promise.all([...pending.values()]);
+  let dir:FileSystemDirectoryHandle;
+  try{dir=await folder(false);}catch(cause){
+    if(cause instanceof DOMException&&cause.name==='NotFoundError')return ids;
+    throw cause;
+  }
+  const entries=(dir as unknown as {entries?:()=>AsyncIterable<[string,FileSystemHandle]>}).entries;
+  if(!entries)throw new Error('Annotation recovery inventory unavailable.');
+  for await(const [name,handle] of entries.call(dir)){
+    const match=/^(.*)-(working|disputed|disputed-archive)\.json$/.exec(name);
+    if(!match||handle.kind!=='file')continue;
+    const key=decodeURIComponent(match[1]);
+    const slot=match[2]==='working'?'working':'disputed';
+    const file=await (handle as FileSystemFileHandle).getFile();
+    if(!file.size)continue;
+    const value:unknown=JSON.parse(await file.text());
+    const records=match[2]==='disputed-archive'?(Array.isArray(value)?value:[null]):[value];
+    for(const record of records){
+      if(!validDraft(record,key,slot))throw new Error('Invalid annotation recovery inventory record: '+name);
+      for(const id of nativeResourceIds(record.annotations))ids.add(id);
+    }
+  }
+  return ids;
+}

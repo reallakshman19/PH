@@ -193,6 +193,22 @@ export const loadAnnotationSnapshotOrNull = async (
   }
 };
 
+/** Enumerate all saved sidecar roots, not just the active PDF. A damaged
+ * record is reported as incomplete rather than mistaken for no references. */
+export async function listAnnotationNativeResourceIds():Promise<Set<string>>{
+  const {nativeResourceIds}=await import('@/core/pdf-annotations/nativeClipboardRecovery');
+  await Promise.all([...pendingWrites.values()]);
+  const db=await getDb();
+  try{
+    const ids=new Set<string>();
+    for(const record of await db.getAll(STORE_NAME)){
+      if(!Array.isArray(record.annotations))throw new Error('Annotation sidecar inventory is incomplete: '+record.id);
+      for(const id of nativeResourceIds(record.annotations))ids.add(id);
+    }
+    return ids;
+  }finally{db.close?.();}
+}
+
 export const loadAnnotationsOrNull = async (documentKey: string): Promise<PdfAnnotation[] | null> =>
   (await loadAnnotationSnapshotOrNull(documentKey))?.annotations ?? null;
 
