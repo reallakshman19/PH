@@ -4,6 +4,8 @@ import { readLocalRecoveryInventory, type LocalRecoveryInventory } from '@/core/
 
 export interface PendingHistoryDraft {
   version: 1;
+  /** Only issued empty admission baselines can recover into an absent primary. */
+  initialAdmission?:boolean;
   baseline: HistoryJournalManifest;
   latest: HistoryJournalManifest;
 }
@@ -23,6 +25,8 @@ export function validateHistoryRecoveryDraft(draft: PendingHistoryDraft, journal
   if (draft.version !== 1) throw new Error('Unsupported history recovery draft.');
   assertHistoryJournalManifest(draft.baseline);
   assertHistoryJournalManifest(draft.latest);
+  if(draft.initialAdmission&&(draft.baseline.entries.length!==0||draft.baseline.activeTransactionId!==null
+    ||draft.baseline.originalRevisionId!==draft.baseline.activeRevisionId))throw new Error('Invalid initial recovery baseline.');
   for (const manifest of [draft.baseline, draft.latest]) {
     if (manifest.journalId !== journalId || manifest.revisionStoreId !== draft.baseline.revisionStoreId
       || manifest.originalRevisionId !== draft.baseline.originalRevisionId
@@ -88,7 +92,7 @@ export function createOpfsHistoryRecoveryStorage(storeId: string): HistoryRecove
     retain: draft => {
       const id = draft.latest.journalId;
       validateHistoryRecoveryDraft(draft,id);
-      const snapshot = { version:1 as const, baseline:cloneHistoryJournalManifest(draft.baseline), latest:cloneHistoryJournalManifest(draft.latest) };
+      const snapshot = { version:1 as const, baseline:cloneHistoryJournalManifest(draft.baseline), latest:cloneHistoryJournalManifest(draft.latest),...(draft.initialAdmission?{initialAdmission:true}:{}) };
       return serialized(id, async () => {
         const old = await read(id);
         const dir = await folder(true);
@@ -100,7 +104,7 @@ export function createOpfsHistoryRecoveryStorage(storeId: string): HistoryRecove
           await write(dir,name(id)+'.conflict-'+crypto.randomUUID(),snapshot);
           throw new Error('Divergent history recovery draft retained separately.');
         }
-        await write(dir,name(id),old ? {...snapshot,baseline:old.baseline} : snapshot);
+        await write(dir,name(id),old ? {...snapshot,baseline:old.baseline,...(old.initialAdmission?{initialAdmission:true}:{})} : snapshot);
       });
     },
     clearIfCurrent: draft => serialized(draft.latest.journalId, async () => {

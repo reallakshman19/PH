@@ -38,6 +38,22 @@ describe('IndexedDbHistoryJournalStore', () => {
     manifestsStore.clear();
   });
 
+  it('recovers an issued initial admission when the first primary write never committed',async()=>{
+    let draft:PendingHistoryDraft|null=null;
+    const recovery:HistoryRecoveryDraftStorage={read:async()=>draft,retain:async value=>{draft=value;},clearIfCurrent:async()=>{draft=null;}};
+    const baseline=createInitialHistoryJournalManifest({journalId:'initial',revisionStoreId:'revs',revisionId:'sha256:rev1',fileName:'doc.pdf'});
+    const latest={...baseline,updatedAt:'2026-12-06T00:00:00Z'};
+    const first=new IndexedDbHistoryJournalStore({id:'initial-test',recoveryStorage:recovery});
+    await first.retainRecoveryDraft(baseline,latest);
+    expect(await first.load('initial')).toBeNull();
+    await first.retainRecoveryDraft(baseline,latest,{initialAdmission:true});
+    const reopened=new IndexedDbHistoryJournalStore({id:'initial-test',recoveryStorage:recovery});
+    expect(await reopened.load('initial')).toEqual(latest);
+    expect(draft).toBeNull();
+    expect(await reopened.saveIfCurrent(null,baseline)).toBe(false);
+    expect(await reopened.load('initial')).toEqual(latest);
+  });
+
   it('reconciles a retained draft through a fresh adapter without replacing a divergent primary', async () => {
     let draft: PendingHistoryDraft | null = null;
     const recovery: HistoryRecoveryDraftStorage = {

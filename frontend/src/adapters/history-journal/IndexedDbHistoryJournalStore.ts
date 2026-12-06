@@ -75,8 +75,19 @@ implements HistoryJournalStore {
     return this.recovery.list?this.recovery.list(journalId):{records:[],warnings:[]};
   }
 
-  async retainRecoveryDraft(baseline: HistoryJournalManifest, latest: HistoryJournalManifest): Promise<void> {
-    await this.recovery.retain({version:1,baseline,latest});
+  async retainRecoveryDraft(baseline: HistoryJournalManifest, latest: HistoryJournalManifest,options?:{initialAdmission?:boolean}): Promise<void> {
+    await this.recovery.retain({version:1,baseline,latest,...(options?.initialAdmission?{initialAdmission:true}:{})});
+  }
+
+  async saveIfCurrent(expected:HistoryJournalManifest|null,next:HistoryJournalManifest):Promise<boolean>{
+    assertHistoryJournalManifest(next);
+    const db=await this.db();
+    const tx=db.transaction('manifests','readwrite');
+    const current=await tx.store.get(next.journalId)??null;
+    const matches=equalManifest(current,expected);
+    if(matches)await tx.store.put(cloneHistoryJournalManifest(next));
+    await tx.done;
+    return matches;
   }
 
   private async reconcile(manifest: HistoryJournalManifest, strict = false): Promise<HistoryJournalManifest> {
@@ -118,9 +129,23 @@ implements HistoryJournalStore {
       'manifests',
       journalId,
     );
-    return manifest
-      ? cloneHistoryJournalManifest(await this.reconcile(manifest))
-      : null;
+    if(manifest)return cloneHistoryJournalManifest(await this.reconcile(manifest));
+    // A missing pre-existing journal is not an empty journal. Only an
+    // independently recorded first admission may create a new primary.
+    try{
+      const draft=await this.recovery.read(journalId);
+      if(!draft?.initialAdmission)return null;
+      validateHistoryRecoveryDraft(draft,journalId);
+      if(await this.saveIfCurrent(null,draft.latest)){
+        await this.recovery.clearIfCurrent(draft).catch(()=>undefined);
+        return cloneHistoryJournalManifest(draft.latest);
+      }
+      const current=await db.get('manifests',journalId);
+      return current?cloneHistoryJournalManifest(await this.reconcile(current)):null;
+    }catch(cause){
+      warn('history','Initial history recovery unavailable',{journalId,reason:String(cause)});
+      return null;
+    }
   }
 
   async listByOriginalRevision(

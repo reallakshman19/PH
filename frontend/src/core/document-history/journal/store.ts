@@ -18,7 +18,9 @@ export interface HistoryJournalStore {
     manifest: HistoryJournalManifest,
   ): Promise<void>;
   /** Independently preserve an already-issued state-only write when primary storage fails. */
-  retainRecoveryDraft?(baseline: HistoryJournalManifest, latest: HistoryJournalManifest): Promise<void>;
+  retainRecoveryDraft?(baseline: HistoryJournalManifest, latest: HistoryJournalManifest,options?:{initialAdmission?:boolean}): Promise<void>;
+  /** Atomic comparison for recovery publication where supported. */
+  saveIfCurrent?(expected:HistoryJournalManifest|null,next:HistoryJournalManifest):Promise<boolean>;
   /** Diagnostic export only: these records do not authorize native mutations. */
   listRecoveryDrafts?(journalId:string):Promise<import('@/core/document/localRecoveryInventory').LocalRecoveryInventory<{
     version:1;baseline:HistoryJournalManifest;latest:HistoryJournalManifest;

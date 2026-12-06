@@ -26,7 +26,7 @@ export function lastConfirmedHistoryManifest(store:HistoryJournalStore,journalId
 }
 // Only prepared, issued runtime transactions can enter this overlay. It is
 // never populated from recovery files or treated as durable storage.
-type Pending = { baseline: HistoryJournalManifest; latest: HistoryJournalManifest };
+type Pending = { baseline: HistoryJournalManifest; latest: HistoryJournalManifest; initialAdmission?:boolean };
 const overlays = new Map<string, { store: HistoryJournalStore; pending: Map<string, Pending> }>();
 
 function overlayFor(primary: HistoryJournalStore) {
@@ -44,12 +44,15 @@ function overlayFor(primary: HistoryJournalStore) {
       const draft = pending.get(manifest.journalId);
       if (draft) {
         const current = await primary.load(manifest.journalId);
-        if (JSON.stringify(current) !== JSON.stringify(draft.baseline)
+        if (!(draft.initialAdmission&&!current)
+          && JSON.stringify(current) !== JSON.stringify(draft.baseline)
           && JSON.stringify(current) !== JSON.stringify(draft.latest)) {
           throw new Error('Durable history changed elsewhere; recovery history remains in this session.');
         }
-      }
-      await primary.save(manifest);
+        if(primary.saveIfCurrent){
+          if(!await primary.saveIfCurrent(current,manifest))throw new Error('Primary history changed during recovery publication.');
+        }else await primary.save(manifest);
+      }else await primary.save(manifest);
       rememberConfirmedHistoryManifest(primary,manifest);
       pending.delete(manifest.journalId);
     },
@@ -96,7 +99,21 @@ export function retainVolatileHistoryManifest(store: HistoryJournalStore,
   entry.pending.set(next.journalId, {
     baseline: old?.baseline ?? cloneHistoryJournalManifest(previous),
     latest: cloneHistoryJournalManifest(next),
+    ...(old?.initialAdmission?{initialAdmission:true}:{}),
   });
+}
+
+/** An issued admission manifest is known even if the very first primary
+ * write fails. This is not a substitute for a missing existing journal. */
+export function retainInitialHistoryManifest(store:HistoryJournalStore,manifest:HistoryJournalManifest):void{
+  const primary=stores.get(store.id);
+  if(!primary||(store!==primary&&store!==overlays.get(store.id)?.store))throw new Error('History store changed during admission.');
+  assertHistoryJournalManifest(manifest);
+  if(manifest.entries.length||manifest.activeTransactionId!==null||manifest.originalRevisionId!==manifest.activeRevisionId)
+    throw new Error('Initial history recovery requires an issued admission manifest.');
+  const entry=overlayFor(primary);
+  if(entry.pending.has(manifest.journalId))throw new Error('Initial recovery journal already exists.');
+  entry.pending.set(manifest.journalId,{baseline:cloneHistoryJournalManifest(manifest),latest:cloneHistoryJournalManifest(manifest),initialAdmission:true});
 }
 
 /** Persist the exact in-session recovery chain through the existing journal adapter.
@@ -106,7 +123,7 @@ export async function persistVolatileHistoryManifest(storeId: string, journalId:
   const draft = overlays.get(storeId)?.pending.get(journalId);
   if (!primary?.retainRecoveryDraft || !draft) return false;
   try {
-    await primary.retainRecoveryDraft(cloneHistoryJournalManifest(draft.baseline), cloneHistoryJournalManifest(draft.latest));
+    await primary.retainRecoveryDraft(cloneHistoryJournalManifest(draft.baseline), cloneHistoryJournalManifest(draft.latest),{initialAdmission:draft.initialAdmission});
     return true;
   } catch {
     return false;
