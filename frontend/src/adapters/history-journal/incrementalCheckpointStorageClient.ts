@@ -16,16 +16,15 @@ async function execute(request:ManifestCodecRequest,substantial:boolean):Promise
   catch{return fallback();}
   return new Promise((resolve,reject)=>{
     let settled=false;
-    let timeout:ReturnType<typeof setTimeout>|undefined;
     const finish=()=>{if(settled)return false;settled=true;if(timeout!==undefined)clearTimeout(timeout);worker.terminate();return true;};
     const recover=()=>{if(finish())try{resolve(fallback());}catch(cause){reject(cause);}};
+    const timeout=setTimeout(recover,HISTORY_POLICY.checkpointWorkerTimeoutMs);
     worker.onmessage=(event:MessageEvent<ManifestCodecResponse>)=>{
       if(!finish())return;
       if('result' in event.data)resolve(event.data.result);
       else reject(new Error(event.data.error));
     };
     worker.onerror=recover;worker.onmessageerror=recover;
-    timeout=setTimeout(recover,HISTORY_POLICY.checkpointWorkerTimeoutMs);
     try{worker.postMessage(request);}catch{recover();}
   });
 }

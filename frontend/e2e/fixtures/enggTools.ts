@@ -24,3 +24,8 @@ export async function openEngineeringWorkspaceTools(page: Page) {
   await expect(toolbar).toBeVisible();
   return toolbar;
 }
+
+export async function openCanvasAndMto(page: Page) {
+  const toolbar = await openEngineeringWorkspaceTools(page);
+  await toolbar.getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
+}

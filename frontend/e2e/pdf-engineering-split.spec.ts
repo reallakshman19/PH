@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasAndMto } from './fixtures/enggTools';
 import { test, expect, type Page } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -26,8 +26,10 @@ test('desktop MTO is beside the original PDF, not over it, and generated pipe la
   const viewport = pdf.getByRole('region', { name: 'PDF viewport' });
   const state = () => viewport.evaluate(node => ({ scrollX: node.scrollLeft, scrollY: node.scrollTop,
     page: node.querySelector('[data-page]')?.getAttribute('data-page') }));
+  await expect(page.getByRole('heading', { name: 'Inspector', exact: true })).toBeVisible();
+  await expect(page.getByTitle('Takeoff', { exact: true })).toHaveCount(0);
   const before = await state();
-  await page.getByTitle('Takeoff', { exact: true }).click();
+  await openCanvasAndMto(page);
   await expect(engineering.getByTestId('pdf-vector-port-panel')).toBeVisible();
   await expect(viewport).toBeVisible();
   expect(await state()).toEqual(before);
@@ -60,7 +62,7 @@ test('narrow layout switches panes without covering an interactive PDF', async (
   await openDrawing(page);
   const pdf = page.getByRole('region', { name: 'Normal PDF' });
   const engineering = page.getByRole('region', { name: 'Canvas and MTO' });
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
+  await openCanvasAndMto(page);
   await expect(engineering.getByTestId('takeoff-inspector-tab')).toBeVisible();
   await expect(pdf).toBeHidden();
   await engineering.getByRole('button', { name: 'Show Normal PDF' }).click();

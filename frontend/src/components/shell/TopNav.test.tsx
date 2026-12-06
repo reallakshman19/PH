@@ -106,7 +106,7 @@ describe('TopNav — desktop variant', () => {
     expect(screen.getByRole('tab', { name: /Automate/i })).toBeInTheDocument();
 
     // Check that search pill and actions are rendered
-    expect(screen.getByPlaceholderText(/search or run command/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/find in document/i)).toBeInTheDocument();
     expect(screen.getByTestId('theme-toggle')).toBeInTheDocument();
   });
 
@@ -126,7 +126,7 @@ describe('TopNav — desktop variant', () => {
     const badge = screen.getByTestId('topnav-search-match-badge');
     expect(badge).toHaveTextContent('1/2');
 
-    const input = screen.getByPlaceholderText(/search or run command/i);
+    const input = screen.getByPlaceholderText(/find in document/i);
 
     // Enter cycles to next hit
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -138,4 +138,19 @@ describe('TopNav — desktop variant', () => {
     expect(useSearchStore.getState().activeHitId).toBe('hit-1');
     expect(screen.getByTestId('topnav-search-match-badge')).toHaveTextContent('1/2');
   });
+  it('keeps the PDF width while typing and opens the pane only on request', () => {
+    useSearchStore.getState().resetDocumentSearch();
+    render(<TopNav />);
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    const input = screen.getByRole('searchbox', { name: 'Find in document' });
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: 'PS-111042.5' } });
+    expect(useSearchStore.getState().query).toBe('PS-111042.5');
+    expect(useEditorStore.getState().sidebarTab).toBe('thumbnails');
+    expect(useEditorStore.getState().leftPanelWidth).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Show search results' }));
+    expect(useEditorStore.getState().sidebarTab).toBe('search');
+    expect(useEditorStore.getState().leftPanelWidth).toBeGreaterThan(0);
+  });
+
 });

@@ -2,6 +2,7 @@ import { layoutWriterCellText } from '@/core/writer-v2/table-pro/writerTableRich
 import type { WriterTableResolvedCell } from '@/core/writer-v2/table-pro/writerTableVisualStyles';
 import type { FontMetrics } from '../../../packages/table-pro/src/document-layout.js';
 import React from 'react';
+import { useWriterTableCellDraft, withWriterTableCellDraft } from './writerTableCellDraft';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import type { WriterTableSelection } from '@/core/writer-v2/table-pro/writerTableSelection';
 import {
@@ -54,13 +55,14 @@ export const WriterTableBoxContent: React.FC<WriterTableBoxContentProps> = ({
   height,
   selection,
 }) => {
+  const draft = useWriterTableCellDraft(state => state.draft?.elementId === element.id ? state.draft : null);
   const model = React.useMemo(() => {
     return buildWriterTableVisualModel({
-      element,
+      element: withWriterTableCellDraft(element, draft),
       width,
       height,
     });
-  }, [element, width, height]);
+  }, [element, draft, width, height]);
 
   if (!model) {
     return (

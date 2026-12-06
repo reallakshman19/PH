@@ -1,4 +1,4 @@
-import { nativeTableFromGeometry } from './nativeTableFromGeometry';
+import { nativeTableFromGeometry, ruledTableFromGeometry } from './nativeTableFromGeometry';
 import { AnnotationMode, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
@@ -12,11 +12,12 @@ import { getOcrProcessingPolicy } from './ocrProcessingPreferences';
 import { runOcrRegion } from './ocrRegionRunner';
 import { containsRasterImage, rasterizePdfPageForOcr, rasterizedPdfPageToOcrEnginePageInput, type PdfRasterizerDocumentLike } from './pdfPageRasterizer';
 import { convertTextContentToOcrPageResult } from './ocrPdfSourceBridge';
-import { extractScaleOneViewportTransform } from './ocrViewportGeometry';
+import { extractScaleOneViewportTransform, projectRectWithAffineTransform } from './ocrViewportGeometry';
 import { mergeMixedOcrPage } from './ocrMixedPageResult';
 import { guidedCropBounds, isContainedNativeItem, nativeTextInTableCell, scopedOcrWords } from './guidedRegionGeometry';
 import type { OcrPreprocessingMode } from './preprocessing/ocrImagePreprocessor';
 import { readVerifiedTable, type VerifiedTableDraft } from './verified-table/verifiedTableClient';
+import { readStraightTableRules } from './tables/ocrStraightRuleClient';
 import type { OcrAffineTransform, OcrWord, PdfRect, OcrTableBlock } from './types';
 
 export type GuidedRegionOcrSettings = { policy:OcrExecutionPolicy; profileId:OcrProfileId; engineId:string; forceOcr?:boolean };
@@ -38,6 +39,7 @@ export type GuidedRegionOcrResult = { sourceImage:Uint8Array; nativeWords:OcrWor
   kind:'table'; table:VerifiedTableDraft|null; nativeByCell:ReadonlyMap<string,string>;
   fallbackWords?:OcrWord[]; fallbackText?:string; viewportTransform?:OcrAffineTransform;
   nativeTable?:OcrTableBlock;
+  recoveredTable?:OcrTableBlock;
 });
 
 /** Adapt a saved source selection to the same PDF-space intent as working OCR. */
@@ -133,15 +135,33 @@ export async function reviewGuidedOcrRegion(input:{
       }
     }
     let fallbackWords:OcrWord[]|undefined,fallbackText:string|undefined;
+    let nativeTable:OcrTableBlock|undefined,recoveredTable:OcrTableBlock|undefined;
+    let rules:Awaited<ReturnType<typeof readStraightTableRules>>=null;
+    const transform=extractScaleOneViewportTransform(viewport);
+    const hasPageRaster=operators?containsRasterImage(operators.fnArray):true;
+    let fallbackEngine=nativeWords.length?'native-pdf':engineId;
     if(!table){
       fallbackWords=nativeWords;
-      // Use the already rasterized page input and the same engine/profile.
-      // Never rerun recognition merely to insert a completed grid.
-      if(!nativeOnly){
+      // Avoid OCR only when complete native text and physical rules already
+      // explain a purely digital page. Mixed pages receive region OCR first.
+      if(operators&&transform&&!hasPageRaster){
+        try { nativeTable=nativeTableFromGeometry({operators,transform,rect:bbox,words:nativeWords,pageIndex}); }
+        catch { /* Ordinary OCR remains available. */ }
+      }
+      // Use the same ordinary region OCR engine/profile. A strongly
+      // evidenced straight grid can remove printed rules from a disposable
+      // recognition raster, while display and coordinates use the original.
+      if(!nativeTable){
+        if(transform){
+          try { rules=await readStraightTableRules(sourceImage,projectRectWithAffineTransform(bbox,transform),signal); }
+          catch(cause) { check(); warnings.push('Printed table rules unavailable: '+String(cause)); }
+        }
         try {
-          const run=await runOcrRegion({documentFingerprint,region:ocrRegion,page:pageInput,
+          const scanInput=rules?.cleanedImage?{...pageInput,imageBytes:rules.cleanedImage}:pageInput;
+          const run=await runOcrRegion({documentFingerprint,region:ocrRegion,page:scanInput,
             engineId,profileId:plan.profileId,recognition:plan.recognition,signal});
           check();
+          fallbackEngine=run.documentResult.engineId;
           if(run.pageResult.geometryProvenance==='pdf-user-space-v2'){
             const scan=scopedOcrWords(run.pageResult,bbox);
             const merged=native&&nativeWords.length?mergeMixedOcrPage({...native,words:nativeWords,lines:[],blocks:[]},scan):scan;
@@ -151,15 +171,22 @@ export async function reviewGuidedOcrRegion(input:{
         } catch(cause) { check(); warnings.push('Table OCR fallback incomplete: '+String(cause)); }
       }
     }
-    let nativeTable:OcrTableBlock|undefined;
-    const transform=extractScaleOneViewportTransform(viewport);
-    if(!table&&operators&&transform&&!containsRasterImage(operators.fnArray)){
-      try { nativeTable=nativeTableFromGeometry({operators,transform,rect:bbox,words:fallbackWords??nativeWords,pageIndex}); }
-      catch { /* Existing word detector or editable text fallback remains available. */ }
+    if(!table&&!nativeTable&&transform){
+      if(operators){
+        try { nativeTable=nativeTableFromGeometry({operators,transform,rect:bbox,words:fallbackWords??nativeWords,pageIndex}); }
+        catch(cause) { check(); warnings.push('Native table geometry unavailable: '+String(cause)); }
+      }
+      if(!nativeTable&&rules&&fallbackWords?.length){
+        try {
+          recoveredTable=ruledTableFromGeometry({region:projectRectWithAffineTransform(bbox,transform),transform,
+            words:fallbackWords,pageIndex,lines:rules.lines,tolerance:rules.tolerance,source:'ocr-straight-rules'});
+        } catch(cause) { check(); warnings.push('Printed table grid recovery incomplete: '+String(cause)); }
+      }
     }
-    return {...common,kind:'table',table,nativeByCell,fallbackWords,fallbackText,nativeTable,
-      viewportTransform:extractScaleOneViewportTransform(viewport),
-      processing:receipt('verified-table','none',tablePlan.cellPreprocessing?.mode)};
+    return {...common,kind:'table',table,nativeByCell,fallbackWords,fallbackText,nativeTable,recoveredTable,
+      viewportTransform:transform,
+      processing:receipt(table?'verified-table':nativeTable?'native-table':recoveredTable?'ocr-straight-rules':fallbackEngine,
+        'none',table?tablePlan.cellPreprocessing?.mode:undefined)};
   }
   if(nativeOnly) {
     return {...common,kind:'text',mode:'native',words:nativeWords,incomplete:false,

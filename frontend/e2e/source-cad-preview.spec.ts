@@ -1,6 +1,6 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasAndMto, openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { degrees, PDFDocument, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -19,7 +19,7 @@ async function open(page: Page, onSource?: (bytes:Buffer)=>void, croppedAndRotat
   onSource?.(source);
   await chooser.setFiles({ name: 'source-scene.pdf', mimeType: 'application/pdf', buffer: source });
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await page.getByTitle('Takeoff', { exact: true }).click();
+  await openCanvasAndMto(page);
   const port = page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
   return port;
@@ -192,7 +192,7 @@ test('matching legacy PDF CAD edits migrate and V3 changes survive normal Save P
   await page.getByLabel('Import editable Writer project or PDF').setInputFiles(legacyPath);
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
   const port=page.getByTestId('pdf-vector-port-panel');
-  if(!(await port.isVisible()))await page.getByTitle('Takeoff',{exact:true}).click();
+  if(!(await port.isVisible()))await openCanvasAndMto(page);
   await port.getByRole('button',{name:'CAD Shapes',exact:true}).click();
 
   await selectCadRegion(page,port);
@@ -229,7 +229,7 @@ test('matching legacy PDF CAD edits migrate and V3 changes survive normal Save P
     await restored.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'cad-v3-region.pdfhub.zip',mimeType:'application/zip',buffer:archive});
     await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
     const inspector=restored.getByTestId('pdf-vector-port-panel');
-    if(!(await inspector.isVisible()))await restored.getByTitle('Takeoff',{exact:true}).click();
+    if(!(await inspector.isVisible()))await openCanvasAndMto(restored);
     await inspector.getByRole('button',{name:'CAD Shapes',exact:true}).click();
     const regions=await openPortRegion(restored,inspector);
     await regions.getByRole('list',{name:'Saved source regions'}).getByRole('button',{name:'Page 1 selection',exact:true}).click();
@@ -261,15 +261,16 @@ test('Escape cancels a pending whole-page plan-area capture without leaving Canv
 test.describe('touch navigation',()=>{
   test.use({hasTouch:true});
   test('pinch zooms the CAD viewport at mobile width without selecting a path',async({page,context})=>{
+    await page.setViewportSize({width:430,height:900});
     const port=await open(page);
     await port.getByTestId('port-page-vectors-btn').click();
     const preview=page.getByTestId('source-cad-preview');
     await expect(preview).toBeVisible();
-    await page.setViewportSize({width:430,height:900});
     await preview.getByRole('button',{name:'Paths only',exact:true}).click();
     const nav=preview.getByRole('toolbar',{name:'2D Canvas navigation'});
     await expect(nav.getByRole('button',{name:'Fit Page',exact:true})).toBeVisible();
     const canvas=preview.getByTestId('source-cad-canvas');
+    await canvas.scrollIntoViewIfNeeded();
     // The scene can extend below its scroll viewport once the region toolbar is visible.
     // Use two touch points inside the visible drawing, not the center of the unclipped scene.
     const {x,y,width,height}=await canvas.evaluate(element=>{
@@ -295,18 +296,30 @@ test.describe('touch navigation',()=>{
   });
 });
 
+// The canvas sits inside a scrollable engineering pane; when the app layout
+// wraps its controls, a client-space point calculated offscreen is not clickable.
+async function visibleFixtureCadPoint(preview: Locator, point: { x: number; y: number }) {
+  const canvas = preview.getByTestId('source-cad-canvas');
+  await canvas.scrollIntoViewIfNeeded();
+  await canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('Missing source canvas');
+  const zoom = Number(await preview.getByLabel('CAD preview zoom').inputValue());
+  const scale = Math.min(box.width / 500, box.height / 400) * zoom;
+  const [scrollX, scrollY] = await preview.getByTestId('source-cad-viewport').evaluate(el => [el.scrollLeft, el.scrollTop]);
+  const target = { x: box.x + point.x * scale - scrollX, y: box.y + point.y * scale - scrollY };
+  await expect.poll(() => canvas.evaluate((el, p) => document.elementFromPoint(p.x, p.y) === el, target)).toBe(true);
+  return { ...target, canvasTop: box.y, scale };
+}
+
 test('Move path previews a single drag, cancels safely and records one undo step',async({page})=>{
   await page.setViewportSize({width:1440,height:1000});
   const port=await open(page);
   await port.getByTestId('port-page-vectors-btn').click();
-  const preview=page.getByTestId('source-cad-preview'),canvas=preview.getByTestId('source-cad-canvas');
+  const preview=page.getByTestId('source-cad-preview');
   await preview.getByRole('button',{name:'Edit paths',exact:true}).click();
   const editor=preview.getByRole('region',{name:'CAD path editing'});
-  await canvas.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-  const box=await canvas.boundingBox();if(!box)throw new Error('No source canvas');
-  const scale=Math.min(box.width/500,box.height/400);
-  const source={x:Math.round(box.x+100*scale),y:Math.round(box.y+100*scale)};
-  const neighbor={x:Math.round(box.x+400*scale),y:Math.round(box.y+310*scale)};
+  const source=await visibleFixtureCadPoint(preview,{x:100,y:100});
   await page.mouse.click(source.x,source.y);
   const path=await editor.getByTestId('source-cad-selected').innerText();
   const move=editor.getByRole('button',{name:'Move path',exact:true});
@@ -315,16 +328,19 @@ test('Move path previews a single drag, cancels safely and records one undo step
 
   await move.click();await expect(move).toHaveAttribute('aria-pressed','true');
   // Another visible path is not the selected target.
+  const neighbor=await visibleFixtureCadPoint(preview,{x:400,y:310});
   await page.mouse.move(neighbor.x,neighbor.y);await page.mouse.down();
   await page.mouse.move(neighbor.x+35,neighbor.y-18,{steps:4});await page.mouse.up();
   await expect(count).toContainText('0 CAD edits');
   await expect(editor.getByTestId('source-cad-selected')).toHaveText(path);
 
   const begin=async()=>{
-    await page.mouse.move(source.x,source.y);await page.mouse.down();
-    await page.mouse.move(source.x+36,source.y-28,{steps:6});
+    const point=await visibleFixtureCadPoint(preview,{x:100,y:100});
+    await page.mouse.move(point.x,point.y);await page.mouse.down();
+    await page.mouse.move(point.x+36,point.y-28,{steps:6});
     await expect(ghost).toBeVisible();
     await expect(count).toContainText('0 CAD edits');
+    return point;
   };
   await begin();
   await page.keyboard.press('Escape');await page.mouse.up();
@@ -334,16 +350,16 @@ test('Move path previews a single drag, cancels safely and records one undo step
   await expect(editor.getByTestId('source-cad-selected')).toHaveText(path);
 
   await move.click();
-  await begin();
-  await page.mouse.move(source.x,box.y-8,{steps:4});await page.mouse.up();
+  const cancelled=await begin();
+  await page.mouse.move(cancelled.x,cancelled.canvasTop-8,{steps:4});await page.mouse.up();
   await expect(count).toContainText('0 CAD edits');
   await expect(ghost).toHaveCount(0);
 
-  await begin();await page.mouse.up();
+  const committed=await begin();await page.mouse.up();
   await expect(count).toContainText('1 CAD edit');
   await expect(ghost).toHaveCount(0);
   const dx=Number(await x.inputValue()),dy=Number(await y.inputValue());
-  expect(dx).toBeCloseTo(36/scale,1);expect(dy).toBeCloseTo(-28/scale,1);
+  expect(dx).toBeCloseTo(36/committed.scale,1);expect(dy).toBeCloseTo(-28/committed.scale,1);
   await editor.getByRole('button',{name:'Undo preview edit',exact:true}).click();
   await expect(count).toContainText('0 CAD edits');
   await expect(editor.getByRole('button',{name:'Undo preview edit',exact:true})).toBeDisabled();
@@ -447,7 +463,7 @@ test('explicit path edits undo, redo and reopen through the existing Save Projec
     await restored.getByRole('tab',{name:'Write',exact:true}).click();
     await restored.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'cad-edits.pdfhub.zip',mimeType:'application/zip',buffer:archive});
     await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
-    await restored.getByTitle('Takeoff',{exact:true}).click();
+    await openCanvasAndMto(restored);
     const panel=restored.getByTestId('pdf-vector-port-panel');
     await panel.getByRole('button',{name:'CAD Shapes',exact:true}).click();
     await panel.getByTestId('port-page-vectors-btn').click();
@@ -524,7 +540,7 @@ test('CAD path edits survive Save Project and reopen in an independent browser c
     });
     await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({ timeout: 30000 });
     const inspector = restored.getByTestId('pdf-vector-port-panel');
-    if (!(await inspector.isVisible())) await restored.getByTitle('Takeoff', { exact: true }).click();
+    if (!(await inspector.isVisible())) await openCanvasAndMto(restored);
     await inspector.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
     await inspector.getByTestId('port-page-vectors-btn').click();
     const reopened = restored.getByTestId('source-cad-preview');
@@ -547,7 +563,7 @@ test('CAD path edits survive Save Project and reopen in an independent browser c
       });
       await expect(mismatch.locator('[data-page="1"] canvas').first()).toBeVisible({ timeout: 30000 });
       const inspector = mismatch.getByTestId('pdf-vector-port-panel');
-      if (!(await inspector.isVisible())) await mismatch.getByTitle('Takeoff', { exact: true }).click();
+      if (!(await inspector.isVisible())) await openCanvasAndMto(mismatch);
       await inspector.getByRole('button', { name: 'CAD Shapes', exact:true }).click();
       await inspector.getByTestId('port-page-vectors-btn').click();
       const unchanged = mismatch.getByTestId('source-cad-preview');
@@ -638,20 +654,11 @@ test('precision moves lock an axis, snap relative to the drag start and keep exa
   await page.setViewportSize({ width: 1440, height: 1000 });
   const port = await open(page);
   await port.getByTestId('port-page-vectors-btn').click();
-  const preview = page.getByTestId('source-cad-preview'), canvas = preview.getByTestId('source-cad-canvas');
+  const preview = page.getByTestId('source-cad-preview');
   await preview.getByRole('button', { name: 'Edit paths', exact: true }).click();
   const editor = preview.getByRole('region', { name: 'CAD path editing' });
   const x = editor.getByLabel('CAD X offset in PDF points'), y = editor.getByLabel('CAD Y offset in PDF points');
-  const place = async (p: { x: number; y: number }) => {
-    await canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const box = await canvas.boundingBox();
-    if (!box) throw new Error('Missing canvas');
-    const zoom = Number(await preview.getByLabel('CAD preview zoom').inputValue());
-    const scale = Math.min(box.width / 500, box.height / 400) * zoom;
-    const scroll = await preview.getByTestId('source-cad-viewport').evaluate(el => [el.scrollLeft, el.scrollTop]);
-    return { x: box.x + p.x * scale - scroll[0], y: box.y + p.y * scale - scroll[1], scale };
-  };
-  const source = await place({ x: 190, y: 100 });
+  const source = await visibleFixtureCadPoint(preview, { x: 190, y: 100 });
   await page.mouse.click(source.x, source.y);
   const axis = editor.getByLabel('CAD move axis'), step = editor.getByLabel('CAD nudge step in PDF points');
   await axis.selectOption('x');
@@ -663,7 +670,7 @@ test('precision moves lock an axis, snap relative to the drag start and keep exa
   await expect(editor.getByRole('button', { name: 'Nudge down', exact: true })).toBeDisabled();
   await preview.getByLabel('CAD preview zoom').selectOption('2');
   await editor.getByRole('button', { name: 'Move path', exact: true }).click();
-  const start = await place({ x: 202.25, y: 106.5 });
+  const start = await visibleFixtureCadPoint(preview, { x: 202.25, y: 106.5 });
   await page.mouse.move(start.x, start.y); await page.mouse.down();
   await page.mouse.move(start.x, start.y + 17 * start.scale, { steps: 3 });
   await expect(preview.getByTestId('cad-move-ghost')).toHaveCount(0);

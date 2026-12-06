@@ -30,7 +30,7 @@ import {
 } from '@/core/annotations/toolPreferences';
 import { FREE_TEXT_FONTS, freeTextFace, type FreeTextFace } from '@/core/annotations/freeTextTypography';
 import { normalizeCalloutTextRuns, replaceCalloutPlainText } from '@/core/annotations/calloutTextRuns';
-import { Settings, Palette, Info, ChevronRight, ChevronDown, MessageSquare, FileText, Minus, X, Calculator, ShieldAlert, ShieldCheck, Plus, Trash2 } from 'lucide-react';
+import { Settings, Palette, Info, ChevronRight, ChevronDown, MessageSquare, FileText, Minus, X, ShieldAlert, ShieldCheck, Plus, Trash2 } from 'lucide-react';
 import { CalloutInspectorPanel } from '@/components/callout/CalloutInspectorPanel';
 import { useCalloutStore } from '@/core/callout/store';
 import { WriterV2Inspector } from '@/components/writer-v2/WriterV2Inspector';
@@ -40,7 +40,6 @@ import { getAnnotationReviewStatus } from '@/core/review/annotationReview';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { ExistingTextInspectorTab } from './ExistingTextInspectorTab';
-import { openTakeoffWorkspace } from '@/core/cad-modeling/takeoffPresentation';
 import { RedactionInspectorTab } from './RedactionInspectorTab';
 import { ComplianceInspectorTab } from './ComplianceInspectorTab';
 
@@ -89,7 +88,10 @@ export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFin
     dismissedWriterV2Key !== writerV2SelectionKey;
 
   const selection = useMemo(
-    () => annotations.filter((annotation) => selectedAnnotationIds.includes(annotation.id)),
+    () => {
+      const selected = new Set(selectedAnnotationIds);
+      return annotations.filter(annotation => selected.has(annotation.id));
+    },
     [annotations, selectedAnnotationIds],
   );
 
@@ -108,7 +110,6 @@ export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFin
     { id: 'style', icon: Palette, label: 'Style' },
     { id: 'history', icon: Info, label: 'Metadata' },
     { id: 'review', icon: MessageSquare, label: 'Review' },
-    { id: 'takeoff', icon: Calculator, label: 'Takeoff' },
     { id: 'redaction', icon: ShieldAlert, label: 'Redaction' },
     { id: 'compliance', icon: ShieldCheck, label: 'PDF/A & Compliance' },
   ] as const;
@@ -138,17 +139,15 @@ export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFin
           ? 'Write Studio Element'
           : inspectorTab === 'text'
           ? 'Current page PDF text'
-          : inspectorTab === 'takeoff'
-            ? 'Bill of Materials & Quantity Takeoff'
-            : inspectorTab === 'redaction'
-              ? 'Secure Content Redaction'
-              : inspectorTab === 'compliance'
-                ? 'ISO 19005 PDF/A Archival Preflight'
-              : selection.length > 1
-                ? `${selection.length} annotations selected`
-                : activeAnnotation
-                  ? '1 annotation selected'
-                  : 'No selection'}
+          : inspectorTab === 'redaction'
+          ? 'Secure Content Redaction'
+          : inspectorTab === 'compliance'
+          ? 'ISO 19005 PDF/A Archival Preflight'
+          : selection.length > 1
+          ? `${selection.length} annotations selected`
+          : activeAnnotation
+          ? '1 annotation selected'
+          : 'No selection'}
       </div>
 
       <div className="flex items-center p-2 border-b border-slate-200 dark:border-slate-800 shrink-0">
@@ -161,11 +160,6 @@ export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFin
                 <Tooltip content={tab.label}>
                   <button
                     onClick={() => {
-                      if (tab.id === 'takeoff') {
-                        openTakeoffWorkspace();
-                        useEditorStore.getState().setMobileSheetOpen(false);
-                        return;
-                      }
                       setDismissedWriterV2Key(writerV2SelectionKey);
                       setInspectorTab(tab.id);
                     }}
@@ -198,7 +192,7 @@ export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFin
           <WriterV2Inspector embedded />
         ) : (
           <>
-            {!activeAnnotation && inspectorTab !== 'text' && inspectorTab !== 'takeoff' && inspectorTab !== 'redaction' && inspectorTab !== 'compliance' && (
+            {!activeAnnotation && inspectorTab !== 'text' && inspectorTab !== 'redaction' && inspectorTab !== 'compliance' && (
           <div className="h-full flex items-center justify-center p-6">
             <div className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-6 text-center">
               <div className="mx-auto mb-3 h-10 w-10 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center">

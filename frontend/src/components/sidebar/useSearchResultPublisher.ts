@@ -20,7 +20,6 @@ import {
 interface UseSearchResultPublisherInput {
   activeRevisionId: string | null;
   pageGraph: PageGraph<PageNode> | null;
-  searchOptions: SearchOptions;
   setHits: (hits: SearchHit[]) => void;
   setIndexProgress:
     (progress: SearchIndexProgress) => void;
@@ -34,7 +33,6 @@ export function useSearchResultPublisher(
   const {
     activeRevisionId,
     pageGraph,
-    searchOptions,
     setHits,
     setIndexProgress,
     setIsSearching,
@@ -43,18 +41,22 @@ export function useSearchResultPublisher(
     React.useRef(
       new IncrementalSearchResults(),
     );
-  const searchOptionsRef =
-    React.useRef(searchOptions);
-  React.useEffect(() => {
-    searchOptionsRef.current = searchOptions;
-  }, [searchOptions]);
+  const publishProgress = React.useCallback(() => {
+    const state = useSearchStore.getState();
+    const progress = activeRevisionId && pageGraph
+      ? SearchIndexer.getProgress(activeRevisionId, pageGraph, state.searchOptions.pageRange)
+      : EMPTY_SEARCH_INDEX_PROGRESS;
+    setIndexProgress(progress);
+    setIsSearching(Boolean(state.query.trim()) && !progress.complete && !state.error);
+    return progress;
+  }, [activeRevisionId, pageGraph, setIndexProgress, setIsSearching]);
 
   const publishSearchResults =
     React.useCallback((
       searchQuery: string,
       options:
         SearchOptions =
-          searchOptionsRef.current,
+          useSearchStore.getState().searchOptions,
     ) => {
       if (
         !activeRevisionId
@@ -75,12 +77,7 @@ export function useSearchResultPublisher(
         activeRevisionId,
         pageGraph,
       );
-      const progress =
-        SearchIndexer.getProgress(
-          activeRevisionId,
-          pageGraph,
-        );
-      setIndexProgress(progress);
+      publishProgress();
 
       setHits(
         incrementalResultsRef.current
@@ -91,23 +88,12 @@ export function useSearchResultPublisher(
             options,
           ),
       );
-      setIsSearching(
-        Boolean(searchQuery.trim())
-        && !progress.complete,
-      );
-    }, [
-      activeRevisionId,
-      pageGraph,
-      setHits,
-      setIndexProgress,
-      setIsSearching,
-    ]);
+    }, [activeRevisionId, pageGraph, setHits, setIndexProgress, setIsSearching, publishProgress]);
 
   const publishIndexedPageResults =
     React.useCallback((
       pageId: PageId,
       pageNumber: number,
-      progress: SearchIndexProgress,
     ) => {
       if (
         !activeRevisionId
@@ -133,7 +119,7 @@ export function useSearchResultPublisher(
             pageId,
             pageNumber,
             searchQuery,
-            searchOptionsRef.current,
+            useSearchStore.getState().searchOptions,
           );
       if (nextHits === null) {
         publishSearchResults(
@@ -143,19 +129,19 @@ export function useSearchResultPublisher(
       }
 
       setHits(nextHits);
-      setIsSearching(
-        !progress.complete,
-      );
+      publishProgress();
     }, [
       activeRevisionId,
       pageGraph,
       setHits,
       setIsSearching,
+      publishProgress,
       publishSearchResults,
     ]);
 
   return {
     publishSearchResults,
     publishIndexedPageResults,
+    publishProgress,
   };
 }

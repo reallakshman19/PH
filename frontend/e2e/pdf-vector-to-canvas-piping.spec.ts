@@ -1,3 +1,4 @@
+import { openCanvasAndMto } from './fixtures/enggTools';
 import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { test, expect } from '@playwright/test';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
@@ -61,7 +62,7 @@ test('Layer 1-4 PDF Vector-to-Canvas Porting, Region Capture, Polyline Split/Edi
   await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 15_000 });
 
   // 3. Open Takeoff and capture the region around the L-pipe.
-  await page.getByTitle('Takeoff', { exact: true }).click();
+  await openCanvasAndMto(page);
   await expect(page.getByTestId('pdf-vector-port-panel')).toBeVisible({ timeout: 10_000 });
 
   const takeoff = page.getByTestId('pdf-vector-port-panel');

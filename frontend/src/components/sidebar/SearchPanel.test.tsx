@@ -14,6 +14,7 @@ import {
 import {
   SearchPanel,
 } from './SearchPanel';
+import { DocumentSearchController } from './DocumentSearchController';
 import {
   useSessionStore,
 } from '@/core/session/store';
@@ -107,6 +108,7 @@ describe(
       vi.clearAllMocks();
       SearchIndexer.clearAll();
 
+      useSearchStore.getState().resetDocumentSearch();
       useSearchStore.setState({
         query: '',
         isSearching: false,
@@ -183,7 +185,7 @@ describe(
     });
 
     it('uses the active revision lease and incremental indexer without a query-triggered full-document scan', async () => {
-      render(<SearchPanel />);
+      render(<><DocumentSearchController /><SearchPanel /></>);
 
       await vi.waitFor(() => {
         expect(
@@ -225,7 +227,7 @@ describe(
     });
 
     it('publishes partial hits while background indexing remains incomplete', async () => {
-      render(<SearchPanel />);
+      render(<><DocumentSearchController /><SearchPanel /></>);
 
       await vi.waitFor(() => {
         expect(
@@ -276,7 +278,7 @@ describe(
     });
 
     it('reuses indexed text across query changes without restarting extraction', async () => {
-      render(<SearchPanel />);
+      render(<><DocumentSearchController /><SearchPanel /></>);
 
       await vi.waitFor(() => {
         expect(
@@ -324,7 +326,7 @@ describe(
     });
 
     it('displays active match index telemetry and highlights the active hit card', async () => {
-      render(<SearchPanel />);
+      render(<><DocumentSearchController /><SearchPanel /></>);
       const input = screen.getByPlaceholderText('Search in document...');
 
       fireEvent.change(input, {
@@ -348,5 +350,18 @@ describe(
       expect(screen.getByTestId('search-panel-hit-active')).toBeInTheDocument();
       expect(screen.getByTestId('search-panel-hit-active')).toHaveTextContent('needle cached valve');
     });
+    it('keeps the same index when the results pane is closed, reopened, or the page changes', async () => {
+      const view = render(<><DocumentSearchController /><SearchPanel /></>);
+      await vi.waitFor(() => expect(indexPdfDocumentIncrementally).toHaveBeenCalledTimes(1));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Search results query' }), { target: { value: 'needle' } });
+      expect(await screen.findByText('needle cached valve')).toBeVisible();
+
+      view.rerender(<><DocumentSearchController />{null}</>);
+      useSessionStore.getState().setPage(2);
+      view.rerender(<><DocumentSearchController /><SearchPanel /></>);
+      expect(screen.getByRole('textbox', { name: 'Search results query' })).toHaveValue('needle');
+      expect(indexPdfDocumentIncrementally).toHaveBeenCalledTimes(1);
+    });
+
   },
 );

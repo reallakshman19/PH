@@ -7,7 +7,7 @@ import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 
 /** Preview only. It draws the same vector layout as export; the source box
  * remains the only editable text and no generated page is stored. */
-export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, onEditSource, previewPageIndex = pageIndex, editEnabled = true }: {
+export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, onEditSource, previewPageIndex = pageIndex, editEnabled = true, preserveFrame = false }: {
   flow: { bytes: Uint8Array; fragments: { pageIndex: number; rect: PdfRect }[]; story: WriterElementV2 };
   pageIndex: number;
   viewport: WriterPageViewport;
@@ -15,6 +15,7 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, on
   previewPageIndex?: number;
   onEditSource?: () => void;
   editEnabled?: boolean;
+  preserveFrame?: boolean;
 }) {
   const layer = React.useRef<HTMLCanvasElement>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -47,18 +48,26 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, on
         if (!alive) return;
         const page = await lease.doc.getPage(previewPageIndex + 1);
         if (!alive) return;
-        const context = canvas.getContext('2d');
+        const target = preserveFrame ? document.createElement('canvas') : canvas;
+        const context = target.getContext('2d');
         if (!context) throw new Error('Preview canvas could not open.');
         const ratio = Math.min(2, window.devicePixelRatio || 1);
         const renderScale = Math.min(viewport.scale * ratio, 2200 / Math.max(viewport.pdfHeight, viewport.pdfWidth));
         const pixels = page.getViewport({ scale: renderScale });
-        canvas.width = Math.ceil(pixels.width);
-        canvas.height = Math.ceil(pixels.height);
+        target.width = Math.ceil(pixels.width);
+        target.height = Math.ceil(pixels.height);
         const task = page.render({
-          canvas, canvasContext: context, viewport: pixels, background: 'rgba(0, 0, 0, 0)', annotationMode: 0,
+          canvas: target, canvasContext: context, viewport: pixels, background: 'rgba(0, 0, 0, 0)', annotationMode: 0,
         });
         cancelRender = () => task.cancel();
         await task.promise;
+        if (preserveFrame && alive) {
+          const visible = canvas.getContext('2d');
+          if (!visible) throw new Error('Preview canvas could not open.');
+          canvas.width = target.width;
+          canvas.height = target.height;
+          visible.drawImage(target, 0, 0);
+        }
       } finally { await lease.release(); }
     };
     const attempt = () => { void draw().catch(() => { if (alive) setError('Could not draw this Auto-flow preview. The editable text is still in the original box.'); }); };
@@ -70,10 +79,12 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, on
       alive = false;
       observer?.disconnect();
       cancelRender?.();
-      canvas.width = 0;
-      canvas.height = 0;
+      if (!preserveFrame) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
     };
-  }, [flow.bytes, previewPageIndex, show, viewport.pdfHeight, viewport.pdfWidth, viewport.scale]);
+  }, [flow.bytes, preserveFrame, previewPageIndex, show, viewport.pdfHeight, viewport.pdfWidth, viewport.scale]);
   if (!show || !fragment) return null;
   const rect = pdfRectToViewportRect(fragment.rect, viewport);
   return (

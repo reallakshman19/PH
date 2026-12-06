@@ -41,13 +41,13 @@ export async function createHistoryCheckpointAsync(
   catch{return fallback();}
   return new Promise((resolve,reject)=>{
     let settled=false;
-    let timeout:ReturnType<typeof setTimeout>|undefined;
     const finish=()=>{
       if(settled)return false;
       settled=true;if(timeout!==undefined)clearTimeout(timeout);worker.terminate();signal?.removeEventListener('abort',abort);return true;
     };
     const abort=()=>{if(finish())reject(signal?.reason??new DOMException('Aborted','AbortError'));};
     const recover=()=>{if(finish())try{resolve(fallback());}catch(cause){reject(cause);}};
+    const timeout=setTimeout(recover,HISTORY_POLICY.checkpointWorkerTimeoutMs);
     signal?.addEventListener('abort',abort,{once:true});
     if(signal?.aborted){abort();return;}
     worker.onmessage=(event:MessageEvent<CheckpointWorkerResponse>)=>{
@@ -57,7 +57,6 @@ export async function createHistoryCheckpointAsync(
     };
     worker.onerror=recover;
     worker.onmessageerror=recover;
-    timeout=setTimeout(recover,HISTORY_POLICY.checkpointWorkerTimeoutMs);
     try{worker.postMessage(input satisfies HistoryCheckpointInput);}
     catch{recover();}
   });

@@ -354,6 +354,7 @@ export class SearchIndexer {
   static getProgress(
     revisionId: string,
     pageGraph: PageGraph<PageNode>,
+    range?: readonly [number, number],
   ): SearchIndexProgress {
     const index =
       revisionIndexes.get(revisionId);
@@ -361,15 +362,16 @@ export class SearchIndexer {
     let indexedPages = 0;
     let failedPages = 0;
     let pendingPages = 0;
+    let pagesWithoutText = 0;
 
-    for (const page of pageGraph.pages) {
-      const status =
-        index?.get(page.pageId)
-          ?.status
-        ?? 'unindexed';
+    const pages = range ? pageGraph.pages.slice(range[0] - 1, range[1]) : pageGraph.pages;
+    for (const page of pages) {
+      const record = index?.get(page.pageId);
+      const status = record?.status ?? 'unindexed';
 
       if (status === 'indexed') {
         indexedPages += 1;
+        if (record?.items.length === 0) pagesWithoutText += 1;
       } else if (status === 'failed') {
         failedPages += 1;
       } else if (
@@ -381,12 +383,13 @@ export class SearchIndexer {
     }
 
     const totalPages =
-      pageGraph.pages.length;
+      pages.length;
 
     return {
       revisionId,
       indexedPages,
       failedPages,
+      ...(pagesWithoutText > 0 ? { pagesWithoutText } : {}),
       pendingPages,
       totalPages,
       complete:
@@ -403,7 +406,7 @@ export class SearchIndexer {
     query: string,
     options: SearchOptions,
   ): SearchHit[] {
-    if (!query.trim()) return [];
+    if (!query.trim() || (options.pageRange && (pageNumber < options.pageRange[0] || pageNumber > options.pageRange[1]))) return [];
 
     const record =
       revisionIndexes

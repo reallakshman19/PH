@@ -768,6 +768,7 @@ describe('Writer V2 durable command dispatch', () => {
         element('writer-1'),
       ]);
 
+    const beforeSelection = useWriterV2Store.getState().elements;
     const selectionPromise =
       useWriterV2Store
         .getState()
@@ -782,6 +783,7 @@ describe('Writer V2 durable command dispatch', () => {
     await expect(selectionPromise).resolves.toMatchObject({
       changed: true,
     });
+    expect(useWriterV2Store.getState().elements).toBe(beforeSelection);
     expect(
       useHistoryStore.getState().undoStack,
     ).toHaveLength(0);

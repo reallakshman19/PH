@@ -178,7 +178,8 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
     await fresh.getByRole('tab',{name:'Write',exact:true}).click();
     const reopenedTable=fresh.locator('[data-writer-table-box-root]');
     await expect(reopenedTable).toHaveCount(1);
-    await reopenedTable.click({position:{x:12,y:12}});
+    await reopenedTable.dblclick({position:{x:12,y:12}});
+    await expect(fresh.getByText('Opening editor', {exact:true})).toHaveCount(0);
     const properties=fresh.locator('[data-writer-table-properties-dock]');
     await expect(properties).toBeVisible();
     const row = properties.getByRole('combobox',{name:'Row',exact:true});
@@ -190,6 +191,10 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
     await expect(row).toHaveValue('1');
     const cell=properties.getByLabel('Selected table cell text');
     await expect(cell).toHaveValue('-9.77');
+    await cell.fill('-9.78');
+    await expect(reopenedTable.getByText('-9.78', {exact:true})).toBeVisible();
+    await cell.press('Escape');
+    await expect(reopenedTable.getByText('-9.77', {exact:true})).toBeVisible();
     await cell.fill('-9.78');
     await cell.blur();
     await fresh.getByRole('tab',{name:'File',exact:true}).click();

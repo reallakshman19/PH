@@ -97,7 +97,7 @@ test.describe('Option A Core Workflows E2E', () => {
     expect(outlines?.lookupMaybe(PDFName.of('Count'), PDFNumber)?.asNumber()).toBe(1);
   });
 
-  test('unlocks standalone Inspector tabs (Redaction / Compliance / Takeoff) inside MobileSheet', async ({
+  test('keeps Redaction, Compliance and the CAD Takeoff shortcut in mobile More Actions', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -115,6 +115,7 @@ test.describe('Option A Core Workflows E2E', () => {
     await page.getByTestId('mobile-open-redaction-tab').click();
     await expect(page.getByTestId('mobile-back-to-more-actions')).toBeVisible();
     await expect(page.getByRole('button', { name: /Draw Redaction Box/i })).toBeVisible();
+    await expect(page.getByTitle('Takeoff', { exact: true })).toHaveCount(0);
 
     await page.getByTestId('mobile-back-to-more-actions').click();
     await expect(page.getByText('More Actions')).toBeVisible();

@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
 import { expect,test,type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { concatTransformationMatrix,degrees,PDFDocument,popGraphicsState,pushGraphicsState,StandardFonts } from 'pdf-lib';
@@ -244,10 +244,26 @@ test('degraded scanned ruled table inserts editable OCR values and preserves sou
   await expect(table.locator('td')).toHaveCount(9);
   await expect(table.getByRole('button',{name:'Row 2, column 2'})).toContainText('18.5');
   await expect(table.getByRole('button',{name:'Row 3, column 2'})).toContainText('42');
+  const [areaCsv] = await Promise.all([page.waitForEvent('download'), review.getByRole('button', { name: 'Download CSV', exact: true }).click()]);
+  const areaCsvText = await readFile(await areaCsv.path(), 'utf8');
+  expect(areaCsv.suggestedFilename()).toBe('Review crop-p1.csv');
+  expect(areaCsvText.split('\r\n').slice(0, 2)).toEqual(['"Item","Load","Unit"', '"Pump","18.5","kN"']);
+  // Do not require a specific OCR guess for the faint last unit. The Writer and
+  // project checks below verify that export did not replace or drop that value.
+  expect(areaCsvText).toMatch(/"Valve","42","[^"\r\n]+"\r\n$/);
+
   await review.getByRole('button',{name:'Insert Table',exact:true}).click();
   await expect(review.getByRole('status').filter({hasText:'Table inserted into Writer'})).toBeVisible();
   await review.getByRole('button',{name:'Back to Source Regions'}).click();
+  await page.getByRole('button', { name: 'Close Canvas & MTO' }).click({ timeout: 5000 });
   await page.getByRole('tab',{name:'Write',exact:true}).click();
+  const writerTable = page.locator('[data-writer-table-box-root]');
+  await expect(writerTable).toBeVisible();
+  await writerTable.click({ position: { x: 15, y: 15 }, timeout: 5000 });
+  const properties = page.getByRole('complementary', { name: 'Table properties' });
+  await expect(properties).toBeVisible();
+  const [writerCsv] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }), properties.getByRole('button', { name: 'Download CSV', exact: true }).click()]);
+  expect(await readFile(await writerCsv.path(), 'utf8')).toBe(areaCsvText);
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
   const zip=await JSZip.loadAsync(await readFile((await download.path())!));
   expect(await zip.file('original.pdf')!.async('nodebuffer')).toEqual(original);
@@ -257,4 +273,71 @@ test('degraded scanned ruled table inserts editable OCR values and preserves sou
   expect(model?.tableData?.rows).toHaveLength(3);
   expect(model?.tableData?.rows[1].cells[1].text).toBe('18.5');
   expect(model?.tableData?.rows[2].cells[1].text).toBe('42');
+  expect(areaCsvText).toContain(JSON.stringify(model.tableData.rows[2].cells[2].text)+'\r\n');
+});
+
+test('wide scanned line list previews merged cells and inserts a structured Writer table',async({page})=>{
+  test.setTimeout(100_000);
+  const values=['P-010','P-020','P-030','P-040','P-050','P-060','P-070','P-080','P-090','P-100','P-110','P-120'];
+  const image=await page.evaluate(values=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=3600;canvas.height=350;
+    const paint=canvas.getContext('2d')!;
+    paint.fillStyle='white';paint.fillRect(0,0,canvas.width,canvas.height);
+    paint.fillStyle='black';paint.font='bold 44px Arial';
+    for(const y of [12,80,142,205,268,335])paint.fillRect(18,y,3564,3);
+    for(let column=0;column<=12;column++){
+      const left=column===12?3579:18+column*297, top=column===0||column===12?12:80;
+      paint.fillRect(left,top,3,338-top);
+    }
+    paint.fillText('ENGINEERING LINE LIST',36,61);
+    for(let row=0;row<4;row++)for(let column=0;column<12;column++){
+      paint.fillText(row===0?'TAG':values[(column+row-1)%12],38+column*297,126+row*63);
+    }
+    return canvas.toDataURL('image/png');
+  },values);
+  const doc=await PDFDocument.create(),sheet=doc.addPage([1260,225]);
+  sheet.drawImage(await doc.embedPng(image),{x:30,y:30,width:1200,height:350/3});
+  const original=Buffer.from(await doc.save());
+  await page.setViewportSize({width:1700,height:1250});
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  const origin=new URL(page.url()).origin;
+  await page.context().route('**/*',route=>{
+    const url=new URL(route.request().url());
+    return url.origin===origin||['blob:','data:'].includes(url.protocol)?route.continue():route.abort();
+  });
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
+  await picker.setFiles({name:'wide-scanned-line-list.pdf',mimeType:'application/pdf',buffer:original});
+  await (await openEnggTools(page)).getByRole('button',{name:'Region based OCR',exact:true}).click();
+  const crop=page.getByTestId('guided-crop-page-1');
+  await crop.scrollIntoViewIfNeeded();
+  const box=(await crop.boundingBox())!;
+  await page.mouse.move(box.x+.02*box.width,box.y+.33*box.height);
+  await page.mouse.down();
+  await page.mouse.move(box.x+.98*box.width,box.y+.89*box.height,{steps:6});
+  await page.mouse.up();
+  const review=page.getByRole('region',{name:'Region based OCR workspace'});
+  await review.getByRole('radio',{name:'Ruled table'}).click();
+  await review.getByRole('button',{name:'Read this area'}).click();
+  const table=review.getByRole('table',{name:'Region table candidates'});
+  await expect(table.locator('tr')).toHaveCount(5,{timeout:55_000});
+  await expect(table.locator('tr').first().locator('td')).toHaveAttribute('colspan','12');
+  await expect(table).toContainText('ENGINEERING LINE LIST');
+  await expect(table.getByRole('button',{name:'Row 3: P-010'})).toBeVisible();
+  await table.getByRole('button',{name:'Row 3: P-010'}).click();
+  await expect(review.locator('svg rect')).toHaveCount(1);
+  await review.getByRole('button',{name:'Insert Table',exact:true}).click();
+  await expect(review.getByRole('status').filter({hasText:'Table inserted into Writer'})).toBeVisible();
+  await review.getByRole('button',{name:'Back to PDF'}).click();
+  await page.getByRole('tab',{name:'Write',exact:true}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
+  const zip=await JSZip.loadAsync(await readFile((await download.path())!));
+  expect(await zip.file('original.pdf')!.async('nodebuffer')).toEqual(original);
+  const elements=JSON.parse(await zip.file('writer-elements.json')!.async('text'));
+  const model=elements.find((e:{type:string})=>e.type==='tableBox');
+  expect(model?.tableData?.columns).toHaveLength(12);
+  expect(model?.tableData?.rows).toHaveLength(5);
+  expect(model?.tableData?.rows[0].cells[0]).toMatchObject({text:'ENGINEERING LINE LIST',colSpan:12});
+  expect(model?.tableData?.rows[2].cells[0].text).toBe('P-010');
 });

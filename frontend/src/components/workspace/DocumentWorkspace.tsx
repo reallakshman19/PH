@@ -1,6 +1,6 @@
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
-import { useEnggTools, type PdfEnggTool } from '@/components/shell/EnggTools';
+import { pdfEnggLabels, useEnggTools, type PdfEnggTool } from '@/components/shell/EnggTools';
 import { UploadCloud } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { v4 as uuidv4 } from 'uuid';
@@ -95,7 +95,6 @@ import EquationOverlay from '@/components/viewer/EquationOverlay';
 import { AcroFormOverlay } from '@/components/viewer/AcroFormOverlay';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
 import { SearchHighlightOverlay } from '@/components/viewer/SearchHighlightOverlay';
-import { SearchFloatingHud } from '@/components/viewer/SearchFloatingHud';
 import { error as logError } from '@/core/logger/service';
 import { SnapIndicatorOverlay } from '../annotations/SnapIndicatorOverlay';
 import {
@@ -105,6 +104,7 @@ import {
 } from '@/core/annotations/cadSnapping';
 import { DrawingScaleBar } from '../annotations/DrawingScaleBar';
 import { ScaleCalibrationDialog } from '../dialogs/ScaleCalibrationDialog';
+import { GuidedEnggDock } from './GuidedEnggDock';
 import { CadGridOverlay } from '../cad/CadGridOverlay';
 import { CursorPolarTrackingHud } from '../cad/CursorPolarTrackingHud';
 import { CadDraftingToolbar } from '../cad/CadDraftingToolbar';
@@ -358,6 +358,8 @@ export const DocumentWorkspace: React.FC = () => {
   // Drop transient intent immediately on a file or revision change; unmount aborts pending work.
   if (guided && !guidedState) setGuided(undefined);
   const guidedTool=guidedState?.tool;
+  const [guidedPanelCollapsed, setGuidedPanelCollapsed] = React.useState(false);
+  const showGuidedDock = Boolean(guidedState?.crop);
   const cancelGuided = React.useCallback(() => {
     setGuided(undefined);
     setNarrowPdfAt({request:takeoffRequest,canvas:is3DOpen});
@@ -371,6 +373,7 @@ export const DocumentWorkspace: React.FC = () => {
     setNarrowPdfAt(null);
   },[]);
   const redrawGuided=React.useCallback(()=>{
+    setGuidedPanelCollapsed(false);
     setGuided(previous=>previous&&isDocumentMutationOwnerCurrent(previous.owner)
       ? {...previous,crop:undefined,output:undefined}:previous);
   },[]);
@@ -385,7 +388,10 @@ export const DocumentWorkspace: React.FC = () => {
     setPdfTools({
       busy: Boolean(guidedTool),
       run: (tool) => {
-        if (!guidedTool) setGuided({tool,pdf:pdfDoc,owner:captureDocumentMutationOwner()});
+        if (!guidedTool) {
+          setGuidedPanelCollapsed(false);
+          setGuided({tool,pdf:pdfDoc,owner:captureDocumentMutationOwner()});
+        }
       },
     });
     return () => setPdfTools(null);
@@ -1690,7 +1696,7 @@ export const DocumentWorkspace: React.FC = () => {
 
         {drawingGuided && <section aria-label="Select PDF area" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
           <h2 ref={cropInstruction} tabIndex={-1} className="mr-auto text-sm font-semibold">
-            {guidedTool==='mto'?'Read MTO: drag around the material table':guidedTool==='ocr'?'Region based OCR: drag around the content':'1. Drag a rectangle on the PDF'}
+            {guidedTool==='mto'?'Read MTO: drag around the material table':guidedTool==='ocr'?'Region based OCR: drag around the content':guidedTool==='chart'?'Chart to Table: drag around the chart and axes':'1. Drag a rectangle on the PDF'}
           </h2>
           <button type="button" aria-label="Previous PDF page" disabled={viewState.currentPage<=1}
             className="rounded border px-2 py-1 text-xs disabled:opacity-50" onClick={()=>setPage(viewState.currentPage-1)}>Previous</button>
@@ -1707,10 +1713,6 @@ export const DocumentWorkspace: React.FC = () => {
           }}>Use whole page</button>
           <button type="button" className="rounded border px-2 py-1 text-xs" onClick={cancelGuided}>Cancel</button>
         </section>}
-        {guidedState?.tool==='canvas' && guidedState.crop && !guidedState.output && <GuidedCanvasReview
-          pdf={pdfDoc} owner={guidedState.owner} crop={guidedState.crop}
-          onCancel={cancelGuided} onRedraw={redrawGuided}
-          onOpen={output=>setGuided({ ...guidedState, output })}/>}
         {/* Keep the PDF viewport mounted to preserve its scroll and edit state across 3D. */}
         <div
           ref={pdfScrollRef}
@@ -1773,7 +1775,6 @@ export const DocumentWorkspace: React.FC = () => {
         {!guidedState && showDraftingHud && (
           <ContinuousModelingHud className="!absolute !bottom-4 !left-1/2 !-translate-x-1/2" />
         )}
-        {!guidedState && <SearchFloatingHud />}
       </div>
 
       {showScaleDialog && pdfDoc && (
@@ -1850,15 +1851,25 @@ export const DocumentWorkspace: React.FC = () => {
       </div>,
       engg.workspaceToolsHost,
     )}
-    <div className="relative min-h-0 min-w-0 flex-1">
-    <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow}
-      focus={guidedState ? guidedState.output||workingGuided?'canvas':'pdf' : undefined} />
-    {guidedState?.output&&<GuidedCanvasResult pdf={pdfDoc} owner={guidedState.owner} output={guidedState.output}
-      onBack={cancelGuided} onLocateSourcePath={locateCadSourcePath}/>}
-    {workingGuided?.crop&&workingGuided.tool!=='canvas'&&<GuidedPdfRegionWork
-      tool={workingGuided.tool} pdf={pdfDoc} owner={workingGuided.owner} crop={workingGuided.crop}
-      onBack={cancelGuided} onRedraw={redrawGuided} onHandoff={handOffGuided}/>}
-
+    <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="min-h-0 min-w-0 flex-1">
+        <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow}
+          focus={guidedState ? 'pdf' : undefined} />
+      </div>
+      {showGuidedDock && <GuidedEnggDock
+        title={guidedTool ? pdfEnggLabels[guidedTool] : pdfEnggLabels.canvas}
+        collapsed={guidedPanelCollapsed}
+        onToggle={()=>setGuidedPanelCollapsed(value=>!value)}>
+        {guidedState?.tool==='canvas' && guidedState.crop && !guidedState.output && <GuidedCanvasReview
+          pdf={pdfDoc} owner={guidedState.owner} crop={guidedState.crop}
+          onCancel={cancelGuided} onRedraw={redrawGuided}
+          onOpen={output=>setGuided(previous=>previous===guidedState ? { ...previous, output } : previous)}/>}
+        {guidedState?.output&&<GuidedCanvasResult pdf={pdfDoc} owner={guidedState.owner} output={guidedState.output}
+          onBack={cancelGuided} onLocateSourcePath={locateCadSourcePath}/>}
+        {workingGuided?.crop&&workingGuided.tool!=='canvas'&&<GuidedPdfRegionWork
+          tool={workingGuided.tool} pdf={pdfDoc} owner={workingGuided.owner} crop={workingGuided.crop}
+          onBack={cancelGuided} onRedraw={redrawGuided} onHandoff={handOffGuided}/>}
+      </GuidedEnggDock>}
     </div>
   </div>;
 

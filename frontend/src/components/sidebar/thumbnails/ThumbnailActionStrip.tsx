@@ -1,5 +1,6 @@
 import React from 'react';
-import { RotateCw, Scissors, Trash2, CopyPlus, Split, Hash, Heading, FilePlus, ListOrdered, GitMerge, Maximize2 } from 'lucide-react';
+import { Ellipsis, RotateCw, Scissors, Trash2, CopyPlus, Split, Hash, Heading, FilePlus, ListOrdered, GitMerge, Maximize2 } from 'lucide-react';
+import { ThumbnailPopover } from './ThumbnailPopover';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { commandBus } from '@/core/commands/bus';
@@ -31,14 +32,45 @@ import { executeCollateWithDonor, executeNormalizePageDimensions } from '@/core/
 import type { NormalizeOptions } from '@/core/pdf-mutation/pdfNormalization';
 import { createSplitPagesZipBundle } from '@/core/pdf-mutation/pdfSplitBundle';
 
+type PageActionButtonProps = Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'disabled' | 'onClick'> & {
+  compact: boolean;
+  label: string;
+  tooltip: string;
+  icon: React.ReactNode;
+  caption: string;
+  destructive?: boolean;
+};
+
+function PageActionButton({ compact, label, tooltip, icon, caption, destructive, ...props }: PageActionButtonProps) {
+  const tone = destructive ? ' text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30' : '';
+  // A labeled menu row must not inherit the fixed size of an icon-only button.
+  return compact ? (
+    <button
+      type="button"
+      aria-label={label}
+      className={'grid min-h-10 w-full grid-cols-[0.875rem_minmax(0,1fr)] items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium hover:bg-slate-100 focus-visible:outline focus-visible:outline-blue-500 disabled:opacity-50 dark:hover:bg-slate-800' + tone}
+      {...props}
+    >
+      {icon}
+      <span className="min-w-0 break-words leading-tight">{caption}</span>
+    </button>
+  ) : (
+    <Tooltip content={tooltip}>
+      <Button variant="ghost" size="icon" aria-label={label} className={'h-7 w-7' + tone} {...props}>{icon}</Button>
+    </Tooltip>
+  );
+}
+
 interface ThumbnailActionStripProps {
   selectedPages: number[];
   currentPage: number;
+  compact?: boolean;
 }
 
 export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
   selectedPages,
   currentPage,
+  compact = false,
 }) => {
   const targetPages = selectedPages.length > 0 ? selectedPages : [currentPage];
   const { workingBytes, documentKey, fileName, pageGraph, pageCount } = useSessionStore(useShallow((state) => ({
@@ -322,184 +354,166 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
     });
   };
 
+  const selectionLabel = selectedPages.length > 0 ? selectedPages.length + ' selected' : 'Current page';
+  const actions = (
+    <div className={compact ? 'grid min-w-0 gap-0.5' : 'flex items-center gap-1 overflow-x-auto'}>
+      <PageActionButton
+        compact={compact}
+        label="Rotate pages"
+        tooltip="Rotate"
+        caption="Rotate pages"
+        icon={<RotateCw className="h-3.5 w-3.5 shrink-0" />}
+        onClick={() => handleCommand({ type: 'ROTATE_PAGES', payload: { pageIndices, angle: 90 } })}
+      />
+      <PageActionButton
+        compact={compact}
+        label="Extract pages"
+        tooltip="Extract"
+        caption="Extract pages"
+        icon={<Scissors className="h-3.5 w-3.5 shrink-0" />}
+        onClick={() => setExtractDialogState({ isOpen: true, initialMode: 'extract' })}
+      />
+      <PageActionButton
+        compact={compact}
+        label="Split pages"
+        tooltip="Split"
+        caption="Split pages"
+        icon={<Split className="h-3.5 w-3.5 shrink-0" />}
+        onClick={() => setExtractDialogState({ isOpen: true, initialMode: 'split' })}
+      />
+      <PageActionButton
+        compact={compact}
+        label="Duplicate pages"
+        tooltip="Duplicate"
+        caption="Duplicate pages"
+        icon={<CopyPlus className="h-3.5 w-3.5 shrink-0" />}
+        onClick={() => handleCommand({ type: 'DUPLICATE_PAGES', payload: { pageIndices } })}
+      />
+      <PageActionButton
+        compact={compact}
+        label="Insert PDF from file"
+        tooltip="Insert PDF from file"
+        caption="Insert from PDF"
+        icon={<FilePlus className="h-3.5 w-3.5 shrink-0" />}
+        onClick={() => void handleInsertFromPdf()}
+        disabled={!workingBytes}
+      />
+      <PageActionButton
+        compact={compact}
+        label="Collate with PDF"
+        tooltip="Collate with PDF"
+        caption="Collate with PDF"
+        icon={<GitMerge className="h-3.5 w-3.5 shrink-0" />}
+        onClick={() => void handleCollate()}
+        disabled={!workingBytes}
+      />
+      <PageActionButton
+        compact={compact}
+        label="Normalize page dimensions"
+        tooltip="Normalize page dimensions"
+        caption="Normalize page size"
+        icon={<Maximize2 className="h-3.5 w-3.5 shrink-0" />}
+        onClick={() => setIsNormalizeOpen(true)}
+        disabled={!workingBytes}
+      />
+      <PageActionButton
+        compact={compact}
+        label="Delete pages"
+        tooltip="Delete"
+        caption="Delete pages"
+        icon={<Trash2 className="h-3.5 w-3.5 shrink-0" />}
+        destructive
+        disabled={!workingBytes || pageIndices.length === 0 || pageIndices.length >= pageCount}
+        onClick={() => requestPageDeletion(pageIndices, 'thumbnail-menu')}
+      />
+      <PageActionButton
+        compact={compact}
+        label="Page numbers"
+        tooltip="Page numbers"
+        caption="Page numbers"
+        icon={<Hash className="h-3.5 w-3.5 shrink-0" />}
+        onClick={() => {
+          if (targetPageIds.length !== targetPages.length) return;
+          handleCommand({
+            type: 'APPLY_HEADER_FOOTER_TEMPLATE',
+            payload: {
+              template: createSimpleHeaderFooterTextTemplate({
+                name: 'Thumbnail page numbers',
+                selector: {
+                  include: {
+                    mode: 'pageIds',
+                    pageIds: targetPageIds,
+                  },
+                },
+                zone: 'footer',
+                text: 'Page {{physicalPage}} of {{pageCount}}',
+                align: 'center',
+                marginXPt: 24,
+                marginYPt: 20,
+                fontSizePt: 10,
+                color: '#475569',
+                opacity: 0.9,
+              }),
+            },
+          });
+        }}
+      />
+      <PageActionButton
+        compact={compact}
+        label="Page labels"
+        tooltip="Page labels"
+        caption="Page labels"
+        icon={<ListOrdered className="h-3.5 w-3.5 shrink-0" />}
+        onClick={() => setIsPageLabelsOpen(true)}
+      />
+      <PageActionButton
+        compact={compact}
+        label="Header file name"
+        tooltip="Header file name"
+        caption="Header file name"
+        icon={<Heading className="h-3.5 w-3.5 shrink-0" />}
+        onClick={() => {
+          if (targetPageIds.length !== targetPages.length) return;
+          handleCommand({
+            type: 'APPLY_HEADER_FOOTER_TEMPLATE',
+            payload: {
+              template: createSimpleHeaderFooterTextTemplate({
+                name: 'Thumbnail file header',
+                selector: {
+                  include: {
+                    mode: 'pageIds',
+                    pageIds: targetPageIds,
+                  },
+                },
+                zone: 'header',
+                text: '{{fileName}}',
+                align: 'right',
+                marginXPt: 24,
+                marginYPt: 18,
+                fontSizePt: 10,
+                color: '#334155',
+                opacity: 0.85,
+              }),
+            },
+          });
+        }}
+      />
+    </div>
+  );
+
   return (
     <>
-      <div className="flex items-center space-x-1 p-2 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 rounded-t-lg">
-      <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mr-2 flex-grow">
-        {selectedPages.length > 0 ? `${selectedPages.length} selected` : 'Current page'}
-      </span>
-      <Tooltip content="Rotate">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          onClick={() => handleCommand({ type: 'ROTATE_PAGES', payload: { pageIndices, angle: 90 } })}
-        >
-          <RotateCw className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-      <Tooltip content="Extract">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          aria-label="Extract pages"
-          onClick={() => setExtractDialogState({ isOpen: true, initialMode: 'extract' })}
-        >
-          <Scissors className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-      <Tooltip content="Split">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          aria-label="Split pages"
-          onClick={() => setExtractDialogState({ isOpen: true, initialMode: 'split' })}
-        >
-          <Split className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-      <Tooltip content="Duplicate">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          onClick={() => handleCommand({ type: 'DUPLICATE_PAGES', payload: { pageIndices } })}
-        >
-          <CopyPlus className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-      <Tooltip content="Insert PDF from file">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          aria-label="Insert PDF from file"
-          onClick={() => void handleInsertFromPdf()}
-          disabled={!workingBytes}
-        >
-          <FilePlus className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-      <Tooltip content="Collate with PDF">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          aria-label="Collate with PDF"
-          onClick={() => void handleCollate()}
-          disabled={!workingBytes}
-        >
-          <GitMerge className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-      <Tooltip content="Normalize page dimensions">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          aria-label="Normalize page dimensions"
-          onClick={() => setIsNormalizeOpen(true)}
-          disabled={!workingBytes}
-        >
-          <Maximize2 className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-      <Tooltip content="Delete">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Delete pages"
-          className="h-7 w-7 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-          disabled={!workingBytes || pageIndices.length === 0 || pageIndices.length >= pageCount}
-          onClick={() => requestPageDeletion(pageIndices, 'thumbnail-menu')}
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-      <Tooltip content="Page numbers">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          aria-label="Page numbers"
-          onClick={() => {
-            if (targetPageIds.length !== targetPages.length) return;
-            handleCommand({
-              type: 'APPLY_HEADER_FOOTER_TEMPLATE',
-              payload: {
-                template: createSimpleHeaderFooterTextTemplate({
-                  name: 'Thumbnail page numbers',
-                  selector: {
-                    include: {
-                      mode: 'pageIds',
-                      pageIds: targetPageIds,
-                    },
-                  },
-                  zone: 'footer',
-                  text: 'Page {{physicalPage}} of {{pageCount}}',
-                  align: 'center',
-                  marginXPt: 24,
-                  marginYPt: 20,
-                  fontSizePt: 10,
-                  color: '#475569',
-                  opacity: 0.9,
-                }),
-              },
-            });
-          }}
-        >
-          <Hash className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-      <Tooltip content="Page labels">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          aria-label="Page labels"
-          onClick={() => setIsPageLabelsOpen(true)}
-        >
-          <ListOrdered className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-      <Tooltip content="Header file name">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          aria-label="Header file name"
-          onClick={() => {
-            if (targetPageIds.length !== targetPages.length) return;
-            handleCommand({
-              type: 'APPLY_HEADER_FOOTER_TEMPLATE',
-              payload: {
-                template: createSimpleHeaderFooterTextTemplate({
-                  name: 'Thumbnail file header',
-                  selector: {
-                    include: {
-                      mode: 'pageIds',
-                      pageIds: targetPageIds,
-                    },
-                  },
-                  zone: 'header',
-                  text: '{{fileName}}',
-                  align: 'right',
-                  marginXPt: 24,
-                  marginYPt: 18,
-                  fontSizePt: 10,
-                  color: '#334155',
-                  opacity: 0.85,
-                }),
-              },
-            });
-          }}
-        >
-          <Heading className="w-3.5 h-3.5" />
-        </Button>
-      </Tooltip>
-    </div>
+      {compact ? (
+        <ThumbnailPopover label="Page actions" icon={<Ellipsis size={18} />} closeOnAction>
+          <p className="mb-1 border-b border-slate-200 px-2 pb-1 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">{selectionLabel}</p>
+          {actions}
+        </ThumbnailPopover>
+      ) : (
+        <div className="flex items-center gap-1 p-2">
+          <span className="shrink-0 text-xs text-slate-500">{selectionLabel}</span>
+          {actions}
+        </div>
+      )}
     {stagedInsert && (
       <InsertPdfDialog
         isOpen={true}
