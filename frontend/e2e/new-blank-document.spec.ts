@@ -309,6 +309,7 @@ test('native CAD 3D is opt-in and uses existing extrusion controls without chang
   const workspace=page.getByRole('region',{name:'Standalone CAD workspace'});
   await expect(workspace).toBeVisible();
   await expect(page.getByTestId('dock-3d-canvas')).toHaveCount(0);
+  await workspace.getByText('Draw shapes',{exact:true}).click();
   await workspace.getByRole('button',{name:'rectangle',exact:true}).click();
   const canvas=workspace.getByTestId('source-cad-canvas');
   const box=await canvas.boundingBox();
