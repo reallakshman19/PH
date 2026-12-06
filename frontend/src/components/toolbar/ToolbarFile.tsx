@@ -38,6 +38,29 @@ export const ToolbarFile: React.FC = () => {
   const [pdfADialogOpen, setPdfADialogOpen] = React.useState(false);
   const savePreflightSequence = React.useRef(0);
   const recoveryInput = React.useRef<HTMLInputElement>(null);
+  const historyJournalId=useSessionStore(state=>state.historyJournalId);
+  const [historyArchives,setHistoryArchives]=React.useState<import('@/core/document-history/journal/recoveryExecutor').ArchivedHistoryVersion[]>([]);
+  const [historyArchiveName,setHistoryArchiveName]=React.useState('');
+  const [historyArchiveJournal,setHistoryArchiveJournal]=React.useState<string|null>(null);
+  const browseHistoryArchives=async()=>{
+    const owner=captureDocumentMutationOwner();
+    try{
+      const {listArchivedHistoryForCurrentDocument}=await import('@/core/document-history/journal/recoveryExecutor');
+      const versions=await listArchivedHistoryForCurrentDocument();
+      if(!isDocumentMutationOwnerCurrent(owner))return;
+      setHistoryArchives(versions);setHistoryArchiveName(versions[0]?.name??'');setHistoryArchiveJournal(owner.session.historyJournalId);
+      if(!versions.length)addToast({type:'info',title:'History recovery',message:'No archived history versions found for this document.'});
+    }catch(cause){addToast({type:'info',title:'History recovery unavailable',message:String(cause)});}
+  };
+  const restoreHistoryArchive=async()=>{
+    if(historyArchiveJournal!==historyJournalId||!historyArchiveName)return;
+    try{
+      const {restoreArchivedHistoryForCurrentDocument}=await import('@/core/document-history/journal/recoveryExecutor');
+      await restoreArchivedHistoryForCurrentDocument(historyArchiveName);
+      setHistoryArchives([]);setHistoryArchiveName('');setHistoryArchiveJournal(null);
+      addToast({type:'info',title:'History archive restored',message:'Opened a separate recovery branch. Previous version retained. Original native deletion claims were not replayed.'});
+    }catch(cause){addToast({type:'info',title:'History archive retained',message:String(cause)});}
+  };
   const {
     workingBytes,
     fileName,
@@ -283,6 +306,15 @@ export const ToolbarFile: React.FC = () => {
         <input ref={recoveryInput} type="file" accept=".json,application/json" hidden aria-label="Recovery data file"
           onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importCurrentAnnotationRecovery(file, addToast); }} />
         <Button variant="ghost" size="sm" onClick={() => recoveryInput.current?.click()}>Import recovery data</Button>
+        {historyJournalId&&<Button variant="ghost" size="sm" onClick={()=>void browseHistoryArchives()}>History recovery</Button>}
+        {historyArchiveJournal===historyJournalId&&historyArchives.length>0&&<>
+          <select aria-label="Archived history version" className="max-w-48 bg-transparent text-xs border rounded p-1" value={historyArchiveName}
+            onChange={event=>setHistoryArchiveName(event.target.value)}>
+            {historyArchives.map(version=><option key={version.name} value={version.name}>{new Date(version.updatedAt).toLocaleString()} · {version.transactionCount} edits</option>)}
+          </select>
+          <Button variant="ghost" size="sm" onClick={()=>void restoreHistoryArchive()}>Restore version</Button>
+          <Button variant="ghost" size="sm" onClick={()=>{setHistoryArchives([]);setHistoryArchiveName('');}}>Cancel</Button>
+        </>}
       </>}
 
       <Tooltip content="Export flattened PDF">

@@ -69,6 +69,9 @@ export interface HistoryDiagnostics {
 }
 
 export interface DocumentHistory {
+  /** Durable predecessor of the oldest retained undo transaction, including
+   * a recovered checkpoint cursor when the runtime undo stack is empty. */
+  baseTransactionId?:string|null;
   undoStack: Transaction[];
   redoStack: Transaction[];
   retainedBytes: number;

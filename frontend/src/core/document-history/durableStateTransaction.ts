@@ -113,6 +113,7 @@ async function commitDurableStateTransactionWithinQueue(
       transactionId,
       currentTransactionId:
         historyBefore.undoStack.at(-1)?.id
+        ?? historyBefore.baseTransactionId
         ?? null,
       command: input.command,
       before: transaction.before,
@@ -128,6 +129,7 @@ async function commitDurableStateTransactionWithinQueue(
   assertHistoryUnchanged(historyBefore);
 
   const historySnapshot = {
+    baseTransactionId:historyBefore.baseTransactionId??null,
     undoStack: [...historyBefore.undoStack],
     redoStack: [...historyBefore.redoStack],
     retainedBytes: historyBefore.retainedBytes,

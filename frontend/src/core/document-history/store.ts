@@ -20,6 +20,7 @@ interface HistoryActions {
 }
 
 export const useHistoryStore = create<DocumentHistory & HistoryActions>((set, get) => ({
+  baseTransactionId:null,
   undoStack: [],
   redoStack: [],
   retainedBytes: 0,
@@ -29,8 +30,10 @@ export const useHistoryStore = create<DocumentHistory & HistoryActions>((set, ge
 
   push: (transaction) =>
     set((state) => {
-      const retention = retainHistorySuffix([...state.undoStack, transaction]);
+      const candidates=[...state.undoStack,transaction];
+      const retention = retainHistorySuffix(candidates);
       return {
+        baseTransactionId:retention.droppedTransactions?candidates[retention.droppedTransactions-1].id:state.baseTransactionId??null,
         undoStack: retention.transactions,
         redoStack: [],
         retainedBytes: retention.retainedBytes,
@@ -66,6 +69,7 @@ export const useHistoryStore = create<DocumentHistory & HistoryActions>((set, ge
 
   clear: () =>
     set({
+      baseTransactionId:null,
       undoStack: [],
       redoStack: [],
       retainedBytes: 0,
