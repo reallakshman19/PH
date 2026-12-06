@@ -39,7 +39,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set) => ({
   activeMode: 'annotate',
   sidebarTab: 'thumbnails',
   inspectorTab: 'properties',
-  leftPanelWidth: 20,
+  leftPanelWidth: 16,
   rightPanelWidth: 18,
   macroBuilderOpen: false,
   macroBuilderSource: null,

@@ -1,6 +1,6 @@
 import React from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { Layers, GripVertical, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, Layers, GripVertical, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react';
 import { VList, type VListHandle } from 'virtua';
 import { useShallow } from 'zustand/react/shallow';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
@@ -33,6 +33,7 @@ import type { PickedPdfFileSource } from '@/adapters/file/FileAdapter';
 import { useToastStore } from '@/core/toast/store';
 import { InsertPdfDialog } from '@/components/dialogs/InsertPdfDialog';
 import { ThumbnailActionStrip } from '@/components/sidebar/thumbnails/ThumbnailActionStrip';
+import { ThumbnailPopover } from '@/components/sidebar/thumbnails/ThumbnailPopover';
 import { ThumbnailContextMenu } from '@/components/sidebar/thumbnails/ThumbnailContextMenu';
 import { ThumbnailPageOverlay } from '@/components/sidebar/thumbnails/ThumbnailPageOverlay';
 import { useThumbnailRevisionStore } from '@/core/thumbnails/thumbnailRevisionStore';
@@ -190,7 +191,7 @@ const ThumbnailImage: React.FC<ThumbnailImageProps> = ({
   );
 };
 
-const ThumbnailSidebar: React.FC = () => {
+const ThumbnailSidebar: React.FC<{ onCollapse?: () => void }> = ({ onCollapse }) => {
   const {
     workingBytes,
     documentKey,
@@ -251,8 +252,8 @@ const ThumbnailSidebar: React.FC = () => {
   const loading = !pageGraph && pdfDoc !== null && legacyThumbs === null;
   const vlistRef = React.useRef<VListHandle>(null);
   // thumbHeight controls the pixel height of the thumbnail image area (sm/md/lg)
-  const [thumbDensity, setThumbDensity] = React.useState<ThumbDensity>('comfortable');
-  const [thumbHeight, setThumbHeight] = React.useState(DENSITY_HEIGHTS.comfortable);
+  const [thumbDensity, setThumbDensity] = React.useState<ThumbDensity>('compact');
+  const [thumbHeight, setThumbHeight] = React.useState(DENSITY_HEIGHTS.compact);
   const THUMB_MIN = 60;
   const THUMB_MAX = 260;
   const THUMB_STEP = 35;
@@ -989,19 +990,19 @@ const ThumbnailSidebar: React.FC = () => {
   }
 
   return (
-    <div className="h-full flex flex-col">
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: 8,
-        padding: '8px 14px', borderBottom: '1px solid #e2e8f0',
-        background: '#ffffff',
-      }}>
-        <Layers size={14} style={{ color: '#64748b' }} />
-        <span style={{ fontSize: 13, fontWeight: 600, color: '#1e293b', flex: 1 }}>Pages</span>
+    <div className="h-full min-h-0 flex flex-col">
+      <div data-testid="pages-pane-header" className="relative z-10 flex h-10 shrink-0 items-center gap-0.5 border-b border-slate-200 bg-white px-1.5 dark:border-slate-800 dark:bg-slate-900">
+        <h2 className="min-w-0 flex-1 truncate pl-1 text-xs font-semibold text-slate-800 dark:text-slate-100" title={thumbs.length + ' pages'}>Pages <span className="font-normal text-slate-500">{thumbs.length}</span></h2>
+        <ThumbnailPopover label="Thumbnail display and filters" icon={<SlidersHorizontal size={15} />}
+          active={thumbnailFilter !== 'all'}>
+          <div className="mb-1 text-xs font-medium">Thumbnail size</div>
+          <div className="flex flex-wrap items-center gap-1">
         {/* Filmstrip density presets */}
         <div className="flex items-center rounded border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800 text-xs">
           <button
             type="button"
             data-testid="density-compact"
+            aria-pressed={thumbDensity === 'compact'}
             title="Compact density (85px)"
             onClick={() => {
               setThumbDensity('compact');
@@ -1013,11 +1014,12 @@ const ThumbnailSidebar: React.FC = () => {
                 : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            C
+            Compact
           </button>
           <button
             type="button"
             data-testid="density-comfortable"
+            aria-pressed={thumbDensity === 'comfortable'}
             title="Comfortable density (135px)"
             onClick={() => {
               setThumbDensity('comfortable');
@@ -1029,11 +1031,12 @@ const ThumbnailSidebar: React.FC = () => {
                 : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            M
+            Medium
           </button>
           <button
             type="button"
             data-testid="density-detailed"
+            aria-pressed={thumbDensity === 'detailed'}
             title="Detailed density (195px)"
             onClick={() => {
               setThumbDensity('detailed');
@@ -1045,11 +1048,14 @@ const ThumbnailSidebar: React.FC = () => {
                 : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            D
+            Large
           </button>
         </div>
         {/* Thumbnail size controls */}
         <button
+          type="button"
+          className="border border-slate-200 bg-white text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          aria-label="Smaller thumbnails"
           title="Smaller thumbnails"
           disabled={thumbHeight <= THUMB_MIN}
           onClick={() => {
@@ -1063,15 +1069,17 @@ const ThumbnailSidebar: React.FC = () => {
           }}
           style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            width: 22, height: 22, borderRadius: 4, border: '1px solid #e2e8f0',
-            background: thumbHeight <= THUMB_MIN ? '#f8fafc' : '#fff',
-            color: thumbHeight <= THUMB_MIN ? '#cbd5e1' : '#475569',
+            width: 22, height: 22, borderRadius: 4,
+
             cursor: thumbHeight <= THUMB_MIN ? 'not-allowed' : 'pointer',
           }}
         >
           <ZoomOut size={12} />
         </button>
         <button
+          type="button"
+          className="border border-slate-200 bg-white text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          aria-label="Larger thumbnails"
           title="Larger thumbnails"
           disabled={thumbHeight >= THUMB_MAX}
           onClick={() => {
@@ -1085,26 +1093,25 @@ const ThumbnailSidebar: React.FC = () => {
           }}
           style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            width: 22, height: 22, borderRadius: 4, border: '1px solid #e2e8f0',
-            background: thumbHeight >= THUMB_MAX ? '#f8fafc' : '#fff',
-            color: thumbHeight >= THUMB_MAX ? '#cbd5e1' : '#475569',
+            width: 22, height: 22, borderRadius: 4,
+
             cursor: thumbHeight >= THUMB_MAX ? 'not-allowed' : 'pointer',
           }}
         >
           <ZoomIn size={12} />
         </button>
-      </div>
-      <div className="flex flex-col p-3 flex-1 overflow-hidden">
-      <ThumbnailActionStrip selectedPages={selectedPages} currentPage={viewState.currentPage} />
 
+          </div>
+          <div className="mb-1 mt-2 text-xs font-medium">Show pages</div>
       {/* Filmstrip filter bar */}
       <div
         data-testid="thumbnail-filter-bar"
-        className="flex items-center gap-1 mb-2 overflow-x-auto pb-1 scrollbar-none text-[11px]"
+        className="flex flex-wrap items-center gap-1 pb-1 text-[11px]"
       >
         <button
           type="button"
           data-testid="filter-pill-all"
+          data-dismiss-popover
           onClick={() => setThumbnailFilter('all')}
           className={`px-2 py-0.5 rounded-full font-medium transition-colors shrink-0 ${
             thumbnailFilter === 'all'
@@ -1117,6 +1124,7 @@ const ThumbnailSidebar: React.FC = () => {
         <button
           type="button"
           data-testid="filter-pill-annotations"
+          data-dismiss-popover
           onClick={() => setThumbnailFilter('annotations')}
           className={`px-2 py-0.5 rounded-full font-medium transition-colors shrink-0 ${
             thumbnailFilter === 'annotations'
@@ -1129,6 +1137,7 @@ const ThumbnailSidebar: React.FC = () => {
         <button
           type="button"
           data-testid="filter-pill-reviews"
+          data-dismiss-popover
           onClick={() => setThumbnailFilter('reviews')}
           className={`px-2 py-0.5 rounded-full font-medium transition-colors shrink-0 ${
             thumbnailFilter === 'reviews'
@@ -1141,6 +1150,7 @@ const ThumbnailSidebar: React.FC = () => {
         <button
           type="button"
           data-testid="filter-pill-search"
+          data-dismiss-popover
           onClick={() => setThumbnailFilter('search')}
           className={`px-2 py-0.5 rounded-full font-medium transition-colors shrink-0 ${
             thumbnailFilter === 'search'
@@ -1152,6 +1162,15 @@ const ThumbnailSidebar: React.FC = () => {
         </button>
       </div>
 
+
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Shift-click for a range; Ctrl/Cmd-click to add or remove a page.</p>
+        </ThumbnailPopover>
+        <ThumbnailActionStrip selectedPages={selectedPages} currentPage={viewState.currentPage} compact />
+        {onCollapse && <button type="button" data-testid="sidebar-collapse-btn" aria-label="Collapse left pane" title="Collapse left pane"
+          className="grid size-8 shrink-0 place-items-center rounded text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          onClick={onCollapse}><ChevronLeft size={15} /></button>}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-1.5 pt-1">
       {/* Active filter status pill & reset */}
       {thumbnailFilter !== 'all' && (
         <div
@@ -1171,10 +1190,6 @@ const ThumbnailSidebar: React.FC = () => {
           </button>
         </div>
       )}
-
-      <div className="text-xs text-slate-500 dark:text-slate-400 mb-3 shrink-0">
-        Shift-click for range select. Ctrl/Cmd-click to toggle selection.
-      </div>
 
       {loading && <div className="text-sm text-slate-500 shrink-0 mb-3">Generating thumbnails...</div>}
 

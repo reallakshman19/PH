@@ -115,7 +115,8 @@ async function setup(page: Page, outcome: Outcome, route: Route, input?: Buffer)
     await page.locator('#thumbnail-2').click({ button: 'right' });
     await page.getByRole('button', { name: 'Split Pages...', exact: true }).click();
   } else {
-    await page.getByRole('button', { name: 'Split pages', exact: true }).click();
+    await page.getByRole('button', { name: 'Page actions', exact: true }).click();
+    await page.getByRole('group', { name: 'Page actions' }).getByRole('button', { name: 'Split pages', exact: true }).click();
   }
   await expect(page.getByTestId('extract-page-range-input')).toHaveValue('2');
 }

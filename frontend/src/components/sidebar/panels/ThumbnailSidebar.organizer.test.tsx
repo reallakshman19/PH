@@ -263,6 +263,7 @@ describe('ThumbnailSidebar Organizer Features (Phase 6)', () => {
   it('renders filter bar pills with computed counts and metadata badges', async () => {
     await setupTestEnvironment();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Thumbnail display and filters' }));
     expect(screen.getByTestId('thumbnail-filter-bar')).toBeInTheDocument();
     expect(screen.getByTestId('filter-pill-all')).toHaveTextContent('All (2)');
     expect(screen.getByTestId('filter-pill-annotations')).toHaveTextContent('Annotated (1)');
@@ -285,6 +286,7 @@ describe('ThumbnailSidebar Organizer Features (Phase 6)', () => {
     await setupTestEnvironment();
 
     // Click "Annotated" filter pill
+    fireEvent.click(screen.getByRole('button', { name: 'Thumbnail display and filters' }));
     fireEvent.click(screen.getByTestId('filter-pill-annotations'));
 
     // Status banner appears
@@ -305,6 +307,7 @@ describe('ThumbnailSidebar Organizer Features (Phase 6)', () => {
     await setupTestEnvironment();
 
     // Click "Search" filter pill
+    fireEvent.click(screen.getByRole('button', { name: 'Thumbnail display and filters' }));
     fireEvent.click(screen.getByTestId('filter-pill-search'));
 
     // Status banner shows 1 of 2 pages
@@ -336,6 +339,7 @@ describe('ThumbnailSidebar Organizer Features (Phase 6)', () => {
     });
 
     // Re-render or trigger filter click
+    fireEvent.click(screen.getByRole('button', { name: 'Thumbnail display and filters' }));
     fireEvent.click(screen.getByTestId('filter-pill-reviews'));
 
     expect(screen.getByTestId('no-filtered-pages-message')).toHaveTextContent('No pages match the active filter.');
@@ -351,6 +355,7 @@ describe('ThumbnailSidebar Organizer Features (Phase 6)', () => {
     await setupTestEnvironment();
 
     // Activate annotations filter
+    fireEvent.click(screen.getByRole('button', { name: 'Thumbnail display and filters' }));
     fireEvent.click(screen.getByTestId('filter-pill-annotations'));
 
     const thumb1 = document.getElementById('thumbnail-1');
@@ -413,6 +418,7 @@ describe('ThumbnailSidebar Organizer Features (Phase 6)', () => {
     await setupTestEnvironment({ selectedPages: [1] });
 
     // Filter by annotations (only page 1 matches)
+    fireEvent.click(screen.getByRole('button', { name: 'Thumbnail display and filters' }));
     fireEvent.click(screen.getByTestId('filter-pill-annotations'));
 
     const thumb1 = document.getElementById('thumbnail-1');
