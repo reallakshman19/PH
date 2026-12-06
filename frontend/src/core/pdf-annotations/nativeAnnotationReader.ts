@@ -6,6 +6,7 @@ import { isAnnotationType } from '@/core/annotations/annotationTypes';
 import type { ReviewMetadata, ReviewReply, ReviewStatus } from '@/core/review/types';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { calloutBodyRect } from './freeTextGeometry';
+import {supportsNativeAppearanceStates} from './nativeAppearanceStates';
 import { nativeCalloutEditSupport } from './nativeCalloutLeaderAppearance';
 import { fingerprintStampAppearance, verifyStampAppearanceFingerprint, verifyStampRotationFingerprint } from './nativeStampProvenance';
 import { BOX_GENERATED_AP_ORIENTATION_KEY, verifyGeneratedBoxAppearanceFingerprint } from './nativeBoxShapeProvenance';
@@ -176,14 +177,13 @@ export async function readNativePdfAnnotations(
         // A complete normal Form AP can move/turn as one rigid object,
         // even when its individual rich-text or leader parts are protected.
         delete parsed.data.nativeFreeTextSourceRotation;
+        delete parsed.data.nativeFreeTextGroupAffine;
         const hasBase=Boolean(record.dict.get(lib.PDFName.of('PDFHubBaseRect'))&&record.dict.get(lib.PDFName.of('PDFHubBaseAP')));
-        const candidate=doc.context.lookup(record.dict.get(lib.PDFName.of(hasBase?'PDFHubBaseAP':'AP')));
-        const appearance=candidate instanceof lib.PDFDict?candidate:undefined;
-        const normal=candidate instanceof lib.PDFDict?doc.context.lookup(candidate.get(lib.PDFName.of('N'))):undefined;
+        const appearance=record.dict.get(lib.PDFName.of(hasBase?'PDFHubBaseAP':'AP'));
         const foreignTurn=readNumber(record.dict,'Rotate',lib)??0;
         const angle=parsed.data.rotation??0;
         const flags=readNumber(record.dict,'F',lib)??0;
-        if(record.refKey&&normal instanceof lib.PDFStream&&appearance?.keys().every(key=>key.decodeText()==='N')&&!(Math.trunc(flags)&16)
+        if(record.refKey&&supportsNativeAppearanceStates(doc,appearance,lib)&&!(Math.trunc(flags)&16)
           &&Number.isInteger(angle/90)&&(!foreignTurn||(hasBase&&((foreignTurn+angle)%360+360)%360===0))){
           parsed.data.nativeFreeTextSourceRotation=angle;
         }

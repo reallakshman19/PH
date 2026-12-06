@@ -218,6 +218,8 @@ export interface AnnotationData extends Record<string, unknown> {
   nativeAppearanceRotation?: number;
   /** Reader-derived original view rotation of a rigid-transformable FreeText AP. */
   nativeFreeTextSourceRotation?:number;
+  /** Explicit group-scale intent; field transitions are recorded with history. */
+  nativeFreeTextGroupAffine?:boolean;
   nativeAppearancePageRotation?: number;
   /** Ephemeral source validation for native square/circle appearance rotation. */
   nativeBoxShapeImported?: boolean;

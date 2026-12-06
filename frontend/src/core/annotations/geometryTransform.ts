@@ -1,7 +1,7 @@
 import type { AnnotationData, PdfAnnotation, Point2D, Rect } from './types';
 import { getAnnotationLocalPoints, resolveAnnotationPointsSpace } from './pointsSpace';
 import { calculateGroupResize } from '@/core/tools/toolInteractionMatrix';
-import {translateFreeTextBaseGeometry} from './freeTextRigidGeometry';
+import {translateFreeTextBaseGeometry,mapFreeTextBaseGeometry,supportsNativeFreeTextGroupScale} from './freeTextRigidGeometry';
 
 type NativeMarkupRotationData = AnnotationData & {
   nativeMarkupRotationSourceHash?: string;
@@ -300,11 +300,12 @@ export function planAnnotationGroupResize(items: readonly PdfAnnotation[], scale
   const group=annotationGroupBounds(items);
   if(![group.x,group.y,group.width,group.height].every(Number.isFinite)||group.width<=0||group.height<=0)return [];
   const native=(a:PdfAnnotation)=>Boolean(a.data.nativeSourceRef||a.data.nativeOriginalName||a.data.nativeCopySource?.requiresSource||a.data.nativeAppearanceImported);
-  const eligible=items.filter(a=>!a.data.locked&&!a.data.nativeCalloutResizeReadOnly&&!a.data.nativeCalloutLeaderReadOnly);
+  const eligible=items.filter(a=>!a.data.locked&&(supportsNativeFreeTextGroupScale(a)||(!a.data.nativeCalloutResizeReadOnly&&!a.data.nativeCalloutLeaderReadOnly)));
   const types=eligible.map(a=>{
     const geometry=!native(a)&&['line','arrow','ink'].includes(a.type)&&!a.data.isDimension&&!a.data.isPipeRun;
-    const fixedNative=native(a)&&!a.data.nativeBoxShapeGenerated;
-    return {id:a.id,rect:a.rect,type:geometry?'shape-rect':fixedNative?'fixed-native':a.type};
+    const freeText=supportsNativeFreeTextGroupScale(a);
+    const fixedNative=native(a)&&!a.data.nativeBoxShapeGenerated&&!freeText;
+    return {id:a.id,rect:a.rect,type:geometry||freeText?'shape-rect':fixedNative?'fixed-native':a.type};
   });
   const rects=calculateGroupResize(group,types,group.width*(scaleX-1),group.height*(scaleY-1));
   const sx=Math.max(16,group.width*scaleX)/group.width,sy=Math.max(16,group.height*scaleY)/group.height;
@@ -317,9 +318,15 @@ export function planAnnotationGroupResize(items: readonly PdfAnnotation[], scale
     if(item.data.points&&resolveAnnotationPointsSpace(item)==='rect-local'&&(rect.width!==item.rect.width||rect.height!==item.rect.height)){
       data={...data,points:item.data.points.map((v,i)=>v*(i%2?(item.rect.height?rect.height/item.rect.height:1):(item.rect.width?rect.width/item.rect.width:1)))};
     }
-    if(item.type==='callout'&&!native(item)){
-      data={...data,...(item.data.anchor?{anchor:map(item.data.anchor)}:{}),...(item.data.knee?{knee:map(item.data.knee)}:{}),
-        ...(item.data.leaders?{leaders:item.data.leaders.map(l=>({...l,anchor:map(l.anchor),...(l.knee?{knee:map(l.knee)}:{})}))}:{})};
+    if(supportsNativeFreeTextGroupScale(item)){
+      const ax=rect.width/item.rect.width,ay=rect.height/item.rect.height;
+      if(Math.abs(ax-ay)>1e-5&&(item.data.rotation??0)%180!==0)return [];
+      // Respect rounded/minimum body dimensions when mapping the complete
+      // imported appearance; do not reflow or regenerate its rich text.
+      data={...mapFreeTextBaseGeometry(data,p=>({x:rect.x+(p.x-item.rect.x)*ax,y:rect.y+(p.y-item.rect.y)*ay})),
+        nativeFreeTextGroupAffine:true};
+    }else if(item.type==='callout'&&!native(item)){
+      data=mapFreeTextBaseGeometry(data,map);
     }
     return [{id:item.id,data:{rect,data}}];
   });

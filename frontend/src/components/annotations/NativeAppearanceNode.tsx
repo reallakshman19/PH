@@ -56,9 +56,10 @@ export const NativeAppearanceNode: React.FC<Props> = ({
   const editorRotation = (annotation.data.rotation ?? 0)
     + (isNativeCallout && annotation.data.nativeAppearanceRotation !== undefined
       ? pageRotation - annotation.data.nativeAppearanceRotation : 0);
-  const widthRatio = isNativeCallout ? 1
+  const wholeAppearanceScale=annotation.data.nativeFreeTextGroupAffine&&!annotation.data.nativeAppearanceDirty;
+  const widthRatio = isNativeCallout&&!wholeAppearanceScale ? 1
     : validSource ? rect.width / (originalBody.width * scale) : 1;
-  const heightRatio = isNativeCallout ? 1
+  const heightRatio = isNativeCallout&&!wholeAppearanceScale ? 1
     : validSource ? rect.height / (originalBody.height * scale) : 1;
   const appearance: Rect = validSource
     ? {

@@ -14,6 +14,7 @@ import type { ReviewMetadata, ReviewReply } from '@/core/review/types';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { copyNativeResourceDictionaries } from './nativeResourceGraph';
 import {isNativeFreeTextRigidTransform} from '@/core/annotations/freeTextRigidGeometry';
+import {supportsNativeAppearanceStates,mapNativeAppearanceStates} from './nativeAppearanceStates';
 import { loadNativeClipboardSource } from './nativeClipboardSource';
 import {
   attachNativeMarkupAppearance,
@@ -664,13 +665,13 @@ async function writeNativePdfAnnotationsStrict(
         return true;
       };
       try {
-        assertNativeRichTextRootMutationSupported(existingRoot, annotation, lib);
+        assertNativeRichTextRootMutationSupported(copyOrigin?.dict??existingRoot, annotation, lib);
       } catch (error) {
         if (retainUnsupported(error)) continue;
         throw error;
       }
       assertNativeRichTextReplyMutationsSupported(
-        replyGraph,
+        copyOrigin?remapCopiedReplyGraph(copyOrigin.replies,replies,lib):replyGraph,
         replies,
         lib,
         deletedReplyIds,
@@ -1925,9 +1926,14 @@ function nativeCopyTransform(doc: PDFDocument, target: PDFPage, annotation: PdfA
   return { pairs, rect, rotation: ((to.rotation - from.rotation) + 360) % 360 };
 }
 
-function rotatedCopyAppearance(doc: PDFDocument, appearance: PDFObject | undefined, sourceRect: readonly number[], angle: number, lib: PdfLibModule): PDFObject | undefined {
+function rotatedCopyAppearance(doc: PDFDocument, appearance: PDFObject | undefined, sourceRect: readonly number[], angle: number, lib: PdfLibModule,allowStateFamily=false): PDFObject | undefined {
   if (!appearance) return undefined;
   if (angle === 0) return appearance;
+  if(allowStateFamily)return mapNativeAppearanceStates(doc,appearance,lib,source=>{
+    const normal=doc.context.obj({N:source});
+    const wrapped=rotatedCopyAppearance(doc,normal,sourceRect,angle,lib);
+    return doc.context.lookup(wrapped,lib.PDFDict).get(lib.PDFName.of('N'))!;
+  });
   const ap = doc.context.lookup(appearance);
   if (!(ap instanceof lib.PDFDict)) throw new Error('Cannot safely copy unsupported native appearance states.');
   if (ap.keys().some((key) => key.decodeText() !== 'N')) throw new Error('Cannot safely copy native appearance states between differently rotated pages.');
@@ -2458,7 +2464,7 @@ function applyNativeFreeTextRotation(doc: PDFDocument, dict: PDFDict, annotation
     return [Math.min(...p.map((v) => v[0])), Math.min(...p.map((v) => v[1])), Math.max(...p.map((v) => v[0])), Math.max(...p.map((v) => v[1]))];
   };
   const outer = mappedRect(originalRect); const rotatedInner = mappedRect(inner);
-  const rotated = rotatedCopyAppearance(doc, appearance, originalRect, (360 - angle) % 360, lib);
+  const rotated = rotatedCopyAppearance(doc, appearance, originalRect, (360 - angle) % 360, lib,true);
   if (!rotated) throw new Error('Cannot safely rotate native text without its appearance.');
   dict.set(lib.PDFName.of('PDFHubBaseRect'), doc.context.obj(originalRect));
   dict.set(lib.PDFName.of('PDFHubBaseAP'), appearance);
@@ -2632,7 +2638,8 @@ function registerCopiedNativeAnnotation(
   const appearance = annotation.type === 'stamp'
     ? sourceDict.get(lib.PDFName.of('PDFHubBaseAP')) ?? sourceDict.get(lib.PDFName.of('AP'))
     : sourceDict.get(lib.PDFName.of('AP'));
-  const copiedAppearance = rotatedCopyAppearance(doc, appearance, annotation.type === 'stamp' ? sourceBody : sourceRect, transform.rotation, lib);
+  const copiedAppearance = rotatedCopyAppearance(doc, appearance, annotation.type === 'stamp' ? sourceBody : sourceRect, transform.rotation, lib,
+    annotation.type==='textbox'||annotation.type==='callout');
   if (copiedAppearance) dict.set(lib.PDFName.of('AP'), copiedAppearance);
   for (const field of ['CL', 'L', 'Vertices', 'QuadPoints']) {
     if (!sourceDict.get(lib.PDFName.of(field))) continue;
@@ -2884,15 +2891,16 @@ async function registerNativeAnnotation(
     // The original Form owns all rich text, fonts, paint and custom leaders.
     // Translate its annotation rectangle and base CL without repainting the
     // artwork, then reuse the existing native FreeText rotation wrapper.
-    const appearance=sourceDict.lookupMaybe(lib.PDFName.of('AP'),lib.PDFDict);
+    const appearance=sourceDict.get(lib.PDFName.of('AP'));
     const flags=sourceDict.lookupMaybe(lib.PDFName.of('F'),lib.PDFNumber)?.asNumber()??0;
-    if(!appearance?.lookupMaybe(lib.PDFName.of('N'),lib.PDFStream)||appearance.keys().some(key=>key.decodeText()!=='N')||(Math.trunc(flags)&16)
-      ||!numberArraysEquivalent([sourceBody[2]-sourceBody[0],sourceBody[3]-sourceBody[1]],
-        [geometry.rect[2]-geometry.rect[0],geometry.rect[3]-geometry.rect[1]],1e-4)){
-      throw new UnsupportedNativeAppearanceEdit(annotation,'Original FreeText appearance does not support this rigid transformation.');
+    const sx=(geometry.rect[2]-geometry.rect[0])/(sourceBody[2]-sourceBody[0]);
+    const sy=(geometry.rect[3]-geometry.rect[1])/(sourceBody[3]-sourceBody[1]);
+    if(!supportsNativeAppearanceStates(doc,appearance,lib)||(Math.trunc(flags)&16)
+      ||![sx,sy].every(v=>Number.isFinite(v)&&v>0)){
+      throw new UnsupportedNativeAppearanceEdit(annotation,'Original FreeText appearance does not support this whole-object transformation.');
     }
-    const dx=geometry.rect[0]-sourceBody[0],dy=geometry.rect[1]-sourceBody[1];
-    const translate=(values:readonly number[])=>values.map((value,index)=>value+(index%2?dy:dx));
+    const translate=(values:readonly number[])=>values.map((value,index)=>index%2
+      ?geometry.rect[1]+(value-sourceBody[1])*sy:geometry.rect[0]+(value-sourceBody[0])*sx);
     const dict=doc.context.obj({}) as PDFDict;
     for(const [key,value] of sourceDict.entries()){
       if(['PDFHubBaseRect','PDFHubBaseAP','PDFHubBaseRD','PDFHubBaseCL','PDFHubRotation','Rotate'].includes(key.decodeText()))continue;
@@ -2901,6 +2909,7 @@ async function registerNativeAnnotation(
     dict.set(lib.PDFName.of('P'),page.ref);
     dict.set(lib.PDFName.of('Rect'),doc.context.obj(translate(sourceRect)));
     if(sourceLeader)dict.set(lib.PDFName.of('CL'),doc.context.obj(translate(sourceLeader)));
+    if(sourceRd?.length===4)dict.set(lib.PDFName.of('RD'),doc.context.obj(sourceRd.map((value,index)=>value*(index%2?sy:sx))));
     if(sourceDict.get(lib.PDFName.of('PDFHubLeaders'))&&annotation.data.leaders)
       dict.set(lib.PDFName.of('PDFHubLeaders'),lib.PDFString.of(JSON.stringify(annotation.data.leaders)));
     dict.set(lib.PDFName.of('PDFHubVersion'),lib.PDFNumber.of(1));
@@ -4954,6 +4963,7 @@ function serializableAnnotationData(annotation: PdfAnnotation): Record<string, u
   delete data.nativeAppearanceDirty;
   delete data.nativeAppearanceRotation;
   delete data.nativeFreeTextSourceRotation;
+  delete data.nativeFreeTextGroupAffine;
   delete data.nativeAppearancePageRotation;
   delete data.nativeStampRotationReadOnly;
   delete data.nativeStampCopySourceBasisRotation;

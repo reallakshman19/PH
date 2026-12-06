@@ -18,6 +18,7 @@ import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, isDocumen
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { annotationGroupBounds, boundGroupTranslation, initializeMarkupDraft, planAnnotationGroupResize, remapAnnotationGeometry, translateCalloutLeaderData } from '@/core/annotations/geometryTransform';
+import {supportsNativeFreeTextGroupScale} from '@/core/annotations/freeTextRigidGeometry';
 import { newAnnotationToolData, supportsAnnotationRepeat, useAnnotationToolPreferences } from '@/core/annotations/toolPreferences';
 import { DEFAULT_STAMP_SIZE } from '@/core/pdf-annotations/stampTextLayout';
 import { computeRectFromPagePoints, getAnnotationPageVertices } from '@/core/annotations/pointsSpace';
@@ -2410,7 +2411,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     // Nodes emit both selection and transform start on pointer-down.
     if ((mode === 'move' || mode === 'move-all') && (event.ctrlKey || event.metaKey || event.shiftKey
       || useEditorStore.getState().annotationMultiSelect)) return;
-    if (pendingCalloutLeaders.current.has(annotation.id) || annotation.data.locked === true || (mode === 'resize' && annotation.data.nativeCalloutResizeReadOnly)) return;
+    if (pendingCalloutLeaders.current.has(annotation.id) || annotation.data.locked === true || (mode === 'resize' && annotation.data.nativeCalloutResizeReadOnly
+      && !(selectedAnnotationIds.length>1&&supportsNativeFreeTextGroupScale(annotation)))) return;
     cancelGestureRef.current?.();
 
     event.preventDefault();
@@ -2421,7 +2423,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     const pageById=new Map(pageAnnotations.map(item=>[item.id,item]));
     const selectedOnPage = pageAnnotations
       .filter((item) => selectedSet.has(item.id) && item.data.locked !== true
-        && (mode!=='resize'||(!item.data.nativeCalloutResizeReadOnly&&!item.data.nativeCalloutLeaderReadOnly)))
+        && (mode!=='resize'||supportsNativeFreeTextGroupScale(item)||(!item.data.nativeCalloutResizeReadOnly&&!item.data.nativeCalloutLeaderReadOnly)))
       .map((item) => item.id);
 
     const ids =
