@@ -1376,3 +1376,12 @@ useSessionStore.subscribe(() => {
   calibrationSession = current;
   useAnnotationStore.setState({ pageCalibrations: {} });
 });
+
+/** Recovery hydration and direct model restoration may introduce references
+ * before a preview is requested. Hold the tab lease for those roots too. */
+useAnnotationStore.subscribe((next,previous)=>{
+  if(next.annotations===previous.annotations&&next.clipboard===previous.clipboard)return;
+  if(next.annotations.some(a=>a.data.nativeCopySource?.assetId)||next.clipboard.some(a=>a.data.nativeCopySource?.assetId)){
+    void import('@/core/pdf-annotations/nativeClipboardSource').then(module=>module.ensureNativeResourceSessionOwnership()).catch(()=>undefined);
+  }
+});

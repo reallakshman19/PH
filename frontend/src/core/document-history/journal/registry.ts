@@ -156,6 +156,12 @@ export function resolveHistoryJournalStore(
   return overlays.get(storeId)?.store ?? stores.get(storeId) ?? null;
 }
 
+/** Local registered adapters and volatile overlays contribute additional
+ * roots beyond the canonical browser database. */
+export function listRegisteredHistoryJournalStores():HistoryJournalStore[]{
+  return [...stores.keys()].flatMap(id=>{const store=resolveHistoryJournalStore(id);return store?[store]:[];});
+}
+
 export function releaseHistoryJournalStore(
   storeId: string | null | undefined,
 ): void {
