@@ -28,5 +28,5 @@ export function pdfSaveWriteAccessMessage(result: Exclude<Result, 'ready'>): str
   const prefix = result === 'dismissed' ? 'Write permission was dismissed.'
     : result === 'declined' ? 'The browser did not grant write permission for the opened file.'
     : 'The browser could not request write permission for the opened file.';
-  return `${prefix} Your edits are still open. Use Download editable copy to save them as a separate PDF.`;
+  return `${prefix} Your edits are still open. Preparing a separate editable copy without overwriting the original.`;
 }

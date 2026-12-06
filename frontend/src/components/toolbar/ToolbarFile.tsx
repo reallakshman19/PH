@@ -130,12 +130,16 @@ export const ToolbarFile: React.FC = () => {
     }
     const sequence = ++savePreflightSequence.current;
     const isCurrent = () => sequence === savePreflightSequence.current && isDocumentMutationOwnerCurrent(owner);
+    if (owner.session.isEncryptedSource) {
+      await performEditablePdfSave(owner, addToast, undefined, delivery);
+      return;
+    }
     if (delivery === 'save' && owner.session.saveHandle) {
       const access = await requestPdfSaveWriteAccess(owner.session.saveHandle);
       if (!isCurrent()) return;
       if (access !== 'ready') {
-        addToast({ type: 'info', title: 'Save Not Completed', message: pdfSaveWriteAccessMessage(access) });
-        return;
+        addToast({ type: 'info', title: 'Using separate copy', message: pdfSaveWriteAccessMessage(access) });
+        delivery = 'download-editable';
       }
     }
     const risk = await inspectPdfSignatureRisk(currentWorkingBytes);
@@ -264,7 +268,7 @@ export const ToolbarFile: React.FC = () => {
         </Tooltip>
       </>) : (<>
       <Tooltip content="Save">
-        <Button aria-label="Save" variant="ghost" size="icon" className="h-8 w-8 relative" onClick={() => void handleSave()} disabled={!canRewriteNative}>
+        <Button aria-label="Save" variant="ghost" size="icon" className="h-8 w-8 relative" onClick={() => void handleSave()} disabled={!workingBytes}>
           <Save className="w-4 h-4" />
           {isDirty && (
             <span className="absolute top-1 right-1 w-2 h-2 bg-blue-500 rounded-full border border-white dark:border-slate-900" />
@@ -274,7 +278,7 @@ export const ToolbarFile: React.FC = () => {
 
       <Tooltip content="Download editable copy">
         <Button variant="ghost" size="icon" aria-label="Download editable copy" className="h-8 w-8"
-          onClick={() => void handleSave('download-editable')} disabled={!canRewriteNative}>
+          onClick={() => void handleSave('download-editable')} disabled={!workingBytes}>
           <Download className="w-4 h-4" />
         </Button>
       </Tooltip>
