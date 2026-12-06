@@ -1,5 +1,6 @@
 import React from 'react';
 import { loadAnnotationSnapshotOrNull, saveAnnotations } from '@/core/annotations/persistence';
+import { readAnnotationRecoveryDraft, writeAnnotationRecoveryDraft, clearSupersededAnnotationDraft } from '@/core/document/annotationRecoveryDraft';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import { useToastStore } from '@/core/toast/store';
@@ -109,6 +110,20 @@ export function useAnnotationPersistence({
         if (ownsSource()) logError('annotation', 'Native overlay cache unavailable; importing from PDF', {
           error: String(err), documentKey,
         });
+      }
+      if (!ownsSource()) return;
+      const fallback = await readAnnotationRecoveryDraft(documentKey);
+      if (!ownsSource()) return;
+      const useFallback = fallback && (!snapshot || fallback.updatedAt > (snapshot.updatedAt ?? 0));
+      if (useFallback) {
+        if (snapshot && fallback.incomplete) {
+          // Archive the conflicting primary before using the separate working draft.
+          try { await writeAnnotationRecoveryDraft(documentKey, snapshot, true, 'disputed'); }
+          catch { /* primary remains untouched */ }
+        }
+        snapshot = fallback;
+        cacheUnavailable = cacheUnavailable || fallback.incomplete;
+        logWarn('annotation', 'Recovered separate annotation draft; native source reconciliation still applies', { documentKey });
       }
       if (!ownsSource()) return;
       const stored = snapshot?.annotations ?? null;
@@ -475,16 +490,18 @@ export function useAnnotationPersistence({
       });
       restoredCountCallback.current(hydrated.length);
       if (incomplete) {
+        lastPersistedSnapshotRef.current = { documentKey, annotations: hydrated, tombstones: validTombstones };
+        if (snapshot && !useFallback) void writeAnnotationRecoveryDraft(documentKey, snapshot, true, 'disputed').catch(() => undefined);
         // Do not overwrite a potentially recoverable legacy draft with the
         // source-authoritative display model until the conflict is resolved.
-        logWarn('annotation', 'Native Save disabled pending source/cache reconciliation', {
+        logWarn('annotation', 'Native recovery incomplete; Save will preserve original objects', {
           documentKey, unmatchedCachedNative, unresolvedCachedEdits,
           invalidTombstones: invalidTombstones.length,
         });
         useToastStore.getState().addToast({
-          type: 'error',
+          type: 'info',
           title: 'Native annotation recovery incomplete',
-          message: 'Editable Save is disabled to protect original PDF annotations. The original PDF remains available to download.',
+          message: 'Save remains available. Original annotations are preserved in recovery copies; unresolved changes remain separate.',
         });
         return;
       }
@@ -495,10 +512,12 @@ export function useAnnotationPersistence({
         annotations: hydrated,
         tombstones: validTombstones,
       };
+      const baselineAt = Date.now();
       void saveAnnotations(documentKey, hydrated, {
         nativeSourceKeys: imported.annotations.map(nativeSourceKey),
         nativeDeletionTombstones: validTombstones,
-      }).catch((err) => {
+      }).then(() => clearSupersededAnnotationDraft(documentKey, baselineAt)).catch((err) => {
+        void writeAnnotationRecoveryDraft(documentKey, { annotations: hydrated, nativeSourceKeys: imported.annotations.map(nativeSourceKey), nativeDeletionTombstones: validTombstones }, false).catch(() => undefined);
         if (ownsSource()) {
           useAnnotationStore.setState({
             nativeIntegrity: {
@@ -521,7 +540,7 @@ export function useAnnotationPersistence({
       useToastStore.getState().addToast({
         type: 'error',
         title: 'Annotation loading interrupted',
-        message: 'The current annotations were not overwritten. Save and export are paused to protect the original PDF.',
+        message: 'The current annotations were not overwritten. Save and export remain available as recovery copies.',
       });
       logError('annotation', 'Failed to hydrate native annotations', {
         error: String(err), documentKey,
@@ -531,8 +550,8 @@ export function useAnnotationPersistence({
   }, [documentKey, workingBytes, generation, setAnnotations]);
 
   React.useEffect(() => {
-    if (!documentKey || hydratedDocumentKey !== documentKey
-      || useAnnotationStore.getState().nativeIntegrity.status !== 'COMPLETE') return;
+    if (!documentKey || hydratedDocumentKey !== documentKey) return;
+    const incomplete = useAnnotationStore.getState().nativeIntegrity.status !== 'COMPLETE';
     const last = lastPersistedSnapshotRef.current;
     if (last.documentKey === documentKey
       && last.annotations === annotations
@@ -546,9 +565,14 @@ export function useAnnotationPersistence({
         annotations,
         tombstones: nativeDeletionTombstones,
       };
-      void saveAnnotations(documentKey, annotations, {
-        nativeDeletionTombstones,
-      }).catch(err => {
+      const snapshot = { annotations, nativeSourceKeys: null, nativeDeletionTombstones };
+      const writeAt = Date.now();
+      const persist = incomplete
+        ? writeAnnotationRecoveryDraft(documentKey, snapshot, true)
+        : saveAnnotations(documentKey, annotations, { nativeDeletionTombstones })
+          .then(() => clearSupersededAnnotationDraft(documentKey, writeAt))
+          .catch(() => writeAnnotationRecoveryDraft(documentKey, snapshot, false));
+      void persist.catch(err => {
         logError('annotation', 'Annotation autosave failed', {
           documentKey,
           error: err instanceof Error ? err.message : String(err),

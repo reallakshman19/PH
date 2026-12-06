@@ -1,0 +1,89 @@
+import type { AnnotationSnapshot } from '@/core/annotations/persistence';
+import { isValidNativeDeletionTombstone } from '@/core/annotations/nativeIntegrity';
+
+/** Independent OPFS fallback for failed annotation-cache writes. Never a
+ * source of native deletion/edit authority; hydration must reconcile it.
+ * Retain separate disputed and working drafts rather than overwriting a
+ * previously disputed cache with the source-authoritative display model. */
+export type RecoveryDraftSlot = 'working' | 'disputed';
+export interface AnnotationRecoveryDraft extends AnnotationSnapshot {
+  version: 1;
+  documentKey: string;
+  slot: RecoveryDraftSlot;
+  updatedAt: number;
+  incomplete: boolean;
+}
+
+const pending = new Map<string, Promise<void>>();
+const folderName = 'docplane-annotation-recovery';
+const fileName = (key: string, slot: RecoveryDraftSlot) => encodeURIComponent(key) + '-' + slot + '.json';
+
+async function folder(create: boolean): Promise<FileSystemDirectoryHandle> {
+  if (!globalThis.navigator?.storage?.getDirectory) throw new Error('Independent recovery storage unavailable');
+  return (await navigator.storage.getDirectory()).getDirectoryHandle(folderName, { create });
+}
+
+function validDraft(value: unknown, key: string, slot: RecoveryDraftSlot): value is AnnotationRecoveryDraft {
+  if (!value || typeof value !== 'object') return false;
+  const d = value as AnnotationRecoveryDraft;
+  return d.version === 1 && d.documentKey === key && d.slot === slot
+    && Number.isFinite(d.updatedAt) && typeof d.incomplete === 'boolean'
+    && Array.isArray(d.annotations) && d.annotations.every(item => item && typeof item.id === 'string' && item.data && item.rect)
+    && (d.nativeDeletionTombstones === undefined || (Array.isArray(d.nativeDeletionTombstones)
+      && d.nativeDeletionTombstones.every(isValidNativeDeletionTombstone)))
+    && (d.nativeSourceKeys === null || (Array.isArray(d.nativeSourceKeys) && d.nativeSourceKeys.every(k => typeof k === 'string')));
+}
+
+export async function readAnnotationRecoveryDraft(key: string, slot: RecoveryDraftSlot = 'working'): Promise<AnnotationRecoveryDraft | null> {
+  const name = fileName(key, slot);
+  await pending.get(name)?.catch(() => undefined);
+  try {
+    const dir = await folder(false);
+    const file = await (await dir.getFileHandle(name)).getFile();
+    const parsed: unknown = JSON.parse(await file.text());
+    return validDraft(parsed, key, slot) ? parsed : null;
+  } catch { return null; }
+}
+
+export function writeAnnotationRecoveryDraft(key: string, snapshot: AnnotationSnapshot, incomplete: boolean, slot: RecoveryDraftSlot = 'working'): Promise<void> {
+  const name = fileName(key, slot);
+  // Capture now, not after asynchronous filesystem acquisition.
+  const draft: AnnotationRecoveryDraft = { ...snapshot, version: 1, documentKey: key, slot, updatedAt: Date.now(), incomplete };
+  const serialized = JSON.stringify(draft);
+  const job = (pending.get(name) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    const dir = await folder(true);
+    const handle = await dir.getFileHandle(name, { create: true });
+    const stream = await handle.createWritable();
+    try {
+      // Do not let a later-arriving older snapshot replace a newer one.
+      // The browser commits replacement bytes only when close succeeds.
+      await stream.write(serialized);
+      await stream.close();
+    } catch (cause) {
+      try { await stream.abort(); } catch { /* preserve previous committed file */ }
+      throw cause;
+    }
+  });
+  pending.set(name, job);
+  const release = () => { if (pending.get(name) === job) pending.delete(name); };
+  void job.then(release, release);
+  return job;
+}
+
+/** Only clear a working fallback once a newer primary write is confirmed.
+ * Never delete the disputed recovery slot automatically. */
+export async function clearSupersededAnnotationDraft(key: string, confirmedAt: number): Promise<void> {
+  const name = fileName(key, 'working');
+  const job = (pending.get(name) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    try {
+      const dir = await folder(false);
+      const file = await (await dir.getFileHandle(name)).getFile();
+      const value: unknown = JSON.parse(await file.text());
+      if (validDraft(value, key, 'working') && !value.incomplete && value.updatedAt < confirmedAt) await dir.removeEntry(name);
+    } catch { /* failed cleanup must never fail Save */ }
+  });
+  pending.set(name, job);
+  const release = () => { if (pending.get(name) === job) pending.delete(name); };
+  void job.then(release, release);
+  await job;
+}

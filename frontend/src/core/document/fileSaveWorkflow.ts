@@ -18,6 +18,7 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 export { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 import { saveAnnotations } from '@/core/annotations/persistence';
+import { writeAnnotationRecoveryDraft } from './annotationRecoveryDraft';
 import { loadAppBookmarks } from '@/core/bookmarks/persistence';
 import type { AppBookmark } from '@/core/bookmarks/types';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
@@ -320,6 +321,17 @@ export async function performEditablePdfSave(
         });
       } catch (cause) {
         recoveryWarnings.push('Local annotation recovery storage unavailable; edits remain open: ' + String(cause));
+      }
+      if (nativeAuthorizationWarning || composed.deferredNativeEdits?.length || recoveryWarnings.length) {
+        try {
+          await writeAnnotationRecoveryDraft(session.documentKey, {
+            annotations: currentAnnotations, nativeSourceKeys: null,
+            nativeDeletionTombstones: annotationState.nativeDeletionTombstones,
+          }, Boolean(nativeAuthorizationWarning));
+          recoveryWarnings.push('Annotation recovery draft retained locally for this PDF revision.');
+        } catch (cause) {
+          recoveryWarnings.push('Independent recovery storage unavailable; annotation edits remain open: ' + String(cause));
+        }
       }
       if (writerRecoveryNeeded && writerState.currentDocumentFingerprint === session.documentKey) {
         try {

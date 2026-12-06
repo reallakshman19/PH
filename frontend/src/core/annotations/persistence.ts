@@ -29,6 +29,7 @@ interface AnnotationRecord {
 
 export interface AnnotationSnapshot {
   annotations: PdfAnnotation[];
+  updatedAt?: number;
   /** Legacy source baseline is diagnostic only, never deletion authorization. */
   nativeSourceKeys: string[] | null;
   nativeDeletionTombstones?: NativeDeletionTombstone[];
@@ -165,6 +166,7 @@ export const loadAnnotationSnapshotOrNull = async (
 
     return result ? {
       annotations: normalizeAnnotationReviews(annotations),
+      updatedAt: result.updatedAt,
       nativeSourceKeys: Array.isArray(result.nativeSourceKeys)
         && result.nativeSourceKeys.every((key) => typeof key === 'string')
         ? result.nativeSourceKeys
