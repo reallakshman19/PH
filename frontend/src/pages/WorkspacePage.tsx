@@ -23,7 +23,8 @@ import { WriterToolsHub } from '@/components/writer-v2/WriterToolsHub';
 import { WriterBlankDocumentCanvas } from '@/components/writer-v2/WriterBlankDocumentCanvas';
 
 import { useActiveStandaloneCad } from '@/core/engineering-canvas/standaloneDocument';
-import { StandaloneCadWorkspace, OpenCadDrawingButton } from '@/components/cad/StandaloneCadWorkspace';
+import { StandaloneCadWorkspace } from '@/components/cad/StandaloneCadWorkspace';
+import { EnggToolsProvider } from '@/components/shell/EnggTools';
 const FindReplaceDialog = React.lazy(() => import('@/components/dialogs/FindReplaceDialog')
   .then(module => ({ default: module.FindReplaceDialog })));
 
@@ -46,14 +47,13 @@ export const WorkspacePage: React.FC = () => {
   }, [documentGeneration]);
 
   return (
-    <>
+    <EnggToolsProvider>
       <AppShell
         topnav={<TopNav />}
         toolbar={
           <>
             <ModeBar />
             <CtxBar />
-            <OpenCadDrawingButton />
             {/* Keep ribbon always mounted so its height never causes a layout shift. */}
             <div style={{ display: activeMode === 'write' ? undefined : 'none' }}>
               <WriterRibbon />
@@ -85,6 +85,6 @@ export const WorkspacePage: React.FC = () => {
       </React.Suspense>}
       <WriterAutosaveController />
       <WriterRecoveryBanner />
-    </>
+    </EnggToolsProvider>
   );
 };

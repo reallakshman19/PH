@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
@@ -122,7 +123,7 @@ test('blank Canvas calibrates a 72 pt run and loads 3D only from the toolbar', a
   await dialog.getByRole('button', { name: 'Create Canvas' }).click();
   const canvas = page.locator('[data-page="1"] canvas').first();
   await expect(canvas).toBeVisible();
-  const toolbar = page.getByRole('toolbar', { name: 'CAD & Scale' });
+  const toolbar = page.getByRole('toolbar', { name: 'Drawing controls' });
   await expect(toolbar.getByText('ortho', { exact: true })).toBeVisible();
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
   expect(requests).toHaveLength(0);
@@ -148,7 +149,7 @@ test('blank Canvas calibrates a 72 pt run and loads 3D only from the toolbar', a
   expect(requests).toHaveLength(0);
   expect(await page.evaluate(() => (window as Window & { blankCanvasContexts: { webgl: number } }).blankCanvasContexts.webgl)).toBe(0);
 
-  const open3d = toolbar.getByRole('button', { name: '3D Canvas' });
+  const open3d = (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: '3D Canvas' });
   await open3d.click();
   await expect(page.getByTestId('piping-3d-viewer')).toBeVisible();
   await expect.poll(() => requests.length).toBe(1);
@@ -219,6 +220,7 @@ test('standalone native CAD creates, edits, saves and reopens without PDF pages'
   const fresh=await browser.newContext();
   try{
     const reopened=await fresh.newPage();await reopened.goto('/');
+    await openEnggTools(reopened);
     await reopened.getByLabel('Open CAD drawing file').setInputFiles({name:'native.v3.zip',mimeType:'application/zip',buffer:bytes});
     await expect(reopened.getByRole('region',{name:'Standalone CAD workspace'})).toBeVisible();
     await expect(reopened.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');

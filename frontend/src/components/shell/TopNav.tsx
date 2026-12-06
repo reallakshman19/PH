@@ -9,7 +9,7 @@ import {
   Moon, Search, Settings, Sun, Wand2, X, FolderOpen, Save, Highlighter, MessageSquare,
   ChevronRight, Menu, FlaskConical, MousePointer2, PenTool, Type, Layers, Sparkles,
   Undo2, Redo2, Minus, Plus, FilePlus2, HelpCircle, MessageSquareDot, Printer,
-  Stamp, Crop, Maximize2, GitMerge,
+  Stamp, Crop, Maximize2, GitMerge, DraftingCompass,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
@@ -117,6 +117,7 @@ export const TopNav: React.FC = () => {
     { id: 'draw',     icon: PenTool,       label: 'Draw' },
     { id: 'write',    icon: Type,          label: 'Write' },
     { id: 'organize', icon: Layers,        label: 'Organize' },
+    { id: 'engg',     icon: DraftingCompass, label: 'Engg' },
     { id: 'generate', icon: Sparkles,      label: 'Automate', ai: true },
   ];
   const capabilities = useCapabilities();

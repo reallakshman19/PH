@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -51,7 +52,7 @@ async function openTakeoff(page: Page) {
 }
 
 const canvasButton = (page: Page) =>
-  page.getByRole('toolbar', { name: 'CAD & Scale' }).getByRole('button', { name: '3D Canvas' });
+  page.getByRole('toolbar', { name: 'Engineering workspace tools' }).getByRole('button', { name: '3D Canvas' });
 
 async function watch3DModule(page: Page) {
   const source = 'src/components/cad/Cad3DWorkspace.tsx';
@@ -209,6 +210,7 @@ test('R01 porting selects the correct 3D Canvas view and preserves editable CAD 
   await expect.poll(scrollTop).toBeGreaterThan(0);
   const scrollBefore3d = await scrollTop();
   const started = performance.now();
+  await openEngineeringWorkspaceTools(page);
   await canvasButton(page).click();
   await page.getByRole('button', { name: 'Show all geometry' }).click();
   await page.getByRole('button', { name: 'Piping · All Pages' }).click();
@@ -318,6 +320,7 @@ test('R01 mobile 3D load can be closed while pending and resets on same-file reo
     await route.continue();
   });
   try {
+    await openEngineeringWorkspaceTools(page);
     await canvasButton(page).click();
     await expect(page.getByText('Loading 3D Canvas…', { exact: true })).toBeVisible();
     await expect.poll(() => cadModule.requests.length).toBe(1);
@@ -330,6 +333,7 @@ test('R01 mobile 3D load can be closed while pending and resets on same-file reo
   } finally {
     release();
   }
+  await openEngineeringWorkspaceTools(page);
   await canvasButton(page).click();
   await expect(page.getByTestId('piping-3d-viewer')).toBeVisible();
   await page.evaluate((source) => {

@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
 import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
@@ -31,7 +32,7 @@ test('C01/C02 Engineering V3 renders native content, supports 3D extrusion, cali
   const normal = page.getByRole('region', { name: 'Normal PDF' });
   await expect(normal.locator('[data-page="1"] canvas').first()).toBeVisible();
 
-  await normal.getByRole('button', { name: 'Open Canvas & MTO' }).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
   const engineering = page.getByRole('region', { name: 'Canvas and MTO' });
   await engineering.getByRole('button', { name: 'Source Regions', exact: true }).click();
   const regions = engineering.getByRole('region', { name: 'Source Regions' });
@@ -143,6 +144,7 @@ test('C01 V3 is the standalone editor and reopens legacy native JSON without an 
   try {
     const reopened = await fresh.newPage();
     await reopened.goto('./');
+    await openEnggTools(reopened);
     await reopened.getByLabel('Open CAD drawing file').setInputFiles({
       name: 'legacy-drawing.pdfhub.cad.json', mimeType: 'application/json', buffer: legacyJson,
     });

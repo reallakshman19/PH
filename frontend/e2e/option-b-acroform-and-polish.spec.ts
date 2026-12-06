@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { test, expect, type Download } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument } from 'pdf-lib';
@@ -39,7 +40,7 @@ test.describe('Option B AcroForm, CAD Gating & Built-in Customization E2E', () =
     });
     await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 15_000 });
 
-    const launcher = page.getByRole('toolbar', { name: 'CAD & Scale' })
+    const launcher = (await openEngineeringWorkspaceTools(page))
       .getByRole('button', { name: '3D Canvas' });
     const viewer = page.getByTestId('piping-3d-viewer');
     await expect(launcher).toBeVisible();

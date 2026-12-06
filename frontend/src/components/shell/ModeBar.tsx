@@ -7,6 +7,7 @@ import {
   Type,
   Layers,
   Sparkles,
+  DraftingCompass,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditorStore } from '@/core/editor/store';
@@ -20,6 +21,7 @@ const MODES: Array<{ id: ActiveMode; icon: React.ComponentType<{ className?: str
   { id: 'draw',     icon: PenTool,       label: 'Draw' },
   { id: 'write',    icon: Type,          label: 'Write' },
   { id: 'organize', icon: Layers,        label: 'Organize' },
+  { id: 'engg',     icon: DraftingCompass, label: 'Engg' },
   { id: 'generate', icon: Sparkles,      label: 'Automate', ai: true },
 ];
 

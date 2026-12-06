@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
 import JSZip from 'jszip';
@@ -44,7 +45,7 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
     await bore.press('Enter');
     await expect(row.getByRole('cell').nth(2)).toHaveText('80 mm');
   }
-  await page.getByRole('button', { name: '3D Canvas', exact: true }).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: '3D Canvas', exact: true }).click();
   await canvas(page).getByRole('button', { name: 'Auto Join', exact: true }).click();
   const feature = panel(page), tolerance = feature.getByLabel('Sheet tolerance in millimetres');
   await expect(tolerance).toHaveValue('6');
@@ -93,7 +94,7 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
     await opened.getByLabel('Import editable Writer project or PDF')
       .setInputFiles({ name:'nts-review.pdfhub.zip', mimeType:'application/zip', buffer:archive });
     await expect(opened.locator('[data-page="1"] canvas').first()).toBeVisible();
-    await opened.getByRole('button', { name: '3D Canvas', exact: true }).click();
+    await (await openEngineeringWorkspaceTools(opened)).getByRole('button', { name: '3D Canvas', exact: true }).click();
     await canvas(opened).getByRole('button', { name: 'Auto Join', exact:true }).click();
     await expect(panel(opened)).toContainText('1 review join on this page');
     await expect(panel(opened).getByRole('img', { name: 'NTS linked endpoints on the sheet' })).toBeVisible();

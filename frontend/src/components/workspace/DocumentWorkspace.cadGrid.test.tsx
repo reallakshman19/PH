@@ -1,3 +1,4 @@
+import { EnggTools, EnggToolsProvider } from '@/components/shell/EnggTools';
 import type { ReactNode } from 'react';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
@@ -86,10 +87,11 @@ describe('DocumentWorkspace - CAD Grid & Polar Tracking Integration', () => {
   it('renders CadDraftingToolbar when CAD tools are toggled and cycles grid overlay', async () => {
     useEditorStore.setState({ cadToolsOpen: false });
     await act(async () => {
-      render(<DocumentWorkspace />);
+      render(<EnggToolsProvider><EnggTools mobile={false} /><DocumentWorkspace /></EnggToolsProvider>);
     });
 
     expect(screen.queryByTestId('cad-drafting-toolbar')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
     await act(async () => {
       fireEvent.click(screen.getByTestId('cad-tools-toggle-btn'));
     });

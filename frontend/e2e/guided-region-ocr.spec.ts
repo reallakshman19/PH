@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expect,test,type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { concatTransformationMatrix,degrees,PDFDocument,popGraphicsState,pushGraphicsState,StandardFonts } from 'pdf-lib';
@@ -17,7 +18,7 @@ async function start(page:Page,source:Buffer,profile:string,box:[number,number,n
   await picker.setFiles({name:'guided-ocr.pdf',mimeType:'application/pdf',buffer:source});
   const pdf=page.getByRole('region',{name:'Normal PDF'});
   await expect(pdf.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await pdf.getByRole('button',{name:'Open Canvas & MTO'}).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
   await page.getByRole('button',{name:'Source Regions',exact:true}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
   await regions.getByRole('button',{name:'Draw new region'}).click();

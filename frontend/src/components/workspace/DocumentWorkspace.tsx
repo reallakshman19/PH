@@ -1,6 +1,8 @@
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
-import { Box, ClipboardList, ScanText, Shapes, UploadCloud } from 'lucide-react';
+import { useEnggTools, type PdfEnggTool } from '@/components/shell/EnggTools';
+import { UploadCloud } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { v4 as uuidv4 } from 'uuid';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Virtualizer, type VirtualizerHandle } from 'virtua';
@@ -330,8 +332,9 @@ export const DocumentWorkspace: React.FC = () => {
   const is3DOpen = useCanvasPresentation((state) => state.visible && state.generation === sessionGeneration);
   const cad3dTrigger = React.useRef<HTMLButtonElement>(null);
   const mtoTrigger = React.useRef<HTMLButtonElement>(null);
-  const readMtoTrigger = React.useRef<HTMLButtonElement>(null);
-  const regionOcrTrigger = React.useRef<HTMLButtonElement>(null);
+  const engg = useEnggTools();
+  const setPdfTools = engg?.setPdfTools;
+  const focusPdfTool = engg?.focusTool;
   const takeoffOpen = useTakeoffPresentation(state => state.generation === sessionGeneration);
   const traceOwner = useEngineeringStore(state => state.traceOwner);
   const tracingEngineering = traceOwner?.generation === sessionGeneration && activeTool==='perimeter-takeoff';
@@ -348,10 +351,9 @@ export const DocumentWorkspace: React.FC = () => {
   const pdfDoc = loadedPdf?.documentKey === documentKey && loadedPdf.workingBytes === workingBytes
     && loadedPdf.sessionGeneration === sessionGeneration ? loadedPdf.doc : null;
   const [guided, setGuided] = React.useState<{
-    tool: 'canvas' | 'mto' | 'ocr'; owner: DocumentMutationOwner; pdf: PDFDocumentProxy; crop?: GuidedCrop; output?: GuidedCanvasOutput;
+    tool: PdfEnggTool; owner: DocumentMutationOwner; pdf: PDFDocumentProxy; crop?: GuidedCrop; output?: GuidedCanvasOutput;
   }>();
   const guidedState = guided && pdfDoc === guided.pdf && isDocumentMutationOwnerCurrent(guided.owner) ? guided : undefined;
-  const convertTrigger = React.useRef<HTMLButtonElement>(null);
   const cropInstruction = React.useRef<HTMLHeadingElement>(null);
   // Drop transient intent immediately on a file or revision change; unmount aborts pending work.
   if (guided && !guidedState) setGuided(undefined);
@@ -359,9 +361,11 @@ export const DocumentWorkspace: React.FC = () => {
   const cancelGuided = React.useCallback(() => {
     setGuided(undefined);
     setNarrowPdfAt({request:takeoffRequest,canvas:is3DOpen});
-    const trigger=guidedTool==='mto' ? readMtoTrigger : guidedTool==='ocr' ? regionOcrTrigger : convertTrigger;
-    requestAnimationFrame(()=>trigger.current?.focus({preventScroll:true}));
-  }, [guidedTool,is3DOpen,takeoffRequest]);
+    if (guidedTool && focusPdfTool) {
+      useEditorStore.getState().setActiveMode('engg');
+      requestAnimationFrame(() => focusPdfTool(guidedTool));
+    }
+  }, [focusPdfTool,guidedTool,is3DOpen,takeoffRequest]);
   const handOffGuided=React.useCallback(()=>{
     setGuided(undefined);
     setNarrowPdfAt(null);
@@ -376,9 +380,16 @@ export const DocumentWorkspace: React.FC = () => {
   }, []);
   const drawingGuided = Boolean(guidedState && !guidedState.crop);
   const workingGuided=guidedState?.crop&&guidedState.tool!=='canvas'?guidedState:undefined;
-  function startGuided(tool:'canvas'|'mto'|'ocr',pdf:PDFDocumentProxy) {
-    setGuided({tool,pdf,owner:captureDocumentMutationOwner()});
-  }
+  React.useLayoutEffect(() => {
+    if (!setPdfTools || !pdfDoc) return;
+    setPdfTools({
+      busy: Boolean(guidedTool),
+      run: (tool) => {
+        if (!guidedTool) setGuided({tool,pdf:pdfDoc,owner:captureDocumentMutationOwner()});
+      },
+    });
+    return () => setPdfTools(null);
+  }, [pdfDoc,guidedTool,setPdfTools]);
   React.useEffect(() => {
     if (drawingGuided) cropInstruction.current?.focus({ preventScroll: true });
   }, [drawingGuided]);
@@ -1743,62 +1754,27 @@ export const DocumentWorkspace: React.FC = () => {
         </div>
 
 
-        {!guidedState && <div
-          role="toolbar"
-          aria-label="CAD & Scale"
-          className={`absolute left-4 z-40 flex max-w-[90%] flex-wrap items-center gap-2 ${
-            showDraftingHud ? 'bottom-16' : 'bottom-4'
-          }`}
+        {!guidedState && (showCadChrome || takeoffOpen || is3DOpen) && <div
+          role="toolbar" aria-label="Drawing controls"
+          className={`absolute left-4 z-40 flex max-w-[90%] flex-wrap items-center gap-2 ${showDraftingHud ? 'bottom-16' : 'bottom-4'}`}
         >
-          <button
-            ref={cad3dTrigger}
-            type="button"
-            aria-label="3D Canvas"
-            title="Open 3D Canvas"
-            onClick={() => { setNarrowPdfAt(null); useCanvasPresentation.getState().open(); }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 text-xs font-medium text-slate-700 shadow-sm hover:border-blue-300 hover:text-blue-700 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200"
-          >
-            <Box className="h-4 w-4" aria-hidden="true" />
-            <span>3D Canvas</span>
-          </button>
-          <button ref={mtoTrigger} type="button" aria-label="Open Canvas & MTO" aria-expanded={takeoffOpen || is3DOpen}
-            onClick={() => { setNarrowPdfAt(null); openTakeoffWorkspace(); }}
-            className="inline-flex h-8 items-center rounded-full border border-slate-200 bg-white px-2.5 text-xs font-medium dark:border-slate-800 dark:bg-slate-900">
-            MTO
-          </button>
           {(takeoffOpen || is3DOpen) && <button type="button" onClick={() => setNarrowPdfAt(null)}
             className="rounded border bg-white px-2 py-1 text-xs dark:bg-slate-900 @[40rem]:hidden">Show engineering pane</button>}
-          {showCadChrome ? (
-            <>
-              <DrawingScaleBar
-                calibration={getPageCalibration(viewState.currentPage)}
-                scale={viewState.zoom / 100}
-                onOpenCalibration={() => setShowScaleDialog(true)}
-              />
-              <CadDraftingToolbar />
-              {cadToolsOpen && (
-                <button
-                  type="button"
-                  data-testid="cad-tools-close-btn"
-                  onClick={() => setCadToolsOpen(false)}
-                  title="Hide CAD & Scale controls"
-                  className="px-2 py-1 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-sm text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 cursor-pointer"
-                >
-                  Hide CAD
-                </button>
-              )}
-            </>
-          ) : (
-            <button
-              type="button"
-              data-testid="cad-tools-toggle-btn"
-              onClick={() => setCadToolsOpen(true)}
-              title="Show CAD scale and grid controls"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/90 dark:bg-slate-900/90 backdrop-blur-xs border border-slate-200 dark:border-slate-800 shadow-xs text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 cursor-pointer transition-colors"
-            >
-              <span>CAD &amp; Scale</span>
-            </button>
-          )}
+          {showCadChrome && <>
+            <DrawingScaleBar
+              calibration={getPageCalibration(viewState.currentPage)}
+              scale={viewState.zoom / 100}
+              onOpenCalibration={() => setShowScaleDialog(true)}
+            />
+            <CadDraftingToolbar />
+            {cadToolsOpen && (
+              <button type="button" data-testid="cad-tools-close-btn" onClick={() => setCadToolsOpen(false)}
+                title="Hide CAD & Scale controls"
+                className="rounded border bg-white px-2 py-1 text-xs dark:bg-slate-900">
+                Hide CAD
+              </button>
+            )}
+          </>}
         </div>}
         {!guidedState && showDraftingHud && (
           <ContinuousModelingHud className="!absolute !bottom-4 !left-1/2 !-translate-x-1/2" />
@@ -1854,8 +1830,11 @@ export const DocumentWorkspace: React.FC = () => {
         closeTakeoffWorkspace();
         useCanvasPresentation.getState().close();
         setNarrowPdfAt(null);
-        const trigger=sourceRegionMode==='ocr' ? regionOcrTrigger : sourceRegionMode==='mto' ? readMtoTrigger : mtoTrigger;
-        requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+        requestAnimationFrame(() => {
+          if ((sourceRegionMode === 'ocr' || sourceRegionMode === 'mto')
+            && useEditorStore.getState().activeMode === 'engg') focusPdfTool?.(sourceRegionMode);
+          else mtoTrigger.current?.focus({ preventScroll: true });
+        });
       }} />
   );
   return <div className="relative flex h-full min-h-0 min-w-0 flex-col" data-guided-canvas-focus={guidedState?'':undefined}
@@ -1863,23 +1842,20 @@ export const DocumentWorkspace: React.FC = () => {
       if(!guidedState||event.key!=='Escape'||event.defaultPrevented||event.target instanceof HTMLSelectElement)return;
       event.stopPropagation();cancelGuided();
     }}>
-    {!guidedState && <div role="group" aria-label="PDF region tools" className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-white p-1.5 dark:border-slate-800 dark:bg-slate-950">
-      <button type="button" ref={convertTrigger} title="Convert to Canvas"
-        onClick={()=>startGuided('canvas',pdfDoc)}
-        className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-md bg-blue-700 px-2.5 text-xs font-semibold text-white hover:bg-blue-800">
-        <Shapes size={17} aria-hidden="true" /> Convert to Canvas
-      </button>
-      <button type="button" ref={readMtoTrigger} title="Read MTO"
-        onClick={()=>startGuided('mto',pdfDoc)}
-        className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-xs font-semibold hover:bg-slate-100 aria-pressed:border-sky-500 aria-pressed:bg-sky-100 dark:border-slate-700 dark:hover:bg-slate-800 dark:aria-pressed:bg-sky-950">
-        <ClipboardList size={17} aria-hidden="true" /> Read MTO
-      </button>
-      <button type="button" ref={regionOcrTrigger} title="Region based OCR"
-        onClick={()=>startGuided('ocr',pdfDoc)}
-        className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-xs font-semibold hover:bg-slate-100 aria-pressed:border-sky-500 aria-pressed:bg-sky-100 dark:border-slate-700 dark:hover:bg-slate-800 dark:aria-pressed:bg-sky-950">
-        <ScanText size={17} aria-hidden="true" /> Region based OCR
-      </button>
-    </div>}
+    {!guidedState && engg?.workspaceToolsHost && createPortal(
+      <div role="toolbar" aria-label="Engineering workspace tools" className="flex flex-wrap items-center gap-1 pb-1 pt-0.5">
+        <button ref={cad3dTrigger} type="button" aria-label="3D Canvas"
+          onClick={() => { setNarrowPdfAt(null); useCanvasPresentation.getState().open(); }}
+          className="min-h-7 rounded border px-2 text-xs max-md:min-h-11">3D Canvas</button>
+        <button ref={mtoTrigger} type="button" aria-label="Open Canvas & MTO" aria-expanded={takeoffOpen || is3DOpen}
+          onClick={() => { setNarrowPdfAt(null); openTakeoffWorkspace(); }}
+          className="min-h-7 rounded border px-2 text-xs max-md:min-h-11">Canvas &amp; MTO</button>
+        <button type="button" data-testid="cad-tools-toggle-btn" aria-pressed={cadToolsOpen}
+          onClick={() => setCadToolsOpen(!cadToolsOpen)}
+          className="min-h-7 rounded border px-2 text-xs max-md:min-h-11">CAD &amp; Scale</button>
+      </div>,
+      engg.workspaceToolsHost,
+    )}
     <div className="relative min-h-0 min-w-0 flex-1">
     <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow}
       focus={guidedState ? guidedState.output||workingGuided?'canvas':'pdf' : undefined} />

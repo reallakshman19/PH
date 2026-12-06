@@ -1,3 +1,4 @@
+import { openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
 import { expect, test, type Page } from '@playwright/test';
 import { degrees, PDFDocument, rgb } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
@@ -18,6 +19,8 @@ async function openSheets(page:Page) {
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'guided-two-sheets.pdf',mimeType:'application/pdf',buffer:bytes});
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
+  await expect(page.getByRole('group',{ name:'Engineering tools' })).toHaveCount(0);
+  await openEnggTools(page);
   return bytes;
 }
 
@@ -98,13 +101,13 @@ test('converts from the main PDF, routes overrides, preserves source, and restor
       name:'guided-reopen.pdfhub.zip',mimeType:'application/zip',buffer:fullArchive,
     });
     await expect(reopened.locator('[data-page="1"] canvas').first()).toBeVisible();
-    await reopened.getByRole('button',{name:'Open Canvas & MTO'}).click();
+    await (await openEngineeringWorkspaceTools(reopened)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
     await reopened.getByRole('button',{name:'Source Regions',exact:true}).click();
     await expect(reopened.getByRole('button',{name:'Page 1 crop',exact:true})).toBeVisible();
   } finally { await fresh.close(); }
 
   // The converted crop is available to the existing tools after returning.
-  await pdf.getByRole('button',{name:'Open Canvas & MTO'}).click();
+  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
   await page.getByRole('button',{name:'Source Regions',exact:true}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
   await expect(regions.getByRole('button',{name:'Page 1 crop'})).toBeVisible();
@@ -143,7 +146,7 @@ test('cancel and redraw do not save; rotated page falls back to editable Native 
   expect(project.regions[0].document.base.acquired.input.region.pageNumber).toBe(2);
   expect(Object.values(project.regions[0].document.cadEdits)).toEqual(expect.arrayContaining([expect.objectContaining({native:expect.any(Object)})]));
   await result.getByRole('button',{name:'Back to PDF',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Open Canvas & MTO'})).toBeVisible();
+  await expect((await openEngineeringWorkspaceTools(page)).getByRole('button',{name:'Open Canvas & MTO'})).toBeVisible();
 });
 
 test('narrow layout keeps open and Back to PDF in reach without a duplicate page viewer',async({page})=>{
@@ -199,6 +202,7 @@ test('suggests a schematic from source evidence but lets the user choose a diffe
   await page.goto('./');
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'schematic-evidence.pdf',mimeType:'application/pdf',buffer:Buffer.from(await doc.save())});
+  await openEnggTools(page);
   await page.getByRole('button',{name:'Convert to Canvas',exact:true}).click();
   await page.getByRole('button',{name:'Use whole page',exact:true}).click();
   const review=page.getByRole('region',{name:'Review Canvas region'});
@@ -210,14 +214,26 @@ test('suggests a schematic from source evidence but lets the user choose a diffe
   await expect(page.getByTestId('v3-engine-used')).toContainText('native-cad');
 });
 
-test('three separate toolbar icons start separate main-PDF paths and return keyboard focus',async({page})=>{
+test('dedicated Engg toolbar icons start separate main-PDF paths and return keyboard focus',async({page})=>{
   await page.setViewportSize({width:1536,height:1030});
   await openSheets(page);
-  const tools=page.getByRole('group',{name:'PDF region tools'});
+  const tools=page.getByRole('group',{name:'Engineering tools'});
   const convert=tools.getByRole('button',{name:'Convert to Canvas',exact:true});
   const mto=tools.getByRole('button',{name:'Read MTO',exact:true});
   const ocr=tools.getByRole('button',{name:'Region based OCR',exact:true});
-  for(const button of [convert,mto,ocr]){
+  const cad=tools.getByRole('button',{name:'Open CAD drawing',exact:true});
+  const normalPdf=page.getByRole('region',{name:'Normal PDF'});
+  for (const name of ['3D Canvas','Open Canvas & MTO','CAD & Scale']) {
+    await expect(normalPdf.getByRole('button',{name,exact:true})).toHaveCount(0);
+    await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
+  }
+  const advanced=await openEngineeringWorkspaceTools(page);
+  for (const name of ['3D Canvas','Open Canvas & MTO','CAD & Scale']) {
+    await expect(advanced.getByRole('button',{name,exact:true})).toBeVisible();
+    await expect(normalPdf.getByRole('button',{name,exact:true})).toHaveCount(0);
+  }
+  await tools.getByRole('button',{name:'Workspace tools'}).click();
+  for(const button of [cad,convert,mto,ocr]){
     await expect(button).toBeVisible();
     await expect(button.locator('svg[aria-hidden=true]')).toHaveCount(1);
   }
@@ -248,10 +264,13 @@ test('three separate toolbar icons start separate main-PDF paths and return keyb
 test('320px toolbar and focused region flow are reachable without a second viewer',async({page})=>{
   await page.setViewportSize({width:320,height:760});
   await openSheets(page);
-  const tools=page.getByRole('group',{name:'PDF region tools'});
+  const tools=page.getByRole('group',{name:'Engineering tools'});
   const mto=tools.getByRole('button',{name:'Read MTO',exact:true});
   const ocr=tools.getByRole('button',{name:'Region based OCR',exact:true});
   const convert=tools.getByRole('button',{name:'Convert to Canvas',exact:true});
+  for (const button of [convert, mto, ocr, tools.getByRole('button',{name:'Open CAD drawing',exact:true})]) {
+    await expect(button).toBeInViewport();
+  }
   await mto.click();
   await page.getByRole('button',{name:'Use whole page'}).click();
   const material=page.getByRole('region',{name:'Material table review'});
@@ -284,6 +303,7 @@ test('MTO exports an edited table and OCR reviews the same PDF without a cross-t
   await page.goto('./');
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'standalone-material-and-text.pdf',mimeType:'application/pdf',buffer:bytes});
+  await openEnggTools(page);
   await page.getByRole('button',{name:'Read MTO',exact:true}).click();
   await crop(page,1,[.065,.132,.82,.49]);
   const mto=page.getByRole('region',{name:'Material table review'});

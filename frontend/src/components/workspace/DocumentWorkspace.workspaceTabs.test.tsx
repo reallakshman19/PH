@@ -1,3 +1,4 @@
+import { EnggTools, EnggToolsProvider } from '@/components/shell/EnggTools';
 import type { ReactNode } from 'react';
 import { render, screen, act, fireEvent, waitFor, within } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
@@ -112,10 +113,11 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
 
   it('keeps CAD and Takeoff in 2D without a viewer or an extrusion', async () => {
     await act(async () => {
-      render(<DocumentWorkspace />);
+      render(<EnggToolsProvider><EnggTools mobile={false} /><DocumentWorkspace /></EnggToolsProvider>);
     });
 
-    const toolbar = screen.getByRole('toolbar', { name: 'CAD & Scale' });
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
+    const toolbar = screen.getByRole('toolbar', { name: 'Engineering workspace tools' });
     expect(within(toolbar).getByRole('button', { name: '3D Canvas' })).toBeVisible();
     const pdf = screen.getByRole('region', { name: 'Normal PDF' });
     const annotations = useAnnotationStore.getState().annotations;
@@ -135,10 +137,11 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
 
   it('returns to the same PDF viewport, tool, and toolbar focus', async () => {
     await act(async () => {
-      render(<DocumentWorkspace />);
+      render(<EnggToolsProvider><EnggTools mobile={false} /><DocumentWorkspace /></EnggToolsProvider>);
     });
 
     const pdfViewport = screen.getByTestId('vlist');
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
     const trigger = screen.getByRole('button', { name: '3D Canvas' });
     fireEvent.click(trigger);
     expect(await screen.findByTestId('piping-3d-viewer', {}, { timeout: 10_000 })).toBeVisible();
@@ -173,12 +176,13 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
     useEditorStore.setState({ activeMode: 'draw', activeTool: 'shape-rect' });
 
     await act(async () => {
-      render(<DocumentWorkspace />);
+      render(<EnggToolsProvider><EnggTools mobile={false} /><DocumentWorkspace /></EnggToolsProvider>);
     });
 
     expect(screen.getByTestId('cad-continuous-modeling-hud')).toBeInTheDocument();
     expect(useCadModelingStore.getState().harvestedLoops).toEqual([]);
 
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
     fireEvent.click(screen.getByRole('button', { name: '3D Canvas' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Extrusion & Embedded 3D' }, { timeout: 10_000 }));
     expect(useCadModelingStore.getState().harvestedLoops).toHaveLength(1);

@@ -1,6 +1,7 @@
 import { MatchPropertiesControls } from './MatchPropertiesControls';
 import { cancelMatchProperties } from '@/core/annotations/matchPropertiesController';
 import { beginOcrAreaSelection } from '@/core/ocr/ocrWorkspaceActions';
+import { EnggTools } from '@/components/shell/EnggTools';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -638,7 +639,7 @@ export const CtxBar: React.FC = () => {
     <div
       className={[
         "flex items-center shrink-0 px-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-        isMobile ? "h-10 min-h-10" : "h-[34px] min-h-[34px]"
+        activeMode === 'engg' ? (isMobile ? "min-h-12" : "min-h-[34px]") : isMobile ? "h-10 min-h-10" : "h-[34px] min-h-[34px]"
       ].join(" ")}
     >
       {activeMode === 'file' && <FileSection />}
@@ -647,6 +648,7 @@ export const CtxBar: React.FC = () => {
       {activeMode === 'draw' && <><KeepAnnotationTool /><MatchPropertiesControls /><CtxSep /><DrawSection /></>}
       {activeMode === 'write' && <WriteSection />}
       {activeMode === 'organize' && <OrganizeSection />}
+      {activeMode === 'engg' && <EnggTools mobile={isMobile} />}
       {activeMode === 'generate' && <GenerateSection />}
     </div>
   );
