@@ -209,3 +209,51 @@ test('suggests a schematic from source evidence but lets the user choose a diffe
   await review.getByRole('button',{name:'Open editable Canvas'}).click();
   await expect(page.getByTestId('v3-engine-used')).toContainText('native-cad');
 });
+
+test('separate toolbar icons open the requested regional tool directly and retain clear keyboard focus',async({page})=>{
+  await page.setViewportSize({width:1536,height:1030});
+  await openSheets(page);
+  const tools=page.getByRole('group',{name:'PDF region tools'});
+  const source=page.getByRole('region',{name:'Source Regions',exact:true});
+  const convert=tools.getByRole('button',{name:'Convert to Canvas',exact:true});
+  const mto=tools.getByRole('button',{name:'Read MTO',exact:true});
+  const ocr=tools.getByRole('button',{name:'Region based OCR',exact:true});
+  for(const button of [convert,mto,ocr]){
+    await expect(button).toBeVisible();
+    await expect(button.locator('svg[aria-hidden=true]')).toHaveCount(1);
+  }
+  await mto.focus();
+  await page.keyboard.press('Enter');
+  await expect(source.getByRole('tab',{name:'MTO',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(mto).toHaveAttribute('aria-pressed','true');
+  await ocr.click();
+  await expect(source.getByRole('tab',{name:'OCR',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(ocr).toHaveAttribute('aria-pressed','true');
+  await expect(mto).toHaveAttribute('aria-pressed','false');
+  await mto.click();
+  await expect(source.getByRole('tab',{name:'MTO',exact:true})).toHaveAttribute('aria-selected','true');
+  await page.getByRole('button',{name:'Close Canvas & MTO',exact:true}).click();
+  await expect(mto).toBeFocused();
+  await expect(page.locator('[data-annotation-type]')).toHaveCount(0);
+});
+
+test('narrow toolbar remains reachable when a region tool has the workspace',async({page})=>{
+  await page.setViewportSize({width:320,height:760});
+  await openSheets(page);
+  const tools=page.getByRole('group',{name:'PDF region tools'});
+  const mto=tools.getByRole('button',{name:'Read MTO',exact:true});
+  const ocr=tools.getByRole('button',{name:'Region based OCR',exact:true});
+  const convert=tools.getByRole('button',{name:'Convert to Canvas',exact:true});
+  const source=page.getByRole('region',{name:'Source Regions',exact:true});
+  await mto.click();
+  await expect(source.getByRole('tab',{name:'MTO',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(ocr).toBeInViewport();
+  await ocr.click();
+  await expect(source.getByRole('tab',{name:'OCR',exact:true})).toHaveAttribute('aria-selected','true');
+  await expect(convert).toBeInViewport();
+  await convert.click();
+  await expect(page.getByRole('region',{name:'Select PDF area'})).toBeVisible();
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(convert).toBeFocused();
+  await expect(page.getByRole('region',{name:'PDF viewport',exact:true})).toBeVisible();
+});

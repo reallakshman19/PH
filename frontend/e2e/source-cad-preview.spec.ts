@@ -268,9 +268,19 @@ test.describe('touch navigation',()=>{
     await preview.getByRole('button',{name:'Paths only',exact:true}).click();
     const nav=preview.getByRole('toolbar',{name:'2D Canvas navigation'});
     await expect(nav.getByRole('button',{name:'Fit Page',exact:true})).toBeVisible();
-    const canvas=preview.getByTestId('source-cad-canvas'),box=await canvas.boundingBox();
-    if(!box)throw new Error('No touch viewport');
-    const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2);
+    const canvas=preview.getByTestId('source-cad-canvas');
+    // The scene can extend below its scroll viewport once the region toolbar is visible.
+    // Use two touch points inside the visible drawing, not the center of the unclipped scene.
+    const {x,y,width,height}=await canvas.evaluate(element=>{
+      const box=element.getBoundingClientRect();
+      const clip=element.closest('[data-testid="source-cad-viewport"]')?.getBoundingClientRect()??box;
+      const left=Math.max(box.left,clip.left,0),right=Math.min(box.right,clip.right,innerWidth);
+      const top=Math.max(box.top,clip.top,0),bottom=Math.min(box.bottom,clip.bottom,innerHeight);
+      return {x:Math.round((left+right)/2),y:Math.round((top+bottom)/2),width:right-left,height:bottom-top};
+    });
+    expect(width).toBeGreaterThan(120);
+    expect(height).toBeGreaterThan(20);
+    expect(await canvas.evaluate((element,p)=>[p.x-55,p.x+55].every(x=>document.elementFromPoint(x,p.y)===element),{x,y})).toBe(true);
     const cdp=await context.newCDPSession(page);
     const points=(d:number)=>[{x:x-d,y,id:1},{x:x+d,y,id:2}];
     try {

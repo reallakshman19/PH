@@ -1,6 +1,6 @@
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
-import { Box, UploadCloud } from 'lucide-react';
+import { Box, ClipboardList, ScanText, Shapes, UploadCloud } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Virtualizer, type VirtualizerHandle } from 'virtua';
@@ -127,7 +127,7 @@ import { EngineeringWorkspacePane } from './EngineeringWorkspacePane';
 import { EngineeringSplit } from './EngineeringSplit';
 import { GuidedCanvasReview, GuidedCanvasResult, GuidedCropOverlay, type GuidedCrop, type GuidedCanvasOutput } from './GuidedPdfCanvas';
 import { cancelEngineeringTrace, finishEngineeringTrace, useEngineeringStore } from '@/core/engineering-workspace/store';
-import { closeTakeoffWorkspace, openTakeoffWorkspace, useTakeoffPresentation } from '@/core/cad-modeling/takeoffPresentation';
+import { closeTakeoffWorkspace, openMtoSourceRegions, openOcrSourceRegions, openTakeoffWorkspace, useTakeoffPresentation } from '@/core/cad-modeling/takeoffPresentation';
 
 type TransformState =
   | {
@@ -329,6 +329,8 @@ export const DocumentWorkspace: React.FC = () => {
   const is3DOpen = useCanvasPresentation((state) => state.visible && state.generation === sessionGeneration);
   const cad3dTrigger = React.useRef<HTMLButtonElement>(null);
   const mtoTrigger = React.useRef<HTMLButtonElement>(null);
+  const readMtoTrigger = React.useRef<HTMLButtonElement>(null);
+  const regionOcrTrigger = React.useRef<HTMLButtonElement>(null);
   const takeoffOpen = useTakeoffPresentation(state => state.generation === sessionGeneration);
   const traceOwner = useEngineeringStore(state => state.traceOwner);
   const tracingEngineering = traceOwner?.generation === sessionGeneration && activeTool==='perimeter-takeoff';
@@ -336,8 +338,9 @@ export const DocumentWorkspace: React.FC = () => {
     if (traceOwner && (traceOwner.generation !== sessionGeneration || activeTool !== 'perimeter-takeoff')) cancelEngineeringTrace();
   }, [traceOwner, sessionGeneration, activeTool]);
   const takeoffRequest = useTakeoffPresentation(state => state.request);
-  const ocrRegionRequest = useTakeoffPresentation(state =>
-    state.sourceOcr && state.generation===sessionGeneration ? state.request : null);
+  const sourceRegionMode = useTakeoffPresentation(state =>
+    state.generation===sessionGeneration ? state.sourceRegionMode : null);
+  const sourceRegionRequest = sourceRegionMode ? takeoffRequest : null;
   const [narrowPdfAt, setNarrowPdfAt] = React.useState<{ request: number; canvas: boolean } | null>(null);
   const showPdfOnNarrow = narrowPdfAt?.request === takeoffRequest && narrowPdfAt.canvas === is3DOpen;
   const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy }) | null>(null);
@@ -353,8 +356,9 @@ export const DocumentWorkspace: React.FC = () => {
   if (guided && !guidedState) setGuided(undefined);
   const cancelGuided = React.useCallback(() => {
     setGuided(undefined);
+    setNarrowPdfAt({request:takeoffRequest,canvas:is3DOpen});
     requestAnimationFrame(() => convertTrigger.current?.focus({ preventScroll: true }));
-  }, []);
+  }, [is3DOpen,takeoffRequest]);
   const acceptGuidedCrop = React.useCallback((crop: GuidedCrop) => {
     setGuided(previous => previous && !previous.output && isDocumentMutationOwnerCurrent(previous.owner)
       ? { ...previous, crop } : previous);
@@ -1664,12 +1668,6 @@ export const DocumentWorkspace: React.FC = () => {
           </div>
         )}
 
-        {!guidedState && <div className="flex shrink-0 justify-end border-b bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
-          <button type="button" ref={convertTrigger} onClick={() => setGuided({ pdf: pdfDoc, owner: captureDocumentMutationOwner() })}
-            className="rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800">
-            Convert to Canvas
-          </button>
-        </div>}
         {drawingGuided && <section aria-label="Select PDF area" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
           <h2 ref={cropInstruction} tabIndex={-1} className="mr-auto text-sm font-semibold">1. Drag a rectangle on the PDF</h2>
           <button type="button" aria-label="Previous PDF page" disabled={viewState.currentPage<=1}
@@ -1831,7 +1829,7 @@ export const DocumentWorkspace: React.FC = () => {
   );
   const engineeringPane = !is3DOpen && !takeoffOpen ? null : (
     <EngineeringWorkspacePane is3DOpen={is3DOpen} takeoffOpen={takeoffOpen} pageNumber={viewState.currentPage} pdf={pdfDoc ?? null}
-      ocrRegionRequest={ocrRegionRequest} sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`} sampleTour={sampleGeneration===sessionGeneration}
+      sourceRegionRequest={sourceRegionRequest} sourceRegionMode={sourceRegionMode} sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`} sampleTour={sampleGeneration===sessionGeneration}
       onShowPdf={() => setNarrowPdfAt({ request: takeoffRequest, canvas: is3DOpen })} onReturnToPdf={close3D}
       onLocateSourcePath={locateCadSourcePath}
       onOpenSaveProject={() => { closeTakeoffWorkspace(); useEditorStore.getState().setActiveMode('write'); close3D(); }}
@@ -1839,18 +1837,38 @@ export const DocumentWorkspace: React.FC = () => {
         closeTakeoffWorkspace();
         useCanvasPresentation.getState().close();
         setNarrowPdfAt(null);
-        requestAnimationFrame(() => mtoTrigger.current?.focus({ preventScroll: true }));
+        const trigger=sourceRegionMode==='ocr' ? regionOcrTrigger : sourceRegionMode==='mto' ? readMtoTrigger : mtoTrigger;
+        requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
       }} />
   );
-  return <div className="relative h-full min-h-0 min-w-0" data-guided-canvas-focus={guidedState?'':undefined}
+  return <div className="relative flex h-full min-h-0 min-w-0 flex-col" data-guided-canvas-focus={guidedState?'':undefined}
     onKeyDown={event=>{
       if(!guidedState||event.key!=='Escape'||event.defaultPrevented||event.target instanceof HTMLSelectElement)return;
       event.stopPropagation();cancelGuided();
     }}>
+    {!guidedState && <div role="group" aria-label="PDF region tools" className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-white p-1.5 dark:border-slate-800 dark:bg-slate-950">
+      <button type="button" ref={convertTrigger} title="Convert to Canvas"
+        onClick={()=>setGuided({pdf:pdfDoc,owner:captureDocumentMutationOwner()})}
+        className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-md bg-blue-700 px-2.5 text-xs font-semibold text-white hover:bg-blue-800">
+        <Shapes size={17} aria-hidden="true" /> Convert to Canvas
+      </button>
+      <button type="button" ref={readMtoTrigger} title="Read MTO" aria-pressed={sourceRegionMode==='mto'}
+        onClick={()=>{setNarrowPdfAt(null);openMtoSourceRegions();}}
+        className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-xs font-semibold hover:bg-slate-100 aria-pressed:border-sky-500 aria-pressed:bg-sky-100 dark:border-slate-700 dark:hover:bg-slate-800 dark:aria-pressed:bg-sky-950">
+        <ClipboardList size={17} aria-hidden="true" /> Read MTO
+      </button>
+      <button type="button" ref={regionOcrTrigger} title="Region based OCR" aria-pressed={sourceRegionMode==='ocr'}
+        onClick={()=>{setNarrowPdfAt(null);openOcrSourceRegions();}}
+        className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-xs font-semibold hover:bg-slate-100 aria-pressed:border-sky-500 aria-pressed:bg-sky-100 dark:border-slate-700 dark:hover:bg-slate-800 dark:aria-pressed:bg-sky-950">
+        <ScanText size={17} aria-hidden="true" /> Region based OCR
+      </button>
+    </div>}
+    <div className="relative min-h-0 min-w-0 flex-1">
     <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow}
       focus={guidedState ? guidedState.output?'canvas':'pdf' : undefined} />
     {guidedState?.output&&<GuidedCanvasResult pdf={pdfDoc} owner={guidedState.owner} output={guidedState.output}
       onBack={cancelGuided} onLocateSourcePath={locateCadSourcePath}/>}
+    </div>
   </div>;
 
 };

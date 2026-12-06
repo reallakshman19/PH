@@ -1,6 +1,9 @@
-import {makeArchive,regionStorageKey} from '@/core/engineering-v3/projectArchive';
-import {createEditSession} from '@/core/engineering-v3/editing';
-import {profileForRegion,type AcquiredRegion,type RegionResult} from '@/core/engineering-v3/contracts';
+import {decodeArchive,encodeArchive,isArchiveGeometryOmitted,makeArchive,regionStorageKey} from '@/core/engineering-v3/projectArchive';
+import {createEditSession,dispatchEngineering,editableRoutes} from '@/core/engineering-v3/editing';
+import {profileForRegion,type AcquiredRegion,type RegionResult,type Route} from '@/core/engineering-v3/contracts';
+import { JSON_STRUCTURAL_ADMISSION_LIMITS, scanJsonStructure } from '@/core/admission/zip/jsonStructuralAdmission';
+import { ENGINEERING_PROJECT_BYTE_LIMIT } from '@/core/engineering-workspace/projectCodec';
+import { revokeStagedWriterProjectImport, stageStandaloneWriterProject } from './projectImportController';
 import { describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import JSZip from 'jszip';
@@ -83,9 +86,106 @@ describe('PDF Hub writer project ZIP', () => {
     const exported=await exportPdfHubWriterProject({originalPdfBytes:await blankPdfBytes(),documentFingerprint:'doc-1',elements:[],engineeringV3});
     const zip=await JSZip.loadAsync(exported.bytes);
     expect(zip.file('engineering.json')).not.toBeNull();expect(zip.file('engineering-v3.json')).toBeNull();
+    expect(exported.v3RecoveryCompanion).toBeUndefined();
     const imported=await importPdfHubWriterProject(exported.bytes);
     expect(imported.engineeringV3?.regions[0].document.base.routes).toEqual(base.routes);
     expect(imported.engineeringV3?.regions[0].document.options.spatial?.routeLengthsMm?.p).toBe(1000);
+  });
+  it.each([
+    { name: 'omits only rebuildable source geometry if the routes and edits still fit', paths: 8_000, routes: 1, slim: true },
+    { name: 'keeps regions in the project and all model data in the companion when even slim does not fit', paths: 0, routes: 10_000, slim: false },
+  ])('$name', async ({ paths, routes, slim }) => {
+    const originalPdfBytes = await blankPdfBytes();
+    const region: AcquiredRegion['input']['region'] = {
+      id: 'region-8ecec260-5928-424e-8d91-a120e04aa461', name: 'Dense plan', pageNumber: 1,
+      view: 'plan', scale: 'nts', lines: 'centerline',
+      rect: { x: 0, y: 0, width: 612, height: 792 },
+    };
+    const line = (index: number) => {
+      const a = { x: 2 + (index % 100) * 5, y: 2 + Math.floor(index / 100) * 5 };
+      return { a, b: { x: a.x + 3, y: a.y } };
+    };
+    const acquired: AcquiredRegion = {
+      input: { documentId: 'doc-1', revision: 'doc-1', region },
+      paths: Array.from({ length: paths }, (_, index) => {
+        const { a, b } = line(index);
+        return {
+          id: `native-${index}`, paintingOp: 'stroke', strokeWidth: 0.5,
+          subpaths: [{ points: [a, b], isClosed: false, operations: [
+            { type: 'move', point: a }, { type: 'line', point: b },
+          ] }],
+        };
+      }),
+      text: [], ocr: [], raster: [], notes: [],
+    };
+    const nativeRoutes: Route[] = Array.from({ length: routes }, (_, index) => ({
+      id: `route-${index}`, kind: 'centerline', sourceIds: paths ? [`native-${index}`] : [],
+      curve: { kind: 'line', line: line(index) },
+    }));
+    const base: RegionResult = {
+      acquired, profile: profileForRegion(region), routes: nativeRoutes, remainingPathIds: [], notes: [],
+    };
+    const authored: Route = {
+      id: 'authored-1', kind: 'centerline', acquisitionSource: 'authored',
+      sourceIds: [], curve: { kind: 'line', line: { a: { x: 70, y: 12 }, b: { x: 76, y: 14 } } },
+    };
+    let session = dispatchEngineering(createEditSession(base), { type: 'add', route: authored });
+    session = dispatchEngineering(session, { type: 'length', routeId: 'route-0', lengthMm: 850 });
+    const engineeringV3 = makeArchive('doc-1', new Map([[regionStorageKey(base), session]]));
+    const exported = await exportPdfHubWriterProject({
+      originalPdfBytes, documentFingerprint: 'doc-1', elements: [], engineeringV3,
+      engineering: { objects: [], calibrations: {}, regions: [region] },
+    });
+    expect(exported.compatibilityWarnings).toHaveLength(1);
+    expect(exported.compatibilityWarnings?.[0]).toContain('nodeCount');
+    expect(exported.v3RecoveryCompanion?.fileName).toBe('canvas-v3-recovery.v3.zip');
+
+    const operation = {
+      operationId: 'writer-geometry-roundtrip', generation: 1,
+      isCurrent: () => true, isMounted: () => true,
+    };
+    const fromBytes = (bytes: Uint8Array) => new File([Uint8Array.from(bytes).buffer], 'project.pdfhub.zip', {
+      type: 'application/zip',
+    });
+    const stage = await stageStandaloneWriterProject(fromBytes(exported.bytes), operation);
+    expect(stage.evidence.originalPdfPageCount).toBe(1);
+    revokeStagedWriterProjectImport(stage);
+    const oldZip = await JSZip.loadAsync(exported.bytes);
+    const savedEngineeringJson = await oldZip.file('engineering.json')!.async('string');
+    expect(scanJsonStructure(savedEngineeringJson, 'engineering.json').measuredNodes)
+      .toBeLessThanOrEqual(JSON_STRUCTURAL_ADMISSION_LIMITS.maxNodes);
+
+    const reopened = await importPdfHubWriterProject(exported.bytes);
+    expect(reopened.originalPdfBytes).toEqual(originalPdfBytes);
+    expect(reopened.engineeringProject?.regions).toEqual([region]);
+    if (slim) {
+      const document = reopened.engineeringV3!.regions[0].document;
+      expect(isArchiveGeometryOmitted(document.base.acquired)).toBe(true);
+      expect(document.base.acquired.paths).toEqual([]);
+      expect(document.base.routes).toEqual(nativeRoutes);
+      expect(editableRoutes(document)).toContainEqual(authored);
+      expect(document.overlay.lengths['route-0']).toBe(850);
+    } else {
+      expect(reopened.engineeringV3).toBeUndefined();
+    }
+    const companion = await JSZip.loadAsync(exported.v3RecoveryCompanion!.bytes);
+    const fullDocument = decodeArchive(await companion.file('engineering-v3/project.json')!.async('string')).archive.regions[0].document;
+    expect(fullDocument.base.acquired.paths).toEqual(acquired.paths);
+    expect(fullDocument.base.routes).toEqual(nativeRoutes);
+    expect(editableRoutes(fullDocument)).toContainEqual(authored);
+    expect(fullDocument.overlay.lengths['route-0']).toBe(850);
+    expect(isArchiveGeometryOmitted(fullDocument.base.acquired)).toBe(false);
+
+    // Control: the former byte-only export would have emitted this full member.
+    // It fits the existing byte cap, but the real importer must still reject it.
+    const savedEngineering = JSON.parse(savedEngineeringJson);
+    const oldEncoding = JSON.stringify({ ...savedEngineering, canvasV3: JSON.parse(encodeArchive(engineeringV3)) });
+    expect(new TextEncoder().encode(oldEncoding).byteLength).toBeLessThan(ENGINEERING_PROJECT_BYTE_LIMIT);
+    oldZip.file('engineering.json', oldEncoding);
+    const oldBytes = await oldZip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+    await expect(stageStandaloneWriterProject(fromBytes(oldBytes), operation)).rejects.toMatchObject({
+      path: 'engineering.json', outcome: 'REJECTED_NODE_COUNT',
+    });
   });
   it('exports manifest with both source metadata and files map', async () => {
     const exported = await exportPdfHubWriterProject({
