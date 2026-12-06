@@ -15,6 +15,7 @@ export interface WriterRecoveryStorage {
   retain(snapshot:WriterRecoverySnapshot):Promise<void>;
   clearIfCurrent(snapshot:WriterRecoverySnapshot):Promise<void>;
   list?(key:string):Promise<LocalRecoveryInventory<WriterRecoverySnapshot>>;
+  archive?(snapshot:WriterRecoverySnapshot):Promise<string>;
 }
 
 const name=(key:string)=>encodeURIComponent(key)+'.json';
@@ -74,6 +75,16 @@ export const writerRecoveryStorage:WriterRecoveryStorage={
       validate(value,key);return value;
     });
   }),
+  archive:snapshot=>{
+    const key=snapshot.documentFingerprint;
+    validate(snapshot,key);
+    const captured=structuredClone(snapshot);
+    return serialized(key,async()=>{
+      const fileName=name(key)+'.disputed-'+crypto.randomUUID();
+      await write(await folder(true),fileName,captured);
+      return fileName;
+    });
+  },
   retain:snapshot=>{
     const key=snapshot.documentFingerprint;
     validate(snapshot,key);

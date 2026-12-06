@@ -2,9 +2,11 @@ import { useSessionStore } from '@/core/session/store';
 import { hasPublishedWriterProjectForSession } from './writerProjectPublication';
 import { useWriterV2Store } from '../writerV2Store';
 import { loadWriterSessionFromPersistence, saveWriterSessionToPersistence } from './writerPersistenceController';
-import { writerRecoveryStorage } from './writerRecoveryStorage';
+import { writerRecoveryStorage, type WriterRecoveryStorage } from './writerRecoveryStorage';
+import { useToastStore } from '@/core/toast/store';
 import { captureWriterPersistenceOwner, isWriterPersistenceOwnerCurrent, mayLoadWriterDocument, runWriterPersistenceMutation, waitForWriterPersistenceMutations } from './writerPersistenceOwner';
 import {
+  createWriterDocumentRecord,
   type WriterDocumentRecordV2,
   type WriterPersistenceAdapterV2,
 } from './indexedDbWriterStore';
@@ -178,6 +180,69 @@ export async function discardWriterDraftForCurrentDocument(
     changed: true,
     message: 'Discarded saved Writer draft for this document.',
   };
+}
+
+export interface WriterArchivedDraftSummary {
+  name:string;
+  updatedAt:string;
+  elementCount:number;
+  assetCount:number;
+}
+
+export async function listWriterArchivedDraftsForCurrentDocument(recovery:WriterRecoveryStorage=writerRecoveryStorage):Promise<WriterArchivedDraftSummary[]>{
+  const key=resolveCurrentWriterFingerprint();
+  if(!key||!recovery.list)return [];
+  const owner=captureWriterPersistenceOwner();
+  if(!mayLoadWriterDocument(owner,key))return [];
+  const result=await recovery.list(key);
+  if(!isWriterPersistenceOwnerCurrent(owner))return [];
+  if(result.warnings.length)useToastStore.getState().addToast({type:'info',title:'Some Writer recovery records unavailable',message:result.warnings.join('; '),duration:10000});
+  return result.records.map(({name,value})=>({name,updatedAt:value.record.updatedAt,elementCount:value.record.elements.length,assetCount:value.assets.length}))
+    .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.name.localeCompare(b.name));
+}
+
+/** Explicit restore of a selected local claim. Preserve the current editable
+ * version independently before replacing the live model. Primary storage is
+ * left untouched until the normal Writer save path runs. */
+export async function restoreWriterArchivedDraftForCurrentDocument(
+  archiveName:string,
+  recovery:WriterRecoveryStorage=writerRecoveryStorage,
+  adapter:WriterPersistenceAdapterV2=resolveWriterPersistenceAdapter(),
+):Promise<WriterRecoverResult>{
+  const key=resolveCurrentWriterFingerprint();
+  const owner=captureWriterPersistenceOwner();
+  const stale=()=>!isWriterPersistenceOwnerCurrent(owner);
+  if(!key||!recovery.list||!mayLoadWriterDocument(owner,key))return {changed:false,message:'No matching Writer recovery session.'};
+  return runWriterPersistenceMutation(key,async()=>{
+    if(stale())return {changed:false,message:'Writer document changed; archive retained.'};
+    const inventory=await recovery.list!(key);
+    const selected=inventory.records.find(record=>record.name===archiveName)?.value;
+    if(!selected||selected.documentFingerprint!==key||selected.record.documentFingerprint!==key
+      ||selected.record.elements.some(e=>e.documentFingerprint!==key)||selected.assets.some(a=>a.documentFingerprint!==key))
+      return {changed:false,message:'Selected Writer archive is unavailable or belongs to another document.'};
+    const required=new Set(selected.record.elements.flatMap(e=>e.assetIds??[]));
+    for(const asset of selected.assets)required.delete(asset.id);
+    if(required.size)return {changed:false,message:'Selected archive is missing '+required.size+' image asset(s); it remains available for recovery.'};
+    let baseline:WriterDocumentRecordV2|null=null;
+    let baselineKnown=false;
+    try{baseline=await adapter.loadDocument(key);baselineKnown=true;}catch{/* preserve live content independently */}
+    const previous=owner.writer;
+    if(previous.elements.length||previous.assetRecords.length||previous.dirty){
+      if(!recovery.archive)return {changed:false,message:'Current Writer content remains open; independent archive storage is unavailable.'};
+      try{
+        await recovery.archive({version:1,documentFingerprint:key,baselineKnown,baseline,
+          record:createWriterDocumentRecord(key,previous.elements.map(e=>({...e,documentFingerprint:key})),new Date().toISOString()),
+          assets:previous.assetRecords.map(a=>({...a,documentFingerprint:key}))});
+      }catch(cause){return {changed:false,message:'Current Writer content remains open; could not retain the prior version: '+String(cause)};}
+    }
+    if(stale())return {changed:false,message:'Writer document changed; both recovery versions retained.'};
+    const copy=structuredClone(selected);
+    useWriterV2Store.getState().hydrateWriterSession({documentFingerprint:key,elements:copy.record.elements,assetRecords:copy.assets,
+      documentMeta:previous.documentMeta?.mode==='blankDocument'?previous.documentMeta:null,persistedAt:null});
+    useWriterV2Store.setState({dirty:true});
+    useSessionStore.getState().setDirty(true);
+    return {changed:true,message:'Restored '+copy.record.elements.length+' Writer object(s) and '+copy.assets.length+' asset(s). Prior version retained; save normally to persist this selection.'};
+  });
 }
 
 export function resolveCurrentWriterFingerprint(): string | null {

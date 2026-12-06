@@ -5,7 +5,11 @@ import {
   discardWriterDraftForCurrentDocument,
   loadWriterDraftForCurrentDocument,
   recoverWriterDraftForCurrentDocument,
+  listWriterArchivedDraftsForCurrentDocument,
+  restoreWriterArchivedDraftForCurrentDocument,
+  type WriterArchivedDraftSummary,
 } from '@/core/writer-v2/persistence/writerAutosave';
+import { useToastStore } from '@/core/toast/store';
 
 /**
  * Shows restore/discard controls when browser storage contains a Writer V2 draft.
@@ -24,6 +28,10 @@ export const WriterRecoveryBanner: React.FC = () => {
   } | null>(null);
 
   const [dismissedForKey, setDismissedForKey] = React.useState<string | null>(null);
+  const [archives,setArchives]=React.useState<WriterArchivedDraftSummary[]>([]);
+  const [selectedArchive,setSelectedArchive]=React.useState('');
+  const [notice,setNotice]=React.useState('');
+  const [archiveKey,setArchiveKey]=React.useState<string|null>(null);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -31,6 +39,7 @@ export const WriterRecoveryBanner: React.FC = () => {
     async function checkDraft() {
       if (!documentKey || hasPublishedWriterProjectForSession(documentKey)) {
         setDraft(null);
+        setArchives([]);setArchiveKey(null);
         return;
       }
 
@@ -38,9 +47,12 @@ export const WriterRecoveryBanner: React.FC = () => {
         return;
       }
 
-      const result = await loadWriterDraftForCurrentDocument();
-
+      const [result,versions]=await Promise.all([
+        loadWriterDraftForCurrentDocument().catch(()=>null),
+        listWriterArchivedDraftsForCurrentDocument().catch(()=>[]),
+      ]);
       if (cancelled) return;
+      setArchives(versions);setArchiveKey(documentKey);setSelectedArchive('');setNotice('');
 
       if (!result?.document || result.document.elements.length === 0) {
         setDraft(null);
@@ -62,18 +74,25 @@ export const WriterRecoveryBanner: React.FC = () => {
     };
   }, [documentKey, generation, dismissedForKey]);
 
-  if (!draft || !documentKey || draft.documentFingerprint !== documentKey || hasPublishedWriterProjectForSession(documentKey)) {
+  if (!documentKey || dismissedForKey===documentKey || hasPublishedWriterProjectForSession(documentKey)
+    ||(!draft||draft.documentFingerprint!==documentKey)&&!(archiveKey===documentKey&&archives.length)) {
     return null;
   }
 
   const dismiss = () => {
     setDismissedForKey(documentKey);
-    setDraft(null);
+    setDraft(null);setArchives([]);setArchiveKey(null);
   };
 
   const recover = async () => {
-    await recoverWriterDraftForCurrentDocument();
-    dismiss();
+    try{
+      const result=selectedArchive?await restoreWriterArchivedDraftForCurrentDocument(selectedArchive):await recoverWriterDraftForCurrentDocument();
+      if(getDocumentSessionGeneration()!==generation)return;
+      if(result.changed){
+        useToastStore.getState().addToast({type:'info',title:'Writer recovery',message:result.message,duration:10000});
+        dismiss();
+      }else setNotice(result.message);
+    }catch(cause){if(getDocumentSessionGeneration()===generation)setNotice(String(cause));}
   };
 
   const discard = async () => {
@@ -118,28 +137,37 @@ export const WriterRecoveryBanner: React.FC = () => {
             color: '#cbd5e1',
           }}
         >
-          Found {draft.elementCount} Writer object(s)
+          {draft ? <>Found {draft.elementCount} Writer object(s)
           {draft.assetCount > 0 ? ` and ${draft.assetCount} asset(s)` : ''} for{' '}
-          {fileName ?? 'this document'}.
-          Last saved {formatTimestamp(draft.updatedAt)}.
+          {fileName ?? 'this document'}. Last saved {formatTimestamp(draft.updatedAt)}.</>
+          : 'Independent Writer recovery versions are available.'}
         </div>
+        {archiveKey===documentKey&&archives.length>0&&<select aria-label="Writer recovery version" value={selectedArchive}
+          onChange={event=>setSelectedArchive(event.target.value)} style={{maxWidth:'100%',marginTop:6,color:'#0f172a'}}>
+          <option value="">{draft?'Current saved draft':'Choose recovery version'}</option>
+          {archives.map(version=><option key={version.name} value={version.name}>
+            {formatTimestamp(version.updatedAt)} · {version.elementCount} objects · {version.assetCount} assets
+          </option>)}
+        </select>}
+        {notice&&<p style={{fontSize:12,color:'#fde68a'}}>{notice}</p>}
       </div>
 
       <button
         type="button"
         onClick={recover}
+        disabled={!draft&&!selectedArchive}
         style={primaryButtonStyle}
       >
         Restore
       </button>
 
-      <button
+      {draft&&!selectedArchive&&<button
         type="button"
         onClick={discard}
         style={secondaryButtonStyle}
       >
         Discard
-      </button>
+      </button>}
 
       <button
         type="button"
