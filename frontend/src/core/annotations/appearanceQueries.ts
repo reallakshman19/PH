@@ -1,3 +1,5 @@
+import {equalAppearanceValue as equals} from '../appearance-tools/comparison';
+import {prepareIndependentObjectChanges} from '../cad-geometry/objectOperations';
 import type { PdfAnnotation } from './types';
 import { APPEARANCE_FIELDS, type AppearanceField } from './appearanceCapabilities';
 import { isAnnotationType } from './annotationTypes';
@@ -17,11 +19,6 @@ export function annotationsInScope(items: readonly PdfAnnotation[], scope: Appea
   return items.filter(a => a.pageNumber >= Math.min(scope.from, scope.to) && a.pageNumber <= Math.max(scope.from, scope.to));
 }
 
-function equals(a: unknown, b: unknown): boolean {
-  if (typeof a === 'string' && typeof b === 'string' && /^#[0-9a-f]+$/i.test(a) && /^#[0-9a-f]+$/i.test(b)) return a.toLowerCase() === b.toLowerCase();
-  return Object.is(a, b);
-}
-
 export function matchesAppearance(source: AppearanceSnapshot, target: PdfAnnotation, criteria: AppearanceCriteria): boolean {
   if (criteria.sameType && source.type !== target.type) return false;
   if (criteria.fields.length === 0) return criteria.sameType;
@@ -35,9 +32,13 @@ export function findSimilar(items: readonly PdfAnnotation[], scope: AppearanceSc
 }
 
 export function planAppearanceTransfer(source: AppearanceSnapshot, targets: readonly PdfAnnotation[], fields?: readonly AppearanceField[]): AppearanceUpdate[] {
-  return targets.flatMap(target => {
-    const patch = buildSnapshotPatch(source, target, fields);
-    return prepareAppearanceData(target, patch) ? [{ id: target.id, patch }] : [];
+  return planAppearanceTransferWithRecovery(source,targets,fields).changes;
+}
+
+export function planAppearanceTransferWithRecovery(source:AppearanceSnapshot,targets:readonly PdfAnnotation[],fields?:readonly AppearanceField[]){
+  return prepareIndependentObjectChanges(targets,target=>target.id,(target):AppearanceUpdate|undefined=>{
+    const patch=buildSnapshotPatch(source,target,fields);
+    return prepareAppearanceData(target,patch)?{id:target.id,patch}:undefined;
   });
 }
 

@@ -1,3 +1,4 @@
+import {prepareIndependentObjectChanges,summarizeObjectWarnings} from '../cad-geometry/objectOperations';
 import type {
   PdfRect,
   WriterElementV2,
@@ -394,6 +395,7 @@ export async function nudgeSelectedWriterElements(
   dx: number,
   dy: number,
 ): Promise<WriterSelectionActionResult> {
+  if(!Number.isFinite(dx)||!Number.isFinite(dy))return unchanged('Enter a finite displacement.');
   const targetIds = selectedIdsAtInvocation();
 
   return commitEditableSelectionUpdate(
@@ -530,7 +532,7 @@ async function commitEditableSelectionUpdate(
     return unchanged(emptyMessage);
   }
 
-  let affectedIds: string[] = [];
+  let affectedIds: string[] = [],warnings:string[]=[];
 
   const result =
     await dispatchDurableWriterHelperLatest(
@@ -541,8 +543,20 @@ async function commitEditableSelectionUpdate(
             state,
             targetIds,
           );
-        const updates =
-          buildUpdates(selected);
+        const prepared=prepareIndependentObjectChanges(selected,element=>element.id,element=>{
+          const {x,y,width,height}=element.rect;
+          if(![x,y,width,height,x+width,y+height].every(Number.isFinite)||width<0||height<0)throw Error('Invalid geometry');
+          return element;
+        });
+        warnings=prepared.warnings;
+        const proposed=buildUpdates(prepared.changes);
+        const safe=prepareIndependentObjectChanges(proposed??[],update=>update.id,update=>{
+          const rect=update.patch.rect;
+          if(rect&&!Object.values(rect).every(Number.isFinite))throw Error('Non-finite result');
+          return update;
+        });
+        warnings.push(...safe.warnings);
+        const updates=safe.changes;
 
         if (
           !updates
@@ -572,11 +586,11 @@ async function commitEditableSelectionUpdate(
       result.changed
         ? [...affectedIds]
         : [],
-    message: result.changed
+    message: (result.changed
       ? message(affectedIds.length)
       : affectedIds.length === 0
         ? emptyMessage
-        : result.reason,
+        : result.reason)+summarizeObjectWarnings(warnings),
   };
 }
 

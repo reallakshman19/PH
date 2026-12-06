@@ -1,3 +1,4 @@
+import {matchesAppearanceFields} from '../appearance-tools/comparison';
 import type { WriterElementV2 } from './types';
 import type { WriterElementPatch } from './writerCommands';
 import type { AppearanceSnapshot } from '../appearance-tools/contracts';
@@ -87,8 +88,5 @@ export function planWriterAppearance(source:AppearanceSnapshot,target:WriterElem
   return Object.keys(patch).length?patch:undefined;
 }
 export function matchesWriterAppearance(source:AppearanceSnapshot,target:WriterElementV2,fields:readonly AppearanceField[],sameType:boolean):boolean {
-  const actual=captureWriterAppearance(target);
-  if(sameType&&source.type!==actual.type)return false;
-  const valid=fields.filter(f=>source.properties[f]!==undefined);
-  return valid.length>0&&valid.every(f=>actual.properties[f]!==undefined&&String(actual.properties[f]).toLowerCase()===String(source.properties[f]).toLowerCase());
+  return matchesAppearanceFields(source,captureWriterAppearance(target),fields,sameType);
 }
