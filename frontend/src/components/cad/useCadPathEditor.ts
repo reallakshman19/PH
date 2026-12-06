@@ -10,6 +10,7 @@ import { nativeContentPath, copyNativeGeometry, draftNativePath, materializeNati
 import { joinNativePolylines, offsetNativePath, chamferNativeLines, filletNativeLines } from '@/core/engineering-canvas/pathConstruction';
 import { resizeLineEnd, splitNativePath, resizeLineToBoundary } from '@/core/engineering-canvas/pathOperations';
 import type { Point2D, AffineMatrix2D } from '@/core/cad-geometry/types';
+import { prepareIndependentObjectChanges, summarizeObjectWarnings } from '@/core/cad-geometry/objectOperations';
 import { composePathTransform, transformNativePath, type PathTransformCommand } from '@/core/engineering-canvas/pathTransforms';
 import { pathGeometryBounds } from '@/core/engineering-canvas/pathBounds';
 import type { SourceScenePath } from '@/core/cad-geometry/sourceScene';
@@ -129,25 +130,32 @@ export function useCadPathEditor(preview:SourceScenePreview,backend?:CadEditBack
   function transform(command:PathTransformCommand){
     if(!selections.length)return;
     try{
-      const entries=selections.map(s=>{
-        const source=paths.get(s.id)!;
+      const prepared=prepareIndependentObjectChanges(selections,s=>s.id,s=>{
+        const source=paths.get(s.id);
         const before=latestById.get(s.id);
+        if(!source||before?.hidden)throw Error('Geometry unavailable');
         const shape=before?.transform?transformNativePath(source,before.transform):source;
         const box=pathGeometryBounds(shape);
-        if(!box)throw Error('The selected geometry has no finite bounds.');
+        if(!box||![box.x,box.y,box.width,box.height].every(Number.isFinite))throw Error('The selected geometry has no finite bounds.');
         const x=before?.x??0,y=before?.y??0;
+        if(!Number.isFinite(x)||!Number.isFinite(y))throw Error('Placement is not finite');
         return {s,source,before,box,x,y};
       });
-      const minX=Math.min(...entries.map(e=>e.box.x+e.x)),minY=Math.min(...entries.map(e=>e.box.y+e.y));
-      const maxX=Math.max(...entries.map(e=>e.box.x+e.x+e.box.width)),maxY=Math.max(...entries.map(e=>e.box.y+e.y+e.box.height));
+      const entries=prepared.changes;
+      if(!entries.length){setError('No compatible geometry.'+summarizeObjectWarnings(prepared.warnings));return;}
+      // Compute the common pivot from usable objects; unavailable targets remain untouched.
+      let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+      for(const {box,x,y} of entries){minX=Math.min(minX,box.x+x);minY=Math.min(minY,box.y+y);
+        maxX=Math.max(maxX,box.x+x+box.width);maxY=Math.max(maxY,box.y+y+box.height);}
       const pivot={x:minX+(maxX-minX)/2,y:minY+(maxY-minY)/2};
-      execute(entries.map(({s,source,before,x,y})=>{
-        // Matrices precede the translation, so use the common world pivot in each local frame.
+      const transformed=prepareIndependentObjectChanges(entries,e=>e.s.id,({s,source,before,x,y})=>{
         const matrix=composePathTransform(before?.transform,{x:pivot.x-x,y:pivot.y-y},command);
         transformNativePath(source,matrix);
         return makeEdit(s,before,x,y,before?.hidden??false,matrix);
-      }));
-      setError('');
+      });
+      if(transformed.changes.length)execute(transformed.changes);
+      const warnings=[...prepared.warnings,...transformed.warnings];
+      setError(warnings.length?'Transformed '+transformed.changes.length+' path(s).'+summarizeObjectWarnings(warnings):'');
     }catch(e){report(e);}
   }
   async function createNative(data:NativePathData,x=0,y=0,intent?:CadEditIntent){
@@ -338,25 +346,24 @@ export function useCadPathEditor(preview:SourceScenePreview,backend?:CadEditBack
     if(!source||!selections.length)return;
     try{
       const fields=useAppearancePreferences.getState().matchFields;
-      const commands:CadEditCommand[]=[];
       let projectedRoutes=0;
-      for(const s of selections){
-        if(excludeSource&&s.id===activeSelection?.id)continue;
+      const prepared=prepareIndependentObjectChanges(selections,s=>s.id,(s):CadEditCommand|undefined=>{
+        if(excludeSource&&s.id===activeSelection?.id)return;
         const before=latestById.get(s.id),path=paths.get(s.id);
-        if(!path||before?.hidden||path.content)continue;
-        if(backend?.isProjectedRoute?.(s.id)){projectedRoutes++;continue;}
+        if(!path||before?.hidden||path.content)return;
+        if(backend?.isProjectedRoute?.(s.id)){projectedRoutes++;return;}
         const base=withCadPaint(path,before?.appearance);
         const scale=before?.transform?Math.hypot(before.transform[0],before.transform[1]):1;
         const paint=planCadPaint(source,base,fields,scale);
-        if(!Object.keys(paint).length)continue;
+        if(!Object.keys(paint).length)return;
         const after:CadPathEdit=before?{...before}:{pageNumber:scene.pageNumber,pathId:s.id,pathSha256:s.digest,x:0,y:0,hidden:false};
         if(after.native){after.native={...after.native,...paint};materializeNativePath(after.pathId,after.native);}
         else after.appearance={...after.appearance,...paint};
-        commands.push({id:s.id,before,after});
-      }
-      if(commands.length)execute(commands);
-      const applied=commands.length?`Appearance applied to ${commands.length} path(s).`:'No compatible changes.';
-      setError(projectedRoutes?`${applied} Engineering route styles were left unchanged.`:applied);
+        return {id:s.id,before,after};
+      });
+      if(prepared.changes.length)execute(prepared.changes);
+      const applied=prepared.changes.length?'Appearance applied to '+prepared.changes.length+' path(s).':'No compatible changes.';
+      setError(applied+(projectedRoutes?' Engineering route styles were left unchanged.':'')+summarizeObjectWarnings(prepared.warnings));
     }catch(e){report(e);}
   }
   async function selectSimilarAppearance(){

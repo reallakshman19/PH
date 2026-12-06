@@ -2,7 +2,7 @@ import type {Point2D,AffineMatrix2D} from '../cad-geometry/types';
 import {transformPoint} from '../cad-geometry/matrix';
 import {transformEllipse} from '../engineering-canvas/analyticEllipse';
 import {composePathTransform} from '../engineering-canvas/pathTransforms';
-import type {PathSegment,Cubic} from '../engineering-canvas/curveIntersections';
+import type {PathSegment} from '../engineering-canvas/curveIntersections';
 import {splitCubicBezier} from '../cad-geometry/arcFitting';
 import {pointAt,dist,sub} from './geometry';
 
