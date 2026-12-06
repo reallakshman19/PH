@@ -37,14 +37,20 @@ async function buildPreview(bytes: Uint8Array, elements: WriterElementV2[], grap
 }
 export type ExistingWriterFlowPreview = NonNullable<Awaited<ReturnType<typeof buildPreview>>>;
 
-// All mounted page overlays share one preview per exact source/model basis.
-const previews = new WeakMap<Uint8Array, {
-  graph: PageGraph; elements: WriterElementV2[]; result: ReturnType<typeof buildPreview>;
-}>();
-export function previewExistingPdfWriterFlow(bytes: Uint8Array, elements: WriterElementV2[], graph: PageGraph) {
-  const known = previews.get(bytes);
+// Share one committed preview and one draft per source. A cell edit must
+// not evict the exact original preview needed by Esc or by another page.
+type PreviewSlot = { graph: PageGraph; elements: WriterElementV2[]; result: ReturnType<typeof buildPreview> };
+const previews = new WeakMap<Uint8Array, { committed?: PreviewSlot; draft?: PreviewSlot }>();
+export function previewExistingPdfWriterFlow(bytes: Uint8Array, elements: WriterElementV2[], graph: PageGraph, isDraft = false) {
+  const slot = isDraft ? 'draft' : 'committed';
+  const slots = previews.get(bytes) ?? {};
+  const known = slots[slot];
   if (known?.graph === graph && known.elements === elements) return known.result;
   const result = buildPreview(bytes, elements, graph);
-  previews.set(bytes, { graph, elements, result });
+  const entry = { graph, elements, result };
+  slots[slot] = entry;
+  previews.set(bytes, slots);
+  // Temporary failures must not permanently poison a preview basis.
+  void result.catch(() => { if (slots[slot] === entry) delete slots[slot]; });
   return result;
 }

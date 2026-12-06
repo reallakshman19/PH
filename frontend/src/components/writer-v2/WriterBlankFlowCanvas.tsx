@@ -7,7 +7,7 @@ import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 
 /** Preview only. It draws the same vector layout as export; the source box
  * remains the only editable text and no generated page is stored. */
-export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, onEditSource, previewPageIndex = pageIndex, editEnabled = true, preserveFrame = false }: {
+export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, onEditSource, previewPageIndex = pageIndex, editEnabled = true, preserveFrame = false, previewDraft = false }: {
   flow: { bytes: Uint8Array; fragments: { pageIndex: number; rect: PdfRect }[]; story: WriterElementV2 };
   pageIndex: number;
   viewport: WriterPageViewport;
@@ -16,8 +16,11 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, on
   onEditSource?: () => void;
   editEnabled?: boolean;
   preserveFrame?: boolean;
+  previewDraft?: boolean;
 }) {
   const layer = React.useRef<HTMLCanvasElement>(null);
+  // One committed raster per mounted table page; drafts cannot replace it.
+  const committedFrame = React.useRef<{ bytes: Uint8Array; pageIndex: number; scale: number; target: HTMLCanvasElement } | undefined>(undefined);
   const [error, setError] = React.useState<string | null>(null);
   const fragment = flow.fragments.find(item => item.pageIndex === pageIndex);
   const editing = useWriterV2Store(s => s.editingId === flow.story.id);
@@ -36,6 +39,21 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, on
   React.useEffect(() => {
     const canvas = layer.current;
     if (!show || !canvas) return;
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    const renderScale = Math.min(viewport.scale * ratio, 2200 / Math.max(viewport.pdfHeight, viewport.pdfWidth));
+    const present = (target: HTMLCanvasElement) => {
+      const visible = canvas.getContext('2d');
+      if (!visible) throw new Error('Preview canvas could not open.');
+      canvas.width = target.width;
+      canvas.height = target.height;
+      visible.drawImage(target, 0, 0);
+    };
+    const cached = committedFrame.current;
+    if (preserveFrame && !previewDraft && cached?.bytes === flow.bytes
+      && cached.pageIndex === previewPageIndex && cached.scale === renderScale) {
+      present(cached.target);
+      return;
+    }
     let alive = true;
     let cancelRender: (() => void) | undefined;
     let started = false;
@@ -51,8 +69,6 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, on
         const target = preserveFrame ? document.createElement('canvas') : canvas;
         const context = target.getContext('2d');
         if (!context) throw new Error('Preview canvas could not open.');
-        const ratio = Math.min(2, window.devicePixelRatio || 1);
-        const renderScale = Math.min(viewport.scale * ratio, 2200 / Math.max(viewport.pdfHeight, viewport.pdfWidth));
         const pixels = page.getViewport({ scale: renderScale });
         target.width = Math.ceil(pixels.width);
         target.height = Math.ceil(pixels.height);
@@ -62,11 +78,8 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, on
         cancelRender = () => task.cancel();
         await task.promise;
         if (preserveFrame && alive) {
-          const visible = canvas.getContext('2d');
-          if (!visible) throw new Error('Preview canvas could not open.');
-          canvas.width = target.width;
-          canvas.height = target.height;
-          visible.drawImage(target, 0, 0);
+          present(target);
+          if (!previewDraft) committedFrame.current = { bytes: flow.bytes, pageIndex: previewPageIndex, scale: renderScale, target };
         }
       } finally { await lease.release(); }
     };
@@ -84,7 +97,7 @@ export function WriterBlankFlowCanvas({ flow, pageIndex, viewport, pageCount, on
         canvas.height = 0;
       }
     };
-  }, [flow.bytes, preserveFrame, previewPageIndex, show, viewport.pdfHeight, viewport.pdfWidth, viewport.scale]);
+  }, [flow.bytes, preserveFrame, previewDraft, previewPageIndex, show, viewport.pdfHeight, viewport.pdfWidth, viewport.scale]);
   if (!show || !fragment) return null;
   const rect = pdfRectToViewportRect(fragment.rect, viewport);
   return (

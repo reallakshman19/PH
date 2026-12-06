@@ -1,5 +1,6 @@
 import React from 'react';
 import { useSessionStore } from '@/core/session/store';
+import type { DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { dispatchDurableWriterUiCommand } from '@/core/writer-v2/durableWriterUiDispatch';
 import { getViewportSize, pdfRectToViewportRect, viewportRectToPdfRect } from '@/core/writer-v2/coordinateTransform';
@@ -8,20 +9,26 @@ import type { ExistingWriterFlowPreview } from '@/core/writer-v2/export/existing
 
 const FlowCanvas = React.lazy(() => import('./WriterBlankFlowCanvas').then(m => ({ default: m.WriterBlankFlowCanvas })));
 
-export function usePdfWriterFlowPreview(story: WriterElementV2 | undefined, elements: WriterElementV2[]) {
+export function usePdfWriterFlowPreview(story: WriterElementV2 | undefined, elements: WriterElementV2[], draftOwner?: DocumentMutationOwner) {
   const bytes = useSessionStore(s => s.workingBytes);
   const graph = useSessionStore(s => s.pageGraph);
-  const [result, setResult] = React.useState<{ storyId: string; elements: WriterElementV2[]; bytes: Uint8Array; graph: NonNullable<typeof graph>; flow?: ExistingWriterFlowPreview | null; error?: string }>();
+  type Preview = { draftOwner?: DocumentMutationOwner; storyId: string; elements: WriterElementV2[]; bytes: Uint8Array; graph: NonNullable<typeof graph>; flow?: ExistingWriterFlowPreview | null; error?: string };
+  const [committed, setCommitted] = React.useState<Preview>();
+  const [transient, setTransient] = React.useState<Preview>();
+  const result = draftOwner && transient?.draftOwner === draftOwner ? transient : committed;
   React.useEffect(() => {
     if (!story || !bytes || !graph) return;
     let live = true;
     const timer = setTimeout(() => {
-      void import('@/core/writer-v2/export/existingPdfWriterFlowPreview').then(m => m.previewExistingPdfWriterFlow(bytes, elements, graph))
-        .then(flow => { if (live) setResult({ storyId: story.id, elements, bytes, graph, flow }); })
-        .catch(error => { if (live) setResult({ storyId: story.id, elements, bytes, graph, error: describeError(error) }); });
+      const publish = draftOwner ? setTransient : setCommitted;
+      void import('@/core/writer-v2/export/existingPdfWriterFlowPreview').then(m => m.previewExistingPdfWriterFlow(bytes, elements, graph, Boolean(draftOwner)))
+        .then(flow => { if (live) publish({ draftOwner, storyId: story.id, elements, bytes, graph, flow }); })
+        .catch(error => { if (live) publish({ draftOwner, storyId: story.id, elements, bytes, graph, error: describeError(error) }); });
     }, 140);
     return () => { live = false; clearTimeout(timer); };
-  }, [story, elements, bytes, graph]);
+  }, [story, elements, bytes, graph, draftOwner]);
+  // A canceled edit must never keep displaying its draft while the
+  // authoritative committed preview is being restored.
   if (!story || !result || result.storyId !== story.id || result.bytes !== bytes || result.graph !== graph) return undefined;
   if (result.elements === elements) return { ...result, pending: false };
   return result.flow ? { ...result, pending: true } : undefined;
@@ -31,9 +38,9 @@ function describeError(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, preview, previewError, previewPending, controlsVisible, editEnabled }: {
+export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, preview, previewError, previewPending, controlsVisible, editEnabled, previewDraft }: {
   pageNumber: number; viewport: WriterPageViewport; story?: WriterElementV2; candidate?: WriterElementV2;
-  preview?: ExistingWriterFlowPreview | null; previewError?: string; previewPending?: boolean; controlsVisible: boolean; editEnabled: boolean;
+  preview?: ExistingWriterFlowPreview | null; previewError?: string; previewPending?: boolean; controlsVisible: boolean; editEnabled: boolean; previewDraft?: boolean;
 }) {
   const pageIndex = pageNumber - 1;
   const bytes = useSessionStore(s => s.workingBytes);
@@ -113,7 +120,7 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
     : undefined;
   return <>
     {preview && fragment?.painted && <React.Suspense fallback={null}>
-      <FlowCanvas flow={preview} pageIndex={pageIndex} viewport={viewport} previewPageIndex={fragment.previewPageIndex} onEditSource={editSource} editEnabled={editEnabled && editable} preserveFrame={isTable} />
+      <FlowCanvas flow={preview} pageIndex={pageIndex} viewport={viewport} previewPageIndex={fragment.previewPageIndex} onEditSource={editSource} editEnabled={editEnabled && editable} preserveFrame={isTable} previewDraft={previewDraft} />
     </React.Suspense>}
     {visibleBox && <div aria-hidden="true" className="pointer-events-none absolute border-2 border-dashed border-blue-600 bg-blue-500/5"
       data-testid="writer-pdf-flow-slot" style={{ left: visibleBox.x, top: visibleBox.y, width: visibleBox.width, height: visibleBox.height }} />}

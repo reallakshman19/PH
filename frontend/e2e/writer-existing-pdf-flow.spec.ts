@@ -449,6 +449,7 @@ test('PDF Writer table selection, cell draft preview and controls stay stable wi
   await expect.poll(pixels).not.toBe(before);
   await expect(cell).toBeFocused();
   await cell.press('Escape');
+  await expect(cell).toHaveValue('A1');
   await expect.poll(pixels).toBe(before);
 
   await btn(page, 'Turn off').click();
