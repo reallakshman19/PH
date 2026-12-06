@@ -17,6 +17,15 @@ function escapeRegExp(
   );
 }
 
+/** One optional ending wildcard; all other characters are literal. */
+export function patternProblem(query: string): string | null {
+  if (!query.includes('*')) return null;
+  if (!query.endsWith('*') || !query.slice(0, -1).trim() || query.indexOf('*') !== query.length - 1) {
+    return 'Type a tag prefix followed by one *, for example PS-*.';
+  }
+  return null;
+}
+
 function matcherFor(
   query: string,
   options: SearchOptions,
@@ -28,6 +37,13 @@ function matcherFor(
       options.useRegex
         ? query
         : escapeRegExp(query);
+
+    if (options.usePattern) {
+      if (patternProblem(query)) return null;
+      pattern = query.endsWith('*')
+        ? String.raw`(?<![\p{L}\p{N}_-])${escapeRegExp(query.slice(0, -1))}[\p{L}\p{N}_./-]*(?<![./-])`
+        : escapeRegExp(query);
+    }
 
     if (
       options.wholeWord
@@ -42,8 +58,8 @@ function matcherFor(
     return new RegExp(
       pattern,
       options.caseSensitive
-        ? 'g'
-        : 'gi',
+        ? (options.usePattern ? 'gu' : 'g')
+        : (options.usePattern ? 'giu' : 'gi'),
     );
   } catch {
     return null;
@@ -133,8 +149,6 @@ export function searchIndexedPageText(
     hits.push({
       id:
         'hit:'
-        + input.revisionId
-        + ':'
         + input.pageId
         + ':'
         + start

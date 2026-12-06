@@ -1,293 +1,44 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Search, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { useSearchStore } from '@/core/search/store';
 import { useSessionStore } from '@/core/session/store';
-import {
-  indexPdfDocumentIncrementally,
-} from '@/adapters/pdf-renderer/IncrementalSearchIndexer';
-import {
-  acquireActivePdfDocumentLease,
-} from '@/adapters/pdf-renderer/activePdfDocumentLease';
-import { SearchIndexer } from '@/core/search/indexer';
-import {
-  EMPTY_SEARCH_INDEX_PROGRESS,
-  type SearchOptions,
-} from '@/core/search/types';
-import {
-  useSearchResultPublisher,
-} from './useSearchResultPublisher';
+import { useSearchStore } from '@/core/search/store';
+import { patternProblem } from '@/core/search/searchIndexedPageText';
+import type { SearchOptions } from '@/core/search/types';
 import { Button } from '@/components/ui/Button';
-import { error as logError } from '@/core/logger/service';
-import { useToastStore } from '@/core/toast/store';
-import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
 
-export const SearchPanel: React.FC = () => {
-  const {
-    documentKey,
-    workingBytes,
-    revisionStoreId,
-    originalRevisionId,
-    activeRevisionId,
-    pageGraph,
-    currentPage,
-    setPage,
-  } = useSessionStore(useShallow((state) => ({
-    documentKey: state.documentKey,
-    workingBytes: state.workingBytes,
-    revisionStoreId: state.revisionStoreId,
-    originalRevisionId: state.originalRevisionId,
-    activeRevisionId: state.activeRevisionId,
-    pageGraph: state.pageGraph,
-    currentPage: state.viewState.currentPage,
-    setPage: state.setPage,
-  })));
-  const {
-    query,
-    setQuery,
-    hits,
-    setHits,
-    activeHitId,
-    setActiveHit,
-    clearSearch,
-    nextHit,
-    prevHit,
-    isSearching,
-    setIsSearching,
-    error,
-    setError,
-    indexProgress,
-    setIndexProgress,
-  } = useSearchStore(useShallow((state) => ({
-    query: state.query,
-    setQuery: state.setQuery,
-    hits: state.hits,
-    setHits: state.setHits,
-    activeHitId: state.activeHitId,
-    setActiveHit: state.setActiveHit,
-    clearSearch: state.clearSearch,
-    nextHit: state.nextHit,
-    prevHit: state.prevHit,
-    isSearching: state.isSearching,
-    setIsSearching: state.setIsSearching,
-    error: state.error,
-    setError: state.setError,
-    indexProgress: state.indexProgress,
-    setIndexProgress: state.setIndexProgress,
-  })));
-  const addToast = useToastStore((state) => state.addToast);
-  const indexAbortControllerRef = React.useRef<AbortController | null>(null);
-
-  const [localQuery, setLocalQuery] = useState(query);
-  const [searchOptions, setSearchOptions] = useState<SearchOptions>({
-    caseSensitive: false,
-    wholeWord: false,
-    useRegex: false,
-  });
-
-  const hasActiveDocument = Boolean(
-    workingBytes || activeRevisionId,
-  );
-
-  const [prevQuery, setPrevQuery] = useState(query);
-  if (query !== prevQuery) {
-    setPrevQuery(query);
-    setLocalQuery(query);
-  }
-
-  const {
-    publishSearchResults,
-    publishIndexedPageResults,
-  } = useSearchResultPublisher({
-    activeRevisionId,
-    pageGraph,
-    searchOptions,
-    setHits,
-    setIndexProgress,
-    setIsSearching,
-  });
-
-  React.useEffect(() => {
-    if (
-      !hasActiveDocument
-      || !documentKey
-      || !activeRevisionId
-      || !pageGraph
-    ) {
-      setIndexProgress({
-        ...EMPTY_SEARCH_INDEX_PROGRESS,
-      });
+export const SearchPanel: React.FC<{ onJump?: () => void }> = ({ onJump }) => {
+  const { query, setQuery, hits, activeHitId, setActiveHit, clearSearch, nextHit, prevHit,
+    isSearching, error, indexProgress, searchOptions, setSearchOptions, startSearch, isOverlayVisible, setOverlayVisible } =
+    useSearchStore(useShallow((s) => ({
+      query: s.query, setQuery: s.setQuery, hits: s.hits, activeHitId: s.activeHitId,
+      setActiveHit: s.setActiveHit, clearSearch: s.clearSearch, nextHit: s.nextHit, prevHit: s.prevHit,
+      isSearching: s.isSearching, error: s.error, indexProgress: s.indexProgress,
+      searchOptions: s.searchOptions, setSearchOptions: s.setSearchOptions, startSearch: s.startSearch,
+      isOverlayVisible: s.isOverlayVisible, setOverlayVisible: s.setOverlayVisible,
+    })));
+  const pageCount = useSessionStore((state) => state.pageCount);
+  const [rangeInput, setRangeInput] = React.useState('');
+  const [rangeError, setRangeError] = React.useState(false);
+  const applyRange = (event: React.FormEvent) => {
+    event.preventDefault();
+    const match = rangeInput.trim().match(/^([0-9]+)(?:\s*[-–]\s*([0-9]+))?$/);
+    const first = Number(match?.[1]);
+    const last = Number(match?.[2] ?? match?.[1]);
+    if (!match || first < 1 || last < first || last > pageCount) {
+      setRangeError(true);
       return;
     }
-
-    const controller =
-      new AbortController();
-    indexAbortControllerRef.current
-      ?.abort(
-        'Search index priority changed',
-      );
-    indexAbortControllerRef.current =
-      controller;
-
-    setError(null);
-    SearchIndexer.prepareRevision(
-      activeRevisionId,
-      pageGraph,
-    );
-    publishSearchResults(
-      useSearchStore.getState().query,
-    );
-
-    let lease:
-      Awaited<
-        ReturnType<
-          typeof acquireActivePdfDocumentLease
-        >
-      > = null;
-
-    const run = async () => {
-      try {
-        lease =
-          await acquireActivePdfDocumentLease(
-            {
-              documentKey,
-              workingBytes,
-              revisionStoreId,
-              originalRevisionId,
-              activeRevisionId,
-            },
-            controller.signal,
-          );
-        if (!lease) return;
-
-        await indexPdfDocumentIncrementally({
-          doc: lease.doc,
-          revisionId:
-            activeRevisionId,
-          pageGraph,
-          currentPage,
-          nearbyRadius: 2,
-          batchSize: 2,
-          signal: controller.signal,
-          onPageIndexed: ({
-            pageId,
-            pageNumber,
-            progress,
-          }) => {
-            publishIndexedPageResults(
-              pageId,
-              pageNumber,
-              progress,
-            );
-          },
-          onProgress: (
-            progress,
-          ) => {
-            setIndexProgress(progress);
-          },
-        });
-      } catch (indexError) {
-        if (
-          isOperationCancelledError(
-            indexError,
-          )
-          || controller.signal.aborted
-        ) {
-          return;
-        }
-        const message =
-          indexError instanceof Error
-            ? indexError.message
-            : String(indexError);
-        setError(message);
-        logError(
-          'pdf-renderer',
-          'Incremental search indexing failed',
-          { error: message },
-        );
-        addToast({
-          type: 'error',
-          title: 'Search Index Failed',
-          message,
-        });
-      } finally {
-        await lease?.release();
-        if (
-          indexAbortControllerRef.current
-          === controller
-        ) {
-          indexAbortControllerRef.current =
-            null;
-          const progress =
-            SearchIndexer.getProgress(
-              activeRevisionId,
-              pageGraph,
-            );
-          setIndexProgress(progress);
-          setIsSearching(
-            Boolean(
-              useSearchStore
-                .getState()
-                .query
-                .trim(),
-            )
-            && !progress.complete,
-          );
-        }
-      }
-    };
-
-    void run();
-
-    return () => {
-      controller.abort(
-        'Search panel revision or priority changed',
-      );
-    };
-  }, [
-    hasActiveDocument,
-    documentKey,
-    workingBytes,
-    revisionStoreId,
-    originalRevisionId,
-    activeRevisionId,
-    pageGraph,
-    currentPage,
-    publishSearchResults,
-    publishIndexedPageResults,
-    setError,
-    setIndexProgress,
-    setIsSearching,
-    addToast,
-  ]);
-
-  React.useEffect(() => {
-    publishSearchResults(
-      query,
-      searchOptions,
-    );
-  }, [
-    query,
-    searchOptions,
-    publishSearchResults,
-  ]);
-
-  const handleQueryChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setLocalQuery(e.target.value);
+    setRangeError(false);
+    setSearchOptions({ ...searchOptions, pageRange: [first, last] });
   };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      if (localQuery === query) {
-        if (e.shiftKey) {
-          prevHit();
-        } else {
-          nextHit();
-        }
-      } else {
-        setQuery(localQuery);
-      }
-    }
+  React.useEffect(() => { startSearch(); }, [startSearch]);
+  const toggleOption = (key: keyof SearchOptions) => setSearchOptions({ ...searchOptions, [key]: !searchOptions[key] });
+  const patternError = searchOptions.usePattern ? patternProblem(query) : null;
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (event.shiftKey) prevHit(); else nextHit();
   };
 
   const { matchIndex } = React.useMemo(() => {
@@ -304,24 +55,10 @@ export const SearchPanel: React.FC = () => {
     cardEl?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   }, [activeHitId]);
 
-  const handleClear = () => {
-    setLocalQuery('');
-    clearSearch();
-  };
-
-  const handleHitClick = (hitId: string, pageNumber: number) => {
+  const handleHitClick = (hitId: string) => {
+    setOverlayVisible(true);
     setActiveHit(hitId);
-    setPage(pageNumber);
-  };
-
-  const toggleOption = (key: keyof SearchOptions) => {
-    setSearchOptions((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      if (localQuery) {
-        setQuery(localQuery);
-      }
-      return next;
-    });
+    onJump?.();
   };
 
   const groupedHits = hits.reduce((acc, hit) => {
@@ -331,22 +68,24 @@ export const SearchPanel: React.FC = () => {
   }, {} as Record<number, typeof hits>);
 
   return (
-    <div className="flex flex-col h-full bg-slate-50 dark:bg-slate-900">
+    <div className="flex flex-col h-full min-h-0 bg-slate-50 dark:bg-slate-900">
       <div className="p-3 border-b border-slate-200 dark:border-slate-800 shrink-0 space-y-2">
         <div className="relative flex items-center">
           <Search className="absolute left-2.5 top-2.5 w-4 h-4 text-slate-400" />
           <input
-            autoFocus
             type="text"
-            value={localQuery}
-            onChange={handleQueryChange}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Search in document..."
+            aria-label="Search results query"
+            aria-describedby={searchOptions.usePattern ? "find-pattern-help" : undefined}
             className="w-full h-9 pl-8 pr-8 text-sm rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
-          {localQuery && (
+          {query && (
             <button
-              onClick={handleClear}
+              onClick={clearSearch}
+              aria-label="Clear search"
               className="absolute right-2 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
             >
               <X className="w-4 h-4" />
@@ -354,32 +93,38 @@ export const SearchPanel: React.FC = () => {
           )}
         </div>
 
-        <div className="flex gap-2">
-          <Button
-            variant={searchOptions.caseSensitive ? 'secondary' : 'ghost'}
-            size="sm"
-            onClick={() => toggleOption('caseSensitive')}
-            className="flex-1 text-xs"
-          >
-            [Aa] Case
-          </Button>
-          <Button
-            variant={searchOptions.wholeWord ? 'secondary' : 'ghost'}
-            size="sm"
-            onClick={() => toggleOption('wholeWord')}
-            className="flex-1 text-xs"
-          >
-            [\b] Word
-          </Button>
-          <Button
-            variant={searchOptions.useRegex ? 'secondary' : 'ghost'}
-            size="sm"
-            onClick={() => toggleOption('useRegex')}
-            className="flex-1 text-xs"
-          >
-            [.*] Regex
-          </Button>
-        </div>
+        <details className="text-xs">
+          <summary className="cursor-pointer py-1">Search options</summary>
+          <div className="mt-1 flex flex-wrap gap-2">
+            <label><input type="checkbox" checked={searchOptions.caseSensitive} onChange={() => toggleOption('caseSensitive')} /> Match case</label>
+            <label><input type="checkbox" checked={searchOptions.wholeWord} onChange={() => toggleOption('wholeWord')} /> Whole words</label>
+            <label><input type="checkbox" checked={Boolean(searchOptions.usePattern)} onChange={() => toggleOption('usePattern')} /> Pattern search</label>
+          </div>
+          <label className="mt-2 block"><input type="checkbox" checked={isOverlayVisible} onChange={(event) => setOverlayVisible(event.target.checked)} /> Highlight matches on the page</label>
+          {pageCount > 0 && (
+            <fieldset className="mt-2 space-y-1">
+              <legend className="font-medium">Pages to search</legend>
+              <button type="button" className="mr-2 underline" onClick={() => { setRangeInput(''); setRangeError(false); setSearchOptions({ ...searchOptions, pageRange: undefined }); }}>All pages</button>
+              <button type="button" className="underline" onClick={() => {
+                const page = useSessionStore.getState().viewState.currentPage;
+                setRangeInput(String(page));
+                setRangeError(false);
+                setSearchOptions({ ...searchOptions, pageRange: [page, page] });
+              }}>Current page</button>
+              <form className="flex gap-1" onSubmit={applyRange}>
+                <input aria-label="Page range" placeholder="e.g. 3-8" className="min-w-0 flex-1 rounded border px-1 dark:border-slate-700 dark:bg-slate-950" value={rangeInput} onChange={(event) => setRangeInput(event.target.value)} />
+                <Button type="submit" size="sm" variant="secondary">Apply</Button>
+              </form>
+              {rangeError && <p role="status">Enter a page or an increasing range between 1 and {pageCount}.</p>}
+              <p>Searching {searchOptions.pageRange ? 'page(s) ' + [...new Set(searchOptions.pageRange)].join('–') : 'all pages'}.</p>
+            </fieldset>
+          )}
+          {searchOptions.usePattern && (
+            <p id="find-pattern-help" className="mt-2 text-slate-600 dark:text-slate-300">
+              Put * at the end to match different endings. For example, <code>PS-*</code> finds <code>PS-123</code> and <code>PS-456</code>.
+            </p>
+          )}
+        </details>
 
         {query && indexProgress.totalPages > 0 && (
           <div className="flex items-center justify-between text-xs text-slate-500">
@@ -417,7 +162,7 @@ export const SearchPanel: React.FC = () => {
       </div>
 
       <div className="flex-1 overflow-auto p-3 space-y-4">
-        {isSearching && (
+        {isSearching && !patternError && (
           <div className="text-sm text-slate-500 text-center py-4">
             Searching indexed pages while background indexing continues ({indexProgress.indexedPages}/{indexProgress.totalPages})...
           </div>
@@ -429,8 +174,16 @@ export const SearchPanel: React.FC = () => {
           </div>
         )}
 
-        {!isSearching && query && hits.length === 0 && (
-          <div className="text-sm text-slate-500 text-center py-4">No results found.</div>
+        {patternError && <p role="status" className="p-2 text-sm">{patternError}</p>}
+        {!isSearching && query.trim() && hits.length === 0 && !patternError && !error && indexProgress.complete && (
+          <div className="text-sm text-slate-500 text-center py-4">
+            {indexProgress.failedPages || indexProgress.pagesWithoutText ? 'No matches in searchable text.' : 'No results found.'}
+          </div>
+        )}
+        {!!indexProgress.pagesWithoutText && query && (
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            No searchable text on {indexProgress.pagesWithoutText} page(s). If they are scanned, use OCR to make them searchable.
+          </p>
         )}
         {error && (
           <div className="text-sm text-red-600 dark:text-red-400 text-center py-4">{error}</div>
@@ -450,7 +203,7 @@ export const SearchPanel: React.FC = () => {
                     key={hit.id}
                     id={`search-panel-hit-${hit.id}`}
                     data-testid={isActive ? 'search-panel-hit-active' : 'search-panel-hit'}
-                    onClick={() => handleHitClick(hit.id, pageNum)}
+                    onClick={() => handleHitClick(hit.id)}
                     className={`w-full text-left p-2 rounded-md text-sm transition-colors ${
                       isActive
                         ? 'bg-blue-100 dark:bg-blue-900/50 text-blue-900 dark:text-blue-100 border border-blue-300 dark:border-blue-700 ring-1 ring-blue-500/40 font-medium'

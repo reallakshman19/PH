@@ -8,7 +8,7 @@ export interface HelpModalProps {
 }
 
 const SHORTCUTS: Array<{ keys: string; description: string }> = [
-  { keys: '⌘K / Ctrl+K', description: 'Open Command Palette (or type > in TopNav)' },
+  { keys: '⌘K / Ctrl+K', description: 'Open Command Palette' },
   { keys: '⌘P / Ctrl+P', description: 'Print current document' },
   { keys: '⌘Z / Ctrl+Z', description: 'Undo last edit' },
   { keys: '⌘⇧Z / Ctrl+Y', description: 'Redo' },

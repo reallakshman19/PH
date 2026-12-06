@@ -21,6 +21,8 @@ function signatureFor(
     options.caseSensitive ? '1' : '0',
     options.wholeWord ? '1' : '0',
     options.useRegex ? '1' : '0',
+    options.usePattern ? '1' : '0',
+    options.pageRange?.join(':') ?? '',
   ].join('\u0000');
 }
 

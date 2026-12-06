@@ -104,7 +104,7 @@ describe('DocumentWorkspace focus and navigation', () => {
     window.HTMLElement.prototype.scrollTo = vi.fn();
   });
 
-  it('renders SearchFloatingHud and updates active page when activeHitId switches to another page', async () => {
+  it('updates the active page on a shared search navigation request without a floating toolbar', async () => {
     const hitP1 = makeHit('hit-p1', 1);
     const hitP3 = makeHit('hit-p3', 3);
 
@@ -118,21 +118,20 @@ describe('DocumentWorkspace focus and navigation', () => {
     render(<DocumentWorkspace />);
 
     // Wait for document to load
-    expect(await screen.findByTestId('search-floating-hud')).toBeInTheDocument();
-    expect(screen.getByTestId('search-hud-match-count')).toHaveTextContent('1 of 2');
+    await screen.findByTestId('search-highlight-active');
+    expect(screen.queryByTestId('search-floating-hud')).not.toBeInTheDocument();
 
     // Page 1 is currently active
     expect(useSessionStore.getState().viewState.currentPage).toBe(1);
 
-    // Click next match in the floating HUD
+    // Both search surfaces request navigation through the same store.
     act(() => {
-      fireEvent.click(screen.getByTestId('search-hud-next'));
+      useSearchStore.getState().nextHit();
     });
 
     // Active hit should now be hit-p3 on page 3
     expect(useSearchStore.getState().activeHitId).toBe('hit-p3');
     expect(useSessionStore.getState().viewState.currentPage).toBe(3);
-    expect(screen.getByTestId('search-hud-match-count')).toHaveTextContent('2 of 2');
   });
 
   it('clicking a search highlight on the canvas sets it as active hit', async () => {

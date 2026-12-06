@@ -5,6 +5,7 @@ import { ModeBar } from '@/components/shell/ModeBar';
 import { CtxBar } from '@/components/shell/CtxBar';
 import { LeftRail } from '@/components/shell/LeftRail';
 import { SidebarPanel } from '@/components/sidebar/SidebarPanel';
+import { DocumentSearchController } from '@/components/sidebar/DocumentSearchController';
 import { DocumentWorkspace } from '@/components/workspace/DocumentWorkspace';
 import { InspectorPanel } from '@/components/inspector/InspectorPanel';
 import { StatusBar } from '@/components/shell/StatusBar';
@@ -48,6 +49,7 @@ export const WorkspacePage: React.FC = () => {
 
   return (
     <EnggToolsProvider>
+      <DocumentSearchController />
       <AppShell
         topnav={<TopNav />}
         toolbar={

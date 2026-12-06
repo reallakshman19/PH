@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Tooltip } from '@/components/ui/Tooltip';
 import {
-  Moon, Search, Settings, Sun, Wand2, X, FolderOpen, Save, Highlighter, MessageSquare,
+  Moon, Search, Settings, Sun, Wand2, FolderOpen, Save, Highlighter, MessageSquare,
   ChevronRight, Menu, FlaskConical, MousePointer2, PenTool, Type, Layers, Sparkles,
   Undo2, Redo2, Minus, Plus, FilePlus2, HelpCircle, MessageSquareDot, Printer,
   Stamp, Crop, Maximize2, GitMerge, DraftingCompass,
@@ -17,7 +17,8 @@ import { useHistoryStore } from '@/core/document-history/store';
 import { applyRedo, applyUndo } from '@/core/document-history/transactions';
 import type { ActiveMode } from '@/core/editor/types';
 import { useDarkMode } from '@/hooks/useDarkMode';
-import { useSearchStore } from '@/core/search/store';
+import { QuickDocumentFind } from '@/components/sidebar/QuickDocumentFind';
+import { MobileSheet } from '@/components/shell/MobileSheet';
 import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
 import { useCapabilities } from '@/hooks/useCapabilities';
@@ -25,6 +26,9 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { isMockEnabled } from '@/core/mock/isMockEnabled';
 import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { useMockPdf } from '@/hooks/useMockPdf';
+
+const SearchResults = React.lazy(() => import('@/components/sidebar/SearchPanel')
+  .then(({ SearchPanel }) => ({ default: SearchPanel })));
 
 const brandIconUrl = `${import.meta.env.BASE_URL}docplane-icon.png`;
 
@@ -125,51 +129,33 @@ export const TopNav: React.FC = () => {
   const mockEnabled = isMockEnabled(window.location.hostname);
   const { openMockPdf, loading: mockLoading } = useMockPdf();
 
-  const {
-    query,
-    hits,
-    activeHitId,
-    setQuery,
-    clearSearch,
-    nextHit,
-    prevHit,
-  } = useSearchStore(useShallow((state) => ({
-    query: state.query,
-    hits: state.hits,
-    activeHitId: state.activeHitId,
-    setQuery: state.setQuery,
-    clearSearch: state.clearSearch,
-    nextHit: state.nextHit,
-    prevHit: state.prevHit,
-  })));
-
-  const { matchIndex, matchCount } = React.useMemo(() => {
-    if (hits.length === 0) return { matchIndex: 0, matchCount: 0 };
-    const idx = activeHitId ? hits.findIndex((h) => h.id === activeHitId) : -1;
-    return {
-      matchIndex: idx >= 0 ? idx + 1 : 0,
-      matchCount: hits.length,
-    };
-  }, [hits, activeHitId]);
-
-  const [queryDraft, setQueryDraft] = useState<{ baseQuery: string; value: string } | null>(null);
-  const localQuery = queryDraft && queryDraft.baseQuery === query ? queryDraft.value : query;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteSeedFilter, setPaletteSeedFilter] = useState('');
-  const debounceRef = useRef<number | null>(null);
+  const [mobileFindOpen, setMobileFindOpen] = useState(false);
+  const [mobileResultsOpen, setMobileResultsOpen] = useState(false);
+  const findInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (mobileFindOpen && isMobile) findInput.current?.focus();
+  }, [isMobile, mobileFindOpen]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setPaletteSeedFilter('');
         setPaletteOpen((v) => !v);
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f'
+        && (isMobile || findInput.current) && !document.querySelector('[role="dialog"][aria-modal="true"]:not([aria-hidden="true"])')) {
+        e.preventDefault();
+        if (isMobile) setMobileFindOpen(true);
+        findInput.current?.focus();
+        findInput.current?.select();
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [isMobile]);
 
   React.useEffect(() => {
     if (fileName) {
@@ -179,50 +165,16 @@ export const TopNav: React.FC = () => {
     document.title = APP_BRAND;
   }, [fileName, isDirty]);
 
-  const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const value = event.target.value;
-    if (value.startsWith('>')) {
-      if (debounceRef.current) window.clearTimeout(debounceRef.current);
-      setQueryDraft(null);
-      setPaletteSeedFilter(value.slice(1));
-      setPaletteOpen(true);
+  const openFindResults = () => {
+    if (isMobile) {
+      setMobileDrawerOpen(false);
+      useEditorStore.getState().setMobileSheetOpen(false);
+      setMobileResultsOpen(true);
       return;
     }
-    setQueryDraft({ baseQuery: query, value });
-    if (debounceRef.current) window.clearTimeout(debounceRef.current);
-    if (!value.trim()) { setQuery(''); clearSearch(); return; }
     setSidebarTab('search');
-    if (leftPanelWidth < 1) setLeftPanelWidth(20);
-    debounceRef.current = window.setTimeout(() => {
-      setQuery(value);
-    }, 300);
+    if (leftPanelWidth < 1) setLeftPanelWidth(22);
   };
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    if (localQuery.startsWith('>')) {
-      setPaletteSeedFilter(localQuery.slice(1));
-      setPaletteOpen(true);
-      return;
-    }
-    if (leftPanelWidth < 1) setLeftPanelWidth(20);
-    setSidebarTab('search');
-    if (debounceRef.current) window.clearTimeout(debounceRef.current);
-    if (!localQuery.trim()) return;
-    if (localQuery === query) {
-      if (event.shiftKey) {
-        prevHit();
-      } else {
-        nextHit();
-      }
-      return;
-    }
-    setQuery(localQuery);
-  };
-
-  const handleClear = () => { setQueryDraft(null); setQuery(''); clearSearch(); };
-
 
   const displayName = fileName
     ? fileName.length > 38 ? `${fileName.slice(0, 37)}…` : fileName
@@ -230,6 +182,7 @@ export const TopNav: React.FC = () => {
 
   if (isMobile) {
     return (
+      <>
       <div className="flex items-center justify-between h-12 px-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
         {/* Logo */}
         <a
@@ -243,7 +196,7 @@ export const TopNav: React.FC = () => {
 
         {/* File chip */}
         {displayName ? (
-          <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md cursor-default max-w-[180px] shrink-0">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md cursor-default max-w-[min(180px,45vw)] min-w-0">
             {isDirty && (
               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
             )}
@@ -262,6 +215,17 @@ export const TopNav: React.FC = () => {
 
         {/* Right side: Hamburger */}
         <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            aria-label="Find in document"
+            aria-expanded={mobileFindOpen}
+            variant="ghost"
+            size="icon"
+            className="min-h-[44px] min-w-[44px]"
+            onClick={() => setMobileFindOpen((open) => !open)}
+          >
+            <Search className="h-5 w-5" />
+          </Button>
           {/* Hamburger Menu Button */}
           <Button
             data-testid="mobile-hamburger"
@@ -274,6 +238,17 @@ export const TopNav: React.FC = () => {
           </Button>
         </div>
       </div>
+      {mobileFindOpen && <div className="border-b px-2 py-1 bg-white dark:bg-slate-900 dark:border-slate-800">
+        <QuickDocumentFind inputRef={findInput} onResults={openFindResults} onEscape={() => setMobileFindOpen(false)} />
+      </div>}
+      {mobileResultsOpen && (
+        <MobileSheet title="Search results" isOpen onClose={() => setMobileResultsOpen(false)}>
+          <React.Suspense fallback={<p>Opening search results…</p>}>
+            <SearchResults onJump={() => setMobileResultsOpen(false)} />
+          </React.Suspense>
+        </MobileSheet>
+      )}
+      </>
     );
   }
 
@@ -331,10 +306,10 @@ export const TopNav: React.FC = () => {
         </div>
 
         {/* Middle: File Info & Search Bar */}
-        <div className="flex items-center gap-2 justify-center flex-1 max-w-[420px] min-w-[200px]">
+        <div className="flex items-center gap-2 justify-center flex-1 max-w-[450px] min-w-0">
           {/* File chip */}
           {displayName && (
-            <div className="flex items-center gap-1 px-2 py-0.5 bg-slate-100 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700 rounded-md cursor-default shrink-0 overflow-hidden max-w-[150px]">
+            <div className="items-center gap-1 px-2 py-0.5 bg-slate-100 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700 rounded-md cursor-default hidden xl:flex shrink-0 overflow-hidden max-w-[112px]">
               {isDirty && (
                 <span className="w-1 h-1 rounded-full bg-blue-500 shrink-0" />
               )}
@@ -347,51 +322,7 @@ export const TopNav: React.FC = () => {
             </div>
           )}
 
-          {/* Search / command pill */}
-          <div className="relative flex-1 max-w-[240px]">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-            <input
-              type="text"
-              value={localQuery}
-              onChange={handleChange}
-              onKeyDown={handleKeyDown}
-              placeholder="Search or run command…"
-              className={`h-[28px] w-full pl-8 ${matchCount > 0 ? 'pr-16' : 'pr-11'} text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition-colors`}
-            />
-            {localQuery ? (
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                {matchCount > 0 && (
-                  <span
-                    data-testid="topnav-search-match-badge"
-                    className="font-mono text-[10px] text-slate-500 dark:text-slate-400 bg-slate-200/80 dark:bg-slate-700/80 px-1 py-0.5 rounded leading-none tabular-nums"
-                  >
-                    {matchIndex}/{matchCount}
-                  </span>
-                )}
-                <button
-                  onClick={handleClear}
-                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-                  title="Clear search"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setPaletteSeedFilter('');
-                  setPaletteOpen(true);
-                }}
-                title="Open Command Palette (⌘K or type >)"
-                aria-label="Open Command Palette"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 flex gap-0.5 cursor-pointer bg-transparent border-none p-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors"
-              >
-                <span className="font-mono text-[9px] text-slate-400 bg-slate-200/60 dark:bg-slate-700 px-1 py-px rounded border border-slate-300/40">⌘</span>
-                <span className="font-mono text-[9px] text-slate-400 bg-slate-200/60 dark:bg-slate-700 px-1 py-px rounded border border-slate-300/40">K</span>
-              </button>
-            )}
-          </div>
+          <QuickDocumentFind inputRef={findInput} onResults={openFindResults} />
         </div>
 
         {/* Right: Undo/Redo, Zoom & Action Controls */}
@@ -446,6 +377,11 @@ export const TopNav: React.FC = () => {
               {isDarkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </Button>
           </Tooltip>
+          <Tooltip content="Open Command Palette (Ctrl+K)">
+            <Button variant="ghost" size="icon" aria-label="Open Command Palette" className="h-7 w-7" onClick={() => setPaletteOpen(true)}>
+              <Search className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
           <Tooltip content="Open settings">
             <Button variant="ghost" size="icon" aria-label="Settings" className="h-7 w-7 text-slate-500" onClick={() => setSettingsOpen(true)}>
               <Settings className="w-3.5 h-3.5" />
@@ -468,12 +404,9 @@ export const TopNav: React.FC = () => {
       />
       {paletteOpen && (
         <CommandPalette
-          key={`palette-${paletteSeedFilter}`}
-          initialFilter={paletteSeedFilter}
           onClose={() => {
             setPaletteOpen(false);
-            setPaletteSeedFilter('');
-          }}
+              }}
           onToggleTheme={toggleDarkMode}
           canOpenAutomate={capabilities.canUseClientMacros}
           onOpenAutomate={() => {
@@ -604,7 +537,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 };
 
 interface CommandPaletteProps {
-  initialFilter: string;
+  initialFilter?: string;
   onClose: () => void;
   onToggleTheme: () => void;
   canOpenAutomate: boolean;
@@ -613,7 +546,7 @@ interface CommandPaletteProps {
 }
 
 const CommandPalette: React.FC<CommandPaletteProps> = ({
-  initialFilter,
+  initialFilter = '',
   onClose,
   onToggleTheme,
   canOpenAutomate,

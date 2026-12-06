@@ -3,6 +3,7 @@ import {
   EMPTY_SEARCH_INDEX_PROGRESS,
   type SearchHit,
   type SearchIndexProgress,
+  type SearchOptions,
   type SearchState,
 } from './types';
 
@@ -51,12 +52,30 @@ export function selectActiveHit(state: SearchState): SearchHit | null {
 
 export const useSearchStore = create<SearchState & SearchActions & {
   navigationRequest: SearchNavigationRequest | null;
+  searchOptions: SearchOptions;
+  setSearchOptions: (options: SearchOptions) => void;
+  started: boolean;
+  startSearch: () => void;
+  resetDocumentSearch: () => void;
   navigateOnFirstHit: boolean;
+  preferredHitId: string | null;
 }>((set) => ({
   query: '',
+  started: false,
+  startSearch: () => set({ started: true }),
+  searchOptions: { caseSensitive: false, wholeWord: false, useRegex: false },
+  setSearchOptions: (searchOptions) => set((state) => ({
+    searchOptions, hits: [], activeHitId: null, preferredHitId: null, navigationRequest: null,
+    navigateOnFirstHit: false, isSearching: Boolean(state.query.trim()),
+  })),
+  resetDocumentSearch: () => set({
+    query: '', started: false, searchOptions: { caseSensitive: false, wholeWord: false, useRegex: false }, hits: [], activeHitId: null, preferredHitId: null, navigationRequest: null, error: null,
+    navigateOnFirstHit: false, isSearching: false, indexProgress: { ...EMPTY_SEARCH_INDEX_PROGRESS },
+  }),
   isSearching: false,
   hits: [],
   activeHitId: null,
+  preferredHitId: null,
   navigationRequest: null,
   navigateOnFirstHit: false,
   error: null,
@@ -69,7 +88,7 @@ export const useSearchStore = create<SearchState & SearchActions & {
     set((state) => {
       if (state.query === query) return state;
       return {
-        query, hits: [], activeHitId: null, error: null, isOverlayVisible: true,
+        query, started: state.started || Boolean(query.trim()), isSearching: Boolean(query.trim()), hits: [], activeHitId: null, preferredHitId: null, error: null, isOverlayVisible: true,
         navigationRequest: null, navigateOnFirstHit: Boolean(query.trim()),
       };
     }),
@@ -78,17 +97,18 @@ export const useSearchStore = create<SearchState & SearchActions & {
 
   setHits: (hits) =>
     set((state) => {
-      const activeHitExists = state.activeHitId ? hits.some(h => h.id === state.activeHitId) : false;
+      const remembered = state.preferredHitId ? hits.find((hit) => hit.id === state.preferredHitId) : null;
+      const selected = remembered ?? (state.activeHitId ? hits.find((hit) => hit.id === state.activeHitId) : null);
       const firstHit = hits[0];
       return {
         hits,
-        error: null,
-        activeHitId: activeHitExists ? state.activeHitId : firstHit?.id ?? null,
+        activeHitId: selected?.id ?? firstHit?.id ?? null,
         // A new query may reveal its first result. Re-indexing an edited PDF
         // only updates the matches and must not move the reader back to one.
         ...(state.navigateOnFirstHit && firstHit ? {
           navigationRequest: searchNavigation(firstHit, state.indexProgress.revisionId),
           navigateOnFirstHit: false,
+          preferredHitId: firstHit.id,
         } : {}),
       };
     }),
@@ -97,6 +117,7 @@ export const useSearchStore = create<SearchState & SearchActions & {
     const hit = state.hits.find((candidate) => candidate.id === id);
     return {
       activeHitId: id,
+      preferredHitId: hit?.id ?? null,
       navigationRequest: hit ? searchNavigation(hit, state.indexProgress.revisionId) : null,
       navigateOnFirstHit: false,
     };
@@ -110,6 +131,7 @@ export const useSearchStore = create<SearchState & SearchActions & {
       targetHit = state.hits[zeroBasedIndex] ?? null;
       return {
         activeHitId: targetHit?.id ?? null,
+        preferredHitId: targetHit?.id ?? null,
         navigationRequest: targetHit ? searchNavigation(targetHit, state.indexProgress.revisionId) : null,
         navigateOnFirstHit: false,
       };
@@ -129,6 +151,7 @@ export const useSearchStore = create<SearchState & SearchActions & {
     query: '',
     hits: [],
     activeHitId: null,
+    preferredHitId: null,
     navigationRequest: null,
     navigateOnFirstHit: false,
     isSearching: false,
@@ -145,6 +168,7 @@ export const useSearchStore = create<SearchState & SearchActions & {
       nextHitItem = state.hits[nextIndex] ?? null;
       return {
         activeHitId: nextHitItem?.id ?? null,
+        preferredHitId: nextHitItem?.id ?? null,
         navigationRequest: nextHitItem ? searchNavigation(nextHitItem, state.indexProgress.revisionId) : null,
         navigateOnFirstHit: false,
       };
