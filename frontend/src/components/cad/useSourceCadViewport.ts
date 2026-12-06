@@ -15,12 +15,12 @@ const between=(a:Point,b:Point)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
 const dist=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const pinnedZoom=(n:number)=>Math.max(1,Math.min(8,n));
 
-export function useSourceCadViewport(preview:SourceScenePreview,cameraKey:object=preview) {
+export function useSourceCadViewport(preview:SourceScenePreview,cameraKey:object=preview,startEditing=false) {
   const initial=cameraCache.get(cameraKey);
   const [zoom,setZoom]=useState(initial?.zoom??1);
   const [mode,setMode]=useState<Mode>(initial?.mode??'region');
   const [hand,setHand]=useState(false);
-  const [display,setDisplay]=useState<SourceDisplay>(displayCache.get(cameraKey)?.display??(preview.standalone?'paths':'source'));
+  const [display,setDisplay]=useState<SourceDisplay>(displayCache.get(cameraKey)?.display??(preview.standalone?'paths':startEditing?'overlay':'source'));
   const [layer,setLayer]=useState(displayCache.get(cameraKey)?.layer??preview.layer??'');
   const [bounds,setBounds]=useState({width:0,height:0});
   const [offset,setOffset]=useState<Point>(start);

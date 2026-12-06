@@ -83,7 +83,7 @@ function profileSignature(p:RegionProfile):string{
   return JSON.stringify([p.purpose??null,p.view,p.sectionCutConfirmed??null,p.representation,p.scale,p.source,p.drafting??null,p.strokeFocus??null,p.connectBranches??null,p.schematicDashedSignals??null,p.recognizeFittings??null,p.excludedRects??null,p.excludedMasks??null]);
 }
 
-export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,autoRun=false,reprocess=false,nativeEntry,cameraKey,onLocateSourcePath,onBack}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;autoRun?:boolean;reprocess?:boolean;nativeEntry?:SourceScenePreview;cameraKey?:object;onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;onBack?:()=>void}){
+export default function EngineeringV3Workspace({document:pdf,page,owner,region,reference,autoRun=false,reprocess=false,nativeEntry,cameraKey,onLocateSourcePath,onBack,compactRecognition=false}:{document:PDFDocumentProxy;page:PDFPageProxy;owner:DocumentMutationOwner;region:SourceRegion;reference:ImageData;autoRun?:boolean;reprocess?:boolean;nativeEntry?:SourceScenePreview;cameraKey?:object;onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;onBack?:()=>void;compactRecognition?:boolean}){
   const docId=owner.session.documentKey??region.id,revision=owner.session.activeRevisionId??docId;
   const engData=useEngineeringData();
   const sourceRegions=useMemo(()=>engData.regions??[],[engData.regions]);
@@ -102,7 +102,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     setProfile(incomingProfile);
   }
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[selected,setSelected]=useState<string[]>([]),[readOcr,setReadOcr]=useState(false);
-  const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>(nativeEntry?'native':'canvas');
+  const [tab,setTab]=useState<'canvas'|'native'|'mto'|'3d'>(nativeEntry || (compactRecognition&&region.view==='unknown')?'native':'canvas');
   const [nativeRefresh,setNativeRefresh]=useState(0);
   const [extrusionOpen,setExtrusionOpen]=useState(false);
   const [chainTotal,setChainTotal]=useState(''),[slopeRatio,setSlopeRatio]=useState(''),[slopeDirection,setSlopeDirection]=useState<1|-1>(1),[slopeBasis,setSlopeBasis]=useState<'horizontal'|'centerline'>('horizontal');
@@ -412,8 +412,11 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         const current=currentSession();
         commitSession(current?dispatchEngineering(current,{type:'replace-reconstruction',result:res.regionResult,resolvedProfile:effectiveResolved}):createEditSession(res.regionResult,undefined,effectiveResolved));
       }
-      setTab(res.profile.primaryEngine==='ocr-table'?'mto':'canvas');
-      setNotice(res.profile.primaryEngine==='section-v3'?contextWarning.trim():(res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:'') + contextWarning);
+      const nativeFocus=compactRecognition&&res.profile.primaryEngine==='native-cad';
+      setTab(res.profile.primaryEngine==='ocr-table'?'mto':nativeFocus?'native':'canvas');
+      setNotice(nativeFocus
+        ? (res.regionResult?.acquired.paths.length ? 'Native linework ready to edit.' : 'No native linework detected in the selected area.') + contextWarning
+        : res.profile.primaryEngine==='section-v3'?contextWarning.trim():(res.regionResult?.routes.length??0)+' reconstructed routes'+(res.profile.advisories?.length?' · '+res.profile.advisories[0]:'') + contextWarning);
     }catch(e){if(!ctl.signal.aborted)setNotice(String(e));}
     finally{if(job.current===ctl){job.current=null;setBusy(false);}}
   }
@@ -457,6 +460,8 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const routeSource=route?sourceOfEngineeringRoute(route):undefined;
   return <section aria-label="Engineering V3 workspace" className="relative flex min-h-0 flex-1 flex-col overflow-auto p-2 text-xs gap-2">
     <div className="flex flex-wrap gap-2 items-center">{onBack&&<button className={btn} onClick={onBack}>Back to Source Regions</button>}<strong>Engineering V3 · {region.name} · Page {region.pageNumber}</strong><button className={btn} onClick={()=>void saveZip()}>Save V3 project ZIP</button><button className={btn} onClick={()=>importInput.current?.click()}>Open V3 project</button><input ref={importInput} type="file" accept=".zip,.json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void importFile(f);}}/><span role="status">{storageNotice}</span></div>
+    <details open={!compactRecognition || undefined} className="rounded border p-2" style={!compactRecognition?{display:'contents'}:undefined}>
+      <summary className={compactRecognition?"cursor-pointer font-semibold":"hidden"}>Recognition settings</summary>
     <div className="flex flex-wrap gap-2 items-end border rounded p-2">
       <label>Purpose <select aria-label="Purpose" className={field} value={profile.purpose??'unknown'} onChange={e=>{
         const purpose=e.target.value as NonNullable<RegionProfile['purpose']>;
@@ -489,13 +494,15 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       {busy&&<button className={btn} onClick={()=>job.current?.abort()}>Cancel</button>}
       {(profile.purpose==='unknown'||profile.purpose==='general-cad')&&<span>General CAD purpose retains source shapes without pipe reconstruction; select Piping or P&amp;ID / PEFS to reconstruct routes.</span>}
     </div>
+    </details>
     {notice&&<p role="status">{notice}</p>}
     <div className="flex gap-1"><button className={btn} onClick={()=>void importLegacyCad()}>Import existing CAD edits</button><button className={btn} onClick={()=>step('undo')}>Undo project edit</button><button className={btn} onClick={()=>step('redo')}>Redo project edit</button></div>
     <div className="flex flex-wrap gap-1 items-center" role="group" aria-label="Canvas workspace tools">
       {([['canvas',model?.result.profile.view==='section'?'Section results':assembly?'Assembly linework':'Engineering routes'],['native','Native CAD'],['mto','MTO'],['3d','3D']] as const).filter(([t])=>(!assembly&&model?.result.profile.view!=='section')||t==='canvas'||t==='native').map(([t,label])=><button className={btn} key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{label}</button>)}
     </div>
-    {tab==='native'&&editBackend&&<Suspense fallback={<p>Loading native CAD…</p>}><V3NativeCad key={nativeRefresh} page={page} owner={owner} region={region} reference={reference} backend={editBackend} nativeEntry={nativeEntry} cameraKey={cameraKey} onLocateSourcePath={onLocateSourcePath}/></Suspense>}
-    {tab!=='native'&&!model&&<p>Reconstruct this region to display engineering routes, quantities and 3D.</p>}
+    {tab==='native'&&editBackend&&<Suspense fallback={<p>Loading native CAD…</p>}><V3NativeCad key={nativeRefresh} page={page} owner={owner} region={region} reference={reference} backend={editBackend} nativeEntry={nativeEntry} cameraKey={cameraKey} startEditing={compactRecognition} onLocateSourcePath={onLocateSourcePath}/></Suspense>}
+    {!model&&compactRecognition&&busy&&<p role="status">Reconstructing the selected area…</p>}
+    {tab!=='native'&&!model&&!compactRecognition&&<p>Reconstruct this region to display engineering routes, quantities and 3D.</p>}
     {model&&session&&<p data-testid="v3-engine-used" data-view={model.result.profile.view} data-representation={model.result.profile.representation}>
       Engine used: {model.result.profile.view==='section'?'Pipe cross-section':session.present.resolvedProfile?.primaryEngine??'not recorded'}
       {model.result.profile.view!=='section'&&` · ${model.result.profile.view} · ${model.result.profile.representation}`}

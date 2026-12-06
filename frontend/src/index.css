@@ -49,3 +49,14 @@
   resize: none !important;
 }
 
+
+/* Focus mode is a transient layout, not a change to the user's panel widths. */
+.guided-canvas-shell:has([data-guided-canvas-focus]) > :not([id="workspace"]) {
+  display: none !important;
+}
+.guided-canvas-shell:has([data-guided-canvas-focus]) > [id="workspace"] {
+  flex: 1 1 0% !important;
+}
+.guided-canvas-shell:has([data-guided-canvas-focus]) ~ .guided-canvas-inspector-toggle {
+  display: none !important;
+}

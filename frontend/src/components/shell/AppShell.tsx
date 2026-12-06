@@ -112,7 +112,7 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
           orientation="horizontal"
           resizeTargetMinimumSize={{ coarse: 28, fine: 12 }}
           onLayoutChanged={handleLayoutChanged}
-          className="min-w-0 flex-1"
+          className="guided-canvas-shell min-w-0 flex-1"
         >
           <Panel
             panelRef={leftPanelRef}
@@ -164,7 +164,7 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
           </Panel>
         </PanelGroup>
         {inspectorCollapsed && (
-          <div className="flex w-9 shrink-0 justify-center border-l border-slate-200 pt-2 dark:border-slate-800">
+          <div className="guided-canvas-inspector-toggle flex w-9 shrink-0 justify-center border-l border-slate-200 pt-2 dark:border-slate-800">
             <button
               type="button"
               data-testid="inspector-collapse-btn"

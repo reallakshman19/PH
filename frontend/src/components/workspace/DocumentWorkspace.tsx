@@ -125,6 +125,7 @@ import type { ScaleCalibration } from '@/core/annotations/types';
 import { useWorkspaceViewport } from './useWorkspaceViewport';
 import { EngineeringWorkspacePane } from './EngineeringWorkspacePane';
 import { EngineeringSplit } from './EngineeringSplit';
+import { GuidedCanvasReview, GuidedCanvasResult, GuidedCropOverlay, type GuidedCrop, type GuidedCanvasOutput } from './GuidedPdfCanvas';
 import { cancelEngineeringTrace, finishEngineeringTrace, useEngineeringStore } from '@/core/engineering-workspace/store';
 import { closeTakeoffWorkspace, openTakeoffWorkspace, useTakeoffPresentation } from '@/core/cad-modeling/takeoffPresentation';
 
@@ -342,6 +343,26 @@ export const DocumentWorkspace: React.FC = () => {
   const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy }) | null>(null);
   const pdfDoc = loadedPdf?.documentKey === documentKey && loadedPdf.workingBytes === workingBytes
     && loadedPdf.sessionGeneration === sessionGeneration ? loadedPdf.doc : null;
+  const [guided, setGuided] = React.useState<{
+    owner: DocumentMutationOwner; pdf: PDFDocumentProxy; crop?: GuidedCrop; output?: GuidedCanvasOutput;
+  }>();
+  const guidedState = guided && pdfDoc === guided.pdf && isDocumentMutationOwnerCurrent(guided.owner) ? guided : undefined;
+  const convertTrigger = React.useRef<HTMLButtonElement>(null);
+  const cropInstruction = React.useRef<HTMLHeadingElement>(null);
+  // Drop transient intent immediately on a file or revision change; unmount aborts pending work.
+  if (guided && !guidedState) setGuided(undefined);
+  const cancelGuided = React.useCallback(() => {
+    setGuided(undefined);
+    requestAnimationFrame(() => convertTrigger.current?.focus({ preventScroll: true }));
+  }, []);
+  const acceptGuidedCrop = React.useCallback((crop: GuidedCrop) => {
+    setGuided(previous => previous && !previous.output && isDocumentMutationOwnerCurrent(previous.owner)
+      ? { ...previous, crop } : previous);
+  }, []);
+  const drawingGuided = Boolean(guidedState && !guidedState.crop);
+  React.useEffect(() => {
+    if (drawingGuided) cropInstruction.current?.focus({ preventScroll: true });
+  }, [drawingGuided]);
   const [loading, setLoading] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const browseInFlight = React.useRef(false);
@@ -1384,6 +1405,10 @@ export const DocumentWorkspace: React.FC = () => {
           cadGridSpacing={cadGridSpacing}
           cadGridSnap={cadGridSnap}
           calibration={getPageCalibration(pageNumber)}
+          guidedSelecting={drawingGuided}
+          guidedReviewing={Boolean(guidedState?.crop)}
+          guidedCrop={guidedState?.crop?.pageNumber===pageNumber ? guidedState.crop : undefined}
+          onGuidedCrop={acceptGuidedCrop}
           onActivate={() => setPage(pageNumber)}
           onRevealSearchHit={revealSearchHit}
           onRevealOcrFocus={revealOcrFocus}
@@ -1639,6 +1664,33 @@ export const DocumentWorkspace: React.FC = () => {
           </div>
         )}
 
+        {!guidedState && <div className="flex shrink-0 justify-end border-b bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
+          <button type="button" ref={convertTrigger} onClick={() => setGuided({ pdf: pdfDoc, owner: captureDocumentMutationOwner() })}
+            className="rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800">
+            Convert to Canvas
+          </button>
+        </div>}
+        {drawingGuided && <section aria-label="Select PDF area" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
+          <h2 ref={cropInstruction} tabIndex={-1} className="mr-auto text-sm font-semibold">1. Drag a rectangle on the PDF</h2>
+          <button type="button" aria-label="Previous PDF page" disabled={viewState.currentPage<=1}
+            className="rounded border px-2 py-1 text-xs disabled:opacity-50" onClick={()=>setPage(viewState.currentPage-1)}>Previous</button>
+          <span className="text-xs">Page {viewState.currentPage} / {pdfDoc.numPages}</span>
+          <button type="button" aria-label="Next PDF page" disabled={viewState.currentPage>=pdfDoc.numPages}
+            className="rounded border px-2 py-1 text-xs disabled:opacity-50" onClick={()=>setPage(viewState.currentPage+1)}>Next</button>
+          <button type="button" className="rounded border px-2 py-1 text-xs" onClick={()=>{
+            const pageNumber=viewState.currentPage;
+            void pdfDoc.getPage(pageNumber).then(page=>{
+              const {width,height}=page.getViewport({scale:1});
+              setGuided(previous=>previous && previous===guidedState && isDocumentMutationOwnerCurrent(previous.owner)
+                ? {...previous,crop:{pageNumber,rect:{x:0,y:0,width,height}}} : previous);
+            }).catch(()=>useToastStore.getState().addToast({type:'error',title:'Page could not be selected',message:'Try selecting this page again.'}));
+          }}>Use whole page</button>
+          <button type="button" className="rounded border px-2 py-1 text-xs" onClick={cancelGuided}>Cancel</button>
+        </section>}
+        {guidedState?.crop && !guidedState.output && <GuidedCanvasReview
+          pdf={pdfDoc} owner={guidedState.owner} crop={guidedState.crop}
+          onCancel={cancelGuided} onRedraw={()=>setGuided({owner:guidedState.owner,pdf:pdfDoc})}
+          onOpen={output=>setGuided({ ...guidedState, output })}/>}
         {/* Keep the PDF viewport mounted to preserve its scroll and edit state across 3D. */}
         <div
           ref={pdfScrollRef}
@@ -1676,7 +1728,7 @@ export const DocumentWorkspace: React.FC = () => {
         </div>
 
 
-        <div
+        {!guidedState && <div
           role="toolbar"
           aria-label="CAD & Scale"
           className={`absolute left-4 z-40 flex max-w-[90%] flex-wrap items-center gap-2 ${
@@ -1732,11 +1784,11 @@ export const DocumentWorkspace: React.FC = () => {
               <span>CAD &amp; Scale</span>
             </button>
           )}
-        </div>
-        {showDraftingHud && (
+        </div>}
+        {!guidedState && showDraftingHud && (
           <ContinuousModelingHud className="!absolute !bottom-4 !left-1/2 !-translate-x-1/2" />
         )}
-        <SearchFloatingHud />
+        {!guidedState && <SearchFloatingHud />}
       </div>
 
       {showScaleDialog && pdfDoc && (
@@ -1790,7 +1842,16 @@ export const DocumentWorkspace: React.FC = () => {
         requestAnimationFrame(() => mtoTrigger.current?.focus({ preventScroll: true }));
       }} />
   );
-  return <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow} />;
+  return <div className="relative h-full min-h-0 min-w-0" data-guided-canvas-focus={guidedState?'':undefined}
+    onKeyDown={event=>{
+      if(!guidedState||event.key!=='Escape'||event.defaultPrevented||event.target instanceof HTMLSelectElement)return;
+      event.stopPropagation();cancelGuided();
+    }}>
+    <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow}
+      focus={guidedState ? guidedState.output?'canvas':'pdf' : undefined} />
+    {guidedState?.output&&<GuidedCanvasResult pdf={pdfDoc} owner={guidedState.owner} output={guidedState.output}
+      onBack={cancelGuided} onLocateSourcePath={locateCadSourcePath}/>}
+  </div>;
 
 };
 
@@ -1813,6 +1874,10 @@ interface PageSurfaceProps {
   onDeselectExistingText?: () => void;
   onRevealSearchHit?: (request: SearchNavigationRequest) => void;
   onRevealOcrFocus?: (focus: OcrReviewFocus, marker: HTMLElement) => void;
+  guidedSelecting?: boolean;
+  guidedReviewing?: boolean;
+  guidedCrop?: GuidedCrop;
+  onGuidedCrop?: (crop: GuidedCrop) => void;
   cadLocation?: CadSourceLocation | null;
   onRevealCadLocation?: (location: CadSourceLocation, marker: HTMLElement) => void;
   onCreateAnnotation: (annotation: PdfAnnotation) => void | Promise<boolean>;
@@ -1853,6 +1918,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   onDeselectExistingText,
   onRevealSearchHit,
   onRevealOcrFocus,
+  guidedSelecting, guidedReviewing, guidedCrop, onGuidedCrop,
   cadLocation,
   onRevealCadLocation,
   onCreateAnnotation: createAnnotation,
@@ -1953,6 +2019,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   );
   const [viewportBasis, setViewportBasis] = React.useState<{
     identity: typeof pageIdentity; rotation: number | null;
+    widthPt?: number; heightPt?: number;
   } | null>(null);
   // A gesture may outlive a render; a new identity also invalidates it when
   // the view switches away and later back to the same document and page.
@@ -2120,7 +2187,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         const rawRotation = viewport.rotation === undefined ? 0 : viewport.rotation;
         const viewportRotation = ((rawRotation % 360) + 360) % 360;
         if (Number.isFinite(rawRotation) && [0, 90, 180, 270].includes(viewportRotation)) {
-          setViewportBasis({ identity: pageIdentity, rotation: viewportRotation });
+          setViewportBasis({ identity: pageIdentity, rotation: viewportRotation, widthPt:viewport.width/scale, heightPt:viewport.height/scale });
         } else {
           setViewportBasis({ identity: pageIdentity, rotation: null });
         }
@@ -3396,6 +3463,16 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       onClick={onActivate}
     >
       <canvas ref={canvasRef} className="block" />
+      {viewportReady && guidedSelecting && onGuidedCrop && viewportBasis?.widthPt && viewportBasis.heightPt &&
+        <GuidedCropOverlay pageNumber={pageNumber} width={viewportBasis.widthPt} height={viewportBasis.heightPt} onCrop={onGuidedCrop}/>}
+      {guidedReviewing && <div aria-hidden="true" className="absolute inset-0 z-[109]"
+        onPointerDown={event=>event.stopPropagation()} onMouseDown={event=>event.stopPropagation()}
+        onClick={event=>event.stopPropagation()} onDoubleClick={event=>event.stopPropagation()}/> }
+      {viewportReady && guidedCrop && viewportBasis?.widthPt && viewportBasis.heightPt &&
+        <svg className="pointer-events-none absolute inset-0 z-[110] h-full w-full" aria-hidden="true"
+          viewBox={`0 0 ${viewportBasis.widthPt} ${viewportBasis.heightPt}`} preserveAspectRatio="none">
+          <rect {...guidedCrop.rect} fill="#0284c738" stroke="#0369a1" strokeWidth="2" strokeDasharray="6 3" vectorEffect="non-scaling-stroke"/>
+        </svg>}
 
       {isPlaceholderActive && (
         <PageThumbnailPlaceholder
@@ -4139,6 +4216,10 @@ const PageSurfaceMemo = React.memo(
     prev.cadIsoplane === next.cadIsoplane &&
     prev.cadGridSpacing === next.cadGridSpacing &&
     prev.cadGridSnap === next.cadGridSnap &&
+    prev.guidedSelecting === next.guidedSelecting &&
+    prev.guidedReviewing === next.guidedReviewing &&
+    prev.guidedCrop === next.guidedCrop &&
+    prev.onGuidedCrop === next.onGuidedCrop &&
     prev.cadLocation === next.cadLocation &&
     prev.onRevealCadLocation === next.onRevealCadLocation &&
     prev.calibration === next.calibration,
