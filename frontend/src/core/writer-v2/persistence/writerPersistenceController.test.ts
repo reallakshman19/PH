@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { WriterElementV2 } from '../types';
+import type {WriterRecoverySnapshot,WriterRecoveryStorage} from './writerRecoveryStorage';
 import { useWriterV2Store } from '../writerV2Store';
 import { useSessionStore } from '../../session/store';
 import {
@@ -65,6 +66,32 @@ describe('writer-v2 persistence controller', () => {
   beforeEach(() => {
     useWriterV2Store.getState().clearWriterV2();
     useSessionStore.getState().clearDocument();
+  });
+
+  it('retains full editable content and assets after an atomic primary write fails, then reconciles on reopening',async()=>{
+    let draft:WriterRecoverySnapshot|null=null;
+    const recovery:WriterRecoveryStorage={
+      read:async()=>draft,retain:async value=>{draft=structuredClone(value);},clearIfCurrent:async()=>{draft=null;},
+    };
+    const primary=createMemoryWriterPersistence();
+    const original=element('original');
+    await primary.saveDocument({documentFingerprint:'doc-1',schemaVersion:2,elements:[original],updatedAt:'2026-01-01T00:00:00.000Z'});
+    const failing={...primary,saveSession:async()=>{throw new Error('disk full');}};
+    useWriterV2Store.getState().hydrateWriterSession({documentFingerprint:'doc-1',elements:[element('updated',{assetIds:['asset-1']})],assetRecords:[imageAsset('asset-1')]});
+    const result=await saveWriterSessionToPersistence('doc-1',failing,useWriterV2Store.getState(),'2026-01-02T00:00:00.000Z',recovery);
+    expect(result.storage).toBe('recovery');
+    expect((await primary.loadDocument('doc-1'))?.elements[0].id).toBe('original');
+    useWriterV2Store.getState().clearWriterV2();
+    const reopened={...primary,recoverSession:async(baseline:import('./indexedDbWriterStore').WriterDocumentRecordV2|null,record:import('./indexedDbWriterStore').WriterDocumentRecordV2,assets:readonly WriterAssetRecordV2[])=>{
+      if(JSON.stringify(await primary.loadDocument('doc-1'))!==JSON.stringify(baseline))return false;
+      for(const asset of assets)await primary.saveAsset(asset);
+      await primary.saveDocument(record);return true;
+    }};
+    const loaded=await loadWriterSessionFromPersistence('doc-1',reopened,()=>false,recovery);
+    expect(loaded.elements[0].id).toBe('updated');
+    expect(loaded.assetRecords[0].id).toBe('asset-1');
+    expect((await primary.loadDocument('doc-1'))?.elements[0].id).toBe('updated');
+    expect(draft).toBeNull();
   });
 
   it('loads empty session when no stored document exists', async () => {

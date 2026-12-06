@@ -20,6 +20,10 @@ export interface WriterDocumentRecordV2 {
 }
 
 export interface WriterPersistenceAdapterV2 {
+  /** Atomic document + owned assets publication. Existing asset history is retained. */
+  saveSession?: (record: WriterDocumentRecordV2, assets: readonly WriterAssetRecordV2[]) => Promise<void>;
+  /** Compare-and-publish recovery against the exact primary document record. */
+  recoverSession?: (baseline: WriterDocumentRecordV2 | null, record: WriterDocumentRecordV2, assets: readonly WriterAssetRecordV2[]) => Promise<boolean>;
   saveDocument: (record: WriterDocumentRecordV2) => Promise<void>;
   loadDocument: (documentFingerprint: string) => Promise<WriterDocumentRecordV2 | null>;
   deleteDocument: (documentFingerprint: string) => Promise<void>;
@@ -53,6 +57,14 @@ export function createWriterDocumentRecord(
 
 export function createIndexedDbWriterPersistence(): WriterPersistenceAdapterV2 {
   return {
+    async saveSession(record,assets) {
+      const db=await openWriterDb();
+      try { await writeSession(db,record,assets); } finally { db.close(); }
+    },
+    async recoverSession(baseline,record,assets) {
+      const db=await openWriterDb();
+      try { return await writeSession(db,record,assets,baseline); } finally { db.close(); }
+    },
     async saveDocument(record) {
       const db = await openWriterDb();
       await put(db, DOCUMENT_STORE, {
@@ -192,6 +204,32 @@ export function createBestAvailableWriterPersistence(): WriterPersistenceAdapter
   }
 
   return createMemoryWriterPersistence();
+}
+
+function writeSession(db:IDBDatabase,record:WriterDocumentRecordV2,assets:readonly WriterAssetRecordV2[],
+  baseline?:WriterDocumentRecordV2|null):Promise<boolean> {
+  if(assets.some(asset=>asset.documentFingerprint!==record.documentFingerprint))return Promise.reject(new Error('Foreign Writer asset owner.'));
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction([DOCUMENT_STORE,ASSET_STORE],'readwrite');
+    let published=false;
+    let failure:unknown;
+    tx.oncomplete=()=>resolve(published);
+    tx.onabort=()=>reject(failure??tx.error??new Error('Writer session transaction aborted.'));
+    tx.onerror=()=>{failure=tx.error??failure;};
+    const publish=()=>{
+      try {
+        for(const asset of assets)tx.objectStore(ASSET_STORE).put({...asset});
+        tx.objectStore(DOCUMENT_STORE).put({...record,elements:cloneElements(record.elements)});
+        published=true;
+      }catch(cause){failure=cause;tx.abort();}
+    };
+    if(baseline===undefined){publish();return;}
+    const request=tx.objectStore(DOCUMENT_STORE).get(record.documentFingerprint);
+    request.onsuccess=()=>{
+      const current=request.result??null;
+      if(JSON.stringify(current)===JSON.stringify(baseline)||JSON.stringify(current)===JSON.stringify(record))publish();
+    };
+  });
 }
 
 function openWriterDb(): Promise<IDBDatabase> {
