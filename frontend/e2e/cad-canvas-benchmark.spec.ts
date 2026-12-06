@@ -1,4 +1,4 @@
-import { drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
+import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -106,6 +106,7 @@ async function portRegion(
   if (mode === 'CAD Shapes') await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
   const regions=await openPortRegion(page,takeoff);
   await drawSourceRectangle(page,regions,[x1,y1,x2,y2],[width,height]);
+  await expandRegionTools(regions, 'More canvas tools');
   if(mode==='Pipe Runs')await regions.getByLabel('Canvas output').selectOption('pipeAnnotations');
   await regions.getByRole('button',{name:'Port selection/region'}).click();
   await expect(takeoff.getByTestId('vector-port-status')).toHaveText(status);
@@ -354,8 +355,9 @@ test('Draw toggles canvas, and checked takeoff geometry excludes unchecked rows 
   await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
   await expect(takeoff.getByRole('checkbox', { name: 'Auto Branch Tags' })).toHaveCount(0);
   const regions=await openPortRegion(page,takeoff);
-  await regions.getByRole('button',{name:'New rectangle',exact:true}).click();
+  await regions.getByRole('button',{name:'Draw new region',exact:true}).click();
   await regions.getByRole('button',{name:'Cancel rectangle',exact:true}).click();
+  await expandRegionTools(regions, 'More canvas tools');
   await expect(regions.getByRole('button',{name:'Port selection/region'})).toBeDisabled();
   await page.getByRole('button',{name:'MTO tools',exact:true}).click();
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);

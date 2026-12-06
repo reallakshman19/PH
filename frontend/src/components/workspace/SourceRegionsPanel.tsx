@@ -100,6 +100,13 @@ const PURPOSE_TARGETS: Readonly<Record<RegionPurpose, readonly RecognitionTarget
 
 const optionLabel = (value: string) => labels[value] ?? value.charAt(0).toUpperCase() + value.slice(1);
 const button = 'rounded border px-2 py-1 disabled:opacity-50';
+const primaryButton = 'rounded bg-indigo-700 px-3 py-1.5 font-semibold text-white hover:bg-indigo-800 disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-600';
+const ENGINE_LABELS: Partial<Record<ReturnType<typeof resolveRegionProfile>['primaryEngine'], string>> = {
+  'native-cad': 'General CAD', 'piping-v3': 'Piping', 'schematic-v3': 'P&ID / PEFS',
+  'assembly-section-v3': 'Assembly section', 'section-v3': 'Pipe cross-section',
+  'dimensions-v3': 'Dimensions', 'coordinates-v3': 'Coordinates', 'ocr-table': 'Material table OCR',
+  'ocr-text': 'Text OCR', 'symbol-template': 'Drawing symbols', 'equipment-v3': 'Equipment',
+};
 const field = 'rounded border px-2 py-1 dark:bg-slate-900';
 type Frame = { page: PDFPageProxy; doc: PDFDocumentProxy; owner: DocumentMutationOwner; width: number; height: number; image: ImageData };
 type Point = { x: number; y: number };
@@ -158,6 +165,9 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
   const capture = useRef<{pointer: number; start: Point} | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
   const sourcePageRef = useRef<HTMLDivElement>(null);
+  const regionSettingsRef = useRef<HTMLElement>(null);
+  const [showBatchTools,setShowBatchTools]=useState(false);
+  const [showCanvasTools,setShowCanvasTools]=useState(false);
   const [seenEntry,setSeenEntry]=useState(entry);
   const [seenOcrSource,setSeenOcrSource]=useState({pdf,visible});
   if(seenOcrSource.pdf!==pdf || seenOcrSource.visible!==visible) {
@@ -451,9 +461,13 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     return {x:clamp((event.clientX-box.left)/box.width)*(current?.width??0),
       y:clamp((event.clientY-box.top)/box.height)*(current?.height??0)};
   }
+  function startDrawing() {
+    setDrawing(true);
+    requestAnimationFrame(()=>sourcePageRef.current?.scrollIntoView({block:'nearest'}));
+  }
   function add() {
     setDraft({id:'region-'+crypto.randomUUID(), name:'', pageNumber, rect:null, view:'unknown', scale:'unknown', lines:'unknown'});
-    capture.current=null;setDragRect(undefined);setDrawing(true);setError('');setNotice('');
+    capture.current=null;setDragRect(undefined);startDrawing();setError('');setNotice('');
   }
   function save() {
     if (!current || !draft?.rect) return;
@@ -616,7 +630,9 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           onClick={()=>pickSample(SAMPLE_SCAN_REGION.id,'ocr')}>2. Select scanned table</button>
       </div>
     </section>}
-    <p className="mb-2 text-xs">Draw once on this read-only source PDF. Canvas, MTO and OCR share the same rectangle. Normal PDF stays independent.</p>
+    <p className="mb-2 text-xs">{mode==='canvas'
+      ? 'Crop a PDF region, describe the drawing, then open it in Canvas V3. The original PDF stays unchanged.'
+      : 'Canvas, MTO and OCR share this read-only PDF crop. Normal PDF stays independent.'}</p>
     {!pdf && <p role="status">Open a PDF to mark source regions.</p>}
     {pdf && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs" aria-label="Source page navigation">
       <button className={button} type="button" disabled={pageNumber<=1 || previewing} onClick={()=>navigate(pageNumber-1)}>Previous source page</button>
@@ -627,7 +643,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         }} disabled={previewing} /></label>
       <span>of {pdf.numPages}</span>
       <button className={button} type="button" disabled={pageNumber>=pdf.numPages || previewing} onClick={()=>navigate(pageNumber+1)}>Next source page</button>
-      <button className={button} type="button" disabled={!current || previewing || stale} onClick={add}>New rectangle</button>
+      <button className={primaryButton} type="button" disabled={!current || previewing || stale} onClick={add}>Draw new region</button>
       <button className={button} type="button" disabled={!current||drawing||zoom===1} onClick={()=>setZoom(1)}>Fit source page</button>
       <button className={button} type="button" aria-label="Zoom out source PDF" disabled={!current||drawing||zoom===1}
         onClick={()=>setZoom(value=>Math.max(1,value-.25))}>−</button>
@@ -642,21 +658,78 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       {rows.length > 0 && <div className="mb-2 space-y-1">
         <ul className="flex flex-wrap gap-1" aria-label="Saved source regions">
           {rows.map(region=><li key={region.id} className="inline-flex items-center gap-1">
-            <input type="checkbox" aria-label={`Select region ${region.name}`} disabled={previewing}
+            {showBatchTools && <input type="checkbox" aria-label={`Select region ${region.name}`} disabled={previewing}
               checked={visibleMultiSelectedIds.includes(region.id)}
-              onChange={e=>setMultiSelectedIds(prev=>e.target.checked?[...new Set([...prev,region.id])]:prev.filter(id=>id!==region.id))} />
+              onChange={e=>setMultiSelectedIds(prev=>e.target.checked?[...new Set([...prev,region.id])]:prev.filter(id=>id!==region.id))} />}
             <button type="button" className={button} aria-pressed={region.id===selectedId} disabled={previewing}
               onClick={()=>{setDraft(region);setSuggestion(undefined);setDrawing(false);setError('');setNotice('');}}>{region.name}</button>
           </li>)}
         </ul>
-        <div className="flex flex-wrap gap-1 text-xs">
+        <details open={showBatchTools} onToggle={event=>setShowBatchTools(event.currentTarget.open)} className="text-xs">
+          <summary className="cursor-pointer">Batch actions{visibleMultiSelectedIds.length ? ` (${visibleMultiSelectedIds.length} selected)` : ''}</summary>
+          <div className="mt-1 flex flex-wrap gap-1">
           <button type="button" className={button} disabled={previewing} onClick={()=>setMultiSelectedIds(allSavedRegions.map(r=>r.id))}>Select All</button>
           <button type="button" className={button} disabled={previewing||visibleMultiSelectedIds.length===0} onClick={()=>setMultiSelectedIds([])}>Clear Selection</button>
           <button type="button" className={button} disabled={previewing||stale||visibleMultiSelectedIds.length===0} onClick={()=>void handleBatchPort(false)}>Port Selected Regions</button>
           <button type="button" className={button} disabled={previewing||stale||visibleMultiSelectedIds.length===0} onClick={()=>void handleBatchPort(true)}>Reprocess Selected Regions</button>
-        </div>
+          </div>
+        </details>
       </div>}
-      {draft && <div className="my-2 flex flex-wrap gap-2 rounded border p-2 text-xs">
+      <div role="tablist" aria-label="Source region mode" className="mt-2 grid grid-cols-3 gap-1 rounded border p-1 text-xs">
+        {modes.map(({id,label},index)=><button key={id} id={tabsId+'-'+id} type="button" role="tab"
+          aria-selected={mode===id} aria-controls={tabsId+'-panel-'+id} tabIndex={mode===id?0:-1}
+          disabled={previewing}
+          className={button+' aria-selected:border-sky-500 aria-selected:bg-sky-100 dark:aria-selected:bg-sky-900'}
+          onClick={()=>putRegionInMode(id)}
+          onKeyDown={event=>{
+            const delta=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+            const next=event.key==='Home'?0:event.key==='End'?modes.length-1:delta?(index+delta+modes.length)%modes.length:null;
+            if(next===null)return;
+            event.preventDefault();event.stopPropagation();
+            const nextId=modes[next].id;
+            putRegionInMode(nextId);
+            document.getElementById(tabsId+'-'+nextId)?.focus();
+          }}>{label}</button>)}
+      </div>
+      {drawing && <div className="mb-2 flex items-center gap-2 text-xs">
+        <p role="status">Drag a box on the source page. Press Escape to stop drawing.</p>
+        <button className={button} type="button" onClick={stopDrawing}>Cancel rectangle</button>
+      </div>}
+      <div className="overflow-auto" aria-label="Source PDF viewport">
+        <div ref={sourcePageRef} className="relative mx-auto bg-white shadow" data-testid="source-region-page"
+          style={{width:`min(${100*zoom}%, ${56*zoom}rem, ${60*zoom*current.width/current.height}dvh)`,
+            touchAction:drawing?'none':undefined,cursor:drawing?'crosshair':'default'}}
+          tabIndex={drawing?0:undefined} onKeyDown={event=>{if(event.key==='Escape'&&drawing){event.stopPropagation();stopDrawing();}}}
+          onPointerDown={event=>{
+            if(!drawing || event.button!==0 || capture.current) return;
+            event.currentTarget.focus({preventScroll:true});event.currentTarget.setPointerCapture(event.pointerId);
+            capture.current={pointer:event.pointerId,start:point(event)};
+          }}
+          onPointerMove={event=>{
+            if(capture.current?.pointer!==event.pointerId)return;
+            const rect=rectFromDrag(capture.current.start,point(event));
+            setDragRect(rect);
+          }}
+          onPointerUp={event=>{
+            if(capture.current?.pointer!==event.pointerId)return;
+            const rect=rectFromDrag(capture.current.start,point(event));
+            stopDrawing();
+            if(rect.width<4||rect.height<4) {setError('Draw a larger rectangle (at least 4 × 4 PDF points).');return;}
+            setError('');
+            setDraft(value=>value?{...value,rect,calibration:undefined,...(value.recognition?{recognition:{...value.recognition,sectionCutConfirmed:undefined}}:{})}:value);
+            if(mode==='canvas')requestAnimationFrame(()=>regionSettingsRef.current?.scrollIntoView({block:'nearest'}));
+          }}
+          onPointerCancel={stopDrawing} onLostPointerCapture={()=>{if(capture.current)stopDrawing();}}>
+          <SourcePageRaster image={current.image} pageNumber={pageNumber} />
+          <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${current.width} ${current.height}`} preserveAspectRatio="none">
+            {rows.filter(region=>region.id!==selectedId).map(region=><rect key={region.id} {...region.rect}
+              fill="#0ea5e930" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} />)}
+            {(dragRect || draft?.rect) && <rect {...(dragRect ?? draft?.rect)} fill="#0ea5e950" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} strokeDasharray="5 3" />}
+          </svg>
+        </div>
+      </div>
+      {draft && <section ref={regionSettingsRef} aria-label="Region setup" className="my-2 flex scroll-m-2 flex-wrap gap-2 rounded border p-2 text-xs">
+        <h4 className="w-full font-semibold">{mode==='canvas'?'Describe the selected region':'Selected region'}</h4>
         <label>Name <input className={field} maxLength={100} value={draft.name} disabled={previewing}
           onChange={e=>setDraft({...draft,name:e.target.value})} /></label>
         <label>Purpose <select aria-label="Purpose" className={field} value={activePurpose} disabled={previewing}
@@ -671,6 +744,45 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           }}>
           {REGION_PURPOSES.map(p=><option key={p} value={p}>{PURPOSE_LABELS[p]}</option>)}
         </select></label>
+        {mode==='canvas' && <div className="flex w-full flex-wrap items-center gap-2">
+            <label>View <select aria-label="View" className={field} value={draft.view} disabled={previewing}
+              onChange={e=>{
+                const view=e.target.value as Draft['view'];
+                setDraft({...draft,view,...(draft.recognition&&view!=='section'?{recognition:{...draft.recognition,sectionCutConfirmed:undefined}}:{})});
+              }}>
+              {REGION_VIEWS.map(value=><option key={value} value={value}>{value==='section'?'Pipe Cross-Section':value==='assembly-section'?'Assembly Section':optionLabel(value)}</option>)}</select></label>
+            {draft.view==='section'&&<label><input type="checkbox"
+              checked={draft.recognition?.sectionCutConfirmed===true} disabled={previewing}
+              onChange={e=>patchRecognition({sectionCutConfirmed:e.target.checked?true:undefined})}/>
+              The drawing identifies this region as a pipe cross-section</label>}
+            <label>Scale <select aria-label="Scale" className={field} value={draft.scale} disabled={previewing}
+              onChange={e=>setDraft({...draft,scale:e.target.value as Draft['scale'],
+                ...(draft.recognition?.scaleBasis?{recognition:{...draft.recognition,scaleBasis:undefined}}:{})})}>
+              {REGION_SCALES.map(value=><option key={value} value={value}>
+                {value==='scaled'&&draft.calibration?'Scaled (calibrated)':optionLabel(value)}
+              </option>)}</select></label>
+            <label>Lines represent <select aria-label="Lines represent" className={field} value={draft.lines} disabled={previewing}
+              onChange={e=>setDraft({...draft,lines:e.target.value as Draft['lines']})}>
+              {REGION_LINES.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
+        </div>}
+        <div className="flex w-full flex-wrap items-center gap-2">
+          {mode==='canvas' && <button className={primaryButton} type="button" disabled={!canRun}
+            onClick={()=>handlePortOrReprocessV3(false)}>Save &amp; open in Canvas V3</button>}
+          <button className={button} type="button" disabled={!canRun || !draft.name.trim()} onClick={save}>Save region</button>
+          <button className={button} type="button" disabled={previewing || drawing || stale} onClick={startDrawing}>
+            {draft.rect?'Redraw rectangle':'Draw rectangle'}
+          </button>
+          {mode==='canvas' && canReprocessDraft && <button className={button} type="button" disabled={!canRun}
+            onClick={()=>handlePortOrReprocessV3(true)}>Reprocess Region</button>}
+        </div>
+        {mode==='canvas' && selected && resolvedDraft && <p aria-live="polite" className="w-full text-slate-700 dark:text-slate-200">
+          Recognition: <strong>{ENGINE_LABELS[resolvedDraft.primaryEngine] ?? PURPOSE_LABELS[resolvedDraft.purpose]}</strong>
+          {selected.lines==='paired-outlines' && resolvedDraft.engineeringProfile?.representation==='pipe-od' && ' · Pipe OD from paired outlines'}
+          {resolvedDraft.engineeringProfile?.scale==='unknown' && ' · Uncalibrated'}
+        </p>}
+        <details className="w-full">
+          <summary className="cursor-pointer">Region options</summary>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
         <label>Discipline <select aria-label="Discipline" className={field} value={draft.recognition?.discipline ?? resolvedDraft?.discipline ?? 'unknown'} disabled={previewing}
           onChange={e=>patchRecognition({ discipline: e.target.value as EngineeringDiscipline })}>
           {ENGINEERING_DISCIPLINES.map(d=><option key={d} value={d}>{optionLabel(d)}</option>)}
@@ -690,16 +802,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
             setSuggestion(undefined);
           }}>Apply suggestion</button>
         </span>}
-        <button className={button} type="button" disabled={previewing || drawing || stale}
-          onClick={()=>setDrawing(true)}>{draft.rect?'Redraw rectangle':'Draw rectangle'}</button>
-        <button className={button} type="button" disabled={!canRun || !draft.name.trim()}
-          onClick={save}>Save region</button>
         <button className={button} type="button" disabled={!canRun || !savedSelection}
           onClick={handleDuplicateRegion}>Duplicate region</button>
-        <button className={button} type="button" disabled={!canRun}
-          onClick={()=>handlePortOrReprocessV3(false)}>Port Region</button>
-        {canReprocessDraft && <button className={button} type="button" disabled={!canRun}
-          onClick={()=>handlePortOrReprocessV3(true)}>Reprocess Region</button>}
         <button className={button} type="button" disabled={previewing || stale} onClick={()=>{
           try {
             const persisted=rows.some(r=>r.id===draft.id);
@@ -863,26 +967,16 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           <SourceRegionPresetControls disabled={previewing} settings={captureRegionPresetSettings(draft)}
             onApply={preset=>{setDraft(value=>value?applyRegionPreset(value,preset):value);setNotice('');setError('');}} />
         </details>
-      </div>}
-      <div role="tablist" aria-label="Source region mode" className="mt-2 grid grid-cols-3 gap-1 rounded border p-1 text-xs">
-        {modes.map(({id,label},index)=><button key={id} id={tabsId+'-'+id} type="button" role="tab"
-          aria-selected={mode===id} aria-controls={tabsId+'-panel-'+id} tabIndex={mode===id?0:-1}
-          disabled={previewing}
-          className={button+' aria-selected:border-sky-500 aria-selected:bg-sky-100 dark:aria-selected:bg-sky-900'}
-          onClick={()=>putRegionInMode(id)}
-          onKeyDown={event=>{
-            const delta=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
-            const next=event.key==='Home'?0:event.key==='End'?modes.length-1:delta?(index+delta+modes.length)%modes.length:null;
-            if(next===null)return;
-            event.preventDefault();event.stopPropagation();
-            const nextId=modes[next].id;
-            putRegionInMode(nextId);
-            document.getElementById(tabsId+'-'+nextId)?.focus();
-          }}>{label}</button>)}
-      </div>
+          </div>
+        </details>
+      </section>}
       {modes.map(({id})=><div key={id} id={tabsId+'-panel-'+id} role="tabpanel" aria-labelledby={tabsId+'-'+id}
         hidden={mode!==id} className={mode===id?'mb-2 flex flex-wrap items-center gap-2 rounded border p-2 text-xs':''}>
         {mode===id && id==='canvas' && <>
+          {!selected && <p className="w-full">Click Draw new region, then drag on the source page, or select a saved region.</p>}
+          <details className="w-full" open={showCanvasTools} onToggle={event=>setShowCanvasTools(event.currentTarget.open)}>
+            <summary className="cursor-pointer">More canvas tools</summary>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
           <label>Canvas output <select className={field} disabled={previewing}
             value={portOptions?.mode==='pipe'?(versionThreePipe?'pipe':'pipeAnnotations'):portOptions?.editableCanvasObjects?'editable':'linked'}
             onChange={event=>{
@@ -900,26 +994,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
             onClick={()=>onPortOptionsChange({...portOptions,selectedLayer:undefined})}>
             Clear layer filter ({portOptions.selectedLayer})
           </button>}
-          {!selected && <p className="w-full">Select a saved region or draw a rectangle on the source PDF.</p>}
           {draft && <>
-            <label>View <select aria-label="View" className={field} value={draft.view} disabled={previewing}
-              onChange={e=>{
-                const view=e.target.value as Draft['view'];
-                setDraft({...draft,view,...(draft.recognition&&view!=='section'?{recognition:{...draft.recognition,sectionCutConfirmed:undefined}}:{})});
-              }}>
-              {REGION_VIEWS.map(value=><option key={value} value={value}>{value==='section'?'Pipe Cross-Section':value==='assembly-section'?'Assembly Section':optionLabel(value)}</option>)}</select></label>
-            {draft.view==='section'&&<label><input type="checkbox"
-              checked={draft.recognition?.sectionCutConfirmed===true} disabled={previewing}
-              onChange={e=>patchRecognition({sectionCutConfirmed:e.target.checked?true:undefined})}/>
-              The drawing identifies this region as a pipe cross-section</label>}
-            <label>Scale <select aria-label="Scale" className={field} value={draft.scale} disabled={previewing}
-              onChange={e=>setDraft({...draft,scale:e.target.value as Draft['scale']})}>
-              {REGION_SCALES.map(value=><option key={value} value={value}>
-                {value==='scaled'&&draft.calibration?'Scaled (calibrated)':optionLabel(value)}
-              </option>)}</select></label>
-            <label>Lines represent <select aria-label="Lines represent" className={field} value={draft.lines} disabled={previewing}
-              onChange={e=>setDraft({...draft,lines:e.target.value as Draft['lines']})}>
-              {REGION_LINES.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
             <button className={button} type="button" disabled={previewing || drawing || !selected}
               onClick={()=>{if(selected)void run(selected,'preview');}}>
               Preview CAD Shapes
@@ -928,13 +1003,19 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
               onClick={()=>{if(selected)void run(selected,'port');}}>Port selection/region</button>
             <button className={button} type="button" disabled={previewing || drawing || !selected || Boolean(ntsIssue)}
               onClick={()=>{if(selected && !ntsIssue)void run(selected,'nts');}}>Preview NTS Pipe Runs</button>
+            {ntsIssue && selected && !isScaledPlanRegion(selected) && <span className="self-center">{ntsIssue}</span>}
+          </>}
+          <button type="button" className={button} disabled={!canRun}
+            onClick={()=>{if(selected&&current){stopDrawing();setV3Region({region:selected,frame:current});}}}>Engineering V3</button>
+          <button className={button} type="button" disabled={!current||previewing||drawing}
+            onClick={openV3Page}>Engineering V3 · whole page</button>
+            </div>
+          </details>
             {savedSelection && isScaledPlanRegion(savedSelection) && <button className={button} type="button" disabled={previewing || drawing || stale}
               onClick={()=>{
                 if (!fitsSourcePage(savedSelection.rect,current.width,current.height)) {setError('Region is outside this source page.');return;}
                 stopDrawing();setError('');setPlanRegion(savedSelection);
               }}>{savedSelection.calibration?'Open calibrated plan':'Calibrate scaled plan'}</button>}
-            {ntsIssue && selected && !isScaledPlanRegion(selected) && <span className="self-center">{ntsIssue}</span>}
-          </>}
         </>}
         {mode===id && id==='mto' && <>
           <p className="w-full">{selected?'The same rectangle is selected.':'Select a saved region or draw a rectangle on the source PDF.'}
@@ -985,47 +1066,6 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
           </div>
         </>}
       </div>)}
-      <div className="my-2 flex items-center gap-2 border rounded p-2 text-xs">
-        <button type="button" className={button+' font-semibold'} disabled={!canRun} onClick={()=>{if(selected&&current){stopDrawing();setV3Region({region:selected,frame:current});}}}>Engineering V3</button>
-        <button className={button} type="button" disabled={!current||previewing||drawing} onClick={openV3Page}>Engineering V3 · whole page</button>
-        <span>Reconstruct a selected region or the entire source page.</span>
-      </div>
-      {drawing && <div className="mb-2 flex items-center gap-2 text-xs">
-        <p role="status">Drag a box on the source page. Press Escape to stop drawing.</p>
-        <button className={button} type="button" onClick={stopDrawing}>Cancel rectangle</button>
-      </div>}
-      <div className="overflow-auto" aria-label="Source PDF viewport">
-        <div ref={sourcePageRef} className="relative mx-auto bg-white shadow" data-testid="source-region-page"
-          style={{width:`min(${100*zoom}%, ${56*zoom}rem, ${60*zoom*current.width/current.height}dvh)`,
-            touchAction:drawing?'none':undefined,cursor:drawing?'crosshair':'default'}}
-          tabIndex={drawing?0:undefined} onKeyDown={event=>{if(event.key==='Escape'&&drawing){event.stopPropagation();stopDrawing();}}}
-          onPointerDown={event=>{
-            if(!drawing || event.button!==0 || capture.current) return;
-            event.currentTarget.focus({preventScroll:true});event.currentTarget.setPointerCapture(event.pointerId);
-            capture.current={pointer:event.pointerId,start:point(event)};
-          }}
-          onPointerMove={event=>{
-            if(capture.current?.pointer!==event.pointerId)return;
-            const rect=rectFromDrag(capture.current.start,point(event));
-            setDragRect(rect);
-          }}
-          onPointerUp={event=>{
-            if(capture.current?.pointer!==event.pointerId)return;
-            const rect=rectFromDrag(capture.current.start,point(event));
-            stopDrawing();
-            if(rect.width<4||rect.height<4) {setError('Draw a larger rectangle (at least 4 × 4 PDF points).');return;}
-            setError('');
-            setDraft(value=>value?{...value,rect,calibration:undefined,...(value.recognition?{recognition:{...value.recognition,sectionCutConfirmed:undefined}}:{})}:value);
-          }}
-          onPointerCancel={stopDrawing} onLostPointerCapture={()=>{if(capture.current)stopDrawing();}}>
-          <SourcePageRaster image={current.image} pageNumber={pageNumber} />
-          <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${current.width} ${current.height}`} preserveAspectRatio="none">
-            {rows.filter(region=>region.id!==selectedId).map(region=><rect key={region.id} {...region.rect}
-              fill="#0ea5e930" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} />)}
-            {(dragRect || draft?.rect) && <rect {...(dragRect ?? draft?.rect)} fill="#0ea5e950" stroke="#0369a1" vectorEffect="non-scaling-stroke" strokeWidth={2} strokeDasharray="5 3" />}
-          </svg>
-        </div>
-      </div>
     </>}
   </section>;
 }

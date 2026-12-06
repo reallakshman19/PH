@@ -1,4 +1,4 @@
-import { drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
+import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { expect, test, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { degrees, PDFDocument, rgb } from 'pdf-lib';
@@ -87,6 +87,7 @@ test('replacing a PDF with unbacked Canvas edits requires an explicit discard', 
 async function selectCadRegion(page:Page,port:ReturnType<Page['getByTestId']>){
   const regions=await openPortRegion(page,port);
   await drawSourceRectangle(page,regions,[20,70,270,135]);
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByRole('button',{name:'Port selection/region'}).click();
 }
 
@@ -104,7 +105,9 @@ test('Pipe Runs ports to V3 by default; only explicit conversion places PDF anno
   await port.getByRole('button',{name:'Pipe Runs',exact:true}).click();
   const regions=await openPortRegion(page,port);
   await drawSourceRectangle(page,regions,[20,70,270,135]);
+  await expandRegionTools(regions, 'More canvas tools');
   await expect(regions.getByLabel('Canvas output')).toHaveValue('pipe');
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByRole('button',{name:'Port selection/region'}).click();
   const workspace=page.getByRole('region',{name:'Engineering V3 workspace'});
   await expect(workspace.getByLabel('Purpose',{exact:true})).toHaveValue('piping');
@@ -113,7 +116,9 @@ test('Pipe Runs ports to V3 by default; only explicit conversion places PDF anno
   await expect(page.getByRole('region',{name:'Normal PDF'}).locator('[data-annotation-type]')).toHaveCount(0);
 
   await workspace.getByRole('button',{name:'Back to Source Regions'}).click();
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByLabel('Canvas output').selectOption('pipeAnnotations');
+  await expandRegionTools(regions, 'More canvas tools');
   await regions.getByRole('button',{name:'Port selection/region'}).click();
   await expect(port.getByTestId('vector-port-status')).toContainText('Ported region:');
   await expect(page.getByRole('button',{name:'Pipe Runs · Loaded Geometry'})).toBeVisible();
@@ -165,6 +170,7 @@ test('Canvas V3 restores region display, zoom and pan across tools and Back', as
   await workspace.getByRole('button',{name:'Back to Source Regions',exact:true}).click();
   await expect(workspace).toHaveCount(0);
   await expect.poll(()=>pdfViewport.evaluate(el=>[el.scrollLeft,el.scrollTop])).toEqual(pdfScroll);
+  await expandRegionTools(page.getByRole('region', { name: 'Source Regions', exact: true }), 'More canvas tools');
   await page.getByRole('button',{name:'Port selection/region',exact:true}).click();
   await expect(preview.getByRole('button',{name:'Paths only',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(zoom).toHaveValue('4');
@@ -204,6 +210,7 @@ test('matching legacy PDF CAD edits migrate and V3 changes survive normal Save P
   await workspace.getByRole('button',{name:'Redo project edit',exact:true}).click();
   await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
   await workspace.getByRole('button',{name:'Back to Source Regions',exact:true}).click();
+  await expandRegionTools(page.getByRole('region', { name: 'Source Regions', exact: true }), 'More canvas tools');
   await page.getByRole('button',{name:'Port selection/region',exact:true}).click();
   await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
   await workspace.getByRole('button',{name:'Back to Source Regions',exact:true}).click();
@@ -225,6 +232,7 @@ test('matching legacy PDF CAD edits migrate and V3 changes survive normal Save P
     await inspector.getByRole('button',{name:'CAD Shapes',exact:true}).click();
     const regions=await openPortRegion(restored,inspector);
     await regions.getByRole('list',{name:'Saved source regions'}).getByRole('button',{name:'Page 1 selection',exact:true}).click();
+    await expandRegionTools(regions, 'More canvas tools');
     await regions.getByRole('button',{name:'Port selection/region',exact:true}).click();
     const reopened=restored.getByRole('region',{name:'Engineering V3 workspace'}).getByTestId('source-cad-preview');
     await expect(reopened.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
@@ -260,9 +268,19 @@ test.describe('touch navigation',()=>{
     await preview.getByRole('button',{name:'Paths only',exact:true}).click();
     const nav=preview.getByRole('toolbar',{name:'2D Canvas navigation'});
     await expect(nav.getByRole('button',{name:'Fit Page',exact:true})).toBeVisible();
-    const canvas=preview.getByTestId('source-cad-canvas'),box=await canvas.boundingBox();
-    if(!box)throw new Error('No touch viewport');
-    const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2);
+    const canvas=preview.getByTestId('source-cad-canvas');
+    // The scene can extend below its scroll viewport once the region toolbar is visible.
+    // Use two touch points inside the visible drawing, not the center of the unclipped scene.
+    const {x,y,width,height}=await canvas.evaluate(element=>{
+      const box=element.getBoundingClientRect();
+      const clip=element.closest('[data-testid="source-cad-viewport"]')?.getBoundingClientRect()??box;
+      const left=Math.max(box.left,clip.left,0),right=Math.min(box.right,clip.right,innerWidth);
+      const top=Math.max(box.top,clip.top,0),bottom=Math.min(box.bottom,clip.bottom,innerHeight);
+      return {x:Math.round((left+right)/2),y:Math.round((top+bottom)/2),width:right-left,height:bottom-top};
+    });
+    expect(width).toBeGreaterThan(120);
+    expect(height).toBeGreaterThan(20);
+    expect(await canvas.evaluate((element,p)=>[p.x-55,p.x+55].every(x=>document.elementFromPoint(x,p.y)===element),{x,y})).toBe(true);
     const cdp=await context.newCDPSession(page);
     const points=(d:number)=>[{x:x-d,y,id:1},{x:x+d,y,id:2}];
     try {

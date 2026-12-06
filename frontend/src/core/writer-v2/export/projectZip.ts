@@ -5,6 +5,8 @@ import { parseCadProject, type CadPathEdit, type CadProject } from '@/core/cad-g
 import { assertCanvasJoinReferences, parseNtsJoinProject, type NtsJoinProjectV1 } from '@/core/pipe-join/ntsJoinProject';
 import type { NtsJoin } from '@/core/pipe-join/ntsJoin';
 import JSZip from 'jszip';
+import { JsonStructuralAdmissionError, scanJsonStructure } from '@/core/admission/zip/jsonStructuralAdmission';
+import { WRITER_PROJECT_JSON_SOURCE_POLICY_V1 } from '@/core/admission/zip/writerProjectJsonSourcePolicy';
 import type {
   WriterDocumentMetaV2,
   WriterDocumentMode,
@@ -69,6 +71,26 @@ export interface WriterProjectOriginalPdfStorage {
 }
 
 export const ORIGINAL_PDF_MEMBER = 'original.pdf';
+const ENGINEERING_JSON_MEMBER = 'engineering.json';
+const ENGINEERING_JSON_BYTE_LIMIT = Math.min(
+  ENGINEERING_PROJECT_BYTE_LIMIT,
+  WRITER_PROJECT_JSON_SOURCE_POLICY_V1.pathByteLimits[ENGINEERING_JSON_MEMBER],
+);
+
+function engineeringExportBudgetIssue(json: string): string | undefined {
+  if (new TextEncoder().encode(json).byteLength > ENGINEERING_JSON_BYTE_LIMIT) {
+    return 'the engineering member byte limit';
+  }
+  try {
+    // Use the same non-parsing structural pass as standalone Writer import.
+    // A compact, byte-small CAD archive can still contain too many JSON values.
+    scanJsonStructure(json, ENGINEERING_JSON_MEMBER);
+  } catch (error) {
+    if (!(error instanceof JsonStructuralAdmissionError)) throw error;
+    return `the engineering member's ${error.measured.metric} limit`;
+  }
+  return undefined;
+}
 
 export interface ExportPdfHubProjectInput {
   originalPdfBytes?: Uint8Array | null;
@@ -200,9 +222,9 @@ export async function exportPdfHubWriterProject(
     const engineering=parseEngineeringProject({version:1,sourcePdfSha256:originalPdfSha256,...(input.engineering??{objects:[],calibrations:{}})},originalPdfSha256);
     // Extend the existing engineering payload, not the shared ZIP member catalog.
     const legacyJson=JSON.stringify(engineering);
-    const encoder=new TextEncoder();
     let json=hasV3?JSON.stringify({...engineering,canvasV3:JSON.parse(encodeArchive(input.engineeringV3!))}):legacyJson;
-    if(encoder.encode(json).byteLength>ENGINEERING_PROJECT_BYTE_LIMIT){
+    let budgetIssue=engineeringExportBudgetIssue(json);
+    if(budgetIssue){
       if(hasV3){
         const companionBlob=await exportProjectZip(input.engineeringV3!);
         v3RecoveryCompanion={
@@ -212,17 +234,20 @@ export async function exportPdfHubWriterProject(
         };
         const slimV3=stripBulkSourceGeometry(input.engineeringV3!);
         const slimJson=JSON.stringify({...engineering,canvasV3:JSON.parse(encodeArchive(slimV3))});
-        if(encoder.encode(slimJson).byteLength<=ENGINEERING_PROJECT_BYTE_LIMIT){
+        const slimIssue=engineeringExportBudgetIssue(slimJson);
+        if(!slimIssue){
           json=slimJson;
-          exportWarnings.push('Canvas V3 raw source cache exceeded the 16 MiB engineering member budget; configurations, groups, edits and routes were kept in the ZIP and a complete Canvas V3 recovery companion was exported.');
+          exportWarnings.push(`Canvas V3 raw source geometry exceeded ${budgetIssue}. The project keeps regions, routes and edits; the Canvas V3 recovery ZIP keeps the full model including raw source geometry.`);
+          budgetIssue=undefined;
         }else{
           json=legacyJson;
-          exportWarnings.push('Canvas V3 exceeded the 16 MiB engineering member budget; use the exported Canvas V3 recovery companion ZIP to restore the complete model.');
+          exportWarnings.push(`Canvas V3 exceeded ${slimIssue} even without raw source geometry. The project keeps the original PDF and region settings; use the Canvas V3 recovery ZIP for the full model and edits.`);
+          budgetIssue=engineeringExportBudgetIssue(json);
         }
       }
-      if(encoder.encode(json).byteLength>ENGINEERING_PROJECT_BYTE_LIMIT)throw new Error('Canvas/MTO project exceeds its 16 MiB geometry budget.');
+      if(budgetIssue)throw new Error(`Canvas/MTO project exceeds ${budgetIssue}; the exported project could not be reopened.`);
     }
-    files.engineering='engineering.json';zip.file(files.engineering,json);
+    files.engineering=ENGINEERING_JSON_MEMBER;zip.file(files.engineering,json);
   }
   if (ntsJoinProject) assertCanvasJoinReferences(ntsJoinProject,input.engineering);
 

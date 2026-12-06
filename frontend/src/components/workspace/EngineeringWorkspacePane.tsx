@@ -4,7 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import type { VectorRegionPortOptions } from '@/core/cad-modeling/store';
-import { openTakeoffWorkspace } from '@/core/cad-modeling/takeoffPresentation';
+import { openTakeoffWorkspace, type SourceRegionTool } from '@/core/cad-modeling/takeoffPresentation';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import type { SourceRegionMode } from './SourceRegionsPanel';
 import { Cad3DWorkspace } from '../cad/LazyCad3DWorkspace';
@@ -18,14 +18,15 @@ const SourceRegions = React.lazy(async () => ({
 }));
 
 export function EngineeringWorkspacePane({
-  is3DOpen, takeoffOpen, pageNumber, pdf, sourceRevision, ocrRegionRequest, sampleTour=false, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
+  is3DOpen, takeoffOpen, pageNumber, pdf, sourceRevision, sourceRegionRequest, sourceRegionMode, sampleTour=false, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
 }: {
   is3DOpen: boolean;
   takeoffOpen: boolean;
   pageNumber: number;
   pdf: PDFDocumentProxy | null;
   sourceRevision: string;
-  ocrRegionRequest: number | null;
+  sourceRegionRequest: number | null;
+  sourceRegionMode: SourceRegionTool | null;
   sampleTour?: boolean;
   onShowPdf: () => void;
   onClose: () => void;
@@ -33,20 +34,20 @@ export function EngineeringWorkspacePane({
   onLocateSourcePath: (preview: SourceScenePreview, pathId: string) => void;
   onOpenSaveProject: () => void;
 }) {
-  const [showRegions, setShowRegions] = useState(sampleTour || ocrRegionRequest!==null);
-  const [regionMode,setRegionMode] = useState<SourceRegionMode>(ocrRegionRequest===null?'canvas':'ocr');
+  const [showRegions, setShowRegions] = useState(sampleTour || sourceRegionRequest!==null);
+  const [regionMode,setRegionMode] = useState<SourceRegionMode>(sourceRegionMode??'canvas');
   const [regionPort,setRegionPort] = useState<{revision:string;options:VectorRegionPortOptions}>();
   // Preserve the drawn selection after a Canvas port without leaving an editable
   // overlay mounted over the ordinary PDF.
-  const [regionsVisited,setRegionsVisited] = useState(sampleTour || ocrRegionRequest!==null);
-  const [seenOcrRequest,setSeenOcrRequest]=useState(ocrRegionRequest);
+  const [regionsVisited,setRegionsVisited] = useState(sampleTour || sourceRegionRequest!==null);
+  const [seenSourceRequest,setSeenSourceRequest]=useState(sourceRegionRequest);
   const [sourceEntry,setSourceEntry]=useState(0);
-  if(seenOcrRequest!==ocrRegionRequest) {
-    setSeenOcrRequest(ocrRegionRequest);
-    if(ocrRegionRequest!==null) {
+  if(seenSourceRequest!==sourceRegionRequest) {
+    setSeenSourceRequest(sourceRegionRequest);
+    if(sourceRegionRequest!==null && sourceRegionMode) {
       setShowRegions(true);
       setRegionsVisited(true);
-      setRegionMode('ocr');
+      setRegionMode(sourceRegionMode);
       setSourceEntry(entry=>entry+1);
     }
   }

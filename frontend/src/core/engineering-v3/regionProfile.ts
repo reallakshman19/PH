@@ -291,9 +291,15 @@ export function suggestRegionProfile(input: {
 
   for (const path of paths) {
     if (path.content || path.paintingOp === 'clip-only') continue;
-    const isClosed = Boolean(path.analytic) || path.subpaths.some(s => s.isClosed);
-    if (isClosed) closedShapes++;
-    for (const sub of path.subpaths) {
+    const fullEllipse = path.analytic && Math.abs(path.analytic.sweep) >= 2*Math.PI-1e-5;
+    const closes = path.subpaths.map(sub => {
+      const a=sub.points[0], b=sub.points.at(-1);
+      // PDF producers may return to the starting point without a close-path operator.
+      return sub.isClosed || Boolean(a&&b&&sub.points.length>=4&&Math.hypot(b.x-a.x,b.y-a.y)<=0.1);
+    });
+    if (fullEllipse || closes.some(Boolean)) closedShapes++;
+    for (const [index,sub] of path.subpaths.entries()) {
+      const closed = Boolean(fullEllipse) || closes[index];
       if (sub.operations.length < 2) continue;
       for (let i = 1; i < sub.points.length; i++) {
         const a = sub.points[i - 1];
@@ -304,15 +310,15 @@ export function suggestRegionProfile(input: {
         if (len < 2) continue;
         if (dy <= dx * 0.05) hSpans.push({ y: (a.y + b.y) / 2, x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), len });
         else if (dx <= dy * 0.05) vSpans.push({ x: (a.x + b.x) / 2, y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y), len });
-        else if (!sub.isClosed && Math.min(dx, dy) / Math.max(dx, dy) > 0.25) diagonalLines++;
+        else if (!closed && Math.min(dx, dy) / Math.max(dx, dy) > 0.25) diagonalLines++;
       }
-      if (!sub.isClosed && Number.isFinite(path.strokeWidth) && path.strokeWidth > 0) {
+      if (!closed && Number.isFinite(path.strokeWidth) && path.strokeWidth > 0) {
         openStrokeWidths.push(path.strokeWidth);
       }
     }
   }
 
-  const instrumentTagCount = texts.filter(t => INSTRUMENT_TAG_RE.test(t)).length;
+  const instrumentTagCount = new Set(texts.flatMap(text=>text.split(/\s+/).filter(t=>INSTRUMENT_TAG_RE.test(t)))).size;
 
   // Instrument bubbles / tags + closed shapes + lines -> P&ID / PEFS (prioritized over frame lines)
   if (instrumentTagCount >= 2 && closedShapes >= 2 && paths.length >= 4) {

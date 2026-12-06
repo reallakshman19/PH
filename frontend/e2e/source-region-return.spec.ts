@@ -1,3 +1,4 @@
+import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import {expect,test,type Locator,type Page} from '@playwright/test';
 import {stubNativeFilePickers} from './fixtures/stubNativeFilePickers';
 
@@ -24,6 +25,7 @@ async function pixels(source:Locator){
 async function checkDrawing(source:Locator,before:Awaited<ReturnType<typeof pixels>>){
   await expect(source.getByLabel('Name',{exact:true})).toHaveValue('Practice pipe centerline');
   await source.getByRole('tab',{name:'Canvas',exact:true}).click();
+  await expandRegionTools(source, 'More canvas tools');
   await expect(source.getByRole('button',{name:'Preview CAD Shapes',exact:true})).toBeEnabled();
   // The SVG region outline and a visible canvas alone do not prove the PDF was painted.
   expect(await pixels(source)).toEqual(before);

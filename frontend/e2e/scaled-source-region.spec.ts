@@ -23,7 +23,7 @@ test('marked plan accepts agreeing printed dimensions and reopens them without c
   await pdf.getByRole('button',{name:'Open Canvas & MTO'}).click();
   await page.getByRole('button',{name:'Source Regions',exact:true}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
-  await regions.getByRole('button',{name:'New rectangle'}).click();
+  await regions.getByRole('button',{name:'Draw new region'}).click();
   const box=(await regions.getByTestId('source-region-page').boundingBox())!;
   // This inner rectangle covers page-space x=40..440 and y=40..340.
   await page.mouse.move(box.x+box.width*0.08,box.y+box.height*0.10);

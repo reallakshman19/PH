@@ -75,8 +75,10 @@ export function compactArchiveForExport(archive:EngineeringProjectArchive):unkno
   return {...archive,sharedSources,regions:compactRegions};
 }
 
-const BULK_GEOMETRY_OMITTED = 'Bulk source geometry omitted in embedded fallback due to 16 MiB member limit; import the V3 recovery companion ZIP or reacquire from source PDF.';
-export const isArchiveGeometryOmitted=(acquired:AcquiredRegion)=>acquired.archiveGeometryOmitted===true||acquired.notes.includes(BULK_GEOMETRY_OMITTED);
+const LEGACY_BULK_GEOMETRY_OMITTED = 'Bulk source geometry omitted in embedded fallback due to 16 MiB member limit; import the V3 recovery companion ZIP or reacquire from source PDF.';
+const BULK_GEOMETRY_OMITTED = 'Bulk source geometry omitted to keep the project ZIP reopenable; import the V3 recovery companion ZIP or reacquire from the original PDF.';
+export const isArchiveGeometryOmitted=(acquired:AcquiredRegion)=>acquired.archiveGeometryOmitted===true
+  ||acquired.notes.includes(BULK_GEOMETRY_OMITTED)||acquired.notes.includes(LEGACY_BULK_GEOMETRY_OMITTED);
 /** Retain 100% of V3 routes, edits, profiles, exclusions and templates while dropping bulky raw paths for oversized fallback exports (C00.11a). */
 export function stripBulkSourceGeometry(archive:EngineeringProjectArchive):EngineeringProjectArchive{
   return {

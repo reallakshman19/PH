@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
-import { drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
+import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', async ({page})=>{
@@ -30,6 +30,7 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   const button=(name:string)=>region.getByRole('button',{name,exact:true});
 
   await drawSourceRectangle(page,region,[45,64,207,188]);
+  await expandRegionTools(region, 'More canvas tools');
   await expect(button('Preview CAD Shapes')).toBeEnabled();
   await expect(button('Recognize area')).toHaveCount(0);
   const canvasTab=region.getByRole('tab',{name:'Canvas',exact:true});
@@ -51,16 +52,21 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   await expect(region.getByLabel('Read as').getByRole('option')).toHaveText(['Text','Text · Low contrast','Ruled table','Equation']);
   expect(await rect()).toEqual(originalRect);
   await canvasTab.click();
+  await expandRegionTools(region, 'More canvas tools');
   await expect(button('Port selection/region')).toBeEnabled();
+  await expandRegionTools(region, 'Region options');
   await expect(button('Remove region')).toBeEnabled();
   await expect(button('Save region')).toBeDisabled();
+  await expandRegionTools(region, 'More canvas tools');
   await expect(button('Preview NTS Pipe Runs')).toBeDisabled();
   await expect(region).toContainText('Mark this region Not to scale');
   await region.getByLabel('View',{exact:true}).selectOption('plan');
   await region.getByLabel('Scale',{exact:true}).selectOption('nts');
   await region.getByLabel('Lines represent').selectOption('centerline');
+  await expandRegionTools(region, 'More canvas tools');
   await expect(button('Preview NTS Pipe Runs')).toBeEnabled();
 
+  await expandRegionTools(region, 'More canvas tools');
   await button('Preview CAD Shapes').click();
   const preview=page.getByRole('region',{name:'Guided CAD preview'});
   await expect(preview.getByTestId('source-cad-count')).toHaveText('Page 131 region: 2 source paths');
@@ -69,6 +75,7 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   await openPortRegion(page,page.getByTestId('pdf-vector-port-panel'));
   await expect(sourcePage).toHaveValue('131');
   expect(await rect()).toEqual(originalRect);
+  await expandRegionTools(region, 'More canvas tools');
   await button('Preview NTS Pipe Runs').click();
   const nts=page.getByRole('region',{name:'Guided NTS pipe preview'});
   await expect(nts.getByLabel('Sheet tolerance (mm)')).toHaveValue('6');
@@ -106,6 +113,7 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   await expect(sourcePage).toHaveValue('131');
   expect(await rect()).toEqual(originalRect);
   await expect(region.getByLabel('Lines represent')).toHaveValue('centerline');
+  await expandRegionTools(region, 'More canvas tools');
   await button('Port selection/region').click();
   const canvas=page.getByRole('region',{name:'Engineering V3 workspace'});
   await expect(canvas.getByTestId('source-cad-count')).toHaveText('Page 131 region: 2 source paths');
@@ -115,7 +123,9 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
 
   await canvas.getByRole('button',{name:'Back to Source Regions',exact:true}).click();
   expect(await rect()).toEqual(originalRect);
+  await expandRegionTools(region, 'More canvas tools');
   await expect(button('Port selection/region')).toBeEnabled();
+  await expandRegionTools(region, 'Region options');
   await button('Remove region').click();
   await expect(region.getByRole('status').filter({hasText:'Region removed.'})).toBeVisible();
   await expect(region.getByRole('list',{name:'Saved source regions'})).toHaveCount(0);

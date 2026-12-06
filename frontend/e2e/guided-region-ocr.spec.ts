@@ -20,7 +20,7 @@ async function start(page:Page,source:Buffer,profile:string,box:[number,number,n
   await pdf.getByRole('button',{name:'Open Canvas & MTO'}).click();
   await page.getByRole('button',{name:'Source Regions',exact:true}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
-  await regions.getByRole('button',{name:'New rectangle'}).click();
+  await regions.getByRole('button',{name:'Draw new region'}).click();
   const view=regions.getByTestId('source-region-page');
   const b=(await view.boundingBox())!;
   await page.mouse.move(b.x+box[0]*b.width,b.y+box[1]*b.height);
@@ -167,7 +167,7 @@ test('a mixed source page runs paragraph, equation, and ruled-table plans indepe
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
   await expect(regions).toBeVisible();
   async function add(name:string,profile:string,cleanupLabel:string,cleanup:string,box:[number,number,number,number]) {
-    await regions.getByRole('button',{name:'New rectangle'}).click();
+    await regions.getByRole('button',{name:'Draw new region'}).click();
     const view=regions.getByTestId('source-region-page');
     await view.scrollIntoViewIfNeeded();
     const b=(await view.boundingBox())!;

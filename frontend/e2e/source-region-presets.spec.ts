@@ -1,3 +1,4 @@
+import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import {expect,test,type Page} from '@playwright/test';
 import {PDFDocument} from 'pdf-lib';
 import {readFile} from 'node:fs/promises';
@@ -13,13 +14,14 @@ async function openDraft(page:Page,bytes:Buffer,name:string){
   await pdf.getByRole('button',{name:'Open Canvas & MTO'}).click();
   await page.getByRole('button',{name:'Source Regions',exact:true}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
-  await regions.getByRole('button',{name:'New rectangle'}).click();
+  await regions.getByRole('button',{name:'Draw new region'}).click();
   const box=(await regions.getByTestId('source-region-page').boundingBox())!;
   await page.mouse.move(box.x+box.width*.11,box.y+box.height*.11);
   await page.mouse.down();
   await page.mouse.move(box.x+box.width*.48,box.y+box.height*.41,{steps:4});
   await page.mouse.up();
   await regions.getByLabel('Name',{exact:true}).fill(name);
+  await expandRegionTools(regions, 'Region options');
   await regions.getByText('Region presets',{exact:true}).click();
   return {regions,pdf};
 }
