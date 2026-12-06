@@ -1,6 +1,7 @@
 import { dispatchPdfCommand } from './dispatch';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { useToastStore } from '@/core/toast/store';
+import { warn } from '@/core/logger/service';
 import { isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
 import { captureDocumentMutationOwner, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import {
@@ -43,6 +44,10 @@ async function executeNow(
     );
   }
   const result = await dispatchPdfCommand(input, owner);
+  if (result.warnings?.length) warn('session', 'Command completed with recovery warnings', {
+    commandType: result.commandType, commandId: result.commandId, outcome: result.outcome,
+    warnings: [...new Set(result.warnings)],
+  });
   // Interactive callers download recovery output. API and macro callers get the artifact.
   if (result.outcome === 'recovered' && result.artifacts?.length
     && ['toolbar', 'thumbnail-menu', 'thumbnail-drag-drop', 'document-workspace', 'shortcut'].includes(input.command.source)

@@ -13,8 +13,11 @@ export async function emergencyDownloadCommittedPdf(input: {
     baseBytes: input.workingBytes,
     annotations: input.annotations,
     writerElements: input.writerElements,
+    recoverIndependentStages: true,
+    // An emergency copy must never infer authority for rewriting original objects.
+    nativeAuthorizationWarning: 'Emergency recovery preserves source-native annotations.',
   });
 
-  const safeName = input.fileName.replace(/\.pdf$/i, '') + '-recovery.pdf';
+  const safeName = input.fileName.replace(/\.pdf$/i, '') + '-recovery-with-warnings.pdf';
   FileAdapter.downloadBytes(committed.bytes, safeName);
 }

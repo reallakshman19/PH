@@ -18,7 +18,7 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 export { getVerifiedNativeAuthorization } from './nativeSaveAuthorization';
 import { saveAnnotations } from '@/core/annotations/persistence';
-import { writeAnnotationRecoveryDraft } from './annotationRecoveryDraft';
+import { writeAnnotationRecoveryDraft, readAnnotationRecoveryDraft } from './annotationRecoveryDraft';
 import { loadAppBookmarks } from '@/core/bookmarks/persistence';
 import type { AppBookmark } from '@/core/bookmarks/types';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
@@ -450,5 +450,30 @@ export async function performEditablePdfSave(
       message: detail,
     });
     return false;
+  }
+}
+
+/** User-invoked portable recovery data. It is deliberately not an authority
+ * token: importing native changes still requires the matching source PDF. */
+export async function downloadCurrentAnnotationRecovery(addToast: AddToastFn): Promise<void> {
+  const owner = captureDocumentMutationOwner();
+  const key = owner.session.documentKey;
+  if (!key || !owner.session.fileName) return;
+  try {
+    const state = useAnnotationStore.getState();
+    const [working, disputed] = await Promise.all([
+      readAnnotationRecoveryDraft(key), readAnnotationRecoveryDraft(key, 'disputed'),
+    ]);
+    assertDocumentMutationOwner(owner);
+    const latest = useAnnotationStore.getState();
+    if (latest !== state) throw new Error('Annotation state changed during capture; retry download.');
+    const payload = { format: 'docplane-annotation-recovery-v1', documentKey: key,
+      fileName: owner.session.fileName, annotations: state.annotations,
+      nativeDeletionTombstones: state.nativeDeletionTombstones, working, disputed };
+    FileAdapter.downloadBytes(new TextEncoder().encode(JSON.stringify(payload)),
+      owner.session.fileName.replace(/\.pdf$/i, '') + '-annotation-recovery.json', 'application/json');
+    addToast({ type: 'info', title: 'Recovery data download started', message: 'Keep this data with the matching original PDF. The active document and original file are unchanged.' });
+  } catch (cause) {
+    addToast({ type: 'error', title: 'Recovery data download unavailable', message: String(cause) + '. Edits remain open.' });
   }
 }

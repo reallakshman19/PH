@@ -516,7 +516,7 @@ export function useAnnotationPersistence({
       void saveAnnotations(documentKey, hydrated, {
         nativeSourceKeys: imported.annotations.map(nativeSourceKey),
         nativeDeletionTombstones: validTombstones,
-      }).then(() => clearSupersededAnnotationDraft(documentKey, baselineAt)).catch((err) => {
+      }).then(() => { void clearSupersededAnnotationDraft(documentKey, baselineAt, { annotations: hydrated, nativeSourceKeys: null, nativeDeletionTombstones: validTombstones }); }).catch((err) => {
         void writeAnnotationRecoveryDraft(documentKey, { annotations: hydrated, nativeSourceKeys: imported.annotations.map(nativeSourceKey), nativeDeletionTombstones: validTombstones }, false).catch(() => undefined);
         if (ownsSource()) {
           useAnnotationStore.setState({
@@ -570,7 +570,7 @@ export function useAnnotationPersistence({
       const persist = incomplete
         ? writeAnnotationRecoveryDraft(documentKey, snapshot, true)
         : saveAnnotations(documentKey, annotations, { nativeDeletionTombstones })
-          .then(() => clearSupersededAnnotationDraft(documentKey, writeAt))
+          .then(() => { void clearSupersededAnnotationDraft(documentKey, writeAt, snapshot); })
           .catch(() => writeAnnotationRecoveryDraft(documentKey, snapshot, false));
       void persist.catch(err => {
         logError('annotation', 'Annotation autosave failed', {

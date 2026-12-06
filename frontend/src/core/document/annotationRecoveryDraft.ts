@@ -45,7 +45,7 @@ export async function readAnnotationRecoveryDraft(key: string, slot: RecoveryDra
   } catch { return null; }
 }
 
-export function writeAnnotationRecoveryDraft(key: string, snapshot: AnnotationSnapshot, incomplete: boolean, slot: RecoveryDraftSlot = 'working'): Promise<void> {
+export async function writeAnnotationRecoveryDraft(key: string, snapshot: AnnotationSnapshot, incomplete: boolean, slot: RecoveryDraftSlot = 'working'): Promise<void> {
   const name = fileName(key, slot);
   // Capture now, not after asynchronous filesystem acquisition.
   const draft: AnnotationRecoveryDraft = { ...snapshot, version: 1, documentKey: key, slot, updatedAt: Date.now(), incomplete };
@@ -53,6 +53,15 @@ export function writeAnnotationRecoveryDraft(key: string, snapshot: AnnotationSn
   const job = (pending.get(name) ?? Promise.resolve()).catch(() => undefined).then(async () => {
     const dir = await folder(true);
     const handle = await dir.getFileHandle(name, { create: true });
+    const previous = await handle.getFile();
+    if (previous.size > 0) {
+      // Preserve an earlier disputed record; do not overwrite it with the
+      // reconciled display model or a different unresolved claim.
+      if (slot === 'disputed') return;
+      let old: unknown;
+      try { old = JSON.parse(await previous.text()); } catch { /* replace invalid fallback only */ }
+      if (validDraft(old, key, slot) && old.updatedAt > draft.updatedAt) return;
+    }
     const stream = await handle.createWritable();
     try {
       // Do not let a later-arriving older snapshot replace a newer one.
@@ -72,14 +81,18 @@ export function writeAnnotationRecoveryDraft(key: string, snapshot: AnnotationSn
 
 /** Only clear a working fallback once a newer primary write is confirmed.
  * Never delete the disputed recovery slot automatically. */
-export async function clearSupersededAnnotationDraft(key: string, confirmedAt: number): Promise<void> {
+export async function clearSupersededAnnotationDraft(key: string, confirmedAt: number, confirmed: AnnotationSnapshot): Promise<void> {
   const name = fileName(key, 'working');
   const job = (pending.get(name) ?? Promise.resolve()).catch(() => undefined).then(async () => {
     try {
       const dir = await folder(false);
       const file = await (await dir.getFileHandle(name)).getFile();
       const value: unknown = JSON.parse(await file.text());
-      if (validDraft(value, key, 'working') && !value.incomplete && value.updatedAt < confirmedAt) await dir.removeEntry(name);
+      if (validDraft(value, key, 'working') && !value.incomplete && value.updatedAt < confirmedAt
+        && JSON.stringify(value.annotations) === JSON.stringify(confirmed.annotations)
+        && JSON.stringify(value.nativeDeletionTombstones ?? []) === JSON.stringify(confirmed.nativeDeletionTombstones ?? [])) {
+        await dir.removeEntry(name);
+      }
     } catch { /* failed cleanup must never fail Save */ }
   });
   pending.set(name, job);

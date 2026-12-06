@@ -94,8 +94,9 @@ const writeAnnotations = async (
   annotations: PdfAnnotation[],
   options: SaveAnnotationOptions,
 ): Promise<void> => {
+  let db: IDBPDatabase<AnnotationDbSchema> | undefined;
   try {
-    const db = await getDb();
+    db = await getDb();
     const tx = db.transaction(STORE_NAME, 'readwrite');
     // Other save paths (history, toolbar, autosave) must not erase the native
     // deletion baseline established during source hydration.
@@ -134,15 +135,18 @@ const writeAnnotations = async (
       'Failed to save annotations to IndexedDB',
       err,
     );
+  } finally {
+    db?.close?.();
   }
 };
 
 export const loadAnnotationSnapshotOrNull = async (
   documentKey: string,
 ): Promise<AnnotationSnapshot | null> => {
+  let db: IDBPDatabase<AnnotationDbSchema> | undefined;
   try {
     await pendingWrites.get(documentKey);
-    const db = await getDb();
+    db = await getDb();
     const result = await db.get(STORE_NAME, documentKey);
 
     // A malformed recovery record is not an empty cache. An empty cache
@@ -184,6 +188,8 @@ export const loadAnnotationSnapshotOrNull = async (
       'Failed to load annotations from IndexedDB',
       err,
     );
+  } finally {
+    db?.close?.();
   }
 };
 

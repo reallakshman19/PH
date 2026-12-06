@@ -11,9 +11,11 @@ import {
 import { openWithPasswordRetry } from '@/core/pdf/passwordPromptBridge';
 import {
   buildCurrentFlattenedPdf,
+  downloadCurrentAnnotationRecovery,
   performEditablePdfSave,
 } from '@/core/document/fileSaveWorkflow';
 import { useSessionStore } from '@/core/session/store';
+import { useAnnotationStore } from '@/core/annotations/store';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { error as logError, warn } from '@/core/logger/service';
 import { useToastStore } from '@/core/toast/store';
@@ -58,6 +60,7 @@ export const ToolbarFile: React.FC = () => {
   const isBlankWriterDocument = Boolean(blankWriterMeta);
   const addToast = useToastStore((state) => state.addToast);
 
+  const recoveryIncomplete = useAnnotationStore(state => state.nativeIntegrity.status === 'INCOMPLETE' || state.nativeIntegrity.status === 'FAILED');
   const canPrint = Boolean(workingBytes) || isBlankWriterDocument;
 
   const handleOpen = async () => {
@@ -272,6 +275,8 @@ export const ToolbarFile: React.FC = () => {
           <Download className="w-4 h-4" />
         </Button>
       </Tooltip>
+
+      {workingBytes && recoveryIncomplete && <Button variant="ghost" size="sm" onClick={() => void downloadCurrentAnnotationRecovery(addToast)}>Download recovery data</Button>}
 
       <Tooltip content="Export flattened PDF">
         <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={() => void handleFlattenedExport('annotated')} disabled={!workingBytes}>
