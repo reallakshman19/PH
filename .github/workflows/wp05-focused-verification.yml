@@ -119,7 +119,7 @@ jobs:
           python frontend/e2e/fixtures/wp05-source-f01-f08/verify_fixtures.py
       - name: Install pinned Chromium
         run: pnpm -C frontend exec playwright install --with-deps chromium
-      - name: Compile production DocSpace
+      - name: Compile production DocPlane
         run: VITE_BASE_PATH=/Pdf-Hub/ pnpm -C frontend run build
       - name: Boot built production preview
         run: |

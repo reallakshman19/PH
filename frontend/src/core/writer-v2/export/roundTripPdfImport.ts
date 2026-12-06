@@ -28,7 +28,7 @@ type PDFDictT = import('pdf-lib').PDFDict;
  * Detect and extract the editable Writer project ZIP that
  * {@link exportRoundTripWriterPdf} embeds as a PDF file attachment.
  *
- * Returns `null` when the PDF carries no DocSpace editable layer (i.e. it is a
+ * Returns `null` when the PDF carries no DocPlane editable layer (i.e. it is a
  * plain or externally-flattened PDF), so callers can fall back gracefully.
  */
 export async function extractWriterProjectFromPdf(
