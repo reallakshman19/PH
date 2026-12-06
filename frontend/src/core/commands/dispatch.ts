@@ -441,7 +441,7 @@ async function buildImportedDonorNodes(
 }
 
 interface ApplyMutationOptions {
-  nativeChangesMaterialized?: boolean;
+  nativeChangesMaterialized?: import('./transaction/documentTransaction').CommitDocumentMutationInput['nativeChangesMaterialized'];
   ocrPagePolicy?: OcrPageMutationPolicy;
   revisionMetadata?: DocumentMutationRevisionMetadata;
 }
@@ -868,6 +868,10 @@ export async function dispatchPdfCommand(
             pageGraph,
             nextPageGraph,
           );
+        if (nativeChangesMaterialized && (useAnnotationStore.getState().annotations !== originalAnnotations
+          || useAnnotationStore.getState().nativeDeletionTombstones !== annotationState.nativeDeletionTombstones)) {
+          reorderCopyWarning = 'A reordered copy contains the prepared annotation snapshot; newer edits remain in the open document.';
+        }
         if (reorderCopyWarning) {
           assertDocumentMutationOwner(owner);
           return commandSuccess(command, false, reorderCopyWarning, undefined, undefined, [{
@@ -885,7 +889,7 @@ export async function dispatchPdfCommand(
           undefined,
           undefined,
           nextPageGraph,
-          { nativeChangesMaterialized },
+          { nativeChangesMaterialized: nativeChangesMaterialized ? { annotations: originalAnnotations, tombstones: annotationState.nativeDeletionTombstones } : undefined },
         );
         return commandSuccess(command, true, 'Page reordered', result.nextBytes, result.nextPageCount);
       }
@@ -924,6 +928,10 @@ export async function dispatchPdfCommand(
             pageGraph,
             nextPageGraph,
           );
+        if (nativeChangesMaterialized && (useAnnotationStore.getState().annotations !== originalAnnotations
+          || useAnnotationStore.getState().nativeDeletionTombstones !== annotationState.nativeDeletionTombstones)) {
+          reorderCopyWarning = 'A reordered copy contains the prepared annotation snapshot; newer edits remain in the open document.';
+        }
         if (reorderCopyWarning) {
           assertDocumentMutationOwner(owner);
           return commandSuccess(command, false, reorderCopyWarning, undefined, undefined, [{
@@ -941,7 +949,7 @@ export async function dispatchPdfCommand(
           undefined,
           undefined,
           nextPageGraph,
-          { nativeChangesMaterialized },
+          { nativeChangesMaterialized: nativeChangesMaterialized ? { annotations: originalAnnotations, tombstones: annotationState.nativeDeletionTombstones } : undefined },
         );
         return commandSuccess(command, true, 'Pages reordered', result.nextBytes, result.nextPageCount);
       }

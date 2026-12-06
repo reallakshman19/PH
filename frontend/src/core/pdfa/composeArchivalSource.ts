@@ -146,6 +146,12 @@ export async function composeArchivalSourcePdf(
       });
       deferredNativeEdits = committed.deferredNativeEdits;
       workingBytes = new Uint8Array(committed.bytes);
+    } else if (session.isReviewDirty || annotationsState.nativeDeletionTombstones.length
+      || legacyWriter.elements.length || annotationsState.annotations.some(item =>
+        !item.data.nativeSourceRef || item.data.nativeEditProvenance || item.data.nativeCopySource)) {
+      // Do not silently omit pending markup from a labelled archival candidate.
+      // The user-facing recovery exporter delivers an ordinary PDF instead.
+      throw new Error('Pending native annotation recovery is incomplete; preparing a separate ordinary PDF.');
     }
   }
 

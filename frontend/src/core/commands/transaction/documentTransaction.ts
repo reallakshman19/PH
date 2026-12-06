@@ -77,7 +77,10 @@ export interface CommitDocumentMutationInput {
   afterBytes: Uint8Array;
   nextAnnotations?: PdfAnnotation[];
   /** Native edits/deletions already serialized into the committed PDF. */
-  nativeChangesMaterialized?: boolean;
+  nativeChangesMaterialized?: {
+    annotations: readonly PdfAnnotation[];
+    tombstones: readonly import('@/core/annotations/nativeIntegrity').NativeDeletionTombstone[];
+  };
   nextWriterElements?: WriterElementV2[];
   nextSelectedPages?: number[];
   nextCurrentPage?: number;
@@ -343,6 +346,15 @@ export async function commitDocumentMutation(
     );
   }
 
+  const assertMaterializedAnnotationSnapshot = () => {
+    if (!input.nativeChangesMaterialized) return;
+    const current = useAnnotationStore.getState();
+    if (current.annotations !== input.nativeChangesMaterialized.annotations
+      || current.nativeDeletionTombstones !== input.nativeChangesMaterialized.tombstones) {
+      throw new DocumentMutationTransactionError('prepare', 'Native annotation changes arrived during page reorder; the active edits were retained.');
+    }
+  };
+  assertMaterializedAnnotationSnapshot();
   const annotationState = useAnnotationStore.getState();
   const remappedTombstones = input.nativeChangesMaterialized ? [] : (
     nextDocumentKey === sessionSnapshot.documentKey
@@ -465,6 +477,7 @@ export async function commitDocumentMutation(
   }
 
   assertDocumentMutationOwner(owner);
+  assertMaterializedAnnotationSnapshot();
   const annotationSnapshot = {
     annotations: [...annotationState.annotations],
     pageCalibrations: { ...annotationState.pageCalibrations },
@@ -546,6 +559,7 @@ export async function commitDocumentMutation(
   };
 
   assertDocumentMutationOwner(owner);
+  assertMaterializedAnnotationSnapshot();
   try {
     useSessionStore.getState().commitMutation({
       bytes: effectiveAfterBytes,
