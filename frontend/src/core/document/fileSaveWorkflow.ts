@@ -281,6 +281,9 @@ export async function performEditablePdfSave(
       });
       let bytes = composed.bytes;
       recoveryWarnings.push(...(composed.recoveryWarnings ?? []));
+      for (const warning of composed.writerExportWarnings ?? []) {
+        recoveryWarnings.push(`Page ${warning.pageNumber}, callout ${warning.elementId}: ${warning.fallback === 'skipped' ? 'not applied; edit remains open' : 'raster fallback used'}. ${warning.reason}`);
+      }
       if (writer) {
         stage = 'writer';
         assertSnapshotCurrent();

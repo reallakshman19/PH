@@ -208,6 +208,25 @@ describe('independent composition recovery', () => {
     expect((await readNativePdfAnnotations(copy.bytes)).annotations).toHaveLength(1);
   });
 
+  it('retains an unproven imported edit while applying an independent new annotation', async () => {
+    const original = await composeEditablePdf({ baseBytes: await createPdf(), annotations: [comment], writerElements: [] });
+    const [imported] = (await readNativePdfAnnotations(original.bytes)).annotations;
+    const next = { ...comment, id: 'independent-new-comment', data: { ...comment.data, text: 'Independent addition' } };
+    const copy = await composeEditablePdf({
+      baseBytes: original.bytes, annotations: [
+        { ...imported, data: { ...imported.data, text: 'Unproven edit' } }, next,
+      ], writerElements: [], replaceManagedAnnotations: true,
+      nativeDeletionAuthorization: {
+        sourceRevision: original.documentKey, sourcePageIds: ['page-1'], tombstones: [],
+      },
+      preserveUnsupportedNativeEdits: true, recoverIndependentStages: true,
+    });
+    const result = (await readNativePdfAnnotations(copy.bytes)).annotations;
+    expect(result).toHaveLength(2);
+    expect(result.map(item => item.data.text)).toEqual(expect.arrayContaining(['Keep this editable', 'Independent addition']));
+    expect(copy.deferredNativeEdits).toEqual(expect.arrayContaining([expect.objectContaining({ annotationId: imported.id })]));
+  });
+
   it('keeps the normal successful path free of recovery warnings', async () => {
     const result = await composeEditablePdf({
       baseBytes: await createPdf(), annotations: [comment], writerElements: [], recoverIndependentStages: true,
