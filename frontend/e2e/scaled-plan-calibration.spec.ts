@@ -1,3 +1,4 @@
+import { openCanvasAndMto } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -17,7 +18,7 @@ test('Scaled Plan needs two in-area witnesses before showing a preview distance'
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'scaled-plan.pdf',mimeType:'application/pdf',buffer:Buffer.from(await src.save())});
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await page.getByTitle('Takeoff',{exact:true}).click();
+  await openCanvasAndMto(page);
   const port=page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button',{name:'CAD Shapes',exact:true}).click();
   await port.getByTestId('port-page-vectors-btn').click();

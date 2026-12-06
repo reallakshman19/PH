@@ -15,7 +15,7 @@ export type SidebarTab =
   | 'ocr'
   | 'redaction';
 
-export type InspectorTab = 'properties' | 'text' | 'style' | 'history' | 'review' | 'takeoff' | 'redaction' | 'compliance';
+export type InspectorTab = 'properties' | 'text' | 'style' | 'history' | 'review' | 'redaction' | 'compliance';
 export type RibbonTab = 'file' | 'organize' | 'annotate' | 'macro' | 'view';
 
 export interface ExistingPdfTextSelection {

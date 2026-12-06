@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasAndMto, openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -45,7 +45,7 @@ async function openFixture(page: Page, bytes: Buffer, name = 'cad-canvas-basis-r
 }
 
 async function openTakeoff(page: Page) {
-  await page.getByTitle('Takeoff', { exact: true }).click();
+  await openCanvasAndMto(page);
   const takeoff = page.getByTestId('takeoff-inspector-tab');
   await takeoff.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)', exact: true }).uncheck();
   return takeoff;

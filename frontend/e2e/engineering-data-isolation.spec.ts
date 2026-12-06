@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasAndMto, openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -19,7 +19,7 @@ test('isolated Pipe Runs, table undo, project reopen and explicit publish', asyn
   await chooser.setFiles({name:'isolated.pdf',mimeType:'application/pdf',buffer:source});
   const pdf=page.getByRole('region',{name:'Normal PDF'});
   await expect(pdf.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await page.getByTitle('Takeoff',{exact:true}).click();
+  await openCanvasAndMto(page);
   const mto=page.getByTestId('takeoff-inspector-tab');
   const port=mto.getByTestId('pdf-vector-port-panel');
   await port.getByTestId('port-page-vectors-btn').click();
