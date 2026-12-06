@@ -1,3 +1,4 @@
+import { readNativePageResource } from '../document-source/nativePageRead';
 import {
   AnnotationMode,
   getDocument,
@@ -222,49 +223,35 @@ export async function rasterizePdfPageForOcr(
     let isBlank = false;
     let expectedImages = 0;
 
-    try {
-      if (!input.region && !input.forceOcr && page.getTextContent && page.getOperatorList) {
-        const textContent = await raceWithAbort(page.getTextContent(), input.signal, 'read native PDF text');
-        const items = Array.isArray(textContent.items) ? textContent.items : [];
-        const nativeTextLength = items.reduce(
-          (acc: number, item: unknown) =>
-            acc + (typeof (item as { str?: unknown })?.str === 'string' ? (item as { str: string }).str.trim().length : 0),
-          0,
-        );
-        const operators = await raceWithAbort(page.getOperatorList(), input.signal, 'inspect PDF page operators');
-        if (nativeTextLength > 0 && operators) {
-          embeddedTextLength = nativeTextLength;
-          nativePageResult = convertTextContentToOcrPageResult({
-            pageIndex: input.pageIndex,
-            width: baseViewport.width,
-            height: baseViewport.height,
-            viewportTransform,
-            items: items as PdfNativeTextItem[],
-          });
-          if (!nativePageResult.words?.length) {
-            nativePageResult = undefined;
-          } else if (containsRasterImage(operators.fnArray)) {
-            nativePageResult = { ...nativePageResult, pageType: 'mixed' };
-            // PDF.js records ordinary image footprints; masks and optimized
-            // repeated/grouped images are not safe to assume all recorded.
-            const imageOps = operators.fnArray.filter(isRasterImageOperator);
-            expectedImages = !operators.fnArray.includes(OPS.beginGroup)
-              && imageOps.every((op) => op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject)
-              && imageOps.length <= 64 ? imageOps.length : 0;
+    if (!input.region && !input.forceOcr) {
+      const warnNative=(label:string,cause:unknown)=>{
+        throwIfAborted(input.signal,'inspect native OCR page content');
+        diagnostics.push({level:'warning',code:'OCR_MIXED_FULL_PAGE_FALLBACK',pageIndex:input.pageIndex,message:label+': '+String(cause)});
+      };
+      const [textContent,operators]=await Promise.all([
+        page.getTextContent?readNativePageResource(page,'text:normalized',()=>page.getTextContent!(),input.signal).catch(cause=>{warnNative('Native text unavailable',cause);return undefined;}):undefined,
+        page.getOperatorList?readNativePageResource(page,'operators:default',()=>page.getOperatorList!(),input.signal).catch(cause=>{warnNative('Native operator inspection unavailable',cause);return undefined;}):undefined,
+      ]);
+      const items=Array.isArray(textContent?.items)?textContent.items:[];
+      const nativeTextLength=items.reduce((acc:number,item:unknown)=>acc+(typeof (item as {str?:unknown})?.str==='string'?(item as {str:string}).str.trim().length:0),0);
+      if(nativeTextLength>0){
+        try{
+          const native=convertTextContentToOcrPageResult({pageIndex:input.pageIndex,width:baseViewport.width,height:baseViewport.height,viewportTransform,items:items as PdfNativeTextItem[]});
+          if(native.words?.length){
+            embeddedTextLength=nativeTextLength;
+            // Unknown image coverage is mixed, never proof of a text-only page.
+            nativePageResult=!operators||containsRasterImage(operators.fnArray)?{...native,pageType:'mixed'}:native;
+            if(operators&&nativePageResult.pageType==='mixed'){
+              const imageOps=operators.fnArray.filter(isRasterImageOperator);
+              expectedImages=!operators.fnArray.includes(OPS.beginGroup)
+                &&imageOps.every(op=>op===OPS.paintImageXObject||op===OPS.paintInlineImageXObject)&&imageOps.length<=64?imageOps.length:0;
+            }
           }
-        } else if (nativeTextLength === 0 && operators && !containsVisiblePageOperators(operators.fnArray)) {
-          isBlank = true;
-          diagnostics.push({
-            level: 'info',
-            code: 'PAGE_KNOWN_BLANK',
-            pageIndex: input.pageIndex,
-            message: 'PDF page has no text, vector, or image content.',
-          });
-        }
+        }catch(cause){warnNative('Native text conversion unavailable',cause);}
+      }else if(textContent&&operators&&!containsVisiblePageOperators(operators.fnArray)){
+        isBlank=true;
+        diagnostics.push({level:'info',code:'PAGE_KNOWN_BLANK',pageIndex:input.pageIndex,message:'PDF page has no text, vector, or image content.'});
       }
-    } catch {
-      throwIfAborted(input.signal, 'inspect native OCR page content');
-      // Non-fatal if native text extraction is unavailable
     }
 
     if (input.skipNativePageRaster && !input.region && !input.forceOcr && nativePageResult?.pageType === 'bornDigital') {
