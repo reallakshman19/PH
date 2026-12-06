@@ -478,6 +478,22 @@ describe('annotation store', () => {
     expect(copies[1].rect.y-copies[0].rect.y).toBe(50);
   });
 
+  it('translates all callout branches and does not share nested clipboard geometry', () => {
+    const store = useAnnotationStore.getState();
+    const original: PdfAnnotation = {...baseAnnotation('branched',1,10,20),type:'callout',
+      data:{anchor:{x:1,y:2},leaders:[{id:'l1',anchor:{x:1,y:2},knee:{x:5,y:6}},{id:'l2',anchor:{x:30,y:40}}]}};
+    store.setAnnotations([original]); store.setSelection([original.id]); store.copySelection();
+    store.pasteClipboard(1);
+    const state = useAnnotationStore.getState();
+    const pasted = state.annotations.find(a=>a.id!==original.id)!;
+    expect(pasted.data.leaders).toEqual([{id:'l1',anchor:{x:19,y:20},knee:{x:23,y:24}},{id:'l2',anchor:{x:48,y:58}}]);
+    expect(pasted.data.leaders).not.toBe(state.clipboard[0].data.leaders);
+    expect(state.clipboard[0].data.leaders?.[1].anchor).toEqual({x:30,y:40});
+    store.duplicateSelection();
+    const duplicate=useAnnotationStore.getState().annotations.at(-1)!;
+    expect(duplicate.data.leaders?.[1].anchor).toEqual({x:68,y:78});
+  });
+
   it('copySelection + pasteClipboard clones and offsets geometry including callout points', () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
     const store = useAnnotationStore.getState();

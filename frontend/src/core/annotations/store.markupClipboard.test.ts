@@ -99,6 +99,21 @@ describe('markup clipboard page safety', () => {
     expect(useToastStore.getState().toasts.at(-1)?.title).toBe('Clipboard items retained');
   });
 
+  it('recreates verified generated native rectangles without source refs on a different document', () => {
+    const store = useAnnotationStore.getState();
+    const item: PdfAnnotation = {...markup('native'),id:'generated-box',type:'shape-rect',
+      data:{nativeSourceRef:'5 0 R',nativeOriginalName:'generated-box',nativeBoxShapeImported:true,
+        nativeBoxShapeHasAppearance:true,nativeBoxShapeGenerated:true,nativeBoxShapeSourceHash:'source',borderColor:'#123456'}};
+    store.setAnnotations([item]); store.setSelection([item.id]); store.copySelection();
+    const target = graph(); target.pages = target.pages.map(p=>({...p,documentKey:'other',pageId:'other-'+p.pageId}));
+    useSessionStore.setState({documentKey:'other',pageGraph:target});
+    store.setAnnotations([]); store.pasteClipboard(2);
+    const pasted = useAnnotationStore.getState().annotations[0];
+    expect(pasted).toMatchObject({type:'shape-rect',pageId:'other-p2',rect:{x:28,y:38,width:100,height:20},data:{borderColor:'#123456'}});
+    expect(Object.keys(pasted.data).some(key=>key.startsWith('native'))).toBe(false);
+    expect(pasted.id).not.toBe(item.id);
+  });
+
   it('requires a fresh copy after a layout change but accepts one after undo restores the graph', () => {
     copy('draft'); const original = graph(); const changed = graph(); changed.pages[0].rotation = 90;
     useSessionStore.setState({ pageGraph: changed }); useAnnotationStore.getState().pasteClipboard(2);

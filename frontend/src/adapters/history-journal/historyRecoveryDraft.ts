@@ -76,7 +76,10 @@ export function createOpfsHistoryRecoveryStorage(storeId: string): HistoryRecove
       return serialized(id, async () => {
         const old = await read(id);
         const dir = await folder(true);
-        if (old && !equalManifest(old.latest,snapshot.baseline) && !equalManifest(old.baseline,snapshot.baseline)) {
+        const extendsPrevious = old && equalManifest(old.baseline,snapshot.baseline)
+          && old.latest.entries.every((entry,index) => JSON.stringify(entry) === JSON.stringify(snapshot.latest.entries[index]))
+          && old.latest.checkpoints.every(checkpoint => snapshot.latest.checkpoints.some(next => JSON.stringify(next) === JSON.stringify(checkpoint)));
+        if (old && !equalManifest(old.latest,snapshot.baseline) && !equalManifest(old.latest,snapshot.latest) && !extendsPrevious) {
           // Preserve both independent claims rather than overwriting either.
           await write(dir,name(id)+'.conflict-'+crypto.randomUUID(),snapshot);
           throw new Error('Divergent history recovery draft retained separately.');
