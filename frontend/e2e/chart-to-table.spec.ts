@@ -11,6 +11,8 @@ test('Chart to Table: actual PDF crop, calibration, editable output and region p
  p.drawLine({start:{x:80,y:70},end:{x:520,y:70},color:rgb(0,0,0),thickness:1});
  p.drawLine({start:{x:80,y:70},end:{x:80,y:370},color:rgb(0,0,0),thickness:1});
  p.drawLine({start:{x:80,y:70},end:{x:520,y:370},color:rgb(.08,.32,.8),thickness:2});
+ // Keep the browser light, then switch the app to dark independently.
+ await page.emulateMedia({ colorScheme: 'light' });
  await stubNativeFilePickers(page);await page.goto('./');
  const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
  await picker.setFiles({name:'chart-benchmark.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())});
@@ -28,6 +30,29 @@ test('Chart to Table: actual PDF crop, calibration, editable output and region p
  await page.getByRole('button',{name:'Chart to Table',exact:true}).filter({visible:true}).first().click();
  const panel=page.getByTestId('chart-to-table-workspace').filter({visible:true}).first();
  await expect(panel).toBeVisible();await expect(panel.getByAltText('Original chart crop')).toBeVisible({timeout:20000});
+ await panel.getByRole('button',{name:'Find native curves',exact:true}).click();
+ const pathSelect=panel.getByRole('combobox',{name:'Select curve',exact:true});
+ await expect(pathSelect).toBeVisible();
+ const pathOption=pathSelect.locator('option').nth(1);
+ await expect(pathOption).toHaveText(/^Vector .* segments/);
+ const themeToggle=page.getByTestId('theme-toggle');
+ await expect(pathSelect).toHaveCSS('color-scheme','light');
+ await expect(pathOption).toHaveCSS('background-color','rgb(255, 255, 255)');
+ await themeToggle.click();
+ await expect(pathSelect).toHaveCSS('color-scheme','dark');
+ await expect(pathSelect).toHaveCSS('background-color','rgb(2, 8, 23)');
+ await expect(pathOption).toHaveCSS('background-color','rgb(2, 8, 23)');
+ await expect(pathOption).toHaveCSS('color','rgb(248, 250, 252)');
+ const pathValue=await pathOption.getAttribute('value');
+ expect(pathValue).toBeTruthy();
+ // Keep native keyboard selection working when the app supplies the colors.
+ await pathSelect.focus();
+ await pathSelect.press('ArrowDown');
+ await expect(pathSelect).toHaveValue(pathValue!);
+ await pathSelect.selectOption('');
+ await themeToggle.click();
+ await expect(pathSelect).toHaveCSS('color-scheme','light');
+ await expect(pathOption).toHaveCSS('background-color','rgb(255, 255, 255)');
  const svg=panel.locator('svg[aria-label="Chart point selection"]');
  async function pick(x:number,y:number){await svg.scrollIntoViewIfNeeded();const size=await svg.boundingBox();if(!size)throw Error('No chart crop');await svg.click({position:{x:x*size.width,y:y*size.height}});}
  for(const [button,x,y,label,value] of [['Pick X1',.2,.8,'X anchor 1 value','0'],['Pick X2',.8,.8,'X anchor 2 value','100'],['Pick Y1',.2,.8,'Y anchor 1 value','0'],['Pick Y2',.2,.2,'Y anchor 2 value','100']] as const){

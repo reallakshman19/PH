@@ -265,7 +265,7 @@ export default function ManualChartPanel({region,pdfBytes,draft,onChange,canUndo
   const test=recoverPoint(calibrated,{x:.5,y:.5});
   const pageCount=Math.max(1,Math.ceil(draft.samples.length/100)),page=Math.min(rowPage,pageCount-1);
   const displayed=draft.samples.slice(page*100,(page+1)*100);
-  return <section className="space-y-3 rounded border border-slate-300 p-3 dark:border-slate-700" data-testid="chart-to-table-workspace">
+  return <section className="chart-to-table-tools space-y-3 rounded border border-slate-300 p-3 dark:border-slate-700" data-testid="chart-to-table-workspace">
     <header className="flex flex-wrap items-center justify-between gap-2"><strong>Chart to Table</strong><span className="text-xs">Page {region.pageIndex+1} · Manual / vector digitization</span></header>
     <div className="flex flex-wrap gap-2 text-xs"><button type="button" className="rounded border p-1" onClick={onUndo} disabled={!canUndo}>Undo</button><button type="button" className="rounded border p-1" onClick={onRedo} disabled={!canRedo}>Redo</button><label>Active Y axis <select value={activeY} onChange={e=>setActiveY(e.target.value as 'left'|'right')}><option value="left">Left</option><option value="right">Right</option></select></label></div>
     <p className="text-xs">Pick two known positions on each axis, enter their printed values, then click data points on the chart. Correct values directly in the table.</p>
