@@ -250,6 +250,26 @@ export function annotationGroupBounds(items: readonly PdfAnnotation[]): Rect {
 }
 
 function groupRotationPatch(item:PdfAnnotation, group:Rect): Partial<PdfAnnotation>|null {
+  const center={x:group.x+group.width/2,y:group.y+group.height/2};
+  const rotate=(point:Point2D):Point2D=>({x:center.x-(point.y-center.y),y:center.y+(point.x-center.x)});
+  const rotatedCenter=rotate({x:item.rect.x+item.rect.width/2,y:item.rect.y+item.rect.height/2});
+  if(item.type==='textbox'||item.type==='callout'||item.type==='stamp'){
+    const d=item.data;
+    // Text and stamp renderers already rotate content about the body center.
+    // Keep the logical body dimensions; swapping them would rotate twice.
+    if(item.type==='stamp'&&(d.nativeStampRotationReadOnly
+      ||(d.nativeStampAppearanceKind==='imported'&&!d.hasCustomAppearance)))return null;
+    if(item.type==='callout'&&(d.nativeCalloutLeaderReadOnly||d.nativeCalloutResizeReadOnly||d.nativeInterop?.richText||d.nativeAppearanceImported))return null;
+    if(item.type==='textbox'&&(d.nativeInterop?.richText||d.nativeAppearanceImported))return null;
+    if(!Number.isFinite(d.rotation??0))return null;
+    const data:AnnotationData={...d,rotation:((d.rotation??0)+90)%360};
+    if(item.type==='callout'){
+      if(d.anchor)data.anchor=rotate(d.anchor);
+      if(d.knee)data.knee=rotate(d.knee);
+      if(d.leaders)data.leaders=d.leaders.map(l=>({...l,anchor:rotate(l.anchor),...(l.knee?{knee:rotate(l.knee)}:{})}));
+    }
+    return {rect:{...item.rect,x:rotatedCenter.x-item.rect.width/2,y:rotatedCenter.y-item.rect.height/2},data};
+  }
   let patch:Partial<PdfAnnotation>|null=null;
   switch(item.type) {
     case 'shape-rect':case 'shape-ellipse':case 'shape-cloud': patch=rotateBoxShapeQuarterTurn(item);break;
@@ -265,9 +285,7 @@ function groupRotationPatch(item:PdfAnnotation, group:Rect): Partial<PdfAnnotati
       patch=rotateMarkupQuarterTurn(item);break;
   }
   if(!patch?.rect||!patch.data)return null;
-  const center={x:group.x+group.width/2,y:group.y+group.height/2};
-  const cx=item.rect.x+item.rect.width/2,cy=item.rect.y+item.rect.height/2;
-  const nextRect={...patch.rect,x:center.x-(cy-center.y)-patch.rect.width/2,y:center.y+(cx-center.x)-patch.rect.height/2};
+  const nextRect={...patch.rect,x:rotatedCenter.x-patch.rect.width/2,y:rotatedCenter.y-patch.rect.height/2};
   const rotated={...item,rect:patch.rect,data:patch.data};
   return {rect:nextRect,data:remapAnnotationGeometry(rotated,nextRect)};
 }
@@ -317,4 +335,65 @@ export function planAnnotationGroupTransform(items:readonly PdfAnnotation[], tra
       return data?[{id:item.id,data}]:[];
     });
   });
+}
+
+export type GroupLayoutOperation =
+  | {kind:'align';mode:'left'|'right'|'top'|'bottom'|'center-horizontal'|'center-vertical'}
+  | {kind:'distribute';mode:'horizontal'|'vertical'}
+  | {kind:'nudge';dx:number;dy:number};
+
+/** Layout is page-local and does not rewrite unrelated geometry. Locked
+ * objects remain alignment references, but are never moved. Distribution
+ * retains the existing unlocked endpoint convention. */
+export function planAnnotationGroupLayout(items:readonly PdfAnnotation[],operation:GroupLayoutOperation):AnnotationGroupPatch[]{
+  const pages=new Map<number,PdfAnnotation[]>();
+  for(const item of items){
+    if(![item.rect.x,item.rect.y,item.rect.width,item.rect.height].every(Number.isFinite))continue;
+    const group=pages.get(item.pageNumber)??[];group.push(item);pages.set(item.pageNumber,group);
+  }
+  const updates:AnnotationGroupPatch[]=[];
+  const move=(item:PdfAnnotation,x:number,y:number)=>{
+    if(item.data.locked||!Number.isFinite(x)||!Number.isFinite(y)||(x===item.rect.x&&y===item.rect.y))return;
+    const rect={...item.rect,x,y};
+    let data=remapAnnotationGeometry(item,rect);
+    // A whole-group layout operation translates all app-owned callout
+    // branches. Imported callouts retain their original writer semantics.
+    if(item.type==='callout'&&!item.data.nativeAppearanceImported&&!item.data.nativeSourceRef&&!item.data.nativeCopySource?.requiresSource
+      &&!item.data.nativeCalloutLeaderReadOnly)data=translateCalloutLeaderData(data,x-item.rect.x,y-item.rect.y);
+    updates.push({id:item.id,data:{rect,data}});
+  };
+  for(const members of pages.values()){
+    if(operation.kind==='nudge'){
+      for(const item of members)move(item,Math.round((item.rect.x+operation.dx)*100)/100,Math.round((item.rect.y+operation.dy)*100)/100);
+    }else if(operation.kind==='align'&&members.length>=2){
+      const bounds=annotationGroupBounds(members);
+      for(const item of members){
+        let {x,y}=item.rect;
+        switch(operation.mode){
+          case 'left':x=bounds.x;break;
+          case 'right':x=bounds.x+bounds.width-item.rect.width;break;
+          case 'top':y=bounds.y;break;
+          case 'bottom':y=bounds.y+bounds.height-item.rect.height;break;
+          case 'center-horizontal':x=bounds.x+(bounds.width-item.rect.width)/2;break;
+          case 'center-vertical':y=bounds.y+(bounds.height-item.rect.height)/2;break;
+        }
+        move(item,x,y);
+      }
+    }else if(operation.kind==='distribute'){
+      const horizontal=operation.mode==='horizontal';
+      const pos=(a:PdfAnnotation)=>horizontal?a.rect.x:a.rect.y;
+      const size=(a:PdfAnnotation)=>horizontal?a.rect.width:a.rect.height;
+      const sorted=members.filter(a=>!a.data.locked).sort((a,b)=>pos(a)-pos(b));
+      if(sorted.length<3)continue;
+      const middle=sorted.slice(1,-1);
+      const start=pos(sorted[0])+size(sorted[0]);
+      const gap=(pos(sorted[sorted.length-1])-start-middle.reduce((sum,a)=>sum+size(a),0))/(middle.length+1);
+      let cursor=start+gap;
+      for(const item of middle){
+        move(item,horizontal?cursor:item.rect.x,horizontal?item.rect.y:cursor);
+        cursor+=size(item)+gap;
+      }
+    }
+  }
+  return updates;
 }

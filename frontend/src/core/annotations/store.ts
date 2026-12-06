@@ -11,7 +11,7 @@ import {
 import { getDocumentSessionGeneration, useSessionStore } from '../session/store';
 import { useToastStore } from '../toast/store';
 import type { PageGraph, PageNode } from '../pages/types';
-import { remapAnnotationGeometry, translateCalloutLeaderData, planAnnotationGroupTransform, type AnnotationGroupTransform } from './geometryTransform';
+import { remapAnnotationGeometry, translateCalloutLeaderData, planAnnotationGroupTransform, planAnnotationGroupLayout, type GroupLayoutOperation, type AnnotationGroupTransform } from './geometryTransform';
 import { useWriterV2Store } from '../writer-v2/writerV2Store';
 import { useThumbnailRevisionStore } from '../thumbnails/thumbnailRevisionStore';
 import { error as logError } from '../logger/service';
@@ -201,7 +201,7 @@ interface AnnotationActions {
     buildUpdates: (state: Pick<AnnotationState, 'annotations' | 'pageCalibrations'>) => AnnotationUpdates,
   ) => Promise<boolean>;
   deleteAnnotation: (id: string) => void;
-  deleteSelection: () => void;
+  deleteSelection: () => Promise<AnnotationBatchResult>;
   setActiveAnnotationId: (id: string | null) => void;
   setSelection: (ids: string[]) => void;
   toggleSelection: (id: string) => void;
@@ -211,9 +211,9 @@ interface AnnotationActions {
   copySelection: () => void;
   pasteClipboard: (targetPage?: number) => void;
   duplicateSelection: () => void;
-  nudgeSelectedAnnotations: (dx: number, dy: number) => void;
-  alignSelection: (mode: AlignMode) => void;
-  distributeSelection: (mode: DistributeMode) => void;
+  nudgeSelectedAnnotations: (dx: number, dy: number) => Promise<AnnotationBatchResult>;
+  alignSelection: (mode: AlignMode) => Promise<AnnotationBatchResult>;
+  distributeSelection: (mode: DistributeMode) => Promise<AnnotationBatchResult>;
   setReviewStatusForSelection: (status: ReviewStatus) => void;
   setReviewStatus: (id: string, status: ReviewStatus) => void;
   addReviewReply: (id: string, content: string, author?: string) => void;
@@ -693,6 +693,37 @@ export const useAnnotationStore =
       });
     };
 
+    // One result lifecycle for queued and immediate operations. A mutation
+    // that never entered its derivation is unresolved, not a missing object.
+    const runBatch = async (
+      ids:readonly string[], label:string,
+      derive:(state:AnnotationStore,members:PdfAnnotation[],outcomes:Map<string,AnnotationBatchItemResult>)=>ReturnType<AnnotationMutationDeriver>,
+    ):Promise<AnnotationBatchResult>=>{
+      const generation=getDocumentSessionGeneration();
+      const unique=new Set(ids);
+      const outcomes=new Map<string,AnnotationBatchItemResult>([...unique].map(id=>[id,{id,status:'missing'}]));
+      let entered=false;
+      let committed=false;
+      let failure:string|undefined;
+      try{
+        committed=await runMutation(state=>{
+          if(generation!==getDocumentSessionGeneration())return null;
+          entered=true;
+          const members=state.annotations.filter(a=>unique.has(a.id));
+          for(const a of members)outcomes.set(a.id,{id:a.id,status:a.data.locked?'locked':'unchanged-or-unsupported'});
+          return derive(state,members,outcomes);
+        },label);
+      }catch(cause){failure=String(cause);}
+      const current=generation===getDocumentSessionGeneration();
+      if(!committed||!current)for(const [id,item] of outcomes){
+        if(!entered||!current||item.status==='changed'||failure)
+          outcomes.set(id,{id,status:'unresolved',reason:failure??'Operation not confirmed in the originating document.'});
+      }
+      return {committed:committed&&current,items:[...outcomes.values()]};
+    };
+    const runLayout=(ids:readonly string[],operation:GroupLayoutOperation,label:string)=>
+      runBatch(ids,label,(state,members,outcomes)=>patchAnnotations(state,planAnnotationGroupLayout(members,operation),outcomes));
+
     return {
   annotations: [],
   hydratedDocumentKey: null,
@@ -873,29 +904,29 @@ export const useAnnotationStore =
       };
     }, 'Delete annotations'),
 
-  deleteSelection: () => {
-    const targetIds = [...get().selectedAnnotationIds];
-    runMutation((state) => {
-      if (!targetIds.length) return state;
-      const selectedSet = new Set(targetIds);
-      const removed = state.annotations.filter(
-        (annotation) => selectedSet.has(annotation.id) && annotation.data.locked !== true,
-      );
-      if (!removed.length) return state;
-      const tombstones = explicitNativeDeletionCommands(state, removed);
-      if (!tombstones) return state;
-      const removedSet = new Set(removed.map((a) => a.id));
-      const nextAnnotations = state.annotations.filter(
-        (annotation) => !removedSet.has(annotation.id),
-      );
-      const remainingSelected = state.selectedAnnotationIds.filter((id) => !removedSet.has(id));
-      const nextActiveId = remainingSelected[0] ?? null;
-      return {
-        ...annotationSnapshot(state, nextAnnotations, remainingSelected, nextActiveId),
-        nativeDeletionTombstones: tombstones,
-      };
-    }, 'Delete annotations');
-  },
+  deleteSelection: () => runBatch(get().selectedAnnotationIds,'Delete annotations',(state,members,outcomes)=>{
+    const removable:PdfAnnotation[]=[];
+    const native:PdfAnnotation[]=[];
+    const session=useSessionStore.getState();
+    for(const item of members){
+      if(item.data.locked)continue;
+      if(item.data.nativeSourceRef&&!item.data.nativeCopySource){
+        const valid=state.nativeIntegrity.status==='COMPLETE'&&state.nativeIntegrity.documentKey===session.documentKey
+          && Boolean(createNativeDeletionTombstone(item,session.documentKey,item.pageId??session.pageGraph?.pages[item.pageNumber-1]?.pageId,'preview'));
+        if(!valid){outcomes.set(item.id,{id:item.id,status:'unresolved',reason:'Original native object identity could not be resolved.'});continue;}
+        native.push(item);
+      }else removable.push(item);
+    }
+    const tombstones=explicitNativeDeletionCommands(state,native);
+    if(tombstones)removable.push(...native);
+    else for(const item of native)outcomes.set(item.id,{id:item.id,status:'unresolved',reason:'Native deletion could not be recorded.'});
+    if(!removable.length)return null;
+    const removed=new Set(removable.map(a=>a.id));
+    for(const id of removed)outcomes.set(id,{id,status:'changed'});
+    const remainingSelected=state.selectedAnnotationIds.filter(id=>!removed.has(id));
+    return {...annotationSnapshot(state,state.annotations.filter(a=>!removed.has(a.id)),remainingSelected,remainingSelected[0]??null),
+      nativeDeletionTombstones:tombstones??state.nativeDeletionTombstones};
+  }),
   setActiveAnnotationId: (id) =>
     set((state) => {
       if (!id) return { activeAnnotationId: null, selectedAnnotationIds: [] };
@@ -1162,173 +1193,13 @@ export const useAnnotationStore =
       );
     }, 'Duplicate annotation group');
   },
-  nudgeSelectedAnnotations: (dx, dy) => {
-    if (dx === 0 && dy === 0) return;
-    const invocationState = get();
-    const targetIds =
-      invocationState.selectedAnnotationIds.length > 0
-        ? [...invocationState.selectedAnnotationIds]
-        : invocationState.activeAnnotationId
-        ? [invocationState.activeAnnotationId]
-        : [];
-
-    if (targetIds.length === 0) return;
-
-    runMutation((state) => {
-      const selectedSet = new Set(targetIds);
-      let anyMoved = false;
-
-      const nextAnnotations = state.annotations.map((annotation) => {
-        if (!selectedSet.has(annotation.id)) return annotation;
-        if (annotation.data.locked === true) return annotation;
-
-        anyMoved = true;
-        const rect = {
-          ...annotation.rect,
-          x: Math.round((annotation.rect.x + dx) * 100) / 100,
-          y: Math.round((annotation.rect.y + dy) * 100) / 100,
-        };
-
-        return withNativeEditProvenance(
-          annotation,
-          markNativeAppearanceDirty(annotation, {
-            ...annotation,
-            rect,
-            data: remapAnnotationGeometry(annotation, rect),
-            updatedAt: Date.now(),
-          }),
-          useSessionStore.getState().documentKey,
-          uuidv4(),
-        );
-      });
-
-      if (!anyMoved) return state;
-      return annotationSnapshot(state, nextAnnotations);
-    }, 'Nudge annotations');
+  nudgeSelectedAnnotations: (dx,dy) => {
+    const state=get();
+    const ids=state.selectedAnnotationIds.length?state.selectedAnnotationIds:state.activeAnnotationId?[state.activeAnnotationId]:[];
+    return runLayout(ids,{kind:'nudge',dx,dy},'Nudge annotations');
   },
-  alignSelection: (mode) => {
-    const targetIds = [
-      ...get().selectedAnnotationIds,
-    ];
-    runMutation((state) => {
-      if (targetIds.length < 2) return state;
-
-      const selected = selectedAnnotations(
-        state.annotations,
-        targetIds,
-      );
-      const left = Math.min(...selected.map((annotation) => annotation.rect.x));
-      const top = Math.min(...selected.map((annotation) => annotation.rect.y));
-      const right = Math.max(
-        ...selected.map((annotation) => annotation.rect.x + annotation.rect.width),
-      );
-      const bottom = Math.max(
-        ...selected.map((annotation) => annotation.rect.y + annotation.rect.height),
-      );
-      const centerX = (left + right) / 2;
-      const centerY = (top + bottom) / 2;
-
-      const selectedSet = new Set(targetIds);
-
-      const nextAnnotations = state.annotations.map((annotation) => {
-        if (!selectedSet.has(annotation.id)) return annotation;
-        if (annotation.data.locked === true) return annotation;
-
-        const rect = { ...annotation.rect };
-        if (mode === 'left') rect.x = left;
-        if (mode === 'right') rect.x = right - rect.width;
-        if (mode === 'top') rect.y = top;
-        if (mode === 'bottom') rect.y = bottom - rect.height;
-        if (mode === 'center-horizontal') rect.x = centerX - rect.width / 2;
-        if (mode === 'center-vertical') rect.y = centerY - rect.height / 2;
-
-        return withNativeEditProvenance(
-          annotation,
-          markNativeAppearanceDirty(annotation, {
-            ...annotation,
-            rect,
-            data: remapAnnotationGeometry(annotation, rect),
-            updatedAt: Date.now(),
-          }),
-          useSessionStore.getState().documentKey,
-          uuidv4(),
-        );
-      });
-
-      return annotationSnapshot(state, nextAnnotations);
-    });
-  },
-  distributeSelection: (mode) => {
-    const targetIds = [
-      ...get().selectedAnnotationIds,
-    ];
-    runMutation((state) => {
-      if (targetIds.length < 3) return state;
-
-      const selected = selectedAnnotations(
-        state.annotations,
-        targetIds,
-      ).filter(
-        (annotation) => annotation.data.locked !== true,
-      );
-      if (selected.length < 3) return state;
-
-      const sorted =
-        mode === 'horizontal'
-          ? [...selected].sort((a, b) => a.rect.x - b.rect.x)
-          : [...selected].sort((a, b) => a.rect.y - b.rect.y);
-
-      const first = sorted[0];
-      const last = sorted[sorted.length - 1];
-      const middle = sorted.slice(1, -1);
-
-      const totalMiddleSize = middle.reduce(
-        (sum, annotation) =>
-          sum + (mode === 'horizontal' ? annotation.rect.width : annotation.rect.height),
-        0,
-      );
-
-      const start =
-        mode === 'horizontal'
-          ? first.rect.x + first.rect.width
-          : first.rect.y + first.rect.height;
-
-      const end = mode === 'horizontal' ? last.rect.x : last.rect.y;
-      const gap = middle.length > 0 ? (end - start - totalMiddleSize) / (middle.length + 1) : 0;
-
-      let cursor = start + gap;
-      const nextById = new Map<string, PdfAnnotation>();
-
-      for (const annotation of middle) {
-        const rect = { ...annotation.rect };
-        if (mode === 'horizontal') {
-          rect.x = cursor;
-          cursor += rect.width + gap;
-        } else {
-          rect.y = cursor;
-          cursor += rect.height + gap;
-        }
-
-        nextById.set(annotation.id, withNativeEditProvenance(
-          annotation,
-          markNativeAppearanceDirty(annotation, {
-            ...annotation,
-            rect,
-            data: remapAnnotationGeometry(annotation, rect),
-            updatedAt: Date.now(),
-          }),
-          useSessionStore.getState().documentKey,
-          uuidv4(),
-        ));
-      }
-
-      const nextAnnotations = state.annotations.map(
-        (annotation) => nextById.get(annotation.id) ?? annotation,
-      );
-
-      return annotationSnapshot(state, nextAnnotations);
-    });
-  },
+  alignSelection: mode=>runLayout(get().selectedAnnotationIds,{kind:'align',mode},'Align annotations'),
+  distributeSelection: mode=>runLayout(get().selectedAnnotationIds,{kind:'distribute',mode},'Distribute annotations'),
   setReviewStatusForSelection: (status) => {
     const targetIds = [
       ...get().selectedAnnotationIds,
@@ -1462,53 +1333,22 @@ export const useAnnotationStore =
   applyAppearancePatches: (updates, historyLabel = 'Match annotation properties') =>
     get().applyAppearanceBatch(updates,historyLabel).then(result=>result.committed),
 
-  applyAppearanceBatch: async (updates, historyLabel = 'Edit selected annotation properties') => {
-    const generation = getDocumentSessionGeneration();
-    const byId = new Map(updates.map(({ id, patch }) => [id, { ...patch }]));
-    const outcomes = new Map<string, AnnotationBatchItemResult>();
-    for (const id of byId.keys()) outcomes.set(id,{id,status:'missing'});
-    const committed = await runMutation((state) => {
-      if (generation !== getDocumentSessionGeneration()) return null;
-      const prepared: AnnotationUpdates = [];
-      for (const annotation of state.annotations) {
-        const patch = byId.get(annotation.id);
-        if (!patch) continue;
-        const id = annotation.id;
-        if (annotation.data.locked) { outcomes.set(id,{id,status:'locked'}); continue; }
-        outcomes.set(id,{id,status:'unchanged-or-unsupported'});
-        try {
-          const data = prepareAppearanceData(annotation, patch);
-          if (data) prepared.push({ id, data: { data } });
-        } catch (cause) {
-          outcomes.set(id,{id,status:'unresolved',reason:String(cause)});
-        }
+  applyAppearanceBatch: (updates,historyLabel='Edit selected annotation properties')=>{
+    const byId=new Map(updates.map(({id,patch})=>[id,{...patch}]));
+    return runBatch([...byId.keys()],historyLabel,(state,members,outcomes)=>{
+      const prepared:AnnotationUpdates=[];
+      for(const annotation of members){
+        if(annotation.data.locked)continue;
+        try{
+          const data=prepareAppearanceData(annotation,byId.get(annotation.id)!);
+          if(data)prepared.push({id:annotation.id,data:{data}});
+        }catch(cause){outcomes.set(annotation.id,{id:annotation.id,status:'unresolved',reason:String(cause)});}
       }
-      return patchAnnotations(state, prepared, outcomes);
-    }, historyLabel);
-    if (!committed || generation !== getDocumentSessionGeneration()) {
-      for (const [id,item] of outcomes) if (item.status === 'changed' || generation !== getDocumentSessionGeneration()) {
-        outcomes.set(id,{id,status:'unresolved',reason:'Operation was not confirmed in the originating document.'});
-      }
-    }
-    return {committed,items:[...outcomes.values()]};
-  },
-
-  transformSelection: async (transform) => {
-    const ids=new Set(get().selectedAnnotationIds);
-    const generation=getDocumentSessionGeneration();
-    const outcomes=new Map<string,AnnotationBatchItemResult>([...ids].map(id=>[id,{id,status:'missing'}]));
-    const committed=await runMutation(state=>{
-      if(generation!==getDocumentSessionGeneration())return null;
-      const members=state.annotations.filter(a=>ids.has(a.id));
-      for(const a of members)outcomes.set(a.id,{id:a.id,status:a.data.locked?'locked':'unchanged-or-unsupported'});
-      const prepared=planAnnotationGroupTransform(members,transform);
       return patchAnnotations(state,prepared,outcomes);
-    },transform.kind==='resize'?'Resize annotation group':'Rotate annotation group');
-    if(!committed||generation!==getDocumentSessionGeneration())for(const [id,item] of outcomes){
-      if(item.status==='changed'||generation!==getDocumentSessionGeneration())outcomes.set(id,{id,status:'unresolved',reason:'Operation not confirmed in originating document.'});
-    }
-    return {committed,items:[...outcomes.values()]};
+    });
   },
+  transformSelection: transform=>runBatch(get().selectedAnnotationIds,transform.kind==='resize'?'Resize annotation group':'Rotate annotation group',
+    (state,members,outcomes)=>patchAnnotations(state,planAnnotationGroupTransform(members,transform),outcomes)),
 
   setPageCalibration: (pageNumber, calibration) => {
     set((state) => ({

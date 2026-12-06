@@ -640,6 +640,17 @@ describe('annotation store', () => {
     expect(await store.applyAppearancePatches([{ id: 'box', patch: { fontSize: 18 } }])).toBe(false);
   });
 
+  it('aligns separately per page and returns confirmed per-object outcomes',async()=>{
+    const store=useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('p1a',1,10,10),baseAnnotation('p1b',1,80,40),
+      baseAnnotation('p2a',2,200,10),baseAnnotation('p2b',2,300,40)]);
+    store.setSelection(['p1a','p1b','p2a','p2b']);
+    const result=await store.alignSelection('left');
+    expect(result.committed).toBe(true);
+    expect(useAnnotationStore.getState().annotations.map(a=>a.rect.x)).toEqual([10,10,200,200]);
+    expect(result.items.map(a=>a.status)).toEqual(['unchanged-or-unsupported','changed','unchanged-or-unsupported','changed']);
+  });
+
   it('alignSelection ignores locked annotations and moves unlocked records', () => {
     const store = useAnnotationStore.getState();
     store.setAnnotations([
