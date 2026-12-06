@@ -6,8 +6,10 @@ import {pathGeometryBounds} from './pathBounds';
 import {insidePlan,fitPlanCalibration} from '../scaled-plan/planCalibration';
 import {isScaledPlanRegion,type SourceRegion} from '../engineering-workspace/sourceRegions';
 import {TAU} from './analyticEllipse';
+import {pathSegments} from './curveIntersections';
+import {measureCurveLength} from './curveLength';
 
-export interface CadMeasurement {length?:number;area?:number;kind:'straight-path'|'circle'|'arc'|'ellipse';}
+export interface CadMeasurement {length?:number;area?:number;kind:'straight-path'|'circle'|'arc'|'ellipse'|'curved-path'; approximate?:boolean; lengthEstimatedError?:number; warnings?:string[];}
 export function calibrationForRegion(region:SourceRegion|undefined):ScaleCalibration|undefined{
   if(!region||!isScaledPlanRegion(region)||!region.calibration)return undefined;
   try {
@@ -25,7 +27,21 @@ export function measureCadEntity(entity:NativePathEntity,scope:SceneRect,calibra
   if(shape.analytic){
     const e=shape.analytic,full=Math.abs(e.sweep)>=TAU-1e-12,circular=Math.abs(e.rx-e.ry)<=Math.max(e.rx,e.ry)*1e-12;
     if(circular)return {kind:full?'circle':'arc',length:Math.abs(e.sweep)*e.rx*unit,...(full?{area:Math.PI*(e.rx*unit)**2}:{})};
-    return full?{kind:'ellipse',area:Math.PI*e.rx*e.ry*unit*unit}:undefined;
+    const measured=measureCurveLength({kind:'ellipse',ellipse:e});
+    if(!measured)return undefined;
+    return {kind:full?'ellipse':'arc',length:measured.length*unit,approximate:measured.approximate,lengthEstimatedError:measured.estimatedError*unit,
+      ...(full?{area:Math.PI*e.rx*e.ry*unit*unit}:{}),...(!measured.converged?{warnings:['Length integration reached its refinement limit.']}: {})};
+  }
+  const hasCurves=shape.subpaths.some(sub=>sub.operations.some(op=>op.type==='curve'));
+  if(hasCurves||shape.subpaths.length>1){
+    let length=0,error=0,approximate=false,converged=true,count=0;
+    for(const segment of pathSegments(shape)){
+      const measured=measureCurveLength(segment);if(!measured)return undefined;
+      length+=measured.length;error+=measured.estimatedError;approximate||=measured.approximate;converged&&=measured.converged;count++;
+    }
+    if(!count||!Number.isFinite(length*unit))return undefined;
+    return {kind:hasCurves?'curved-path':'straight-path',length:length*unit,approximate,lengthEstimatedError:error*unit,
+      ...(!converged?{warnings:['Length integration reached its refinement limit.']}: {})};
   }
   if(shape.subpaths.length!==1)return undefined;
   const sub=shape.subpaths[0];

@@ -443,8 +443,9 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,edit
         </div>}
         {editing&&<div data-testid="cad-measurement" className="flex flex-wrap gap-2">
           {physicalCalibration?<span>{standalone?'Declared sheet scale':savedCalibration?'Saved region calibration':'Session calibration'} 1:{physicalCalibration.scaleRatio.toFixed(2)}</span>:<span>Drawing space only — physical scale unspecified</span>}
-          {entityMeasurement?.length!==undefined&&<span>Path length: {entityMeasurement.length.toFixed(physicalCalibration?.precision??2)} {entityMeasurement.unit}</span>}
+          {entityMeasurement?.length!==undefined&&<span>Path length: {entityMeasurement.approximate?'≈ ':''}{entityMeasurement.length.toFixed(physicalCalibration?.precision??2)} {entityMeasurement.unit}</span>}
           {entityMeasurement?.area!==undefined&&<span>{entityMeasurement.kind==='straight-path'?'Polygon shoelace area':'Area'}: {physicalCalibration?formatAreaLabel(entityMeasurement.area,physicalCalibration.unit,physicalCalibration.precision):`${entityMeasurement.area.toFixed(2)} pt²`}</span>}
+          {entityMeasurement?.warnings?.map(message=><span key={message}>{message}</span>)}
           {selectedEntity&&!entityMeasurement&&<span>Selected geometry has no supported complete measurement in this area.</span>}
         </div>}
         {!readOnly&&editing&&selectedEntity&&editor.selectedIds.size===1&&<button type="button" className="rounded border px-2 py-1" onClick={()=>{exitMove();setExtrusionOpen(true);}}>Extrude selected profile in 3D</button>}
