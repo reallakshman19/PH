@@ -31,7 +31,7 @@ import {
   type DocumentMutationOwner,
 } from '@/core/session/mutationOwner';
 import { error as logError, warn } from '@/core/logger/service';
-import { useToastStore, type Toast } from '@/core/toast/store';
+import type { Toast } from '@/core/toast/store';
 
 export type AddToastFn = (toast: Omit<Toast, 'id'>) => void;
 

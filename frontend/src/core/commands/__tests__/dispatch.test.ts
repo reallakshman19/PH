@@ -2068,7 +2068,7 @@ describe('canonical command dispatch', () => {
   it.each([
     { type: 'REORDER_PAGES', payload: { fromIndex: 0, toIndex: 2 } },
     { type: 'REORDER_PAGES_BY_ORDER', payload: { order: [1, 0, 2] } },
-  ] satisfies PdfCommandDraft[])('leaves the page order and pending native deletion intact for $type', async (command) => {
+  ] satisfies PdfCommandDraft[])('delivers a reordered source artifact and retains pending native deletion for $type', async (command) => {
     const state = useSessionStore.getState();
     const nativeDeletionTombstones = [{
       sourceRevision: state.documentKey!, sourceRef: '10 0 R', sourceName: 'source-note',
@@ -2076,9 +2076,11 @@ describe('canonical command dispatch', () => {
     }];
     useAnnotationStore.setState({ nativeDeletionTombstones });
     const result = await execute(command);
-    expect(result.success).toBe(false);
-    expect(result.message).toContain('The page order was not changed.');
-    expect(mutationEngineMocks.reorderPages).not.toHaveBeenCalled();
+    expect(result.success).toBe(true);
+    expect(result.mutated).toBe(false);
+    expect(result.message).toContain('separate source copy only');
+    expect(result.artifacts?.[0]?.name).toContain('reordered-source-with-warnings.pdf');
+    expect(mutationEngineMocks.reorderPages).toHaveBeenCalled();
     expect(useSessionStore.getState().workingBytes).toBe(state.workingBytes);
     expect(useSessionStore.getState().pageGraph).toBe(state.pageGraph);
     expect(useAnnotationStore.getState().nativeDeletionTombstones).toBe(nativeDeletionTombstones);

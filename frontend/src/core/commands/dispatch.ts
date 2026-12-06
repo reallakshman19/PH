@@ -46,6 +46,7 @@ import type { PageGraph, PageNode } from '@/core/pages/types';
 import { reanchorPageLabelRangesAfterGraphChange } from '@/core/pages/pageLabels';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { remapAfterRotate } from '@/core/annotations/pageRemapper';
+import { getVerifiedNativeAuthorization } from '@/core/document/nativeSaveAuthorization';
 import { materializeCopiedAnnotations } from '@/core/pdf-annotations/materializeCopiedAnnotations';
 import {
   duplicateAnnotationsByPageGraph,
@@ -440,6 +441,7 @@ async function buildImportedDonorNodes(
 }
 
 interface ApplyMutationOptions {
+  nativeChangesMaterialized?: boolean;
   ocrPagePolicy?: OcrPageMutationPolicy;
   revisionMetadata?: DocumentMutationRevisionMetadata;
 }
@@ -470,6 +472,7 @@ async function applyMutation(
     nextPageGraph,
     ocrPagePolicy: options?.ocrPagePolicy,
     revisionMetadata: options?.revisionMetadata,
+    nativeChangesMaterialized: options?.nativeChangesMaterialized,
     executionMode: input.executionMode,
     recoveryRevision:
       input.recoveryRevision,
@@ -755,22 +758,38 @@ export async function dispatchPdfCommand(
 
     const annotationState = useAnnotationStore.getState();
     const originalAnnotations = annotationState.annotations;
-    // Issued native edit/delete proof is tied to the current byte revision.
-    // Do not move the pages and then discover on rehydrate that their pending
-    // changes are no longer authorized against the reordered bytes.
-    if ((command.type === 'REORDER_PAGES' || command.type === 'REORDER_PAGES_BY_ORDER')
-      && (annotationState.nativeDeletionTombstones.length > 0
-        || originalAnnotations.some(a => a.data.nativeSourceRef && !a.data.nativeCopySource && a.data.nativeEditProvenance))) {
-      return commandError(command, 'VALIDATION_FAILED',
-        'Save and reopen an editable copy before moving pages with pending changes to original PDF annotations. The page order was not changed.');
-    }
+    // Serialize issued native changes before the page permutation changes
+    // their source revision. If materialization fails, still produce an
+    // independently reordered source copy; do not retarget pending edits.
     let commandAnnotations = originalAnnotations;
     let mutationBytes = context.workingBytes;
+    let nativeChangesMaterialized = false;
+    let reorderCopyWarning: string | undefined;
+    const reorder = command.type === 'REORDER_PAGES' || command.type === 'REORDER_PAGES_BY_ORDER';
+    if (reorder && (annotationState.nativeDeletionTombstones.length > 0
+      || originalAnnotations.some(a => a.data.nativeSourceRef && !a.data.nativeCopySource && a.data.nativeEditProvenance))) {
+      try {
+        const authorization = await getVerifiedNativeAuthorization();
+        const prepared = await materializeCopiedAnnotations(context.workingBytes, originalAnnotations, authorization);
+        assertDocumentMutationOwner(owner);
+        if (useAnnotationStore.getState().annotations !== originalAnnotations
+          || useAnnotationStore.getState().nativeDeletionTombstones !== annotationState.nativeDeletionTombstones) {
+          throw new Error('Annotations changed during preparation');
+        }
+        mutationBytes = prepared.bytes;
+        commandAnnotations = prepared.annotations;
+        nativeChangesMaterialized = true;
+      } catch (cause) {
+        assertDocumentMutationOwner(owner);
+        throwIfAborted(input.signal, 'reorder recovery');
+        reorderCopyWarning = 'Page order changed in a separate source copy only; unsaved annotations and Writer edits remain in the open document. ' + String(cause);
+      }
+    }
     const altersPages = [
       'REORDER_PAGES', 'REORDER_PAGES_BY_ORDER', 'DELETE_PAGES', 'INSERT_BLANK_PAGE',
       'DUPLICATE_PAGES', 'INSERT_PAGES', 'REPLACE_PAGE', 'MERGE_PDF',
     ].includes(command.type);
-    if (altersPages && originalAnnotations.some((annotation) => annotation.data.nativeCopySource)) {
+    if (altersPages && !nativeChangesMaterialized && !reorderCopyWarning && originalAnnotations.some((annotation) => annotation.data.nativeCopySource)) {
       if (annotationState.hydratedDocumentKey !== context.documentKey) {
         throw new Error('Wait for annotations to finish loading before changing pages.');
       }
@@ -849,6 +868,12 @@ export async function dispatchPdfCommand(
             pageGraph,
             nextPageGraph,
           );
+        if (reorderCopyWarning) {
+          assertDocumentMutationOwner(owner);
+          return commandSuccess(command, false, reorderCopyWarning, undefined, undefined, [{
+            kind: 'pdf', name: context.fileName.replace(/\.pdf$/i, '') + '-reordered-source-with-warnings.pdf', bytes: committed.bytes,
+          }]);
+        }
         const result =
           await applyCommittedSessionMutation(
             input,
@@ -860,6 +885,7 @@ export async function dispatchPdfCommand(
           undefined,
           undefined,
           nextPageGraph,
+          { nativeChangesMaterialized },
         );
         return commandSuccess(command, true, 'Page reordered', result.nextBytes, result.nextPageCount);
       }
@@ -898,6 +924,12 @@ export async function dispatchPdfCommand(
             pageGraph,
             nextPageGraph,
           );
+        if (reorderCopyWarning) {
+          assertDocumentMutationOwner(owner);
+          return commandSuccess(command, false, reorderCopyWarning, undefined, undefined, [{
+            kind: 'pdf', name: context.fileName.replace(/\.pdf$/i, '') + '-reordered-source-with-warnings.pdf', bytes: committed.bytes,
+          }]);
+        }
         const result =
           await applyCommittedSessionMutation(
             input,
@@ -909,6 +941,7 @@ export async function dispatchPdfCommand(
           undefined,
           undefined,
           nextPageGraph,
+          { nativeChangesMaterialized },
         );
         return commandSuccess(command, true, 'Pages reordered', result.nextBytes, result.nextPageCount);
       }

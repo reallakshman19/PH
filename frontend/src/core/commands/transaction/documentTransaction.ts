@@ -76,6 +76,8 @@ export interface CommitDocumentMutationInput {
   beforeBytes: Uint8Array;
   afterBytes: Uint8Array;
   nextAnnotations?: PdfAnnotation[];
+  /** Native edits/deletions already serialized into the committed PDF. */
+  nativeChangesMaterialized?: boolean;
   nextWriterElements?: WriterElementV2[];
   nextSelectedPages?: number[];
   nextCurrentPage?: number;
@@ -342,7 +344,7 @@ export async function commitDocumentMutation(
   }
 
   const annotationState = useAnnotationStore.getState();
-  const remappedTombstones = (
+  const remappedTombstones = input.nativeChangesMaterialized ? [] : (
     nextDocumentKey === sessionSnapshot.documentKey
       ? annotationState.nativeDeletionTombstones
       : annotationState.nativeDeletionTombstones

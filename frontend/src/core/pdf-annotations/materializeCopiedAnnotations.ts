@@ -1,3 +1,4 @@
+import type { NativeDeletionAuthorization } from '@/core/annotations/nativeIntegrity';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
@@ -10,9 +11,10 @@ import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
 export async function materializeCopiedAnnotations(
   bytes: Uint8Array,
   annotations: PdfAnnotation[],
+  nativeAuthorization?: NativeDeletionAuthorization,
 ): Promise<{ bytes: Uint8Array; annotations: PdfAnnotation[] }> {
-  if (!annotations.some((annotation) => annotation.data.nativeCopySource)) return { bytes, annotations };
-  const written = await writeNativePdfAnnotations(bytes, annotations, { replaceManagedAnnotations: true });
+  if (!nativeAuthorization && !annotations.some((annotation) => annotation.data.nativeCopySource)) return { bytes, annotations };
+  const written = await writeNativePdfAnnotations(bytes, annotations, { replaceManagedAnnotations: true, nativeDeletionAuthorization: nativeAuthorization, sourceBytesForAuthorization: bytes });
   const imported = (await readNativePdfAnnotations(written.bytes)).annotations;
   const key = (item: PdfAnnotation) => `${item.pageNumber}\u0000${item.data.nativeOriginalName ?? item.id}`;
   const byKey = new Map<string, PdfAnnotation>();
@@ -27,6 +29,7 @@ export async function materializeCopiedAnnotations(
     if (!saved || saved.type !== item.type) throw new Error('Cannot safely resolve copied annotations before changing pages: annotation identity changed.');
     const data = { ...item.data };
     delete data.nativeCopySource;
+    if (nativeAuthorization) delete data.nativeEditProvenance;
     delete data.nativeSourceRef;
     delete data.nativeAppearanceRef;
     delete data.nativeAppearanceRotation;
@@ -51,7 +54,9 @@ export async function materializeCopiedAnnotations(
     delete data.nativeMarkupDraft;
     delete data.nativeInterop;
     delete data.review;
-    return { ...item, rect: saved.rect, data: { ...data, ...saved.data } };
+    const refreshedData = { ...data, ...saved.data };
+    if (nativeAuthorization) delete refreshedData.nativeEditProvenance;
+    return { ...item, rect: saved.rect, data: refreshedData };
   });
   return { bytes: written.bytes, annotations: refreshed };
 }
