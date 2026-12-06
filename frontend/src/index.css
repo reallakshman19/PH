@@ -50,12 +50,17 @@
 }
 
 
-/* Match Properties' native popup must follow the app, not the OS theme. */
-.annotation-property-tools select { color-scheme: light; }
-.dark .annotation-property-tools select { color-scheme: dark; }
+/* These native popups must follow the app theme, not the OS theme. */
+.annotation-property-tools select,
+.chart-to-table-tools select { color-scheme: light; }
+
+.dark .annotation-property-tools select,
+.dark .chart-to-table-tools select { color-scheme: dark; }
 
 .annotation-property-tools select,
-.annotation-property-tools select option {
+.annotation-property-tools select option,
+.chart-to-table-tools select,
+.chart-to-table-tools select option {
   color: hsl(var(--popover-foreground));
   background-color: hsl(var(--popover));
 }
