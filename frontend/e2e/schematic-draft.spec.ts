@@ -1,3 +1,4 @@
+import { openCanvasAndMto } from './fixtures/enggTools';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -13,7 +14,7 @@ async function createPage(page: Page) {
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({ name:'nts-schematic.pdf', mimeType:'application/pdf', buffer:Buffer.from(await source.save()) });
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await page.getByTitle('Takeoff',{exact:true}).click();
+  await openCanvasAndMto(page);
   const port = page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button',{name:'CAD Shapes',exact:true}).click();
   await port.getByTestId('port-page-vectors-btn').click();
@@ -116,7 +117,7 @@ test('Save Project restores reviewed schematic links in an independent browser c
     });
     await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
     const inspector=restored.getByTestId('pdf-vector-port-panel');
-    if (!(await inspector.isVisible())) await restored.getByTitle('Takeoff',{exact:true}).click();
+    if (!(await inspector.isVisible())) await openCanvasAndMto(restored);
     await inspector.getByRole('button',{name:'CAD Shapes',exact:true}).click();
     await inspector.getByTestId('port-page-vectors-btn').click();
     const reopened=restored.getByTestId('source-cad-preview');

@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
+import { openCanvasAndMto, openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
@@ -138,7 +138,7 @@ test('blank Canvas calibrates a 72 pt run and loads 3D only from the toolbar', a
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-annotation-type="perimeter-takeoff"]')).toHaveCount(1);
 
-  await page.getByTitle('Takeoff', { exact: true }).click();
+  await openCanvasAndMto(page);
   const [csv] = await Promise.all([
     page.waitForEvent('download'),
     page.getByTestId('takeoff-inspector-tab').getByRole('button', { name: 'Export CSV' }).click(),

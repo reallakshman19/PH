@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasAndMto, openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
 import JSZip from 'jszip';
@@ -21,7 +21,7 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
   const original = Buffer.from(await pdf.save());
   await chooser.setFiles({ name: 'nts-join.pdf', mimeType: 'application/pdf', buffer: original });
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await page.getByTitle('Takeoff', { exact: true }).click();
+  await openCanvasAndMto(page);
   const takeoff = page.getByTestId('pdf-vector-port-panel');
   await takeoff.getByRole('button', { name:'Pipe Runs', exact: true }).click();
   await takeoff.getByTestId('port-page-vectors-btn').click();

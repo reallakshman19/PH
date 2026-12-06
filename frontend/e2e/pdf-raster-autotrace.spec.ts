@@ -1,3 +1,4 @@
+import { openCanvasAndMto } from './fixtures/enggTools';
 import { test, expect } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -52,7 +53,7 @@ test('Layer 5-6 Scanned/Raster PDF Auto-Trace Worker, Tuning Controls, and Snap 
   await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 15_000 });
 
   // 3. Port the raster-only page from Takeoff.
-  await page.getByTitle('Takeoff', { exact: true }).click();
+  await openCanvasAndMto(page);
   await expect(page.getByTestId('pdf-vector-port-panel')).toBeVisible({ timeout: 10_000 });
 
   await page.getByTestId('port-page-vectors-btn').click();
