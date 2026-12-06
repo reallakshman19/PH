@@ -221,7 +221,7 @@ const ANNOTATE_MORE_TOOLS: Array<{
 const ScaleCalibrationButton: React.FC = () => {
   const [open, setOpen] = React.useState(false);
   const currentPage = useSessionStore((state) => state.viewState.currentPage);
-  const totalPages = useSessionStore((state) => state.pageCount || 1);
+  const totalPages = useSessionStore((state) => state.pageCount);
   const { annotations, pageCalibrations } = useAnnotationStore(
     useShallow((s) => ({
       annotations: s.annotations,
@@ -241,6 +241,7 @@ const ScaleCalibrationButton: React.FC = () => {
         icon={Ruler}
         label="Scale"
         title="Calibrate CAD drawing scale ratio"
+        disabled={!totalPages}
         onClick={() => setOpen(true)}
       />
       {open && (
@@ -509,9 +510,6 @@ const AnnotateSection: React.FC = () => {
         active={hideResolved}
         onClick={() => setHideResolved(!hideResolved)}
       />
-      <CtxSep />
-      <CtxLabel>Scale</CtxLabel>
-      <ScaleCalibrationButton />
     </>
   );
 };
@@ -601,9 +599,6 @@ const DrawSection: React.FC = () => {
           </div>
         </>
       )}
-      <CtxSep />
-      <CtxLabel>Scale</CtxLabel>
-      <ScaleCalibrationButton />
     </>
   );
 };
@@ -648,7 +643,7 @@ export const CtxBar: React.FC = () => {
       {activeMode === 'draw' && <><KeepAnnotationTool /><MatchPropertiesControls /><CtxSep /><DrawSection /></>}
       {activeMode === 'write' && <WriteSection />}
       {activeMode === 'organize' && <OrganizeSection />}
-      {activeMode === 'engg' && <EnggTools mobile={isMobile} />}
+      {activeMode === 'engg' && <EnggTools mobile={isMobile} scaleTool={<ScaleCalibrationButton />} />}
       {activeMode === 'generate' && <GenerateSection />}
     </div>
   );

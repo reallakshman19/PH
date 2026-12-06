@@ -144,15 +144,15 @@ export function GuidedCanvasReview({ pdf, owner, crop, onCancel, onRedraw, onOpe
       if(!ctl.signal.aborted)setOpening(false);
     }
   }
-  return <section aria-label="Review Canvas region" className="shrink-0 border-b bg-white dark:border-slate-700 dark:bg-slate-950">
-    <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+  return <section aria-label="Review Canvas region" className="flex min-h-0 flex-1 flex-col bg-white dark:border-slate-700 dark:bg-slate-950">
+    <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2">
       <h2 ref={heading} tabIndex={-1} className="mr-auto text-sm font-semibold">2. Review region · Page {crop.pageNumber}</h2>
       <button type="button" className={button} onClick={onCancel}>Cancel</button>
       <button type="button" className={button} disabled={opening} onClick={onRedraw}>Redraw</button>
       <button type="button" className={primary} onClick={()=>void open()} disabled={opening}>{opening?'Opening Canvas…':'Open editable Canvas'}</button>
     </div>
-    <div className="max-h-[28dvh] space-y-2 overflow-auto px-3 pb-2 text-xs">
-      <div className="grid gap-2 sm:grid-cols-3">
+    <div className="min-h-0 flex-1 space-y-2 overflow-auto px-3 pb-2 text-xs">
+      <div className="grid gap-2 @lg:grid-cols-3">
         <label>Drawing type<select className={field} value={settings.choice} disabled={opening} onChange={e=>update({choice:e.target.value as Choice})}>
           {Object.entries(CHOICES).map(([key,label])=><option key={key} value={key}>{label}</option>)}
         </select></label>
@@ -179,7 +179,7 @@ export function GuidedCanvasResult({pdf,owner,output,onBack,onLocateSourcePath}:
 }) {
   const back=useRef<HTMLButtonElement>(null);
   useEffect(()=>back.current?.focus({preventScroll:true}),[]);
-  return <section aria-label="Editable Canvas" className="absolute inset-0 z-20 flex min-h-0 flex-col bg-white dark:bg-slate-950">
+  return <section aria-label="Editable Canvas" className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-slate-950">
     <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 dark:border-slate-700">
       <button type="button" ref={back} className={button} onClick={onBack}>Back to PDF</button>
       <h2 className="text-sm font-semibold">Editable Canvas · Page {output.region.pageNumber}</h2>

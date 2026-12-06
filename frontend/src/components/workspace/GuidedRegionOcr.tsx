@@ -106,7 +106,7 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
     action();
   };
 
-  return <section aria-label="Source region OCR review" className="flex min-h-0 flex-1 flex-col overflow-auto p-3 text-xs">
+  return <section aria-label="Source region OCR review" className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-3 text-xs">
     <div className="mb-2 flex flex-wrap items-center gap-2">
       <button className={button} type="button" onClick={()=>leave(onBack)}>{backLabel}</button>
       <h4 ref={heading} tabIndex={-1} className="font-semibold">{region.name} · {guidedOcrLabels[profile]}</h4>
@@ -210,7 +210,7 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
       {result.processing.content==='table'&&<> · Cell cleanup: {result.processing.cellCleanup
         ? OCR_AREA_CLEANUP_LABELS[result.processing.cellCleanup] : 'standard verification cleanup'}</>}
     </p>}
-    <div className="grid gap-3 lg:grid-cols-2">
+    <div className="grid min-w-0 gap-3 @2xl:grid-cols-2">
       <figure className="min-w-0">
         <figcaption className="font-semibold">Original crop (without PDF annotations)</figcaption>
         <div className="relative border bg-white">
@@ -268,7 +268,7 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
             {result.table.comparisonStatus==='partial'&&<p role="status">PaddleOCR readings are available for some cells.</p>}
             {result.table.comparisonStatus==='unavailable'&&<p role="status">PaddleOCR cell comparison is unavailable.</p>}
             <p>Select a cell to locate it in the crop. Compare numerical values and units with the source.</p>
-            <div className="overflow-auto"><table className="w-full border-collapse" aria-label="Region table candidates"><tbody>
+            <div className="min-w-0 overflow-auto"><table className="w-full border-collapse" aria-label="Region table candidates"><tbody>
               {result.table.rows.map((row,i)=><tr key={row[0]?.id??i}>
                 {row.map((cell,j)=>{
                   const native=result.nativeByCell.get(cell.id);
