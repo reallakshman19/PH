@@ -396,3 +396,58 @@ test('Writer table approved slots repeat the header and preserve grouped rows, s
     } finally { await updated.destroy(); }
   } finally { await fresh.close(); }
 });
+
+test('PDF Writer table selection, cell draft preview and controls stay stable with Auto-flow', async ({ page }) => {
+  const doc = await PDFDocument.create();
+  doc.addPage([500, 600]);
+  await setup(page);
+  await page.setViewportSize({ width: 1500, height: 720 });
+  await openPdf(page, await doc.save(), true);
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  const overlay = pageOverlay(page, 1);
+  await btn(page, 'Table').click();
+  await overlay.click({ position: { x: 100, y: 120 } });
+  const table = overlay.locator('[data-writer-table-box-root]');
+  await table.dblclick({ position: { x: 20, y: 32 } });
+  await expect(page.getByText('Opening editor', { exact: true })).toHaveCount(0);
+  const dock = page.locator('[data-writer-table-properties-dock]');
+  await expect(dock).toBeVisible();
+  await dock.hover();
+  await page.mouse.wheel(0, 360);
+  await expect.poll(() => dock.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  const appearance = btn(page, 'Appearance');
+  await appearance.click();
+  const tools = page.getByRole('group', { name: 'Writer appearance tools' });
+  await expect(tools.getByRole('button', { name: 'Copy appearance' })).toBeInViewport();
+  await tools.getByRole('button', { name: 'Copy appearance' }).click();
+  await page.keyboard.press('Escape');
+  await expect(tools).toHaveCount(0);
+  await expect(appearance).toBeFocused();
+
+  await btn(page, 'Enable PDF Auto-flow').click();
+  const preview = overlay.getByTestId('writer-flow-preview-layer');
+  await expect.poll(() => preview.evaluate((canvas: HTMLCanvasElement) => canvas.width)).toBeGreaterThan(300);
+  const originalCanvas = await preview.elementHandle();
+  await overlay.getByRole('button', { name: 'Edit Auto-flow table' }).click();
+  await expect(dock).toBeVisible();
+  await expect(preview).toBeVisible();
+  expect(await originalCanvas!.evaluate(canvas => canvas.isConnected)).toBe(true);
+  await expect(table).toHaveCount(0);
+  const pixels = () => preview.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  const before = await pixels();
+  const cell = dock.getByLabel('Selected table cell text');
+  await cell.fill('Live preview before click');
+  await expect.poll(pixels).not.toBe(before);
+  await expect(cell).toBeFocused();
+  await cell.press('Escape');
+  await expect.poll(pixels).toBe(before);
+
+  await btn(page, 'Turn off').click();
+  await expect(preview).toHaveCount(0);
+  await table.dblclick({ position: { x: 20, y: 32 } });
+  await expect(page.getByText('Opening editor', { exact: true })).toHaveCount(0);
+  await cell.fill('Live ordinary table');
+  await expect(table.getByText('Live ordinary table')).toBeVisible();
+  await cell.press('Escape');
+  await expect(table.getByText('Live ordinary table')).toHaveCount(0);
+});

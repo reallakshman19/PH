@@ -266,7 +266,7 @@ export const useWriterV2Store = create<WriterV2StoreState>((set, get) => ({
     }
 
     set(nextStore);
-    if (result.changed) {
+    if (result.changed && isMutationCommand(command)) {
       useThumbnailRevisionStore.getState().bumpAllPageRevisions();
     }
 
@@ -545,8 +545,9 @@ export const useWriterV2Store = create<WriterV2StoreState>((set, get) => ({
       return;
     }
 
+    // Tables edit through Table Properties, not the inline rich-text editor.
     set({
-      editingId: id,
+      editingId: target.type === 'tableBox' ? null : id,
       selectedIds: [id],
       activeId: id,
     });
@@ -959,7 +960,7 @@ function executeWriterCommandForSession(
       )
     );
 
-  if (!rawResult.changed || !isPdfOverlaySession) {
+  if (!rawResult.changed || !isPdfOverlaySession || !isMutationCommand(command)) {
     return rawResult;
   }
 

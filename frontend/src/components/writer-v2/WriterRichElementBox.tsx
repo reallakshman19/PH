@@ -100,14 +100,14 @@ export const WriterRichElementBox: React.FC<WriterRichElementBoxProps> = ({
       onMouseDown={(event) => {
         const target = event.target;
         if (
-          event.detail < 2 ||
+          element.type === 'tableBox' || event.detail < 2 ||
           (target instanceof HTMLElement && target.closest('[data-writer-v2-resize-handle]'))
         ) {
           return;
         }
         onDoubleClick(event);
       }}
-      onDoubleClick={onDoubleClick}
+      onDoubleClick={element.type === 'tableBox' ? undefined : onDoubleClick}
       onPointerDown={isEditing ? undefined : (event) => onBeginDrag(event, 'move')}
       onPointerMove={isEditing ? undefined : onUpdateDrag}
       onPointerUp={isEditing ? undefined : onEndDrag}

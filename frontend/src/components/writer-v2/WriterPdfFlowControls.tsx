@@ -11,27 +11,29 @@ const FlowCanvas = React.lazy(() => import('./WriterBlankFlowCanvas').then(m => 
 export function usePdfWriterFlowPreview(story: WriterElementV2 | undefined, elements: WriterElementV2[]) {
   const bytes = useSessionStore(s => s.workingBytes);
   const graph = useSessionStore(s => s.pageGraph);
-  const [result, setResult] = React.useState<{ elements: WriterElementV2[]; bytes: Uint8Array; graph: NonNullable<typeof graph>; flow?: ExistingWriterFlowPreview | null; error?: string }>();
+  const [result, setResult] = React.useState<{ storyId: string; elements: WriterElementV2[]; bytes: Uint8Array; graph: NonNullable<typeof graph>; flow?: ExistingWriterFlowPreview | null; error?: string }>();
   React.useEffect(() => {
     if (!story || !bytes || !graph) return;
     let live = true;
     const timer = setTimeout(() => {
       void import('@/core/writer-v2/export/existingPdfWriterFlowPreview').then(m => m.previewExistingPdfWriterFlow(bytes, elements, graph))
-        .then(flow => { if (live) setResult({ elements, bytes, graph, flow }); })
-        .catch(error => { if (live) setResult({ elements, bytes, graph, error: describeError(error) }); });
+        .then(flow => { if (live) setResult({ storyId: story.id, elements, bytes, graph, flow }); })
+        .catch(error => { if (live) setResult({ storyId: story.id, elements, bytes, graph, error: describeError(error) }); });
     }, 140);
     return () => { live = false; clearTimeout(timer); };
   }, [story, elements, bytes, graph]);
-  return result?.elements === elements && result.bytes === bytes && result.graph === graph ? result : undefined;
+  if (!story || !result || result.storyId !== story.id || result.bytes !== bytes || result.graph !== graph) return undefined;
+  if (result.elements === elements) return { ...result, pending: false };
+  return result.flow ? { ...result, pending: true } : undefined;
 }
 
 function describeError(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, preview, previewError, controlsVisible, editEnabled }: {
+export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, preview, previewError, previewPending, controlsVisible, editEnabled }: {
   pageNumber: number; viewport: WriterPageViewport; story?: WriterElementV2; candidate?: WriterElementV2;
-  preview?: ExistingWriterFlowPreview | null; previewError?: string; controlsVisible: boolean; editEnabled: boolean;
+  preview?: ExistingWriterFlowPreview | null; previewError?: string; previewPending?: boolean; controlsVisible: boolean; editEnabled: boolean;
 }) {
   const pageIndex = pageNumber - 1;
   const bytes = useSessionStore(s => s.workingBytes);
@@ -81,7 +83,8 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
     return basis;
   };
   const editSource = () => {
-    useSessionStore.getState().setPage(anchorIndex + 1);
+    const session = useSessionStore.getState();
+    if (session.viewState.currentPage !== anchorIndex + 1) session.setPage(anchorIndex + 1);
     const writer = useWriterV2Store.getState();
     if (isTable) writer.dispatchWriterCommand({ type: 'SET_ACTIVE_WRITER_ELEMENT', id: source.id });
     else writer.beginEditingWriterElement(source.id);
@@ -110,7 +113,7 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
     : undefined;
   return <>
     {preview && fragment?.painted && <React.Suspense fallback={null}>
-      <FlowCanvas flow={preview} pageIndex={pageIndex} viewport={viewport} previewPageIndex={fragment.previewPageIndex} onEditSource={editSource} editEnabled={editEnabled && editable} />
+      <FlowCanvas flow={preview} pageIndex={pageIndex} viewport={viewport} previewPageIndex={fragment.previewPageIndex} onEditSource={editSource} editEnabled={editEnabled && editable} preserveFrame={isTable} />
     </React.Suspense>}
     {visibleBox && <div aria-hidden="true" className="pointer-events-none absolute border-2 border-dashed border-blue-600 bg-blue-500/5"
       data-testid="writer-pdf-flow-slot" style={{ left: visibleBox.x, top: visibleBox.y, width: visibleBox.width, height: visibleBox.height }} />}
@@ -161,15 +164,16 @@ export function WriterPdfFlowControls({ pageNumber, viewport, story, candidate, 
         </div>
         {drawing && <div>Drag over clear space. Check the rectangle before approving it.</div>}
         {!drawing && !proposed && !previewError && !preview && <div role="status">Measuring {isTable ? 'table rows' : 'text'}…</div>}
-        {preview && preview.remainingLines > 0 && <div role="status">{preview.remainingLines} laid-out {preview.remainingLines === 1 ? 'line needs' : 'lines need'} more space. Approve another box on a later page. For a new page, use Organize → Insert Blank Page first.</div>}
-        {preview?.unplacedRows && <div role="status">
+        {previewPending && <div role="status">Updating Auto-flow preview…</div>}
+        {preview && !previewPending && preview.remainingLines > 0 && <div role="status">{preview.remainingLines} laid-out {preview.remainingLines === 1 ? 'line needs' : 'lines need'} more space. Approve another box on a later page. For a new page, use Organize → Insert Blank Page first.</div>}
+        {!previewPending && preview?.unplacedRows && <div role="status">
           {preview.unplacedRows.first === preview.unplacedRows.last ? `Row ${preview.unplacedRows.first} needs` : `Rows ${preview.unplacedRows.first}–${preview.unplacedRows.last} need`} more space.
           Draw a larger box or approve another on a later page.
         </div>}
-        {preview && !preview.unplacedRows && preview.remainingLines === 0 && <div role="status">
+        {preview && !previewPending && !preview.unplacedRows && preview.remainingLines === 0 && <div role="status">
           {isTable ? (preview.continuationPageCount ? `All rows included; ${preview.continuationPageCount} continuation page(s) will be appended on export.` : 'All rows fit.') : 'All text fits.'} {fragment?.painted ? 'Review the preview on this page.' : 'No flow content on this page.'}
         </div>}
-        {preview?.warnings?.map((warning,index)=><div key={index} role="status">{warning}</div>)}
+        {!previewPending && preview?.warnings?.map((warning,index)=><div key={index} role="status">{warning}</div>)}
         {!drawing && proposed && <div>Approval allows DocPlane to paint in the marked area. Choose clear space so nothing underneath is covered.</div>}
       </>}
       {busy && <div role="status">Updating Auto-flow…</div>}
