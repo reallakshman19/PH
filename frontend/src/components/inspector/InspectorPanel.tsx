@@ -1,3 +1,4 @@
+import { useSessionStore } from '@/core/session/store';
 ﻿import React, { useEffect, useMemo, useState } from 'react';
 import { summarizeAppearance, summarizeBulkAppearance } from '@/core/annotations/appearanceQueries';
 import { prepareAppearanceData } from '@/core/annotations/appearance';
@@ -1089,6 +1090,16 @@ const BulkAppearanceTab: React.FC<{ selection: PdfAnnotation[] }> = ({ selection
   const subset = fields.filter(f => f.ids.length < selection.length);
   return <div className="p-4 space-y-3" data-testid="bulk-annotation-appearance">
     <p className="text-xs text-slate-500">{selection.length} annotations selected. Mixed values are preserved until explicitly changed.</p>
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="ghost" onClick={() => {
+        const state = useAnnotationStore.getState();
+        state.setSelection(state.annotations.filter(a=>a.pageNumber===useSessionStore.getState().viewState.currentPage).map(a=>a.id));
+      }}>Select page</Button>
+      <Button size="sm" variant="ghost" onClick={() => {
+        const state = useAnnotationStore.getState();
+        state.setSelection(state.annotations.map(a=>a.id));
+      }}>Select document</Button>
+    </div>
     <Section title="Common properties">
       {common.length ? common.map(f => <div key={f.key}>{renderField(f)}</div>) : <p className="text-xs text-slate-500">No common appearance fields.</p>}
     </Section>

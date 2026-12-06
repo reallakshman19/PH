@@ -11,6 +11,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { useEditorStore } from '@/core/editor/store';
 import { useSessionStore } from '@/core/session/store';
 import { useAnnotationStore } from '@/core/annotations/store';
+import { useCalloutStore } from '@/core/callout/store';
+import { cancelMatchProperties } from '@/core/annotations/matchPropertiesController';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { ModeBar } from '@/components/shell/ModeBar';
 import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
@@ -68,6 +70,9 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   })));
 
   const selectedAnnotationIds = useAnnotationStore((state) => state.selectedAnnotationIds);
+  const annotationMultiSelect = useEditorStore(state => Boolean(state.annotationMultiSelect));
+  const annotationMode = useEditorStore(state => state.activeMode === 'annotate' || state.activeMode === 'draw');
+  useEffect(() => { useEditorStore.getState().setAnnotationMultiSelect(false); }, [documentKey]);
   const prevSelectedCountRef = useRef(0);
 
   const hasSelection = selectedAnnotationIds.length > 0;
@@ -80,7 +85,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   // existing-PDF text target is still active.
   useEffect(() => {
     const count = selectedAnnotationIds.length;
-    if (count > 0 && prevSelectedCountRef.current === 0) {
+    if (count > 0 && prevSelectedCountRef.current === 0 && !annotationMultiSelect) {
       setMobileSheetOpen(true);
       setMobileDrawerOpen(false);
     } else if (
@@ -93,6 +98,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
     prevSelectedCountRef.current = count;
   }, [
     hasExistingTextSelection,
+    annotationMultiSelect,
     selectedAnnotationIds,
     setMobileSheetOpen,
     setMobileDrawerOpen,
@@ -140,6 +146,25 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         </ErrorBoundary>
       </div>
 
+      {documentKey && annotationMode && <div className="shrink-0 flex items-center gap-2 px-2 py-1 border-t border-slate-200 dark:border-slate-800 text-xs">
+        <button type="button" aria-pressed={annotationMultiSelect} className="rounded px-2 py-1 border border-slate-400"
+          onClick={() => {
+            const editor = useEditorStore.getState();
+            if (annotationMultiSelect) {
+              editor.setAnnotationMultiSelect(false);
+              if (useAnnotationStore.getState().selectedAnnotationIds.length) { editor.setInspectorTab('style'); editor.setMobileSheetOpen(true); }
+            } else {
+              cancelMatchProperties(); useCalloutStore.getState().setActiveTool('select');
+              editor.setActiveTool('select'); editor.setAnnotationMultiSelect(true); editor.setMobileSheetOpen(false);
+            }
+          }}>{annotationMultiSelect ? 'Done selecting' : 'Multi-select'}</button>
+        <span>{selectedAnnotationIds.length} selected</span>
+        {annotationMultiSelect && <button type="button" className="px-2 py-1 underline" onClick={() => {
+          const page = useSessionStore.getState().viewState.currentPage;
+          const annotations = useAnnotationStore.getState();
+          annotations.setSelection(annotations.annotations.filter(a=>a.pageNumber===page).map(a=>a.id));
+        }}>Select page</button>}
+      </div>}
       {/* Context Toolbar */}
       {(fileName || isBlankDocument || enggActive) && (
         <div className="border-t border-slate-200 dark:border-slate-800 shrink-0">

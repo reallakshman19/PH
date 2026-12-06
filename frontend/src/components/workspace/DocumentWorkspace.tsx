@@ -2407,6 +2407,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     mode: 'move' | 'resize' | 'move-all',
   ) => {
     if (matchPropertiesActive()) { event.preventDefault(); event.stopPropagation(); return; }
+    // Nodes emit both selection and transform start on pointer-down.
+    if ((mode === 'move' || mode === 'move-all') && (event.ctrlKey || event.metaKey || event.shiftKey
+      || useEditorStore.getState().annotationMultiSelect)) return;
     if (pendingCalloutLeaders.current.has(annotation.id) || annotation.data.locked === true || (mode === 'resize' && annotation.data.nativeCalloutResizeReadOnly)) return;
     cancelGestureRef.current?.();
 
@@ -4074,7 +4077,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 event.stopPropagation();
                 clearTextSelectionDraft();
                 if (handleMatchPropertiesPick(annotation.id)) { event.preventDefault(); return; }
-                if (event.metaKey || event.ctrlKey) {
+                if (event.metaKey || event.ctrlKey || useEditorStore.getState().annotationMultiSelect) {
                   onToggleSelection(annotation.id);
                 } else if (event.shiftKey) {
                   onSetSelection([...new Set([...selectedAnnotationIds, annotation.id])]);
