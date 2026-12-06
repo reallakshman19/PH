@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
-import {lineCubicHits,lineEllipseHits,circleCircleHits,cubicEllipseHits,ellipseEllipseHits,unitPolynomialRoots,cubicCubicHits,isolatedIntersections} from './curveIntersections';
+import {lineCubicHits,lineEllipseHits,circleCircleHits,cubicEllipseHits,ellipseEllipseHits,unitPolynomialRoots,cubicCubicHits,isolatedIntersections,cubicCoincidentInterval} from './curveIntersections';
+import {splitCubicBezier} from '../cad-geometry/arcFitting';
 import {draftNativePath,materializeNativePath} from './nativePaths';
 import {resizeLineToBoundary} from './pathOperations';
 import {NativePathScene} from './pathScene';
@@ -34,6 +35,21 @@ describe('native curve intersections',()=>{
     expect(hits[0].x).toBeCloseTo(3*r,8);
     expect(hits[1].x).toBeCloseTo(3*(1-r),8);
     for(const h of hits)expect(h.y).toBeCloseTo(1.5,8);
+  });
+  it('isolates a tangent double root for cubics sharing a monotone parameter coordinate',()=>{
+    const a={p0:p(0,3),p1:p(1,-1),p2:p(2,-1),p3:p(3,3)};
+    const b={p0:p(0,0),p1:p(1,0),p2:p(2,0),p3:p(3,0)};
+    const hits=cubicCubicHits(a,b);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].x).toBeCloseTo(1.5,9);expect(hits[0].y).toBeCloseTo(0,9);
+    expect(cubicCubicHits(a,{...b,p0:p(0,-.01),p1:p(1,-.01),p2:p(2,-.01),p3:p(3,-.01)})).toEqual([]);
+  });
+  it('distinguishes coincident split spans from isolated crossing points',()=>{
+    const a={p0:p(0,0),p1:p(1,3),p2:p(2,3),p3:p(3,0)};
+    const [left,right]=splitCubicBezier(a,.5);
+    expect(cubicCoincidentInterval(a,left)).toEqual({a:[0,.5],b:[0,1]});
+    expect(cubicCoincidentInterval(right,a)).toEqual({a:[0,1],b:[.5,1]});
+    expect(cubicCubicHits(a,left)).toEqual([]);
   });
   it('handles translated tiny curves and excludes coincident or separated curves',()=>{
     const a={p0:p(0,0),p1:p(1,3),p2:p(2,3),p3:p(3,0)};

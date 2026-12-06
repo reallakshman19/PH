@@ -134,6 +134,49 @@ export function ellipseEllipseHits(a:CadAnalyticEllipse,b:CadAnalyticEllipse):Po
   }
   return result;
 }
+const cubicControls=(c:Cubic)=>[c.p0,c.p1,c.p2,c.p3];
+const samePoint=(a:Point2D,b:Point2D)=>a.x===b.x&&a.y===b.y;
+const reversedCubic=(c:Cubic):Cubic=>({p0:c.p3,p1:c.p2,p2:c.p1,p3:c.p0});
+export interface CubicCoincidence {a:[number,number];b:[number,number]}
+/** Exact identity/reversal, including a complete subcurve of another cubic.
+ * Coincident intervals are deliberately separate from point intersections. */
+export function cubicCoincidentInterval(a:Cubic,b:Cubic):CubicCoincidence|undefined{
+  const equal=(u:Cubic,v:Cubic)=>cubicControls(u).every((p,i)=>samePoint(p,cubicControls(v)[i]));
+  if(equal(a,b))return {a:[0,1],b:[0,1]};
+  if(equal(a,reversedCubic(b)))return {a:[0,1],b:[1,0]};
+  // Recover exact de Casteljau halves, a common result of the CAD Split tool.
+  const [a0,a1]=splitCubicBezier(a,.5),[b0,b1]=splitCubicBezier(b,.5);
+  for(const [part,interval] of [[a0,[0,.5]],[a1,[.5,1]]] as [Cubic,[number,number]][]){
+    if(equal(part,b))return {a:interval,b:[0,1]};
+    if(equal(part,reversedCubic(b)))return {a:interval,b:[1,0]};
+  }
+  for(const [part,interval] of [[b0,[0,.5]],[b1,[.5,1]]] as [Cubic,[number,number]][]){
+    if(equal(part,a))return {a:[0,1],b:interval};
+    if(equal(part,reversedCubic(a)))return {a:[1,0],b:interval};
+  }
+  return undefined;
+}
+
+/** A shared strictly monotone coordinate implies equal parameters at a
+ * crossing. Solve the other coordinate polynomial, including double roots.
+ * This avoids ill-conditioned Newton iterations at supported tangencies. */
+function sharedParameterHits(a:Cubic,b:Cubic):Point2D[]|undefined{
+  const ac=cubicControls(a);
+  for(const candidate of [b,reversedCubic(b)]){
+    const bc=cubicControls(candidate);
+    for(const axis of ['x','y'] as const){
+      const v=ac.map(p=>p[axis]);
+      if(!v.every((n,i)=>n===bc[i][axis]))continue;
+      const ascending=v[3]>v[0],descending=v[3]<v[0];
+      if(!ascending&&!descending||!v.slice(1).every((n,i)=>ascending?n>=v[i]:n<=v[i]))continue;
+      const other=axis==='x'?'y':'x';
+      const diff=ac.map((p,i)=>p[other]-bc[i][other]);
+      return unitPolynomialRoots(cubicCoefficients(diff)).map(t=>cubicPoint(a.p0,a.p1,a.p2,a.p3,t));
+    }
+  }
+  return undefined;
+}
+
 /**
  * Isolate transverse cubic intersections using normalized control hulls.
  * Refine original curve parameters (not polyline chords). Unresolved
@@ -143,6 +186,7 @@ export function cubicCubicHits(a:Cubic,b:Cubic):Point2D[]{
   const points=(c:Cubic)=>[c.p0,c.p1,c.p2,c.p3];
   const all=[...points(a),...points(b)];
   if(!all.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)))return [];
+  if(cubicCoincidentInterval(a,b))return [];
   const origin=all[0],extent=Math.max(...all.map(p=>Math.max(Math.abs(p.x-origin.x),Math.abs(p.y-origin.y))));
   if(!(extent>0&&Number.isFinite(extent)))return [];
   const normalize=(c:Cubic):Cubic=>{
@@ -150,6 +194,8 @@ export function cubicCubicHits(a:Cubic,b:Cubic):Point2D[]{
     return {p0,p1,p2,p3};
   };
   const A=normalize(a),B=normalize(b);
+  const shared=sharedParameterHits(A,B);
+  if(shared)return shared.map(p=>({x:origin.x+extent*p.x,y:origin.y+extent*p.y}));
   const same=(p:Point2D,q:Point2D)=>p.x===q.x&&p.y===q.y;
   if(points(A).every((p,i)=>same(p,points(B)[i]))||points(A).every((p,i)=>same(p,points(B)[3-i])))return [];
   const evalC=(c:Cubic,t:number)=>cubicPoint(c.p0,c.p1,c.p2,c.p3,t);
