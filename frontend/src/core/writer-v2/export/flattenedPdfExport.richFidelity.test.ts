@@ -56,6 +56,13 @@ describe('rich PDF fidelity — actual pdf-lib serialization', () => {
     expect(images.length).toBeGreaterThanOrEqual(2);
     expect(images.every(object => object.dict.has(PDFName.of('SMask')))).toBe(true);
   });
+  it('embeds a compatible font when a Standard-14 face lacks a supported Greek glyph',async()=>{
+    const result=await exportFlattenedWriterPdf({pdfBytes:await nativeFixture(),elements:[element('greek',json(paragraph(text('Pressure Δ and resistance Ω'))))]});
+    expect(result.warnings?.join(' ')).toContain('Compatible embedded font');
+    const doc=await PDFDocument.load(result.bytes);
+    const fonts=doc.getPage(0).node.lookup(PDFName.of('Resources'),PDFDict).lookup(PDFName.of('Font'),PDFDict);
+    expect(fonts.entries().some(([,ref])=>doc.context.lookup(ref,PDFDict).lookup(PDFName.of('Subtype'),PDFName).toString()==='/Type0')).toBe(true);
+  });
   it('rejects unsupported font encodings, unsafe URI schemes and malformed rich state', async () => {
     const pdfBytes = await nativeFixture();
     await expect(exportFlattenedWriterPdf({ pdfBytes, elements: [element('unicode', json(paragraph(text('測試'))))] })).rejects.toThrow(/font cannot encode/);

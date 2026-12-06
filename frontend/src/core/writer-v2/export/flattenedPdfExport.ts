@@ -12,6 +12,7 @@ import { PdfSmallCapsFonts, smallCapsParts } from './pdfSmallCaps';
 import { cssColorToDocxHex } from './docx/docxUnits';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { pickStandard14Font } from './fontFamilyResolver';
+import {fontCoversText,compatibleFontKey,embedCompatiblePdfFont} from './compatiblePdfFont';
 import { WRITER_HEADING_SIZE, WRITER_HEADING_SPACING, WRITER_PARAGRAPH_SPACING } from '../editor/writerHeadingTypography';
 import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
 import type { ArchivalFontAssetKey } from '@/core/pdfa/assets/archivalFontBundle';
@@ -76,6 +77,7 @@ export interface FlattenWriterExportResult {
   pageCount: number;
   flattenedElementCount: number;
   embeddedAssetCount: number;
+  warnings?:string[];
 }
 
 interface PendingLinkAnnotation {
@@ -102,6 +104,7 @@ interface DrawContext {
   pendingLinks: PendingLinkAnnotation[];
   elementEmbeddedAssetIds: Set<string>;
   measuring?: boolean;
+  fontWarnings?:Set<string>;
   flow?: ReadonlyMap<PdfBlock, FlowBlockSlice>;
 }
 
@@ -137,6 +140,7 @@ export async function flattenWriterElementsIntoDocument(
 
   // Shared font cache — variants are embedded on first use, reused after.
   const fontCache = new Map<string, PDFFontT>();
+  const fontWarnings=new Set<string>();
   const smallCapsFonts = new PdfSmallCapsFonts(pdf);
 
   const pages = doc.getPages();
@@ -154,7 +158,7 @@ export async function flattenWriterElementsIntoDocument(
   if (overlayFlow?.remainingLines) throw new Error(pdfFlowOverflowMessage(overlayFlow.remainingLines));
   for (const element of elements) {
     if (overlayFlow?.story.id === element.id) {
-      await drawExistingPdfWriterFlow(doc, overlayFlow, false, input.archivalFontMode);
+      await drawExistingPdfWriterFlow(doc, overlayFlow, false, input.archivalFontMode,fontWarnings);
       continue;
     }
     const page = pages[element.pageIndex];
@@ -165,6 +169,7 @@ export async function flattenWriterElementsIntoDocument(
       doc,
       page,
       fontCache,
+      fontWarnings,
       smallCapsFonts,
       archivalFontMode: input.archivalFontMode,
       elementFontFamily: element.style.fontFamily,
@@ -187,6 +192,7 @@ export async function flattenWriterElementsIntoDocument(
     pageCount: doc.getPageCount(),
     flattenedElementCount: elements.length,
     embeddedAssetCount: embeddedAssetIds.size,
+    ...(fontWarnings.size?{warnings:[...fontWarnings]}:{}),
   };
 }
 
@@ -369,6 +375,7 @@ async function getFontForStyle(
   context: DrawContext,
   style: PdfTextStyle,
   smallCapsAlias = false,
+  text = '',
 ): Promise<PDFFontT> {
   if (context.archivalFontMode) {
     const archivalKey: ArchivalFontAssetKey =
@@ -396,12 +403,16 @@ async function getFontForStyle(
   const variant = await pickStandard14Font(family, !!style.bold, !!style.italic);
 
   const key = smallCapsAlias ? `${variant}:smallCaps` : variant;
-  const cached = context.fontCache.get(key);
-  if (cached) return cached;
-
-  const embedded = await context.doc.embedFont(variant);
-  context.fontCache.set(key, embedded);
-  return embedded;
+  let embedded=context.fontCache.get(key);
+  if(!embedded){embedded=await context.doc.embedFont(variant);context.fontCache.set(key,embedded);}
+  if(!text||fontCoversText(embedded,text))return embedded;
+  const compatible=compatibleFontKey(variant,!!style.bold,!!style.italic);
+  const fallbackKey='compatible:'+compatible+(smallCapsAlias?':smallCaps':'');
+  let fallback=context.fontCache.get(fallbackKey);
+  if(!fallback){fallback=await embedCompatiblePdfFont(context.doc,compatible,smallCapsAlias);context.fontCache.set(fallbackKey,fallback);}
+  if(!fontCoversText(fallback,text))throw new Error('Writer PDF font cannot encode this text. Save the editable project to preserve it; PDF export needs a font with the required glyphs.');
+  context.fontWarnings?.add('Compatible embedded font substituted for '+variant+' to preserve Unicode characters.');
+  return fallback;
 }
 
 function measureText(font: PDFFontT, text: string, size: number): number {
@@ -460,7 +471,7 @@ async function drawStyledRun(
   for (const run of smallCapsParts(font, part.text)) {
     const atSize = size * run.scale;
     if (run.scale === 1) draw(run.visible, x, atSize);
-    else context.smallCapsFonts.drawPart(context.page, await getFontForStyle(context, part.style, true), run, x, y, atSize, color, spacing);
+    else context.smallCapsFonts.drawPart(context.page, await getFontForStyle(context, part.style, true,part.text), run, x, y, atSize, color, spacing);
     x += measureCapsPart(font, run, size, spacing);
   }
 }
@@ -508,7 +519,7 @@ async function wrapStyledText(
   let lineWidth = 0;
   let height = defaultFontSize * 1.25;
   const measure = async (part: StyledWord) => measureStyledRun(
-    await getFontForStyle(context, part.style), part, part.style.fontSize ?? defaultFontSize,
+    await getFontForStyle(context, part.style,false,part.text), part, part.style.fontSize ?? defaultFontSize,
   );
   const flush = async (softWrapped: boolean) => {
     if (softWrapped) {
@@ -877,7 +888,7 @@ function intersectsFlowRect(a: PdfRect, b: PdfRect) {
 
 /** Both output paths append exactly this clipped vector paint to the original.
  * Preview uses transparent, display-space pages instead of copying the PDF. */
-export async function drawExistingPdfWriterFlow(doc: PDFDocumentT, plan: ExistingPdfWriterFlowPlan, preview: boolean, archivalFontMode?: boolean) {
+export async function drawExistingPdfWriterFlow(doc: PDFDocumentT, plan: ExistingPdfWriterFlowPlan, preview: boolean, archivalFontMode?: boolean,fontWarnings?:Set<string>) {
   const lib = await ensurePdfLibLoaded();
   if (archivalFontMode) doc.registerFontkit(await loadArchivalFontkit());
   const { story } = plan;
@@ -893,6 +904,7 @@ export async function drawExistingPdfWriterFlow(doc: PDFDocumentT, plan: Existin
   const pages = doc.getPages();
   const main = createFlowDrawContext(doc, preview ? pages[0] : pages[story.pageIndex], story, lib);
   main.archivalFontMode = archivalFontMode;
+  main.fontWarnings=fontWarnings;
   for (const [index, frame] of plan.fragments.entries()) {
     if (!frame.parts.length && !frame.table) continue;
     const page = preview ? pages[index] : pages[frame.pageIndex];
@@ -1010,7 +1022,7 @@ async function drawRichBlocks(
         }
         let currentX = startX;
         for (const word of line.words) {
-          const font = await getFontForStyle(context, word.style);
+          const font = await getFontForStyle(context, word.style,false,word.text);
           const size = word.style.fontSize ?? headingSize;
           const wordWidth = measureStyledRun(font, word, size) + (word.isWhitespace ? extraGap : 0);
 
@@ -1102,7 +1114,7 @@ async function drawRichBlocks(
 
           let currentX = rect.x + padding + listIndent;
           for (const word of line.words) {
-            const font = await getFontForStyle(context, word.style);
+            const font = await getFontForStyle(context, word.style,false,word.text);
             const size = word.style.fontSize ?? defaultFontSize;
             const wordWidth = measureStyledRun(font, word, size);
 
@@ -1207,7 +1219,7 @@ async function drawRichBlocks(
           y -= imgHeight + 4;
 
           if (block.caption) {
-            const captionFont = await getFontForStyle(context, { italic: true });
+            const captionFont = await getFontForStyle(context, { italic: true },false,block.caption);
             const captionSize = 9;
             const captionWidth = measureText(captionFont, block.caption, captionSize);
             if (captionWidth > maxWidth) throw new Error('Writer image caption does not fit in its box.');
@@ -1630,12 +1642,14 @@ async function measureRichTableCell(
 ) {
   const style = { ...input.style, padding: input.style.padding ?? input.fallbackPadding };
   const fonts = new Map<string, PDFFontT>();
-  for (const run of resolvedWriterRuns(input.text, input.runs, style, input.fallbackFontSize)) {
-    const key = tableRunFontKey(run);
-    if (!fonts.has(key)) fonts.set(key, await getFontForStyle(context, {
-      fontFamily: run.fontFamily, bold: run.bold, italic: run.italic,
-    }));
+  const readings=new Map<string,{run:TextRun;text:string[]}>();
+  for(const run of resolvedWriterRuns(input.text,input.runs,style,input.fallbackFontSize)){
+    const key=tableRunFontKey(run),prior=readings.get(key);
+    if(prior)prior.text.push(run.text);else readings.set(key,{run,text:[run.text]});
   }
+  for(const [key,{run,text}] of readings)fonts.set(key,await getFontForStyle(context,{
+    fontFamily:run.fontFamily,bold:run.bold,italic:run.italic,
+  },false,printableTableText(text.join('\n'))));
   // Embedded fonts use the same numeric units as the layout metric request.
   // A CSS-pixel font size yields a CSS-pixel width; point conversion occurs once.
   const layout = layoutWriterCellText({ text: input.text, runs: input.runs, style,
@@ -1672,7 +1686,7 @@ async function measureStyledTableCell(context: DrawContext, input: Omit<Flattene
   const padding = Math.max(0, style.padding ?? input.fallbackPadding);
   const fontSize = Math.max(1, style.fontSize ?? input.fallbackFontSize);
   if (![padding, fontSize].every(Number.isFinite)) throw new Error('Invalid Writer table cell font or padding.');
-  const font = await getFontForStyle(context, { fontFamily: style.fontFamily, fontSize, bold: style.bold, italic: style.italic });
+  const font = await getFontForStyle(context, { fontFamily: style.fontFamily, fontSize, bold: style.bold, italic: style.italic },false,printableTableText(input.text));
   const maxTextWidth = Math.max(1, width - padding * 2);
   const lines = input.plannedLines ?? wrapPlainTextForPdf({ text: input.text, font, fontSize, maxWidth: maxTextWidth });
   return { padding, fontSize, font, maxTextWidth, lines };
