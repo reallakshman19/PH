@@ -276,7 +276,7 @@ function groupRotationPatch(item:PdfAnnotation, group:Rect): Partial<PdfAnnotati
  * scale their vertices; imported artwork and fixed-size symbols retain their
  * existing dimensions. Protected callouts are left untouched. */
 export function planAnnotationGroupResize(items: readonly PdfAnnotation[], scaleX:number, scaleY:number): AnnotationGroupPatch[] {
-  if(!items.length||![scaleX,scaleY].every(v=>Number.isFinite(v)&&v>0))return [];
+  if(!items.length||![scaleX,scaleY].every(v=>Number.isFinite(v)&&v>0)||(scaleX===1&&scaleY===1))return [];
   const group=annotationGroupBounds(items);
   if(![group.x,group.y,group.width,group.height].every(Number.isFinite)||group.width<=0||group.height<=0)return [];
   const native=(a:PdfAnnotation)=>Boolean(a.data.nativeSourceRef||a.data.nativeOriginalName||a.data.nativeCopySource?.requiresSource||a.data.nativeAppearanceImported);

@@ -37,6 +37,34 @@ async function fixture(from: number, to = 0) {
 }
 
 describe('generated stamp appearance on rotated cropped pages', () => {
+  it.each([0,90,180,270])('recreates a generated stamp in a separate cropped PDF at %s degrees',async(to)=>{
+    const {bytes,model}=await fixture(180);
+    const source=await writeNativePdfAnnotations(bytes,[model]);
+    const original=(await readNativePdfAnnotations(source.bytes)).annotations[0];
+    const target=await PDFDocument.create();
+    const page=target.addPage([500,600]);page.setCropBox(40,50,300,400);page.setRotation(degrees(to));
+    const targetBytes=await target.save();
+    useSessionStore.getState().clearDocument();
+    const graph=(key:string,rotation:number)=>({pages:[{pageId:key+'-page',documentKey:key,originalPageNumber:1,currentIndex:0,width:300,height:400,rotation:rotation as 0|90|180|270}]});
+    useSessionStore.setState({documentKey:'source-pdf',pageGraph:graph('source-pdf',180)});
+    const store=useAnnotationStore.getState();
+    store.setAnnotations([original]);store.setSelection([original.id]);store.copySelection();
+    useSessionStore.setState({documentKey:'target-pdf',pageGraph:graph('target-pdf',to)});
+    store.setAnnotations([]);store.pasteClipboard(1);
+    const pasted=useAnnotationStore.getState().annotations[0];
+    expect(pasted.data.nativeCopySource).toBeUndefined();
+    expect(pasted.data.nativeSourceRef).toBeUndefined();
+    expect(pasted.data.nativeStampBasisRotation).toBe(to);
+    const written=await writeNativePdfAnnotations(targetBytes,[pasted]);
+    const reopened=(await readNativePdfAnnotations(written.bytes)).annotations[0];
+    expect(reopened.data.nativeStampAppearanceKind).toBe('generated');
+    expect(reopened.data.text).toBe('APPROVED');
+    expect(reopened.rect).toEqual({...rect,x:rect.x+18,y:rect.y+18});
+    const doc=await PDFDocument.load(written.bytes);
+    const root=doc.getPage(0).node.lookup(name('Annots'),PDFArray).lookup(0,PDFDict);
+    expect(values(root.lookup(name('AP'),PDFDict).lookup(name('N'),PDFStream).dict,'Matrix')).toEqual(expectedMatrix[to]);
+    useSessionStore.getState().clearDocument();
+  });
   it.each([0, 90, 180, 270])('fits upright text and preserves native geometry at %s degrees', async (rotation) => {
     const { bytes, model } = await fixture(rotation);
     const saved = await writeNativePdfAnnotations(bytes, [model]);

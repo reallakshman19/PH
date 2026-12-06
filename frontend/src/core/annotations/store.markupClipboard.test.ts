@@ -99,6 +99,19 @@ describe('markup clipboard page safety', () => {
     expect(useToastStore.getState().toasts.at(-1)?.title).toBe('Clipboard items retained');
   });
 
+  it('recreates an app markup draft with the original display orientation in a different PDF',()=>{
+    copy('draft');
+    const target=graph();
+    target.pages=target.pages.map(p=>({...p,documentKey:'other',pageId:'other-'+p.pageId}));
+    useSessionStore.setState({documentKey:'other',pageGraph:target});
+    useAnnotationStore.getState().setAnnotations([]);
+    useAnnotationStore.getState().pasteClipboard(2);
+    const pasted=useAnnotationStore.getState().annotations[0];
+    expect(pasted.data.nativeCopySource).toBeUndefined();
+    expect(pasted.data.nativeMarkupDraft).toEqual({basisRotation:90,turns:1});
+    expect(pasted.data.textMarkupQuads).toEqual(markup('draft').data.textMarkupQuads);
+  });
+
   it('recreates verified generated native rectangles without source refs on a different document', () => {
     const store = useAnnotationStore.getState();
     const item: PdfAnnotation = {...markup('native'),id:'generated-box',type:'shape-rect',
