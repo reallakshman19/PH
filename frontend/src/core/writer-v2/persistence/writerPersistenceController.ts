@@ -38,6 +38,7 @@ export async function loadWriterSessionFromPersistence(
   adapter: WriterPersistenceAdapterV2,
   isCancelled: () => boolean = () => false,
   recovery:WriterRecoveryStorage=writerRecoveryStorage,
+  options:{onlyIfFound?:boolean}={},
 ): Promise<WriterPersistenceLoadResult> {
   const owner = captureWriterPersistenceOwner();
   const stale = () => isCancelled() || !mayLoadWriterDocument(owner, documentFingerprint) || !isWriterPersistenceOwnerCurrent(owner);
@@ -93,6 +94,7 @@ export async function loadWriterSessionFromPersistence(
     }
   }
   if(primaryError&&!recovered)throw primaryError;
+  if(options.onlyIfFound&&!documentRecord)return skipped();
   const elements = documentRecord?.elements ?? [];
   if (stale()) return skipped();
   if ((documentRecord && documentRecord.documentFingerprint !== documentFingerprint)
