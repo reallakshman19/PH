@@ -22,6 +22,7 @@ export interface ComposeCommittedPdfInput {
   preserveUnsupportedNativeEdits?: boolean;
   /** User-facing best-effort flat copy: leave unsupported native families editable and report them. */
   preserveUnsupportedFlattening?: boolean;
+  preserveFileAttachments?: boolean;
   /** Optional custom user bookmarks to append to native PDF `/Outlines`. */
   customBookmarks?: readonly AppBookmark[];
   /** Optional dirty interactive AcroForm values to write before saving/exporting. */
@@ -91,7 +92,7 @@ async function composeCommittedPdfStrict(
   // substitutes over the native originals and did not remove /Annots. Baking
   // the real appearance Form XObjects preserves CAD vectors and removes
   // editable annotation identities only in this explicit export path.
-  const flattened = await flattenNativePdfAnnotationsWithPageCount(nextBytes, undefined, { preserveUnsupportedAnnotations: input.preserveUnsupportedFlattening });
+  const flattened = await flattenNativePdfAnnotationsWithPageCount(nextBytes, undefined, { preserveUnsupportedAnnotations: input.preserveUnsupportedFlattening, preserveFileAttachments: input.preserveFileAttachments });
   nextBytes = flattened.bytes;
   let serializedPageCount: number | undefined = flattened.pageCount;
 
@@ -309,7 +310,7 @@ export async function composeCommittedPdf(input: ComposeCommittedPdfInput): Prom
   const recoveryWarnings = [...(editable.recoveryWarnings ?? [])];
   try {
     const flattened = await flattenNativePdfAnnotationsWithPageCount(editable.bytes, undefined, {
-      preserveUnsupportedAnnotations: true,
+      preserveUnsupportedAnnotations: true, preserveFileAttachments: input.preserveFileAttachments,
     });
     if (flattened.pageCount !== editable.pageCount) throw new Error('Flattening changed the page count');
     if (input.flattenFormFields || Object.keys(input.formFieldValues ?? {}).length) {

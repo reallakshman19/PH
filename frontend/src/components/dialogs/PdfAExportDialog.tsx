@@ -20,7 +20,7 @@ import {
   PDFA_PROFILES,
   createDefaultPdfAMetadata,
   createDefaultPdfARemediationOptions,
-  exportCurrentPdfA,
+  exportCurrentPdfAWithRecovery,
   runPdfAPreflight,
   type PdfAArchivalMetadata,
   type PdfACheckItem,
@@ -56,7 +56,7 @@ function checkBadgeClasses(check: PdfACheckItem): string {
 
 function checkBadgeLabel(check: PdfACheckItem): string {
   if (check.severity === 'pass') return 'Pass';
-  if (check.severity === 'blocker') return 'Blocker';
+  if (check.severity === 'blocker') return 'Profile issue';
   return check.autoFixable ? 'Auto-Fix' : 'Notice';
 }
 
@@ -164,27 +164,8 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
     [conformance, report],
   );
 
-  const effectiveCanExport = useMemo(() => {
-    if (!report || loadingPreflight || isExporting) return false;
-    if (report.isEncrypted) return false;
-    if (hasExternalFontBlocker && !substituteExternalUnembeddedFonts) return false;
-    if (has1bTransparencyBlocker && (!rasterizeTransparentPagesFor1b || report.hasEmbeddedFilePayload)) return false;
-    const hasHardUnresolvedBlocker = report.checks.some((check) => {
-      if (check.severity !== 'blocker') return false;
-      if (check.id === 'PDFA-FONTS-EXT' && substituteExternalUnembeddedFonts) return false;
-      if (check.id === 'PDFA-TRANSP' && rasterizeTransparentPagesFor1b) return false;
-      return true;
-    });
-    return !hasHardUnresolvedBlocker;
-  }, [
-    report,
-    loadingPreflight,
-    isExporting,
-    hasExternalFontBlocker,
-    substituteExternalUnembeddedFonts,
-    has1bTransparencyBlocker,
-    rasterizeTransparentPagesFor1b,
-  ]);
+  // Preflight informs remediation choices; it never disables the user's export.
+  const effectiveCanExport = !isExporting && Boolean(workingBytes || writerMeta?.mode === 'blankDocument');
 
   const updateMetaField = <K extends keyof PdfAArchivalMetadata>(
     key: K,
@@ -217,19 +198,27 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
     try {
       const profile = PDFA_PROFILES[conformance];
       beginExportOperation(`Preparing ${profile.shortLabel} candidate…`);
-      const result = await exportCurrentPdfA({ options, fileName: fileName ?? undefined });
+      const output = await exportCurrentPdfAWithRecovery({ options, fileName: fileName ?? undefined });
       const baseName = (fileName ?? metadata.title ?? 'document').replace(/\.pdf$/i, '').trim() || 'document';
       const suffix = conformance.toLowerCase().replace('_', '-');
-      const exportName = `${baseName}-${suffix}-candidate.pdf`;
+      const exportName = output.kind === 'candidate' ? `${baseName}-${suffix}-candidate.pdf` : `${baseName}-ordinary-pdf-with-warnings.pdf`;
 
-      const delivery = await FileAdapter.deliverPdfCopy(result.bytes, exportName);
+      const delivery = await FileAdapter.deliverPdfCopy(output.kind === 'candidate' ? output.result.bytes : output.bytes, exportName);
       if (delivery === 'cancelled') {
         completeSaveOperation('PDF/A candidate export cancelled.');
         addToast({ type: 'info', title: 'Export Cancelled', message: 'No candidate or report was saved.' });
         return;
       }
 
-      const preflight = result.internalPreflightReport;
+      if (output.kind === 'ordinary-pdf') {
+        const message = `${delivery === 'saved' ? 'Saved' : 'Download started for'} ${exportName}. Requested PDF/A not achieved; do not use this as a compliant archive.\n${output.warnings.join('\n')}`;
+        completeSaveOperation(message);
+        recordSaveExportAction({ type: 'EXPORT_PDFA_ARCHIVE' }, 'failure', message);
+        addToast({ type: 'info', title: 'Ordinary PDF exported with warnings', message, duration: 20000 });
+        onClose();
+        return;
+      }
+      const preflight = output.result.internalPreflightReport;
       if (downloadPreflightReport) {
         const reportBytes = new TextEncoder().encode(JSON.stringify(preflight, null, 2));
         FileAdapter.downloadBytes(reportBytes, `${baseName}-${suffix}-preflight.json`, 'application/json');
@@ -308,7 +297,7 @@ export const PdfAExportDialog: React.FC<PdfAExportDialogProps> = ({
         <p className="text-xs text-slate-600 dark:text-slate-300">
           DocPlane checks selected rules only. Before archiving, validate the exported candidate against the selected profile using a local validator such as{' '}
           <a href="https://docs.verapdf.org/gui/" target="_blank" rel="noreferrer" className="text-blue-600 underline dark:text-blue-400">veraPDF</a>.
-          A PDF/A label in the file metadata is not a validation result.
+          A PDF/A label in the file metadata is not a validation result. If the requested profile cannot be produced, an ordinary PDF is exported with warnings.
         </p>
 
         {/* Signature Rewrite Warning */}

@@ -7,6 +7,8 @@
  */
 
 import { log, warn } from '@/core/logger/service';
+import { buildCurrentFlattenedPdf } from '@/core/document/fileSaveWorkflow';
+import { captureDocumentMutationOwner, assertDocumentMutationOwner } from '@/core/session/mutationOwner';
 import {
   createDefaultExportWorkerClient,
   type ExportWorkerClient,
@@ -97,5 +99,41 @@ async function runExportPdfAViaWorker(
     return await client.exportPdfA(payload, { signal });
   } finally {
     client.dispose();
+  }
+}
+
+export type RecoverablePdfAExport =
+  | { kind: 'candidate'; result: ExportPdfAResult }
+  | { kind: 'ordinary-pdf'; bytes: Uint8Array; warnings: string[] };
+
+/** Do not ship bytes carrying a newly generated PDF/A identifier if our own
+ * checks still find blockers. Export a separate ordinary copy instead. */
+export async function exportCurrentPdfAWithRecovery(input: ExportCurrentPdfAInput): Promise<RecoverablePdfAExport> {
+  const owner = captureDocumentMutationOwner();
+  const warnings: string[] = [];
+  try {
+    const result = await exportCurrentPdfA(input);
+    input.signal?.throwIfAborted();
+    assertDocumentMutationOwner(owner);
+    if (!result.internalPreflightReport.remainingBlockers.length) return { kind: 'candidate', result };
+    warnings.push(...result.internalPreflightReport.remainingBlockers.map(check => check.detail));
+  } catch (cause) {
+    input.signal?.throwIfAborted();
+    assertDocumentMutationOwner(owner);
+    if (cause instanceof DOMException && cause.name === 'AbortError') throw cause;
+    warnings.push(String(cause));
+  }
+  if (input.pdfBytes) return { kind: 'ordinary-pdf', bytes: input.pdfBytes, warnings };
+  try {
+    const copy = await buildCurrentFlattenedPdf({ preserveFileAttachments: true });
+    input.signal?.throwIfAborted();
+    assertDocumentMutationOwner(owner);
+    return { kind: 'ordinary-pdf', bytes: copy.bytes, warnings: [...warnings, ...(copy.warnings ?? [])] };
+  } catch (cause) {
+    input.signal?.throwIfAborted();
+    assertDocumentMutationOwner(owner);
+    if (!owner.session.workingBytes) throw cause;
+    return { kind: 'ordinary-pdf', bytes: owner.session.workingBytes,
+      warnings: [...warnings, 'Original source only; pending edits remain open: ' + String(cause)] };
   }
 }

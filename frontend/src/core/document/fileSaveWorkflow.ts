@@ -110,7 +110,7 @@ async function loadCustomBookmarksForSave(
   }
 }
 
-export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array; warnings?: string[] }> {
+export async function buildCurrentFlattenedPdf(options: { preserveFileAttachments?: boolean } = {}): Promise<{ bytes: Uint8Array; warnings?: string[] }> {
   const owner = captureDocumentMutationOwner();
   await flushWriterEditorForSave();
   assertDocumentMutationOwner(owner);
@@ -164,6 +164,7 @@ export async function buildCurrentFlattenedPdf(): Promise<{ bytes: Uint8Array; w
     nativeDeletionAuthorization,
     preserveUnsupportedNativeEdits: true,
     preserveUnsupportedFlattening: true,
+    preserveFileAttachments: options.preserveFileAttachments,
     recoverIndependentStages: true,
     ...(nativeAuthorizationWarning ? { nativeAuthorizationWarning } : {}),
     ...(customBookmarks.length > 0 ? { customBookmarks } : {}),
