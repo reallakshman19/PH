@@ -640,6 +640,30 @@ describe('annotation store', () => {
     expect(await store.applyAppearancePatches([{ id: 'box', patch: { fontSize: 18 } }])).toBe(false);
   });
 
+  it('retains unrelated annotation references during a group mutation',async()=>{
+    const store=useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('a',1,10,10),baseAnnotation('b',1,80,40),baseAnnotation('untouched',2,10,20)]);
+    const original=useAnnotationStore.getState().annotations[2];
+    store.setSelection(['a','b']);
+    await store.alignSelection('left');
+    expect(useAnnotationStore.getState().annotations[2]).toBe(original);
+  });
+
+  it('deletes compatible siblings while retaining native objects with unavailable identity and locked objects',async()=>{
+    const store=useAnnotationStore.getState();
+    useSessionStore.setState({documentKey:'delete-partial'});
+    useAnnotationStore.setState({nativeIntegrity:{status:'INCOMPLETE',documentKey:'delete-partial'}});
+    store.setAnnotations([baseAnnotation('app',1,10,10),
+      {...baseAnnotation('native',1,50,20),data:{nativeSourceRef:'5 0 R'}},
+      {...baseAnnotation('locked',1,100,20),data:{locked:true}}]);
+    store.setSelection(['app','native','locked']);
+    const result=await store.deleteSelection();
+    expect(result.committed).toBe(true);
+    expect(result.items.map(item=>item.status)).toEqual(['changed','unresolved','locked']);
+    expect(useAnnotationStore.getState().annotations.map(item=>item.id)).toEqual(['native','locked']);
+    expect(useAnnotationStore.getState().nativeDeletionTombstones).toEqual([]);
+  });
+
   it('aligns separately per page and returns confirmed per-object outcomes',async()=>{
     const store=useAnnotationStore.getState();
     store.setAnnotations([baseAnnotation('p1a',1,10,10),baseAnnotation('p1b',1,80,40),

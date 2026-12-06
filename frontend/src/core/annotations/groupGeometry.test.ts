@@ -16,7 +16,7 @@ describe('group geometry',()=>{
   it('uses separate page pivots and preserves unsupported artwork',()=>{
     const rect=a('rect','shape-rect',10,20);
     const other={...a('other','shape-ellipse',70,100),pageNumber:2};
-    const unsupported=a('stamp','stamp',10,20);
+    const unsupported=a('stamp','stamp',10,20,{nativeStampAppearanceKind:'imported',nativeStampRotationReadOnly:true});
     const result=planAnnotationGroupTransform([rect,other,unsupported],{kind:'rotate-clockwise'});
     expect(result.map(item=>item.id)).toEqual(['rect','other']);
     expect(result[0].data.rect).toEqual({x:15,y:15,width:10,height:20});

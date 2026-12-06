@@ -27,19 +27,20 @@ export function pageNumberForAnnotationPageId(
 export function normalizeAnnotationPageAnchors(
   annotations: readonly PdfAnnotation[],
   graph: PageGraph<PageNode> | null,
+  options:{preserveUnchanged?:boolean}={},
 ): PdfAnnotation[] {
-  if (!graph) return annotations.map((annotation) => cloneAnnotation(annotation));
-
-  return annotations.map((annotation) => {
-    const pageNumber = pageNumberForAnnotationPageId(graph, annotation.pageId);
-    if (pageNumber !== undefined) {
-      return cloneAnnotation(annotation, {
-        pageNumber,
-      });
+  const preserve=options.preserveUnchanged===true;
+  if (!graph) return annotations.map(annotation=>preserve?annotation:cloneAnnotation(annotation));
+  const pageNumbers=new Map<PageId,number>();
+  for(const [index,page] of graph.pages.entries())if(!pageNumbers.has(page.pageId))pageNumbers.set(page.pageId,index+1);
+  return annotations.map(annotation=>{
+    const pageNumber=annotation.pageId?pageNumbers.get(annotation.pageId):undefined;
+    if(pageNumber!==undefined){
+      return preserve&&pageNumber===annotation.pageNumber?annotation:cloneAnnotation(annotation,{pageNumber});
     }
-
-    const pageId = pageIdForAnnotationPageNumber(graph, annotation.pageNumber);
-    return cloneAnnotation(annotation, pageId ? { pageId } : undefined);
+    const pageId=pageIdForAnnotationPageNumber(graph,annotation.pageNumber);
+    if(preserve&&(!pageId||pageId===annotation.pageId))return annotation;
+    return cloneAnnotation(annotation,pageId?{pageId}:undefined);
   });
 }
 

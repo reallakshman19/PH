@@ -372,6 +372,7 @@ function annotationSnapshot(
     normalizeAnnotationPageAnchors(
       nextAnnotations,
       useSessionStore.getState().pageGraph,
+      {preserveUnchanged:true},
     );
 
   const selected = normalizeIds(nextSelectedIds ?? state.selectedAnnotationIds, anchoredAnnotations);
