@@ -119,12 +119,21 @@ test('existing PDFs flow only into approved space, preserve rotated geometry, an
   await btn(page, 'Enable PDF Auto-flow').click();
   await expect(pageOverlay(page, 1).getByText(/laid-out lines? needs? more space/)).toBeVisible();
 
-  // Both output commands refuse partial files; the editor remains available.
+  // Deliver available PDFs without creating unrequested pages or losing the source note.
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  await btn(page, 'Export flattened PDF').click();
-  await expect(page.getByText(/do not fit.*No pages were added/)).toBeVisible();
-  await btn(page, 'Save').click();
-  await expect(page.getByText(/Cannot safely save Writer content.*No pages were added/)).toBeVisible();
+  const [partial] = await Promise.all([page.waitForEvent('download'), btn(page, 'Export flattened PDF').click()]);
+  expect(partial.suggestedFilename()).toContain('with-warnings.pdf');
+  expect((await PDFDocument.load(await readFile(await partial.path()))).getPageCount()).toBe(3);
+  const recoveries: import('@playwright/test').Download[] = [];
+  const collect = (download: import('@playwright/test').Download) => recoveries.push(download);
+  page.on('download', collect);
+  try {
+    await btn(page, 'Save').click();
+    await expect.poll(() => recoveries.some(d => d.suggestedFilename().endsWith('-editable-with-warnings.pdf'))).toBe(true);
+    const pdf = recoveries.find(d => d.suggestedFilename().endsWith('-editable-with-warnings.pdf'))!;
+    expect((await PDFDocument.load(await readFile(await pdf.path()))).getPageCount()).toBe(3);
+    await expect(page.getByText(/Editable Writer layer not applied.*No pages were added/).first()).toBeVisible();
+  } finally { page.off('download', collect); }
   while (await page.getByRole('alert').getByRole('button', { name: 'Close', exact: true }).count()) {
     await page.getByRole('alert').getByRole('button', { name: 'Close', exact: true }).first().click();
   }

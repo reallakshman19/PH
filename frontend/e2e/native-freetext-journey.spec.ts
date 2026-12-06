@@ -141,7 +141,7 @@ test('rotates an imported callout and leader, then edits it after reopening', as
   } finally { await fresh.close(); }
 });
 
-test('blocked or cancelled Save does not claim success; an explicit copy retains editable markup', async ({ page, browser }) => {
+test('denied Save recovers editable markup while explicit cancellation does not download', async ({ page, browser }) => {
   await open(page, await inputPdf());
   const callout = page.locator('[data-annotation-type="callout"]').first();
   await callout.getByText('Original Body').dblclick();
@@ -163,16 +163,13 @@ test('blocked or cancelled Save does not claim success; an explicit copy retains
   expect(downloads).toEqual([]);
 
   await simulatePicker('NotAllowedError');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText(/the browser denied access.*Download editable copy/)).toBeVisible();
-  expect(downloads).toEqual([]);
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download editable copy' }).click(),
+    page.getByRole('button', { name: 'Save', exact: true }).click(),
   ]);
-  expect(download.suggestedFilename()).toBe('synthetic-callout-editable.pdf');
-  await expect(page.getByText('Download Started — Save Not Confirmed', { exact: true })).toBeVisible();
-  expect(downloads).toEqual(['synthetic-callout-editable.pdf']);
+  expect(download.suggestedFilename()).toBe('synthetic-callout-editable-recovery.pdf');
+  await expect(page.getByText('Save recovered as download', { exact: true })).toBeVisible();
+  expect(downloads).toEqual(['synthetic-callout-editable-recovery.pdf']);
 
   const stream = await download.createReadStream();
   if (!stream) throw new Error('No editable copy downloaded');

@@ -146,8 +146,12 @@ test('File Save retains the same native and Writer document through two fresh-se
       await expect(r.getByText('Writer layer could not be restored', { exact: true })).toBeVisible();
       await expect(r.locator('[data-text-item]').filter({ hasText: 'External revision marker' })).toBeVisible();
       await r.getByRole('tab', { name: 'File', exact: true }).click();
-      await button(r, 'Save').click();
-      await expect(r.getByText(/Cannot safely save: the embedded Writer layer could not be restored/)).toBeVisible();
+      const [recovery] = await Promise.all([r.waitForEvent('download'), button(r, 'Save').click()]);
+      expect(recovery.suggestedFilename()).toContain('-editable-with-warnings.pdf');
+      await expect(r.getByText(/Embedded Writer data could not be restored/).first()).toBeVisible();
+      const recoveredPdf = await PDFDocument.load(await readFile(await recovery.path()));
+      expect(recoveredPdf.getPageCount()).toBe(1);
+      await expect(r.locator('[data-text-item]').filter({ hasText: 'External revision marker' })).toBeVisible();
     } finally { await r.context().close(); }
   } finally { await fresh.close(); await final.close(); }
 });
