@@ -87,6 +87,7 @@ export async function decodeHistoryManifestAsync(header:StoredHistoryManifest,pa
     if(value)known.set(id,value);
   }
   const checkpointIds=new Set(header.checkpoints.map(c=>c.checkpointId));
+  const indexedIds=new Set(index??[]);
   for(const id of known.keys())if(!checkpointIds.has(id))throw new Error('History checkpoint index references unknown checkpoints.');
   const remaining=payloads.filter(p=>p.journalId!==header.journalId||!known.has(p.checkpointId));
   const projected=index===undefined?header:{...header,payloadCheckpointIds:index.filter(id=>!known.has(id))};
@@ -99,7 +100,7 @@ export async function decodeHistoryManifestAsync(header:StoredHistoryManifest,pa
     if(!payload)continue;
     checkpoint.statePayload=snapshotHistoryCheckpoint(payload);
     const json=records.get(id)?.payloadJson;
-    if(json!==undefined&&index?.includes(id))rememberPayload(json,checkpoint.statePayload);
+    if(json!==undefined&&indexedIds.has(id))rememberPayload(json,checkpoint.statePayload);
   }
   assertHistoryJournalManifest(result);
   return result;

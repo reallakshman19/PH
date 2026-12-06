@@ -1,5 +1,5 @@
 import {describe,it,expect,vi,afterEach} from 'vitest';
-import {collectUnreferencedNativeClipboardSources} from './nativeClipboardSource';
+import {collectUnreferencedNativeClipboardSources,setNativeResourceReferenceScope,withNativeResourceOperation} from './nativeClipboardSource';
 
 describe('native resource storage maintenance',()=>{
   afterEach(()=>vi.unstubAllGlobals());
@@ -27,5 +27,28 @@ describe('native resource storage maintenance',()=>{
     const result=await collectUnreferencedNativeClipboardSources(async()=>new Set([root]),{now:1001,minAgeMs:100});
     expect(result.removed).toEqual([orphan]);expect(result.reclaimedBytes).toBe(200);
     expect(files.has(root)).toBe(true);expect(files.has(recent)).toBe(true);
+  });
+});
+
+describe('reference-scoped native ownership',()=>{
+  afterEach(()=>{setNativeResourceReferenceScope('test-live',false);vi.unstubAllGlobals();});
+  it('releases the shared lease only after the last live scope and operation end',async()=>{
+    let shared=0;
+    vi.stubGlobal('navigator',{locks:{request:async(_name:string,options:{mode:string},callback:(lock:object|null)=>Promise<unknown>)=>{
+      if(options.mode==='shared'){shared++;try{return await callback({});}finally{shared--;}}
+      return callback(shared?null:{});
+    }}});
+    setNativeResourceReferenceScope('test-live',true);
+    let resume!:()=>void;
+    const started=withNativeResourceOperation(()=>new Promise<void>(resolve=>{resume=resolve;}));
+    await Promise.resolve();
+    expect(shared).toBe(1);
+    setNativeResourceReferenceScope('test-live',false);
+    expect(shared).toBe(1);
+    const roots=vi.fn(async()=>new Set<string>());
+    expect((await collectUnreferencedNativeClipboardSources(roots)).warnings).not.toHaveLength(0);
+    expect(roots).not.toHaveBeenCalled();
+    resume();await started;await Promise.resolve();
+    expect(shared).toBe(0);
   });
 });
