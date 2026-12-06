@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInitialHistoryJournalManifest, type HistoryJournalManifest } from '@/core/document-history/journal/types';
 import { IndexedDbHistoryJournalStore } from './IndexedDbHistoryJournalStore';
+import type { PendingHistoryDraft, HistoryRecoveryDraftStorage } from './historyRecoveryDraft';
 
 const manifestsStore = new Map<string, HistoryJournalManifest>();
 
@@ -18,6 +19,13 @@ vi.mock('idb', () => ({
       getAllFromIndex: vi.fn(async (_storeName: string, _indexName: string, originalRevisionId: string) =>
         [...manifestsStore.values()].filter((item) => item.originalRevisionId === originalRevisionId)),
       getAll: vi.fn(async () => [...manifestsStore.values()]),
+      transaction: vi.fn(() => ({
+        store: {
+          get: async (id: string) => manifestsStore.get(id),
+          put: async (value: HistoryJournalManifest) => { manifestsStore.set(value.journalId,value); },
+        },
+        done: Promise.resolve(),
+      })),
       delete: vi.fn(async (_storeName: string, journalId: string) => {
         manifestsStore.delete(journalId);
       }),
@@ -28,6 +36,28 @@ vi.mock('idb', () => ({
 describe('IndexedDbHistoryJournalStore', () => {
   beforeEach(() => {
     manifestsStore.clear();
+  });
+
+  it('reconciles a retained draft through a fresh adapter without replacing a divergent primary', async () => {
+    let draft: PendingHistoryDraft | null = null;
+    const recovery: HistoryRecoveryDraftStorage = {
+      read: async () => draft,
+      retain: async value => { draft = value; },
+      clearIfCurrent: async () => { draft = null; },
+    };
+    const baseline = createInitialHistoryJournalManifest({journalId:'recover',revisionStoreId:'revs',revisionId:'sha256:rev1',fileName:'doc.pdf',createdAt:'2026-01-01T00:00:00Z'});
+    const latest = {...baseline,updatedAt:'2026-01-01T00:01:00Z'};
+    const first = new IndexedDbHistoryJournalStore({id:'test',recoveryStorage:recovery});
+    await first.save(baseline);
+    await first.retainRecoveryDraft(baseline,latest);
+    const reopened = new IndexedDbHistoryJournalStore({id:'test',recoveryStorage:recovery});
+    expect(await reopened.load('recover')).toEqual(latest);
+    expect(draft).toBeNull();
+    await first.retainRecoveryDraft(baseline,{...latest,updatedAt:'2026-01-01T00:02:00Z'});
+    expect(await reopened.load('recover')).toEqual(latest);
+    expect(draft).not.toBeNull();
+    await expect(reopened.listAll()).rejects.toThrow('History changed');
+    await expect(reopened.remove('recover')).rejects.toThrow('Retain unresolved history');
   });
 
   it('rejects empty ids and probes, saves, loads, lists, and removes cloned manifests', async () => {

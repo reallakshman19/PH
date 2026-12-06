@@ -1,0 +1,94 @@
+import { assertHistoryJournalManifest, cloneHistoryJournalManifest, type HistoryJournalManifest } from '@/core/document-history/journal/types';
+
+export interface PendingHistoryDraft {
+  version: 1;
+  baseline: HistoryJournalManifest;
+  latest: HistoryJournalManifest;
+}
+
+export interface HistoryRecoveryDraftStorage {
+  read(journalId: string): Promise<PendingHistoryDraft | null>;
+  retain(draft: PendingHistoryDraft): Promise<void>;
+  clearIfCurrent(draft: PendingHistoryDraft): Promise<void>;
+}
+
+export function equalManifest(a: HistoryJournalManifest | null, b: HistoryJournalManifest | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function validateHistoryRecoveryDraft(draft: PendingHistoryDraft, journalId: string): void {
+  if (draft.version !== 1) throw new Error('Unsupported history recovery draft.');
+  assertHistoryJournalManifest(draft.baseline);
+  assertHistoryJournalManifest(draft.latest);
+  for (const manifest of [draft.baseline, draft.latest]) {
+    if (manifest.journalId !== journalId || manifest.revisionStoreId !== draft.baseline.revisionStoreId
+      || manifest.originalRevisionId !== draft.baseline.originalRevisionId
+      || manifest.activeRevisionId !== draft.baseline.activeRevisionId) {
+      throw new Error('History recovery draft belongs to a different revision or journal.');
+    }
+  }
+}
+
+/** Independent local fallback; not a new history engine. Only reconcile an
+ * exact baseline (or a previously committed latest manifest). */
+export function createOpfsHistoryRecoveryStorage(storeId: string): HistoryRecoveryDraftStorage {
+  const folderName = 'docplane-history-recovery';
+  const name = (id: string) => encodeURIComponent(storeId) + '-' + encodeURIComponent(id) + '.json';
+  const queues = new Map<string, Promise<unknown>>();
+  async function serialized<T>(id: string, task: () => Promise<T>): Promise<T> {
+    const previous = queues.get(id) ?? Promise.resolve();
+    const job = previous.catch(() => undefined).then(() => {
+      const locks = globalThis.navigator?.locks;
+      return locks ? locks.request('docplane-history-recovery:' + name(id), task) : task();
+    });
+    queues.set(id, job);
+    try { return await job; } finally { if (queues.get(id) === job) queues.delete(id); }
+  }
+  async function folder(create: boolean) {
+    if (!globalThis.navigator?.storage?.getDirectory) throw new Error('Independent history storage unavailable.');
+    return (await navigator.storage.getDirectory()).getDirectoryHandle(folderName, {create});
+  }
+  async function read(id: string): Promise<PendingHistoryDraft | null> {
+    if (!globalThis.navigator?.storage?.getDirectory) return null;
+    try {
+      const dir = await folder(false);
+      const file = await (await dir.getFileHandle(name(id))).getFile();
+      const draft = JSON.parse(await file.text()) as PendingHistoryDraft;
+      validateHistoryRecoveryDraft(draft,id);
+      return draft;
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'NotFoundError') return null;
+      throw cause;
+    }
+  }
+  async function write(dir: FileSystemDirectoryHandle, fileName: string, draft: PendingHistoryDraft) {
+    const handle = await dir.getFileHandle(fileName,{create:true});
+    const stream = await handle.createWritable();
+    try { await stream.write(JSON.stringify(draft)); await stream.close(); }
+    catch (cause) { try { await stream.abort(); } catch { /* keep prior committed bytes */ } throw cause; }
+  }
+  return {
+    read: id => serialized(id, () => read(id)),
+    retain: draft => {
+      const id = draft.latest.journalId;
+      validateHistoryRecoveryDraft(draft,id);
+      const snapshot = { version:1 as const, baseline:cloneHistoryJournalManifest(draft.baseline), latest:cloneHistoryJournalManifest(draft.latest) };
+      return serialized(id, async () => {
+        const old = await read(id);
+        const dir = await folder(true);
+        if (old && !equalManifest(old.latest,snapshot.baseline) && !equalManifest(old.baseline,snapshot.baseline)) {
+          // Preserve both independent claims rather than overwriting either.
+          await write(dir,name(id)+'.conflict-'+crypto.randomUUID(),snapshot);
+          throw new Error('Divergent history recovery draft retained separately.');
+        }
+        await write(dir,name(id),old ? {...snapshot,baseline:old.baseline} : snapshot);
+      });
+    },
+    clearIfCurrent: draft => serialized(draft.latest.journalId, async () => {
+      const old = await read(draft.latest.journalId);
+      if (old && equalManifest(old.baseline,draft.baseline) && equalManifest(old.latest,draft.latest)) {
+        await (await folder(false)).removeEntry(name(draft.latest.journalId));
+      }
+    }),
+  };
+}

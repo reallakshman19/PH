@@ -13,6 +13,9 @@ import {
   type HistoryJournalManifest,
 } from '@/core/document-history/journal/types';
 
+import { createOpfsHistoryRecoveryStorage, equalManifest, validateHistoryRecoveryDraft, type HistoryRecoveryDraftStorage } from './historyRecoveryDraft';
+import { warn } from '@/core/logger/service';
+
 interface HistoryJournalDb extends DBSchema {
   manifests: {
     key: string;
@@ -31,6 +34,7 @@ implements HistoryJournalStore {
   });
 
   private readonly dbName: string;
+  private readonly recovery: HistoryRecoveryDraftStorage;
   private dbPromise: Promise<
     IDBPDatabase<HistoryJournalDb>
   > | null = null;
@@ -38,6 +42,7 @@ implements HistoryJournalStore {
   constructor(input: {
     id: string;
     dbName?: string;
+    recoveryStorage?: HistoryRecoveryDraftStorage;
   }) {
     if (!input.id.trim()) {
       throw new Error(
@@ -45,6 +50,7 @@ implements HistoryJournalStore {
       );
     }
     this.id = input.id;
+    this.recovery = input.recoveryStorage ?? createOpfsHistoryRecoveryStorage(input.id);
     this.dbName =
       input.dbName
       ?? `pdf-hub-history-journal-${input.id}`;
@@ -65,6 +71,39 @@ implements HistoryJournalStore {
     );
   }
 
+  async retainRecoveryDraft(baseline: HistoryJournalManifest, latest: HistoryJournalManifest): Promise<void> {
+    await this.recovery.retain({version:1,baseline,latest});
+  }
+
+  private async reconcile(manifest: HistoryJournalManifest, strict = false): Promise<HistoryJournalManifest> {
+    try {
+      const draft = await this.recovery.read(manifest.journalId);
+      if (!draft) return manifest;
+      validateHistoryRecoveryDraft(draft,manifest.journalId);
+      if (!equalManifest(manifest,draft.baseline) && !equalManifest(manifest,draft.latest)) {
+        throw new Error('History changed since recovery was recorded; both versions retained.');
+      }
+      // Compare again in the same IndexedDB write transaction, so a concurrent
+      // tab cannot be overwritten between the comparison and the write.
+      const db = await this.db();
+      const tx = db.transaction('manifests','readwrite');
+      const current = await tx.store.get(manifest.journalId);
+      if (!current || (!equalManifest(current,draft.baseline) && !equalManifest(current,draft.latest))) {
+        await tx.done;
+        throw new Error('History changed during recovery; both versions retained.');
+      }
+      if (!equalManifest(current,draft.latest)) await tx.store.put(cloneHistoryJournalManifest(draft.latest));
+      await tx.done;
+      // Failure to clean the fallback cannot invalidate committed recovery.
+      await this.recovery.clearIfCurrent(draft).catch(() => undefined);
+      return cloneHistoryJournalManifest(draft.latest);
+    } catch (cause) {
+      warn('history','Independent history recovery remains unresolved',{journalId:manifest.journalId,reason:String(cause)});
+      if (strict) throw cause;
+      return manifest;
+    }
+  }
+
   async load(
     journalId: string,
   ): Promise<HistoryJournalManifest | null> {
@@ -74,7 +113,7 @@ implements HistoryJournalStore {
       journalId,
     );
     return manifest
-      ? cloneHistoryJournalManifest(manifest)
+      ? cloneHistoryJournalManifest(await this.reconcile(manifest))
       : null;
   }
 
@@ -87,26 +126,21 @@ implements HistoryJournalStore {
       'by-originalRevisionId',
       originalRevisionId,
     );
-    return manifests.map(
-      cloneHistoryJournalManifest,
-    );
+    return Promise.all(manifests.map(async manifest => cloneHistoryJournalManifest(await this.reconcile(manifest))));
   }
 
   async listAll(): Promise<HistoryJournalManifest[]> {
     const db = await this.db();
     const manifests =
       await db.getAll('manifests');
-    return manifests
-      .sort((left, right) =>
-        left.journalId.localeCompare(
-          right.journalId,
-        ),
-      )
-      .map(cloneHistoryJournalManifest);
+    const reconciled = await Promise.all(manifests.map(manifest=>this.reconcile(manifest,true)));
+    return reconciled.sort((left,right)=>left.journalId.localeCompare(right.journalId)).map(cloneHistoryJournalManifest);
   }
 
   async remove(journalId: string): Promise<void> {
     const db = await this.db();
+    // Never remove backing for a disputed or still-unpersisted draft.
+    if (await this.recovery.read(journalId)) throw new Error('Retain unresolved history recovery before removing the journal.');
     await db.delete('manifests', journalId);
   }
 

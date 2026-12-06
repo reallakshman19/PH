@@ -17,6 +17,8 @@ export interface HistoryJournalStore {
   save(
     manifest: HistoryJournalManifest,
   ): Promise<void>;
+  /** Independently preserve an already-issued state-only write when primary storage fails. */
+  retainRecoveryDraft?(baseline: HistoryJournalManifest, latest: HistoryJournalManifest): Promise<void>;
   load(
     journalId: string,
   ): Promise<HistoryJournalManifest | null>;

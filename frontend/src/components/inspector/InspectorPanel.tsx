@@ -1,5 +1,5 @@
 import { useSessionStore } from '@/core/session/store';
-﻿import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { summarizeAppearance, summarizeBulkAppearance } from '@/core/annotations/appearanceQueries';
 import { prepareAppearanceData } from '@/core/annotations/appearance';
 import { getEditableAppearanceFields, type AppearanceField } from '@/core/annotations/appearanceCapabilities';

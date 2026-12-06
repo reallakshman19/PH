@@ -78,6 +78,20 @@ export function retainVolatileHistoryManifest(store: HistoryJournalStore,
   });
 }
 
+/** Persist the exact in-session recovery chain through the existing journal adapter.
+ * Never accept external recovery records as runtime mutation authority here. */
+export async function persistVolatileHistoryManifest(storeId: string, journalId: string): Promise<boolean> {
+  const primary = stores.get(storeId);
+  const draft = overlays.get(storeId)?.pending.get(journalId);
+  if (!primary?.retainRecoveryDraft || !draft) return false;
+  try {
+    await primary.retainRecoveryDraft(cloneHistoryJournalManifest(draft.baseline), cloneHistoryJournalManifest(draft.latest));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function hasVolatileHistory(storeId: string | null, journalId: string | null): boolean {
   return Boolean(storeId && journalId && overlays.get(storeId)?.pending.has(journalId));
 }

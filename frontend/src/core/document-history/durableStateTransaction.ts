@@ -13,7 +13,7 @@ import {
   prepareHistoryJournalStateTransaction,
 } from './journal/appendStateTransaction';
 import { useHistoryStore } from './store';
-import { retainVolatileHistoryManifest, hasVolatileHistory } from './journal/registry';
+import { retainVolatileHistoryManifest, hasVolatileHistory, persistVolatileHistoryManifest } from './journal/registry';
 import { warn } from '@/core/logger/service';
 import { useToastStore } from '@/core/toast/store';
 import {
@@ -158,10 +158,13 @@ async function commitDurableStateTransactionWithinQueue(
         if (!input.recoverJournalWrite) throw cause;
         const alreadyRecovering = hasVolatileHistory(sessionSnapshot.historyJournalStoreId, sessionSnapshot.historyJournalId);
         retainVolatileHistoryManifest(preparedJournal.store, preparedJournal.previousManifest, preparedJournal.manifest);
-        warn('history', 'Edit retained with session-only history', { commandId: input.command.id, reason: String(cause) });
-        if (!alreadyRecovering) useToastStore.getState().addToast({
+        const persisted = await persistVolatileHistoryManifest(preparedJournal.store.id, preparedJournal.manifest.journalId);
+        warn('history', persisted ? 'Edit retained with independent history recovery' : 'Edit retained with session-only history', { commandId: input.command.id, reason: String(cause) });
+        if (isMutationOwnerCurrent(owner) && (!alreadyRecovering || !persisted)) useToastStore.getState().addToast({
           type: 'info', title: 'Edit retained — history storage unavailable',
-          message: 'Keep working. Undo history is retained in this session; save an editable copy before closing. Local recovery will be attempted by existing persistence.',
+          message: persisted
+            ? 'Undo history is retained in this session and an independent local recovery draft. It will be reconciled when primary storage is available.'
+            : 'Undo history is retained in this session; save an editable copy before closing. Independent history storage is unavailable.',
           duration: 15000,
         });
       }
