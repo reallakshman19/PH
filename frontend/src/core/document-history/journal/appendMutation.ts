@@ -9,7 +9,7 @@ import {
   type HistoryPeriodicCheckpointPolicy,
 } from './checkpointPolicy';
 import {
-  resolveHistoryJournalStore,
+  resolveHistoryJournalStore,lastConfirmedHistoryManifest,rememberConfirmedHistoryManifest,hasVolatileHistory,
 } from './registry';
 import type {
   HistoryJournalStore,
@@ -220,7 +220,11 @@ export async function prepareHistoryJournalMutation(
   }
 
   const loaded = await store.load(input.journalId);
-  const current=loaded?forkHistoryJournalManifest(loaded):null;
+  const matches=(manifest:HistoryJournalManifest|null)=>Boolean(manifest&&manifest.revisionStoreId===input.revisionStoreId
+    &&manifest.activeRevisionId===input.beforeRevisionId&&(input.currentTransactionId===undefined||resolveHistoryJournalActiveTransactionId(manifest)===input.currentTransactionId));
+  const retained=!matches(loaded)&&!hasVolatileHistory(store.id,input.journalId)?lastConfirmedHistoryManifest(store,input.journalId):null;
+  const baseline=matches(retained)?retained:loaded;
+  const current=baseline?forkHistoryJournalManifest(baseline):null;
   if (!current) {
     throw new Error(
       `History journal ${input.journalId} does not exist.`,
@@ -242,6 +246,7 @@ export async function prepareHistoryJournalMutation(
   if(input.currentTransactionId!==undefined&&resolveHistoryJournalActiveTransactionId(current)!==input.currentTransactionId)
     throw new Error('History cursor changed elsewhere before structural mutation; working version retained.');
 
+  if(!hasVolatileHistory(store.id,input.journalId)&&baseline===loaded)rememberConfirmedHistoryManifest(store,current);
   const classification = classifyHistoryReplayability(
     input.command,
   );

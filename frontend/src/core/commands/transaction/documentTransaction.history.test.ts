@@ -763,7 +763,7 @@ describe('document transaction history memory', () => {
     });
   });
 
-  it('rolls application history back when durable journal save fails', async () => {
+  it.each([false,true])('rolls application history back when durable journal save fails (throwing rollback subscriber: %s)', async (subscriberFault) => {
     const revisionStore = new MemoryRevisionStore({
       id: 'journal-failure-revisions',
     });
@@ -806,6 +806,12 @@ describe('document transaction history memory', () => {
       new Error('journal quota exceeded'),
     );
 
+    let faults=0;
+    const unsubscribe=useSessionStore.subscribe((next,previous)=>{
+      if(subscriberFault&&next.documentKey==='hash-1'&&previous.documentKey==='hash-2'){
+        faults++;throw new Error('rollback subscriber failed after session restoration');
+      }
+    });
     const failed = commitDocumentMutation({
       command: command('hash-1', 'journal-failure'),
       label: 'Journal failure',
@@ -820,9 +826,10 @@ describe('document transaction history memory', () => {
     await expect(failed).rejects.toMatchObject({
       stage: 'persistence',
     });
-    await expect(failed).rejects.toThrow(
-      /history journal persistence failed/,
-    );
+    try {
+      await expect(failed).rejects.toThrow(/history journal persistence failed/);
+    } finally { unsubscribe(); }
+    expect(faults).toBe(subscriberFault?1:0);
     expect(useSessionStore.getState()).toMatchObject({
       documentKey: 'hash-1',
       activeRevisionId: 'hash-1',

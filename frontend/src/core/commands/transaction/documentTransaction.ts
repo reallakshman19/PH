@@ -17,6 +17,7 @@ import {
 import type {
   HistoryRevisionLocator,
   HistoryState,
+  Transaction,
 } from '@/core/document-history/types';
 import { clonePageGraph, rekeyPageGraph } from '@/core/pages/pageGraph';
 import type { PageGraph, PageNode } from '@/core/pages/types';
@@ -677,22 +678,14 @@ export async function commitDocumentMutation(
         );
       }
 
-      // A retained structural revision must be recoverable without replaying
-      // a potentially unavailable donor or stale dependent model. Reuse the
-      // existing periodic checkpoint format for the completed state.
-      const manifest=preparedJournal.manifest;
-      if(!manifest.checkpoints.some(checkpoint=>checkpoint.transactionId===transactionId)){
-        const entry=manifest.entries.find(entry=>entry.transactionId===transactionId)!;
-        manifest.checkpoints.push({checkpointId:manifest.journalId+':periodic:'+transactionId,kind:'PERIODIC',revision:entry.afterRevision,createdAt:entry.createdAt,transactionId});
-      }
-      attachHistoryJournalBarrierState({manifest,transactionId,after:committedTransaction.after});
+      attachHistoryJournalBarrierState({manifest:preparedJournal.manifest,transactionId,after:committedTransaction.after});
 
       try {
         if (!isDocumentSessionOwnerCurrent(owner)) throw new StaleDocumentMutationError();
         await publishHistoryJournalManifest(preparedJournal.store,preparedJournal.previousManifest,preparedJournal.manifest);
       } catch (error) {
         if(error instanceof HistoryPublicationConflict && isDocumentSessionOwnerCurrent(owner)){
-          await retainStructuralHistory(preparedJournal);
+          await retainStructuralHistory(preparedJournal,committedTransaction);
         }else throw toTransactionError('persistence','Document mutation history journal persistence failed',error);
       }
     }
@@ -758,14 +751,23 @@ export async function commitDocumentMutation(
     if(afterSnapshot&&(restoreModels(afterSnapshot)||restoreModels(afterSnapshot))
       &&(restoreCursor(afterSnapshot)||restoreCursor(afterSnapshot))&&matching(afterSnapshot)){
       useSessionStore.getState().setDirty(true);
-      if(preparedJournal)await retainStructuralHistory(preparedJournal);
+      const committed=afterSnapshot.history.undoStack.at(-1);
+      if(preparedJournal&&committed?.id===transactionId)await retainStructuralHistory(preparedJournal,committed);
       warn('history','Completed structural edit retained after rollback failed',{failures,reason:String(error)});
       return {nextBytes:effectiveAfterBytes,nextPageCount:afterPageCount,nextDocumentKey,activeRevisionId:publishedRevisionId};
     }
     // Do not report success or install a historical cursor over a mixed
     // model. Retain the independently captured complete candidate if present.
     if(afterSnapshot&&preparedJournal){
-      try{await retainStructuralHistory(preparedJournal);}catch(cause){failures.push('recovery: '+String(cause));}
+      const committed=afterSnapshot.history.undoStack.at(-1);
+      if(committed?.id===transactionId){
+        // Archive the coherent candidate, but do not install its cursor as
+        // the live journal while the working stores are not coherent.
+        try{
+          attachRetainedStructuralCheckpoint(preparedJournal,committed);
+          await preparedJournal.store.retainRecoveryDraft?.(preparedJournal.previousManifest,preparedJournal.manifest);
+        }catch(cause){failures.push('recovery: '+String(cause));}
+      }
     }
     warn('history','Structural rollback could not restore a coherent snapshot',{failures,reason:String(error)});
     useToastStore.getState().addToast({type:'info',title:'Structural recovery incomplete',message:'The working model and available recovery versions were retained. Save an editable recovery copy before closing.',duration:15000});
@@ -783,7 +785,20 @@ export async function commitDocumentMutation(
   }
 }
 
-async function retainStructuralHistory(prepared:NonNullable<Awaited<ReturnType<typeof prepareHistoryJournalMutation>>>):Promise<void>{
+type PreparedStructuralHistory=NonNullable<Awaited<ReturnType<typeof prepareHistoryJournalMutation>>>;
+function attachRetainedStructuralCheckpoint(prepared:PreparedStructuralHistory,transaction:Transaction):void{
+  const manifest=prepared.manifest,transactionId=transaction.id;
+  // Additional full checkpoints are needed only for recovered revisions,
+  // not for every normal structural operation.
+  if(!manifest.checkpoints.some(checkpoint=>checkpoint.transactionId===transactionId)){
+    const entry=manifest.entries.find(entry=>entry.transactionId===transactionId);
+    if(!entry)throw new Error('Structural recovery transaction is missing.');
+    manifest.checkpoints.push({checkpointId:manifest.journalId+':periodic:'+transactionId,kind:'PERIODIC',revision:entry.afterRevision,createdAt:entry.createdAt,transactionId});
+  }
+  attachHistoryJournalBarrierState({manifest,transactionId,after:transaction.after});
+}
+async function retainStructuralHistory(prepared:PreparedStructuralHistory,transaction:Transaction):Promise<void>{
+  attachRetainedStructuralCheckpoint(prepared,transaction);
   retainVolatileHistoryManifest(prepared.store,prepared.previousManifest,prepared.manifest);
   const persisted=await persistVolatileHistoryManifest(prepared.store.id,prepared.manifest.journalId);
   useToastStore.getState().addToast({type:'info',title:'Structural edit retained',message:persisted?'The working revision and independent history recovery were retained.':'The working revision and undo history remain in this session; save an editable copy before closing.',duration:15000});
