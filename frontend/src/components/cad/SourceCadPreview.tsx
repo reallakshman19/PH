@@ -52,6 +52,9 @@ import { useCadPathEditor } from './useCadPathEditor';
 import { CadPathEditControls } from './CadPathEditControls';
 import { useCadPathDrag } from './useCadPathDrag';
 import { insidePlan } from '@/core/scaled-plan/planCalibration';
+import { downloadBlob } from '@/core/document/download';
+import { isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
+import type { NativePathEntity } from '@/core/engineering-canvas/pathScene';
 
 
 const NO_EDITS = new Map<never, never>();
@@ -146,6 +149,26 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,edit
   const localScene=useMemo(()=>new NativePathScene(localPaths),[localPaths]);
   const placedSource = useMemo(() => nativeScene.preparePlacements(latestById), [nativeScene, latestById]);
   const placedLocal = useMemo(() => localScene.preparePlacements(latestById), [localScene, latestById]);
+  const [dxfNotice,setDxfNotice]=useState('');
+  const [dxfBusy,setDxfBusy]=useState(false);
+  async function saveDxf(scope:'selection'|'region'){
+    if(dxfBusy||readOnly)return;
+    setDxfBusy(true);setDxfNotice('');
+    try{
+      const {exportNativeDxf}=await import('@/core/engineering-canvas/exportNativeDxf');
+      if(!standalone&&!isDocumentMutationOwnerCurrent(preview.owner))return;
+      const ids=scope==='selection'?[...editor.selectedIds]:[...new Set([...scene.paths,...localPaths].map(path=>path.id))];
+      const paths=ids.map(id=>placedLocal.get(id)??placedSource.get(id)).filter((entity):entity is NativePathEntity=>entity!==undefined);
+      const result=exportNativeDxf(paths,region);
+      const {content,clipped,invalid}=result.omitted;
+      const omitted=[content?content+' non-vector paths':'',clipped?clipped+' clipped paths':'',invalid?invalid+' invalid or empty paths':''].filter(Boolean);
+      const detail=omitted.length?' Skipped '+omitted.join(', ')+'.':'';
+      if(!result.entities){setDxfNotice('No exportable linework.'+detail);return;}
+      downloadBlob(new Blob([result.text],{type:'application/dxf'}),'canvas-page-'+scene.pageNumber+'-'+scope+'.dxf');
+      setDxfNotice('Exported '+result.entities.toLocaleString()+' editable entities from '+result.paths.toLocaleString()+' paths.'+detail);
+    }catch(error){setDxfNotice(error instanceof Error?error.message:'DXF export failed.');}
+    finally{setDxfBusy(false);}
+  }
   const selectedPath = editing && selected ? (shown.find(path=>path.id===selected) ??
     localPaths.find(path=>path.id===selected&&(!layer||path.layerName===layer))) : undefined;
   const selectedEntity = selectedPath ? (placedSource.get(selectedPath.id) ??
@@ -392,6 +415,15 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,edit
         <div data-testid="source-cad-project-count">{latestById.size} CAD {latestById.size === 1 ? 'edit' : 'edits'} in this view. {standalone?'Native drawing entities.':'PDF and Pipe Runs are unchanged.'}</div>
         {!!preview.withheldEdits && <div role="status">{preview.withheldEdits} saved CAD edits did not match a source path and were not applied.</div>}
         {editor.error && <div role="alert">{editor.error}</div>}
+        {!readOnly&&<details className="rounded border px-2 py-1">
+          <summary className="cursor-pointer font-semibold">Export DXF</summary>
+          <p className="my-1">2D geometry only. One DXF unit equals one point on the PDF sheet, not a real-world measurement. Images, text objects and PDF paint styles are not exported.</p>
+          <div className="flex flex-wrap gap-1">
+            <button type="button" className="rounded border px-2 py-1" disabled={dxfBusy||editor.selectedIds.size===0} onClick={()=>void saveDxf('selection')}>Selected paths</button>
+            <button type="button" className="rounded border px-2 py-1" disabled={dxfBusy} onClick={()=>void saveDxf('region')}>Entire region</button>
+          </div>
+          {dxfNotice&&<p role="status" className="mt-1">{dxfNotice}</p>}
+        </details>}
         <div className="flex flex-wrap items-center gap-2">
           {([['source','PDF reference'],['overlay','Overlay'],['paths','Paths only'],['schematic','Schematic'],['plan','Scaled Plan']] as const).filter(([key])=>standalone?key==='paths':(key!=='plan'||allowPlan)&&(!readOnly || (key!=='schematic' && key!=='plan'))).map(([key,label]) =>
             <button className="rounded border px-2 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" type="button" key={key} aria-pressed={display===key} onClick={() => { exitMove(); setDisplay(key); if (key==='source' || key==='schematic' || key==='plan') clearSelection(); if (key!=='schematic') schematic.cancel(); if (key!=='plan') plan.cancel(); }}>{label}</button>)}
@@ -424,12 +456,25 @@ export function SourceCadPreview({preview,onLocateSourcePath,readOnly=false,edit
           </>}
         </div>
         {!readOnly&&editing&&<div role="toolbar" aria-label="Native CAD drawing" className="flex flex-wrap items-center gap-1.5">
-          {(['line','polyline','rectangle','circle','ellipse','arc'] as const).map(kind=><button key={kind} type="button"
-            className="rounded border px-1.5 py-1 capitalize aria-pressed:bg-sky-100 aria-pressed:text-slate-900"
-            aria-pressed={drawKind===kind} onClick={()=>{exitMove();setHand(false);clearSelection();setDrawKind(kind);}}>{kind}</button>)}
+          <button type="button" className="rounded border px-1.5 py-1 capitalize aria-pressed:bg-sky-100 aria-pressed:text-slate-900"
+            aria-pressed={drawKind==='line'} onClick={()=>{exitMove();setHand(false);clearSelection();setDrawKind('line');}}>line</button>
+          <details className="rounded border px-1.5 py-1">
+            <summary className="cursor-pointer font-medium">Draw shapes</summary>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {(['polyline','rectangle','circle','ellipse','arc'] as const).map(kind=><button key={kind} type="button"
+                className="rounded border px-1.5 py-1 capitalize aria-pressed:bg-sky-100 aria-pressed:text-slate-900"
+                aria-pressed={drawKind===kind} onClick={()=>{exitMove();setHand(false);clearSelection();setDrawKind(kind);}}>{kind}</button>)}
+            </div>
+          </details>
           <button type="button" className="rounded border px-1.5 py-1 aria-pressed:bg-sky-100 aria-pressed:text-slate-900" disabled={!editor.current?.native||Boolean(editor.current.native.content)||editor.current.hidden||editor.selectedIds.size!==1} aria-pressed={pointMode} onClick={()=>{const next=!pointMode;exitMove();setHand(false);setPointMode(next);}}>Edit vertices</button>
           {pointMode&&editor.current?.native?.analytic&&<span>Dragging a handle converts the analytic curve to a free Bézier path.</span>}
-          {!standalone&&<><button type="button" className="rounded border px-1.5 py-1" disabled={!importable.length} onClick={()=>{exitMove();void editor.importContent(importable);}}>Import existing text / tables ({importable.length})</button>{preview.fullPageReference&&<button type="button" className="rounded border px-1.5 py-1" onClick={()=>{exitMove();importReferenceCrop();}}>Import reference crop as image</button>}</>}
+          {!standalone&&<details className="rounded border px-1.5 py-1">
+            <summary className="cursor-pointer font-medium">Import from PDF</summary>
+            <div className="mt-1 flex flex-wrap gap-1">
+              <button type="button" className="rounded border px-1.5 py-1" disabled={!importable.length} onClick={()=>{exitMove();void editor.importContent(importable);}}>Import existing text / tables ({importable.length})</button>
+              {preview.fullPageReference&&<button type="button" className="rounded border px-1.5 py-1" onClick={()=>{exitMove();importReferenceCrop();}}>Import reference crop as image</button>}
+            </div>
+          </details>}
           {standalone&&<><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid} onChange={e=>updateGrid(e.currentTarget.checked,gridSnap)}/>5 mm grid</label><label className="inline-flex items-center gap-1"><input type="checkbox" checked={showGrid&&gridSnap} disabled={!showGrid} onChange={e=>updateGrid(showGrid,e.currentTarget.checked)}/>Grid snap</label></>}
           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={objectSnap} onChange={e=>setObjectSnap(e.currentTarget.checked)}/>Object snap</label>
           {calibration&&measureScope&&<button type="button" className="rounded border px-1.5 py-1" aria-pressed={measuring} onClick={()=>{exitMove();setHand(false);setMeasuring(true);}}>Measure distance</button>}
