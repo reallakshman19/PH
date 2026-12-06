@@ -12,6 +12,8 @@ import {
 import {
   clearHistoryJournalStoreRegistryForTests,
   registerHistoryJournalStore,
+  resolveHistoryJournalStore,
+  hasVolatileHistory,
 } from '../journal/registry';
 import {
   createInitialHistoryJournalManifest,
@@ -286,6 +288,27 @@ describe('commitDurableStateTransaction', () => {
       activeTransactionId: null,
       entries: [],
     });
+  });
+
+  it('retains an applied production edit on journal failure and flushes the recovered history on the next edit', async () => {
+    const journal = await openJournalAwareSession();
+    vi.spyOn(journal, 'save').mockRejectedValueOnce(new Error('journal write failed'));
+    let value = 'before';
+    const edit = (before: string, after: string) => ({
+      command: command(), label: 'Recover edit', before: state(before), after: state(after),
+      recoverJournalWrite: true,
+      apply: () => { value = after; useSessionStore.getState().setDirty(true); },
+      rollback: () => { value = before; },
+    });
+    await expect(commitDurableStateTransaction(edit('before', 'after'))).resolves.toBe(true);
+    expect(value).toBe('after');
+    expect(hasVolatileHistory(journal.id, 'history-state')).toBe(true);
+    expect((await journal.load('history-state'))?.entries).toHaveLength(0);
+    expect((await resolveHistoryJournalStore(journal.id)?.load('history-state'))?.entries).toHaveLength(1);
+    await expect(commitDurableStateTransaction(edit('after', 'later'))).resolves.toBe(true);
+    expect(value).toBe('later');
+    expect(hasVolatileHistory(journal.id, 'history-state')).toBe(false);
+    expect((await journal.load('history-state'))?.entries).toHaveLength(2);
   });
 
   it('evaluates queued lazy mutation factories against sequential committed state', async () => {

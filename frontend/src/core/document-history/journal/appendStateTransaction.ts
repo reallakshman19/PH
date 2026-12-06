@@ -40,6 +40,7 @@ export interface PrepareHistoryJournalStateTransactionInput {
 export interface PreparedHistoryJournalStateTransaction {
   store: HistoryJournalStore;
   manifest: HistoryJournalManifest;
+  previousManifest: HistoryJournalManifest;
 }
 
 export async function prepareHistoryJournalStateTransaction(
@@ -189,5 +190,6 @@ export async function prepareHistoryJournalStateTransaction(
   return {
     store,
     manifest,
+    previousManifest: cloneHistoryJournalManifest(current),
   };
 }

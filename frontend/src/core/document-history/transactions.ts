@@ -18,6 +18,8 @@ import {
 } from '../ocr/ocrPageAnchor';
 import { recomputeOcrDerivedState, useOcrStore } from '../ocr/ocrStore';
 import { useHistoryStore } from './store';
+import { retainVolatileHistoryManifest, hasVolatileHistory } from './journal/registry';
+import { warn } from '@/core/logger/service';
 import {
   prepareHistoryJournalNavigation,
 } from './journal/navigation';
@@ -289,14 +291,19 @@ async function applyHistoryDirection(
       }
 
       if (preparedJournal) {
-        await preparedJournal.store.save(
-          preparedJournal.manifest,
-        );
+        try {
+          await preparedJournal.store.save(preparedJournal.manifest);
+        } catch (cause) {
+          if (!canRestore() || targetRevisionId !== currentSession.activeRevisionId
+            || !hasVolatileHistory(currentSession.historyJournalStoreId, currentSession.historyJournalId)) throw cause;
+          retainVolatileHistoryManifest(preparedJournal.store, preparedJournal.previousManifest, preparedJournal.manifest);
+          warn('history', 'Undo/redo retained in session recovery history', { direction, reason: String(cause) });
+        }
       }
 
       return true;
     } catch (error) {
-      restoreHistoryRestoreSnapshot(restoreSnapshot);
+      if (isDocumentSessionOwnerCurrent(queuedOwner)) restoreHistoryRestoreSnapshot(restoreSnapshot);
       throw error;
     }
   });

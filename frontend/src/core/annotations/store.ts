@@ -585,6 +585,7 @@ export const useAnnotationStore =
         let applied = false;
         return {
           ...transaction,
+          recoverJournalWrite: true,
           apply: () => {
             const current = get();
             if (loadPending(current) || current.annotations !== state.annotations

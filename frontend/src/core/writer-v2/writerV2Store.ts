@@ -288,6 +288,7 @@ export const useWriterV2Store = create<WriterV2StoreState>((set, get) => ({
           session.documentKey,
         ),
         label,
+        recoverJournalWrite: true,
         before: {
           annotations,
           writer: writerHistoryState(beforeStore),
