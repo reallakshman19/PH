@@ -1,3 +1,4 @@
+import {NearbyPointIndex,geometryTolerance} from '../cad-geometry/pointIndex';
 import type {Point2D} from '../cad-geometry/types';
 import {DEFAULT_NTS_JOIN_MM,withinNtsLimit,ntsGapMm} from '../pipe-join/ntsJoin';
 import {selectMatching} from './matching';
@@ -20,14 +21,13 @@ function compatible(a:RouteAttributes|undefined,b:RouteAttributes|undefined){
 export function findSheetJoins(graph:RouteGraph,routes:readonly Route[],limitMm=DEFAULT_NTS_JOIN_MM,attributes:Readonly<Record<string,RouteAttributes>>={}):SheetJoin[]{
   if(!Number.isFinite(limitMm)||limitMm<=0)return [];
   const byId=new Map(routes.map(r=>[r.id,r])),ends=graph.nodes.filter(n=>n.ports.length===1);
-  const size=Math.max(.001,limitMm*72/25.4),cell=(n:number)=>Math.floor(n/size),key=(x:number,y:number)=>x+','+y;
-  const bins=new Map<string,typeof ends>();
-  for(const e of ends){const k=key(cell(e.point.x),cell(e.point.y)),bucket=bins.get(k)??[];bucket.push(e);bins.set(k,bucket);}
+  const bins=new NearbyPointIndex<typeof ends[number]>(limitMm*72/25.4*(1+16*Number.EPSILON));
+  for(const e of ends)bins.insert(e.point,e);
   const pairs:{left:string;right:string;weight:number;join:SheetJoin}[]=[];
   for(const a of ends){
     const ap=a.ports[0],ar=byId.get(ap.routeId);if(!ar)continue;
     const av=outward(ar,ap.end);if(!av)continue;
-    for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(const b of bins.get(key(cell(a.point.x)+x,cell(a.point.y)+y))??[]){
+    for(const b of bins.near(a.point)){
       if(a.id>=b.id||a.layer!==b.layer||a.schematicKind!==b.schematicKind||!withinNtsLimit(a.point,b.point,limitMm))continue;
       const bp=b.ports[0],br=byId.get(bp.routeId);
       if(!br||ar.id===br.id||!compatible(attributes[ar.id],attributes[br.id]))continue;
@@ -42,6 +42,7 @@ export function findSheetJoins(graph:RouteGraph,routes:readonly Route[],limitMm=
 }
 /** A terminal approaching the interior of a header is a tee candidate, never an automatic crossing connection. */
 export function findBranches(graph:RouteGraph,routes:readonly Route[],tol=.35):BranchCandidate[]{
+  tol=geometryTolerance(tol,.35);
   const result:BranchCandidate[]=[],byId=new Map(routes.map(r=>[r.id,r]));
   const terminals=graph.nodes.filter(n=>n.ports.length===1).sort((a,b)=>a.point.x-b.point.x);
   function lower(x:number){let lo=0,hi=terminals.length;while(lo<hi){const mid=(lo+hi)>>>1;if(terminals[mid].point.x<x)lo=mid+1;else hi=mid;}return lo;}
@@ -64,9 +65,19 @@ export function findBranches(graph:RouteGraph,routes:readonly Route[],tol=.35):B
   return result;
 }
 export interface BranchConnection {id:string;branchNodeId:string;headerRouteId:string;headerParameter:number}
-export interface EngineeringTopology {graph:RouteGraph;joins:SheetJoin[];branchCandidates:BranchCandidate[];branches:BranchConnection[]}
+export interface EngineeringTopology {graph:RouteGraph;joins:SheetJoin[];branchCandidates:BranchCandidate[];branches:BranchConnection[]; unresolvedBranches?:BranchCandidate[]; warnings?:string[]}
 export function reconstructTopology(routes:readonly Route[],options:TopologyOptions={}):EngineeringTopology{
   const graph=buildRouteGraph(routes,options.tolerancePt),branchCandidates=findBranches(graph,routes,options.tolerancePt);
-  const branches=(options.branchConnections??[]).map(b=>({id:b.id,branchNodeId:b.nodeId,headerRouteId:b.headerRouteId,headerParameter:b.t}));
-  return {graph,branchCandidates,branches,joins:options.autoJoin===false?[]:findSheetJoins(graph,routes,options.joinSheetMm,options.attributes)};
+  const current=new Map(branchCandidates.map(b=>[b.id,b]));
+  const branches:BranchConnection[]=[],unresolvedBranches:BranchCandidate[]=[],seen=new Set<string>();
+  for(const saved of options.branchConnections??[]){
+    const candidate=current.get(saved.id);
+    if(!candidate||candidate.nodeId!==saved.nodeId||candidate.headerRouteId!==saved.headerRouteId){unresolvedBranches.push(saved);continue;}
+    if(seen.has(candidate.id))continue;seen.add(candidate.id);
+    branches.push({id:candidate.id,branchNodeId:candidate.nodeId,headerRouteId:candidate.headerRouteId,headerParameter:candidate.t});
+  }
+  const warnings:string[]=[];
+  if(unresolvedBranches.length)warnings.push(unresolvedBranches.length+' saved branch connection(s) no longer match current geometry; retained as unresolved.');
+  if(graph.unresolvedRouteIds?.length)warnings.push(graph.unresolvedRouteIds.length+' route(s) have unusable endpoints; geometry retained outside the graph.');
+  return {graph,branchCandidates,branches,joins:options.autoJoin===false?[]:findSheetJoins(graph,routes,options.joinSheetMm,options.attributes),...(unresolvedBranches.length?{unresolvedBranches}:{}),...(warnings.length?{warnings}:{})};
 }

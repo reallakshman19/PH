@@ -348,24 +348,30 @@ export function boxesOverlap(a:Box,b:Box):boolean{
 /** Lightweight deterministic 2D AABB spatial hash grid replacing O(N^2) region sweeps. */
 export class SpatialEnvelopeGrid<T>{
   private readonly cells=new Map<string,T[]>();
+  private readonly entries:{item:T;box:Box}[]=[];
+  private readonly overflow:{item:T;box:Box}[]=[];
   private readonly cellSize:number;
-  constructor(cellSize=24){this.cellSize=Math.max(1,cellSize);}
+  constructor(cellSize=24){this.cellSize=Number.isFinite(cellSize)?Math.max(1,cellSize):24;}
   private range(box:Box){
-    const s=this.cellSize;
-    return [Math.floor(box.x/s),Math.floor((box.x+box.width)/s),Math.floor(box.y/s),Math.floor((box.y+box.height)/s)] as const;
+    const s=this.cellSize,r=[Math.floor(box.x/s),Math.floor((box.x+box.width)/s),Math.floor(box.y/s),Math.floor((box.y+box.height)/s)] as const;
+    return r.every(n=>Number.isSafeInteger(n)&&Math.abs(n)<Number.MAX_SAFE_INTEGER-2)&&
+      r[1]>=r[0]&&r[3]>=r[2]&&(r[1]-r[0]+1)*(r[3]-r[2]+1)<=4096?r:undefined;
   }
   insert(item:T,box:Box):void{
-    const [x0,x1,y0,y1]=this.range(box);
+    const entry={item,box};this.entries.push(entry);
+    const r=this.range(box);if(!r){this.overflow.push(entry);return;}
+    const [x0,x1,y0,y1]=r;
     for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){
       const k=x+','+y,bucket=this.cells.get(k);
       if(bucket)bucket.push(item);else this.cells.set(k,[item]);
     }
   }
   query(box:Box):T[]{
-    const [x0,x1,y0,y1]=this.range(box),seen=new Set<T>();
-    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){
-      for(const item of this.cells.get(x+','+y)??[])seen.add(item);
-    }
+    const r=this.range(box),seen=new Set<T>();
+    if(!r)return [...new Set(this.entries.filter(e=>boxesOverlap(e.box,box)).map(e=>e.item))];
+    const [x0,x1,y0,y1]=r;
+    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)for(const item of this.cells.get(x+','+y)??[])seen.add(item);
+    for(const e of this.overflow)if(boxesOverlap(e.box,box))seen.add(e.item);
     return [...seen];
   }
 }

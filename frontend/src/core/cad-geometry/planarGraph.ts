@@ -1,3 +1,4 @@
+import {NearbyPointIndex,finitePoint,geometryTolerance} from './pointIndex';
 import type {
   CadClosedLoop,
   CadLineSegment,
@@ -8,12 +9,6 @@ import type {
 
 function distance(p1: Point2D, p2: Point2D): number {
   return Math.hypot(p2.x - p1.x, p2.y - p1.y);
-}
-
-function vertexKey(pt: Point2D, tol = 1e-3): string {
-  const quantX = Math.round(pt.x / tol) * tol;
-  const quantY = Math.round(pt.y / tol) * tol;
-  return `${quantX.toFixed(3)}:${quantY.toFixed(3)}`;
 }
 
 export interface PlanarGraph {
@@ -32,17 +27,19 @@ export function buildPlanarGraph(
 ): PlanarGraph {
   const vertices = new Map<string, DcelVertex>();
   const halfEdges = new Map<string, DcelHalfEdge>();
+  pointTolerance=geometryTolerance(pointTolerance,1e-3);
+  const index=new NearbyPointIndex<DcelVertex>(pointTolerance);
 
   const getOrCreateVertex = (pt: Point2D): DcelVertex => {
-    const key = vertexKey(pt, pointTolerance);
-    const vId = `v_${key}`;
-    let v = vertices.get(vId);
+    let v=index.near(pt).sort((a,b)=>distance(a.point,pt)-distance(b.point,pt)||a.id.localeCompare(b.id))[0];
+    const vId='v_'+vertices.size;
     if (!v) {
       v = {
         id: vId,
         point: { x: pt.x, y: pt.y },
       };
       vertices.set(vId, v);
+      index.insert(v.point,v);
     }
     return v;
   };
@@ -52,7 +49,7 @@ export function buildPlanarGraph(
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (distance(line.start, line.end) < pointTolerance) {
+    if (!finitePoint(line.start)||!finitePoint(line.end)||distance(line.start, line.end) < pointTolerance) {
       continue; // Skip zero-length
     }
 
