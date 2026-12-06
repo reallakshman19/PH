@@ -519,6 +519,8 @@ const PropertiesTab: React.FC<{
         </Button>
       </div>
 
+      {selection.length > 1 && <GroupGeometryControls />}
+      {selection.length > 1 && <p className="text-xs text-slate-500">Individual fields below edit the active annotation only.</p>}
       <LabeledSelect
         label="Type"
         value={annotation.type}
@@ -1038,6 +1040,26 @@ const AnnotationDefaultControls: React.FC<{
   );
 };
 
+
+const GroupGeometryControls: React.FC = () => {
+  const [percent,setPercent]=React.useState('125');
+  const [notice,setNotice]=React.useState('');
+  const apply=async (transform: import('@/core/annotations/geometryTransform').AnnotationGroupTransform)=>{
+    const result=await useAnnotationStore.getState().transformSelection(transform);
+    const changed=result.items.filter(item=>item.status==='changed').length;
+    setNotice(`${changed}/${result.items.length} changed; other objects retained.`);
+  };
+  return <Section title="Group geometry">
+    <p className="text-xs text-slate-500">Transforms use a common pivot per page. Fixed-size or unsupported artwork is preserved.</p>
+    <Button variant="secondary" size="sm" onClick={()=>void apply({kind:'rotate-clockwise'})}>Rotate selection 90° clockwise</Button>
+    <LabeledNumberInput label="Scale (%)" value={Number(percent)} onChange={setPercent}/>
+    <Button variant="secondary" size="sm" onClick={()=>{
+      const scale=Number(percent)/100;
+      if(Number.isFinite(scale)&&scale>0)void apply({kind:'resize',scaleX:scale,scaleY:scale});
+    }}>Resize selection</Button>
+    {notice&&<p role="status" className="text-xs text-slate-500">{notice}</p>}
+  </Section>;
+};
 
 const BulkAppearanceTab: React.FC<{ selection: PdfAnnotation[] }> = ({ selection }) => {
   const fields = useMemo(() => summarizeBulkAppearance(selection), [selection]);

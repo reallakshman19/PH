@@ -11,7 +11,7 @@ import {
 import { getDocumentSessionGeneration, useSessionStore } from '../session/store';
 import { useToastStore } from '../toast/store';
 import type { PageGraph, PageNode } from '../pages/types';
-import { remapAnnotationGeometry, translateCalloutLeaderData } from './geometryTransform';
+import { remapAnnotationGeometry, translateCalloutLeaderData, planAnnotationGroupTransform, type AnnotationGroupTransform } from './geometryTransform';
 import { useWriterV2Store } from '../writer-v2/writerV2Store';
 import { useThumbnailRevisionStore } from '../thumbnails/thumbnailRevisionStore';
 import { error as logError } from '../logger/service';
@@ -163,6 +163,7 @@ interface AnnotationActions {
   updateStyleForSelection: (stylePatch: Partial<AnnotationStyle> & Partial<AnnotationData>) => Promise<boolean>;
   applyAppearancePatches: (updates: readonly AppearanceUpdate[], historyLabel?: string) => Promise<boolean>;
   applyAppearanceBatch: (updates: readonly AppearanceUpdate[], historyLabel?: string) => Promise<AnnotationBatchResult>;
+  transformSelection: (transform: AnnotationGroupTransform) => Promise<AnnotationBatchResult>;
   setPageCalibration: (pageNumber: number, calibration: ScaleCalibration) => void;
   setAllPagesCalibration: (calibration: ScaleCalibration) => void;
   getPageCalibration: (pageNumber: number) => ScaleCalibration;
@@ -1384,6 +1385,23 @@ export const useAnnotationStore =
       for (const [id,item] of outcomes) if (item.status === 'changed' || generation !== getDocumentSessionGeneration()) {
         outcomes.set(id,{id,status:'unresolved',reason:'Operation was not confirmed in the originating document.'});
       }
+    }
+    return {committed,items:[...outcomes.values()]};
+  },
+
+  transformSelection: async (transform) => {
+    const ids=new Set(get().selectedAnnotationIds);
+    const generation=getDocumentSessionGeneration();
+    const outcomes=new Map<string,AnnotationBatchItemResult>([...ids].map(id=>[id,{id,status:'missing'}]));
+    const committed=await runMutation(state=>{
+      if(generation!==getDocumentSessionGeneration())return null;
+      const members=state.annotations.filter(a=>ids.has(a.id));
+      for(const a of members)outcomes.set(a.id,{id:a.id,status:a.data.locked?'locked':'unchanged-or-unsupported'});
+      const prepared=planAnnotationGroupTransform(members,transform);
+      return patchAnnotations(state,prepared,outcomes);
+    },transform.kind==='resize'?'Resize annotation group':'Rotate annotation group');
+    if(!committed||generation!==getDocumentSessionGeneration())for(const [id,item] of outcomes){
+      if(item.status==='changed'||generation!==getDocumentSessionGeneration())outcomes.set(id,{id,status:'unresolved',reason:'Operation not confirmed in originating document.'});
     }
     return {committed,items:[...outcomes.values()]};
   },

@@ -36,6 +36,23 @@ describe('annotation store', () => {
   });
 
 
+  it('rotates supported group members around one page pivot in one history transaction',async()=>{
+    const store=useAnnotationStore.getState();
+    const a:PdfAnnotation={...baseAnnotation('a',1,10,20),type:'shape-rect',rect:{x:10,y:20,width:20,height:10}};
+    const b:PdfAnnotation={...baseAnnotation('b',1,50,20),type:'line',rect:{x:50,y:20,width:20,height:10},data:{points:[0,0,20,10],coordinateSpace:'rect-local'}};
+    const locked:PdfAnnotation={...a,id:'locked',data:{locked:true}};
+    store.setAnnotations([a,b,locked]);store.setSelection(['a','b','locked']);
+    const before=useHistoryStore.getState().undoStack.length;
+    const result=await store.transformSelection({kind:'rotate-clockwise'});
+    expect(result.committed).toBe(true);
+    expect(result.items.map(i=>i.status)).toEqual(['changed','changed','locked']);
+    const items=useAnnotationStore.getState().annotations;
+    expect(items[0].rect).toEqual({x:35,y:-5,width:10,height:20});
+    expect(items[1].rect).toEqual({x:35,y:35,width:10,height:20});
+    expect(items[2].rect).toEqual(locked.rect);
+    expect(useHistoryStore.getState().undoStack.length).toBe(before+1);
+  });
+
   it('reports one heterogeneous appearance transaction with changed, unchanged, locked and missing objects', async () => {
     const store = useAnnotationStore.getState();
     const a: PdfAnnotation = {...baseAnnotation('a',1,10,20),type:'shape-rect',data:{borderColor:'#123456'}};

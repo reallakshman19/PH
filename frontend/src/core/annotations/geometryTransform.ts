@@ -1,5 +1,6 @@
 import type { AnnotationData, PdfAnnotation, Point2D, Rect } from './types';
-import { resolveAnnotationPointsSpace } from './pointsSpace';
+import { getAnnotationLocalPoints, resolveAnnotationPointsSpace } from './pointsSpace';
+import { calculateGroupResize } from '@/core/tools/toolInteractionMatrix';
 
 type NativeMarkupRotationData = AnnotationData & {
   nativeMarkupRotationSourceHash?: string;
@@ -231,4 +232,89 @@ export function boundGroupTranslation(
   const bounded=(v:number,min:number,max:number)=>Math.max(min,Math.min(max,v));
   return {x:bounded(dx,Math.min(0,-left),Math.max(0,pageWidth-right)),
     y:bounded(dy,Math.min(0,-top),Math.max(0,pageHeight-bottom))};
+}
+
+/** Shared page-local group transform planning. Existing native quarter-turn
+ * handlers remain responsible for source appearance semantics. */
+export type AnnotationGroupTransform = {kind:'rotate-clockwise'} | {kind:'resize';scaleX:number;scaleY:number};
+export interface AnnotationGroupPatch {id:string;data:Partial<PdfAnnotation>}
+
+export function annotationGroupBounds(items: readonly PdfAnnotation[]): Rect {
+  let x=Infinity,y=Infinity,r=-Infinity,b=-Infinity;
+  for (const item of items) {
+    const rect=item.rect;
+    x=Math.min(x,rect.x); y=Math.min(y,rect.y);
+    r=Math.max(r,rect.x+rect.width); b=Math.max(b,rect.y+rect.height);
+  }
+  return {x,y,width:r-x,height:b-y};
+}
+
+function groupRotationPatch(item:PdfAnnotation, group:Rect): Partial<PdfAnnotation>|null {
+  let patch:Partial<PdfAnnotation>|null=null;
+  switch(item.type) {
+    case 'shape-rect':case 'shape-ellipse':case 'shape-cloud': patch=rotateBoxShapeQuarterTurn(item);break;
+    case 'shape-polygon':patch=rotatePolygonQuarterTurn(item);break;
+    case 'ink':patch=rotateInkQuarterTurn(item);break;
+    case 'line':case 'arrow': {
+      // The existing native line turn operates in rectangle-local space.
+      const local=getAnnotationLocalPoints(item);
+      patch=rotateLineQuarterTurn({...item,data:{...item.data,points:local,coordinateSpace:'rect-local'}});
+      break;
+    }
+    case 'highlight':case 'underline':case 'strikeout':case 'squiggly':case 'redaction':
+      patch=rotateMarkupQuarterTurn(item);break;
+  }
+  if(!patch?.rect||!patch.data)return null;
+  const center={x:group.x+group.width/2,y:group.y+group.height/2};
+  const cx=item.rect.x+item.rect.width/2,cy=item.rect.y+item.rect.height/2;
+  const nextRect={...patch.rect,x:center.x-(cy-center.y)-patch.rect.width/2,y:center.y+(cx-center.x)-patch.rect.height/2};
+  const rotated={...item,rect:patch.rect,data:patch.data};
+  return {rect:nextRect,data:remapAnnotationGeometry(rotated,nextRect)};
+}
+
+/** Resize uses the existing interaction matrix. App-owned lines and ink also
+ * scale their vertices; imported artwork and fixed-size symbols retain their
+ * existing dimensions. Protected callouts are left untouched. */
+export function planAnnotationGroupResize(items: readonly PdfAnnotation[], scaleX:number, scaleY:number): AnnotationGroupPatch[] {
+  if(!items.length||![scaleX,scaleY].every(v=>Number.isFinite(v)&&v>0))return [];
+  const group=annotationGroupBounds(items);
+  if(![group.x,group.y,group.width,group.height].every(Number.isFinite)||group.width<=0||group.height<=0)return [];
+  const native=(a:PdfAnnotation)=>Boolean(a.data.nativeSourceRef||a.data.nativeOriginalName||a.data.nativeCopySource?.requiresSource||a.data.nativeAppearanceImported);
+  const eligible=items.filter(a=>!a.data.locked&&!a.data.nativeCalloutResizeReadOnly&&!a.data.nativeCalloutLeaderReadOnly);
+  const types=eligible.map(a=>{
+    const geometry=!native(a)&&['line','arrow','ink'].includes(a.type)&&!a.data.isDimension&&!a.data.isPipeRun;
+    const fixedNative=native(a)&&!a.data.nativeBoxShapeGenerated;
+    return {id:a.id,rect:a.rect,type:geometry?'shape-rect':fixedNative?'fixed-native':a.type};
+  });
+  const rects=calculateGroupResize(group,types,group.width*(scaleX-1),group.height*(scaleY-1));
+  const sx=Math.max(16,group.width*scaleX)/group.width,sy=Math.max(16,group.height*scaleY)/group.height;
+  const map=(p:Point2D):Point2D=>({x:group.x+(p.x-group.x)*sx,y:group.y+(p.y-group.y)*sy});
+  return eligible.flatMap(item=>{
+    const rect=rects[item.id];
+    if(!rect||Object.values(rect).some(v=>!Number.isFinite(v)))return [];
+    if(JSON.stringify(rect)===JSON.stringify(item.rect))return [];
+    let data=remapAnnotationGeometry(item,rect);
+    if(item.data.points&&resolveAnnotationPointsSpace(item)==='rect-local'&&(rect.width!==item.rect.width||rect.height!==item.rect.height)){
+      data={...data,points:item.data.points.map((v,i)=>v*(i%2?(item.rect.height?rect.height/item.rect.height:1):(item.rect.width?rect.width/item.rect.width:1)))};
+    }
+    if(item.type==='callout'&&!native(item)){
+      data={...data,...(item.data.anchor?{anchor:map(item.data.anchor)}:{}),...(item.data.knee?{knee:map(item.data.knee)}:{}),
+        ...(item.data.leaders?{leaders:item.data.leaders.map(l=>({...l,anchor:map(l.anchor),...(l.knee?{knee:map(l.knee)}:{})}))}:{})};
+    }
+    return [{id:item.id,data:{rect,data}}];
+  });
+}
+
+export function planAnnotationGroupTransform(items:readonly PdfAnnotation[], transform:AnnotationGroupTransform):AnnotationGroupPatch[]{
+  const pages=new Map<number,PdfAnnotation[]>();
+  for(const item of items){const group=pages.get(item.pageNumber)??[];group.push(item);pages.set(item.pageNumber,group);}
+  return [...pages.values()].flatMap(group=>{
+    if(transform.kind==='resize')return planAnnotationGroupResize(group,transform.scaleX,transform.scaleY);
+    const bounds=annotationGroupBounds(group);
+    return group.flatMap(item=>{
+      if(item.data.locked)return [];
+      const data=groupRotationPatch(item,bounds);
+      return data?[{id:item.id,data}]:[];
+    });
+  });
 }
