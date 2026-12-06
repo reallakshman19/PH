@@ -124,6 +124,23 @@ describe('ocrPipelineMode', () => {
     expect(pages[1].pageIndex).toBe(1);
   });
 
+  it('retains reported pages and retries only unfinished pages after worker failure',async()=>{
+    const first={...makeOcrResult('doc-recovery').pages[0],blocks:[],status:'complete' as const};
+    const workerClient:Pick<OcrWorkerClient,'recognizePages'|'dispose'>={
+      async recognizePages(payload,options){
+        options?.onProgress?.({status:'page-completed',completedPages:1,totalPages:payload.pages.length,completedPage:first});
+        throw new Error('Worker terminated unexpectedly');
+      },dispose(){}
+    };
+    const result=await runOcrPipeline({id:'recovery',documentFingerprint:'doc-recovery',engineId:'mock',
+      requestedProfileId:'clean-scan',mode:'worker-ocr',explicitPages:createPlaceholderOcrPageInputs([0,1]),
+      pageIndexes:[0,1],rasterScale:2,maxCanvasPixels:16000000,workerClient,capabilities:{ocrWorkerSupported:true}});
+    expect(result.result.pages).toHaveLength(2);
+    expect(result.result.pages[0]).toEqual(first);
+    expect(result.result.pages[1].pageIndex).toBe(1);
+    expect(result.result.diagnostics.some(d=>d.code==='OCR_PIPELINE_FALLBACK_TO_MAIN')).toBe(true);
+  });
+
   it('runs worker OCR pipeline with fake worker client', async () => {
     const workerClient = {
       async recognizePages(payload, options) {
