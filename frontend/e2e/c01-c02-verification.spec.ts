@@ -53,10 +53,12 @@ test('C01/C02 Engineering V3 renders native content, supports 3D extrusion, cali
   const nativePreview = v3.getByTestId('source-cad-preview');
   await expect(nativePreview).toBeVisible({ timeout: 15000 });
   await nativePreview.getByRole('button', { name: 'Edit paths', exact: true }).click();
+  await nativePreview.getByText('Import from PDF', { exact: true }).click();
   const importBtn = nativePreview.getByRole('button', { name: /Import existing text \/ tables/ });
   if (await importBtn.isEnabled()) {
     await importBtn.click();
   }
+  await nativePreview.getByText('Draw shapes', { exact: true }).click();
   await nativePreview.getByRole('button', { name: 'rectangle', exact: true }).click();
   const nativeCanvas = nativePreview.getByTestId('source-cad-canvas');
   const nBox = (await nativeCanvas.boundingBox())!;
@@ -77,6 +79,16 @@ test('C01/C02 Engineering V3 renders native content, supports 3D extrusion, cali
 
   // Calibrated measurement tool + undoable calibration
   const scaleInput = v3.getByLabel('Scale mm/pt');
+  const projectTools = v3.getByText('Project tools', { exact: true });
+  const openProject = v3.getByRole('button', { name: 'Open V3 project', exact: true });
+  await expect(openProject).toBeHidden();
+  await projectTools.focus();
+  await page.keyboard.press('Enter');
+  await expect(openProject).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(openProject).toBeHidden();
+  await expect(scaleInput).toBeHidden();
+  await v3.getByText('Scale and alignment', { exact: true }).click();
   await scaleInput.fill('2');
   await scaleInput.blur();
   await v3.getByRole('button', { name: 'Measure distance', exact: true }).click();
@@ -117,6 +129,7 @@ test('C01 V3 is the standalone editor and reopens legacy native JSON without an 
 
   const workspace = page.getByRole('region', { name: 'Standalone CAD workspace' });
   await expect(workspace).toBeVisible();
+  await workspace.getByText('Draw shapes', { exact: true }).click();
   await workspace.getByRole('button', { name: 'rectangle', exact: true }).click();
   const canvas = workspace.getByTestId('source-cad-canvas');
   const box = (await canvas.boundingBox())!;

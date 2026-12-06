@@ -1,6 +1,6 @@
 import { useMatchProperties } from '@/core/appearance-tools/interactionState';
 import { loadAppearancePreferences, saveAppearancePreset, useAppearancePreferences } from '@/core/appearance-tools/preferences';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { CAD_NUDGE_STEPS, type CadMoveAxis, type CadNudgeStep } from '@/core/cad-geometry/cadPathDrag';
 import { MAX_OFFSET_PT } from '@/core/cad-geometry/cadProjectCodec';
 import { canSplitPath, isSimpleLine } from '@/core/engineering-canvas/pathOperations';
@@ -10,6 +10,13 @@ import type { useCadPathEditor } from './useCadPathEditor';
 type Editor = ReturnType<typeof useCadPathEditor>;
 const button='rounded border px-1.5 py-1 disabled:opacity-40';
 const field='w-20 rounded border px-1 py-0.5';
+const editGroups=[
+  ['position','Position'],
+  ['geometry','Geometry'],
+  ['appearance','Appearance'],
+  ['content','Content'],
+] as const;
+type EditGroup=typeof editGroups[number][0];
 
 function parseOffset(value:string):number {
   const text=value.trim(),n=Number(text);
@@ -160,6 +167,11 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
 }){
   const {selected,current,latestById,selectedIds}=editor;
   const multiple=selectedIds.size>1;
+  const groupsId=useId();
+  const [group,setGroup]=useState<EditGroup>('position');
+  const content=current?.native?.content;
+  const canEditContent=!multiple&&!!content&&content.kind!=='image';
+  const activeGroup=group==='content'&&!canEditContent?'position':group;
   const clipboard=useMatchProperties(s=>s.clipboard);
   const presets=useAppearancePreferences(s=>s.presets);
   const [presetId,setPresetId]=useState('');
@@ -175,7 +187,7 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
   const options=matching.slice(page*pageSize,(page+1)*pageSize);
   const selectedEdit=selected?latestById.get(selected):undefined;
   if(selectedEdit&&!options.some(e=>e.pathId===selectedEdit.pathId))options.unshift(selectedEdit);
-  return <section aria-label="CAD path editing" className="h-28 space-y-1.5 overflow-auto rounded border border-slate-300 p-1.5 dark:border-slate-700">
+  return <section aria-label="CAD path editing" className="space-y-1.5 rounded border border-slate-300 p-1.5 dark:border-slate-700">
     <div className="flex flex-wrap items-center gap-1.5">
       <button type="button" className={button} disabled={!editor.canUndo} onClick={()=>{onEditAction();editor.undo();}}>Undo preview edit</button>
       <button type="button" className={button} disabled={!editor.canRedo} onClick={()=>{onEditAction();editor.redo();}}>Redo preview edit</button>
@@ -195,33 +207,26 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
       </>}
     </div>
     {!selected?<p>Select a path; Shift/Ctrl-click adds or removes a path.</p>:<>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
+        <span data-testid="source-cad-selected">Selected: {multiple?`${selectedIds.size} paths`:selected}</span>
+        {current?.hidden&&<span role="status">Hidden</span>}
+      </div>
+      <div role="group" aria-label="Selected path tools" className="flex flex-wrap gap-1">
+        {editGroups.filter(([id])=>id!=='content'||canEditContent).map(([id,label])=><button key={id}
+          type="button" className={button+' aria-pressed:bg-sky-100 aria-pressed:text-slate-900'}
+          aria-pressed={activeGroup===id} aria-controls={groupsId+'-'+id}
+          onClick={()=>{if(moveArmed&&id!==activeGroup)onEditAction();setGroup(id);}}>{label}</button>)}
+      </div>
+      <div id={groupsId+'-position'} hidden={activeGroup!=='position'} className="space-y-1.5 border-t pt-1.5">
       <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" className={button+' aria-pressed:bg-sky-100 aria-pressed:text-slate-900'}
           aria-pressed={moveArmed} disabled={current?.hidden||multiple} onClick={onToggleMove}>Move path</button>
         {moveArmed&&<span role="status">Drag the selected path. Esc cancels.</span>}
-        <span data-testid="source-cad-selected">Selected: {multiple?`${selectedIds.size} paths`:selected}</span>
-        {current?.hidden&&<span role="status">Hidden</span>}
         <button type="button" className={button} onClick={()=>{onEditAction();editor.toggleHidden();}}>{multiple?'Toggle selection visibility':current?.hidden?'Restore visibility':'Hide path'}</button>
         <button type="button" className={button} disabled={!current&&!multiple} onClick={()=>{onEditAction();editor.reset();}}>{current?.native?'Reset transform':'Reset to source'}</button>
-        <button type="button" className={button} disabled={current?.hidden||multiple} onClick={()=>{onEditAction();void editor.copy();}} title="Copy full path geometry, without source clip, offset 10 points">Copy geometry</button>
-        <button type="button" className={button} onClick={()=>{onEditAction();editor.remove();}}>{multiple?'Delete selection':'Delete path'}</button>
-      </div>
-      <div className="flex flex-wrap items-center gap-1" aria-label="CAD appearance tools">
-        <button type="button" className={button} disabled={!editor.activeAppearance} onClick={()=>editor.copyAppearance()}>Copy appearance</button>
-        <button type="button" className={button} disabled={!clipboard} onClick={()=>{onEditAction();editor.applyAppearance(clipboard??undefined);}}>Paste appearance</button>
-        <button type="button" className={button} disabled={!editor.activeAppearance||!multiple} onClick={()=>{onEditAction();editor.applyAppearance(editor.activeAppearance,true);}}>Match selection</button>
-        <button type="button" className={button} disabled={!editor.activeAppearance} onClick={()=>{onEditAction();void editor.selectSimilarAppearance();}}>Select similar paths</button>
-        <input aria-label="CAD preset name" placeholder="Preset name" className={field} value={presetName} onChange={e=>setPresetName(e.target.value)}/>
-        <button type="button" className={button} disabled={!editor.activeAppearance||!presetName.trim()} onClick={async()=>{if(editor.activeAppearance&&await saveAppearancePreset(presetName,editor.activeAppearance))setPresetName('');}}>Save preset</button>
-        <select aria-label="CAD appearance preset" className="rounded border" value={presetId} onChange={e=>setPresetId(e.target.value)}><option value="">Appearance preset</option>{presets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        <button type="button" className={button} disabled={!presets.some(p=>p.id===presetId)} onClick={()=>{onEditAction();editor.applyAppearance(presets.find(p=>p.id===presetId)?.snapshot);}}>Apply preset</button>
+
       </div>
       {!multiple&&<OffsetForm key={JSON.stringify([selected,current?.x,current?.y])} editor={editor} onEditAction={onEditAction} />}
-      <TransformForm key={selected} editor={editor} onEditAction={onEditAction} />
-      <ConstructionControls key={selectedIds.size} editor={editor} onEditAction={onEditAction}/>
-      {!multiple&&current?.native&&!current.native.content&&<ControlPointForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
-      {!multiple&&current?.native?.content&&<ContentEditForm key={selected} editor={editor} onEditAction={onEditAction}/>}
-      {!multiple&&current?.native&&<PathOperationsForm key={selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
       <div className="flex flex-wrap items-center gap-2">
         <label>Move axis <select aria-label="CAD move axis" className="rounded border" value={axis} onChange={event=>{
           const value=event.currentTarget.value;
@@ -244,6 +249,32 @@ export function CadPathEditControls({editor,onEditAction,moveArmed,onToggleMove,
           <button key={label} type="button" className={button} disabled={axis==='x'&&dy!==0||axis==='y'&&dx!==0}
             onClick={()=>{onEditAction();editor.nudge(dx*nudgeStep,dy*nudgeStep);}}>Nudge {label}</button>)}
       </div>
+      </div>
+      <div id={groupsId+'-geometry'} hidden={activeGroup!=='geometry'} className="space-y-1.5 border-t pt-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={button} disabled={current?.hidden||multiple} onClick={()=>{onEditAction();void editor.copy();}} title="Copy full path geometry, without source clip, offset 10 points">Copy geometry</button>
+        <button type="button" className={button} onClick={()=>{onEditAction();editor.remove();}}>{multiple?'Delete selection':'Delete path'}</button>
+        </div>
+      <TransformForm key={"TransformForm:"+selected} editor={editor} onEditAction={onEditAction} />
+      <ConstructionControls key={selectedIds.size} editor={editor} onEditAction={onEditAction}/>
+      {!multiple&&current?.native&&!current.native.content&&<ControlPointForm key={"ControlPointForm:"+selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
+      {!multiple&&current?.native&&<PathOperationsForm key={"PathOperationsForm:"+selected} editor={editor} data={current.native} onEditAction={onEditAction}/>}
+      </div>
+      <div id={groupsId+'-appearance'} hidden={activeGroup!=='appearance'} className="border-t pt-1.5">
+      <div className="flex flex-wrap items-center gap-1" aria-label="CAD appearance tools">
+        <button type="button" className={button} disabled={!editor.activeAppearance} onClick={()=>editor.copyAppearance()}>Copy appearance</button>
+        <button type="button" className={button} disabled={!clipboard} onClick={()=>{onEditAction();editor.applyAppearance(clipboard??undefined);}}>Paste appearance</button>
+        <button type="button" className={button} disabled={!editor.activeAppearance||!multiple} onClick={()=>{onEditAction();editor.applyAppearance(editor.activeAppearance,true);}}>Match selection</button>
+        <button type="button" className={button} disabled={!editor.activeAppearance} onClick={()=>{onEditAction();void editor.selectSimilarAppearance();}}>Select similar paths</button>
+        <input aria-label="CAD preset name" placeholder="Preset name" className={field} value={presetName} onChange={e=>setPresetName(e.target.value)}/>
+        <button type="button" className={button} disabled={!editor.activeAppearance||!presetName.trim()} onClick={async()=>{if(editor.activeAppearance&&await saveAppearancePreset(presetName,editor.activeAppearance))setPresetName('');}}>Save preset</button>
+        <select aria-label="CAD appearance preset" className="rounded border" value={presetId} onChange={e=>setPresetId(e.target.value)}><option value="">Appearance preset</option>{presets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <button type="button" className={button} disabled={!presets.some(p=>p.id===presetId)} onClick={()=>{onEditAction();editor.applyAppearance(presets.find(p=>p.id===presetId)?.snapshot);}}>Apply preset</button>
+      </div>
+      </div>
+      {canEditContent&&<div id={groupsId+'-content'} hidden={activeGroup!=='content'} className="border-t pt-1.5">
+        <ContentEditForm key={selected} editor={editor} onEditAction={onEditAction}/>
+      </div>}
     </>}
   </section>;
 }

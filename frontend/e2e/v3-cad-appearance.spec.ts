@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import JSZip from 'jszip';
 
-test('V3 standalone CAD records appearance in its own undo history and drawing ZIP', async ({ page }) => {
+for (const width of [1440, 390]) test(`V3 CAD tools preserve appearance edits and keyboard access at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
   const line = (n: number, y: number, strokeColor: string, strokeWidth: number) => ({
     pathId: 'cad-local-path-1-' + String(n).repeat(32),
     pathSha256: 'sha256:' + String(n).repeat(64),
@@ -28,7 +29,34 @@ test('V3 standalone CAD records appearance in its own undo history and drawing Z
   const drawing = page.getByRole('region', { name: 'Standalone Engineering V3' });
   const path = drawing.getByLabel('Edited CAD paths');
   await path.selectOption(source.pathId);
-  await drawing.getByRole('button', { name: 'Copy appearance', exact: true }).click();
+  const groups = drawing.getByRole('group', { name: 'Selected path tools' });
+  const position = groups.getByRole('button', { name: 'Position', exact: true });
+  const geometry = groups.getByRole('button', { name: 'Geometry', exact: true });
+  const appearance = groups.getByRole('button', { name: 'Appearance', exact: true });
+  const move = drawing.getByRole('button', { name: 'Move path', exact: true });
+  const copy = drawing.getByRole('button', { name: 'Copy appearance', exact: true });
+  const rotate = drawing.getByRole('button', { name: 'Rotate', exact: true });
+  await expect(position).toHaveAttribute('aria-pressed', 'true');
+  await expect(move).toBeVisible();
+  await expect(copy).toBeHidden();
+  await expect(rotate).toBeHidden();
+  await expect(groups.getByRole('button', { name: 'Content', exact: true })).toHaveCount(0);
+  await move.click();
+  await expect(move).toHaveAttribute('aria-pressed', 'true');
+  await geometry.focus();
+  await page.keyboard.press('Enter');
+  await expect(rotate).toBeVisible();
+  await expect(move).toBeHidden();
+  await appearance.focus();
+  await page.keyboard.press('Space');
+  await expect(appearance).toHaveAttribute('aria-pressed', 'true');
+  await expect(rotate).toBeHidden();
+  await expect(copy).toBeVisible();
+  await expect.poll(() => groups.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await copy.click();
+  await position.click();
+  await expect(move).toHaveAttribute('aria-pressed', 'false');
+  await appearance.click();
   await path.selectOption(target.pathId);
   await drawing.getByRole('button', { name: 'Paste appearance', exact: true }).click();
   await expect(drawing.getByText('Appearance applied to 1 path(s).', { exact: true })).toBeVisible();
