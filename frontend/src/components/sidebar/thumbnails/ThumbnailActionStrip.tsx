@@ -1,5 +1,6 @@
 import React from 'react';
-import { RotateCw, Scissors, Trash2, CopyPlus, Split, Hash, Heading, FilePlus, ListOrdered, GitMerge, Maximize2 } from 'lucide-react';
+import { Ellipsis, RotateCw, Scissors, Trash2, CopyPlus, Split, Hash, Heading, FilePlus, ListOrdered, GitMerge, Maximize2 } from 'lucide-react';
+import { ThumbnailPopover } from './ThumbnailPopover';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { commandBus } from '@/core/commands/bus';
@@ -34,11 +35,13 @@ import { createSplitPagesZipBundle } from '@/core/pdf-mutation/pdfSplitBundle';
 interface ThumbnailActionStripProps {
   selectedPages: number[];
   currentPage: number;
+  compact?: boolean;
 }
 
 export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
   selectedPages,
   currentPage,
+  compact = false,
 }) => {
   const targetPages = selectedPages.length > 0 ? selectedPages : [currentPage];
   const { workingBytes, documentKey, fileName, pageGraph, pageCount } = useSessionStore(useShallow((state) => ({
@@ -322,88 +325,88 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
     });
   };
 
-  return (
-    <>
-      <div className="flex items-center space-x-1 p-2 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 rounded-t-lg">
-      <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mr-2 flex-grow">
-        {selectedPages.length > 0 ? `${selectedPages.length} selected` : 'Current page'}
-      </span>
+  const selectionLabel = selectedPages.length > 0 ? selectedPages.length + ' selected' : 'Current page';
+  const actionClass = compact ? 'h-auto min-h-8 w-full justify-start gap-2 px-2 py-1.5' : 'h-7 w-7';
+  const actions = (
+    <div className={compact ? 'flex flex-col gap-0.5 [&>span]:flex' : 'flex items-center gap-1 overflow-x-auto'}>
       <Tooltip content="Rotate">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={actionClass}
+          aria-label="Rotate pages"
           onClick={() => handleCommand({ type: 'ROTATE_PAGES', payload: { pageIndices, angle: 90 } })}
         >
-          <RotateCw className="w-3.5 h-3.5" />
+          <RotateCw className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Rotate pages</span>}
         </Button>
       </Tooltip>
       <Tooltip content="Extract">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={actionClass}
           aria-label="Extract pages"
           onClick={() => setExtractDialogState({ isOpen: true, initialMode: 'extract' })}
         >
-          <Scissors className="w-3.5 h-3.5" />
+          <Scissors className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Extract pages</span>}
         </Button>
       </Tooltip>
       <Tooltip content="Split">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={actionClass}
           aria-label="Split pages"
           onClick={() => setExtractDialogState({ isOpen: true, initialMode: 'split' })}
         >
-          <Split className="w-3.5 h-3.5" />
+          <Split className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Split pages</span>}
         </Button>
       </Tooltip>
       <Tooltip content="Duplicate">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={actionClass}
+          aria-label="Duplicate pages"
           onClick={() => handleCommand({ type: 'DUPLICATE_PAGES', payload: { pageIndices } })}
         >
-          <CopyPlus className="w-3.5 h-3.5" />
+          <CopyPlus className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Duplicate pages</span>}
         </Button>
       </Tooltip>
       <Tooltip content="Insert PDF from file">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={actionClass}
           aria-label="Insert PDF from file"
           onClick={() => void handleInsertFromPdf()}
           disabled={!workingBytes}
         >
-          <FilePlus className="w-3.5 h-3.5" />
+          <FilePlus className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Insert from PDF</span>}
         </Button>
       </Tooltip>
       <Tooltip content="Collate with PDF">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={actionClass}
           aria-label="Collate with PDF"
           onClick={() => void handleCollate()}
           disabled={!workingBytes}
         >
-          <GitMerge className="w-3.5 h-3.5" />
+          <GitMerge className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Collate with PDF</span>}
         </Button>
       </Tooltip>
       <Tooltip content="Normalize page dimensions">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={actionClass}
           aria-label="Normalize page dimensions"
           onClick={() => setIsNormalizeOpen(true)}
           disabled={!workingBytes}
         >
-          <Maximize2 className="w-3.5 h-3.5" />
+          <Maximize2 className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Normalize page size</span>}
         </Button>
       </Tooltip>
       <Tooltip content="Delete">
@@ -411,18 +414,18 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
           variant="ghost"
           size="icon"
           aria-label="Delete pages"
-          className="h-7 w-7 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+          className={actionClass + " text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"}
           disabled={!workingBytes || pageIndices.length === 0 || pageIndices.length >= pageCount}
           onClick={() => requestPageDeletion(pageIndices, 'thumbnail-menu')}
         >
-          <Trash2 className="w-3.5 h-3.5" />
+          <Trash2 className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Delete pages</span>}
         </Button>
       </Tooltip>
       <Tooltip content="Page numbers">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={actionClass}
           aria-label="Page numbers"
           onClick={() => {
             if (targetPageIds.length !== targetPages.length) return;
@@ -450,25 +453,25 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
             });
           }}
         >
-          <Hash className="w-3.5 h-3.5" />
+          <Hash className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Page numbers</span>}
         </Button>
       </Tooltip>
       <Tooltip content="Page labels">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={actionClass}
           aria-label="Page labels"
           onClick={() => setIsPageLabelsOpen(true)}
         >
-          <ListOrdered className="w-3.5 h-3.5" />
+          <ListOrdered className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Page labels</span>}
         </Button>
       </Tooltip>
       <Tooltip content="Header file name">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={actionClass}
           aria-label="Header file name"
           onClick={() => {
             if (targetPageIds.length !== targetPages.length) return;
@@ -496,10 +499,25 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
             });
           }}
         >
-          <Heading className="w-3.5 h-3.5" />
+          <Heading className="h-3.5 w-3.5 shrink-0" />{compact && <span className="min-w-0 break-words text-left leading-tight">Header file name</span>}
         </Button>
       </Tooltip>
     </div>
+  );
+
+  return (
+    <>
+      {compact ? (
+        <ThumbnailPopover label="Page actions" icon={<Ellipsis size={18} />} closeOnAction>
+          <p className="mb-1 border-b border-slate-200 px-2 pb-1 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">{selectionLabel}</p>
+          {actions}
+        </ThumbnailPopover>
+      ) : (
+        <div className="flex items-center gap-1 p-2">
+          <span className="shrink-0 text-xs text-slate-500">{selectionLabel}</span>
+          {actions}
+        </div>
+      )}
     {stagedInsert && (
       <InsertPdfDialog
         isOpen={true}

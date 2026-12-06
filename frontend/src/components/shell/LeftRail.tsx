@@ -39,6 +39,8 @@ export const LeftRail: React.FC = () => {
             <button
               aria-label={label}
               onClick={() => {
+                const { leftPanelWidth, setLeftPanelWidth } = useEditorStore.getState();
+                if (leftPanelWidth <= 0.1) setLeftPanelWidth(id === 'thumbnails' ? 16 : 20);
                 setSidebarTab(id);
                 if (id === 'macros') setActiveMode('generate');
               }}

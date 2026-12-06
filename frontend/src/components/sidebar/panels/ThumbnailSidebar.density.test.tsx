@@ -245,12 +245,13 @@ describe('ThumbnailSidebar Density Controls & Review Heat-Strip (Phase 7)', () =
     usePdfStore.getState().setPdfDoc(null);
   });
 
-  it('renders density buttons C, M, D and toggles thumbnail container heights', async () => {
+  it('renders density options in the display menu and toggles thumbnail container heights', async () => {
     await setupTestEnvironment();
     await act(async () => {
       render(<ThumbnailSidebar />);
     });
 
+    fireEvent.click(screen.getByRole('button', { name: 'Thumbnail display and filters' }));
     await waitFor(() => {
       expect(screen.getByText('Page 1')).toBeInTheDocument();
       expect(screen.getByTestId('density-compact')).toBeInTheDocument();
@@ -258,8 +259,8 @@ describe('ThumbnailSidebar Density Controls & Review Heat-Strip (Phase 7)', () =
       expect(screen.getByTestId('density-detailed')).toBeInTheDocument();
     });
 
-    // Default is comfortable (135px)
-    expect(screen.getByTestId('density-comfortable')).toHaveClass('text-blue-600');
+    // Compact is the initial density.
+    expect(screen.getByTestId('density-compact')).toHaveAttribute('aria-pressed', 'true');
 
     // Click Compact (C)
     fireEvent.click(screen.getByTestId('density-compact'));

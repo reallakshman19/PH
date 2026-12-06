@@ -38,6 +38,13 @@ async function openPdf(page: Page, colors = [red, green, blue]) {
   await expectThumbnail(page, 1, red);
 }
 
+async function assertCompactPages(page: Page) {
+  const display = page.getByRole('button', { name: 'Thumbnail display and filters' });
+  await display.click();
+  await expect(page.getByRole('button', { name: 'Compact', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await display.click();
+}
+
 const thumbnail = (page: Page, number: number) => page.locator(`#thumbnail-${number}`);
 const pageCounter = (page: Page, count: number) => page.getByRole('textbox', { name: new RegExp(`Page \\d+ of ${count}$`) });
 
@@ -228,7 +235,8 @@ test('Thumbnail toolbar confirms deletion with reduced motion enabled', async ({
   await openPdf(page);
   await thumbnail(page, 2).click();
   await recordThumbnailAnimations(page);
-  await page.getByRole('button', { name: 'Delete pages', exact: true }).click();
+  await page.getByRole('button', { name: 'Page actions', exact: true }).click();
+  await page.getByRole('group', { name: 'Page actions' }).getByRole('button', { name: 'Delete pages', exact: true }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Delete page?' });
   await expect(dialog).toContainText('Page 2 will be removed');
@@ -480,7 +488,7 @@ test('thumbnail drop before moves a later page upward without shifting the hit a
 test('thumbnail block drop after the last page keeps noncontiguous pages in document order', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1200 });
   await openPdf(page, [red, green, blue, magenta, yellow]);
-  await page.getByTitle('Compact density (85px)', { exact: true }).click();
+  await assertCompactPages(page);
   await thumbnail(page, 3).click();
   await thumbnail(page, 1).click({ modifiers: ['Control'] });
 
@@ -510,7 +518,7 @@ test('viewer navigation preserves the thumbnail selection and saved block order'
   const source = await coloredPdf([red, green, blue, magenta, yellow]);
   await openBytes(page, source, 'five-pages.pdf');
   await expectThumbnail(page, 1, red);
-  await page.getByTitle('Compact density (85px)', { exact: true }).click();
+  await assertCompactPages(page);
   await thumbnail(page, 3).click();
   await thumbnail(page, 1).click({ modifiers: ['Control'] });
   const current = pageCounter(page, 5);
@@ -538,7 +546,7 @@ test('viewer navigation preserves the thumbnail selection and saved block order'
   try {
     const reopened = await fresh.newPage();
     await openBytes(reopened, output, 'reopened-reorder.pdf');
-    await reopened.getByTitle('Compact density (85px)', { exact: true }).click();
+    await assertCompactPages(reopened);
     for (const [index, color] of expectedColors.entries()) {
       await expectThumbnail(reopened, index + 1, color);
     }
@@ -674,4 +682,62 @@ test('a malformed second dropped PDF does not insert the first PDF', async ({ pa
   await expect(page.getByText('Insert PDF Failed', { exact: true })).toBeVisible();
   await expect(pageCounter(page, 3)).toBeVisible();
   await expectThumbnail(page, 3, blue);
+});
+
+test('compact Pages pane keeps thumbnails close to its single header at desktop widths', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await openPdf(page);
+  const sidebar = page.getByTestId('sidebar-panel');
+  const header = sidebar.getByTestId('pages-pane-header');
+  await expect(sidebar.getByRole('heading', { name: 'Pages 3' })).toHaveCount(1);
+  const first = thumbnail(page, 1);
+  const headerBox = await header.boundingBox();
+  const thumbBox = await first.boundingBox();
+  expect(headerBox?.height).toBeLessThanOrEqual(42);
+  expect((thumbBox?.y ?? 500) - (headerBox?.y ?? 0)).toBeLessThanOrEqual(50);
+  expect((headerBox?.width ?? 500)).toBeLessThan(205);
+
+  const display = header.getByRole('button', { name: 'Thumbnail display and filters' });
+  await display.click();
+  await expect(page.getByRole('button', { name: 'Compact', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Large', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(display).toBeFocused();
+  await expect(display).toHaveAttribute('aria-expanded', 'false');
+
+  const actions = header.getByRole('button', { name: 'Page actions' });
+  await actions.click();
+  const menu = page.getByRole('group', { name: 'Page actions' });
+  await expect(menu.getByRole('button', { name: 'Rotate pages', exact: true })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Page labels', exact: true })).toBeAttached();
+  await header.getByRole('button', { name: 'Collapse left pane' }).click();
+  await expect(header).toBeHidden();
+  await page.getByRole('button', { name: 'Pages', exact: true }).click();
+  await expect(header).toBeVisible();
+});
+
+test.describe('compact Pages pane on a narrow touch screen', () => {
+  test.use({ viewport: { width: 320, height: 780 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+
+  test('fits inside the mobile drawer and opens the same page actions', async ({ page }) => {
+    await stubNativeFilePickers(page);
+    await page.goto('./');
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.getByRole('button', { name: 'Browse Files' }).tap(),
+    ]);
+    await chooser.setFiles({ name: 'three pages.pdf', mimeType: 'application/pdf', buffer: await coloredPdf([red, green, blue]) });
+    await page.getByTestId('mobile-hamburger').tap();
+    const header = page.getByTestId('pages-pane-header');
+    await expect(header).toBeVisible();
+    await expect(header.getByRole('heading', { name: 'Pages 3' })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'Collapse left pane' })).toHaveCount(0);
+    await expectThumbnail(page, 1, red);
+    await header.getByRole('button', { name: 'Page actions' }).tap();
+    const group = page.getByRole('group', { name: 'Page actions' });
+    await expect(group.getByRole('button', { name: 'Extract pages' })).toBeInViewport();
+    await group.getByRole('button', { name: 'Extract pages' }).tap();
+    await expect(page.getByRole('dialog', { name: /extract/i })).toBeVisible();
+    await expect(group).toHaveCount(0);
+  });
 });

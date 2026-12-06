@@ -6,6 +6,7 @@ import OcrPanelWriterConnected from '@/components/ocr/OcrPanelWriterConnected';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { openOcrSourceRegions } from '@/core/cad-modeling/takeoffPresentation';
 import { Button } from '@/components/ui/Button';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 import { dismissSourceRegionOcr, useSourceRegionOcrRequest } from '@/core/ocr/sourceRegionOcrRequest';
 import { isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
@@ -47,7 +48,10 @@ export const SidebarPanel: React.FC = () => {
     leftPanelWidth: state.leftPanelWidth,
     setLeftPanelWidth: state.setLeftPanelWidth,
   })));
-  const [previousWidth, setPreviousWidth] = useState(20);
+  const [previousWidth, setPreviousWidth] = useState(16);
+  const hasPdf = useSessionStore((state) => Boolean(state.workingBytes));
+  const isMobile = useIsMobile();
+  const compactPagesHeader = sidebarTab === 'thumbnails' && hasPdf;
 
   const isCollapsed = leftPanelWidth <= 0.1;
 
@@ -72,11 +76,12 @@ export const SidebarPanel: React.FC = () => {
     }
   };
 
-  if (isCollapsed) {
+  if (isCollapsed && !isMobile) {
     return (
       <div className="absolute top-4 left-4 z-10" style={{ transform: 'translateX(3rem)' }}>
         <Button
           data-testid="sidebar-collapse-btn"
+          aria-label="Expand left pane"
           variant="secondary"
           size="icon"
           onClick={toggleCollapse}
@@ -90,12 +95,13 @@ export const SidebarPanel: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
+      {!compactPagesHeader && <div className="flex items-center justify-between px-3 py-1 border-b border-slate-200 dark:border-slate-800 shrink-0">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
           {getPanelTitle()}
         </h2>
         <Button
           data-testid="sidebar-collapse-btn"
+          aria-label="Collapse left pane"
           variant="ghost"
           size="icon"
           className="h-6 w-6 -mr-2"
@@ -103,11 +109,11 @@ export const SidebarPanel: React.FC = () => {
         >
           <ChevronLeft className="w-4 h-4" />
         </Button>
-      </div>
+      </div>}
 
-      <div className="flex-1 overflow-auto relative flex flex-col">
+      <div className="min-h-0 flex-1 overflow-auto relative flex flex-col">
         <Suspense fallback={<div className="p-4 text-sm text-slate-500">Loading...</div>}>
-          {sidebarTab === 'thumbnails' && <ThumbnailSidebar />}
+          {sidebarTab === 'thumbnails' && <ThumbnailSidebar onCollapse={isMobile ? undefined : toggleCollapse} />}
           {sidebarTab === 'bookmarks' && <BookmarksSidebar />}
           {sidebarTab === 'comments' && <CommentsSidebar />}
           {sidebarTab === 'search' && <SearchPanel />}
