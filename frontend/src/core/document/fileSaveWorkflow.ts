@@ -219,6 +219,7 @@ export async function performEditablePdfSave(
         const name = session.fileName.replace(/\.pdf$/i, '') + '-protected-source-copy.pdf';
         FileAdapter.downloadBytes(session.workingBytes, name);
         const message = 'Protected source copy download started. Encryption was preserved; pending edits were not applied and remain open.';
+        sessionActions.recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', message);
         useSessionStore.setState({ saveState: { status: 'idle', message } });
         addToast({ type: 'info', title: 'Source copy — pending edits retained', message });
         return false;
@@ -230,7 +231,7 @@ export async function performEditablePdfSave(
       if (writerState.elements.length || writerState.assetRecords.length) {
         try {
           if (session.writerRecoveryBlocked) throw new Error('Original Writer attachment has not been recovered');
-          writer = captureWriterOutputSnapshot('verified-save');
+          writer = captureWriterOutputSnapshot('recovery-copy');
           if (writer.blank || writer.fingerprint !== session.documentKey) throw new Error('Writer content belongs to another document');
         } catch (cause) {
           writer = null;

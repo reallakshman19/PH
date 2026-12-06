@@ -8,7 +8,7 @@ import { normalizeWriterPageAnchors } from '../writerPageAnchor';
 import type { WriterElementV2 } from '../types';
 
 /** Capture one authority and one model before any export await. Never retarget it. */
-export function captureWriterOutputSnapshot(nativeAuthority: 'hydration' | 'verified-save' = 'hydration') {
+export function captureWriterOutputSnapshot(nativeAuthority: 'hydration' | 'verified-save' | 'recovery-copy' = 'hydration') {
   const owner = captureWriterPersistenceOwner();
   const { writer, document } = owner;
   const { session } = document;
@@ -21,10 +21,12 @@ export function captureWriterOutputSnapshot(nativeAuthority: 'hydration' | 'veri
   }
   if (blank ? Boolean(session.documentKey || session.workingBytes) : (
     session.documentKey !== fingerprint || !session.workingBytes || !session.pageGraph
-    || annotationState.hydratedDocumentKey !== fingerprint
-    || annotationState.nativeIntegrity.status !== 'COMPLETE'
-    || annotationState.nativeIntegrity.documentKey !== fingerprint
-    || (nativeAuthority === 'hydration' && !isNativeAnnotationHydrationCurrent(fingerprint))
+    || (nativeAuthority !== 'recovery-copy' && (
+      annotationState.hydratedDocumentKey !== fingerprint
+      || annotationState.nativeIntegrity.status !== 'COMPLETE'
+      || annotationState.nativeIntegrity.documentKey !== fingerprint
+      || (nativeAuthority === 'hydration' && !isNativeAnnotationHydrationCurrent(fingerprint))
+    ))
   )) {
     throw new Error('Cannot safely export: source PDF or native annotations are not ready for this Writer session.');
   }
@@ -48,11 +50,12 @@ export type WriterOutputSnapshot = ReturnType<typeof captureWriterOutputSnapshot
 export function isWriterOutputSnapshotCurrent(snapshot: WriterOutputSnapshot): boolean {
   const annotations = useAnnotationStore.getState();
   return isWriterPersistenceOwnerCurrent(snapshot.owner)
-    && (snapshot.blank || (annotations.hydratedDocumentKey === snapshot.fingerprint
+    && (snapshot.blank || ((snapshot.nativeAuthority === 'recovery-copy' || (
+      annotations.hydratedDocumentKey === snapshot.fingerprint
       && annotations.nativeIntegrity.status === 'COMPLETE'
       && annotations.nativeIntegrity.documentKey === snapshot.fingerprint
+      && (snapshot.nativeAuthority === 'verified-save' || isNativeAnnotationHydrationCurrent(snapshot.fingerprint))))
       && annotations.nativeDeletionTombstones === snapshot.nativeDeletionTombstones
-      && (snapshot.nativeAuthority === 'verified-save' || isNativeAnnotationHydrationCurrent(snapshot.fingerprint))
       && annotations.annotations === snapshot.annotations
       && useCalloutStore.getState().elements === snapshot.legacyElements));
 }

@@ -66,6 +66,8 @@ interface NativeAnnotationWriteOptions {
   sourceBytesForAuthorization?: Uint8Array;
   /** Only for editable copies which will be delivered with a warning. */
   preserveUnsupportedNativeEdits?: boolean;
+  /** Retry identified object failures from immutable bytes, for recovery copies only. */
+  recoverObjectErrors?: boolean;
 }
 
 class UnsupportedNativeAppearanceEdit extends Error {
@@ -209,7 +211,8 @@ export async function writeNativePdfAnnotations(
       const result = await writeNativePdfAnnotationsStrict(baseBytes, candidate, options);
       return deferred.length ? { ...result, deferredNativeEdits: [...deferred, ...(result.deferredNativeEdits ?? [])] } : result;
     } catch (error) {
-      if (!(error instanceof UnsupportedNativeAppearanceEdit) || deferred.length >= annotations.length) throw error;
+      if (!(error instanceof UnsupportedNativeAppearanceEdit) || deferred.length >= annotations.length
+        || (options.recoverObjectErrors && deferred.length >= 8)) throw error;
       const blocked = error.annotation;
       const ref = blocked.data.nativeSourceRef;
       if (!ref || blocked.data.nativeCopySource || blocked.data.nativeIdentityAmbiguous
@@ -385,6 +388,7 @@ async function writeNativePdfAnnotationsStrict(
     }
 
     for (const candidate of pageAnnotations) {
+      try {
       let annotation = candidate;
       if (annotation.data.nativeIdentityAmbiguous) {
         throw new Error('Cannot safely save annotations with a duplicate native name on the same page.');
@@ -784,6 +788,16 @@ async function writeNativePdfAnnotationsStrict(
           Boolean(reviewSource),
           false,
         );
+      }
+      } catch (cause) {
+        // The outer writer discards this entire PDF attempt and retries from
+        // the immutable source. It may substitute only a uniquely matched
+        // original object; it never grants edit or deletion authority here.
+        if (!options.recoverObjectErrors || !candidate.data.nativeSourceRef
+          || candidate.data.nativeCopySource || candidate.data.nativeIdentityAmbiguous
+          || cause instanceof UnsupportedNativeAppearanceEdit) throw cause;
+        throw new UnsupportedNativeAppearanceEdit(candidate,
+          'Object edit retained for recovery: ' + String(cause));
       }
     }
   }

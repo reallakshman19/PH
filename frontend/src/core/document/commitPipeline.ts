@@ -31,6 +31,7 @@ export interface ComposeCommittedPdfInput {
   /** Explicit user copy recovery: never infer native deletion from missing state. */
   recoverIndependentStages?: boolean;
   nativeAuthorizationWarning?: string;
+  recoverObjectErrors?: boolean;
 }
 
 export interface ComposeCommittedPdfResult {
@@ -176,6 +177,7 @@ async function composeEditablePdfStrict(
       nativeDeletionAuthorization: input.nativeDeletionAuthorization,
       sourceBytesForAuthorization: input.baseBytes,
       preserveUnsupportedNativeEdits: input.preserveUnsupportedNativeEdits,
+      recoverObjectErrors: input.recoverObjectErrors,
     });
     nextBytes = native.bytes;
     deferredNativeEdits = native.deferredNativeEdits;
@@ -276,6 +278,7 @@ export async function composeEditablePdf(input: ComposeCommittedPdfInput): Promi
       annotations: input.annotations, replaceManagedAnnotations: input.replaceManagedAnnotations,
       nativeDeletionAuthorization: input.nativeDeletionAuthorization,
       preserveUnsupportedNativeEdits: input.preserveUnsupportedNativeEdits,
+      recoverObjectErrors: true,
     });
   }
   if (input.writerElements.length) await apply('Callout content', { writerElements: input.writerElements });
