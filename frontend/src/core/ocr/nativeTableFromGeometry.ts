@@ -1,8 +1,9 @@
 import { OPS } from 'pdfjs-dist';
 import { extractVectorsFromOperatorList } from '../cad-geometry/pdfOperatorVectorExtractor';
 import { projectRectWithAffineTransform } from './ocrViewportGeometry';
-import { reconstructTable } from '../../../packages/table-pro/src/reconstruction.js';
+import { reconstructTable, type SourceLine } from '../../../packages/table-pro/src/reconstruction.js';
 import { occupancy } from '../../../packages/table-pro/src/core.js';
+import { hasStraightRuleEvidence, isBoundedStraightRuleGrid } from './tables/ocrStraightRuleGeometry';
 import type { OcrAffineTransform,OcrTableBlock,OcrWord,PdfRect } from './types';
 
 /** Adapt existing PDF vector extraction and existing Table Pro reconstruction.
@@ -18,14 +19,27 @@ export function nativeTableFromGeometry(input:{
     extractOptions:{regionRect:region,includeFillOnlyPaths:false},
   });
   const lines=geometry.lines.map(l=>({x1:l.start.x,y1:l.start.y,x2:l.end.x,y2:l.end.y}));
-  // The existing extractor includes rectangle edges in geometry.lines.
-  if(lines.length<4||!input.words.length)return;
-  const result=reconstructTable({region,lines,mode:'ruled',tokens:input.words.map(word=>({
+  return ruledTableFromGeometry({region,lines,transform:input.transform,words:input.words,pageIndex:input.pageIndex,source:'native-pdf'});
+}
+
+/** Same Table Pro cell ownership/import for native paths and a photographed
+ * straight grid. The raster variant has additional topology checks because
+ * ordinary ink can be mistaken for a line. All available tokens must survive. */
+export function ruledTableFromGeometry(input:{
+  region:PdfRect; lines:SourceLine[]; transform:OcrAffineTransform; words:readonly OcrWord[]; pageIndex:number;
+  source:'native-pdf'|'ocr-straight-rules'; tolerance?:number;
+}):OcrTableBlock|undefined{
+  const {region,lines,tolerance}=input;
+  const raster=input.source==='ocr-straight-rules';
+  if(lines.length<4||!input.words.length||(raster&&(input.words.length<4||!tolerance||!isBoundedStraightRuleGrid(lines,tolerance))))return;
+  const result=reconstructTable({region,lines,tolerance,mode:'ruled',tokens:input.words.map(word=>({
     ...projectRectWithAffineTransform(word.bbox,input.transform),text:word.text,id:word.id,confidence:word.confidence,
   }))});
   if(result.method!=='ruled'||result.assignments.length!==input.words.length)return;
   const {grid,bounds}=occupancy(result.table),x=result.xBoundaries,y=result.yBoundaries;
   if(x.length<3||y.length<3)return;
+  if(raster&&(!tolerance||result.warnings.some(w=>w.includes('ambiguous merge group'))
+    ||!hasStraightRuleEvidence(lines,x,y,region,tolerance)))return;
   const confidenceByCell=new Map<string,number>();
   for(const {cellId,tokenIndex} of result.assignments){
     confidenceByCell.set(cellId,Math.min(confidenceByCell.get(cellId)??1,input.words[tokenIndex].confidence));
@@ -37,6 +51,6 @@ export function nativeTableFromGeometry(input:{
       rowSpan:b.r1-b.r0+1,colSpan:b.c1-b.c0+1,
       bbox:{x:x[c],y:y[r],width:x[b.c1+1]-x[c],height:y[b.r1+1]-y[r]}}];
   })}));
-  return {id:'native-table-'+input.pageIndex,type:'table',pageIndex:input.pageIndex,rect:region,bbox:region,rows,
-    wordIds:input.words.map(w=>w.id),source:'native-pdf'};
+  return {id:(raster?'ocr-straight-rules-table-':'native-table-')+input.pageIndex,type:'table',pageIndex:input.pageIndex,rect:region,bbox:region,rows,
+    wordIds:input.words.map(w=>w.id),source:input.source,verificationStatus:raster?'draft':undefined};
 }

@@ -18,7 +18,8 @@ export function guidedRegionTableToWriter(region:OcrRegion,result:Extract<Guided
     if(conflicts)converted.warnings.push(`${conflicts} native/OCR differences; existing OCR candidates retained. Compare with the source if needed.`);
     return converted;
   }
-  const fallback=result.nativeTable?{block:result.nativeTable,warnings:['Existing native PDF vector geometry reused.']}:recoverOcrTableForInsertion({id:region.id,pageIndex:region.pageIndex,rect:region.bbox,
+  const fallback=result.nativeTable?{block:result.nativeTable,warnings:['Existing native PDF vector geometry reused.']}:result.recoveredTable?
+    {block:result.recoveredTable,warnings:['Straight printed grid with region OCR readings. Compare uncertain values with the source.']}:recoverOcrTableForInsertion({id:region.id,pageIndex:region.pageIndex,rect:region.bbox,
     words:result.fallbackWords??result.nativeWords,text:result.fallbackText,viewportTransform:result.viewportTransform});
   const imported=importOcrTable(fallback.block);
   return {element:createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region,tableData:imported.data}),

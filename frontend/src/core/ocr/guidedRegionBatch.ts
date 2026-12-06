@@ -23,7 +23,14 @@ export function summarizeGuidedPreview(result:GuidedRegionOcrResult) {
     return {flagged,needsReview,detail:result.words.length===0?'No text found':
       result.incomplete?'OCR incomplete':`${result.words.length} words · ${flagged} flagged`};
   }
-  if(!result.table)return {flagged:0,needsReview:true,detail:'No reliable ruled grid'};
+  if(!result.table){
+    const recovered=result.nativeTable??result.recoveredTable;
+    if(!recovered)return {flagged:0,needsReview:true,detail:'No reliable ruled grid'};
+    const cells=recovered.rows.flatMap(row=>row.cells);
+    const flagged=cells.filter(cell=>cell.text&&requiresRegionWordReview(cell)).length;
+    return {flagged,needsReview:flagged>0||!!result.recoveredTable,
+      detail:`${cells.length} cells · ${result.nativeTable?'PDF grid':'OCR draft'}`};
+  }
   const cells=result.table.rows.flat();
   const flagged=cells.filter(cell=>guidedTableCellNeedsReview(cell,result.nativeByCell.get(cell.id))).length;
   return {flagged,needsReview:flagged>0||result.table.recognitionStatus!=='complete',
