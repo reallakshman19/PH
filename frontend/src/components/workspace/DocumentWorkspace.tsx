@@ -1862,7 +1862,7 @@ export const DocumentWorkspace: React.FC = () => {
         <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow}
           focus={guidedState?.output ? 'canvas' : guidedState ? 'pdf' : undefined} />
       </div>
-      {guidedState?.output&&<div className="absolute inset-0 z-10 flex min-h-0 min-w-0" data-testid="dedicated-canvas-workspace">
+      {guidedState?.output&&<div className="dedicated-canvas-workspace absolute inset-0 z-10 flex min-h-0 min-w-0" data-testid="dedicated-canvas-workspace">
         <GuidedCanvasResult pdf={pdfDoc} owner={guidedState.owner} output={guidedState.output}
           onBack={cancelGuided} onLocateSourcePath={locateCadSourcePath}/>
       </div>}

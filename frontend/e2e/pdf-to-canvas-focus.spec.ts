@@ -145,6 +145,10 @@ test('cancel and redraw do not save; rotated page falls back to editable Native 
   const native=result.getByRole('region',{name:'V3 native CAD tools'});
   const drawing=native.getByRole('img',{name:'Source-linked PDF CAD preview'});
   await expect(drawing).toBeVisible();
+  const viewport = native.getByTestId('source-cad-viewport');
+  const [canvasArea, canvasView] = await Promise.all([result.boundingBox(), viewport.boundingBox()]);
+  expect(canvasView!.width).toBeGreaterThan(canvasArea!.width * .65);
+  expect(canvasView!.height).toBeGreaterThan(canvasArea!.height * .5);
   await native.getByRole('toolbar',{name:'Native CAD drawing'}).getByRole('button',{name:'line',exact:true}).click();
   await drawing.click({position:{x:30,y:45}});
   await drawing.click({position:{x:110,y:75}});

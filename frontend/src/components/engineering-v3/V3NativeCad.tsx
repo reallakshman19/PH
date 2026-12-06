@@ -20,8 +20,8 @@ export default function V3NativeCad({page,owner,region,reference,backend,nativeE
     }).catch(e=>{if(!ctl.signal.aborted)setNotice(String(e));});
     return()=>ctl.abort();
   },[page,owner,region,reference,attempt,sourceEntries,nativeEntry]);
-  return <section className="relative flex min-h-[540px] flex-1 flex-col" aria-label="V3 native CAD tools">
-    <p className="p-1">Native drafting and engineering routes share the same V3 project and history. Select a reconstructed route here to edit it with the native CAD tools.</p>
+  return <section className="v3-native-cad relative flex min-h-[540px] flex-1 flex-col" aria-label="V3 native CAD tools">
+    <p className="native-cad-intro p-1">Native drafting and engineering routes share the same V3 project and history. Select a reconstructed route here to edit it with the native CAD tools.</p>
     {preview?<SourceCadPreview preview={preview} cameraKey={cameraKey} startEditing={startEditing} editBackend={backend} onLocateSourcePath={onLocateSourcePath}/>:<div role="status">{notice||'Loading native CAD tools…'}{notice&&<button type="button" className="rounded border px-2 py-1" onClick={()=>{setNotice('');setPreview(null);setAttempt(v=>v+1);}}>Retry</button>}</div>}
   </section>;
 }
