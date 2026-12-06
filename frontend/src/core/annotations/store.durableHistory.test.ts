@@ -248,7 +248,7 @@ describe('annotation store durable history', () => {
     });
   });
 
-  it('rolls annotation, history and session dirty state back when journal save fails', async () => {
+  it('retains annotation, history and session dirty state when journal save fails', async () => {
     const journal = await openJournalAwareSession();
     vi.spyOn(journal, 'save').mockRejectedValueOnce(
       new Error('journal write failed'),
@@ -262,12 +262,12 @@ describe('annotation store durable history', () => {
 
     expect(
       useAnnotationStore.getState().annotations,
-    ).toEqual([]);
+    ).toEqual([expect.objectContaining({id: 'a1'})]);
     expect(
       useHistoryStore.getState().undoStack,
-    ).toHaveLength(0);
+    ).toHaveLength(1);
     expect(useSessionStore.getState().isDirty).toBe(
-      false,
+      true,
     );
     await expect(
       journal.load('history-annotations'),

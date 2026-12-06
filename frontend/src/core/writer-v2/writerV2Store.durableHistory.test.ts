@@ -689,7 +689,7 @@ describe('Writer V2 durable command dispatch', () => {
     ).toHaveLength(1);
   });
 
-  it('rolls Writer and history state back when journal save fails', async () => {
+  it('retains Writer and history state when journal save fails', async () => {
     const journal =
       await openJournalAwareWriterSession();
     vi.spyOn(journal, 'save').mockRejectedValueOnce(
@@ -703,20 +703,20 @@ describe('Writer V2 durable command dispatch', () => {
           type: 'ADD_WRITER_ELEMENT',
           element: element('writer-1'),
         }),
-    ).rejects.toThrow(/journal write failed/);
+    ).resolves.toMatchObject({ changed: true });
 
     expect(
       useWriterV2Store.getState().elements,
-    ).toEqual([]);
+    ).toEqual([expect.objectContaining({id: 'writer-1'})]);
     expect(
       useWriterV2Store.getState().dirty,
-    ).toBe(false);
+    ).toBe(true);
     expect(
       useHistoryStore.getState().undoStack,
-    ).toHaveLength(0);
+    ).toHaveLength(1);
     expect(
       useSessionStore.getState().isDirty,
-    ).toBe(false);
+    ).toBe(true);
 
     await expect(
       journal.load('history-writer'),
