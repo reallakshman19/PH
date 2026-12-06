@@ -17,7 +17,7 @@ import { useSourceSceneStore, type SourceScenePreview } from '@/core/cad-modelin
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
-import { initializeMarkupDraft, remapAnnotationGeometry } from '@/core/annotations/geometryTransform';
+import { boundGroupTranslation, initializeMarkupDraft, remapAnnotationGeometry, translateCalloutLeaderData } from '@/core/annotations/geometryTransform';
 import { newAnnotationToolData, supportsAnnotationRepeat, useAnnotationToolPreferences } from '@/core/annotations/toolPreferences';
 import { DEFAULT_STAMP_SIZE } from '@/core/pdf-annotations/stampTextLayout';
 import { computeRectFromPagePoints, getAnnotationPageVertices } from '@/core/annotations/pointsSpace';
@@ -2491,14 +2491,18 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         const nextKnees: Record<string, Point2D | null> = {};
 
         const moveAnchor = current.mode === 'move-all' || current.ids.length > 1;
+        const rigidGroup = current.ids.length > 1;
+        if (rigidGroup) {
+          const members = current.ids.map(id=>({rect:current.startRects[id],
+            data:pageAnnotations.find(item=>item.id===id)?.data}));
+          const displacement = boundGroupTranslation(members,dx,dy,current.pageWidth,current.pageHeight);
+          dx=displacement.x;dy=displacement.y;
+        }
 
         current.ids.forEach((id) => {
           const baseRect = current.startRects[id];
-          const nextRect = clampRect({
-            ...baseRect,
-            x: baseRect.x + dx,
-            y: baseRect.y + dy,
-          });
+          const translated = { ...baseRect,x:baseRect.x+dx,y:baseRect.y+dy };
+          const nextRect = rigidGroup ? translated : clampRect(translated);
           nextRects[id] = nextRect;
 
           const anchor = current.startAnchors[id];
@@ -2511,15 +2515,15 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             nextKnees[id] = current.startKnees[id];
           } else if (anchor) {
             nextAnchors[id] = {
-              x: clamp(anchor.x + dx, 0, current.pageWidth),
-              y: clamp(anchor.y + dy, 0, current.pageHeight),
+              x: rigidGroup ? anchor.x+dx : clamp(anchor.x + dx, 0, current.pageWidth),
+              y: rigidGroup ? anchor.y+dy : clamp(anchor.y + dy, 0, current.pageHeight),
             };
 
             const knee = current.startKnees[id];
             nextKnees[id] = knee
               ? {
-                  x: clamp(knee.x + dx, 0, current.pageWidth),
-                  y: clamp(knee.y + dy, 0, current.pageHeight),
+                  x: rigidGroup ? knee.x+dx : clamp(knee.x + dx, 0, current.pageWidth),
+                  y: rigidGroup ? knee.y+dy : clamp(knee.y + dy, 0, current.pageHeight),
                 }
               : null;
           } else {
@@ -2596,15 +2600,19 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             const liveAnchor = liveAnchors[id] ?? startAnchor;
             const startKnee = current.startKnees[id];
             const liveKnee = id in liveKnees ? liveKnees[id] : startKnee;
+            const nextRect = liveRects[id] ?? current.startRects[id];
+            const rigidData = item && current.ids.length>1 && item.type==='callout'
+              ? translateCalloutLeaderData(item.data,nextRect.x-current.startRects[id].x,nextRect.y-current.startRects[id].y)
+              : null;
             return {
               id,
               data: {
-                rect: liveRects[id] ?? current.startRects[id],
+                rect: nextRect,
                 data: {
-                  ...(item && startAnchor ? calloutPointUpdate(item, {
+                  ...(rigidData ?? (item && startAnchor ? calloutPointUpdate(item, {
                     ...(liveAnchor && { anchor: liveAnchor }),
                     ...(liveKnee && { knee: liveKnee }),
-                  }) : item?.data),
+                  }) : item?.data)),
                 },
               } as Partial<PdfAnnotation>,
             };
@@ -4022,7 +4030,12 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                     rawRect !== annotation.rect
                   ? { ...annotation, rect: rawRect, data: remapAnnotationGeometry(annotation, rawRect) }
                   : annotation.type === 'callout' && rawRect !== annotation.rect
-                    ? { ...annotation, rect: rawRect }
+                    ? { ...annotation, rect: rawRect,
+                      data: transformRef.current && transformRef.current.ids.length>1
+                        && transformRef.current.ids.includes(annotation.id)
+                        && (transformRef.current.mode==='move'||transformRef.current.mode==='move-all')
+                        ? translateCalloutLeaderData(annotation.data,rawRect.x-annotation.rect.x,rawRect.y-annotation.rect.y)
+                        : annotation.data }
                     : annotation;
           const scaledRect = {
             x: rawRect.x * scale,

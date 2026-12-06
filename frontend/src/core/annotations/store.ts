@@ -11,7 +11,7 @@ import {
 import { getDocumentSessionGeneration, useSessionStore } from '../session/store';
 import { useToastStore } from '../toast/store';
 import type { PageGraph, PageNode } from '../pages/types';
-import { remapAnnotationGeometry } from './geometryTransform';
+import { remapAnnotationGeometry, translateCalloutLeaderData } from './geometryTransform';
 import { useWriterV2Store } from '../writer-v2/writerV2Store';
 import { useThumbnailRevisionStore } from '../thumbnails/thumbnailRevisionStore';
 import { error as logError } from '../logger/service';
@@ -485,27 +485,8 @@ function cloneAnnotationData(
     };
   }
 
-  // Offset anchor and knee if present
-  if (cleanData.anchor && typeof cleanData.anchor === 'object' && cleanData.anchor !== null) {
-    cleanData.anchor = {
-      x: (cleanData.anchor as { x: number }).x + offset.x,
-      y: (cleanData.anchor as { y: number }).y + offset.y,
-    };
-  }
-  if (cleanData.knee && typeof cleanData.knee === 'object' && cleanData.knee !== null) {
-    cleanData.knee = {
-      x: (cleanData.knee as { x: number }).x + offset.x,
-      y: (cleanData.knee as { y: number }).y + offset.y,
-    };
-  }
-
-  // Branch coordinates are absolute page coordinates, not relative to the
-  // text box. Translate every branch and preserve its own styling.
-  if (cleanData.leaders) cleanData.leaders = cleanData.leaders.map(leader => ({
-    ...leader,
-    anchor: {x:leader.anchor.x+offset.x,y:leader.anchor.y+offset.y},
-    ...(leader.knee ? {knee:{x:leader.knee.x+offset.x,y:leader.knee.y+offset.y}} : {}),
-  }));
+  // All callout branches use the same page-space translation.
+  Object.assign(cleanData,translateCalloutLeaderData(cleanData,offset.x,offset.y));
   delete cleanData.nativeEditProvenance;
   return structuredClone(remapAnnotationGeometry(annotation, {
     ...annotation.rect,

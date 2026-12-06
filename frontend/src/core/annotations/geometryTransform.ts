@@ -1,4 +1,4 @@
-import type { AnnotationData, PdfAnnotation, Rect } from './types';
+import type { AnnotationData, PdfAnnotation, Point2D, Rect } from './types';
 import { resolveAnnotationPointsSpace } from './pointsSpace';
 
 type NativeMarkupRotationData = AnnotationData & {
@@ -193,4 +193,42 @@ export function remapAnnotationGeometry(
     && nextData.paths === annotation.data.paths) replace({ paths: annotation.data.paths.map(mapPairs) });
 
   return result;
+}
+
+/** Apply one displacement to all absolute callout points. Individual box-only
+ * dragging deliberately does not use this operation. */
+export function translateCalloutLeaderData(data: AnnotationData, dx: number, dy: number): AnnotationData {
+  const translate = (p: Point2D): Point2D => ({x:p.x+dx,y:p.y+dy});
+  return {
+    ...data,
+    ...(data.anchor ? {anchor:translate(data.anchor)} : {}),
+    ...(data.knee ? {knee:translate(data.knee)} : {}),
+    ...(data.leaders ? {leaders:data.leaders.map(leader=>({
+      ...leader,anchor:translate(leader.anchor),
+      ...(leader.knee ? {knee:translate(leader.knee)} : {}),
+    }))} : {}),
+  };
+}
+
+/** Use a rigid translation for an entire selection, including leader points
+ * outside their text boxes. Existing off-page geometry is not silently
+ * resized or pulled back into the page; movement cannot worsen its overflow. */
+export function boundGroupTranslation(
+  items: readonly {rect: Rect; data?: AnnotationData}[],
+  dx: number, dy: number, pageWidth: number, pageHeight: number,
+): Point2D {
+  if (!items.length || ![dx,dy,pageWidth,pageHeight].every(Number.isFinite) || pageWidth<=0 || pageHeight<=0) return {x:dx,y:dy};
+  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+  const include=(x:number,y:number)=>{
+    if (!Number.isFinite(x)||!Number.isFinite(y)) return;
+    left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y);
+  };
+  for(const {rect,data} of items){
+    include(rect.x,rect.y);include(rect.x+rect.width,rect.y+rect.height);
+    for(const p of [data?.anchor,data?.knee,...(data?.leaders??[]).flatMap(leader=>[leader.anchor,leader.knee])]) if(p)include(p.x,p.y);
+  }
+  if(!Number.isFinite(left))return{x:dx,y:dy};
+  const bounded=(v:number,min:number,max:number)=>Math.max(min,Math.min(max,v));
+  return {x:bounded(dx,Math.min(0,-left),Math.max(0,pageWidth-right)),
+    y:bounded(dy,Math.min(0,-top),Math.max(0,pageHeight-bottom))};
 }
