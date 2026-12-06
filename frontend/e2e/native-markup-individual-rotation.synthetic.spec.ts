@@ -51,10 +51,15 @@ async function expectVerticalLine(page: Page, pageNumber: number) {
   await expect(annotation).toBeVisible();
   const line = annotation.locator('svg line').first();
   await expect(line).toHaveCount(1);
-  const coords = await line.evaluate((element) => ['x1', 'y1', 'x2', 'y2'].map((name) => Number(element.getAttribute(name))));
-  expect(coords[0]).toBeCloseTo(coords[2], 4);
-  expect(coords[3] - coords[1]).toBeCloseTo(125, 2);
-  expect(coords[0]).toBeCloseTo(4.25, 2);
+  // The horizontal line already exists before the durable edit completes.
+  // Wait for the committed geometry, not merely the same DOM node's presence.
+  // Preserve every original coordinate assertion and its exact precision.
+  await expect(async () => {
+    const coords = await line.evaluate((element) => ['x1', 'y1', 'x2', 'y2'].map((name) => Number(element.getAttribute(name))));
+    expect(coords[0]).toBeCloseTo(coords[2], 4);
+    expect(coords[3] - coords[1]).toBeCloseTo(125, 2);
+    expect(coords[0]).toBeCloseTo(4.25, 2);
+  }).toPass({ timeout: 10_000 });
 }
 
 test('turns native underline, saves, reopens and copies its appearance', async ({ page, browser }) => {
