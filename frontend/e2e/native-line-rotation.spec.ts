@@ -128,7 +128,10 @@ for (const tool of ['Line', 'Arrow'] as const) {
     try {
       const reopened = await context.newPage();
       await open(reopened, rotatedBytes);
+      const display = reopened.getByRole('button', { name: 'Thumbnail display and filters' });
+      await display.click();
       await expect(reopened.getByRole('button', { name: 'Annotated (1)', exact: true })).toBeVisible();
+      await display.click();
       await selectLine(reopened, rotated.line);
       // The retained native appearance rotates in a document transaction. Wait
       // for that transaction to publish, not merely for the button click.
