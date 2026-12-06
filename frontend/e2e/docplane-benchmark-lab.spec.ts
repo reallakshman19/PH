@@ -3,8 +3,10 @@ import { createHash } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import JSZip from 'jszip';
-import { openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
+import { openCanvasAndMto, openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { drawSourceRectangle, expandRegionTools, openPortRegion } from './fixtures/sourceRegionSelection';
+
 const manifest = JSON.parse(await readFile(new URL('../benchmarks/docplane-r01/expected.json', import.meta.url), 'utf8')) as {
   pageSizePt: [number, number];
   pdfSha256: string;
@@ -152,4 +154,25 @@ test('the mixed benchmark routes Canvas, real OCR, and an editable table without
     await sourcePage.press('Enter');
     await expect(reopened.getByRole('button', { name: 'Page 8 crop', exact: true })).toBeVisible();
   } finally { await cleanContext.close(); }
+});
+
+test('confirmed R01 section shows exact outline radii',async({page})=>{
+  await page.setViewportSize({width:1536,height:1030});
+  await launch(page);
+  const index=page.getByRole('textbox',{name:/Page \d+ of 8/}); await index.fill('5'); await index.press('Enter');
+  await openCanvasAndMto(page);
+  const port=page.getByTestId('pdf-vector-port-panel');
+  await port.getByRole('button',{name:'CAD Shapes',exact:true}).click();
+  const pane=await openPortRegion(page,port);
+  const source=pane.getByRole('spinbutton',{name:'Source page'});
+  await source.fill('5'); await source.press('Enter');
+  await drawSourceRectangle(page,pane,[575,219,776,380],manifest.pageSizePt);
+  await pane.getByRole('combobox',{name:'View',exact:true}).selectOption('section');
+  await pane.getByRole('combobox',{name:'Purpose',exact:true}).selectOption('piping');
+  await expandRegionTools(pane,'Region options');
+  await pane.getByRole('checkbox',{name:/drawing identifies/}).check();
+  await pane.getByRole('button',{name:'Save & open in Canvas V3',exact:true}).click();
+  const result=page.getByRole('region',{name:'Pipe cross-section results'});
+  await expect(result).toContainText('Outer radius 48.000 pt');
+  await expect(result).toContainText('Inner radius 39.000 pt');
 });
