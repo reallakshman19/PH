@@ -1,8 +1,8 @@
 import React from 'react';
-import { ClipboardList, ScanText, Shapes } from 'lucide-react';
+import { ChartLine, ClipboardList, ScanText, Shapes } from 'lucide-react';
 import { OpenCadDrawingButton } from '@/components/cad/StandaloneCadWorkspace';
 
-export type PdfEnggTool = 'canvas' | 'mto' | 'ocr';
+export type PdfEnggTool = 'canvas' | 'mto' | 'ocr' | 'chart';
 type PdfAction = (tool: PdfEnggTool) => void;
 type PdfTools = { run: PdfAction; busy: boolean };
 type EnggContextValue = {
@@ -15,10 +15,18 @@ type EnggContextValue = {
 };
 
 const EnggContext = React.createContext<EnggContextValue | null>(null);
+export const pdfEnggLabels = {
+  canvas: 'Convert to Canvas',
+  mto: 'Read MTO',
+  ocr: 'Region based OCR',
+  chart: 'Chart to Table',
+} satisfies Record<PdfEnggTool, string>;
+
 const tools = [
-  { id: 'canvas', label: 'Convert to Canvas', Icon: Shapes },
-  { id: 'mto', label: 'Read MTO', Icon: ClipboardList },
-  { id: 'ocr', label: 'Region based OCR', Icon: ScanText },
+  { id: 'canvas', Icon: Shapes },
+  { id: 'mto', Icon: ClipboardList },
+  { id: 'ocr', Icon: ScanText },
+  { id: 'chart', Icon: ChartLine },
 ] as const;
 
 export function EnggToolsProvider({ children }: React.PropsWithChildren) {
@@ -45,14 +53,14 @@ export function EnggTools({ mobile, scaleTool }: { mobile: boolean; scaleTool?: 
     <div className={mobile ? "w-full min-w-0" : "py-0.5"}>
     <div role="group" aria-label="Engineering tools" className={mobile ? "grid w-full min-w-0 grid-cols-2 gap-1 py-1" : "flex shrink-0 items-center gap-1 whitespace-nowrap"}>
       <OpenCadDrawingButton mobile={mobile} />
-      {tools.map(({ id, label, Icon }) => (
+      {tools.map(({ id, Icon }) => (
         <button key={id} type="button"
           ref={(element) => { if (context) context.toolRefs.current[id] = element; }}
-          title={pdfTools ? label : 'Open a PDF to use this tool'}
+          title={pdfTools ? pdfEnggLabels[id] : 'Open a PDF to use this tool'}
           disabled={!pdfTools || pdfTools.busy}
           onClick={() => pdfTools?.run(id)}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded border px-2 text-xs font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800 ${mobile ? "min-h-11 min-w-0" : "h-7"}`}>
-          <Icon size={16} aria-hidden="true" />{label}
+          <Icon size={16} aria-hidden="true" />{pdfEnggLabels[id]}
         </button>
       ))}
       {scaleTool && <div className="flex items-center">{scaleTool}</div>}
