@@ -183,10 +183,10 @@ function supportsMarkupAppearanceQuads(values: number[]): boolean {
 }
 
 /**
- * Writes DocSpace annotations as native PDF /Annot dictionaries.
+ * Writes DocPlane annotations as native PDF /Annot dictionaries.
  *
  * The writer never draws annotation appearance into the page content stream.
- * Existing non-PDF-Hub annotations are preserved. DocSpace annotations are
+ * Existing non-PDF-Hub annotations are preserved. DocPlane annotations are
  * upserted by /NM so repeated saves do not duplicate them.
  */
 export async function writeNativePdfAnnotations(
@@ -961,7 +961,7 @@ function nativeRichTextMutationError(
 ): Error {
   return new Error(
     `NATIVE_RICH_TEXT_EDIT_UNSUPPORTED: ${annotationId}: ${field}. `
-    + 'This annotation contains native /RC rich text that DocSpace preserves read-only.',
+    + 'This annotation contains native /RC rich text that DocPlane preserves read-only.',
   );
 }
 
@@ -2753,7 +2753,7 @@ async function registerNativeAnnotation(
   const contents = annotationText(annotation);
   const author =
     annotation.data.review?.author
-    ?? (typeof annotation.data.author === 'string' ? annotation.data.author : 'DocSpace');
+    ?? (typeof annotation.data.author === 'string' ? annotation.data.author : 'DocPlane');
   const modifiedAt = annotation.data.review?.updatedAt ?? annotation.updatedAt;
   const createdAt = annotation.data.review?.createdAt ?? annotation.createdAt;
 

@@ -19,7 +19,7 @@ let loading: Promise<LoadedRecognizer> | undefined;
 function resolveSameOrigin(url: string, base: URL): URL {
   const resolved = new URL(url, base);
   if (resolved.origin !== self.location.origin) {
-    throw new Error('PaddleOCR assets must be hosted with DocSpace.');
+    throw new Error('PaddleOCR assets must be hosted with DocPlane.');
   }
   return resolved;
 }

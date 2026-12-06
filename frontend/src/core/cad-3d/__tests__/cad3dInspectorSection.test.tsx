@@ -27,7 +27,7 @@ describe('CAD 3D Inspector Section & glTF 2.0 Export - Mini-Phase P.4', () => {
 
       // Verify glTF 2.0 mandatory fields
       expect(doc.asset.version).toBe('2.0');
-      expect(doc.asset.generator).toContain('DocSpace');
+      expect(doc.asset.generator).toContain('DocPlane');
       expect(doc.scene).toBe(0);
       expect(doc.scenes).toHaveLength(1);
       expect(doc.nodes).toHaveLength(1);

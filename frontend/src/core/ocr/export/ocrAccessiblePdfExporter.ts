@@ -193,7 +193,7 @@ export function exportToMarkdown(
   parts.push(`title: "${title}"`);
   parts.push(`pageCount: ${doc.pages.length}`);
   parts.push(`createdAt: "${doc.createdAt}"`);
-  parts.push('generator: "DocSpace Accessible OCR Engine"');
+  parts.push('generator: "DocPlane Accessible OCR Engine"');
   parts.push('---\n');
 
   parts.push(`# ${title}\n`);
