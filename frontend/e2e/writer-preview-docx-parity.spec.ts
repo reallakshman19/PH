@@ -342,10 +342,10 @@ test('Word tab markers remain editable and Box can fit the section to page width
   expect(editPosition).toBeCloseTo(40, 0);
   await editor.press('Control+Enter');
   const initialWidth = (await box.boundingBox())!.width;
-  await page.getByRole('button', { name: 'Writer box style', exact: true }).click();
+  await page.getByRole('button', { name: 'Writer Box options', exact: true }).click();
   await page.getByRole('button', { name: 'Fit to page width' }).click();
   await expect.poll(async () => (await box.boundingBox())!.width).toBeGreaterThan(initialWidth + 170);
-  await page.getByRole('button', { name: 'Writer box style', exact: true }).click();
+  await page.getByRole('button', { name: 'Writer Box options', exact: true }).click();
   const preview = box.locator('[data-writer-v2-display-content] p').filter({ hasText: 'Numbered objective' });
   expect(await pos(preview)).toBeCloseTo(editPosition, 0);
   const docx = await downloadFrom(page, 'DOCX');
@@ -392,10 +392,10 @@ test('Writer preserves a paragraph tab list through re-edit, project reopen, DOC
   ].join(''));
   await expect(editor.locator('.writer-v2-editor-tab')).toHaveCount(5);
   await editor.press('Control+Enter');
-  await page.getByRole('button', { name: 'Writer box style', exact: true }).click();
+  await page.getByRole('button', { name: 'Writer Box options', exact: true }).click();
   await page.getByRole('button', { name: 'Fit to page width' }).click();
   await expect.poll(async () => (await box.boundingBox())!.width).toBeGreaterThan(440);
-  await page.getByRole('button', { name: 'Writer box style', exact: true }).click();
+  await page.getByRole('button', { name: 'Writer Box options', exact: true }).click();
   const preview = box.locator('[data-writer-v2-display-content]');
 
   const positions = (root: import('@playwright/test').Locator) => root.evaluate(el => {
