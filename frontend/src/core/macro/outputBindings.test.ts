@@ -1,0 +1,44 @@
+import {describe,it,expect} from 'vitest';
+import {PDFDocument} from 'pdf-lib';
+import {executeMacroRecipe} from './executor';
+import {outputReference} from './resources/outputBindings';
+import {replaceWorkflowResourceReferences} from './resources/persistBindings';
+import type {MacroRecipe,MacroExecutionContext} from './types';
+async function context():Promise<MacroExecutionContext>{
+  const pdf=await PDFDocument.create();pdf.addPage([400,500]);pdf.addPage([600,700]);
+  return {workingBytes:await pdf.save(),pageCount:2,selectedPages:[],currentPage:1,fileName:'source.pdf'};
+}
+describe('workflow dataflow and interruption recovery',()=>{
+  it('reuses a real extracted PDF and skips a disabled structural step',async()=>{
+    const recipe:MacroRecipe={id:'output',name:'Output',steps:[
+      {op:'remove_pages',selector:{mode:'all'},enabled:false},
+      {op:'extract_pages',selector:{mode:'list',pages:[2]},outputKey:'cover'},
+      {op:'insert_pdf',donorFileId:outputReference('cover'),atIndex:0},
+    ]};
+    const result=await executeMacroRecipe(recipe,await context());
+    expect(result.success).toBe(true);
+    expect(result.stepResults[0].skipped).toBe(true);
+    expect((await PDFDocument.load(result.finalBytes)).getPages().map(p=>p.getWidth())).toEqual([600,400,600]);
+    expect(result.outputFiles).toHaveLength(1);
+  });
+  it('retains a completed top-level mutation as a separate recovery PDF on cancellation',async()=>{
+    const ctx=await context();const controller=new AbortController();
+    const result=await executeMacroRecipe({id:'cancel',name:'Cancel',steps:[
+      {op:'rotate_pages',selector:{mode:'all'},degrees:90},
+      {op:'rotate_pages',selector:{mode:'all'},degrees:180},
+    ]},{...ctx,options:{abortSignal:controller.signal}},progress=>{if(progress.current===2)controller.abort();});
+    expect(result.status).toBe('cancelled');
+    expect(result.recoveryOutcome).toBe('recovered');
+    expect(result.finalBytes).toEqual(ctx.workingBytes);
+    expect((await PDFDocument.load(result.outputFiles[0].bytes)).getPage(0).getRotation().angle).toBe(90);
+  });
+  it('rewrites donor range keys without changing ordinary text',()=>{
+    const recipe:MacroRecipe={id:'persist',name:'Persist',steps:[
+      {op:'merge_files',donorFileIds:['cover'],donorPageRanges:{cover:'2,1'}},
+      {op:'apply_template_vars',vars:{note:'cover'}},
+    ]};
+    const next=replaceWorkflowResourceReferences(recipe,new Map([['cover','saved-cover']]));
+    expect(next.steps[0]).toEqual({op:'merge_files',donorFileIds:['saved-cover'],donorPageRanges:{'saved-cover':'2,1'}});
+    expect(next.steps[1]).toEqual(recipe.steps[1]);
+  });
+});

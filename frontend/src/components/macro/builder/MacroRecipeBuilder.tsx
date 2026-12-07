@@ -1,3 +1,4 @@
+import { persistBoundWorkflowResources } from '@/core/macro/resources/persistBindings';
 import { exportWorkflowPackage, importWorkflowPackage } from '@/core/macro/resources/workflowPackage';
 import { downloadBlob } from '@/core/document/download';
 import { WorkflowRuntimeInputs } from './WorkflowRuntimeInputs';
@@ -258,6 +259,7 @@ export function MacroRecipeBuilder({
         </div>
 
         <div className="space-y-2 text-xs">
+          <button type="button" className="macro-builder-btn" disabled={packageBusy||Object.keys(donors).length===0} onClick={async()=>{setPackageBusy(true);try{const result=await persistBoundWorkflowResources(state.recipe,donors);setDonors(result.bindings);commit(createMacroRecipeBuilderState(result.recipe));setStorageMessage([result.saved+' bound resource(s) retained in browser storage. Save the workflow to retain the updated references.',...result.warnings].join(' '));}catch(error){setStorageMessage(String(error));}finally{setPackageBusy(false);}}}>Keep bound files in browser storage</button>
           <button type="button" className="macro-builder-btn" disabled={packageBusy} onClick={async()=>{setPackageBusy(true);try{const result=await exportWorkflowPackage({...state.recipe,draft:!state.validation.valid},Object.fromEntries(Object.entries(donors).map(([id,item])=>[id,item.bytes])));downloadBlob(new Blob([Uint8Array.from(result.bytes).buffer],{type:'application/zip'}),(state.recipe.name.replace(/[^a-z0-9_-]+/gi,'-')||'workflow')+'.workflow.zip');setStorageMessage(['Workflow ZIP download initiated.',...result.warnings].join(' '));}catch(error){setStorageMessage(String(error));}finally{setPackageBusy(false);}}}>Export workflow ZIP</button>
           <label className="block">Import workflow ZIP <input type="file" accept=".zip" disabled={packageBusy} onChange={async e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(!file)return;setPackageBusy(true);try{const result=await importWorkflowPackage(new Uint8Array(await file.arrayBuffer()));setDonors(result.files);commit(createMacroRecipeBuilderState(result.recipe));setStorageMessage(['Workflow imported; bundled files available for this session.',...result.warnings].join(' '));}catch(error){setStorageMessage('Import not applied. '+String(error));}finally{setPackageBusy(false);}}}/></label>
           {storageMessage&&<p role="status">{storageMessage}</p>}

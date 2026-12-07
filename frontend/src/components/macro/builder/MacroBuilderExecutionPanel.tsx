@@ -165,13 +165,13 @@ export function MacroBuilderExecutionPanel({
 
       if (result.status === 'cancelled') {
         setStatus('idle');
-        setMessage('Workflow cancelled before document commit.');
+        setMessage(result.recoveryOutcome==='recovered'?'Workflow cancelled. Completed PDFs retained in Automate for saving.':'Workflow cancelled before document commit.');
         return;
       }
 
       if (result.status === 'timed-out') {
         setStatus('error');
-        setMessage('Workflow timed out. The document was not committed.');
+        setMessage(result.recoveryOutcome==='recovered'?'Workflow timed out. Completed PDFs retained in Automate for saving.':'Workflow timed out. The document was not committed.');
         return;
       }
 

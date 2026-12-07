@@ -178,6 +178,9 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
         bindings,
       );
 
+      if(result.recoveryOutcome==='recovered'&&result.outputFiles.length){
+        onOutputsProduced?.(result.outputFiles);setLogs(result.logs);setRunError('Generation interrupted; completed PDFs retained in the output queue.');return;
+      }
       if (result.status === 'cancelled' || controller.signal.aborted) {
         setRunError('Generate Document was cancelled.');
         return;

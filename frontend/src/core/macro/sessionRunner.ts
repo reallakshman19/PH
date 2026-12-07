@@ -36,18 +36,6 @@ function failedBeforeCommit(
   };
 }
 
-function cancelledBeforeCommit(result: MacroExecutionResult): MacroExecutionResult {
-  return {
-    ...result,
-    status: 'cancelled',
-    success: false,
-    cancelled: true,
-    rolledBack: true,
-    outputFiles: [],
-    logs: [...result.logs, '[cancelled] Macro was cancelled before session commit.'],
-  };
-}
-
 async function runMacroRecipeAgainstSessionNow(
   recipe: MacroRecipe,
   options?: SessionMacroRunOptions,
@@ -100,6 +88,10 @@ async function runMacroRecipeAgainstSessionNow(
     useMacroOutputQueueStore.getState().enqueueOutputs(outputs, { sourceKind: 'macro', sourceDocumentKey: session.documentKey ?? undefined, sourceRecipeId: recipe.id });
     return { ...result, status: 'failed', success: false, outcome: 'not_completed', recoveryOutcome: 'recovered', rolledBack: true, outputFiles: outputs, logs: [...result.logs, '[recovered-copy] ' + message] };
   };
+  if (!dryRun && result.recoveryOutcome === 'recovered' && result.outputFiles.length) {
+    useMacroOutputQueueStore.getState().enqueueOutputs(result.outputFiles, {sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
+    return result;
+  }
   const executionSucceeded = result.status === undefined
     ? result.success !== false
     : result.status === 'success';
@@ -114,12 +106,12 @@ async function runMacroRecipeAgainstSessionNow(
       return recoverCopy('Document or selection changed; completed workflow retained as a separate copy.');
     }
     if (options?.abortSignal?.aborted) {
-      return cancelledBeforeCommit(result);
+      return recoverCopy('Cancelled before commit; completed PDF retained separately.');
     }
     throwIfAborted(options?.abortSignal, 'macro session commit');
 
     if (options?.abortSignal?.aborted) {
-      return cancelledBeforeCommit(result);
+      return recoverCopy('Cancelled before commit; completed PDF retained separately.');
     }
 
     const documentKey = session.documentKey;
@@ -182,7 +174,7 @@ async function runMacroRecipeAgainstSessionNow(
     }
     if (!commitResult.success) {
       if (commitResult.error?.code === 'CANCELLED') {
-        return cancelledBeforeCommit(result);
+        return recoverCopy('Cancelled before commit; completed PDF retained separately.');
       }
       return failedBeforeCommit(
         result,

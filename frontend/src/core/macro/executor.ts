@@ -198,6 +198,7 @@ export async function executeMacroRecipe(
   const snapshot = beginMacroTransaction(state);
   let status: MacroExecutionStatus = 'success';
   let rolledBack = false;
+  let recoveryFiles: MacroExecutionResult['outputFiles'] = [];
 
   try {
     for (let index = 0; index < recipe.steps.length; index += 1) {
@@ -226,6 +227,12 @@ export async function executeMacroRecipe(
       }
     }
   } catch (unexpectedError) {
+    if (progressive && (isOperationCancelledError(unexpectedError) || unexpectedError instanceof MacroResourceLimitError)) {
+      recoveryFiles = [...state.outputFiles];
+      if (stepResults.some(step=>step.sideEffects.some(effect=>effect.type==='bytes_updated'))) {
+        recoveryFiles.push({name:'Recovered-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_'),bytes:state.workingBytes});
+      }
+    }
     rollbackMacroTransaction(state, snapshot);
     rolledBack = true;
 
@@ -258,11 +265,13 @@ export async function executeMacroRecipe(
   const hasWarnings = resourceWarnings.length > 0 || stepResults.some(step => step.status === 'warning');
   const hasUsableWork = stepResults.some(step => (step.status === 'success' && !step.skipped) || step.sideEffects.some(effect => effect.type !== 'log'));
   if (progressive && status === 'success' && hasErrors && !hasUsableWork) status = 'failed';
+  if(recoveryFiles.length)state.logs.push('[recovered] '+recoveryFiles.length+' completed PDF output(s) retained separately; source restored.');
   return {
     status,
     success: status === 'success',
+    ...(recoveryFiles.length?{recoveryOutcome:'recovered' as const}:{}),
     outcome: status !== 'success' ? 'not_completed' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
-    outputFiles: state.outputFiles,
+    outputFiles: recoveryFiles.length?recoveryFiles:state.outputFiles,
     stepResults,
     finalBytes: state.workingBytes,
     logs: state.logs,
