@@ -73,6 +73,11 @@ export interface PdfCommandBase<TType extends string, TPayload> {
   groupId?: string;
 }
 
+export type CropPagesCommand = PdfCommandBase<
+  'CROP_PAGES',
+  Omit<import('@/core/pdf-mutation/pdfMarginCropping').CropMarginOptions, 'signal'>
+>;
+
 export type RotatePagesCommand = PdfCommandBase<
   'ROTATE_PAGES',
   { pageIndices: number[]; angle: 90 | 180 | 270 }
@@ -282,6 +287,7 @@ export type ApplyWorkingCopyCommand = PdfCommandBase<
 >;
 
 export type PdfCommand =
+  | CropPagesCommand
   | RotatePagesCommand
   | ReorderPagesCommand
   | ReorderPagesByOrderCommand

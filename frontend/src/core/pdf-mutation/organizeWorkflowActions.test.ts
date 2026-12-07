@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useSessionStore } from '@/core/session/store';
 import { PDFDocument } from 'pdf-lib';
 
 const mocks = vi.hoisted(() => ({
@@ -54,8 +55,9 @@ describe('organizeWorkflowActions', () => {
     }));
   });
 
-  it('commits margin cropping (uniform) via APPLY_WORKING_COPY', async () => {
+  it('dispatches the margin crop via its native page command', async () => {
     const bytes = await makePdfBytes(1);
+    useSessionStore.getState().openDocument({ documentKey: 'sha256:doc', fileName: 'crop.pdf', bytes, pageCount: 1 });
     const addToast = vi.fn();
 
     const ok = await executeCropPdfMargins({
@@ -71,6 +73,7 @@ describe('organizeWorkflowActions', () => {
 
     expect(ok).toBe(true);
     expect(mocks.execute).toHaveBeenCalledTimes(1);
+    expect(mocks.execute.mock.calls[0]?.[0]).toMatchObject({ command: { type: 'CROP_PAGES', payload: { mode: 'uniform' } } });
     expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
       type: 'success',
       title: 'Crop Margins Complete',

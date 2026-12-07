@@ -3,6 +3,8 @@ import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import {
   createMarkupSpace,
   viewRectToPdfRect,
+  viewPointToPdf,
+  pdfPointToView,
 } from '@/core/pdf-annotations/markupGeometry';
 
 export interface UniformMarginTrim {
@@ -34,6 +36,7 @@ export interface CropMarginOptions {
 export interface CropMarginResult {
   modifiedBytes: Uint8Array;
   croppedPageCount: number;
+  changes: PageCropChange[];
 }
 
 /**
@@ -95,8 +98,8 @@ export function calculateContentBoundingBoxFromRgba(
   const vTop = Math.max(0, minY * scaleY - paddingPt);
   const vRight = Math.min(viewerWidth, (maxX + 1) * scaleX + paddingPt);
   const vBottom = Math.min(viewerHeight, (maxY + 1) * scaleY + paddingPt);
-  const vWidth = Math.max(50, vRight - vLeft);
-  const vHeight = Math.max(50, vBottom - vTop);
+  const vWidth = vRight - vLeft;
+  const vHeight = vBottom - vTop;
 
   const space = createMarkupSpace(
     {
@@ -116,121 +119,128 @@ export function calculateContentBoundingBoxFromRgba(
   return {
     xPt: x1,
     yPt: y1,
-    widthPt: Math.max(50, x2 - x1),
-    heightPt: Math.max(50, y2 - y1),
+    widthPt: x2 - x1,
+    heightPt: y2 - y1,
   };
 }
 
-/**
- * Adjusts the CropBox on selected PDF pages non-destructively, preserving MediaBox.
- */
+
+/** Native crop only: content streams and authored/native annotations remain in place. */
 export async function cropPdfMargins(
   sourceBytes: Uint8Array,
   options: CropMarginOptions,
 ): Promise<CropMarginResult> {
   throwIfAborted(options.signal, 'crop pdf margins: start');
-  if (!sourceBytes || sourceBytes.length === 0) {
-    throw new Error('Cannot crop margins of empty source bytes.');
-  }
-
+  if (!sourceBytes?.length) throw new Error('Cannot crop margins of empty source bytes.');
   const lib = await pdfLib();
-  const doc = await lib.PDFDocument.load(sourceBytes);
-  const totalPages = doc.getPageCount();
-
-  if (totalPages === 0) {
-    throw new Error('Cannot crop margins on an empty PDF document.');
-  }
-
-  const targetIndices = options.pageIndices && options.pageIndices.length > 0
-    ? options.pageIndices.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < totalPages)
-    : Array.from({ length: totalPages }, (_, i) => i);
-
-  if (targetIndices.length === 0) {
-    throw new Error('No valid target pages found for margin cropping.');
-  }
-
-  for (const pageIdx of targetIndices) {
-    throwIfAborted(options.signal, 'crop pdf margins: page');
-    const page = doc.getPage(pageIdx);
-    const mediaBox = page.getMediaBox();
-    const currentCrop = page.getCropBox() ?? mediaBox;
-
-    if (options.mode === 'reset') {
-      // Restore crop box to full media box
-      page.setCropBox(mediaBox.x, mediaBox.y, mediaBox.width, mediaBox.height);
-      continue;
-    }
-
-    if (options.mode === 'uniform' && options.uniformMargins) {
-      const { topPt, bottomPt, leftPt, rightPt } = options.uniformMargins;
-      const rotation = ((page.getRotation().angle % 360) + 360) % 360;
-
-      // Map viewer-facing edges to unrotated default user space
-      let unrotatedLeft = leftPt;
-      let unrotatedRight = rightPt;
-      let unrotatedTop = topPt;
-      let unrotatedBottom = bottomPt;
-
-      switch (rotation) {
-        case 90:
-          unrotatedLeft = topPt;
-          unrotatedTop = rightPt;
-          unrotatedRight = bottomPt;
-          unrotatedBottom = leftPt;
-          break;
-        case 180:
-          unrotatedLeft = rightPt;
-          unrotatedRight = leftPt;
-          unrotatedTop = bottomPt;
-          unrotatedBottom = topPt;
-          break;
-        case 270:
-          unrotatedLeft = bottomPt;
-          unrotatedTop = leftPt;
-          unrotatedRight = topPt;
-          unrotatedBottom = rightPt;
-          break;
-        case 0:
-        default:
-          break;
-      }
-
-      const newX = currentCrop.x + unrotatedLeft;
-      const newY = currentCrop.y + unrotatedBottom;
-      const newWidth = currentCrop.width - unrotatedLeft - unrotatedRight;
-      const newHeight = currentCrop.height - unrotatedTop - unrotatedBottom;
-
-      // Ensure remaining crop area is at least 50x50 pt
-      if (newWidth >= 50 && newHeight >= 50) {
-        page.setCropBox(newX, newY, newWidth, newHeight);
-      }
-      continue;
-    }
-
-    if (options.mode === 'auto') {
-      const detected = options.detectedBoxes?.[pageIdx];
-      if (detected && detected.widthPt >= 50 && detected.heightPt >= 50) {
-        page.setCropBox(detected.xPt, detected.yPt, detected.widthPt, detected.heightPt);
-      } else {
-        // Fallback standard conservative trim (14pt) if auto-detection box not provided
-        const padding = options.autoPaddingPt ?? 14;
-        const newX = currentCrop.x + padding;
-        const newY = currentCrop.y + padding;
-        const newWidth = currentCrop.width - 2 * padding;
-        const newHeight = currentCrop.height - 2 * padding;
-
-        if (newWidth >= 50 && newHeight >= 50) {
-          page.setCropBox(newX, newY, newWidth, newHeight);
-        }
-      }
-    }
-  }
-
+  const doc = await lib.PDFDocument.load(sourceBytes, { updateMetadata: false });
+  const changes = applyPdfCrop(doc, lib, options);
+  if (!changes.length) return { modifiedBytes: sourceBytes, croppedPageCount: 0, changes };
   throwIfAborted(options.signal, 'crop pdf margins: save');
-  const modifiedBytes = await doc.save();
+  return { modifiedBytes: await doc.save({ updateFieldAppearances: false }), croppedPageCount: changes.length, changes };
+}
 
-  return {
-    modifiedBytes,
-    croppedPageCount: targetIndices.length,
-  };
+type Box = { x: number; y: number; width: number; height: number };
+export interface PageCropChange {
+  pageIndex: number;
+  previous: Box;
+  next: Box;
+  /** Top-left coordinates in the new viewport relative to the old. */
+  shift: { x: number; y: number };
+  userUnit: number;
+  displayWidth: number;
+  displayHeight: number;
+}
+
+function intersection(a: Box, b: Box): Box | null {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const width = Math.min(a.x + a.width, b.x + b.width) - x;
+  const height = Math.min(a.y + a.height, b.y + b.height) - y;
+  return width > 0 && height > 0 && [x, y, width, height].every(Number.isFinite)
+    ? { x, y, width, height } : null;
+}
+
+export function planManualCrop(current: Box, rotation: number, margins: UniformMarginTrim): Box {
+  const { topPt, rightPt, bottomPt, leftPt } = margins;
+  const space = createMarkupSpace(current, rotation);
+  const sideways = space.rotation % 180 !== 0;
+  const width = (sideways ? current.height : current.width) - leftPt - rightPt;
+  const height = (sideways ? current.width : current.height) - topPt - bottomPt;
+  if (![topPt, rightPt, bottomPt, leftPt].every(v => Number.isFinite(v) && v >= 0)
+    || width < 1 || height < 1) throw new Error('Margins must leave at least one PDF unit on each side of the visible area.');
+  const [x, y, x2, y2] = viewRectToPdfRect({ x: leftPt, y: topPt, width, height }, space);
+  return { x, y, width: x2 - x, height: y2 - y };
+}
+
+export function applyPdfCrop(
+  doc: import('pdf-lib').PDFDocument,
+  lib: Awaited<ReturnType<typeof pdfLib>>,
+  options: CropMarginOptions,
+): PageCropChange[] {
+  const total = doc.getPageCount();
+  if (!total) throw new Error('Cannot crop margins on an empty PDF document.');
+  const indices = options.pageIndices === undefined
+    ? Array.from({ length: total }, (_, i) => i)
+    : [...new Set(options.pageIndices)];
+  // An empty set must never mean all pages.
+  if (!indices.length || indices.some(i => !Number.isInteger(i) || i < 0 || i >= total)) {
+    throw new Error('Select one or more valid pages to crop.');
+  }
+  const key = lib.PDFName.of('DocPlaneOriginalCropBox');
+  const plans = indices.flatMap(pageIndex => {
+    throwIfAborted(options.signal, 'crop pdf margins: page');
+    const page = doc.getPage(pageIndex);
+    const media = page.getMediaBox();
+    const previous = intersection(page.getCropBox(), media) ?? media;
+    const declaredUnit = page.node.lookupMaybe(lib.PDFName.of('UserUnit'), lib.PDFNumber)?.asNumber() ?? 1;
+    const userUnit = Number.isFinite(declaredUnit) && declaredUnit > 0 ? declaredUnit : 1;
+    const rotation = page.getRotation().angle;
+    const before = createMarkupSpace(previous, rotation);
+    const original = page.node.lookupMaybe(key, lib.PDFArray);
+    let next: Box | null = null;
+    if (options.mode === 'reset') {
+      if (!original || original.size() !== 4) return [];
+      const values = [0, 1, 2, 3].map(i => original.lookupMaybe(i, lib.PDFNumber)?.asNumber() ?? NaN);
+      const [x, y, right, top] = values;
+      next = intersection({ x, y, width: right - x, height: top - y }, media);
+    } else if (options.mode === 'uniform') {
+      if (!options.uniformMargins) throw new Error('Enter the four crop margins.');
+      const { topPt, rightPt, bottomPt, leftPt } = options.uniformMargins;
+      next = planManualCrop(previous, rotation, { topPt: topPt / userUnit, rightPt: rightPt / userUnit, bottomPt: bottomPt / userUnit, leftPt: leftPt / userUnit });
+    } else {
+      const detected = options.detectedBoxes?.[pageIndex];
+      // Failed or missing detection must not invent a trim.
+      if (detected) {
+        next = intersection({
+          x: detected.xPt, y: detected.yPt,
+          width: detected.widthPt, height: detected.heightPt,
+        }, previous);
+      }
+    }
+    if (!next || (previous.x === next.x && previous.y === next.y
+      && previous.width === next.width && previous.height === next.height)) return [];
+    const after = createMarkupSpace(next, rotation);
+    const reference = viewPointToPdf(0, 0, before);
+    const shift = pdfPointToView(reference.x, reference.y, after);
+    return [{
+      page, original, change: {
+        pageIndex, previous, next, userUnit,
+        shift: { x: shift.x * userUnit, y: shift.y * userUnit },
+        displayWidth: (after.rotation % 180 ? next.height : next.width) * userUnit,
+        displayHeight: (after.rotation % 180 ? next.width : next.height) * userUnit,
+      },
+    }];
+  });
+  // All selected pages are validated before mutating any dictionary.
+  for (const { page, original, change: { previous, next } } of plans) {
+    if (options.mode === 'reset') page.node.delete(key);
+    else if (!original) {
+      page.node.set(key, doc.context.obj([
+        previous.x, previous.y, previous.x + previous.width, previous.y + previous.height,
+      ]));
+    }
+    page.setCropBox(next.x, next.y, next.width, next.height);
+  }
+  return plans.map(({ change }) => change);
 }

@@ -142,7 +142,7 @@ describe('pdfMarginCropping', () => {
       expect(crop.height).toBe(750);
     });
 
-    it('resets cropbox to mediabox when mode is reset', async () => {
+    it('resets a DocPlane crop whose original boundary was the full page', async () => {
       const source = await createTestPdf();
       // First crop
       const cropped = await cropPdfMargins(source, {
@@ -162,6 +162,60 @@ describe('pdfMarginCropping', () => {
       expect(crop.x).toBe(0);
       expect(crop.width).toBe(600);
       expect(crop.height).toBe(800);
+    });
+
+    it.each([0, 90, 180, 270])('maps asymmetric viewer margins on an offset %d° page', async (rotation) => {
+      const lib = await pdfLib();
+      const doc = await lib.PDFDocument.create();
+      const page = doc.addPage([300, 200]);
+      page.setMediaBox(-40, -30, 300, 200);
+      page.setCropBox(2, -17, 200, 120);
+      page.setRotation(lib.degrees(rotation));
+      page.drawText('Native text', { x: 80, y: 60 });
+      const input = await doc.save();
+      const margins = { topPt: 6, rightPt: 11, bottomPt: 10, leftPt: 5 };
+      const crop = await cropPdfMargins(input, { mode: 'uniform', uniformMargins: margins });
+      expect(crop.changes[0]?.shift).toEqual({ x: -5, y: -6 });
+      const applied = (await lib.PDFDocument.load(crop.modifiedBytes)).getPage(0);
+      const [x, y] = rotation === 0 ? [7, -7] : rotation === 90 ? [8, -12] : rotation === 180 ? [13, -11] : [12, -6];
+      expect(applied.getCropBox()).toEqual({ x, y, width: 184, height: 104 });
+      expect(applied.getMediaBox()).toEqual(page.getMediaBox());
+      const second = await cropPdfMargins(crop.modifiedBytes, { mode: 'uniform', uniformMargins: margins });
+      const reset = await cropPdfMargins(second.modifiedBytes, { mode: 'reset' });
+      const restored = (await lib.PDFDocument.load(reset.modifiedBytes)).getPage(0);
+      expect(restored.getCropBox()).toEqual(page.getCropBox());
+      expect(restored.getRotation()).toEqual(page.getRotation());
+    });
+
+    it('leaves an imported crop unchanged on reset before any DocPlane crop', async () => {
+      const lib = await pdfLib();
+      const doc = await lib.PDFDocument.create();
+      doc.addPage([300, 200]).setCropBox(10, 20, 200, 100);
+      const input = await doc.save();
+      expect((await cropPdfMargins(input, { mode: 'reset' })).modifiedBytes).toBe(input);
+      expect((await cropPdfMargins(input, { mode: 'auto' })).modifiedBytes).toBe(input);
+      await expect(cropPdfMargins(input, { mode: 'reset', pageIndices: [] })).rejects.toThrow('valid pages');
+    });
+
+    it('uses physical points on pages with non-default UserUnit and preserves form data', async () => {
+      const lib = await pdfLib();
+      const pdf = await lib.PDFDocument.create();
+      const sheet = pdf.addPage([250, 400]);
+      sheet.node.set(lib.PDFName.of('UserUnit'), lib.PDFNumber.of(2));
+      sheet.setCropBox(12, 15, 200, 300);
+      const field = pdf.getForm().createTextField('Case ID');
+      field.addToPage(sheet, { x: 20, y: 240, width: 90, height: 25 });
+      field.setText('A-0017');
+      const source = await pdf.save();
+      const crop = await cropPdfMargins(source, {
+        mode: 'uniform', uniformMargins: { topPt: 30, rightPt: 20, bottomPt: 10, leftPt: 40 },
+      });
+      const output = await lib.PDFDocument.load(crop.modifiedBytes);
+      expect(output.getPage(0).getCropBox()).toEqual({ x: 32, y: 20, width: 170, height: 280 });
+      expect(crop.changes[0]).toMatchObject({ shift: { x: -40, y: -30 }, displayWidth: 340, displayHeight: 560 });
+      const restoredField = output.getForm().getTextField('Case ID');
+      expect(restoredField.getText()).toBe('A-0017');
+      expect(restoredField.acroField.getWidgets()[0].getRectangle()).toEqual(field.acroField.getWidgets()[0].getRectangle());
     });
 
     it('throws error for empty source bytes', async () => {

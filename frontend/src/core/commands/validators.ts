@@ -79,6 +79,11 @@ export function validateCommand(command: PdfCommand): CommandValidationResult {
   }
 
   switch (command.type) {
+    case 'CROP_PAGES':
+      if (command.payload.pageIndices !== undefined) validatePageIndices([...command.payload.pageIndices], 'payload.pageIndices', errors);
+      if (!['auto', 'uniform', 'reset'].includes(command.payload.mode)) errors.push('Unknown crop mode.');
+      break;
+
     case 'ROTATE_PAGES':
       validatePageIndices(command.payload.pageIndices, 'payload.pageIndices', errors);
       if (![90, 180, 270].includes(command.payload.angle)) {

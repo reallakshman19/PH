@@ -41,6 +41,7 @@ import {
   reanchorOcrPageStateAfterPageGraphChange,
   rekeyOcrPageAnchoredState,
   type OcrPageAnchoredState,
+  remapOcrCropState,
 } from '@/core/ocr/ocrPageAnchor';
 import { recomputeOcrDerivedState, useOcrStore } from '@/core/ocr/ocrStore';
 import type {
@@ -91,6 +92,7 @@ export interface CommitDocumentMutationInput {
   nextPageGraph?: PageGraph<PageNode> | null;
   nextOcrState?: OcrPageAnchoredState | null;
   ocrPagePolicy?: OcrPageMutationPolicy;
+  ocrCropChanges?: ReadonlyMap<number, import('@/core/pdf-mutation/pdfMarginCropping').PageCropChange>;
   revisionMetadata?: DocumentMutationRevisionMetadata;
   executionMode?: CommandExecutionMode;
   recoveryRevision?: {
@@ -431,7 +433,7 @@ export async function commitDocumentMutation(
               )
             : normalizeOcrPageAnchoredState(ocrBefore, pageGraphForCommit);
   const ocrForCommit = rekeyOcrPageAnchoredState(
-    ocrForTargetGraph,
+    input.ocrCropChanges ? remapOcrCropState(ocrForTargetGraph, input.ocrCropChanges) : ocrForTargetGraph,
     nextDocumentKey,
   );
 

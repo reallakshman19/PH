@@ -1,5 +1,5 @@
 import React from 'react';
-import { Ellipsis, RotateCw, Scissors, Trash2, CopyPlus, Split, Hash, Heading, FilePlus, ListOrdered, GitMerge, Maximize2 } from 'lucide-react';
+import { Crop, Ellipsis, RotateCw, Scissors, Trash2, CopyPlus, Split, Hash, Heading, FilePlus, ListOrdered, GitMerge, Maximize2 } from 'lucide-react';
 import { ThumbnailPopover } from './ThumbnailPopover';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -26,9 +26,10 @@ import { InsertPdfDialog } from '@/components/dialogs/InsertPdfDialog';
 import { ExtractPagesDialog } from '@/components/dialogs/ExtractPagesDialog';
 import { PageLabelsDialog } from '@/components/dialogs/PageLabelsDialog';
 import { CollatePdfDialog } from '@/components/dialogs/CollatePdfDialog';
+import { CropMarginsDialog } from '@/components/dialogs/CropMarginsDialog';
 import { NormalizePageSizeDialog } from '@/components/dialogs/NormalizePageSizeDialog';
 import { createSimpleHeaderFooterTextTemplate } from '@/core/header-footer/simpleTextTemplate';
-import { executeCollateWithDonor, executeNormalizePageDimensions } from '@/core/pdf-mutation/organizeWorkflowActions';
+import { executeCollateWithDonor, executeCropPdfMargins, executeNormalizePageDimensions } from '@/core/pdf-mutation/organizeWorkflowActions';
 import type { NormalizeOptions } from '@/core/pdf-mutation/pdfNormalization';
 import { createSplitPagesZipBundle } from '@/core/pdf-mutation/pdfSplitBundle';
 
@@ -98,6 +99,7 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
     documentKey: string;
   } | null>(null);
   const [isNormalizeOpen, setIsNormalizeOpen] = React.useState(false);
+  const [isCropOpen, setIsCropOpen] = React.useState(false);
 
   React.useEffect(() => () => {
     donorOperationRef.current?.abort('action strip unmounted');
@@ -407,6 +409,8 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
         onClick={() => void handleCollate()}
         disabled={!workingBytes}
       />
+      <PageActionButton compact={compact} label="Crop pages" tooltip="Crop pages" caption="Crop pages"
+        icon={<Crop className="h-3.5 w-3.5 shrink-0" />} disabled={!workingBytes} onClick={() => setIsCropOpen(true)} />
       <PageActionButton
         compact={compact}
         label="Normalize page dimensions"
@@ -514,6 +518,11 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
           {actions}
         </div>
       )}
+    <CropMarginsDialog isOpen={isCropOpen} totalDocumentPages={pageCount} selectedPages={selectedPages}
+      currentPage={currentPage} onClose={() => setIsCropOpen(false)} onConfirm={options => {
+        if (!workingBytes || !documentKey) return false;
+        return executeCropPdfMargins({ workingBytes, documentKey, pageCount, options, addToast, sourceTag: 'thumbnail-menu' });
+      }} />
     {stagedInsert && (
       <InsertPdfDialog
         isOpen={true}
