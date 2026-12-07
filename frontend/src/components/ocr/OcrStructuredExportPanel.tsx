@@ -405,6 +405,19 @@ export const OcrStructuredExportPanel: React.FC<OcrStructuredExportPanelProps> =
         </div>
       </div>
 
+      {effectiveDocForExport?.pages.some((page) => page.unlocatedText?.length) ? (
+        <details className="rounded border border-slate-200 px-2.5 py-2 dark:border-slate-800">
+          <summary>Unlocated OCR text</summary>
+          <p>These fragments have no measured position. Review or export them as text; they cannot be placed on the PDF automatically.</p>
+          {effectiveDocForExport.pages.filter((page) => page.unlocatedText?.length).map((page) => (
+            <div key={page.pageId ?? page.pageIndex}>
+              <strong>Page {page.pageNumber}</strong>
+              <pre className="max-h-28 overflow-auto whitespace-pre-wrap">{page.unlocatedText?.join('\n')}</pre>
+            </div>
+          ))}
+        </details>
+      ) : null}
+
       {showCoverageBanner ? (
         <div
           className={[

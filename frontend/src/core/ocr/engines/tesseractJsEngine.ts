@@ -312,8 +312,8 @@ export function tesseractDataToOcrPageResult(input: {
   detectTables?: boolean;
   minTableRows?: number;
 }): OcrPageResult {
-  const recognizedNodes = collectTesseractWords(input.data);
   const measured = Boolean(input.page.pixelToPdfTransform);
+  const recognizedNodes = collectTesseractWords(input.data, !measured);
   const unlocatedText=measured?recognizedNodes.filter(node=>!completeTesseractBox(node.bbox)).map(node=>sanitizeOcrText(node.text??'')).filter(Boolean):[];
   const wordNodes = measured?recognizedNodes.filter(node=>completeTesseractBox(node.bbox)):recognizedNodes;
   const lineNodes = collectTesseractLines(input.data);
@@ -386,6 +386,12 @@ export function tesseractDataToOcrPageResult(input: {
     viewportTransform: input.page.pixelToPdfTransform ? viewportTransform : undefined,
   });
 
+  // Some OCR outputs contain only plain text, not a word hierarchy. Retain
+  // it only when none of the recognition could be tied to measured geometry.
+  if (measured && !words.length && !lines.length && !blocks.length && !unlocatedText.length) {
+    unlocatedText.push(...(input.data.text ?? '').split(/\r?\n/).map(sanitizeOcrText).filter(Boolean));
+  }
+
   return {
     pageIndex: input.page.pageIndex,
     // Reaching this converter means recognition ran. An empty selected
@@ -406,7 +412,7 @@ export function tesseractDataToOcrPageResult(input: {
     ...(unlocatedText.length?{unlocatedText}:{}),
     lines,
     blocks,
-    diagnostics: unlocatedText.length?[{level:'warning',code:'INVALID_OCR_RESULT',pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized word(s) have no measured position; retained as unlocated text.'}]:[],
+    diagnostics: unlocatedText.length?[{level:'warning',code:'INVALID_OCR_RESULT',pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:[],
     pageNumber: input.page.pageIndex + 1,
   };
 }
@@ -663,6 +669,7 @@ function getTesseractErrorMessage(error: unknown): string {
 
 function collectTesseractWords(
   data: TesseractRecognizeData,
+  includePlainTextFallback = true,
 ): TesseractTextNode[] {
   if (Array.isArray(data.words) && data.words.length > 0) {
     return data.words;
@@ -692,7 +699,7 @@ function collectTesseractWords(
   );
   if (fromNestedBlocks.length > 0) return fromNestedBlocks;
 
-  return data.text
+  return includePlainTextFallback && data.text
     ? createFallbackWordNodesFromText(data.text, data.confidence)
     : [];
 }

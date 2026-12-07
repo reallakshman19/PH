@@ -1,6 +1,7 @@
 import type { OcrRecognitionSettings } from './ocrAreaProcessing';
 
 import { assertOcrOutput } from './ocrOutputPolicy';
+import { hasUsableOcrPageText } from './ocrCoverage';
 import type {
   OcrAffineTransform,
   OcrDocumentResult,
@@ -428,7 +429,7 @@ async function recognizeSinglePage(input: {
       const page=doc.pages.find(p=>p.pageIndex===input.page.pageIndex);
       if(!page)throw new Error('OCR engine returned no page result for pageIndex '+input.page.pageIndex+'.');
       const failure=[...(page.diagnostics??[]),...doc.diagnostics].find(d=>d.level==='error'&&d.code==='OCR_ENGINE_FAILED'&&(d.pageIndex===undefined||d.pageIndex===input.page.pageIndex));
-      const usable=Boolean(page.words?.some(w=>w.text.trim())||page.blocks.some(b=>b.text?.trim()||b.type==='table'&&b.rows?.some(row=>row.cells.some(c=>c.text.trim()))));
+      const usable=hasUsableOcrPageText(page);
       const incomplete=Boolean(failure||!['complete','success','partial'].includes(page.status)||page.status==='partial'&&!usable);
       if(incomplete&&!usable)throw new Error(failure?.message??'OCR recognition did not finish: '+page.status);
       if(engine!==input.engines[0])warnings.push({level:'warning',code:'OCR_ENGINE_FAILED',pageIndex:input.page.pageIndex,message:'Page recovered using '+doc.engineId+'.'});

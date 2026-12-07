@@ -707,6 +707,16 @@ function projectSinglePage(input: {
     pageBlocks.splice(0, pageBlocks.length, ...finalBlocks);
   }
 
+  if (orderedPage?.unlocatedText?.length) {
+    const rawText = orderedPage.unlocatedText.join('\n');
+    pageBlocks.push({
+      id: `unlocated-${entry.sourcePageIndex}`, kind: 'paragraph', rawText,
+      markdown: `**Unlocated OCR text (not positioned on the PDF):**\n\n${orderedPage.unlocatedText.map(escapeMarkdownParagraphText).join('\n\n')}`,
+      pageIndex: entry.sourcePageIndex, pageNumber: entry.pageNumber, pageId: orderedPage.pageId,
+      sourceBlockIds: [], sourceLineIds: [], sourceWordIds: [], correctionIds: [],
+    });
+  }
+
   const cropCandidates = pageBlocks
     .map((b) => b.cropCandidate)
     .filter((c): c is ProjectedMarkdownCropCandidate => Boolean(c));

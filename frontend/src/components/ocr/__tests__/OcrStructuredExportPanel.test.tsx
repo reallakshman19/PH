@@ -69,6 +69,19 @@ describe('OcrStructuredExportPanel', () => {
     expect(preview.textContent).toContain('"schemaVersion": "pdfhub-ocr-ast-v1"');
   });
 
+  it('makes an unlocated-only result reviewable and downloadable as partial text', () => {
+    const result: OcrDocumentResult = {
+      ...sampleResult, pages: [{ ...sampleResult.pages[0], status: 'partial', blocks: [],
+        unlocatedText: ['CHECK OUTLET'], words: [], lines: [] }],
+    };
+    render(<OcrStructuredExportPanel ocrResult={result} />);
+    const review = screen.getByText('Unlocated OCR text', { exact: true }).closest('details')!;
+    expect(review.textContent).toContain('CHECK OUTLET');
+    expect(review.textContent).toContain('cannot be placed');
+    expect(screen.getByTestId('ocr-export-download-btn')).toBeEnabled();
+    expect(screen.getByTestId('ocr-export-preview').textContent).toContain('CHECK OUTLET');
+  });
+
   it('handles copy to clipboard', async () => {
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, {

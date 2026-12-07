@@ -131,6 +131,15 @@ describe('tesseractJsEngine', () => {
     expect(result.words?.[0].bbox).toEqual({x:10,y:370,width:30,height:10});
     expect(result.diagnostics?.some(d=>d.level==='warning')).toBe(true);
   });
+  it('retains plain recognition when the engine returns no word hierarchy', () => {
+    const result = tesseractDataToOcrPageResult({
+      data: { text: 'NORTH BOUNDARY\nLINE 08' },
+      page: { pageIndex: 0, width: 300, height: 400, imageBytes: new Uint8Array(),
+        pixelToPdfTransform: [0.5, 0, 0, -0.5, 0, 400] },
+      language: 'eng',
+    });
+    expect(result).toMatchObject({ status: 'partial', words: [], lines: [], blocks: [], unlocatedText: ['NORTH BOUNDARY', 'LINE 08'] });
+  });
   it('extracts native nested v7 block/paragraph/line/word bboxes at 2x', () => {
     const result = tesseractDataToOcrPageResult({
       language: 'eng',
