@@ -56,7 +56,15 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
         for(const [id,bytes] of Object.entries(local.namedOutputs??{}))if(bytes)files[id]=bytes;
         const carry=canCarryWorkflowWriter(step);
         const partialFlow=!!local.writerState?.elements.length&&(step.op==='split_pages'||step.op==='remove_pages')&&workflowFlowCrossesSelection(local.writerState.elements,resolvePageSelector(step.selector,local).map(page=>page-1));
-        const incompatible=!!local.writerState?.elements.length&&(!carry||partialFlow);
+        let flowPartition:NonNullable<MacroExecutionContext['options']>['__flowPartition'];
+        if(partialFlow&&local.writerState&&(step.op==='split_pages'||step.op==='remove_pages')){
+          try{
+            const {partitionWorkflowTablePair}=await import('./workflowTablePartition');
+            const task=partitionWorkflowTablePair(local.workingBytes,local.writerState,resolvePageSelector(step.selector,local).map(page=>page-1),local.pageCount,ctx.options?.abortSignal);
+            flowPartition=budget?await budget.run(task,step.op+' measured table partition'):await task;
+          }catch(error){if(isOperationCancelledError(error)||ctx.options?.abortSignal?.aborted||error instanceof MacroResourceLimitError)throw error;}
+        }
+        const incompatible=!!local.writerState?.elements.length&&(!carry||partialFlow&&!flowPartition);
         if(incompatible&&ctx.options?.editableFallback==='skip'){
           return {status:'warning',message:'Not applied: '+step.op+' requires a visible PDF representation. Configured recovery preserves editable objects and continues.',sideEffects:[],skipped:true};
         }
@@ -66,7 +74,7 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
         const transitionTask=incompatible?prepareWorkflowWriterVisibleTransition(local.workingBytes,local.writerState!):undefined;
         const transition=transitionTask?(budget?await budget.run(transitionTask,step.op+' editable recovery'):await transitionTask):undefined;
         if(transition){local.workingBytes=transition.visibleBytes;local.writerState=undefined;}
-        const operation = macroRegistry.execute(step, {...ctx,donorFiles:files,options:{...ctx.options,__terminalWriterTable:!!ctx.options?.__writerFingerprint&&carry,
+        const operation = macroRegistry.execute(step, {...ctx,donorFiles:files,options:{...ctx.options,__flowPartition:flowPartition,__terminalWriterTable:!!ctx.options?.__writerFingerprint&&carry,
           // In-step recovery must also carry the separate editable checkpoint
           // when the step runs against a configured visible transition.
           __onCommittedStep:transition&&ctx.options?.__onCommittedStep?partial=>{
@@ -94,6 +102,9 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
           result = {...result, status:'warning', message: (result.message ?? '') + ' Configured recovery: used current document targets. ' + dependency};
         }
         if (result.status !== 'error' || result.effectsApplied) {
+          // The remainder still uses original occurrence indices. The normal
+          // effect commit remaps those indices exactly once after page removal.
+          if(flowPartition&&result.sideEffects.some(effect=>effect.type==='bytes_updated')&&!result.structuralIncomplete)local.writerState=flowPartition.remaining;
           await commitMacroStepEffects(local, step, result, budget,ctx);
           const alias=outputAlias(step);
           if(alias){

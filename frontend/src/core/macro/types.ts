@@ -238,6 +238,8 @@ export interface MacroExecutionContext {
     abortSignal?: AbortSignal;
     /** Internal shared counter/deadline used by nested conditional steps. */
     __runtimeBudget?: MacroExecutionBudget;
+    /** Measured source-coordinate table partition owned by the isolated step. */
+    __flowPartition?:{selected:import('./workflowWriterState').WorkflowWriterState;remaining:import('./workflowWriterState').WorkflowWriterState};
     __dependencies?:import('./workers/dependencyExecution').WorkflowDependencyExecution;
     __pdfMutation?:import('./workers/workflowPdfExecution').WorkflowPdfExecution;
     /** Interactive and batch consumers need final bytes, not each intermediate revision. */

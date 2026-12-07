@@ -501,7 +501,7 @@ async function executeSplitPages(
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    const writer=await selectWorkflowWriterPagesAsync(state.writerState,zeroBasedPages,state.pageCount,ctx);
+    const writer=await selectWorkflowWriterPagesAsync(ctx.options?.__flowPartition?.selected??state.writerState,zeroBasedPages,state.pageCount,ctx);
     let published:Awaited<ReturnType<typeof materializeWorkflowWriterPdf>>;
     try{published=await materializeWorkflowWriterPdf(extractedBytes,writer,ctx.options?.editableFallback);}
     catch(error){return {status:'warning',message:'Editable split output unavailable; source pages and objects retained. '+String(error),sideEffects:ctx.options?.editableFallback==='skip'?[]:[outputFileEffect(outputName,extractedBytes)],structuralIncomplete:true};}
