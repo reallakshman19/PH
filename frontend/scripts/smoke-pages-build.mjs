@@ -1,14 +1,19 @@
 import { chromium } from '@playwright/test';
 
 const url = new URL(process.argv[2] ?? 'http://127.0.0.1:4173/Pdf-Hub/');
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({
+  headless: true,
+  ...(process.env.PLAYWRIGHT_CHROMIUM_PATH
+    ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH }
+    : {}),
+});
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const failures = [];
   page.on('pageerror', (error) => failures.push(error.message));
   page.on('response', (response) => {
     const target = new URL(response.url());
-    if (target.origin === url.origin && target.pathname.startsWith(url.pathname)
+    if (target.origin === url.origin
         && response.status() >= 400) {
       failures.push(response.status() + ' ' + target.pathname);
     }

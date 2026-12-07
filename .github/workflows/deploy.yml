@@ -28,9 +28,36 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pages: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Read published Pages configuration
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        id: pages
+        uses: actions/configure-pages@v4
+      - name: Set Pages asset and preview paths
+        shell: bash
+        env:
+          READ_PAGES: ${{ steps.pages.outcome == 'success' }}
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: |
+          set -euo pipefail
+          if [[ "$READ_PAGES" == "true" ]]; then
+            base="${PAGES_BASE_PATH%/}/"
+          else
+            # PRs (including forks) validate the target repository's project
+            # path without needing credentials for its Pages configuration.
+            repo="${GITHUB_REPOSITORY#*/}"
+            owner="${GITHUB_REPOSITORY%%/*}"
+            if [[ "${repo,,}" == "${owner,,}.github.io" ]]; then
+              base="/"
+            else
+              base="/$repo/"
+            fi
+          fi
+          printf 'VITE_BASE_PATH=%s\n' "$base" >> "$GITHUB_ENV"
+          printf 'PAGES_PREVIEW_URL=http://127.0.0.1:4173%s\n' "$base" >> "$GITHUB_ENV"
       - name: Install pnpm
         uses: pnpm/action-setup@v3
         with:
@@ -47,15 +74,13 @@ jobs:
       - name: Prepare verified table comparison model
         run: node frontend/src/core/ocr/verified-table-model/preparePaddleTableAssets.mjs
       - name: Build
-        env:
-          VITE_BASE_PATH: /Pdf-Hub/
         run: pnpm -C frontend run build
       - name: Verify release asset retention
         run: python3 -B frontend/scripts/test-retain-pages-release-assets.py
       - name: Verify production artifact
-        run: node frontend/scripts/verify-pages-artifact.mjs frontend/dist /Pdf-Hub/
+        run: node frontend/scripts/verify-pages-artifact.mjs frontend/dist "$VITE_BASE_PATH"
       - name: Verify fresh public surface
-        run: node frontend/scripts/verify-public-surface.mjs frontend/dist /Pdf-Hub/
+        run: node frontend/scripts/verify-public-surface.mjs frontend/dist "$VITE_BASE_PATH"
       - name: Install Chromium for production smoke
         run: pnpm -C frontend exec playwright install --with-deps chromium
       - name: Smoke-test compiled application
@@ -65,9 +90,9 @@ jobs:
           pnpm -C frontend exec vite preview --host 127.0.0.1 --port 4173 --strictPort > /tmp/pdf-hub-preview.log 2>&1 &
           preview_pid=$!
           trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/Pdf-Hub/ > /dev/null
-          node frontend/scripts/smoke-pages-build.mjs http://127.0.0.1:4173/Pdf-Hub/
-          PLAYWRIGHT_BASE_URL=http://127.0.0.1:4173/Pdf-Hub/ pnpm -C frontend exec playwright test e2e/pdf-annotation-roundtrip.spec.ts e2e/writer-pdf-export.spec.ts e2e/cad-module-recovery.spec.ts e2e/ocr-verified-table.spec.ts --retries=0 --reporter=line --trace=retain-on-failure
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 "$PAGES_PREVIEW_URL" > /dev/null
+          node frontend/scripts/smoke-pages-build.mjs "$PAGES_PREVIEW_URL"
+          PLAYWRIGHT_BASE_URL="$PAGES_PREVIEW_URL" pnpm -C frontend exec playwright test e2e/pdf-annotation-roundtrip.spec.ts e2e/writer-pdf-export.spec.ts e2e/cad-module-recovery.spec.ts e2e/ocr-verified-table.spec.ts --retries=0 --reporter=line --trace=retain-on-failure
       - name: Upload production smoke failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
