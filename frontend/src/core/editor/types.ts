@@ -1,4 +1,5 @@
 import type { AnnotationType } from '@/core/annotations/annotationTypes';
+import type { CloudArcStyle } from '@/core/annotations/cloudArcGeometry';
 import type { PageId } from '@/core/pages/types';
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 
@@ -27,6 +28,7 @@ export interface ExistingPdfTextSelection {
 export interface EditorState {
   activeTool: ActiveTool;
   annotationPlacementVersion: number;
+  cloudArcStyle: CloudArcStyle;
   activeMode: ActiveMode;
   sidebarTab: SidebarTab;
   inspectorTab: InspectorTab;

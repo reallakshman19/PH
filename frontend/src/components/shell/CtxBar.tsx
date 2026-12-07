@@ -464,6 +464,24 @@ const AnnotateSection: React.FC = () => {
   );
 };
 
+const CloudArcStyleChoice: React.FC = () => {
+  const value = useEditorStore((state) => state.cloudArcStyle);
+  const setValue = useEditorStore((state) => state.setCloudArcStyle);
+  return (
+    <label className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-700 dark:text-slate-200">
+      Cloud arcs
+      <select
+        value={value}
+        onChange={(event) => setValue(event.target.value === 'convex' ? 'convex' : 'concave')}
+        className="rounded border border-slate-300 bg-white px-1 py-0.5 text-xs dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+      >
+        <option value="concave">Concave (inward)</option>
+        <option value="convex">Convex (outward)</option>
+      </select>
+    </label>
+  );
+};
+
 const DrawSection: React.FC = () => {
 
   const { activeTool, setActiveTool } = useEditorStore(useShallow((state) => ({
@@ -492,6 +510,7 @@ const DrawSection: React.FC = () => {
       <CtxBtn icon={Circle} label="Ellipse" active={activeTool === 'shape-ellipse'} onClick={() => handleToolClick('shape-ellipse')} />
       <CtxBtn icon={Hexagon} label="Polygon" active={activeTool === 'shape-polygon'} onClick={() => handleToolClick('shape-polygon')} />
       <CtxBtn icon={Cloud} label="Cloud" active={activeTool === 'shape-cloud'} onClick={() => handleToolClick('shape-cloud')} />
+      {activeTool === 'shape-cloud' && <CloudArcStyleChoice />}
       <CtxSep />
       <CtxLabel>Lines</CtxLabel>
       <CtxBtn icon={Minus} label="Line" active={activeTool === 'line'} onClick={() => handleToolClick('line')} />
