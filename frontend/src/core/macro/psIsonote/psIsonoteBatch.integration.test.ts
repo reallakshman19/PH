@@ -74,6 +74,7 @@ describe('ISO Note batch, real PDF round trip', () => {
       ['VALVE-12', 1], ['VALVE-12', 1], ['PS-654321.7', 2],
     ]);
     const { recipe, callouts } = buildPsIsonoteAnnotationRecipe(scan);
+    expect(recipe.name).toBe('Find and Tag');
     expect(recipe.steps.map(({ op }) => op)).toEqual(['place_isonote_batch']);
     const load = vi.spyOn(PDFDocument, 'load');
     const save = vi.spyOn(PDFDocument.prototype, 'save');
@@ -81,7 +82,7 @@ describe('ISO Note batch, real PDF round trip', () => {
     let result;
     try {
       result = await executeMacroRecipe(recipe, { workingBytes: input, pageCount: 3, fileName: 'input.pdf', selectedPages: [] });
-      expect(result.logs).toContain('Placed and verified 3 ISO Note callout(s).');
+      expect(result.logs).toContain('Placed and verified 3 callout(s).');
       expect(result.success).toBe(true);
       expect(draw).not.toHaveBeenCalled();
       expect(load).toHaveBeenCalledTimes(1);
@@ -115,7 +116,7 @@ describe('ISO Note batch, real PDF round trip', () => {
     step.placements[0].callout.primitives = [];
     const result = await executeMacroRecipe(recipe, { workingBytes: input, pageCount: 3, fileName: 'input.pdf', selectedPages: [] });
     expect(result.success).toBe(false);
-    expect(result.logs.join(' ')).toContain('ISO Note candidate rejected');
+    expect(result.logs.join(' ')).toContain('Find and Tag output did not verify');
     expect(result.finalBytes).toEqual(input);
   });
 
@@ -202,7 +203,7 @@ describe('ISO Note batch, real PDF round trip', () => {
       selectedPages: [],
     });
     expect(result.success, result.logs.join('\n')).toBe(true);
-    expect(result.logs).toContain('Placed and verified 1 ISO Note callout(s).');
+    expect(result.logs).toContain('Placed and verified 1 callout(s).');
   });
 
   it('applies custom box fill/border and font colors as well as transparent box fill to exported PDFs', async () => {

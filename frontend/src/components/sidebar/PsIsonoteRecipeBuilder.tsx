@@ -1,3 +1,4 @@
+import { FIND_AND_TAG_NAME } from '@/core/macro/psIsonote/labels';
 import React from 'react';
 import {
   AlertCircle,
@@ -428,12 +429,12 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
       if (scanned.references.length === 0) {
         if (scanned.staleExisting.length > 0 || scanned.legacyExisting.length > 0) {
           throw new Error(
-            `${scanned.staleExisting.length + scanned.legacyExisting.length} stale or legacy ISONOTE marker(s) found — review or clear them before adding new annotations.`,
+            `${scanned.staleExisting.length + scanned.legacyExisting.length} stale or legacy annotation marker(s) found — review or clear them before adding new annotations.`,
           );
         }
         if (scanned.skippedExisting.length > 0) {
           throw new Error(
-            `${scanned.skippedExisting.length} target occurrence(s) already have up-to-date ISONOTE annotations and were skipped. ` +
+            `${scanned.skippedExisting.length} target occurrence(s) already have up-to-date tags and were skipped. ` +
             `To replace them, start with the original unannotated PDF.`,
           );
         }
@@ -447,7 +448,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
         expectedPreview: { ...inputSnapshot, recipeSignature: JSON.stringify(recipe) },
       });
       if (execution.success === false) {
-        throw new Error(execution.logs.at(-1) ?? 'PS ISONOTE annotation macro failed.');
+        throw new Error(execution.logs.at(-1) ?? `${FIND_AND_TAG_NAME} could not annotate the PDF.`);
       }
 
       const outputSession = useSessionStore.getState();
@@ -495,7 +496,7 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
         verification,
       });
       setMessage(
-        `Verified ${verification.verifiedMarkerCount} of ${verification.expectedMarkerCount} marker(s) and expected ISONOTE text in the reopened output PDF (visual geometry requires separate review).`,
+        `Verified ${verification.verifiedMarkerCount} of ${verification.expectedMarkerCount} marker(s) and expected callout text in the reopened output PDF (visual geometry requires separate review).`,
       );
     } catch (runError) {
       const failureMessage = runError instanceof Error ? runError.message : String(runError);
@@ -560,13 +561,13 @@ export const PsIsonoteRecipeBuilder: React.FC<PsIsonoteRecipeBuilderProps> = ({
       data-testid="ps-isonote-recipe-builder"
       className="m-3 mb-0 rounded-lg border border-orange-200 bg-orange-50/70 p-3 space-y-3 dark:border-orange-900 dark:bg-orange-950/20"
     >
-      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-orange-800 dark:text-orange-300">
+      <h3 className="flex items-center gap-2 text-xs font-semibold tracking-wide text-orange-800 dark:text-orange-300">
         <FileSpreadsheet className="h-4 w-4" />
-        Find text → ISO Note annotation
-      </div>
+        {FIND_AND_TAG_NAME}
+      </h3>
 
       <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-        Use three columns: Find text, optional label, and callout text. Leave column 2 empty for no label. Find is case-insensitive; existing PS tables still work. Versioned markers bind each annotation
+        Use three columns: Find text, optional label, and callout text. Leave column 2 empty for no label. Find is case-insensitive; existing PS/ISONOTE tables still work. Versioned markers bind each annotation
         to the source mapping and exact PDF occurrence.
       </p>
 

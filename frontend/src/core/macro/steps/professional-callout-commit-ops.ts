@@ -150,11 +150,11 @@ export function registerCommittedProfessionalCallout(): void {
 registerCommittedProfessionalCallout();
 
 macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
-  if (step.op !== 'place_isonote_batch') throw new Error('Expected an ISO Note batch.');
+  if (step.op !== 'place_isonote_batch') throw new Error('Expected a Find and Tag batch.');
   const signal = ctx.options?.abortSignal;
   try {
     if (step.placements.some(({ pageNumber }) => pageNumber > state.pageCount)) {
-      throw new Error('An ISO Note target page is no longer in the PDF. Preview again.');
+      throw new Error('A Find and Tag target page is no longer in the PDF. Preview again.');
     }
     const expectedMarkers = step.placements.map(({ callout, pageNumber, mappingHash }) => ({
       psNo: callout.psNo,
@@ -180,9 +180,9 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
       signal,
     });
     if (!verification.verified) {
-      throw new Error(`ISO Note candidate rejected: ${verification.diagnostics[0]?.message ?? 'Verification failed.'}`);
+      throw new Error(`Find and Tag output did not verify: ${verification.diagnostics[0]?.message ?? 'Verification failed.'}`);
     }
-    return resultWithBytes('success', `Placed and verified ${expectedMarkers.length} ISO Note callout(s).`, candidate);
+    return resultWithBytes('success', `Placed and verified ${expectedMarkers.length} callout(s).`, candidate);
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : String(error), sideEffects: [] };
   }

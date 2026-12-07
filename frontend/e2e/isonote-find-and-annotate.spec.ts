@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
-test('ISO Note verifies literal and legacy callouts, and a repeat scan ignores generated text', async ({ page }) => {
+test('Find and Tag verifies literal and legacy callouts, and a repeat scan ignores generated text', async ({ page }) => {
   const drawing = await PDFDocument.create();
   const font = await drawing.embedFont(StandardFonts.Helvetica);
   const firstPage = drawing.addPage([792, 612]);
@@ -22,6 +22,7 @@ test('ISO Note verifies literal and legacy callouts, and a repeat scan ignores g
   await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 30_000 });
   await page.getByRole('tab', { name: 'Automate', exact: true }).click();
   await page.getByText('Specialized workflows', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Find and Tag', exact: true })).toBeVisible();
   const scope = page.getByLabel('Find / Label / Callout table');
   await scope.fill('valve-12,,"Inspect VALVE-12, including ""bonnet"""\nPS-654321.7,REST,"REST(4kN)"');
   await page.getByRole('button', { name: 'Preview Matches' }).click();
@@ -34,7 +35,7 @@ test('ISO Note verifies literal and legacy callouts, and a repeat scan ignores g
   await expect(page.getByText('0 target occurrence(s) found.')).toBeVisible();
 });
 
-test('ISO Note handles spaced CSV, composite tags, rotated/cropped pages, Unicode, and {{date}} template verification', async ({ page }) => {
+test('Find and Tag handles spaced CSV, composite tags, rotated/cropped pages, Unicode, and {{date}} template verification', async ({ page }) => {
   const drawing = await PDFDocument.create();
   const font = await drawing.embedFont(StandardFonts.Helvetica);
   const rotated = drawing.addPage([800, 700]);
@@ -53,6 +54,7 @@ test('ISO Note handles spaced CSV, composite tags, rotated/cropped pages, Unicod
   await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 30_000 });
   await page.getByRole('tab', { name: 'Automate', exact: true }).click();
   await page.getByText('Specialized workflows', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Find and Tag', exact: true })).toBeVisible();
   await page.getByLabel('Find / Label / Callout table').fill('"XXX", "", "Check \u2265 10mm on {{date}}"');
   await page.getByLabel('Text box color').fill('#fef3c7');
   await page.getByLabel('Font color').fill('#991b1b');
