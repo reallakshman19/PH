@@ -1,4 +1,5 @@
 import {v4 as uuidv4} from 'uuid';
+import {WorkflowPdfExecution} from './workers/workflowPdfExecution';
 import {WorkflowFindOcrCache} from './psIsonote/workflowOcrText';
 import {materializeWorkflowWriterPdf,prepareDetachedWorkflowSource,type WorkflowWriterState} from './workflowWriterState';
 import {workflowVariableEntries} from './runtimeVariables';
@@ -108,12 +109,14 @@ export async function executeMacroRecipe(
   onProgress?: (progress: ExecutionProgress) => void,
 ): Promise<MacroExecutionResult> {
   const cache=new WorkflowFindOcrCache();
-  try{return await executeMacroRecipeWithResources(recipe,ctx,cache,onProgress);}
-  finally{await cache.dispose();}
+  const mutation=new WorkflowPdfExecution(recipe.pdfMutationMode??(typeof Worker==='undefined'?'legacy':'worker'),recipe.pdfWorkerRecovery??'main');
+  mutation.remember(ctx.workingBytes,ctx.pageCount);
+  try{return await executeMacroRecipeWithResources(recipe,ctx,cache,mutation,onProgress);}
+  finally{mutation.dispose();await cache.dispose();}
 }
 
 async function executeMacroRecipeWithResources(
-  recipe:MacroRecipe,ctx:MacroExecutionContext,cache:WorkflowFindOcrCache,onProgress?: (progress: ExecutionProgress) => void,
+  recipe:MacroRecipe,ctx:MacroExecutionContext,cache:WorkflowFindOcrCache,mutation:WorkflowPdfExecution,onProgress?: (progress: ExecutionProgress) => void,
 ):Promise<MacroExecutionResult>{
   const resourceLimits = ctx.options?.resourceLimits;
   let budget: MacroExecutionBudget;
@@ -167,6 +170,7 @@ async function executeMacroRecipeWithResources(
       __writerFingerprint: ctx.options?.__writerFingerprint ?? (ctx.options?.__detachedWriterPublication ? uuidv4() : undefined),
       __runtimeBudget: budget,
       __findOcrCache: cache,
+      __pdfMutation: mutation,
       __resolveStepResources: progressive?createWorkflowStepResourceResolver(ctx.donorFiles??{},budget.limits,ctx.options?.abortSignal):undefined,
       __onCommittedStep: state => {
         // Adapters publish new immutable byte arrays; retain references, not

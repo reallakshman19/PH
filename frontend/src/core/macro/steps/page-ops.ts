@@ -1,3 +1,4 @@
+import {workflowPdfEdit} from '../workers/workflowPdfExecution';
 import {selectWorkflowWriterPages,materializeWorkflowWriterPdf,workflowFlowCrossesSelection,prepareWorkflowWriterVisibleTransition} from '../workflowWriterState';
 import {remapWriterAfterRotate} from '@/core/writer-v2/pageRemapper';
 import {readPdfFlowPageBasis} from '@/core/writer-v2/export/pdfFlowPageBasis';
@@ -406,7 +407,7 @@ async function executeRotatePages(
       }));
       nextWriter={...nextWriter,elements:ctx.options?.__detachedWriterPublication?nextWriter.elements.map(element=>element.pdfFlowBasis||element.pdfFlowSlots?.length?remapWriterAfterRotate([element],rotations)[0]:element):remapWriterAfterRotate(nextWriter.elements,rotations),fallback:undefined};
     }
-    const updatedBytes = await PdfEditAdapter.rotatePages(
+    const updatedBytes = await workflowPdfEdit(ctx).rotatePages(
       state.workingBytes,
       toZeroBasedPageIndices(pages),
       step.degrees,
@@ -445,10 +446,10 @@ async function executeExtractPages(
     if(state.writerState&&workflowFlowCrossesSelection(state.writerState.elements,toZeroBasedPageIndices(pages))){
       if(ctx.options?.editableFallback==='skip')return warning('Partial extraction separates a flowing story; configured recovery retains the editable original.');
       const transition=await prepareWorkflowWriterVisibleTransition(state.workingBytes,state.writerState);
-      const visible=await PdfEditAdapter.extractPages(transition.visibleBytes,toZeroBasedPageIndices(pages),...operationArgs(ctx.options?.abortSignal));
+      const visible=await workflowPdfEdit(ctx).extractPages(transition.visibleBytes,toZeroBasedPageIndices(pages),...operationArgs(ctx.options?.abortSignal));
       return {status:'warning',message:'Partial flow extraction: selected visible pages retained; full editable source retained separately.',sideEffects:[outputFileEffect(outputName,visible),{type:'output_file',name:'Editable-before-extract-'+ctx.fileName,bytes:transition.editableBytes,recoveryCopy:true}]};
     }
-    const outputBytes = await PdfEditAdapter.extractPages(
+    const outputBytes = await workflowPdfEdit(ctx).extractPages(
       state.workingBytes,
       toZeroBasedPageIndices(pages),
       ...operationArgs(ctx.options?.abortSignal),
@@ -484,7 +485,7 @@ async function executeSplitPages(
     const outputName = step.outputName?.trim() || `split-${ctx.fileName}`;
     const zeroBasedPages = toZeroBasedPageIndices(pages);
 
-    const extractedBytes = await PdfEditAdapter.extractPages(
+    const extractedBytes = await workflowPdfEdit(ctx).extractPages(
       state.workingBytes,
       zeroBasedPages,
       ...operationArgs(ctx.options?.abortSignal),
@@ -497,13 +498,13 @@ async function executeSplitPages(
     if(pages.length===state.pageCount) {
       return {status:'warning',message:'All pages extracted; working PDF retained because a PDF cannot have zero pages. '+published.warnings.join(' '),sideEffects:[outputFileEffect(outputName,published.bytes)]};
     }
-    const updatedBytes = await PdfEditAdapter.removePages(
+    const updatedBytes = await workflowPdfEdit(ctx).removePages(
       state.workingBytes,
       zeroBasedPages,
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
+    const newPageCount = await workflowPdfEdit(ctx).countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
 
     const splitResult=success(
       `Split ${pages.length} page(s) to ${outputName}`+(published.warnings.length?' '+published.warnings.join(' '):''),
@@ -541,13 +542,13 @@ async function executeDuplicatePages(
       return warning('No pages matched duplicate_pages selector.');
     }
 
-    const updatedBytes = await PdfEditAdapter.duplicatePages(
+    const updatedBytes = await workflowPdfEdit(ctx).duplicatePages(
       state.workingBytes,
       toZeroBasedPageIndices(pages),
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
+    const newPageCount = await workflowPdfEdit(ctx).countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
     const selectedPages = remapSelectionAfterDuplication(
       state.selectedPages,
       pages,
@@ -589,13 +590,13 @@ async function executeRemovePages(
     }
     if(pages.length===state.pageCount)return {status:'error',message:'Cannot remove all pages. Original PDF retained; unrelated workflow steps may continue.',sideEffects:[]};
 
-    const updatedBytes = await PdfEditAdapter.removePages(
+    const updatedBytes = await workflowPdfEdit(ctx).removePages(
       state.workingBytes,
       toZeroBasedPageIndices(pages),
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
+    const newPageCount = await workflowPdfEdit(ctx).countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
     const selectedPages = remapSelectionAfterRemoval(
       state.selectedPages,
       pages,
@@ -632,6 +633,7 @@ async function executeInsertBlankPage(
   try {
     const count = Math.max(1, Math.floor(step.count ?? 1));
     let currentBytes = state.workingBytes;
+    const insertionIndices:number[]=[];
     let currentPageCount = state.pageCount;
     let selectedPages = [...state.selectedPages];
     let currentPage = state.currentPage ?? ctx.currentPage ?? 1;
@@ -651,12 +653,7 @@ async function executeInsertBlankPage(
         currentPageCount,
         currentPage,
       );
-      currentBytes = await PdfEditAdapter.insertBlankPage(
-        currentBytes,
-        insertIndex,
-        size,
-        ...operationArgs(ctx.options?.abortSignal),
-      );
+      insertionIndices.push(insertIndex);
       // Inserting at zero-based index N shifts every existing page > N.
       selectedPages = selectedPages.map((page) => (
         page > insertIndex ? page + 1 : page
@@ -665,7 +662,8 @@ async function executeInsertBlankPage(
       currentPageCount += 1;
     }
 
-    const newPageCount = await PdfEditAdapter.countPages(currentBytes, ...operationArgs(ctx.options?.abortSignal));
+    currentBytes=await workflowPdfEdit(ctx).insertBlankPages(currentBytes,insertionIndices,size,...operationArgs(ctx.options?.abortSignal));
+    const newPageCount = await workflowPdfEdit(ctx).countPages(currentBytes, ...operationArgs(ctx.options?.abortSignal));
 
     return success(
       `Inserted ${count} blank page(s)`,
@@ -704,7 +702,7 @@ async function executeReplacePage(
     // Detached and live Writer-aware runs share the donor extraction path.
     // In PDF-only mode preserve the original visible donor bytes.
     const donor=ctx.options?.__terminalWriterTable&&ctx.options.__writerFingerprint?await prepareWorkflowDonor(donorBytes,String(step.donorPage),ctx):undefined;
-    const updatedBytes = await PdfEditAdapter.replacePage(
+    const updatedBytes = await workflowPdfEdit(ctx).replacePage(
       state.workingBytes,
       step.targetPage - 1,
       donor?.bytes??donorBytes,
@@ -745,7 +743,7 @@ async function executeReorderPages(
     }
 
     const zeroBasedOrder = step.order.map((page) => page - 1);
-    const updatedBytes = await PdfEditAdapter.reorderPages(
+    const updatedBytes = await workflowPdfEdit(ctx).reorderPages(
       state.workingBytes,
       zeroBasedOrder,
       ...operationArgs(ctx.options?.abortSignal),

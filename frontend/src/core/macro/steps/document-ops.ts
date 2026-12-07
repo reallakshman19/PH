@@ -1,7 +1,7 @@
+import {workflowPdfEdit} from '../workers/workflowPdfExecution';
 import { workflowResourceLabel } from '../resources/workflowAssets';
 import {prepareWorkflowDonor,donorWriterEffect,type PreparedWorkflowDonor} from '../resources/editableDonor';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
-import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import type { PdfEditOperationOptions } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { macroRegistry } from '../registry';
 import type {
@@ -152,11 +152,11 @@ async function executeMergeFiles(
     }
     if (selectedDonors.length) {
       try {
-        updatedBytes = await PdfEditAdapter.merge(state.workingBytes, selectedDonors.map(item => item.bytes), ...operationArgs(ctx.options?.abortSignal));
+        updatedBytes = await workflowPdfEdit(ctx).merge(state.workingBytes, selectedDonors.map(item => item.bytes), ...operationArgs(ctx.options?.abortSignal));
         merged = selectedDonors.length;
         if(selectedDonors.some(d=>d.elements.length)){
           let offset=state.pageCount;
-          for(const donor of selectedDonors){writerEffects.push(...donorWriterEffect(donor,offset));offset+=donor.pageCount??await PdfEditAdapter.countPages(donor.bytes,...operationArgs(ctx.options?.abortSignal));}
+          for(const donor of selectedDonors){writerEffects.push(...donorWriterEffect(donor,offset));offset+=donor.pageCount??await workflowPdfEdit(ctx).countPages(donor.bytes,...operationArgs(ctx.options?.abortSignal));}
         }
       } catch {
         throwIfAborted(ctx.options?.abortSignal, 'merge donors');
@@ -165,9 +165,9 @@ async function executeMergeFiles(
         // Isolate a malformed donor only when the efficient bulk path fails.
         for (const donor of selectedDonors) {
           try {
-            const next=await PdfEditAdapter.merge(updatedBytes,[donor.bytes],...operationArgs(ctx.options?.abortSignal));
+            const next=await workflowPdfEdit(ctx).merge(updatedBytes,[donor.bytes],...operationArgs(ctx.options?.abortSignal));
             if(selectedDonors.some(item=>item.elements.length)){
-              const count=await PdfEditAdapter.countPages(next,...operationArgs(ctx.options?.abortSignal));
+              const count=await workflowPdfEdit(ctx).countPages(next,...operationArgs(ctx.options?.abortSignal));
               writerEffects.push(...donorWriterEffect(donor,offset));offset=count;
             }
             updatedBytes=next;merged++;
@@ -179,7 +179,7 @@ async function executeMergeFiles(
       }
     }
     if (!merged) return skipped('Skipped merge_files: no donor PDFs merged. ' + warnings.join('; '));
-    const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
+    const newPageCount = await workflowPdfEdit(ctx).countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
     const result = success('Merged ' + merged + ' donor PDF(s).' + (warnings.length ? ' Warnings: ' + warnings.join('; ') : ''), [
       bytesEffect(updatedBytes), pageCountEffect(newPageCount),...writerEffects,
     ]);
@@ -212,14 +212,14 @@ async function executeInsertPdf(
       throwIfAborted(ctx.options?.abortSignal, 'insert donor');
       return skipped('Insert PDF skipped: ' + (error instanceof Error ? error.message : String(error)));
     }
-    const updatedBytes = await PdfEditAdapter.insertAt(
+    const updatedBytes = await workflowPdfEdit(ctx).insertAt(
       state.workingBytes,
       selected.bytes,
       step.atIndex,
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
+    const newPageCount = await workflowPdfEdit(ctx).countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
 
     const result=success(
       `Inserted PDF at index ${step.atIndex} from donor file "${step.donorFileId}".`+(selected.warnings.length?' '+selected.warnings.join(' '):''),
@@ -262,14 +262,14 @@ async function executeAddContentPage(
       state.pageCount,
       state.currentPage ?? ctx.currentPage,
     );
-    const updatedBytes = await PdfEditAdapter.insertAt(
+    const updatedBytes = await workflowPdfEdit(ctx).insertAt(
       state.workingBytes,
       pagePdf,
       insertIndex,
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
+    const newPageCount = await workflowPdfEdit(ctx).countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
 
     return success(
       `Added content page at index ${insertIndex}.`,
@@ -313,14 +313,14 @@ async function executeAddImageHeaderPage(
       state.pageCount,
       state.currentPage ?? ctx.currentPage,
     );
-    const updatedBytes = await PdfEditAdapter.insertAt(
+    const updatedBytes = await workflowPdfEdit(ctx).insertAt(
       state.workingBytes,
       pagePdf,
       insertIndex,
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
+    const newPageCount = await workflowPdfEdit(ctx).countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
 
     return success(
       `Added image header page at index ${insertIndex}.`,

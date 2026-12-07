@@ -8,12 +8,12 @@ export class RetainedWorkflowPdfSession{
   private session?:PdfLibMutationSession;
   private revision?:Uint8Array;
   private closed=false;
-  async execute(source:Uint8Array,operation:WorkflowPdfOperation):Promise<PdfMutationCommitResult>{
+  async execute(source:Uint8Array,operation:WorkflowPdfOperation,signal?:AbortSignal):Promise<PdfMutationCommitResult>{
     if(this.closed)throw Error('PDF workflow session closed.');
     try{
       if(!this.session||this.revision!==source){
         this.reset();
-        const session=await new PdfLibMutationEngine().open({bytes:source});
+        const session=await new PdfLibMutationEngine().open({bytes:source,signal});
         if(this.closed){session.dispose();throw Error('PDF workflow session closed during open.');}
         this.session=session;this.revision=source;
       }

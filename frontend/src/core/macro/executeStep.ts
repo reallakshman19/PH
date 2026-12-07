@@ -73,7 +73,9 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
             const name='Editable-before-'+step.op+'-'+(partial.outputFiles.length+1)+'-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_');
             ctx.options?.__onCommittedStep?.({...partial,outputFiles:[...partial.outputFiles,{name,bytes:transition.editableBytes}]});
           }:ctx.options?.__onCommittedStep}}, local);
-        result = budget ? await budget.run(operation, step.op) : await operation;
+        result = budget ? await budget.run(operation, step.op,()=>ctx.options?.__pdfMutation?.dispose()) : await operation;
+        const mutationWarnings=ctx.options?.__pdfMutation?.takeWarnings()??[];
+        if(mutationWarnings.length){local.logs.push(...mutationWarnings.map(message=>'[mutation warning] '+message));result={...result,status:result.status==='error'?'error':'warning',message:[result.message,...mutationWarnings].filter(Boolean).join(' ')};}
         // Bind only operation-owned outputs, not separately published recovery copies.
         const operationOutputs=result.sideEffects.filter((effect):effect is Extract<SideEffect,{type:'output_file'}>=>effect.type==='output_file'&&!effect.recoveryCopy);
         if(transition){

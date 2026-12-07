@@ -257,6 +257,16 @@ export function MacroRecipeBuilder({
             <option value="skip">Skip affected editable operation; preserve source</option>
           </select>
         </label>
+        <label className="block text-xs">PDF mutation execution
+          <select className="block w-full" value={state.recipe.pdfMutationMode??'worker'} onChange={event=>commit({...state,recipe:{...state.recipe,pdfMutationMode:event.currentTarget.value as MacroRecipe['pdfMutationMode']}})}>
+            <option value="worker">Shared parsed PDF worker</option><option value="main">Shared main-thread session</option><option value="legacy">Compatibility adapter (one operation at a time)</option>
+          </select>
+        </label>
+        <label className="block text-xs">If PDF worker is unavailable
+          <select className="block w-full" value={state.recipe.pdfWorkerRecovery??'main'} onChange={event=>commit({...state,recipe:{...state.recipe,pdfWorkerRecovery:event.currentTarget.value as MacroRecipe['pdfWorkerRecovery']}})}>
+            <option value="main">Continue using shared session with warning</option><option value="legacy">Continue using compatibility adapter with warning</option>
+          </select>
+        </label>
         <WorkflowRuntimeInputs recipe={state.recipe} files={Object.fromEntries(Object.entries(donors).map(([id,item])=>[id,item.bytes]))} onBind={(id,item)=>setDonors(previous=>{const next={...previous};if(item)next[id]=item;else delete next[id];return next;})}/>
         <details className="text-xs border rounded p-2"><summary>Configure runtime variable defaults</summary><MacroFieldEditor field={{name:'runtimeVariables',label:'Variable defaults',kind:'variable-table'}} value={state.recipe.runtimeVariables??{}} onChange={value=>{setRuntimeValues({});commit({...state,recipe:{...state.recipe,runtimeVariables:value as Record<string,string>}});}}/><p>Use variable names in double curly braces in text fields or in conditional comparisons.</p></details>
         <WorkflowRuntimeVariables recipe={state.recipe} values={runtimeValues} onChange={(key,value)=>setRuntimeValues(previous=>({...previous,[key]:value}))}/>

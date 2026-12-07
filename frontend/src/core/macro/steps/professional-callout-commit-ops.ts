@@ -1,4 +1,4 @@
-import {WorkflowCalloutWriter} from '../workers/calloutWriteClient';
+import {workflowPdfEdit} from '../workers/workflowPdfExecution';
 import {exactPrefix} from '../workers/calloutWriteProtocol';
 import { scanPsIsonoteReferences, planPsIsonoteCallouts } from '../psIsonote/psIsonoteRecipe';
 import { resolveFindTagMappings } from '../psIsonote/workflowFindTag';
@@ -159,10 +159,9 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
   const signal = ctx.options?.abortSignal;
   // Direct preplanned placements retain their existing adapter contract.
   const config=step.findTag;
-  const worker=config&&(config.mutationMode??'worker')==='worker'?new WorkflowCalloutWriter():undefined;
+
   try {
     const warnings: string[] = [];
-    let workerUnavailable=false;
     let fullRewriteReported=false;
     const budget=getMacroExecutionBudget(ctx);
     type Placement=NonNullable<typeof step.placements>[number];
@@ -187,13 +186,7 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
       try{
         const ops=group.map(marker=>({callout:marker.professionalModel,pages:[marker.pageNumber-1],marker:versionedMarkerForOccurrence(marker),markerEnd:ISO_NOTE_CONTENT_END}));
         const serialization=config?.serialization??(config?'incremental':'full');
-        let next:Uint8Array|undefined;
-        if(worker&&!workerUnavailable){
-          try{const task=worker.write(before,ops,serialization,signal);next=(await (budget?budget.run(task,'PDF mutation worker',()=>worker.dispose()):task)).bytes;}
-          catch(error){throwIfAborted(signal,'Find and Tag worker');if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError)throw error;workerUnavailable=true;warnings.push('PDF worker unavailable: '+String(error));if(config?.workerRecovery==='skip'){warnings.push('Configured worker-only execution retained completed groups; current group not written.');return;}}
-        }
-        if(!next&&workerUnavailable&&config?.workerRecovery==='skip')return;
-        next??=await PdfEditAdapter.drawProfessionalCallouts(before,ops,signal,serialization);
+        const next=config?await workflowPdfEdit(ctx).callouts(before,ops,serialization,config.mutationMode,config.workerRecovery):await PdfEditAdapter.drawProfessionalCallouts(before,ops,signal,serialization);
         if(serialization==='incremental'&&!fullRewriteReported&&!exactPrefix(before,next)){fullRewriteReported=true;warnings.push('Incremental serialization unavailable for this PDF; full native rewrite used.');}
         // A marker without the intended visible note would suppress later
         // Find and Tag retries. Isolate only the malformed writes; keep good ones.
@@ -281,5 +274,5 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
     throwIfAborted(signal,'Find and Tag');
     if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError)throw error;
     return { status: 'error', message: error instanceof Error ? error.message : String(error), sideEffects: [] };
-  }finally{worker?.dispose();}
+  }
 });
