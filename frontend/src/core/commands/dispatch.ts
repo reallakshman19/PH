@@ -2342,6 +2342,12 @@ export async function dispatchPdfCommand(
           : writerElements
             ? rebindWriterElementsByPageIndex(writerElements, rebuiltPageGraph)
             : undefined;
+        if(input.preparedSplitWriterElements!==undefined){
+          if(command.source!=='macro-runner'||!input.assertPreparedOutputSource||!ownership||!sourceLineage||!writerElements)throw Error('Prepared Split overlay requires the captured live source.');
+          input.assertPreparedOutputSource();
+          const {bindPreparedSplitWriter}=await import('@/core/macro/preparedSplitWriter');
+          nextWriterElements=bindPreparedSplitWriter(input.preparedSplitWriterElements,writerElements,nextPageGraph,context.documentKey);
+        }
         const stagedAssets=input.resources?.macroWriterAssets;
         if(stagedAssets?.length&&(command.source!=='macro-runner'||!command.payload.macroWriterElements?.length||writerElements===null))throw Error('Writer assets require a corresponding macro overlay.');
         if(command.payload.macroWriterElements?.length){

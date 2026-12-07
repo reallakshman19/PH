@@ -64,6 +64,8 @@ export interface MacroExecutionResult {
   recoveryOutcome?: 'recovered';
   publicationMode?: 'separate_outputs';
   stagedWriterState?:WorkflowWriterState;
+  /** Runtime-only prepared native remainder, never embedded in an exported PDF. */
+  preparedLiveSplit?:{bytes:Uint8Array;elements:WorkflowWriterState['elements']};
   cancelled?: boolean;
   timedOut?: boolean;
   dryRunDiff?: MacroDryRunDiff;
@@ -408,6 +410,7 @@ async function executeMacroRecipeWithResources(
   // still commits staged objects to its editable store instead of flattening.
   let publicationWarning=false;
   let detachedPublished=false;
+  const nativeRemainder=ctx.options?.__prepareLiveSplit&&sourceWriter&&state.writerState&&state.workingBytes!==sourceBytes?{bytes:state.workingBytes,elements:state.writerState.elements}:undefined;
   if(status==='success'&&ctx.options?.__detachedWriterPublication&&(state.writerState?.elements.length||hasWorkflowProject(state.writerState?.project))){
     try{
       const published=await materializeWorkflowWriterPdf(state.workingBytes,state.writerState,runtimeContext.options?.editableFallback);
@@ -431,6 +434,7 @@ async function executeMacroRecipeWithResources(
     outcome: status !== 'success' ? 'not_completed' : noChanges && (hasErrors || hasWarnings || stepResults.every(step=>step.skipped)) ? 'no_changes_applied' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
     outputFiles: recoveryFiles.length?recoveryFiles:state.outputFiles,
     stagedWriterState:status==='success'&&!detachedPublished&&state.writerState?.elements.length?state.writerState:undefined,
+    preparedLiveSplit:status==='success'&&!hasWarnings&&!hasErrors&&nativeRemainder?nativeRemainder:undefined,
     stepResults,
     finalBytes: state.workingBytes,
     logs: state.logs,

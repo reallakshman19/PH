@@ -230,6 +230,8 @@ export interface MacroExecutionContext {
     editableFallback?: MacroRecipe['editableFallback'];
     /** Detached runs publish staged objects using the production round-trip PDF exporter. */
     __detachedWriterPublication?: boolean;
+    /** Direct live Split may retain the native remainder separately from its portable editable PDF. */
+    __prepareLiveSplit?:boolean;
     /** Immutable live PDF overlay snapshot used for a detached structural run. */
     __detachedSourceWriter?:import('./workflowWriterState').WorkflowWriterState;
     abortOnError?: boolean;

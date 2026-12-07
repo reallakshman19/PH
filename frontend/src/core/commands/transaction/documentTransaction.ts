@@ -643,7 +643,7 @@ export async function commitDocumentMutation(
         allowedIds.has(id)
       );
       const revision = rekeyPdfFlowWriterRevision(currentWriter, sessionSnapshot.documentKey, nextDocumentKey, afterPageCount,
-        writerElementsToCommit, Boolean(input.ocrCropChanges)||!!mergedWriterAssets);
+        writerElementsToCommit, Boolean(input.ocrCropChanges)||!!mergedWriterAssets||!!input.assertPreparedOutputSource);
       useWriterV2Store.setState({
         elements: writerElementsToCommit,
         ...revision,

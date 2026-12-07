@@ -373,6 +373,8 @@ export type CommandExecutionMode =
 export interface CommandExecutionInput {
   /** Runtime-only source check for an already prepared destructive output. */
   assertPreparedOutputSource?:()=>void;
+  /** Runtime-only replacement of the captured Writer overlay after a direct Split. */
+  preparedSplitWriterElements?:readonly import('@/core/writer-v2/types').WriterElementV2[];
   command: PdfCommand;
   resources?: CommandResources;
   workingBytes?: Uint8Array;

@@ -104,6 +104,7 @@ async function runMacroRecipeAgainstSessionNow(
         compactStepResults:true,
         resourceLimits: options?.resourceLimits,
         __detachedWriterPublication:detachedRun,
+        __prepareLiveSplit:!!liveSplitGuard&&liveOverlay&&writerAtStart.elements.some(element=>element.pdfFlowSlots!==undefined)&&!hasWorkflowProject(project),
         __detachedSourceWriter:supportedSplitOverlay?{elements:liveOverlay?writerAtStart.elements.map(element=>({...element,pageId:undefined})):[],assets:liveOverlay?writerAtStart.assetRecords:[],project}:undefined,
         __writerFingerprint: !dryRun&&(!detachedRun||supportedSplitOverlay)&&writerAtStart.documentMeta?.mode!=='blankDocument'?session.documentKey??undefined:undefined,
       },
@@ -136,7 +137,7 @@ async function runMacroRecipeAgainstSessionNow(
     const extractionOnly=!splitRun&&recipe.steps.every(step=>step.enabled===false||['extract_pages','select_pages','apply_template_vars'].includes(step.op));
     const outputs=[...(extractionOnly?[]:[{name:'Workflow-'+(session.fileName??'document.pdf'),bytes:result.finalBytes}]),...result.outputFiles];
     const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs,{sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
-    return {...result,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,...captureWarnings,detachedSource?'[output] Captured-source workflow completed as separate outputs; active document unchanged. Save queued PDFs.':'[output] Editable extraction/Split completed as separate outputs; original unchanged. Save queued PDFs.',...(liveOverlay&&writerAtStart.elements.length&&!supportedSplitOverlay?['[warning] Existing flowing Writer objects remain in the open source; detached outputs do not include that live flow model.']:[]),...(custody.warning?[custody.warning]:[])]};
+    return {...result,preparedLiveSplit:undefined,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,...captureWarnings,detachedSource?'[output] Captured-source workflow completed as separate outputs; active document unchanged. Save queued PDFs.':'[output] Editable extraction/Split completed as separate outputs; original unchanged. Save queued PDFs.',...(liveOverlay&&writerAtStart.elements.length&&!supportedSplitOverlay?['[warning] Existing flowing Writer objects remain in the open source; detached outputs do not include that live flow model.']:[]),...(custody.warning?[custody.warning]:[])]};
   }
   if (!dryRun && executionSucceeded && result.stepResults.length > 0 && result.stepResults.every(step=>step.skipped||step.status==='warning') && result.finalBytes===session.workingBytes && !result.outputFiles.length && result.stepResults.every(step=>!step.sideEffects.some(effect=>effect.type!=='log'))) {
     return {...result,outcome:'no_changes_applied' as const,logs:result.logs.some(message=>message.includes('No document changes were applied'))?result.logs:[...result.logs,'[warning] No document changes were applied.']};
