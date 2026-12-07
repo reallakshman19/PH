@@ -1,4 +1,5 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
+import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 import {PDFDocument} from 'pdf-lib';
 import {executeMacroRecipe} from './executor';
 import {outputReference} from './resources/outputBindings';
@@ -31,6 +32,25 @@ describe('workflow dataflow and interruption recovery',()=>{
     expect(result.recoveryOutcome).toBe('recovered');
     expect(result.finalBytes).toEqual(ctx.workingBytes);
     expect((await PDFDocument.load(result.outputFiles[0].bytes)).getPage(0).getRotation().angle).toBe(90);
+  });
+  it('preserves completed branch mutations when the next nested operation is cancelled',async()=>{
+    const ctx=await context();const controller=new AbortController();
+    const original=PdfEditAdapter.rotatePages.bind(PdfEditAdapter);
+    let calls=0;
+    const spy=vi.spyOn(PdfEditAdapter,'rotatePages').mockImplementation((...args)=>{if(++calls===2)controller.abort();return original(...args);});
+    try{
+      const result=await executeMacroRecipe({id:'nested-recover',name:'Nested',steps:[{op:'conditional',condition:{type:'page_count_gt',value:0},then:[{op:'rotate_pages',selector:{mode:'all'},degrees:90},{op:'rotate_pages',selector:{mode:'all'},degrees:180}]}]},{...ctx,options:{abortSignal:controller.signal}});
+      expect(result.status).toBe('cancelled');expect(result.recoveryOutcome).toBe('recovered');
+      expect((await PDFDocument.load(result.outputFiles[0].bytes)).getPage(0).getRotation().angle).toBe(90);
+      expect(result.finalBytes).toEqual(ctx.workingBytes);
+    }finally{spy.mockRestore();}
+  });
+  it('keeps a usable PDF when splitting all pages',async()=>{
+    const ctx=await context();
+    const result=await executeMacroRecipe({id:'all',name:'All',steps:[{op:'split_pages',selector:{mode:'all'}}]},ctx);
+    expect(result.outcome).toBe('completed_with_warnings');
+    expect(result.finalBytes).toEqual(ctx.workingBytes);
+    expect((await PDFDocument.load(result.outputFiles[0].bytes)).getPageCount()).toBe(2);
   });
   it('uses run variables and later branch assignments in the same execution',async()=>{
     const result=await executeMacroRecipe({id:'vars',name:'Vars',runtimeVariables:{mode:'review'},steps:[{op:'conditional',condition:{type:'custom_var_equals',key:'mode',value:'review'},then:[{op:'apply_template_vars',vars:{output:'reviewed.pdf'}},{op:'extract_pages',selector:{mode:'all'},outputName:'{{output}}'}]}]},await context());

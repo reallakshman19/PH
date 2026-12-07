@@ -57,22 +57,18 @@ export const AutomateSidebar: React.FC = () => {
     workingBytes,
     documentKey,
     fileName,
-    pageCount,
     pageGraph,
     selectedPageIds,
     selectedPages,
     currentPageId,
-    currentPage,
   } = useSessionStore(useShallow((state) => ({
     workingBytes: state.workingBytes,
     documentKey: state.documentKey,
     fileName: state.fileName,
-    pageCount: state.pageCount,
     pageGraph: state.pageGraph,
     selectedPageIds: state.selectedPageIds,
     selectedPages: state.selectedPages,
     currentPageId: state.viewState.currentPageId,
-    currentPage: state.viewState.currentPage,
   })));
   const addToast = useToastStore((state) => state.addToast);
   const {

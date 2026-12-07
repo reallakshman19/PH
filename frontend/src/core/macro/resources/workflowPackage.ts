@@ -16,7 +16,7 @@ const maxArchive=limits.maxDonorBytes+limits.maxRecipeJsonBytes+2*1024*1024;
 /** Store-only portable ZIP: bounded memory, no decompression amplification.
  * Recipe references stay unchanged; binary members are deduplicated by digest. */
 export async function exportWorkflowPackage(recipe:MacroRecipe,explicit:Record<string,Uint8Array>={}){
-  const resolved=await resolveWorkflowResources(recipe,explicit);
+  const resolved=await resolveWorkflowResources(recipe,explicit,undefined,true);
   const warnings=[...resolved.warnings];
   const entries:Record<string,Uint8Array>=Object.create(null);
   const members:Member[]=[];

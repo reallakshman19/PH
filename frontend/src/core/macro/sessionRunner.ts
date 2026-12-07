@@ -90,6 +90,9 @@ async function runMacroRecipeAgainstSessionNow(
     useMacroOutputQueueStore.getState().enqueueOutputs(outputs,{sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
     return {...result,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,'[output] Compound Split finished on a separate PDF; original unchanged. Save all queued PDFs before reloading.']};
   }
+  if (!dryRun && executionSucceeded && result.stepResults.length > 0 && result.stepResults.every(step=>step.skipped||step.status==='warning') && result.finalBytes===session.workingBytes && !result.outputFiles.length && result.stepResults.every(step=>!step.sideEffects.some(effect=>effect.type!=='log'))) {
+    return {...result,logs:[...result.logs,'[warning] No document changes were applied.']};
+  }
   if (!dryRun && executionSucceeded) {
     // A queued run may outlive the document or selection it originally read.
     // The command bus guards commit ownership; reject the stale source earlier.

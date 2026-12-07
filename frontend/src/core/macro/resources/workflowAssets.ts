@@ -51,10 +51,11 @@ export async function persistWorkflowAsset(
   await repo.put({ ...asset, id, bytes: Uint8Array.from(asset.bytes) });
   return 'workflow-asset:' + id + ':' + encodeURIComponent(asset.name) + ':' + crypto.randomUUID();
 }
-export function workflowResourceIds(recipe: MacroRecipe): string[] {
+export function workflowResourceIds(recipe: MacroRecipe,includeDisabled=true): string[] {
   const ids = new Set<string>();
   function visit(steps: MacroStep[]) {
     for (const step of steps) {
+      if(!includeDisabled&&step.enabled===false)continue;
       if (step.op === 'conditional') {
         visit(step.then ?? []);
         visit(step.else ?? []);
@@ -74,11 +75,12 @@ export async function resolveWorkflowResources(
   recipe: MacroRecipe,
   explicit: Record<string, Uint8Array> = {},
   repo: WorkflowAssetRepository = repository,
+  includeDisabled = false,
 ): Promise<{ files: Record<string, Uint8Array>; warnings: string[] }> {
   const files = Object.assign(Object.create(null) as Record<string, Uint8Array>, explicit);
   const warnings: string[] = [];
   const cache = new Map<string, WorkflowAsset | undefined>();
-  for (const ref of workflowResourceIds(recipe)) {
+  for (const ref of workflowResourceIds(recipe,includeDisabled)) {
     const key = assetKey(ref);
     if (!key || files[ref] instanceof Uint8Array) continue;
     try {
