@@ -14,7 +14,7 @@ async function createBlank(page: Page, mode: 'PDF' | 'Writer') {
   await expect(dialog).toBeHidden();
 }
 
-async function addStory(page: Page, blankWriter: boolean, paragraphs: string[]) {
+async function addStory(page: Page, blankWriter: boolean, paragraphs: string[], commit = true) {
   await page.getByRole('tab', { name: 'Write', exact: true }).click();
   await page.getByRole('button', { name: 'Writer Box', exact: true }).click();
   if (blankWriter) {
@@ -27,8 +27,10 @@ async function addStory(page: Page, blankWriter: boolean, paragraphs: string[]) 
   await expect(editor).toBeVisible();
   await editor.press('Control+A');
   await page.keyboard.insertText(paragraphs.join(' '));
-  await editor.press('Control+Enter');
-  await expect(editor).toHaveCount(0);
+  if (commit) {
+    await editor.press('Control+Enter');
+    await expect(editor).toHaveCount(0);
+  }
 }
 
 async function removeRetiredExportStubs(page: Page) {
@@ -123,3 +125,26 @@ test('blank PDF can download an editable Writer box and reopen it', async ({ pag
     await reopen.close();
   }
 });
+
+for (const action of ['Flatten', 'Editable PDF'] as const) {
+  test(`Write ${action} preflight reads the open editor without a false warning`, async ({ page }) => {
+    await createBlank(page, 'PDF');
+    await addStory(page, false, ['LIVE-EDITOR-BEFORE-PREFLIGHT'], false);
+    await expect(page.getByLabel('Writer rich text inline editor')).toBeVisible();
+    if (action === 'Editable PDF') {
+      await page.getByRole('button', { name: 'More', exact: true }).click();
+    }
+    const [result] = await Promise.all([
+      page.waitForEvent('download', { timeout: 20_000 }),
+      page.getByRole(action === 'Flatten' ? 'button' : 'menuitem', { name: action, exact: true }).click(),
+    ]);
+    await expect(page.getByRole('dialog', { name: 'Writer export preflight' })).toHaveCount(0);
+    const pdf = await getDocument({ data: Uint8Array.from(await readFile(await result.path())) }).promise;
+    try {
+      const content = await (await pdf.getPage(1)).getTextContent();
+      const text = content.items.flatMap(item => 'str' in item ? [item.str] : []).join(' ');
+      expect(text.split('LIVE-EDITOR-BEFORE-PREFLIGHT')).toHaveLength(2);
+      expect(Object.keys(await pdf.getAttachments() ?? {}).includes('pdfhub-project.pdfhub.zip')).toBe(action === 'Editable PDF');
+    } finally { await pdf.destroy(); }
+  });
+}

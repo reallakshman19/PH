@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
@@ -8,6 +8,17 @@ import { WriterV2ToolbarControls } from './WriterV2ToolbarControls';
 import { runWriterRichToolbarAction } from '@/core/writer-v2/writerRichToolbarActions';
 import { exportCurrentWriterDocx } from '@/core/writer-v2/export/exportCurrentWriterDocx';
 import { exportLiveBlankWriterDocx } from '@/core/writer-v2/export/exportLiveBlankWriterDocx';
+import { registerWriterEditorFlush } from '@/core/writer-v2/editor/flushWriterEditor';
+import { enqueueDocumentOperation } from '@/core/commands/documentOperationQueue';
+import { runCurrentWriterExportPreflight, type WriterExportPreflightResult } from '@/core/writer-v2/export/writerExportPreflight';
+import { buildCurrentFlattenedPdf } from '@/core/document/fileSaveWorkflow';
+import { useToastStore } from '@/core/toast/store';
+
+vi.mock('@/core/document/fileSaveWorkflow', () => ({
+  buildCurrentFlattenedPdf: vi.fn(async () => ({ bytes: new Uint8Array([1,2,3]) })),
+  performEditablePdfSave: vi.fn(),
+}));
+
 
 vi.mock('@/core/writer-v2/export/exportCurrentWriterPdf', () => ({
   exportCurrentWriterPdf: vi.fn(),
@@ -90,6 +101,14 @@ vi.mock('@/core/writer-v2/export/writerPreflightFixes', () => ({
   })),
 }));
 
+
+const reviewWarning: WriterExportPreflightResult = {
+  ok: true, hasErrors: false, hasWarnings: true, pageCount: 1,
+  totalElementCount: 0, visibleElementCount: 0, hiddenElementCount: 0,
+  textElementCount: 0, tableElementCount: 0, imageElementCount: 0, assetCount: 0,
+  issues: [{ code: 'NO_WRITER_OBJECTS', severity: 'warning', message: 'No Writer objects detected.' }],
+  byPage: [],
+};
 
 describe('WriterV2ToolbarControls', () => {
   beforeEach(() => {
@@ -275,6 +294,60 @@ describe('WriterV2ToolbarControls', () => {
     });
 
     expect(exportCurrentWriterDocx).not.toHaveBeenCalled();
+  });
+
+  it('waits for queued creation and live Writer flush before reviewing flattened output', async () => {
+    let resume!: () => void;
+    const paused = new Promise<void>(resolve => { resume = resolve; });
+    const creation = enqueueDocumentOperation(async () => {
+      await paused;
+      useWriterV2Store.setState({ editingId: 'recent-box' });
+    });
+    const liveFlush = vi.fn(async () => {
+      await enqueueDocumentOperation(() => useWriterV2Store.setState({ editingId: null }));
+      return true;
+    });
+    const release = registerWriterEditorFlush('recent-box', liveFlush);
+    try {
+      render(<WriterV2ToolbarControls />);
+      fireEvent.click(screen.getByRole('button', { name: 'Flatten', exact: true }));
+      expect(runCurrentWriterExportPreflight).not.toHaveBeenCalled();
+      await act(async () => { resume(); await creation; });
+      await waitFor(() => expect(buildCurrentFlattenedPdf).toHaveBeenCalledTimes(1));
+      expect(liveFlush).toHaveBeenCalledOnce();
+      expect(liveFlush.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(runCurrentWriterExportPreflight).mock.invocationCallOrder[0]);
+    } finally { release(); }
+  });
+
+  it('does not continue a warning for a replacement document using the same file name', async () => {
+    vi.mocked(runCurrentWriterExportPreflight).mockResolvedValueOnce(reviewWarning);
+    render(<WriterV2ToolbarControls />);
+    fireEvent.click(screen.getByRole('button', { name: 'Flatten', exact: true }));
+    await screen.findByRole('dialog', { name: 'Writer export preflight' });
+    act(() => useSessionStore.getState().openDocument({
+      documentKey: 'replacement', fileName: 'sample.pdf', bytes: new Uint8Array([37,80,68,70,1]), pageCount: 1,
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue', exact: true }));
+    await waitFor(() => expect(useToastStore.getState().toasts.at(-1)?.message).toMatch(/Start the export again/));
+    expect(buildCurrentFlattenedPdf).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Flatten', exact: true }));
+    await waitFor(() => expect(buildCurrentFlattenedPdf).toHaveBeenCalledOnce());
+  });
+
+  it('reports an unfinished live edit without running preflight and lets the user retry', async () => {
+    const release = registerWriterEditorFlush('retry-box', vi.fn(async () => false));
+    try {
+      act(() => useWriterV2Store.setState({ editingId: 'retry-box' }));
+      render(<WriterV2ToolbarControls />);
+      const flatten = screen.getByRole('button', { name: 'Flatten', exact: true });
+      fireEvent.click(flatten);
+      await waitFor(() => expect(useToastStore.getState().toasts.at(-1)?.message).toMatch(/finish the open Writer edit.*retry/));
+      expect(runCurrentWriterExportPreflight).not.toHaveBeenCalled();
+      expect(buildCurrentFlattenedPdf).not.toHaveBeenCalled();
+      act(() => useWriterV2Store.setState({ editingId: null }));
+      fireEvent.click(flatten);
+      await waitFor(() => expect(buildCurrentFlattenedPdf).toHaveBeenCalledOnce());
+    } finally { release(); }
   });
 
   it('renders import project file input', () => {

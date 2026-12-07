@@ -22,7 +22,7 @@ const ToastItem = ({ toast }: { toast: ToastType }) => {
 
   return (
     <div
-      className={`pointer-events-auto flex w-full max-w-md rounded-lg bg-white dark:bg-slate-800 shadow-lg ring-1 ring-black ring-opacity-5 overflow-hidden transform transition-all duration-300 ${
+      className={`flex w-full shrink-0 rounded-lg bg-white dark:bg-slate-800 shadow-lg ring-1 ring-black ring-opacity-5 overflow-hidden transform transition-all duration-300 ${
         toast.type === 'error' ? 'border-l-4 border-red-500' :
         toast.type === 'success' ? 'border-l-4 border-green-500' :
         toast.type === 'progress' ? 'border-l-4 border-blue-500' : ''
@@ -35,11 +35,11 @@ const ToastItem = ({ toast }: { toast: ToastType }) => {
             <ToastIcon type={toast.type} />
           </div>
           <div className="ml-3 w-0 flex-1 pt-0.5">
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+            <p className="break-words text-sm font-medium text-slate-900 dark:text-slate-100">
               {toast.title}
             </p>
             {toast.message && (
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700 dark:text-slate-300">
                 {toast.message}
               </p>
             )}
@@ -55,9 +55,10 @@ const ToastItem = ({ toast }: { toast: ToastType }) => {
           <div className="ml-4 flex-shrink-0 flex">
             <button
               className="bg-white dark:bg-slate-800 rounded-md inline-flex text-slate-400 hover:text-slate-500 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+              type="button"
               onClick={() => removeToast(toast.id)}
             >
-              <span className="sr-only">Close</span>
+              <span className="sr-only">Dismiss notification</span>
               <X className="h-5 w-5" />
             </button>
           </div>
@@ -67,20 +68,23 @@ const ToastItem = ({ toast }: { toast: ToastType }) => {
   );
 };
 
-export const ToastProvider: React.FC = () => {
+/** Workspace notifications occupy their own bounded row, rather than covering PDF controls. */
+export const ToastProvider: React.FC<{ docked?: boolean }> = ({ docked = false }) => {
   const toasts = useToastStore((state) => state.toasts);
+  if (!toasts.length) return null;
+
+  const notifications = (
+    <section aria-label="Notifications" tabIndex={0}
+      className="flex max-h-[min(28dvh,12rem)] flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-contain border-t border-slate-200 bg-white px-2 py-1.5 dark:border-slate-700 dark:bg-slate-950 sm:px-4">
+      {toasts.map((toast) => <ToastItem key={toast.id} toast={toast} />)}
+    </section>
+  );
+  if (docked) return notifications;
 
   return createPortal(
-    <div
-      aria-live="assertive"
-      className="fixed inset-0 flex items-end px-4 py-6 pointer-events-none sm:p-6 sm:items-start z-[100]"
-    >
-      <div className="w-full flex flex-col items-center space-y-4 sm:items-end">
-        {toasts.map((toast) => (
-          <ToastItem key={toast.id} toast={toast} />
-        ))}
-      </div>
+    <div className="fixed inset-x-2 bottom-4 z-[100] ml-auto max-w-md sm:inset-x-4">
+      {notifications}
     </div>,
-    document.body
+    document.body,
   );
 };

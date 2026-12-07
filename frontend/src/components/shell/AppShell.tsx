@@ -15,6 +15,7 @@ import { PreviewModeBanner } from '@/components/shell/PreviewModeBanner';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileShell } from '@/components/shell/MobileShell';
+import { ToastProvider } from '@/components/ui/Toast';
 
 interface AppShellProps {
   topnav: ReactNode;
@@ -179,6 +180,7 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
         )}
       </div>
 
+      <div className="shrink-0"><ToastProvider docked /></div>
       <div data-testid="status-bar" className="shrink-0">{statusbar}</div>
     </div>
   );

@@ -17,6 +17,7 @@ import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { ModeBar } from '@/components/shell/ModeBar';
 import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { CtxBar } from '@/components/shell/CtxBar';
+import { ToastProvider } from '@/components/ui/Toast';
 import {
   ArrowLeft,
   FolderOpen,
@@ -165,6 +166,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({
           annotations.setSelection(annotations.annotations.filter(a=>a.pageNumber===page).map(a=>a.id));
         }}>Select page</button>}
       </div>}
+      <div className="shrink-0"><ToastProvider docked /></div>
+
       {/* Context Toolbar */}
       {(fileName || isBlankDocument || enggActive) && (
         <div className="border-t border-slate-200 dark:border-slate-800 shrink-0">
