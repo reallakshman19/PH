@@ -23,7 +23,7 @@ export function mergeWorkflowProjects(base:WorkflowProjectDependencies|undefined
   const ocrProject=mergeWorkflowOcr(base.ocrProject,donor.ocrProject,base.fingerprint,namespace,warnings);
   const engineering=mergeEngineeringData(base.engineering,donor.engineering,id,warnings);
   // Keep region identities aligned across the legacy region store and V3.
-  const engineeringV3=mergeV3Archives(base.engineeringV3,donor.engineeringV3,base.fingerprint,base.engineering?id:value=>value,warnings);
+  const engineeringV3=mergeV3Archives(base.engineeringV3,donor.engineeringV3,base.fingerprint,id,warnings);
   return {...base,ocrProject,engineering,engineeringV3,warnings:[...new Set(warnings)]};
 }
 export function hasWorkflowProject(project?:WorkflowProjectDependencies):boolean{

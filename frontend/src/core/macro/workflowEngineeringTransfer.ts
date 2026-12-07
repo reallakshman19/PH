@@ -73,8 +73,8 @@ function namespaceRegion(region:SourceRegion,id:MapId):SourceRegion{
 }
 export function mergeEngineeringData(base:EngineeringData|undefined,donor:EngineeringData|undefined,id:MapId,warnings:string[]):EngineeringData|undefined{
   if(!base&&!donor)return undefined;
-  if(!base)return donor;
   if(!donor)return base;
+  base=base??{objects:[],calibrations:{}};
   const basePages=new Set([...base.objects.map(value=>value.pageNumber),...(base.regions??[]).map(value=>value.pageNumber),...Object.keys(base.calibrations).map(Number)]);
   const donorRegions=(donor.regions??[]).filter(region=>!basePages.has(region.pageNumber));
   const donorRegionIds=new Set(donorRegions.map(region=>region.id));
@@ -85,7 +85,7 @@ export function mergeEngineeringData(base:EngineeringData|undefined,donor:Engine
     recognitionGroups:[...(base.recognitionGroups??[]),...groups.map(group=>({...group,id:id(group.id),primaryRegionIds:group.primaryRegionIds.map(id),relatedRegions:group.relatedRegions.map(relation=>({...relation,id:relation.id?id(relation.id):undefined,regionId:id(relation.regionId)}))}))]};
 }
 export function mergeV3Archives(base:EngineeringProjectArchive|undefined,donor:EngineeringProjectArchive|undefined,fingerprint:string,id:MapId,warnings:string[]):EngineeringProjectArchive|undefined{
-  const left=remapV3Archive(base,fingerprint,index=>index,warnings);
+  const left=base?.documentId===fingerprint?base:remapV3Archive(base,fingerprint,index=>index,warnings);
   const right=remapV3Archive(donor,fingerprint,index=>index,warnings,id);
   if(!left&&!right)return undefined;
   return {version:1,documentId:fingerprint,regions:[...(left?.regions??[]),...(right?.regions??[])]};

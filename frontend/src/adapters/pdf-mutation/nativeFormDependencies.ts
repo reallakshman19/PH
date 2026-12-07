@@ -19,16 +19,20 @@ function widgets(pages:readonly Page[],lib:Lib):Map<string,Ref>{
 }
 function formFields(doc:Doc,lib:Lib,create:boolean){
   const n=lib.PDFName.of;
-  let form=doc.catalog.lookup(n('AcroForm'));
-  if(!(form instanceof lib.PDFDict)){
+  const existing=doc.catalog.lookup(n('AcroForm'));
+  let form:Dict;
+  if(existing instanceof lib.PDFDict)form=existing;
+  else{
     if(!create)return undefined;
-    form=doc.context.obj({Fields:[]});
+    form=lib.PDFDict.withContext(doc.context);
     doc.catalog.set(n('AcroForm'),doc.context.register(form));
   }
-  let fields=form.lookup(n('Fields'));
-  if(!(fields instanceof lib.PDFArray)){
+  const existingFields=form.lookup(n('Fields'));
+  let fields:import('pdf-lib').PDFArray;
+  if(existingFields instanceof lib.PDFArray)fields=existingFields;
+  else{
     if(!create)return undefined;
-    fields=doc.context.obj([]);form.set(n('Fields'),fields);
+    fields=lib.PDFArray.withContext(doc.context);form.set(n('Fields'),fields);
   }
   return {form,fields};
 }
