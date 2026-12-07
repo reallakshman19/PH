@@ -1,3 +1,4 @@
+import { WorkflowPlacementEditor } from './WorkflowPlacementEditor';
 import { WorkflowImageEditor } from './WorkflowImageEditor';
 import React from 'react';
 import type { MacroRecipe, MacroStep } from '../../../core/macro/types';
@@ -108,6 +109,7 @@ export function MacroStepEditor({
 
       {donorOperation && <WorkflowDonorEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch => onPatchStep(selectedPath, patch)} />}
       {imageOperation && <WorkflowImageEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
+      {(step.op==='draw_text_on_pages'||step.op==='insert_image'||step.op==='adjust_image'||step.op==='draw_redaction_box')&&<WorkflowPlacementEditor step={step} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
       {editableFields.map((field) => (
         <MacroFieldEditor
           key={field.name}

@@ -70,21 +70,21 @@ const POSITION_FIELD: MacroFieldSchema = {
 
 const X_FIELD: MacroFieldSchema = {
   name: 'x',
-  label: 'X',
+  label: 'X (pt)',
   kind: 'number',
   required: true,
 };
 
 const Y_FIELD: MacroFieldSchema = {
   name: 'y',
-  label: 'Y',
+  label: 'Y (pt)',
   kind: 'number',
   required: true,
 };
 
 const WIDTH_FIELD: MacroFieldSchema = {
   name: 'width',
-  label: 'Width',
+  label: 'Width (pt)',
   kind: 'number',
   required: true,
   min: 1,
@@ -92,7 +92,7 @@ const WIDTH_FIELD: MacroFieldSchema = {
 
 const HEIGHT_FIELD: MacroFieldSchema = {
   name: 'height',
-  label: 'Height',
+  label: 'Height (pt)',
   kind: 'number',
   required: false,
   min: 1,
