@@ -11,6 +11,8 @@ import { resolvePageSelector } from './steps/page-ops';
 export interface MacroPageLineageEntry {
   sourceIndex: number | null;
   instanceId: string;
+  /** Immediate parent occurrence when a page is duplicated. */
+  copiedFromInstanceId?:string;
 }
 
 export function initialMacroPageLineage(count: number): MacroPageLineageEntry[] {
@@ -62,7 +64,7 @@ export function advanceMacroPageLineage(
   step: MacroStep,
   result: StepResult,
 ): void {
-  if (!state.pageLineage || result.status !== 'success') return;
+  if (!state.pageLineage || result.status === 'error' || (result.status === 'warning' && !result.sideEffects.some(effect => effect.type === 'bytes_updated'))) return;
   if (step.op === 'conditional') return; // children already advanced in sequence
   const before = state.pageLineage;
   if (before.length !== state.pageCount) {
@@ -93,7 +95,7 @@ export function advanceMacroPageLineage(
       const duplicated = new Set(selected(state, step.selector));
       next = before.flatMap((origin, index) => (
         duplicated.has(index + 1)
-          ? [origin, inserted(state, origin.sourceIndex)]
+          ? [origin, {...inserted(state, origin.sourceIndex),copiedFromInstanceId:origin.instanceId}]
           : [origin]
       ));
       break;

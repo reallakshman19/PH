@@ -153,11 +153,16 @@ export async function flattenWriterElementsIntoDocument(
     .slice()
     .sort((a, b) => a.style.zIndex - b.style.zIndex);
 
-  const overlayFlow = await planExistingPdfWriterFlow(doc, input.elements, input.archivalFontMode);
-  if (overlayFlow?.unplacedRows) throw new Error(pdfFlowTableOverflowMessage(overlayFlow.unplacedRows));
-  if (overlayFlow?.remainingLines) throw new Error(pdfFlowOverflowMessage(overlayFlow.remainingLines));
+  const plans = await planExistingPdfWriterFlows(doc,input.elements,input.archivalFontMode);
+  const flowById=new Map(plans.map(plan=>[plan.story.id,plan]));
+  for(const plan of plans){
+    if(plan.unplacedRows)throw new Error(pdfFlowTableOverflowMessage(plan.unplacedRows));
+    if(plan.remainingLines)throw new Error(pdfFlowOverflowMessage(plan.remainingLines));
+    for(const warning of plan.warnings??[])fontWarnings.add(warning);
+  }
   for (const element of elements) {
-    if (overlayFlow?.story.id === element.id) {
+    const overlayFlow=flowById.get(element.id);
+    if (overlayFlow) {
       await drawExistingPdfWriterFlow(doc, overlayFlow, false, input.archivalFontMode,fontWarnings);
       continue;
     }
@@ -648,7 +653,7 @@ function writerListPrefix(block: Extract<PdfBlock, { type: 'list' }>, index: num
 export interface BlankWriterFlowFragment {
   pageIndex: number;
   rect: PdfRect;
-  parts: Array<{ block: PdfBlock; slice: FlowBlockSlice }>;
+  parts: Array<{ block: PdfBlock; slice: FlowBlockSlice; sourceBlockIndex?:number }>;
   table?: { start: number; end: number; data: MeasuredFlowTable; fitted?: boolean };
 }
 
@@ -732,14 +737,14 @@ async function measureFlowStory(story: WriterElementV2, width: number, padding: 
   if (archivalFontMode) scratch.registerFontkit(await loadArchivalFontkit());
   const context = createFlowDrawContext(scratch, scratch.addPage(), story, lib);
   context.archivalFontMode = archivalFontMode;
-  const data: Array<{ block: PdfBlock; measure: FlowMeasuredBlock; lines: StyledLine[]; suppressListTail?: boolean }> = [];
-  for (const block of sourceBlocks) {
+  const data: Array<{ block: PdfBlock; measure: FlowMeasuredBlock; lines: StyledLine[]; suppressListTail?: boolean; sourceBlockIndex:number }> = [];
+  for (const [sourceBlockIndex,block] of sourceBlocks.entries()) {
     if (block.type === 'paragraph' || block.type === 'heading') {
       const layout = await prepareFlowTextBlock(context, block, width - 2 * padding, fontSize);
       if (layout.indentWidth + layout.firstIndent < -padding) {
         throw new Error('A hanging indent extends outside the Auto-flow box. Adjust the indent before exporting.');
       }
-      data.push({ block, lines: layout.lines, measure: {
+      data.push({ block, sourceBlockIndex, lines: layout.lines, measure: {
         kind: block.type, before: layout.typography?.before ?? 0,
         after: layout.typography?.after ?? layout.defaults.after,
         lines: layout.lines.map(line => flowLineMetrics(line, textFlowAdvance(layout, line), layout.headingSize)),
@@ -752,7 +757,7 @@ async function measureFlowStory(story: WriterElementV2, width: number, padding: 
         if (itemWidth <= 0) throw new Error('The list marker is wider than the Auto-flow box. Use a wider box.');
         const lines = await wrapStyledText(context, item.children, itemWidth, fontSize);
         const suppressListTail = index !== block.items.length - 1;
-        data.push({ block: { ...block, start: (block.start ?? 1) + index, items: [item] },
+        data.push({ sourceBlockIndex, block: { ...block, start: (block.start ?? 1) + index, items: [item] },
           lines, suppressListTail, measure: {
             kind: 'list-item', before: 0, after: suppressListTail ? 2 : 6,
             lines: lines.map(line => flowLineMetrics(line, line.height + 2, fontSize, true)),
@@ -769,7 +774,7 @@ async function measureFlowStory(story: WriterElementV2, width: number, padding: 
 function flowFragment(frame: FlowFrame, data: Awaited<ReturnType<typeof measureFlowStory>>, pageIndex: number, rect: PdfRect): BlankWriterFlowFragment {
   return { pageIndex, rect, parts: frame.ranges.map(range => {
     const unit = data[range.blockIndex];
-    return { block: unit.block, slice: {
+    return { block: unit.block, sourceBlockIndex:unit.sourceBlockIndex, slice: {
       lines: unit.lines, start: range.startLine, end: range.endLine, suppressListTail: unit.suppressListTail,
     } };
   }) };
@@ -796,11 +801,27 @@ export function pdfFlowTableOverflowMessage(rows: { first: number; last: number 
   return `${pdfFlowTableRowsLabel(rows)} ${rows.first === rows.last ? 'does' : 'do'} not fit in the approved boxes. Draw a larger box or approve another on a later page. No pages were added.`;
 }
 
-export async function planExistingPdfWriterFlow(doc: PDFDocumentT, elements: readonly WriterElementV2[], archivalFontMode?: boolean): Promise<ExistingPdfWriterFlowPlan | null> {
+/** One source document can contain multiple independently owned stories.
+ * Measure against the original page tree; allocate appended pages in the
+ * same stable z-order used by rendering, without mutating the source. */
+export async function planExistingPdfWriterFlows(doc:PDFDocumentT,elements:readonly WriterElementV2[],archivalFontMode?:boolean):Promise<ExistingPdfWriterFlowPlan[]>{
+  const stories=elements.filter(element=>element.pdfFlowSlots!==undefined&&!element.hidden).sort((a,b)=>a.style.zIndex-b.style.zIndex);
+  const plans:ExistingPdfWriterFlowPlan[]=[];
+  let offset=0;
+  for(const story of stories){
+    const plan=await planExistingPdfWriterFlow(doc,elements,archivalFontMode,story.id);
+    if(!plan)continue;
+    plans.push({...plan,fragments:plan.fragments.map(frame=>frame.appended?{...frame,pageIndex:frame.pageIndex+offset}:frame)});
+    offset+=plan.continuationPageCount??0;
+  }
+  return plans;
+}
+
+export async function planExistingPdfWriterFlow(doc: PDFDocumentT, elements: readonly WriterElementV2[], archivalFontMode?: boolean, storyId?:string): Promise<ExistingPdfWriterFlowPlan | null> {
   const stories = elements.filter(element => element.pdfFlowSlots !== undefined && !element.hidden);
   if (!stories.length) return null;
-  if (stories.length !== 1) throw new Error('Use PDF Auto-flow on one Writer box, note, or table per document.');
-  const story = stories[0];
+  const story=storyId===undefined?(stories.length===1?stories[0]:undefined):stories.find(element=>element.id===storyId);
+  if(!story)throw new Error('Select the source Writer story for this layout.');
   const isTable = story.type === 'tableBox';
   const padding = isTable ? 0 : story.style.padding ?? 8;
   const fontSize = story.style.fontSize ?? DEFAULT_FONT_SIZE;
@@ -831,8 +852,11 @@ export async function planExistingPdfWriterFlow(doc: PDFDocumentT, elements: rea
       || rect.width <= 2 * padding || rect.height <= 2 * padding) {
       skipTableRegion(`The Auto-flow box on page ${target.pageIndex + 1} is outside the page or too small.`); continue;
     }
-    if (elements.some(element => element.id !== story.id && !element.hidden && element.pageIndex === target.pageIndex
-      && intersectsFlowRect(element.rect, rect))) { skipTableRegion(`The Auto-flow box on page ${target.pageIndex + 1} overlaps another Writer element.`); continue; }
+    if (elements.some(element => element.id !== story.id && !element.hidden &&
+      ((element.pageIndex===target.pageIndex&&intersectsFlowRect(element.rect,rect))
+        ||element.pdfFlowSlots?.some(slot=>slot.pageIndex===target.pageIndex&&intersectsFlowRect(slot.rect,rect))))) {
+      skipTableRegion(`The Auto-flow box on page ${target.pageIndex + 1} overlaps another Writer element.`); continue;
+    }
     validated.push({ ...target, basis });
   }
   if (isTable) {

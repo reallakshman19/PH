@@ -163,6 +163,14 @@ describe('runMacroBatch', () => {
     expect(report.evidence.diagnostics[0]?.code).toBe('PDF_METADATA_TYPE_MISMATCH');
   });
 
+  it('continues valid picker entries when another source fails metadata checks',async()=>{
+    const invalid=createSource('notes.txt',pdfBytes(),{type:'text/plain'});
+    const valid=createSource('valid.pdf');
+    const report=await runMacroBatch({sources:[invalid,valid],recipe:RECIPE,continueOnError:true});
+    expect(report.records.map(record=>record.status)).toEqual(['failed','success']);
+    expect(macroMocks.executeMacroRecipe).toHaveBeenCalledTimes(1);
+  });
+
   it('measures selected-file count and aggregate source bytes without an aggregate limit', async () => {
     const sources = [createSource('a.pdf'), createSource('b.pdf', pdfBytes(20))];
 
@@ -803,6 +811,16 @@ describe('runMacroBatch', () => {
     expect(report.records.some((record) => record.status === 'success')).toBe(false);
   });
 
+  it('hands interrupted checkpoints to recovery without reporting the input as successful',async()=>{
+    const controller=new AbortController();const checkpoint=pdfBytes(60);const pending=deferred<MacroExecutionResult>();
+    macroMocks.executeMacroRecipe.mockImplementationOnce(()=>pending.promise);
+    const recovery=vi.fn();const normal=vi.fn();
+    const run=runMacroBatch({sources:[createSource('interrupted.pdf')],recipe:RECIPE,continueOnError:true,abortSignal:controller.signal,onOutputs:normal,onRecoveryOutputs:recovery});
+    await vi.waitFor(()=>expect(macroMocks.executeMacroRecipe).toHaveBeenCalledTimes(1));
+    controller.abort('cancel');pending.resolve({...failureResult('cancelled'),status:'cancelled',recoveryOutcome:'recovered',outputFiles:[{name:'Recovered-interrupted.pdf',bytes:checkpoint}]});
+    const report=await run;expect(report.records[0]?.status).toBe('cancelled');expect(recovery).toHaveBeenCalledWith([{name:'Recovered-interrupted.pdf',bytes:checkpoint}],expect.objectContaining({inputIndex:0}));expect(normal).not.toHaveBeenCalled();
+  });
+
   it('contains no binary values and JSON has no byte-index representation', async () => {
     const report = await runMacroBatch({
       sources: [createSource('safe.pdf', pdfBytes(4096))],
@@ -870,7 +888,7 @@ describe('runMacroBatch', () => {
       RECIPE,
       expect.objectContaining({
         donorFiles,
-        options: { abortSignal: controller.signal },
+        options: { abortSignal: controller.signal, compactStepResults: true, __detachedWriterPublication: true },
       }),
     );
   });

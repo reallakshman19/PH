@@ -1,5 +1,5 @@
-import { rebindCopiedPageAnnotationOwners } from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
+import {captureIncrementalPdfBaseline,serializeIncrementalPdfUpdate} from '@/core/pdf/incrementalPdfUpdate';
 import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
 import { readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotations/readers';
 import { computeCalloutPath } from '@/core/annotations/callout-geometry';
@@ -17,6 +17,10 @@ type DrawTextOptions = {
   x: number;
   y: number;
   fontSize: number;
+  fontFamily?: string;
+  fontWeight?: string;
+  fontStyle?: string;
+  maxWidth?: number;
   color: string;
   opacity: number;
   align: 'left' | 'center' | 'right';
@@ -360,32 +364,13 @@ export class PdfEditAdapter {
   static async extractPages(
     baseBytes: Uint8Array,
     pageIndices: number[],
-    operationOptions: PdfEditOperationOptions & { rebindAnnotationOwners?: boolean } = {},
+    operationOptions: PdfEditOperationOptions & { rebindAnnotationOwners?: boolean; preservePageOrder?: boolean } = {},
   ): Promise<Uint8Array> {
-    const lib = await pdfLib();
-    const { PDFDocument } = lib;
-    const srcDoc = await awaitPdfOperation(
-      PDFDocument.load(baseBytes),
-      operationOptions.signal,
-      'extract pages: load',
-    );
-    const outDoc = await awaitPdfOperation(
-      PDFDocument.create(),
-      operationOptions.signal,
-      'extract pages: create output',
-    );
-    const normalized = normalizePageIndices(pageIndices);
-    const copied = await awaitPdfOperation(
-      outDoc.copyPages(srcDoc, normalized),
-      operationOptions.signal,
-      'extract pages: copy',
-    );
-    for (const page of copied) {
-      pdfCheckpoint(operationOptions.signal, 'extract pages: add page');
-      outDoc.addPage(page);
-      if (operationOptions.rebindAnnotationOwners) rebindCopiedPageAnnotationOwners(page, lib);
-    }
-    return await awaitPdfOperation(outDoc.save(), operationOptions.signal, 'extract pages: save');
+    const {pdfLibMutationEngine}=await import('@/adapters/pdf-mutation/PdfLibMutationEngine');
+    const normalized=operationOptions.preservePageOrder?Array.from(new Set(pageIndices)):normalizePageIndices(pageIndices);
+    const session=await pdfLibMutationEngine.open({bytes:baseBytes,signal:operationOptions.signal});
+    try{return (await session.extractPages(normalized,operationOptions.rebindAnnotationOwners)).bytes;}
+    finally{session.dispose();}
   }
 
   static async removePages(
@@ -572,9 +557,19 @@ export class PdfEditAdapter {
     options: DrawTextOptions,
   ): Promise<Uint8Array> {
     const lib = await pdfLib();
-    const { PDFDocument, StandardFonts, degrees } = lib;
+    const { PDFDocument } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), options.signal, 'draw text: load');
-    const font = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.Helvetica), options.signal, 'draw text: embed font');
+    await PdfEditAdapter.drawTextOnPagesIntoDocument(pdfDoc,lib,options);
+    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'draw text: save');
+  }
+
+  static async drawTextOnPagesIntoDocument(pdfDoc:import('pdf-lib').PDFDocument,lib:PdfLibNs,options:Parameters<typeof PdfEditAdapter.drawTextOnPages>[1]):Promise<void>{
+    const {StandardFonts, degrees}=lib;
+    const family = (options.fontFamily ?? 'Helvetica').toLowerCase();
+    const bold = options.fontWeight === 'bold';
+    const italic = options.fontStyle === 'italic';
+    const fontName = family.startsWith('times') ? (bold ? (italic ? StandardFonts.TimesRomanBoldItalic : StandardFonts.TimesRomanBold) : (italic ? StandardFonts.TimesRomanItalic : StandardFonts.TimesRoman)) : family.startsWith('courier') ? (bold ? (italic ? StandardFonts.CourierBoldOblique : StandardFonts.CourierBold) : (italic ? StandardFonts.CourierOblique : StandardFonts.Courier)) : (bold ? (italic ? StandardFonts.HelveticaBoldOblique : StandardFonts.HelveticaBold) : (italic ? StandardFonts.HelveticaOblique : StandardFonts.Helvetica));
+    const font = await awaitPdfOperation(pdfDoc.embedFont(fontName), options.signal, 'draw text: embed font');
     const totalPages = pdfDoc.getPageCount();
 
     for (const pageIndex of options.pages) {
@@ -592,7 +587,7 @@ export class PdfEditAdapter {
         enableDateToken: options.enableDateToken,
       });
 
-      const textWidth = font.widthOfTextAtSize(text, options.fontSize);
+      const textWidth = Math.max(0,...text.split(/\r?\n/).map(line=>font.widthOfTextAtSize(line, options.fontSize)));
       const x =
         options.align === 'left'
           ? options.x
@@ -605,13 +600,14 @@ export class PdfEditAdapter {
         y: options.y,
         font,
         size: options.fontSize,
+        maxWidth: options.maxWidth,
+        lineHeight: options.fontSize * 1.25,
         color: hexToRgb(options.color, lib),
         opacity: options.opacity,
         rotate: options.rotation !== undefined ? degrees(options.rotation) : undefined,
       });
     }
 
-    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'draw text: save');
   }
 
   static async insertImage(
@@ -632,8 +628,15 @@ export class PdfEditAdapter {
       signal?: AbortSignal;
     }
   ): Promise<Uint8Array> {
-    const { PDFDocument } = await pdfLib();
+    const lib = await pdfLib();
+    const { PDFDocument } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), options.signal, 'insert image: load');
+    await PdfEditAdapter.insertImageIntoDocument(pdfDoc,lib,options);
+    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'insert image: save');
+  }
+
+  static async insertImageIntoDocument(pdfDoc:import('pdf-lib').PDFDocument,lib:PdfLibNs,options:Parameters<typeof PdfEditAdapter.insertImage>[1]):Promise<void>{
+    const {degrees}=lib;
     const image = options.mimeType === 'image/jpeg'
       ? await awaitPdfOperation(pdfDoc.embedJpg(options.imageBytes), options.signal, 'insert image: embed JPEG')
       : await awaitPdfOperation(pdfDoc.embedPng(options.imageBytes), options.signal, 'insert image: embed PNG');
@@ -644,6 +647,10 @@ export class PdfEditAdapter {
     if (options.width && options.height) {
       drawWidth = options.width;
       drawHeight = options.height;
+    } else if (options.width) {
+      drawWidth = options.width; drawHeight = image.height * options.width / image.width;
+    } else if (options.height) {
+      drawHeight = options.height; drawWidth = image.width * options.height / image.height;
     } else if (options.scale) {
       drawWidth = image.width * options.scale;
       drawHeight = image.height * options.scale;
@@ -654,10 +661,13 @@ export class PdfEditAdapter {
       const page = pdfDoc.getPage(pageIndex);
       const pageHeight = page.getHeight();
       const drawY = pageHeight - options.y - drawHeight;
-      page.drawImage(image, { x: options.x, y: drawY, width: drawWidth, height: drawHeight });
+      const rotate = degrees(options.rotation ?? 0);
+      page.drawImage(image, { x: options.x, y: drawY, width: drawWidth, height: drawHeight, rotate, opacity: options.opacity });
+      if ((options.borderWidth ?? 0) > 0) {
+        page.drawRectangle({ x: options.x, y: drawY, width: drawWidth, height: drawHeight, rotate, borderWidth: options.borderWidth, borderColor: hexToRgb(options.borderColor ?? '#000000', lib), borderOpacity: options.opacity });
+      }
     }
 
-    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'insert image: save');
   }
 
   static async drawRedactionBoxes(
@@ -675,6 +685,11 @@ export class PdfEditAdapter {
     const lib = await pdfLib();
     const { PDFDocument } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), options.signal, 'redaction boxes: load');
+    await PdfEditAdapter.drawRedactionBoxesIntoDocument(pdfDoc,lib,options);
+    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'redaction boxes: save');
+  }
+
+  static async drawRedactionBoxesIntoDocument(pdfDoc:import('pdf-lib').PDFDocument,lib:PdfLibNs,options:Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1]):Promise<void>{
     const fill = hexToRgb(options.fillColor, lib);
 
     for (const pageIndex of options.pages) {
@@ -693,7 +708,6 @@ export class PdfEditAdapter {
       });
     }
 
-    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'redaction boxes: save');
   }
 
   static async rotatePage(baseBytes: Uint8Array, pageIndex: number, deltaDegrees: number): Promise<Uint8Array> {
@@ -729,10 +743,23 @@ export class PdfEditAdapter {
       markerEnd?: string;
     }>,
     signal?: AbortSignal,
+    serialization:'full'|'incremental'='full',
   ): Promise<Uint8Array> {
     const lib = await pdfLib();
-    const { PDFDocument, StandardFonts } = lib;
-    const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), signal, 'draw professional callouts: load');
+    const { PDFDocument } = lib;
+    const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes,{updateMetadata:serialization==='full'}), signal, 'draw professional callouts: load');
+    const baseline=serialization==='incremental'?captureIncrementalPdfBaseline(pdfDoc,lib,baseBytes):null;
+    await PdfEditAdapter.drawProfessionalCalloutsIntoDocument(pdfDoc,lib,calloutOps,signal);
+    if(baseline){
+      try{return (await awaitPdfOperation(serializeIncrementalPdfUpdate(pdfDoc,lib,baseline),signal,'draw professional callouts: incremental save')).bytes;}
+      catch{pdfCheckpoint(signal,'draw professional callouts: recover full save');}
+    }
+    return await awaitPdfOperation(pdfDoc.save(), signal, 'draw professional callouts: save');
+  }
+
+  /** Shared native drawing implementation for one-shot and retained sessions. */
+  static async drawProfessionalCalloutsIntoDocument(pdfDoc:import('pdf-lib').PDFDocument,lib:PdfLibNs,calloutOps:Parameters<typeof PdfEditAdapter.drawProfessionalCallouts>[1],signal?:AbortSignal):Promise<void>{
+    const {StandardFonts}=lib;
     const helvetica = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.Helvetica), signal, 'draw professional callouts: embed regular font');
     const helveticaBold = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.HelveticaBold), signal, 'draw professional callouts: embed bold font');
 
@@ -812,7 +839,10 @@ export class PdfEditAdapter {
               thickness: primitive.width,
               color,
             });
-            drawArrowHead(
+            if (primitive.headStyle === 'dot') {
+              const radius = Math.max(1, (primitive.headSize ?? 6) / 3);
+              page.drawEllipse({x:end.x,y:end.y,xScale:radius,yScale:radius,color});
+            } else if (primitive.headStyle !== 'none') drawArrowHead(
               page,
               start.x,
               start.y,
@@ -879,7 +909,7 @@ export class PdfEditAdapter {
       }
     }
 
-    return await awaitPdfOperation(pdfDoc.save(), signal, 'draw professional callouts: save');
+
   }
 
 

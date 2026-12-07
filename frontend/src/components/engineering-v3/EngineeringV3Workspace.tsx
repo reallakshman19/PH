@@ -24,7 +24,7 @@ import type {RouteAttributes} from '@/core/engineering-v3/topology';
 import type {ComponentKind} from '@/core/engineering-v3/components';
 import {pointAt} from '@/core/engineering-v3/geometry';
 import {sourceOfEngineeringRoute} from '@/core/engineering-v3/rasterAttribution';
-import {loadProject,persistProject,restoreSessions} from '@/core/engineering-v3/projectPersistence';
+import {loadProject,persistProject,restoreSessions,inheritEngineeringRegionPersistence,countEngineeringRegionConflicts,exportEngineeringRegionConflicts} from '@/core/engineering-v3/projectPersistence';
 import {makeArchive,exportProjectZip,importProjectFile,isArchiveGeometryOmitted} from '@/core/engineering-v3/projectArchive';
 import {editsForCadPreview,executeCadTransaction} from '@/core/cad-modeling/cadProjectEditsStore';
 import {nativeEditsToRoutes,routeCadEdits} from '@/core/engineering-v3/nativeInterop';
@@ -108,6 +108,8 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const [chainTotal,setChainTotal]=useState(''),[slopeRatio,setSlopeRatio]=useState(''),[slopeDirection,setSlopeDirection]=useState<1|-1>(1),[slopeBasis,setSlopeBasis]=useState<'horizontal'|'centerline'>('horizontal');
   const [anchorX,setAnchorX]=useState(''),[anchorY,setAnchorY]=useState(''),[anchorZ,setAnchorZ]=useState('');
   const [storageNotice,setStorageNotice]=useState(''),[allRegions,setAllRegions]=useState(false),[projectTick,setProjectTick]=useState(0);
+  const [conflicts,setConflicts]=useState<{documentId:string;count:number}>({documentId:'',count:0});
+  const conflictCount=conflicts.documentId===docId?conflicts.count:0;
   const importInput=useRef<HTMLInputElement>(null);
   const publishedRoutes=useRef<Record<string,string>>({});
   const job=useRef<AbortController|null>(null);
@@ -134,6 +136,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   useEffect(()=>()=>{job.current?.abort();tableJob.current?.abort();cadMigration.current?.abort();},[]);
   useEffect(()=>{
     let live=true;
+    void countEngineeringRegionConflicts(docId).then(count=>{if(live)setConflicts({documentId:docId,count});}).catch(()=>{});
     void loadProject(docId).then(project=>{
       if(!live||!project)return;
       restoreSessions(project,engineeringSessions(docId));
@@ -152,9 +155,19 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     if(!session)return;
     engineeringSessions(docId).set(key,session);
     let live=true;
-    void persistProject(docId,engineeringSessions(docId)).then(()=>{if(live)setStorageNotice('Saved locally');}).catch(()=>{if(live)setStorageNotice('Local save unavailable. Export a project ZIP to retain changes.');});
+    void persistProject(docId,engineeringSessions(docId)).then(result=>{
+      if(!live)return;
+      if(result.alternatives){
+        setStorageNotice('Concurrent Canvas edits retained separately. Export alternate edits to recover them.');
+        void countEngineeringRegionConflicts(docId).then(count=>{if(live)setConflicts({documentId:docId,count});}).catch(()=>{if(live)setConflicts({documentId:docId,count:result.alternatives});});
+      }else setStorageNotice('Saved locally');
+    }).catch(()=>{if(live)setStorageNotice('Local save unavailable. Export a project ZIP to retain changes.');});
     return()=>{live=false;};
   },[key,session,docId]);
+  async function saveAlternateEdits(){
+    try{downloadBlob(await exportEngineeringRegionConflicts(docId),'engineering-v3-alternate-edits.zip');}
+    catch(error){setNotice('Alternate edit export unavailable: '+String(error));}
+  }
   async function saveZip(){
     try{
       if(session)engineeringSessions(docId).set(key,session);
@@ -173,18 +186,24 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
         // Do not silently align a different PDF's geometry to the current source.
         setNotice('This project belongs to another PDF. Open its source PDF to restore the drawing.');return;
       }
-      restoreSessions(archive,engineeringSessions(docId),true);
+      const target=engineeringSessions(docId);
+      for(const row of archive.regions)inheritEngineeringRegionPersistence(docId,row.key,target.get(row.key)?.present,row.document);
+      restoreSessions(archive,target,true);
       for(const {key,document} of archive.regions)noteV3ScopeOpened(docId,key,document);
       const restored=engineeringSessions(docId).get(key);
       if(restored){setSession(restored);setProfile(restored.present.base.profile);setSelected([]);}
       setProjectTick(t=>t+1);
-      void persistProject(docId,engineeringSessions(docId)).catch(()=>setStorageNotice('Local save unavailable. Export a project ZIP.'));
+      void persistProject(docId,engineeringSessions(docId)).then(result=>{
+        if(result.alternatives){setStorageNotice('Concurrent edits retained separately. Export alternate edits.');void countEngineeringRegionConflicts(docId).then(count=>setConflicts({documentId:docId,count})).catch(()=>setConflicts({documentId:docId,count:result.alternatives}));}
+      }).catch(()=>setStorageNotice('Local save unavailable. Export a project ZIP.'));
       setNotice('Restored '+archive.regions.length+' regions. '+notes.join(' '));
     }catch(e){setNotice(String(e));}
   }
   function currentSession(){return engineeringSessions(docId).get(key)??session;}
   function commitSession(next:EditSession,track=true){
-    if(track)noteV3ScopeChanged(docId,key,currentSession()?.present,next.present);
+    const before=currentSession()?.present;
+    inheritEngineeringRegionPersistence(docId,key,before,next.present);
+    if(track)noteV3ScopeChanged(docId,key,before,next.present);
     engineeringSessions(docId).set(key,next);setSession(next);
   }
   function ensureSession(){
@@ -467,6 +486,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     <div className="flex flex-wrap items-start gap-2" role="group" aria-label="Canvas project tools">
       <button type="button" className={btn+' font-semibold'} onClick={()=>void run(true)} disabled={busy}>Convert to Canvas</button>
       <button className={btn} onClick={()=>void saveZip()}>Save V3 project ZIP</button>
+       {conflictCount>0&&<button className={btn} onClick={()=>void saveAlternateEdits()}>Export alternate edits ({conflictCount})</button>}
       <details className="rounded border">
         <summary className="cursor-pointer px-2 py-1 font-medium">Project tools</summary>
         <div className="flex flex-wrap gap-1 border-t p-1">

@@ -449,6 +449,7 @@ async function buildImportedDonorNodes(
 }
 
 interface ApplyMutationOptions {
+  nextWriterAssets?: import('./transaction/documentTransaction').CommitDocumentMutationInput['nextWriterAssets'];
   nativeChangesMaterialized?: import('./transaction/documentTransaction').CommitDocumentMutationInput['nativeChangesMaterialized'];
   ocrPagePolicy?: OcrPageMutationPolicy;
   ocrCropChanges?: ReadonlyMap<number, import('@/core/pdf-mutation/pdfMarginCropping').PageCropChange>;
@@ -470,12 +471,14 @@ async function applyMutation(
   assertDocumentMutationOwner(input.owner);
   return commitDocumentMutation({
     owner: input.owner,
+    assertPreparedOutputSource:input.assertPreparedOutputSource,
     command,
     label: commandLabel(command),
     beforeBytes,
     afterBytes,
     nextAnnotations,
     nextWriterElements,
+    nextWriterAssets:options?.nextWriterAssets,
     nextSelectedPages,
     nextCurrentPage,
     nextPageGraph,
@@ -570,7 +573,9 @@ async function finishStructuralPageMutation(input: OwnedCommandInput, context: R
     const result = await applyCommittedSessionMutation(input, context.workingBytes, pageCount, committed,
       annotations, writer, undefined, undefined, graph,
       { ...options, nativeChangesMaterialized: prepared.snapshot });
-    return commandSuccess(input.command, true, message, result.nextBytes, result.nextPageCount);
+    const output=commandSuccess(input.command, true, message, result.nextBytes, result.nextPageCount);
+    if(committed.warnings?.length)return {...output,outcome:'completed_with_warnings',warnings:committed.warnings,message:message+'. '+committed.warnings.join(' ')};
+    return output;
   } catch (cause) {
     if (!isDocumentMutationTransactionError(cause)) throw cause;
     return structuralRecoveryCopy(input, context, committed, cause.message);
@@ -957,15 +962,15 @@ export async function dispatchPdfCommand(
         if (pageIndices.length === 0) {
           return commandError(command, 'VALIDATION_FAILED', 'No pages selected for extraction.');
         }
-        const extractedBytes = await PdfEditAdapter.extractPages(context.workingBytes, pageIndices);
-        assertDocumentMutationOwner(owner);
-        return commandSuccess(command, false, 'Pages extracted', undefined, undefined, [
-          {
-            kind: 'pdf',
-            name: outputName('extract-pages', pageIndices, command.payload.outputName),
-            bytes: extractedBytes,
-          },
-        ]);
+        const extractedSession=await pdfLibMutationEngine.open({bytes:context.workingBytes,signal:input.signal});
+        try{
+          const extracted=await extractedSession.extractPages(pageIndices,true);
+          assertDocumentMutationOwner(owner);
+          const result=commandSuccess(command,false,'Pages extracted',undefined,undefined,[{
+            kind:'pdf',name:outputName('extract-pages',pageIndices,command.payload.outputName),bytes:extracted.bytes,
+          }]);
+          return extracted.warnings?.length?{...result,outcome:'completed_with_warnings',warnings:extracted.warnings,message:result.message+'. '+extracted.warnings.join(' ')}:result;
+        }finally{extractedSession.dispose();}
       }
 
       case 'SPLIT_PAGES':
@@ -2334,11 +2339,28 @@ export async function dispatchPdfCommand(
         const nextPageGraph = ownership?.graph ?? rebuiltPageGraph;
         const nextAnnotations = ownership?.annotations
           ?? rebindAnnotationsByPageNumber(commandAnnotations, rebuiltPageGraph);
-        const nextWriterElements = ownership
+        let nextWriterElements = ownership
           ? ownership.writerElements
           : writerElements
             ? rebindWriterElementsByPageIndex(writerElements, rebuiltPageGraph)
             : undefined;
+        if(input.preparedSplitWriterElements!==undefined){
+          if(command.source!=='macro-runner'||!input.assertPreparedOutputSource||!ownership||!sourceLineage||!writerElements)throw Error('Prepared Split overlay requires the captured live source.');
+          input.assertPreparedOutputSource();
+          const {bindPreparedSplitWriter}=await import('@/core/macro/preparedSplitWriter');
+          nextWriterElements=bindPreparedSplitWriter(input.preparedSplitWriterElements,writerElements,nextPageGraph,context.documentKey);
+        }
+        const stagedAssets=input.resources?.macroWriterAssets;
+        if(stagedAssets?.length&&(command.source!=='macro-runner'||!command.payload.macroWriterElements?.length||writerElements===null))throw Error('Writer assets require a corresponding macro overlay.');
+        if(command.payload.macroWriterElements?.length){
+          if(command.source!=='macro-runner'||writerElements===null)throw Error('No active PDF Writer overlay for detached elements.');
+          const additions=command.payload.macroWriterElements.map(element=>{
+            const page=nextPageGraph.pages[element.pageIndex];
+            if(!page)throw Error('Detached Writer element target page is missing.');
+            return {...element,pageId:page.pageId,documentFingerprint:context.documentKey,pdfFlowSlots:element.pdfFlowSlots?.map(slot=>({...slot,pageId:nextPageGraph.pages[slot.pageIndex]?.pageId??'',pageIndex:nextPageGraph.pages[slot.pageIndex]?slot.pageIndex:-1}))};
+          });
+          nextWriterElements=[...(nextWriterElements??[]),...additions];
+        }
         let result: Awaited<ReturnType<typeof applyMutation>>;
         try {
         result = await applyMutation(
@@ -2351,6 +2373,7 @@ export async function dispatchPdfCommand(
           command.payload.nextCurrentPage,
           nextPageGraph,
           {
+            nextWriterAssets:stagedAssets,
             // With authoritative PageIds, OCR and review anchors follow source
             // pages rather than being rebound to unrelated physical indices.
             ocrPagePolicy: ownership

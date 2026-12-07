@@ -90,7 +90,9 @@ check(
 // Check exact side-effect registration inventory, including duplicates and omissions.
 const macroStepDirectory = path.join(srcDir, 'core', 'macro', 'steps');
 const macroRegisterAll = readFileSync(path.join(macroStepDirectory, 'register-all.ts'), 'utf8');
-const expectedMacroSteps = ['appearance-ops', 'conditional-ops', 'content-ops', 'document-ops', 'page-ops'];
+// The dedicated committed-callout module owns the registered native callout
+// and ISONOTE operations; include that production module in the inventory.
+const expectedMacroSteps = ['appearance-ops', 'conditional-ops', 'content-ops', 'document-ops', 'page-ops', 'professional-callout-commit-ops'];
 const actualMacroSteps = [...macroRegisterAll.matchAll(/^\s*import\s+['"]\.\/([^'"]+)['"]\s*;?/gm)]
   .map(match => match[1]).sort();
 const macroStepsMatch = actualMacroSteps.length === expectedMacroSteps.length

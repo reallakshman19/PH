@@ -20,7 +20,7 @@ import type { MacroExecutionBudget, MacroResourceLimits } from './resourceBudget
 
 import type { AppearanceReplacementRule } from '../annotations/appearanceQueries';
 
-export type MacroStep =
+export type MacroStep = { enabled?: boolean } & (
   | { op: 'replace_annotation_properties'; selector: PageSelector; rules: AppearanceReplacementRule[] }
   | {
       op: 'add_content_page';
@@ -32,7 +32,8 @@ export type MacroStep =
   | {
       op: 'add_image_header_page';
       position: InsertPosition;
-      imageSrc: string;
+      imageSrc?: string;
+      donorFileId?: string;
       headerHeight?: number;
       title: string;
       subtitle?: string;
@@ -40,10 +41,10 @@ export type MacroStep =
       size?: 'a4' | 'letter';
     }
   | { op: 'select_pages'; selector: PageSelector }
-  | { op: 'merge_files'; donorFileIds: string[] }
-  | { op: 'insert_pdf'; donorFileId: string; atIndex: number }
-  | { op: 'extract_pages'; selector: PageSelector; outputName?: string }
-  | { op: 'split_pages'; selector: PageSelector; outputName?: string }
+  | { op: 'merge_files'; donorFileIds: string[]; donorPageRanges?: Record<string, string> }
+  | { op: 'insert_pdf'; donorFileId: string; atIndex: number; donorPageRange?: string }
+  | { op: 'extract_pages'; selector: PageSelector; outputName?: string; outputKey?: string }
+  | { op: 'split_pages'; selector: PageSelector; outputName?: string; outputKey?: string }
   | { op: 'duplicate_pages'; selector: PageSelector }
   | { op: 'rotate_pages'; selector: PageSelector; degrees: 90 | 180 | 270 }
   | { op: 'remove_pages'; selector: PageSelector }
@@ -134,6 +135,7 @@ export type MacroStep =
       width: number;
       height?: number;
       content: string;
+      representation?:'editable'|'image';
       styles: import('../callout/types').CalloutStyles;
     }
   | {
@@ -144,6 +146,7 @@ export type MacroStep =
     }
   | {
       op: 'place_isonote_batch';
+      findTag?: import('./psIsonote/workflowFindTag').FindTagConfig;
       placements: Array<{
         pageNumber: number;
         callout: import('./psIsonote/professional/model').ProfessionalCalloutModel;
@@ -157,6 +160,7 @@ export type MacroStep =
       y: number;
       width: number;
       tableData: import('../callout/types').CalloutTableData;
+      representation?: 'native' | 'image' | 'editable';
     }
   | {
       op: 'adjust_image';
@@ -182,7 +186,7 @@ export type MacroStep =
       fillColor?: string;
     }
   | { op: 'conditional'; condition: MacroCondition; then: MacroStep[]; else?: MacroStep[] }
-  | { op: 'apply_template_vars'; vars: Record<string, string> };
+  | { op: 'apply_template_vars'; vars: Record<string, string> });
 
 export type MacroCondition =
   | { type: 'page_count_gt'; value: number }
@@ -194,6 +198,19 @@ export interface MacroRecipe {
   id: string;
   name: string;
   dryRun?: boolean;
+  /** Saved unfinished configuration; execution still uses normal per-step checks. */
+  draft?: boolean;
+  runtimeVariables?: Record<string,string>;
+  /** Explicit policy for numeric targets after a structural step is incomplete. */
+  pageTargetRecovery?: 'skip-uncertain' | 'use-current-document';
+  /** Editable placement/donor recovery; legacy workflows default to visible output. */
+  editableFallback?: 'visible' | 'skip';
+  /** Shared native mutation execution and explicit worker recovery policy. */
+  pdfMutationMode?:'worker'|'main'|'legacy';
+  pdfWorkerRecovery?:'main'|'legacy';
+  pdfCheckpointMode?:'incremental'|'full';
+  /** Maximum consecutive byte-independent edits per recoverable checkpoint; 1 disables grouping. */
+  pdfDeferredGroupSize?:number;
   steps: MacroStep[];
 }
 
@@ -207,12 +224,36 @@ export interface MacroExecutionContext {
   donorFiles?: Record<string, Uint8Array>;
   now?: Date;
   options?: {
+    /** Continue independent operations and retain successful mutations. */
+    progressive?: boolean;
+    pageTargetRecovery?: MacroRecipe['pageTargetRecovery'];
+    editableFallback?: MacroRecipe['editableFallback'];
+    /** Detached runs publish staged objects using the production round-trip PDF exporter. */
+    __detachedWriterPublication?: boolean;
+    /** Direct live Split may retain the native remainder separately from its portable editable PDF. */
+    __prepareLiveSplit?:boolean;
+    /** Immutable live PDF overlay snapshot used for a detached structural run. */
+    __detachedSourceWriter?:import('./workflowWriterState').WorkflowWriterState;
     abortOnError?: boolean;
     rollbackOnError?: boolean;
     resourceLimits?: Partial<MacroResourceLimits>;
     abortSignal?: AbortSignal;
     /** Internal shared counter/deadline used by nested conditional steps. */
     __runtimeBudget?: MacroExecutionBudget;
+    /** Measured source-coordinate table partition owned by the isolated step. */
+    __flowPartition?:{selected:import('./workflowWriterState').WorkflowWriterState;remaining:import('./workflowWriterState').WorkflowWriterState};
+    __dependencies?:import('./workers/dependencyExecution').WorkflowDependencyExecution;
+    __pdfMutation?:import('./workers/workflowPdfExecution').WorkflowPdfExecution;
+    /** Interactive and batch consumers need final bytes, not each intermediate revision. */
+    compactStepResults?:boolean;
+    __findOcrCache?: import('./psIsonote/workflowOcrText').WorkflowFindOcrCache;
+    /** Resolve only resources referenced by the executing, expanded step. */
+    __resolveStepResources?: (step: MacroStep) => Promise<{files:Record<string,Uint8Array>;warnings:string[]}>;
+    /** Session-only Writer publication on a terminal table operation. */
+    __writerFingerprint?:string;
+    __terminalWriterTable?:boolean;
+    /** Internal observer of completed atomic steps, including nested branches. */
+    __onCommittedStep?: (state: import('./registry').MacroMutableState) => void;
   };
 }
 

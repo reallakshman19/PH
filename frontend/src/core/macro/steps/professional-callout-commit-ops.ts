@@ -1,3 +1,9 @@
+import {workflowPdfEdit} from '../workers/workflowPdfExecution';
+import {exactPrefix} from '../workers/calloutWriteProtocol';
+import { scanPsIsonoteReferences, planPsIsonoteCallouts } from '../psIsonote/psIsonoteRecipe';
+import { resolveFindTagMappings } from '../psIsonote/workflowFindTag';
+import { throwIfAborted, isOperationCancelledError } from '@/core/cancellation/operationCancellation';
+import {getMacroExecutionBudget,MacroResourceLimitError} from '../resourceBudget';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { verifyProfessionalCalloutOutput } from '../../annotation-verification/output-verifier';
 import { verifyPsIsonoteOutput } from '../psIsonote/psIsonoteVerification';
@@ -55,7 +61,7 @@ function resolvePages(
     {
       pageCount: state.pageCount,
       selectedPages: state.selectedPages,
-      currentPage: ctx.currentPage,
+      currentPage: state.currentPage ?? ctx.currentPage,
     },
   );
 }
@@ -65,8 +71,7 @@ function resolvePages(
  *
  * A committed PS/ISONOTE callout is written once into candidate PDF bytes. Editable
  * review overlays belong to the pre-commit review lifecycle and must not be created
- * by this executor. Import this module after content-ops so it intentionally replaces
- * the legacy executor that also inserted a second annotation-store rectangle.
+ * by this executor. This is the only production professional-callout mutation.
  */
 export async function executeCommittedProfessionalCallout(
   step: PlaceProfessionalCalloutStep,
@@ -85,7 +90,7 @@ export async function executeCommittedProfessionalCallout(
       };
     }
 
-    const updatedBytes = await PdfEditAdapter.drawProfessionalCallout(
+    const updatedBytes = ctx.options?.__pdfMutation&&ctx.options.__pdfMutation.mode!=='legacy'?await workflowPdfEdit(ctx).callouts(state.workingBytes,[{pages:toZeroBasedPageIndices(pages),callout:step.callout}],'incremental'):await PdfEditAdapter.drawProfessionalCallout(
       state.workingBytes,
       {
         pages: toZeroBasedPageIndices(pages),
@@ -138,7 +143,7 @@ export async function executeCommittedProfessionalCallout(
   }
 }
 
-/** Register the authoritative committed-callout executor as single-authority override. */
+/** Register the authoritative committed-callout executor. */
 export function registerCommittedProfessionalCallout(): void {
   macroRegistry.register(
     'place_professional_callout',
@@ -152,38 +157,122 @@ registerCommittedProfessionalCallout();
 macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
   if (step.op !== 'place_isonote_batch') throw new Error('Expected a Find and Tag batch.');
   const signal = ctx.options?.abortSignal;
+  // Direct preplanned placements retain their existing adapter contract.
+  const config=step.findTag;
+
   try {
-    if (step.placements.some(({ pageNumber }) => pageNumber > state.pageCount)) {
-      throw new Error('A Find and Tag target page is no longer in the PDF. Preview again.');
-    }
-    const expectedMarkers = step.placements.map(({ callout, pageNumber, mappingHash }) => ({
-      psNo: callout.psNo,
-      occurrenceId: callout.id,
-      mappingHash,
-      professionalModel: callout,
-      visibleNoteText: callout.note,
-      pageNumber,
-    }));
-    const candidate = await PdfEditAdapter.drawProfessionalCallouts(state.workingBytes,
-      expectedMarkers.map((marker) => ({
-        callout: marker.professionalModel,
-        pages: [marker.pageNumber - 1],
-        marker: versionedMarkerForOccurrence(marker),
-        markerEnd: ISO_NOTE_CONTENT_END,
-      })), signal);
-    const verification = await verifyPsIsonoteOutput({
-      outputBytes: candidate,
-      outputDocumentKey: null,
-      expectedPageCount: state.pageCount,
-      expectedMarkers,
-      requirePairedNote: true,
-      signal,
+    const warnings: string[] = [];
+    let fullRewriteReported=false;
+    const budget=getMacroExecutionBudget(ctx);
+    type Placement=NonNullable<typeof step.placements>[number];
+    function markersFor(placements:readonly Placement[]){
+    const expectedMarkers=placements.flatMap(({callout,pageNumber,mappingHash})=>{
+      if(!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>state.pageCount){
+        warnings.push('Page '+pageNumber+': callout target unavailable.');return [];
+      }
+      return [{psNo:callout.psNo,occurrenceId:callout.id,mappingHash,professionalModel:callout,visibleNoteText:callout.note,pageNumber}];
     });
-    if (!verification.verified) {
-      throw new Error(`Find and Tag output did not verify: ${verification.diagnostics[0]?.message ?? 'Verification failed.'}`);
+      return expectedMarkers;
     }
-    return resultWithBytes('success', `Placed and verified ${expectedMarkers.length} callout(s).`, candidate);
+    type ExpectedMarker=ReturnType<typeof markersFor>[number];
+    let candidate=state.workingBytes;
+    let appliedCount=0;
+    let verifiedCount=0;
+    let malformedCount=0;
+    async function writeGroup(group:ExpectedMarker[]):Promise<void>{
+      if(!group.length)return;
+      throwIfAborted(signal,'Find and Tag write');
+      const before=candidate;
+      try{
+        const ops=group.map(marker=>({callout:marker.professionalModel,pages:[marker.pageNumber-1],marker:versionedMarkerForOccurrence(marker),markerEnd:ISO_NOTE_CONTENT_END}));
+        const serialization=config?.serialization??(config?'incremental':'full');
+        const next=config?await workflowPdfEdit(ctx).callouts(before,ops,serialization,config.mutationMode,config.workerRecovery):await PdfEditAdapter.drawProfessionalCallouts(before,ops,signal,serialization);
+        if(serialization==='incremental'&&!fullRewriteReported&&!exactPrefix(before,next)){fullRewriteReported=true;warnings.push('Incremental serialization unavailable for this PDF; full native rewrite used.');}
+        // A marker without the intended visible note would suppress later
+        // Find and Tag retries. Isolate only the malformed writes; keep good ones.
+        let verification:Awaited<ReturnType<typeof verifyPsIsonoteOutput>>|undefined;
+        try{verification=await verifyPsIsonoteOutput({outputBytes:next,outputDocumentKey:null,expectedPageCount:state.pageCount,expectedMarkers:group,requirePairedNote:true,signal});}
+        catch(error){throwIfAborted(signal,'Find and Tag verification');warnings.push('Post-write check unavailable: '+String(error));}
+        const inspectionUnavailable=verification?.diagnostics.some(d=>d.code==='PS_ISONOTE_OUTPUT_OPEN_FAILED');
+        const definiteFailure=verification?.diagnostics.some(d=>d.code==='PS_ISONOTE_OUTPUT_PAGE_COUNT_MISMATCH'||(!inspectionUnavailable&&(d.code==='PS_ISONOTE_CALLOUT_TEXT_MISSING'||d.code==='PS_ISONOTE_MARKER_DUPLICATE'||d.code==='PS_ISONOTE_MARKER_MISSING')));
+        if(definiteFailure){
+          if(group.length===1){malformedCount++;warnings.push('Find and Tag output did not verify for '+group[0].psNo+': '+verification!.diagnostics.map(d=>d.message).join('; '));return;}
+          const middle=Math.floor(group.length/2);await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));return;
+        }
+        if(verification&&!verification.verified)warnings.push('Post-write check: '+verification.diagnostics.map(d=>d.message).join('; '));
+        // Observe the completed group before starting the next one. Do not
+        // mutate the parent state here; the normal step commit still owns it.
+        budget?.afterStep(state,[{type:'bytes_updated',bytes:next}]);
+        candidate=next;appliedCount+=group.length;
+        if(verification?.verified)verifiedCount+=group.length;
+        ctx.options?.__onCommittedStep?.({...state,workingBytes:candidate});
+      }catch(error){
+        throwIfAborted(signal,'Find and Tag write');
+        if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError)throw error;
+        if(group.length===1){warnings.push('Page '+group[0].pageNumber+': '+group[0].psNo+' not written: '+String(error));return;}
+        const middle=Math.floor(group.length/2);
+        await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));
+      }
+    }
+
+    async function writePlacements(placements:readonly Placement[]){
+      const expectedMarkers=markersFor(placements);
+    // Empty visible primitives are a definite malformed operation, not a
+    // verification availability issue. Never write its hidden marker.
+    const usable=expectedMarkers.filter(marker=>{
+      if(marker.professionalModel.primitives.some(p=>p.type==='text'&&p.text.trim()))return true;
+      malformedCount++;warnings.push('Find and Tag output did not verify for '+marker.psNo+': no visible text primitives.');return false;
+    });
+    const requested=config?.writeBatchSize;
+    const batchSize=typeof requested==='number'&&Number.isFinite(requested)&&requested>=0?Math.floor(requested):100;
+    if(batchSize===0)await writeGroup(usable);
+    else for(let start=0;start<usable.length;start+=batchSize){
+      try{await writeGroup(usable.slice(start,start+batchSize));}
+      catch(error){
+        if(error instanceof MacroResourceLimitError&&error.code==='MACRO_WORKING_PDF_BYTES_EXCEEDED'){
+          warnings.push('Remaining group not written: '+error.message+'; completed groups retained.');continue;
+        }
+        throw error;
+      }
+    }
+
+    }
+    if(step.findTag){
+      const config=step.findTag;
+      const {mappings,warnings:mappingWarnings}=resolveFindTagMappings(config,ctx.donorFiles,signal);
+      warnings.push(...mappingWarnings);
+      if(!mappings.length)return {status:'warning',message:'No usable Find and Tag mappings. '+warnings.join('; '),sideEffects:[]};
+      let skipped=0;
+      let scan:Awaited<ReturnType<typeof scanPsIsonoteReferences>>;
+      try{scan=await scanPsIsonoteReferences(state.workingBytes,mappings,{
+        selector:config.selector,currentPage:state.currentPage??ctx.currentPage,selectedPages:state.selectedPages,
+        skipExisting:config.skipExisting,recognition:config.recognition,ocr:config.ocr,ocrCache:ctx.options?.__findOcrCache,signal,continueOnPageError:true,
+        scanBatchPages:config.scanBatchPages??16,
+        onScanBatch:async batch=>{
+          warnings.push(...(batch.warnings??[]));skipped+=batch.skippedExisting.length;
+          if(batch.staleExisting.length)warnings.push(batch.staleExisting.length+' existing callouts have changed mappings; retained.');
+          const placements=planPsIsonoteCallouts(batch,config.layout).flatMap(item=>{
+            if(!item.professionalModel){warnings.push('Page '+item.pageNumber+': '+item.psNo+' has no usable placement; mapping retained.');return [];}
+            if(item.layoutStatus!=='placed')warnings.push('Page '+item.pageNumber+': '+item.psNo+' used fallback placement; inspect possible overlap.');
+            return [{pageNumber:item.pageNumber,callout:item.professionalModel,mappingHash:item.mappingHash}];
+          });
+          await writePlacements(placements);
+        },
+      });
+      }catch(error){
+        throwIfAborted(signal,'Find and Tag scan');
+        if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError||!appliedCount)throw error;
+        return resultWithBytes('warning','Retained '+appliedCount+' completed callout(s); later scan was interrupted: '+String(error)+' '+warnings.join('; '),candidate);
+      }
+      if(scan.missingPsNumbers.length)warnings.push('Not found: '+scan.missingPsNumbers.join(', '));
+      if(!appliedCount&&skipped)warnings.push(skipped+' callout(s) already present.');
+    }else await writePlacements(step.placements??[]);
+    if(!appliedCount)return {status:malformedCount?'error':'warning',message:'No callouts written. '+warnings.join('; '),sideEffects:[]};
+    const message=verifiedCount===appliedCount?'Placed and verified '+appliedCount+' callout(s).':'Placed '+appliedCount+' callout(s); '+verifiedCount+' verified.';
+    return resultWithBytes(warnings.length?'warning':'success',message+(warnings.length?' '+warnings.join('; '):''),candidate);
   } catch (error) {
+    throwIfAborted(signal,'Find and Tag');
+    if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError)throw error;
     return { status: 'error', message: error instanceof Error ? error.message : String(error), sideEffects: [] };
   }
 });

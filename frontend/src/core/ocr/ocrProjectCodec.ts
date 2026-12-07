@@ -429,6 +429,7 @@ export function normalizeOcrDocumentResultFingerprint(
       return {
         ...page,
         ...(viewportTransform ? { viewportTransform } : {}),
+        unlocatedText: Array.isArray(page.unlocatedText) ? page.unlocatedText.filter((text) => typeof text === 'string') : undefined,
         words: page.words?.map((word) => ({
         ...word,
         bbox: { ...word.bbox },

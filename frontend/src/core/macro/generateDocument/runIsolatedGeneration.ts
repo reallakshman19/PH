@@ -15,6 +15,7 @@ export function runGenerationRecipeOnSnapshot(
   recipe: MacroRecipe,
   source: GenerationSourceSnapshot,
   abortSignal?: AbortSignal,
+  donorFiles:Record<string,Uint8Array>={},
 ): Promise<MacroExecutionResult> {
   return executeMacroRecipe(recipe, {
     workingBytes: Uint8Array.from(source.workingBytes),
@@ -22,8 +23,8 @@ export function runGenerationRecipeOnSnapshot(
     selectedPages: [...source.selectedPages],
     currentPage: source.currentPage,
     fileName: source.fileName,
-    donorFiles: {},
+    donorFiles,
     now: source.now,
-    options: { abortSignal },
+    options: { abortSignal, __detachedWriterPublication: true },
   });
 }

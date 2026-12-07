@@ -1,3 +1,4 @@
+import {bindEngineeringRevision,useEngineeringStore} from '@/core/engineering-workspace/store';
 import {
   saveAnnotations,
 } from '@/core/annotations/persistence';
@@ -745,6 +746,7 @@ function installRecoveryCheckpoint(
     }),
   );
 
+  if(state.engineering!==undefined)bindEngineeringRevision(state.engineering,checkpointBytes);
   useHistoryStore
     .getState()
     .clear();
@@ -886,6 +888,7 @@ function captureRecoverySnapshot() {
       useWriterV2Store.getState(),
     ocr:
       useOcrStore.getState(),
+    engineering:useEngineeringStore.getState(),
     history:
       useHistoryStore.getState(),
   };
@@ -909,6 +912,7 @@ function restoreRecoverySnapshot(
   useOcrStore.setState(
     snapshot.ocr,
   );
+  useEngineeringStore.setState(snapshot.engineering);
   useHistoryStore.setState(
     snapshot.history,
   );

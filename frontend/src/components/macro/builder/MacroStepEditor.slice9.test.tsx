@@ -123,7 +123,7 @@ describe('MacroStepEditor slice 9', () => {
     });
 
     expect(screen.getAllByText(/fontSize/).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Save Workflow' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save Draft' })).toBeEnabled();
 
     fireEvent.change(screen.getByLabelText('Font Size'), {
       target: { value: '14' },
@@ -132,65 +132,33 @@ describe('MacroStepEditor slice 9', () => {
     expect(screen.getByText('Recipe is valid.')).toBeInTheDocument();
   });
 
-  it('edits string-list donor files', () => {
-    render(<MacroRecipeBuilder />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Add Merge Files' }));
-
-    fireEvent.change(screen.getByLabelText('Donor File IDs'), {
-      target: { value: 'donorA\ndonorB' },
-    });
-
+  it('configures donor page ranges without exposing internal IDs', () => {
+    render(<MacroRecipeBuilder initialRecipe={{ id: 'merge', name: 'Merge', steps: [{ op: 'merge_files', donorFileIds: ['cover.pdf', 'drawings.pdf'] }] }} />);
+    expect(screen.getByRole('button', { name: 'Add PDFs' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Donor File IDs')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Source pages 2'), { target: { value: '3, 1-2' } });
+    fireEvent.click(screen.getByLabelText('Move source 2 up'));
     exportSource();
-
-    const json = (screen.getByLabelText('Macro JSON') as HTMLTextAreaElement).value;
-    expect(json).toContain('"donorA"');
-    expect(json).toContain('"donorB"');
+    const recipe = JSON.parse((screen.getByLabelText('Macro JSON') as HTMLTextAreaElement).value);
+    expect(recipe.steps[0].donorFileIds).toEqual(['drawings.pdf', 'cover.pdf']);
+    expect(recipe.steps[0].donorPageRanges).toEqual({ 'drawings.pdf': '3, 1-2' });
   });
 
-  it('edits JSON tableData and saves valid recipe', () => {
+  it('edits table cells and saves typed recipe without JSON', () => {
     render(<MacroRecipeBuilder />);
-
     fireEvent.click(screen.getByRole('button', { name: 'Add Place Table' }));
-
-    fireEvent.change(screen.getByLabelText('Table Data'), {
-      target: {
-        value: JSON.stringify({
-          columns: [{ id: 'c1', label: 'Item' }],
-          rows: [
-            {
-              id: 'r1',
-              cells: [{ id: 'r1c1', text: 'Pump' }],
-            },
-          ],
-          style: {
-            borderColor: '#111827',
-            headerBg: '#f1f5f9',
-            fontSize: 10,
-          },
-        }),
-      },
-    });
-
+    fireEvent.change(screen.getByLabelText('Cell 1,1'), { target: { value: 'Pump' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Workflow' }));
-
-    expect(localStorage.getItem(CUSTOM_MACRO_RECIPE_STORAGE_KEY)).toContain('place_table');
+    expect(localStorage.getItem(CUSTOM_MACRO_RECIPE_STORAGE_KEY)).toContain('Pump');
   });
 
-  it('surfaces invalid JSON without corrupting current recipe', () => {
+  it('adds a table row through the visual editor', () => {
     render(<MacroRecipeBuilder />);
-
     fireEvent.click(screen.getByRole('button', { name: 'Add Place Table' }));
-
-    fireEvent.change(screen.getByLabelText('Table Data'), {
-      target: { value: '{bad' },
-    });
-
-    expect(screen.getByRole('alert')).toHaveTextContent(/Invalid JSON/);
-
+    fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
+    fireEvent.change(screen.getByLabelText('Cell 2,1'), {target:{value:'Valve'}});
     exportSource();
-
-    expect((screen.getByLabelText('Macro JSON') as HTMLTextAreaElement).value).toContain('"op": "place_table"');
+    expect((screen.getByLabelText('Macro JSON') as HTMLTextAreaElement).value).toContain('Valve');
   });
 
   it('edits conditional condition', () => {

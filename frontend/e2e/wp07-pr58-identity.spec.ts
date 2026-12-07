@@ -57,12 +57,12 @@ async function createR5RotatedAnnotatedSource(): Promise<Uint8Array> {
   return new Uint8Array(await document.save());
 }
 
-async function openDocumentAndBuilder(page: Page): Promise<void> {
+async function openDocumentAndBuilder(page: Page, suppliedBytes?:Uint8Array): Promise<void> {
   await stubNativeFilePickers(page);
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Browse Files' })).toBeVisible();
 
-  const bytes = await createThreePageSource();
+  const bytes = suppliedBytes??await createThreePageSource();
   const sourceFile = Buffer.from(bytes);
   const sourceSha256 = createHash('sha256').update(sourceFile).digest('hex');
   await persistPublicSyntheticEvidence(`source-${sourceSha256}.pdf`, sourceFile);
@@ -199,7 +199,7 @@ test('WP07 M03: original B survives removal and is duplicated after selection re
   expect(sourceOrder).toEqual(['B', 'B', 'C']);
 });
 
-test('WP07 M03: remove-all preflight blocks Run and preserves native source', async ({ page }) => {
+test('WP07 M03: remove-all preflight is advisory and native source remains intact', async ({ page }) => {
   await openDocumentAndBuilder(page);
   await importRecipe(page, [
     { op: 'remove_pages', selector: { mode: 'all' } },
@@ -209,21 +209,22 @@ test('WP07 M03: remove-all preflight blocks Run and preserves native source', as
   await builder.getByTestId('macro-builder-test-run').click();
   const preflight = builder.getByTestId('macro-builder-preflight');
   await expect(preflight).toContainText('Cannot remove all pages');
-  await expect(builder.getByTestId('macro-builder-run')).toBeDisabled();
-  await expect(builder.getByText('Test Run found blocking issues.')).toBeVisible();
+  await expect(builder.getByTestId('macro-builder-run')).toBeEnabled();
+  await expect(builder.getByText(/Test Run found issues/)).toBeVisible();
+  await builder.getByTestId('macro-builder-run').click();
+  await expect(builder.getByRole('status').filter({hasText:/Cannot remove all pages/i})).toBeVisible({timeout:20_000});
 
   const actual = await saveAndInspect(page);
   expect(actual).toEqual(['A', 'B', 'C']);
 });
 
-test('WP07 M03: undo and redo recover the original and transformed native PDF', async ({ page }) => {
+test('WP07 M03: undo and redo recover the original and transformed native PDF without mandatory preview', async ({ page }) => {
   await openDocumentAndBuilder(page);
   await importRecipe(page, [
     { op: 'select_pages', selector: { mode: 'list', pages: [1, 3] } },
     { op: 'duplicate_pages', selector: { mode: 'selected' } },
   ]);
   const builder = page.locator('[data-macro-builder="true"]');
-  await builder.getByTestId('macro-builder-test-run').click();
   await expect(builder.getByTestId('macro-builder-run')).toBeEnabled();
   await builder.getByTestId('macro-builder-run').click();
   await expect(builder.getByText('Workflow complete.', { exact: false })).toBeVisible();
@@ -1254,4 +1255,75 @@ test('WP07 R5: native rotated annotations survive batch extraction in both prima
     Buffer.from(JSON.stringify({ report, sourceSha256, before, nativeOutputs }, null, 2)),
   );
   process.stdout.write(('WP07_R5_ROTATED_NATIVE source=ABC output=ABC,A rotation=90 note_identity=true native_annotation=1 each_output=true') + '\n');
+});
+
+// Real browser OCR, native extraction, macro commit and independent PDF readback.
+test('Find and Tag workflow annotates both native and raster tags on a mixed sheet', async ({page})=>{
+  test.setTimeout(150_000);
+  const encoded=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=1000;canvas.height=260;
+    const ctx=canvas.getContext('2d')!;ctx.fillStyle='white';ctx.fillRect(0,0,1000,260);
+    ctx.font='bold 100px Arial';ctx.fillStyle='black';ctx.fillText('ACTUATOR',35,165);return canvas.toDataURL().split(',')[1];
+  });
+  const pdf=await PDFDocument.create();const font=await pdf.embedFont(StandardFonts.HelveticaBold);
+  const sheet=pdf.addPage([792,612]);sheet.drawText('VALVE-12',{x:90,y:475,font,size:22});
+  const scan=await pdf.embedPng(Buffer.from(encoded,'base64'));sheet.drawImage(scan,{x:90,y:245,width:400,height:104});
+  const second=pdf.addPage([792,612]);second.drawText('VALVE-12',{x:90,y:475,font,size:22});
+  await openDocumentAndBuilder(page,await pdf.save());
+  await importRecipe(page,[{op:'place_isonote_batch',placements:[],findTag:{
+    selector:{mode:'all'},source:'inline',rows:[{find:'VALVE-12',label:'',note:'Inspect native valve'},{find:'ACTUATOR',label:'',note:'Inspect scanned actuator'}],
+    delimiter:',',hasHeader:false,findColumn:0,noteColumn:2,skipExisting:true,recognition:'mixed',
+    ocr:{profile:'clean-scan',scale:3,retry:'none',cachePages:2,cacheBytes:2_000_000},scanBatchPages:1,writeBatchSize:1,layout:{placement:'auto',noteWidth:200,fontSize:12}
+  }}]);
+  const builder=page.locator('[data-macro-builder="true"]');
+  await builder.getByTestId('macro-builder-run').click();
+  await expect(builder.getByRole('status').filter({hasText:/Workflow completed with warnings|Workflow complete/})).toBeVisible({timeout:120_000});
+  const details=builder.locator('details').filter({hasText:'Run details'});
+  await details.locator('summary').click();
+  process.stdout.write('WORKFLOW_MIXED_OCR_RESULT '+JSON.stringify(await details.innerText())+'\n');
+  await builder.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('tab',{name:'File'}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.locator('button:has(svg.lucide-save.w-4)').click()]);
+  const path=await download.path();expect(path).toBeTruthy();
+  const out=await getDocument({data:new Uint8Array(await readFile(path!))}).promise;
+  try{
+    expect(out.numPages).toBe(2);
+    const items=(await (await out.getPage(1)).getTextContent()).items;
+    const text=items.map(item=>'str' in item?item.str:'').join(' ').replace(/\s+/g,' ');
+    expect(text.split('Inspect native valve')).toHaveLength(2); expect(text.split('Inspect scanned actuator')).toHaveLength(2);
+    const secondText=(await (await out.getPage(2)).getTextContent()).items.map(item=>'str' in item?item.str:'').join(' ').replace(/\s+/g,' ');
+    expect(secondText).toContain('Inspect native valve');expect(secondText).not.toContain('Inspect scanned actuator');
+  }finally{await out.destroy();}
+});
+
+// Two actual pages in one browser context share IndexedDB and BroadcastChannel.
+test('A22-R: ordinary extracted PDF publication and receipt reconcile across two tabs',async({page,context})=>{
+  const other=await context.newPage();
+  try{
+    await openDocumentAndBuilder(other,await createR5RotatedAnnotatedSource());
+    await other.locator('[data-macro-builder="true"]').getByRole('button',{name:'Close',exact:true}).click();
+    await openDocumentAndBuilder(page);
+    await importRecipe(page,[{op:'extract_pages',selector:{mode:'list',pages:[2]},outputName:'cross-tab-page-b.pdf'}]);
+    const builder=page.locator('[data-macro-builder="true"]');
+    await builder.getByTestId('macro-builder-run').click();
+    await expect(builder.getByText('Workflow complete.',{exact:false})).toContainText('queued');
+    await builder.getByRole('button',{name:'Close',exact:true}).click();
+    const firstQueue=page.getByTestId('macro-output-queue');
+    await expect(firstQueue).toContainText('cross-tab-page-b.pdf');
+    await other.bringToFront();
+    const secondQueue=other.getByTestId('macro-output-queue');
+    await expect(secondQueue).toContainText('cross-tab-page-b.pdf',{timeout:15_000});
+    const [download]=await Promise.all([other.waitForEvent('download'),secondQueue.getByRole('button',{name:'Save',exact:true}).click()]);
+    expect(download.suggestedFilename()).toBe('cross-tab-page-b.pdf');
+    const native=await getDocument({data:new Uint8Array(await readFile(await download.path() as string))}).promise;
+    try{
+      expect(native.numPages).toBe(1);
+      const content=await (await native.getPage(1)).getTextContent();
+      expect(content.items.map(item=>'str' in item?item.str:'').join(' ')).toContain('WP07 NATIVE SOURCE PAGE B');
+    }finally{await native.destroy();}
+    await secondQueue.getByRole('button',{name:'Confirm received'}).click();
+    await expect(secondQueue).toHaveCount(0);
+    await page.bringToFront();
+    await expect(firstQueue).toHaveCount(0,{timeout:15_000});
+  }finally{await other.close();}
 });

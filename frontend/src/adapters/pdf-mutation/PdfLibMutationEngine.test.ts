@@ -215,6 +215,31 @@ describe('PdfLibMutationEngine', () => {
     session.dispose();
   });
 
+  it('reuses the committed parsed graph only for the exact returned revision and discards uncommitted edits',async()=>{
+    const source=await createPdf(),engine=new PdfLibMutationEngine({retainCommitted:true});
+    const loadSpy=vi.spyOn(PDFDocument,'load');
+    try{
+      const first=await engine.open({bytes:source});
+      first.rotatePages([0],90);
+      const committed=await first.commit();first.dispose();
+      const second=await engine.open({bytes:committed.bytes});
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      expect(second.getPageMetrics(0).rotation).toBe(90);
+      second.rotatePages([0],90);second.dispose();
+      const third=await engine.open({bytes:committed.bytes});
+      expect(loadSpy).toHaveBeenCalledTimes(2);
+      expect(third.getPageMetrics(0).rotation).toBe(90);
+      third.rotatePages([0],90);
+      const next=await third.commit();third.dispose();
+      const fourth=await engine.open({bytes:next.bytes.slice()});
+      expect(loadSpy).toHaveBeenCalledTimes(3);
+      expect(fourth.getPageMetrics(0).rotation).toBe(180);
+      fourth.dispose();
+      const reopened=await PDFDocument.load(next.bytes);
+      expect(reopened.getPage(0).getRotation().angle).toBe(180);
+    }finally{engine.clearRetained();loadSpy.mockRestore();}
+  });
+
   it('fails closed after commit', async () => {
     const engine = new PdfLibMutationEngine();
     const session = await engine.open({
@@ -417,6 +442,111 @@ describe('PdfLibMutationEngine', () => {
     expect(before.byteLength).toBeGreaterThan(0);
     const originallyParsed = await PDFDocument.load(before);
     expect(originallyParsed.getPageCount()).toBe(3);
+  });
+
+  it('preserves actual selected link destinations and page labels in extracted native output',async()=>{
+    const doc=await PDFDocument.create(),a=doc.addPage([200,300]),b=doc.addPage([210,310]),c=doc.addPage([220,320]);
+    const n=PDFName.of,ctx=doc.context;
+    const link=(fields:Record<string,PDFArray|PDFDict>)=>ctx.register(ctx.obj({Type:'Annot',Subtype:'Link',P:a.ref,Rect:[10,20,40,50],...fields}));
+    const refs=[
+      link({Dest:ctx.obj([b.ref,'Fit'])}),
+      link({A:ctx.obj({S:'GoTo',D:PDFString.of('target')})}),
+      link({Dest:ctx.obj([c.ref,'Fit'])}),
+      link({A:ctx.obj({S:'URI',URI:PDFString.of('https://example.com')})}),
+    ];
+    a.node.set(n('Annots'),ctx.obj(refs));
+    doc.catalog.set(n('Names'),ctx.obj({Dests:{Names:[PDFString.of('target'),ctx.obj([b.ref,'XYZ',12,34,1])]}}));
+    doc.catalog.set(n('PageLabels'),ctx.obj({Nums:[0,{S:'D',P:PDFString.of('ENG-'),St:11}]}));
+    const session=await new PdfLibMutationEngine().open({bytes:await doc.save()});
+    const extracted=await session.extractPages([0,1],true);
+    const result=await PDFDocument.load(extracted.bytes);
+    const pages=result.getPages(),annots=pages[0].node.Annots()!;
+    expect(result.getPageCount()).toBe(2);
+    expect(String(annots.lookup(0,PDFDict).lookup(n('Dest'),PDFArray).get(0))).toBe(String(pages[1].ref));
+    const named=annots.lookup(1,PDFDict).lookup(n('A'),PDFDict).lookup(n('D'),PDFArray);
+    expect(String(named.get(0))).toBe(String(pages[1].ref));
+    expect(named.lookup(2,PDFNumber).asNumber()).toBe(12);
+    expect(annots.lookup(2,PDFDict).has(n('Dest'))).toBe(false);
+    expect(annots.lookup(3,PDFDict).lookup(n('A'),PDFDict).get(n('S'))).toBe(n('URI'));
+    const labels=result.catalog.lookup(n('PageLabels'),PDFDict).lookup(n('Nums'),PDFArray);
+    expect(labels.lookup(1,PDFDict).lookup(n('St'),PDFNumber).asNumber()).toBe(11);
+    expect(session.takeDependencyWarnings().join(' ')).toContain('Copied local link target');
+    expect(session.pageCount).toBe(3);
+    session.dispose();
+  });
+
+  it('rebinds donor and duplicated links to actual destination-document pages',async()=>{
+    const doc=await PDFDocument.create(),a=doc.addPage([200,300]),b=doc.addPage([210,310]),n=PDFName.of,ctx=doc.context;
+    a.node.set(n('Annots'),ctx.obj([ctx.register(ctx.obj({Type:'Annot',Subtype:'Link',P:a.ref,Rect:[10,20,40,50],Dest:[b.ref,'Fit']}))]));
+    const destination=await PDFDocument.create();destination.addPage([100,100]);
+    const session=await new PdfLibMutationEngine().open({bytes:await destination.save()});
+    await session.insertPdf(1,await doc.save());
+    await session.duplicatePages([1]);
+    const result=await PDFDocument.load((await session.commit()).bytes),pages=result.getPages();
+    expect(pages).toHaveLength(4);
+    for(const page of [pages[1],pages[2]]){
+      const dest=page.node.Annots()!.lookup(0,PDFDict).lookup(n('Dest'),PDFArray);
+      expect(String(dest.get(0))).toBe(String(pages[3].ref));
+    }
+  });
+
+  it('reopens a transferred native outline hierarchy with only actual selected destinations',async()=>{
+    const source=await PDFDocument.create(),first=source.addPage([200,300]),second=source.addPage([200,300]);
+    const n=PDFName.of,ctx=source.context;
+    const root=ctx.obj({Type:'Outlines'}),rootRef=ctx.register(root);
+    const parent=ctx.obj({Title:PDFString.of('Source parent'),Parent:rootRef,Dest:[first.ref,'Fit'],Count:-1}),parentRef=ctx.register(parent);
+    const child=ctx.obj({Title:PDFString.of('Source child'),Parent:parentRef,Dest:[second.ref,'Fit']}),childRef=ctx.register(child);
+    parent.set(n('First'),childRef);parent.set(n('Last'),childRef);
+    root.set(n('First'),parentRef);root.set(n('Last'),parentRef);root.set(n('Count'),PDFNumber.of(1));
+    source.catalog.set(n('Outlines'),rootRef);
+    const session=await new PdfLibMutationEngine().open({bytes:await source.save()});
+    try{
+      const extracted=await session.extractPages([1],true);
+      const pdf=await PDFDocument.load(extracted.bytes);
+      const hierarchy=pdf.catalog.lookup(n('Outlines'),PDFDict);
+      const heading=hierarchy.lookup(n('First'),PDFDict),leaf=heading.lookup(n('First'),PDFDict);
+      expect(heading.lookup(n('Title'),PDFString).decodeText()).toBe('Source parent');
+      expect(heading.has(n('Dest'))).toBe(false);
+      expect(heading.lookup(n('Count'),PDFNumber).asNumber()).toBe(-1);
+      expect(leaf.lookup(n('Title'),PDFString).decodeText()).toBe('Source child');
+      expect(String(leaf.lookup(n('Dest'),PDFArray).get(0))).toBe(String(pdf.getPage(0).ref));
+      expect(String(leaf.get(n('Parent')))).toBe(String(hierarchy.get(n('First'))));
+      expect(extracted.warnings?.join(' ')).toContain('unavailable destination');
+    }finally{session.dispose();}
+  });
+
+  it('retains actual donor form font resources and values across a colliding resource name',async()=>{
+    const n=PDFName.of,source=await PDFDocument.create(),page=source.addPage([200,300]);
+    const donorFont=await source.embedFont(StandardFonts.Courier);
+    const field=source.getForm().createTextField('DonorValue');
+    field.setText('SOURCE VALUE');field.addToPage(page,{x:20,y:30,width:120,height:20,font:donorFont});
+    const sourceBytes=await source.save();
+    const donor=await PDFDocument.load(sourceBytes);
+    const donorAcro=donor.catalog.lookup(n('AcroForm'),PDFDict);
+    const donorFields=donorAcro.lookup(n('Fields'),PDFArray);
+    const donorRoot=donorFields.lookup(0,PDFDict);
+    const donorFontRef=donor.context.enumerateIndirectObjects().find(([,value])=>value instanceof PDFDict&&value.get(n('BaseFont'))===n('Courier'))?.[0];
+    expect(donorFontRef).toBeDefined();
+    donorAcro.set(n('DR'),donor.context.obj({Font:{SourceFont:donorFontRef!}}));
+    donorRoot.set(n('DA'),PDFString.of('/SourceFont 11 Tf 0 g'));
+    const target=await PDFDocument.create();target.addPage([200,300]);
+    const targetFont=await target.embedFont(StandardFonts.Helvetica);
+    target.getForm();
+    const targetAcro=target.catalog.lookup(n('AcroForm'),PDFDict);
+    targetAcro.set(n('DR'),target.context.obj({Font:{SourceFont:targetFont.ref}}));
+    const session=await new PdfLibMutationEngine().open({bytes:await target.save()});
+    try{
+      await session.insertPdf(1,await donor.save({updateFieldAppearances:false}));
+      const output=await PDFDocument.load((await session.commit()).bytes);
+      expect(output.getForm().getTextField('DonorValue').getText()).toBe('SOURCE VALUE');
+      const acro=output.catalog.lookup(n('AcroForm'),PDFDict);
+      const fonts=acro.lookup(n('DR'),PDFDict).lookup(n('Font'),PDFDict);
+      expect(fonts.lookup(n('SourceFont'),PDFDict).get(n('BaseFont'))).toBe(n('Helvetica'));
+      expect(fonts.lookup(n('SourceFont__2'),PDFDict).get(n('BaseFont'))).toBe(n('Courier'));
+      const imported=acro.lookup(n('Fields'),PDFArray).lookup(0,PDFDict);
+      const da=imported.lookup(n('DA'));
+      expect(da instanceof PDFString||da instanceof PDFHexString?da.decodeText():'').toContain('/SourceFont__2 11 Tf');
+    }finally{session.dispose();}
   });
 
   it('validates structural mutations before committing', async () => {

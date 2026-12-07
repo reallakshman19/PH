@@ -6,6 +6,9 @@ import { saveAnnotations } from '@/core/annotations/persistence';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { normalizeAnnotationPageAnchors } from '@/core/annotations/pageAnchor';
 import type { PdfAnnotation } from '@/core/annotations/types';
+import {peekEngineeringSessions} from '@/core/engineering-v3/projectSessions';
+import type {EngineeringProjectArchive} from '@/core/engineering-v3/projectArchive';
+import {captureEngineeringData,useEngineeringStore,bindEngineeringRevision} from '@/core/engineering-workspace/store';
 import { useHistoryStore } from '@/core/document-history/store';
 import { publishHistoryJournalManifest, HistoryPublicationConflict, retainVolatileHistoryManifest, persistVolatileHistoryManifest } from '@/core/document-history/journal/registry';
 import { useToastStore } from '@/core/toast/store';
@@ -33,6 +36,8 @@ import {
 import { resolveWorkingRevisionStore } from '@/core/revision-store/registry';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
+import type {WriterAssetRecordV2} from '@/core/writer-v2/persistence/indexedDbWriterStore';
+import {persistWriterAssetReferences} from '@/core/writer-v2/persistence/writerAssetDurability';
 import { normalizeWriterPageAnchors } from '@/core/writer-v2/writerPageAnchor';
 import { publishPdfFlowRevision, rekeyPdfFlowWriterRevision } from '@/core/writer-v2/persistence/writerFlowRevision';
 import {
@@ -75,6 +80,8 @@ export interface DocumentMutationRevisionMetadata {
 }
 
 export interface CommitDocumentMutationInput {
+  /** Recheck the captured output source at the synchronous publication boundary. */
+  assertPreparedOutputSource?:()=>void;
   owner?: DocumentMutationOwner;
   command: PdfCommand;
   label: string;
@@ -87,6 +94,7 @@ export interface CommitDocumentMutationInput {
     tombstones: readonly import('@/core/annotations/nativeIntegrity').NativeDeletionTombstone[];
   };
   nextWriterElements?: WriterElementV2[];
+  nextWriterAssets?:readonly WriterAssetRecordV2[];
   nextSelectedPages?: number[];
   nextCurrentPage?: number;
   nextPageGraph?: PageGraph<PageNode> | null;
@@ -437,6 +445,33 @@ export async function commitDocumentMutation(
     nextDocumentKey,
   );
 
+  const engineeringSource=captureEngineeringData(sessionSnapshot.workingBytes);
+  const engineeringAtStart=useEngineeringStore.getState();
+  let engineeringNext:typeof engineeringSource;
+  let v3Source:EngineeringProjectArchive|undefined,v3Next:EngineeringProjectArchive|undefined;
+  let preparedV3:import('@/core/engineering-v3/sharedProject').PreparedEngineeringRevision|undefined;
+  const sourceKey=sessionSnapshot.documentKey;
+  const sourceRevision=sessionSnapshot.activeRevisionId??sourceKey;
+  const engineeringWarnings:string[]=[];
+  const v3=sourceKey&&sourceRevision&&(peekEngineeringSessions(sourceKey)?.size||typeof indexedDB!=='undefined')?await import('@/core/engineering-v3/sharedProject'):undefined;
+  if(v3&&sourceKey&&sourceRevision){
+    const captured=await v3.captureEngineeringRevisionForMutation(sourceKey,sourceRevision);
+    v3Source=captured.archive;
+    engineeringWarnings.push(...captured.warnings);
+  }
+  if((engineeringSource||v3Source)&&sessionSnapshot.pageGraph&&pageGraphForCommit&&!input.ocrCropChanges&&!input.ocrPagePolicy?.clearIfPageCountChanged&&!input.ocrPagePolicy?.rebindByPageIndex){
+    const [{engineeringPageTransfer},{WorkflowDependencyExecution}]=await Promise.all([import('@/core/engineering-workspace/revisionGeometry'),import('@/core/macro/workers/dependencyExecution')]);
+    const transfer=engineeringPageTransfer(sessionSnapshot.pageGraph,pageGraphForCommit,input.ocrPagePolicy?.invalidatePageIds);
+    const worker=new WorkflowDependencyExecution();
+    try{
+      const project={fingerprint:sessionSnapshot.documentKey??nextDocumentKey,engineering:engineeringSource,engineeringV3:v3Source};
+      const rotated=transfer.rotations.length?await worker.rotate(project,transfer.rotations,input.signal):project;
+      const result=await worker.remap(rotated,transfer.mapping,input.signal,transfer.mapping.length===sessionSnapshot.pageGraph.pages.length&&transfer.mapping.every(([a,b])=>a===b));
+      engineeringNext=result?.engineering;v3Next=result?.engineeringV3;
+      engineeringWarnings.push(...(result?.warnings??[]),...worker.takeWarnings());
+    }catch(error){engineeringWarnings.push('Engineering transfer unavailable; source engineering retained in history: '+String(error));}
+    finally{worker.dispose();}
+  }
   const revisionLease =
     sessionSnapshot.revisionStoreId
       ? await acquireRevisionStoreExclusiveLease({
@@ -464,6 +499,15 @@ export async function commitDocumentMutation(
     }
 
   assertDocumentMutationOwner(owner);
+  if(v3&&v3Source&&v3Next&&sourceRevision){
+    if(!v3.sameEngineeringRevision(v3Source,sourceRevision))engineeringWarnings.push('Canvas source changed during transfer; captured geometry transferred, newer edits retained at source.');
+    // Target bytes already have their immutable revision ID, but the history
+    // cursor is not yet published. Stage only V3 data, never block PDF work
+    // on an engineering storage failure.
+    try{preparedV3=await v3.prepareDurableEngineeringRevision(v3Next,nextDocumentKey,publishedRevisionId??nextDocumentKey);}
+    catch(error){engineeringWarnings.push('Canvas V3 revision staging unavailable: '+String(error));}
+  }
+  assertDocumentMutationOwner(owner);
   if (input.executionMode !== 'recovery-replay') {
     try {
       await saveAnnotations(
@@ -488,11 +532,35 @@ export async function commitDocumentMutation(
   const writerSnapshot = useWriterV2Store.getState();
   const ocrStoreSnapshot = useOcrStore.getState();
   const writerBefore = writerHistorySnapshot();
+  // Preserve immutable asset identities used by either history direction. The
+  // existing asset store is revision-scoped, so retain both ownership keys.
+  const stagedWriterAssets=input.nextWriterAssets??[];
+  let mergedWriterAssets:WriterAssetRecordV2[]|undefined;
+  if(stagedWriterAssets.length&&(!writerElementsToCommit||writerSnapshot.documentMeta?.mode!=='pdfOverlay'||writerSnapshot.currentDocumentFingerprint!==sessionSnapshot.documentKey||writerSnapshot.documentMeta.documentFingerprint!==sessionSnapshot.documentKey||writerSnapshot.elements.some(element=>element.documentFingerprint!==sessionSnapshot.documentKey)||writerSnapshot.assetRecords.some(asset=>asset.documentFingerprint!==sessionSnapshot.documentKey)))throw new DocumentMutationTransactionError('prepare','Live Writer ownership changed; the editable workflow result is available as a separate copy.');
+  if(writerElementsToCommit&&writerSnapshot.documentMeta?.mode==='pdfOverlay'&&(stagedWriterAssets.length||writerSnapshot.assetRecords.length)){
+    const assetsById=new Map(writerSnapshot.assetRecords.map(asset=>[asset.id,asset]));
+    for(const asset of stagedWriterAssets){
+      if(asset.documentFingerprint!==sessionSnapshot.documentKey||assetsById.has(asset.id))throw new DocumentMutationTransactionError('prepare','Macro Writer asset ownership is ambiguous; preserve the separate editable result.');
+      assetsById.set(asset.id,asset);
+    }
+    const required=new Set([...writerSnapshot.elements,...writerElementsToCommit].flatMap(element=>[...(element.assetIds??[]),...(element.imageAssetId?[element.imageAssetId]:[])]));
+    mergedWriterAssets=[...assetsById.values()];
+    try{
+      if(sessionSnapshot.documentKey)await persistWriterAssetReferences(sessionSnapshot.documentKey,[...required].filter(id=>writerSnapshot.assetRecords.some(asset=>asset.id===id)),writerSnapshot.assetRecords.map(asset=>({...asset,documentFingerprint:sessionSnapshot.documentKey!})));
+      await persistWriterAssetReferences(nextDocumentKey,[...required],mergedWriterAssets.map(asset=>({...asset,documentFingerprint:nextDocumentKey})));
+    }catch(error){
+      warn('history','Writer assets retained in live memory; durable asset persistence incomplete',{reason:String(error)});
+      useToastStore.getState().addToast({type:'info',title:'Writer asset storage warning',message:'The editable images remain available in this session. Save an editable PDF before closing. '+String(error),duration:15000});
+    }
+    assertDocumentMutationOwner(owner);
+    if(useWriterV2Store.getState().elements!==writerSnapshot.elements||useWriterV2Store.getState().assetRecords!==writerSnapshot.assetRecords)throw new DocumentMutationTransactionError('prepare','Writer changed during asset preparation; retain the computed output separately.');
+  }
+  const engineeringSnapshot=useEngineeringStore.getState();
   const historyState = useHistoryStore.getState();
   const historySnapshot = historyState;
-  type StructuralSnapshot={session:typeof sessionSnapshot;annotations:typeof annotationSnapshot;writer:typeof writerSnapshot;ocr:typeof ocrStoreSnapshot;history:typeof historySnapshot};
-  const beforeSnapshot:StructuralSnapshot={session:sessionSnapshot,annotations:annotationSnapshot,writer:writerSnapshot,ocr:ocrStoreSnapshot,history:historySnapshot};
-  const captureSnapshot=():StructuralSnapshot=>({session:useSessionStore.getState(),annotations:useAnnotationStore.getState(),writer:useWriterV2Store.getState(),ocr:useOcrStore.getState(),history:useHistoryStore.getState()});
+  type StructuralSnapshot={session:typeof sessionSnapshot;annotations:typeof annotationSnapshot;writer:typeof writerSnapshot;ocr:typeof ocrStoreSnapshot;engineering:typeof engineeringSnapshot;history:typeof historySnapshot};
+  const beforeSnapshot:StructuralSnapshot={session:sessionSnapshot,annotations:annotationSnapshot,writer:writerSnapshot,ocr:ocrStoreSnapshot,engineering:engineeringSnapshot,history:historySnapshot};
+  const captureSnapshot=():StructuralSnapshot=>({session:useSessionStore.getState(),annotations:useAnnotationStore.getState(),writer:useWriterV2Store.getState(),ocr:useOcrStore.getState(),engineering:useEngineeringStore.getState(),history:useHistoryStore.getState()});
   let afterSnapshot:StructuralSnapshot|undefined;
 
   const transactionId = uuidv4();
@@ -555,6 +623,7 @@ export async function commitDocumentMutation(
 
   assertDocumentMutationOwner(owner);
   assertMaterializedAnnotationSnapshot();
+  try {input.assertPreparedOutputSource?.();}catch(error){throw new DocumentMutationTransactionError('prepare','Prepared output source changed; original retained.',error);}
   try {
     useSessionStore.getState().commitMutation({
       bytes: effectiveAfterBytes,
@@ -588,10 +657,11 @@ export async function commitDocumentMutation(
         allowedIds.has(id)
       );
       const revision = rekeyPdfFlowWriterRevision(currentWriter, sessionSnapshot.documentKey, nextDocumentKey, afterPageCount,
-        writerElementsToCommit, Boolean(input.ocrCropChanges));
+        writerElementsToCommit, Boolean(input.ocrCropChanges)||!!mergedWriterAssets||!!input.assertPreparedOutputSource);
       useWriterV2Store.setState({
         elements: writerElementsToCommit,
         ...revision,
+        ...(mergedWriterAssets?{assetRecords:mergedWriterAssets.map(asset=>({...asset,documentFingerprint:revision?nextDocumentKey:(sessionSnapshot.documentKey??asset.documentFingerprint)}))}:{}),
         selectedIds,
         activeId:
           currentWriter.activeId && allowedIds.has(currentWriter.activeId)
@@ -606,6 +676,9 @@ export async function commitDocumentMutation(
     }
 
     commitOcrPageState(ocrForCommit);
+    if(engineeringSource&&engineeringNext&&useEngineeringStore.getState().current===engineeringAtStart.current){
+      bindEngineeringRevision(engineeringNext,effectiveAfterBytes);
+    }else if(engineeringSource){engineeringWarnings.push('Engineering data remains associated with the previous revision; newer edits were not overwritten.');}
 
     const sessionAfter = useSessionStore.getState();
     const afterRevisionBacking = revisionHistoryBacking(
@@ -646,6 +719,7 @@ export async function commitDocumentMutation(
           nativeDeletionTombstones: [...annotationSnapshot.nativeDeletionTombstones],
           writer: writerBefore,
           ocr: cloneOcrPageAnchoredState(ocrBefore),
+          ...(engineeringSource?{engineering:engineeringSnapshot.current}:{}),
         },
         after: {
           ...afterHistoryBacking,
@@ -663,12 +737,14 @@ export async function commitDocumentMutation(
           nativeDeletionTombstones: [...annotationAfter.nativeDeletionTombstones],
           writer: writerAfter,
           ocr: cloneOcrPageAnchoredState(ocrAfter),
+          ...(engineeringSource?{engineering:captureEngineeringData(effectiveAfterBytes)??null}:{}),
         },
       });
     }
 
     if (!isDocumentSessionOwnerCurrent(owner)) throw new StaleDocumentMutationError();
     afterSnapshot=captureSnapshot();
+
     if (preparedJournal) {
       const committedTransaction =
         useHistoryStore.getState().peekUndo();
@@ -720,7 +796,8 @@ export async function commitDocumentMutation(
         &&actual.writer.currentDocumentFingerprint===target.writer.currentDocumentFingerprint
         &&actual.ocr.documentFingerprint===target.ocr.documentFingerprint
         &&actual.ocr.result===target.ocr.result&&actual.ocr.corrections===target.ocr.corrections
-        &&actual.ocr.regions===target.ocr.regions&&actual.ocr.reviewFocus===target.ocr.reviewFocus;
+        &&actual.ocr.regions===target.ocr.regions&&actual.ocr.reviewFocus===target.ocr.reviewFocus
+        &&actual.engineering.current===target.engineering.current&&actual.engineering.bytes===target.engineering.bytes;
     };
     const restoreModels=(target:StructuralSnapshot)=>{
       restore('session',()=>useSessionStore.setState(target.session));
@@ -734,6 +811,7 @@ export async function commitDocumentMutation(
       });
       restore('Writer',()=>restoreWriterSnapshot(target.writer));
       restore('OCR',()=>useOcrStore.setState(target.ocr));
+      restore('Engineering',()=>useEngineeringStore.setState(target.engineering));
       return matching(target);
     };
     const restoreCursor=(target:StructuralSnapshot)=>{
@@ -777,6 +855,18 @@ export async function commitDocumentMutation(
     throw new DocumentMutationTransactionError('commit','Structural rollback incomplete; working model retained without claiming a restored cursor',error);
   }
 
+  // Keep V3 publication revision-scoped and after successful PDF/history
+  // publication. No project state is written on a rolled-back transaction.
+  revisionLease?.release();
+  if(v3&&v3Source&&sourceRevision&&preparedV3){
+    if(!v3.sameEngineeringRevision(v3Source,sourceRevision))engineeringWarnings.push('Canvas V3 source changed during the operation; the captured revision was transferred and newer source edits remain in the original revision.');
+    try{engineeringWarnings.push(...v3.installPreparedEngineeringRevision(preparedV3));}
+    catch(error){engineeringWarnings.push('Canvas V3 live installation incomplete; staged graph can be reopened: '+String(error));}
+  }else if(v3Source)engineeringWarnings.push('Canvas V3 graph remains available in the original revision; the current geometry could not be transferred.');
+  if(engineeringWarnings.length){
+    warn('history','Engineering dependency transfer advisory',{warnings:engineeringWarnings});
+    useToastStore.getState().addToast({type:'info',title:'Engineering transfer advisory',message:engineeringWarnings.join(' '),duration:10000});
+  }
   return {
     nextBytes: effectiveAfterBytes,
     nextPageCount: afterPageCount,

@@ -198,8 +198,10 @@ export function inspectMacroRecipeBudget(
   overrides: Partial<MacroResourceLimits> | MacroResourceLimits = {},
 ): MacroRecipeBudgetReport {
   const limits = resolveMacroResourceLimits(overrides);
-  const seen = new Set<object>();
-  const stack: Array<{ value: unknown; depth: number; key: string | null }> = [
+  // Only ancestors form a cycle. Shared objects are valid recipe values and
+  // must still be charged on every occurrence in the serialized recipe.
+  const ancestors = new Set<object>();
+  const stack: Array<{ value: unknown; depth: number; key: string | null; leave?: boolean }> = [
     { value: recipe, depth: 0, key: null },
   ];
   let nodes = 0;
@@ -209,6 +211,7 @@ export function inspectMacroRecipeBudget(
   while (stack.length > 0) {
     const current = stack.pop();
     if (!current) break;
+    if (current.leave) { ancestors.delete(current.value as object); continue; }
 
     nodes += 1;
     if (nodes > limits.maxRecipeNodes) {
@@ -253,13 +256,14 @@ export function inspectMacroRecipeBudget(
 
     if (!current.value || typeof current.value !== 'object') continue;
 
-    if (seen.has(current.value)) {
+    if (ancestors.has(current.value)) {
       throw new MacroResourceLimitError(
         'MACRO_CYCLIC_VALUE',
         'Macro recipe contains a cyclic object graph.',
       );
     }
-    seen.add(current.value);
+    ancestors.add(current.value);
+    stack.push({ ...current, leave: true });
 
     if (Array.isArray(current.value)) {
       for (let index = current.value.length - 1; index >= 0; index -= 1) {
@@ -362,7 +366,8 @@ export function assertMacroInputResources(
     );
   }
 
-  const donorBytes = donors.reduce((total, bytes) => total + bytes.byteLength, 0);
+  // Different resource references may resolve to one content-addressed byte array.
+  const donorBytes = [...new Set(donors)].reduce((total, bytes) => total + bytes.byteLength, 0);
   if (donorBytes > limits.maxDonorBytes) {
     throw new MacroResourceLimitError(
       'MACRO_DONOR_BYTES_EXCEEDED',
@@ -391,6 +396,8 @@ export class MacroExecutionBudget {
     throwIfAborted(this.abortSignal, operation);
     this.remainingMs();
   }
+
+  remainingSteps():number{return Math.max(0,this.limits.maxExecutedSteps-this.executedSteps);}
 
   beforeStep(step: Pick<MacroStep, 'op'> | string): void {
     this.checkpoint(typeof step === 'string' ? step : step.op);
@@ -442,16 +449,22 @@ export class MacroExecutionBudget {
 
     let workingPdfBytes = state.workingBytes.byteLength;
     let outputFiles = state.outputFiles.length;
+    let writerAssetBytes=(state.writerState?.assets??[]).reduce((total,asset)=>total+asset.dataUrl.length,0);
     let outputBytes = state.outputFiles.reduce((total, output) => total + output.bytes.byteLength, 0);
 
     for (const effect of pendingSideEffects) {
       if (effect.type === 'bytes_updated') workingPdfBytes = effect.bytes.byteLength;
+      if(effect.type==='writer_table_staged'){
+        if(effect.fallbackBytes)workingPdfBytes=Math.max(workingPdfBytes,effect.fallbackBytes.byteLength);
+        writerAssetBytes+=(effect.assets??[]).reduce((total,asset)=>total+asset.dataUrl.length,0);
+      }
       if (effect.type === 'output_file') {
         outputFiles += 1;
         outputBytes += effect.bytes.byteLength;
       }
     }
 
+    workingPdfBytes+=writerAssetBytes;
     if (workingPdfBytes > this.limits.maxWorkingPdfBytes) {
       throw new MacroResourceLimitError(
         'MACRO_WORKING_PDF_BYTES_EXCEEDED',

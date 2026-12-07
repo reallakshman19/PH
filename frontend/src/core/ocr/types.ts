@@ -197,6 +197,8 @@ export interface OcrPageResult {
   height?: number;
   isBlankPage?: boolean;
   words?: OcrWord[];
+  /** Recognized text whose engine supplied no usable physical word position. */
+  unlocatedText?: string[];
   lines?: OcrLine[];
   blocks: OcrAnyBlock[];
   diagnostics?: OcrDiagnostic[];

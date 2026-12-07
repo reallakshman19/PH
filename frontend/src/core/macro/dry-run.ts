@@ -1,3 +1,8 @@
+import {workflowVariableEntries} from './runtimeVariables';
+import {isOutputReference} from './resources/outputBindings';
+import { outputAlias } from './resources/outputBindings';
+import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
+import { parsePageRangeString } from '@/core/pages/pageRangeParser';
 import type {
   MacroCondition,
   MacroDryRunDiff,
@@ -28,6 +33,7 @@ export async function simulateMacroDryRun(
     currentPage?: number;
     fileName?: string;
     now?: Date;
+    donorFiles?: Record<string, Uint8Array>;
   },
 ): Promise<MacroDryRunReport> {
   const sessionState = useSessionStore.getState();
@@ -42,9 +48,23 @@ export async function simulateMacroDryRun(
     now: ctx.now,
   });
 
+  Object.assign(templateVars,Object.fromEntries(workflowVariableEntries(recipe)));
   const errors: string[] = [];
   const warnings: string[] = [];
   const logs: string[] = [];
+  const donorCounts = new Map<string, number>();
+  const producedAliases=new Set<string>();
+  function publishOutput(step:MacroStep,count:number){const alias=outputAlias(step);if(!alias)return;if(producedAliases.has(alias)){donorCounts.delete(alias);warnings.push('Ambiguous output binding: '+alias);}else{producedAliases.add(alias);donorCounts.set(alias,count);}}
+  const countByBytes=new Map<Uint8Array,Promise<number|undefined>>();
+  async function donorPageCount(id:string):Promise<number|undefined>{
+    if(donorCounts.has(id)||isOutputReference(id))return donorCounts.get(id);
+    const bytes=ctx.donorFiles?.[id];
+    if(!bytes)return undefined;
+    if(!countByBytes.has(bytes))countByBytes.set(bytes,PdfEditAdapter.countPages(bytes).catch(()=>undefined));
+    const count=await countByBytes.get(bytes);
+    if(count!==undefined)donorCounts.set(id,count);
+    return count;
+  }
   const outputFiles: import('./types').MacroDryRunOutputFile[] = [];
 
   let finalPageCount = initialPageCount;
@@ -86,21 +106,20 @@ export async function simulateMacroDryRun(
   };
 
   // Nested conditional branches observe immediate page and selector effects.
-  const simulateSteps = (
+  const simulateSteps = async (
     rawSteps: MacroStep[],
     depth = 0,
     branchSelection?: number[],
     pendingSelections?: number[][],
-    alreadyExpanded = false,
-  ): void => {
+  ): Promise<void> => {
     if (depth > 16) {
       errors.push('Conditional nesting exceeds dry-run safety depth.');
       return;
     }
 
     for (let i = 0; i < rawSteps.length; i += 1) {
-      // Real execution expands the entire conditional step before running its branch.
-      const step = alreadyExpanded ? rawSteps[i] : templateVarEngine.expandStep(rawSteps[i], templateVars);
+      if(rawSteps[i].enabled===false){logs.push('Disabled step skipped');continue;}
+      const step = templateVarEngine.expandRuntimeStep(rawSteps[i], templateVars);
       const op = step.op;
       const selection = branchSelection ?? finalSelectedPages;
       logs.push(`${depth > 0 ? '  '.repeat(depth) : ''}Step ${i + 1}: ${op}`);
@@ -141,6 +160,11 @@ export async function simulateMacroDryRun(
           const pages = resolvePages(step.selector, selection);
           if (pages.length > 0) {
             const resultingCount = finalPageCount - pages.length;
+            if (resultingCount < 1 && op==='split_pages') {
+              publishOutput(step,pages.length);
+              outputFiles.push({name:step.outputName?.trim()||`split-${fileName}`,reason:op,pageCount:pages.length});
+              warnings.push('All pages extracted; working PDF retained.');continue;
+            }
             if (resultingCount < 1) {
               // PdfEditAdapter.removePages fails closed if no pages remain.
               // Reject both remove_pages and split_pages before execution.
@@ -158,6 +182,7 @@ export async function simulateMacroDryRun(
             if (pendingSelections) pendingSelections.push(nextSelection);
             else finalSelectedPages = nextSelection;
             if (op === 'split_pages') {
+              publishOutput(step,pages.length);
               outputFiles.push({
                 name: step.outputName?.trim() || `split-${fileName}`,
                 reason: op,
@@ -170,14 +195,34 @@ export async function simulateMacroDryRun(
           if (pendingSelections) pendingSelections.push(pages);
           else finalSelectedPages = pages;
         } else if (op === 'insert_pdf' || op === 'merge_files') {
-          // Donor page counts cannot be derived from the recipe alone.
-          uncertainPageCount = true;
-          warnings.push(`${op}: donor page count is unknown; final page count is only an estimate.`);
-          finalPageCount += 1;
-          modifiedBytes = true;
+          if (ctx.donorFiles === undefined) {
+            uncertainPageCount = true;
+            warnings.push(op + ': donor page count is unknown; final page count is only an estimate.');
+            finalPageCount += 1;
+            modifiedBytes = true;
+          } else {
+            const ids = op === 'merge_files' ? step.donorFileIds : [step.donorFileId];
+            let added = 0;
+            for (const id of ids) {
+              const count = await donorPageCount(id);
+              if (!count) { warnings.push(op + ': unavailable source ' + id); continue; }
+              const range = op === 'merge_files' ? step.donorPageRanges?.[id] : step.donorPageRange;
+              const parsed = parsePageRangeString(range ?? 'all', count);
+              if (!parsed.valid || !parsed.pageIndices) { warnings.push(op + ': ' + id + ': ' + parsed.error); continue; }
+              added += parsed.pageIndices.length;
+            }
+            const at = op === 'merge_files' ? finalPageCount : Math.max(0, Math.min(step.atIndex, finalPageCount));
+            const nextSelection = selection.map(page => page > at ? page + added : page);
+            if (currentPage > at) currentPage += added;
+            if (pendingSelections) pendingSelections.push(nextSelection);
+            else finalSelectedPages = nextSelection;
+            finalPageCount += added;
+            modifiedBytes ||= added > 0;
+          }
         } else if (op === 'extract_pages') {
           const pages = resolvePages(step.selector, selection);
           if (pages.length > 0) {
+            publishOutput(step,pages.length);
             outputFiles.push({
               name: step.outputName?.trim() || `extracted-${fileName}`,
               reason: op,
@@ -205,11 +250,12 @@ export async function simulateMacroDryRun(
           logs.push(`  → conditional: ${matched ? 'then' : 'else'} branch (${selectedBranch.length} step(s))`);
           // Nested execution now commits selector/current-page effects between
           // substeps; apply the same semantics during preflight.
-          simulateSteps(selectedBranch, depth + 1, undefined, undefined, true);
+          await simulateSteps(selectedBranch, depth + 1, undefined, undefined);
         } else if (op === 'apply_template_vars') {
           Object.assign(templateVars, step.vars);
         } else if (op === 'replace_page') {
-          modifiedBytes = true;
+          if(ctx.donorFiles===undefined){modifiedBytes=true;warnings.push('replace_page: donor page count is unknown.');}
+          else{const count=await donorPageCount(step.donorFileId);if(!count||step.donorPage<1||step.donorPage>count)warnings.push('replace_page: donor page unavailable.');else if(step.targetPage>=1&&step.targetPage<=finalPageCount)modifiedBytes=true;else warnings.push('replace_page: target page unavailable.');}
         } else if (op === 'reorder_pages') {
           if (step.order.length !== finalPageCount) {
             errors.push(`reorder_pages: expected ${finalPageCount} page indices, received ${step.order.length}.`);
@@ -240,7 +286,7 @@ export async function simulateMacroDryRun(
     }
   };
 
-  simulateSteps(recipe.steps ?? []);
+  await simulateSteps(recipe.steps ?? []);
 
   const diff: MacroDryRunDiff = {
     initialPageCount,

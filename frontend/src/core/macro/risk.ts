@@ -36,6 +36,7 @@ function visitSteps(
   visitor: (step: MacroStep) => void,
 ): void {
   for (const step of steps) {
+    if(step.enabled===false)continue;
     visitor(step);
 
     if (step.op === 'conditional') {

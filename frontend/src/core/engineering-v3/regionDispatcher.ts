@@ -1,4 +1,5 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+import {recognitionFrameMatrix,mapRecognitionRect} from '../engineering-workspace/recognitionFrameTransform';
 import { pathSegments, segmentEnvelope } from '../engineering-canvas/curveIntersections';
 import { sceneIntersects } from '../cad-geometry/sourceScene';
 import { transformPoint } from '../cad-geometry/matrix';
@@ -479,12 +480,7 @@ function collectNestedAndRelatedMasks(
     }
     const maskRect = rel.scopeRect
       ?? (rel.transform
-        ? {
-          x: targetRegion.rect.x + rel.transform.offsetX,
-          y: targetRegion.rect.y + rel.transform.offsetY,
-          width: targetRegion.rect.width * (rel.transform.scale ?? 1),
-          height: targetRegion.rect.height * (rel.transform.scale ?? 1),
-        }
+        ? mapRecognitionRect(targetRegion.rect,recognitionFrameMatrix(targetRegion.rect,rel.transform))
         : targetRegion.rect);
     pushMask(targetRegion.id, maskRect, rel.targets);
   }
@@ -734,10 +730,8 @@ export async function dispatchRegionRecognition(
   ): DimensionText[] => {
     if (!prior?.regionResult||(prior.regionResult.profile.view==='section'||prior.regionResult.profile.view==='assembly-section')) return [];
     const scale = transform?.scale ?? 1;
-    const offsetX = transform?.offsetX ?? 0;
-    const offsetY = transform?.offsetY ?? 0;
     const matrix: AffineMatrix2D | undefined = transform
-      ? [scale, 0, 0, scale, relRegion.rect.x * (1 - scale) + offsetX, relRegion.rect.y * (1 - scale) + offsetY]
+      ? recognitionFrameMatrix(relRegion.rect,transform)
       : undefined;
     if (matrix && (!(scale > 0) || !matrix.every(Number.isFinite))) return [];
     const namespace = [relRegion.pageId ?? relRegion.pageNumber, relRegion.id];
@@ -803,7 +797,7 @@ export async function dispatchRegionRecognition(
       } else if (prior?.regionResult) {
         obs.texts = rel.relationship === 'dimensions'
           ? collectDimContext(relRegion, prior, rel.transform)
-          : dimensionTexts(prior.regionResult);
+          : dimensionTexts(prior.regionResult).map(t=>({...t,center:rel.transform?transformPoint(t.center,recognitionFrameMatrix(relRegion.rect,rel.transform)):t.center}));
         obs.callouts = coordinateCallouts(obs.texts);
       }
     }

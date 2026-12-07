@@ -39,6 +39,8 @@ export function hasUsableOcrPageText(
     return false;
   }
 
+  if (page.unlocatedText?.some((text) => typeof text === 'string' && text.trim())) return true;
+
   if (page.words?.some((word) => word.text.trim().length > 0)) {
     return true;
   }
@@ -169,6 +171,14 @@ export function classifyOcrPageCoverageOutcome(input: {
       usableOutput: hasUsableOcrPageText(input.page),
       errorMessage: 'Image OCR is incomplete; original PDF text was retained.',
       attempts,
+    };
+  }
+
+  if (input.page?.unlocatedText?.some((text) => typeof text === 'string' && text.trim())) {
+    return {
+      ...(pageId ? { pageId } : {}), pageIndex: input.pageIndex, pageNumber,
+      status: 'failed', sourceKind: 'ocr', usableOutput: true, attempts,
+      errorMessage: 'Some OCR text has no measured position; available for text export and review.',
     };
   }
 

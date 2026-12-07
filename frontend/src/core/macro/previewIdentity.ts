@@ -40,7 +40,7 @@ export function snapshotMacroPreview(
   };
 }
 
-export function sameMacroPreview(
+export function sameMacroSource(
   expected: MacroPreviewIdentity | null,
   actual: MacroPreviewIdentity,
 ): boolean {
@@ -51,9 +51,17 @@ export function sameMacroPreview(
     && expected.activeRevisionId === actual.activeRevisionId
     && expected.workingBytes === actual.workingBytes
     && expected.fileName === actual.fileName
-    && expected.pageCount === actual.pageCount
-    && expected.selectedPagesKey === actual.selectedPagesKey
+    && expected.pageCount === actual.pageCount;
+}
+
+export function sameMacroNavigation(expected: MacroPreviewIdentity, actual: MacroPreviewIdentity): boolean {
+  return expected.selectedPagesKey === actual.selectedPagesKey
     && expected.selectedPageIdsKey === actual.selectedPageIdsKey
     && expected.currentPage === actual.currentPage
     && expected.currentPageId === actual.currentPageId;
+}
+
+/** Preview remains exact; live publication can separately reconcile navigation. */
+export function sameMacroPreview(expected: MacroPreviewIdentity | null, actual: MacroPreviewIdentity): boolean {
+  return !!expected && sameMacroSource(expected,actual) && sameMacroNavigation(expected,actual);
 }

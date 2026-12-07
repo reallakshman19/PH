@@ -19,18 +19,25 @@ export interface HistoryRetentionResult {
   overBudget: boolean;
 }
 
+const engineeringCost=new WeakMap<object,number>();
+function modelCost(model:NonNullable<HistoryState['engineering']>):number{
+  const cached=engineeringCost.get(model);if(cached!==undefined)return cached;
+  const seen=new WeakSet<object>(),pending:unknown[]=[model];let bytes=0;
+  while(pending.length){const item=pending.pop();if(typeof item==='string'){bytes+=item.length*2;continue;}if(!item||typeof item!=='object'){bytes+=8;continue;}if(seen.has(item))continue;seen.add(item);bytes+=64;for(const [key,value] of Object.entries(item)){bytes+=key.length*2+8;pending.push(value);}}
+  engineeringCost.set(model,bytes);return bytes;
+}
 function addedBytesForState(
   state: HistoryState,
-  seenSnapshots: ReadonlySet<Uint8Array>,
+  seenSnapshots: ReadonlySet<object>,
 ): number {
   const bytes = state.bytes;
-  if (!bytes || seenSnapshots.has(bytes)) return 0;
-  return bytes.byteLength;
+  const engineering=state.engineering;
+  return (bytes&&!seenSnapshots.has(bytes)?bytes.byteLength:0)+(engineering&&!seenSnapshots.has(engineering)?modelCost(engineering):0);
 }
 
 function addedBytesForTransaction(
   transaction: Transaction,
-  seenSnapshots: ReadonlySet<Uint8Array>,
+  seenSnapshots: ReadonlySet<object>,
 ): number {
   const beforeBytes = transaction.before.bytes;
   const afterBytes = transaction.after.bytes;
@@ -47,13 +54,17 @@ function addedBytesForTransaction(
     addedBytes += afterBytes.byteLength;
   }
 
+  const engineering=transaction.after.engineering;
+  if(engineering&&engineering!==transaction.before.engineering&&!seenSnapshots.has(engineering))addedBytes+=modelCost(engineering);
   return addedBytes;
 }
 
 function rememberTransactionSnapshots(
   transaction: Transaction,
-  seenSnapshots: Set<Uint8Array>,
+  seenSnapshots: Set<object>,
 ): void {
+  if(transaction.before.engineering)seenSnapshots.add(transaction.before.engineering);
+  if(transaction.after.engineering)seenSnapshots.add(transaction.after.engineering);
   if (transaction.before.bytes) {
     seenSnapshots.add(transaction.before.bytes);
   }
@@ -65,7 +76,7 @@ function rememberTransactionSnapshots(
 export function retainedBytesForTransactions(
   transactions: readonly Transaction[],
 ): number {
-  const seenSnapshots = new Set<Uint8Array>();
+  const seenSnapshots = new Set<object>();
   let retainedBytes = 0;
 
   for (const transaction of transactions) {
@@ -81,7 +92,7 @@ export function retainHistorySuffix(
   policy: HistoryRetentionPolicy = HISTORY_POLICY,
 ): HistoryRetentionResult {
   const retainedNewestFirst: Transaction[] = [];
-  const seenSnapshots = new Set<Uint8Array>();
+  const seenSnapshots = new Set<object>();
   let retainedBytes = 0;
   let droppedByDepth = false;
   let droppedByBytes = false;

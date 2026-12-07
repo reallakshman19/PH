@@ -27,8 +27,14 @@ interface Props {
   onClose: () => void;
 }
 
-export const RichTextEditorPanel: React.FC<Props> = ({ element, scale, onClose }) => {
-  const { updateElement } = useCalloutStore();
+export const RichTextEditorPanel: React.FC<Props> = ({element,scale,onClose}) => {
+  const updateElement = useCalloutStore(state=>state.updateElement);
+  const onPatch=useCallback((patch:Partial<PlacedElement>)=>updateElement(element.id,patch),[element.id,updateElement]);
+  return <RichTextEditorSurface element={element} scale={scale} onClose={onClose} onPatch={onPatch}/>;
+};
+
+/** Same formatting surface for live objects and detached workflow configuration. */
+export const RichTextEditorSurface: React.FC<Props & {onPatch:(patch:Partial<PlacedElement>)=>void;inline?:boolean}> = ({element,scale,onClose,onPatch,inline=false}) => {
   const addToast = useToastStore((state) => state.addToast);
   const editorRef = useRef<HTMLDivElement>(null);
   const [selectedImage, setSelectedImage] = useState<HTMLImageElement | null>(null);
@@ -86,21 +92,21 @@ export const RichTextEditorPanel: React.FC<Props> = ({ element, scale, onClose }
   }, []);
 
   const patchElementStyles = useCallback((patch: Partial<PlacedElement['styles']>) => {
-    updateElement(element.id, {
+    onPatch({
       styles: {
         ...element.styles,
         ...patch,
       },
     });
-  }, [element.id, element.styles, updateElement]);
+  }, [element.styles, onPatch]);
 
   const saveContent = useCallback(() => {
     if (editorRef.current) {
       const safeContent = sanitizeHtml(editorRef.current.innerHTML);
       editorRef.current.innerHTML = safeContent;
-      updateElement(element.id, { content: safeContent });
+      onPatch({ content: safeContent });
     }
-  }, [element.id, updateElement]);
+  }, [onPatch]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.ctrlKey && e.key === 'Enter') {
@@ -332,9 +338,9 @@ export const RichTextEditorPanel: React.FC<Props> = ({ element, scale, onClose }
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700" style={{
-      position: 'absolute',
-      left: element.x * scale,
-      top: (element.y + element.height) * scale + 10,
+      position: inline ? 'relative' : 'absolute',
+      left: inline ? undefined : element.x * scale,
+      top: inline ? undefined : (element.y + element.height) * scale + 10,
       borderRadius: 8,
       padding: '8px',
       zIndex: 9999,
@@ -342,7 +348,7 @@ export const RichTextEditorPanel: React.FC<Props> = ({ element, scale, onClose }
       display: 'flex',
       flexDirection: 'column',
       gap: 8,
-      width: 480,
+      width: inline ? '100%' : 480,
     }}
     onPointerDown={e => e.stopPropagation()}
     >
@@ -456,6 +462,7 @@ export const RichTextEditorPanel: React.FC<Props> = ({ element, scale, onClose }
         role="textbox"
         tabIndex={0}
         onBlur={saveContent}
+        aria-label="Formatted text"
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
         onPointerDown={(e) => e.stopPropagation()}

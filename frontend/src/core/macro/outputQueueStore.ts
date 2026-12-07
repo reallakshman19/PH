@@ -11,7 +11,7 @@ import {
   type BatchReceiptMethod,
 } from './durableBatchCustody';
 
-/** WP-04 boundary: only batch outputs have a durable IndexedDB contract. */
+/** Ordinary workflow outputs share the custody database; batch receipts remain independent. */
 export interface MacroOutputQueueItem extends MacroOutputFile {
   id: string;
   sourceKind?: 'macro' | 'generated' | 'batch';
@@ -28,6 +28,8 @@ export interface MacroOutputQueueItem extends MacroOutputFile {
   batchRunId?: string;
   /** UI FIFO ordering, not source-document identity. */
   custodyStagedAt?: number;
+  workflowCustody?:'persistent'|'volatile';
+  custodyWarning?:string;
 }
 
 export type BatchCustodyStatus = 'uninitialized' | 'loading' | 'persistent'
@@ -61,6 +63,10 @@ export interface MacroOutputQueueState {
   setLastBatchReport: (report: BatchRunResult | null) => void;
   /** Legacy API cannot silently discard durable batch rows. */
   setOutputs: (change: OutputChange) => void;
+  hydrateWorkflowOutputs:()=>Promise<void>;
+  refreshWorkflowCustody:()=>Promise<void>;
+  enqueueDurableOutputs:(files:readonly MacroOutputFile[],provenance?:OutputProvenance)=>Promise<{ids:string[];warning?:string}>;
+  acknowledgeWorkflowOutput:(id:string)=>Promise<void>;
   enqueueOutputs: (
     files: readonly MacroOutputFile[],
     provenance?: Pick<MacroOutputQueueItem,
@@ -79,6 +85,22 @@ export interface MacroOutputQueueState {
   clearOutputs: () => void;
 }
 
+type OutputProvenance=NonNullable<Parameters<MacroOutputQueueState['enqueueOutputs']>[1]>;
+let workflowHydration:Promise<void>|null=null;
+let workflowMutation:Promise<unknown>=Promise.resolve();
+function serializeWorkflowCustody<T>(work:()=>Promise<T>):Promise<T>{const task=workflowMutation.then(work);workflowMutation=task.catch(()=>undefined);return task;}
+const CUSTODY_CHANNEL='pdfhub-workflow-custody-v1';
+function announceCustodyChange(){if(typeof window==='undefined'||typeof BroadcastChannel==='undefined')return;try{const channel=new BroadcastChannel(CUSTODY_CHANNEL);channel.postMessage('changed');channel.close();}catch{/* focus refresh remains available */}}
+/** Notifications carry no document bytes. Reconcile persisted state on demand. */
+export function subscribeWorkflowCustodyChanges(onError:(error:unknown)=>void=()=>undefined):()=>void{
+  if(typeof window==='undefined')return()=>undefined;
+  let channel:BroadcastChannel|undefined;
+  let active=true;
+  const refresh=()=>{if(!active)return;void useMacroOutputQueueStore.getState().refreshWorkflowCustody().catch(onError);};
+  try{if(typeof BroadcastChannel!=='undefined'){channel=new BroadcastChannel(CUSTODY_CHANNEL);channel.onmessage=refresh;}}catch{/* focus refresh remains available */}
+  window.addEventListener('focus',refresh);
+  return()=>{active=false;channel?.close();window.removeEventListener('focus',refresh);};
+}
 let batchCustody: BatchCustodyAdapter = createBestAvailableBatchCustodyAdapter();
 let hydration: Promise<void> | null = null;
 
@@ -145,9 +167,12 @@ async function hydrateCustody(): Promise<void> {
   if (!hydration) {
     hydration = (async () => {
       useMacroOutputQueueStore.setState({ batchCustodyStatus: 'loading', batchCustodyError: null });
-      const [stored, report, receipts] = await Promise.all([
-        batchCustody.loadOutputs(), batchCustody.loadLatestReport(), batchCustody.loadReceipts(),
-      ]);
+      const adapter=batchCustody;
+      const [stored, report, receipts] = adapter.loadCustodySnapshot
+        ? await adapter.loadCustodySnapshot().then(snapshot=>[snapshot.outputs,snapshot.report,snapshot.receipts] as const)
+        : await Promise.all([adapter.loadOutputs(), adapter.loadLatestReport(), adapter.loadReceipts()]);
+      if(adapter!==batchCustody)return;
+      const recoveryWarnings:string[]=[];
       // IndexedDB getAll follows UUID primary keys, NOT execution order.
       // Restore stable batch-group FIFO with the saved staging time and
       // exact per-input/per-output ordinals; never infer order from filenames.
@@ -158,18 +183,23 @@ async function hydrateCustody(): Promise<void> {
         || (left.sourceOutputIndex ?? 0) - (right.sourceOutputIndex ?? 0),
       );
       const occurrences = new Set<string>();
+      const recoverable:MacroOutputQueueItem[]=[];
       for (const row of stored) {
-        validateRecoveredBatch(row);
-        const occurrence = `${row.batchRunId}:${row.sourceInputIndex}:${row.sourceOutputIndex}`;
-        if (occurrences.has(occurrence)) {
-          throw new Error('RECOVERY_OCCURRENCE_DUPLICATED: two outputs have one custody identity.');
-        }
-        occurrences.add(occurrence);
-        if (await FileAdapter.hashBytes(row.bytes) !== row.outputSha256) {
-          throw new Error(`RECOVERY_OUTPUT_HASH_MISMATCH: ${row.name}`);
+        try{
+          validateRecoveredBatch(row);
+          const occurrence = `${row.batchRunId}:${row.sourceInputIndex}:${row.sourceOutputIndex}`;
+          if(occurrences.has(occurrence))throw Error('RECOVERY_OCCURRENCE_DUPLICATED: two outputs have one custody identity.');
+          occurrences.add(occurrence);
+          if(await FileAdapter.hashBytes(row.bytes)!==row.outputSha256)throw Error('RECOVERY_OUTPUT_HASH_MISMATCH: '+row.name);
+          recoverable.push(row);
+        }catch(error){
+          const warning=String(error)+' — original retained; save a separate recovery copy if needed.';
+          recoveryWarnings.push(warning);
+          if(row.id&&row.bytes instanceof Uint8Array)recoverable.push({...row,name:row.name||'Recovery-'+row.id+'.pdf',custodyWarning:warning});
         }
       }
       const savedReceiptIds = new Set<string>();
+      const validReceipts:BatchOutputReceipt[]=[];
       for (const receipt of receipts) {
         if (!receipt.id || !receipt.batchRunId || !/^sha256:[a-f0-9]{64}$/.test(receipt.outputSha256)
           || !/^sha256:[a-f0-9]{64}$/.test(receipt.sourceSha256)
@@ -179,22 +209,28 @@ async function hydrateCustody(): Promise<void> {
           || !['native-readback-verified', 'browser-user-confirmed', 'discarded-without-receipt'].includes(receipt.method)
           || savedReceiptIds.has(receipt.id)
           || stored.some((row) => row.id === receipt.id)) {
-          throw new Error('RECOVERY_RECEIPT_IDENTITY_INVALID: receipt ledger conflicts with queued PDFs.');
+          recoveryWarnings.push('RECOVERY_RECEIPT_IDENTITY_INVALID: receipt ledger conflicts with queued PDFs; original entries retained.');
+          continue;
         }
         savedReceiptIds.add(receipt.id);
+        validReceipts.push(receipt);
       }
-      receipts.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
+      validReceipts.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
+      if(adapter!==batchCustody)return;
       useMacroOutputQueueStore.setState((state) => {
         const currentIds = new Set(state.outputs.map((item) => item.id));
         return {
           outputs: [
-            ...stored.filter((item) => !currentIds.has(item.id)),
-            ...state.outputs,
+            ...recoverable.filter((item) => !currentIds.has(item.id)),
+            ...state.outputs.filter(item=>!savedReceiptIds.has(item.id)).map(item=>{
+              const storedRow=recoverable.find(row=>row.id===item.id);
+              return storedRow?.custodyWarning?{...item,custodyWarning:storedRow.custodyWarning}:item;
+            }),
           ],
           lastBatchReport: state.lastBatchReport ?? report,
-          batchReceipts: receipts,
+          batchReceipts: validReceipts,
           batchCustodyStatus: batchCustody.persistent ? 'persistent' : 'volatile',
-          batchCustodyError: null,
+          batchCustodyError: recoveryWarnings.length?recoveryWarnings.join('\n'):null,
         };
       });
     })().catch(failCustody);
@@ -206,6 +242,7 @@ async function hydrateCustody(): Promise<void> {
 export function configureBatchCustodyAdapter(adapter: BatchCustodyAdapter): void {
   batchCustody = adapter;
   hydration = null;
+  workflowHydration=null;
   useMacroOutputQueueStore.setState({
     outputs: [],
     batchReceipts: [],
@@ -222,40 +259,105 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
   batchCustodyStatus: 'uninitialized',
   batchCustodyError: null,
   hydrateBatchCustody: hydrateCustody,
+  refreshWorkflowCustody:async()=>{
+    if(workflowHydration)await workflowHydration.catch(()=>undefined);
+    workflowHydration=null;
+    await get().hydrateWorkflowOutputs();
+    if(batchCustody.persistent){
+      if(hydration)await hydration.catch(()=>undefined);
+      hydration=null;set({batchCustodyStatus:'uninitialized'});await hydrateCustody();
+    }
+  },
+  hydrateWorkflowOutputs:()=>{
+    if(!workflowHydration){
+      const adapter=batchCustody;
+      workflowHydration=serializeWorkflowCustody(async()=>{
+        if(!adapter.loadWorkflowOutputs)return;
+        const rows=await adapter.loadWorkflowOutputs();
+        const recovered:MacroOutputQueueItem[]=[];
+        for(const row of rows){
+          if(!row.id||!row.name||row.sourceKind==='batch'||!(row.bytes instanceof Uint8Array))continue;
+          // Keep damaged bytes available for explicit recovery rather than silently dropping them.
+          let warning:string|undefined;
+          try{if(!row.outputSha256||await FileAdapter.hashBytes(row.bytes)!==row.outputSha256)warning='Stored PDF digest differs; inspect before use.';}catch(error){warning='Stored PDF could not be checked: '+String(error);}
+          recovered.push({...row,workflowCustody:'persistent',custodyWarning:warning});
+        }
+        if(adapter!==batchCustody)return;
+        const byId=new Map(recovered.map(row=>[row.id,row]));
+        set(state=>({outputs:[...state.outputs.flatMap(row=>row.workflowCustody==='persistent'&&row.sourceKind!=='batch'?(byId.has(row.id)?[byId.get(row.id)!]:[]):[row]),...recovered.filter(row=>!state.outputs.some(item=>item.id===row.id))]}));
+      }).catch(error=>{workflowHydration=null;throw error;});
+    }
+    return workflowHydration;
+  },
+  enqueueDurableOutputs:(files,provenance={})=>serializeWorkflowCustody(async()=>{
+    const adapter=batchCustody;
+    const usedNames=provenance.sourceKind==='generated'?new Set(get().outputs.map(item=>item.name.toLowerCase())):null;
+    const rows:MacroOutputQueueItem[]=files.map(file=>({id:uuidv4(),name:usedNames?reserveGeneratedDocumentOutputName(file.name,usedNames):file.name,bytes:new Uint8Array(file.bytes),...provenance,workflowCustody:'volatile',custodyStagedAt:Date.now()}));
+    if(!rows.length)return {ids:[]};
+    let warning:string|undefined;
+    try{
+      if(!adapter.persistent||!adapter.stageWorkflowOutputs)throw Error('Persistent output storage unavailable.');
+      for(const row of rows){row.outputSha256=await FileAdapter.hashBytes(row.bytes);row.workflowCustody='persistent';}
+      await adapter.stageWorkflowOutputs(rows);
+    }catch(error){warning='Outputs retained for this session only; save before reload. '+String(error);for(const row of rows){row.workflowCustody='volatile';row.custodyWarning=warning;}}
+    set(state=>({outputs:[...state.outputs,...rows]}));
+    if(!warning)announceCustodyChange();
+    return {ids:rows.map(row=>row.id),warning};
+  }),
+  acknowledgeWorkflowOutput:(id)=>serializeWorkflowCustody(async()=>{
+    const row=get().outputs.find(item=>item.id===id);
+    if(!row||row.sourceKind==='batch')return;
+    if(row.workflowCustody==='persistent'){
+      if(!batchCustody.deleteWorkflowOutputs)throw Error('Output storage is unavailable; retained in queue.');
+      await batchCustody.deleteWorkflowOutputs([id]);
+    }
+    set(state=>({outputs:state.outputs.filter(item=>item.id!==id)}));
+    announceCustodyChange();
+  }),
   setLastBatchReport: (report) => set({ lastBatchReport: report }),
   saveBatchReport: async (report) => {
-    await hydrateCustody();
-    try {
-      await batchCustody.saveLatestReport(report);
-      set({ lastBatchReport: report });
-    } catch (error) {
-      failCustody(error);
-    }
+    set({lastBatchReport:report});
+    try{await batchCustody.saveLatestReport(report);announceCustodyChange();}
+    catch(error){set({batchCustodyError:'Report retained in this session; browser storage unavailable. '+String(error)});}
   },
   setOutputs: (change) => set((state) => {
     const requested = typeof change === 'function' ? change(state.outputs) : change;
     const requestedIds = new Set(requested.map((item) => item.id));
     const retained = state.outputs.filter((item) =>
-      item.sourceKind === 'batch' && !requestedIds.has(item.id),
+      (item.sourceKind === 'batch'||item.workflowCustody==='persistent') && !requestedIds.has(item.id),
     );
     return { outputs: [...requested, ...retained] };
   }),
   clearOutputs: () => set((state) => ({
-    outputs: state.outputs.filter((row) => row.sourceKind === 'batch'),
+    outputs: state.outputs.filter((row) => row.sourceKind === 'batch'||row.workflowCustody==='persistent'),
   })),
   clearAllOutputs: async () => {
+    await get().hydrateWorkflowOutputs();
+    await serializeWorkflowCustody(async()=>{
+    const ordinary=get().outputs.filter(row=>row.sourceKind!=='batch');
+    const persistent=ordinary.filter(row=>row.workflowCustody==='persistent').map(row=>row.id);
+    if(persistent.length){if(!batchCustody.deleteWorkflowOutputs)throw Error('Output storage unavailable.');await batchCustody.deleteWorkflowOutputs(persistent);}
+    const ordinaryIds=new Set(ordinary.map(row=>row.id));
+    set(state=>({outputs:state.outputs.filter(row=>!ordinaryIds.has(row.id))}));
+    announceCustodyChange();
+    });
     await hydrateCustody();
     const batchRows = get().outputs.filter((row) => row.sourceKind === 'batch');
-    const discarded = batchRows.map((row) => receiptFor(row, 'discarded-without-receipt'));
+    const discarded:BatchOutputReceipt[]=[];
+    for(const row of batchRows){
+      try{discarded.push(receiptFor(row,'discarded-without-receipt'));}
+      catch(error){set({batchCustodyError:'An output with invalid receipt identity was retained: '+String(error)});}
+    }
     try {
       // Journal every intentional destruction in the same transaction that
       // removes the last recoverable browser-local copy.
       await batchCustody.discardOutputs(discarded);
       const ids = new Set(discarded.map((receipt) => receipt.id));
       set((state) => ({
-        outputs: state.outputs.filter((item) => item.sourceKind === 'batch' && !ids.has(item.id)),
+        outputs: state.outputs.filter((item) => !ids.has(item.id)),
         batchReceipts: [...state.batchReceipts, ...discarded],
       }));
+      announceCustodyChange();
     } catch (error) {
       failCustody(error);
     }
@@ -272,6 +374,7 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
         outputs: state.outputs.filter((item) => item.id !== id),
         batchReceipts: [...state.batchReceipts, receipt],
       }));
+      announceCustodyChange();
     } catch (error) {
       failCustody(error);
     }
@@ -343,6 +446,7 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
       failCustody(error);
     }
     set((state) => ({ outputs: [...state.outputs, ...queued] }));
+    announceCustodyChange();
     return queued.map((item) => item.id);
   },
   enqueueOutputs: (files, provenance = {}) => {

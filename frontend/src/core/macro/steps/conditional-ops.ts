@@ -1,8 +1,8 @@
-import { macroRegistry } from '../registry';
+import { templateVarEngine } from '../template-vars';
+import { macroRegistry,compactMacroStepResult } from '../registry';
 import type { MacroMutableState, StepResult } from '../registry';
 import type { MacroExecutionContext, MacroCondition, MacroStep } from '../types';
-import { getMacroExecutionBudget } from '../resourceBudget';
-import { advanceMacroPageLineage } from '../pageLineage';
+import { executeMacroStep, progressiveExecution } from '../executeStep';
 
 type ConditionalStep = Extract<MacroStep, { op: 'conditional' }>;
 type ApplyTemplateVarsStep = Extract<MacroStep, { op: 'apply_template_vars' }>;
@@ -16,30 +16,15 @@ async function executeConditional(
   const branch = conditionMet ? step.then : (step.else ?? []);
   const mergedSideEffects: StepResult['sideEffects'] = [];
   const subResults: StepResult[] = [];
-  const budget = getMacroExecutionBudget(ctx);
 
   for (const subStep of branch) {
-    budget?.beforeStep(subStep);
-    const operation = macroRegistry.execute(subStep, ctx, state);
-    const result = budget
-      ? await budget.run(operation, subStep.op)
-      : await operation;
-    budget?.checkpoint(`${subStep.op} result`);
-    budget?.afterStep(state, result.sideEffects);
-    advanceMacroPageLineage(state, subStep, result);
-    subResults.push(result);
-    mergedSideEffects.push(...result.sideEffects);
+    const result = await executeMacroStep(templateVarEngine.expandRuntimeStep(subStep,state.templateVars), ctx, state);
+    const record=ctx.options?.compactStepResults?compactMacroStepResult(result):result;
+    subResults.push(record);
+    mergedSideEffects.push(...record.sideEffects);
 
-    for (const effect of result.sideEffects) {
-      if (effect.type === 'bytes_updated') state.workingBytes = effect.bytes;
-      if (effect.type === 'page_count_changed') state.pageCount = effect.newCount;
-      // Nested operations must observe the side effects of preceding steps.
-      // The same effects are replayed by the enclosing executor on completion.
-      if (effect.type === 'selection_changed') state.selectedPages = effect.selectedPages;
-      if (effect.type === 'current_page_changed') state.currentPage = effect.currentPage;
-    }
-
-    if (result.status === 'error') break;
+    if (result.message) state.logs.push('[conditional] ' + subStep.op + ': ' + result.message);
+    if (result.status === 'error' && !progressiveExecution(ctx)) break;
   }
 
   return {
@@ -47,6 +32,7 @@ async function executeConditional(
             subResults.some((result) => result.status === 'warning') ? 'warning' : 'success',
     message: `Conditional: condition=${conditionMet}, ran ${subResults.length} step(s)`,
     sideEffects: mergedSideEffects,
+    effectsApplied: true,
   };
 }
 

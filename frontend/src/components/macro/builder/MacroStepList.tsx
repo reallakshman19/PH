@@ -15,6 +15,8 @@ export interface MacroStepListProps {
   validation: ValidationResult;
   onSelect: (path: MacroStepPath) => void;
   onDuplicate: (path: MacroStepPath) => void;
+  onReplaceOperation?: (path: MacroStepPath,op:MacroStep['op'])=>void;
+  onPatchStep?: (path:MacroStepPath,patch:Partial<MacroStep>)=>void;
   onRemove: (path: MacroStepPath) => void;
   onMoveUp: (path: MacroStepPath) => void;
   onMoveDown: (path: MacroStepPath) => void;
@@ -26,6 +28,8 @@ export function MacroStepList({
   validation,
   onSelect,
   onDuplicate,
+  onReplaceOperation,
+  onPatchStep,
   onRemove,
   onMoveUp,
   onMoveDown,
@@ -84,6 +88,9 @@ export function MacroStepList({
             selectedPath={selectedPath}
             validation={validation}
             onSelect={onSelect}
+            onReplaceOperation={onReplaceOperation}
+            onPatchStep={onPatchStep}
+            onDuplicate={onDuplicate}
             onRemove={onRemove}
             onMoveUp={onMoveUp}
             onMoveDown={onMoveDown}
@@ -107,6 +114,9 @@ export function MacroStepList({
           selectedPath={selectedPath}
           validation={validation}
           onSelect={onSelect}
+            onReplaceOperation={onReplaceOperation}
+            onPatchStep={onPatchStep}
+            onDuplicate={onDuplicate}
           onRemove={onRemove}
           onMoveUp={onMoveUp}
           onMoveDown={onMoveDown}

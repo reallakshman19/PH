@@ -1315,8 +1315,16 @@ describe('canonical command dispatch', () => {
   });
 
   it('returns artifact and does not mutate for EXTRACT_PAGES', async () => {
-    pdfMocks.extractPages.mockResolvedValue(new Uint8Array([9, 9, 9]));
-    const beforeBytes = useSessionStore.getState().workingBytes;
+    const {PDFDocument}=await import('pdf-lib');
+    const {PdfLibMutationEngine}=await vi.importActual<typeof import('@/adapters/pdf-mutation/PdfLibMutationEngine')>('@/adapters/pdf-mutation/PdfLibMutationEngine');
+    const pdf=await PDFDocument.create();
+    pdf.addPage([612,792]);pdf.addPage([612,792]);pdf.addPage([612,792]);
+    const beforeBytes=await pdf.save();
+    useSessionStore.getState().openDocument({documentKey:'test-doc',fileName:'test.pdf',bytes:beforeBytes,pageCount:3,pageGraph:pageGraph(3)});
+    // Exercise the actual native extraction implementation at the existing
+    // command-test boundary instead of returning arbitrary PDF bytes.
+    const engine=new PdfLibMutationEngine();
+    mutationEngineMocks.open.mockImplementationOnce(input=>engine.open(input));
 
     const result = await execute(
       {
@@ -1329,7 +1337,7 @@ describe('canonical command dispatch', () => {
     expect(result.success).toBe(true);
     expect(result.mutated).toBe(false);
     expect(result.artifacts?.[0]?.kind).toBe('pdf');
-    expect(result.artifacts?.[0]?.bytes).toEqual(new Uint8Array([9, 9, 9]));
+    expect((await PDFDocument.load(result.artifacts![0].bytes)).getPageCount()).toBe(2);
     expect(useSessionStore.getState().workingBytes).toEqual(beforeBytes);
     expect(useHistoryStore.getState().undoStack).toHaveLength(0);
   });

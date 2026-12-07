@@ -142,6 +142,8 @@ export interface RasterizedPdfPage {
   viewportTransform?: OcrAffineTransform;
   embeddedTextLength?: number;
   nativePageResult?: OcrPageResult;
+  /** Verified painted-image footprints in PDF user space. */
+  paintedImageRegions?: PdfRect[];
   isBlank?: boolean;
   diagnostics: OcrDiagnostic[];
 }
@@ -331,8 +333,10 @@ export async function rasterizePdfPageForOcr(
         canvas.toBytes(mimeType, quality, true), input.signal, 'encode original OCR crop',
       ) : undefined;
 
+      let paintedImageBoxes:PdfRect[]|null=null;
       if (nativePageResult?.pageType === 'mixed') {
         const boxes = readPaintedImageBoxes(page.imageCoordinates, expectedImages, canvas.width, canvas.height);
+        paintedImageBoxes=boxes;
         const regionMaskApplied = Boolean(boxes && canvas.maskOutsideImages);
         if (boxes) canvas.maskOutsideImages?.(boxes);
         nativePageResult = {
@@ -364,6 +368,13 @@ export async function rasterizePdfPageForOcr(
         pdfBounds,
       });
 
+      const paintedImageRegions=paintedImageBoxes&&pixelToPdfTransform?paintedImageBoxes.flatMap(box=>{
+        const projected=projectRectWithAffineTransform(box,pixelToPdfTransform);
+        const x=Math.max(pdfBounds.x,projected.x),y=Math.max(pdfBounds.y,projected.y);
+        const right=Math.min(pdfBounds.x+pdfBounds.width,projected.x+projected.width);
+        const top=Math.min(pdfBounds.y+pdfBounds.height,projected.y+projected.height);
+        return [x,y,right,top].every(Number.isFinite)&&right>x&&top>y?[{x,y,width:right-x,height:top-y}]:[];
+      }):undefined;
       if (input.region) {
         diagnostics.push({
           level: 'info',
@@ -388,6 +399,7 @@ export async function rasterizePdfPageForOcr(
         ...(viewportTransform ? { viewportTransform } : {}),
         embeddedTextLength,
         nativePageResult,
+        ...(paintedImageRegions?.length?{paintedImageRegions}:{}),
         ...(isBlank ? { isBlank } : {}),
         diagnostics,
       };

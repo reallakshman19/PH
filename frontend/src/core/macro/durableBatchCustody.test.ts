@@ -66,6 +66,37 @@ describe('WP07 R4 durable batch output custody contract', () => {
     configureBatchCustodyAdapter(adapter);
   });
 
+  it('retains ordinary workflow outputs across rehydration and retires only acknowledged copies',async()=>{
+    const rows=new Map<string,import('./outputQueueStore').MacroOutputQueueItem>();
+    const persistent:BatchCustodyAdapter={...adapter,persistent:true,async loadWorkflowOutputs(){return [...rows.values()];},async stageWorkflowOutputs(items){for(const row of items)rows.set(row.id,row);},async deleteWorkflowOutputs(ids){for(const id of ids)rows.delete(id);}};
+    configureBatchCustodyAdapter(persistent);
+    const original=await outputGroup();const result=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(original.map(item=>({name:item.outputName,bytes:item.bytes})),{sourceKind:'macro'});
+    expect(result.warning).toBeUndefined();expect(rows.size).toBe(2);
+    configureBatchCustodyAdapter(persistent);await useMacroOutputQueueStore.getState().hydrateWorkflowOutputs();
+    expect(useMacroOutputQueueStore.getState().outputs.map(row=>row.id)).toEqual(result.ids);
+    useMacroOutputQueueStore.getState().clearOutputs();expect(useMacroOutputQueueStore.getState().outputs).toHaveLength(2);
+    await useMacroOutputQueueStore.getState().acknowledgeWorkflowOutput(result.ids[0]);expect(rows.size).toBe(1);
+  });
+  it('reconciles ordinary outputs removed by another tab and preserves volatile work',async()=>{
+    const rows=new Map<string,import('./outputQueueStore').MacroOutputQueueItem>();
+    const persistent:BatchCustodyAdapter={...adapter,persistent:true,async loadWorkflowOutputs(){return [...rows.values()];},async stageWorkflowOutputs(items){for(const row of items)rows.set(row.id,row);},async deleteWorkflowOutputs(ids){for(const id of ids)rows.delete(id);}};
+    configureBatchCustodyAdapter(persistent);
+    const saved=await useMacroOutputQueueStore.getState().enqueueDurableOutputs([{name:'one.pdf',bytes:new Uint8Array([1,2,3])}]);
+    useMacroOutputQueueStore.getState().enqueueOutputs([{name:'session.pdf',bytes:new Uint8Array([4])}]);
+    rows.delete(saved.ids[0]);await useMacroOutputQueueStore.getState().refreshWorkflowCustody();
+    expect(useMacroOutputQueueStore.getState().outputs.map(row=>row.name)).toEqual(['session.pdf']);
+  });
+  it('reserves names across concurrent durable publications in the same tab',async()=>{
+    const store=useMacroOutputQueueStore.getState();
+    await Promise.all([store.enqueueDurableOutputs([{name:'Report.pdf',bytes:new Uint8Array([1])}],{sourceKind:'generated'}),store.enqueueDurableOutputs([{name:'Report.pdf',bytes:new Uint8Array([2])}],{sourceKind:'generated'})]);
+    expect(useMacroOutputQueueStore.getState().outputs.map(row=>row.name)).toEqual(['Report.pdf','Report-2.pdf']);
+  });
+  it('falls back to session custody when persistent output storage rejects a write',async()=>{
+    configureBatchCustodyAdapter({...adapter,persistent:true,async stageWorkflowOutputs(){throw Error('Storage quota');}});
+    const result=await useMacroOutputQueueStore.getState().enqueueDurableOutputs([{name:'recovered.pdf',bytes:new Uint8Array([1,2,3])}]);
+    expect(result.warning).toContain('Storage quota');expect(useMacroOutputQueueStore.getState().outputs[0].workflowCustody).toBe('volatile');
+  });
+
   it('restores all per-input PDFs and the report after a simulated browser-context restart', async () => {
     const files = await outputGroup();
     const ids = await useMacroOutputQueueStore.getState().enqueueBatchOutputs(files);
@@ -105,7 +136,7 @@ describe('WP07 R4 durable batch output custody contract', () => {
     });
   });
 
-  it('blocks recovery on changed persisted bytes without silently deleting corrupt originals', async () => {
+  it('recovers healthy PDFs alongside changed persisted bytes and marks the damaged record', async () => {
     const files = await outputGroup();
     const ids = await useMacroOutputQueueStore.getState().enqueueBatchOutputs(files);
     const stored = await adapter.loadOutputs();
@@ -119,10 +150,13 @@ describe('WP07 R4 durable batch output custody contract', () => {
           : row);
       },
     });
-    await expect(useMacroOutputQueueStore.getState().hydrateBatchCustody())
-      .rejects.toThrow(/RECOVERY_OUTPUT_HASH_MISMATCH/);
-    expect(useMacroOutputQueueStore.getState().outputs).toHaveLength(0);
-    expect(useMacroOutputQueueStore.getState().batchCustodyStatus).toBe('blocked');
+    await useMacroOutputQueueStore.getState().hydrateBatchCustody();
+    const recovered=useMacroOutputQueueStore.getState();
+    expect(recovered.outputs).toHaveLength(2);
+    expect(recovered.outputs.find(row=>row.id===ids[0])?.custodyWarning).toBeUndefined();
+    expect(recovered.outputs.find(row=>row.id===ids[1])?.custodyWarning).toContain('RECOVERY_OUTPUT_HASH_MISMATCH');
+    expect(recovered.batchCustodyError).toContain('RECOVERY_OUTPUT_HASH_MISMATCH');
+    expect(recovered.batchCustodyStatus).toBe('volatile');
     expect(await adapter.loadOutputs()).toHaveLength(2);
     configureBatchCustodyAdapter(adapter);
     await useMacroOutputQueueStore.getState().hydrateBatchCustody();

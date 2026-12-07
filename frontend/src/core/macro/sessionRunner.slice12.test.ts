@@ -63,22 +63,25 @@ describe('sessionRunner slice 12', () => {
     });
   });
 
-  it('cannot commit direct or nested live Split through the queue, even with saveOutputs off', async () => {
+  it('runs direct and nested Split workflows as separate outputs without mutating the source', async () => {
     const split = { op: 'split_pages', selector: { mode: 'current' } } as const;
     const recipes: MacroRecipe[] = [
       { id: 'direct', name: 'Direct', steps: [split] },
       { id: 'nested', name: 'Nested', steps: [
         ...recipe.steps,
-        { op: 'conditional', condition: { type: 'page_count_gt', value: 1 }, then: [split] },
+        { op: 'conditional', condition: { type: 'page_count_gt', value: 0 }, then: [split] },
       ] },
     ];
-    for (const dangerous of recipes) {
-      await expect(runMacroRecipeAgainstSession(dangerous, { saveOutputs: false }))
-        .rejects.toThrow(/standalone workflow with a verified save/);
+    for (const compound of recipes) {
+      const result=await runMacroRecipeAgainstSession(compound,{saveOutputs:false});
+      expect(result.success).toBe(true);
+      expect(result.publicationMode).toBe('separate_outputs');
+      expect(result.outputFiles).toHaveLength(2);
     }
     expect(commandExecute).not.toHaveBeenCalled();
-    expect(PdfEditAdapter.rotatePages).not.toHaveBeenCalled();
-    expect(useMacroOutputQueueStore.getState().outputs).toEqual([]);
+    expect(PdfEditAdapter.rotatePages).toHaveBeenCalled();
+    expect(useSessionStore.getState().workingBytes).toEqual(new Uint8Array([1,2,3]));
+    expect(useMacroOutputQueueStore.getState().outputs).toHaveLength(4);
   });
 
   it('keeps explicit Split previews nonmutating even if the caller requests queued outputs', async () => {
@@ -177,7 +180,7 @@ describe('sessionRunner slice 12', () => {
     expect(FileAdapter.savePdfBytes).not.toHaveBeenCalled();
   });
 
-  it('does not publish output PDFs when the working-copy commit fails', async () => {
+  it('recovers computed PDFs when the working-copy commit fails', async () => {
     commandExecute.mockResolvedValueOnce({
       success: false,
       mutated: false,
@@ -190,11 +193,33 @@ describe('sessionRunner slice 12', () => {
     };
     const result = await runMacroRecipeAgainstSession(extract, { saveOutputs: true });
     expect(result.success).toBe(false);
-    expect(useMacroOutputQueueStore.getState().outputs).toEqual([]);
+    expect(result.recoveryOutcome).toBe('recovered');
+    expect(useMacroOutputQueueStore.getState().outputs).toHaveLength(2);
     expect(FileAdapter.savePdfBytes).not.toHaveBeenCalled();
   });
 
-  it('does not dispatch failed macro result', async () => {
+  it('retains completed work when the command bus rejects unexpectedly',async()=>{
+    commandExecute.mockRejectedValueOnce(new Error('Command journal unavailable'));
+    const result=await runMacroRecipeAgainstSession(recipe);
+    expect(result.recoveryOutcome).toBe('recovered');
+    expect(result.logs.join(' ')).toContain('Command journal unavailable');
+    expect(useMacroOutputQueueStore.getState().outputs).toHaveLength(1);
+  });
+
+  it('does not reject completed work solely because the user changed selection', async () => {
+    commandExecute.mockResolvedValueOnce({success:true,mutated:true,message:'ok'});
+    vi.mocked(PdfEditAdapter.rotatePages).mockImplementationOnce(async()=>{
+      useSessionStore.setState({selectedPages:[]});
+      return new Uint8Array([9,9,9]);
+    });
+    const result=await runMacroRecipeAgainstSession(recipe);
+    expect(result.success).toBe(true);
+    expect(commandExecute).toHaveBeenCalledWith(expect.objectContaining({
+      command:expect.objectContaining({payload:expect.objectContaining({selectedPages:[]})}),
+    }));
+  });
+
+  it('does not dispatch a warning-only unbound donor result', async () => {
     const failedRecipe: MacroRecipe = {
       id: 'bad',
       name: 'Bad',
@@ -210,7 +235,7 @@ describe('sessionRunner slice 12', () => {
 
     const result = await runMacroRecipeAgainstSession(failedRecipe);
 
-    expect(result.success).toBe(false);
+    expect(result.outcome).toBe('no_changes_applied');
     expect(commandExecute).not.toHaveBeenCalled();
   });
 });

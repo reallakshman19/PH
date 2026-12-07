@@ -390,6 +390,8 @@ test('Engg opens Canvas, and checked takeoff geometry excludes unchecked rows an
   await loadChecked.click();
   await expect(canvas.getByRole('button', { name: 'CAD Shapes' })).toHaveAttribute('aria-pressed', 'true');
   await expect(shapePreview.locator('polyline')).toHaveCount(1);
+  await expect(shapePreview.locator('polyline[data-geometry-kind="cad-outline"]')).toHaveCount(1);
+  await expect(shapePreview.locator('polyline[data-geometry-kind="pipe-run"]')).toHaveCount(0);
   await expect(canvas.getByText('Page 1 · 1 CAD outline · 0 pipe runs', { exact: true })).toBeVisible();
 });
 

@@ -1,44 +1,44 @@
-import { useAnnotationStore } from '@/core/annotations/store';
-import { useCalloutStore } from '@/core/callout/store';
 import type { MacroMutableState, SideEffect } from './registry';
 import type { MacroPageLineageEntry } from './pageLineage';
 
 export interface MacroTransactionSnapshot {
   workingBytes: Uint8Array;
+  /** Progressive execution uses immutable accepted byte arrays. */
+  immutableBytes?: boolean;
   pageCount: number;
   selectedPages: number[];
   currentPage?: number;
   pageLineage?: MacroPageLineageEntry[];
   lineageOrdinal?: number;
+  pageTargetsUncertain?: boolean;
+  selectionUncertain?: boolean;
   outputFiles: { name: string; bytes: Uint8Array }[];
-  annotations: ReturnType<typeof useAnnotationStore.getState>['annotations'];
-  writerElements: ReturnType<typeof useCalloutStore.getState>['elements'];
+  templateVars: Record<string, string>;
+  namedOutputs?: Record<string,Uint8Array|null>;
+  writerState?:MacroMutableState['writerState'];
 }
 
 export function beginMacroTransaction(
   state: MacroMutableState,
+  immutableBytes=false,
 ): MacroTransactionSnapshot {
   return {
-    workingBytes: new Uint8Array(state.workingBytes),
+    workingBytes: immutableBytes?state.workingBytes:new Uint8Array(state.workingBytes),
+    immutableBytes,
     pageCount: state.pageCount,
     selectedPages: [...state.selectedPages],
     currentPage: state.currentPage,
     pageLineage: state.pageLineage?.map((entry) => ({ ...entry })),
     lineageOrdinal: state.lineageOrdinal,
+    pageTargetsUncertain: state.pageTargetsUncertain,
+    selectionUncertain: state.selectionUncertain,
     outputFiles: state.outputFiles.map((file) => ({
       name: file.name,
-      bytes: new Uint8Array(file.bytes),
+      bytes: immutableBytes?file.bytes:new Uint8Array(file.bytes),
     })),
-    annotations: useAnnotationStore.getState().annotations.map((annotation) => ({
-      ...annotation,
-      rect: { ...annotation.rect },
-      data: { ...annotation.data },
-    })),
-    writerElements: useCalloutStore.getState().elements.map((element) => ({
-      ...element,
-      styles: { ...(element.styles ?? {}) },
-      style: { ...(element.style ?? element.styles ?? {}) },
-    })),
+    templateVars: { ...state.templateVars },
+    namedOutputs: {...state.namedOutputs},
+    writerState:state.writerState,
   };
 }
 
@@ -46,29 +46,22 @@ export function rollbackMacroTransaction(
   state: MacroMutableState,
   snapshot: MacroTransactionSnapshot,
 ): void {
-  state.workingBytes = new Uint8Array(snapshot.workingBytes);
+  state.workingBytes = snapshot.immutableBytes?snapshot.workingBytes:new Uint8Array(snapshot.workingBytes);
   state.pageCount = snapshot.pageCount;
   state.selectedPages = [...snapshot.selectedPages];
   state.currentPage = snapshot.currentPage;
   state.pageLineage = snapshot.pageLineage?.map((entry) => ({ ...entry }));
   state.lineageOrdinal = snapshot.lineageOrdinal;
+  state.pageTargetsUncertain = snapshot.pageTargetsUncertain;
+  state.selectionUncertain = snapshot.selectionUncertain;
   state.outputFiles = snapshot.outputFiles.map((file) => ({
     name: file.name,
-    bytes: new Uint8Array(file.bytes),
+    bytes: snapshot.immutableBytes?file.bytes:new Uint8Array(file.bytes),
   }));
 
-  useAnnotationStore.setState({
-    annotations: snapshot.annotations,
-    selectedAnnotationIds: [],
-    activeAnnotationId: null,
-  });
-
-  useCalloutStore.setState({
-    elements: snapshot.writerElements,
-    selectedIds: [],
-    activeId: null,
-    activeTool: 'select',
-  });
+  state.templateVars = { ...snapshot.templateVars };
+  state.namedOutputs = {...snapshot.namedOutputs};
+  state.writerState=snapshot.writerState;
 }
 
 export function applyMacroSideEffects(

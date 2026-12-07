@@ -312,7 +312,10 @@ export function tesseractDataToOcrPageResult(input: {
   detectTables?: boolean;
   minTableRows?: number;
 }): OcrPageResult {
-  const wordNodes = collectTesseractWords(input.data);
+  const measured = Boolean(input.page.pixelToPdfTransform);
+  const recognizedNodes = collectTesseractWords(input.data, !measured);
+  const unlocatedText=measured?recognizedNodes.filter(node=>!completeTesseractBox(node.bbox)).map(node=>sanitizeOcrText(node.text??'')).filter(Boolean):[];
+  const wordNodes = measured?recognizedNodes.filter(node=>completeTesseractBox(node.bbox)):recognizedNodes;
   const lineNodes = collectTesseractLines(input.data);
   const blockNodes = collectTesseractBlocks(input.data);
   const sourceLineByWord = indexTesseractParents(lineNodes, (line) => line.words ?? []);
@@ -338,31 +341,35 @@ export function tesseractDataToOcrPageResult(input: {
   });
 
   const lines = lineNodes.length > 0
-    ? lineNodes.map((node, index) =>
-        tesseractNodeToOcrLine({
+    ? lineNodes.flatMap((node, index) => {
+        const lineId=tesseractParentId('line',input.page.pageIndex,index);
+        if(measured&&!completeTesseractBox(node.bbox)&&!words.some(word=>word.lineId===lineId))return [];
+        return [tesseractNodeToOcrLine({
           node,
           index,
           page: input.page,
           words,
           blockId: tesseractParentId('block', input.page.pageIndex, blockIndexesByLine[index]),
-        }),
-      )
+        })];
+      })
     : synthesizeLinesFromWords({
         page: input.page,
         words,
       });
 
   const rawBlocks = blockNodes.length > 0
-    ? blockNodes.map((node, index) =>
-        tesseractNodeToOcrBlock({
+    ? blockNodes.flatMap((node, index) => {
+        const blockId=tesseractParentId('block',input.page.pageIndex,index);
+        if(measured&&!completeTesseractBox(node.bbox)&&!words.some(word=>word.blockId===blockId)&&!lines.some(line=>line.blockId===blockId))return [];
+        return [tesseractNodeToOcrBlock({
           node,
           index,
           page: input.page,
           lines,
           words,
-        }),
-      )
-    : synthesizeBlocksFromLines({
+        })];
+      })
+    : measured&&!lines.length&&!words.length?[]:synthesizeBlocksFromLines({
         page: input.page,
         lines,
         words,
@@ -379,11 +386,17 @@ export function tesseractDataToOcrPageResult(input: {
     viewportTransform: input.page.pixelToPdfTransform ? viewportTransform : undefined,
   });
 
+  // Some OCR outputs contain only plain text, not a word hierarchy. Retain
+  // it only when none of the recognition could be tied to measured geometry.
+  if (measured && !words.length && !lines.length && !blocks.length && !unlocatedText.length) {
+    unlocatedText.push(...(input.data.text ?? '').split(/\r?\n/).map(sanitizeOcrText).filter(Boolean));
+  }
+
   return {
     pageIndex: input.page.pageIndex,
     // Reaching this converter means recognition ran. An empty selected
     // rectangle is a completed crop, unlike an unverified whole scan page.
-    status: input.page.region || words.length > 0 || lines.length > 0 || blocks.length > 0
+    status: unlocatedText.length?'partial':input.page.region || words.length > 0 || lines.length > 0 || blocks.length > 0
       ? 'success'
       : 'partial',
     pageType: input.page.region ? 'mixed' : 'scanned',
@@ -396,9 +409,10 @@ export function tesseractDataToOcrPageResult(input: {
     width: input.page.width,
     height: input.page.height,
     words,
+    ...(unlocatedText.length?{unlocatedText}:{}),
     lines,
     blocks,
-    diagnostics: [],
+    diagnostics: unlocatedText.length?[{level:'warning',code:'INVALID_OCR_RESULT',pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:[],
     pageNumber: input.page.pageIndex + 1,
   };
 }
@@ -491,6 +505,7 @@ export function createDefaultTesseractRecognizer(input: {
         const isRegionCrop = Boolean(page.region);
         const primaryPsm = determinePrimaryPsm({
           isRegionCrop,
+          mixedImageSupplement:page.nativePageResult?.pageType==='mixed',
           width: page.width,
           height: page.height,
           profileId,
@@ -654,6 +669,7 @@ function getTesseractErrorMessage(error: unknown): string {
 
 function collectTesseractWords(
   data: TesseractRecognizeData,
+  includePlainTextFallback = true,
 ): TesseractTextNode[] {
   if (Array.isArray(data.words) && data.words.length > 0) {
     return data.words;
@@ -683,7 +699,7 @@ function collectTesseractWords(
   );
   if (fromNestedBlocks.length > 0) return fromNestedBlocks;
 
-  return data.text
+  return includePlainTextFallback && data.text
     ? createFallbackWordNodesFromText(data.text, data.confidence)
     : [];
 }

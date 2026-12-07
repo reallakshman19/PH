@@ -1,3 +1,5 @@
+import { refreshGeneratedPdfContentStreams } from '@/core/pdf/refreshGeneratedPdfContentStreams';
+import { duplicateCheckpointObjectsPerTick } from '@/core/pdf/pdfMutationSaveCadence';
 import { planExistingFormTextEdit } from '@/adapters/pdf-text/PdfLibExistingTextForms';
 import {
   isOperationCancelledError,
@@ -5,6 +7,11 @@ import {
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
+import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
+import {captureIncrementalPdfBaseline,serializeIncrementalPdfUpdate,type IncrementalPdfBaseline} from '@/core/pdf/incrementalPdfUpdate';
+import {rebindCopiedPageAnnotationOwners} from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
+import {capturePageLabels,restorePageLabels,hasPageWidgets,reconcileLocalPageDestinations,transferCopiedPageLabels,transferCopiedPageLinks,transferCopiedOutlines} from './nativePageDependencies';
+import {adoptCopiedFormWidgets,removePageFormWidgets} from './nativeFormDependencies';
 import { applyPdfLibPageLabels } from './pdfLibPageLabels';
 import { applyPdfLibHeaderFooterPlan } from './pdfLibHeaderFooter';
 import {
@@ -60,21 +67,30 @@ type PdfLibNamespace = Awaited<ReturnType<typeof pdfLib>>;
 
 type SessionState = 'open' | 'committed' | 'disposed';
 
-class PdfLibMutationSession implements PdfMutationSession {
+export class PdfLibMutationSession implements PdfMutationSession {
   private state: SessionState = 'open';
   private preserveFieldAppearances = false;
+  private nextIncrementalBaseline?:IncrementalPdfBaseline;
+  private readonly dependencyWarnings:string[]=[];
+  private readonly donorDocuments=new Map<Uint8Array,PdfLibDocument>();
+  takeDependencyWarnings(){return this.dependencyWarnings.splice(0);}
   private document: PdfLibDocument;
   private readonly lib: PdfLibNamespace;
-  private readonly signal?: AbortSignal;
+  private signal?: AbortSignal;
+  setOperationSignal(signal?:AbortSignal){this.signal=signal;this.assertOpen('begin retained PDF operation');}
+  private readonly retained?:{publish:(bytes:Uint8Array,document:PdfLibDocument,preserveFieldAppearances:boolean)=>void};
 
   constructor(
     document: PdfLibDocument,
     lib: PdfLibNamespace,
     signal?: AbortSignal,
+    retained?: {preserveFieldAppearances:boolean;publish:(bytes:Uint8Array,document:PdfLibDocument,preserveFieldAppearances:boolean)=>void},
   ) {
     this.document = document;
     this.lib = lib;
     this.signal = signal;
+    this.retained=retained;
+    if(retained)this.preserveFieldAppearances=retained.preserveFieldAppearances;
   }
 
   get pageCount(): number {
@@ -111,6 +127,11 @@ class PdfLibMutationSession implements PdfMutationSession {
     const changes = applyPdfCrop(this.document, this.lib, { ...options, signal: this.signal });
     if (changes.length) this.preserveFieldAppearances = true;
     return changes;
+  }
+
+  async readWorkflowRotationBases(indices:readonly number[],angle:90|180|270){
+    const {readPdfFlowPageBasis}=await import('@/core/writer-v2/export/pdfFlowPageBasis');
+    return Promise.all([...new Set(indices)].map(async pageIndex=>{this.assertPageIndex(pageIndex);const basis=await readPdfFlowPageBasis(this.document.getPage(pageIndex));return {pageIndex,angle,width:basis.width,height:basis.height};}));
   }
 
   rotatePages(
@@ -163,6 +184,7 @@ class PdfLibMutationSession implements PdfMutationSession {
     // This is a permutation, not an import. Retain the original document
     // context and page leaves so /Annots, /P, reply/popup links and catalog
     // destinations still point to the same native objects after the move.
+    const labels=capturePageLabels(this.document,this.lib);
     const pages = this.document.getPages().slice();
     for (const page of pages) {
       throwIfAborted(this.signal, 'reorder pages: resolve inherited page settings');
@@ -181,6 +203,7 @@ class PdfLibMutationSession implements PdfMutationSession {
       throwIfAborted(this.signal, 'reorder pages: reinsert page');
       this.document.addPage(pages[index]!);
     }
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   async removePages(
@@ -196,6 +219,11 @@ class PdfLibMutationSession implements PdfMutationSession {
       throw new Error('Cannot remove all pages from the document');
     }
 
+    const labels=capturePageLabels(this.document,this.lib);
+    const pages=this.document.getPages();
+    for(const index of ordered){const page=pages[index];if(!page)continue;const affected=reconcileLocalPageDestinations(this.document,this.lib,page.ref);if(affected)this.dependencyWarnings.push(affected+' local destination(s) reference removed pages; not redirected to unrelated pages.');}
+    const removedPages=ordered.map(index=>pages[index]!);
+    if(removedPages.some(page=>hasPageWidgets(page,this.lib))){removePageFormWidgets(this.document,removedPages,this.lib);this.preserveFieldAppearances=true;}
     // Rebuilding into PDFDocument.create() copies *only* selected pages and
     // discards the original catalog, including unrelated native metadata.
     // pdf-lib's in-place removePage preserves the catalog and all surviving
@@ -204,6 +232,11 @@ class PdfLibMutationSession implements PdfMutationSession {
       throwIfAborted(this.signal, 'remove pages');
       this.document.removePage(ordered[position]!);
     }
+    // pdf-lib 1.17.1 removePage updates the catalog and pageCount, but
+    // does not invalidate its page cache. Retained sessions subsequently
+    // resolving by index would otherwise mutate the deleted page.
+    (this.document as unknown as { pageCache: { invalidate(): void } }).pageCache.invalidate();
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   insertBlankPage(
@@ -217,10 +250,9 @@ class PdfLibMutationSession implements PdfMutationSession {
       0,
       Math.min(atIndex, this.document.getPageCount()),
     );
-    this.document.insertPage(
-      targetIndex,
-      [size.width, size.height],
-    );
+    const labels=capturePageLabels(this.document,this.lib);
+    this.document.insertPage(targetIndex,[size.width,size.height]);
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   async duplicatePages(
@@ -230,18 +262,23 @@ class PdfLibMutationSession implements PdfMutationSession {
     const selected = new Set(
       normalizePageIndices(pageIndices),
     );
-    const order: number[] = [];
-
-    for (const index of this.document.getPageIndices()) {
-      throwIfAborted(this.signal, 'duplicate pages');
-      order.push(index);
-      if (selected.has(index)) order.push(index);
+    // Keep original page leaves and the catalog. Copy each selected page in
+    // its own copier invocation so independent copies never share /Annots.
+    const labels=capturePageLabels(this.document,this.lib);
+    const count=this.document.getPageCount();
+    for(const index of selected)this.assertPageIndex(index);
+    for(let index=count-1;index>=0;index--){
+      if(!selected.has(index))continue;
+      throwIfAborted(this.signal,'duplicate page');
+      const [copy]=await raceWithAbort(this.document.copyPages(this.document,[index]),this.signal,'duplicate page: copy');
+      const original=this.document.getPage(index);
+      this.document.insertPage(index+1,copy);
+      rebindCopiedPageAnnotationOwners(copy,this.lib);
+      this.dependencyWarnings.push(...transferCopiedPageLinks(this.document,this.document,[original],[copy],this.lib));
+      const label=labels?.get(original.ref.toString());if(label)labels?.set(copy.ref.toString(),label);
+      if(hasPageWidgets(copy,this.lib)){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,[copy],this.lib,this.document,[original]));this.preserveFieldAppearances=true;}
     }
-
-    this.document = await this.rebuildFromOrder(
-      order,
-      'duplicate pages',
-    );
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   private async rebuildFromOrder(
@@ -299,6 +336,9 @@ class PdfLibMutationSession implements PdfMutationSession {
       }
     }
 
+    let labels=capturePageLabels(this.document,this.lib);
+    const sourcePages=indicesToCopy.map(index=>donor.getPage(index));
+    const sourceLabels=capturePageLabels(donor,this.lib);
     const copied = await raceWithAbort(
       this.document.copyPages(
         donor,
@@ -318,8 +358,15 @@ class PdfLibMutationSession implements PdfMutationSession {
         'insert donor PDF: insert page',
       );
       this.document.insertPage(targetIndex, page);
+      rebindCopiedPageAnnotationOwners(page,this.lib);
+
       targetIndex += 1;
     }
+    this.dependencyWarnings.push(...transferCopiedPageLinks(donor,this.document,sourcePages,copied,this.lib));
+      this.dependencyWarnings.push(...transferCopiedOutlines(donor,this.document,sourcePages,copied,this.lib));
+    labels=transferCopiedPageLabels(labels,sourceLabels,sourcePages,copied);
+    if(copied.some(page=>hasPageWidgets(page,this.lib))){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,copied,this.lib,donor,sourcePages));this.preserveFieldAppearances=true;}
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   async replacePage(
@@ -347,37 +394,20 @@ class PdfLibMutationSession implements PdfMutationSession {
       );
     }
 
-    const output = await raceWithAbort(
-      this.lib.PDFDocument.create(),
-      this.signal,
-      'replace page: create output',
-    );
-    const [replacement] = await raceWithAbort(
-      output.copyPages(donor, [donorPageIndex]),
-      this.signal,
-      'replace page: copy donor page',
-    );
-
-    for (const index of this.document.getPageIndices()) {
-      throwIfAborted(
-        this.signal,
-        'replace page: rebuild output',
-      );
-
-      if (index === targetIndex) {
-        output.addPage(replacement);
-        continue;
-      }
-
-      const [copied] = await raceWithAbort(
-        output.copyPages(this.document, [index]),
-        this.signal,
-        'replace page: copy source page',
-      );
-      output.addPage(copied);
-    }
-
-    this.document = output;
+    const labels=capturePageLabels(this.document,this.lib);
+    const prior=this.document.getPage(targetIndex);
+    const [replacement]=await raceWithAbort(this.document.copyPages(donor,[donorPageIndex]),this.signal,'replace page: copy donor');
+    throwIfAborted(this.signal,'replace page');
+    this.document.insertPage(targetIndex,replacement);
+    rebindCopiedPageAnnotationOwners(replacement,this.lib);
+    this.dependencyWarnings.push(...transferCopiedPageLinks(donor,this.document,[donor.getPage(donorPageIndex)],[replacement],this.lib));
+    reconcileLocalPageDestinations(this.document,this.lib,prior.ref,replacement.ref);
+    const label=labels?.get(prior.ref.toString());if(label)labels?.set(replacement.ref.toString(),label);
+    if(hasPageWidgets(prior,this.lib)){removePageFormWidgets(this.document,[prior],this.lib);this.preserveFieldAppearances=true;}
+    if(hasPageWidgets(replacement,this.lib)){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,[replacement],this.lib,donor,[donor.getPage(donorPageIndex)]));this.preserveFieldAppearances=true;}
+    this.document.removePage(targetIndex+1);
+    (this.document as unknown as { pageCache: { invalidate(): void } }).pageCache.invalidate();
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   async appendPdfs(
@@ -394,6 +424,8 @@ class PdfLibMutationSession implements PdfMutationSession {
         bytes,
         `append donor PDF ${index}`,
       );
+      let labels=capturePageLabels(this.document,this.lib);
+      const sourcePages=donor.getPages(),sourceLabels=capturePageLabels(donor,this.lib);
       const copied = await raceWithAbort(
         this.document.copyPages(
           donor,
@@ -408,7 +440,13 @@ class PdfLibMutationSession implements PdfMutationSession {
           `append donor PDF ${index}: add page`,
         );
         this.document.addPage(page);
+        rebindCopiedPageAnnotationOwners(page,this.lib);
       }
+      this.dependencyWarnings.push(...transferCopiedPageLinks(donor,this.document,sourcePages,copied,this.lib));
+      this.dependencyWarnings.push(...transferCopiedOutlines(donor,this.document,sourcePages,copied,this.lib));
+      labels=transferCopiedPageLabels(labels,sourceLabels,sourcePages,copied);
+      restorePageLabels(this.document,this.lib,labels);
+      if(copied.some(page=>hasPageWidgets(page,this.lib))){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,copied,this.lib,donor,sourcePages));this.preserveFieldAppearances=true;}
     }
   }
 
@@ -417,11 +455,14 @@ class PdfLibMutationSession implements PdfMutationSession {
     operation: string,
   ): Promise<PdfLibDocument> {
     throwIfAborted(this.signal, operation);
-    return raceWithAbort(
-      this.lib.PDFDocument.load(bytes),
-      this.signal,
-      `${operation}: load donor`,
-    );
+    const cached=this.donorDocuments.get(bytes);
+    if(cached){this.donorDocuments.delete(bytes);this.donorDocuments.set(bytes,cached);return cached;}
+    const donor=await raceWithAbort(this.lib.PDFDocument.load(bytes),this.signal,`${operation}: load donor`);
+    if(bytes.byteLength<=32*1024*1024){
+      while(this.donorDocuments.size>=4||[...this.donorDocuments.keys()].reduce((sum,item)=>sum+item.byteLength,0)+bytes.byteLength>32*1024*1024){const oldest=this.donorDocuments.keys().next().value;if(!oldest)break;this.donorDocuments.delete(oldest);}
+      this.donorDocuments.set(bytes,donor);
+    }
+    return donor;
   }
 
 
@@ -788,27 +829,81 @@ class PdfLibMutationSession implements PdfMutationSession {
     );
   }
 
-  async commit(): Promise<PdfMutationCommitResult> {
-    this.assertOpen('commit mutation session');
-    throwIfAborted(this.signal, 'commit mutation session');
+  /** Serialize a usable checkpoint without closing the parsed document. */
+  beginIncrementalCheckpoint(source:Uint8Array):IncrementalPdfBaseline|null{
+    this.assertOpen('begin incremental checkpoint');
+    const cached=this.nextIncrementalBaseline;
+    // Consume once: a failed mutation cannot authorize a later reuse.
+    this.nextIncrementalBaseline=undefined;
+    return cached?.originalBytes===source?cached:captureIncrementalPdfBaseline(this.document,this.lib,source);
+  }
 
+  async checkpoint(
+    baseline?: IncrementalPdfBaseline | null,
+    options?: { duplicateSourceBytes?: number },
+  ): Promise<PdfMutationCommitResult> {
+    this.assertOpen('checkpoint mutation session');
+    refreshGeneratedPdfContentStreams(this.document, this.lib);
+    this.nextIncrementalBaseline=undefined;
+    if(baseline){
+      try{
+        const update=await raceWithAbort(serializeIncrementalPdfUpdate(this.document,this.lib,baseline,{retainNextBaseline:true}),this.signal,'incremental mutation checkpoint');
+        this.nextIncrementalBaseline=update.nextBaseline;
+        return {bytes:update.bytes,pageCount:this.document.getPageCount(),incremental:true,...(this.dependencyWarnings.length?{warnings:[...this.dependencyWarnings]}:{})};
+      }catch{throwIfAborted(this.signal,'recover full mutation checkpoint');}
+    }
+
+    const objectsPerTick = duplicateCheckpointObjectsPerTick(this.document, this.lib, options?.duplicateSourceBytes);
     const bytes = await raceWithAbort(
-      this.document.save(this.preserveFieldAppearances ? { updateFieldAppearances: false } : undefined),
+      this.document.save({
+        ...(this.preserveFieldAppearances ? { updateFieldAppearances: false } : {}),
+        ...(objectsPerTick === undefined ? {} : { objectsPerTick }),
+      }),
       this.signal,
       'commit PDF mutation session',
     );
 
-    this.state = 'committed';
+    return {bytes,pageCount:this.document.getPageCount(),incremental:false,...(this.dependencyWarnings.length?{warnings:[...this.dependencyWarnings]}:{})};
+  }
 
-    return {
-      bytes: new Uint8Array(bytes),
-      pageCount: this.document.getPageCount(),
-    };
+  async commit():Promise<PdfMutationCommitResult>{
+    const result=await this.checkpoint();
+    this.state='committed';
+    this.retained?.publish(result.bytes,this.document,this.preserveFieldAppearances);
+    return result;
+  }
+
+  async extractPages(indices:readonly number[],rebindOwners=false):Promise<PdfMutationCommitResult>{
+    this.assertOpen('extract pages');
+    for(const index of indices)this.assertPageIndex(index);
+    const sourcePages=indices.map(index=>this.document.getPage(index));
+    const output=await this.rebuildFromOrder(indices,'extract pages');
+    const copied=output.getPages();
+    this.dependencyWarnings.push(...transferCopiedPageLinks(this.document,output,sourcePages,copied,this.lib));
+    this.dependencyWarnings.push(...transferCopiedOutlines(this.document,output,sourcePages,copied,this.lib));
+    restorePageLabels(output,this.lib,transferCopiedPageLabels(undefined,capturePageLabels(this.document,this.lib),sourcePages,copied));
+    if(rebindOwners)for(const page of copied)rebindCopiedPageAnnotationOwners(page,this.lib);
+    const hasWidgets=output.getPages().some(page=>hasPageWidgets(page,this.lib));
+    if(hasWidgets){for(const page of output.getPages())rebindCopiedPageAnnotationOwners(page,this.lib);this.dependencyWarnings.push(...adoptCopiedFormWidgets(output,output.getPages(),this.lib,this.document,sourcePages));}
+    return {bytes:await raceWithAbort(output.save(hasWidgets?{updateFieldAppearances:false}:undefined),this.signal,'extract pages: save'),pageCount:output.getPageCount(),...(this.dependencyWarnings.length?{warnings:[...this.dependencyWarnings]}:{})};
+  }
+
+  async drawWorkflowText(options:Parameters<typeof PdfEditAdapter.drawTextOnPages>[1]){this.assertOpen('draw workflow text');await PdfEditAdapter.drawTextOnPagesIntoDocument(this.document,this.lib,{...options,signal:this.signal});}
+  async drawWorkflowImage(options:Parameters<typeof PdfEditAdapter.insertImage>[1]){this.assertOpen('draw workflow image');await PdfEditAdapter.insertImageIntoDocument(this.document,this.lib,{...options,signal:this.signal});}
+  async drawWorkflowMask(options:Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1]){this.assertOpen('draw workflow visual mask');await PdfEditAdapter.drawRedactionBoxesIntoDocument(this.document,this.lib,{...options,signal:this.signal});}
+
+  async drawProfessionalCallouts(ops:Parameters<typeof PdfEditAdapter.drawProfessionalCallouts>[1],source:Uint8Array,serialization:'full'|'incremental'):Promise<PdfMutationCommitResult>{
+    this.assertOpen('draw workflow callouts');
+    const baseline=serialization==='incremental'?this.beginIncrementalCheckpoint(source):null;
+    await PdfEditAdapter.drawProfessionalCalloutsIntoDocument(this.document,this.lib,ops,this.signal);
+    return this.checkpoint(baseline);
   }
 
   dispose(): void {
     if (this.state === 'disposed') return;
     this.state = 'disposed';
+    this.donorDocuments.clear();
+    this.nextIncrementalBaseline=undefined;
   }
 
   private assertOpen(operation: string): void {
@@ -837,15 +932,30 @@ class PdfLibMutationSession implements PdfMutationSession {
 }
 
 export class PdfLibMutationEngine implements PdfMutationEngine {
+  private readonly retainCommitted:boolean;
+  private idle?:{bytes:Uint8Array;document:PdfLibDocument;preserveFieldAppearances:boolean};
+  private generation=0;
+  private releaseTimer?:ReturnType<typeof setTimeout>;
+  constructor(options?:{retainCommitted?:boolean}){this.retainCommitted=options?.retainCommitted===true;}
+  /** A single exclusive, exact-buffer handoff. Detached, concurrent, failed
+   * and cancelled edits cannot return their mutated object to this slot. */
+  clearRetained(){
+    this.generation++;
+    if(this.releaseTimer!==undefined)clearTimeout(this.releaseTimer);
+    this.releaseTimer=undefined;this.idle=undefined;
+  }
   async open(
     input: PdfMutationEngineOpenInput,
-  ): Promise<PdfMutationSession> {
+  ): Promise<PdfLibMutationSession> {
     throwIfAborted(input.signal, 'open PDF mutation session');
 
+    const reused=this.retainCommitted&&this.idle?.bytes===input.bytes?this.idle:undefined;
+    this.clearRetained();
+    const lease=this.generation;
     const lib = await pdfLib();
     throwIfAborted(input.signal, 'open PDF mutation session');
 
-    const document = await raceWithAbort(
+    const document = reused?.document??await raceWithAbort(
       lib.PDFDocument.load(input.bytes),
       input.signal,
       'open PDF mutation session',
@@ -855,11 +965,20 @@ export class PdfLibMutationEngine implements PdfMutationEngine {
       document,
       lib,
       input.signal,
+      this.retainCommitted?{
+        preserveFieldAppearances:reused?.preserveFieldAppearances===true,
+        publish:(bytes,parsed,preserveFieldAppearances)=>{
+          if(this.generation!==lease||input.signal?.aborted)return;
+          this.idle={bytes,document:parsed,preserveFieldAppearances};
+          // Bound idle residency, independent of document data or user inputs.
+          this.releaseTimer=setTimeout(()=>{if(this.generation===lease)this.clearRetained();},10000);
+        },
+      }:undefined,
     );
   }
 }
 
-export const pdfLibMutationEngine = new PdfLibMutationEngine();
+export const pdfLibMutationEngine = new PdfLibMutationEngine({retainCommitted:true});
 
 function normalizeDegrees(value: number): number {
   return ((value % 360) + 360) % 360;

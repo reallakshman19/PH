@@ -1,4 +1,6 @@
 import { FIND_AND_TAG_NAME } from './labels';
+import type { PDFPageProxy } from 'pdfjs-dist';
+import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { PdfRendererAdapter, type TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import type { MacroRecipe, PageSelector } from '@/core/macro/types';
@@ -15,6 +17,8 @@ import { solvePageLayout, buildVectorCalloutPlan, type ProfessionalCalloutModel,
 import type { PageScene } from '../../annotation-core/page-scene';
 import { buildPageSceneFromTextLayer } from '../../pdf-analysis/page-scene-builder';
 import { PIPING_ISO_PLACEMENT_POLICY } from '../../annotation-core/placement-policy';
+import type {FindTagRecognitionMode,FindTagOcrOptions} from './workflowFindTag';
+import type {WorkflowFindOcrCache} from './workflowOcrText';
 
 function pageSceneToObstacles(scene: PageScene): Obstacle[] {
   return scene.obstacles
@@ -68,6 +72,7 @@ export interface PsIsonoteScanResult {
   staleExisting: PsIsonoteExistingAnnotation[];
   legacyExisting: PsIsonoteExistingAnnotation[];
   scannedPages: number[];
+  warnings?: string[];
   pageDimensions: Record<number, { width: number; height: number }>;
   pageObstacles?: Record<number, Obstacle[]>;
   pageScenes?: Record<number, PageScene>;
@@ -78,6 +83,14 @@ export interface PsIsonoteScanOptions {
   currentPage?: number;
   selectedPages?: number[];
   skipExisting?: boolean;
+  signal?: AbortSignal;
+  recognition?: FindTagRecognitionMode;
+  ocr?:FindTagOcrOptions;
+  ocrCache?:WorkflowFindOcrCache;
+  continueOnPageError?: boolean;
+  /** Deliver bounded page-local layout data before scanning subsequent pages. */
+  scanBatchPages?:number;
+  onScanBatch?:(batch:PsIsonoteScanResult)=>Promise<void>;
   tolerance?: 'stem' | 'exact' | boolean;
   pipeLineStemLength?: [number, number];
 }
@@ -410,18 +423,25 @@ function findLiteralReferences(
     for (let k = 0; k < 2; k += 1) {
       const tailBottom = tail.item.y + tail.item.height;
       const tailCenterX = tail.item.x + tail.item.width / 2;
-      const next = singleHorizRuns.find((candidate, candidateIdx) => {
-        if (candidateIdx <= i || stackedChain.includes(candidate)) return false;
-        if (Math.abs(candidate.fontSize - tail.fontSize) > 1.5) return false;
+      // Sorted by Y: binary-search the first plausible following row, then
+      // stop once vertical separation exceeds the existing matching rule.
+      const lowerY=tail.item.y+tail.fontSize*0.5;
+      const upperY=tailBottom+tail.fontSize*0.9;
+      let lo=i+1,hi=singleHorizRuns.length;
+      while(lo<hi){const mid=(lo+hi)>>>1;if(singleHorizRuns[mid].item.y<=lowerY)lo=mid+1;else hi=mid;}
+      let next:ProjectedItem|undefined;
+      for(let candidateIdx=lo;candidateIdx<singleHorizRuns.length;candidateIdx++){
+        const candidate=singleHorizRuns[candidateIdx];
+        if(candidate.item.y>upperY)break;
+        if(stackedChain.includes(candidate))continue;
+        if (Math.abs(candidate.fontSize - tail.fontSize) > 1.5) continue;
         const dyTop = candidate.item.y - tail.item.y;
         const gapY = candidate.item.y - tailBottom;
-        if (dyTop <= tail.fontSize * 0.5 || gapY > tail.fontSize * 0.9) return false;
+        if (dyTop <= tail.fontSize * 0.5 || gapY > tail.fontSize * 0.9) continue;
         const candCenterX = candidate.item.x + candidate.item.width / 2;
-        return (
-          Math.abs(candCenterX - tailCenterX) <= Math.max(12, tail.fontSize * 1.2)
-          || Math.abs(candidate.item.x - tail.item.x) <= Math.max(8, tail.fontSize)
-        );
-      });
+        if (Math.abs(candCenterX - tailCenterX) <= Math.max(12, tail.fontSize * 1.2)
+          || Math.abs(candidate.item.x - tail.item.x) <= Math.max(8, tail.fontSize)){next=candidate;break;}
+      }
       if (!next) break;
       stackedChain.push(next);
       tail = next;
@@ -652,18 +672,50 @@ export async function scanPsIsonoteReferences(
     const pageObstacles: Record<number, Obstacle[]> = {};
     const pageScenes: Record<number, PageScene> = {};
     const foundPsNumbers = new Set<string>();
+    const warnings: string[] = [];
 
+    const batchPages:number[]=[];
+    const requested=options.scanBatchPages;
+    const size=typeof requested==='number'&&Number.isFinite(requested)&&requested>0?Math.max(1,Math.floor(requested)):Math.max(1,scannedPages.length);
+    async function flushBatch(){
+      if(!options.onScanBatch||!batchPages.length)return;
+      throwIfAborted(options.signal,'Find and Tag scan batch');
+      await options.onScanBatch({inputSha256,references:[...references],detectedReferences:[...detectedReferences],missingPsNumbers:[],skippedExisting:[...skippedExisting],staleExisting:[...staleExisting],legacyExisting:[...legacyExisting],scannedPages:[...batchPages],warnings:[...warnings],pageDimensions:{...pageDimensions},pageObstacles:{...pageObstacles},pageScenes:{...pageScenes}});
+      references.length=detectedReferences.length=skippedExisting.length=staleExisting.length=legacyExisting.length=warnings.length=batchPages.length=0;
+      for(const key of Object.keys(pageDimensions))delete pageDimensions[Number(key)];
+      for(const key of Object.keys(pageObstacles))delete pageObstacles[Number(key)];
+      for(const key of Object.keys(pageScenes))delete pageScenes[Number(key)];
+    }
     for (const pageNumber of scannedPages) {
-      const page = await doc.getPage(pageNumber);
+      throwIfAborted(options.signal,'scan Find and Tag page');
+      let page: PDFPageProxy | undefined;
       try {
-        const items = await PdfRendererAdapter.getPageTextItems(page, 1);
-        const pageText = items.map((item) => item.text).join(' ');
+        page = await doc.getPage(pageNumber);
+        let nativeItems:TextLayerItem[]=[];
+        try{nativeItems=await PdfRendererAdapter.getPageTextItems(page,1);}
+        catch(error){throwIfAborted(options.signal,'Find native text');if(!options.continueOnPageError)throw error;warnings.push('Page '+pageNumber+': native text unavailable: '+String(error));}
+        const hasNative=nativeItems.some(item=>item.text.trim());
+        const mode=options.recognition??'native';
+        let items=nativeItems;
+        // Auto inspects page image operators too, not just native text presence.
+        // The shared rasterizer skips proven text-only pages without rendering.
+        if(mode==='ocr'||mode==='mixed'||mode==='auto'){
+          try{
+            const {recognizeWorkflowFindPage,mergeWorkflowFindText}=await import('./workflowOcrText');
+            const result=await recognizeWorkflowFindPage(doc,page,inputSha256,options.signal,mode,options.ocr,options.ocrCache);
+            warnings.push(...result.warnings.map(w=>'Page '+pageNumber+': '+w));
+            if(result.usedOcr){
+              if(result.items.length){items=mergeWorkflowFindText(nativeItems,result.items);warnings.push('Page '+pageNumber+': OCR supplemented native text; review recognition accuracy.');}
+              else if(!hasNative)warnings.push('Page '+pageNumber+': no usable OCR words.');
+              if(!result.complete)warnings.push('Page '+pageNumber+': OCR incomplete; retained available text.');
+            }
+          }catch(error){throwIfAborted(options.signal,'Find OCR');warnings.push('Page '+pageNumber+': OCR unavailable; retained native text. '+String(error));}
+        }else if(!hasNative&&options.continueOnPageError)warnings.push('Page '+pageNumber+': no native text; enable OCR if needed.');
+        // Hidden generated markers must be read from native text, not OCR.
+        const pageText = nativeItems.map((item) => item.text).join(' ');
         const pageMarkers = parseVersionedPsIsonoteMarkers(pageText);
         const dims = PdfRendererAdapter.getPageDimensions(page);
         pageDimensions[pageNumber] = dims;
-        const scene = buildPageSceneFromTextLayer(pageNumber, dims.width, dims.height, items);
-        pageScenes[pageNumber] = scene;
-        pageObstacles[pageNumber] = pageSceneToObstacles(scene);
         const unresolvedReferences = findPsIsonoteReferencesInTextItems(
           omitGeneratedCalloutText(items),
           mappings,
@@ -672,6 +724,8 @@ export async function scanPsIsonoteReferences(
           options,
           literalIndex,
         );
+        // Pages without matches do not need retained dense layout scenes.
+        if(unresolvedReferences.length){const scene=buildPageSceneFromTextLayer(pageNumber,dims.width,dims.height,items);pageScenes[pageNumber]=scene;pageObstacles[pageNumber]=pageSceneToObstacles(scene);}
         const pageReferences = await Promise.all(
           unresolvedReferences.map(async (reference) => ({
             ...reference,
@@ -725,10 +779,16 @@ export async function scanPsIsonoteReferences(
 
           references.push(resolvedReference);
         }
+      } catch(error) {
+        throwIfAborted(options.signal,'Find and Tag scan');
+        if(!options.continueOnPageError)throw error;
+        warnings.push('Page '+pageNumber+': scan incomplete: '+String(error));
       } finally {
-        page.cleanup();
+        page?.cleanup();
       }
+      if(options.onScanBatch){batchPages.push(pageNumber);if(batchPages.length>=size)await flushBatch();}
     }
+    await flushBatch();
 
     const missingPsNumbers = mappings
       .map((mapping) => mapping.psNo)
@@ -743,6 +803,7 @@ export async function scanPsIsonoteReferences(
       staleExisting,
       legacyExisting,
       scannedPages,
+      warnings,
       pageDimensions,
       pageObstacles,
       pageScenes,
@@ -924,10 +985,11 @@ export function planPsIsonoteCallouts(
       policy: PIPING_ISO_PLACEMENT_POLICY,
     });
 
+    const resultsByOccurrence=new Map(solution.results.map(result=>[result.occurrenceId,result]));
     for (let i = 0; i < pageCallouts.length; i++) {
       const callout = pageCallouts[i];
       const input = occurrenceInputs[i];
-      const result = solution.results.find((r) => r.occurrenceId === input.id);
+      const result = resultsByOccurrence.get(input.id);
 
       if (result?.status === 'placed' && result.callout) {
         callout.box = result.callout.box;

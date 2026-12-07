@@ -51,6 +51,8 @@ export const MacroOutputQueue: React.FC<MacroOutputQueueProps> = ({
       await useMacroOutputQueueStore.getState().acknowledgeBatchOutput(
         id, method, externalFileName, readbackSha256,
       );
+    } else if(output.workflowCustody==='persistent') {
+      await useMacroOutputQueueStore.getState().acknowledgeWorkflowOutput(id);
     } else {
       onChange((current) => current.filter((item) => item.id !== id));
     }
@@ -61,7 +63,7 @@ export const MacroOutputQueue: React.FC<MacroOutputQueueProps> = ({
     output: MacroOutputQueueItem,
     handle?: FileSystemFileHandle | null,
   ): Promise<{ externalFileName: string; readbackSha256: string } | null> => {
-    if (output.sourceKind !== 'batch') return null;
+    if (output.sourceKind !== 'batch' && output.workflowCustody!=='persistent') return null;
     if (!output.outputSha256) throw new Error('Missing batch output digest.');
     const memoryHash = await FileAdapter.hashBytes(output.bytes);
     if (memoryHash !== output.outputSha256) {
@@ -102,8 +104,10 @@ export const MacroOutputQueue: React.FC<MacroOutputQueueProps> = ({
     setNotice(null);
     markDownloadPending(id, false);
     try {
-      if (output.sourceKind === 'batch') await verifyBatchSave(output);
+      let identityWarning:string|undefined;
+      try{await verifyBatchSave(output);}catch(error){identityWarning=String(error);}
       const handle = await FileAdapter.savePdfBytes(output.bytes, output.name, null);
+      if(identityWarning){setNotice('Recovery copy saved or download initiated with warning; original queue entry retained. '+identityWarning);return;}
       if (handle) {
         const witness = await verifyBatchSave(output, handle);
         await saveAcknowledged(id, 'native-readback-verified', witness?.externalFileName, witness?.readbackSha256);
@@ -133,7 +137,7 @@ export const MacroOutputQueue: React.FC<MacroOutputQueueProps> = ({
     try {
       for (const output of outputs) {
         try {
-          if (output.sourceKind === 'batch') await verifyBatchSave(output);
+          if (output.sourceKind === 'batch'||output.workflowCustody==='persistent') await verifyBatchSave(output);
           const handle = await FileAdapter.savePdfBytes(output.bytes, output.name, null);
           if (!handle) {
             markDownloadPending(output.id, true);
@@ -145,7 +149,8 @@ export const MacroOutputQueue: React.FC<MacroOutputQueueProps> = ({
           await saveAcknowledged(output.id, 'native-readback-verified', witness?.externalFileName, witness?.readbackSha256);
         } catch (failure) {
           reportFailure(output, failure);
-          return;
+          // Retain the affected PDF and continue with independent files.
+          continue;
         }
       }
     } finally {
@@ -263,6 +268,8 @@ export const MacroOutputQueue: React.FC<MacroOutputQueueProps> = ({
                     {' · '}output {output.outputSha256?.slice(7, 19) ?? 'unverified'}
                   </div>
                 ) : null}
+                {output.workflowCustody&&<div className="text-[11px] text-slate-500">{output.workflowCustody==='persistent'?'Retained in browser storage':'Session-only output'}</div>}
+                {output.custodyWarning&&<div className="text-[11px] text-amber-700" role="status">{output.custodyWarning}</div>}
                 {pending ? <div className="text-[11px] text-amber-700">Download initiated — receipt unverified</div> : null}
               </div>
               <div className="flex items-center gap-1">

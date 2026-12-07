@@ -172,6 +172,7 @@ export function exportOcrToJson(
       ...(entry.outcome ? { coverageStatus: entry.outcome.status } : {}),
       ...(entry.outcome?.errorMessage ? { coverageReason: entry.outcome.errorMessage } : {}),
       ...(pageCorrectionIds.length > 0 ? { correctionIds: pageCorrectionIds } : {}),
+      ...(page?.unlocatedText?.length ? { unlocatedText: page.unlocatedText } : {}),
       blocks: (page?.blocks ?? []).map((b, bIdx) => {
         const rect = b.rect ?? b.bbox ?? { x: 0, y: 0, width: 0, height: 0 };
         const base = {
@@ -281,6 +282,10 @@ export function exportOcrToPlainText(
           }
         }
       }
+    }
+
+    if (entry.page?.unlocatedText?.length) {
+      parts.push('Unlocated OCR text (not positioned on the PDF):', ...entry.page.unlocatedText);
     }
 
     if (i < entries.length - 1 && includeBanners) {

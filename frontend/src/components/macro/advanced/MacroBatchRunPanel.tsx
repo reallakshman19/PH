@@ -49,7 +49,7 @@ export const MacroBatchRunPanel: React.FC<MacroBatchRunPanelProps> = ({
     );
   };
 
-  const runBatch = async (recipe: MacroRecipe) => {
+  const runBatch = async (recipe: MacroRecipe, donorFiles:Record<string,Uint8Array>={},selectAll=false) => {
     if (disabled || isRunning) return;
 
     const controller = new AbortController();
@@ -66,8 +66,14 @@ export const MacroBatchRunPanel: React.FC<MacroBatchRunPanelProps> = ({
       const report = await runMacroBatch({
         sources,
         recipe,
+        donorFiles,
+        selectAllPages:selectAll,
         continueOnError: true,
         abortSignal: controller.signal,
+        onRecoveryOutputs:async (files,identity)=>{
+          const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(files,{sourceKind:'macro',sourceRecipeId:identity.recipeId,sourceRecipeSha256:identity.recipeSha256,sourceInputIndex:identity.inputIndex,sourceFileName:identity.fileName,sourceSha256:identity.sourceSha256,batchRunId:identity.batchRunId});
+          if(custody.warning)addToast({type:'info',title:'Recovery storage warning',message:custody.warning});
+        },
         onOutputs: async (outputs) => {
           throwIfAborted(controller.signal, 'batch PDF custody');
           // All PDFs from one input are verified and added in ONE queue change.
@@ -100,12 +106,13 @@ export const MacroBatchRunPanel: React.FC<MacroBatchRunPanelProps> = ({
       }
 
       addToast({
-        type: report.summary.failed > 0 ? 'info' : 'success',
+        type: report.summary.failed || report.summary.partiallyCompleted || report.summary.noChangesApplied || report.summary.completedWithWarnings ? 'info' : 'success',
         title: 'Batch Run Complete',
         message:
           `Processed ${report.summary.processed} file(s): `
           + `${report.summary.succeeded} succeeded, `
-          + `${report.summary.failed} failed. `
+          + `${report.summary.partiallyCompleted ?? 0} partial, ${report.summary.noChangesApplied ?? 0} unchanged, ${report.summary.failed} failed. `
+          + `${report.summary.completedWithWarnings ?? 0} completed with warnings (included in succeeded). `
           + `${report.summary.outputsHandedOff} PDFs (including auxiliary files) are queued for explicit saving; `
           + (reportDownloadInitiated
             ? 'report download was initiated but receipt is unverified.'
@@ -212,7 +219,7 @@ export const MacroBatchRunPanel: React.FC<MacroBatchRunPanelProps> = ({
         onClose={() => {
           if (!isRunning) setDialogOpen(false);
         }}
-        onConfirm={(recipe) => void runBatch(recipe)}
+        onConfirm={(recipe,files,selectAll) => void runBatch(recipe,files,selectAll)}
       />
     </section>
   );

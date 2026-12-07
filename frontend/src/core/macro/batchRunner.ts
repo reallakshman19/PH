@@ -14,12 +14,12 @@ import {
 import type { AdmissionDiagnostic, AdmissionMeasuredValue } from '@/core/admission/types';
 import {
   isOperationCancelledError,
-  raceWithAbort,
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
 import { log } from '@/core/logger/service';
-import { executeMacroRecipe } from './executor';
-import type { MacroRecipe } from './types';
+import { executeMacroRecipe, type MacroExecutionOutcome } from './executor';
+import type { MacroRecipe, MacroOutputFile } from './types';
+import {interruptedWorkflowOutputs,publishWorkflowOutputs} from './workflowRecovery';
 
 export type BatchOutputKind = 'working-copy' | 'auxiliary';
 
@@ -59,7 +59,10 @@ export interface BatchRunOptions {
   readonly recipe: MacroRecipe;
   readonly continueOnError: boolean;
   readonly donorFiles?: Record<string, Uint8Array>;
+  readonly selectAllPages?: boolean;
   readonly abortSignal?: AbortSignal;
+  /** Recovery handoff is distinct from successful batch output custody. */
+  readonly onRecoveryOutputs?: (recoveredOutputs:readonly MacroOutputFile[], identity:{inputIndex:number;fileName:string;sourceSha256:string;recipeId:string;recipeSha256:string;batchRunId:string})=>void|Promise<void>;
   /** Legacy one-output handoff. Multi-output runs require onOutputs. */
   readonly onOutput?: (
     output: BatchOutputArtifact,
@@ -82,6 +85,8 @@ interface BatchFileRecordBase {
 
 export interface BatchFileSuccessRecord extends BatchFileRecordBase {
   readonly status: 'success';
+  /** Custody success does not imply every requested operation completed. */
+  readonly executionOutcome?: MacroExecutionOutcome;
   readonly pageCount: number;
   readonly sourceSha256: string;
   readonly outputBytes: number;
@@ -130,6 +135,9 @@ export interface BatchRunResult {
     readonly selected: number;
     readonly processed: number;
     readonly succeeded: number;
+    readonly partiallyCompleted?: number;
+    readonly completedWithWarnings?: number;
+    readonly noChangesApplied?: number;
     /** The sum of complete manifests produced by successful inputs only. */
     readonly outputsPrepared: number;
     /** Handoff to a caller, never evidence of an OS or browser file receipt. */
@@ -166,7 +174,10 @@ export async function runMacroBatch(options: BatchRunOptions): Promise<BatchRunR
   const diagnostics: AdmissionDiagnostic[] = [...preflight.diagnostics];
   const records: BatchFileResultRecord[] = [];
 
-  if (preflightResult.outcome !== 'ACCEPTED') {
+  // Metadata failures belong to the affected picker entries, not the
+  // remaining valid sources. Preserve explicit stop-on-error semantics.
+  const rejectedInputs=new Set(preflight.diagnostics.filter(d=>d.severity==='error'&&d.inputIndex!==undefined).map(d=>d.inputIndex));
+  if (preflightResult.outcome !== 'ACCEPTED' && (preflightResult.outcome==='CANCELLED'||!options.continueOnError||rejectedInputs.size===preflight.inputs.length)) {
     const cancelled = preflightResult.outcome === 'CANCELLED';
     appendPreflightRejectionRecords(records, diagnostics, preflight, cancelled);
     return finishBatchRun({
@@ -191,6 +202,11 @@ export async function runMacroBatch(options: BatchRunOptions): Promise<BatchRunR
     const source = preflight.sources[nextInputIndex];
     try {
       throwIfAborted(options.abortSignal, `batch input ${nextInputIndex}: before processing`);
+      if(rejectedInputs.has(nextInputIndex)){
+        const errors=preflight.diagnostics.filter(d=>d.inputIndex===nextInputIndex&&d.severity==='error');
+        records.push(freezeRecord({inputIndex:nextInputIndex,fileName:source.file.name,inputBytes:source.file.size,status:'failed',error:firstDiagnosticMessage(errors,'Source metadata is not supported.'),logs:[]}));
+        continue;
+      }
       const validation = await readAndValidateBatchPdfSource(
         source,
         nextInputIndex,
@@ -356,29 +372,40 @@ async function executeValidatedBatchPdf(
   throwIfAborted(options.abortSignal, `batch input ${input.inputIndex}: before digest`);
   const sourceSha256 = await FileAdapter.hashBytes(input.bytes);
   throwIfAborted(options.abortSignal, `batch input ${input.inputIndex}: before macro execution`);
-  const execution = await raceWithAbort(
-    executeMacroRecipe(
+  const executionPromise = executeMacroRecipe(
       options.recipe,
       {
         workingBytes: input.bytes,
         pageCount: input.pageCount,
-        selectedPages: [],
+        selectedPages: options.selectAllPages ? Array.from({length:input.pageCount},(_,i)=>i+1) : [],
         currentPage: 1,
         fileName: input.fileName,
         donorFiles: options.donorFiles ?? {},
         now: new Date(),
         options: {
           abortSignal: options.abortSignal,
+          compactStepResults:true,
+          __detachedWriterPublication: true,
         },
       },
-    ),
-    options.abortSignal,
-    `batch input ${input.inputIndex}: macro execution`,
-  );
-  throwIfAborted(options.abortSignal, `batch input ${input.inputIndex}: after macro execution`);
-
-  const logs = Object.freeze([...execution.logs]);
-  if (execution.status === 'cancelled') {
+    );
+  // The production executor already bounds and isolates operations. Let it
+  // return its recovery checkpoint instead of losing it in an outer abort race.
+  const execution=await executionPromise;
+  const runLogs=[...execution.logs];
+  let recoveryPublished=false;
+  async function recoverInterrupted(available?:readonly MacroOutputFile[]){
+    if(recoveryPublished)return;
+    const files=(available??interruptedWorkflowOutputs(execution,input.fileName)).filter(file=>file&&file.bytes instanceof Uint8Array&&file.bytes.byteLength>0);
+    if(!files.length)return;
+    const identity={inputIndex:input.inputIndex,fileName:input.fileName,sourceSha256,recipeId:options.recipe.id,recipeSha256,batchRunId:runId};
+    const custody=await publishWorkflowOutputs(files,{sourceKind:'macro',sourceInputIndex:input.inputIndex,sourceFileName:input.fileName,sourceSha256,sourceRecipeId:options.recipe.id,sourceRecipeSha256:recipeSha256,batchRunId:runId},options.onRecoveryOutputs?items=>options.onRecoveryOutputs!(items,identity):undefined);
+    recoveryPublished=true;
+    runLogs.push('[recovered] '+custody.retained+' completed PDF(s) retained separately; batch input not marked successful.',...custody.warnings);
+  }
+  if(execution.recoveryOutcome==='recovered'||options.abortSignal?.aborted){await recoverInterrupted();}
+  const logs = Object.freeze([...runLogs]);
+  if (execution.status === 'cancelled'||options.abortSignal?.aborted) {
     return freezeRecord({
       inputIndex: input.inputIndex,
       fileName: input.fileName,
@@ -403,6 +430,7 @@ async function executeValidatedBatchPdf(
     });
   }
 
+  try {
   // Prepare every PDF and its digest before the first handoff. In particular,
   // never enqueue the working copy while a later auxiliary is unaccounted for.
   const output = new Uint8Array(execution.finalBytes);
@@ -450,6 +478,7 @@ async function executeValidatedBatchPdf(
     throwIfAborted(options.abortSignal, `batch input ${input.inputIndex}: before auxiliary ${index + 1}`);
     const sourceOutput = execution.outputFiles[index];
     if (!sourceOutput || !(sourceOutput.bytes instanceof Uint8Array)) {
+      await recoverInterrupted(artifacts.map(item=>({name:item.outputName,bytes:item.bytes})));
       return freezeRecord({
         inputIndex: input.inputIndex,
         fileName: input.fileName,
@@ -457,8 +486,8 @@ async function executeValidatedBatchPdf(
         pageCount: input.pageCount,
         sourceSha256,
         status: 'failed',
-        error: `BATCH_AUXILIARY_PDF_INVALID: output ${index + 1} has no PDF bytes; no files were handed off.`,
-        logs,
+        error: `BATCH_AUXILIARY_PDF_INVALID: output ${index + 1} has no PDF bytes; completed PDFs retained separately.`,
+        logs:Object.freeze([...runLogs]),
       });
     }
     const bytes = new Uint8Array(sourceOutput.bytes);
@@ -466,6 +495,7 @@ async function executeValidatedBatchPdf(
       bytes, index + 1, options.abortSignal,
     );
     if (!auxiliaryValidation.valid) {
+      await recoverInterrupted(artifacts.map(item=>({name:item.outputName,bytes:item.bytes})));
       return freezeRecord({
         inputIndex: input.inputIndex,
         fileName: input.fileName,
@@ -474,7 +504,7 @@ async function executeValidatedBatchPdf(
         sourceSha256,
         status: 'failed',
         error: auxiliaryValidation.error,
-        logs,
+        logs:Object.freeze([...runLogs]),
       });
     }
     artifacts.push({
@@ -508,6 +538,7 @@ async function executeValidatedBatchPdf(
   ));
 
   if (options.onOutputs && options.onOutput) {
+    await recoverInterrupted(artifacts.map(item=>({name:item.outputName,bytes:item.bytes})));
     return freezeRecord({
       inputIndex: input.inputIndex,
       fileName: input.fileName,
@@ -519,11 +550,12 @@ async function executeValidatedBatchPdf(
       outputs: manifest('handoff-failed-unverified'),
       outputDisposition: 'handoff-failed-unverified',
       status: 'failed',
-      error: 'BATCH_OUTPUT_CONTRACT_AMBIGUOUS: choose one batch handoff callback.',
-      logs,
+      error: 'BATCH_OUTPUT_CONTRACT_AMBIGUOUS: choose one batch handoff callback. Completed PDFs retained separately.',
+      logs:Object.freeze([...runLogs]),
     });
   }
   if (artifacts.length > 1 && !options.onOutputs) {
+    await recoverInterrupted(artifacts.map(item=>({name:item.outputName,bytes:item.bytes})));
     return freezeRecord({
       inputIndex: input.inputIndex,
       fileName: input.fileName,
@@ -535,8 +567,8 @@ async function executeValidatedBatchPdf(
       outputs: manifest('handoff-failed-unverified'),
       outputDisposition: 'handoff-failed-unverified',
       status: 'failed',
-      error: `BATCH_MULTI_OUTPUT_HANDOFF_REQUIRED: ${artifacts.length} PDFs need one atomic onOutputs callback; no files were handed off.`,
-      logs,
+      error: `BATCH_MULTI_OUTPUT_HANDOFF_REQUIRED: ${artifacts.length} PDFs need one atomic onOutputs callback; completed PDFs retained separately.`,
+      logs:Object.freeze([...runLogs]),
     });
   }
 
@@ -549,6 +581,7 @@ async function executeValidatedBatchPdf(
       await options.onOutput(artifacts[0]);
     }
   } catch (error) {
+    await recoverInterrupted();
     const reason = error instanceof Error ? error.message : String(error);
     const details = {
       inputIndex: input.inputIndex,
@@ -557,7 +590,7 @@ async function executeValidatedBatchPdf(
       pageCount: input.pageCount,
       sourceSha256,
       error: reason,
-      logs,
+      logs:Object.freeze([...runLogs]),
     };
     if (isOperationCancelledError(error)) {
       return freezeRecord({ ...details, status: 'cancelled' as const });
@@ -588,8 +621,14 @@ async function executeValidatedBatchPdf(
     outputs: manifest(disposition),
     outputDisposition: disposition,
     status: 'success',
+    executionOutcome: execution.outcome ?? 'completed',
     logs,
   });
+  }catch(error){
+    if(!isOperationCancelledError(error))throw error;
+    await recoverInterrupted();
+    return freezeRecord({inputIndex:input.inputIndex,fileName:input.fileName,inputBytes:input.sourceBytes,pageCount:input.pageCount,sourceSha256,status:'cancelled',error:String(error),logs:Object.freeze([...runLogs])});
+  }
 }
 
 function appendPreflightRejectionRecords(
@@ -677,7 +716,10 @@ function finishBatchRun(input: {
   const summary = Object.freeze({
     selected: input.preflight.selectedFileCount,
     processed: records.filter((record) => record.status !== 'not-run').length,
-    succeeded: records.filter((record) => record.status === 'success').length,
+    succeeded: records.filter(record => record.status === 'success' && (!record.executionOutcome || record.executionOutcome === 'completed' || record.executionOutcome === 'completed_with_warnings')).length,
+    partiallyCompleted: records.filter(record => record.status === 'success' && record.executionOutcome === 'partially_completed').length,
+    completedWithWarnings: records.filter(record => record.status === 'success' && record.executionOutcome === 'completed_with_warnings').length,
+    noChangesApplied: records.filter(record => record.status === 'success' && record.executionOutcome === 'no_changes_applied').length,
     outputsPrepared: records.reduce((sum, record) =>
       sum + (record.status === 'success' ? record.outputCount : 0), 0),
     outputsHandedOff: records.reduce((sum, record) =>

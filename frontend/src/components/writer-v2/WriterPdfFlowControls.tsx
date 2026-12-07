@@ -21,7 +21,7 @@ export function usePdfWriterFlowPreview(story: WriterElementV2 | undefined, elem
     let live = true;
     const timer = setTimeout(() => {
       const publish = draftOwner ? setTransient : setCommitted;
-      void import('@/core/writer-v2/export/existingPdfWriterFlowPreview').then(m => m.previewExistingPdfWriterFlow(bytes, elements, graph, Boolean(draftOwner)))
+      void import('@/core/writer-v2/export/existingPdfWriterFlowPreview').then(m => m.previewExistingPdfWriterFlow(bytes, elements, graph, Boolean(draftOwner),story.id))
         .then(flow => { if (live) publish({ draftOwner, storyId: story.id, elements, bytes, graph, flow }); })
         .catch(error => { if (live) publish({ draftOwner, storyId: story.id, elements, bytes, graph, error: describeError(error) }); });
     }, 140);

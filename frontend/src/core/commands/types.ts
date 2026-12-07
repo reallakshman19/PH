@@ -288,6 +288,8 @@ export type ApplyWorkingCopyCommand = PdfCommandBase<
     nextCurrentPage?: number;
     /** Verified source-page ownership after structural macro execution. */
     pageLineage?: import('@/core/macro/pageLineage').MacroPageLineageEntry[];
+    /** New detached Writer objects use final output page positions; command binds stable PageIds. */
+    macroWriterElements?: import('@/core/writer-v2/types').WriterElementV2[];
   }
 >;
 
@@ -353,6 +355,8 @@ export interface CreatePdfCommandInput<TType extends PdfCommandType> {
 export interface CommandResources {
   donors?: Readonly<Record<string, AdmittedDonorPdf>>;
   binaries?: Readonly<Record<string, Uint8Array>>;
+  /** Transient asset records; the journal keeps model references, not image payloads. */
+  macroWriterAssets?: readonly import('@/core/writer-v2/persistence/indexedDbWriterStore').WriterAssetRecordV2[];
 }
 
 export interface CommandContext {
@@ -367,6 +371,10 @@ export type CommandExecutionMode =
   | 'recovery-replay';
 
 export interface CommandExecutionInput {
+  /** Runtime-only source check for an already prepared destructive output. */
+  assertPreparedOutputSource?:()=>void;
+  /** Runtime-only replacement of the captured Writer overlay after a direct Split. */
+  preparedSplitWriterElements?:readonly import('@/core/writer-v2/types').WriterElementV2[];
   command: PdfCommand;
   resources?: CommandResources;
   workingBytes?: Uint8Array;

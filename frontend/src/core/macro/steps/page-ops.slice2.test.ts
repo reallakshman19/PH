@@ -291,7 +291,7 @@ describe('page-ops slice 2', () => {
     );
   });
 
-  it('replace_page errors with no side effects when donor file is missing', async () => {
+  it('replace_page warns with no side effects when donor file is missing', async () => {
     const result = await macroRegistry.execute(
       {
         op: 'replace_page',
@@ -303,7 +303,7 @@ describe('page-ops slice 2', () => {
       state(),
     );
 
-    expect(result.status).toBe('error');
+    expect(result.status).toBe('warning');
     expect(result.sideEffects).toEqual([]);
     expect(PdfEditAdapter.replacePage).not.toHaveBeenCalled();
   });

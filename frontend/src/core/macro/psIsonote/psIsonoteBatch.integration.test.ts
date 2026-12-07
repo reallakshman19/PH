@@ -7,6 +7,7 @@ import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { executeMacroRecipe } from '../executor';
 import { buildDefaultStep } from '../schema/opSchema';
 import { parsePsIsonoteTable } from './psIsonoteTable';
+import {resolveFindTagMappings} from './workflowFindTag';
 import { buildPsIsonoteAnnotationRecipe, scanPsIsonoteReferences } from './psIsonoteRecipe';
 import { verifyPsIsonoteOutput } from './psIsonoteVerification';
 import type { MacroRecipe } from '../types';
@@ -30,28 +31,18 @@ describe('ISO Note batch, real PDF round trip', () => {
     const input = await drawing();
     const step = buildDefaultStep('place_isonote_batch');
     if (step.op !== 'place_isonote_batch') throw new Error('Expected an ISO Note batch default.');
-    const { callout, mappingHash } = step.placements[0];
-    expect(callout.id).toMatch(/^sha256:[a-f0-9]{64}$/);
-    expect(callout).not.toHaveProperty('occurrenceId');
-    expect(callout.primitives.some((item) => item.type === 'text' && item.text.includes(callout.note))).toBe(true);
-
+    expect(step.placements).toEqual([]);
+    expect(step.findTag).toBeDefined();
+    step.findTag!.rows=[{find:'VALVE-12A',label:'Review',note:'Inspect bonnet'}];
     const result = await executeMacroRecipe(
       { id: 'schema-default-batch', name: 'Default batch', steps: [step] },
       { workingBytes: input, pageCount: 3, fileName: 'input.pdf', selectedPages: [] },
     );
-    expect(result.success, result.logs.join('\n')).toBe(true);
-    const verification = await verifyPsIsonoteOutput({
-      outputBytes: result.finalBytes,
-      outputDocumentKey: null,
-      expectedPageCount: 3,
-      expectedMarkers: [{
-        psNo: callout.psNo, occurrenceId: callout.id, mappingHash, pageNumber: 1,
-        professionalModel: callout, visibleNoteText: callout.note,
-      }],
-      requirePairedNote: true,
-    });
-    expect(verification.verified).toBe(true);
-    expect(verification.verifiedMarkerCount).toBe(1);
+    expect(result.success,result.logs.join('\n')).toBe(true);
+    expect(result.logs.join('\n')).toContain('Placed and verified 1 callout(s).');
+    const scan=await scanPsIsonoteReferences(result.finalBytes,resolveFindTagMappings(step.findTag!).mappings,scope);
+    expect(scan.skippedExisting).toHaveLength(1);
+    expect(scan.references).toHaveLength(0);
   });
 
   it('uses a single write and finds existing markers without matching generated callout text', async () => {
@@ -118,6 +109,18 @@ describe('ISO Note batch, real PDF round trip', () => {
     expect(result.success).toBe(false);
     expect(result.logs.join(' ')).toContain('Find and Tag output did not verify');
     expect(result.finalBytes).toEqual(input);
+  });
+
+  it('retains usable callouts in a mixed batch with a malformed placement',async()=>{
+    const input=await drawing();const scan=await scanPsIsonoteReferences(input,parsePsIsonoteTable('VALVE-12A,,Inspect valve\nPS-654321.7,REST,Expected note').mappings,scope);
+    const {recipe,callouts}=buildPsIsonoteAnnotationRecipe(scan);
+    const step=recipe.steps[0];if(step.op!=='place_isonote_batch')throw Error('Expected batch');
+    step.placements[0].callout.primitives=[];
+    const result=await executeMacroRecipe(recipe,{workingBytes:input,pageCount:3,fileName:'input.pdf',selectedPages:[]});
+    expect(result.success).toBe(true);expect(result.outcome).toBe('completed_with_warnings');
+    const remaining=callouts.filter(c=>c.professionalModel?.id!==step.placements[0].callout.id);
+    const check=await verifyPsIsonoteOutput({outputBytes:result.finalBytes,outputDocumentKey:null,expectedPageCount:3,expectedMarkers:remaining.map(c=>({...c,visibleNoteText:c.professionalModel!.note})),requirePairedNote:true});
+    expect(check.verified).toBe(true);
   });
 
   it.each([0, 90, 180, 270])('places and verifies literal Find callouts at accurate viewport coordinates on %i-deg rotated cropped PDFs with Unicode notes', async (angle) => {

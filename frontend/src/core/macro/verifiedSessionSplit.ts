@@ -7,6 +7,7 @@ import { resolvePageSelector } from './steps/page-ops';
 import { templateVarEngine } from './template-vars';
 import type { MacroRecipe } from './types';
 import { macroValidator } from './validator';
+import {useWriterV2Store} from '@/core/writer-v2/writerV2Store';
 
 /** Call directly from the Run click, before awaits can consume picker activation. */
 export function tryVerifiedSessionSplit(
@@ -16,32 +17,28 @@ export function tryVerifiedSessionSplit(
 ): Promise<VerifiedSplitOutcome> | null {
   if (!analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')) return null;
 
-  const refuse = (reason: string): Promise<VerifiedSplitOutcome> => {
-    const message = `No pages removed. ${reason}`;
-    notify({ type: 'error', title: 'Split Not Completed', message });
-    return Promise.resolve({ status: 'blocked', message });
-  };
   const step = recipe.steps[0];
-  // Multi-output filesystem writes cannot be committed atomically with a live
-  // document. Do not run even the non-Split steps of a compound recipe.
-  if (recipe.steps.length !== 1 || step?.op !== 'split_pages') {
-    return refuse('This workflow combines Split with other steps. Run Split by itself.');
-  }
+  // Compound recipes use the normal detached runner and publish separate PDFs.
+  if (recipe.steps.length !== 1 || step?.op !== 'split_pages' || step.enabled===false || step.outputKey || recipe.runtimeVariables) return null;
   const validation = macroValidator.validate(recipe);
-  if (!validation.valid) return refuse(validation.errors[0]?.message ?? 'Invalid Split workflow.');
+  if (!validation.valid) return null; // Shared progressive executor reports operation diagnostics.
 
   const session = useSessionStore.getState();
+  const writer=useWriterV2Store.getState();
+  if(writer.documentMeta?.mode==='pdfOverlay'&&writer.currentDocumentFingerprint===session.documentKey&&writer.elements.length)return null; // Shared detached runner owns editable page outputs.
   const identity = snapshotMacroPreview(JSON.stringify(recipe), session);
   if (options.expectedPreview && !sameMacroPreview(options.expectedPreview, identity)) {
-    return refuse('The document, selection or recipe changed after Test Run. Preview again.');
+    return null; // Shared runner applies the configured source-identity recovery.
   }
   const { pageCount, selectedPages, fileName, viewState: { currentPage } } = session;
   const selector = step.selector;
   if ((selector.mode === 'range' && Math.max(selector.from, selector.to) > pageCount)
     || (selector.mode === 'list' && selector.pages.some((page) => page > pageCount))) {
-    return refuse('The Split selector references pages outside this document.');
+    return null; // Shared selector resolution retains valid pages and reports warnings.
   }
   const pages = resolvePageSelector(selector, { pageCount, selectedPages, currentPage });
+  // The detached runner can export all pages without attempting an empty PDF.
+  if(pages.length===pageCount)return null;
   const vars = templateVarEngine.buildDefaultVars({ pageCount, fileName: fileName ?? undefined });
   const proposedName = (typeof step.outputName === 'string' ? templateVarEngine.expand(step.outputName, vars).trim() : '')
     || `split-${fileName ?? 'document.pdf'}`;

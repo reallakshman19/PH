@@ -1,4 +1,8 @@
-import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
+import { drawWorkflowTable } from '../nativeTable';
+import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
+import { parseDataImageSource,detectWorkflowImageMime as detectImageMime } from '../resources/imageSource';
+import {nativeTextOptions} from '../deferredPdfEdits';
+import {workflowPdfEdit} from '../workers/workflowPdfExecution';
 import { FileAdapter } from '../../../adapters/file/FileAdapter';
 import { buildPageGraphFromPdfBytes } from '../../pages/pageGraphAdmission';
 import { executeHeaderFooterTemplateMutation } from '../../header-footer/executeMutation';
@@ -18,7 +22,6 @@ import {
   resolvePageSelector,
   toZeroBasedPageIndices,
 } from './page-ops';
-import { verifyProfessionalCalloutOutput } from '../../annotation-verification/output-verifier';
 import {
   buildTableHtml as buildSafeCalloutTableHtml,
   sanitizeCalloutHtml,
@@ -46,7 +49,7 @@ function getSelectionState(
   return {
     pageCount: state.pageCount,
     selectedPages: state.selectedPages,
-    currentPage: ctx.currentPage,
+    currentPage: state.currentPage??ctx.currentPage,
   };
 }
 
@@ -110,104 +113,6 @@ function resolvePagesForOptionalSelector(
   );
 }
 
-function decodeBase64ToBytes(base64: string): Uint8Array {
-  const clean = base64.replace(/\s+/g, '');
-
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
-    throw new Error('Invalid base64 image data.');
-  }
-
-  const decoder = globalThis.atob;
-
-  if (typeof decoder !== 'function') {
-    throw new Error('Base64 decoder is unavailable in this runtime.');
-  }
-
-  const binary = decoder(clean);
-
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
-}
-
-function detectImageMime(bytes: Uint8Array): SupportedImageMime | null {
-  if (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  ) {
-    return 'image/png';
-  }
-
-  if (
-    bytes.length >= 3 &&
-    bytes[0] === 0xff &&
-    bytes[1] === 0xd8 &&
-    bytes[2] === 0xff
-  ) {
-    return 'image/jpeg';
-  }
-
-  return null;
-}
-
-function parseDataImageSource(source: string): ParsedImageSource {
-  const value = source.trim();
-
-  if (/^\s*javascript:/i.test(value)) {
-    throw new Error('Unsafe image source blocked: javascript URL.');
-  }
-
-  if (/^\s*data:text\/html/i.test(value)) {
-    throw new Error('Unsafe image source blocked: data:text/html is not allowed.');
-  }
-
-  if (/^\s*data:/i.test(value)) {
-    const match = /^data:(image\/png|image\/jpeg|image\/jpg);base64,(.+)$/i.exec(value);
-
-    if (!match) {
-      throw new Error('Unsafe image source blocked: only data:image/png and data:image/jpeg are allowed.');
-    }
-
-    const declaredMime: SupportedImageMime =
-      match[1].toLowerCase() === 'image/jpg'
-        ? 'image/jpeg'
-        : match[1].toLowerCase() as SupportedImageMime;
-
-    const bytes = decodeBase64ToBytes(match[2]);
-    const detectedMime = detectImageMime(bytes);
-
-    if (!detectedMime) {
-      throw new Error('Unsafe image source blocked: image bytes are not PNG or JPEG.');
-    }
-
-    if (declaredMime !== detectedMime) {
-      throw new Error(`Unsafe image source blocked: declared ${declaredMime} but detected ${detectedMime}.`);
-    }
-
-    return {
-      bytes,
-      mimeType: detectedMime,
-    };
-  }
-
-  const bytes = decodeBase64ToBytes(value);
-  const detectedMime = detectImageMime(bytes);
-
-  if (!detectedMime) {
-    throw new Error('Unsafe image source blocked: raw base64 image is not PNG or JPEG.');
-  }
-
-  return {
-    bytes,
-    mimeType: detectedMime,
-  };
-}
-
 function parseImageFromStepSource(
   base64Image: string | undefined,
   donorFileId: string | undefined,
@@ -259,6 +164,7 @@ async function captureHtmlToPng(
     overflow: 'hidden',
     backgroundColor: styles.backgroundColor ?? 'transparent',
     fontSize: styles.fontSize ? `${styles.fontSize}px` : '12px',
+    fontWeight: styles.fontWeight ?? 'normal', fontStyle: styles.fontStyle ?? 'normal', textAlign: styles.textAlign ?? 'left',
     fontFamily: styles.fontFamily ?? 'sans-serif',
     color: styles.color ?? '#000000',
     padding: styles.padding ? `${styles.padding}px` : '4px',
@@ -376,23 +282,7 @@ async function executeDrawTextOnPages(
       return warning('No pages matched draw_text_on_pages selector.');
     }
 
-    const updatedBytes = await PdfEditAdapter.drawTextOnPages(state.workingBytes, {
-      pages: toZeroBasedPageIndices(pages),
-      text: step.text,
-      x: step.x,
-      y: step.y,
-      fontSize: step.fontSize,
-      color: step.color ?? '#111827',
-      opacity: step.opacity ?? 0.95,
-      align: step.align ?? 'left',
-      rotation: step.rotation,
-      fileName: ctx.fileName,
-      now: ctx.now ?? new Date(),
-      enablePageNumberToken: step.pageNumberToken ?? true,
-      enableFileNameToken: step.fileNameToken ?? false,
-      enableDateToken: step.dateToken ?? false,
-      signal: ctx.options?.abortSignal,
-    });
+    const updatedBytes = await workflowPdfEdit(ctx).drawTextOnPages(state.workingBytes, {...nativeTextOptions(step,pages,ctx),signal:ctx.options?.abortSignal});
 
     return success(
       `Drew text on ${pages.length} page(s)`,
@@ -421,12 +311,13 @@ async function executeInjectRichText(
       return warning('No pages matched inject_rich_text selector.');
     }
 
-    const updatedBytes = await PdfEditAdapter.drawTextOnPages(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).drawTextOnPages(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       text: step.text,
       x: step.x,
       y: step.y,
       fontSize: step.fontSize,
+      fontFamily: step.fontFamily, fontWeight: step.fontWeight, fontStyle: step.fontStyle, maxWidth: step.width,
       color: step.color ?? '#0f172a',
       opacity: step.opacity ?? 1,
       align: step.textAlign === 'justify' ? 'left' : step.textAlign ?? 'left',
@@ -438,12 +329,11 @@ async function executeInjectRichText(
       signal: ctx.options?.abortSignal,
     });
 
-    return success(
-      `Injected rich text on ${pages.length} page(s)`,
-      [
-        bytesEffect(updatedBytes),
-      ],
-    );
+    const warnings: string[] = [];
+    if (step.textAlign === 'justify') warnings.push('Justification is rendered left aligned.');
+    if (step.fontFamily && !/^(helvetica|arial|times|courier)/i.test(step.fontFamily)) warnings.push('Requested font unavailable; Helvetica used.');
+    if (step.height !== undefined) warnings.push('Fixed-height clipping is not applied; text retains its content.');
+    return {status:warnings.length?'warning':'success',message:`Injected rich text on ${pages.length} page(s). `+warnings.join(' '),sideEffects:[bytesEffect(updatedBytes)]};
   } catch (err) {
     return failure(err);
   }
@@ -510,6 +400,7 @@ async function executeHeaderFooterText(
       },
       undefined,
       signal,
+      ...(ctx.options?.__pdfMutation&&ctx.options.__pdfMutation.mode!=='legacy'?[{write:workflowPdfEdit(ctx).headerFooter}] as const:[]),
     );
 
     if (!mutation.ok) {
@@ -521,12 +412,12 @@ async function executeHeaderFooterText(
       );
     }
 
-    return success(
-      `Applied legacy ${step.zone} text to ${pages.length} page(s) through canonical template compatibility`,
+    return {...success(
+      `Applied legacy ${step.zone} text to ${pages.length} page(s) through canonical template compatibility`+(mutation.warnings.length?' '+mutation.warnings.join('; '):''),
       [
         bytesEffect(mutation.bytes),
       ],
-    );
+    ),status:mutation.warnings.length?'warning':'success'};
   } catch (err) {
     return failure(err);
   }
@@ -554,7 +445,7 @@ async function executeInsertImage(
       ctx,
     );
 
-    const updatedBytes = await PdfEditAdapter.insertImage(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).insertImage(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       x: step.x,
       y: step.y,
@@ -593,6 +484,16 @@ async function executePlaceRichTextbox(
       return warning('No pages matched place_rich_textbox selector.');
     }
 
+    const diagnostics:string[]=[];
+    if(step.representation==='editable'&&ctx.options?.__terminalWriterTable&&ctx.options.__writerFingerprint){
+      try{
+        const {prepareWorkflowRichText}=await import('../workflowRichText');
+        const elements=await prepareWorkflowRichText(state.workingBytes,step,toZeroBasedPageIndices(pages),ctx.options.__writerFingerprint,ctx.options.abortSignal);
+        return success('Staged '+elements.length+' editable Writer textbox(es).',[{type:'writer_table_staged',elements}]);
+      }catch(error){if(isOperationCancelledError(error)||ctx.options?.abortSignal?.aborted)throw error;diagnostics.push('Editable textbox unavailable. '+String(error));}
+    }else if(step.representation==='editable')diagnostics.push('Editable textbox requires a compatible workflow sequence.');
+    if(step.representation==='editable'&&ctx.options?.editableFallback==='skip')return warning('Editable textbox not applied; visual fallback disabled. '+diagnostics.join(' '));
+    if(step.representation==='editable')diagnostics.push('Using configured visual output.');
     const imageBytes = await captureHtmlToPng(
       step.content,
       step.width,
@@ -600,7 +501,7 @@ async function executePlaceRichTextbox(
       step.styles,
     );
 
-    const updatedBytes = await PdfEditAdapter.insertImage(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).insertImage(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       x: step.x,
       y: step.y,
@@ -608,18 +509,17 @@ async function executePlaceRichTextbox(
       height: step.height ?? 80,
       imageBytes,
       mimeType: 'image/png',
-      opacity: step.styles.opacity ?? 1,
-      borderWidth: step.styles.borderWidth,
-      borderColor: step.styles.borderColor,
+      // The rasterizer already applies box opacity and border.
       signal: ctx.options?.abortSignal,
     });
 
-    return success(
-      `Placed rich text on ${pages.length} page(s)`,
+    const result=success(
+      `Placed rich text on ${pages.length} page(s)`+(diagnostics.length?' '+diagnostics.join(' '):''),
       [
         bytesEffect(updatedBytes),
       ],
     );
+    return diagnostics.length?{...result,status:'warning'}:result;
   } catch (err) {
     return failure(err);
   }
@@ -627,94 +527,7 @@ async function executePlaceRichTextbox(
 
 macroRegistry.register('place_rich_textbox', executePlaceRichTextbox);
 
-type PlaceProfessionalCalloutStep = Extract<MacroStep, { op: 'place_professional_callout' }>;
 
-async function executePlaceProfessionalCallout(
-  step: PlaceProfessionalCalloutStep,
-  ctx: MacroExecutionContext,
-  state: MacroMutableState,
-): Promise<StepResult> {
-  try {
-    const pages = resolvePagesForOptionalSelector(step.selector, ctx, state);
-
-    if (pages.length === 0) {
-      return warning('No pages matched place_professional_callout selector.');
-    }
-
-    const updatedBytes = await PdfEditAdapter.drawProfessionalCallout(state.workingBytes, {
-      pages: toZeroBasedPageIndices(pages),
-      callout: step.callout,
-      signal: ctx.options?.abortSignal,
-    });
-
-    // ⚠️ AD-07: Post-write verification MUST run before reporting success or binding audit manifest.
-    try {
-      const verificationReport = await verifyProfessionalCalloutOutput(
-        updatedBytes,
-        [step.callout],
-        pages,
-        ctx.options?.abortSignal,
-      );
-      if (!verificationReport.passed) {
-        const errors = [
-          ...verificationReport.missingMarkerErrors,
-          ...verificationReport.missingTextErrors,
-          ...verificationReport.duplicateErrors,
-        ].join('; ');
-        return warning(`Professional callout placed but post-write verification failed: ${errors}`);
-      }
-    } catch {
-      // Verification read failure is non-fatal — the bytes are still returned.
-      // This path occurs if PdfRendererAdapter is unavailable in the current execution environment.
-    }
-
-    try {
-      const { useAnnotationStore } = await import('../../annotations/store');
-      const annotationStore = useAnnotationStore.getState();
-      const pageIndices = toZeroBasedPageIndices(pages);
-      for (const pageIdx of pageIndices) {
-        const pageNumber = pageIdx + 1;
-        annotationStore.addAnnotation({
-          id: step.callout.id || crypto.randomUUID(),
-          type: 'callout',
-          pageNumber,
-          rect: {
-            x: step.callout.box.x,
-            y: step.callout.box.y,
-            width: step.callout.box.width,
-            height: step.callout.box.height,
-          },
-          data: {
-            text: `${step.callout.tag}\n${step.callout.note}`,
-            title: step.callout.tag,
-            anchor: step.callout.targetPoint,
-            leaderStyle: 'elbow',
-            arrowHead: 'filled',
-            backgroundColor: step.callout.style.backgroundColor,
-            borderColor: step.callout.style.borderColor,
-            borderWidth: step.callout.style.borderWidth,
-            textColor: step.callout.style.textColor,
-            fontSize: step.callout.style.fontSize,
-            fontWeight: 'bold',
-          },
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        });
-      }
-    } catch {
-      // Non-fatal if annotation store is unavailable in headless CLI/worker contexts
-    }
-
-    return success(
-      `Placed professional vector callout on ${pages.length} page(s)`,
-      [bytesEffect(updatedBytes)],
-    );
-  } catch (err) {
-    return failure(err);
-  }
-}
-
-macroRegistry.register('place_professional_callout', executePlaceProfessionalCallout);
 
 type PlaceTableStep = Extract<MacroStep, { op: 'place_table' }>;
 
@@ -730,12 +543,27 @@ async function executePlaceTable(
       return warning('No pages matched place_table selector.');
     }
 
+    if (step.representation === 'native'||step.representation==='editable') {
+      try {
+        const result = await drawWorkflowTable(state.workingBytes, step.tableData, toZeroBasedPageIndices(pages), step.x, step.y, step.width, ctx.options?.abortSignal,step.representation==='editable'&&ctx.options?.__terminalWriterTable?ctx.options.__writerFingerprint:undefined);
+        if(step.representation==='editable'&&result.applied>0&&result.writerElements.length===result.applied){
+          return {status:result.warnings.length?'warning':'success',message:'Staged '+result.applied+' editable Writer table(s). '+result.warnings.join(' '),sideEffects:[{type:'writer_table_staged',elements:result.writerElements,fallbackBytes:result.bytes}]};
+        }
+        if(step.representation==='editable'&&ctx.options?.editableFallback==='skip')return warning('Editable table not applied; vector fallback disabled. '+result.warnings.join(' '));
+        if(step.representation==='editable')result.warnings.push('Editable publication unavailable in this execution position or page geometry; retained native vector table.');
+        const message = 'Placed native Table Pro table on '+result.applied+' page(s). '+result.warnings.join(' ');
+        return {status:result.warnings.length||!result.applied?'warning':'success',message,sideEffects:result.applied?[bytesEffect(result.bytes)]:[]};
+      } catch(error) {
+        if(isOperationCancelledError(error)||ctx.options?.abortSignal?.aborted)throw error;
+        return warning('Native table could not be rendered. Original PDF and editable workflow table retained. Choose Image output if needed. '+String(error));
+      }
+    }
     const tableImage = await captureTableToPng(
       step.tableData,
       step.width,
     );
 
-    const updatedBytes = await PdfEditAdapter.insertImage(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).insertImage(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       x: step.x,
       y: step.y,
@@ -779,7 +607,7 @@ async function executeAdjustImage(
       ctx,
     );
 
-    const updatedBytes = await PdfEditAdapter.insertImage(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).insertImage(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       x: step.x,
       y: step.y,
@@ -821,7 +649,7 @@ async function executeDrawRedactionBox(
       return warning('No pages matched draw_redaction_box selector.');
     }
 
-    const updatedBytes = await PdfEditAdapter.drawRedactionBoxes(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).drawRedactionBoxes(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       x: step.x,
       y: step.y,

@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { BatchRunResult } from './batchRunner';
 import type { MacroOutputQueueItem } from './outputQueueStore';
+import {reserveGeneratedDocumentOutputName} from './generateDocument/generateDocumentOutputName';
 
 export type BatchReceiptMethod = 'native-readback-verified' | 'browser-user-confirmed' | 'discarded-without-receipt';
 
@@ -33,6 +34,7 @@ interface BatchCustodyDb extends DBSchema {
     value: MacroOutputQueueItem;
     indexes: { 'by-batch-occurrence': [string, number, number] };
   };
+  workflowOutputs: {key:string;value:MacroOutputQueueItem};
   reports: {
     key: string;
     value: { key: string; report: BatchRunResult };
@@ -46,6 +48,11 @@ interface BatchCustodyDb extends DBSchema {
 export interface BatchCustodyAdapter {
   readonly persistent: boolean;
   loadOutputs(): Promise<MacroOutputQueueItem[]>;
+  /** Read one consistent revision of pending PDFs, receipts and report. */
+  loadCustodySnapshot?():Promise<{outputs:MacroOutputQueueItem[];receipts:BatchOutputReceipt[];report:BatchRunResult|null}>;
+  loadWorkflowOutputs?():Promise<MacroOutputQueueItem[]>;
+  stageWorkflowOutputs?(rows:readonly MacroOutputQueueItem[]):Promise<void>;
+  deleteWorkflowOutputs?(ids:readonly string[]):Promise<void>;
   stageGroup(outputs: readonly MacroOutputQueueItem[]): Promise<void>;
   acknowledge(id: string, receipt: BatchOutputReceipt): Promise<void>;
   discardOutputs(receipts: readonly BatchOutputReceipt[]): Promise<void>;
@@ -111,7 +118,7 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
 
   private db(): Promise<IDBPDatabase<BatchCustodyDb>> {
     if (!this.dbPromise) {
-      this.dbPromise = openDB<BatchCustodyDb>(this.dbName, 2, {
+      this.dbPromise = openDB<BatchCustodyDb>(this.dbName, 3, {
         upgrade(db, oldVersion) {
           if (oldVersion < 1) {
             const outputs = db.createObjectStore('outputs', { keyPath: 'id' });
@@ -124,6 +131,7 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
           }
           // Upgrade v1 without deleting any queued PDFs or report metadata.
           if (oldVersion < 2) db.createObjectStore('receipts', { keyPath: 'id' });
+          if (oldVersion < 3) db.createObjectStore('workflowOutputs',{keyPath:'id'});
         },
       });
       this.dbPromise.catch(() => { this.dbPromise = null; });
@@ -131,18 +139,43 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
     return this.dbPromise;
   }
 
+  async loadCustodySnapshot(){
+    const db=await this.db();
+    const tx=db.transaction(['outputs','receipts','reports'],'readonly');
+    const [outputs,receipts,report]=await Promise.all([tx.objectStore('outputs').getAll(),tx.objectStore('receipts').getAll(),tx.objectStore('reports').get('latest')]);
+    await tx.done;
+    return {outputs:outputs.map(cloneRow),receipts,report:report?cloneReport(report.report):null};
+  }
+
   async loadOutputs() {
     const db = await this.db();
     return (await db.getAll('outputs')).map(cloneRow);
   }
 
+  async loadWorkflowOutputs(){const db=await this.db();return (await db.getAll('workflowOutputs')).map(cloneRow);}
+  async stageWorkflowOutputs(rows:readonly MacroOutputQueueItem[]){
+    const db=await this.db();const tx=db.transaction('workflowOutputs','readwrite');
+    try{
+      // Serialize generated-name reservation with the same IDB transaction
+      // as publication; UUIDs remain the identity across every tab.
+      const names=rows.some(row=>row.sourceKind==='generated')?new Set((await tx.store.getAll()).map(row=>row.name.toLowerCase())):null;
+      for(const row of rows){if(names&&row.sourceKind==='generated')row.name=reserveGeneratedDocumentOutputName(row.name,names);await tx.store.add(cloneRow(row));}
+      await tx.done;
+    }catch(error){try{tx.abort();}catch{/* already aborted */}throw error;}
+  }
+  async deleteWorkflowOutputs(ids:readonly string[]){
+    const db=await this.db();const tx=db.transaction('workflowOutputs','readwrite');
+    try{for(const id of ids)await tx.store.delete(id);await tx.done;}catch(error){try{tx.abort();}catch{/* already aborted */}throw error;}
+  }
   async stageGroup(rows: readonly MacroOutputQueueItem[]) {
     assertBatchRows(rows);
     const db = await this.db();
-    const tx = db.transaction('outputs', 'readwrite');
+    const tx = db.transaction(['outputs','receipts'], 'readwrite');
     try {
+      const retired=await tx.objectStore('receipts').getAll();
+      if(retired.some(receipt=>receipt.batchRunId===rows[0].batchRunId&&receipt.sourceInputIndex===rows[0].sourceInputIndex))throw Error('Batch occurrence has already been acknowledged or discarded.');
       for (const row of rows) {
-        await tx.store.add(cloneRow(row));
+        await tx.objectStore('outputs').add(cloneRow(row));
       }
       await tx.done;
     } catch (error) {
@@ -156,6 +189,7 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
     const tx = db.transaction(['outputs', 'receipts'], 'readwrite');
     try {
       const row = await tx.objectStore('outputs').get(id);
+      if(!row){const prior=await tx.objectStore('receipts').get(id);if(prior&&prior.outputSha256===receipt.outputSha256&&prior.batchRunId===receipt.batchRunId){await tx.done;return;}}
       assertReceiptMatchesRow(row, receipt);
       await tx.objectStore('receipts').add(receipt);
       await tx.objectStore('outputs').delete(id);
@@ -175,6 +209,7 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
           throw new Error('BATCH_DISCARD_METHOD_INVALID');
         }
         const row = await tx.objectStore('outputs').get(receipt.id);
+        if(!row){const prior=await tx.objectStore('receipts').get(receipt.id);if(prior&&prior.outputSha256===receipt.outputSha256&&prior.batchRunId===receipt.batchRunId)continue;}
         assertReceiptMatchesRow(row, receipt);
         await tx.objectStore('receipts').add(receipt);
         await tx.objectStore('outputs').delete(receipt.id);

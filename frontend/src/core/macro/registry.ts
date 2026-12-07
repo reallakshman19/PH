@@ -5,16 +5,28 @@ import { MacroResourceLimitError } from './resourceBudget';
 
 export type SideEffect =
   | { type: 'bytes_updated'; bytes: Uint8Array }
-  | { type: 'output_file'; name: string; bytes: Uint8Array }
+  /** Audit-only description of an already applied byte mutation. */
+  | { type: 'mutation_committed'; byteLength:number }
+  | { type: 'output_file'; name: string; bytes: Uint8Array; recoveryCopy?:boolean }
   | { type: 'page_count_changed'; newCount: number }
   | { type: 'selection_changed'; selectedPages: number[] }
   | { type: 'current_page_changed'; currentPage: number }
-  | { type: 'log'; message: string };
+  | { type: 'log'; message: string }
+  | {type:'writer_table_staged';elements:import('@/core/writer-v2/types').WriterElementV2[];assets?:import('@/core/writer-v2/persistence/indexedDbWriterStore').WriterAssetRecordV2[];fallbackBytes?:Uint8Array;project?:import('./workflowProjectDependencies').WorkflowProjectDependencies};
 
 export interface StepResult {
   status: 'success' | 'warning' | 'error';
   message?: string;
   sideEffects: SideEffect[];
+  /** Composite operations have already applied child effects in sequence. */
+  effectsApplied?: boolean;
+  skipped?: boolean;
+  /** Structural intent was only partially applied (distinct from ancillary warnings). */
+  structuralIncomplete?: boolean;
+}
+
+export function compactMacroStepResult(result:StepResult):StepResult{
+  return {...result,sideEffects:result.sideEffects.map(effect=>effect.type==='bytes_updated'?{type:'mutation_committed' as const,byteLength:effect.bytes.byteLength}:effect)};
 }
 
 export interface MacroMutableState {
@@ -25,9 +37,13 @@ export interface MacroMutableState {
   currentPage?: number;
   pageLineage?: MacroPageLineageEntry[];
   lineageOrdinal?: number;
+  pageTargetsUncertain?: boolean;
+  selectionUncertain?: boolean;
   templateVars: Record<string, string>;
   logs: string[];
   outputFiles: { name: string; bytes: Uint8Array }[];
+  namedOutputs?: Record<string,Uint8Array|null>;
+  writerState?:import('./workflowWriterState').WorkflowWriterState;
 }
 
 export type StepExecutor<T extends MacroStep = MacroStep> = (
