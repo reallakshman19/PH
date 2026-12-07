@@ -127,6 +127,15 @@ test('MTO Takeoff acquires only selected vector geometry on Benchmark Lab page 3
   await expect(takeoff).toBeVisible();
   await expect(takeoff.getByTestId('engineering-object-count')).not.toHaveText('0 Canvas/MTO objects');
   await takeoff.getByRole('checkbox',{name:/^Select /}).first().check();
-  await expect(takeoff.getByRole('button',{name:'Export checked rows as CSV',exact:true})).toBeEnabled();
+  const exportChecked=takeoff.getByRole('button',{name:'Export checked rows as CSV',exact:true});
+  await expect(exportChecked).toBeEnabled();
+  const pendingDownload=page.waitForEvent('download');
+  await exportChecked.click();
+  const download=await pendingDownload;
+  expect(download.suggestedFilename()).toMatch(/\.csv$/);
+  const csv=(await readFile((await download.path())!,'utf8')).split(/\r?\n/);
+  expect(csv[0]).toBe('Type,Label / Description,Count,Total Length,Total Area,Unit,Pages');
+  expect(csv.filter(line=>line && !line.startsWith('TOTAL,')).slice(1)).toHaveLength(1);
+  expect(csv[1]).toMatch(/,3$/);
   await expect(page.getByRole('region',{name:'Normal PDF'}).locator('[data-annotation-type]')).toHaveCount(0);
 });
