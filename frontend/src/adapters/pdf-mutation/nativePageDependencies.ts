@@ -209,11 +209,11 @@ export function transferCopiedOutlines(source:PDFDocument,target:PDFDocument,sou
       if(title instanceof lib.PDFString||title instanceof lib.PDFHexString){
         if(destination||children.length){
           const dict=lib.PDFDict.withContext(target.context);
-          dict.set(n('Title'),title.clone(target.context));
+          dict.set(n('Title'),title.clone());
           if(destination)dict.set(n('Dest'),destination);
           else if(item.has(n('Dest'))||item.has(n('A')))warnings.push('Outline parent retained without its unavailable destination.');
           const flags=item.lookup(n('F')),color=item.lookup(n('C'));
-          if(flags instanceof lib.PDFNumber)dict.set(n('F'),flags.clone(target.context));
+          if(flags instanceof lib.PDFNumber)dict.set(n('F'),flags.clone());
           if(color instanceof lib.PDFArray&&color.asArray().every(v=>v instanceof lib.PDFNumber))dict.set(n('C'),color.clone(target.context));
           const count=item.lookup(n('Count'));
           nodes.push({dict,children,expanded:!(count instanceof lib.PDFNumber)||count.asNumber()>=0});
@@ -225,9 +225,10 @@ export function transferCopiedOutlines(source:PDFDocument,target:PDFDocument,sou
   }
   const nodes=read(root);
   if(!nodes.length)return [...new Set(warnings)];
-  let targetRoot=target.catalog.lookup(n('Outlines'));
-  if(!(targetRoot instanceof lib.PDFDict)){
-    targetRoot=lib.PDFDict.withContext(target.context);targetRoot.set(n('Type'),n('Outlines'));
+  const existingRoot=target.catalog.lookup(n('Outlines'));
+  const targetRoot=existingRoot instanceof lib.PDFDict?existingRoot:lib.PDFDict.withContext(target.context);
+  if(targetRoot!==existingRoot){
+    targetRoot.set(n('Type'),n('Outlines'));
     target.catalog.set(n('Outlines'),target.context.register(targetRoot));
   }
   const raw=target.catalog.get(n('Outlines'));

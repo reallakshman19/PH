@@ -152,10 +152,9 @@ function transferFormResources(source:Doc,target:Doc,originals:readonly Page[],c
   const fontNames=new Map<string,string>();
   const sourceResources=from.form.lookup(n('DR'));
   if(source!==target&&sourceResources instanceof lib.PDFDict){
-    let targetResources=to.form.lookup(n('DR'));
-    if(!(targetResources instanceof lib.PDFDict)){
-      targetResources=lib.PDFDict.withContext(target.context);to.form.set(n('DR'),targetResources);
-    }
+    const existingResources=to.form.lookup(n('DR'));
+    const targetResources=existingResources instanceof lib.PDFDict?existingResources:lib.PDFDict.withContext(target.context);
+    if(targetResources!==existingResources)to.form.set(n('DR'),targetResources);
     for(const [category,resource] of sourceResources.entries()){
       const dict=source.context.lookup(resource);
       if(!(dict instanceof lib.PDFDict)){
@@ -163,11 +162,10 @@ function transferFormResources(source:Doc,target:Doc,originals:readonly Page[],c
         else warnings.push('Conflicting non-dictionary form resource retained from destination: '+category.decodeText());
         continue;
       }
-      let dest=targetResources.lookup(category);
-      if(!(dest instanceof lib.PDFDict)){
-        if(dest){warnings.push('Conflicting form resource category: '+category.decodeText());continue;}
-        dest=lib.PDFDict.withContext(target.context);targetResources.set(category,dest);
-      }
+      const existingCategory=targetResources.lookup(category);
+      if(existingCategory&&!(existingCategory instanceof lib.PDFDict)){warnings.push('Conflicting form resource category: '+category.decodeText());continue;}
+      const dest=existingCategory instanceof lib.PDFDict?existingCategory:lib.PDFDict.withContext(target.context);
+      if(dest!==existingCategory)targetResources.set(category,dest);
       for(const [key,value] of dict.entries()){
         const name=key.decodeText();
         let actual=key;
@@ -188,7 +186,7 @@ function transferFormResources(source:Doc,target:Doc,originals:readonly Page[],c
     // remaining source appearance operators exactly.
     const original=value.decodeText();
     const updated=original.replace(/(\/[^\s<>\[\](){}%/]+)(\s+[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s+Tf\b)/g,(_match,name:string,tail:string)=>(fontNames.get(name)??name)+tail);
-    return updated===original?value.clone(target.context):lib.PDFHexString.fromText(updated);
+    return updated===original?value.clone():lib.PDFHexString.fromText(updated);
   };
   const seen=new Set<string>();
   const walk=(ref:Ref,isRoot:boolean)=>{
@@ -207,8 +205,9 @@ function transferFormResources(source:Doc,target:Doc,originals:readonly Page[],c
   for(const ref of roots)walk(ref,true);
   const calculation=from.form.lookup(n('CO'));
   if(calculation instanceof lib.PDFArray){
-    let order=to.form.lookup(n('CO'));
-    if(!(order instanceof lib.PDFArray)){order=lib.PDFArray.withContext(target.context);to.form.set(n('CO'),order);}
+    const priorOrder=to.form.lookup(n('CO'));
+    const order=priorOrder instanceof lib.PDFArray?priorOrder:lib.PDFArray.withContext(target.context);
+    if(order!==priorOrder)to.form.set(n('CO'),order);
     const existing=new Set(order.asArray().map(String));
     for(const item of calculation.asArray()){
       const mapped=fieldMap.get(item.toString());
