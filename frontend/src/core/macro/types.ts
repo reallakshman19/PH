@@ -209,6 +209,8 @@ export interface MacroRecipe {
   pdfMutationMode?:'worker'|'main'|'legacy';
   pdfWorkerRecovery?:'main'|'legacy';
   pdfCheckpointMode?:'incremental'|'full';
+  /** Maximum consecutive byte-independent edits per recoverable checkpoint; 1 disables grouping. */
+  pdfDeferredGroupSize?:number;
   steps: MacroStep[];
 }
 

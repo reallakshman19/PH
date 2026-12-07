@@ -25,6 +25,11 @@ export class WorkflowPdfExecution{
   private closed=false;
   constructor(mode:Mode,recovery:Recovery,checkpointMode:NonNullable<MacroRecipe['pdfCheckpointMode']>='incremental'){this.mode=mode;this.recovery=recovery;this.checkpointMode=checkpointMode;}
   takeWarnings(){return this.warnings.splice(0);}
+  async deferred(source:Uint8Array,edits:import('./calloutWriteProtocol').DeferredPdfEdit[],ctx:MacroExecutionContext){
+    // A compatibility recovery must not silently execute the group via a
+    // different path: the scheduler can replay the original steps separately.
+    return this.execute(source,{kind:'deferred',edits},ctx,async()=>{throw Error('Deferred group requires individual compatibility execution.');});
+  }
   remember(bytes:Uint8Array,count:number){this.counts.set(bytes,count);}
   async execute(source:Uint8Array,operation:WorkflowPdfOperation,ctx:MacroExecutionContext,legacy:()=>Promise<Uint8Array>,mode=this.mode,recovery:'main'|'legacy'|'skip'=this.recovery):Promise<Uint8Array>{
     const signal=ctx.options?.abortSignal;

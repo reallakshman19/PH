@@ -3,6 +3,8 @@ import {WorkflowPdfExecution} from './workers/workflowPdfExecution';
 import {WorkflowFindOcrCache} from './psIsonote/workflowOcrText';
 import {materializeWorkflowWriterPdf,prepareDetachedWorkflowSource,type WorkflowWriterState} from './workflowWriterState';
 import {workflowVariableEntries} from './runtimeVariables';
+import {planDeferredPdfEdit} from './deferredPdfEdits';
+import {commitMacroStepEffects} from './stepEffects';
 import { executeMacroStep, progressiveExecution } from './executeStep';
 import { createWorkflowStepResourceResolver, resolveWorkflowResources } from './resources/workflowAssets';
 import './register-all';
@@ -269,16 +271,53 @@ async function executeMacroRecipeWithResources(
   let recoveryFiles: MacroExecutionResult['outputFiles'] = [];
 
   try {
+    let reservedThrough=-1;
+    const requested=recipe.pdfDeferredGroupSize??8;
+    const groupSize=Number.isFinite(requested)?Math.max(1,Math.floor(requested)):8;
     for (let index = 0; index < recipe.steps.length; index += 1) {
       const rawStep = recipe.steps[index];
       const step = templateVarEngine.expandRuntimeStep(rawStep, state.templateVars);
+      // A bounded group has one real serialized checkpoint. On a normal
+      // mutation error, replay its original steps from the accepted bytes.
+      if(progressive&&mutation.mode!=='legacy'&&index>reservedThrough&&groupSize>1){
+        const planned:{step:MacroStep;edit:NonNullable<ReturnType<typeof planDeferredPdfEdit>>}[]=[];
+        const limit=Math.min(recipe.steps.length,index+groupSize,index+budget.remainingSteps());
+        for(let cursor=index;cursor<limit;cursor++){
+          const next=templateVarEngine.expandRuntimeStep(recipe.steps[cursor],state.templateVars);
+          const edit=planDeferredPdfEdit(next,runtimeContext,state);
+          if(!edit||!macroValidator.validate({id:'group',name:'Group edit',steps:[next]}).valid)break;
+          planned.push({step:next,edit});
+        }
+        if(planned.length>1){
+          for(const item of planned)budget.beforeStep(item.step);
+          reservedThrough=index+planned.length-1;
+          onProgress?.({current:index+1,total:recipe.steps.length,currentOp:'PDF edit group ('+planned.length+' steps)'});
+          try{
+            const bytes=await mutation.deferred(state.workingBytes,planned.map(item=>item.edit.operation),runtimeContext);
+            const warnings=mutation.takeWarnings();
+            const last=planned[planned.length-1];
+            const result:StepResult={status:warnings.length?'warning':'success',message:last.edit.message+'; shared checkpoint. '+warnings.join(' '),sideEffects:[{type:'bytes_updated',bytes}]};
+            commitMacroStepEffects(state,last.step,result,budget);
+            runtimeContext.options?.__onCommittedStep?.(state);
+            for(const [offset,item] of planned.entries()){
+              const record=offset===planned.length-1?result:{status:'success' as const,message:item.edit.message+'; committed in shared checkpoint.',sideEffects:[],effectsApplied:true};
+              stepResults.push(record);state.logs.push('[step '+(index+offset+1)+'/'+recipe.steps.length+'] '+item.step.op+': '+record.message);
+            }
+            index=reservedThrough;continue;
+          }catch(error){
+            if(isOperationCancelledError(error)||(error instanceof MacroResourceLimitError&&error.code!=='MACRO_WORKING_PDF_BYTES_EXCEEDED'))throw error;
+            state.logs.push('[warning] Shared checkpoint not applied; replaying individual operations: '+String(error));
+            state.logs.push(...mutation.takeWarnings());
+          }
+        }
+      }
       onProgress?.({
         current: index + 1,
         total: recipe.steps.length,
         currentOp: step.op,
       });
 
-      const result = await executeMacroStep(step, runtimeContext, state);
+      const result = await executeMacroStep(step, runtimeContext, state,index<=reservedThrough);
       stepResults.push(result);
 
       if (result.message) {

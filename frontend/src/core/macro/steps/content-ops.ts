@@ -1,6 +1,7 @@
 import { drawWorkflowTable } from '../nativeTable';
 import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
 import { detectWorkflowImageMime as detectImageMime } from '../resources/imageSource';
+import {nativeTextOptions} from '../deferredPdfEdits';
 import {workflowPdfEdit} from '../workers/workflowPdfExecution';
 import { FileAdapter } from '../../../adapters/file/FileAdapter';
 import { buildPageGraphFromPdfBytes } from '../../pages/pageGraphAdmission';
@@ -352,23 +353,7 @@ async function executeDrawTextOnPages(
       return warning('No pages matched draw_text_on_pages selector.');
     }
 
-    const updatedBytes = await workflowPdfEdit(ctx).drawTextOnPages(state.workingBytes, {
-      pages: toZeroBasedPageIndices(pages),
-      text: step.text,
-      x: step.x,
-      y: step.y,
-      fontSize: step.fontSize,
-      color: step.color ?? '#111827',
-      opacity: step.opacity ?? 0.95,
-      align: step.align ?? 'left',
-      rotation: step.rotation,
-      fileName: ctx.fileName,
-      now: ctx.now ?? new Date(),
-      enablePageNumberToken: step.pageNumberToken ?? true,
-      enableFileNameToken: step.fileNameToken ?? false,
-      enableDateToken: step.dateToken ?? false,
-      signal: ctx.options?.abortSignal,
-    });
+    const updatedBytes = await workflowPdfEdit(ctx).drawTextOnPages(state.workingBytes, {...nativeTextOptions(step,pages,ctx),signal:ctx.options?.abortSignal});
 
     return success(
       `Drew text on ${pages.length} page(s)`,

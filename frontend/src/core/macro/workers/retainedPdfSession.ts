@@ -39,6 +39,7 @@ export class RetainedWorkflowPdfSession{
           case 'text':await session.drawWorkflowText(operation.options);break;
           case 'image':await session.drawWorkflowImage(operation.options);break;
           case 'mask':await session.drawWorkflowMask(operation.options);break;
+          case 'deferred':for(const edit of operation.edits){if(edit.kind==='rotate')session.rotatePages(edit.pages,edit.degrees);else await session.drawWorkflowText(edit.options);}break;
           case 'header-footer':warnings=(await session.applyHeaderFooter(operation.pages,operation.resources)).warnings;break;
         }
         result=await session.checkpoint(baseline);

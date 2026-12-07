@@ -393,6 +393,8 @@ export class MacroExecutionBudget {
     this.remainingMs();
   }
 
+  remainingSteps():number{return Math.max(0,this.limits.maxExecutedSteps-this.executedSteps);}
+
   beforeStep(step: Pick<MacroStep, 'op'> | string): void {
     this.checkpoint(typeof step === 'string' ? step : step.op);
     this.executedSteps += 1;

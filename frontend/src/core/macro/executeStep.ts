@@ -31,10 +31,10 @@ function fork(state: MacroMutableState): MacroMutableState {
   return { ...state, selectedPages: [...state.selectedPages], pageLineage: state.pageLineage?.map(page => ({ ...page })),
     templateVars: Object.assign(Object.create(null),state.templateVars), namedOutputs:{...state.namedOutputs}, outputFiles: [...state.outputFiles], logs: [...state.logs] };
 }
-export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionContext, state: MacroMutableState): Promise<StepResult> {
+export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionContext, state: MacroMutableState,alreadyCounted=false): Promise<StepResult> {
   const budget = getMacroExecutionBudget(ctx);
   if(step.enabled===false)return {status:'success',message:'Disabled step — not executed.',sideEffects:[],effectsApplied:true,skipped:true};
-  budget?.beforeStep(step);
+  if(!alreadyCounted)budget?.beforeStep(step);
   const progressive = progressiveExecution(ctx);
   const local = fork(state);
   let result: StepResult;

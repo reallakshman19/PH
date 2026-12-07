@@ -1,5 +1,6 @@
 import type {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 export type CalloutOps=Parameters<typeof PdfEditAdapter.drawProfessionalCallouts>[1];
+export type DeferredPdfEdit={kind:'rotate';pages:number[];degrees:90|180|270}|{kind:'text';options:Omit<Parameters<typeof PdfEditAdapter.drawTextOnPages>[1],'signal'>};
 export type WorkflowPdfOperation=(
  | {kind:'callouts';ops:CalloutOps;serialization:'full'|'incremental'}
  | {kind:'rotate';pages:number[];degrees:90|180|270}
@@ -12,6 +13,7 @@ export type WorkflowPdfOperation=(
  | {kind:'extract';pages:number[];rebindOwners?:boolean}
  | {kind:'text';options:Omit<Parameters<typeof PdfEditAdapter.drawTextOnPages>[1],'signal'>}
  | {kind:'image';options:Omit<Parameters<typeof PdfEditAdapter.insertImage>[1],'signal'>}
+ | {kind:'deferred';edits:DeferredPdfEdit[]}
  | {kind:'header-footer';pages:readonly import('@/core/pdf-mutation/types').PdfMutationHeaderFooterPage[];resources:Readonly<Record<string,Uint8Array>>}
  | {kind:'mask';options:Omit<Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1],'signal'>}) & {checkpointMode?:'full'|'incremental'};
 export type CalloutWriteRequest={id:number;source?:Uint8Array;sourceId:number;operation:WorkflowPdfOperation};
