@@ -4,7 +4,7 @@ import type {WriterAssetRecordV2} from '@/core/writer-v2/persistence/indexedDbWr
 import type {MacroPageLineageEntry} from './pageLineage';
 import type {MacroStep} from './types';
 import type {MacroMutableState} from './registry';
-import {hasWorkflowProject,remapWorkflowProject,type WorkflowProjectDependencies} from './workflowProjectDependencies';
+import {hasWorkflowProject,remapWorkflowProject,mergeWorkflowProjects,type WorkflowProjectDependencies} from './workflowProjectDependencies';
 import {workflowElementAssetIds} from './resources/writerAssetReferences';
 
 export interface WorkflowWriterState {
@@ -75,13 +75,13 @@ export function workflowWriterAssetsForElements(assets:readonly WriterAssetRecor
   const ids=new Set(elements.flatMap(element=>workflowElementAssetIds(element,assets)));
   return assets.filter(asset=>ids.has(asset.id));
 }
-export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElementV2[],fallbackBytes?:Uint8Array,assets?:WriterAssetRecordV2[]):void{
+export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElementV2[],fallbackBytes?:Uint8Array,assets?:WriterAssetRecordV2[],project?:WorkflowProjectDependencies):void{
   for(const element of elements)if(!state.pageLineage?.[element.pageIndex])throw Error('Writer object target page is missing.');
   const previous=state.writerState?.elements??[];
   const offset=previous.reduce((max,element)=>Math.max(max,element.style.zIndex),0);
   const additions=elements.map((element,index)=>({...element,pageId:undefined,style:{...element.style,zIndex:offset+index+1}}));
   const ownedAssets=[...(state.writerState?.assets??[]),...(assets??[])];
-  state.writerState={elements:[...previous,...additions],project:state.writerState?.project,assets:ownedAssets.length?ownedAssets:undefined,fallback:previous.length||!fallbackBytes?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
+  state.writerState={elements:[...previous,...additions],project:mergeWorkflowProjects(state.writerState?.project,project),assets:ownedAssets.length?ownedAssets:undefined,fallback:previous.length||!fallbackBytes?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
 }
 /** Rebase objects onto the extracted page order, independent of the source state. */
 export function selectWorkflowWriterPages(writer:WorkflowWriterState|undefined,zeroBasedPages:readonly number[],sourcePageCount?:number):WorkflowWriterState|undefined {

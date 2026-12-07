@@ -12,7 +12,7 @@ export type SideEffect =
   | { type: 'selection_changed'; selectedPages: number[] }
   | { type: 'current_page_changed'; currentPage: number }
   | { type: 'log'; message: string }
-  | {type:'writer_table_staged';elements:import('@/core/writer-v2/types').WriterElementV2[];assets?:import('@/core/writer-v2/persistence/indexedDbWriterStore').WriterAssetRecordV2[];fallbackBytes?:Uint8Array};
+  | {type:'writer_table_staged';elements:import('@/core/writer-v2/types').WriterElementV2[];assets?:import('@/core/writer-v2/persistence/indexedDbWriterStore').WriterAssetRecordV2[];fallbackBytes?:Uint8Array;project?:import('./workflowProjectDependencies').WorkflowProjectDependencies};
 
 export interface StepResult {
   status: 'success' | 'warning' | 'error';

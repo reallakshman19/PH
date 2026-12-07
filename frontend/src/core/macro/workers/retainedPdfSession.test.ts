@@ -6,8 +6,24 @@ import type {MacroRecipe} from '../types';
 import {PdfLibMutationEngine} from '@/adapters/pdf-mutation/PdfLibMutationEngine';
 import {RetainedWorkflowPdfSession} from './retainedPdfSession';
 import {exactPrefix} from './calloutWriteProtocol';
+import {capturePageLabels} from '@/adapters/pdf-mutation/nativePageDependencies';
+import {pdfLib} from '@/core/pdf/lazyPdfLib';
 
 describe('retained native PDF session',()=>{
+  it('preserves local named destinations and label identity on replacement and reorder',async()=>{
+    const doc=await PDFDocument.create();const first=doc.addPage([300,400]);const second=doc.addPage([500,600]);
+    doc.catalog.set(PDFName.of('Dests'),doc.context.obj({Target:[second.ref,PDFName.of('Fit')]}));
+    doc.catalog.set(PDFName.of('PageLabels'),doc.context.obj({Nums:[0,{S:'r'},1,{S:'D',St:10}]}));
+    const source=await doc.save();const session=new RetainedWorkflowPdfSession();
+    try{const replaced=await session.execute(source,{kind:'replace',at:1,donor:source,donorPage:0});
+      const reordered=await session.execute(replaced.bytes,{kind:'reorder',order:[1,0]});const output=await PDFDocument.load(reordered.bytes);
+      const target=output.catalog.lookup(PDFName.of('Dests'),PDFDict).lookup(PDFName.of('Target'),PDFArray);
+      expect(target.get(0).toString()).toBe(output.getPage(0).ref.toString());
+      const labels=capturePageLabels(output,await pdfLib());expect(labels?.get(output.getPage(0).ref.toString())).toMatchObject({style:'decimal',startNumber:10});
+      expect(labels?.get(output.getPage(1).ref.toString())).toMatchObject({style:'roman-lower',startNumber:1});
+      expect(first.ref.toString()).not.toBe(second.ref.toString());
+    }finally{session.dispose();}
+  });
   it('preserves original catalog and independent page annotation ownership during duplication and replacement',async()=>{
     const doc=await PDFDocument.create();const page=doc.addPage([300,400]);doc.addPage([500,600]);doc.setTitle('Catalog title');
     const annot=doc.context.obj({Type:'Annot',Subtype:'Text',Rect:[10,20,30,40],P:page.ref,NM:PDFString.of('original-note')});

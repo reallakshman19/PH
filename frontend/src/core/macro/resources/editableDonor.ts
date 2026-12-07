@@ -7,20 +7,23 @@ import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 import {throwIfAborted} from '@/core/cancellation/operationCancellation';
 import type {MacroExecutionContext} from '../types';
 import {workflowElementAssetIds,rebindWorkflowElementAssets} from './writerAssetReferences';
+import {remapWorkflowProject,hasWorkflowProject,type WorkflowProjectDependencies} from '../workflowProjectDependencies';
 import {rebaseWorkflowFlow,workflowFlowCrossesSelection} from '../workflowWriterState';
 
-export interface PreparedWorkflowDonor {bytes:Uint8Array;elements:WriterElementV2[];assets?:WriterAssetRecordV2[];warnings:string[];pageCount?:number}
+export interface PreparedWorkflowDonor {bytes:Uint8Array;elements:WriterElementV2[];assets?:WriterAssetRecordV2[];warnings:string[];pageCount?:number;project?:WorkflowProjectDependencies;recoveryBytes?:Uint8Array}
 export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefined,ctx:MacroExecutionContext):Promise<PreparedWorkflowDonor>{
   const signal=ctx.options?.abortSignal;
   const fingerprint=ctx.options?.__terminalWriterTable?ctx.options.__writerFingerprint:undefined;
   const warnings:string[]=[];
+  let recoveryBytes:Uint8Array|undefined;
   if((fingerprint||ctx.options?.__writerFingerprint)&&bytes.byteLength>=5&&new TextDecoder().decode(bytes.subarray(0,5))==='%PDF-'){
     try{
       const {readDetachedEmbeddedWriterProject}=await import('@/core/writer-v2/export/projectImportController');
       const project=await readDetachedEmbeddedWriterProject(bytes,signal);
-      if(project?.elements.length){
+      if(project&&(project.elements.length||project.ocrProject||project.engineeringProject||project.engineeringV3)){
+        recoveryBytes=bytes;
         if(!fingerprint)throw Error('This workflow sequence cannot yet carry donor editable objects.');
-        if(project.elements.some(e=>e.flowToPages)||project.ocrProject||project.engineeringProject||project.engineeringV3)throw Error('Donor contains flow or project-level dependencies that are not yet transferable.');
+        if(project.elements.some(e=>e.flowToPages))throw Error('Donor contains standalone flow geometry that cannot be mapped to the host.');
         const count=project.originalPdfPageCount;
         const indices=range===undefined||range.trim().toLowerCase()==='all'?Array.from({length:count},(_,i)=>i):parsePageRangeString(range,count).pageIndices;
         if(!indices?.length)throw Error('Donor page range is unavailable.');
@@ -33,13 +36,20 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
         const assets=project.assets.filter(a=>assetIds.has(a.id)).map(a=>{const id=uuidv4();ids.set(a.id,id);return {...a,id,documentFingerprint:fingerprint};});
         if(ids.size!==assetIds.size)throw Error('Selected donor contains missing image assets.');
         const rebound=elements.map(element=>rebindWorkflowElementAssets(element,project.assets,ids));
-        return {bytes:selected,elements:rebound,assets:assets.length?assets:undefined,warnings:project.warnings,pageCount:indices.length};
+        const dependencies:WorkflowProjectDependencies={fingerprint,ocrProject:project.ocrProject,engineering:project.engineeringProject?{objects:project.engineeringProject.objects,calibrations:project.engineeringProject.calibrations,regions:project.engineeringProject.regions,recognitionGroups:project.engineeringProject.recognitionGroups}:undefined,engineeringV3:project.engineeringV3};
+        const hasDependencies=hasWorkflowProject(dependencies);
+        const transferred=hasDependencies&&ctx.options?.__detachedWriterPublication?remapWorkflowProject(dependencies,old=>indexByPage.get(old)):undefined;
+        if(hasDependencies)warnings.push('Full donor project retained separately; page-local data transfers where compatible with the output project.');
+        return {bytes:selected,elements:rebound,assets:assets.length?assets:undefined,warnings:[...project.warnings,...warnings,...(transferred?.warnings??[])],pageCount:indices.length,project:transferred,recoveryBytes:hasDependencies?recoveryBytes:undefined};
       }
     }catch(error){throwIfAborted(signal,'editable donor');if(ctx.options?.editableFallback==='skip')throw Error('Editable donor transfer unavailable; visible fallback disabled. '+String(error));warnings.push('Editable donor transfer unavailable; retained visible PDF. '+String(error));}
   }
   const selected=await selectWorkflowDonorPages(bytes,range,signal);
-  return {bytes:selected,elements:[],warnings,...(fingerprint&&bytes.byteLength>=5?{pageCount:await PdfEditAdapter.countPages(selected,{signal})}:{})};
+  return {bytes:selected,elements:[],warnings,recoveryBytes,...(fingerprint&&bytes.byteLength>=5?{pageCount:await PdfEditAdapter.countPages(selected,{signal})}:{})};
 }
 export function donorWriterEffect(donor:PreparedWorkflowDonor,offset:number):import('../registry').SideEffect[]{
-  return donor.elements.length?[{type:'writer_table_staged',elements:donor.elements.map(element=>({...element,...rebaseWorkflowFlow(element,index=>index>=0?index+offset:undefined),pageIndex:element.pageIndex+offset})),assets:donor.assets}]:[];
+  const effects:import('../registry').SideEffect[]=[];
+  if(donor.elements.length||donor.project)effects.push({type:'writer_table_staged',elements:donor.elements.map(element=>({...element,...rebaseWorkflowFlow(element,index=>index>=0?index+offset:undefined),pageIndex:element.pageIndex+offset})),assets:donor.assets,project:remapWorkflowProject(donor.project,index=>index+offset)});
+  if(donor.recoveryBytes)effects.push({type:'output_file',name:'Original-donor-'+uuidv4().slice(0,8)+'.pdf',bytes:donor.recoveryBytes,recoveryCopy:true});
+  return effects;
 }

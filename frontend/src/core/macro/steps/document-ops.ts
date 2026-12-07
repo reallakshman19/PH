@@ -154,7 +154,7 @@ async function executeMergeFiles(
       try {
         updatedBytes = await workflowPdfEdit(ctx).merge(state.workingBytes, selectedDonors.map(item => item.bytes), ...operationArgs(ctx.options?.abortSignal));
         merged = selectedDonors.length;
-        if(selectedDonors.some(d=>d.elements.length)){
+        if(selectedDonors.some(d=>d.elements.length||d.project||d.recoveryBytes)){
           let offset=state.pageCount;
           for(const donor of selectedDonors){writerEffects.push(...donorWriterEffect(donor,offset));offset+=donor.pageCount??await workflowPdfEdit(ctx).countPages(donor.bytes,...operationArgs(ctx.options?.abortSignal));}
         }
@@ -166,7 +166,7 @@ async function executeMergeFiles(
         for (const donor of selectedDonors) {
           try {
             const next=await workflowPdfEdit(ctx).merge(updatedBytes,[donor.bytes],...operationArgs(ctx.options?.abortSignal));
-            if(selectedDonors.some(item=>item.elements.length)){
+            if(selectedDonors.some(item=>item.elements.length||item.project||item.recoveryBytes)){
               const count=await workflowPdfEdit(ctx).countPages(next,...operationArgs(ctx.options?.abortSignal));
               writerEffects.push(...donorWriterEffect(donor,offset));offset=count;
             }

@@ -1,4 +1,7 @@
-import type {PDFDocument,PDFDict,PDFRef,PDFPage} from 'pdf-lib';
+type PDFDocument=import('pdf-lib').PDFDocument;
+type PDFDict=import('pdf-lib').PDFDict;
+type PDFRef=import('pdf-lib').PDFRef;
+type PDFPage=import('pdf-lib').PDFPage;
 import type {PdfMutationPageLabelEntry,PdfMutationPageLabelStyle} from '@/core/pdf-mutation/types';
 import {applyPdfLibPageLabels} from './pdfLibPageLabels';
 type Lib=typeof import('pdf-lib');

@@ -10,6 +10,17 @@ export interface WorkflowProjectDependencies {
   engineeringV3?:EngineeringProjectArchive;
   warnings?:string[];
 }
+/** Keep one coherent OCR result and engineering identity space. Donor originals
+ * are already in recovery custody; an incompatible namespace is not guessed. */
+export function mergeWorkflowProjects(base:WorkflowProjectDependencies|undefined,donor:WorkflowProjectDependencies|undefined):WorkflowProjectDependencies|undefined{
+  if(!donor)return base;if(!base)return donor;
+  const warnings=[...(base.warnings??[]),...(donor.warnings??[])];
+  if(base.ocrProject&&donor.ocrProject)warnings.push('Multiple OCR source namespaces: donor OCR remains in its separate original project.');
+  if(base.engineering&&donor.engineering)warnings.push('Multiple engineering source namespaces: donor graph remains in its separate original project.');
+  const ocr=base.ocrProject??donor.ocrProject;
+  const ocrProject=ocr?createOcrProjectPayload({documentFingerprint:base.fingerprint,result:ocr.result,corrections:ocr.corrections,regions:ocr.regions,writerInsertionQueue:ocr.writerInsertionQueue}):undefined;
+  return {...base,ocrProject,engineering:base.engineering??donor.engineering,warnings:[...new Set(warnings)]};
+}
 export function hasWorkflowProject(project?:WorkflowProjectDependencies):boolean{
   return !!(project?.ocrProject||project?.engineering||project?.engineeringV3);
 }
