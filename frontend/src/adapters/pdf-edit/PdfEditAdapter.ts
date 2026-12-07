@@ -17,6 +17,10 @@ type DrawTextOptions = {
   x: number;
   y: number;
   fontSize: number;
+  fontFamily?: string;
+  fontWeight?: string;
+  fontStyle?: string;
+  maxWidth?: number;
   color: string;
   opacity: number;
   align: 'left' | 'center' | 'right';
@@ -574,7 +578,11 @@ export class PdfEditAdapter {
     const lib = await pdfLib();
     const { PDFDocument, StandardFonts, degrees } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), options.signal, 'draw text: load');
-    const font = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.Helvetica), options.signal, 'draw text: embed font');
+    const family = (options.fontFamily ?? 'Helvetica').toLowerCase();
+    const bold = options.fontWeight === 'bold';
+    const italic = options.fontStyle === 'italic';
+    const fontName = family.startsWith('times') ? (bold ? (italic ? StandardFonts.TimesRomanBoldItalic : StandardFonts.TimesRomanBold) : (italic ? StandardFonts.TimesRomanItalic : StandardFonts.TimesRoman)) : family.startsWith('courier') ? (bold ? (italic ? StandardFonts.CourierBoldOblique : StandardFonts.CourierBold) : (italic ? StandardFonts.CourierOblique : StandardFonts.Courier)) : (bold ? (italic ? StandardFonts.HelveticaBoldOblique : StandardFonts.HelveticaBold) : (italic ? StandardFonts.HelveticaOblique : StandardFonts.Helvetica));
+    const font = await awaitPdfOperation(pdfDoc.embedFont(fontName), options.signal, 'draw text: embed font');
     const totalPages = pdfDoc.getPageCount();
 
     for (const pageIndex of options.pages) {
@@ -592,7 +600,7 @@ export class PdfEditAdapter {
         enableDateToken: options.enableDateToken,
       });
 
-      const textWidth = font.widthOfTextAtSize(text, options.fontSize);
+      const textWidth = Math.max(0,...text.split(/\r?\n/).map(line=>font.widthOfTextAtSize(line, options.fontSize)));
       const x =
         options.align === 'left'
           ? options.x
@@ -605,6 +613,8 @@ export class PdfEditAdapter {
         y: options.y,
         font,
         size: options.fontSize,
+        maxWidth: options.maxWidth,
+        lineHeight: options.fontSize * 1.25,
         color: hexToRgb(options.color, lib),
         opacity: options.opacity,
         rotate: options.rotation !== undefined ? degrees(options.rotation) : undefined,

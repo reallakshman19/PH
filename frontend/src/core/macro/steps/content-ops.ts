@@ -403,6 +403,7 @@ async function executeInjectRichText(
       x: step.x,
       y: step.y,
       fontSize: step.fontSize,
+      fontFamily: step.fontFamily, fontWeight: step.fontWeight, fontStyle: step.fontStyle, maxWidth: step.width,
       color: step.color ?? '#0f172a',
       opacity: step.opacity ?? 1,
       align: step.textAlign === 'justify' ? 'left' : step.textAlign ?? 'left',
@@ -414,12 +415,11 @@ async function executeInjectRichText(
       signal: ctx.options?.abortSignal,
     });
 
-    return success(
-      `Injected rich text on ${pages.length} page(s)`,
-      [
-        bytesEffect(updatedBytes),
-      ],
-    );
+    const warnings: string[] = [];
+    if (step.textAlign === 'justify') warnings.push('Justification is rendered left aligned.');
+    if (step.fontFamily && !/^(helvetica|arial|times|courier)/i.test(step.fontFamily)) warnings.push('Requested font unavailable; Helvetica used.');
+    if (step.height !== undefined) warnings.push('Fixed-height clipping is not applied; text retains its content.');
+    return {status:warnings.length?'warning':'success',message:`Injected rich text on ${pages.length} page(s). `+warnings.join(' '),sideEffects:[bytesEffect(updatedBytes)]};
   } catch (err) {
     return failure(err);
   }

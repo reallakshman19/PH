@@ -504,6 +504,12 @@ const OP_SCHEMAS: MacroOpSchema[] = [
       },
       X_FIELD,
       Y_FIELD,
+      { ...WIDTH_FIELD, required: false },
+      { name: 'fontFamily', label: 'Font family', kind: 'select', options: ['Helvetica','Times Roman','Courier'] },
+      { name: 'fontWeight', label: 'Weight', kind: 'select', options: ['normal','bold'] },
+      { name: 'fontStyle', label: 'Style', kind: 'select', options: ['normal','italic'] },
+      { name: 'color', label: 'Text color', kind: 'string' },
+      { name: 'opacity', label: 'Opacity', kind: 'number', min: 0, max: 1 },
       {
         name: 'fontSize',
         label: 'Font Size',
