@@ -5,7 +5,7 @@ import { useSessionStore } from '@/core/session/store';
 import { capturePlacement, placementPreview, type PlacementViewport, type PdfPlacement, type ViewPoint } from '@/core/macro/placementCoordinates';
 import type { MacroStep } from '@/core/macro/types';
 
-type PlacementStep=Extract<MacroStep,{op:'draw_text_on_pages'|'insert_image'|'adjust_image'|'draw_redaction_box'}>;
+type PlacementStep=Extract<MacroStep,{op:'draw_text_on_pages'|'insert_image'|'adjust_image'|'draw_redaction_box'|'place_rich_textbox'|'place_table'}>;
 interface Preview { url:string; viewport:PlacementViewport; pageHeight:number }
 export function WorkflowPlacementEditor({step,onChange}:{step:PlacementStep;onChange:(patch:Partial<MacroStep>)=>void}) {
   const bytes=useSessionStore(s=>s.workingBytes);
@@ -54,14 +54,14 @@ export function WorkflowPlacementEditor({step,onChange}:{step:PlacementStep;onCh
     setMessage('');
     const round=(value:number)=>Math.round(value*100)/100;
     const rounded:PdfPlacement={x:round(result.x),y:round(result.y),...(result.width!==undefined?{width:round(result.width)}:{}),...(result.height!==undefined?{height:round(result.height)}:{})};
-    onChange(pointOnly?{x:rounded.x,y:rounded.y,align:'left'}:{...rounded});
+    onChange(pointOnly?{x:rounded.x,y:rounded.y,align:'left'}:step.op==='place_table'?{x:rounded.x,y:rounded.y,width:rounded.width}:{...rounded});
   }
-  const geometry:PdfPlacement={x:step.x,y:step.y,...('width'in step?{width:step.width,height:step.height}:{})};
+  const geometry:PdfPlacement={x:step.x,y:step.y,...('width'in step?{width:step.width,height:'height'in step?step.height:undefined}:{})};
   const mark=drag??(preview?placementPreview(preview.viewport,preview.pageHeight,geometry,pointOnly):undefined);
   return <section className="space-y-2" aria-label="Visual placement">
     <button type="button" className="macro-builder-btn" onClick={()=>setOpen(v=>!v)}>{open?'Hide placement preview':'Choose placement on PDF'}</button>
     {open&&<div className="border rounded p-2 space-y-2">
-      <p className="text-xs">Preview uses the currently open PDF, not the result of earlier workflow steps. Coordinates are PDF points. {pointOnly?'Click the text baseline (left alignment).':'Drag the unrotated content rectangle; rotation is applied separately.'}</p>
+      <p className="text-xs">Preview uses the currently open PDF, not the result of earlier workflow steps. Coordinates are PDF points. {pointOnly?'Click the text baseline (left alignment).':step.op==='place_table'?'Drag to set table position and width; height follows the table layout.':'Drag the unrotated content rectangle; rotation is applied separately.'}</p>
       {count>0?<label className="text-xs">Reference page <input type="number" min={1} max={count} value={pageNumber} onChange={e=>setPage(Number(e.currentTarget.value)||1)}/></label>:<p className="text-xs">Open a PDF for visual placement or use the numeric fields.</p>}
       {preview&&<div className="relative touch-none select-none cursor-crosshair mx-auto" style={{maxWidth:500,width:'100%',aspectRatio:preview.viewport.width/preview.viewport.height}}
         onPointerDown={event=>{if(event.button!==0)return;const p=point(event);origin.current=p;event.currentTarget.setPointerCapture(event.pointerId);setDrag({start:p,end:p});}}

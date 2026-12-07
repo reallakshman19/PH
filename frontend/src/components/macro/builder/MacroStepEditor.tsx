@@ -109,7 +109,7 @@ export function MacroStepEditor({
 
       {donorOperation && <WorkflowDonorEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch => onPatchStep(selectedPath, patch)} />}
       {imageOperation && <WorkflowImageEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
-      {(step.op==='draw_text_on_pages'||step.op==='insert_image'||step.op==='adjust_image'||step.op==='draw_redaction_box')&&<WorkflowPlacementEditor step={step} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
+      {(step.op==='draw_text_on_pages'||step.op==='insert_image'||step.op==='adjust_image'||step.op==='draw_redaction_box'||step.op==='place_rich_textbox'||step.op==='place_table')&&<WorkflowPlacementEditor step={step} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
       {editableFields.map((field) => (
         <MacroFieldEditor
           key={field.name}

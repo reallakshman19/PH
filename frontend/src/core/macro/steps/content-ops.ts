@@ -1,3 +1,5 @@
+import { drawWorkflowTable } from '../nativeTable';
+import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
 import { detectWorkflowImageMime as detectImageMime } from '../resources/imageSource';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { FileAdapter } from '../../../adapters/file/FileAdapter';
@@ -232,6 +234,7 @@ async function captureHtmlToPng(
     overflow: 'hidden',
     backgroundColor: styles.backgroundColor ?? 'transparent',
     fontSize: styles.fontSize ? `${styles.fontSize}px` : '12px',
+    fontWeight: styles.fontWeight ?? 'normal', fontStyle: styles.fontStyle ?? 'normal', textAlign: styles.textAlign ?? 'left',
     fontFamily: styles.fontFamily ?? 'sans-serif',
     color: styles.color ?? '#000000',
     padding: styles.padding ? `${styles.padding}px` : '4px',
@@ -581,9 +584,7 @@ async function executePlaceRichTextbox(
       height: step.height ?? 80,
       imageBytes,
       mimeType: 'image/png',
-      opacity: step.styles.opacity ?? 1,
-      borderWidth: step.styles.borderWidth,
-      borderColor: step.styles.borderColor,
+      // The rasterizer already applies box opacity and border.
       signal: ctx.options?.abortSignal,
     });
 
@@ -616,6 +617,16 @@ async function executePlaceTable(
       return warning('No pages matched place_table selector.');
     }
 
+    if (step.representation === 'native') {
+      try {
+        const result = await drawWorkflowTable(state.workingBytes, step.tableData, toZeroBasedPageIndices(pages), step.x, step.y, step.width, ctx.options?.abortSignal);
+        const message = 'Placed native Table Pro table on '+result.applied+' page(s). '+result.warnings.join(' ');
+        return {status:result.warnings.length||!result.applied?'warning':'success',message,sideEffects:result.applied?[bytesEffect(result.bytes)]:[]};
+      } catch(error) {
+        if(isOperationCancelledError(error)||ctx.options?.abortSignal?.aborted)throw error;
+        return warning('Native table could not be rendered. Original PDF and editable workflow table retained. Choose Image output if needed. '+String(error));
+      }
+    }
     const tableImage = await captureTableToPng(
       step.tableData,
       step.width,

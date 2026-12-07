@@ -158,6 +158,7 @@ export type MacroStep =
       y: number;
       width: number;
       tableData: import('../callout/types').CalloutTableData;
+      representation?: 'native' | 'image';
     }
   | {
       op: 'adjust_image';

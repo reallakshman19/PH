@@ -571,12 +571,13 @@ const OP_SCHEMAS: MacroOpSchema[] = [
     op: 'place_table',
     label: 'Place Table',
     category: 'content',
-    description: 'Rasterize a writer table and place it into selected pages.',
+    description: 'Place a searchable vector table using Table Pro, or choose the legacy image output.',
     fields: [
       OPTIONAL_PAGE_SELECTOR_FIELD,
       X_FIELD,
       Y_FIELD,
       WIDTH_FIELD,
+      { name: 'representation', label: 'PDF output', kind: 'select', options: ['native','image'], help: 'Native is searchable vector content. Image is the legacy raster output.' },
       {
         name: 'tableData',
         label: 'Table data',
@@ -857,6 +858,7 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         x: 36,
         y: 36,
         width: 240,
+        representation: 'native',
         tableData: {
           columns: [
             { id: 'c1', label: 'Item' },
