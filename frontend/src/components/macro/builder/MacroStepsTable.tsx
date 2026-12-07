@@ -108,7 +108,7 @@ export function MacroStepsTable({
                     : 'hover:bg-slate-50 dark:hover:bg-slate-800/50',
                 ].join(' ')}
               >
-                <td className="py-2 px-2 text-slate-400 dark:text-slate-500 font-mono">{index + 1}</td>
+                <td className="py-2 px-2 text-slate-400 dark:text-slate-500 font-mono">{index + 1}{onPatchStep&&<label className="block"><input type="checkbox" aria-label={'Enable step '+(index+1)} checked={step.enabled!==false} onClick={e=>e.stopPropagation()} onChange={e=>onPatchStep(path,{enabled:e.currentTarget.checked})}/></label>}</td>
                 <td className="py-2 px-2">
                   {onReplaceOperation?<select aria-label={'Operation '+(index+1)} value={step.op} onClick={e=>e.stopPropagation()} onChange={e=>onReplaceOperation(path,e.currentTarget.value as MacroStep['op'])}>{!getCreatableMacroOpSchemas().some(s=>s.op===step.op)&&<option value={step.op}>{presentation?.label??step.op}</option>}{getCreatableMacroOpSchemas().map(s=><option key={s.op} value={s.op}>{getMacroOpPresentation(s).label}</option>)}</select>:<div>{presentation?.label??'Workflow step'}</div>}
                 </td>

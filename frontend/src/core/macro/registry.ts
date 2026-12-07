@@ -17,6 +17,7 @@ export interface StepResult {
   sideEffects: SideEffect[];
   /** Composite operations have already applied child effects in sequence. */
   effectsApplied?: boolean;
+  skipped?: boolean;
 }
 
 export interface MacroMutableState {
@@ -32,6 +33,7 @@ export interface MacroMutableState {
   templateVars: Record<string, string>;
   logs: string[];
   outputFiles: { name: string; bytes: Uint8Array }[];
+  namedOutputs?: Record<string,Uint8Array|null>;
 }
 
 export type StepExecutor<T extends MacroStep = MacroStep> = (

@@ -136,6 +136,7 @@ export class MacroValidator {
     errors: ValidationError[],
     path: string,
   ): void {
+    if (step?.enabled === false) return;
     const op = String((step as { op?: unknown }).op ?? 'unknown');
 
     if (!KNOWN_MACRO_OPS.has(op as MacroStep['op'])) {

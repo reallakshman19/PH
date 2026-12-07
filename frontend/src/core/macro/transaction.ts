@@ -12,6 +12,7 @@ export interface MacroTransactionSnapshot {
   selectionUncertain?: boolean;
   outputFiles: { name: string; bytes: Uint8Array }[];
   templateVars: Record<string, string>;
+  namedOutputs?: Record<string,Uint8Array|null>;
 }
 
 export function beginMacroTransaction(
@@ -31,6 +32,7 @@ export function beginMacroTransaction(
       bytes: new Uint8Array(file.bytes),
     })),
     templateVars: { ...state.templateVars },
+    namedOutputs: {...state.namedOutputs},
   };
 }
 
@@ -52,6 +54,7 @@ export function rollbackMacroTransaction(
   }));
 
   state.templateVars = { ...snapshot.templateVars };
+  state.namedOutputs = {...snapshot.namedOutputs};
 }
 
 export function applyMacroSideEffects(

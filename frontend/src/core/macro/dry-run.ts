@@ -1,3 +1,4 @@
+import { outputAlias } from './resources/outputBindings';
 import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
 import { parsePageRangeString } from '@/core/pages/pageRangeParser';
 import type {
@@ -49,6 +50,8 @@ export async function simulateMacroDryRun(
   const warnings: string[] = [];
   const logs: string[] = [];
   const donorCounts = new Map<string, number>();
+  const producedAliases=new Set<string>();
+  function publishOutput(step:MacroStep,count:number){const alias=outputAlias(step);if(!alias)return;if(producedAliases.has(alias)){donorCounts.delete(alias);warnings.push('Ambiguous output binding: '+alias);}else{producedAliases.add(alias);donorCounts.set(alias,count);}}
   for (const [id, bytes] of Object.entries(ctx.donorFiles ?? {})) {
     try { donorCounts.set(id, await PdfEditAdapter.countPages(bytes)); }
     catch (error) { warnings.push('Cannot inspect source ' + id + ': ' + String(error)); }
@@ -99,7 +102,7 @@ export async function simulateMacroDryRun(
     depth = 0,
     branchSelection?: number[],
     pendingSelections?: number[][],
-    alreadyExpanded = false,
+    _alreadyExpanded = false,
   ): void => {
     if (depth > 16) {
       errors.push('Conditional nesting exceeds dry-run safety depth.');
@@ -107,8 +110,8 @@ export async function simulateMacroDryRun(
     }
 
     for (let i = 0; i < rawSteps.length; i += 1) {
-      // Real execution expands the entire conditional step before running its branch.
-      const step = alreadyExpanded ? rawSteps[i] : templateVarEngine.expandStep(rawSteps[i], templateVars);
+      if(rawSteps[i].enabled===false){logs.push('Disabled step skipped');continue;}
+      const step = templateVarEngine.expandStep(rawSteps[i], templateVars);
       const op = step.op;
       const selection = branchSelection ?? finalSelectedPages;
       logs.push(`${depth > 0 ? '  '.repeat(depth) : ''}Step ${i + 1}: ${op}`);
@@ -166,6 +169,7 @@ export async function simulateMacroDryRun(
             if (pendingSelections) pendingSelections.push(nextSelection);
             else finalSelectedPages = nextSelection;
             if (op === 'split_pages') {
+              publishOutput(step,pages.length);
               outputFiles.push({
                 name: step.outputName?.trim() || `split-${fileName}`,
                 reason: op,
@@ -205,6 +209,7 @@ export async function simulateMacroDryRun(
         } else if (op === 'extract_pages') {
           const pages = resolvePages(step.selector, selection);
           if (pages.length > 0) {
+            publishOutput(step,pages.length);
             outputFiles.push({
               name: step.outputName?.trim() || `extracted-${fileName}`,
               reason: op,

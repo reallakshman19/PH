@@ -17,6 +17,8 @@ export class TemplateVarEngine {
   }
 
   expandStep<T extends MacroStep>(step: T, vars: Record<string, string>): T {
+    // Branch children expand when executed, after preceding siblings publish variables.
+    if(step.op==='conditional')return {...step,condition:this.expandValue(step.condition,vars)} as T;
     return this.expandValue(step, vars);
   }
 

@@ -1,3 +1,4 @@
+import {isOutputReference} from './outputBindings';
 import { openDB, type DBSchema } from 'idb';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import type { MacroRecipe, MacroStep } from '../types';
@@ -37,6 +38,7 @@ const repository = createWorkflowAssetRepository();
 const prefix = /^workflow-asset:(sha256:[a-f0-9]{64}):([^:]*):[a-f0-9-]+$/i;
 export function assetKey(ref: string): string | undefined { return prefix.exec(ref)?.[1]; }
 export function workflowResourceLabel(ref: string): string {
+  if(isOutputReference(ref))return 'Workflow output: '+ref.slice('workflow-output:'.length);
   const encoded = prefix.exec(ref)?.[2];
   if (encoded === undefined) return ref;
   try { return decodeURIComponent(encoded); } catch { return ref; }

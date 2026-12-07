@@ -1,3 +1,4 @@
+import {availableOutputKeys} from '@/core/macro/resources/outputBindings';
 import { WorkflowProfessionalCalloutEditor } from './WorkflowProfessionalCalloutEditor';
 import { WorkflowFindTagEditor } from './WorkflowFindTagEditor';
 import { WorkflowRichTextEditor } from './WorkflowRichTextEditor';
@@ -110,6 +111,9 @@ export function MacroStepEditor({
         <p style={{ fontSize: 12, color: 'var(--writer-text-secondary, #334155)' }}>{presentation.description}</p>
       </div>
 
+      <label className="block text-xs"><input type="checkbox" checked={step.enabled!==false} onChange={e=>onPatchStep(selectedPath,{enabled:e.currentTarget.checked})}/> Enable this step</label>
+      {(step.op==='extract_pages'||step.op==='split_pages')&&<label className="block text-xs">Output binding name (optional)<input className="w-full border rounded" value={step.outputKey??''} onChange={e=>onPatchStep(selectedPath,{outputKey:e.currentTarget.value})}/></label>}
+      {donorOperation&&<label className="block text-xs">Use an earlier operation output<select className="w-full border rounded" value="" onChange={e=>{const id=e.currentTarget.value;if(!id)return;if(step.op==='merge_files')onPatchStep(selectedPath,{donorFileIds:[...step.donorFileIds.filter(ref=>ref!=='donor'),id]});else onPatchStep(selectedPath,{donorFileId:id});}}><option value="">Choose output</option>{availableOutputKeys(recipe.steps).map(id=><option key={id} value={id}>{id.slice('workflow-output:'.length)}</option>)}</select><span>Only outputs actually produced earlier in this run are available.</span></label>}
       {donorOperation && <WorkflowDonorEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch => onPatchStep(selectedPath, patch)} />}
       {imageOperation && <WorkflowImageEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
       {(step.op==='draw_text_on_pages'||step.op==='insert_image'||step.op==='adjust_image'||step.op==='draw_redaction_box'||step.op==='place_rich_textbox'||step.op==='place_table'||step.op==='place_professional_callout')&&<WorkflowPlacementEditor step={step} onChange={patch=>onPatchStep(selectedPath,patch)}/>}

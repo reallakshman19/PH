@@ -1,3 +1,4 @@
+import { templateVarEngine } from '../template-vars';
 import { macroRegistry } from '../registry';
 import type { MacroMutableState, StepResult } from '../registry';
 import type { MacroExecutionContext, MacroCondition, MacroStep } from '../types';
@@ -17,7 +18,7 @@ async function executeConditional(
   const subResults: StepResult[] = [];
 
   for (const subStep of branch) {
-    const result = await executeMacroStep(subStep, ctx, state);
+    const result = await executeMacroStep(templateVarEngine.expandStep(subStep,state.templateVars), ctx, state);
     subResults.push(result);
     mergedSideEffects.push(...result.sideEffects);
 

@@ -1,3 +1,4 @@
+import { outputAlias,isOutputReference } from './resources/outputBindings';
 import { macroRegistry, type MacroMutableState, type StepResult } from './registry';
 import type { MacroExecutionContext, MacroStep } from './types';
 import { macroValidator } from './validator';
@@ -26,10 +27,11 @@ function fork(state: MacroMutableState): MacroMutableState {
   // Production PDF adapters return new byte arrays; do not copy every large PDF
   // per step. Mutable bookkeeping is always isolated from an abandoned task.
   return { ...state, selectedPages: [...state.selectedPages], pageLineage: state.pageLineage?.map(page => ({ ...page })),
-    templateVars: { ...state.templateVars }, outputFiles: [...state.outputFiles], logs: [...state.logs] };
+    templateVars: { ...state.templateVars }, namedOutputs:{...state.namedOutputs}, outputFiles: [...state.outputFiles], logs: [...state.logs] };
 }
 export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionContext, state: MacroMutableState): Promise<StepResult> {
   const budget = getMacroExecutionBudget(ctx);
+  if(step.enabled===false)return {status:'success',message:'Disabled step — not executed.',sideEffects:[],effectsApplied:true,skipped:true};
   budget?.beforeStep(step);
   const progressive = progressiveExecution(ctx);
   const local = fork(state);
@@ -44,11 +46,23 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
       const validation = progressive ? macroValidator.validate({ id: 'step', name: 'Step', steps: [shell] }) : undefined;
       if (validation && !validation.valid && !(step.op === 'replace_annotation_properties' && validation.errors.every(error => error.field.endsWith('.rules')))) result = errorResult(validation.errors.map(error => error.message).join('; '));
       else {
-        const operation = macroRegistry.execute(step, ctx, local);
+        const files=Object.assign(Object.create(null) as Record<string,Uint8Array>,ctx.donorFiles);
+        for(const id of Object.keys(files))if(isOutputReference(id))delete files[id];
+        for(const [id,bytes] of Object.entries(local.namedOutputs??{}))if(bytes)files[id]=bytes;
+        const operation = macroRegistry.execute(step, {...ctx,donorFiles:files}, local);
         result = budget ? await budget.run(operation, step.op) : await operation;
         budget?.checkpoint(step.op + ' result');
         if (result.status !== 'error' || result.effectsApplied) {
           commitMacroStepEffects(local, step, result, budget);
+          const alias=outputAlias(step);
+          if(alias){
+            const outputs=result.sideEffects.filter(effect=>effect.type==='output_file');
+            if(outputs.length===1){
+              local.namedOutputs??={};
+              if(Object.prototype.hasOwnProperty.call(local.namedOutputs,alias)){local.namedOutputs[alias]=null;result={...result,status:'warning',message:(result.message??'')+' Duplicate output binding; downstream reference is ambiguous.'};}
+              else local.namedOutputs[alias]=outputs[0].bytes;
+            }
+          }
           Object.assign(state, local);
         }
       }

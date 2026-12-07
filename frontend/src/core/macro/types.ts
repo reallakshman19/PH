@@ -20,7 +20,7 @@ import type { MacroExecutionBudget, MacroResourceLimits } from './resourceBudget
 
 import type { AppearanceReplacementRule } from '../annotations/appearanceQueries';
 
-export type MacroStep =
+export type MacroStep = { enabled?: boolean } & (
   | { op: 'replace_annotation_properties'; selector: PageSelector; rules: AppearanceReplacementRule[] }
   | {
       op: 'add_content_page';
@@ -43,8 +43,8 @@ export type MacroStep =
   | { op: 'select_pages'; selector: PageSelector }
   | { op: 'merge_files'; donorFileIds: string[]; donorPageRanges?: Record<string, string> }
   | { op: 'insert_pdf'; donorFileId: string; atIndex: number; donorPageRange?: string }
-  | { op: 'extract_pages'; selector: PageSelector; outputName?: string }
-  | { op: 'split_pages'; selector: PageSelector; outputName?: string }
+  | { op: 'extract_pages'; selector: PageSelector; outputName?: string; outputKey?: string }
+  | { op: 'split_pages'; selector: PageSelector; outputName?: string; outputKey?: string }
   | { op: 'duplicate_pages'; selector: PageSelector }
   | { op: 'rotate_pages'; selector: PageSelector; degrees: 90 | 180 | 270 }
   | { op: 'remove_pages'; selector: PageSelector }
@@ -185,7 +185,7 @@ export type MacroStep =
       fillColor?: string;
     }
   | { op: 'conditional'; condition: MacroCondition; then: MacroStep[]; else?: MacroStep[] }
-  | { op: 'apply_template_vars'; vars: Record<string, string> };
+  | { op: 'apply_template_vars'; vars: Record<string, string> });
 
 export type MacroCondition =
   | { type: 'page_count_gt'; value: number }

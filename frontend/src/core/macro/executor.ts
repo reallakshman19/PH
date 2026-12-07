@@ -256,7 +256,7 @@ export async function executeMacroRecipe(
 
   const hasErrors = stepResults.some(step => step.status === 'error');
   const hasWarnings = resourceWarnings.length > 0 || stepResults.some(step => step.status === 'warning');
-  const hasUsableWork = stepResults.some(step => step.status === 'success' || step.sideEffects.some(effect => effect.type !== 'log'));
+  const hasUsableWork = stepResults.some(step => (step.status === 'success' && !step.skipped) || step.sideEffects.some(effect => effect.type !== 'log'));
   if (progressive && status === 'success' && hasErrors && !hasUsableWork) status = 'failed';
   return {
     status,

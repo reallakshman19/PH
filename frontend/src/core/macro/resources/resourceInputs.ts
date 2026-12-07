@@ -1,3 +1,4 @@
+import {isOutputReference} from './outputBindings';
 import type { MacroRecipe, MacroStep } from '../types';
 import { workflowResourceLabel } from './workflowAssets';
 export type WorkflowInputKind='pdf'|'image'|'csv';
@@ -5,7 +6,7 @@ export interface WorkflowInput {id:string;name:string;kind:WorkflowInputKind;use
 export function describeWorkflowInputs(recipe:MacroRecipe):WorkflowInput[]{
   const inputs=new Map<string,WorkflowInput>();
   function add(id:unknown,kind:WorkflowInputKind){
-    if(typeof id!=='string'||!id.trim())return;
+    if(typeof id!=='string'||!id.trim()||isOutputReference(id))return;
     const old=inputs.get(id);
     if(old){old.uses++;old.conflictingKinds ||= old.kind!==kind;return;}
     inputs.set(id,{id,name:workflowResourceLabel(id),kind,uses:1,conflictingKinds:false});
