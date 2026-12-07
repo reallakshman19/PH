@@ -4,6 +4,7 @@ import type { PageGraph, PageNode } from '@/core/pages/types';
 import type { PdfAnnotation } from '@/core/annotations/types';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import { resolveMacroPageOwnership } from './pageOwnership';
+import {bindPreparedSplitWriter} from './preparedSplitWriter';
 import type { MacroPageLineageEntry } from './pageLineage';
 
 const source = (): PageGraph<PageNode> => createPageGraph(
@@ -66,6 +67,21 @@ const writer = (pageId = 'original-B'): WriterElementV2 => ({
 } as WriterElementV2);
 
 describe('WP07 canonical macro PageId ownership', () => {
+  it('publishes a surviving editable continuation when the original story page was removed',()=>{
+    const basis={width:612,height:792,x:0,y:0,rotation:0,userUnit:1};
+    const story:WriterElementV2={...writer('original-A'),pageIndex:0,plainText:'First and second',pdfFlowBasis:basis,pdfFlowSlots:[{pageId:'original-B',pageIndex:1,rect:{x:5,y:6,width:60,height:20},basis},{pageId:'original-C',pageIndex:2,rect:{x:5,y:6,width:60,height:20},basis}]};
+    const owned=resolveMacroPageOwnership(source(),output(2),[original(1),original(2)],'split',[],[story]);
+    const prepared={...story,pageId:undefined,pageIndex:0,plainText:'Second',pdfFlowSlots:[{...story.pdfFlowSlots![1],pageIndex:1,pageId:'workflow-page-1'}]};
+    const result=bindPreparedSplitWriter([prepared],[story],owned.graph,'source-document');
+    expect(result[0]).toMatchObject({id:story.id,pageId:'original-B',pageIndex:0,plainText:'Second'});
+    expect(result[0].pdfFlowSlots?.[0]).toMatchObject({pageId:'original-C',pageIndex:1});
+    expect(story.plainText).toBe('First and second');
+    expect(bindPreparedSplitWriter([],[story],owned.graph,'source-document')).toEqual([]);
+    expect(()=>bindPreparedSplitWriter([{...prepared,id:'foreign'}],[story],owned.graph,'source-document')).toThrow(/ownership/);
+    expect(()=>bindPreparedSplitWriter([{...prepared,pageIndex:3}],[story],owned.graph,'source-document')).toThrow(/ownership/);
+    expect(()=>bindPreparedSplitWriter([{...prepared,assetIds:['foreign-asset']}],[story],owned.graph,'source-document')).toThrow(/asset/);
+  });
+
   it('remaps continuation slots by stable page identity and gives copies independent ownership',()=>{
     const basis={width:612,height:792,x:0,y:0,rotation:0,userUnit:1};
     const story={...writer(),pdfFlowBasis:basis,pdfFlowSlots:[{pageId:'original-C',pageIndex:2,rect:{x:5,y:6,width:60,height:20},basis}]};
