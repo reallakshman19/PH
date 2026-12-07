@@ -90,9 +90,12 @@ export async function resolveWorkflowResources(
     const key = assetKey(ref);
     if (!key || files[ref] instanceof Uint8Array) continue;
     try {
-      if (!cache.has(key)) cache.set(key, await repo.get(key));
+      if (!cache.has(key)) {
+        const candidate=await repo.get(key);
+        cache.set(key,candidate&&await FileAdapter.hashBytes(candidate.bytes)===key?candidate:undefined);
+      }
       const asset = cache.get(key);
-      if (!asset || await FileAdapter.hashBytes(asset.bytes) !== key) {
+      if (!asset) {
         warnings.push('Saved resource unavailable or changed: ' + workflowResourceLabel(ref));
       } else files[ref] = asset.bytes;
     } catch (error) {

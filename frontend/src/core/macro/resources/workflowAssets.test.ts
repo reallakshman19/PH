@@ -23,6 +23,12 @@ describe('shared workflow asset resolution', () => {
     expect((await resolveWorkflowResources(recipe, { [ref]: override }, repo)).files[ref]).toEqual(override);
     expect((await resolveWorkflowResources(recipe, {}, memoryRepo())).warnings).toHaveLength(1);
   });
+  it('shares one verified byte array across duplicate content references',async()=>{
+    const repo=memoryRepo();const bytes=new Uint8Array([5,6,7]);
+    const first=await persistWorkflowAsset({name:'first.pdf',kind:'pdf',bytes},repo),second=await persistWorkflowAsset({name:'second.pdf',kind:'pdf',bytes},repo);
+    const resolved=await resolveWorkflowResources({id:'dedup',name:'Dedup',steps:[{op:'merge_files',donorFileIds:[first,second]}]}, {},repo);
+    expect(resolved.files[first]).toBe(resolved.files[second]);expect(resolved.warnings).toEqual([]);
+  });
   it('preserves usable execution when a saved resource is unavailable', async () => {
     const repo = memoryRepo();
     const ref = await persistWorkflowAsset({ name: 'Missing.pdf', kind: 'pdf', bytes: new Uint8Array([1]) }, repo);

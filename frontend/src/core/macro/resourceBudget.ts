@@ -362,7 +362,8 @@ export function assertMacroInputResources(
     );
   }
 
-  const donorBytes = donors.reduce((total, bytes) => total + bytes.byteLength, 0);
+  // Different resource references may resolve to one content-addressed byte array.
+  const donorBytes = [...new Set(donors)].reduce((total, bytes) => total + bytes.byteLength, 0);
   if (donorBytes > limits.maxDonorBytes) {
     throw new MacroResourceLimitError(
       'MACRO_DONOR_BYTES_EXCEEDED',

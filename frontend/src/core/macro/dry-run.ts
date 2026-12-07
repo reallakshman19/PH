@@ -55,10 +55,15 @@ export async function simulateMacroDryRun(
   const donorCounts = new Map<string, number>();
   const producedAliases=new Set<string>();
   function publishOutput(step:MacroStep,count:number){const alias=outputAlias(step);if(!alias)return;if(producedAliases.has(alias)){donorCounts.delete(alias);warnings.push('Ambiguous output binding: '+alias);}else{producedAliases.add(alias);donorCounts.set(alias,count);}}
-  for (const [id, bytes] of Object.entries(ctx.donorFiles ?? {})) {
-    if(isOutputReference(id))continue;
-    try { donorCounts.set(id, await PdfEditAdapter.countPages(bytes)); }
-    catch (error) { warnings.push('Cannot inspect source ' + id + ': ' + String(error)); }
+  const countByBytes=new Map<Uint8Array,Promise<number|undefined>>();
+  async function donorPageCount(id:string):Promise<number|undefined>{
+    if(donorCounts.has(id)||isOutputReference(id))return donorCounts.get(id);
+    const bytes=ctx.donorFiles?.[id];
+    if(!bytes)return undefined;
+    if(!countByBytes.has(bytes))countByBytes.set(bytes,PdfEditAdapter.countPages(bytes).catch(()=>undefined));
+    const count=await countByBytes.get(bytes);
+    if(count!==undefined)donorCounts.set(id,count);
+    return count;
   }
   const outputFiles: import('./types').MacroDryRunOutputFile[] = [];
 
@@ -101,13 +106,13 @@ export async function simulateMacroDryRun(
   };
 
   // Nested conditional branches observe immediate page and selector effects.
-  const simulateSteps = (
+  const simulateSteps = async (
     rawSteps: MacroStep[],
     depth = 0,
     branchSelection?: number[],
     pendingSelections?: number[][],
     _alreadyExpanded = false,
-  ): void => {
+  ): Promise<void> => {
     if (depth > 16) {
       errors.push('Conditional nesting exceeds dry-run safety depth.');
       return;
@@ -200,7 +205,7 @@ export async function simulateMacroDryRun(
             const ids = op === 'merge_files' ? step.donorFileIds : [step.donorFileId];
             let added = 0;
             for (const id of ids) {
-              const count = donorCounts.get(id);
+              const count = await donorPageCount(id);
               if (!count) { warnings.push(op + ': unavailable source ' + id); continue; }
               const range = op === 'merge_files' ? step.donorPageRanges?.[id] : step.donorPageRange;
               const parsed = parsePageRangeString(range ?? 'all', count);
@@ -246,11 +251,12 @@ export async function simulateMacroDryRun(
           logs.push(`  → conditional: ${matched ? 'then' : 'else'} branch (${selectedBranch.length} step(s))`);
           // Nested execution now commits selector/current-page effects between
           // substeps; apply the same semantics during preflight.
-          simulateSteps(selectedBranch, depth + 1, undefined, undefined, true);
+          await simulateSteps(selectedBranch, depth + 1, undefined, undefined, true);
         } else if (op === 'apply_template_vars') {
           Object.assign(templateVars, step.vars);
         } else if (op === 'replace_page') {
-          modifiedBytes = true;
+          if(ctx.donorFiles===undefined){modifiedBytes=true;warnings.push('replace_page: donor page count is unknown.');}
+          else{const count=await donorPageCount(step.donorFileId);if(!count||step.donorPage<1||step.donorPage>count)warnings.push('replace_page: donor page unavailable.');else if(step.targetPage>=1&&step.targetPage<=finalPageCount)modifiedBytes=true;else warnings.push('replace_page: target page unavailable.');}
         } else if (op === 'reorder_pages') {
           if (step.order.length !== finalPageCount) {
             errors.push(`reorder_pages: expected ${finalPageCount} page indices, received ${step.order.length}.`);
@@ -281,7 +287,7 @@ export async function simulateMacroDryRun(
     }
   };
 
-  simulateSteps(recipe.steps ?? []);
+  await simulateSteps(recipe.steps ?? []);
 
   const diff: MacroDryRunDiff = {
     initialPageCount,
