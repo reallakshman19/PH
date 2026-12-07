@@ -312,7 +312,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
       if(!isDocumentMutationOwnerCurrent(owner))throw new Error('The open PDF changed before project export.');
       await flushWriterEditorForSave();
       if(!isDocumentMutationOwnerCurrent(owner))throw new Error('The open PDF changed during Writer edit capture.');
-      beginExportOperation('Exporting editable DocPlane project…');
+      beginExportOperation('Exporting editable DocSpace project…');
       await autosaveCurrentWriterDraft(undefined, { force: true });
 
       const liveSession = useSessionStore.getState();
@@ -378,8 +378,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
       });
       const included = [cadPathEdits?.length ? 'CAD path edits' : '', schematicPages?.length ? 'schematic review' : '', engineering ? 'Canvas/MTO data' : '', ntsJoins?.length ? 'NTS joins' : ''].filter(Boolean).join(' and ');
       completeSaveOperation(omitted
-        ? `Editable DocPlane project exported with warning: not included from an earlier PDF or Canvas revision: ${omitted}.`
-        : included ? `Editable DocPlane project exported with ${included}.` : 'Editable DocPlane project exported.');
+        ? `Editable DocSpace project exported with warning: not included from an earlier PDF or Canvas revision: ${omitted}.`
+        : included ? `Editable DocSpace project exported with ${included}.` : 'Editable DocSpace project exported.');
     } catch (error) {
       failSaveOperation(error instanceof Error ? error.message : String(error));
     }
@@ -728,7 +728,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
           // Visual export preflight belongs to rendered output, not project backup.
           void exportProjectZip();
         }}
-        title="Export editable DocPlane project (ZIP)"
+        title="Export editable DocSpace project (ZIP)"
       />
       <ResponsiveBtn
         icon={SlidersHorizontal}
@@ -765,7 +765,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
                 void runWithWriterPreflight('Editable PDF', exportEditablePdf);
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-              title="Save as editable .pdf - flattened for viewing, re-openable for editing in DocPlane"
+              title="Save as editable .pdf - flattened for viewing, re-openable for editing in DocSpace"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Editable PDF</span>

@@ -5,7 +5,8 @@ import json
 import re
 import tarfile
 
-MANIFEST = 'pdf-hub-release-assets.json'
+MANIFEST = 'docspace-release-assets.json'
+LEGACY_MANIFEST = 'pdf-hub-release-assets.json'
 ASSET = re.compile(r'assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.[a-z0-9]{1,12}')
 MAX_MANIFEST = 1024 * 1024
 MAX_RETAINED = 128 * 1024 * 1024
@@ -46,13 +47,13 @@ def retain(current, previous=None):
             entries = {}
             for item in archive:
                 path = item.name.removeprefix('./')
-                if not (is_asset(path) or path == MANIFEST):
+                if not (is_asset(path) or path in {MANIFEST, LEGACY_MANIFEST}):
                     continue
                 if path in entries or not item.isfile():
                     raise ValueError(f'Duplicate or nonregular release entry: {path}')
                 entries[path] = item
 
-            manifest = entries.get(MANIFEST)
+            manifest = entries.get(MANIFEST) or entries.get(LEGACY_MANIFEST)
             # The last pre-rollout artifact has no manifest yet.
             paths = read_manifest(archive, manifest) if manifest else [path for path in entries if is_asset(path)]
             if any(path not in entries for path in paths):

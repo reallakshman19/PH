@@ -13,6 +13,7 @@ export default defineConfig({
     },
   },
   build: {
+    sourcemap: false,
     rollupOptions: {
       output: {
         // Rolldown (this project's bundler under Vite 8) only accepts a

@@ -260,7 +260,7 @@ export function extractPipelineCoordinates(
  * Generates TSV text matching XML Builder > Coordinates format:
  *   BranchName\tNodeNumber\tX\tY\tZ
  *
- * Directly pasteable into https://reallakshman19.github.io/XML_Compare_Utilities/ > Utilities > XML Builder.
+ * Directly pasteable into XML Compare Utilities > Utilities > XML Builder.
  */
 export function generateXmlBuilderCoordinateTsv(rows: PipelineCoordinateRow[]): string {
   const header = 'BranchName\tNodeNumber\tX\tY\tZ';

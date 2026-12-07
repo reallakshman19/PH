@@ -213,20 +213,36 @@ describe('TakeoffInspectorTab', () => {
     expect(createObjectURL).toHaveBeenCalled();
   });
 
-  it('opens XML Builder web app when Open in XML Builder is clicked', () => {
-    const openMock = vi.fn();
-    window.open = openMock;
+  it('keeps local exports available without exposing an unconfigured remote', () => {
+    vi.stubEnv('VITE_XML_BUILDER_URL', undefined);
+    try {
+      render(<TakeoffInspectorTab />);
+      expect(screen.queryByRole('button', { name: /open in xml builder/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /download cii xml/i })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
-    render(<TakeoffInspectorTab />);
+  it('opens XML Builder web app only at a configured endpoint', () => {
+    vi.stubEnv('VITE_XML_BUILDER_URL', 'https://engineering.example/xml-builder/');
+    try {
+      const openMock = vi.fn();
+      window.open = openMock;
 
-    const launchBtn = screen.getByRole('button', { name: /open in xml builder/i });
-    expect(launchBtn).toBeInTheDocument();
-    fireEvent.click(launchBtn);
+      render(<TakeoffInspectorTab />);
 
-    expect(openMock).toHaveBeenCalled();
-    const url = openMock.mock.calls[0][0];
-    expect(url).toContain('https://reallakshman19.github.io/XML_Compare_Utilities');
-    expect(url).toContain('tool=xml-builder#customInput=');
+      const launchBtn = screen.getByRole('button', { name: /open in xml builder/i });
+      expect(launchBtn).toBeInTheDocument();
+      fireEvent.click(launchBtn);
+
+      expect(openMock).toHaveBeenCalled();
+      const url = openMock.mock.calls[0][0];
+      expect(url).toContain('https://engineering.example/xml-builder/');
+      expect(url).toContain('tool=xml-builder#customInput=');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('publishes the takeoff schedule as a PDF textbox only after confirmation', async () => {
