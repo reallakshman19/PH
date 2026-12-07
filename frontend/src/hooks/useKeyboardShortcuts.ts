@@ -146,9 +146,7 @@ export const useKeyboardShortcuts = () => {
         const editor = useEditorStore.getState();
         editor.setActiveMode('generate');
         editor.setSidebarTab('macros');
-        if (editor.leftPanelWidth < 1) {
-          editor.setLeftPanelWidth(20);
-        }
+        editor.setLeftPanelVisible(true);
         editor.setMacroBuilderOpen(true);
         return;
       }

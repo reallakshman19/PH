@@ -5,10 +5,10 @@ import {
   Panel,
   Group as PanelGroup,
   Separator as PanelResizeHandle,
-  type PanelImperativeHandle,
+  type GroupImperativeHandle,
 } from 'react-resizable-panels';
 import { useShallow } from 'zustand/react/shallow';
-import { useEditorStore } from '@/core/editor/store';
+import { isPanelVisible, useEditorStore } from '@/core/editor/store';
 import { useSessionStore } from '@/core/session/store';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { PreviewModeBanner } from '@/components/shell/PreviewModeBanner';
@@ -27,75 +27,49 @@ interface AppShellProps {
   statusbar: ReactNode;
 }
 
+function panelSizeChanged(actual: number, wanted: number): boolean {
+  return isPanelVisible(actual) !== isPanelVisible(wanted) || Math.abs(actual - wanted) > 0.01;
+}
+
 export const AppShell: React.FC<AppShellProps> = (props) => {
   const { topnav, toolbar, leftRail, sidebar, workspace, inspector, statusbar } = props;
   const isMobile = useIsMobile();
-  const { leftPanelWidth, rightPanelWidth, setLeftPanelWidth, setRightPanelWidth } = useEditorStore(useShallow((state) => ({
+  const { leftPanelWidth, rightPanelWidth, setRightPanelVisible } = useEditorStore(useShallow((state) => ({
     leftPanelWidth: state.leftPanelWidth,
     rightPanelWidth: state.rightPanelWidth,
-    setLeftPanelWidth: state.setLeftPanelWidth,
-    setRightPanelWidth: state.setRightPanelWidth,
+    setRightPanelVisible: state.setRightPanelVisible,
   })));
   const capabilities = useCapabilities();
   const documentKey = useSessionStore((state) => state.documentKey);
   const fileName = useSessionStore((state) => state.fileName);
   const boundaryResetKey = documentKey ?? fileName ?? '';
-  const leftPanelRef = React.useRef<PanelImperativeHandle | null>(null);
-  const rightPanelRef = React.useRef<PanelImperativeHandle | null>(null);
-  const expandedInspectorWidth = React.useRef(rightPanelWidth > 0.1 ? rightPanelWidth : 18);
-  const inspectorCollapsed = rightPanelWidth <= 0.1;
+  const panelGroupRef = React.useRef<GroupImperativeHandle | null>(null);
+  const inspectorCollapsed = !isPanelVisible(rightPanelWidth);
+  const sidebarCollapsed = !isPanelVisible(leftPanelWidth);
 
-  const handleLayoutChanged = React.useCallback(
-    (layout: Record<string, number>) => {
-      const nextLeft = layout.sidebar;
-      const nextRight = layout.inspector;
-
-      if (typeof nextLeft === 'number' && Math.abs(nextLeft - leftPanelWidth) > 0.2) {
-        setLeftPanelWidth(nextLeft);
-      }
-      if (typeof nextRight === 'number' && Math.abs(nextRight - rightPanelWidth) > 0.2) {
-        setRightPanelWidth(nextRight);
-      }
-    },
-    [leftPanelWidth, rightPanelWidth, setLeftPanelWidth, setRightPanelWidth],
-  );
-
-  React.useEffect(() => {
-    const panel = leftPanelRef.current;
-    if (!panel) return;
-
-    const current = panel.getSize().asPercentage;
-    if (Math.abs(current - leftPanelWidth) < 0.2) return;
-
-    if (leftPanelWidth <= 0.1) {
-      panel.collapse();
-      return;
+  const handleLayoutChanged = React.useCallback((layout: Record<string, number>) => {
+    const state = useEditorStore.getState();
+    if (typeof layout.sidebar === 'number' && panelSizeChanged(layout.sidebar, state.leftPanelWidth)) {
+      state.setLeftPanelWidth(layout.sidebar);
     }
-
-    if (panel.isCollapsed()) {
-      panel.expand();
+    if (typeof layout.inspector === 'number' && panelSizeChanged(layout.inspector, state.rightPanelWidth)) {
+      state.setRightPanelWidth(layout.inspector);
     }
-    panel.resize(`${leftPanelWidth}%`);
-  }, [leftPanelWidth]);
+  }, []);
 
-  React.useEffect(() => {
-    if (rightPanelWidth > 0.1) expandedInspectorWidth.current = rightPanelWidth;
-    const panel = rightPanelRef.current;
-    if (!panel) return;
-
-    const current = panel.getSize().asPercentage;
-    if (Math.abs(current - rightPanelWidth) < 0.2) return;
-
-    if (rightPanelWidth <= 0.1) {
-      panel.collapse();
-      return;
-    }
-
-    if (panel.isCollapsed()) {
-      panel.expand();
-    }
-    panel.resize(`${rightPanelWidth}%`);
-  }, [rightPanelWidth]);
+  React.useLayoutEffect(() => {
+    const group = panelGroupRef.current;
+    if (!group) return;
+    const current = group.getLayout();
+    if (!panelSizeChanged(current.sidebar, leftPanelWidth) && !panelSizeChanged(current.inspector, rightPanelWidth)) return;
+    // Apply both sides together. Resizing either side independently can borrow
+    // space from the other when both panels are collapsed.
+    group.setLayout({
+      sidebar: leftPanelWidth,
+      workspace: 100 - leftPanelWidth - rightPanelWidth,
+      inspector: rightPanelWidth,
+    });
+  }, [isMobile, leftPanelWidth, rightPanelWidth]);
 
   if (isMobile) {
     return <MobileShell {...props} />;
@@ -111,12 +85,12 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
 
         <PanelGroup
           orientation="horizontal"
+          groupRef={panelGroupRef}
           resizeTargetMinimumSize={{ coarse: 28, fine: 12 }}
           onLayoutChanged={handleLayoutChanged}
           className="guided-canvas-shell min-w-0 flex-1"
         >
           <Panel
-            panelRef={leftPanelRef}
             defaultSize={`${leftPanelWidth}%`}
             minSize="0%"
             maxSize="40%"
@@ -125,7 +99,7 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
             id="sidebar"
             className="flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800"
           >
-            <div data-testid="sidebar-panel" className="h-full w-full">
+            <div data-testid="sidebar-panel" className="h-full w-full" inert={sidebarCollapsed}>
               <ErrorBoundary zone="Sidebar" resetKey={boundaryResetKey}>
                 {sidebar}
               </ErrorBoundary>
@@ -148,7 +122,6 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
           <PanelResizeHandle className="w-2 shrink-0 bg-slate-200 dark:bg-slate-800 hover:bg-blue-500 dark:hover:bg-blue-500 transition-colors cursor-col-resize" />
 
           <Panel
-            panelRef={rightPanelRef}
             defaultSize={`${rightPanelWidth}%`}
             minSize="0%"
             maxSize="40%"
@@ -172,7 +145,7 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
               aria-label="Expand inspector"
               title="Expand inspector"
               className="flex size-8 items-center justify-center rounded hover:bg-slate-200 dark:hover:bg-slate-800"
-              onClick={() => setRightPanelWidth(expandedInspectorWidth.current)}
+              onClick={() => setRightPanelVisible(true)}
             >
               <ChevronLeft className="size-4" />
             </button>

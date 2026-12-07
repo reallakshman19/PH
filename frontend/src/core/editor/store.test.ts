@@ -7,6 +7,7 @@ import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 
 describe('core/editor/store & resetInteractionState', () => {
   beforeEach(() => {
+    useEditorStore.getState().resetPanelLayout();
     useEditorStore.setState({
       activeTool: 'select',
       activeMode: 'annotate',
@@ -67,6 +68,48 @@ describe('core/editor/store & resetInteractionState', () => {
     useEditorStore.getState().setCadToolsOpen(false);
     expect(useEditorStore.getState().cadGridSnap).toBe(false);
     expect(useEditorStore.getState().cadToolsOpen).toBe(false);
+  });
+
+  it('restores each side to its own last width without changing its selected tab', () => {
+    const store = useEditorStore.getState();
+    store.setLeftPanelWidth(28);
+    store.setRightPanelWidth(32);
+    store.setSidebarTab('ocr');
+    store.setInspectorTab('style');
+    store.setLeftPanelVisible(false);
+    store.setRightPanelWidth(0); // Existing Inspector close control
+    store.setLeftPanelVisible(false);
+    expect(useEditorStore.getState()).toMatchObject({ leftPanelWidth: 0, rightPanelWidth: 0 });
+
+    store.setLeftPanelVisible(true);
+    expect(useEditorStore.getState()).toMatchObject({ leftPanelWidth: 28, rightPanelWidth: 0 });
+    store.setRightPanelVisible(true);
+    expect(useEditorStore.getState()).toMatchObject({
+      leftPanelWidth: 28, rightPanelWidth: 32, sidebarTab: 'ocr', inspectorTab: 'style',
+    });
+  });
+
+  it('resets both collapsed panels to true defaults without changing tools or mobile drawers', () => {
+    const store = useEditorStore.getState();
+    store.setLeftPanelWidth(26);
+    store.setRightPanelWidth(31);
+    store.setSidebarTab('ocr');
+    store.setInspectorTab('style');
+    store.setActiveMode('write');
+    store.setMobileDrawerOpen(true);
+    store.setLeftPanelVisible(false);
+    store.setRightPanelVisible(false);
+
+    store.resetPanelLayout();
+    expect(useEditorStore.getState()).toMatchObject({
+      leftPanelWidth: 16, rightPanelWidth: 18, sidebarTab: 'thumbnails', inspectorTab: 'properties',
+      activeMode: 'write', mobileDrawerOpen: true,
+    });
+    store.setLeftPanelVisible(false);
+    store.setRightPanelVisible(false);
+    store.setLeftPanelVisible(true);
+    store.setRightPanelVisible(true);
+    expect(useEditorStore.getState()).toMatchObject({ leftPanelWidth: 16, rightPanelWidth: 18 });
   });
 
   it('resetInteractionState clears active tools and selections across all stores', () => {

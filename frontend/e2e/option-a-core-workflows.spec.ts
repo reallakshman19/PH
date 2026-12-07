@@ -31,13 +31,17 @@ test.describe('Option A Core Workflows E2E', () => {
     await page.keyboard.press('Control+k');
     const palette = page.getByRole('dialog', { name: 'Command Palette' });
     await expect(palette).toBeVisible();
-    await expect(palette.getByText('Print…')).toBeVisible();
-    await expect(palette.getByText('Bates Numbering…')).toBeVisible();
-    await expect(palette.getByText('Crop Margins…')).toBeVisible();
-    await expect(palette.getByText('Normalize Page Size…')).toBeVisible();
-    await expect(palette.getByText('Collate with PDF…')).toBeVisible();
-    await page.keyboard.press('Escape');
+    const command = (name: RegExp) => palette.getByRole('option', { name });
+    await expect(command(/^Print\s*, File$/i)).toBeVisible();
+    await expect(command(/^Bates numbering\s*, Organize$/i)).toBeVisible();
+    await expect(command(/^Crop margins\s*, Organize$/i)).toBeVisible();
+    await expect(command(/^Normalize page size\s*, Organize$/i)).toBeVisible();
+    await expect(command(/^Collate with PDF\s*, Organize$/i)).toBeVisible();
+    await command(/^Print\s*, File$/i).click();
     await expect(palette).toBeHidden();
+    const palettePrint = page.getByRole('dialog', { name: 'Print PDF' });
+    await expect(palettePrint.getByText(/Print PDF ready/)).toBeVisible({ timeout: 15_000 });
+    await palettePrint.getByRole('button', { name: 'Cancel', exact: true }).click();
 
     // 2. Switch to Organize mode, open More menu, and launch Bates Numbering cleanly
     await page.getByRole('tab', { name: 'Organize' }).click();
@@ -70,7 +74,7 @@ test.describe('Option A Core Workflows E2E', () => {
     // 3b. While on File mode, launch Crop Margins from Command Palette and confirm auto-switch to Organize opens dialog
     await page.keyboard.press('Control+k');
     await expect(palette).toBeVisible();
-    await palette.getByText('Crop Margins…').click();
+    await command(/^Crop margins\s*, Organize$/i).click();
     await expect(page.getByText('Crop Page Margins / Trim Border Whitespace')).toBeVisible({
       timeout: 10_000,
     });

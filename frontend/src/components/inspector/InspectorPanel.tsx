@@ -45,10 +45,10 @@ import { ComplianceInspectorTab } from './ComplianceInspectorTab';
 
 
 export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFindReplace }) => {
-  const { inspectorTab, setInspectorTab, setRightPanelWidth, activeMode } = useEditorStore(useShallow((state) => ({
+  const { inspectorTab, setInspectorTab, setRightPanelVisible, activeMode } = useEditorStore(useShallow((state) => ({
     inspectorTab: state.inspectorTab,
     setInspectorTab: state.setInspectorTab,
-    setRightPanelWidth: state.setRightPanelWidth,
+    setRightPanelVisible: state.setRightPanelVisible,
     activeMode: state.activeMode,
   })));
   const {
@@ -127,7 +127,7 @@ export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFin
             size="icon"
             aria-label="Collapse inspector"
             className="hidden h-6 w-6 -mr-2 md:inline-flex"
-            onClick={() => setRightPanelWidth(0)}
+            onClick={() => setRightPanelVisible(false)}
           >
             <ChevronRight className="w-4 h-4" />
           </Button>

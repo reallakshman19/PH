@@ -32,6 +32,8 @@ export interface EditorState {
   inspectorTab: InspectorTab;
   leftPanelWidth: number;
   rightPanelWidth: number;
+  lastLeftPanelWidth: number;
+  lastRightPanelWidth: number;
   macroBuilderOpen: boolean;
   macroBuilderSource: string | null;
   mobileDrawerOpen: boolean;

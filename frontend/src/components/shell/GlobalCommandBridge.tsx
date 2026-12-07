@@ -1,7 +1,9 @@
 import React from 'react';
+import { RECOVERY_IMPORT_EVENT } from '@/core/document/recoveryImportRequest';
 import { pdfSaveWriteAccessMessage, requestPdfSaveWriteAccess } from '@/adapters/file/pdfSavePermission';
 import {
   openPdfFromPicker,
+  importCurrentAnnotationRecovery,
   performEditablePdfSave,
 } from '@/core/document/fileSaveWorkflow';
 import { hasPrintableDocument } from '@/core/document/printPdfWorkflow';
@@ -57,6 +59,7 @@ function modeForTool(tool: ActiveTool): ActiveMode {
 }
 
 export const GlobalCommandBridge: React.FC = () => {
+  const recoveryInput = React.useRef<HTMLInputElement>(null);
   const addToast = useToastStore((state) => state.addToast);
   const [helpOpen, setHelpOpen] = React.useState(false);
   const [blankLauncher, setBlankLauncher] = React.useState<BlankDocumentLauncher | null>(null);
@@ -212,6 +215,10 @@ export const GlobalCommandBridge: React.FC = () => {
       }
     };
 
+    const onRecoveryImport = () => {
+      if (useSessionStore.getState().workingBytes) recoveryInput.current?.click();
+    };
+    document.addEventListener(RECOVERY_IMPORT_EVENT, onRecoveryImport);
     document.addEventListener('pdf-hub:open', onOpen);
     document.addEventListener('pdf-hub:save', onSave);
     document.addEventListener('pdf-hub:print', onPrint);
@@ -221,6 +228,7 @@ export const GlobalCommandBridge: React.FC = () => {
     document.addEventListener(BLANK_DOCUMENT_EVENT, onNewBlank);
 
     return () => {
+      document.removeEventListener(RECOVERY_IMPORT_EVENT, onRecoveryImport);
       document.removeEventListener('pdf-hub:open', onOpen);
       document.removeEventListener('pdf-hub:save', onSave);
       document.removeEventListener('pdf-hub:print', onPrint);
@@ -271,6 +279,12 @@ export const GlobalCommandBridge: React.FC = () => {
 
   return (
     <>
+      <input ref={recoveryInput} type="file" accept=".json,application/json" hidden aria-label="Recovery data file"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void importCurrentAnnotationRecovery(file, addToast);
+        }} />
       {printOwner && <PrintPdfDialog owner={printOwner} onClose={closePrint} />}
       <HelpModal isOpen={helpOpen} onClose={() => setHelpOpen(false)} />
       {blankLauncher && (

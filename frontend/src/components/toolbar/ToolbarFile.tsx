@@ -1,3 +1,5 @@
+import { cleanupNativeAssets } from '@/core/document/cleanupNativeAssets';
+import { requestRecoveryImport } from '@/core/document/recoveryImportRequest';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
@@ -13,7 +15,6 @@ import { openWithPasswordRetry } from '@/core/pdf/passwordPromptBridge';
 import {
   buildCurrentFlattenedPdf,
   downloadCurrentAnnotationRecovery,
-  importCurrentAnnotationRecovery,
   performEditablePdfSave,
 } from '@/core/document/fileSaveWorkflow';
 import { useSessionStore } from '@/core/session/store';

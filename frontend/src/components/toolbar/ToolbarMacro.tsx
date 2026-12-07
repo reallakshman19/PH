@@ -9,20 +9,16 @@ import { useShallow } from 'zustand/react/shallow';
 export const ToolbarMacro: React.FC = () => {
   const {
     setSidebarTab,
-    setLeftPanelWidth,
-    leftPanelWidth,
+    setLeftPanelVisible,
   } = useEditorStore(useShallow((state) => ({
     setSidebarTab: state.setSidebarTab,
-    setLeftPanelWidth: state.setLeftPanelWidth,
-    leftPanelWidth: state.leftPanelWidth,
+    setLeftPanelVisible: state.setLeftPanelVisible,
   })));
   const isMobile = useIsMobile();
 
   const openAutomate = () => {
     setSidebarTab('macros');
-    if (leftPanelWidth < 1) {
-      setLeftPanelWidth(20);
-    }
+    setLeftPanelVisible(true);
   };
 
   return (

@@ -85,6 +85,7 @@ describe('useKeyboardShortcuts - Search Shortcuts', () => {
       activeMode: 'view',
       sidebarTab: 'thumbnails',
       leftPanelWidth: 0,
+      lastLeftPanelWidth: 26,
       macroBuilderOpen: false,
     });
     renderHook(() => useKeyboardShortcuts());
@@ -94,7 +95,7 @@ describe('useKeyboardShortcuts - Search Shortcuts', () => {
     const state = useEditorStore.getState();
     expect(state.activeMode).toBe('generate');
     expect(state.sidebarTab).toBe('macros');
-    expect(state.leftPanelWidth).toBe(20);
+    expect(state.leftPanelWidth).toBe(26);
     expect(state.macroBuilderOpen).toBe(true);
   });
 });
