@@ -37,7 +37,7 @@ export class WorkflowCalloutWriter{
       if(response.append){bytes=new Uint8Array(source.length+response.bytes.length);bytes.set(source);bytes.set(response.bytes,source.length);}
       if(!response.detached){this.last=bytes;this.lastId=id;}
       else if(copy){this.last=source;this.lastId=id;}
-      return {bytes,incremental:response.append,pageCount:response.pageCount,warnings:response.warnings};
+      return {bytes,incremental:response.incremental??response.append,pageCount:response.pageCount,warnings:response.warnings};
     }catch(error){this.reset();throw error;}
     finally{this.pendingReject=undefined;}
   }

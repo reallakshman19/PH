@@ -22,7 +22,7 @@ export type WorkerPdfOperation = WorkflowPdfOperation | (
   ({kind:'insert';at:number;donorId:number}|{kind:'replace';at:number;donorId:number;donorPage:number}|{kind:'append';donorIds:number[]}) & {checkpointMode?:'full'|'incremental'}
 );
 export type CalloutWriteRequest={id:number;source?:Uint8Array;sourceId:number;operation:WorkerPdfOperation;donorResources?:DonorResource[]};
-export type CalloutWriteResponse={id:number;bytes:Uint8Array;append:boolean;pageCount:number;detached:boolean;warnings?:string[];retainedDonorIds?:number[]}|{id:number;error:string;errorName?:string};
+export type CalloutWriteResponse={id:number;bytes:Uint8Array;append:boolean;incremental?:boolean;pageCount:number;detached:boolean;warnings?:string[];retainedDonorIds?:number[]}|{id:number;error:string;errorName?:string};
 export function exactPrefix(source:Uint8Array,result:Uint8Array):boolean{
   if(result.length<source.length)return false;
   for(let i=0;i<source.length;i++)if(source[i]!==result[i])return false;

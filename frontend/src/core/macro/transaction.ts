@@ -3,6 +3,8 @@ import type { MacroPageLineageEntry } from './pageLineage';
 
 export interface MacroTransactionSnapshot {
   workingBytes: Uint8Array;
+  /** Progressive execution uses immutable accepted byte arrays. */
+  immutableBytes?: boolean;
   pageCount: number;
   selectedPages: number[];
   currentPage?: number;
@@ -22,6 +24,7 @@ export function beginMacroTransaction(
 ): MacroTransactionSnapshot {
   return {
     workingBytes: immutableBytes?state.workingBytes:new Uint8Array(state.workingBytes),
+    immutableBytes,
     pageCount: state.pageCount,
     selectedPages: [...state.selectedPages],
     currentPage: state.currentPage,
@@ -43,7 +46,7 @@ export function rollbackMacroTransaction(
   state: MacroMutableState,
   snapshot: MacroTransactionSnapshot,
 ): void {
-  state.workingBytes = new Uint8Array(snapshot.workingBytes);
+  state.workingBytes = snapshot.immutableBytes?snapshot.workingBytes:new Uint8Array(snapshot.workingBytes);
   state.pageCount = snapshot.pageCount;
   state.selectedPages = [...snapshot.selectedPages];
   state.currentPage = snapshot.currentPage;
@@ -53,7 +56,7 @@ export function rollbackMacroTransaction(
   state.selectionUncertain = snapshot.selectionUncertain;
   state.outputFiles = snapshot.outputFiles.map((file) => ({
     name: file.name,
-    bytes: new Uint8Array(file.bytes),
+    bytes: snapshot.immutableBytes?file.bytes:new Uint8Array(file.bytes),
   }));
 
   state.templateVars = { ...snapshot.templateVars };

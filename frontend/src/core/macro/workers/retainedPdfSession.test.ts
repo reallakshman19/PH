@@ -66,6 +66,19 @@ describe('retained native PDF session',()=>{
     const output=await PDFDocument.load(result.finalBytes);expect(output.getPageCount()).toBe(2);expect(output.getPage(0).getWidth()).toBe(500);expect(output.getPage(1).getRotation().angle).toBe(90);
     expect(result.stepResults.filter(step=>step.sideEffects.some(effect=>effect.type==='bytes_updated'))).toHaveLength(1);
   });
+  it('keeps selection changes inside a shared native checkpoint',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);const source=await doc.save();
+    const recipe:MacroRecipe={id:'select-group',name:'Selection group',pdfMutationMode:'main',pdfDeferredGroupSize:8,steps:[{op:'select_pages',selector:{mode:'list',pages:[2]}},{op:'rotate_pages',selector:{mode:'selected'},degrees:90},{op:'select_pages',selector:{mode:'list',pages:[1]}},{op:'rotate_pages',selector:{mode:'selected'},degrees:180}]};
+    const checkpoint=vi.spyOn((await import('@/adapters/pdf-mutation/PdfLibMutationEngine')).PdfLibMutationSession.prototype,'checkpoint');
+    try{
+      const result=await executeMacroRecipe(recipe,{workingBytes:source,pageCount:2,selectedPages:[],fileName:'source.pdf'});
+      expect(result.success,result.logs.join(' ')).toBe(true);
+      expect(checkpoint).toHaveBeenCalledTimes(1);
+      const output=await PDFDocument.load(result.finalBytes);
+      expect(output.getPages().map(page=>page.getRotation().angle)).toEqual([180,90]);
+      expect(result.selectedPages).toEqual([1]);
+    }finally{checkpoint.mockRestore();}
+  });
   it('keeps one parsed document across edits and detached extraction, then reopens the accepted source after failure',async()=>{
     const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);doc.setTitle('Retained source');
     const source=await doc.save();

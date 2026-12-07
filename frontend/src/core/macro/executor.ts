@@ -302,13 +302,14 @@ async function executeMacroRecipeWithResources(
           applyMacroSideEffects(metadata,plannedState);
           planned.push({step:next,edit});
         }
-        if(planned.length>1){
+        const nativeEdits=planned.flatMap(item=>item.edit.operation?[item.edit.operation]:[]);
+        if(planned.length>1&&nativeEdits.length>0){
           for(const item of planned)budget.beforeStep(item.step);
           reservedThrough=index+planned.length-1;
           onProgress?.({current:index+1,total:recipe.steps.length,currentOp:'PDF edit group ('+planned.length+' steps)'});
           let published=false;
           try{
-            const bytes=await mutation.deferred(state.workingBytes,planned.map(item=>item.edit.operation),runtimeContext);
+            const bytes=await mutation.deferred(state.workingBytes,nativeEdits,runtimeContext);
             const actualCount=await mutation.count(bytes);
             if(actualCount!==plannedState.pageCount)throw Error('Deferred group page count did not match its execution plan.');
             const warnings=mutation.takeWarnings();

@@ -38,7 +38,12 @@ export class DonorResourceSender {
  * The cache controls retention only, never whether an operation may run. */
 export class DonorResourceReceiver {
   private readonly entries = new Map<number, Uint8Array>();
-  constructor(private readonly maxBytes = 32 * 1024 * 1024, private readonly maxEntries = 4) {}
+  private readonly maxBytes: number;
+  private readonly maxEntries: number;
+  constructor(maxBytes = 32 * 1024 * 1024, maxEntries = 4) {
+    this.maxBytes = maxBytes;
+    this.maxEntries = maxEntries;
+  }
 
   decode(operation: WorkerPdfOperation, incoming: readonly DonorResource[] = []): WorkflowPdfOperation {
     for (const resource of incoming) {

@@ -13,9 +13,15 @@ export function nativeTextOptions(step:TextStep,pages:number[],ctx:MacroExecutio
 }
 /** Only operations independent of intermediate bytes, page count, selection,
  * and staged Writer geometry can share a checkpoint. Other steps are barriers. */
-export function planDeferredPdfEdit(step:MacroStep,ctx:MacroExecutionContext,state:MacroMutableState):{operation:DeferredPdfEdit;message:string;metadata?:SideEffect[]}|undefined{
+export function planDeferredPdfEdit(step:MacroStep,ctx:MacroExecutionContext,state:MacroMutableState):{operation?:DeferredPdfEdit;message:string;metadata?:SideEffect[]}|undefined{
   if(step.enabled===false||state.writerState?.elements.length||state.writerState?.project||state.pageTargetsUncertain||state.selectionUncertain)return;
   const current=state.currentPage??ctx.currentPage??1;
+  // Selection changes are pure navigation and can share a native checkpoint
+  // with subsequent edits without forcing a PDF byte materialization.
+  if(step.op==='select_pages'){
+    const selectedPages=resolvePageSelector(step.selector,{pageCount:state.pageCount,selectedPages:state.selectedPages,currentPage:current});
+    return {message:'Selected '+selectedPages.length+' page(s)',metadata:[{type:'selection_changed',selectedPages}]};
+  }
   const navigation=(selectedPages:number[],currentPage:number,newCount?:number):SideEffect[]=>[...(newCount===undefined?[]:[{type:'page_count_changed' as const,newCount}]),{type:'selection_changed',selectedPages},{type:'current_page_changed',currentPage}];
   if(step.op==='reorder_pages'){
     if(step.order.length!==state.pageCount||new Set(step.order).size!==state.pageCount||step.order.some(page=>!Number.isInteger(page)||page<1||page>state.pageCount))return;

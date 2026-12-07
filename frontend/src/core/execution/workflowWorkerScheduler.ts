@@ -20,11 +20,12 @@ export class WorkflowWorkerScheduler {
     }, 180);
   };
 
-  constructor(private readonly capacity = () => {
+  private readonly capacity: () => number;
+  constructor(capacity = () => {
     const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 2;
     // Reserve CPU capacity for PDF.js, the UI, and other existing services.
     return Math.max(1, Math.min(4, Math.floor(cores / 2)));
-  }) {}
+  }) { this.capacity = capacity; }
 
   run<T>(operation: string, signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> {
     try { throwIfAborted(signal, operation); } catch (error) { return Promise.reject(error); }
