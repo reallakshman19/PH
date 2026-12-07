@@ -1,4 +1,4 @@
-# Public DocSpace build and compatibility
+# Public DocPlane build and compatibility
 
 - The standard Pages artifact still mounts at the original project path. Existing links, same-origin saved work and same-path asset loading keep working. That original public hostname and path still disclose the GitHub account and repository; retaining that address and hiding its identity are mutually exclusive.
 - For another static host, build with `VITE_BASE_PATH=/` (or the configured path with a trailing slash). There is no dependency on a GitHub account or repository in a fresh root build. Deploying on a different origin does not transfer origin-scoped local projects, history or preferences. Use an editable project export/import to move work deliberately.
