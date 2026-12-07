@@ -176,7 +176,7 @@ function parseStoredRecords(raw: string): StoredMacroRecipeRecord[] {
 
     const validation = macroValidator.validate(candidate.recipe);
 
-    if (!validation.valid) continue;
+    if (!validation.valid && candidate.recipe.draft !== true) continue;
 
     try {
       const recipeJson = JSON.stringify(candidate.recipe);
@@ -199,6 +199,7 @@ function assertValidRecipe(recipe: MacroRecipe): void {
   parseMacroRecipeJson(JSON.stringify(recipe));
   const result = macroValidator.validate(recipe);
 
+  if (!result.valid && recipe.draft === true && typeof recipe.id === 'string' && recipe.id.trim() && typeof recipe.name === 'string' && recipe.name.trim() && Array.isArray(recipe.steps) && recipe.steps.every(step=>step&&typeof step.op==='string')) return;
   if (!result.valid) {
     const message = result.errors
       .map((error) => `${error.field}: ${error.message}`)

@@ -197,6 +197,8 @@ export interface MacroRecipe {
   id: string;
   name: string;
   dryRun?: boolean;
+  /** Saved unfinished configuration; execution still uses normal per-step checks. */
+  draft?: boolean;
   steps: MacroStep[];
 }
 
