@@ -210,12 +210,12 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
           if(group.length===1){malformedCount++;warnings.push('Find and Tag output did not verify for '+group[0].psNo+': '+verification!.diagnostics.map(d=>d.message).join('; '));return;}
           const middle=Math.floor(group.length/2);await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));return;
         }
-        if(verification?.verified)verifiedCount+=group.length;
-        else if(verification)warnings.push('Post-write check: '+verification.diagnostics.map(d=>d.message).join('; '));
+        if(verification&&!verification.verified)warnings.push('Post-write check: '+verification.diagnostics.map(d=>d.message).join('; '));
         // Observe the completed group before starting the next one. Do not
         // mutate the parent state here; the normal step commit still owns it.
         budget?.afterStep(state,[{type:'bytes_updated',bytes:next}]);
         candidate=next;applied.push(...group);
+        if(verification?.verified)verifiedCount+=group.length;
         ctx.options?.__onCommittedStep?.({...state,workingBytes:candidate});
       }catch(error){
         throwIfAborted(signal,'Find and Tag write');

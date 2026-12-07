@@ -471,7 +471,7 @@ async function executeSplitPages(
     const writer=selectWorkflowWriterPages(state.writerState,zeroBasedPages);
     let published:Awaited<ReturnType<typeof materializeWorkflowWriterPdf>>;
     try{published=await materializeWorkflowWriterPdf(extractedBytes,writer,ctx.options?.editableFallback);}
-    catch(error){return {status:'warning',message:'Editable split output unavailable; source pages and objects retained. '+String(error),sideEffects:[outputFileEffect(outputName,extractedBytes)]};}
+    catch(error){return {status:'warning',message:'Editable split output unavailable; source pages and objects retained. '+String(error),sideEffects:ctx.options?.editableFallback==='skip'?[]:[outputFileEffect(outputName,extractedBytes)],structuralIncomplete:true};}
     if(pages.length===state.pageCount) {
       return {status:'warning',message:'All pages extracted; working PDF retained because a PDF cannot have zero pages. '+published.warnings.join(' '),sideEffects:[outputFileEffect(outputName,published.bytes)]};
     }
@@ -679,6 +679,8 @@ async function executeReplacePage(
       };
     }
 
+    // Detached and live Writer-aware runs share the donor extraction path.
+    // In PDF-only mode preserve the original visible donor bytes.
     const donor=ctx.options?.__terminalWriterTable&&ctx.options.__writerFingerprint?await prepareWorkflowDonor(donorBytes,String(step.donorPage),ctx):undefined;
     const updatedBytes = await PdfEditAdapter.replacePage(
       state.workingBytes,

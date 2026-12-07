@@ -304,7 +304,7 @@ export async function executeMacroRecipe(
   }
   const hasErrors = stepResults.some(step => step.status === 'error');
   const hasWarnings = publicationWarning || resourceWarnings.length > 0 || stepResults.some(step => step.status === 'warning');
-  const hasUsableWork = stepResults.some(step => (step.status === 'success' && !step.skipped) || step.sideEffects.some(effect => effect.type !== 'log'));
+  const hasUsableWork = state.workingBytes!==ctx.workingBytes||state.outputFiles.length>0||!!state.writerState?.elements.length||stepResults.some(step=>step.sideEffects.some(effect=>effect.type==='selection_changed'||effect.type==='current_page_changed'));
   const noChanges = state.workingBytes === ctx.workingBytes && !state.outputFiles.length && !state.writerState?.elements.length;
   if (progressive && status === 'success' && noChanges && (hasWarnings || hasErrors)) state.logs.push('[warning] No document changes were applied; original PDF remains available.');
   if (progressive && status === 'success' && hasErrors && !hasUsableWork) status = 'failed';
@@ -313,7 +313,7 @@ export async function executeMacroRecipe(
     status,
     success: status === 'success',
     ...(recoveryFiles.length?{recoveryOutcome:'recovered' as const}:{}),
-    outcome: status !== 'success' ? 'not_completed' : noChanges && (hasErrors || hasWarnings) ? 'no_changes_applied' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
+    outcome: status !== 'success' ? 'not_completed' : noChanges && (hasErrors || hasWarnings || stepResults.every(step=>step.skipped)) ? 'no_changes_applied' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
     outputFiles: recoveryFiles.length?recoveryFiles:state.outputFiles,
     stagedWriterState:status==='success'&&!detachedPublished&&state.writerState?.elements.length?state.writerState:undefined,
     stepResults,

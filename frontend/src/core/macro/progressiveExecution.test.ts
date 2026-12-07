@@ -43,6 +43,17 @@ describe('progressive production workflow', () => {
     expect(result.outputFiles).toHaveLength(1);
     expect((await PDFDocument.load(result.finalBytes)).getPage(0).getRotation().angle).toBe(90);
   });
+  it('uses an explicit refreshed selection after partial structural work',async()=>{
+    const ctx=await context();
+    const result=await executeMacroRecipe({id:'selection-recovery',name:'Selection recovery',pageTargetRecovery:'use-current-document',steps:[
+      {op:'merge_files',donorFileIds:['missing']},
+      {op:'select_pages',selector:{mode:'list',pages:[2]}},
+      {op:'rotate_pages',selector:{mode:'selected'},degrees:90},
+    ]},ctx);
+    expect(result.success,result.logs.join(' ')).toBe(true);
+    expect(result.selectedPages).toEqual([2]);
+    expect((await PDFDocument.load(result.finalBytes)).getPages().map(p=>p.getRotation().angle)).toEqual([0,90]);
+  });
   it('does not guess a positional target after a missing structural source', async () => {
     const result = await executeMacroRecipe({ id:'p', name:'Dependent', steps:[
       { op:'insert_pdf', donorFileId:'missing', atIndex:0 },

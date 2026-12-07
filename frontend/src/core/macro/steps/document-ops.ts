@@ -183,7 +183,7 @@ async function executeMergeFiles(
     const result = success('Merged ' + merged + ' donor PDF(s).' + (warnings.length ? ' Warnings: ' + warnings.join('; ') : ''), [
       bytesEffect(updatedBytes), pageCountEffect(newPageCount),...writerEffects,
     ]);
-    return warnings.length ? { ...result, status: 'warning' } : result;
+    return warnings.length ? { ...result, status: 'warning', structuralIncomplete:merged!==step.donorFileIds.length } : result;
   } catch (err) {
     return failure(err);
   }

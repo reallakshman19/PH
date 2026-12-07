@@ -22,6 +22,14 @@ describe('workflow dataflow and interruption recovery',()=>{
     expect((await PDFDocument.load(result.finalBytes)).getPages().map(p=>p.getWidth())).toEqual([600,400,600]);
     expect(result.outputFiles).toHaveLength(1);
   });
+  it('does not reuse an earlier named output when the next producer fails',async()=>{
+    const ctx=await context();const result=await executeMacroRecipe({id:'alias-recovery',name:'Alias recovery',steps:[
+      {op:'extract_pages',selector:{mode:'list',pages:[2]},outputKey:'cover'},
+      {op:'extract_pages',selector:{mode:'list',pages:[99]},outputKey:'cover'},
+      {op:'insert_pdf',donorFileId:outputReference('cover'),atIndex:0},
+    ]},ctx);
+    expect(result.outputFiles).toHaveLength(1);expect((await PDFDocument.load(result.finalBytes)).getPageCount()).toBe(2);
+  });
   it('retains a completed top-level mutation as a separate recovery PDF on cancellation',async()=>{
     const ctx=await context();const controller=new AbortController();
     const result=await executeMacroRecipe({id:'cancel',name:'Cancel',steps:[

@@ -13,7 +13,7 @@ export function progressiveExecution(ctx: MacroExecutionContext): boolean {
 const structural = new Set<MacroStep['op']>(['merge_files','insert_pdf','replace_page','insert_blank_page','add_content_page','add_image_header_page','remove_pages','split_pages','duplicate_pages','reorder_pages']);
 function errorResult(message: string): StepResult { return { status: 'error', message, sideEffects: [] }; }
 function dependentTarget(step: MacroStep, state: MacroMutableState): string | undefined {
-  const selector = 'selector' in step ? step.selector : undefined;
+  const selector = 'selector' in step ? step.selector : step.op==='place_isonote_batch'?step.findTag?.selector:undefined;
   if (state.selectionUncertain && (selector?.mode === 'selected' || (!selector && ['place_rich_textbox','place_professional_callout','place_table','adjust_image'].includes(step.op)))) {
     return 'The earlier page selection was not applied; select pages again before targeting them.';
   }
@@ -72,6 +72,8 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
             ctx.options?.__onCommittedStep?.({...partial,outputFiles:[...partial.outputFiles,{name,bytes:transition.editableBytes}]});
           }:ctx.options?.__onCommittedStep}}, local);
         result = budget ? await budget.run(operation, step.op) : await operation;
+        // Bind only operation-owned outputs, not separately published recovery copies.
+        const operationOutputs=result.sideEffects.filter(effect=>effect.type==='output_file');
         if(transition){
           if(result.status==='error'||!result.sideEffects.some(effect=>effect.type==='bytes_updated'||effect.type==='output_file')){
             return {...result,status:result.status==='error'?'error':'warning',message:(result.message??'')+' Editable state retained; no visible transition committed.',sideEffects:[],skipped:result.status!=='error'};
@@ -91,7 +93,7 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
           commitMacroStepEffects(local, step, result, budget);
           const alias=outputAlias(step);
           if(alias){
-            const outputs=result.sideEffects.filter(effect=>effect.type==='output_file');
+            const outputs=operationOutputs;
             local.namedOutputs??={};
             if(Object.prototype.hasOwnProperty.call(local.namedOutputs,alias)){local.namedOutputs[alias]=null;result={...result,status:'warning',message:(result.message??'')+' Duplicate output binding; downstream reference is ambiguous.'};}
             else local.namedOutputs[alias]=outputs.length===1?outputs[0].bytes:null;
@@ -112,10 +114,15 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
   }
   const failedAlias=outputAlias(step);
   if(failedAlias&&result.status==='error'){state.namedOutputs??={};state.namedOutputs[failedAlias]=null;}
-  if (result.status !== 'success' && structural.has(step.op) && !(step.op==='remove_pages'&&result.message?.startsWith('Cannot remove all pages.'))) state.pageTargetsUncertain = true;
+  if(structural.has(step.op)&&!(step.op==='remove_pages'&&result.message?.startsWith('Cannot remove all pages.'))){
+    const changed=result.sideEffects.some(effect=>effect.type==='bytes_updated');
+    // A completed structural change with a representation/storage warning still
+    // has an authoritative page occurrence order. Missing/partial structural
+    // inputs cannot establish the intended later numerical positions.
+    if(result.structuralIncomplete||result.status==='error'||(result.status==='warning'&&!changed))state.pageTargetsUncertain=true;
+  }
   if (step.op === 'select_pages') {
-    if (result.status !== 'success') state.selectionUncertain = true;
-    else state.selectionUncertain = false;
+    state.selectionUncertain=result.status==='error'||(result.status==='warning'&&!result.sideEffects.some(effect=>effect.type==='selection_changed'));
   }
   // Error results never expose rolled-back child effects as committed mutations.
   return { ...result, sideEffects: result.status === 'error' && !result.effectsApplied ? [] : result.sideEffects, effectsApplied: true };

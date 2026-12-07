@@ -19,6 +19,8 @@ export interface StepResult {
   /** Composite operations have already applied child effects in sequence. */
   effectsApplied?: boolean;
   skipped?: boolean;
+  /** Structural intent was only partially applied (distinct from ancillary warnings). */
+  structuralIncomplete?: boolean;
 }
 
 export interface MacroMutableState {
