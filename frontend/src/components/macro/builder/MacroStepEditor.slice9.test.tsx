@@ -132,20 +132,16 @@ describe('MacroStepEditor slice 9', () => {
     expect(screen.getByText('Recipe is valid.')).toBeInTheDocument();
   });
 
-  it('edits string-list donor files', () => {
-    render(<MacroRecipeBuilder />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Add Merge Files' }));
-
-    fireEvent.change(screen.getByLabelText('Donor File IDs'), {
-      target: { value: 'donorA\ndonorB' },
-    });
-
+  it('configures donor page ranges without exposing internal IDs', () => {
+    render(<MacroRecipeBuilder initialRecipe={{ id: 'merge', name: 'Merge', steps: [{ op: 'merge_files', donorFileIds: ['cover.pdf', 'drawings.pdf'] }] }} />);
+    expect(screen.getByRole('button', { name: 'Add PDFs' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Donor File IDs')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Source pages 2'), { target: { value: '3, 1-2' } });
+    fireEvent.click(screen.getByLabelText('Move source 2 up'));
     exportSource();
-
-    const json = (screen.getByLabelText('Macro JSON') as HTMLTextAreaElement).value;
-    expect(json).toContain('"donorA"');
-    expect(json).toContain('"donorB"');
+    const recipe = JSON.parse((screen.getByLabelText('Macro JSON') as HTMLTextAreaElement).value);
+    expect(recipe.steps[0].donorFileIds).toEqual(['drawings.pdf', 'cover.pdf']);
+    expect(recipe.steps[0].donorPageRanges).toEqual({ 'drawings.pdf': '3, 1-2' });
   });
 
   it('edits JSON tableData and saves valid recipe', () => {

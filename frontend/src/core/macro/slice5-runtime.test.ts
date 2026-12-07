@@ -111,8 +111,9 @@ describe('macro runtime slice 5', () => {
       ctx(),
     );
 
-    expect(result.success).toBe(false);
-    expect(result.rolledBack).toBe(true);
+    expect(result.success).toBe(true);
+    expect(result.stepResults[0].status).toBe('warning');
+    expect(result.rolledBack).toBe(false);
     expect(result.finalBytes).toEqual(new Uint8Array([1, 2, 3]));
     expect(PdfEditAdapter.insertAt).not.toHaveBeenCalled();
   });

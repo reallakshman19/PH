@@ -133,6 +133,7 @@ async function executeMergeFiles(
   try {
     let updatedBytes = state.workingBytes;
     let merged = 0;
+    const selectedDonors: { id: string; bytes: Uint8Array }[] = [];
     const warnings: string[] = [];
     for (const id of step.donorFileIds) {
       throwIfAborted(ctx.options?.abortSignal, 'merge donor');
@@ -140,14 +141,31 @@ async function executeMergeFiles(
         const donor = ctx.donorFiles?.[id];
         if (!donor) throw new Error('Select the source PDF');
         const selected = await selectWorkflowDonorPages(donor, step.donorPageRanges?.[id], ctx.options?.abortSignal);
-        updatedBytes = await PdfEditAdapter.merge(updatedBytes, [selected], ...operationArgs(ctx.options?.abortSignal));
-        merged++;
+        selectedDonors.push({ id, bytes: selected });
       } catch (error) {
         throwIfAborted(ctx.options?.abortSignal, 'merge donor');
         warnings.push(id + ': ' + (error instanceof Error ? error.message : String(error)));
       }
     }
-    if (!merged) return skipped('No donor PDFs merged. ' + warnings.join('; '));
+    if (selectedDonors.length) {
+      try {
+        updatedBytes = await PdfEditAdapter.merge(state.workingBytes, selectedDonors.map(item => item.bytes), ...operationArgs(ctx.options?.abortSignal));
+        merged = selectedDonors.length;
+      } catch {
+        throwIfAborted(ctx.options?.abortSignal, 'merge donors');
+        // Isolate a malformed donor only when the efficient bulk path fails.
+        for (const donor of selectedDonors) {
+          try {
+            updatedBytes = await PdfEditAdapter.merge(updatedBytes, [donor.bytes], ...operationArgs(ctx.options?.abortSignal));
+            merged++;
+          } catch (error) {
+            throwIfAborted(ctx.options?.abortSignal, 'merge donor');
+            warnings.push(donor.id + ': ' + (error instanceof Error ? error.message : String(error)));
+          }
+        }
+      }
+    }
+    if (!merged) return skipped('Skipped merge_files: no donor PDFs merged. ' + warnings.join('; '));
     const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
     const result = success('Merged ' + merged + ' donor PDF(s).' + (warnings.length ? ' Warnings: ' + warnings.join('; ') : ''), [
       bytesEffect(updatedBytes), pageCountEffect(newPageCount),

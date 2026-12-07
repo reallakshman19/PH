@@ -35,7 +35,6 @@ export function MacroBuilderExecutionPanel({
 
   const [preflight, setPreflight] = React.useState<PreflightReport | null>(null);
   const [preflightIdentity, setPreflightIdentity] = React.useState<MacroPreviewIdentity | null>(null);
-  const [lastTestedIdentity, setLastTestedIdentity] = React.useState<MacroPreviewIdentity | null>(null);
   const [completedRunIdentity, setCompletedRunIdentity] = React.useState<MacroPreviewIdentity | null>(null);
   const [status, setStatus] = React.useState<'idle' | 'testing' | 'running' | 'success' | 'error'>('idle');
   const [message, setMessage] = React.useState<string | null>(null);
@@ -74,7 +73,6 @@ export function MacroBuilderExecutionPanel({
       },
     );
     if (!sameMacroPreview(identity, snapshotMacroPreview(recipeSignature, useSessionStore.getState()))) {
-      setLastTestedIdentity(null);
       throw new Error('Document or selection changed during preflight; run Test Run again.');
     }
     setPreflight(report);
@@ -101,7 +99,6 @@ export function MacroBuilderExecutionPanel({
       }
 
       if (checked.report.isValid) {
-        setLastTestedIdentity(checked.identity);
         setStatus('idle');
         setMessage(
           riskAnalysis.risk === 'preview-required'
@@ -109,8 +106,7 @@ export function MacroBuilderExecutionPanel({
             : 'Test Run complete. Review the impact summary before running.',
         );
       } else {
-        setLastTestedIdentity(null);
-        setStatus('error');
+          setStatus('error');
         setMessage('Test Run found issues. Review the details; applicable operations may still run.');
       }
     } catch (error) {
@@ -137,7 +133,7 @@ export function MacroBuilderExecutionPanel({
         setStatus('running');
         const split = await tryVerifiedSessionSplit(recipe, () => undefined, {
           signal: controller.signal,
-          expectedPreview: lastTestedIdentity ?? undefined,
+          expectedPreview: snapshotMacroPreview(recipeSignature, useSessionStore.getState()),
         });
         if (!split) throw new Error('Split could not start.');
         setStatus(split.status === 'saved' ? 'success' : split.status === 'cancelled' ? 'idle' : 'error');

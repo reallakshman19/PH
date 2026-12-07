@@ -108,7 +108,7 @@ describe('MacroBuilderExecutionPanel', () => {
     expect(screen.getByText('2 → 2')).toBeInTheDocument();
   });
 
-  it('Run requires a valid preflight and then executes a non-dry-run workflow', async () => {
+  it('Run executes a non-dry-run workflow without mandatory preflight', async () => {
     render(
       <MacroBuilderExecutionPanel
         recipe={recipe}
@@ -138,7 +138,7 @@ describe('MacroBuilderExecutionPanel', () => {
     });
   });
 
-  it('requires Test Run for destructive workflows and invalidates preview after edits', async () => {
+  it('keeps Run available for destructive workflows and invalidates advisory preview after edits', async () => {
     const destructiveRecipe: MacroRecipe = {
       id: 'destructive-builder',
       name: 'Destructive Builder',
@@ -158,7 +158,7 @@ describe('MacroBuilderExecutionPanel', () => {
     );
 
     expect(screen.getByTestId('macro-builder-preview-required')).toBeInTheDocument();
-    expect(screen.getByTestId('macro-builder-run')).toBeDisabled();
+    expect(screen.getByTestId('macro-builder-run')).not.toBeDisabled();
 
     fireEvent.click(screen.getByTestId('macro-builder-test-run'));
 
@@ -184,7 +184,8 @@ describe('MacroBuilderExecutionPanel', () => {
       />,
     );
 
-    expect(screen.getByTestId('macro-builder-run')).toBeDisabled();
+    expect(screen.getByTestId('macro-builder-run')).not.toBeDisabled();
+    expect(screen.queryByTestId('macro-builder-preflight')).not.toBeInTheDocument();
   });
 
   it('invalidates destructive preview when page selection changes', async () => {
@@ -195,9 +196,10 @@ describe('MacroBuilderExecutionPanel', () => {
     };
     render(<MacroBuilderExecutionPanel recipe={risky} validationValid />);
     fireEvent.click(screen.getByTestId('macro-builder-test-run'));
-    await waitFor(() => expect(screen.getByTestId('macro-builder-run')).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId('macro-builder-preflight')).toBeInTheDocument());
     useSessionStore.getState().setSelectedPages([2]);
-    await waitFor(() => expect(screen.getByTestId('macro-builder-run')).toBeDisabled());
+    await waitFor(() => expect(screen.queryByTestId('macro-builder-preflight')).not.toBeInTheDocument());
+    expect(screen.getByTestId('macro-builder-run')).not.toBeDisabled();
     expect(runMock).not.toHaveBeenCalled();
   });
 
@@ -209,7 +211,7 @@ describe('MacroBuilderExecutionPanel', () => {
     };
     render(<MacroBuilderExecutionPanel recipe={risky} validationValid />);
     fireEvent.click(screen.getByTestId('macro-builder-test-run'));
-    await waitFor(() => expect(screen.getByTestId('macro-builder-run')).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId('macro-builder-preflight')).toBeInTheDocument());
     const bytes = useSessionStore.getState().workingBytes;
     expect(bytes).toBeTruthy();
     useSessionStore.getState().openDocument({
@@ -218,7 +220,8 @@ describe('MacroBuilderExecutionPanel', () => {
       bytes: bytes!,
       pageCount: 2,
     });
-    await waitFor(() => expect(screen.getByTestId('macro-builder-run')).toBeDisabled());
+    await waitFor(() => expect(screen.queryByTestId('macro-builder-preflight')).not.toBeInTheDocument());
+    expect(screen.getByTestId('macro-builder-run')).not.toBeDisabled();
     expect(runMock).not.toHaveBeenCalled();
   });
 
@@ -250,7 +253,7 @@ describe('MacroBuilderExecutionPanel', () => {
     expect(screen.queryByTestId('macro-builder-preflight')).not.toBeInTheDocument();
   });
 
-  it('blocks Run when preflight reports an error', async () => {
+  it('allows Run after advisory preflight reports an error', async () => {
     validateMock.mockResolvedValueOnce({
       isValid: false,
       errors: ['Missing donor file ID donorA'],
@@ -265,14 +268,10 @@ describe('MacroBuilderExecutionPanel', () => {
       />,
     );
 
+    fireEvent.click(screen.getByTestId('macro-builder-test-run'));
+    await waitFor(() => expect(screen.getByText(/Missing donor file ID donorA/)).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('macro-builder-run'));
-
-    await waitFor(() => {
-      expect(screen.getByText(/Fix the preflight issues/i)).toBeInTheDocument();
-    });
-
-    expect(runMock).not.toHaveBeenCalled();
-    expect(screen.getByText(/Missing donor file ID donorA/)).toBeInTheDocument();
+    await waitFor(() => expect(runMock).toHaveBeenCalledTimes(1));
   });
 
   it('disables Test Run and Run when there is no open PDF', () => {

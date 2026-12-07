@@ -146,6 +146,7 @@ export async function executeMacroRecipe(
           currentPage: ctx.currentPage,
           now: ctx.now,
           fileName: ctx.fileName,
+          donorFiles: ctx.donorFiles,
         }),
         'dry run',
       );

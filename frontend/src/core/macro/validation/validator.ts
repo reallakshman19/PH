@@ -24,12 +24,12 @@ export async function validateRecipeBeforeRun(
     switch (step.op) {
       case 'insert_pdf':
         if (!(ctx.donorFiles && ctx.donorFiles[step.donorFileId])) {
-          errors.push(`${prefix} Missing donor file ID '${step.donorFileId}'`);
+          warnings.push(`${prefix} Missing donor file ID '${step.donorFileId}'`);
         }
         break;
       case 'replace_page':
         if (!(ctx.donorFiles && ctx.donorFiles[step.donorFileId])) {
-          errors.push(`${prefix} Missing donor file ID '${step.donorFileId}'`);
+          warnings.push(`${prefix} Missing donor file ID '${step.donorFileId}'`);
         }
         break;
       case 'merge_files':
@@ -38,7 +38,7 @@ export async function validateRecipeBeforeRun(
         }
         step.donorFileIds.forEach(id => {
           if (!(ctx.donorFiles && ctx.donorFiles[id])) {
-            errors.push(`${prefix} Missing donor file ID '${id}'`);
+            warnings.push(`${prefix} Missing donor file ID '${id}'`);
           }
         });
         break;
@@ -59,6 +59,7 @@ export async function validateRecipeBeforeRun(
       currentPage: ctx.currentPage,
       now: ctx.now,
       fileName: ctx.fileName,
+      donorFiles: ctx.donorFiles,
     });
     dryRunDiff = report.diff;
     dryRunLogs.push(...report.diff.logs);

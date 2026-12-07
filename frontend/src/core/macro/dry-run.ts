@@ -1,3 +1,5 @@
+import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
+import { parsePageRangeString } from '@/core/pages/pageRangeParser';
 import type {
   MacroCondition,
   MacroDryRunDiff,
@@ -28,6 +30,7 @@ export async function simulateMacroDryRun(
     currentPage?: number;
     fileName?: string;
     now?: Date;
+    donorFiles?: Record<string, Uint8Array>;
   },
 ): Promise<MacroDryRunReport> {
   const sessionState = useSessionStore.getState();
@@ -45,6 +48,11 @@ export async function simulateMacroDryRun(
   const errors: string[] = [];
   const warnings: string[] = [];
   const logs: string[] = [];
+  const donorCounts = new Map<string, number>();
+  for (const [id, bytes] of Object.entries(ctx.donorFiles ?? {})) {
+    try { donorCounts.set(id, await PdfEditAdapter.countPages(bytes)); }
+    catch (error) { warnings.push('Cannot inspect source ' + id + ': ' + String(error)); }
+  }
   const outputFiles: import('./types').MacroDryRunOutputFile[] = [];
 
   let finalPageCount = initialPageCount;
@@ -170,11 +178,30 @@ export async function simulateMacroDryRun(
           if (pendingSelections) pendingSelections.push(pages);
           else finalSelectedPages = pages;
         } else if (op === 'insert_pdf' || op === 'merge_files') {
-          // Donor page counts cannot be derived from the recipe alone.
-          uncertainPageCount = true;
-          warnings.push(`${op}: donor page count is unknown; final page count is only an estimate.`);
-          finalPageCount += 1;
-          modifiedBytes = true;
+          if (ctx.donorFiles === undefined) {
+            uncertainPageCount = true;
+            warnings.push(op + ': donor page count is unknown; final page count is only an estimate.');
+            finalPageCount += 1;
+            modifiedBytes = true;
+          } else {
+            const ids = op === 'merge_files' ? step.donorFileIds : [step.donorFileId];
+            let added = 0;
+            for (const id of ids) {
+              const count = donorCounts.get(id);
+              if (!count) { warnings.push(op + ': unavailable source ' + id); continue; }
+              const range = op === 'merge_files' ? step.donorPageRanges?.[id] : step.donorPageRange;
+              const parsed = parsePageRangeString(range ?? 'all', count);
+              if (!parsed.valid || !parsed.pageIndices) { warnings.push(op + ': ' + id + ': ' + parsed.error); continue; }
+              added += parsed.pageIndices.length;
+            }
+            const at = op === 'merge_files' ? finalPageCount : Math.max(0, Math.min(step.atIndex, finalPageCount));
+            const nextSelection = selection.map(page => page > at ? page + added : page);
+            if (currentPage > at) currentPage += added;
+            if (pendingSelections) pendingSelections.push(nextSelection);
+            else finalSelectedPages = nextSelection;
+            finalPageCount += added;
+            modifiedBytes ||= added > 0;
+          }
         } else if (op === 'extract_pages') {
           const pages = resolvePages(step.selector, selection);
           if (pages.length > 0) {
