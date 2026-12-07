@@ -17,7 +17,7 @@ function dependentTarget(step: MacroStep, state: MacroMutableState): string | un
   }
   if (!state.pageTargetsUncertain) return;
   if (selector?.mode === 'list' || selector?.mode === 'range' || selector?.mode === 'odd' || selector?.mode === 'even'
-    || step.op === 'replace_page' || step.op === 'reorder_pages' || step.op === 'insert_pdf' || step.op === 'place_isonote_batch'
+    || step.op === 'replace_page' || step.op === 'reorder_pages' || step.op === 'insert_pdf' || (step.op === 'place_isonote_batch' && (!step.findTag || ['list','range','odd','even'].includes(step.findTag.selector.mode)))
     || ('position' in step && (step.position.mode === 'before' || step.position.mode === 'after'))) {
     return 'An earlier structural operation was incomplete. Positional targets may now refer to different pages.';
   }

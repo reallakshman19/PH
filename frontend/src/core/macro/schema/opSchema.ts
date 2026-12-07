@@ -1,3 +1,4 @@
+import { defaultFindTagConfig } from '../psIsonote/workflowFindTag';
 import { buildVectorCalloutPlan } from '../psIsonote/professional/vectorCalloutPlan';
 import type {
   InsertPosition,
@@ -552,9 +553,9 @@ const OP_SCHEMAS: MacroOpSchema[] = [
   },
   {
     op: 'place_isonote_batch',
-    label: 'Place ISO Note Batch',
+    label: 'Find and Tag (ISO Note)',
     category: 'content',
-    description: 'Place and verify the planned ISO Note callouts in one PDF write.',
+    description: 'Search the runtime PDF and place vector callouts using a Find / Label / Callout mapping.',
     fields: [{ name: 'placements', label: 'Planned placements', kind: 'json', required: true }],
   },
   {
@@ -847,13 +848,8 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         },
       };
 
-    case 'place_isonote_batch': {
-      const id = `sha256:${'1'.repeat(64)}`;
-      return {
-        op,
-        placements: [{ pageNumber: 1, mappingHash: id, callout: buildExampleCallout(id) }],
-      };
-    }
+    case 'place_isonote_batch':
+      return { op, placements: [], findTag: defaultFindTagConfig() };
 
     case 'place_professional_callout':
       return { op, callout: buildExampleCallout('callout-default') };

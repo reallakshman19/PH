@@ -272,6 +272,11 @@ export class MacroValidator {
         break;
 
       case 'place_isonote_batch':
+        if (step.findTag) {
+          validatePageSelector(step.findTag.selector, stepIndex, step.op, `${path}.findTag.selector`, errors);
+          if (!Array.isArray(step.findTag.rows)) pushError(errors, stepIndex, step.op, `${path}.findTag.rows`, 'Mapping rows must be a table.');
+          break;
+        }
         if (!Array.isArray(step.placements) || step.placements.length === 0 || step.placements.length > 1000) {
           pushError(errors, stepIndex, step.op, `${path}.placements`, 'Expected 1 to 1000 callout placements.');
           break;

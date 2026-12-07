@@ -58,6 +58,8 @@ export function workflowResourceIds(recipe: MacroRecipe): string[] {
         visit(step.else ?? []);
       } else if (step.op === 'merge_files') {
         for (const id of step.donorFileIds ?? []) if (typeof id === 'string') ids.add(id);
+      } else if (step.op === 'place_isonote_batch' && step.findTag?.source === 'resource' && step.findTag.resourceId) {
+        ids.add(step.findTag.resourceId);
       } else if ('donorFileId' in step && typeof step.donorFileId === 'string') ids.add(step.donorFileId);
     }
   }

@@ -145,6 +145,7 @@ export type MacroStep =
     }
   | {
       op: 'place_isonote_batch';
+      findTag?: import('./psIsonote/workflowFindTag').FindTagConfig;
       placements: Array<{
         pageNumber: number;
         callout: import('./psIsonote/professional/model').ProfessionalCalloutModel;
