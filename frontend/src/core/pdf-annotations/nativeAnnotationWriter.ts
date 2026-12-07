@@ -1,4 +1,5 @@
 import { FREE_TEXT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
+import { cloudArcPath, isCloudArcStyle } from '@/core/annotations/cloudArcGeometry';
 import { normalizeCalloutTextRuns } from '@/core/annotations/calloutTextRuns';
 import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
 import { readAppearanceOpacity, readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotations/readers';
@@ -2127,6 +2128,45 @@ function attachCreatedBoxShapeAppearance(doc: PDFDocument, dict: PDFDict, annota
   dict.set(lib.PDFName.of('AP'), doc.context.obj({ N: doc.context.register(form) }));
 }
 
+/** An explicit, app-created revision cloud must not depend on a viewer's
+ * /BE fallback (which cannot express concave scallops). Imported forms are
+ * deliberately excluded by the caller, so custom artwork is never replaced. */
+function attachCreatedCloudAppearance(doc: PDFDocument, dict: PDFDict, annotation: PdfAnnotation, lib: PdfLibModule): void {
+  const style = annotation.data.cloudArcStyle;
+  if (!isCloudArcStyle(style)) return;
+  const rect = readPdfNumberArray(dict, 'Rect', lib);
+  if (!rect || rect.length !== 4) return;
+  const width = rect[2] - rect[0];
+  const height = rect[3] - rect[1];
+  const border = readStrokeColor(annotation);
+  const background = readFillColor(annotation);
+  const strokeWidth = readStrokeWidth(annotation);
+  const hasStroke = annotation.data.borderStyle !== 'none' && border !== 'transparent' && strokeWidth > 0;
+  const hasFill = background !== 'transparent';
+  const path = cloudArcPath(width, height, style, hasStroke ? strokeWidth : 0, annotation.data.cloudArcRadius);
+  if (!path) return;
+  const f = formatPdfNumber;
+  const color = (value: string, fallback: PdfColor) => colorArray(readColor(value, fallback)).map(f).join(' ');
+  const point = ([x, y]: readonly [number, number]) => `${f(x)} ${f(height - y)}`;
+  const commands = ['q', '/GS0 gs', '1 j'];
+  if (hasStroke) {
+    commands.push(`${color(border, DEFAULT_STROKE)} RG`, `${f(strokeWidth)} w`);
+    if (annotation.data.borderStyle === 'dashed') commands.push('[3 2] 0 d');
+    if (annotation.data.borderStyle === 'dotted') commands.push('[1 1] 0 d');
+  }
+  if (hasFill) commands.push(`${color(background, DEFAULT_FILL)} rg`);
+  commands.push(`${point(path.start)} m`, ...path.curves.map((curve) => `${curve.map(point).join(' ')} c`),
+    'h', hasStroke && hasFill ? 'B' : hasFill ? 'f' : hasStroke ? 'S' : 'n', 'Q');
+  const opacity = readAppearanceOpacity(annotation);
+  const alpha = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
+  const state = doc.context.register(doc.context.obj({ Type: 'ExtGState', CA: alpha, ca: alpha }));
+  const form = doc.context.flateStream(commands.join('\n') + '\n', {
+    Type: 'XObject', Subtype: 'Form', FormType: 1, BBox: [0, 0, width, height],
+    Resources: { ExtGState: { GS0: state } },
+  });
+  dict.set(lib.PDFName.of('AP'), doc.context.obj({ N: doc.context.register(form) }));
+}
+
 function inkPendingTurns(annotation: PdfAnnotation): number {
   const turns = (annotation.data as typeof annotation.data & { nativeInkQuarterTurns?: number }).nativeInkQuarterTurns ?? 0;
   if (!Number.isInteger(turns) || turns < 0 || turns > 3) throw new Error('Cannot safely rotate this ink: invalid rotation state.');
@@ -3449,6 +3489,9 @@ async function registerNativeAnnotation(
         }
       }
     }
+  }
+  if (annotation.type === 'shape-cloud' && !sourceDict && !dict.get(lib.PDFName.of('AP'))) {
+    attachCreatedCloudAppearance(doc, dict, annotation, lib);
   }
   if (annotation.type === 'shape-polygon' && !sourceDict && !dict.get(lib.PDFName.of('AP'))) {
     attachCreatedPolygonAppearance(doc, dict, annotation, lib);

@@ -1,3 +1,4 @@
+import { isCloudArcStyle } from '@/core/annotations/cloudArcGeometry';
 import { isAnnotationType } from '@/core/annotations/annotationTypes';
 import type { AnnotationData, PdfAnnotation } from '@/core/annotations/types';
 
@@ -17,6 +18,7 @@ function portableData(source: Record<string, unknown>): AnnotationData {
     const v = source[key];
     if (typeof v === 'string' || typeof v === 'boolean' || finite(v)) data[key] = v;
   }
+  if (isCloudArcStyle(source.cloudArcStyle)) data.cloudArcStyle = source.cloudArcStyle;
   for (const key of ['anchor','knee','p1','p2']) {
     const p = point(source[key]);
     if (p) data[key] = p;
@@ -94,7 +96,8 @@ export function planAnnotationRecoveryImport(payload: unknown, input: {
     const data = portableData(source);
     if (value.type === 'callout' && !data.anchor && !data.leaders?.length) { unresolved++; continue; }
     if (value.type === 'ink' && !data.paths?.length) { unresolved++; continue; }
-    if ((value.type === 'shape-polygon' || value.type === 'shape-cloud') && !data.points?.length) { unresolved++; continue; }
+    if ((value.type === 'shape-polygon' || (value.type === 'shape-cloud' && !data.cloudArcStyle))
+      && !data.points?.length) { unresolved++; continue; }
     const item: PdfAnnotation = {
       id: '', type: value.type, pageNumber: value.pageNumber,
       rect: { x: value.rect.x, y: value.rect.y, width: value.rect.width, height: value.rect.height },

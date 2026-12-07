@@ -1,6 +1,7 @@
 import { readFillColor, readStrokeColor, readStrokeWidth, readAppearanceOpacity } from '../../core/annotations/readers';
 import React from 'react';
 import type { AnnotationNodeProps } from '../../core/annotations/types';
+import { cloudArcSvgPath, isCloudArcStyle } from '@/core/annotations/cloudArcGeometry';
 import { SelectionHandles } from './shared/SelectionHandles';
 
 /**
@@ -64,7 +65,13 @@ export const ShapeCloudNode: React.FC<AnnotationNodeProps<'shape-cloud'>> = ({
   const width = readStrokeWidth(annotation);
   const arcRadius = (annotation.data?.cloudArcRadius ?? 8) * scale;
   const inverted = Boolean(annotation.data?.cloudInverted);
-  const pathD = computeParametricCloudPath(rect.width, rect.height, arcRadius, inverted);
+  const style = annotation.data.cloudArcStyle;
+  const explicitStyle = isCloudArcStyle(style) ? style : undefined;
+  const hasStroke = annotation.data.borderStyle !== 'none' && border !== 'transparent';
+  const pathD = explicitStyle
+    ? cloudArcSvgPath(annotation.rect.width, annotation.rect.height, explicitStyle, hasStroke ? width : 0, annotation.data.cloudArcRadius)
+    : computeParametricCloudPath(rect.width, rect.height, arcRadius, inverted);
+  const dash = annotation.data.borderStyle === 'dashed' ? '3 2' : annotation.data.borderStyle === 'dotted' ? '1 1' : undefined;
 
   return (
     <div
@@ -77,8 +84,12 @@ export const ShapeCloudNode: React.FC<AnnotationNodeProps<'shape-cloud'>> = ({
       }}
       onPointerDown={e => { onSelect(e); onTransformStart(e, 'move'); }}
     >
-      <svg width="100%" height="100%" style={{ overflow: 'visible' }}>
-        <path d={pathD} fill={bg} stroke={border} strokeWidth={width} strokeLinejoin="round" />
+      <svg width="100%" height="100%" style={{ overflow: 'visible' }}
+        viewBox={explicitStyle ? `0 0 ${annotation.rect.width} ${annotation.rect.height}` : undefined}
+        preserveAspectRatio={explicitStyle ? 'none' : undefined}>
+        <path d={pathD} data-cloud-arc-style={previewOnly ? undefined : explicitStyle} fill={bg}
+          stroke={explicitStyle && !hasStroke ? 'none' : border}
+          strokeWidth={width} strokeDasharray={explicitStyle ? dash : undefined} strokeLinejoin="round" />
       </svg>
       {isSelected && <SelectionHandles rect={rect} onTransformStart={onTransformStart} />}
     </div>

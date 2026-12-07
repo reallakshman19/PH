@@ -3,6 +3,7 @@ import type { PageId } from '../pages/types';
 export type { ReviewStatus } from '../review/types';
 
 import type { AnnotationType } from './annotationTypes';
+import type { CloudArcStyle } from './cloudArcGeometry';
 import type { CalloutTextRun } from './calloutTextRuns';
 export type { AnnotationType } from './annotationTypes';
 export type { ScaleCalibration, DimensionUnit } from './calibration';
@@ -139,6 +140,7 @@ export interface AnnotationData extends Record<string, unknown> {
   // ── cloud ─────────────────────────────────────────────
   cloudArcRadius?: number;
   cloudInverted?: boolean;
+  cloudArcStyle?: CloudArcStyle;
 
   // ── line end styles ───────────────────────────────────
   lineStartCap?: 'none' | 'arrow' | 'circle' | 'square';
