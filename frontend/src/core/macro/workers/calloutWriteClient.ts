@@ -1,5 +1,6 @@
 import {raceWithAbort,throwIfAborted} from '@/core/cancellation/operationCancellation';
 import type {CalloutOps,CalloutWriteRequest,CalloutWriteResponse,WorkflowPdfOperation} from './calloutWriteProtocol';
+export class WorkflowPdfOperationError extends Error{}
 /** A serial worker owned by a single macro execution. Never transfer the
  * caller's authoritative PDF buffer. Candidate ownership is reference-based. */
 export class WorkflowCalloutWriter{
@@ -27,7 +28,7 @@ export class WorkflowCalloutWriter{
     });
     try{
       const response=await raceWithAbort(pending,signal,'PDF mutation worker',()=>this.reset());
-      if('error' in response)throw Error(response.error);
+      if('error' in response)throw new WorkflowPdfOperationError(response.error);
       let bytes=response.bytes;
       if(response.append){bytes=new Uint8Array(source.length+response.bytes.length);bytes.set(source);bytes.set(response.bytes,source.length);}
       if(!response.detached){this.last=bytes;this.lastId=id;}

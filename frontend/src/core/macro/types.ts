@@ -208,6 +208,7 @@ export interface MacroRecipe {
   /** Shared native mutation execution and explicit worker recovery policy. */
   pdfMutationMode?:'worker'|'main'|'legacy';
   pdfWorkerRecovery?:'main'|'legacy';
+  pdfCheckpointMode?:'incremental'|'full';
   steps: MacroStep[];
 }
 

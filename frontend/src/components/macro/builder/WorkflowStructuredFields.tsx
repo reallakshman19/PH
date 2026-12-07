@@ -71,5 +71,13 @@ function VariableName({name,label,onCommit}:{name:string;label:string;onCommit:(
   const [draft,setDraft]=useState(name);
   return <input className={cellClass} aria-label={label} value={draft} onChange={e=>setDraft(e.currentTarget.value)} onBlur={()=>{onCommit(draft);setDraft(name)}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}}/>;
 }
-const editors: Record<string,(props:FieldProps)=>ReactElement> = { 'appearance-rules':AppearanceRules, 'variable-table':Variables, 'content-blocks':ContentBlocks, 'table-data':TableData, 'rich-styles':RichStyles };
-export function structuredFieldEditor(field:MacroFieldSchema) { return editors[field.kind]; }
+export function renderStructuredField(field:MacroFieldSchema,props:FieldProps):ReactElement|null{
+  switch(field.kind){
+    case 'appearance-rules':return <AppearanceRules {...props}/>;
+    case 'variable-table':return <Variables {...props}/>;
+    case 'content-blocks':return <ContentBlocks {...props}/>;
+    case 'table-data':return <TableData {...props}/>;
+    case 'rich-styles':return <RichStyles {...props}/>;
+    default:return null;
+  }
+}

@@ -2,7 +2,7 @@ import { WorkflowPagePicker } from './WorkflowPagePicker';
 import { useWorkflowPreviewSource } from './WorkflowPreviewSource';
 import { resolvePageSelector } from '@/core/macro/steps/page-ops';
 import React, { useMemo, useState } from 'react';
-import { structuredFieldEditor } from './WorkflowStructuredFields';
+import { renderStructuredField } from './WorkflowStructuredFields';
 import type {
   InsertPosition,
   MacroCondition,
@@ -22,8 +22,8 @@ export function MacroFieldEditor({
   onChange,
 }: MacroFieldEditorProps): React.ReactElement {
   const id = `macro-field-${field.name}`;
-  const StructuredEditor = structuredFieldEditor(field);
-  if (StructuredEditor) return <section className="mb-3" aria-label={field.label}><h3 className="text-xs font-semibold mb-1">{field.label}</h3><StructuredEditor value={value} onChange={onChange}/>{field.help && <p className="text-xs text-slate-500">{field.help}</p>}</section>;
+  const structured=renderStructuredField(field,{value,onChange});
+  if (structured) return <section className="mb-3" aria-label={field.label}><h3 className="text-xs font-semibold mb-1">{field.label}</h3>{structured}{field.help && <p className="text-xs text-slate-500">{field.help}</p>}</section>;
 
   return (
     <label

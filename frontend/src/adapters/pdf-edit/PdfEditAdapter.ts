@@ -772,7 +772,7 @@ export class PdfEditAdapter {
     await PdfEditAdapter.drawProfessionalCalloutsIntoDocument(pdfDoc,lib,calloutOps,signal);
     if(baseline){
       try{return (await awaitPdfOperation(serializeIncrementalPdfUpdate(pdfDoc,lib,baseline),signal,'draw professional callouts: incremental save')).bytes;}
-      catch(error){pdfCheckpoint(signal,'draw professional callouts: recover full save');}
+      catch{pdfCheckpoint(signal,'draw professional callouts: recover full save');}
     }
     return await awaitPdfOperation(pdfDoc.save(), signal, 'draw professional callouts: save');
   }

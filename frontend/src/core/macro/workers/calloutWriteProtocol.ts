@@ -1,6 +1,6 @@
 import type {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 export type CalloutOps=Parameters<typeof PdfEditAdapter.drawProfessionalCallouts>[1];
-export type WorkflowPdfOperation=
+export type WorkflowPdfOperation=(
  | {kind:'callouts';ops:CalloutOps;serialization:'full'|'incremental'}
  | {kind:'rotate';pages:number[];degrees:90|180|270}
  | {kind:'reorder';order:number[]}
@@ -12,7 +12,7 @@ export type WorkflowPdfOperation=
  | {kind:'extract';pages:number[];rebindOwners?:boolean}
  | {kind:'text';options:Omit<Parameters<typeof PdfEditAdapter.drawTextOnPages>[1],'signal'>}
  | {kind:'image';options:Omit<Parameters<typeof PdfEditAdapter.insertImage>[1],'signal'>}
- | {kind:'mask';options:Omit<Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1],'signal'>};
+ | {kind:'mask';options:Omit<Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1],'signal'>}) & {checkpointMode?:'full'|'incremental'};
 export type CalloutWriteRequest={id:number;source?:Uint8Array;sourceId:number;operation:WorkflowPdfOperation};
 export type CalloutWriteResponse={id:number;bytes:Uint8Array;append:boolean;pageCount:number;detached:boolean}|{id:number;error:string};
 export function exactPrefix(source:Uint8Array,result:Uint8Array):boolean{

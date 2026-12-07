@@ -267,6 +267,11 @@ export function MacroRecipeBuilder({
             <option value="main">Continue using shared session with warning</option><option value="legacy">Continue using compatibility adapter with warning</option>
           </select>
         </label>
+        <label className="block text-xs">PDF checkpoint serialization
+          <select className="block w-full" value={state.recipe.pdfCheckpointMode??'incremental'} onChange={event=>commit({...state,recipe:{...state.recipe,pdfCheckpointMode:event.currentTarget.value as MacroRecipe['pdfCheckpointMode']}})}>
+            <option value="incremental">Incremental where compatible; full for removal/replacement/copies</option><option value="full">Full native checkpoints</option>
+          </select>
+        </label>
         <WorkflowRuntimeInputs recipe={state.recipe} files={Object.fromEntries(Object.entries(donors).map(([id,item])=>[id,item.bytes]))} onBind={(id,item)=>setDonors(previous=>{const next={...previous};if(item)next[id]=item;else delete next[id];return next;})}/>
         <details className="text-xs border rounded p-2"><summary>Configure runtime variable defaults</summary><MacroFieldEditor field={{name:'runtimeVariables',label:'Variable defaults',kind:'variable-table'}} value={state.recipe.runtimeVariables??{}} onChange={value=>{setRuntimeValues({});commit({...state,recipe:{...state.recipe,runtimeVariables:value as Record<string,string>}});}}/><p>Use variable names in double curly braces in text fields or in conditional comparisons.</p></details>
         <WorkflowRuntimeVariables recipe={state.recipe} values={runtimeValues} onChange={(key,value)=>setRuntimeValues(previous=>({...previous,[key]:value}))}/>

@@ -14,7 +14,7 @@ export interface WorkflowWriterState {
 /** Native additive operations retain the normal Writer-over-PDF layer order.
  * Conditional children choose their own transition; geometry/content-reading
  * operations use the configured recovery policy only when an overlay exists. */
-export function canCarryWorkflowWriter(step:MacroStep,_detached=false):boolean{
+export function canCarryWorkflowWriter(step:MacroStep):boolean{
   if(step.enabled===false)return true;
   switch(step.op){
     case 'conditional':return true;

@@ -22,6 +22,10 @@ export class RetainedWorkflowPdfSession{
       let result:PdfMutationCommitResult;
       if(operation.kind==='callouts')result=await session.drawProfessionalCallouts(operation.ops,source,operation.serialization);
       else{
+        // Deletions and context-rebuilding operations use full checkpoints.
+        // The existing incremental writer is used only for in-place edits.
+        const incremental=operation.checkpointMode==='incremental'&&!['remove','replace','duplicate'].includes(operation.kind);
+        const baseline=incremental?session.beginIncrementalCheckpoint(source):null;
         switch(operation.kind){
           case 'rotate':session.rotatePages(operation.pages,operation.degrees);break;
           case 'reorder':await session.reorderPages(operation.order);break;
@@ -35,7 +39,7 @@ export class RetainedWorkflowPdfSession{
           case 'image':await session.drawWorkflowImage(operation.options);break;
           case 'mask':await session.drawWorkflowMask(operation.options);break;
         }
-        result=await session.checkpoint();
+        result=await session.checkpoint(baseline);
       }
       if(this.closed)throw Error('PDF workflow session closed during mutation.');
       this.revision=result.bytes;return result;

@@ -46,7 +46,7 @@ describe('A22 retained PDF workflow regression and timing',()=>{
         expect((page.getRotation().angle+360)%360).toBe((base.getRotation().angle+90+360)%360);
       }
       expect((await PDFDocument.load(source)).getPageCount()).toBe(count);
-      console.info('A22_WORKFLOW_TIMING '+JSON.stringify({fixture:fixture.name,pages:count,sourceBytes:source.byteLength,outputBytes:result.finalBytes.byteLength,totalMs:Math.round(end-start),steps:steps.map(step=>({...step,ms:Math.round(step.ms)}))}));
+      process.stdout.write('A22_WORKFLOW_TIMING '+JSON.stringify({fixture:fixture.name,pages:count,sourceBytes:source.byteLength,outputBytes:result.finalBytes.byteLength,totalMs:Math.round(end-start),steps:steps.map(step=>({...step,ms:Math.round(step.ms)}))})+'\n');
     },210_000);
   }
 });

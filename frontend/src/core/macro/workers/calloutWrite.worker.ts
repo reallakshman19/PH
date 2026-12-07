@@ -10,7 +10,8 @@ scope.onmessage=async ({data:request})=>{
     if(!source)throw Error('PDF worker source revision unavailable.');
     const result=await session.execute(source,request.operation);
     const detached=request.operation.kind==='extract';
-    const append=!detached&&request.operation.kind==='callouts'&&request.operation.serialization==='incremental'&&exactPrefix(source,result.bytes);
+    const incremental=request.operation.kind==='callouts'?request.operation.serialization==='incremental':request.operation.checkpointMode==='incremental';
+    const append=!detached&&incremental&&exactPrefix(source,result.bytes);
     if(!detached){retained=result.bytes;retainedId=request.id;}
     else if(request.source){retained=source;retainedId=request.id;}
     const bytes=append?result.bytes.slice(source.length):result.bytes.slice();

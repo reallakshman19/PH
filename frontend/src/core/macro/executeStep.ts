@@ -54,7 +54,7 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
         const files=Object.assign(Object.create(null) as Record<string,Uint8Array>,resolved?.files??ctx.donorFiles);
         for(const id of Object.keys(files))if(isOutputReference(id))delete files[id];
         for(const [id,bytes] of Object.entries(local.namedOutputs??{}))if(bytes)files[id]=bytes;
-        const carry=canCarryWorkflowWriter(step,!!ctx.options?.__detachedWriterPublication);
+        const carry=canCarryWorkflowWriter(step);
         const partialFlow=!!local.writerState?.elements.length&&(step.op==='split_pages'||step.op==='remove_pages')&&workflowFlowCrossesSelection(local.writerState.elements,resolvePageSelector(step.selector,local).map(page=>page-1));
         const incompatible=!!local.writerState?.elements.length&&(!carry||partialFlow);
         if(incompatible&&ctx.options?.editableFallback==='skip'){

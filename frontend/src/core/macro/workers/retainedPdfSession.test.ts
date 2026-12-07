@@ -3,6 +3,7 @@ import {describe,it,expect,vi} from 'vitest';
 import {PDFDocument} from 'pdf-lib';
 import {PdfLibMutationEngine} from '@/adapters/pdf-mutation/PdfLibMutationEngine';
 import {RetainedWorkflowPdfSession} from './retainedPdfSession';
+import {exactPrefix} from './calloutWriteProtocol';
 
 describe('retained native PDF session',()=>{
   it('keeps one parsed document across edits and detached extraction, then reopens the accepted source after failure',async()=>{
@@ -11,12 +12,13 @@ describe('retained native PDF session',()=>{
     const engineOpen=vi.spyOn(PdfLibMutationEngine.prototype,'open');
     const session=new RetainedWorkflowPdfSession();
     try{
-      const rotated=await session.execute(source,{kind:'rotate',pages:[0],degrees:90});
+      const rotated=await session.execute(source,{kind:'rotate',pages:[0],degrees:90,checkpointMode:'incremental'});
+      expect(exactPrefix(source,rotated.bytes)).toBe(true);
       const extracted=await session.execute(rotated.bytes,{kind:'extract',pages:[0]});
       const extraction=await PDFDocument.load(extracted.bytes);
       expect(extraction.getPageCount()).toBe(1);expect(extraction.getPage(0).getRotation().angle).toBe(90);
-      const inserted=await session.execute(rotated.bytes,{kind:'insert-blank',indices:[1,2,3],size:{width:200,height:250}});
-      expect(inserted.pageCount).toBe(5);
+      const inserted=await session.execute(rotated.bytes,{kind:'insert-blank',indices:[1,2,3],size:{width:200,height:250},checkpointMode:'incremental'});
+      expect(inserted.pageCount).toBe(5);expect(exactPrefix(rotated.bytes,inserted.bytes)).toBe(true);
       const reordered=await session.execute(inserted.bytes,{kind:'reorder',order:[4,0,1,2,3]});
       expect(engineOpen).toHaveBeenCalledTimes(1);
       const result=await PDFDocument.load(reordered.bytes);

@@ -1,7 +1,7 @@
 import {PdfEditAdapter,type PdfEditOperationOptions} from '@/adapters/pdf-edit/PdfEditAdapter';
 import {raceWithAbort,throwIfAborted,isOperationCancelledError} from '@/core/cancellation/operationCancellation';
-import {WorkflowCalloutWriter} from './calloutWriteClient';
-import type {WorkflowPdfOperation,CalloutOps} from './calloutWriteProtocol';
+import {WorkflowCalloutWriter,WorkflowPdfOperationError} from './calloutWriteClient';
+import {exactPrefix,type WorkflowPdfOperation,type CalloutOps} from './calloutWriteProtocol';
 import type {RetainedWorkflowPdfSession} from './retainedPdfSession';
 import type {MacroExecutionContext,MacroRecipe} from '../types';
 import type {PdfMutationCommitResult} from '@/core/pdf-mutation/types';
@@ -15,13 +15,15 @@ function optionalArgs(options?:PdfEditOperationOptions):[]|[PdfEditOperationOpti
 export class WorkflowPdfExecution{
   readonly mode:Mode;
   private readonly recovery:Recovery;
+  private readonly checkpointMode:NonNullable<MacroRecipe['pdfCheckpointMode']>;
+  private incrementalWarning=false;
   private readonly counts=new WeakMap<Uint8Array,number>();
   private readonly warnings:string[]=[];
   private worker?:WorkflowCalloutWriter;
   private main?:RetainedWorkflowPdfSession;
   private workerUnavailable=false;
   private closed=false;
-  constructor(mode:Mode,recovery:Recovery){this.mode=mode;this.recovery=recovery;}
+  constructor(mode:Mode,recovery:Recovery,checkpointMode:NonNullable<MacroRecipe['pdfCheckpointMode']>='incremental'){this.mode=mode;this.recovery=recovery;this.checkpointMode=checkpointMode;}
   takeWarnings(){return this.warnings.splice(0);}
   remember(bytes:Uint8Array,count:number){this.counts.set(bytes,count);}
   async execute(source:Uint8Array,operation:WorkflowPdfOperation,ctx:MacroExecutionContext,legacy:()=>Promise<Uint8Array>,mode=this.mode,recovery:'main'|'legacy'|'skip'=this.recovery):Promise<Uint8Array>{
@@ -29,16 +31,19 @@ export class WorkflowPdfExecution{
     throwIfAborted(signal,'workflow PDF mutation');
     if(this.closed)throw Error('PDF workflow execution closed.');
     if(mode==='legacy')return legacy();
+    operation={...operation,checkpointMode:this.checkpointMode};
     let result:PdfMutationCommitResult|undefined;
+    let appended:boolean|undefined;
     const budget=getMacroExecutionBudget(ctx);
     if(mode==='worker'&&!this.workerUnavailable){
       try{
         const worker=this.worker??=new WorkflowCalloutWriter();
         const task=worker.mutate(source,operation,signal);
-        result=await (budget?budget.run(task,'workflow PDF worker',()=>worker.dispose()):task);
+        const response=await (budget?budget.run(task,'workflow PDF worker',()=>worker.dispose()):task);
+        result=response;appended=response.incremental;
       }catch(error){
         throwIfAborted(signal,'workflow PDF worker');
-        if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError)throw error;
+        if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError||error instanceof WorkflowPdfOperationError)throw error;
         this.workerUnavailable=true;
         this.warnings.push('PDF worker operation unavailable; '+String(error)+'. Configured recovery: '+recovery+'.');
       }
@@ -55,6 +60,8 @@ export class WorkflowPdfExecution{
     }
     throwIfAborted(signal,'workflow PDF result');
     if(this.closed)throw Error('PDF workflow execution closed.');
+    const eligible=operation.kind==='callouts'?operation.serialization==='incremental':operation.checkpointMode==='incremental'&&!['remove','replace','duplicate','extract'].includes(operation.kind);
+    if(eligible&&!this.incrementalWarning&&!(appended??exactPrefix(source,result.bytes))){this.incrementalWarning=true;this.warnings.push('Incremental checkpoint unavailable for this revision; retained full native PDF output.');}
     this.remember(result.bytes,result.pageCount);return result.bytes;
   }
   count(bytes:Uint8Array,options?:PdfEditOperationOptions){const known=this.counts.get(bytes);return known===undefined?PdfEditAdapter.countPages(bytes,...optionalArgs(options)):Promise.resolve(known);}
@@ -77,9 +84,9 @@ export function workflowPdfEdit(ctx:MacroExecutionContext){
     merge:(bytes:Uint8Array,donors:Uint8Array[],opts?:PdfEditOperationOptions)=>run(bytes,{kind:'append',donors},()=>PdfEditAdapter.merge(bytes,donors,...optionalArgs(opts))),
     insertAt:(bytes:Uint8Array,donor:Uint8Array,at:number,opts?:PdfEditOperationOptions)=>run(bytes,{kind:'insert',at,donor},()=>PdfEditAdapter.insertAt(bytes,donor,at,...optionalArgs(opts))),
     replacePage:(bytes:Uint8Array,at:number,donor:Uint8Array,donorPage:number,opts?:PdfEditOperationOptions)=>run(bytes,{kind:'replace',at,donor,donorPage},()=>PdfEditAdapter.replacePage(bytes,at,donor,donorPage,...optionalArgs(opts))),
-    drawTextOnPages:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.drawTextOnPages>[1])=>{const {signal:_,...payload}=options;return run(bytes,{kind:'text',options:payload},()=>PdfEditAdapter.drawTextOnPages(bytes,options));},
-    insertImage:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.insertImage>[1])=>{const {signal:_,...payload}=options;return run(bytes,{kind:'image',options:payload},()=>PdfEditAdapter.insertImage(bytes,options));},
-    drawRedactionBoxes:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1])=>{const {signal:_,...payload}=options;return run(bytes,{kind:'mask',options:payload},()=>PdfEditAdapter.drawRedactionBoxes(bytes,options));},
+    drawTextOnPages:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.drawTextOnPages>[1])=>{const payload={...options};delete payload.signal;return run(bytes,{kind:'text',options:payload},()=>PdfEditAdapter.drawTextOnPages(bytes,options));},
+    insertImage:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.insertImage>[1])=>{const payload={...options};delete payload.signal;return run(bytes,{kind:'image',options:payload},()=>PdfEditAdapter.insertImage(bytes,options));},
+    drawRedactionBoxes:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1])=>{const payload={...options};delete payload.signal;return run(bytes,{kind:'mask',options:payload},()=>PdfEditAdapter.drawRedactionBoxes(bytes,options));},
     callouts:(bytes:Uint8Array,ops:CalloutOps,serialization:'full'|'incremental',mode?:Mode,recovery?:'main'|'legacy'|'skip')=>runtime?runtime.execute(bytes,{kind:'callouts',ops,serialization},ctx,()=>PdfEditAdapter.drawProfessionalCallouts(bytes,ops,ctx.options?.abortSignal,serialization),mode,recovery):PdfEditAdapter.drawProfessionalCallouts(bytes,ops,ctx.options?.abortSignal,serialization),
   };
 }

@@ -109,7 +109,7 @@ export async function executeMacroRecipe(
   onProgress?: (progress: ExecutionProgress) => void,
 ): Promise<MacroExecutionResult> {
   const cache=new WorkflowFindOcrCache();
-  const mutation=new WorkflowPdfExecution(recipe.pdfMutationMode??(typeof Worker==='undefined'?'legacy':'worker'),recipe.pdfWorkerRecovery??'main');
+  const mutation=new WorkflowPdfExecution(recipe.pdfMutationMode??(typeof Worker==='undefined'?'legacy':'worker'),recipe.pdfWorkerRecovery??'main',recipe.pdfCheckpointMode??'incremental');
   mutation.remember(ctx.workingBytes,ctx.pageCount);
   try{return await executeMacroRecipeWithResources(recipe,ctx,cache,mutation,onProgress);}
   finally{mutation.dispose();await cache.dispose();}

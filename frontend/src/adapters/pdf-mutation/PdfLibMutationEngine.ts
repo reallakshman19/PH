@@ -6,7 +6,7 @@ import {
 } from '@/core/cancellation/operationCancellation';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
-import {captureIncrementalPdfBaseline,serializeIncrementalPdfUpdate} from '@/core/pdf/incrementalPdfUpdate';
+import {captureIncrementalPdfBaseline,serializeIncrementalPdfUpdate,type IncrementalPdfBaseline} from '@/core/pdf/incrementalPdfUpdate';
 import {rebindCopiedPageAnnotationOwners} from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
 import { applyPdfLibPageLabels } from './pdfLibPageLabels';
 import { applyPdfLibHeaderFooterPlan } from './pdfLibHeaderFooter';
@@ -792,8 +792,17 @@ export class PdfLibMutationSession implements PdfMutationSession {
   }
 
   /** Serialize a usable checkpoint without closing the parsed document. */
-  async checkpoint(): Promise<PdfMutationCommitResult> {
+  beginIncrementalCheckpoint(source:Uint8Array):IncrementalPdfBaseline|null{
+    this.assertOpen('begin incremental checkpoint');
+    return captureIncrementalPdfBaseline(this.document,this.lib,source);
+  }
+
+  async checkpoint(baseline?:IncrementalPdfBaseline|null): Promise<PdfMutationCommitResult> {
     this.assertOpen('checkpoint mutation session');
+    if(baseline){
+      try{return {bytes:(await raceWithAbort(serializeIncrementalPdfUpdate(this.document,this.lib,baseline),this.signal,'incremental mutation checkpoint')).bytes,pageCount:this.document.getPageCount()};}
+      catch{throwIfAborted(this.signal,'recover full mutation checkpoint');}
+    }
 
     const bytes = await raceWithAbort(
       this.document.save(this.preserveFieldAppearances ? { updateFieldAppearances: false } : undefined),
@@ -825,7 +834,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
     this.assertOpen('draw workflow callouts');
     const baseline=serialization==='incremental'?captureIncrementalPdfBaseline(this.document,this.lib,source):null;
     await PdfEditAdapter.drawProfessionalCalloutsIntoDocument(this.document,this.lib,ops,this.signal);
-    if(baseline){try{return {bytes:(await raceWithAbort(serializeIncrementalPdfUpdate(this.document,this.lib,baseline),this.signal,'checkpoint callouts')).bytes,pageCount:this.pageCount};}catch(error){throwIfAborted(this.signal,'checkpoint callouts');}}
+    if(baseline){try{return {bytes:(await raceWithAbort(serializeIncrementalPdfUpdate(this.document,this.lib,baseline),this.signal,'checkpoint callouts')).bytes,pageCount:this.pageCount};}catch{throwIfAborted(this.signal,'checkpoint callouts');}}
     return this.checkpoint();
   }
 
