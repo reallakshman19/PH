@@ -145,13 +145,14 @@ describe('MacroRecipeBuilder slice 8', () => {
     expect(localStorage.getItem(CUSTOM_MACRO_RECIPE_STORAGE_KEY)).toContain('Untitled Macro');
   });
 
-  it('does not save invalid recipe', () => {
+  it('saves incomplete recipes as recoverable drafts', () => {
     render(<MacroRecipeBuilder />);
 
-    expect(screen.getByRole('button', { name: 'Save Workflow' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Save Workflow' }));
-
-    expect(localStorage.getItem(CUSTOM_MACRO_RECIPE_STORAGE_KEY)).toBeNull();
+    const button=screen.getByRole('button', { name: 'Save Draft' });
+    expect(button).toBeEnabled();fireEvent.click(button);
+    const records=JSON.parse(localStorage.getItem(CUSTOM_MACRO_RECIPE_STORAGE_KEY)??'[]');
+    expect(records[0].recipe).toMatchObject({draft:true,steps:[]});
+    expect(screen.getByText('Draft saved with configuration warnings.')).toBeInTheDocument();
   });
 
   it('marks root with data-macro-builder for writer paste isolation', () => {

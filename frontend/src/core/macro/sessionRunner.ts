@@ -1,3 +1,4 @@
+import {useWriterV2Store} from '@/core/writer-v2/writerV2Store';
 import type { MacroRecipe } from './types';
 import type { MacroResourceLimits } from './resourceBudget';
 import { executeMacroRecipe, type MacroExecutionResult } from './executor';
@@ -21,32 +22,6 @@ export interface SessionMacroRunOptions {
 }
 
 let runPromise: Promise<unknown> = Promise.resolve();
-
-function failedBeforeCommit(
-  result: MacroExecutionResult,
-  message: string,
-): MacroExecutionResult {
-  return {
-    ...result,
-    status: 'failed',
-    success: false,
-    rolledBack: true,
-    outputFiles: [],
-    logs: [...result.logs, `[commit-failed] ${message}`],
-  };
-}
-
-function cancelledBeforeCommit(result: MacroExecutionResult): MacroExecutionResult {
-  return {
-    ...result,
-    status: 'cancelled',
-    success: false,
-    cancelled: true,
-    rolledBack: true,
-    outputFiles: [],
-    logs: [...result.logs, '[cancelled] Macro was cancelled before session commit.'],
-  };
-}
 
 async function runMacroRecipeAgainstSessionNow(
   recipe: MacroRecipe,
@@ -91,14 +66,35 @@ async function runMacroRecipeAgainstSessionNow(
       options: {
         abortSignal: options?.abortSignal,
         resourceLimits: options?.resourceLimits,
+        __writerFingerprint: !dryRun&&!analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')&&useWriterV2Store.getState().documentMeta?.mode!=='blankDocument'?session.documentKey??undefined:undefined,
       },
     },
   );
 
+  const recoverCopy = async (message: string): Promise<MacroExecutionResult> => {
+    const outputs = [...result.outputFiles, { name: 'Recovered-' + (session.fileName ?? 'workflow.pdf'), bytes: result.stagedWriterTable?.fallbackBytes??result.finalBytes }];
+    const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs, { sourceKind: 'macro', sourceDocumentKey: session.documentKey ?? undefined, sourceRecipeId: recipe.id });
+    return { ...result, status: 'failed', success: false, outcome: 'not_completed', recoveryOutcome: 'recovered', rolledBack: true, outputFiles: outputs, logs: [...result.logs, '[recovered-copy] ' + message,...(custody.warning?[custody.warning]:[])] };
+  };
+  if (!dryRun && result.recoveryOutcome === 'recovered' && result.outputFiles.length) {
+    await useMacroOutputQueueStore.getState().enqueueDurableOutputs(result.outputFiles, {sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
+    return result;
+  }
   const executionSucceeded = result.status === undefined
     ? result.success !== false
     : result.status === 'success';
 
+  // A compound Split can run completely, but its extracted pages must not
+  // be lost if session-only output storage is cleared. Keep the original open
+  // and publish both the remainder and every auxiliary PDF together.
+  if(!dryRun && executionSucceeded && analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')) {
+    const outputs=[{name:'Workflow-'+(session.fileName??'document.pdf'),bytes:result.finalBytes},...result.outputFiles];
+    const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs,{sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
+    return {...result,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,'[output] Compound Split finished on a separate PDF; original unchanged. Save all queued PDFs.',...(custody.warning?[custody.warning]:[])]};
+  }
+  if (!dryRun && executionSucceeded && result.stepResults.length > 0 && result.stepResults.every(step=>step.skipped||step.status==='warning') && result.finalBytes===session.workingBytes && !result.outputFiles.length && result.stepResults.every(step=>!step.sideEffects.some(effect=>effect.type!=='log'))) {
+    return {...result,logs:[...result.logs,'[warning] No document changes were applied.']};
+  }
   if (!dryRun && executionSucceeded) {
     // A queued run may outlive the document or selection it originally read.
     // The command bus guards commit ownership; reject the stale source earlier.
@@ -106,23 +102,20 @@ async function runMacroRecipeAgainstSessionNow(
       executionIdentity,
       snapshotMacroPreview(executionIdentity.recipeSignature, useSessionStore.getState()),
     )) {
-      return failedBeforeCommit(result, 'Document or selection changed during macro execution.');
+      return recoverCopy('Document or selection changed; completed workflow retained as a separate copy.');
     }
     if (options?.abortSignal?.aborted) {
-      return cancelledBeforeCommit(result);
+      return recoverCopy('Cancelled before commit; completed PDF retained separately.');
     }
     throwIfAborted(options?.abortSignal, 'macro session commit');
 
     if (options?.abortSignal?.aborted) {
-      return cancelledBeforeCommit(result);
+      return recoverCopy('Cancelled before commit; completed PDF retained separately.');
     }
 
     const documentKey = session.documentKey;
     if (!documentKey) {
-      return failedBeforeCommit(
-        result,
-        'The active document has no command identity.',
-      );
+      return recoverCopy('The active document has no command identity; computed PDF retained separately.');
     }
 
     const binaryResourceId = 'macro:final-bytes';
@@ -147,6 +140,7 @@ async function runMacroRecipeAgainstSessionNow(
             selectedPages: result.selectedPages,
             nextCurrentPage: result.currentPage,
             pageLineage: result.pageLineage,
+            macroWriterElements:result.stagedWriterTable?.elements,
           },
         },
         'macro-runner',
@@ -160,16 +154,17 @@ async function runMacroRecipeAgainstSessionNow(
       signal: options?.abortSignal,
     });
 
+    if (commitResult.outcome === 'recovered' && result.stagedWriterTable) return recoverCopy('Editable table commit recovered as vector PDF. '+commitResult.message);
     if (commitResult.outcome === 'recovered' && commitResult.artifacts?.length) {
       const recovered = commitResult.artifacts.filter(item => item.kind === 'pdf')
         .map(item => ({ name: item.name, bytes: item.bytes }));
       const outputFiles = [...result.outputFiles, ...recovered];
       // Recovery artifacts are explicitly queued, never automatically downloaded.
       // Even when saveOutputs is false, do not discard a completed recovery copy.
-      useMacroOutputQueueStore.getState().enqueueOutputs(recovered, {
+      await useMacroOutputQueueStore.getState().enqueueDurableOutputs(recovered, {
         sourceKind: 'macro', sourceDocumentKey: documentKey, sourceRecipeId: recipe.id,
       });
-      if (options?.saveOutputs && result.outputFiles.length) useMacroOutputQueueStore.getState().enqueueOutputs(result.outputFiles, {
+      if (options?.saveOutputs && result.outputFiles.length) await useMacroOutputQueueStore.getState().enqueueDurableOutputs(result.outputFiles, {
         sourceKind: 'macro', sourceDocumentKey: documentKey, sourceRecipeId: recipe.id,
       });
       return { ...result, status: 'failed', success: false, rolledBack: true, recoveryOutcome: 'recovered',
@@ -177,12 +172,9 @@ async function runMacroRecipeAgainstSessionNow(
     }
     if (!commitResult.success) {
       if (commitResult.error?.code === 'CANCELLED') {
-        return cancelledBeforeCommit(result);
+        return recoverCopy('Cancelled before commit; completed PDF retained separately.');
       }
-      return failedBeforeCommit(
-        result,
-        commitResult.error?.message ?? commitResult.message,
-      );
+      return recoverCopy(commitResult.error?.message ?? commitResult.message);
     }
   }
 
@@ -190,7 +182,7 @@ async function runMacroRecipeAgainstSessionNow(
     // External filesystem/download writes are not transactional with the
     // document commit. Keep every output recoverable in the shared UI queue
     // instead of starting silent downloads that can fail after commit.
-    useMacroOutputQueueStore.getState().enqueueOutputs(result.outputFiles, {
+    await useMacroOutputQueueStore.getState().enqueueDurableOutputs(result.outputFiles, {
       sourceKind: 'macro',
       sourceDocumentKey: session.documentKey ?? undefined,
       sourceRecipeId: recipe.id,
@@ -204,11 +196,6 @@ export async function runMacroRecipeAgainstSession(
   recipe: MacroRecipe,
   options?: SessionMacroRunOptions,
 ) {
-  // Never permit the legacy executor to mutate a live document containing any
-  // Split, even when called outside the built-in UI or with saveOutputs off.
-  if (!options?.dryRun && !recipe.dryRun && analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')) {
-    throw new Error('Run Split as a standalone workflow with a verified save. No pages were removed.');
-  }
   const run = runPromise.then(() => runMacroRecipeAgainstSessionNow(recipe, options));
   runPromise = run.catch(() => undefined);
   return run;

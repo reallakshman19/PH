@@ -19,7 +19,7 @@ import {
 } from '@/core/cancellation/operationCancellation';
 import { log } from '@/core/logger/service';
 import { executeMacroRecipe } from './executor';
-import type { MacroRecipe } from './types';
+import type { MacroRecipe, MacroOutputFile } from './types';
 
 export type BatchOutputKind = 'working-copy' | 'auxiliary';
 
@@ -59,7 +59,10 @@ export interface BatchRunOptions {
   readonly recipe: MacroRecipe;
   readonly continueOnError: boolean;
   readonly donorFiles?: Record<string, Uint8Array>;
+  readonly selectAllPages?: boolean;
   readonly abortSignal?: AbortSignal;
+  /** Recovery handoff is distinct from successful batch output custody. */
+  readonly onRecoveryOutputs?: (recoveredOutputs:readonly MacroOutputFile[], identity:{inputIndex:number;fileName:string;sourceSha256:string;recipeId:string;recipeSha256:string;batchRunId:string})=>void|Promise<void>;
   /** Legacy one-output handoff. Multi-output runs require onOutputs. */
   readonly onOutput?: (
     output: BatchOutputArtifact,
@@ -356,13 +359,12 @@ async function executeValidatedBatchPdf(
   throwIfAborted(options.abortSignal, `batch input ${input.inputIndex}: before digest`);
   const sourceSha256 = await FileAdapter.hashBytes(input.bytes);
   throwIfAborted(options.abortSignal, `batch input ${input.inputIndex}: before macro execution`);
-  const execution = await raceWithAbort(
-    executeMacroRecipe(
+  const executionPromise = executeMacroRecipe(
       options.recipe,
       {
         workingBytes: input.bytes,
         pageCount: input.pageCount,
-        selectedPages: [],
+        selectedPages: options.selectAllPages ? Array.from({length:input.pageCount},(_,i)=>i+1) : [],
         currentPage: 1,
         fileName: input.fileName,
         donorFiles: options.donorFiles ?? {},
@@ -371,14 +373,20 @@ async function executeValidatedBatchPdf(
           abortSignal: options.abortSignal,
         },
       },
-    ),
-    options.abortSignal,
-    `batch input ${input.inputIndex}: macro execution`,
-  );
-  throwIfAborted(options.abortSignal, `batch input ${input.inputIndex}: after macro execution`);
-
-  const logs = Object.freeze([...execution.logs]);
-  if (execution.status === 'cancelled') {
+    );
+  // The production executor already bounds and isolates operations. Let it
+  // return its recovery checkpoint instead of losing it in an outer abort race.
+  const execution=options.onRecoveryOutputs?await executionPromise:await raceWithAbort(executionPromise,options.abortSignal,`batch input ${input.inputIndex}: macro execution`);
+  const runLogs=[...execution.logs];
+  async function recoverInterrupted(){
+    const files=execution.recoveryOutcome==='recovered'?[...execution.outputFiles]:execution.success?[{name:'Recovered-'+input.fileName,bytes:execution.finalBytes},...execution.outputFiles]:[];
+    if(!files.length||!options.onRecoveryOutputs)return;
+    try{await options.onRecoveryOutputs(files,{inputIndex:input.inputIndex,fileName:input.fileName,sourceSha256,recipeId:options.recipe.id,recipeSha256,batchRunId:runId});runLogs.push('[recovered] '+files.length+' completed PDF(s) handed to recovery queue; batch input not marked successful.');}
+    catch(error){runLogs.push('[recovery warning] '+String(error));}
+  }
+  if(execution.recoveryOutcome==='recovered'||options.abortSignal?.aborted){await recoverInterrupted();}
+  const logs = Object.freeze([...runLogs]);
+  if (execution.status === 'cancelled'||options.abortSignal?.aborted) {
     return freezeRecord({
       inputIndex: input.inputIndex,
       fileName: input.fileName,
@@ -403,6 +411,7 @@ async function executeValidatedBatchPdf(
     });
   }
 
+  try {
   // Prepare every PDF and its digest before the first handoff. In particular,
   // never enqueue the working copy while a later auxiliary is unaccounted for.
   const output = new Uint8Array(execution.finalBytes);
@@ -590,6 +599,11 @@ async function executeValidatedBatchPdf(
     status: 'success',
     logs,
   });
+  }catch(error){
+    if(!isOperationCancelledError(error))throw error;
+    await recoverInterrupted();
+    return freezeRecord({inputIndex:input.inputIndex,fileName:input.fileName,inputBytes:input.sourceBytes,pageCount:input.pageCount,sourceSha256,status:'cancelled',error:String(error),logs:Object.freeze([...runLogs])});
+  }
 }
 
 function appendPreflightRejectionRecords(

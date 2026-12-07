@@ -1,4 +1,5 @@
 import { FIND_AND_TAG_BATCH_LABEL } from '../psIsonote/labels';
+import { defaultFindTagConfig } from '../psIsonote/workflowFindTag';
 import { buildVectorCalloutPlan } from '../psIsonote/professional/vectorCalloutPlan';
 import type {
   InsertPosition,
@@ -18,6 +19,11 @@ export type MacroFieldKind =
   | 'string-list'
   | 'number-list'
   | 'json'
+  | 'appearance-rules'
+  | 'variable-table'
+  | 'content-blocks'
+  | 'table-data'
+  | 'rich-styles'
   | 'macro-steps'
   | 'condition';
 
@@ -69,21 +75,21 @@ const POSITION_FIELD: MacroFieldSchema = {
 
 const X_FIELD: MacroFieldSchema = {
   name: 'x',
-  label: 'X',
+  label: 'X (pt)',
   kind: 'number',
   required: true,
 };
 
 const Y_FIELD: MacroFieldSchema = {
   name: 'y',
-  label: 'Y',
+  label: 'Y (pt)',
   kind: 'number',
   required: true,
 };
 
 const WIDTH_FIELD: MacroFieldSchema = {
   name: 'width',
-  label: 'Width',
+  label: 'Width (pt)',
   kind: 'number',
   required: true,
   min: 1,
@@ -91,14 +97,14 @@ const WIDTH_FIELD: MacroFieldSchema = {
 
 const HEIGHT_FIELD: MacroFieldSchema = {
   name: 'height',
-  label: 'Height',
+  label: 'Height (pt)',
   kind: 'number',
   required: false,
   min: 1,
 };
 
 const OP_SCHEMAS: MacroOpSchema[] = [
-  { op: 'replace_annotation_properties', label: 'Replace Annotation Properties', category: 'content', description: 'Replace matching annotation appearance values on selected pages, without copying text or geometry.', fields: [PAGE_SELECTOR_FIELD, { name: 'rules', label: 'Replacement rules', kind: 'json', required: true, help: 'Array of {field, find, replace, type?}; values are strings. Rules match original properties.' }] },
+  { op: 'replace_annotation_properties', label: 'Replace Annotation Properties', category: 'content', description: 'Replace matching annotation appearance values on selected pages, without copying text or geometry.', fields: [PAGE_SELECTOR_FIELD, { name: 'rules', label: 'Replacement rules', kind: 'appearance-rules', required: true, help: 'Rules match original object properties. First matching rule for a property wins.' }] },
   {
     op: 'select_pages',
     label: 'Select Pages',
@@ -283,8 +289,8 @@ const OP_SCHEMAS: MacroOpSchema[] = [
       },
       {
         name: 'blocks',
-        label: 'Blocks',
-        kind: 'json',
+        label: 'Content blocks',
+        kind: 'content-blocks',
         required: true,
       },
     ],
@@ -500,6 +506,12 @@ const OP_SCHEMAS: MacroOpSchema[] = [
       },
       X_FIELD,
       Y_FIELD,
+      { ...WIDTH_FIELD, required: false },
+      { name: 'fontFamily', label: 'Font family', kind: 'select', options: ['Helvetica','Times Roman','Courier'] },
+      { name: 'fontWeight', label: 'Weight', kind: 'select', options: ['normal','bold'] },
+      { name: 'fontStyle', label: 'Style', kind: 'select', options: ['normal','italic'] },
+      { name: 'color', label: 'Text color', kind: 'string' },
+      { name: 'opacity', label: 'Opacity', kind: 'number', min: 0, max: 1 },
       {
         name: 'fontSize',
         label: 'Font Size',
@@ -535,7 +547,7 @@ const OP_SCHEMAS: MacroOpSchema[] = [
       {
         name: 'styles',
         label: 'Styles',
-        kind: 'json',
+        kind: 'rich-styles',
         required: true,
       },
     ],
@@ -544,7 +556,7 @@ const OP_SCHEMAS: MacroOpSchema[] = [
     op: 'place_isonote_batch',
     label: FIND_AND_TAG_BATCH_LABEL,
     category: 'content',
-    description: 'Place and verify the planned matching callouts in one PDF write.',
+    description: 'Search the runtime PDF and place vector callouts using a Find / Label / Callout mapping.',
     fields: [{ name: 'placements', label: 'Planned placements', kind: 'json', required: true }],
   },
   {
@@ -567,16 +579,17 @@ const OP_SCHEMAS: MacroOpSchema[] = [
     op: 'place_table',
     label: 'Place Table',
     category: 'content',
-    description: 'Rasterize a writer table and place it into selected pages.',
+    description: 'Place a searchable vector table using Table Pro, or choose the legacy image output.',
     fields: [
       OPTIONAL_PAGE_SELECTOR_FIELD,
       X_FIELD,
       Y_FIELD,
       WIDTH_FIELD,
+      { name: 'representation', label: 'PDF output', kind: 'select', options: ['native','editable','image'], help: 'Native: searchable vector. Editable: terminal table in a live PDF workflow uses Writer V2; other contexts retain vector output. Image: legacy raster.' },
       {
         name: 'tableData',
-        label: 'Table Data',
-        kind: 'json',
+        label: 'Table data',
+        kind: 'table-data',
         required: true,
       },
     ],
@@ -602,6 +615,8 @@ const OP_SCHEMAS: MacroOpSchema[] = [
         min: 0,
         max: 1,
       },
+      { name: 'borderWidth', label: 'Border width (pt)', kind: 'number', min: 0 },
+      { name: 'borderColor', label: 'Border color', kind: 'string' },
       {
         name: 'rotation',
         label: 'Rotation',
@@ -647,7 +662,7 @@ const OP_SCHEMAS: MacroOpSchema[] = [
       {
         name: 'vars',
         label: 'Variables',
-        kind: 'json',
+        kind: 'variable-table',
         required: true,
       },
     ],
@@ -774,7 +789,7 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         op,
         position: { mode: 'end' },
         title: 'Image Header Page',
-        imageSrc: sampleTransparentPngDataUrl(),
+        donorFileId: 'header-image',
       };
 
     case 'draw_text_on_pages':
@@ -807,7 +822,7 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         y: 36,
         width: 80,
         height: 80,
-        base64Image: sampleTransparentPngDataUrl(),
+        donorFileId: 'image',
       };
 
     case 'inject_rich_text':
@@ -834,13 +849,8 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         },
       };
 
-    case 'place_isonote_batch': {
-      const id = `sha256:${'1'.repeat(64)}`;
-      return {
-        op,
-        placements: [{ pageNumber: 1, mappingHash: id, callout: buildExampleCallout(id) }],
-      };
-    }
+    case 'place_isonote_batch':
+      return { op, placements: [], findTag: defaultFindTagConfig() };
 
     case 'place_professional_callout':
       return { op, callout: buildExampleCallout('callout-default') };
@@ -851,6 +861,7 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         x: 36,
         y: 36,
         width: 240,
+        representation: 'native',
         tableData: {
           columns: [
             { id: 'c1', label: 'Item' },
@@ -881,7 +892,7 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         width: 80,
         height: 80,
         opacity: 1,
-        base64Image: sampleTransparentPngDataUrl(),
+        donorFileId: 'image',
       };
 
     case 'apply_template_vars':
@@ -950,12 +961,7 @@ export function validateMacroSchemaCoverage(): {
   };
 }
 
-function sampleTransparentPngDataUrl(): string {
-  return (
-    'data:image/png;base64,' +
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='
-  );
-}
+
 
 export type {
   InsertPosition,

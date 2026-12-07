@@ -2289,11 +2289,20 @@ export async function dispatchPdfCommand(
         const nextPageGraph = ownership?.graph ?? rebuiltPageGraph;
         const nextAnnotations = ownership?.annotations
           ?? rebindAnnotationsByPageNumber(commandAnnotations, rebuiltPageGraph);
-        const nextWriterElements = ownership
+        let nextWriterElements = ownership
           ? ownership.writerElements
           : writerElements
             ? rebindWriterElementsByPageIndex(writerElements, rebuiltPageGraph)
             : undefined;
+        if(command.payload.macroWriterElements?.length){
+          if(command.source!=='macro-runner'||writerElements===null)throw Error('No active PDF Writer overlay for detached elements.');
+          const additions=command.payload.macroWriterElements.map(element=>{
+            const page=nextPageGraph.pages[element.pageIndex];
+            if(!page)throw Error('Detached Writer element target page is missing.');
+            return {...element,pageId:page.pageId,documentFingerprint:context.documentKey};
+          });
+          nextWriterElements=[...(nextWriterElements??[]),...additions];
+        }
         let result: Awaited<ReturnType<typeof applyMutation>>;
         try {
         result = await applyMutation(

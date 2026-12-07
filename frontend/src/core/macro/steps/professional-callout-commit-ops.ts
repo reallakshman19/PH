@@ -1,3 +1,6 @@
+import { scanPsIsonoteReferences, planPsIsonoteCallouts } from '../psIsonote/psIsonoteRecipe';
+import { resolveFindTagMappings } from '../psIsonote/workflowFindTag';
+import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { verifyProfessionalCalloutOutput } from '../../annotation-verification/output-verifier';
 import { verifyPsIsonoteOutput } from '../psIsonote/psIsonoteVerification';
@@ -55,7 +58,7 @@ function resolvePages(
     {
       pageCount: state.pageCount,
       selectedPages: state.selectedPages,
-      currentPage: ctx.currentPage,
+      currentPage: state.currentPage ?? ctx.currentPage,
     },
   );
 }
@@ -65,8 +68,7 @@ function resolvePages(
  *
  * A committed PS/ISONOTE callout is written once into candidate PDF bytes. Editable
  * review overlays belong to the pre-commit review lifecycle and must not be created
- * by this executor. Import this module after content-ops so it intentionally replaces
- * the legacy executor that also inserted a second annotation-store rectangle.
+ * by this executor. This is the only production professional-callout mutation.
  */
 export async function executeCommittedProfessionalCallout(
   step: PlaceProfessionalCalloutStep,
@@ -138,7 +140,7 @@ export async function executeCommittedProfessionalCallout(
   }
 }
 
-/** Register the authoritative committed-callout executor as single-authority override. */
+/** Register the authoritative committed-callout executor. */
 export function registerCommittedProfessionalCallout(): void {
   macroRegistry.register(
     'place_professional_callout',
@@ -153,36 +155,78 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
   if (step.op !== 'place_isonote_batch') throw new Error('Expected a Find and Tag batch.');
   const signal = ctx.options?.abortSignal;
   try {
-    if (step.placements.some(({ pageNumber }) => pageNumber > state.pageCount)) {
-      throw new Error('A Find and Tag target page is no longer in the PDF. Preview again.');
+    const warnings: string[] = [];
+    let placements = step.placements;
+    if (step.findTag) {
+      const config=step.findTag;
+      const {mappings,warnings:mappingWarnings}=resolveFindTagMappings(config,ctx.donorFiles,signal);
+      warnings.push(...mappingWarnings);
+      if(!mappings.length)return {status:'warning',message:'No usable Find and Tag mappings. '+warnings.join('; '),sideEffects:[]};
+      const scan=await scanPsIsonoteReferences(state.workingBytes,mappings,{
+        selector:config.selector,currentPage:state.currentPage??ctx.currentPage,selectedPages:state.selectedPages,
+        skipExisting:config.skipExisting,recognition:config.recognition,signal,continueOnPageError:true,
+      });
+      warnings.push(...(scan.warnings??[]));
+      if(scan.missingPsNumbers.length)warnings.push('Not found: '+scan.missingPsNumbers.join(', '));
+      if(scan.staleExisting.length)warnings.push(scan.staleExisting.length+' existing callouts have changed mappings; retained.');
+      const planned=planPsIsonoteCallouts(scan,config.layout);
+      placements=planned.flatMap(item=>{
+        if(item.layoutStatus!=='placed'||!item.professionalModel){
+          warnings.push('Page '+item.pageNumber+': '+item.psNo+' has no clear placement; mapping retained.');
+          return [];
+        }
+        return [{pageNumber:item.pageNumber,callout:item.professionalModel,mappingHash:item.mappingHash}];
+      });
+      if(!placements.length)return {status:'warning',message:'No new callouts placed. '+scan.skippedExisting.length+' already present. '+warnings.join('; '),sideEffects:[]};
     }
-    const expectedMarkers = step.placements.map(({ callout, pageNumber, mappingHash }) => ({
-      psNo: callout.psNo,
-      occurrenceId: callout.id,
-      mappingHash,
-      professionalModel: callout,
-      visibleNoteText: callout.note,
-      pageNumber,
-    }));
-    const candidate = await PdfEditAdapter.drawProfessionalCallouts(state.workingBytes,
-      expectedMarkers.map((marker) => ({
-        callout: marker.professionalModel,
-        pages: [marker.pageNumber - 1],
-        marker: versionedMarkerForOccurrence(marker),
-        markerEnd: ISO_NOTE_CONTENT_END,
-      })), signal);
-    const verification = await verifyPsIsonoteOutput({
-      outputBytes: candidate,
-      outputDocumentKey: null,
-      expectedPageCount: state.pageCount,
-      expectedMarkers,
-      requirePairedNote: true,
-      signal,
+    const expectedMarkers=placements.flatMap(({callout,pageNumber,mappingHash})=>{
+      if(!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>state.pageCount){
+        warnings.push('Page '+pageNumber+': callout target unavailable.');return [];
+      }
+      return [{psNo:callout.psNo,occurrenceId:callout.id,mappingHash,professionalModel:callout,visibleNoteText:callout.note,pageNumber}];
     });
-    if (!verification.verified) {
-      throw new Error(`Find and Tag output did not verify: ${verification.diagnostics[0]?.message ?? 'Verification failed.'}`);
+    let candidate=state.workingBytes;
+    const applied:typeof expectedMarkers=[];
+    let verifiedCount=0;
+    let malformedCount=0;
+    async function writeGroup(group:typeof expectedMarkers):Promise<void>{
+      if(!group.length)return;
+      throwIfAborted(signal,'Find and Tag write');
+      const before=candidate;
+      try{
+        const next=await PdfEditAdapter.drawProfessionalCallouts(before,group.map(marker=>({
+          callout:marker.professionalModel,pages:[marker.pageNumber-1],marker:versionedMarkerForOccurrence(marker),markerEnd:ISO_NOTE_CONTENT_END,
+        })),signal);
+        // A marker without the intended visible note would suppress later
+        // Find and Tag retries. Isolate only the malformed writes; keep good ones.
+        let verification:Awaited<ReturnType<typeof verifyPsIsonoteOutput>>|undefined;
+        try{verification=await verifyPsIsonoteOutput({outputBytes:next,outputDocumentKey:null,expectedPageCount:state.pageCount,expectedMarkers:group,requirePairedNote:true,signal});}
+        catch(error){throwIfAborted(signal,'Find and Tag verification');warnings.push('Post-write check unavailable: '+String(error));}
+        const definiteFailure=verification?.diagnostics.some(d=>d.code==='PS_ISONOTE_CALLOUT_TEXT_MISSING'||d.code==='PS_ISONOTE_MARKER_DUPLICATE'||d.code==='PS_ISONOTE_MARKER_MISSING'||d.code==='PS_ISONOTE_OUTPUT_PAGE_COUNT_MISMATCH');
+        if(definiteFailure){
+          if(group.length===1){malformedCount++;warnings.push('Find and Tag output did not verify for '+group[0].psNo+': '+verification!.diagnostics.map(d=>d.message).join('; '));return;}
+          const middle=Math.floor(group.length/2);await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));return;
+        }
+        if(verification?.verified)verifiedCount+=group.length;
+        else if(verification)warnings.push('Post-write check: '+verification.diagnostics.map(d=>d.message).join('; '));
+        candidate=next;applied.push(...group);
+      }catch(error){
+        throwIfAborted(signal,'Find and Tag write');
+        if(group.length===1){warnings.push('Page '+group[0].pageNumber+': '+group[0].psNo+' not written: '+String(error));return;}
+        const middle=Math.floor(group.length/2);
+        await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));
+      }
     }
-    return resultWithBytes('success', `Placed and verified ${expectedMarkers.length} callout(s).`, candidate);
+    // Empty visible primitives are a definite malformed operation, not a
+    // verification availability issue. Never write its hidden marker.
+    const usable=expectedMarkers.filter(marker=>{
+      if(marker.professionalModel.primitives.some(p=>p.type==='text'&&p.text.trim()))return true;
+      malformedCount++;warnings.push('Find and Tag output did not verify for '+marker.psNo+': no visible text primitives.');return false;
+    });
+    await writeGroup(usable);
+    if(!applied.length)return {status:malformedCount?'error':'warning',message:'No callouts written. '+warnings.join('; '),sideEffects:[]};
+    const message=verifiedCount===applied.length?'Placed and verified '+applied.length+' callout(s).':'Placed '+applied.length+' callout(s); '+verifiedCount+' verified.';
+    return resultWithBytes(warnings.length?'warning':'success',message+(warnings.length?' '+warnings.join('; '):''),candidate);
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : String(error), sideEffects: [] };
   }

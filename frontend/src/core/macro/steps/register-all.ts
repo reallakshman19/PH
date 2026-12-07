@@ -7,11 +7,9 @@ import './conditional-ops';
 import { macroRegistry } from '../registry';
 import { info, warn } from '@/core/logger/service';
 import { registerLegacyVisualMaskCompatibility } from './visual-mask-compat';
-import { registerCommittedProfessionalCallout } from './professional-callout-commit-ops';
+import './professional-callout-commit-ops';
 
 registerLegacyVisualMaskCompatibility();
-// Register committed PS/ISONOTE executor after content-ops as part of the single-authority contract.
-registerCommittedProfessionalCallout();
 
 const ALL_OPS = [
   'rotate_pages', 'extract_pages', 'split_pages', 'duplicate_pages',

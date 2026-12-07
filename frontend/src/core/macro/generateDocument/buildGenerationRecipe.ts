@@ -1,3 +1,4 @@
+import {workflowVariableEntries} from '../runtimeVariables';
 import type { MacroRecipe, MacroStep } from '@/core/macro/types';
 import { templateVarEngine } from '@/core/macro/template-vars';
 import type { BuildGenerationRecipeInput } from './generationTypes';
@@ -21,6 +22,7 @@ function applyBrandImage(recipe: MacroRecipe, brandImageDataUrl?: string | null)
       return {
         ...step,
         imageSrc: brandImageDataUrl,
+        donorFileId: undefined,
       };
     }),
   };
@@ -39,6 +41,7 @@ export function buildGenerationRecipe(input: BuildGenerationRecipeInput): MacroR
   const vars: Record<string, string> = {
     ...defaultVars,
     ...input.values,
+    ...Object.fromEntries(workflowVariableEntries(recipeWithBrandImage)),
   };
 
   return {

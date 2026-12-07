@@ -1,7 +1,9 @@
+import {workflowVariableEntries} from './runtimeVariables';
+import { executeMacroStep, progressiveExecution } from './executeStep';
+import { resolveWorkflowResources } from './resources/workflowAssets';
 import './register-all';
-import { advanceMacroPageLineage, initialMacroPageLineage } from './pageLineage';
+import { initialMacroPageLineage } from './pageLineage';
 import type { MacroPageLineageEntry } from './pageLineage';
-import { macroRegistry } from './registry';
 import type { MacroMutableState, StepResult } from './registry';
 import { macroValidator } from './validator';
 import { templateVarEngine } from './template-vars';
@@ -12,7 +14,6 @@ import type {
 } from './types';
 import { simulateMacroDryRun } from './dry-run';
 import {
-  applyMacroSideEffects,
   beginMacroTransaction,
   buildMacroRollbackMessage,
   rollbackMacroTransaction,
@@ -37,6 +38,8 @@ export interface MacroExecutionResult {
    */
   status?: MacroExecutionStatus;
   success: boolean;
+  /** Success means a usable result exists; outcome distinguishes incomplete work. */
+  outcome?: 'completed' | 'completed_with_warnings' | 'partially_completed' | 'not_completed';
   outputFiles: { name: string; bytes: Uint8Array }[];
   stepResults: StepResult[];
   validationErrors?: import('./validator').ValidationError[];
@@ -47,6 +50,8 @@ export interface MacroExecutionResult {
   pageLineage?: MacroPageLineageEntry[];
   rolledBack?: boolean;
   recoveryOutcome?: 'recovered';
+  publicationMode?: 'separate_outputs';
+  stagedWriterTable?:Extract<import('./registry').SideEffect,{type:'writer_table_staged'}>;
   cancelled?: boolean;
   timedOut?: boolean;
   dryRunDiff?: MacroDryRunDiff;
@@ -99,9 +104,13 @@ export async function executeMacroRecipe(
 ): Promise<MacroExecutionResult> {
   const resourceLimits = ctx.options?.resourceLimits;
   let budget: MacroExecutionBudget;
+  let resourceWarnings: string[] = [];
 
   try {
     inspectMacroRecipeBudget(recipe, resourceLimits);
+    const resolved = await resolveWorkflowResources(recipe, ctx.donorFiles);
+    ctx = { ...ctx, donorFiles: resolved.files };
+    resourceWarnings = resolved.warnings;
     assertMacroInputResources(ctx.workingBytes, ctx.donorFiles ?? {}, resourceLimits);
     budget = new MacroExecutionBudget(resourceLimits, ctx.options?.abortSignal);
     budget.checkpoint('macro start');
@@ -113,7 +122,8 @@ export async function executeMacroRecipe(
 
   const validation = macroValidator.validate(recipe);
 
-  if (!validation.valid) {
+  const progressive = progressiveExecution(ctx);
+  if (!validation.valid && (!progressive || recipe.dryRun || validation.errors.some(error => error.stepIndex < 0))) {
     return {
       status: 'failed',
       success: false,
@@ -128,11 +138,18 @@ export async function executeMacroRecipe(
     };
   }
 
+  let latestCheckpoint: {bytes:Uint8Array; outputs:MacroExecutionResult['outputFiles']} | undefined;
   const runtimeContext: MacroExecutionContext = {
     ...ctx,
     options: {
       ...ctx.options,
       __runtimeBudget: budget,
+      __onCommittedStep: state => {
+        // Adapters publish new immutable byte arrays; retain references, not
+        // full copies at every nested step. Bookkeeping arrays are copied.
+        budget.checkpoint('completed step checkpoint');
+        latestCheckpoint={bytes:state.workingBytes,outputs:[...state.outputFiles]};
+      },
     },
   };
 
@@ -146,6 +163,7 @@ export async function executeMacroRecipe(
           currentPage: ctx.currentPage,
           now: ctx.now,
           fileName: ctx.fileName,
+          donorFiles: ctx.donorFiles,
         }),
         'dry run',
       );
@@ -157,7 +175,7 @@ export async function executeMacroRecipe(
         outputFiles: [],
         stepResults: [],
         finalBytes: ctx.workingBytes,
-        logs: dryRunReport.diff.logs,
+        logs: [...resourceWarnings, ...dryRunReport.diff.logs],
         selectedPages: ctx.selectedPages,
         dryRunDiff: dryRunReport.diff,
       };
@@ -181,8 +199,8 @@ export async function executeMacroRecipe(
     currentPage: ctx.currentPage ?? 1,
     pageLineage: initialMacroPageLineage(ctx.pageCount),
     lineageOrdinal: 0,
-    templateVars: defaultVars,
-    logs: [],
+    templateVars: Object.assign(Object.create(null) as Record<string,string>,defaultVars,Object.fromEntries(workflowVariableEntries(recipe))),
+    logs: resourceWarnings.map(warning => '[resource warning] ' + warning),
     outputFiles: [],
   };
 
@@ -190,35 +208,28 @@ export async function executeMacroRecipe(
   const snapshot = beginMacroTransaction(state);
   let status: MacroExecutionStatus = 'success';
   let rolledBack = false;
+  let recoveryFiles: MacroExecutionResult['outputFiles'] = [];
 
   try {
     for (let index = 0; index < recipe.steps.length; index += 1) {
       const rawStep = recipe.steps[index];
-      const step = templateVarEngine.expandStep(rawStep, state.templateVars);
-      budget.beforeStep(step);
-
+      const step = templateVarEngine.expandRuntimeStep(rawStep, state.templateVars);
       onProgress?.({
         current: index + 1,
         total: recipe.steps.length,
         currentOp: step.op,
       });
 
-      const result = await budget.run(
-        macroRegistry.execute(step, runtimeContext, state),
-        step.op,
-      );
-      budget.checkpoint(`${step.op} result`);
+      const terminalWriter=step.op==='place_table'&&step.representation==='editable'&&!!ctx.options?.__writerFingerprint&&!recipe.steps.slice(index+1).some(later=>later.enabled!==false);
+      const result = await executeMacroStep(step, {...runtimeContext,options:{...runtimeContext.options,__terminalWriterTable:terminalWriter}}, state);
       stepResults.push(result);
-
-      budget.afterStep(state, result.sideEffects);
-      advanceMacroPageLineage(state, step, result);
-      applyMacroSideEffects(result.sideEffects, state);
 
       if (result.message) {
         state.logs.push(`[step ${index + 1}/${recipe.steps.length}] ${step.op}: ${result.message}`);
       }
 
       if (result.status === 'error') {
+        if (progressive) continue;
         status = 'failed';
         if (ctx.options?.abortOnError !== false) {
           state.logs.push(buildMacroRollbackMessage(ctx, index, step.op, result.message));
@@ -227,6 +238,13 @@ export async function executeMacroRecipe(
       }
     }
   } catch (unexpectedError) {
+    if (progressive && (isOperationCancelledError(unexpectedError) || unexpectedError instanceof MacroResourceLimitError)) {
+      const checkpoint=latestCheckpoint??{bytes:state.workingBytes,outputs:state.outputFiles};
+      recoveryFiles = [...checkpoint.outputs];
+      if (checkpoint.bytes !== ctx.workingBytes) {
+        recoveryFiles.push({name:'Recovered-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_'),bytes:checkpoint.bytes});
+      }
+    }
     rollbackMacroTransaction(state, snapshot);
     rolledBack = true;
 
@@ -255,10 +273,18 @@ export async function executeMacroRecipe(
     rolledBack = true;
   }
 
+  const hasErrors = stepResults.some(step => step.status === 'error');
+  const hasWarnings = resourceWarnings.length > 0 || stepResults.some(step => step.status === 'warning');
+  const hasUsableWork = stepResults.some(step => (step.status === 'success' && !step.skipped) || step.sideEffects.some(effect => effect.type !== 'log'));
+  if (progressive && status === 'success' && hasErrors && !hasUsableWork) status = 'failed';
+  if(recoveryFiles.length)state.logs.push('[recovered] '+recoveryFiles.length+' completed PDF output(s) retained separately; source restored.');
   return {
     status,
     success: status === 'success',
-    outputFiles: state.outputFiles,
+    ...(recoveryFiles.length?{recoveryOutcome:'recovered' as const}:{}),
+    outcome: status !== 'success' ? 'not_completed' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
+    outputFiles: recoveryFiles.length?recoveryFiles:state.outputFiles,
+    stagedWriterTable:status==='success'?stepResults.flatMap(step=>step.sideEffects).find((effect):effect is Extract<import('./registry').SideEffect,{type:'writer_table_staged'}>=>effect.type==='writer_table_staged'):undefined,
     stepResults,
     finalBytes: state.workingBytes,
     logs: state.logs,

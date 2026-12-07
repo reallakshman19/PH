@@ -33,6 +33,7 @@ interface BatchCustodyDb extends DBSchema {
     value: MacroOutputQueueItem;
     indexes: { 'by-batch-occurrence': [string, number, number] };
   };
+  workflowOutputs: {key:string;value:MacroOutputQueueItem};
   reports: {
     key: string;
     value: { key: string; report: BatchRunResult };
@@ -46,6 +47,9 @@ interface BatchCustodyDb extends DBSchema {
 export interface BatchCustodyAdapter {
   readonly persistent: boolean;
   loadOutputs(): Promise<MacroOutputQueueItem[]>;
+  loadWorkflowOutputs?():Promise<MacroOutputQueueItem[]>;
+  stageWorkflowOutputs?(rows:readonly MacroOutputQueueItem[]):Promise<void>;
+  deleteWorkflowOutputs?(ids:readonly string[]):Promise<void>;
   stageGroup(outputs: readonly MacroOutputQueueItem[]): Promise<void>;
   acknowledge(id: string, receipt: BatchOutputReceipt): Promise<void>;
   discardOutputs(receipts: readonly BatchOutputReceipt[]): Promise<void>;
@@ -111,7 +115,7 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
 
   private db(): Promise<IDBPDatabase<BatchCustodyDb>> {
     if (!this.dbPromise) {
-      this.dbPromise = openDB<BatchCustodyDb>(this.dbName, 2, {
+      this.dbPromise = openDB<BatchCustodyDb>(this.dbName, 3, {
         upgrade(db, oldVersion) {
           if (oldVersion < 1) {
             const outputs = db.createObjectStore('outputs', { keyPath: 'id' });
@@ -124,6 +128,7 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
           }
           // Upgrade v1 without deleting any queued PDFs or report metadata.
           if (oldVersion < 2) db.createObjectStore('receipts', { keyPath: 'id' });
+          if (oldVersion < 3) db.createObjectStore('workflowOutputs',{keyPath:'id'});
         },
       });
       this.dbPromise.catch(() => { this.dbPromise = null; });
@@ -136,6 +141,15 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
     return (await db.getAll('outputs')).map(cloneRow);
   }
 
+  async loadWorkflowOutputs(){const db=await this.db();return (await db.getAll('workflowOutputs')).map(cloneRow);}
+  async stageWorkflowOutputs(rows:readonly MacroOutputQueueItem[]){
+    const db=await this.db();const tx=db.transaction('workflowOutputs','readwrite');
+    try{for(const row of rows)await tx.store.add(cloneRow(row));await tx.done;}catch(error){try{tx.abort();}catch{/* already aborted */}throw error;}
+  }
+  async deleteWorkflowOutputs(ids:readonly string[]){
+    const db=await this.db();const tx=db.transaction('workflowOutputs','readwrite');
+    try{for(const id of ids)await tx.store.delete(id);await tx.done;}catch(error){try{tx.abort();}catch{/* already aborted */}throw error;}
+  }
   async stageGroup(rows: readonly MacroOutputQueueItem[]) {
     assertBatchRows(rows);
     const db = await this.db();

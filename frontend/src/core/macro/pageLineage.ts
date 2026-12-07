@@ -62,7 +62,7 @@ export function advanceMacroPageLineage(
   step: MacroStep,
   result: StepResult,
 ): void {
-  if (!state.pageLineage || result.status !== 'success') return;
+  if (!state.pageLineage || result.status === 'error' || (result.status === 'warning' && !result.sideEffects.some(effect => effect.type === 'bytes_updated'))) return;
   if (step.op === 'conditional') return; // children already advanced in sequence
   const before = state.pageLineage;
   if (before.length !== state.pageCount) {

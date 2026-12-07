@@ -466,6 +466,9 @@ async function executeSplitPages(
       ...operationArgs(ctx.options?.abortSignal),
     );
 
+    if(pages.length===state.pageCount) {
+      return {status:'warning',message:'All pages extracted; working PDF retained because a PDF cannot have zero pages.',sideEffects:[outputFileEffect(outputName,extractedBytes)]};
+    }
     const updatedBytes = await PdfEditAdapter.removePages(
       state.workingBytes,
       zeroBasedPages,
@@ -662,8 +665,8 @@ async function executeReplacePage(
 
     if (!donorBytes) {
       return {
-        status: 'error',
-        message: `replace_page failed: donor file "${step.donorFileId}" was not provided.`,
+        status: 'warning',
+        message: `Replace page skipped: source PDF "${step.donorFileId}" was not selected.`,
         sideEffects: [],
       };
     }

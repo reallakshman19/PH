@@ -22,11 +22,8 @@ export function tryVerifiedSessionSplit(
     return Promise.resolve({ status: 'blocked', message });
   };
   const step = recipe.steps[0];
-  // Multi-output filesystem writes cannot be committed atomically with a live
-  // document. Do not run even the non-Split steps of a compound recipe.
-  if (recipe.steps.length !== 1 || step?.op !== 'split_pages') {
-    return refuse('This workflow combines Split with other steps. Run Split by itself.');
-  }
+  // Compound recipes use the normal detached runner and publish separate PDFs.
+  if (recipe.steps.length !== 1 || step?.op !== 'split_pages' || step.outputKey || recipe.runtimeVariables) return null;
   const validation = macroValidator.validate(recipe);
   if (!validation.valid) return refuse(validation.errors[0]?.message ?? 'Invalid Split workflow.');
 

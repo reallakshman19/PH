@@ -9,12 +9,16 @@ export type SideEffect =
   | { type: 'page_count_changed'; newCount: number }
   | { type: 'selection_changed'; selectedPages: number[] }
   | { type: 'current_page_changed'; currentPage: number }
-  | { type: 'log'; message: string };
+  | { type: 'log'; message: string }
+  | {type:'writer_table_staged';elements:import('@/core/writer-v2/types').WriterElementV2[];fallbackBytes:Uint8Array};
 
 export interface StepResult {
   status: 'success' | 'warning' | 'error';
   message?: string;
   sideEffects: SideEffect[];
+  /** Composite operations have already applied child effects in sequence. */
+  effectsApplied?: boolean;
+  skipped?: boolean;
 }
 
 export interface MacroMutableState {
@@ -25,9 +29,12 @@ export interface MacroMutableState {
   currentPage?: number;
   pageLineage?: MacroPageLineageEntry[];
   lineageOrdinal?: number;
+  pageTargetsUncertain?: boolean;
+  selectionUncertain?: boolean;
   templateVars: Record<string, string>;
   logs: string[];
   outputFiles: { name: string; bytes: Uint8Array }[];
+  namedOutputs?: Record<string,Uint8Array|null>;
 }
 
 export type StepExecutor<T extends MacroStep = MacroStep> = (

@@ -1,3 +1,9 @@
+import {availableOutputKeys} from '@/core/macro/resources/outputBindings';
+import { WorkflowProfessionalCalloutEditor } from './WorkflowProfessionalCalloutEditor';
+import { WorkflowFindTagEditor } from './WorkflowFindTagEditor';
+import { WorkflowRichTextEditor } from './WorkflowRichTextEditor';
+import { WorkflowPlacementEditor } from './WorkflowPlacementEditor';
+import { WorkflowImageEditor } from './WorkflowImageEditor';
 import React from 'react';
 import type { MacroRecipe, MacroStep } from '../../../core/macro/types';
 import type { ValidationResult } from '../../../core/macro/validator';
@@ -10,10 +16,13 @@ import {
   type MacroStepPath,
 } from '../../../core/macro/builder/recipeBuilderState';
 import { MacroFieldEditor } from './MacroFieldEditor';
+import { WorkflowDonorEditor, type WorkflowDonor } from './WorkflowDonorEditor';
 import { MacroNestedBranchEditor } from './MacroNestedBranchEditor';
 
 export interface MacroStepEditorProps {
   recipe: MacroRecipe;
+  donors?: Record<string, WorkflowDonor>;
+  onBindDonors?: (items: Record<string, WorkflowDonor>) => void;
   selectedPath: MacroStepPath | null;
   validation: ValidationResult;
   groupedSchemas: Record<MacroOpCategory, MacroOpSchema[]>;
@@ -32,6 +41,8 @@ export interface MacroStepEditorProps {
 
 export function MacroStepEditor({
   recipe,
+  donors = {},
+  onBindDonors = () => undefined,
   selectedPath,
   validation,
   groupedSchemas,
@@ -77,7 +88,9 @@ export function MacroStepEditor({
     selectedPath,
   );
 
-  const editableFields = schema.fields.filter((field) => field.kind !== 'macro-steps');
+  const donorOperation = step.op === 'merge_files' || step.op === 'insert_pdf' || step.op === 'replace_page';
+  const imageOperation = step.op === 'insert_image' || step.op === 'adjust_image' || step.op === 'add_image_header_page';
+  const editableFields = schema.fields.filter((field) => field.kind !== 'macro-steps' && step.op !== 'place_isonote_batch' && !(step.op==='place_professional_callout'&&['callout','width'].includes(field.name)) && !(step.op==='place_rich_textbox'&&field.name==='content') && (!imageOperation || !['base64Image','donorFileId','imageSrc'].includes(field.name)) && (!donorOperation || !['donorFileIds', 'donorFileId', 'donorPage', 'targetPage', 'atIndex'].includes(field.name)));
   const presentation = getMacroOpPresentation(schema);
 
   return (
@@ -98,6 +111,15 @@ export function MacroStepEditor({
         <p style={{ fontSize: 12, color: 'var(--writer-text-secondary, #334155)' }}>{presentation.description}</p>
       </div>
 
+      <label className="block text-xs"><input type="checkbox" checked={step.enabled!==false} onChange={e=>onPatchStep(selectedPath,{enabled:e.currentTarget.checked})}/> Enable this step</label>
+      {(step.op==='extract_pages'||step.op==='split_pages')&&<label className="block text-xs">Output binding name (optional)<input className="w-full border rounded" value={step.outputKey??''} onChange={e=>onPatchStep(selectedPath,{outputKey:e.currentTarget.value})}/></label>}
+      {donorOperation&&<label className="block text-xs">Use an earlier operation output<select className="w-full border rounded" value="" onChange={e=>{const id=e.currentTarget.value;if(!id)return;if(step.op==='merge_files')onPatchStep(selectedPath,{donorFileIds:[...step.donorFileIds.filter(ref=>ref!=='donor'),id]});else onPatchStep(selectedPath,{donorFileId:id});}}><option value="">Choose output</option>{availableOutputKeys(recipe.steps).map(id=><option key={id} value={id}>{id.slice('workflow-output:'.length)}</option>)}</select><span>Only outputs actually produced earlier in this run are available.</span></label>}
+      {donorOperation && <WorkflowDonorEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch => onPatchStep(selectedPath, patch)} />}
+      {imageOperation && <WorkflowImageEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
+      {(step.op==='draw_text_on_pages'||step.op==='insert_image'||step.op==='adjust_image'||step.op==='draw_redaction_box'||step.op==='place_rich_textbox'||step.op==='place_table'||step.op==='place_professional_callout')&&<WorkflowPlacementEditor step={step} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
+      {step.op==='place_rich_textbox'&&<WorkflowRichTextEditor key={JSON.stringify(selectedPath)} step={step} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
+      {step.op==='place_isonote_batch'&&<WorkflowFindTagEditor key={JSON.stringify(selectedPath)} step={step} onBind={onBindDonors} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
+      {step.op==='place_professional_callout'&&<WorkflowProfessionalCalloutEditor model={step.callout} onChange={callout=>onPatchStep(selectedPath,{callout,width:callout.box.width})}/>}
       {editableFields.map((field) => (
         <MacroFieldEditor
           key={field.name}

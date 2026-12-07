@@ -136,6 +136,7 @@ export class MacroValidator {
     errors: ValidationError[],
     path: string,
   ): void {
+    if (step?.enabled === false) return;
     const op = String((step as { op?: unknown }).op ?? 'unknown');
 
     if (!KNOWN_MACRO_OPS.has(op as MacroStep['op'])) {
@@ -272,6 +273,11 @@ export class MacroValidator {
         break;
 
       case 'place_isonote_batch':
+        if (step.findTag) {
+          validatePageSelector(step.findTag.selector, stepIndex, step.op, `${path}.findTag.selector`, errors);
+          if (!Array.isArray(step.findTag.rows)) pushError(errors, stepIndex, step.op, `${path}.findTag.rows`, 'Mapping rows must be a table.');
+          break;
+        }
         if (!Array.isArray(step.placements) || step.placements.length === 0 || step.placements.length > 1000) {
           pushError(errors, stepIndex, step.op, `${path}.placements`, 'Expected 1 to 1000 callout placements.');
           break;
@@ -375,7 +381,7 @@ export class MacroValidator {
       case 'add_image_header_page':
         validateInsertPosition(step.position, stepIndex, step.op, `${path}.position`, errors);
         validateText(step.title, stepIndex, step.op, `${path}.title`, errors);
-        validateText(step.imageSrc, stepIndex, step.op, `${path}.imageSrc`, errors);
+        if (!step.donorFileId) validateText(step.imageSrc, stepIndex, step.op, `${path}.imageSrc`, errors);
         if (step.headerHeight !== undefined) {
           validatePositiveNumber(step.headerHeight, stepIndex, step.op, `${path}.headerHeight`, errors);
         }

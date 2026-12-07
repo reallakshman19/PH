@@ -85,10 +85,13 @@ const checks = [
   {
     id: 'MACRO_EXECUTOR_MUST_ROLL_BACK',
     file: 'src/core/macro/executor.ts',
+    relatedFiles: ['src/core/macro/executeStep.ts','src/core/macro/stepEffects.ts'],
     failIfMatches: [],
     requiredMatches: [
       /beginMacroTransaction/,
       /rollbackMacroTransaction/,
+      /executeMacroStep/,
+      /commitMacroStepEffects/,
       /applyMacroSideEffects/,
       /rolledBack/,
     ],
@@ -108,7 +111,7 @@ for (const check of checks) {
     continue;
   }
 
-  const content = fs.readFileSync(filePath, 'utf8');
+  const content = [check.file,...(check.relatedFiles??[])].map(file=>fs.readFileSync(path.join(root,file),'utf8')).join('\n');
   let checkFailed = false;
 
   for (const pattern of check.failIfMatches) {

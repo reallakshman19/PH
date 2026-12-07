@@ -17,6 +17,10 @@ type DrawTextOptions = {
   x: number;
   y: number;
   fontSize: number;
+  fontFamily?: string;
+  fontWeight?: string;
+  fontStyle?: string;
+  maxWidth?: number;
   color: string;
   opacity: number;
   align: 'left' | 'center' | 'right';
@@ -360,7 +364,7 @@ export class PdfEditAdapter {
   static async extractPages(
     baseBytes: Uint8Array,
     pageIndices: number[],
-    operationOptions: PdfEditOperationOptions & { rebindAnnotationOwners?: boolean } = {},
+    operationOptions: PdfEditOperationOptions & { rebindAnnotationOwners?: boolean; preservePageOrder?: boolean } = {},
   ): Promise<Uint8Array> {
     const lib = await pdfLib();
     const { PDFDocument } = lib;
@@ -374,7 +378,7 @@ export class PdfEditAdapter {
       operationOptions.signal,
       'extract pages: create output',
     );
-    const normalized = normalizePageIndices(pageIndices);
+    const normalized = operationOptions.preservePageOrder ? Array.from(new Set(pageIndices)) : normalizePageIndices(pageIndices);
     const copied = await awaitPdfOperation(
       outDoc.copyPages(srcDoc, normalized),
       operationOptions.signal,
@@ -574,7 +578,11 @@ export class PdfEditAdapter {
     const lib = await pdfLib();
     const { PDFDocument, StandardFonts, degrees } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), options.signal, 'draw text: load');
-    const font = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.Helvetica), options.signal, 'draw text: embed font');
+    const family = (options.fontFamily ?? 'Helvetica').toLowerCase();
+    const bold = options.fontWeight === 'bold';
+    const italic = options.fontStyle === 'italic';
+    const fontName = family.startsWith('times') ? (bold ? (italic ? StandardFonts.TimesRomanBoldItalic : StandardFonts.TimesRomanBold) : (italic ? StandardFonts.TimesRomanItalic : StandardFonts.TimesRoman)) : family.startsWith('courier') ? (bold ? (italic ? StandardFonts.CourierBoldOblique : StandardFonts.CourierBold) : (italic ? StandardFonts.CourierOblique : StandardFonts.Courier)) : (bold ? (italic ? StandardFonts.HelveticaBoldOblique : StandardFonts.HelveticaBold) : (italic ? StandardFonts.HelveticaOblique : StandardFonts.Helvetica));
+    const font = await awaitPdfOperation(pdfDoc.embedFont(fontName), options.signal, 'draw text: embed font');
     const totalPages = pdfDoc.getPageCount();
 
     for (const pageIndex of options.pages) {
@@ -592,7 +600,7 @@ export class PdfEditAdapter {
         enableDateToken: options.enableDateToken,
       });
 
-      const textWidth = font.widthOfTextAtSize(text, options.fontSize);
+      const textWidth = Math.max(0,...text.split(/\r?\n/).map(line=>font.widthOfTextAtSize(line, options.fontSize)));
       const x =
         options.align === 'left'
           ? options.x
@@ -605,6 +613,8 @@ export class PdfEditAdapter {
         y: options.y,
         font,
         size: options.fontSize,
+        maxWidth: options.maxWidth,
+        lineHeight: options.fontSize * 1.25,
         color: hexToRgb(options.color, lib),
         opacity: options.opacity,
         rotate: options.rotation !== undefined ? degrees(options.rotation) : undefined,
@@ -632,7 +642,8 @@ export class PdfEditAdapter {
       signal?: AbortSignal;
     }
   ): Promise<Uint8Array> {
-    const { PDFDocument } = await pdfLib();
+    const lib = await pdfLib();
+    const { PDFDocument, degrees } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), options.signal, 'insert image: load');
     const image = options.mimeType === 'image/jpeg'
       ? await awaitPdfOperation(pdfDoc.embedJpg(options.imageBytes), options.signal, 'insert image: embed JPEG')
@@ -644,6 +655,10 @@ export class PdfEditAdapter {
     if (options.width && options.height) {
       drawWidth = options.width;
       drawHeight = options.height;
+    } else if (options.width) {
+      drawWidth = options.width; drawHeight = image.height * options.width / image.width;
+    } else if (options.height) {
+      drawHeight = options.height; drawWidth = image.width * options.height / image.height;
     } else if (options.scale) {
       drawWidth = image.width * options.scale;
       drawHeight = image.height * options.scale;
@@ -654,7 +669,11 @@ export class PdfEditAdapter {
       const page = pdfDoc.getPage(pageIndex);
       const pageHeight = page.getHeight();
       const drawY = pageHeight - options.y - drawHeight;
-      page.drawImage(image, { x: options.x, y: drawY, width: drawWidth, height: drawHeight });
+      const rotate = degrees(options.rotation ?? 0);
+      page.drawImage(image, { x: options.x, y: drawY, width: drawWidth, height: drawHeight, rotate, opacity: options.opacity });
+      if ((options.borderWidth ?? 0) > 0) {
+        page.drawRectangle({ x: options.x, y: drawY, width: drawWidth, height: drawHeight, rotate, borderWidth: options.borderWidth, borderColor: hexToRgb(options.borderColor ?? '#000000', lib), borderOpacity: options.opacity });
+      }
     }
 
     return await awaitPdfOperation(pdfDoc.save(), options.signal, 'insert image: save');
@@ -812,7 +831,10 @@ export class PdfEditAdapter {
               thickness: primitive.width,
               color,
             });
-            drawArrowHead(
+            if (primitive.headStyle === 'dot') {
+              const radius = Math.max(1, (primitive.headSize ?? 6) / 3);
+              page.drawEllipse({x:end.x,y:end.y,xScale:radius,yScale:radius,color});
+            } else if (primitive.headStyle !== 'none') drawArrowHead(
               page,
               start.x,
               start.y,

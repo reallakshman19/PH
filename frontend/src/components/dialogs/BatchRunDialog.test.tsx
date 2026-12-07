@@ -23,7 +23,7 @@ vi.mock('@/components/ui/Modal', () => ({
 }));
 
 describe('BatchRunDialog', () => {
-  it('uses canonical safe recipes and excludes ambiguous or destructive workflows', () => {
+  it('exposes canonical workflows with explicit selection and donor configuration', () => {
     render(
       <BatchRunDialog
         isOpen
@@ -35,12 +35,12 @@ describe('BatchRunDialog', () => {
     expect(screen.getByText('Diagonal DRAFT Watermark')).toBeInTheDocument();
     expect(screen.getByText('Review Stamp — Current Page')).toBeInTheDocument();
 
-    expect(screen.queryByText('Rotate Selected Pages 90°')).toBeNull();
-    expect(screen.queryByText('Extract Selected Pages')).toBeNull();
-    expect(screen.queryByText('Split Selected Pages')).toBeNull();
-    expect(screen.queryByText('Remove Selected Pages')).toBeNull();
-    expect(screen.queryByText('Merge Two Donor Files')).toBeNull();
-    expect(screen.queryByText('Replace First Page from Donor')).toBeNull();
+    expect(screen.getByText('Rotate Selected Pages 90°')).toBeInTheDocument();
+    expect(screen.getByText('Extract Selected Pages')).toBeInTheDocument();
+    expect(screen.getByText('Split Selected Pages')).toBeInTheDocument();
+    expect(screen.getByText('Remove Selected Pages')).toBeInTheDocument();
+    expect(screen.getByText('Merge Two Donor Files')).toBeInTheDocument();
+    expect(screen.getByText('Replace First Page from Donor')).toBeInTheDocument();
   });
 
   it('returns the selected canonical recipe', () => {
@@ -66,7 +66,7 @@ describe('BatchRunDialog', () => {
       expect.objectContaining({
         id: 'diagonal-watermark-draft',
         name: 'Diagonal DRAFT Watermark',
-      }),
+      }),{},false,
     );
     expect(onClose).toHaveBeenCalledTimes(1);
   });

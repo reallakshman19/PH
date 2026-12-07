@@ -1,4 +1,6 @@
 import { FIND_AND_TAG_NAME } from './labels';
+import type { PDFPageProxy } from 'pdfjs-dist';
+import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { PdfRendererAdapter, type TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import type { MacroRecipe, PageSelector } from '@/core/macro/types';
@@ -68,6 +70,7 @@ export interface PsIsonoteScanResult {
   staleExisting: PsIsonoteExistingAnnotation[];
   legacyExisting: PsIsonoteExistingAnnotation[];
   scannedPages: number[];
+  warnings?: string[];
   pageDimensions: Record<number, { width: number; height: number }>;
   pageObstacles?: Record<number, Obstacle[]>;
   pageScenes?: Record<number, PageScene>;
@@ -78,6 +81,9 @@ export interface PsIsonoteScanOptions {
   currentPage?: number;
   selectedPages?: number[];
   skipExisting?: boolean;
+  signal?: AbortSignal;
+  recognition?: 'native' | 'auto';
+  continueOnPageError?: boolean;
   tolerance?: 'stem' | 'exact' | boolean;
   pipeLineStemLength?: [number, number];
 }
@@ -652,11 +658,23 @@ export async function scanPsIsonoteReferences(
     const pageObstacles: Record<number, Obstacle[]> = {};
     const pageScenes: Record<number, PageScene> = {};
     const foundPsNumbers = new Set<string>();
+    const warnings: string[] = [];
 
     for (const pageNumber of scannedPages) {
-      const page = await doc.getPage(pageNumber);
+      throwIfAborted(options.signal,'scan Find and Tag page');
+      let page: PDFPageProxy | undefined;
       try {
-        const items = await PdfRendererAdapter.getPageTextItems(page, 1);
+        page = await doc.getPage(pageNumber);
+        let items = await PdfRendererAdapter.getPageTextItems(page, 1);
+        if (!items.some(item=>item.text.trim())) {
+          if (options.recognition === 'auto') {
+            try {
+              const {recognizeWorkflowFindPage}=await import('./workflowOcrText');
+              items=await recognizeWorkflowFindPage(doc,page,inputSha256,options.signal);
+              warnings.push('Page '+pageNumber+': OCR text used; review recognition accuracy.');
+            } catch(error) {throwIfAborted(options.signal,'Find OCR');warnings.push('Page '+pageNumber+': OCR unavailable: '+String(error));}
+          } else if(options.continueOnPageError) warnings.push('Page '+pageNumber+': no native text; enable OCR fallback if needed.');
+        }
         const pageText = items.map((item) => item.text).join(' ');
         const pageMarkers = parseVersionedPsIsonoteMarkers(pageText);
         const dims = PdfRendererAdapter.getPageDimensions(page);
@@ -725,8 +743,12 @@ export async function scanPsIsonoteReferences(
 
           references.push(resolvedReference);
         }
+      } catch(error) {
+        throwIfAborted(options.signal,'Find and Tag scan');
+        if(!options.continueOnPageError)throw error;
+        warnings.push('Page '+pageNumber+': scan incomplete: '+String(error));
       } finally {
-        page.cleanup();
+        page?.cleanup();
       }
     }
 
@@ -743,6 +765,7 @@ export async function scanPsIsonoteReferences(
       staleExisting,
       legacyExisting,
       scannedPages,
+      warnings,
       pageDimensions,
       pageObstacles,
       pageScenes,

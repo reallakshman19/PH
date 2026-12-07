@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { PdfEditAdapter } from './PdfEditAdapter';
 import type { PdfAnnotation } from '@/core/annotations/types';
 
@@ -175,5 +175,27 @@ describe('PdfEditAdapter page operations and export', () => {
     const exported = await PdfEditAdapter.exportWithAnnotations(withRedaction, annotations);
     expect(await PdfEditAdapter.countPages(exported)).toBe(1);
     expect(exported.byteLength).toBeGreaterThan(base.byteLength);
+  });
+});
+
+
+describe('workflow image appearance emitted PDF', () => {
+  it('writes width-only dimensions, opacity, rotation and visible border into the PDF content stream', async () => {
+    const source = await createPdf([[400,600]]);
+    const bytes = await PdfEditAdapter.insertImage(source, {
+      pages: [0], imageBytes: TINY_PNG, mimeType: 'image/png', x: 40, y: 60,
+      width: 24, opacity: .5, rotation: 90, borderWidth: 2, borderColor: '#ff0000',
+    });
+    const doc = await PDFDocument.load(bytes);
+    const contents = doc.getPage(0).node.Contents();
+    const streams = contents instanceof PDFArray ? contents.asArray().map(ref => doc.context.lookup(ref)) : [contents];
+    const text = streams.filter((stream): stream is PDFRawStream => stream instanceof PDFRawStream)
+      .map(stream => new TextDecoder().decode(decodePDFRawStream(stream).decode())).join('\n');
+    expect(text).toMatch(/24 0 0 24 0 0 cm/);
+    expect(text).toMatch(/1 0 0 RG/);
+    expect(text).toMatch(/2 w/);
+    expect(text).toMatch(/\/[^\s]+ gs/);
+    const matrices = text.split('\n').filter(line => line.endsWith(' cm')).map(line => line.split(/\s+/).slice(0,6).map(Number));
+    expect(matrices.some(m => Math.abs(m[0]) < 1e-8 && Math.abs(m[1]-1)<1e-8 && Math.abs(m[2]+1)<1e-8 && Math.abs(m[3])<1e-8)).toBe(true);
   });
 });

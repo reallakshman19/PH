@@ -1,4 +1,8 @@
+import { WorkflowPagePicker } from './WorkflowPagePicker';
+import { useWorkflowPreviewSource } from './WorkflowPreviewSource';
+import { resolvePageSelector } from '@/core/macro/steps/page-ops';
 import React, { useMemo, useState } from 'react';
+import { structuredFieldEditor } from './WorkflowStructuredFields';
 import type {
   InsertPosition,
   MacroCondition,
@@ -18,6 +22,8 @@ export function MacroFieldEditor({
   onChange,
 }: MacroFieldEditorProps): React.ReactElement {
   const id = `macro-field-${field.name}`;
+  const StructuredEditor = structuredFieldEditor(field);
+  if (StructuredEditor) return <section className="mb-3" aria-label={field.label}><h3 className="text-xs font-semibold mb-1">{field.label}</h3><StructuredEditor value={value} onChange={onChange}/>{field.help && <p className="text-xs text-slate-500">{field.help}</p>}</section>;
 
   return (
     <label
@@ -70,6 +76,10 @@ function renderFieldControl(args: {
 }): React.ReactElement {
   const { id, field, value, onChange } = args;
 
+  if (field.kind === 'string' && /color$/i.test(field.name)) {
+    const color = typeof value === 'string' ? value : '';
+    return <div className="flex gap-2"><input type="color" aria-label={field.label+' picker'} value={/^#[a-f0-9]{6}$/i.test(color)?color:'#000000'} onChange={e=>onChange(e.currentTarget.value)}/><input id={id} style={inputStyle} value={color} onChange={e=>onChange(e.currentTarget.value)}/></div>;
+  }
   if (field.kind === 'string') {
     return (
       <textarea
@@ -299,6 +309,7 @@ function PageSelectorEditor({
   value: PageSelector;
   onChange: (value: PageSelector) => void;
 }): React.ReactElement {
+  const {bytes,pageCount:count,selectedPages,currentPage}=useWorkflowPreviewSource();
   function changeMode(mode: PageSelector['mode']): void {
     if (mode === 'range') {
       onChange({ mode: 'range', from: 1, to: 1 });
@@ -330,6 +341,7 @@ function PageSelectorEditor({
         <option value="even">even</option>
       </select>
 
+      {bytes && count > 0 && <WorkflowPagePicker bytes={bytes} count={count} pages={resolvePageSelector(value,{pageCount:count,selectedPages,currentPage})} onChange={pages=>onChange({mode:'list',pages})} />}
       {value.mode === 'range' ? (
         <div style={rowStyle}>
           <input
