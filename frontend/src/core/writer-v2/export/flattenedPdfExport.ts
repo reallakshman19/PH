@@ -648,7 +648,7 @@ function writerListPrefix(block: Extract<PdfBlock, { type: 'list' }>, index: num
 export interface BlankWriterFlowFragment {
   pageIndex: number;
   rect: PdfRect;
-  parts: Array<{ block: PdfBlock; slice: FlowBlockSlice }>;
+  parts: Array<{ block: PdfBlock; slice: FlowBlockSlice; sourceBlockIndex?:number }>;
   table?: { start: number; end: number; data: MeasuredFlowTable; fitted?: boolean };
 }
 
@@ -732,14 +732,14 @@ async function measureFlowStory(story: WriterElementV2, width: number, padding: 
   if (archivalFontMode) scratch.registerFontkit(await loadArchivalFontkit());
   const context = createFlowDrawContext(scratch, scratch.addPage(), story, lib);
   context.archivalFontMode = archivalFontMode;
-  const data: Array<{ block: PdfBlock; measure: FlowMeasuredBlock; lines: StyledLine[]; suppressListTail?: boolean }> = [];
-  for (const block of sourceBlocks) {
+  const data: Array<{ block: PdfBlock; measure: FlowMeasuredBlock; lines: StyledLine[]; suppressListTail?: boolean; sourceBlockIndex:number }> = [];
+  for (const [sourceBlockIndex,block] of sourceBlocks.entries()) {
     if (block.type === 'paragraph' || block.type === 'heading') {
       const layout = await prepareFlowTextBlock(context, block, width - 2 * padding, fontSize);
       if (layout.indentWidth + layout.firstIndent < -padding) {
         throw new Error('A hanging indent extends outside the Auto-flow box. Adjust the indent before exporting.');
       }
-      data.push({ block, lines: layout.lines, measure: {
+      data.push({ block, sourceBlockIndex, lines: layout.lines, measure: {
         kind: block.type, before: layout.typography?.before ?? 0,
         after: layout.typography?.after ?? layout.defaults.after,
         lines: layout.lines.map(line => flowLineMetrics(line, textFlowAdvance(layout, line), layout.headingSize)),
@@ -752,7 +752,7 @@ async function measureFlowStory(story: WriterElementV2, width: number, padding: 
         if (itemWidth <= 0) throw new Error('The list marker is wider than the Auto-flow box. Use a wider box.');
         const lines = await wrapStyledText(context, item.children, itemWidth, fontSize);
         const suppressListTail = index !== block.items.length - 1;
-        data.push({ block: { ...block, start: (block.start ?? 1) + index, items: [item] },
+        data.push({ sourceBlockIndex, block: { ...block, start: (block.start ?? 1) + index, items: [item] },
           lines, suppressListTail, measure: {
             kind: 'list-item', before: 0, after: suppressListTail ? 2 : 6,
             lines: lines.map(line => flowLineMetrics(line, line.height + 2, fontSize, true)),
@@ -769,7 +769,7 @@ async function measureFlowStory(story: WriterElementV2, width: number, padding: 
 function flowFragment(frame: FlowFrame, data: Awaited<ReturnType<typeof measureFlowStory>>, pageIndex: number, rect: PdfRect): BlankWriterFlowFragment {
   return { pageIndex, rect, parts: frame.ranges.map(range => {
     const unit = data[range.blockIndex];
-    return { block: unit.block, slice: {
+    return { block: unit.block, sourceBlockIndex:unit.sourceBlockIndex, slice: {
       lines: unit.lines, start: range.startLine, end: range.endLine, suppressListTail: unit.suppressListTail,
     } };
   }) };

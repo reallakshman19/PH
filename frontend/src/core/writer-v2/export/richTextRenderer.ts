@@ -318,3 +318,21 @@ export function editorStateToPdfBlocks(
     ];
   }
 }
+
+/** Lossless editor-state slicing at complete top-level flow block boundaries.
+ * Return undefined for ambiguous one-to-many mappings, never synthesize rich
+ * editor nodes from painted lines (which can omit soft-wrap whitespace). */
+export function sliceRichFlowSource(editorStateJson:string|undefined,indices:readonly number[]):{editorStateJson:string;plainText:string;blockCount:number}|undefined{
+  if(!editorStateJson)return undefined;
+  const state=JSON.parse(editorStateJson);
+  const nodes=state?.root?.children as LexicalJsonNode[]|undefined;
+  if(!Array.isArray(nodes)||!nodes.length)return undefined;
+  const blocks=nodes.map(node=>{
+    if(!node||!['paragraph','heading','list'].includes(node.type))return undefined;
+    const result=parseLexicalNode(node);
+    return result.length===1&&['paragraph','heading','list'].includes(result[0].type)?result[0]:undefined;
+  });
+  if(blocks.some(block=>!block)||new Set(indices).size!==indices.length||indices.some(index=>!Number.isInteger(index)||index<0||index>=nodes.length))return undefined;
+  const text=(block:PdfBlock)=>block.type==='paragraph'||block.type==='heading'?block.children.map(run=>run.text).join(''):block.type==='list'?block.items.map(item=>item.children.map(run=>run.text).join('')).join('\n'):'';
+  return {editorStateJson:JSON.stringify({...state,root:{...state.root,children:indices.map(index=>nodes[index])}}),plainText:indices.map(index=>text(blocks[index]!)).join('\n'),blockCount:nodes.length};
+}
