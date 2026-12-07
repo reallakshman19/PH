@@ -21,6 +21,7 @@ const RICH_EDITABLE_TYPES = new Set<WriterElementV2['type']>([
 export interface EnsureRichTextEditingOptions {
   starterTemplate?: WriterStarterTemplateId;
   includeStarterTable?: boolean;
+  forceNew?: boolean;
   pendingCommands?: readonly PendingRichEditorCommand[];
 }
 
@@ -34,7 +35,6 @@ export async function ensureRichTextEditing(
   const blank = writer.documentMeta?.mode === 'blankDocument' ? writer.documentMeta : null;
   if (!fingerprint || (blank ? !!session.documentKey : fingerprint !== session.documentKey)) return null;
   const pending: PendingRichEditorCommand[] = [...(options.pendingCommands ?? [])];
-  if (options.includeStarterTable) pending.push({ type: 'insertTable', rows: 3, cols: 3 });
 
   const begin = (element: WriterElementV2): string | null => {
     const current = useWriterV2Store.getState();
@@ -51,11 +51,14 @@ export async function ensureRichTextEditing(
     return target.id;
   };
 
-  const selected = writer.elements.find(element =>
-    (writer.activeId === element.id || writer.selectedIds.includes(element.id))
-    && element.documentFingerprint === fingerprint && RICH_EDITABLE_TYPES.has(element.type)
-    && !element.locked && !element.hidden);
-  if (selected) return begin(selected);
+  const selected = [writer.activeId, ...writer.selectedIds]
+    .map(id => writer.elements.find(element => element.id === id))
+    .find(element => element && element.documentFingerprint === fingerprint
+      && RICH_EDITABLE_TYPES.has(element.type) && !element.locked && !element.hidden);
+  if (selected && !options.forceNew) return begin(selected);
+
+  // Starter commands belong only to a newly created box.
+  if (options.includeStarterTable) pending.push({ type: 'insertTable', rows: 3, cols: 3 });
 
   const sourceBytes = session.workingBytes ?? session.originalBytes;
   let pageIndex: number;

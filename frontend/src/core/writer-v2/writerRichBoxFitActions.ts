@@ -48,38 +48,7 @@ export async function fitActiveRichBoxToContent(): Promise<WriterRichBoxFitResul
     };
   }
 
-  const store = useWriterV2Store.getState();
-  const session = useSessionStore.getState();
-  const element = store.elements.find((item) => item.id === id);
-  const sourceBytes = session.workingBytes ?? session.originalBytes;
-
-  if (!element || !sourceBytes) {
-    return {
-      changed: false,
-      id,
-      message: 'Writer rich box or source PDF is not available.',
-    };
-  }
-
-  const { PDFDocument } = await pdfLib();
-  const pdf = await PDFDocument.load(sourceBytes);
-  const fit = computeRichBoxFit(element, pdf);
-  const result = await applyRichBoxFit(
-    element,
-    fit.nextY,
-    fit.nextHeight,
-    owner,
-  );
-
-  return {
-    changed: result.changed,
-    id,
-    message: result.changed
-      ? `Fitted Writer rich box to ${fit.nextHeight}px height.`
-      : result.reason,
-    estimatedHeight: fit.estimatedHeight,
-    appliedHeight: fit.nextHeight,
-  };
+  return fitRichBoxToContentById(id);
 }
 
 export async function fitRichBoxToContentById(
@@ -91,7 +60,9 @@ export async function fitRichBoxToContentById(
   const sourceBytes = session.workingBytes ?? session.originalBytes;
   const element = store.elements.find((item) => item.id === id);
 
-  if (!element || !sourceBytes) {
+  const blank = store.documentMeta?.mode === 'blankDocument' && !session.documentKey
+    ? store.documentMeta : null;
+  if (!element || (!sourceBytes && !blank)) {
     return {
       changed: false,
       id,
@@ -107,9 +78,12 @@ export async function fitRichBoxToContentById(
     };
   }
 
-  const { PDFDocument } = await pdfLib();
-  const pdf = await PDFDocument.load(sourceBytes);
-  const fit = computeRichBoxFit(element, pdf);
+  const pageSize = blank?.pageSetup ?? await (async () => {
+    const { PDFDocument } = await pdfLib();
+    const pdf = await PDFDocument.load(sourceBytes!);
+    return getFitPageSize(element, pdf);
+  })();
+  const fit = computeRichBoxFit(element, pageSize);
   const result = await applyRichBoxFit(
     element,
     fit.nextY,
@@ -170,7 +144,7 @@ export async function fitRichBoxesToContentByIds(
       continue;
     }
 
-    const fit = computeRichBoxFit(element, pdf);
+    const fit = computeRichBoxFit(element, getFitPageSize(element, pdf));
     const result = await applyRichBoxFit(
       element,
       fit.nextY,
@@ -194,16 +168,18 @@ export async function fitRichBoxesToContentByIds(
   };
 }
 
+function getFitPageSize(element: WriterElementV2, pdf: PdfLibDocument) {
+  return pdf.getPage(Math.max(0, Math.min(element.pageIndex, pdf.getPageCount() - 1))).getSize();
+}
+
 function computeRichBoxFit(
   element: WriterElementV2,
-  pdf: PdfLibDocument,
+  pageSize: { height: number },
 ): {
   nextY: number;
   nextHeight: number;
   estimatedHeight: number;
 } {
-  const page = pdf.getPage(Math.max(0, Math.min(element.pageIndex, pdf.getPageCount() - 1)));
-  const pageSize = page.getSize();
   const padding = element.style.padding ?? 8;
   const blocks = editorStateToPdfBlocks(element.editorStateJson, element.plainText ?? '');
   const metrics = estimateRichContentMetrics(blocks, {

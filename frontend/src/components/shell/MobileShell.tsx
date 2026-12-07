@@ -14,6 +14,7 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { useCalloutStore } from '@/core/callout/store';
 import { cancelMatchProperties } from '@/core/annotations/matchPropertiesController';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { WriterBoxControl } from '@/components/writer-v2/WriterBoxControl';
 import { ModeBar } from '@/components/shell/ModeBar';
 import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { CtxBar } from '@/components/shell/CtxBar';
@@ -48,6 +49,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   const capabilities = useCapabilities();
   const documentKey = useSessionStore((state) => state.documentKey);
   const enggActive = useEditorStore((state) => state.activeMode === 'engg');
+  const writeActive = useEditorStore((state) => state.activeMode === 'write');
   const fileName = useSessionStore((state) => state.fileName);
   const boundaryResetKey = documentKey ?? fileName ?? '';
 
@@ -172,6 +174,11 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       {(fileName || isBlankDocument || enggActive) && (
         <div className="border-t border-slate-200 dark:border-slate-800 shrink-0">
           <CtxBar />
+          {writeActive && (documentKey || isBlankDocument) && (
+            <div className="flex px-2 pb-1">
+              <WriterBoxControl />
+            </div>
+          )}
         </div>
       )}
 
