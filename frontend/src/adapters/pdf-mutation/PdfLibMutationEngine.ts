@@ -817,6 +817,10 @@ export class PdfLibMutationSession implements PdfMutationSession {
     return {bytes:await raceWithAbort(output.save(),this.signal,'extract pages: save'),pageCount:output.getPageCount()};
   }
 
+  async drawWorkflowText(options:Parameters<typeof PdfEditAdapter.drawTextOnPages>[1]){this.assertOpen('draw workflow text');await PdfEditAdapter.drawTextOnPagesIntoDocument(this.document,this.lib,{...options,signal:this.signal});}
+  async drawWorkflowImage(options:Parameters<typeof PdfEditAdapter.insertImage>[1]){this.assertOpen('draw workflow image');await PdfEditAdapter.insertImageIntoDocument(this.document,this.lib,{...options,signal:this.signal});}
+  async drawWorkflowMask(options:Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1]){this.assertOpen('draw workflow visual mask');await PdfEditAdapter.drawRedactionBoxesIntoDocument(this.document,this.lib,{...options,signal:this.signal});}
+
   async drawProfessionalCallouts(ops:Parameters<typeof PdfEditAdapter.drawProfessionalCallouts>[1],source:Uint8Array,serialization:'full'|'incremental'):Promise<PdfMutationCommitResult>{
     this.assertOpen('draw workflow callouts');
     const baseline=serialization==='incremental'?captureIncrementalPdfBaseline(this.document,this.lib,source):null;

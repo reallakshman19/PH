@@ -577,8 +577,14 @@ export class PdfEditAdapter {
     options: DrawTextOptions,
   ): Promise<Uint8Array> {
     const lib = await pdfLib();
-    const { PDFDocument, StandardFonts, degrees } = lib;
+    const { PDFDocument } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), options.signal, 'draw text: load');
+    await PdfEditAdapter.drawTextOnPagesIntoDocument(pdfDoc,lib,options);
+    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'draw text: save');
+  }
+
+  static async drawTextOnPagesIntoDocument(pdfDoc:import('pdf-lib').PDFDocument,lib:PdfLibNs,options:Parameters<typeof PdfEditAdapter.drawTextOnPages>[1]):Promise<void>{
+    const {StandardFonts, degrees}=lib;
     const family = (options.fontFamily ?? 'Helvetica').toLowerCase();
     const bold = options.fontWeight === 'bold';
     const italic = options.fontStyle === 'italic';
@@ -622,7 +628,6 @@ export class PdfEditAdapter {
       });
     }
 
-    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'draw text: save');
   }
 
   static async insertImage(
@@ -644,8 +649,14 @@ export class PdfEditAdapter {
     }
   ): Promise<Uint8Array> {
     const lib = await pdfLib();
-    const { PDFDocument, degrees } = lib;
+    const { PDFDocument } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), options.signal, 'insert image: load');
+    await PdfEditAdapter.insertImageIntoDocument(pdfDoc,lib,options);
+    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'insert image: save');
+  }
+
+  static async insertImageIntoDocument(pdfDoc:import('pdf-lib').PDFDocument,lib:PdfLibNs,options:Parameters<typeof PdfEditAdapter.insertImage>[1]):Promise<void>{
+    const {degrees}=lib;
     const image = options.mimeType === 'image/jpeg'
       ? await awaitPdfOperation(pdfDoc.embedJpg(options.imageBytes), options.signal, 'insert image: embed JPEG')
       : await awaitPdfOperation(pdfDoc.embedPng(options.imageBytes), options.signal, 'insert image: embed PNG');
@@ -677,7 +688,6 @@ export class PdfEditAdapter {
       }
     }
 
-    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'insert image: save');
   }
 
   static async drawRedactionBoxes(
@@ -695,6 +705,11 @@ export class PdfEditAdapter {
     const lib = await pdfLib();
     const { PDFDocument } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), options.signal, 'redaction boxes: load');
+    await PdfEditAdapter.drawRedactionBoxesIntoDocument(pdfDoc,lib,options);
+    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'redaction boxes: save');
+  }
+
+  static async drawRedactionBoxesIntoDocument(pdfDoc:import('pdf-lib').PDFDocument,lib:PdfLibNs,options:Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1]):Promise<void>{
     const fill = hexToRgb(options.fillColor, lib);
 
     for (const pageIndex of options.pages) {
@@ -713,7 +728,6 @@ export class PdfEditAdapter {
       });
     }
 
-    return await awaitPdfOperation(pdfDoc.save(), options.signal, 'redaction boxes: save');
   }
 
   static async rotatePage(baseBytes: Uint8Array, pageIndex: number, deltaDegrees: number): Promise<Uint8Array> {

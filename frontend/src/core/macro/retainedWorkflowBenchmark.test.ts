@@ -22,7 +22,7 @@ describe('A22 retained PDF workflow regression and timing',()=>{
       if(fixture.expected!==undefined)expect(count).toBe(fixture.expected);
       expect(count).toBeGreaterThan(0);
       const selected=[...new Set([1,Math.max(1,Math.ceil(count/2)),count])];
-      const recipe:MacroRecipe={id:'a22-retained',name:'Retained PDF benchmark',steps:[
+      const recipe:MacroRecipe={id:'a22-retained',name:'Retained PDF benchmark',pdfMutationMode:'main',steps:[
         {op:'rotate_pages',selector:{mode:'list',pages:selected},degrees:90},
         {op:'extract_pages',selector:{mode:'list',pages:selected},outputName:'selected.pdf'},
         {op:'duplicate_pages',selector:{mode:'list',pages:[1]}},

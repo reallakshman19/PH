@@ -1,7 +1,7 @@
 import { drawWorkflowTable } from '../nativeTable';
 import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
 import { detectWorkflowImageMime as detectImageMime } from '../resources/imageSource';
-import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
+import {workflowPdfEdit} from '../workers/workflowPdfExecution';
 import { FileAdapter } from '../../../adapters/file/FileAdapter';
 import { buildPageGraphFromPdfBytes } from '../../pages/pageGraphAdmission';
 import { executeHeaderFooterTemplateMutation } from '../../header-footer/executeMutation';
@@ -352,7 +352,7 @@ async function executeDrawTextOnPages(
       return warning('No pages matched draw_text_on_pages selector.');
     }
 
-    const updatedBytes = await PdfEditAdapter.drawTextOnPages(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).drawTextOnPages(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       text: step.text,
       x: step.x,
@@ -397,7 +397,7 @@ async function executeInjectRichText(
       return warning('No pages matched inject_rich_text selector.');
     }
 
-    const updatedBytes = await PdfEditAdapter.drawTextOnPages(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).drawTextOnPages(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       text: step.text,
       x: step.x,
@@ -530,7 +530,7 @@ async function executeInsertImage(
       ctx,
     );
 
-    const updatedBytes = await PdfEditAdapter.insertImage(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).insertImage(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       x: step.x,
       y: step.y,
@@ -586,7 +586,7 @@ async function executePlaceRichTextbox(
       step.styles,
     );
 
-    const updatedBytes = await PdfEditAdapter.insertImage(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).insertImage(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       x: step.x,
       y: step.y,
@@ -648,7 +648,7 @@ async function executePlaceTable(
       step.width,
     );
 
-    const updatedBytes = await PdfEditAdapter.insertImage(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).insertImage(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       x: step.x,
       y: step.y,
@@ -692,7 +692,7 @@ async function executeAdjustImage(
       ctx,
     );
 
-    const updatedBytes = await PdfEditAdapter.insertImage(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).insertImage(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       x: step.x,
       y: step.y,
@@ -734,7 +734,7 @@ async function executeDrawRedactionBox(
       return warning('No pages matched draw_redaction_box selector.');
     }
 
-    const updatedBytes = await PdfEditAdapter.drawRedactionBoxes(state.workingBytes, {
+    const updatedBytes = await workflowPdfEdit(ctx).drawRedactionBoxes(state.workingBytes, {
       pages: toZeroBasedPageIndices(pages),
       x: step.x,
       y: step.y,

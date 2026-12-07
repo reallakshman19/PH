@@ -31,6 +31,9 @@ export class RetainedWorkflowPdfSession{
           case 'insert':await session.insertPdf(operation.at,operation.donor);break;
           case 'append':await session.appendPdfs(operation.donors);break;
           case 'replace':await session.replacePage(operation.at,operation.donor,operation.donorPage);break;
+          case 'text':await session.drawWorkflowText(operation.options);break;
+          case 'image':await session.drawWorkflowImage(operation.options);break;
+          case 'mask':await session.drawWorkflowMask(operation.options);break;
         }
         result=await session.checkpoint();
       }
