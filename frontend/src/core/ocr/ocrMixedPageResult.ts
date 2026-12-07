@@ -103,6 +103,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     pageType: 'mixed',
     status: incomplete ? 'partial' : 'success',
     words: [...nativeWords, ...words],
+    ...(raster?.unlocatedText?.length?{unlocatedText:[...(native.unlocatedText??[]),...raster.unlocatedText]}:{}),
     lines: [...nativeLines, ...lines],
     blocks: [...native.blocks, ...blocks],
     diagnostics: [

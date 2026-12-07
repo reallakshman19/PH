@@ -119,6 +119,18 @@ describe('tesseractJsEngine', () => {
     expect(result).toEqual({ x: 75, y: 110, width: 10, height: 20 });
   });
 
+  it('retains text without a measured position separately from real PDF word geometry',()=>{
+    const result=tesseractDataToOcrPageResult({
+      data:{text:'LOCATED UNLOCATED',words:[{text:'LOCATED',confidence:93,bbox:{x0:20,y0:40,x1:80,y1:60}},{text:'UNLOCATED',confidence:90}]},
+      page:{pageIndex:0,width:300,height:400,imageBytes:new Uint8Array(),pixelToPdfTransform:[0.5,0,0,-0.5,0,400]},
+      language:'eng',
+    });
+    expect(result.status).toBe('partial');
+    expect(result.unlocatedText).toEqual(['UNLOCATED']);
+    expect(result.words?.map(word=>word.text)).toEqual(['LOCATED']);
+    expect(result.words?.[0].bbox).toEqual({x:10,y:370,width:30,height:10});
+    expect(result.diagnostics?.some(d=>d.level==='warning')).toBe(true);
+  });
   it('extracts native nested v7 block/paragraph/line/word bboxes at 2x', () => {
     const result = tesseractDataToOcrPageResult({
       language: 'eng',
