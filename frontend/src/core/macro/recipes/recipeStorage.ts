@@ -15,6 +15,14 @@ export interface StoredMacroRecipeRecord {
   updatedAt: string;
 }
 
+/** Raw reference scan must include draft/unknown recipe records. A denied
+ * storage read is an error, never evidence that the asset is unreferenced. */
+export function readRawCustomMacroRecipeStorage():string{
+  const storage=getLocalStorage();
+  if(!storage)throw Error('Recipe storage unavailable.');
+  return storage.getItem(CUSTOM_MACRO_RECIPE_STORAGE_KEY)??'';
+}
+
 export function loadCustomMacroRecipes(): MacroRecipe[] {
   const storage = getLocalStorage();
 

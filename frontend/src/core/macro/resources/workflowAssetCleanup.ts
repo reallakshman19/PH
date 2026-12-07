@@ -1,5 +1,5 @@
 import {openDB,type DBSchema} from 'idb';
-import {CUSTOM_MACRO_RECIPE_STORAGE_KEY} from '../recipes/recipeStorage';
+import {readRawCustomMacroRecipeStorage} from '../recipes/recipeStorage';
 import {withExclusiveAssetCleanup} from './workflowAssetLease';
 import {WORKFLOW_ASSET_DB_NAME,type WorkflowAsset} from './workflowAssets';
 interface CleanupDb extends DBSchema {assets:{key:string;value:WorkflowAsset};orphanSeen:{key:string;value:{id:string;since:number}}}
@@ -15,7 +15,7 @@ export async function cleanUnusedWorkflowAssets(now=Date.now()):Promise<Workflow
     const result=await withExclusiveAssetCleanup(async()=>{
       // Reading raw storage rather than the validated library avoids deleting
       // data referenced by drafts or records that a newer schema cannot load.
-      const readRefs=()=>referencedAssetKeys(localStorage.getItem(CUSTOM_MACRO_RECIPE_STORAGE_KEY)??'');
+      const readRefs=()=>referencedAssetKeys(readRawCustomMacroRecipeStorage());
       const refs=readRefs();
       const db=await openDB<CleanupDb>(WORKFLOW_ASSET_DB_NAME,2,{upgrade(database,old){if(old<1)database.createObjectStore('assets',{keyPath:'id'});if(old<2)database.createObjectStore('orphanSeen',{keyPath:'id'});}});
       try{

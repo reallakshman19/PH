@@ -6,6 +6,8 @@ import { saveAnnotations } from '@/core/annotations/persistence';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { normalizeAnnotationPageAnchors } from '@/core/annotations/pageAnchor';
 import type { PdfAnnotation } from '@/core/annotations/types';
+import {peekEngineeringSessions} from '@/core/engineering-v3/projectSessions';
+import type {EngineeringProjectArchive} from '@/core/engineering-v3/projectArchive';
 import {captureEngineeringData,useEngineeringStore,bindEngineeringRevision} from '@/core/engineering-workspace/store';
 import { useHistoryStore } from '@/core/document-history/store';
 import { publishHistoryJournalManifest, HistoryPublicationConflict, retainVolatileHistoryManifest, persistVolatileHistoryManifest } from '@/core/document-history/journal/registry';
@@ -446,16 +448,21 @@ export async function commitDocumentMutation(
   const engineeringSource=captureEngineeringData(sessionSnapshot.workingBytes);
   const engineeringAtStart=useEngineeringStore.getState();
   let engineeringNext:typeof engineeringSource;
+  let v3Source:EngineeringProjectArchive|undefined,v3Next:EngineeringProjectArchive|undefined;
+  const sourceKey=sessionSnapshot.documentKey;
+  const sourceRevision=sessionSnapshot.activeRevisionId??sourceKey;
+  const v3=sourceKey&&sourceRevision&&peekEngineeringSessions(sourceKey)?.size?await import('@/core/engineering-v3/sharedProject'):undefined;
+  if(v3&&sourceKey&&sourceRevision)v3Source=v3.captureActiveEngineeringRevision(sourceKey,sourceRevision);
   const engineeringWarnings:string[]=[];
-  if(engineeringSource&&sessionSnapshot.pageGraph&&pageGraphForCommit&&!input.ocrCropChanges&&!input.ocrPagePolicy?.clearIfPageCountChanged&&!input.ocrPagePolicy?.rebindByPageIndex){
+  if((engineeringSource||v3Source)&&sessionSnapshot.pageGraph&&pageGraphForCommit&&!input.ocrCropChanges&&!input.ocrPagePolicy?.clearIfPageCountChanged&&!input.ocrPagePolicy?.rebindByPageIndex){
     const [{engineeringPageTransfer},{WorkflowDependencyExecution}]=await Promise.all([import('@/core/engineering-workspace/revisionGeometry'),import('@/core/macro/workers/dependencyExecution')]);
     const transfer=engineeringPageTransfer(sessionSnapshot.pageGraph,pageGraphForCommit,input.ocrPagePolicy?.invalidatePageIds);
     const worker=new WorkflowDependencyExecution();
     try{
-      const project={fingerprint:sessionSnapshot.documentKey??nextDocumentKey,engineering:engineeringSource};
+      const project={fingerprint:sessionSnapshot.documentKey??nextDocumentKey,engineering:engineeringSource,engineeringV3:v3Source};
       const rotated=transfer.rotations.length?await worker.rotate(project,transfer.rotations,input.signal):project;
       const result=await worker.remap(rotated,transfer.mapping,input.signal,transfer.mapping.length===sessionSnapshot.pageGraph.pages.length&&transfer.mapping.every(([a,b])=>a===b));
-      engineeringNext=result?.engineering;
+      engineeringNext=result?.engineering;v3Next=result?.engineeringV3;
       engineeringWarnings.push(...(result?.warnings??[]),...worker.takeWarnings());
     }catch(error){engineeringWarnings.push('Engineering transfer unavailable; source engineering retained in history: '+String(error));}
     finally{worker.dispose();}
@@ -834,6 +841,14 @@ export async function commitDocumentMutation(
     throw new DocumentMutationTransactionError('commit','Structural rollback incomplete; working model retained without claiming a restored cursor',error);
   }
 
+  // Keep V3 publication revision-scoped and after successful PDF/history
+  // publication. No project state is written on a rolled-back transaction.
+  if(v3&&v3Source&&v3Next&&sourceRevision){
+    if(v3.sameEngineeringRevision(v3Source,sourceRevision)){
+      try{engineeringWarnings.push(...await v3.publishEngineeringRevision(v3Next,nextDocumentKey,publishedRevisionId??nextDocumentKey));}
+      catch(error){engineeringWarnings.push('Canvas V3 revision publication incomplete; original project retained: '+String(error));}
+    }else engineeringWarnings.push('Canvas V3 edits changed during the operation; newer source graph retained in the original revision.');
+  }else if(v3Source)engineeringWarnings.push('Canvas V3 graph remains available in the original revision; the current geometry could not be transferred.');
   if(engineeringWarnings.length){
     warn('history','Engineering dependency transfer advisory',{warnings:engineeringWarnings});
     useToastStore.getState().addToast({type:'info',title:'Engineering transfer advisory',message:engineeringWarnings.join(' '),duration:10000});
