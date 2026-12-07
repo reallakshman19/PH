@@ -77,6 +77,11 @@ async function runMacroRecipeAgainstSessionNow(
   if(detachedSource)captureWarnings.push('The queued workflow source is no longer active. Processing its captured PDF independently; uncaptured live OCR/engineering state is not included.');
   const detachedRun=splitRun||detachedLiveExtract||detachedSource;
   const supportedSplitOverlay=detachedRun&&(liveOverlay&&writerAtStart.elements.length>0||hasWorkflowProject(project))&&!writerAtStart.elements.some(element=>element.flowToPages);
+  // Capture only the compatible live Split ownership set; all other cases
+  // retain the existing detached-output recovery path.
+  const directSplit=recipe.steps.length===1&&recipe.steps[0].op==='split_pages'&&recipe.steps[0].enabled!==false;
+  const liveSplitGuard=directSplit&&splitRun&&liveOverlay&&supportedSplitOverlay&&!detachedSource&&!previewChanged&&!hasWorkflowProject(project)&&!captureWarnings.length
+    ?await (await import('./liveSplitPublication')).captureLiveSplitGuard(session,writerAtStart,executionIdentity):undefined;
   const runtimeRecipe: MacroRecipe = dryRun
     ? {
         ...recipe,
@@ -123,6 +128,11 @@ async function runMacroRecipeAgainstSessionNow(
   // be lost if session-only output storage is cleared. Keep the original open
   // and publish both the remainder and every auxiliary PDF together.
   if(!dryRun && executionSucceeded && detachedRun) {
+    if(liveSplitGuard&&session.documentKey&&result.outcome==='completed'&&result.outputFiles.length===1&&result.pageLineage?.length){
+      const {publishLiveSplit}=await import('./liveSplitPublication');
+      const published=await publishLiveSplit({session,recipe,result,guard:liveSplitGuard,signal:options?.abortSignal});
+      if(published)return published;
+    }
     const extractionOnly=!splitRun&&recipe.steps.every(step=>step.enabled===false||['extract_pages','select_pages','apply_template_vars'].includes(step.op));
     const outputs=[...(extractionOnly?[]:[{name:'Workflow-'+(session.fileName??'document.pdf'),bytes:result.finalBytes}]),...result.outputFiles];
     const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs,{sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});

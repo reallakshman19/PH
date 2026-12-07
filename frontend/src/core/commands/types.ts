@@ -371,6 +371,8 @@ export type CommandExecutionMode =
   | 'recovery-replay';
 
 export interface CommandExecutionInput {
+  /** Runtime-only source check for an already prepared destructive output. */
+  assertPreparedOutputSource?:()=>void;
   command: PdfCommand;
   resources?: CommandResources;
   workingBytes?: Uint8Array;

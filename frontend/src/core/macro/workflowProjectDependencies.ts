@@ -19,7 +19,8 @@ export function mergeWorkflowProjects(base:WorkflowProjectDependencies|undefined
   if(!donor)return base;if(!base)return donor;
   const warnings=[...(base.warnings??[]),...(donor.warnings??[])];
   const namespace=uuidv4();
-  const id=(value:string)=>namespace+':'+value;
+  const ids=new Map<string,string>();
+  const id=(value:string)=>{let next=ids.get(value);if(!next){next=uuidv4();ids.set(value,next);}return next;};
   const ocrProject=mergeWorkflowOcr(base.ocrProject,donor.ocrProject,base.fingerprint,namespace,warnings);
   const engineering=mergeEngineeringData(base.engineering,donor.engineering,id,warnings);
   // Keep region identities aligned across the legacy region store and V3.

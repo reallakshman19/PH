@@ -471,6 +471,7 @@ async function applyMutation(
   assertDocumentMutationOwner(input.owner);
   return commitDocumentMutation({
     owner: input.owner,
+    assertPreparedOutputSource:input.assertPreparedOutputSource,
     command,
     label: commandLabel(command),
     beforeBytes,

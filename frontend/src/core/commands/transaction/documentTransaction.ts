@@ -77,6 +77,8 @@ export interface DocumentMutationRevisionMetadata {
 }
 
 export interface CommitDocumentMutationInput {
+  /** Recheck the captured output source at the synchronous publication boundary. */
+  assertPreparedOutputSource?:()=>void;
   owner?: DocumentMutationOwner;
   command: PdfCommand;
   label: string;
@@ -581,6 +583,7 @@ export async function commitDocumentMutation(
 
   assertDocumentMutationOwner(owner);
   assertMaterializedAnnotationSnapshot();
+  try {input.assertPreparedOutputSource?.();}catch(error){throw new DocumentMutationTransactionError('prepare','Prepared output source changed; original retained.',error);}
   try {
     useSessionStore.getState().commitMutation({
       bytes: effectiveAfterBytes,
