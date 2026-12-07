@@ -452,9 +452,13 @@ export async function commitDocumentMutation(
   let preparedV3:import('@/core/engineering-v3/sharedProject').PreparedEngineeringRevision|undefined;
   const sourceKey=sessionSnapshot.documentKey;
   const sourceRevision=sessionSnapshot.activeRevisionId??sourceKey;
-  const v3=sourceKey&&sourceRevision&&peekEngineeringSessions(sourceKey)?.size?await import('@/core/engineering-v3/sharedProject'):undefined;
-  if(v3&&sourceKey&&sourceRevision)v3Source=v3.captureActiveEngineeringRevision(sourceKey,sourceRevision);
   const engineeringWarnings:string[]=[];
+  const v3=sourceKey&&sourceRevision&&(peekEngineeringSessions(sourceKey)?.size||typeof indexedDB!=='undefined')?await import('@/core/engineering-v3/sharedProject'):undefined;
+  if(v3&&sourceKey&&sourceRevision){
+    const captured=await v3.captureEngineeringRevisionForMutation(sourceKey,sourceRevision);
+    v3Source=captured.archive;
+    engineeringWarnings.push(...captured.warnings);
+  }
   if((engineeringSource||v3Source)&&sessionSnapshot.pageGraph&&pageGraphForCommit&&!input.ocrCropChanges&&!input.ocrPagePolicy?.clearIfPageCountChanged&&!input.ocrPagePolicy?.rebindByPageIndex){
     const [{engineeringPageTransfer},{WorkflowDependencyExecution}]=await Promise.all([import('@/core/engineering-workspace/revisionGeometry'),import('@/core/macro/workers/dependencyExecution')]);
     const transfer=engineeringPageTransfer(sessionSnapshot.pageGraph,pageGraphForCommit,input.ocrPagePolicy?.invalidatePageIds);
@@ -495,7 +499,8 @@ export async function commitDocumentMutation(
     }
 
   assertDocumentMutationOwner(owner);
-  if(v3&&v3Source&&v3Next&&sourceRevision&&v3.sameEngineeringRevision(v3Source,sourceRevision)){
+  if(v3&&v3Source&&v3Next&&sourceRevision){
+    if(!v3.sameEngineeringRevision(v3Source,sourceRevision))engineeringWarnings.push('Canvas source changed during transfer; captured geometry transferred, newer edits retained at source.');
     // Target bytes already have their immutable revision ID, but the history
     // cursor is not yet published. Stage only V3 data, never block PDF work
     // on an engineering storage failure.

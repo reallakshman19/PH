@@ -200,13 +200,16 @@ export async function performEditablePdfSave(
   confirmedTarget?: FileSystemFileHandle,
   delivery: 'save' | 'download-editable' = 'save',
 ): Promise<boolean> {
-  if (!isDocumentMutationOwnerCurrent(owner) || !owner.session.workingBytes || !owner.session.fileName) {
-    return false;
-  }
+  if (!owner.session.workingBytes || !owner.session.fileName) return false;
   const sessionActions = useSessionStore.getState();
   let stage: EditableSaveStage = 'preflight';
+  // Keep the last coherent captured PDF even if the active document changes
+  // or a later export stage fails. Never apply it to a different session.
+  let recoveryBytes = owner.session.workingBytes;
+  let recoveryIncludesComposition = false;
 
   try {
+    assertDocumentMutationOwner(owner);
     await flushWriterEditorForSave();
     assertDocumentMutationOwner(owner);
     sessionActions.beginSaveOperation(delivery === 'download-editable'
@@ -290,6 +293,10 @@ export async function performEditablePdfSave(
         ...(formFieldValues ? { formFieldValues } : {}),
       });
       let bytes = composed.bytes;
+      if (composed.pageCount === session.pageCount && bytes.byteLength) {
+        recoveryBytes = bytes;
+        recoveryIncludesComposition = true;
+      }
       recoveryWarnings.push(...(composed.recoveryWarnings ?? []));
       for (const warning of composed.writerExportWarnings ?? []) {
         recoveryWarnings.push(`Page ${warning.pageNumber}, callout ${warning.elementId}: ${warning.fallback === 'skipped' ? 'not applied; edit remains open' : 'raster fallback used'}. ${warning.reason}`);
@@ -313,6 +320,7 @@ export async function performEditablePdfSave(
           writerRecoveryNeeded = true;
           recoveryWarnings.push('Editable Writer layer not applied: ' + String(error));
         }
+        if (composed.pageCount === session.pageCount && bytes.byteLength) recoveryBytes = bytes;
         if (bytes.byteLength > FileAdapter.MAX_PDF_SIZE_BYTES) {
           recoveryWarnings.push('Output exceeds the current PDF reopening size limit.');
         }
@@ -393,7 +401,7 @@ export async function performEditablePdfSave(
             sessionActions.setSaveHandle(nextHandle, savedFingerprint);
           }
         } catch (err) {
-          if (!isDocumentMutationOwnerCurrent(owner)) return false;
+          if (!isDocumentMutationOwnerCurrent(owner)) throw err;
           if (err instanceof DOMException && err.name === 'AbortError') {
             const message = 'Save cancelled. No download started.';
             useSessionStore.setState({ saveState: { status: 'idle', message } });
@@ -435,8 +443,36 @@ export async function performEditablePdfSave(
       return unchanged;
     });
   } catch (err) {
-    if (!isDocumentMutationOwnerCurrent(owner)) return false;
     const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      if (isDocumentMutationOwnerCurrent(owner)) {
+        useSessionStore.setState({ saveState: { status: 'idle', message: 'Save cancelled. No download started.' } });
+        addToast({ type: 'info', title: 'Save Cancelled', message: 'Save cancelled. No download started.' });
+      }
+      return false;
+    }
+    // A composition failure or a changed destination must not discard a
+    // usable captured revision. Deliver a separate file and leave unresolved
+    // edits dirty; only actual delivery failure enters the error path.
+    try {
+      const outputName = owner.session.fileName.replace(/\.pdf$/i, '') + '-editable-recovery.pdf';
+      FileAdapter.downloadBytes(recoveryBytes, outputName);
+      const detail = 'Download started for ' + outputName + '. ' +
+        (recoveryIncludesComposition ? 'Last completed PDF composition retained.' : 'Captured working PDF retained; pending overlay edits may not be included.') +
+        ' The original file was not overwritten by this recovery. ' + message;
+      if (isDocumentMutationOwnerCurrent(owner)) {
+        useSessionStore.setState({ isDirty: true, saveState: { status: 'idle', completedAt: Date.now(), message: detail } });
+        sessionActions.recordSaveExportAction({ type: 'DOWNLOAD_PROCESSED_PDF' }, 'success', detail);
+      }
+      addToast({ type: 'info', title: 'Save recovered as download', message: detail, duration: 20000 });
+      return false;
+    } catch (deliveryError) {
+      logError('session', 'Recovery PDF delivery failed', { error: String(deliveryError), stage });
+    }
+    if (!isDocumentMutationOwnerCurrent(owner)) {
+      addToast({ type: 'error', title: 'Recovery download failed', message: 'The captured PDF could not be delivered. ' + message });
+      return false;
+    }
     const detail = err instanceof PdfDiskWriteError
       ? `${diskWriteFailure[err.stage]} Edits remain unsaved. Check the destination or use Download editable copy.`
       : message.startsWith('NATIVE_RICH_TEXT_EDIT_UNSUPPORTED:')

@@ -16,13 +16,13 @@ test('Canvas region writes retain concurrent same-key alternatives across tabs',
   };
   const save=async()=>{
     const {p,key,session,docId}=(window as unknown as {irCanvas:any}).irCanvas;
-    try{await p.persistProject(docId,new Map([[key,session]]));return 'saved';}catch(error){return (error as Error).name;}
+    const result=await p.persistProject(docId,new Map([[key,session]]));return result.alternatives?'alternate retained':'saved';
   };
   await page.evaluate(make,{docId,label:'original',load:false});
   expect(await page.evaluate(save)).toBe('saved');
   await Promise.all([page.evaluate(make,{docId,label:'first tab',load:true}),second.evaluate(make,{docId,label:'second tab',load:true})]);
   expect(await page.evaluate(save)).toBe('saved');
-  expect(await second.evaluate(save)).toBe('EngineeringRegionConflict');
+  expect(await second.evaluate(save)).toBe('alternate retained');
   const outcome=await page.evaluate(async()=>{
     const {p,docId}=(window as unknown as {irCanvas:any}).irCanvas;
     const canonical=await p.loadProject(docId);

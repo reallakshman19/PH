@@ -11,6 +11,20 @@ export function captureActiveEngineeringRevision(documentId:string,revision:stri
   const rows=[...map].filter(([,session])=>{const input=session.present.base.acquired.input;return input.documentId===documentId&&input.revision===revision;});
   return rows.length?makeArchive(documentId,new Map(rows)):undefined;
 }
+/** Recover persisted regions even when no Canvas workspace was opened in
+ * this session. Existing live edits remain authoritative; only missing exact
+ * revision keys are decoded and restored. */
+export async function captureEngineeringRevisionForMutation(documentId:string,revision:string):Promise<{archive?:EngineeringProjectArchive;warnings:string[]}>{
+  const warnings:string[]=[];
+  if(typeof indexedDB!=='undefined'){
+    try{
+      const map=engineeringSessions(documentId);
+      const recovered=await loadProject(documentId,revision,new Set(map.keys()));
+      if(recovered)restoreSessions(recovered,map);
+    }catch(error){warnings.push('Canvas local recovery unavailable: '+String(error));}
+  }
+  return {archive:captureActiveEngineeringRevision(documentId,revision),warnings};
+}
 export function sameEngineeringRevision(snapshot:EngineeringProjectArchive,revision:string):boolean{
   const current=captureActiveEngineeringRevision(snapshot.documentId,revision);
   return !!current&&current.regions.length===snapshot.regions.length&&current.regions.every((row,index)=>row.key===snapshot.regions[index].key&&row.document===snapshot.regions[index].document);
@@ -40,8 +54,10 @@ export async function prepareDurableEngineeringRevision(archive:EngineeringProje
   if(pending.regions.length!==candidate.regions.length)warnings.push('Existing live Canvas V3 target edits retained.');
   if(typeof indexedDB==='undefined')return {archive:pending,warnings:[...warnings,'Canvas V3 local persistence unavailable; prepared graph retained in memory.']};
   try{
-    const {stored,existingKeys}=await stageEngineeringRevision(pending);
-    if(existingKeys.length)warnings.push('Existing persisted Canvas V3 target edits retained.');
+    const liveKeys=new Set(candidate.regions.filter(row=>live?.has(row.key)).map(row=>row.key));
+    const {stored,existingKeys,alternatives}=await stageEngineeringRevision(candidate,liveKeys);
+    if(existingKeys.length)warnings.push('Existing Canvas V3 target edits retained.');
+    if(alternatives)warnings.push(alternatives+' transferred Canvas region(s) retained as alternate local recovery copies.');
     return {archive:{...pending,regions:stored},warnings};
   }catch(error){return {archive:pending,warnings:[...warnings,'Canvas V3 local persistence unavailable; prepared graph retained in memory: '+String(error)]};}
 }

@@ -24,7 +24,7 @@ import type {RouteAttributes} from '@/core/engineering-v3/topology';
 import type {ComponentKind} from '@/core/engineering-v3/components';
 import {pointAt} from '@/core/engineering-v3/geometry';
 import {sourceOfEngineeringRoute} from '@/core/engineering-v3/rasterAttribution';
-import {loadProject,persistProject,restoreSessions,inheritEngineeringRegionPersistence,EngineeringRegionConflict,countEngineeringRegionConflicts,exportEngineeringRegionConflicts} from '@/core/engineering-v3/projectPersistence';
+import {loadProject,persistProject,restoreSessions,inheritEngineeringRegionPersistence,countEngineeringRegionConflicts,exportEngineeringRegionConflicts} from '@/core/engineering-v3/projectPersistence';
 import {makeArchive,exportProjectZip,importProjectFile,isArchiveGeometryOmitted} from '@/core/engineering-v3/projectArchive';
 import {editsForCadPreview,executeCadTransaction} from '@/core/cad-modeling/cadProjectEditsStore';
 import {nativeEditsToRoutes,routeCadEdits} from '@/core/engineering-v3/nativeInterop';
@@ -155,13 +155,13 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
     if(!session)return;
     engineeringSessions(docId).set(key,session);
     let live=true;
-    void persistProject(docId,engineeringSessions(docId)).then(()=>{if(live)setStorageNotice('Saved locally');}).catch(error=>{
+    void persistProject(docId,engineeringSessions(docId)).then(result=>{
       if(!live)return;
-      if(error instanceof EngineeringRegionConflict){
+      if(result.alternatives){
         setStorageNotice('Concurrent Canvas edits retained separately. Export alternate edits to recover them.');
-        void countEngineeringRegionConflicts(docId).then(count=>{if(live)setConflictCount(count);}).catch(()=>{if(live)setConflictCount(error.count);});
-      }else setStorageNotice('Local save unavailable. Export a project ZIP to retain changes.');
-    });
+        void countEngineeringRegionConflicts(docId).then(count=>{if(live)setConflictCount(count);}).catch(()=>{if(live)setConflictCount(result.alternatives);});
+      }else setStorageNotice('Saved locally');
+    }).catch(()=>{if(live)setStorageNotice('Local save unavailable. Export a project ZIP to retain changes.');});
     return()=>{live=false;};
   },[key,session,docId]);
   async function saveAlternateEdits(){
@@ -193,10 +193,9 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       const restored=engineeringSessions(docId).get(key);
       if(restored){setSession(restored);setProfile(restored.present.base.profile);setSelected([]);}
       setProjectTick(t=>t+1);
-      void persistProject(docId,engineeringSessions(docId)).catch(error=>{
-        if(error instanceof EngineeringRegionConflict){setStorageNotice('Concurrent edits retained separately. Export alternate edits.');void countEngineeringRegionConflicts(docId).then(setConflictCount).catch(()=>setConflictCount(error.count));}
-        else setStorageNotice('Local save unavailable. Export a project ZIP.');
-      });
+      void persistProject(docId,engineeringSessions(docId)).then(result=>{
+        if(result.alternatives){setStorageNotice('Concurrent edits retained separately. Export alternate edits.');void countEngineeringRegionConflicts(docId).then(setConflictCount).catch(()=>setConflictCount(result.alternatives));}
+      }).catch(()=>setStorageNotice('Local save unavailable. Export a project ZIP.'));
       setNotice('Restored '+archive.regions.length+' regions. '+notes.join(' '));
     }catch(e){setNotice(String(e));}
   }
