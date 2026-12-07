@@ -4,12 +4,14 @@ import {useWriterV2Store} from '@/core/writer-v2/writerV2Store';
 import type { MacroRecipe } from './types';
 import type { MacroResourceLimits } from './resourceBudget';
 import { executeMacroRecipe, type MacroExecutionResult } from './executor';
-import { useSessionStore } from '@/core/session/store';
+import { useSessionStore, getDocumentSessionGeneration } from '@/core/session/store';
 import { useMacroOutputQueueStore } from './outputQueueStore';
 import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
 import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
-import { sameMacroPreview, snapshotMacroPreview, type MacroPreviewIdentity } from './previewIdentity';
+import { sameMacroPreview, sameMacroSource, sameMacroNavigation, snapshotMacroPreview, type MacroPreviewIdentity } from './previewIdentity';
+import { DocumentWorkflowQueue } from './documentWorkflowQueue';
+import { reconcileWorkflowNavigation } from './workflowNavigation';
 import { analyzeMacroWorkflowRisk } from './risk';
 
 export interface SessionMacroRunOptions {
@@ -23,13 +25,19 @@ export interface SessionMacroRunOptions {
   expectedPreview?: MacroPreviewIdentity;
 }
 
-let runPromise: Promise<unknown> = Promise.resolve();
+const workflowQueue = new DocumentWorkflowQueue();
+
+function sessionQueueKey(session: ReturnType<typeof useSessionStore.getState>, generation: number): string {
+  return JSON.stringify([generation, session.sourceId ?? session.documentKey]);
+}
 
 async function runMacroRecipeAgainstSessionNow(
   recipe: MacroRecipe,
   options?: SessionMacroRunOptions,
   captured?: ReturnType<typeof useSessionStore.getState>,
   capturedIdentity?: MacroPreviewIdentity,
+  capturedWriter?: ReturnType<typeof useWriterV2Store.getState>,
+  detachedSource=false,
 ) {
   const session = captured??useSessionStore.getState();
 
@@ -48,21 +56,26 @@ async function runMacroRecipeAgainstSessionNow(
 
   const dryRun = options?.dryRun === true || recipe.dryRun === true;
   const donorFiles = options?.donorFiles ?? {};
-  const writerAtStart=useWriterV2Store.getState();
+  const writerAtStart=capturedWriter??useWriterV2Store.getState();
   const splitRun=!dryRun&&analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages');
   const liveOverlay=writerAtStart.documentMeta?.mode==='pdfOverlay'&&writerAtStart.currentDocumentFingerprint===session.documentKey;
   const containsExtract=(steps:MacroRecipe['steps']):boolean=>steps.some(step=>step.enabled!==false&&(step.op==='extract_pages'||(step.op==='conditional'&&(containsExtract(step.then)||containsExtract(step.else??[])))));
   let project:WorkflowProjectDependencies|undefined;
   const captureWarnings:string[]=[];
-  if(!dryRun&&session.documentKey&&(splitRun||containsExtract(recipe.steps))){
+  if(!dryRun&&session.documentKey&&(splitRun||containsExtract(recipe.steps))&&!detachedSource){
     const fingerprint=session.documentKey;
     const [{useOcrStore},{createOcrProjectPayloadFromStore},{captureEngineeringData},v3]=await Promise.all([import('@/core/ocr/ocrStore'),import('@/core/ocr/ocrHydrationBridge'),import('@/core/engineering-workspace/store'),import('@/core/engineering-v3/sharedProject')]);
-    const ocr=useOcrStore.getState();
-    project={fingerprint,ocrProject:ocr.documentFingerprint===fingerprint&&(ocr.result||ocr.regions.length||ocr.corrections.length)?createOcrProjectPayloadFromStore({store:ocr,documentFingerprint:fingerprint}):undefined,engineering:captureEngineeringData(session.workingBytes)};
-    try{project.engineeringV3=await v3.captureEngineeringProject(fingerprint,session.activeRevisionId??fingerprint);}catch(error){captureWarnings.push('Canvas V3 snapshot unavailable; live project retained: '+String(error));}
+    // Imports yield to the UI. Do not read singleton project stores belonging
+    // to a different document if the user switched in the meantime.
+    if(sameMacroSource(executionIdentity,snapshotMacroPreview(executionIdentity.recipeSignature,useSessionStore.getState()))){
+      const ocr=useOcrStore.getState();
+      project={fingerprint,ocrProject:ocr.documentFingerprint===fingerprint&&(ocr.result||ocr.regions.length||ocr.corrections.length)?createOcrProjectPayloadFromStore({store:ocr,documentFingerprint:fingerprint}):undefined,engineering:captureEngineeringData(session.workingBytes)};
+      try{project.engineeringV3=await v3.captureEngineeringProject(fingerprint,session.activeRevisionId??fingerprint);}catch(error){captureWarnings.push('Canvas V3 snapshot unavailable; live project retained: '+String(error));}
+    }else captureWarnings.push('Active source changed during project capture; no unrelated OCR/engineering data was imported.');
   }
   const detachedLiveExtract=!dryRun&&(liveOverlay&&writerAtStart.elements.length>0||hasWorkflowProject(project))&&containsExtract(recipe.steps);
-  const detachedRun=splitRun||detachedLiveExtract;
+  if(detachedSource)captureWarnings.push('The queued workflow source is no longer active. Processing its captured PDF independently; uncaptured live OCR/engineering state is not included.');
+  const detachedRun=splitRun||detachedLiveExtract||detachedSource;
   const supportedSplitOverlay=detachedRun&&(liveOverlay&&writerAtStart.elements.length>0||hasWorkflowProject(project))&&!writerAtStart.elements.some(element=>element.flowToPages);
   const runtimeRecipe: MacroRecipe = dryRun
     ? {
@@ -113,20 +126,23 @@ async function runMacroRecipeAgainstSessionNow(
     const extractionOnly=!splitRun&&recipe.steps.every(step=>step.enabled===false||['extract_pages','select_pages','apply_template_vars'].includes(step.op));
     const outputs=[...(extractionOnly?[]:[{name:'Workflow-'+(session.fileName??'document.pdf'),bytes:result.finalBytes}]),...result.outputFiles];
     const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs,{sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
-    return {...result,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,...captureWarnings,'[output] Editable extraction/Split completed as separate outputs; original unchanged. Save queued PDFs.',...(liveOverlay&&writerAtStart.elements.length&&!supportedSplitOverlay?['[warning] Existing flowing Writer objects remain in the open source; detached outputs do not include that live flow model.']:[]),...(custody.warning?[custody.warning]:[])]};
+    return {...result,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,...captureWarnings,detachedSource?'[output] Captured-source workflow completed as separate outputs; active document unchanged. Save queued PDFs.':'[output] Editable extraction/Split completed as separate outputs; original unchanged. Save queued PDFs.',...(liveOverlay&&writerAtStart.elements.length&&!supportedSplitOverlay?['[warning] Existing flowing Writer objects remain in the open source; detached outputs do not include that live flow model.']:[]),...(custody.warning?[custody.warning]:[])]};
   }
   if (!dryRun && executionSucceeded && result.stepResults.length > 0 && result.stepResults.every(step=>step.skipped||step.status==='warning') && result.finalBytes===session.workingBytes && !result.outputFiles.length && result.stepResults.every(step=>!step.sideEffects.some(effect=>effect.type!=='log'))) {
     return {...result,outcome:'no_changes_applied' as const,logs:result.logs.some(message=>message.includes('No document changes were applied'))?result.logs:[...result.logs,'[warning] No document changes were applied.']};
   }
   if (!dryRun && executionSucceeded) {
-    // A queued run may outlive the document or selection it originally read.
-    // The command bus guards commit ownership; reject the stale source earlier.
-    if (previewChanged || (liveOverlay&&(useWriterV2Store.getState().elements!==writerAtStart.elements||useWriterV2Store.getState().assetRecords!==writerAtStart.assetRecords)) || !sameMacroPreview(
-      executionIdentity,
-      snapshotMacroPreview(executionIdentity.recipeSignature, useSessionStore.getState()),
-    )) {
-      return recoverCopy('Document or selection changed; completed workflow retained as a separate copy.');
+    // Actual revision conflicts retain both versions. Mere navigation must
+    // not invalidate a completed mutation: map latest user intent by lineage.
+    const liveSession=useSessionStore.getState();
+    const liveIdentity=snapshotMacroPreview(executionIdentity.recipeSignature,liveSession);
+    if (previewChanged || (liveOverlay&&(useWriterV2Store.getState().elements!==writerAtStart.elements||useWriterV2Store.getState().assetRecords!==writerAtStart.assetRecords)) || !sameMacroSource(executionIdentity,liveIdentity)) {
+      return recoverCopy('Document revision or editable content changed; completed workflow retained as a separate copy.');
     }
+    const navigationChanged=!sameMacroNavigation(executionIdentity,liveIdentity);
+    const navigation=navigationChanged&&result.pageLineage?.length
+      ? reconcileWorkflowNavigation(result.pageLineage,liveSession.selectedPages,liveSession.viewState.currentPage)
+      : {selectedPages:result.selectedPages,currentPage:result.currentPage};
     if (options?.abortSignal?.aborted) {
       return recoverCopy('Cancelled before commit; completed PDF retained separately.',true);
     }
@@ -144,7 +160,7 @@ async function runMacroRecipeAgainstSessionNow(
           type: 'APPLY_WORKING_COPY',
           payload: {
             binaryResourceId,
-            nextPageCount: result.stepResults
+            nextPageCount: result.pageLineage?.length ?? result.stepResults
               .flatMap((stepResult) => stepResult.sideEffects)
               .filter((effect) => effect.type === 'page_count_changed')
               .at(-1)?.newCount
@@ -155,8 +171,8 @@ async function runMacroRecipeAgainstSessionNow(
               recipeName: recipe.name,
               stepCount: recipe.steps.length,
             },
-            selectedPages: result.selectedPages,
-            nextCurrentPage: result.currentPage,
+            selectedPages: navigation.selectedPages,
+            nextCurrentPage: navigation.currentPage,
             pageLineage: result.pageLineage,
             macroWriterElements:result.stagedWriterState?.elements,
           },
@@ -208,10 +224,18 @@ export async function runMacroRecipeAgainstSession(
   recipe: MacroRecipe,
   options?: SessionMacroRunOptions,
 ) {
-  const captured=options?.expectedPreview?useSessionStore.getState():undefined;
-  const identity=captured?snapshotMacroPreview(options!.expectedPreview!.recipeSignature,captured):undefined;
+  const captured=useSessionStore.getState();
+  const capturedWriter=useWriterV2Store.getState();
   const recipeSnapshot=JSON.parse(JSON.stringify(recipe)) as MacroRecipe;
-  const run = runPromise.then(() => runMacroRecipeAgainstSessionNow(recipeSnapshot, options,captured,identity));
-  runPromise = run.catch(() => undefined);
-  return run;
+  const signature=options?.expectedPreview?.recipeSignature??JSON.stringify(recipeSnapshot);
+  const identity=snapshotMacroPreview(signature,captured);
+  const key=sessionQueueKey(captured,identity.sessionGeneration);
+  return workflowQueue.run(key,()=>{
+    const current=useSessionStore.getState();
+    const sameSession=sessionQueueKey(current,getDocumentSessionGeneration())===key;
+    // Queued runs on the same session retain the established sequential
+    // semantics. A document switch must never retarget an earlier request.
+    if(sameSession&&!options?.expectedPreview)return runMacroRecipeAgainstSessionNow(recipeSnapshot,options);
+    return runMacroRecipeAgainstSessionNow(recipeSnapshot,options,captured,identity,capturedWriter,!sameSession);
+  });
 }

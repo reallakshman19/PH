@@ -206,6 +206,19 @@ describe('sessionRunner slice 12', () => {
     expect(useMacroOutputQueueStore.getState().outputs).toHaveLength(1);
   });
 
+  it('does not reject completed work solely because the user changed selection', async () => {
+    commandExecute.mockResolvedValueOnce({success:true,mutated:true,message:'ok'});
+    vi.mocked(PdfEditAdapter.rotatePages).mockImplementationOnce(async()=>{
+      useSessionStore.setState({selectedPages:[]});
+      return new Uint8Array([9,9,9]);
+    });
+    const result=await runMacroRecipeAgainstSession(recipe);
+    expect(result.success).toBe(true);
+    expect(commandExecute).toHaveBeenCalledWith(expect.objectContaining({
+      command:expect.objectContaining({payload:expect.objectContaining({selectedPages:[]})}),
+    }));
+  });
+
   it('does not dispatch a warning-only unbound donor result', async () => {
     const failedRecipe: MacroRecipe = {
       id: 'bad',
