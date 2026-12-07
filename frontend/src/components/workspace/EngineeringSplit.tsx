@@ -4,11 +4,12 @@ const MIN = 35;
 const MAX = 65;
 const clamp = (value: number) => Math.min(MAX, Math.max(MIN, value));
 
-export function EngineeringSplit({ pdf, engineering, showPdfOnNarrow, focus }: {
+export function EngineeringSplit({ pdf, engineering, showPdfOnNarrow, focus, pdfLabel = 'Normal PDF' }: {
   pdf: ReactNode;
   engineering: ReactNode;
   showPdfOnNarrow: boolean;
   focus?: 'pdf' | 'canvas';
+  pdfLabel?: string;
 }) {
   const layout = useRef<HTMLDivElement>(null);
   const [percent, setPercent] = useState(55);
@@ -17,7 +18,7 @@ export function EngineeringSplit({ pdf, engineering, showPdfOnNarrow, focus }: {
     <div className="@container relative h-full min-h-0 min-w-0">
       <div ref={layout} className="relative flex h-full min-w-0 overflow-hidden"
         data-testid="pdf-engineering-layout" style={{ '--pdf-pane-width': `${percent}%` } as CSSProperties}>
-        <div id="normal-pdf-pane" aria-label="Normal PDF" role="region"
+        <div id="normal-pdf-pane" aria-label={pdfLabel} role="region"
           inert={focus==='canvas'}
           className={`relative min-h-0 min-w-0 ${focus==='canvas'?'invisible':''} ${split
             ? `w-full @[40rem]:w-[var(--pdf-pane-width)] @[40rem]:shrink-0 ${showPdfOnNarrow ? '' : 'invisible @[40rem]:visible'}`

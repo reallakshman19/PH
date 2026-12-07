@@ -1180,29 +1180,20 @@ describe('PageSurface gesture consistency', () => {
     }));
   });
 
-  it('hides CAD chrome by default on general PDFs and reveals DrawingScaleBar and ScaleCalibrationDialog when toggled', async () => {
+  it('opens the existing calibration dialog only from the explicit Canvas sheet', async () => {
     await act(async () => {
       render(<EnggToolsProvider><EnggTools mobile={false} /><DocumentWorkspace /></EnggToolsProvider>);
     });
 
     expect(screen.queryByTestId('workspace-3d-canvas-container')).toBeNull();
     expect(screen.getByRole('button', { name: /^Canvas$/ })).toBeVisible();
-    expect(screen.queryByTestId('cad-tools-toggle-btn')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
-    expect(screen.getByTestId('cad-tools-toggle-btn')).toBeVisible();
-    expect(screen.queryByTestId('workspace-3d-canvas-container')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'CAD & Scale' })).toBeNull();
     expect(screen.queryByTestId('drawing-scale-bar')).toBeNull();
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('cad-tools-toggle-btn'));
-    });
-
-    const scaleBar = await screen.findByTestId('drawing-scale-bar');
-    expect(scaleBar).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('cad-tools-toggle-btn'));
-    expect(screen.queryByTestId('drawing-scale-bar')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('cad-tools-toggle-btn'));
-
+    fireEvent.click(screen.getByRole('button', { name: /^Canvas$/ }));
+    const launchCad = await screen.findByRole('button', { name: 'CAD & Scale' });
+    expect(screen.queryByTestId('drawing-scale-bar')).toBeNull();
+    fireEvent.click(launchCad);
+    expect(await screen.findByTestId('drawing-scale-bar')).toBeInTheDocument();
     const scaleButton = screen.getByRole('button', { name: /scale:/i });
     await act(async () => {
       fireEvent.click(scaleButton);

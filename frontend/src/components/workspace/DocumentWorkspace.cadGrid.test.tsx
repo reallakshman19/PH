@@ -6,6 +6,7 @@ import { DocumentWorkspace } from './DocumentWorkspace';
 import '@/core/annotations/register-all';
 import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
+import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 
 class ResizeObserverMock {
   observe() {}
@@ -53,6 +54,7 @@ vi.mock('virtua', () => ({
 describe('DocumentWorkspace - CAD Grid & Polar Tracking Integration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useCanvasPresentation.getState().close();
     useSessionStore.setState({
       workingBytes: new Uint8Array([1, 2, 3]),
       documentKey: 'test-cad-grid-key',
@@ -84,18 +86,23 @@ describe('DocumentWorkspace - CAD Grid & Polar Tracking Integration', () => {
     }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
   });
 
-  it('renders CadDraftingToolbar when CAD tools are toggled and cycles grid overlay', async () => {
-    useEditorStore.setState({ cadToolsOpen: false });
+  it('keeps grid, snap, and HUD inside the explicit Canvas sheet', async () => {
+    useEditorStore.setState({ activeTool: 'line', cadGridMode: 'isometric', cadGridSnap: true });
     await act(async () => {
       render(<EnggToolsProvider><EnggTools mobile={false} /><DocumentWorkspace /></EnggToolsProvider>);
     });
 
     expect(screen.queryByTestId('cad-drafting-toolbar')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('cad-tools-toggle-btn'));
-    });
-
+    expect(screen.queryByTestId('cad-grid-overlay')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'CAD & Scale' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Canvas$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'CAD & Scale' }));
+    const sheet = screen.getByRole('region', { name: 'Canvas CAD sheet' });
+    expect(screen.getByTestId('cad-grid-overlay')).toBeInTheDocument();
+    expect(screen.getByTestId('cad-continuous-modeling-hud')).toBeInTheDocument();
+    fireEvent.keyDown(sheet.getElementsByTagName('h2')[0], { key: 'F5' });
+    expect(useEditorStore.getState().cadIsoplane).toBe('top');
+    fireEvent.click(screen.getByTestId('cad-grid-mode-btn'));
     // Drafting toolbar is in the dock
     const toolbar = screen.getByTestId('cad-drafting-toolbar');
     expect(toolbar).toBeInTheDocument();
@@ -121,5 +128,12 @@ describe('DocumentWorkspace - CAD Grid & Polar Tracking Integration', () => {
     expect(screen.getByTestId('cad-grid-overlay')).toBeInTheDocument();
     // In isometric mode, isoplane button appears in toolbar
     expect(screen.getByTestId('cad-isoplane-btn')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Exit to PDF' }));
+    expect(screen.getByRole('region', { name: 'Normal PDF' })).toBeVisible();
+    expect(screen.queryByTestId('cad-drafting-toolbar')).toBeNull();
+    expect(screen.queryByTestId('cad-grid-overlay')).toBeNull();
+    expect(useEditorStore.getState()).toMatchObject({ activeTool: 'line', cadGridMode: 'isometric', cadGridSnap: true });
+    fireEvent.keyDown(window, { key: 'F5' });
+    expect(useEditorStore.getState().cadIsoplane).toBe('top');
   });
 });

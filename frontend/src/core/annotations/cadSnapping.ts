@@ -25,6 +25,9 @@ export interface GridSnapOptions {
   gridSpacing?: number;
   isoplane?: IsoplaneMode;
   snapEnabled?: boolean;
+  /** Explicit engineering draft modes; normal PDF stays freehand (Shift is unchanged). */
+  ortho?: boolean;
+  polarStepDeg?: number;
 }
 
 export interface SnapPoint {
@@ -257,6 +260,10 @@ export function resolveLineEndpoint(
     return { point: constrainAngleTo45(origin, cursor), snapResult: null, angleConstrained: true };
   }
 
+  if (gridOptions?.ortho && (cursor.x !== origin.x || cursor.y !== origin.y)) {
+    return { point: constrainAngleToStep(origin, cursor, 90), snapResult: null, angleConstrained: true };
+  }
+
   // 1. Highest priority: magnetic snap to existing annotation geometry
   const snapResult = findSnapTarget(cursor, snapPoints);
   if (snapResult.snapped) {
@@ -284,6 +291,15 @@ export function resolveLineEndpoint(
     };
   }
 
+  const polarStep = gridOptions?.polarStepDeg;
+  if (polarStep && Number.isFinite(polarStep) && polarStep > 0
+    && (cursor.x !== origin.x || cursor.y !== origin.y)) {
+    const angle = Math.atan2(cursor.y - origin.y, cursor.x - origin.x) * 180 / Math.PI;
+    if (Math.abs(angle - Math.round(angle / polarStep) * polarStep) <= 4) {
+      return { point: constrainAngleToStep(origin, cursor, polarStep), snapResult: null, angleConstrained: true };
+    }
+  }
+
   return { point: { x: cursor.x, y: cursor.y }, snapResult: null, angleConstrained: false };
 }
 
@@ -292,6 +308,10 @@ export function resolveLineEndpoint(
  * (0°, 45°, 90°, 135°, 180°, -45°, -90°, -135°), used for orthogonal CAD drafting.
  */
 export function constrainAngleTo45(origin: Point2D, target: Point2D): Point2D {
+  return constrainAngleToStep(origin, target, 45);
+}
+
+function constrainAngleToStep(origin: Point2D, target: Point2D, stepDegrees: number): Point2D {
   const dx = target.x - origin.x;
   const dy = target.y - origin.y;
   const length = Math.hypot(dx, dy);
@@ -299,7 +319,7 @@ export function constrainAngleTo45(origin: Point2D, target: Point2D): Point2D {
   if (length === 0) return { ...target };
 
   const angle = Math.atan2(dy, dx);
-  const step = Math.PI / 4; // 45 degrees in radians
+  const step = stepDegrees * Math.PI / 180;
   const snappedAngle = Math.round(angle / step) * step;
 
   return {

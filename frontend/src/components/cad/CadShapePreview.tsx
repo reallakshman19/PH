@@ -38,7 +38,10 @@ export function CadShapePreview({ shapes, pipes, onChoosePdfRegion }: { shapes: 
       </div>}
       {pages.map(({ page, items, bounds }) => (
         <figure key={page} className="mb-3 rounded border border-slate-300 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
-          <figcaption>Page {page} · {items.filter(item=>!item.pipe).length} CAD outlines · {items.filter(item=>item.pipe).length} pipe runs</figcaption>
+          <figcaption>
+            Page {page} · {countGeometry(items.filter(item => !item.pipe).length, 'CAD outline')}
+            {' · '}{countGeometry(items.filter(item => item.pipe).length, 'pipe run')}
+          </figcaption>
           <svg role="img" aria-label={items.some(item=>item.pipe)?`2D geometry from page ${page}`:`CAD outlines from page ${page}`} viewBox={bounds} className="h-[min(50vh,420px)] w-full text-sky-700 dark:text-sky-300">
             {items.map(({ id, pipe, points }) => (
               <polyline key={id} points={points.map(({ x, y }) => `${x},${y}`).join(' ')} fill="none" stroke="currentColor" data-geometry-kind={pipe?"pipe-run":"cad-outline"} className={pipe?"text-emerald-700 dark:text-emerald-300":undefined} strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
@@ -49,3 +52,5 @@ export function CadShapePreview({ shapes, pipes, onChoosePdfRegion }: { shapes: 
     </div>
   );
 }
+
+function countGeometry(count: number, singular: string): string { return count + ' ' + singular + (count === 1 ? '' : 's'); }

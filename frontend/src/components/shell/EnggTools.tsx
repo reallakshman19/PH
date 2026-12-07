@@ -11,8 +11,6 @@ type EnggContextValue = {
   openCadDrawing: () => void;
   setPdfTools: React.Dispatch<React.SetStateAction<PdfTools | null>>;
   focusTool: (tool: PdfEnggTool | EngineeringWorkspaceTool) => void;
-  workspaceToolsHost: HTMLDivElement | null;
-  setWorkspaceToolsHost: React.Dispatch<React.SetStateAction<HTMLDivElement | null>>;
   toolRefs: React.RefObject<Partial<Record<PdfEnggTool | EngineeringWorkspaceTool, HTMLButtonElement | null>>>;
 };
 
@@ -34,10 +32,9 @@ export const pdfEnggTools = [
 export function EnggToolsProvider({ children }: React.PropsWithChildren) {
   const { launch, picker } = useCadDrawingPicker();
   const [pdfTools, setPdfTools] = React.useState<PdfTools | null>(null);
-  const [workspaceToolsHost, setWorkspaceToolsHost] = React.useState<HTMLDivElement | null>(null);
   const toolRefs = React.useRef<Partial<Record<PdfEnggTool | EngineeringWorkspaceTool, HTMLButtonElement | null>>>({});
   const focusTool = React.useCallback((tool: PdfEnggTool | EngineeringWorkspaceTool) => toolRefs.current[tool]?.focus({preventScroll:true}), []);
-  const value = React.useMemo(() => ({ pdfTools, setPdfTools, focusTool, toolRefs, workspaceToolsHost, setWorkspaceToolsHost, openCadDrawing: launch }), [pdfTools, focusTool, workspaceToolsHost, launch]);
+  const value = React.useMemo(() => ({ pdfTools, setPdfTools, focusTool, toolRefs, openCadDrawing: launch }), [pdfTools, focusTool, launch]);
   return <EnggContext.Provider value={value}>{children}{picker}</EnggContext.Provider>;
 }
 
@@ -45,13 +42,9 @@ export function useEnggTools() {
   return React.useContext(EnggContext);
 }
 
-export function EnggTools({ mobile, scaleTool }: { mobile: boolean; scaleTool?: React.ReactNode }) {
+export function EnggTools({ mobile }: { mobile: boolean }) {
   const context = useEnggTools();
   const pdfTools = context?.pdfTools;
-  const [workspaceToolsOpen, setWorkspaceToolsOpen] = React.useState(false);
-  const workspaceToolsAvailable = Boolean(pdfTools && !pdfTools.busy);
-  const showWorkspaceTools = workspaceToolsAvailable && workspaceToolsOpen;
-  const workspaceToolsId = React.useId();
   return (
     <div className={mobile ? "w-full min-w-0" : "py-0.5"}>
     <div role="group" aria-label="Engineering tools" className={mobile ? "grid w-full min-w-0 grid-cols-2 gap-1 py-1" : "flex shrink-0 items-center gap-1 whitespace-nowrap"}>
@@ -74,16 +67,7 @@ export function EnggTools({ mobile, scaleTool }: { mobile: boolean; scaleTool?: 
           <Icon size={16} aria-hidden="true" />{pdfEnggLabels[id]}
         </button>
       ))}
-      {scaleTool && <div className="flex items-center">{scaleTool}</div>}
-      <button type="button" disabled={!workspaceToolsAvailable} aria-expanded={showWorkspaceTools}
-        aria-controls={workspaceToolsId}
-        onClick={() => setWorkspaceToolsOpen((open) => !open)}
-        className={`rounded border px-2 text-left text-xs font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800 ${mobile ? "min-h-11" : "h-7"}`}>
-        Workspace tools
-      </button>
     </div>
-    <div id={workspaceToolsId} hidden={!showWorkspaceTools}
-      ref={showWorkspaceTools ? context?.setWorkspaceToolsHost : undefined} />
     </div>
   );
 }

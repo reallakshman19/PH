@@ -2,7 +2,6 @@ import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
 import { pdfEnggLabels, useEnggTools, type PdfEnggTool } from '@/components/shell/EnggTools';
 import { TestTube, UploadCloud } from 'lucide-react';
-import { createPortal } from 'react-dom';
 import { v4 as uuidv4 } from 'uuid';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Virtualizer, type VirtualizerHandle } from 'virtua';
@@ -109,7 +108,7 @@ import { CadGridOverlay } from '../cad/CadGridOverlay';
 import { CursorPolarTrackingHud } from '../cad/CursorPolarTrackingHud';
 import { CadDraftingToolbar } from '../cad/CadDraftingToolbar';
 import { ContinuousModelingHud } from '../cad/ContinuousModelingHud';
-import { useCadModelingStore } from '@/core/cad-modeling/store';
+import { INITIAL_TELEMETRY, useCadModelingStore } from '@/core/cad-modeling/store';
 import { usePipingTableStore } from '@/core/pipeline-geometry/table-store/pipingTableStore';
 import {
   buildBranchAnnotationData,
@@ -243,12 +242,10 @@ export const DocumentWorkspace: React.FC = () => {
     setInspectorTab,
     setRightPanelVisible,
     setMobileSheetOpen,
-    cadGridMode,
-    cadIsoplane,
-    cadGridSnap,
+    cadGridMode: storedCadGridMode,
+    cadIsoplane: storedCadIsoplane,
+    cadGridSnap: storedCadGridSnap,
     cadGridSpacing,
-    cadToolsOpen,
-    setCadToolsOpen,
   } = useEditorStore(useShallow((state) => ({
     activeTool: state.activeTool,
     annotationPlacementVersion: state.annotationPlacementVersion,
@@ -270,10 +267,6 @@ export const DocumentWorkspace: React.FC = () => {
       state.cadGridSnap ?? false,
     cadGridSpacing:
       state.cadGridSpacing ?? 20,
-    cadToolsOpen:
-      state.cadToolsOpen ?? false,
-    setCadToolsOpen:
-      state.setCadToolsOpen,
   })));
 
 
@@ -330,12 +323,24 @@ export const DocumentWorkspace: React.FC = () => {
 
   const sessionGeneration = useSessionStore(getDocumentSessionGeneration);
   const is3DOpen = useCanvasPresentation((state) => state.visible && state.generation === sessionGeneration);
+  const cadSheetActive = useCanvasPresentation((state) =>
+    state.visible && state.generation === sessionGeneration && state.draftingOnSheet);
+  const cadGridMode = cadSheetActive ? storedCadGridMode : 'none';
+  const cadGridSnap = cadSheetActive && storedCadGridSnap;
+  const cadIsoplane = cadSheetActive ? storedCadIsoplane : 'all';
+  const drafting = useCadModelingStore(state => state.drafting);
+  const cadOrtho = cadSheetActive && drafting.orthoEnabled;
+  const cadPolarStep = cadSheetActive && drafting.polarTrackingEnabled ? drafting.polarAngleStepDeg : undefined;
+  const toggleSheetGrid = () => useEditorStore.getState().setCadGridMode(cadGridMode === 'none' ? 'ortho' : 'none');
+  const toggleSheetGridSnap = () => useEditorStore.getState().toggleCadGridSnap();
   const engg = useEnggTools();
   const setPdfTools = engg?.setPdfTools;
   const focusPdfTool = engg?.focusTool;
   const takeoffOpen = useTakeoffPresentation(state => state.generation === sessionGeneration);
   const traceOwner = useEngineeringStore(state => state.traceOwner);
   const tracingEngineering = traceOwner?.generation === sessionGeneration && activeTool==='perimeter-takeoff';
+  // MTO tracing retains its built-in object snap, independent of CAD preferences.
+  const cadObjectSnap = (cadSheetActive && drafting.objectSnapEnabled) || tracingEngineering;
   React.useEffect(() => {
     if (traceOwner && (traceOwner.generation !== sessionGeneration || activeTool !== 'perimeter-takeoff')) cancelEngineeringTrace();
   }, [traceOwner, sessionGeneration, activeTool]);
@@ -458,6 +463,18 @@ export const DocumentWorkspace: React.FC = () => {
   const [activeSnapResult, setActiveSnapResult] = React.useState<SnapResult | null>(null);
   const [isAngleConstrained, setIsAngleConstrained] = React.useState(false);
   const [showScaleDialog, setShowScaleDialog] = React.useState(false);
+  const cadSheetHeading = React.useRef<HTMLHeadingElement>(null);
+  React.useLayoutEffect(() => {
+    if (!cadSheetActive) return;
+    const prior = useEditorStore.getState().activeTool;
+    useEditorStore.getState().setActiveTool('select');
+    useCadModelingStore.setState({ telemetry: { ...INITIAL_TELEMETRY } });
+    cadSheetHeading.current?.focus({ preventScroll: true });
+    return () => {
+      useCadModelingStore.setState({ telemetry: { ...INITIAL_TELEMETRY } });
+      if (sessionGeneration === getDocumentSessionGeneration()) useEditorStore.getState().setActiveTool(prior);
+    };
+  }, [cadSheetActive, sessionGeneration]);
 
   const [cadLocation, setCadLocation] = React.useState<CadSourceLocation | null>(null);
   const revealedCadLocation = React.useRef<symbol | null>(null);
@@ -1009,9 +1026,9 @@ export const DocumentWorkspace: React.FC = () => {
   }, [addAnnotation, addManyAnnotations, sessionGeneration]);
 
   // Line and polyline drafts only belong to the same tool activation and PDF.
-  const [drawingOwner, setDrawingOwner] = React.useState({ annotationPlacementVersion, sessionGeneration });
-  if (drawingOwner.annotationPlacementVersion !== annotationPlacementVersion || drawingOwner.sessionGeneration !== sessionGeneration) {
-    setDrawingOwner({ annotationPlacementVersion, sessionGeneration });
+  const [drawingOwner, setDrawingOwner] = React.useState({ annotationPlacementVersion, sessionGeneration, cadSheetActive });
+  if (drawingOwner.annotationPlacementVersion !== annotationPlacementVersion || drawingOwner.sessionGeneration !== sessionGeneration || drawingOwner.cadSheetActive !== cadSheetActive) {
+    setDrawingOwner({ annotationPlacementVersion, sessionGeneration, cadSheetActive });
     if (drawingLineStart !== null) setDrawingLineStart(null);
     if (drawingPolyline !== null) setDrawingPolyline(null);
     if (drawingLineCurrent !== null) setDrawingLineCurrent(null);
@@ -1028,6 +1045,10 @@ export const DocumentWorkspace: React.FC = () => {
     setIsAngleConstrained(false);
   }
 
+  React.useEffect(() => {
+    if (cadSheetActive) useCadModelingStore.getState().setActiveAnchor(drawingLineStart ?? drawingPolyline?.vertices.at(-1) ?? null);
+  }, [cadSheetActive, drawingLineStart, drawingPolyline]);
+
   // Manage window multi-vertex polyline mousemove/Enter/Backspace/Escape listeners cleanly
   React.useEffect(() => {
     if (!drawingPolyline) return;
@@ -1043,7 +1064,7 @@ export const DocumentWorkspace: React.FC = () => {
       const currentX = (e.clientX - rect.left) / scale;
       const currentY = (e.clientY - rect.top) / scale;
 
-      const snapPoints = collectPageSnapPoints(annotations, drawingPolyline.pageNumber);
+      const snapPoints = cadObjectSnap ? collectPageSnapPoints(annotations, drawingPolyline.pageNumber) : [];
       const resolved = resolveLineEndpoint(
         lastVert,
         { x: currentX, y: currentY },
@@ -1054,6 +1075,8 @@ export const DocumentWorkspace: React.FC = () => {
           gridSpacing: cadGridSpacing,
           isoplane: cadIsoplane,
           snapEnabled: cadGridSnap,
+          ortho: cadOrtho,
+          polarStepDeg: cadPolarStep,
         },
       );
       setActiveSnapResult(resolved.snapResult);
@@ -1106,6 +1129,9 @@ export const DocumentWorkspace: React.FC = () => {
     cadGridSpacing,
     cadIsoplane,
     cadGridSnap,
+    cadObjectSnap,
+    cadOrtho,
+    cadPolarStep,
     getPageCalibration,
     commitManualPlacement,
   ]);
@@ -1123,7 +1149,7 @@ export const DocumentWorkspace: React.FC = () => {
       const currentX = (e.clientX - rect.left) / scale;
       const currentY = (e.clientY - rect.top) / scale;
 
-      const snapPoints = collectPageSnapPoints(annotations, drawingLineStart.pageNumber);
+      const snapPoints = cadObjectSnap ? collectPageSnapPoints(annotations, drawingLineStart.pageNumber) : [];
       const resolved = resolveLineEndpoint(
         drawingLineStart,
         { x: currentX, y: currentY },
@@ -1134,6 +1160,8 @@ export const DocumentWorkspace: React.FC = () => {
           gridSpacing: cadGridSpacing,
           isoplane: cadIsoplane,
           snapEnabled: cadGridSnap,
+          ortho: cadOrtho,
+          polarStepDeg: cadPolarStep,
         },
       );
       const finalPoint = resolved.point;
@@ -1167,6 +1195,9 @@ export const DocumentWorkspace: React.FC = () => {
     cadGridSpacing,
     cadIsoplane,
     cadGridSnap,
+    cadObjectSnap,
+    cadOrtho,
+    cadPolarStep,
   ]);
 
   useAnnotationPersistence({
@@ -1499,6 +1530,10 @@ export const DocumentWorkspace: React.FC = () => {
           cadIsoplane={cadIsoplane}
           cadGridSpacing={cadGridSpacing}
           cadGridSnap={cadGridSnap}
+          cadSheetActive={cadSheetActive}
+          cadObjectSnap={cadObjectSnap}
+          cadOrtho={cadOrtho}
+          cadPolarStep={cadPolarStep}
           calibration={getPageCalibration(pageNumber)}
           guidedSelecting={drawingGuided}
           guidedReviewing={Boolean(guidedState?.crop)}
@@ -1580,7 +1615,7 @@ export const DocumentWorkspace: React.FC = () => {
   };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (is3DOpen || activeTool !== 'hand' || !event.isPrimary || event.button !== 0) return;
+    if ((is3DOpen && !cadSheetActive) || activeTool !== 'hand' || !event.isPrimary || event.button !== 0) return;
     // A Pan gesture must not capture clicks meant for an editor or command
     // button. Capturing here retargets pointer-up and prevents that click.
     if (event.target instanceof Element && event.target.closest(
@@ -1608,18 +1643,8 @@ export const DocumentWorkspace: React.FC = () => {
   };
 
   const loadingOriginalAnnotations = isNativeAnnotationLoadPending(nativeIntegrity, documentKey);
-  const hasCustomPageCalibration = Boolean(pageCalibrations[viewState.currentPage]);
-  const showCadChrome =
-    cadToolsOpen
-    || cadGridMode !== 'none'
-    || cadGridSnap
-    || ['measure', 'line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool)
-    || hasCustomPageCalibration;
-  const showDraftingHud = cadToolsOpen
-    || cadGridMode !== 'none'
-    || ['line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool);
-
   const close3D = () => {
+    setShowScaleDialog(false);
     setSourceOcrGeneration(null);
     setNarrowPdfAt({ request: takeoffRequest, canvas: false });
     useCanvasPresentation.getState().close();
@@ -1639,10 +1664,42 @@ export const DocumentWorkspace: React.FC = () => {
     if (useSessionStore.getState().viewState.currentPage !== scene.pageNumber) setPage(scene.pageNumber);
   };
 
+  const stopSheetDrafting = () => {
+    setShowScaleDialog(false);
+    useCanvasPresentation.getState().closeSheetDrafting();
+  };
+
   const pdfPane = (
     <div
       ref={containerRef}
       id="workspace-scroll-container"
+      onPointerMoveCapture={cadSheetActive ? event => {
+        const page = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-page]') : null;
+        if (!page) return;
+        const bounds = page.getBoundingClientRect();
+        const scale = viewState.zoom / 100;
+        useCadModelingStore.getState().updateCursor({
+          screen: { x: event.clientX, y: event.clientY },
+          world: { x: (event.clientX - bounds.left) / scale, y: (event.clientY - bounds.top) / scale },
+        });
+      } : undefined}
+      onKeyDown={event => {
+        if (!cadSheetActive || event.defaultPrevented || event.target instanceof Element
+          && event.target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
+        const cad = useCadModelingStore.getState();
+        const handle = event.key === 'F3' && !event.shiftKey ? cad.toggleObjectSnap
+          : event.key === 'F5' && cadGridMode === 'isometric' ? useEditorStore.getState().cycleCadIsoplane
+          : event.key === 'F7' ? toggleSheetGrid
+          : event.key === 'F8' ? cad.toggleOrtho
+          : event.key === 'F9' ? toggleSheetGridSnap
+          : event.key === 'F10' ? cad.togglePolarTracking : null;
+        if (handle && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault(); event.stopPropagation(); handle(); return;
+        }
+        if (event.key === 'Escape' && !drawingLineStart && !drawingPolyline) {
+          event.preventDefault(); event.stopPropagation(); stopSheetDrafting();
+        }
+      }}
       className={`relative flex flex-col h-full bg-slate-200 dark:bg-slate-950 overflow-hidden ${
         activeTool === 'hand' ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''
       }`}
@@ -1810,34 +1867,36 @@ export const DocumentWorkspace: React.FC = () => {
         </div>
 
 
-        {!guidedState && (showCadChrome || takeoffOpen || is3DOpen) && <div
-          role="toolbar" aria-label="Drawing controls"
-          className={`absolute left-4 z-40 flex max-w-[90%] flex-wrap items-center gap-2 ${showDraftingHud ? 'bottom-16' : 'bottom-4'}`}
-        >
-          {takeoffOpen && !is3DOpen && <button type="button" onClick={() => setNarrowPdfAt(null)}
-            className="rounded border bg-white px-2 py-1 text-xs dark:bg-slate-900 @[40rem]:hidden">Show MTO Takeoff</button>}
-          {showCadChrome && <>
-            <DrawingScaleBar
-              calibration={getPageCalibration(viewState.currentPage)}
-              scale={viewState.zoom / 100}
-              onOpenCalibration={() => setShowScaleDialog(true)}
-            />
-            <CadDraftingToolbar />
-            {cadToolsOpen && (
-              <button type="button" data-testid="cad-tools-close-btn" onClick={() => setCadToolsOpen(false)}
-                title="Hide CAD & Scale controls"
-                className="rounded border bg-white px-2 py-1 text-xs dark:bg-slate-900">
-                Hide CAD
-              </button>
-            )}
-          </>}
-        </div>}
-        {!guidedState && showDraftingHud && (
-          <ContinuousModelingHud className="!absolute !bottom-4 !left-1/2 !-translate-x-1/2" />
-        )}
+        {!guidedState && takeoffOpen && !is3DOpen && <button type="button" onClick={() => setNarrowPdfAt(null)}
+          className="absolute bottom-4 left-4 z-40 rounded border bg-white px-2 py-1 text-xs dark:bg-slate-900 @[40rem]:hidden">Show MTO Takeoff</button>}
       </div>
 
-      {showScaleDialog && pdfDoc && (
+      {cadSheetActive && !guidedState && (
+        <section aria-label="CAD &amp; Scale controls" className="order-first shrink-0 border-b bg-white dark:bg-slate-950">
+          <header className="flex flex-wrap items-center gap-2 p-2 text-xs">
+            <button type="button" className="min-h-7 rounded border px-2" onClick={stopSheetDrafting}>Back to Canvas</button>
+            <button type="button" className="min-h-7 rounded border px-2" onClick={close3D}>Exit to PDF</button>
+            <h2 ref={cadSheetHeading} tabIndex={-1} className="font-semibold">CAD &amp; Scale</h2>
+            <span className="text-slate-500">Draft on the PDF sheet</span>
+          </header>
+          <div role="toolbar" aria-label="CAD sheet tools" className="flex flex-wrap items-center gap-1 px-2 pb-2 text-xs">
+            {([['select','Select'],['line','Line'],['arrow','Arrow'],['shape-rect','Rectangle'],
+              ['shape-polygon','Polygon'],['perimeter-takeoff','Polyline']] as const)
+              .map(([tool,label]) => <button key={tool} type="button" aria-pressed={activeTool === tool}
+                className="min-h-7 rounded border px-2 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950"
+                onClick={() => useEditorStore.getState().setActiveTool(tool)}>{label}</button>)}
+            <DrawingScaleBar calibration={getPageCalibration(viewState.currentPage)} scale={viewState.zoom / 100}
+              onOpenCalibration={() => setShowScaleDialog(true)} />
+            <CadDraftingToolbar enableShortcuts={false} />
+          </div>
+          <div className="overflow-x-auto px-2 pb-2">
+            <ContinuousModelingHud enableShortcuts={false} className="!static !translate-x-0 w-max"
+              sheetGrid={{ visible: cadGridMode !== 'none', snap: cadGridMode !== 'none' && cadGridSnap,
+                toggleVisible: toggleSheetGrid, toggleSnap: toggleSheetGridSnap }} />
+          </div>
+        </section>
+      )}
+      {cadSheetActive && showScaleDialog && pdfDoc && (
         <ScaleCalibrationDialog
           isOpen={showScaleDialog}
           currentPage={viewState.currentPage}
@@ -1875,7 +1934,7 @@ export const DocumentWorkspace: React.FC = () => {
       )}
     </div>
   );
-  const showCanvasWorkspace = !tracingEngineering && (Boolean(guidedState?.output) || (!guidedState && (is3DOpen || sourceRegionRequest!==null)));
+  const showCanvasWorkspace = !cadSheetActive && !tracingEngineering && (Boolean(guidedState?.output) || (!guidedState && (is3DOpen || sourceRegionRequest!==null)));
   if(showCanvasWorkspace&&canvasVisitedGeneration!==sessionGeneration)setCanvasVisitedGeneration(sessionGeneration);
   const closeEngineeringCanvas = () => {
     closeTakeoffWorkspace();
@@ -1896,25 +1955,19 @@ export const DocumentWorkspace: React.FC = () => {
       onOpenSaveProject={() => { closeEngineeringCanvas(); useEditorStore.getState().setActiveMode('write'); }}
       onOpenTakeoff={page=>{if(page!==undefined)setPage(page);handOffGuided();setSourceOcrGeneration(null);openTakeoffWorkspace();}}
       onOcrSidebar={()=>setSourceOcrGeneration(sessionGeneration)}
+      onOpenSheetDrafting={() => { setShowScaleDialog(false); useCanvasPresentation.getState().openSheetDrafting(); }}
       onClose={closeEngineeringCanvas}/>
   ) : null;
-  return <div className="relative flex h-full min-h-0 min-w-0 flex-col" data-guided-canvas-focus={(guidedState||showCanvasWorkspace)&&sourceOcrGeneration!==sessionGeneration?'':undefined}
+  return <div className="relative flex h-full min-h-0 min-w-0 flex-col" data-guided-canvas-focus={(guidedState||showCanvasWorkspace||cadSheetActive)&&sourceOcrGeneration!==sessionGeneration?'':undefined}
     onKeyDown={event=>{
       if(!guidedState||event.key!=='Escape'||event.defaultPrevented||event.target instanceof HTMLSelectElement)return;
       event.stopPropagation();cancelGuided();
     }}>
-    {!guidedState && engg?.workspaceToolsHost && createPortal(
-      <div role="toolbar" aria-label="Engineering workspace tools" className="flex flex-wrap items-center gap-1 pb-1 pt-0.5">
-        <button type="button" data-testid="cad-tools-toggle-btn" aria-pressed={cadToolsOpen}
-          onClick={() => setCadToolsOpen(!cadToolsOpen)}
-          className="min-h-7 rounded border px-2 text-xs max-md:min-h-11">CAD &amp; Scale</button>
-      </div>,
-      engg.workspaceToolsHost,
-    )}
     <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className="min-h-0 min-w-0 flex-1">
         <EngineeringSplit pdf={pdfPane} engineering={takeoffPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow}
-          focus={showCanvasWorkspace || guidedState?.output ? 'canvas' : guidedState ? 'pdf' : undefined} />
+          focus={showCanvasWorkspace || guidedState?.output ? 'canvas' : guidedState || cadSheetActive ? 'pdf' : undefined}
+          pdfLabel={cadSheetActive ? 'Canvas CAD sheet' : 'Normal PDF'} />
       </div>
       {canvasPane&&<div hidden={!showCanvasWorkspace} inert={!showCanvasWorkspace}
         className="dedicated-canvas-workspace absolute inset-0 z-10 flex min-h-0 min-w-0"
@@ -1982,6 +2035,10 @@ interface PageSurfaceProps {
   cadIsoplane?: IsoplaneMode;
   cadGridSpacing?: number;
   cadGridSnap?: boolean;
+  cadSheetActive?: boolean;
+  cadObjectSnap?: boolean;
+  cadOrtho?: boolean;
+  cadPolarStep?: number;
   calibration?: ScaleCalibration;
 }
 
@@ -2023,6 +2080,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   cadIsoplane = 'all',
   cadGridSpacing = 20,
   cadGridSnap = false,
+  cadSheetActive = false,
+  cadObjectSnap = false,
+  cadOrtho = false,
+  cadPolarStep,
   calibration,
 }) => {
   const sessionDocumentKey = useSessionStore((state) => state.documentKey) ?? '';
@@ -2084,7 +2145,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     calloutActiveTool === 'ocr-region' ||
     calloutHasPendingOcr ||
     (activeMode !== 'write' && calloutActiveTool !== 'select');
-  const annotationMode = activeMode === 'annotate' || activeMode === 'draw';
+  const annotationMode = cadSheetActive || activeMode === 'annotate' || activeMode === 'draw';
   const matchingProperties = useMatchProperties((state) => state.phase !== 'idle');
   const isSelectTool = activeTool === 'select' || (!annotationMode && activeTool !== 'hand');
   const matrixTool = activeTool as ActiveTool;
@@ -2991,10 +3052,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     const startPt = verts[vertexIndex];
     const startClientX = event.clientX;
     const startClientY = event.clientY;
-    const snapPool = collectPageSnapPoints(
+    const snapPool = cadObjectSnap ? collectPageSnapPoints(
       pageAnnotations.filter((item) => item.id !== annotation.id),
       pageNumber,
-    );
+    ) : [];
 
     let moved = false;
 
@@ -3015,6 +3076,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           gridSpacing: cadGridSpacing,
           isoplane: cadIsoplane,
           snapEnabled: cadGridSnap,
+          ortho: cadOrtho,
+          polarStepDeg: cadPolarStep,
         },
       );
       setVertexSnapResult(resolved.snapResult);
@@ -3382,7 +3445,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     if (tool === 'perimeter-takeoff') {
       if (!drawingPolyline || drawingPolyline.pageNumber !== pageNumber) {
         let firstPt: Point2D = { x: startX, y: startY };
-        const snapPoints = collectPageSnapPoints(pageAnnotations, pageNumber);
+        const snapPoints = cadObjectSnap ? collectPageSnapPoints(pageAnnotations, pageNumber) : [];
         const initialSnap = resolveLineEndpoint(
           firstPt,
           firstPt,
@@ -3393,6 +3456,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             gridSpacing: cadGridSpacing,
             isoplane: cadIsoplane,
             snapEnabled: cadGridSnap,
+            ortho: cadOrtho,
+            polarStepDeg: cadPolarStep,
           },
         );
         if (initialSnap.snapResult?.snapped) {
@@ -3407,7 +3472,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       } else {
         const currentVerts = drawingPolyline.vertices;
         const lastVert = currentVerts[currentVerts.length - 1];
-        const snapPoints = collectPageSnapPoints(pageAnnotations, pageNumber);
+        const snapPoints = cadObjectSnap ? collectPageSnapPoints(pageAnnotations, pageNumber) : [];
         const nextPt = resolveLineEndpoint(
           lastVert,
           { x: startX, y: startY },
@@ -3418,6 +3483,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             gridSpacing: cadGridSpacing,
             isoplane: cadIsoplane,
             snapEnabled: cadGridSnap,
+            ortho: cadOrtho,
+            polarStepDeg: cadPolarStep,
           },
         ).point;
         const distFromLast = Math.hypot(nextPt.x - lastVert.x, nextPt.y - lastVert.y);
@@ -3457,13 +3524,15 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         const endpoint = resolveLineEndpoint(
           { x: x1, y: y1 },
           { x: startX, y: startY },
-          collectPageSnapPoints(pageAnnotations, pageNumber),
+          cadObjectSnap ? collectPageSnapPoints(pageAnnotations, pageNumber) : [],
           event.shiftKey,
           {
             gridMode: cadGridMode,
             gridSpacing: cadGridSpacing,
             isoplane: cadIsoplane,
             snapEnabled: cadGridSnap,
+            ortho: cadOrtho,
+            polarStepDeg: cadPolarStep,
           },
         ).point;
         const x2 = endpoint.x;
@@ -3954,7 +4023,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           />
         )}
         {/* Dashed line/arrow preview while placing with click events */}
-        {drawingLineStart && drawingLineStart.pageNumber === pageNumber && drawingLineCurrent && (
+        {cadSheetActive && drawingLineStart && drawingLineStart.pageNumber === pageNumber && drawingLineCurrent && (
           <svg className="absolute inset-0 pointer-events-none w-full h-full" style={{ overflow: 'visible' }}>
             <defs>
               <marker id={linePreviewId + '-arrow'} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse">
@@ -3991,7 +4060,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           />
         )}
         {/* Real-time Cursor Polar Tracking HUD */}
-        {drawingLineStart && drawingLineStart.pageNumber === pageNumber && drawingLineCurrent && (
+        {cadSheetActive && drawingLineStart && drawingLineStart.pageNumber === pageNumber && drawingLineCurrent && (
           <CursorPolarTrackingHud
             origin={{ x: drawingLineStart.x, y: drawingLineStart.y }}
             current={drawingLineCurrent}
@@ -4039,7 +4108,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               isAngleConstrained={isAngleConstrained}
               scale={scale}
             />
-            {drawingLineCurrent && (
+            {cadSheetActive && drawingLineCurrent && (
               <CursorPolarTrackingHud
                 origin={drawingPolyline.vertices[drawingPolyline.vertices.length - 1]}
                 current={drawingLineCurrent}
@@ -4327,6 +4396,10 @@ const PageSurfaceMemo = React.memo(
     prev.cadIsoplane === next.cadIsoplane &&
     prev.cadGridSpacing === next.cadGridSpacing &&
     prev.cadGridSnap === next.cadGridSnap &&
+    prev.cadSheetActive === next.cadSheetActive &&
+    prev.cadObjectSnap === next.cadObjectSnap &&
+    prev.cadOrtho === next.cadOrtho &&
+    prev.cadPolarStep === next.cadPolarStep &&
     prev.guidedSelecting === next.guidedSelecting &&
     prev.guidedReviewing === next.guidedReviewing &&
     prev.guidedCrop === next.guidedCrop &&

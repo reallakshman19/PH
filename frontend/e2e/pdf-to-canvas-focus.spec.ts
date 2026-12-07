@@ -1,4 +1,4 @@
-import { engineeringTools, openEnggTools, openEngineeringWorkspaceTools, openCanvasWorkspace } from './fixtures/enggTools';
+import { engineeringTools, openEnggTools, openCanvasWorkspace } from './fixtures/enggTools';
 import { expect, test, type Page } from '@playwright/test';
 import { degrees, PDFDocument, rgb } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
@@ -251,10 +251,11 @@ test('dedicated Engg toolbar icons start separate main-PDF paths and return keyb
     await expect(tools.getByRole('button',{name,exact:true})).toBeVisible();
     await expect(normalPdf.getByRole('button',{name,exact:true})).toHaveCount(0);
   }
-  const advanced=await openEngineeringWorkspaceTools(page);
-  await expect(advanced.getByRole('button',{name:'CAD & Scale',exact:true})).toBeVisible();
+  await expect(tools.getByRole('button',{name:'CAD & Scale',exact:true})).toHaveCount(0);
+  const canvas=await openCanvasWorkspace(page);
+  await expect(canvas.getByRole('button',{name:'CAD & Scale',exact:true})).toBeVisible();
+  await canvas.getByRole('button',{name:'Back to PDF',exact:true}).click();
   await expect(page.getByRole('button',{name:'Open Canvas & MTO',exact:true})).toHaveCount(0);
-  await tools.getByRole('button',{name:'Workspace tools'}).click();
   for(const button of [cad,convert,mto,ocr]){
     await expect(button).toBeVisible();
     await expect(button.locator('svg[aria-hidden=true]')).toHaveCount(1);
