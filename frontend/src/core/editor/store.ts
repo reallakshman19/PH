@@ -13,6 +13,7 @@ import { isAnnotationType } from '@/core/annotations/annotationTypes';
 
 export interface EditorActions {
   setActiveTool: (tool: ActiveTool) => void;
+  setCloudArcStyle: (style: EditorState['cloudArcStyle']) => void;
   setActiveMode: (mode: ActiveMode) => void;
   setSidebarTab: (tab: SidebarTab) => void;
   setInspectorTab: (tab: InspectorTab) => void;
@@ -53,6 +54,7 @@ export function isPanelVisible(width: number): boolean {
 export const useEditorStore = create<EditorState & EditorActions>((set) => ({
   activeTool: 'select',
   annotationPlacementVersion: 0,
+  cloudArcStyle: 'concave',
   activeMode: 'annotate',
   ...DEFAULT_PANEL_LAYOUT,
   macroBuilderOpen: false,
@@ -73,6 +75,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set) => ({
       ...(activeTool !== 'select' ? { annotationMultiSelect: false } : {}),
       annotationPlacementVersion: state.annotationPlacementVersion + 1,
     };
+  }),
+  setCloudArcStyle: (cloudArcStyle) => set((state) => cloudArcStyle === state.cloudArcStyle ? state : {
+    cloudArcStyle,
+    annotationPlacementVersion: state.annotationPlacementVersion + 1,
   }),
   setActiveMode: (activeMode) => set((state) => (
     activeMode !== state.activeMode && isAnnotationType(state.activeTool)

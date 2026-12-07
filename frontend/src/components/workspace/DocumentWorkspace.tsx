@@ -18,6 +18,7 @@ import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrit
 import { useAnnotationStore } from '@/core/annotations/store';
 import { annotationGroupBounds, boundGroupTranslation, initializeMarkupDraft, planAnnotationGroupResize, planAnnotationGroupResizeDetailed, remapAnnotationGeometry, translateCalloutLeaderData } from '@/core/annotations/geometryTransform';
 import {supportsNativeFreeTextGroupScale} from '@/core/annotations/freeTextRigidGeometry';
+import { cloudArcSvgPath } from '@/core/annotations/cloudArcGeometry';
 import { newAnnotationToolData, supportsAnnotationRepeat, useAnnotationToolPreferences } from '@/core/annotations/toolPreferences';
 import { DEFAULT_STAMP_SIZE } from '@/core/pdf-annotations/stampTextLayout';
 import { computeRectFromPagePoints, getAnnotationPageVertices } from '@/core/annotations/pointsSpace';
@@ -2125,12 +2126,16 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       : null;
   const activeMode = useEditorStore((state) => state.activeMode);
   const placementVersion = useEditorStore((state) => state.annotationPlacementVersion);
+  const cloudArcStyle = useEditorStore((state) => state.cloudArcStyle);
   const placementGeneration = useSessionStore(getDocumentSessionGeneration);
   const isActivePage = useSessionStore((state) => state.viewState.currentPage === pageNumber);
   const previewStyle = useAnnotationToolPreferences((state) => (
     isAnnotationType(activeTool) ? state.tools[activeTool]?.defaults?.properties : undefined
   ));
   const linePreviewId = React.useId();
+  const cloudPreviewStroke = previewStyle?.borderStyle === 'none' ? 'none' : previewStyle?.borderColor ?? '#3b82f6';
+  const cloudPreviewWidth = cloudPreviewStroke === 'none' || cloudPreviewStroke === 'transparent' ? 0 : previewStyle?.borderWidth ?? 2;
+  const cloudPreviewDash = previewStyle?.borderStyle === 'dashed' ? '3 2' : previewStyle?.borderStyle === 'dotted' ? '1 1' : undefined;
   const linePreviewColor = previewStyle?.borderColor ?? '#2563eb';
   const linePreviewStart = previewStyle?.lineStartCap ?? 'none';
   const linePreviewEnd = previewStyle?.lineEndCap ?? (activeTool === 'arrow' ? 'arrow' : 'none');
@@ -4005,7 +4010,17 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         style={{ pointerEvents: !isHand && isPlacementOnlyTool ? 'auto' : 'none', zIndex: isPlacementOnlyTool || isInkTool ? 13 : 0 }}
       >
         {/* Rubber-band preview while dragging to draw */}
-        {shapeDraft && (
+        {shapeDraft && activeTool === 'shape-cloud' && shapeDraft.width > 0 && shapeDraft.height > 0 && (
+          <svg className="absolute pointer-events-none" aria-hidden="true"
+            style={{ left: shapeDraft.x * scale, top: shapeDraft.y * scale }}
+            width={shapeDraft.width * scale} height={shapeDraft.height * scale}
+            viewBox={`0 0 ${shapeDraft.width} ${shapeDraft.height}`}>
+            <path d={cloudArcSvgPath(shapeDraft.width, shapeDraft.height, cloudArcStyle, cloudPreviewWidth)}
+              stroke={cloudPreviewStroke} strokeWidth={cloudPreviewWidth} strokeDasharray={cloudPreviewDash}
+              fill={previewStyle?.backgroundColor ?? 'none'} opacity={previewStyle?.opacity ?? 1} strokeLinejoin="round" />
+          </svg>
+        )}
+        {shapeDraft && activeTool !== 'shape-cloud' && (
           <div
             className="absolute pointer-events-none"
             style={{
@@ -4565,7 +4580,8 @@ function buildAnnotationDraft(
           backgroundColor: 'transparent',
           borderColor: '#3b82f6',
           borderWidth: 2,
-          ...(tool === 'shape-polygon' ? { points: [x + 90, y, x + 180, y + 60, x, y + 60] } : {})
+          ...(tool === 'shape-polygon' ? { points: [x + 90, y, x + 180, y + 60, x, y + 60] } : {}),
+          ...(tool === 'shape-cloud' ? { cloudArcStyle: useEditorStore.getState().cloudArcStyle } : {}),
         },
       };
 
