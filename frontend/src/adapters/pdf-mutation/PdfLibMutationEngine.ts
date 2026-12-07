@@ -8,7 +8,7 @@ import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 import {captureIncrementalPdfBaseline,serializeIncrementalPdfUpdate,type IncrementalPdfBaseline} from '@/core/pdf/incrementalPdfUpdate';
 import {rebindCopiedPageAnnotationOwners} from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
-import {capturePageLabels,restorePageLabels,hasPageWidgets,reconcileLocalPageDestinations,transferCopiedPageLabels,transferCopiedPageLinks} from './nativePageDependencies';
+import {capturePageLabels,restorePageLabels,hasPageWidgets,reconcileLocalPageDestinations,transferCopiedPageLabels,transferCopiedPageLinks,transferCopiedOutlines} from './nativePageDependencies';
 import {adoptCopiedFormWidgets,removePageFormWidgets} from './nativeFormDependencies';
 import { applyPdfLibPageLabels } from './pdfLibPageLabels';
 import { applyPdfLibHeaderFooterPlan } from './pdfLibHeaderFooter';
@@ -269,7 +269,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
       rebindCopiedPageAnnotationOwners(copy,this.lib);
       this.dependencyWarnings.push(...transferCopiedPageLinks(this.document,this.document,[original],[copy],this.lib));
       const label=labels?.get(original.ref.toString());if(label)labels?.set(copy.ref.toString(),label);
-      if(hasPageWidgets(copy,this.lib)){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,[copy],this.lib));this.preserveFieldAppearances=true;}
+      if(hasPageWidgets(copy,this.lib)){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,[copy],this.lib,this.document,[original]));this.preserveFieldAppearances=true;}
     }
     restorePageLabels(this.document,this.lib,labels);
   }
@@ -356,8 +356,9 @@ export class PdfLibMutationSession implements PdfMutationSession {
       targetIndex += 1;
     }
     this.dependencyWarnings.push(...transferCopiedPageLinks(donor,this.document,sourcePages,copied,this.lib));
+      this.dependencyWarnings.push(...transferCopiedOutlines(donor,this.document,sourcePages,copied,this.lib));
     labels=transferCopiedPageLabels(labels,sourceLabels,sourcePages,copied);
-    if(copied.some(page=>hasPageWidgets(page,this.lib))){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,copied,this.lib));this.preserveFieldAppearances=true;}
+    if(copied.some(page=>hasPageWidgets(page,this.lib))){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,copied,this.lib,donor,sourcePages));this.preserveFieldAppearances=true;}
     restorePageLabels(this.document,this.lib,labels);
   }
 
@@ -396,7 +397,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
     reconcileLocalPageDestinations(this.document,this.lib,prior.ref,replacement.ref);
     const label=labels?.get(prior.ref.toString());if(label)labels?.set(replacement.ref.toString(),label);
     if(hasPageWidgets(prior,this.lib)){removePageFormWidgets(this.document,[prior],this.lib);this.preserveFieldAppearances=true;}
-    if(hasPageWidgets(replacement,this.lib)){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,[replacement],this.lib));this.preserveFieldAppearances=true;}
+    if(hasPageWidgets(replacement,this.lib)){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,[replacement],this.lib,donor,[donor.getPage(donorPageIndex)]));this.preserveFieldAppearances=true;}
     this.document.removePage(targetIndex+1);
     (this.document as unknown as { pageCache: { invalidate(): void } }).pageCache.invalidate();
     restorePageLabels(this.document,this.lib,labels);
@@ -435,9 +436,10 @@ export class PdfLibMutationSession implements PdfMutationSession {
         rebindCopiedPageAnnotationOwners(page,this.lib);
       }
       this.dependencyWarnings.push(...transferCopiedPageLinks(donor,this.document,sourcePages,copied,this.lib));
+      this.dependencyWarnings.push(...transferCopiedOutlines(donor,this.document,sourcePages,copied,this.lib));
       labels=transferCopiedPageLabels(labels,sourceLabels,sourcePages,copied);
       restorePageLabels(this.document,this.lib,labels);
-      if(copied.some(page=>hasPageWidgets(page,this.lib))){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,copied,this.lib));this.preserveFieldAppearances=true;}
+      if(copied.some(page=>hasPageWidgets(page,this.lib))){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,copied,this.lib,donor,sourcePages));this.preserveFieldAppearances=true;}
     }
   }
 
@@ -860,10 +862,11 @@ export class PdfLibMutationSession implements PdfMutationSession {
     const output=await this.rebuildFromOrder(indices,'extract pages');
     const copied=output.getPages();
     this.dependencyWarnings.push(...transferCopiedPageLinks(this.document,output,sourcePages,copied,this.lib));
+    this.dependencyWarnings.push(...transferCopiedOutlines(this.document,output,sourcePages,copied,this.lib));
     restorePageLabels(output,this.lib,transferCopiedPageLabels(undefined,capturePageLabels(this.document,this.lib),sourcePages,copied));
     if(rebindOwners)for(const page of copied)rebindCopiedPageAnnotationOwners(page,this.lib);
     const hasWidgets=output.getPages().some(page=>hasPageWidgets(page,this.lib));
-    if(hasWidgets){for(const page of output.getPages())rebindCopiedPageAnnotationOwners(page,this.lib);this.dependencyWarnings.push(...adoptCopiedFormWidgets(output,output.getPages(),this.lib));}
+    if(hasWidgets){for(const page of output.getPages())rebindCopiedPageAnnotationOwners(page,this.lib);this.dependencyWarnings.push(...adoptCopiedFormWidgets(output,output.getPages(),this.lib,this.document,sourcePages));}
     return {bytes:await raceWithAbort(output.save(hasWidgets?{updateFieldAppearances:false}:undefined),this.signal,'extract pages: save'),pageCount:output.getPageCount()};
   }
 

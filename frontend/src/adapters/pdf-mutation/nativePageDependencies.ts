@@ -96,10 +96,38 @@ export function transferCopiedPageLabels(targetLabels:Map<string,Label>|undefine
  * destinations so donor names cannot collide with destination-document names. */
 export function transferCopiedPageLinks(source:PDFDocument,target:PDFDocument,sourcePages:readonly PDFPage[],copies:readonly PDFPage[],lib:Lib):string[]{
   const n=lib.PDFName.of;
+  const warnings:string[]=[];
+  const project=createCopiedDestinationProjector(source,target,sourcePages,copies,lib);
+  for(const [index,copy] of copies.entries()){
+    const original=sourcePages[index];if(!original)continue;
+    const before=original.node.Annots(),after=copy.node.Annots();
+    if(!before||!after)continue;
+    if(before.size()!==after.size()){warnings.push('Copied annotation inventory differs; local links on this page require review.');continue;}
+    for(let i=0;i<before.size();i++){
+      const a=before.lookup(i),b=after.lookup(i);
+      if(!(a instanceof lib.PDFDict)||!(b instanceof lib.PDFDict)||a.get(n('Subtype'))!==n('Link'))continue;
+      const update=(from:PDFDict,to:PDFDict,key:string,remove:()=>void)=>{
+        try{
+          const destination=project(from.get(n(key)),original,copy);
+          if(destination){to.set(n(key),destination);return;}
+        }catch{/* Keep the copied annotation even when its destination cannot be resolved. */}
+        remove();
+        warnings.push('Copied local link target is outside the available pages or unresolved; link appearance retained without redirecting it.');
+      };
+      if(a.has(n('Dest')))update(a,b,'Dest',()=>b.delete(n('Dest')));
+      const originalAction=a.lookup(n('A')),copiedAction=b.lookup(n('A'));
+      if(originalAction instanceof lib.PDFDict&&originalAction.get(n('S'))===n('GoTo')&&copiedAction instanceof lib.PDFDict)
+        update(originalAction,copiedAction,'D',()=>b.delete(n('A')));
+    }
+  }
+  return [...new Set(warnings)];
+}
+
+function createCopiedDestinationProjector(source:PDFDocument,target:PDFDocument,sourcePages:readonly PDFPage[],copies:readonly PDFPage[],lib:Lib){
+  const n=lib.PDFName.of;
   const pageMap=new Map<string,PDFPage>();
   for(const [index,page] of sourcePages.entries())if(copies[index]&&!pageMap.has(page.ref.toString()))pageMap.set(page.ref.toString(),copies[index]);
   const existing=source===target?new Map(target.getPages().map(page=>[page.ref.toString(),page])):undefined;
-  const warnings:string[]=[];
   let named:Map<string,import('pdf-lib').PDFObject>|undefined;
   const keyText=(value:unknown)=>value instanceof lib.PDFName||value instanceof lib.PDFString||value instanceof lib.PDFHexString?value.decodeText():undefined;
   function namedDestinations(){
@@ -135,12 +163,12 @@ export function transferCopiedPageLinks(source:PDFDocument,target:PDFDocument,so
     }
     return undefined;
   }
-  function project(value:import('pdf-lib').PDFObject|undefined,original:PDFPage,copy:PDFPage){
+  function project(value:import('pdf-lib').PDFObject|undefined,original?:PDFPage,copy?:PDFPage){
     const dest=resolve(value);
     if(!dest?.size())return undefined;
     const owner=dest.get(0);
     if(!(owner instanceof lib.PDFRef))return undefined;
-    const ref=owner.toString(),page=ref===original.ref.toString()?copy:pageMap.get(ref)??existing?.get(ref);
+    const ref=owner.toString(),page=ref===original?.ref.toString()?copy:pageMap.get(ref)??existing?.get(ref);
     if(!page)return undefined;
     const out=lib.PDFArray.withContext(target.context);
     out.push(page.ref);
@@ -153,27 +181,80 @@ export function transferCopiedPageLinks(source:PDFDocument,target:PDFDocument,so
     }
     return out;
   }
-  for(const [index,copy] of copies.entries()){
-    const original=sourcePages[index];if(!original)continue;
-    const before=original.node.Annots(),after=copy.node.Annots();
-    if(!before||!after)continue;
-    if(before.size()!==after.size()){warnings.push('Copied annotation inventory differs; local links on this page require review.');continue;}
-    for(let i=0;i<before.size();i++){
-      const a=before.lookup(i),b=after.lookup(i);
-      if(!(a instanceof lib.PDFDict)||!(b instanceof lib.PDFDict)||a.get(n('Subtype'))!==n('Link'))continue;
-      const update=(from:PDFDict,to:PDFDict,key:string,remove:()=>void)=>{
-        try{
-          const destination=project(from.get(n(key)),original,copy);
-          if(destination){to.set(n(key),destination);return;}
-        }catch{/* Keep the copied annotation even when its destination cannot be resolved. */}
-        remove();
-        warnings.push('Copied local link target is outside the available pages or unresolved; link appearance retained without redirecting it.');
-      };
-      if(a.has(n('Dest')))update(a,b,'Dest',()=>b.delete(n('Dest')));
-      const originalAction=a.lookup(n('A')),copiedAction=b.lookup(n('A'));
-      if(originalAction instanceof lib.PDFDict&&originalAction.get(n('S'))===n('GoTo')&&copiedAction instanceof lib.PDFDict)
-        update(originalAction,copiedAction,'D',()=>b.delete(n('A')));
+  return project;
+}
+
+/** Rebuild only the outline hierarchy whose page owners are available.
+ * Parent headings with surviving children retain their actual source title
+ * and styling; no substitute page destination is manufactured. */
+export function transferCopiedOutlines(source:PDFDocument,target:PDFDocument,sourcePages:readonly PDFPage[],copies:readonly PDFPage[],lib:Lib):string[]{
+  if(source===target)return [];
+  const n=lib.PDFName.of,root=source.catalog.lookup(n('Outlines'));
+  if(!(root instanceof lib.PDFDict))return [];
+  const project=createCopiedDestinationProjector(source,target,sourcePages,copies,lib);
+  const warnings:string[]=[];
+  type Node={dict:PDFDict;children:Node[];expanded:boolean};
+  const visited=new Set<PDFDict>();
+  function read(parent:PDFDict):Node[]{
+    const nodes:Node[]=[];
+    let item=parent.lookup(n('First'));
+    while(item instanceof lib.PDFDict){
+      if(visited.has(item)){warnings.push('Cyclic native outline relationship omitted.');break;}
+      visited.add(item);
+      const children=read(item),title=item.lookup(n('Title'));
+      const action=item.lookup(n('A'));
+      let destination:import('pdf-lib').PDFArray|undefined;
+      try{destination=project(item.get(n('Dest'))??(action instanceof lib.PDFDict&&action.get(n('S'))===n('GoTo')?action.get(n('D')):undefined));}
+      catch{warnings.push('Native outline destination could not be resolved.');}
+      if(title instanceof lib.PDFString||title instanceof lib.PDFHexString){
+        if(destination||children.length){
+          const dict=lib.PDFDict.withContext(target.context);
+          dict.set(n('Title'),title.clone(target.context));
+          if(destination)dict.set(n('Dest'),destination);
+          else if(item.has(n('Dest'))||item.has(n('A')))warnings.push('Outline parent retained without its unavailable destination.');
+          const flags=item.lookup(n('F')),color=item.lookup(n('C'));
+          if(flags instanceof lib.PDFNumber)dict.set(n('F'),flags.clone(target.context));
+          if(color instanceof lib.PDFArray&&color.asArray().every(v=>v instanceof lib.PDFNumber))dict.set(n('C'),color.clone(target.context));
+          const count=item.lookup(n('Count'));
+          nodes.push({dict,children,expanded:!(count instanceof lib.PDFNumber)||count.asNumber()>=0});
+        }else warnings.push('Outline entry with no available local destination omitted; original retained in source PDF.');
+      }else{nodes.push(...children);warnings.push('Unnamed outline entry omitted; surviving children retained.');}
+      item=item.lookup(n('Next'));
     }
+    return nodes;
   }
+  const nodes=read(root);
+  if(!nodes.length)return [...new Set(warnings)];
+  let targetRoot=target.catalog.lookup(n('Outlines'));
+  if(!(targetRoot instanceof lib.PDFDict)){
+    targetRoot=lib.PDFDict.withContext(target.context);targetRoot.set(n('Type'),n('Outlines'));
+    target.catalog.set(n('Outlines'),target.context.register(targetRoot));
+  }
+  const raw=target.catalog.get(n('Outlines'));
+  const rootRef=raw instanceof lib.PDFRef?raw:target.context.register(targetRoot);
+  target.catalog.set(n('Outlines'),rootRef);
+  function write(parent:PDFDict,parentRef:PDFRef,items:Node[]):number{
+    if(!items.length)return 0;
+    const refs=items.map(item=>target.context.register(item.dict));
+    let visible=0;
+    const prior=parent.get(n('Last'));
+    if(prior instanceof lib.PDFRef){
+      const last=target.context.lookup(prior);
+      if(last instanceof lib.PDFDict){last.set(n('Next'),refs[0]);items[0].dict.set(n('Prev'),prior);}
+    }else parent.set(n('First'),refs[0]);
+    parent.set(n('Last'),refs[refs.length-1]);
+    for(const [i,node] of items.entries()){
+      node.dict.set(n('Parent'),parentRef);
+      if(i)node.dict.set(n('Prev'),refs[i-1]);
+      if(i+1<items.length)node.dict.set(n('Next'),refs[i+1]);
+      const childCount=write(node.dict,refs[i],node.children);
+      if(childCount)node.dict.set(n('Count'),lib.PDFNumber.of(node.expanded?childCount:-childCount));
+      visible+=1+(node.expanded?childCount:0);
+    }
+    return visible;
+  }
+  const previous=targetRoot.lookup(n('Count'));
+  const count=write(targetRoot,rootRef,nodes);
+  targetRoot.set(n('Count'),lib.PDFNumber.of((previous instanceof lib.PDFNumber?Math.abs(previous.asNumber()):0)+count));
   return [...new Set(warnings)];
 }
