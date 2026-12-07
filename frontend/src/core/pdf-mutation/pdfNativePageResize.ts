@@ -78,10 +78,10 @@ export function applyPdfResizeAtOriginalScale(
     return effective.map(plan => {
       const page = pages[plan.pageIndex];
       const annots = page.node.Annots();
-      const nativeMeasurements = annots?.asArray().some(ref => {
+      const nativeMeasurements = page.node.has(lib.PDFName.of('VP')) || (annots?.asArray().some(ref => {
         const object = doc.context.lookup(ref);
         return object instanceof lib.PDFDict && object.has(lib.PDFName.of('Measure'));
-      }) ?? false;
+      }) ?? false);
       return { ...plan, nativeMeasurements };
     });
   }

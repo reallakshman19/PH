@@ -614,10 +614,11 @@ async function executePageBoundsCommand(input: OwnedCommandInput, context: Resol
     const engineeringWarning = captureEngineeringData(context.workingBytes)
       ? ' Existing Canvas/MTO work is tied to the earlier PDF revision. Undo restores that revision.' : '';
     const fit = command.type === 'RESIZE_PAGES' && command.payload.strategy === 'fit';
+    const measurementPages = resized?.filter(plan => plan.nativeMeasurements).map(plan => plan.pageIndex + 1) ?? [];
     const resizeMessage = resized ? (fit ? `Fit content proportionally on ${resized.length} page(s).` : `Resized ${resized.length} page(s) at original scale.`) +
       (resized.some(plan => plan.clipsVisibleArea) ? ' A smaller sheet may hide content at its edges.' : '') +
       (resized.some(plan => plan.exposesOutsidePreviousBoundary) ? ' Previously clipped annotations can become visible on expanded paper.' : '') +
-      (resized.some(plan => plan.nativeMeasurements) ? ' Review scale on PDF-native measurement annotations in the originating viewer.' : '') : '';
+      (measurementPages.length ? ' Recheck embedded PDF measurement calibration on page(s) ' + measurementPages.join(', ') + ' in the originating viewer.' : '') : '';
     return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
       (command.type === 'RESIZE_PAGES' ? resizeMessage : command.payload.mode === 'reset' ? `Restored the original visible boundary on ${changes.size} page(s).`
         : `Cropped ${changes.size} page(s) without deleting or scaling content.`) + engineeringWarning, annotations, writer, nextGraph, { ocrCropChanges: changes });

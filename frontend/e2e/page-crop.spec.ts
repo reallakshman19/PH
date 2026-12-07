@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { degrees, PDFDocument } from 'pdf-lib';
+import { degrees, PDFArray, PDFDict, PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import { editableCopyAction } from './fixtures/fileRecovery';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
@@ -137,6 +137,7 @@ test('fit a rotated sheet proportionally and save exact native paper and widget 
   const sheet = source.addPage([340, 440]);
   sheet.setCropBox(20, 30, 220, 320);
   sheet.setRotation(degrees(90));
+  sheet.node.set(PDFName.of('VP'), source.context.obj([{ Type: 'Viewport', BBox: [40, 80, 160, 200], Measure: { Type: 'Measure', Subtype: 'RL', R: PDFString.of('1 in = 10 ft') } }]));
   sheet.drawText('Native fit source', { x: 50, y: 180 });
   const field = source.getForm().createTextField('Fit Ref');
   field.addToPage(sheet, { x: 70, y: 150, width: 65, height: 18 });
@@ -154,7 +155,10 @@ test('fit a rotated sheet proportionally and save exact native paper and widget 
   await expect(tool.getByText(/200.0 × 110.0 pt · 50.0% scale/)).toBeVisible();
   await tool.getByRole('button', { name: 'Apply resize', exact: true }).click();
   await expect(page.getByText('Page Size Updated', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Recheck embedded PDF measurement calibration on page\(s\) 1/)).toBeVisible();
   const fitted = await PDFDocument.load(await save(page));
+  const viewport = fitted.getPage(0).node.lookup(PDFName.of('VP'), PDFArray).lookup(0, PDFDict);
+  expect(viewport.lookup(PDFName.of('BBox'), PDFArray).asRectangle()).toEqual({ x: 40, y: 80, width: 120, height: 120 });
   expect(fitted.getPage(0).getMediaBox()).toEqual({ x: 10, y: -5, width: 110, height: 200 });
   expect(fitted.getPage(0).getCropBox()).toEqual(fitted.getPage(0).getMediaBox());
   expect(fitted.getPage(1).getCropBox()).toEqual(source.getPage(1).getCropBox());
