@@ -2,7 +2,8 @@ import {transformOcrPageResult,transformRectForRotation} from '@/core/ocr/ocrPag
 import {detachChartLocations} from '@/core/chart/chartCodec';
 import {createOcrProjectPayload} from '@/core/ocr/ocrProjectCodec';
 import {rotateEngineeringData} from '@/core/engineering-workspace/revisionGeometry';
-import {remapWorkflowProject,type WorkflowProjectDependencies} from './workflowProjectDependencies';
+import {rotateV3Archive} from '@/core/engineering-v3/revisionRotation';
+import type {WorkflowProjectDependencies} from './workflowProjectDependencies';
 
 export type WorkflowRotation={pageIndex:number;angle:90|180|270;width:number;height:number};
 /** Native OCR boxes stay in PDF user space. Legacy display coordinates use
@@ -29,13 +30,9 @@ export function rotateWorkflowProject(project:WorkflowProjectDependencies,rotati
     writerInsertionQueue:{candidates:original.writerInsertionQueue.candidates.filter(item=>!byPage.has(item.element.pageIndex))}
   }):original;
   const engineering=project.engineering,archive=project.engineeringV3;
-  const affected=engineering?.objects.some(item=>byPage.has(item.pageNumber-1))||engineering?.regions?.some(item=>byPage.has(item.pageNumber-1))||Object.keys(engineering?.calibrations??{}).some(key=>byPage.has(Number(key)-1))||archive?.regions.some(row=>byPage.has(row.document.base.acquired.input.region.pageNumber-1));
-  // Legacy engineering and V3 contain display-space and cross-region evidence.
-  // Do not attach old coordinates to a changed view; original recovery remains.
-  const mapped=affected?remapWorkflowProject({...project,ocrProject:undefined,engineering:undefined},index=>byPage.has(index)?undefined:index):project;
-  const warnings=[...(mapped?.warnings??[])];
+  const warnings=[...(project.warnings??[])];
   const rotatedEngineering=engineering?rotateEngineeringData(engineering,rotations,warnings):undefined;
-  if(archive?.regions.some(row=>byPage.has(row.document.base.acquired.input.region.pageNumber-1)))warnings.push('Rotated Canvas V3 route evidence remains in the original editable project; cross-region geometry requires reconciliation.');
+  const engineeringV3=rotateV3Archive(archive,rotations,warnings);
   if(original&&ocrProject&&original.writerInsertionQueue.candidates.length!==ocrProject.writerInsertionQueue.candidates.length)warnings.push('Rotated OCR insertion drafts remain in the original editable project.');
-  return {...project,engineering:rotatedEngineering,engineeringV3:mapped?.engineeringV3,ocrProject,warnings:[...new Set(warnings)]};
+  return {...project,engineering:rotatedEngineering,engineeringV3,ocrProject,warnings:[...new Set(warnings)]};
 }
