@@ -5,5 +5,5 @@ export async function loadBenchmarkPdfFile(signal: AbortSignal): Promise<File> {
     throw new Error(`Could not fetch the benchmark PDF (HTTP ${response.status}). Try again.`);
   }
   const bytes = await response.blob();
-  return new File([bytes], 'DocSpace Benchmark R01.pdf', { type: 'application/pdf' });
+  return new File([bytes], 'DocPlane Benchmark R01.pdf', { type: 'application/pdf' });
 }

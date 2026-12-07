@@ -399,6 +399,33 @@ function transformReviewFocus(
   };
 }
 
+export function remapOcrCropState(
+  state: OcrPageAnchoredState,
+  changes: ReadonlyMap<number, import('@/core/pdf-mutation/pdfMarginCropping').PageCropChange>,
+): OcrPageAnchoredState {
+  const nativePages = new Set(state.result?.pages.filter(page => page.geometryProvenance === 'pdf-user-space-v2')
+    .map(page => page.pageIndex ?? page.pageNumber - 1));
+  const move = (rect: PdfRect, index: number, native: boolean) => {
+    const change = changes.get(index);
+    return change && !native ? { ...rect, x: rect.x + change.shift.x, y: rect.y + change.shift.y } : rect;
+  };
+  const focus = state.reviewFocus;
+  return {
+    ...state,
+    corrections: state.corrections.map(item => ({ ...item, bbox: move(item.bbox, item.pageIndex, nativePages.has(item.pageIndex)) })),
+    regions: state.regions.map(item => ({ ...item, bbox: move(item.bbox, item.pageIndex, item.geometryProvenance === 'pdf-user-space-v2') })),
+    reviewFocus: focus ? { ...focus, bbox: move(focus.bbox, focus.pageIndex, nativePages.has(focus.pageIndex)) } : null,
+    result: state.result ? {
+      ...state.result,
+      pages: state.result.pages.map(page => {
+        const index = page.pageIndex ?? page.pageNumber - 1;
+        const change = changes.get(index);
+        return change && page.pageId ? transformOcrPageResult(page, page.pageId, index, 0, 0, 0, change) : page;
+      }),
+    } : null,
+  };
+}
+
 function transformOcrPageResult(
   page: OcrPageResult,
   pageId: PageId,
@@ -406,6 +433,7 @@ function transformOcrPageResult(
   rotationDelta: number,
   fallbackWidth = 0,
   fallbackHeight = 0,
+  crop?: import('@/core/pdf-mutation/pdfMarginCropping').PageCropChange,
 ): OcrPageResult {
   const width =
     typeof page.width === 'number' && page.width > 0
@@ -419,7 +447,8 @@ function transformOcrPageResult(
   const rotateRect = (rect: PdfRect) =>
     nativePdfSpace
       ? { ...rect }
-      : transformRectForRotation(rect, width, height, rotationDelta);
+      : crop ? { ...rect, x: rect.x + crop.shift.x, y: rect.y + crop.shift.y }
+        : transformRectForRotation(rect, width, height, rotationDelta);
   const swapsDimensions =
     !nativePdfSpace && (rotationDelta === 90 || rotationDelta === 270);
   const existingViewport = cloneOcrAffineTransform(page.viewportTransform);
@@ -434,7 +463,9 @@ function transformOcrPageResult(
               beforeVpH,
               rotationDelta,
             )
-          : existingViewport)
+          : crop ? [existingViewport[0], existingViewport[1], existingViewport[2], existingViewport[3],
+              existingViewport[4] + crop.shift.x, existingViewport[5] + crop.shift.y] as const
+            : existingViewport)
       : undefined;
 
   const words = page.words?.map((word) => ({
@@ -485,8 +516,8 @@ function transformOcrPageResult(
     pageId,
     pageIndex,
     pageNumber: pageIndex + 1,
-    width: swapsDimensions ? height : width,
-    height: swapsDimensions ? width : height,
+    width: crop && !nativePdfSpace ? crop.displayWidth : swapsDimensions ? height : width,
+    height: crop && !nativePdfSpace ? crop.displayHeight : swapsDimensions ? width : height,
     ...(viewportTransform ? { viewportTransform } : {}),
     orientationDeg: page.orientationDeg,
     words,

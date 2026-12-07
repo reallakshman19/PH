@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Modal } from '@/components/ui/Modal';
+import { createPortal } from 'react-dom';
+import { useSessionStore } from '@/core/session/store';
+import { planResizeAtOriginalScale } from '@/core/pdf-mutation/pageResizeGeometry';
 import { Button } from '@/components/ui/Button';
 import { parsePageRangeString } from '@/core/pages/pageRangeParser';
 import {
@@ -16,11 +18,10 @@ export interface NormalizePageSizeDialogProps {
   selectedPages: number[];
   currentPage: number;
   onClose: () => void;
-  onConfirm: (options: NormalizeOptions) => void;
+  onConfirm: (options: NormalizeOptions) => void | boolean | Promise<void | boolean>;
 }
 
-export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = ({
-  isOpen,
+const ResizePanel: React.FC<NormalizePageSizeDialogProps> = ({
   totalDocumentPages,
   selectedPages,
   currentPage,
@@ -28,10 +29,16 @@ export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = (
   onConfirm,
 }) => {
   const [preset, setPreset] = useState<PageDimensionPreset>('A4');
-  const [strategy, setStrategy] = useState<NormalizationStrategy>('fit');
+  const [strategy, setStrategy] = useState<NormalizationStrategy>('center');
+  const [collapsed, setCollapsed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const bytes = useSessionStore(state => state.workingBytes);
+  const [previewBytes] = useState(bytes);
+  const stale = bytes !== previewBytes;
+  const graph = useSessionStore(state => state.pageGraph);
   const [orientation, setOrientation] = useState<'preserve' | 'portrait' | 'landscape'>('preserve');
-  const [pageScope, setPageScope] = useState<'all' | 'selected' | 'custom'>(
-    selectedPages.length > 0 ? 'selected' : 'all',
+  const [pageScope, setPageScope] = useState<'all' | 'current' | 'selected' | 'custom'>(
+    selectedPages.length > 1 ? 'selected' : 'current',
   );
   const [rangeText, setRangeText] = useState(
     selectedPages.length > 0
@@ -43,6 +50,7 @@ export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = (
 
   const rangeValidation = useMemo(() => {
     if (pageScope === 'all') return { valid: true, pageIndices: undefined };
+    if (pageScope === 'current') return { valid: true, pageIndices: [currentPage - 1] };
     if (pageScope === 'selected') {
       return {
         valid: selectedPages.length > 0,
@@ -50,7 +58,7 @@ export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = (
       };
     }
     return parsePageRangeString(rangeText, totalDocumentPages);
-  }, [pageScope, selectedPages, rangeText, totalDocumentPages]);
+  }, [pageScope, selectedPages, rangeText, totalDocumentPages, currentPage]);
 
   const customDimensionsValid = useMemo(() => {
     if (preset !== 'Custom') return true;
@@ -59,11 +67,12 @@ export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = (
     return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0;
   }, [preset, customWidth, customHeight]);
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!rangeValidation.valid || !customDimensionsValid) return;
-
-    onConfirm({
+    if (!rangeValidation.valid || !customDimensionsValid || stale || busy) return;
+    setBusy(true);
+    try {
+    const success = await onConfirm({
       preset,
       strategy,
       orientation,
@@ -73,14 +82,42 @@ export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = (
           ? { width: parseFloat(customWidth), height: parseFloat(customHeight) }
           : undefined,
     });
-    onClose();
+    if (success !== false) onClose();
+    } finally { setBusy(false); }
   };
 
-  const isSubmitDisabled = !rangeValidation.valid || !customDimensionsValid;
+  const isSubmitDisabled = !rangeValidation.valid || !customDimensionsValid || stale || busy;
 
-  return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Normalize Page Dimensions">
-      <form onSubmit={handleSubmit} className="space-y-4">
+  const previewIndex = rangeValidation.pageIndices?.[0] ?? currentPage - 1;
+  const node = graph?.pages[previewIndex];
+  const first = graph?.pages[0];
+  const target = preset === 'Custom' ? { width: Number(customWidth), height: Number(customHeight) }
+    : preset === 'MatchFirstPage'
+      ? first && (first.rotation % 180 ? { width: first.height, height: first.width } : { width: first.width, height: first.height })
+      : PRESET_DIMENSIONS[preset];
+  const preview = node && target && node.width > 0 && node.height > 0 && target.width > 0 && target.height > 0 && customDimensionsValid ? planResizeAtOriginalScale({
+    pageIndex: previewIndex,
+    visible: { x: 0, y: 0, width: node.width, height: node.height },
+    userUnit: 1, rotation: node.rotation, target, orientation,
+    alignment: strategy === 'expand' ? 'top-left' : 'center',
+  }) : null;
+
+  return createPortal(
+    <section role="dialog" aria-label="Resize pages" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); if (!busy) onClose(); } }}
+      className={'fixed right-2 top-16 z-50 max-h-[calc(100dvh-5rem)] overflow-auto rounded-lg border border-slate-300 bg-white text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 ' + (collapsed ? 'w-fit' : 'w-[min(25rem,calc(100vw-1rem))]')}>
+      <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950">
+        <h2 className="flex-1 text-sm font-semibold">Resize pages</h2>
+        <Button type="button" variant="ghost" onClick={() => setCollapsed(!collapsed)}>{collapsed ? 'Expand' : 'Collapse'}</Button>
+        <Button type="button" variant="ghost" aria-label="Close resize panel" disabled={busy} onClick={onClose}>×</Button>
+      </header>
+      {!collapsed && <form onSubmit={handleSubmit} className="space-y-4 p-3">
+        {preview && strategy !== 'fit' && <div className="rounded border border-slate-300 p-2 text-xs dark:border-slate-700" aria-live="polite">
+          <p>Page {previewIndex + 1}: {preview.displayWidth.toFixed(1)} × {preview.displayHeight.toFixed(1)} pt · 100% scale.</p>
+          {preview.clipsVisibleArea && <p>A smaller sheet may hide content at the edges.</p>}
+          {preview.exposesOutsidePreviousBoundary && <p>Annotations outside the old boundary can become visible.</p>}
+        </div>}
+        {stale && !busy && <p role="alert">The document changed. Reopen Resize pages to review the new geometry.</p>}
+        {strategy === 'fit' && <p className="text-xs">Uses the existing proportional fit. Review annotation alignment on a saved copy when working with marked-up drawings.</p>}
         {/* Preset Selector */}
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
@@ -136,6 +173,9 @@ export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = (
             ))}
           </div>
 
+          <label className="mt-2 block text-xs">Other A-series sizes<select aria-label="Other A-series sizes" className="ml-2 rounded border border-slate-300 bg-white px-2 py-1 dark:bg-slate-900" value={['A0', 'A1', 'A2', 'A5'].includes(preset) ? preset : ''} onChange={e => { if (e.target.value) setPreset(e.target.value as PageDimensionPreset); }}>
+            <option value="">Choose size</option><option>A0</option><option>A1</option><option>A2</option><option>A5</option>
+          </select></label>
           {preset === 'Custom' && (
             <div className="grid grid-cols-2 gap-2 mt-2">
               <div>
@@ -192,8 +232,8 @@ export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = (
                   : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
               }`}
             >
-              <div className="font-semibold">Center Content</div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Keep 100% size</div>
+              <div className="font-semibold">Keep Original Scale</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Center at 100%</div>
             </button>
             <button
               type="button"
@@ -205,8 +245,8 @@ export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = (
                   : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
               }`}
             >
-              <div className="font-semibold">Adjust Canvas</div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Resize box only</div>
+              <div className="font-semibold">Keep Top Left</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Anchor at 100%</div>
             </button>
           </div>
         </div>
@@ -291,6 +331,7 @@ export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = (
             </label>
           </div>
 
+          <label className="mt-1 flex items-center gap-1.5 text-xs"><input type="radio" name="normPageScope" checked={pageScope === 'current'} onChange={() => setPageScope('current')} />Current page ({currentPage})</label>
           {pageScope === 'custom' && (
             <div className="space-y-1">
               <input
@@ -325,10 +366,12 @@ export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = (
             data-testid="normalize-submit-button"
             disabled={isSubmitDisabled}
           >
-            Normalize Dimensions
+            {busy ? 'Applying…' : 'Apply resize'}
           </Button>
         </div>
-      </form>
-    </Modal>
+      </form>}
+    </section>, document.body
   );
 };
+
+export const NormalizePageSizeDialog: React.FC<NormalizePageSizeDialogProps> = props => props.isOpen ? <ResizePanel {...props} /> : null;

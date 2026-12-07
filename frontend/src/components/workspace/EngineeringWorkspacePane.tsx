@@ -16,7 +16,7 @@ const SourceRegions = React.lazy(async () => ({
 }));
 const button = 'min-h-7 rounded border px-2 text-xs aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950 max-sm:min-h-11';
 
-export function EngineeringTakeoffPane({onShowPdf, onClose}: {onShowPdf:()=>void; onClose:()=>void}) {
+export function EngineeringTakeoffPane({onShowPdf, onClose,onAddGeometry}: {onShowPdf:()=>void; onClose:()=>void;onAddGeometry:()=>void}) {
   const closeRef = React.useRef<HTMLButtonElement>(null);
   React.useEffect(() => { closeRef.current?.focus({preventScroll:true}); }, []);
   return <section aria-label="MTO Takeoff" onKeyDown={event=>{
@@ -30,7 +30,7 @@ export function EngineeringTakeoffPane({onShowPdf, onClose}: {onShowPdf:()=>void
     <div className="min-h-0 flex-1 overflow-auto">
       <ErrorBoundary zone="MTO Takeoff">
         <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading takeoff…</p>}>
-          <WorkspaceTakeoff mode="takeoff"/>
+          <WorkspaceTakeoff mode="takeoff" onAddGeometry={onAddGeometry}/>
         </React.Suspense>
       </ErrorBoundary>
     </div>
@@ -51,12 +51,12 @@ export function EngineeringWorkspacePane({
   onClose:()=>void;
   onLocateSourcePath:(preview:SourceScenePreview,pathId:string)=>void;
   onOpenSaveProject:()=>void;
-  onOpenTakeoff:()=>void;
+  onOpenTakeoff:(pageNumber?:number)=>void;
   onOcrSidebar:()=>void;
 }) {
   const initialSources=sampleTour || sourceRegionRequest!==null;
   const [tab,setTab]=useState<'canvas'|'sources'|'tools'|'converted'>(convertedDrawing?'converted':initialSources?'sources':'canvas');
-  const [regionMode,setRegionMode]=useState<SourceRegionMode>(sourceRegionMode??'canvas');
+  const [regionMode,setRegionMode]=useState<SourceRegionMode>(sourceRegionMode==='takeoff-geometry'?'canvas':sourceRegionMode??'canvas');
   const [regionPort,setRegionPort]=useState<{revision:string;options:VectorRegionPortOptions}>();
   const [regionsVisited,setRegionsVisited]=useState(initialSources);
   const [toolsVisited,setToolsVisited]=useState(false);
@@ -82,7 +82,7 @@ export function EngineeringWorkspacePane({
   if(seenSourceRequest!==sourceRegionRequest) {
     setSeenSourceRequest(sourceRegionRequest);
     if(sourceRegionRequest!==null && sourceRegionMode) {
-      setTab('sources');setRegionsVisited(true);setRegionMode(sourceRegionMode);
+      setTab('sources');setRegionsVisited(true);setRegionMode(sourceRegionMode==='takeoff-geometry'?'canvas':sourceRegionMode);
       setSourceEntry(entry=>entry+1);
     }
   }
@@ -103,11 +103,14 @@ export function EngineeringWorkspacePane({
     onKeyDown={event=>{
       if(event.key!=='Escape'||event.defaultPrevented||event.target instanceof HTMLSelectElement)return;
       event.preventDefault();event.stopPropagation();
+      if(tab==='sources'&&sourceRegionMode==='takeoff-geometry'){onOpenTakeoff();return;}
       if(tab!=='canvas'&&tab!=='converted')setTab(convertedDrawing?'converted':'canvas');
       else if(tab==='converted'||!useCanvasPresentation.getState().goBack())onClose();
     }}>
     <header className="flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs dark:border-slate-800">
-      <button ref={backRef} type="button" title="Back to PDF" className={button} onClick={onClose}>Back to PDF</button>
+      {sourceRegionMode==='takeoff-geometry'
+        ? <button ref={backRef} type="button" className={button} onClick={()=>onOpenTakeoff()}>Back to MTO Takeoff</button>
+        : <button ref={backRef} type="button" title="Back to PDF" className={button} onClick={onClose}>Back to PDF</button>}
       <h2 className="mr-auto font-semibold">Canvas V3</h2>
       {convertedDrawing && <button type="button" className={button} aria-pressed={tab==='converted'} onClick={()=>setTab('converted')}>Converted drawing</button>}
       <button type="button" className={button} title="2D view of existing PDF drawing geometry" aria-pressed={tab==='canvas'&&view==='shapes'} onClick={()=>showCanvas('shapes')}>2D</button>
@@ -119,12 +122,12 @@ export function EngineeringWorkspacePane({
       <ErrorBoundary zone="PDF source manager">
         <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading PDF sources…</p>}>
           <SourceRegions key={sourceRevision} pdf={pdf} initialPage={pageNumber} sampleTour={sampleTour} visible={visible&&tab==='sources'}
-            portOptions={regionPort?.revision===sourceRevision?regionPort.options:undefined}
+            takeoffGeometry={sourceRegionMode==="takeoff-geometry"} portOptions={regionPort?.revision===sourceRevision?regionPort.options:undefined}
             mode={regionMode} entry={sourceEntry} onModeChange={setRegionMode}
             onPortOptionsChange={options=>setRegionPort({revision:sourceRevision,options})}
             onLocateSourcePath={onLocateSourcePath}
-            onOpenMto={onOpenTakeoff} onOcrSidebar={onOcrSidebar}
-            onPorted={()=>{closeTakeoffWorkspace();useCanvasPresentation.getState().open();setTab('canvas');}}/>
+            onOpenMto={()=>onOpenTakeoff()} onOcrSidebar={onOcrSidebar}
+            onPorted={page=>{if(sourceRegionMode==='takeoff-geometry'){onOpenTakeoff(page);return;}closeTakeoffWorkspace();useCanvasPresentation.getState().open();setTab('canvas');}}/>
         </React.Suspense>
       </ErrorBoundary>
     </div>}
@@ -138,7 +141,7 @@ export function EngineeringWorkspacePane({
     {visible&&tab==='canvas'&&<>
       <div aria-label="3D Canvas" role="region" data-testid="workspace-3d-canvas-container" className="flex min-h-0 flex-1 flex-col overflow-auto bg-slate-100 dark:bg-slate-950">
         <ErrorBoundary zone="Canvas"><React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading Canvas…</p>}>
-          <Cad3DWorkspace pageNumber={pageNumber} onLocateSourcePath={onLocateSourcePath} onOpenSaveProject={onOpenSaveProject}/>
+          <Cad3DWorkspace pageNumber={pageNumber} onLocateSourcePath={onLocateSourcePath} onOpenSaveProject={onOpenSaveProject} onChoosePdfRegion={openRegions}/>
         </React.Suspense></ErrorBoundary>
       </div>
       <details open={branchesOpen} className="max-h-[45%] shrink-0 overflow-auto border-t p-2 text-xs" onToggle={event=>setBranchesOpen(event.currentTarget.open)}>

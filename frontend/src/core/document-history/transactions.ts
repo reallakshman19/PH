@@ -98,6 +98,7 @@ async function resolveHistoryPdfBytes(
 function restoreHistoryState(
   state: HistoryState,
   pdf: { bytes: Uint8Array; activeRevisionId: string | null },
+  preserveWriterGeometryRevision = false,
 ): void {
   const session = useSessionStore.getState();
   const currentPageId = session.viewState.currentPageId;
@@ -161,7 +162,7 @@ function restoreHistoryState(
 
     const key = useSessionStore.getState().documentKey;
     const flowRevision = key && state.writer.documentMode !== 'blankDocument'
-      ? rekeyPdfFlowWriterRevision(useWriterV2Store.getState(), session.documentKey, key, state.pageCount, writerElements) : null;
+      ? rekeyPdfFlowWriterRevision(useWriterV2Store.getState(), session.documentKey, key, state.pageCount, writerElements, preserveWriterGeometryRevision) : null;
     useWriterV2Store.setState({
       elements: writerElements,
       ...flowRevision,
@@ -297,7 +298,8 @@ async function applyHistoryDirection(
       // Restore first, persist dependent state, move the in-memory stack, then
       // atomically replace durable journal metadata. Any failure rolls
       // session/dependent/history stores back to the pre-navigation snapshot.
-      restoreHistoryState(target, targetPdf);
+      const type = candidate.command?.type as string | undefined;
+      restoreHistoryState(target, targetPdf, type === 'CROP_PAGES' || type === 'RESIZE_PAGES');
       await persistHistoryState(target);
 
       const transaction: Transaction | null = direction === 'undo'

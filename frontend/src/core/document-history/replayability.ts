@@ -192,6 +192,8 @@ export function classifyHistoryReplayability(
   command: PdfCommand,
 ): HistoryReplayClassification {
   switch (command.type) {
+    case 'RESIZE_PAGES':
+    case 'CROP_PAGES':
     case 'ROTATE_PAGES':
     case 'REORDER_PAGES':
     case 'REORDER_PAGES_BY_ORDER':
@@ -270,6 +272,8 @@ export function classifyHistoryReplayability(
 
 export const HISTORY_REPLAY_POLICY_COMMAND_TYPES: ReadonlySet<PdfCommandType> =
   new Set<PdfCommandType>([
+    'RESIZE_PAGES',
+    'CROP_PAGES',
     'ROTATE_PAGES',
     'REORDER_PAGES',
     'REORDER_PAGES_BY_ORDER',

@@ -1,12 +1,11 @@
-import React, { useState } from 'react';
-import { Modal } from '@/components/ui/Modal';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Crop, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import type {
-  CropMarginOptions,
-  CropMode,
-  UniformMarginTrim,
-} from '@/core/pdf-mutation/pdfMarginCropping';
-import { Sparkles, Sliders, RotateCcw } from 'lucide-react';
+import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
+import { useSessionStore } from '@/core/session/store';
+import { parsePageRangeString } from '@/core/pages/pageRangeParser';
+import type { CropMarginOptions, CropMode, UniformMarginTrim } from '@/core/pdf-mutation/pdfMarginCropping';
 
 export interface CropMarginsDialogProps {
   isOpen: boolean;
@@ -14,262 +13,194 @@ export interface CropMarginsDialogProps {
   selectedPages: number[];
   currentPage: number;
   onClose: () => void;
-  onConfirm: (options: CropMarginOptions) => Promise<void> | void;
+  onConfirm: (options: CropMarginOptions) => Promise<boolean | void> | boolean | void;
 }
 
-const PRESET_TRIMS: Array<{ label: string; values: UniformMarginTrim }> = [
-  { label: 'Tight (10pt ~ 3.5mm)', values: { topPt: 10, bottomPt: 10, leftPt: 10, rightPt: 10 } },
-  { label: 'Standard (24pt ~ 8.5mm)', values: { topPt: 24, bottomPt: 24, leftPt: 24, rightPt: 24 } },
-  { label: 'Generous (36pt ~ 12.7mm)', values: { topPt: 36, bottomPt: 36, leftPt: 36, rightPt: 36 } },
-];
+const fields = [['Top', 'topPt'], ['Right', 'rightPt'], ['Bottom', 'bottomPt'], ['Left', 'leftPt']] as const;
+const zeros = { topPt: 0, rightPt: 0, bottomPt: 0, leftPt: 0 };
+const field = 'min-w-0 w-full rounded border border-slate-400 bg-white px-2 py-1.5 dark:bg-slate-900 dark:border-slate-600';
 
-export const CropMarginsDialog: React.FC<CropMarginsDialogProps> = ({
-  isOpen,
-  totalDocumentPages,
-  selectedPages,
-  currentPage,
-  onClose,
-  onConfirm,
-}) => {
-  const [mode, setMode] = useState<CropMode>('auto');
-  const [autoPaddingPt, setAutoPaddingPt] = useState(14);
-  const [uniformMargins, setUniformMargins] = useState<UniformMarginTrim>({
-    topPt: 24,
-    bottomPt: 24,
-    leftPt: 24,
-    rightPt: 24,
-  });
-  const [isSubmitting, setIsSubmitting] = useState(false);
+type Position = { x: number; y: number };
+type Drag = { start: Position; end: Position };
 
-  const initialTargetPages = selectedPages.length > 0 ? selectedPages : [currentPage || 1];
-  const [scope, setScope] = useState<'selected' | 'all'>(
-    selectedPages.length > 0 ? 'selected' : 'all',
-  );
+function Preview({ bytes, pageIndex, margins, onMargins }: {
+  bytes: Uint8Array; pageIndex: number; margins: UniformMarginTrim;
+  onMargins: (margins: UniformMarginTrim) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [dimensions, setDimensions] = useState<{ width: number; height: number }>();
+  const [error, setError] = useState('');
+  const [drag, setDrag] = useState<Drag>();
+  const drawing = useRef<Drag | null>(null);
 
-  const targetCount = scope === 'selected' ? initialTargetPages.length : totalDocumentPages;
+  useEffect(() => {
+    let cancelled = false;
+    let render: ReturnType<typeof PdfRendererAdapter.renderPage> | undefined;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    void (async () => {
+      try {
+        const lease = await PdfRendererAdapter.acquireDocument(bytes);
+        try {
+          if (cancelled) return;
+          const page = await lease.doc.getPage(pageIndex + 1);
+          if (cancelled) return;
+          const source = page.getViewport({ scale: 1 });
+          const scale = Math.min(1, 950 / Math.max(source.width, source.height));
+          render = PdfRendererAdapter.renderPage(page, canvas, page.getViewport({ scale }));
+          await render.completed;
+          if (!cancelled) setDimensions({ width: source.width, height: source.height });
+        } finally {
+          await lease.release();
+        }
+      } catch {
+        if (!cancelled) setError('Preview unavailable. You can still enter exact margins.');
+      }
+    })();
+    return () => {
+      cancelled = true;
+      render?.cancel();
+    };
+  }, [bytes, pageIndex]);
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  function point(event: React.PointerEvent<HTMLDivElement>): Position {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const clamp = (value: number) => Math.max(0, Math.min(1, value));
+    return { x: clamp((event.clientX - rect.left) / rect.width), y: clamp((event.clientY - rect.top) / rect.height) };
+  }
+
+  const selection = drag ? {
+    left: Math.min(drag.start.x, drag.end.x), top: Math.min(drag.start.y, drag.end.y),
+    right: 1 - Math.max(drag.start.x, drag.end.x), bottom: 1 - Math.max(drag.start.y, drag.end.y),
+  } : dimensions ? {
+    left: margins.leftPt / dimensions.width, right: margins.rightPt / dimensions.width,
+    top: margins.topPt / dimensions.height, bottom: margins.bottomPt / dimensions.height,
+  } : null;
+  const valid = selection && selection.left + selection.right < 1 && selection.top + selection.bottom < 1;
+
+  return <div className="space-y-1">
+    <p className="text-xs">{dimensions ? `Page ${pageIndex + 1}: drag to mark the area to keep, or enter margins below.` : error || 'Rendering page preview…'}</p>
+    <div className="relative mx-auto w-fit touch-none overflow-hidden bg-slate-100"
+      data-testid="page-crop-preview"
+      onPointerDown={event => {
+        if (event.button !== 0 || !dimensions) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const p = point(event);
+        drawing.current = { start: p, end: p };
+        setDrag(drawing.current);
+      }}
+      onPointerMove={event => {
+        if (!drawing.current) return;
+        drawing.current = { ...drawing.current, end: point(event) };
+        setDrag(drawing.current);
+      }}
+      onPointerUp={event => {
+        if (!drawing.current || !dimensions) return;
+        const { start } = drawing.current;
+        const end = point(event);
+        drawing.current = null;
+        setDrag(undefined);
+        if (Math.abs(end.x - start.x) < 0.005 || Math.abs(end.y - start.y) < 0.005) return;
+        const round = (n: number) => Math.round(n * 100) / 100;
+        onMargins({
+          leftPt: round(Math.min(start.x, end.x) * dimensions.width),
+          rightPt: round((1 - Math.max(start.x, end.x)) * dimensions.width),
+          topPt: round(Math.min(start.y, end.y) * dimensions.height),
+          bottomPt: round((1 - Math.max(start.y, end.y)) * dimensions.height),
+        });
+      }}
+      onPointerCancel={() => { drawing.current = null; setDrag(undefined); }}>
+      <canvas ref={canvasRef} className={dimensions ? 'block max-h-64 max-w-full object-contain' : 'hidden'} aria-label="Page crop preview" />
+      {valid && <div aria-hidden className="pointer-events-none absolute border-2 border-sky-500 shadow-[0_0_0_1000px_rgba(15,23,42,.55)]"
+        style={{ left: selection.left * 100 + '%', right: selection.right * 100 + '%', top: selection.top * 100 + '%', bottom: selection.bottom * 100 + '%' }} />}
+    </div>
+    {dimensions && valid && <p className="text-xs" aria-live="polite">
+      Visible area: {(dimensions.width * (1 - selection.left - selection.right)).toFixed(1)} × {(dimensions.height * (1 - selection.top - selection.bottom)).toFixed(1)} pt
+    </p>}
+  </div>;
+}
+
+function CropPanel({ totalDocumentPages, selectedPages, currentPage, onClose, onConfirm }: CropMarginsDialogProps) {
+  const title = useId();
+  const liveBytes = useSessionStore(state => state.workingBytes);
+  const [bytes] = useState(liveBytes);
+  const [selection] = useState(selectedPages.slice());
+  const [page] = useState(currentPage || 1);
+  const [mode, setMode] = useState<CropMode>('uniform');
+  const [scope, setScope] = useState(selection.length > 1 ? 'selected' : 'current');
+  const [range, setRange] = useState('');
+  const [autoPaddingPt, setPadding] = useState(14);
+  const [margins, setMargins] = useState(zeros);
+  const [busy, setBusy] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const parsed = scope === 'range' ? parsePageRangeString(range, totalDocumentPages) : null;
+  const pageIndices = scope === 'all' ? undefined : parsed ? parsed.pageIndices
+    : (scope === 'selected' ? selection : [page]).map(number => number - 1);
+  const previewIndex = pageIndices?.[0] ?? page - 1;
+  const stale = bytes !== liveBytes;
+
+  async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setIsSubmitting(true);
+    if (busy || stale || (parsed && !parsed.valid)) return;
+    setBusy(true);
+    setFailed(false);
     try {
-      const pageIndices = scope === 'selected'
-        ? initialTargetPages.map((p) => p - 1)
-        : undefined;
-
-      await onConfirm({
-        mode,
-        autoPaddingPt,
-        uniformMargins: mode === 'uniform' ? uniformMargins : undefined,
-        pageIndices,
-      });
-      onClose();
+      const applied = await onConfirm({ mode, uniformMargins: mode === 'uniform' ? margins : undefined, autoPaddingPt, pageIndices });
+      if (applied !== false) onClose();
+      else setFailed(true);
+    } catch {
+      setFailed(true);
     } finally {
-      setIsSubmitting(false);
+      setBusy(false);
     }
-  };
+  }
 
-  return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Crop Page Margins / Trim Border Whitespace"
-      size="md"
-    >
-      <form onSubmit={handleSubmit} className="space-y-4 text-sm text-slate-700 dark:text-slate-200">
-        {/* Mode Selector Tabs */}
-        <div className="grid grid-cols-3 gap-2 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
-          <button
-            type="button"
-            onClick={() => setMode('auto')}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md font-medium text-xs transition-colors ${
-              mode === 'auto'
-                ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Auto-Detect
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('uniform')}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md font-medium text-xs transition-colors ${
-              mode === 'uniform'
-                ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            Manual Trim
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('reset')}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md font-medium text-xs transition-colors ${
-              mode === 'reset'
-                ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-            }`}
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset Crop
-          </button>
+  return createPortal(
+    <section role="dialog" aria-labelledby={title} className={'fixed right-2 top-16 z-50 max-h-[calc(100dvh-5rem)] overflow-auto rounded-lg border border-slate-300 bg-white text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 ' + (collapsed ? 'w-fit' : 'w-[min(24rem,calc(100vw-1rem))]')}
+      onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          if (!busy) onClose();
+        }
+      }}>
+      <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950">
+        <Crop size={17} aria-hidden />
+        <h2 id={title} className="flex-1 text-sm font-semibold">Crop pages</h2>
+        <Button type="button" size="icon" variant="ghost" aria-label={collapsed ? 'Expand crop panel' : 'Collapse crop panel'} onClick={() => setCollapsed(!collapsed)}>
+          {collapsed ? <PanelRightOpen size={17} /> : <PanelRightClose size={17} />}
+        </Button>
+        <Button type="button" variant="ghost" aria-label="Close crop panel" disabled={busy} onClick={onClose}>×</Button>
+      </header>
+      {!collapsed && <form className="space-y-3 p-3 text-sm" onSubmit={submit}>
+        <div className="grid grid-cols-2 gap-2">
+          <label>Method<select className={field} value={mode} onChange={e => setMode(e.target.value as CropMode)}>
+            <option value="uniform">Draw or enter margins</option><option value="auto">Auto-trim whitespace</option><option value="reset">Reset crop</option>
+          </select></label>
+          <label>Apply to<select className={field} value={scope} onChange={e => setScope(e.target.value)}>
+            <option value="current">Current page ({page})</option>
+            {selection.length > 0 && <option value="selected">Selected ({selection.length})</option>}
+            <option value="range">Page range</option><option value="all">All pages ({totalDocumentPages})</option>
+          </select></label>
         </div>
+        {scope === 'range' && <label>Page range<input className={field} value={range} onChange={e => setRange(e.target.value)} placeholder="1–3, 5" /></label>}
+        {parsed && !parsed.valid && range.trim() && <p role="alert">{parsed.error}</p>}
+        {mode === 'uniform' && <>
+          {bytes && <Preview key={previewIndex} bytes={bytes} pageIndex={previewIndex} margins={margins} onMargins={setMargins} />}
+          <fieldset className="grid grid-cols-2 gap-2"><legend className="text-xs font-medium">Trim margins (pt)</legend>
+            {fields.map(([label, key]) => <label key={key}>{label}<input className={field} type="number" min="0" step="0.01" required
+              value={margins[key]} onChange={event => setMargins(previous => ({ ...previous, [key]: Number(event.target.value) }))} /></label>)}
+          </fieldset>
+          {(scope === 'all' || (pageIndices?.length ?? 0) > 1) && <p className="text-xs">The same margins are applied to each page’s visible edges.</p>}
+        </>}
+        {mode === 'auto' && <label>Whitespace padding (pt)<input type="number" className={field} min="0" max="72" value={autoPaddingPt} onChange={e => setPadding(Number(e.target.value))} /></label>}
+        {mode === 'reset' && <p>Restore the visible boundary from before your first crop in DocPlane.</p>}
+        <p className="text-xs text-slate-600 dark:text-slate-300">Content and annotations outside the boundary are hidden, not deleted. Crop is not redaction.</p>
+        {stale && !busy && <p role="alert">The PDF changed. Close and reopen Crop pages to refresh the preview.</p>}
+        {failed && <p role="alert">Crop was not applied. Check the margins and the status message.</p>}
+        <Button type="submit" variant="primary" disabled={busy || stale || (parsed !== null && !parsed.valid)}>{busy ? 'Applying…' : mode === 'reset' ? 'Reset crop' : 'Apply crop'}</Button>
+      </form>}
+    </section>, document.body);
+}
 
-        {/* Mode-Specific Content */}
-        {mode === 'auto' && (
-          <div className="rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50/60 dark:bg-indigo-950/30 p-3 space-y-2">
-            <div className="flex items-center gap-1.5 font-semibold text-xs text-indigo-700 dark:text-indigo-300">
-              <Sparkles className="w-3.5 h-3.5" />
-              Smart Whitespace Detection
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Scans drawing vectors and content pixels, detects the active content bounding box, and trims away surrounding printer whitespace.
-            </p>
-            <div className="pt-1">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Content Safety Margin (Padding): {autoPaddingPt} pt (~{(autoPaddingPt * 0.3527).toFixed(1)} mm)
-              </label>
-              <input
-                type="range"
-                min="0"
-                max="50"
-                step="2"
-                value={autoPaddingPt}
-                onChange={(e) => setAutoPaddingPt(parseInt(e.target.value, 10))}
-                className="w-full accent-indigo-600"
-              />
-              <div className="flex justify-between text-[10px] text-slate-400">
-                <span>Flush (0 pt)</span>
-                <span>Standard (14 pt)</span>
-                <span>Generous (50 pt)</span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {mode === 'uniform' && (
-          <div className="space-y-3">
-            <div className="flex flex-wrap gap-1.5">
-              {PRESET_TRIMS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => setUniformMargins(preset.values)}
-                  className="text-xs px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-300"
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                  Trim Left (pt)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  max="200"
-                  value={uniformMargins.leftPt}
-                  onChange={(e) => setUniformMargins((prev) => ({ ...prev, leftPt: parseInt(e.target.value, 10) || 0 }))}
-                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                  Trim Right (pt)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  max="200"
-                  value={uniformMargins.rightPt}
-                  onChange={(e) => setUniformMargins((prev) => ({ ...prev, rightPt: parseInt(e.target.value, 10) || 0 }))}
-                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                  Trim Top (pt)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  max="200"
-                  value={uniformMargins.topPt}
-                  onChange={(e) => setUniformMargins((prev) => ({ ...prev, topPt: parseInt(e.target.value, 10) || 0 }))}
-                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                  Trim Bottom (pt)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  max="200"
-                  value={uniformMargins.bottomPt}
-                  onChange={(e) => setUniformMargins((prev) => ({ ...prev, bottomPt: parseInt(e.target.value, 10) || 0 }))}
-                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {mode === 'reset' && (
-          <div className="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50/60 dark:bg-amber-950/30 p-3 space-y-1">
-            <div className="font-semibold text-xs text-amber-800 dark:text-amber-300">
-              Restore Original Dimensions
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Resets the PDF CropBox to match the original MediaBox. Any previously trimmed border areas will be visible again.
-            </p>
-          </div>
-        )}
-
-        {/* Target Scope */}
-        <div>
-          <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-            Apply To
-          </label>
-          <div className="flex items-center gap-4 text-xs">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="radio"
-                name="cropScope"
-                checked={scope === 'selected'}
-                onChange={() => setScope('selected')}
-                className="text-indigo-600 focus:ring-indigo-500"
-              />
-              <span>Selected Pages ({initialTargetPages.join(', ')})</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="radio"
-                name="cropScope"
-                checked={scope === 'all'}
-                onChange={() => setScope('all')}
-                className="text-indigo-600 focus:ring-indigo-500"
-              />
-              <span>All Pages ({totalDocumentPages} pages)</span>
-            </label>
-          </div>
-        </div>
-
-        {/* Actions */}
-        <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-          <Button type="button" variant="ghost" onClick={onClose} disabled={isSubmitting}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" disabled={isSubmitting}>
-            {isSubmitting ? 'Processing...' : `Apply to ${targetCount} Page${targetCount === 1 ? '' : 's'}`}
-          </Button>
-        </div>
-      </form>
-    </Modal>
-  );
-};
+export const CropMarginsDialog: React.FC<CropMarginsDialogProps> = props => props.isOpen ? <CropPanel {...props} /> : null;

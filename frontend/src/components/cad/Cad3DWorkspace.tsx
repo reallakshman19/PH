@@ -24,8 +24,8 @@ import { Cad3DViewportDock } from './Cad3DViewportDock';
 
 const WholePdfCanvasV3=lazy(()=>import('../engineering-v3/WholePdfCanvasV3'));
 
-export default function Cad3DWorkspace({pageNumber:normalPdfPage,onOpenSaveProject,onLocateSourcePath}:{
-  pageNumber:number;onOpenSaveProject?:()=>void;
+export default function Cad3DWorkspace({pageNumber:normalPdfPage,onOpenSaveProject,onLocateSourcePath,onChoosePdfRegion}:{
+  pageNumber:number;onOpenSaveProject?:()=>void;onChoosePdfRegion?:()=>void;
   onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
 }) {
   const { view, setView, sourceIds, scopePage, resetSource, history, goBack } = useCanvasPresentation(useShallow((state) => ({
@@ -129,6 +129,14 @@ export default function Cad3DWorkspace({pageNumber:normalPdfPage,onOpenSaveProje
       && getCanvasGeometryKind(annotation) === 'shapes',
     );
   }, [annotations, pageNumber, sourceIds, hideResolved]);
+  const pipePlan = useMemo(() => {
+    if (view !== 'shapes') return [];
+    const ids = sourceIds && new Set(sourceIds);
+    return annotations.filter(annotation =>
+      (ids ? ids.has(annotation.id) : scope === 'all' || annotation.pageNumber === pageNumber)
+      && (!hideResolved || annotation.data?.review?.status !== 'resolved')
+      && getCanvasGeometryKind(annotation) === 'piping');
+  }, [annotations, pageNumber, scope, sourceIds, hideResolved, view]);
   // Closed loops are page-local: never join edges from different PDF pages.
   const profiles = useMemo(() => {
     const byPage = new Map<number, typeof shapes>();
@@ -238,7 +246,7 @@ export default function Cad3DWorkspace({pageNumber:normalPdfPage,onOpenSaveProje
       ) : view === 'shapes' ? (
         <>
           <CanvasProjectBackup onOpenSaveProject={onOpenSaveProject} />
-          {pdf&&wholeSource ? <Suspense fallback={<p role="status">Loading Canvas V3…</p>}><WholePdfCanvasV3 key={wholeSource.id} document={pdf} source={wholeSource} onLocateSourcePath={onLocateSourcePath}/></Suspense> : <CadShapePreview shapes={shapes} />}
+          {pdf&&wholeSource ? <Suspense fallback={<p role="status">Loading Canvas V3…</p>}><WholePdfCanvasV3 key={wholeSource.id} document={pdf} source={wholeSource} onLocateSourcePath={onLocateSourcePath}/></Suspense> : <CadShapePreview shapes={shapes} pipes={pipePlan} onChoosePdfRegion={onChoosePdfRegion} />}
         </>
       ) : (
         <div className="flex min-h-0 flex-1 flex-wrap content-start items-start gap-3 overflow-auto p-2 sm:p-3">

@@ -10,6 +10,7 @@ import {
   type PdfCommandSource,
 } from '@/core/commands/types';
 import { initialMacroPageLineage, type MacroPageLineageEntry } from '@/core/macro/pageLineage';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
 import type { Toast } from '@/core/toast/store';
 import {
   applyBatesNumbering,
@@ -21,7 +22,6 @@ import {
 } from './pdfCollation';
 import {
   calculateContentBoundingBoxFromRgba,
-  cropPdfMargins,
   type CropMarginOptions,
   type DetectedBoundingBox,
 } from './pdfMarginCropping';
@@ -94,6 +94,18 @@ export async function executeNormalizePageDimensions(input: {
   sourceTag?: PdfCommandSource;
 }): Promise<boolean> {
   try {
+    if (input.options.strategy !== 'fit') {
+      const { signal, ...options } = input.options;
+      const result = await commandBus.execute({
+        workingBytes: input.workingBytes,
+        command: materializePdfCommand({ type: 'RESIZE_PAGES', payload: { ...options, strategy: input.options.strategy } }, input.sourceTag ?? 'toolbar', input.documentKey),
+        ...(signal ? { signal } : {}),
+      });
+      if (result.outcome === 'recovered' || result.error?.code === 'CANCELLED') return false;
+      input.addToast({ type: result.success ? (result.mutated ? 'success' : 'info') : 'error',
+        title: result.success ? (result.mutated ? 'Page Size Updated' : 'No page size changes') : 'Resize Failed', message: result.error?.message ?? result.message });
+      return result.success;
+    }
     const result = await normalizePdfPageDimensions(input.workingBytes, input.options);
     const cmdResult = await commitWorkingCopyBytes({
       workingBytes: input.workingBytes,
@@ -188,6 +200,8 @@ export async function executeCropPdfMargins(input: {
   sourceTag?: PdfCommandSource;
 }): Promise<boolean> {
   try {
+    const owner = captureDocumentMutationOwner();
+    if (owner.session.workingBytes !== input.workingBytes || owner.session.documentKey !== input.documentKey) return false;
     let detectedBoxes: Record<number, DetectedBoundingBox> | undefined;
 
     if (input.options.mode === 'auto') {
@@ -201,7 +215,9 @@ export async function executeCropPdfMargins(input: {
           for (const idx of indices) {
             try {
               const pageProxy = await lease.doc.getPage(idx + 1);
-              const viewport = pageProxy.getViewport({ scale: 1.0 });
+              const originalViewport = pageProxy.getViewport({ scale: 1 });
+              const scale = Math.min(1, 1600 / Math.max(originalViewport.width, originalViewport.height));
+              const viewport = pageProxy.getViewport({ scale });
               const canvas = document.createElement('canvas');
               await PdfRendererAdapter.renderPage(pageProxy, canvas, viewport).completed;
               const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -214,9 +230,9 @@ export async function executeCropPdfMargins(input: {
                   imgData.data,
                   canvas.width,
                   canvas.height,
-                  viewport.width,
-                  viewport.height,
-                  input.options.autoPaddingPt ?? 14,
+                  pageProxy.view[2] - pageProxy.view[0],
+                  pageProxy.view[3] - pageProxy.view[1],
+                  (input.options.autoPaddingPt ?? 14) / pageProxy.userUnit,
                   pageProxy.rotate ?? 0,
                   cropOffset,
                 );
@@ -224,31 +240,29 @@ export async function executeCropPdfMargins(input: {
               canvas.width = 0;
               canvas.height = 0;
             } catch {
-              // Fallback to conservative trim inside cropPdfMargins
+              // Failed detection leaves this page unchanged.
             }
           }
         } finally {
           await lease.release();
         }
       } catch {
-        // Fallback to conservative trim if auto detection fails
+        // If the source cannot render, there is no defensible automatic trim.
       }
     }
 
-    const result = await cropPdfMargins(input.workingBytes, {
-      ...input.options,
-      detectedBoxes,
-    });
-    const cmdResult = await commitWorkingCopyBytes({
+    if (!isDocumentMutationOwnerCurrent(owner)) {
+      input.addToast({ type: 'info', title: 'Document changed', message: 'Open Crop pages again to review the current page boundaries.' });
+      return false;
+    }
+    const { signal, ...options } = input.options;
+    const cmdResult = await commandBus.execute({
       workingBytes: input.workingBytes,
-      documentKey: input.documentKey,
-      binaryResourceId: 'binary:cropped',
-      nextBytes: result.modifiedBytes,
-      nextPageCount: input.pageCount,
-      pageLineage: initialMacroPageLineage(input.pageCount),
-      reason: `Crop margins (${input.options.mode})`,
-      sourceTag: input.sourceTag ?? 'toolbar',
+      command: materializePdfCommand({ type: 'CROP_PAGES', payload: { ...options, ...(detectedBoxes ? { detectedBoxes } : {}) } },
+        input.sourceTag ?? 'toolbar', input.documentKey),
+      ...(signal ? { signal } : {}),
     });
+    if (cmdResult.outcome === 'recovered') return false;
 
     if (!cmdResult.success) {
       if (cmdResult.error?.code === 'CANCELLED') return false;
@@ -261,9 +275,9 @@ export async function executeCropPdfMargins(input: {
     }
 
     input.addToast({
-      type: 'success',
-      title: 'Crop Margins Complete',
-      message: `Cropped margins on ${result.croppedPageCount} page(s).`,
+      type: cmdResult.mutated ? 'success' : 'info',
+      title: cmdResult.mutated ? 'Crop Margins Complete' : 'No crop changes',
+      message: cmdResult.message,
     });
     return true;
   } catch (err) {

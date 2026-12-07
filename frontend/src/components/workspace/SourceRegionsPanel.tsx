@@ -133,12 +133,13 @@ function SourcePageRaster({image,pageNumber}:{image:ImageData;pageNumber:number}
     aria-label={`Read-only PDF source page ${pageNumber}`} />;
 }
 
-export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible=true, portOptions, mode, entry, onModeChange, onPortOptionsChange, onLocateSourcePath, onOpenMto, onPorted, onOcrSidebar }: {
+export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible=true, takeoffGeometry=false, portOptions, mode, entry, onModeChange, onPortOptionsChange, onLocateSourcePath, onOpenMto, onPorted, onOcrSidebar }: {
   pdf: PDFDocumentProxy | null; initialPage: number; sampleTour?:boolean; visible?:boolean;
+  takeoffGeometry?:boolean;
   portOptions?:VectorRegionPortOptions; mode:SourceRegionMode; entry:number; onModeChange:(mode:SourceRegionMode)=>void;
   onPortOptionsChange:(options:VectorRegionPortOptions)=>void;
   onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
-  onOpenMto:()=>void; onPorted:()=>void; onOcrSidebar?:()=>void;
+  onOpenMto:()=>void; onPorted:(pageNumber?:number)=>void; onOcrSidebar?:()=>void;
 }) {
   const tabsId=useId();
   const [zoom,setZoom]=useState(1);
@@ -179,6 +180,15 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     // A new entry returns to the selector, not a previous mode's review.
     // Keep the page and draft, which belong to the shared source workspace.
     setSeenEntry(entry);
+    if(takeoffGeometry) {
+      setTargetPage(initialPage);
+      setDraft(undefined);
+      setDrawing(false);
+      setDragRect(undefined);
+      setPreviewing(false);
+      setError('');
+      setNotice('');
+    }
     setPreview(undefined);
     setPlanRegion(undefined);
     setOcrReview(undefined);
@@ -479,7 +489,9 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       setNotice('Region saved in this project. Use Save Project to keep a copy.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Region could not be saved.'); }
   }
-  async function run(region:SourceRegion, action:'preview'|'nts'|'port') {
+  async function run(region:SourceRegion, action:'preview'|'nts'|'port', options=portOptions) {
+    const useEngineeringV3Pipe = options===portOptions && versionThreePipe;
+    const importEditable = options===portOptions ? explicitConversion : options?.editableCanvasObjects;
     if (!current || stale || !fitsSourcePage(region.rect,current.width,current.height)) {
       setError('Region is outside this source page.'); return;
     }
@@ -489,17 +501,17 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
     stopDrawing();setPreviewing(true);setError('');setNotice('');
     try {
       const currentRevision=()=>!ctl.signal.aborted && isDocumentMutationOwnerCurrent(current.owner);
-      if(action==='port'&&(region.view==='section'||region.view==='assembly-section')&&!explicitConversion){
+      if(action==='port'&&(region.view==='section'||region.view==='assembly-section')&&!importEditable){
         const saved=saveSourceRegion(current.owner,region);
         setDraft(saved);
         setV3Region({region:saved,frame:current,autoRun:true});
         useCadModelingStore.getState().setVectorRoiStatus('Opening '+(region.view==='section'?'Pipe Cross-Section':'Assembly Section')+' in Canvas V3. No annotations were added.');
         return;
       }
-      if(action==='port'&&versionThreePipe){
+      if(action==='port'&&useEngineeringV3Pipe){
         const previous=region.recognition;
         const purpose=previous?.purpose==='mixed'||previous?.purpose==='schematic'||region.view==='schematic'?(previous?.purpose==='mixed'?'mixed':'schematic'):'piping';
-        const layers=portOptions?.selectedLayer?[portOptions.selectedLayer]:previous?.advanced?.layers;
+        const layers=options?.selectedLayer?[options.selectedLayer]:previous?.advanced?.layers;
         const engineeringRegion:SourceRegion={...region,recognition:{...previous,purpose,
           ...(layers?{advanced:{...previous?.advanced,layers}}:{})}};
         if(!currentRevision())return;
@@ -509,7 +521,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         useCadModelingStore.getState().setVectorRoiStatus('Opening Pipe Runs in Canvas V3. No annotations were added.');
         return;
       }
-      if(action==='port' && portOptions && explicitConversion) {
+      if(action==='port' && options && importEditable) {
         const [{portPdfPageVectorsToAnnotations},{commitVectorPort},{resolvePageDisplayCalibration}]=await Promise.all([
           import('@/adapters/pdf-renderer/pdfVectorToCanvasService'),
           import('@/core/cad-modeling/commitVectorPort'),
@@ -517,24 +529,24 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         ]);
         if(!currentRevision()) return;
         const result=await portPdfPageVectorsToAnnotations(current.page,{
-          mode:portOptions.mode,
+          mode:options.mode,
           pageId:current.owner.session.pageGraph?.pages[region.pageNumber-1]?.pageId,
           calibration:resolvePageDisplayCalibration(pageCalibrations[region.pageNumber],annotations,region.pageNumber),
           extract:{
             regionRect:region.rect,
-            includeLayers:portOptions.selectedLayer?[portOptions.selectedLayer]:undefined,
-            includeTextAnchors:portOptions.includeTextLabels||portOptions.attachBranchLabels,
+            includeLayers:options.selectedLayer?[options.selectedLayer]:undefined,
+            includeTextAnchors:options.includeTextLabels||options.attachBranchLabels,
           },
-          import:{importTextLabels:portOptions.includeTextLabels},
-          attachBranchLabels:portOptions.attachBranchLabels,
+          import:{importTextLabels:options.includeTextLabels},
+          attachBranchLabels:options.attachBranchLabels,
         });
         if(!currentRevision()) return;
         const cad=useCadModelingStore.getState();
         if(result.layersDetected.length)cad.setVectorLayersDetected(result.layersDetected);
-        const committed=commitVectorPort(current.owner,result.annotations,portOptions.mode,region.pageNumber);
+        const committed=commitVectorPort(current.owner,result.annotations,options.mode,region.pageNumber);
         if(committed==='committed') {
           cad.setVectorRoiStatus(`Ported region: ${result.stats.polylinesCreated} polylines, ${result.stats.linesCreated} lines, ${result.stats.rectsCreated} rects, ${result.stats.polygonsCreated} polygons, ${result.attachedBranchCount} tags`);
-          onPorted();
+          onPorted(region.pageNumber);
         } else if(committed==='no-geometry') {
           setNotice('No editable vectors found in this rectangle. For scans, select Recognize area under OCR.');
         }
@@ -767,7 +779,10 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
               {REGION_LINES.map(value=><option key={value} value={value}>{optionLabel(value)}</option>)}</select></label>
         </div>}
         <div className="flex w-full flex-wrap items-center gap-2">
-          {mode==='canvas' && <button className={primaryButton} type="button" disabled={!canRun}
+          {takeoffGeometry && mode==='canvas' && <button className={primaryButton} type="button" disabled={!canRun}
+            onClick={()=>{if(selected)void run(selected,'port',{mode:'cad',editableCanvasObjects:true,includeTextLabels:false,attachBranchLabels:false});}}>
+            Add selected geometry to MTO</button>}
+          {!takeoffGeometry && mode==='canvas' && <button className={primaryButton} type="button" disabled={!canRun}
             onClick={()=>handlePortOrReprocessV3(false)}>Save &amp; open in Canvas V3</button>}
           <button className={button} type="button" disabled={!canRun || !draft.name.trim()} onClick={save}>Save region</button>
           <button className={button} type="button" disabled={previewing || drawing || stale} onClick={startDrawing}>
@@ -974,7 +989,8 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
       {modes.map(({id})=><div key={id} id={tabsId+'-panel-'+id} role="tabpanel" aria-labelledby={tabsId+'-'+id}
         hidden={mode!==id} className={mode===id?'mb-2 flex flex-wrap items-center gap-2 rounded border p-2 text-xs':''}>
         {mode===id && id==='canvas' && <>
-          {!selected && <p className="w-full">Click Draw new region, then drag on the source page, or select a saved region.</p>}
+                    {!selected && <p className="w-full">Click Draw new region, then drag on the source page, or select a saved region.</p>}
+          {takeoffGeometry && <p className="w-full">Select only the drawing geometry you want to add. Text and PDF markup are not imported. Imported outlines are not inferred pipe lengths.</p>}
           <details className="w-full" open={showCanvasTools} onToggle={event=>setShowCanvasTools(event.currentTarget.open)}>
             <summary className="cursor-pointer">More canvas tools</summary>
             <div className="mt-2 flex flex-wrap items-center gap-2">

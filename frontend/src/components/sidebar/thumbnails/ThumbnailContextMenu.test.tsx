@@ -165,7 +165,7 @@ describe('ThumbnailContextMenu PDF Insertion and Page Replacement', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
-      expect(screen.getByText('Normalize Page Dimensions')).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'Resize pages' })).toBeInTheDocument();
     });
   });
 
@@ -541,7 +541,7 @@ describe('ThumbnailContextMenu PDF Insertion and Page Replacement', () => {
     fireEvent.click(screen.getByText('Normalize Page Dimensions...'));
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('Normalize Page Dimensions')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Resize pages' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('normalize-submit-button'));
 
@@ -549,10 +549,9 @@ describe('ThumbnailContextMenu PDF Insertion and Page Replacement', () => {
       expect(mocks.execute).toHaveBeenCalledWith(
         expect.objectContaining({
           command: expect.objectContaining({
-            type: 'APPLY_WORKING_COPY',
+            type: 'RESIZE_PAGES',
             payload: expect.objectContaining({
-              binaryResourceId: 'binary:normalized',
-              reason: expect.stringContaining('Normalize page dimensions'),
+              preset: 'A4', strategy: 'center', pageIndices: [0],
             }),
           }),
         }),
@@ -902,11 +901,10 @@ describe('ThumbnailContextMenu PDF Insertion and Page Replacement', () => {
     );
 
     fireEvent.click(screen.getByText('Crop Page Margins...'));
-    expect(screen.getByText('Crop Page Margins / Trim Border Whitespace')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Crop pages' })).toBeInTheDocument();
   });
 
-  it('calls cropPdfMargins and applies working copy when Auto-Trim White Margins is clicked', async () => {
-    const { cropPdfMargins } = await import('@/core/pdf-mutation/pdfMarginCropping');
+  it('dispatches native crop for the selected page after auto detection', async () => {
 
     render(
       <ThumbnailContextMenu
@@ -921,19 +919,12 @@ describe('ThumbnailContextMenu PDF Insertion and Page Replacement', () => {
     fireEvent.click(screen.getByText('Auto-Trim White Margins'));
 
     await waitFor(() => {
-      expect(cropPdfMargins).toHaveBeenCalledWith(
-        expect.any(Uint8Array),
-        expect.objectContaining({
-          mode: 'auto',
-          pageIndices: [0],
-        }),
-      );
       expect(mocks.execute).toHaveBeenCalledWith(
         expect.objectContaining({
           command: expect.objectContaining({
-            type: 'APPLY_WORKING_COPY',
+            type: 'CROP_PAGES',
             payload: expect.objectContaining({
-              binaryResourceId: 'binary:cropped',
+              mode: 'auto', pageIndices: [0],
             }),
           }),
         }),

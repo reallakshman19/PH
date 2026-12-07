@@ -43,6 +43,7 @@ describe('Writer Box split control', () => {
     render(<WriterBoxControl />);
     expect(button('New Writer Box')).toBeDisabled();
     expect(button('Writer Box options')).toBeDisabled();
+    expect(button('Style & Fit')).toBeDisabled();
   });
 
   it('creates one empty box without a queued table, and indicates editor loading', async () => {
@@ -69,9 +70,14 @@ describe('Writer Box split control', () => {
   it('does not create a box merely by opening options and restores Escape focus', async () => {
     await openPdf();
     render(<WriterBoxControl />);
-    const trigger = button('Writer Box options');
+    fireEvent.click(button('Writer Box options'));
+    expect(button('New starter box with table')).toBeVisible();
+    expect(screen.queryByText(/Select a Writer box/)).not.toBeInTheDocument();
+    const trigger = button('Style & Fit');
     fireEvent.click(trigger);
-    const dialog = screen.getByRole('dialog', { name: 'Writer Box options' });
+    const dialog = screen.getByRole('dialog', { name: 'Style & Fit' });
+    expect(screen.queryByRole('dialog', { name: 'Writer Box options' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New starter box with table' })).not.toBeInTheDocument();
     expect(dialog.parentElement).toBe(document.body);
     expect(screen.getByText('Select a Writer box to change its style or size.')).toBeVisible();
     expect(screen.queryByLabelText('Writer box style preset')).not.toBeInTheDocument();
@@ -85,7 +91,7 @@ describe('Writer Box split control', () => {
     await openPdf();
     const existing = selectExisting();
     render(<WriterBoxControl />);
-    fireEvent.click(button('Writer Box options'));
+    fireEvent.click(button('Style & Fit'));
     expect(button('Fit content height')).toBeVisible();
     fireEvent.change(screen.getByLabelText('Writer box style preset'), { target: { value: 'engineeringNote' } });
     await waitFor(() => expect(store().elements[0].style.backgroundColor).toBe('#eff6ff'));
@@ -131,7 +137,7 @@ describe('Writer Box split control', () => {
   it('closes options when the PDF is closed', async () => {
     await openPdf();
     render(<WriterBoxControl />);
-    fireEvent.click(button('Writer Box options'));
+    fireEvent.click(button('Style & Fit'));
     act(() => useSessionStore.getState().clearDocument());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });

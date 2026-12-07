@@ -629,16 +629,11 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
   };
 
   const confirmNormalizeDimensions = async (options: NormalizeOptions) => {
-    if (!workingBytes || !documentKey) return;
-    try {
-      await executeNormalizePageDimensions({
+    if (!workingBytes || !documentKey) return false;
+    return executeNormalizePageDimensions({
         workingBytes, documentKey, pageCount: useSessionStore.getState().pageCount,
         options, addToast, sourceTag: 'thumbnail-menu',
       });
-    } finally {
-      setIsNormalizeOpen(false);
-      onClose();
-    }
   };
 
   const confirmBatesNumbering = async (options: BatesNumberingOptions) => {
@@ -655,16 +650,11 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
   };
 
   const confirmCropMargins = async (options: CropMarginOptions) => {
-    if (!workingBytes || !documentKey) return;
-    try {
-      await executeCropPdfMargins({
+    if (!workingBytes || !documentKey) return false;
+    return await executeCropPdfMargins({
         workingBytes, documentKey, pageCount: useSessionStore.getState().pageCount,
         options, addToast, sourceTag: 'thumbnail-menu',
       });
-    } finally {
-      setIsCropMarginsOpen(false);
-      onClose();
-    }
   };
 
   const handleAutoTrimMargins = async () => {
@@ -673,6 +663,7 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
       pageIndices,
       autoPaddingPt: 14,
     });
+    onClose();
   };
 
   const handleQuickSaveSelectedPages = async () => {
@@ -1113,7 +1104,7 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
           setIsNormalizeOpen(false);
           onClose();
         }}
-        onConfirm={(options) => void confirmNormalizeDimensions(options)}
+        onConfirm={confirmNormalizeDimensions}
       />
     );
   }
@@ -1145,7 +1136,7 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
           setIsCropMarginsOpen(false);
           onClose();
         }}
-        onConfirm={(options) => void confirmCropMargins(options)}
+        onConfirm={confirmCropMargins}
       />
     );
   }

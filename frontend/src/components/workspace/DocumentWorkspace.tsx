@@ -130,7 +130,7 @@ import { EngineeringSplit } from './EngineeringSplit';
 import { GuidedCanvasReview, GuidedCanvasResult, GuidedCropOverlay, type GuidedCrop, type GuidedCanvasOutput } from './GuidedPdfCanvas';
 import { GuidedPdfRegionWork } from './GuidedPdfRegionWork';
 import { cancelEngineeringTrace, finishEngineeringTrace, useEngineeringStore } from '@/core/engineering-workspace/store';
-import { closeTakeoffWorkspace, openTakeoffWorkspace, useTakeoffPresentation } from '@/core/cad-modeling/takeoffPresentation';
+import { closeTakeoffWorkspace, openTakeoffGeometrySources, openTakeoffWorkspace, useTakeoffPresentation } from '@/core/cad-modeling/takeoffPresentation';
 
 type TransformState =
   | {
@@ -1883,7 +1883,7 @@ export const DocumentWorkspace: React.FC = () => {
     if(guidedState?.output)cancelGuided();
   };
   const takeoffPane = takeoffOpen && !is3DOpen && sourceRegionRequest===null ? (
-    <EngineeringTakeoffPane onShowPdf={()=>setNarrowPdfAt({request:takeoffRequest,canvas:false})}
+    <EngineeringTakeoffPane onAddGeometry={openTakeoffGeometrySources} onShowPdf={()=>setNarrowPdfAt({request:takeoffRequest,canvas:false})}
       onClose={()=>{closeTakeoffWorkspace();setNarrowPdfAt(null);requestAnimationFrame(()=>focusPdfTool?.('takeoff'));}}/>
   ) : null;
   const canvasPane = showCanvasWorkspace||canvasVisitedGeneration===sessionGeneration ? (
@@ -1894,7 +1894,7 @@ export const DocumentWorkspace: React.FC = () => {
       sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`} sampleTour={sampleGeneration===sessionGeneration}
       onLocateSourcePath={locateCadSourcePath}
       onOpenSaveProject={() => { closeEngineeringCanvas(); useEditorStore.getState().setActiveMode('write'); }}
-      onOpenTakeoff={()=>{handOffGuided();setSourceOcrGeneration(null);openTakeoffWorkspace();}}
+      onOpenTakeoff={page=>{if(page!==undefined)setPage(page);handOffGuided();setSourceOcrGeneration(null);openTakeoffWorkspace();}}
       onOcrSidebar={()=>setSourceOcrGeneration(sessionGeneration)}
       onClose={closeEngineeringCanvas}/>
   ) : null;

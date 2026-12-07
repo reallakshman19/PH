@@ -636,27 +636,25 @@ export const ToolbarOrganize: React.FC = () => {
   };
 
   const confirmCropMargins = async (options: CropMarginOptions) => {
-    if (!workingBytes || !documentKey) return;
-    await executeCropPdfMargins({
+    if (!workingBytes || !documentKey) return false;
+    return await executeCropPdfMargins({
       workingBytes,
       documentKey,
       pageCount,
       options,
       addToast,
     });
-    setIsCropDialogOpen(false);
   };
 
   const confirmNormalizeDimensions = async (options: NormalizeOptions) => {
-    if (!workingBytes || !documentKey) return;
-    await executeNormalizePageDimensions({
+    if (!workingBytes || !documentKey) return false;
+    return executeNormalizePageDimensions({
       workingBytes,
       documentKey,
       pageCount,
       options,
       addToast,
     });
-    setIsNormalizeDialogOpen(false);
   };
 
   useEffect(() => {
