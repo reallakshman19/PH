@@ -4,9 +4,19 @@ import {PDFDocument} from 'pdf-lib';
 import {createImageBoxElement,createRichTextBoxElement} from '@/core/writer-v2/writerElementFactory';
 import {exportRoundTripWriterPdf} from '@/core/writer-v2/export/roundTripPdfExport';
 import {prepareWorkflowDonor} from './editableDonor';
+import {rebindWorkflowElementAssets,workflowElementAssetIds} from './writerAssetReferences';
 import {readDetachedEmbeddedWriterProject} from '@/core/writer-v2/export/projectImportController';
 import {runGenerationRecipeOnSnapshot} from '../generateDocument/runIsolatedGeneration';
 describe('editable donor pages',()=>{
+  it('rebinds only inline image nodes, retaining literal text and hyperlinks',()=>{
+    const now=new Date().toISOString();const asset={id:'image-1',documentFingerprint:'donor',kind:'image' as const,mimeType:'image/png',dataUrl:'data:image/png;base64,AAAA',createdAt:now,updatedAt:now};
+    const element=createRichTextBoxElement({documentFingerprint:'donor',pageIndex:0,rect:{x:20,y:30,width:140,height:60},text:'image-1'});
+    const source={...element,editorStateJson:JSON.stringify({root:{children:[{type:'paragraph',children:[{type:'text',text:'image-1'},{type:'link',url:'image-1',children:[]}]},{type:'inline-image',src:'image-1',caption:'image-1'}]}})};
+    expect(workflowElementAssetIds(source,[asset])).toEqual(['image-1']);
+    const rebound=rebindWorkflowElementAssets(source,[asset],new Map([['image-1','new-id']]));
+    expect(rebound.assetIds).toEqual(['new-id']);const nodes=JSON.parse(rebound.editorStateJson!).root.children;
+    expect(nodes[0].children[0].text).toBe('image-1');expect(nodes[0].children[1].url).toBe('image-1');expect(nodes[1]).toMatchObject({src:asset.dataUrl,caption:'image-1'});
+  });
   it('retains independently owned image assets when the same donor is inserted twice and extracted',async()=>{
     const pdf=await PDFDocument.create();pdf.addPage([400,600]);const bytes=await pdf.save();
     const now=new Date().toISOString();

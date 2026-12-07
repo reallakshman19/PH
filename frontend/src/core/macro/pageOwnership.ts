@@ -168,6 +168,13 @@ export function resolveMacroPageOwnership(
         }),
         pageId: target.pageId,
         pageIndex: index,
+        // Only the original story owns its continuation slots. A duplicate
+        // starts an independent non-flowing copy, not a second competing story.
+        pdfFlowBasis:original?element.pdfFlowBasis:undefined,
+        pdfFlowSlots:original?element.pdfFlowSlots?.map(slot=>{
+          const pageIndex=graph.pages.findIndex(page=>page.pageId===slot.pageId);
+          return {...slot,pageIndex,pageId:pageIndex<0?'':slot.pageId,rect:{...slot.rect},basis:{...slot.basis}};
+        }):undefined,
         rect: { ...element.rect },
         style: { ...element.style },
         assetIds: element.assetIds ? [...element.assetIds] : undefined,

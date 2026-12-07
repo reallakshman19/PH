@@ -4,6 +4,7 @@ import type {WriterAssetRecordV2} from '@/core/writer-v2/persistence/indexedDbWr
 import type {MacroPageLineageEntry} from './pageLineage';
 import type {MacroStep} from './types';
 import type {MacroMutableState} from './registry';
+import {workflowElementAssetIds} from './resources/writerAssetReferences';
 
 export interface WorkflowWriterState {
   elements:WriterElementV2[];
@@ -53,7 +54,7 @@ export function remapWorkflowWriterState(
 /** Keep only assets referenced by the resulting page occurrences. */
 export function workflowWriterAssetsForElements(assets:readonly WriterAssetRecordV2[]|undefined,elements:readonly WriterElementV2[]):WriterAssetRecordV2[]|undefined{
   if(!assets?.length)return undefined;
-  const ids=new Set(elements.flatMap(element=>[...(element.assetIds??[]),...(element.imageAssetId?[element.imageAssetId]:[])]));
+  const ids=new Set(elements.flatMap(element=>workflowElementAssetIds(element,assets)));
   return assets.filter(asset=>ids.has(asset.id));
 }
 export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElementV2[],fallbackBytes?:Uint8Array,assets?:WriterAssetRecordV2[]):void{

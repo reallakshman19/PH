@@ -6,6 +6,7 @@ import {parsePageRangeString} from '@/core/pages/pageRangeParser';
 import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 import {throwIfAborted} from '@/core/cancellation/operationCancellation';
 import type {MacroExecutionContext} from '../types';
+import {workflowElementAssetIds,rebindWorkflowElementAssets} from './writerAssetReferences';
 
 export interface PreparedWorkflowDonor {bytes:Uint8Array;elements:WriterElementV2[];assets?:WriterAssetRecordV2[];warnings:string[];pageCount?:number}
 export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefined,ctx:MacroExecutionContext):Promise<PreparedWorkflowDonor>{
@@ -24,20 +25,12 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
         if(!indices?.length)throw Error('Donor page range is unavailable.');
         const selected=await selectWorkflowDonorPages(project.originalPdfBytes,range,signal);
         const elements:WriterElementV2[]=indices.flatMap((pageIndex,index)=>project.elements.filter(e=>e.pageIndex===pageIndex).map(e=>({...e,id:uuidv4(),documentFingerprint:fingerprint,pageIndex:index,pageId:undefined})));
-        const referenced=elements.filter(e=>e.assetIds?.length||e.imageAssetId);
-        // Standalone images use the same staged asset ownership in detached
-        // outputs and the live command transaction. Inline rich-editor asset
-        // references still require a schema-aware rebind, not string replacement.
-        if(referenced.some(e=>e.type!=='imageBox'||!!e.editorStateJson))throw Error('Selected donor contains rich inline asset dependencies not yet transferable.');
-        const assetIds=new Set(referenced.flatMap(e=>[...(e.assetIds??[]),...(e.imageAssetId?[e.imageAssetId]:[])]));
+        const assetIds=new Set(elements.flatMap(element=>workflowElementAssetIds(element,project.assets)));
         const ids=new Map<string,string>();
         const assets=project.assets.filter(a=>assetIds.has(a.id)).map(a=>{const id=uuidv4();ids.set(a.id,id);return {...a,id,documentFingerprint:fingerprint};});
         if(ids.size!==assetIds.size)throw Error('Selected donor contains missing image assets.');
-        for(const element of referenced){
-          if(element.assetIds)element.assetIds=element.assetIds.map(id=>ids.get(id)!);
-          if(element.imageAssetId)element.imageAssetId=ids.get(element.imageAssetId)!;
-        }
-        return {bytes:selected,elements,assets:assets.length?assets:undefined,warnings:project.warnings,pageCount:indices.length};
+        const rebound=elements.map(element=>rebindWorkflowElementAssets(element,project.assets,ids));
+        return {bytes:selected,elements:rebound,assets:assets.length?assets:undefined,warnings:project.warnings,pageCount:indices.length};
       }
     }catch(error){throwIfAborted(signal,'editable donor');if(ctx.options?.editableFallback==='skip')throw Error('Editable donor transfer unavailable; visible fallback disabled. '+String(error));warnings.push('Editable donor transfer unavailable; retained visible PDF. '+String(error));}
   }

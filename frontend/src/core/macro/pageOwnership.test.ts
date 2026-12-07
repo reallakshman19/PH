@@ -66,6 +66,14 @@ const writer = (pageId = 'original-B'): WriterElementV2 => ({
 } as WriterElementV2);
 
 describe('WP07 canonical macro PageId ownership', () => {
+  it('remaps continuation slots by stable page identity and gives copies independent ownership',()=>{
+    const basis={width:612,height:792,x:0,y:0,rotation:0,userUnit:1};
+    const story={...writer(),pdfFlowBasis:basis,pdfFlowSlots:[{pageId:'original-C',pageIndex:2,rect:{x:5,y:6,width:60,height:20},basis}]};
+    const result=resolveMacroPageOwnership(source(),output(4),[original(2),original(1),copy(1,1),original(0)],'linked',[],[story]);
+    expect(result.writerElements?.[0].pdfFlowSlots?.[0]).toMatchObject({pageId:'original-C',pageIndex:0});
+    expect(result.writerElements?.[1].pdfFlowSlots).toBeUndefined();
+    expect(result.writerElements?.[1].pdfFlowBasis).toBeUndefined();
+  });
   it('keeps note and Writer on source B after same-count C,A,B reorder', () => {
     const result = resolveMacroPageOwnership(
       source(), output(3),

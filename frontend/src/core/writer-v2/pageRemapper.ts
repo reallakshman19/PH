@@ -139,7 +139,10 @@ export function remapWriterAfterRotate(
     const angle = ((rotation.angle % 360) + 360) % 360;
     if (angle === 0) return element;
 
+    const anchor=element.callout?.anchorPoint;
+    const rotatedAnchor=anchor?rotateRect({x:anchor.x,y:anchor.y,width:0,height:0},angle,rotation.width,rotation.height):undefined;
     return cloneElement(element, {
+      ...(element.callout?{callout:{...element.callout,anchorPoint:rotatedAnchor?{x:rotatedAnchor.x,y:rotatedAnchor.y}:undefined}}:{}),
       rect: rotateRect(
         element.rect,
         angle,
