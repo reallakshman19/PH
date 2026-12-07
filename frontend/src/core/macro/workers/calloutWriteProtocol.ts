@@ -14,10 +14,11 @@ export type WorkflowPdfOperation=(
  | {kind:'text';options:Omit<Parameters<typeof PdfEditAdapter.drawTextOnPages>[1],'signal'>}
  | {kind:'image';options:Omit<Parameters<typeof PdfEditAdapter.insertImage>[1],'signal'>}
  | {kind:'deferred';edits:DeferredPdfEdit[]}
+ | {kind:'annotations';annotations:import('@/core/annotations/types').PdfAnnotation[]}
  | {kind:'header-footer';pages:readonly import('@/core/pdf-mutation/types').PdfMutationHeaderFooterPage[];resources:Readonly<Record<string,Uint8Array>>}
  | {kind:'mask';options:Omit<Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1],'signal'>}) & {checkpointMode?:'full'|'incremental'};
 export type CalloutWriteRequest={id:number;source?:Uint8Array;sourceId:number;operation:WorkflowPdfOperation};
-export type CalloutWriteResponse={id:number;bytes:Uint8Array;append:boolean;pageCount:number;detached:boolean;warnings?:string[]}|{id:number;error:string};
+export type CalloutWriteResponse={id:number;bytes:Uint8Array;append:boolean;pageCount:number;detached:boolean;warnings?:string[]}|{id:number;error:string;errorName?:string};
 export function exactPrefix(source:Uint8Array,result:Uint8Array):boolean{
   if(result.length<source.length)return false;
   for(let i=0;i<source.length;i++)if(source[i]!==result[i])return false;

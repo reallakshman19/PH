@@ -28,7 +28,7 @@ export class WorkflowCalloutWriter{
     });
     try{
       const response=await raceWithAbort(pending,signal,'PDF mutation worker',()=>this.reset());
-      if('error' in response)throw new WorkflowPdfOperationError(response.error);
+      if('error' in response){const error=new WorkflowPdfOperationError(response.error);error.name=response.errorName??'WorkflowPdfOperationError';throw error;}
       let bytes=response.bytes;
       if(response.append){bytes=new Uint8Array(source.length+response.bytes.length);bytes.set(source);bytes.set(response.bytes,source.length);}
       if(!response.detached){this.last=bytes;this.lastId=id;}

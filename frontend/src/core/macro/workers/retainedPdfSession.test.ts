@@ -1,11 +1,47 @@
 // @vitest-environment node
 import {describe,it,expect,vi} from 'vitest';
-import {PDFDocument} from 'pdf-lib';
+import {PDFDocument,PDFName,PDFDict,PDFString,PDFArray} from 'pdf-lib';
+import {executeMacroRecipe} from '../executor';
+import type {MacroRecipe} from '../types';
 import {PdfLibMutationEngine} from '@/adapters/pdf-mutation/PdfLibMutationEngine';
 import {RetainedWorkflowPdfSession} from './retainedPdfSession';
 import {exactPrefix} from './calloutWriteProtocol';
 
 describe('retained native PDF session',()=>{
+  it('preserves original catalog and independent page annotation ownership during duplication and replacement',async()=>{
+    const doc=await PDFDocument.create();const page=doc.addPage([300,400]);doc.addPage([500,600]);doc.setTitle('Catalog title');
+    const annot=doc.context.obj({Type:'Annot',Subtype:'Text',Rect:[10,20,30,40],P:page.ref,NM:PDFString.of('original-note')});
+    const ref=doc.context.register(annot);page.node.set(PDFName.of('Annots'),doc.context.obj([ref]));
+    const source=await doc.save();const session=new RetainedWorkflowPdfSession();
+    try{
+      const duplicated=await session.execute(source,{kind:'duplicate',pages:[0]});
+      const reopened=await PDFDocument.load(duplicated.bytes);expect(reopened.getTitle()).toBe('Catalog title');expect(reopened.getPageCount()).toBe(3);
+      const original=reopened.getPage(0),copy=reopened.getPage(1);
+      const originalAnnots=original.node.lookup(PDFName.of('Annots'),PDFArray);const copyAnnots=copy.node.lookup(PDFName.of('Annots'),PDFArray);
+      expect(originalAnnots.get(0).toString()).not.toBe(copyAnnots.get(0).toString());
+      expect(originalAnnots.lookup(0,PDFDict).get(PDFName.of('P'))?.toString()).toBe(original.ref.toString());
+      expect(copyAnnots.lookup(0,PDFDict).get(PDFName.of('P'))?.toString()).toBe(copy.ref.toString());
+      const replaced=await session.execute(duplicated.bytes,{kind:'replace',at:2,donor:source,donorPage:0});
+      const output=await PDFDocument.load(replaced.bytes);expect(output.getTitle()).toBe('Catalog title');expect(output.getPageCount()).toBe(3);
+      const replacement=output.getPage(2);expect(replacement.node.lookup(PDFName.of('Annots'),PDFArray).lookup(0,PDFDict).get(PDFName.of('P'))?.toString()).toBe(replacement.ref.toString());
+    }finally{session.dispose();}
+  });
+  it('serializes compatible recipe edits once and replays a failed group without losing independent operations',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([300,400]);const source=await doc.save();
+    const rotate={op:'rotate_pages' as const,selector:{mode:'all' as const},degrees:90 as const};
+    const text={op:'draw_text_on_pages' as const,selector:{mode:'all' as const},text:'Native text',x:20,y:30,fontSize:12};
+    const recipe:MacroRecipe={id:'defer',name:'Deferred native edits',pdfMutationMode:'main',pdfDeferredGroupSize:8,steps:[rotate,text,rotate]};
+    const ctx={workingBytes:source,pageCount:1,selectedPages:[],fileName:'source.pdf'};
+    const checkpoint=vi.spyOn((await import('@/adapters/pdf-mutation/PdfLibMutationEngine')).PdfLibMutationSession.prototype,'checkpoint');
+    try{
+      const result=await executeMacroRecipe(recipe,ctx);expect(result.success,result.logs.join(' ')).toBe(true);expect(result.stepResults).toHaveLength(3);expect(checkpoint).toHaveBeenCalledTimes(1);
+      expect((await PDFDocument.load(result.finalBytes)).getPage(0).getRotation().angle).toBe(180);
+      const replay=await executeMacroRecipe({...recipe,steps:[rotate,{...text,text:'Unsupported emoji 🚀'},rotate]},ctx);
+      expect(replay.success,replay.logs.join(' ')).toBe(true);expect(replay.stepResults.map(step=>step.status)).toEqual(['success','error','success']);
+      expect((await PDFDocument.load(replay.finalBytes)).getPage(0).getRotation().angle).toBe(180);
+      expect(replay.logs.some(log=>log.includes('replaying individual operations'))).toBe(true);
+    }finally{checkpoint.mockRestore();}
+  });
   it('keeps one parsed document across edits and detached extraction, then reopens the accepted source after failure',async()=>{
     const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);doc.setTitle('Retained source');
     const source=await doc.save();

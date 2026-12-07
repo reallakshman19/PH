@@ -2,7 +2,7 @@ import type { MacroStep } from '../types';
 import { macroRegistry, type StepResult } from '../registry';
 import { resolvePageSelector } from './page-ops';
 import { readNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationReader';
-import { writeNativePdfAnnotations } from '@/core/pdf-annotations/nativeAnnotationWriter';
+import {workflowPdfEdit} from '../workers/workflowPdfExecution';
 import { planPropertyReplacements, readAppearanceRule } from '@/core/annotations/appearanceQueries';
 import { prepareAppearanceData } from '@/core/annotations/appearance';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
@@ -39,9 +39,9 @@ macroRegistry.register<Extract<MacroStep, { op: 'replace_annotation_properties' 
   async function write(batch: PdfAnnotation[]): Promise<void> {
     throwIfAborted(signal, 'replace annotation properties');
     try {
-      const result = await writeNativePdfAnnotations(bytes, batch);
+      const next = await workflowPdfEdit(ctx).annotations(bytes,batch);
       throwIfAborted(signal, 'replace annotation properties');
-      bytes = result.bytes;
+      bytes = next;
       applied += batch.length;
     } catch (error) {
       if (!(error instanceof Error) || error.name !== 'UnsupportedNativeAppearanceEdit') throw error;

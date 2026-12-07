@@ -300,7 +300,7 @@ async function executeMacroRecipeWithResources(
             commitMacroStepEffects(state,last.step,result,budget);
             runtimeContext.options?.__onCommittedStep?.(state);
             for(const [offset,item] of planned.entries()){
-              const record=offset===planned.length-1?result:{status:'success' as const,message:item.edit.message+'; committed in shared checkpoint.',sideEffects:[],effectsApplied:true};
+              const record=offset===planned.length-1?{...result,effectsApplied:true}:{status:'success' as const,message:item.edit.message+'; committed in shared checkpoint.',sideEffects:[],effectsApplied:true};
               stepResults.push(record);state.logs.push('[step '+(index+offset+1)+'/'+recipe.steps.length+'] '+item.step.op+': '+record.message);
             }
             index=reservedThrough;continue;

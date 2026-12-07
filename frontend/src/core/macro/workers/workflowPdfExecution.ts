@@ -48,7 +48,10 @@ export class WorkflowPdfExecution{
         result=response;appended=response.incremental;
       }catch(error){
         throwIfAborted(signal,'workflow PDF worker');
-        if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError||error instanceof WorkflowPdfOperationError)throw error;
+        if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError)throw error;
+        // A native appearance limitation is a real operation outcome. Only
+        // worker-environment errors may use the configured execution recovery.
+        if(error instanceof WorkflowPdfOperationError&&!(operation.kind==='annotations'&&error.name==='ReferenceError'))throw error;
         this.workerUnavailable=true;
         this.warnings.push('PDF worker operation unavailable; '+String(error)+'. Configured recovery: '+recovery+'.');
       }
@@ -65,7 +68,7 @@ export class WorkflowPdfExecution{
     }
     throwIfAborted(signal,'workflow PDF result');
     if(this.closed)throw Error('PDF workflow execution closed.');
-    const eligible=operation.kind==='callouts'?operation.serialization==='incremental':operation.checkpointMode==='incremental'&&!['remove','replace','duplicate','extract'].includes(operation.kind);
+    const eligible=operation.kind==='callouts'?operation.serialization==='incremental':operation.checkpointMode==='incremental'&&!['remove','replace','duplicate','extract','annotations'].includes(operation.kind);
     if(eligible&&!this.incrementalWarning&&!(appended??exactPrefix(source,result.bytes))){this.incrementalWarning=true;this.warnings.push('Incremental checkpoint unavailable for this revision; retained full native PDF output.');}
     this.warnings.push(...(result.warnings??[]));
     this.remember(result.bytes,result.pageCount);return result.bytes;
@@ -93,10 +96,12 @@ export function workflowPdfEdit(ctx:MacroExecutionContext){
     drawTextOnPages:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.drawTextOnPages>[1])=>{const payload={...options};delete payload.signal;return run(bytes,{kind:'text',options:payload},()=>PdfEditAdapter.drawTextOnPages(bytes,options));},
     insertImage:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.insertImage>[1])=>{const payload={...options};delete payload.signal;return run(bytes,{kind:'image',options:payload},()=>PdfEditAdapter.insertImage(bytes,options));},
     drawRedactionBoxes:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1])=>{const payload={...options};delete payload.signal;return run(bytes,{kind:'mask',options:payload},()=>PdfEditAdapter.drawRedactionBoxes(bytes,options));},
+    annotations:(bytes:Uint8Array,annotations:import('@/core/annotations/types').PdfAnnotation[])=>run(bytes,{kind:'annotations',annotations},async()=>{const {writeNativePdfAnnotations}=await import('@/core/pdf-annotations/nativeAnnotationWriter');return (await writeNativePdfAnnotations(bytes,annotations)).bytes;}),
     headerFooter:(input:import('@/core/header-footer/pdfWriter').HeaderFooterPdfWriteInput)=>{
       const legacy=async()=>{const {pdfLibHeaderFooterWriter}=await import('@/core/header-footer/pdfLibHeaderFooterWriter');const result=await pdfLibHeaderFooterWriter.write(input);return result;};
       if(!runtime||runtime.mode==='legacy')return legacy();
-      return runtime.execute(input.baseBytes,{kind:'header-footer',pages:input.pages,resources:input.binaryResources},ctx,async()=>{const result=await legacy();return result.bytes;}).then(bytes=>({bytes,warnings:runtime.takeWarnings()}));
+      const legacyWarnings:string[]=[];
+      return runtime.execute(input.baseBytes,{kind:'header-footer',pages:input.pages,resources:input.binaryResources},ctx,async()=>{const result=await legacy();legacyWarnings.push(...result.warnings);return result.bytes;}).then(bytes=>({bytes,warnings:[...legacyWarnings,...runtime.takeWarnings()]}));
     },
     callouts:(bytes:Uint8Array,ops:CalloutOps,serialization:'full'|'incremental',mode?:Mode,recovery?:'main'|'legacy'|'skip')=>runtime?runtime.execute(bytes,{kind:'callouts',ops,serialization},ctx,()=>PdfEditAdapter.drawProfessionalCallouts(bytes,ops,ctx.options?.abortSignal,serialization),mode,recovery):PdfEditAdapter.drawProfessionalCallouts(bytes,ops,ctx.options?.abortSignal,serialization),
   };

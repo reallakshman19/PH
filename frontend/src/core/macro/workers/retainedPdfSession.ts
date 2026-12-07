@@ -18,6 +18,17 @@ export class RetainedWorkflowPdfSession{
         this.session=session;this.revision=source;
       }
       const session=this.session;
+      if(operation.kind==='annotations'){
+        // The specialized annotation writer relies on exact serialized native
+        // resource identity. Materialize at this boundary and discard the
+        // old parsed session, rather than bypass its appearance safeguards.
+        const pageCount=session.pageCount;
+        this.reset();
+        const {writeNativePdfAnnotations}=await import('@/core/pdf-annotations/nativeAnnotationWriter');
+        const result=await writeNativePdfAnnotations(source,operation.annotations);
+        if(this.closed)throw Error('PDF workflow session closed during annotation mutation.');
+        return {bytes:result.bytes,pageCount};
+      }
       if(operation.kind==='extract')return await session.extractPages(operation.pages,operation.rebindOwners);
       let result:PdfMutationCommitResult;
       let warnings:string[]|undefined;
