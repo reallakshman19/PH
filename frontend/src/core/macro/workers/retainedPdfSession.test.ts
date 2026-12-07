@@ -66,6 +66,25 @@ describe('retained native PDF session',()=>{
     const output=await PDFDocument.load(result.finalBytes);expect(output.getPageCount()).toBe(2);expect(output.getPage(0).getWidth()).toBe(500);expect(output.getPage(1).getRotation().angle).toBe(90);
     expect(result.stepResults.filter(step=>step.sideEffects.some(effect=>effect.type==='bytes_updated'))).toHaveLength(1);
   });
+  it('imports and removes interactive field ownership on retained native pages',async()=>{
+    const donor=await PDFDocument.create();const first=donor.addPage([300,400]);const second=donor.addPage([300,400]);
+    const field=donor.getForm().createTextField('group.tag');field.addToPage(first,{x:20,y:30,width:100,height:24});field.addToPage(second,{x:20,y:30,width:100,height:24});field.setText('TAG-001');
+    const source=await donor.save();
+    const base=await PDFDocument.create();base.addPage([300,400]);const baseBytes=await base.save();
+    const session=new RetainedWorkflowPdfSession();
+    try{
+      const imported=await session.execute(baseBytes,{kind:'append',donors:[source]});
+      const doc=await PDFDocument.load(imported.bytes);
+      expect(doc.getForm().getTextField('group.tag').getText()).toBe('TAG-001');
+      expect(doc.getForm().getTextField('group.tag').acroField.getWidgets()).toHaveLength(2);
+      const extracted=await session.execute(imported.bytes,{kind:'extract',pages:[1]});
+      const part=await PDFDocument.load(extracted.bytes);
+      expect(part.getForm().getTextField('group.tag').acroField.getWidgets()).toHaveLength(1);
+      const removed=await session.execute(imported.bytes,{kind:'remove',pages:[1]});
+      const remainder=await PDFDocument.load(removed.bytes);
+      expect(remainder.getForm().getTextField('group.tag').acroField.getWidgets()).toHaveLength(1);
+    }finally{session.dispose();}
+  });
   it('keeps selection changes inside a shared native checkpoint',async()=>{
     const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);const source=await doc.save();
     const recipe:MacroRecipe={id:'select-group',name:'Selection group',pdfMutationMode:'main',pdfDeferredGroupSize:8,steps:[{op:'select_pages',selector:{mode:'list',pages:[2]}},{op:'rotate_pages',selector:{mode:'selected'},degrees:90},{op:'select_pages',selector:{mode:'list',pages:[1]}},{op:'rotate_pages',selector:{mode:'selected'},degrees:180}]};

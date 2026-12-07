@@ -9,6 +9,7 @@ import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 import {captureIncrementalPdfBaseline,serializeIncrementalPdfUpdate,type IncrementalPdfBaseline} from '@/core/pdf/incrementalPdfUpdate';
 import {rebindCopiedPageAnnotationOwners} from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
 import {capturePageLabels,restorePageLabels,hasPageWidgets,reconcileLocalPageDestinations} from './nativePageDependencies';
+import {adoptCopiedFormWidgets,removePageFormWidgets} from './nativeFormDependencies';
 import { applyPdfLibPageLabels } from './pdfLibPageLabels';
 import { applyPdfLibHeaderFooterPlan } from './pdfLibHeaderFooter';
 import {
@@ -207,7 +208,9 @@ export class PdfLibMutationSession implements PdfMutationSession {
 
     const labels=capturePageLabels(this.document,this.lib);
     const pages=this.document.getPages();
-    for(const index of ordered){const page=pages[index];if(!page)continue;const affected=reconcileLocalPageDestinations(this.document,this.lib,page.ref);if(affected)this.dependencyWarnings.push(affected+' local destination(s) reference removed pages; not redirected to unrelated pages.');if(hasPageWidgets(page,this.lib))this.dependencyWarnings.push('Removed page contained AcroForm widgets; field-tree reconciliation requires review.');}
+    for(const index of ordered){const page=pages[index];if(!page)continue;const affected=reconcileLocalPageDestinations(this.document,this.lib,page.ref);if(affected)this.dependencyWarnings.push(affected+' local destination(s) reference removed pages; not redirected to unrelated pages.');}
+    const removedPages=ordered.map(index=>pages[index]!);
+    if(removedPages.some(page=>hasPageWidgets(page,this.lib))){removePageFormWidgets(this.document,removedPages,this.lib);this.preserveFieldAppearances=true;}
     // Rebuilding into PDFDocument.create() copies *only* selected pages and
     // discards the original catalog, including unrelated native metadata.
     // pdf-lib's in-place removePage preserves the catalog and all surviving
@@ -259,7 +262,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
       this.document.insertPage(index+1,copy);
       rebindCopiedPageAnnotationOwners(copy,this.lib);
       const label=labels?.get(original.ref.toString());if(label)labels?.set(copy.ref.toString(),label);
-      if(hasPageWidgets(copy,this.lib))this.dependencyWarnings.push('Duplicated page contains widgets; interactive field ownership requires review.');
+      if(hasPageWidgets(copy,this.lib)){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,[copy],this.lib));this.preserveFieldAppearances=true;}
     }
     restorePageLabels(this.document,this.lib,labels);
   }
@@ -340,9 +343,10 @@ export class PdfLibMutationSession implements PdfMutationSession {
       );
       this.document.insertPage(targetIndex, page);
       rebindCopiedPageAnnotationOwners(page,this.lib);
-      if(hasPageWidgets(page,this.lib))this.dependencyWarnings.push('Inserted donor page contains widgets; interactive field ownership requires review.');
+
       targetIndex += 1;
     }
+    if(copied.some(page=>hasPageWidgets(page,this.lib))){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,copied,this.lib));this.preserveFieldAppearances=true;}
     restorePageLabels(this.document,this.lib,labels);
   }
 
@@ -379,8 +383,10 @@ export class PdfLibMutationSession implements PdfMutationSession {
     rebindCopiedPageAnnotationOwners(replacement,this.lib);
     reconcileLocalPageDestinations(this.document,this.lib,prior.ref,replacement.ref);
     const label=labels?.get(prior.ref.toString());if(label)labels?.set(replacement.ref.toString(),label);
-    if(hasPageWidgets(prior,this.lib)||hasPageWidgets(replacement,this.lib))this.dependencyWarnings.push('Replacement involves AcroForm widgets; field-tree ownership requires review.');
+    if(hasPageWidgets(prior,this.lib)){removePageFormWidgets(this.document,[prior],this.lib);this.preserveFieldAppearances=true;}
+    if(hasPageWidgets(replacement,this.lib)){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,[replacement],this.lib));this.preserveFieldAppearances=true;}
     this.document.removePage(targetIndex+1);
+    (this.document as unknown as { pageCache: { invalidate(): void } }).pageCache.invalidate();
     restorePageLabels(this.document,this.lib,labels);
   }
 
@@ -413,8 +419,8 @@ export class PdfLibMutationSession implements PdfMutationSession {
         );
         this.document.addPage(page);
         rebindCopiedPageAnnotationOwners(page,this.lib);
-        if(hasPageWidgets(page,this.lib))this.dependencyWarnings.push('Appended donor page contains widgets; interactive field ownership requires review.');
       }
+      if(copied.some(page=>hasPageWidgets(page,this.lib))){this.dependencyWarnings.push(...adoptCopiedFormWidgets(this.document,copied,this.lib));this.preserveFieldAppearances=true;}
     }
   }
 
@@ -828,7 +834,9 @@ export class PdfLibMutationSession implements PdfMutationSession {
     for(const index of indices)this.assertPageIndex(index);
     const output=await this.rebuildFromOrder(indices,'extract pages');
     if(rebindOwners)for(const page of output.getPages())rebindCopiedPageAnnotationOwners(page,this.lib);
-    return {bytes:await raceWithAbort(output.save(),this.signal,'extract pages: save'),pageCount:output.getPageCount()};
+    const hasWidgets=output.getPages().some(page=>hasPageWidgets(page,this.lib));
+    if(hasWidgets){for(const page of output.getPages())rebindCopiedPageAnnotationOwners(page,this.lib);this.dependencyWarnings.push(...adoptCopiedFormWidgets(output,output.getPages(),this.lib));}
+    return {bytes:await raceWithAbort(output.save(hasWidgets?{updateFieldAppearances:false}:undefined),this.signal,'extract pages: save'),pageCount:output.getPageCount()};
   }
 
   async drawWorkflowText(options:Parameters<typeof PdfEditAdapter.drawTextOnPages>[1]){this.assertOpen('draw workflow text');await PdfEditAdapter.drawTextOnPagesIntoDocument(this.document,this.lib,{...options,signal:this.signal});}
