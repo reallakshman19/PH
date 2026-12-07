@@ -1,3 +1,4 @@
+import {withWorkflowAssetLease} from './workflowAssetLease';
 import {isOutputReference} from './outputBindings';
 import { openDB, type DBSchema } from 'idb';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
@@ -12,6 +13,7 @@ export interface WorkflowAsset {
 }
 interface WorkflowAssetDb extends DBSchema {
   assets: { key: string; value: WorkflowAsset };
+  orphanSeen:{key:string;value:{id:string;since:number}};
 }
 export interface WorkflowAssetRepository {
   put(asset: WorkflowAsset): Promise<void>;
@@ -19,14 +21,15 @@ export interface WorkflowAssetRepository {
 }
 // Input assets have independent lifetimes from output receipts and Writer-owned
 // images. Do not store them in or change those existing databases.
-export function createWorkflowAssetRepository(dbName = 'pdfhub-workflow-input-assets-v1'): WorkflowAssetRepository {
-  const open = () => openDB<WorkflowAssetDb>(dbName, 1, {
-    upgrade(db) { db.createObjectStore('assets', { keyPath: 'id' }); },
+export const WORKFLOW_ASSET_DB_NAME='pdfhub-workflow-input-assets-v1';
+export function createWorkflowAssetRepository(dbName = WORKFLOW_ASSET_DB_NAME): WorkflowAssetRepository {
+  const open = () => openDB<WorkflowAssetDb>(dbName, 2, {
+    upgrade(db,old) { if(old<1)db.createObjectStore('assets', { keyPath: 'id' });if(old<2)db.createObjectStore('orphanSeen',{keyPath:'id'}); },
   });
   return {
     async put(asset) {
       const db = await open();
-      try { await db.put('assets', asset); } finally { db.close(); }
+      try { const tx=db.transaction(['assets','orphanSeen'],'readwrite');await tx.objectStore('assets').put(asset);await tx.objectStore('orphanSeen').delete(asset.id);await tx.done; } finally { db.close(); }
     },
     async get(id) {
       const db = await open();
@@ -47,9 +50,11 @@ export async function persistWorkflowAsset(
   asset: Omit<WorkflowAsset, 'id'>,
   repo: WorkflowAssetRepository = repository,
 ): Promise<string> {
-  const id = await FileAdapter.hashBytes(asset.bytes);
-  await repo.put({ ...asset, id, bytes: Uint8Array.from(asset.bytes) });
-  return 'workflow-asset:' + id + ':' + encodeURIComponent(asset.name) + ':' + crypto.randomUUID();
+  return withWorkflowAssetLease(async()=>{
+    const id = await FileAdapter.hashBytes(asset.bytes);
+    await repo.put({ ...asset, id, bytes: Uint8Array.from(asset.bytes) });
+    return 'workflow-asset:' + id + ':' + encodeURIComponent(asset.name) + ':' + crypto.randomUUID();
+  });
 }
 export function workflowResourceIds(recipe: MacroRecipe,includeDisabled=true): string[] {
   const ids = new Set<string>();
@@ -77,6 +82,7 @@ export async function resolveWorkflowResources(
   repo: WorkflowAssetRepository = repository,
   includeDisabled = false,
 ): Promise<{ files: Record<string, Uint8Array>; warnings: string[] }> {
+  return withWorkflowAssetLease(async()=>{
   const files = Object.assign(Object.create(null) as Record<string, Uint8Array>, explicit);
   const warnings: string[] = [];
   const cache = new Map<string, WorkflowAsset | undefined>();
@@ -94,11 +100,12 @@ export async function resolveWorkflowResources(
     }
   }
   return { files, warnings };
+  });
 }
 export async function loadWorkflowAsset(ref: string, repo: WorkflowAssetRepository = repository): Promise<WorkflowAsset | undefined> {
   const key = assetKey(ref);
   if (!key) return undefined;
-  const asset = await repo.get(key);
-  if (!asset || await FileAdapter.hashBytes(asset.bytes) !== key) return undefined;
-  return asset;
+  return withWorkflowAssetLease(async()=>{const asset = await repo.get(key);
+    if (!asset || await FileAdapter.hashBytes(asset.bytes) !== key) return undefined;
+    return asset;});
 }

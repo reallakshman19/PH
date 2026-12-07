@@ -1,3 +1,4 @@
+import {holdWorkflowDraftLease} from '@/core/macro/resources/workflowAssetLease';
 import { WorkflowPreviewSource } from './WorkflowPreviewSource';
 import { MacroFieldEditor } from './MacroFieldEditor';
 import { WorkflowRuntimeVariables } from './WorkflowRuntimeVariables';
@@ -62,6 +63,7 @@ export function MacroRecipeBuilder({
   const [packageBusy,setPackageBusy]=useState(false);
   const [donors, setDonors] = useState<Record<string, WorkflowDonor>>({});
   const groupedSchemas = useGroupedSchemas();
+  React.useEffect(()=>holdWorkflowDraftLease(),[]);
 
   function commit(next: MacroRecipeBuilderState): void {
     setState(next);

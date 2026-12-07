@@ -1,3 +1,4 @@
+import {cleanUnusedWorkflowAssets} from '@/core/macro/resources/workflowAssetCleanup';
 import {describeWorkflowInputs} from '@/core/macro/resources/resourceInputs';
 import React from 'react';
 import {
@@ -730,6 +731,10 @@ function WorkflowLibrary({
   onDelete: (recipe: MacroRecipe) => void;
   onCreate: () => void;
 }) {
+  const [cleanupMessage,setCleanupMessage]=React.useState('');
+  const [cleaning,setCleaning]=React.useState(false);
+  const clean=async()=>{setCleaning(true);try{const result=await cleanUnusedWorkflowAssets();setCleanupMessage(result.warning??('Removed '+result.removed+' unused file(s); '+result.retained+' referenced; '+result.pending+' pending 24-hour orphan retention.'));}finally{setCleaning(false);}};
+  const cleanup=<div className="mt-2 text-xs"><Button size="sm" variant="ghost" disabled={cleaning} onClick={()=>void clean()}>{cleaning?'Cleaning…':'Clean unused workflow assets'}</Button>{cleanupMessage&&<p role="status">{cleanupMessage}</p>}</div>;
   if (recipes.length === 0) {
     return (
       <section className="text-center" data-testid="automate-workflow-library">
@@ -745,6 +750,7 @@ function WorkflowLibrary({
             <Plus className="mr-1 h-3.5 w-3.5" />
             Build Workflow
           </Button>
+          {cleanup}
         </div>
       </section>
     );
@@ -767,6 +773,7 @@ function WorkflowLibrary({
         </Button>
       </div>
 
+      {cleanup}
       <div className="space-y-2">
         {recipes.map((recipe) => {
           const requiresPreview =
