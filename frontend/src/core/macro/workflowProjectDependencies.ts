@@ -1,3 +1,6 @@
+import {v4 as uuidv4} from 'uuid';
+import {mergeWorkflowOcr} from './workflowOcrMerge';
+import {mergeEngineeringData,mergeV3Archives,remapV3Archive} from './workflowEngineeringTransfer';
 import {createOcrProjectPayload,type OcrProjectPayloadV1} from '@/core/ocr/ocrProjectCodec';
 import {finalizeCoverageSnapshot} from '@/core/ocr/ocrCoverage';
 import type {EngineeringData} from '@/core/engineering-workspace/projectCodec';
@@ -10,16 +13,18 @@ export interface WorkflowProjectDependencies {
   engineeringV3?:EngineeringProjectArchive;
   warnings?:string[];
 }
-/** Keep one coherent OCR result and engineering identity space. Donor originals
- * are already in recovery custody; an incompatible namespace is not guessed. */
+/** Each donor occurrence has its own identities. Import all compatible
+ * page-local dependencies rather than retaining only the first source. */
 export function mergeWorkflowProjects(base:WorkflowProjectDependencies|undefined,donor:WorkflowProjectDependencies|undefined):WorkflowProjectDependencies|undefined{
   if(!donor)return base;if(!base)return donor;
   const warnings=[...(base.warnings??[]),...(donor.warnings??[])];
-  if(base.ocrProject&&donor.ocrProject)warnings.push('Multiple OCR source namespaces: donor OCR remains in its separate original project.');
-  if(base.engineering&&donor.engineering)warnings.push('Multiple engineering source namespaces: donor graph remains in its separate original project.');
-  const ocr=base.ocrProject??donor.ocrProject;
-  const ocrProject=ocr?createOcrProjectPayload({documentFingerprint:base.fingerprint,result:ocr.result,corrections:ocr.corrections,regions:ocr.regions,writerInsertionQueue:ocr.writerInsertionQueue}):undefined;
-  return {...base,ocrProject,engineering:base.engineering??donor.engineering,warnings:[...new Set(warnings)]};
+  const namespace=uuidv4();
+  const id=(value:string)=>namespace+':'+value;
+  const ocrProject=mergeWorkflowOcr(base.ocrProject,donor.ocrProject,base.fingerprint,namespace,warnings);
+  const engineering=mergeEngineeringData(base.engineering,donor.engineering,id,warnings);
+  // Keep region identities aligned across the legacy region store and V3.
+  const engineeringV3=mergeV3Archives(base.engineeringV3,donor.engineeringV3,base.fingerprint,base.engineering?id:value=>value,warnings);
+  return {...base,ocrProject,engineering,engineeringV3,warnings:[...new Set(warnings)]};
 }
 export function hasWorkflowProject(project?:WorkflowProjectDependencies):boolean{
   return !!(project?.ocrProject||project?.engineering||project?.engineeringV3);
@@ -65,6 +70,6 @@ export function remapWorkflowProject(project:WorkflowProjectDependencies|undefin
     };
     if((engineering.recognitionGroups?.length??0)!==(mappedEngineering.recognitionGroups?.length??0))warnings.push('Cross-page engineering groups remain in the full source project.');
   }
-  if(project.engineeringV3)warnings.push('Canvas V3 cross-page source dependencies retained in the full source project; reacquire or import that source for edited routes.');
-  return {fingerprint:project.fingerprint,ocrProject,engineering:mappedEngineering,warnings:[...new Set(warnings)]};
+  const engineeringV3=remapV3Archive(project.engineeringV3,project.fingerprint,indexFor,warnings);
+  return {fingerprint:project.fingerprint,ocrProject,engineering:mappedEngineering,engineeringV3,warnings:[...new Set(warnings)]};
 }
