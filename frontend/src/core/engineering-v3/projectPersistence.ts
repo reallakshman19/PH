@@ -97,6 +97,40 @@ export function persistProject(documentId:string,regions:ReadonlyMap<string,Edit
   void task.finally(()=>{if(pending.get(documentId)===task)pending.delete(documentId);}).catch(()=>{});
   return task;
 }
+/** Insert-only revision staging. The stored target is authoritative if it
+ * already exists, including a target saved by another tab while preparing.
+ * Native PDF content-addressed revisions can be revisited after undo. */
+export async function stageEngineeringRevision(archive:EngineeringProjectArchive):Promise<{stored:Region[];existingKeys:string[]}>{
+  if(!archive.regions.length)return {stored:[],existingKeys:[]};
+  const rows=archive.regions.map(row=>({row,encoded:encodeArchive({version:1,documentId:archive.documentId,regions:[row]})}));
+  const db=await open();
+  try{
+    const result=await new Promise<{stored:Region[];existingKeys:string[]}>((resolve,reject)=>{
+      const tx=db.transaction([LEGACY,REGIONS],'readwrite'),store=tx.objectStore(REGIONS);
+      const stored:Region[]=[],existingKeys:string[]=[];
+      const legacy=tx.objectStore(LEGACY).get(archive.documentId);
+      legacy.onsuccess=()=>{
+        let keys=new Set<string>();
+        if(typeof legacy.result==='string'){
+          try{keys=new Set(decodeArchive(legacy.result).archive.regions.map(row=>row.key));}
+          catch{/* Preserve an unreadable legacy record; new rows are independent. */}
+        }
+        for(const {row,encoded} of rows){
+          const read=store.getKey([archive.documentId,row.key]);
+          read.onsuccess=()=>{
+            if(read.result!==undefined||keys.has(row.key)){existingKeys.push(row.key);return;}
+            store.add({documentId:archive.documentId,key:row.key,encoded});stored.push(row);
+          };
+        }
+      };
+      tx.oncomplete=()=>resolve({stored,existingKeys});
+      tx.onerror=()=>reject(tx.error);
+      tx.onabort=()=>reject(tx.error??Error('Canvas V3 revision staging interrupted.'));
+    });
+    for(const row of result.stored)markPersisted(archive.documentId,row);
+    return result;
+  }finally{db.close();}
+}
 export function restoreSessions(archive:EngineeringProjectArchive,target:Map<string,EditSession>,replace=false){
   for(const r of archive.regions)if(replace||!target.has(r.key))target.set(r.key,sessionDocument(r.document));
 }

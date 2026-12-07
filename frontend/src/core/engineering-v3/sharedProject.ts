@@ -1,6 +1,6 @@
 import {noteV3ScopeOpened} from './projectBackupState';
 import {makeArchive,regionStorageKey,sessionDocument,type EngineeringProjectArchive} from './projectArchive';
-import {loadProject,persistProject,restoreSessions} from './projectPersistence';
+import {loadProject,persistProject,restoreSessions,stageEngineeringRevision} from './projectPersistence';
 import {engineeringSessions,peekEngineeringSessions} from './projectSessions';
 export {engineeringSessions} from './projectSessions';
 
@@ -15,29 +15,49 @@ export function sameEngineeringRevision(snapshot:EngineeringProjectArchive,revis
   const current=captureActiveEngineeringRevision(snapshot.documentId,revision);
   return !!current&&current.regions.length===snapshot.regions.length&&current.regions.every((row,index)=>row.key===snapshot.regions[index].key&&row.document===snapshot.regions[index].document);
 }
-/** Adopt a computed revision only after the PDF transaction succeeds. Old
- * revisions retain their complete graphs; a pre-existing target edit wins. */
-export async function publishEngineeringRevision(archive:EngineeringProjectArchive,documentId:string,revision:string):Promise<string[]>{
-  const target=engineeringSessions(documentId),warnings:string[]=[];
-  // Only a V3 publication reads the target archive, never an ordinary PDF
-  // operation. Preserve already persisted target edits before adopting data.
-  if(typeof indexedDB!=='undefined'){
-    try{const existing=await loadProject(documentId);if(existing)restoreSessions(existing,target);}
-    catch(error){warnings.push('Existing local Canvas V3 target could not be read: '+String(error));}
-  }
-  for(const row of archive.regions){
+/** Pure rebind of the captured source graph to the target content revision. */
+export function prepareEngineeringRevision(archive:EngineeringProjectArchive,documentId:string,revision:string):EngineeringProjectArchive{
+  const regions=archive.regions.flatMap(row=>{
     const doc=row.document,input=doc.base.acquired.input;
-    if(input.documentId!==archive.documentId){warnings.push('An unrelated Canvas V3 region was not rebound.');continue;}
+    if(input.documentId!==archive.documentId)return [];
     const base={...doc.base,acquired:{...doc.base.acquired,input:{...input,documentId,revision}}};
-    const key=regionStorageKey(base);
-    if(target.has(key)){warnings.push('Existing Canvas V3 target edits were retained for '+input.region.name+'.');continue;}
-    const session=sessionDocument({...doc,base});target.set(key,session);
-    noteV3ScopeOpened(documentId,key,session.present);
+    return [{key:regionStorageKey(base),document:{...doc,base}}];
+  });
+  return {version:1,documentId,regions};
+}
+export interface PreparedEngineeringRevision{
+  archive:EngineeringProjectArchive;
+  warnings:string[];
+}
+/** Persist the candidate before publishing the PDF history pointer. An
+ * unreachable candidate is harmless: lookups are bound to exact PDF identity.
+ * Storage denial is advisory and leaves a usable in-memory candidate. */
+export async function prepareDurableEngineeringRevision(archive:EngineeringProjectArchive,documentId:string,revision:string):Promise<PreparedEngineeringRevision>{
+  const candidate=prepareEngineeringRevision(archive,documentId,revision),warnings:string[]=[];
+  if(candidate.regions.length!==archive.regions.length)warnings.push('Unrelated Canvas V3 source regions were not rebound.');
+  const live=peekEngineeringSessions(documentId);
+  const pending={...candidate,regions:candidate.regions.filter(row=>!live?.has(row.key))};
+  if(pending.regions.length!==candidate.regions.length)warnings.push('Existing live Canvas V3 target edits retained.');
+  if(typeof indexedDB==='undefined')return {archive:pending,warnings:[...warnings,'Canvas V3 local persistence unavailable; prepared graph retained in memory.']};
+  try{
+    const {stored,existingKeys}=await stageEngineeringRevision(pending);
+    if(existingKeys.length)warnings.push('Existing persisted Canvas V3 target edits retained.');
+    return {archive:{...pending,regions:stored},warnings};
+  }catch(error){return {archive:pending,warnings:[...warnings,'Canvas V3 local persistence unavailable; prepared graph retained in memory: '+String(error)]};}
+}
+/** Synchronous installation only after the PDF transaction succeeds. Never
+ * replace a live target edit; durable rows are already available on reload. */
+export function installPreparedEngineeringRevision(prepared:PreparedEngineeringRevision):string[]{
+  const {archive,warnings}=prepared,target=engineeringSessions(archive.documentId),result=[...warnings];
+  for(const row of archive.regions){
+    if(target.has(row.key)){result.push('Newer live Canvas V3 target edits retained.');continue;}
+    target.set(row.key,sessionDocument(row.document));
+    noteV3ScopeOpened(archive.documentId,row.key,row.document);
   }
-  if(typeof indexedDB!=='undefined'&&target.size){
-    try{await persistProject(documentId,target);}catch(error){warnings.push('Canvas V3 revision remains in memory; local persistence unavailable: '+String(error));}
-  }
-  return warnings;
+  return result;
+}
+export async function publishEngineeringRevision(archive:EngineeringProjectArchive,documentId:string,revision:string):Promise<string[]>{
+  return installPreparedEngineeringRevision(await prepareDurableEngineeringRevision(archive,documentId,revision));
 }
 export async function captureEngineeringProject(documentId:string,sourceRevisionId=documentId):Promise<EngineeringProjectArchive|undefined>{
   const map=engineeringSessions(documentId);

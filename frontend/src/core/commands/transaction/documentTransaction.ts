@@ -449,6 +449,7 @@ export async function commitDocumentMutation(
   const engineeringAtStart=useEngineeringStore.getState();
   let engineeringNext:typeof engineeringSource;
   let v3Source:EngineeringProjectArchive|undefined,v3Next:EngineeringProjectArchive|undefined;
+  let preparedV3:import('@/core/engineering-v3/sharedProject').PreparedEngineeringRevision|undefined;
   const sourceKey=sessionSnapshot.documentKey;
   const sourceRevision=sessionSnapshot.activeRevisionId??sourceKey;
   const v3=sourceKey&&sourceRevision&&peekEngineeringSessions(sourceKey)?.size?await import('@/core/engineering-v3/sharedProject'):undefined;
@@ -493,6 +494,14 @@ export async function commitDocumentMutation(
       );
     }
 
+  assertDocumentMutationOwner(owner);
+  if(v3&&v3Source&&v3Next&&sourceRevision&&v3.sameEngineeringRevision(v3Source,sourceRevision)){
+    // Target bytes already have their immutable revision ID, but the history
+    // cursor is not yet published. Stage only V3 data, never block PDF work
+    // on an engineering storage failure.
+    try{preparedV3=await v3.prepareDurableEngineeringRevision(v3Next,nextDocumentKey,publishedRevisionId??nextDocumentKey);}
+    catch(error){engineeringWarnings.push('Canvas V3 revision staging unavailable: '+String(error));}
+  }
   assertDocumentMutationOwner(owner);
   if (input.executionMode !== 'recovery-replay') {
     try {
@@ -844,11 +853,10 @@ export async function commitDocumentMutation(
   // Keep V3 publication revision-scoped and after successful PDF/history
   // publication. No project state is written on a rolled-back transaction.
   revisionLease?.release();
-  if(v3&&v3Source&&v3Next&&sourceRevision){
-    if(v3.sameEngineeringRevision(v3Source,sourceRevision)){
-      try{engineeringWarnings.push(...await v3.publishEngineeringRevision(v3Next,nextDocumentKey,publishedRevisionId??nextDocumentKey));}
-      catch(error){engineeringWarnings.push('Canvas V3 revision publication incomplete; original project retained: '+String(error));}
-    }else engineeringWarnings.push('Canvas V3 edits changed during the operation; newer source graph retained in the original revision.');
+  if(v3&&v3Source&&sourceRevision&&preparedV3){
+    if(!v3.sameEngineeringRevision(v3Source,sourceRevision))engineeringWarnings.push('Canvas V3 source changed during the operation; the captured revision was transferred and newer source edits remain in the original revision.');
+    try{engineeringWarnings.push(...v3.installPreparedEngineeringRevision(preparedV3));}
+    catch(error){engineeringWarnings.push('Canvas V3 live installation incomplete; staged graph can be reopened: '+String(error));}
   }else if(v3Source)engineeringWarnings.push('Canvas V3 graph remains available in the original revision; the current geometry could not be transferred.');
   if(engineeringWarnings.length){
     warn('history','Engineering dependency transfer advisory',{warnings:engineeringWarnings});

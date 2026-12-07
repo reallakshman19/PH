@@ -1,9 +1,28 @@
 import {describe,it,expect} from 'vitest';
-import {captureEngineeringProject,engineeringSessions,installEngineeringProject} from './sharedProject';
+import {captureEngineeringProject,engineeringSessions,installEngineeringProject,prepareEngineeringRevision,prepareDurableEngineeringRevision,installPreparedEngineeringRevision} from './sharedProject';
 import {profileForRegion,type AcquiredRegion,type RegionResult} from './contracts';
 import {createEditSession} from './editing';
 import {makeArchive,regionStorageKey} from './projectArchive';
 describe('common Canvas V3 project snapshot',()=>{
+  it('prepares a target revision without publishing live sessions and retains existing target edits',async()=>{
+    const acquired:AcquiredRegion={input:{documentId:'stage-original',revision:'r1',region:{id:'a',name:'A',pageNumber:1,view:'plan',scale:'nts',lines:'centerline',rect:{x:0,y:0,width:50,height:50}}},paths:[],text:[],ocr:[],raster:[],notes:[]};
+    const result:RegionResult={acquired,profile:profileForRegion(acquired.input.region),routes:[],remainingPathIds:[],notes:[]};
+    const session=createEditSession(result);
+    const source=makeArchive('stage-original',new Map([[regionStorageKey(result),session]]));
+    const target=prepareEngineeringRevision(source,'stage-target','r2');
+    expect(target.regions[0].document.base.acquired.input.revision).toBe('r2');
+    expect(engineeringSessions('stage-target').size).toBe(0);
+    const prepared=await prepareDurableEngineeringRevision(source,'stage-target','r2');
+    expect(engineeringSessions('stage-target').size).toBe(0);
+    installPreparedEngineeringRevision(prepared);
+    const saved=engineeringSessions('stage-target').get(target.regions[0].key);
+    expect(saved?.present.base.acquired.input.documentId).toBe('stage-target');
+    const repeat=await prepareDurableEngineeringRevision(source,'stage-target','r2');
+    expect(repeat.archive.regions).toHaveLength(0);
+    installPreparedEngineeringRevision(repeat);
+    expect(engineeringSessions('stage-target').get(target.regions[0].key)).toBe(saved);
+    expect(session.present.base.acquired.input.revision).toBe('r1');
+  });
   it('rebinds source identity without changing the saved geometry or parameters',()=>{
     const acquired:AcquiredRegion={input:{documentId:'old',revision:'old',region:{id:'r',name:'R',pageNumber:1,view:'plan',scale:'nts',lines:'centerline',rect:{x:0,y:0,width:100,height:100}}},paths:[],text:[],ocr:[],raster:[],notes:[]};
     const result:RegionResult={acquired,profile:profileForRegion(acquired.input.region),routes:[{id:'p',kind:'centerline',sourceIds:[],curve:{kind:'line',line:{a:{x:1,y:2},b:{x:10,y:20}}}}],remainingPathIds:[],notes:[]};
