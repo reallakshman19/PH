@@ -114,7 +114,7 @@ export async function executeMacroRecipe(
     budget = new MacroExecutionBudget(resourceLimits, ctx.options?.abortSignal);
     budget.checkpoint('macro start');
     inspectMacroRecipeBudget(recipe, resourceLimits);
-    const resolved = await budget.run(resolveWorkflowResources(recipe, ctx.donorFiles), 'workflow resource resolution');
+    const resolved = await budget.run(resolveWorkflowResources(recipe, ctx.donorFiles, undefined, false, ctx.options?.abortSignal), 'workflow resource resolution');
     ctx = { ...ctx, donorFiles: resolved.files };
     resourceWarnings = resolved.warnings;
     assertMacroInputResources(ctx.workingBytes, ctx.donorFiles ?? {}, resourceLimits);

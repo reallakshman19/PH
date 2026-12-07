@@ -1,3 +1,4 @@
+import {throwIfAborted,isOperationCancelledError} from '@/core/cancellation/operationCancellation';
 import {withWorkflowAssetLease} from './workflowAssetLease';
 import {isOutputReference} from './outputBindings';
 import { openDB, type DBSchema } from 'idb';
@@ -81,24 +82,33 @@ export async function resolveWorkflowResources(
   explicit: Record<string, Uint8Array> = {},
   repo: WorkflowAssetRepository = repository,
   includeDisabled = false,
+  signal?:AbortSignal,
 ): Promise<{ files: Record<string, Uint8Array>; warnings: string[] }> {
+  throwIfAborted(signal,'workflow resource resolution');
   return withWorkflowAssetLease(async()=>{
+  throwIfAborted(signal,'workflow resource lease');
   const files = Object.assign(Object.create(null) as Record<string, Uint8Array>, explicit);
   const warnings: string[] = [];
   const cache = new Map<string, WorkflowAsset | undefined>();
   for (const ref of workflowResourceIds(recipe,includeDisabled)) {
+    throwIfAborted(signal,'workflow resource');
     const key = assetKey(ref);
     if (!key || files[ref] instanceof Uint8Array) continue;
     try {
       if (!cache.has(key)) {
         const candidate=await repo.get(key);
-        cache.set(key,candidate&&await FileAdapter.hashBytes(candidate.bytes)===key?candidate:undefined);
+        throwIfAborted(signal,'workflow resource read');
+        const verified=candidate&&await FileAdapter.hashBytes(candidate.bytes)===key?candidate:undefined;
+        throwIfAborted(signal,'workflow resource digest');
+        cache.set(key,verified);
       }
       const asset = cache.get(key);
       if (!asset) {
         warnings.push('Saved resource unavailable or changed: ' + workflowResourceLabel(ref));
       } else files[ref] = asset.bytes;
     } catch (error) {
+      if(isOperationCancelledError(error))throw error;
+      throwIfAborted(signal,'workflow resource read');
       warnings.push('Cannot load saved resource ' + workflowResourceLabel(ref) + ': ' + String(error));
     }
   }

@@ -435,7 +435,7 @@ async function executeExtractPages(
     const writer=selectWorkflowWriterPages(state.writerState,toZeroBasedPageIndices(pages));
     try{
       const output=await materializeWorkflowWriterPdf(outputBytes,writer,ctx.options?.editableFallback);
-      const result=success(`Extracted ${pages.length} page(s) to ${outputName}. `+output.warnings.join(' '),[outputFileEffect(outputName,output.bytes)]);
+      const result=success(`Extracted ${pages.length} page(s) to ${outputName}`+(output.warnings.length?' '+output.warnings.join(' '):''),[outputFileEffect(outputName,output.bytes)]);
       return output.warnings.length?{...result,status:'warning'}:result;
     }catch(error){return {status:'warning',message:'Editable extraction unavailable; source objects retained. '+String(error),sideEffects:[outputFileEffect(outputName,outputBytes)]};}
   } catch (err) {
@@ -484,7 +484,7 @@ async function executeSplitPages(
     const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
 
     const splitResult=success(
-      `Split ${pages.length} page(s) to ${outputName}. `+published.warnings.join(' '),
+      `Split ${pages.length} page(s) to ${outputName}`+(published.warnings.length?' '+published.warnings.join(' '):''),
       [
         outputFileEffect(outputName, published.bytes),
         bytesEffect(updatedBytes),

@@ -146,15 +146,15 @@ describe('MacroGenerateDocumentPanel', () => {
     expect(screen.getByTestId('macro-generate-run')).toBeDisabled();
     expect(screen.getByLabelText('Generate Document Template')).toBeDisabled();
   });
-  it('does not run the generator when a required title is blank', async () => {
+  it('runs the generator with a warning when a required title is blank', async () => {
     render(<MacroGenerateDocumentPanel />);
     fireEvent.change(screen.getByLabelText(/^Title/), {
       target: { value: '   ' },
     });
     fireEvent.click(screen.getByTestId('macro-generate-run'));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Complete required field: Title.');
-    expect(runMock).not.toHaveBeenCalled();
+    await waitFor(()=>expect(runMock).toHaveBeenCalledOnce());
+    expect(await screen.findByText(/Missing template field: Title/)).toBeInTheDocument();
   });
 
   it('names a fallback output using the submitted record title', async () => {

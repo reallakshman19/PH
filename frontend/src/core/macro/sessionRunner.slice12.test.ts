@@ -214,7 +214,7 @@ describe('sessionRunner slice 12', () => {
 
     const result = await runMacroRecipeAgainstSession(failedRecipe);
 
-    expect(result.outcome).toBe('completed_with_warnings');
+    expect(result.outcome).toBe('no_changes_applied');
     expect(commandExecute).not.toHaveBeenCalled();
   });
 });

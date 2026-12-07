@@ -575,9 +575,10 @@ async function executePlaceRichTextbox(
         const {prepareWorkflowRichText}=await import('../workflowRichText');
         const elements=await prepareWorkflowRichText(state.workingBytes,step,toZeroBasedPageIndices(pages),ctx.options.__writerFingerprint,ctx.options.abortSignal);
         return success('Staged '+elements.length+' editable Writer textbox(es).',[{type:'writer_table_staged',elements}]);
-      }catch(error){if(isOperationCancelledError(error)||ctx.options?.abortSignal?.aborted)throw error;diagnostics.push('Editable textbox unavailable; retained visual output. '+String(error));}
-    }else if(step.representation==='editable')diagnostics.push('Editable textbox requires a compatible live workflow; retained visual output.');
+      }catch(error){if(isOperationCancelledError(error)||ctx.options?.abortSignal?.aborted)throw error;diagnostics.push('Editable textbox unavailable. '+String(error));}
+    }else if(step.representation==='editable')diagnostics.push('Editable textbox requires a compatible workflow sequence.');
     if(step.representation==='editable'&&ctx.options?.editableFallback==='skip')return warning('Editable textbox not applied; visual fallback disabled. '+diagnostics.join(' '));
+    if(step.representation==='editable')diagnostics.push('Using configured visual output.');
     const imageBytes = await captureHtmlToPng(
       step.content,
       step.width,

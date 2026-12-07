@@ -118,10 +118,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
       selectedTemplate,
       generationValues,
     );
-    if (missing.length > 0) {
-      setRunError(`Complete required field${missing.length === 1 ? '' : 's'}: ${missing.join(', ')}.`);
-      return;
-    }
+    const fieldWarnings=missing.length ? [`[configuration warning] Missing template field${missing.length === 1 ? '' : 's'}: ${missing.join(', ')}. Proceeding with supplied values.`] : [];
 
     const source = useSessionStore.getState();
     if (!source.documentKey || !source.workingBytes || !source.fileName) {
@@ -182,7 +179,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
       );
 
       if(result.recoveryOutcome==='recovered'&&result.outputFiles.length){
-        await onOutputsProduced?.(result.outputFiles);setLogs(result.logs);setRunError('Generation interrupted; completed PDFs retained in the output queue.');return;
+        await onOutputsProduced?.(result.outputFiles);setLogs([...fieldWarnings,...result.logs]);setRunError('Generation interrupted; completed PDFs retained in the output queue.');return;
       }
       if (result.status === 'cancelled' || controller.signal.aborted) {
         setRunError('Generate Document was cancelled.');
@@ -199,7 +196,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
         return;
       }
 
-      setLogs([...(result.logs??[]),...(sourceChanged?['Source changed during generation; separate output retains the captured source snapshot.']:[])]);
+      setLogs([...fieldWarnings,...(result.logs??[]),...(sourceChanged?['Source changed during generation; separate output retains the captured source snapshot.']:[])]);
 
       const generatedName = buildGeneratedDocumentOutputName(selectedTemplate, generationValues);
       const prefix = result.outcome === 'no_changes_applied' ? 'Unchanged-' : result.outcome === 'partially_completed' ? 'Partial-' : '';
