@@ -53,8 +53,22 @@ function addUniqueSourceMatch(
   matches.set(key, item);
 }
 
+// Some PDF notes and replies have no PDF dates. The reader supplies a
+// timestamp when it opens them. Those timestamps can change without edits.
+function reviewRecoveryContent(review: PdfAnnotation['data']['review']) {
+  if (!review) return;
+  return {
+    author: review.author, status: review.status, statusAuthor: review.statusAuthor,
+    title: review.title, category: review.category,
+    replies: review.replies.map(reply => ({
+      id: reply.id, author: reply.author, content: reply.content, parentReplyId: reply.parentReplyId,
+    })),
+  };
+}
+
+
 const recoveryDataFields = [
-  'review', 'reviewStatus', 'nativeDeletedReplyIds', 'nativeBoxShapeTurn', 'nativeMarkupTurn',
+  'reviewStatus', 'nativeDeletedReplyIds', 'nativeBoxShapeTurn', 'nativeMarkupTurn',
   'nativeInkQuarterTurns', 'nativeLineQuarterTurns', 'nativePolygonQuarterTurns',
   'points', 'paths', 'textMarkupQuads', 'locked', 'zIndex', 'title', 'content', 'style', 'isCollapsed',
   'cloudArcRadius', 'cloudInverted', 'cloudArcStyle',
@@ -507,6 +521,7 @@ export function useAnnotationPersistence({
           : sourceByKey.get(`${item.pageNumber}\u0000${item.id}`);
         return !source
           || nativeEditableFields.some(field => !sameNativeValue(nativeFieldValue(item, field), nativeFieldValue(source, field)))
+          || !sameNativeValue(reviewRecoveryContent(item.data.review), reviewRecoveryContent(source.data.review))
           || recoveryDataFields.some(field => !sameNativeValue(item.data[field], source.data[field]));
       }).length;
       let openedAsSaved = skipDeclinedSnapshot;
