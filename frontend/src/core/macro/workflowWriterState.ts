@@ -84,12 +84,12 @@ export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElem
   state.writerState={elements:[...previous,...additions],project:state.writerState?.project,assets:ownedAssets.length?ownedAssets:undefined,fallback:previous.length||!fallbackBytes?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
 }
 /** Rebase objects onto the extracted page order, independent of the source state. */
-export function selectWorkflowWriterPages(writer:WorkflowWriterState|undefined,zeroBasedPages:readonly number[]):WorkflowWriterState|undefined {
+export function selectWorkflowWriterPages(writer:WorkflowWriterState|undefined,zeroBasedPages:readonly number[],sourcePageCount?:number):WorkflowWriterState|undefined {
   if(!writer||(!writer.elements.length&&!hasWorkflowProject(writer.project)))return undefined;
   const indexByPage=new Map(zeroBasedPages.map((page,index)=>[page,index]));
   const elements=zeroBasedPages.flatMap((pageIndex,index)=>writer.elements.filter(element=>element.pageIndex===pageIndex).map(element=>({...element,...rebaseWorkflowFlow(element,old=>indexByPage.get(old)),id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}})));
-  const project=remapWorkflowProject(writer.project,old=>indexByPage.get(old));
-  return elements.length||hasWorkflowProject(project)?{elements,project,assets:workflowWriterAssetsForElements(writer.assets,elements)}:undefined;
+  const project=remapWorkflowProject(writer.project,old=>indexByPage.get(old),sourcePageCount===zeroBasedPages.length&&zeroBasedPages.every((page,index)=>page===index));
+  return elements.length||hasWorkflowProject(project)||project?.warnings?.length?{elements,project,assets:workflowWriterAssetsForElements(writer.assets,elements)}:undefined;
 }
 export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:WorkflowWriterState,fallbackPolicy:import('./types').MacroRecipe['editableFallback']='visible'):Promise<{bytes:Uint8Array;warnings:string[]}>{
   if(!writer||(!writer.elements.length&&!hasWorkflowProject(writer.project)))return {bytes,warnings:writer?.project?.warnings??[]};

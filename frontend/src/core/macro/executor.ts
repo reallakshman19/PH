@@ -5,7 +5,7 @@ import {WorkflowFindOcrCache} from './psIsonote/workflowOcrText';
 import {materializeWorkflowWriterPdf,prepareDetachedWorkflowSource,type WorkflowWriterState} from './workflowWriterState';
 import {workflowVariableEntries} from './runtimeVariables';
 import {planDeferredPdfEdit} from './deferredPdfEdits';
-import {commitMacroStepEffects} from './stepEffects';
+import {advanceMacroPageLineage} from './pageLineage';
 import { executeMacroStep, progressiveExecution } from './executeStep';
 import { createWorkflowStepResourceResolver, resolveWorkflowResources } from './resources/workflowAssets';
 import './register-all';
@@ -22,6 +22,7 @@ import type {
 } from './types';
 import { simulateMacroDryRun } from './dry-run';
 import {
+  applyMacroSideEffects,
   beginMacroTransaction,
   buildMacroRollbackMessage,
   rollbackMacroTransaction,
@@ -289,31 +290,41 @@ async function executeMacroRecipeWithResources(
       // mutation error, replay its original steps from the accepted bytes.
       if(progressive&&mutation.mode!=='legacy'&&index>reservedThrough&&groupSize>1){
         const planned:{step:MacroStep;edit:NonNullable<ReturnType<typeof planDeferredPdfEdit>>}[]=[];
+        const plannedState:MacroMutableState={...state,selectedPages:[...state.selectedPages],pageLineage:state.pageLineage?.map(entry=>({...entry}))};
         const limit=Math.min(recipe.steps.length,index+groupSize,index+budget.remainingSteps());
         for(let cursor=index;cursor<limit;cursor++){
           const next=templateVarEngine.expandRuntimeStep(recipe.steps[cursor],state.templateVars);
-          const edit=planDeferredPdfEdit(next,runtimeContext,state);
+          const edit=planDeferredPdfEdit(next,runtimeContext,plannedState);
           if(!edit||!macroValidator.validate({id:'group',name:'Group edit',steps:[next]}).valid)break;
+          // Pure navigation/lineage prediction; no PDF bytes are fabricated.
+          const metadata=edit.metadata??[];
+          advanceMacroPageLineage(plannedState,next,{status:'success',sideEffects:metadata});
+          applyMacroSideEffects(metadata,plannedState);
           planned.push({step:next,edit});
         }
         if(planned.length>1){
           for(const item of planned)budget.beforeStep(item.step);
           reservedThrough=index+planned.length-1;
           onProgress?.({current:index+1,total:recipe.steps.length,currentOp:'PDF edit group ('+planned.length+' steps)'});
+          let published=false;
           try{
             const bytes=await mutation.deferred(state.workingBytes,planned.map(item=>item.edit.operation),runtimeContext);
+            const actualCount=await mutation.count(bytes);
+            if(actualCount!==plannedState.pageCount)throw Error('Deferred group page count did not match its execution plan.');
             const warnings=mutation.takeWarnings();
             const last=planned[planned.length-1];
-            const result:StepResult={status:warnings.length?'warning':'success',message:last.edit.message+'; shared checkpoint. '+warnings.join(' '),sideEffects:[{type:'bytes_updated',bytes}]};
-            commitMacroStepEffects(state,last.step,result,budget);
+            const result:StepResult={status:warnings.length?'warning':'success',message:last.edit.message+'; shared checkpoint. '+warnings.join(' '),sideEffects:[{type:'bytes_updated',bytes},...(last.edit.metadata??[])]};
+            budget.afterStep(state,[{type:'bytes_updated',bytes}]);
+            Object.assign(state,{workingBytes:bytes,pageCount:plannedState.pageCount,selectedPages:plannedState.selectedPages,currentPage:plannedState.currentPage,pageLineage:plannedState.pageLineage,lineageOrdinal:plannedState.lineageOrdinal});
+            published=true;
             runtimeContext.options?.__onCommittedStep?.(state);
             for(const [offset,item] of planned.entries()){
-              const record=offset===planned.length-1?{...result,effectsApplied:true}:{status:'success' as const,message:item.edit.message+'; committed in shared checkpoint.',sideEffects:[],effectsApplied:true};
+              const record=offset===planned.length-1?{...result,effectsApplied:true}:{status:'success' as const,message:item.edit.message+'; committed in shared checkpoint.',sideEffects:item.edit.metadata??[],effectsApplied:true};
               stepResults.push(ctx.options?.compactStepResults?compactMacroStepResult(record):record);state.logs.push('[step '+(index+offset+1)+'/'+recipe.steps.length+'] '+item.step.op+': '+record.message);
             }
             index=reservedThrough;continue;
           }catch(error){
-            if(isOperationCancelledError(error)||(error instanceof MacroResourceLimitError&&error.code!=='MACRO_WORKING_PDF_BYTES_EXCEEDED'))throw error;
+            if(published||isOperationCancelledError(error)||(error instanceof MacroResourceLimitError&&error.code!=='MACRO_WORKING_PDF_BYTES_EXCEEDED'))throw error;
             state.logs.push('[warning] Shared checkpoint not applied; replaying individual operations: '+String(error));
             state.logs.push(...mutation.takeWarnings());
           }

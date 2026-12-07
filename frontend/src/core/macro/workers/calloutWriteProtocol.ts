@@ -1,6 +1,6 @@
 import type {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 export type CalloutOps=Parameters<typeof PdfEditAdapter.drawProfessionalCallouts>[1];
-export type DeferredPdfEdit={kind:'rotate';pages:number[];degrees:90|180|270}|{kind:'text';options:Omit<Parameters<typeof PdfEditAdapter.drawTextOnPages>[1],'signal'>}|{kind:'image';options:Omit<Parameters<typeof PdfEditAdapter.insertImage>[1],'signal'>};
+export type DeferredPdfEdit={kind:'reorder';order:number[]}|{kind:'remove'|'duplicate';pages:number[]}|{kind:'insert-blank';indices:number[];size:{width:number;height:number}}|{kind:'rotate';pages:number[];degrees:90|180|270}|{kind:'text';options:Omit<Parameters<typeof PdfEditAdapter.drawTextOnPages>[1],'signal'>}|{kind:'image';options:Omit<Parameters<typeof PdfEditAdapter.insertImage>[1],'signal'>};
 export type WorkflowPdfOperation=(
  | {kind:'callouts';ops:CalloutOps;serialization:'full'|'incremental'}
  | {kind:'rotate';pages:number[];degrees:90|180|270}

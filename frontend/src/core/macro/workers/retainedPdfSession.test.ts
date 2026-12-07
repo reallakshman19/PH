@@ -42,6 +42,14 @@ describe('retained native PDF session',()=>{
       expect(replay.logs.some(log=>log.includes('replaying individual operations'))).toBe(true);
     }finally{checkpoint.mockRestore();}
   });
+  it('groups structural edits and retains actual page occurrence order',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);const source=await doc.save();
+    const recipe:MacroRecipe={id:'structural-group',name:'Structural group',pdfMutationMode:'main',pdfDeferredGroupSize:8,steps:[{op:'duplicate_pages',selector:{mode:'list',pages:[1]}},{op:'reorder_pages',order:[3,1,2]},{op:'remove_pages',selector:{mode:'list',pages:[2]}},{op:'rotate_pages',selector:{mode:'list',pages:[2]},degrees:90}]};
+    const result=await executeMacroRecipe(recipe,{workingBytes:source,pageCount:2,selectedPages:[1],fileName:'source.pdf'});
+    expect(result.success,result.logs.join(' ')).toBe(true);expect(result.stepResults).toHaveLength(4);expect(result.pageLineage?.map(page=>page.sourceIndex)).toEqual([1,0]);
+    const output=await PDFDocument.load(result.finalBytes);expect(output.getPageCount()).toBe(2);expect(output.getPage(0).getWidth()).toBe(500);expect(output.getPage(1).getRotation().angle).toBe(90);
+    expect(result.stepResults.filter(step=>step.sideEffects.some(effect=>effect.type==='bytes_updated'))).toHaveLength(1);
+  });
   it('keeps one parsed document across edits and detached extraction, then reopens the accepted source after failure',async()=>{
     const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);doc.setTitle('Retained source');
     const source=await doc.save();

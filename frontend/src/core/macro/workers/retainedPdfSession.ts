@@ -36,7 +36,7 @@ export class RetainedWorkflowPdfSession{
       else{
         // Deletions and context-rebuilding operations use full checkpoints.
         // The existing incremental writer is used only for in-place edits.
-        const incremental=operation.checkpointMode==='incremental'&&!['remove','replace','duplicate'].includes(operation.kind);
+        const incremental=operation.checkpointMode==='incremental'&&!['remove','replace','duplicate'].includes(operation.kind)&&!(operation.kind==='deferred'&&operation.edits.some(edit=>edit.kind==='remove'||edit.kind==='duplicate'));
         const baseline=incremental?session.beginIncrementalCheckpoint(source):null;
         switch(operation.kind){
           case 'rotate':session.rotatePages(operation.pages,operation.degrees);break;
@@ -50,7 +50,17 @@ export class RetainedWorkflowPdfSession{
           case 'text':await session.drawWorkflowText(operation.options);break;
           case 'image':await session.drawWorkflowImage(operation.options);break;
           case 'mask':await session.drawWorkflowMask(operation.options);break;
-          case 'deferred':for(const edit of operation.edits){if(edit.kind==='rotate')session.rotatePages(edit.pages,edit.degrees);else if(edit.kind==='image')await session.drawWorkflowImage(edit.options);else await session.drawWorkflowText(edit.options);}break;
+          case 'deferred':for(const edit of operation.edits){
+            switch(edit.kind){
+              case 'rotate':session.rotatePages(edit.pages,edit.degrees);break;
+              case 'image':await session.drawWorkflowImage(edit.options);break;
+              case 'text':await session.drawWorkflowText(edit.options);break;
+              case 'reorder':await session.reorderPages(edit.order);break;
+              case 'remove':await session.removePages(edit.pages);break;
+              case 'duplicate':await session.duplicatePages(edit.pages);break;
+              case 'insert-blank':for(const at of edit.indices)session.insertBlankPage(at,edit.size);break;
+            }
+          }break;
           case 'header-footer':warnings=(await session.applyHeaderFooter(operation.pages,operation.resources)).warnings;break;
         }
         result=await session.checkpoint(baseline);
