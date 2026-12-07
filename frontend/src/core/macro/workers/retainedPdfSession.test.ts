@@ -10,6 +10,22 @@ import {capturePageLabels} from '@/adapters/pdf-mutation/nativePageDependencies'
 import {pdfLib} from '@/core/pdf/lazyPdfLib';
 
 describe('retained native PDF session',()=>{
+  it('reuses accepted checkpoint signatures without overlooking later native mutations',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);const source=await doc.save();
+    const session=new RetainedWorkflowPdfSession();
+    try{
+      const first=await session.execute(source,{kind:'rotate',pages:[0],degrees:90,checkpointMode:'incremental'});
+      const second=await session.execute(first.bytes,{kind:'rotate',pages:[1],degrees:180,checkpointMode:'incremental'});
+      const third=await session.execute(second.bytes,{kind:'rotate',pages:[0],degrees:270,checkpointMode:'incremental'});
+      expect(first.incremental).toBe(true);expect(second.incremental).toBe(true);expect(third.incremental).toBe(true);
+      expect(exactPrefix(first.bytes,second.bytes)).toBe(true);expect(exactPrefix(second.bytes,third.bytes)).toBe(true);
+      const reopened=await PDFDocument.load(third.bytes);
+      expect(reopened.getPages().map(page=>page.getRotation().angle)).toEqual([0,180]);
+      // An abandoned branch must not reuse the checkpoint of a different PDF.
+      const other=await session.execute(first.bytes,{kind:'rotate',pages:[0],degrees:90,checkpointMode:'incremental'});
+      expect((await PDFDocument.load(other.bytes)).getPages().map(page=>page.getRotation().angle)).toEqual([180,0]);
+    }finally{session.dispose();}
+  });
   it('preserves local named destinations and label identity on replacement and reorder',async()=>{
     const doc=await PDFDocument.create();const first=doc.addPage([300,400]);const second=doc.addPage([500,600]);
     doc.catalog.set(PDFName.of('Dests'),doc.context.obj({Target:[second.ref,PDFName.of('Fit')]}));

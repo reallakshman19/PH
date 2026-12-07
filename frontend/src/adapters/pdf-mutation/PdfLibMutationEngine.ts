@@ -68,6 +68,7 @@ type SessionState = 'open' | 'committed' | 'disposed';
 export class PdfLibMutationSession implements PdfMutationSession {
   private state: SessionState = 'open';
   private preserveFieldAppearances = false;
+  private nextIncrementalBaseline?:IncrementalPdfBaseline;
   private readonly dependencyWarnings:string[]=[];
   private readonly donorDocuments=new Map<Uint8Array,PdfLibDocument>();
   takeDependencyWarnings(){return this.dependencyWarnings.splice(0);}
@@ -810,14 +811,21 @@ export class PdfLibMutationSession implements PdfMutationSession {
   /** Serialize a usable checkpoint without closing the parsed document. */
   beginIncrementalCheckpoint(source:Uint8Array):IncrementalPdfBaseline|null{
     this.assertOpen('begin incremental checkpoint');
-    return captureIncrementalPdfBaseline(this.document,this.lib,source);
+    const cached=this.nextIncrementalBaseline;
+    // Consume once: a failed mutation cannot authorize a later reuse.
+    this.nextIncrementalBaseline=undefined;
+    return cached?.originalBytes===source?cached:captureIncrementalPdfBaseline(this.document,this.lib,source);
   }
 
   async checkpoint(baseline?:IncrementalPdfBaseline|null): Promise<PdfMutationCommitResult> {
     this.assertOpen('checkpoint mutation session');
+    this.nextIncrementalBaseline=undefined;
     if(baseline){
-      try{return {bytes:(await raceWithAbort(serializeIncrementalPdfUpdate(this.document,this.lib,baseline),this.signal,'incremental mutation checkpoint')).bytes,pageCount:this.document.getPageCount(),incremental:true};}
-      catch{throwIfAborted(this.signal,'recover full mutation checkpoint');}
+      try{
+        const update=await raceWithAbort(serializeIncrementalPdfUpdate(this.document,this.lib,baseline,{retainNextBaseline:true}),this.signal,'incremental mutation checkpoint');
+        this.nextIncrementalBaseline=update.nextBaseline;
+        return {bytes:update.bytes,pageCount:this.document.getPageCount(),incremental:true};
+      }catch{throwIfAborted(this.signal,'recover full mutation checkpoint');}
     }
 
     const bytes = await raceWithAbort(
@@ -850,16 +858,16 @@ export class PdfLibMutationSession implements PdfMutationSession {
 
   async drawProfessionalCallouts(ops:Parameters<typeof PdfEditAdapter.drawProfessionalCallouts>[1],source:Uint8Array,serialization:'full'|'incremental'):Promise<PdfMutationCommitResult>{
     this.assertOpen('draw workflow callouts');
-    const baseline=serialization==='incremental'?captureIncrementalPdfBaseline(this.document,this.lib,source):null;
+    const baseline=serialization==='incremental'?this.beginIncrementalCheckpoint(source):null;
     await PdfEditAdapter.drawProfessionalCalloutsIntoDocument(this.document,this.lib,ops,this.signal);
-    if(baseline){try{return {bytes:(await raceWithAbort(serializeIncrementalPdfUpdate(this.document,this.lib,baseline),this.signal,'checkpoint callouts')).bytes,pageCount:this.pageCount,incremental:true};}catch{throwIfAborted(this.signal,'checkpoint callouts');}}
-    return this.checkpoint();
+    return this.checkpoint(baseline);
   }
 
   dispose(): void {
     if (this.state === 'disposed') return;
     this.state = 'disposed';
     this.donorDocuments.clear();
+    this.nextIncrementalBaseline=undefined;
   }
 
   private assertOpen(operation: string): void {

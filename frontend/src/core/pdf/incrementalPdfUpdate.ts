@@ -42,9 +42,15 @@ export interface IncrementalPdfUpdateResult {
   bytes: Uint8Array;
   /** Number of new or modified indirect objects written after the original bytes. */
   writtenObjectCount: number;
+  /** Optional bounded cache for the next accepted checkpoint. */
+  nextBaseline?:IncrementalPdfBaseline;
 }
 
 const MAX_OFFSET = 0xffffffff;
+// Soft cache budget, not an execution limit. A larger PDF continues through
+// ordinary baseline capture on the next checkpoint.
+const NEXT_BASELINE_CACHE_BYTES=16*1024*1024;
+const NEXT_BASELINE_ENTRY_OVERHEAD=192;
 
 function latin1(bytes: Uint8Array): string {
   let out = '';
@@ -176,13 +182,30 @@ export async function serializeIncrementalPdfUpdate(
   doc: PDFDocumentT,
   lib: PdfLibNs,
   baseline: IncrementalPdfBaseline,
+  options:{retainNextBaseline?:boolean;cacheBytes?:number}={},
 ): Promise<IncrementalPdfUpdateResult> {
   await doc.flush();
   const { context } = doc;
   const original = baseline.originalBytes;
 
+  let nextObjects=options.retainNextBaseline?new Map<string,ObjectSnapshot>():undefined;
+  let cacheCost=0;
+  const cacheLimit=options.cacheBytes??NEXT_BASELINE_CACHE_BYTES;
+  const retain=(key:string,snapshot:ObjectSnapshot)=>{
+    if(!nextObjects)return;
+    cacheCost+=snapshot.signature.byteLength+NEXT_BASELINE_ENTRY_OVERHEAD+key.length*2;
+    if(cacheCost>cacheLimit){nextObjects=undefined;return;}
+    nextObjects.set(key,snapshot);
+  };
   const changed = context.enumerateIndirectObjects()
-    .filter(([ref, object]) => changedSinceBaseline(object, baseline.objects.get(refKey(ref)), lib))
+    .filter(([ref, object]) => {
+      const key=refKey(ref),prior=baseline.objects.get(key);
+      const dirty=changedSinceBaseline(object,prior,lib);
+      // Unchanged signatures have already been compared against the current
+      // object. Retain them by reference instead of serializing them again.
+      if(!dirty&&prior)retain(key,prior);
+      return dirty;
+    })
     .sort(([a], [b]) => a.objectNumber - b.objectNumber);
 
   const parts: Uint8Array[] = [];
@@ -199,8 +222,17 @@ export async function serializeIncrementalPdfUpdate(
   for (const [ref, object] of changed) {
     entries.push({ number: ref.objectNumber, generation: ref.generationNumber, offset: cursor });
     push(asciiBytes(`${ref.objectNumber} ${ref.generationNumber} obj\n`));
-    push(serialize(object));
+    const serialized=serialize(object);
+    push(serialized);
     push(asciiBytes('\nendobj\n'));
+    if(nextObjects){
+      // Streams can update /Length during serialization. Capture the final
+      // dictionary, not its pre-serialization signature.
+      const snapshot:ObjectSnapshot=object instanceof lib.PDFStream
+        ?{object,signature:serialize(object.dict),streamContents:object instanceof lib.PDFRawStream?object.contents:undefined}
+        :{object,signature:serialized};
+      retain(refKey(ref),snapshot);
+    }
   }
 
   const trailer = context.trailerInfo;
@@ -264,5 +296,7 @@ export async function serializeIncrementalPdfUpdate(
     bytes.set(part, at);
     at += part.length;
   }
-  return { bytes, writtenObjectCount: changed.length };
+  const nextXref=nextObjects?readOriginalXref(bytes):null;
+  const nextBaseline=nextObjects&&nextXref?{originalBytes:bytes,xref:nextXref,objects:nextObjects}:undefined;
+  return { bytes, writtenObjectCount: changed.length,...(nextBaseline?{nextBaseline}:{}) };
 }
