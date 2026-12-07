@@ -19,6 +19,9 @@ export type MacroFieldKind =
   | 'json'
   | 'appearance-rules'
   | 'variable-table'
+  | 'content-blocks'
+  | 'table-data'
+  | 'rich-styles'
   | 'macro-steps'
   | 'condition';
 
@@ -284,8 +287,8 @@ const OP_SCHEMAS: MacroOpSchema[] = [
       },
       {
         name: 'blocks',
-        label: 'Blocks',
-        kind: 'json',
+        label: 'Content blocks',
+        kind: 'content-blocks',
         required: true,
       },
     ],
@@ -536,7 +539,7 @@ const OP_SCHEMAS: MacroOpSchema[] = [
       {
         name: 'styles',
         label: 'Styles',
-        kind: 'json',
+        kind: 'rich-styles',
         required: true,
       },
     ],
@@ -576,8 +579,8 @@ const OP_SCHEMAS: MacroOpSchema[] = [
       WIDTH_FIELD,
       {
         name: 'tableData',
-        label: 'Table Data',
-        kind: 'json',
+        label: 'Table data',
+        kind: 'table-data',
         required: true,
       },
     ],

@@ -144,49 +144,21 @@ describe('MacroStepEditor slice 9', () => {
     expect(recipe.steps[0].donorPageRanges).toEqual({ 'drawings.pdf': '3, 1-2' });
   });
 
-  it('edits JSON tableData and saves valid recipe', () => {
+  it('edits table cells and saves typed recipe without JSON', () => {
     render(<MacroRecipeBuilder />);
-
     fireEvent.click(screen.getByRole('button', { name: 'Add Place Table' }));
-
-    fireEvent.change(screen.getByLabelText('Table Data'), {
-      target: {
-        value: JSON.stringify({
-          columns: [{ id: 'c1', label: 'Item' }],
-          rows: [
-            {
-              id: 'r1',
-              cells: [{ id: 'r1c1', text: 'Pump' }],
-            },
-          ],
-          style: {
-            borderColor: '#111827',
-            headerBg: '#f1f5f9',
-            fontSize: 10,
-          },
-        }),
-      },
-    });
-
+    fireEvent.change(screen.getByLabelText('Cell 1,1'), { target: { value: 'Pump' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Workflow' }));
-
-    expect(localStorage.getItem(CUSTOM_MACRO_RECIPE_STORAGE_KEY)).toContain('place_table');
+    expect(localStorage.getItem(CUSTOM_MACRO_RECIPE_STORAGE_KEY)).toContain('Pump');
   });
 
-  it('surfaces invalid JSON without corrupting current recipe', () => {
+  it('adds a table row through the visual editor', () => {
     render(<MacroRecipeBuilder />);
-
     fireEvent.click(screen.getByRole('button', { name: 'Add Place Table' }));
-
-    fireEvent.change(screen.getByLabelText('Table Data'), {
-      target: { value: '{bad' },
-    });
-
-    expect(screen.getByRole('alert')).toHaveTextContent(/Invalid JSON/);
-
+    fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
+    fireEvent.change(screen.getByLabelText('Cell 2,1'), {target:{value:'Valve'}});
     exportSource();
-
-    expect((screen.getByLabelText('Macro JSON') as HTMLTextAreaElement).value).toContain('"op": "place_table"');
+    expect((screen.getByLabelText('Macro JSON') as HTMLTextAreaElement).value).toContain('Valve');
   });
 
   it('edits conditional condition', () => {

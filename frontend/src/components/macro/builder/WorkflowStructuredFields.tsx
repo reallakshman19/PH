@@ -1,3 +1,4 @@
+import { ContentBlocks, TableData, RichStyles } from './WorkflowContentFields';
 import { useState, type ReactElement } from 'react';
 import { ANNOTATION_TYPES, type AnnotationType } from '@/core/annotations/annotationTypes';
 import { APPEARANCE_FIELDS, getTransferableAppearanceFields, type AppearanceField } from '@/core/annotations/appearanceCapabilities';
@@ -70,5 +71,5 @@ function VariableName({name,label,onCommit}:{name:string;label:string;onCommit:(
   const [draft,setDraft]=useState(name);
   return <input className={cellClass} aria-label={label} value={draft} onChange={e=>setDraft(e.currentTarget.value)} onBlur={()=>{onCommit(draft);setDraft(name)}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}}/>;
 }
-const editors: Record<string,(props:FieldProps)=>ReactElement> = { 'appearance-rules':AppearanceRules, 'variable-table':Variables };
+const editors: Record<string,(props:FieldProps)=>ReactElement> = { 'appearance-rules':AppearanceRules, 'variable-table':Variables, 'content-blocks':ContentBlocks, 'table-data':TableData, 'rich-styles':RichStyles };
 export function structuredFieldEditor(field:MacroFieldSchema) { return editors[field.kind]; }
