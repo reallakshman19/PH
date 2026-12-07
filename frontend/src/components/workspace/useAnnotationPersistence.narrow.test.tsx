@@ -30,7 +30,7 @@ describe('narrow markup provenance hydration', () => {
     if (verified) source.data.nativeMarkupGeneratedAppearance = true;
     mocks.load.mockResolvedValue([stored]); mocks.read.mockResolvedValue({ annotations: [source] });
     const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'narrow-doc', workingBytes: bytes,
-      annotations: useAnnotationStore.getState().annotations, setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn() }));
+      annotations: useAnnotationStore.getState().annotations, setAnnotations: useAnnotationStore.getState().setAnnotations, confirmRecovery: async () => true, setRestoredCount: vi.fn() }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('narrow-doc'));
     expect(useAnnotationStore.getState().annotations[0].data.nativeMarkupGeneratedAppearance).toBe(verified ? true : undefined);
     unmount();
@@ -40,7 +40,7 @@ describe('narrow markup provenance hydration', () => {
     const stored = item(); stored.data.nativeMarkupGeneratedAppearance = true; stored.data.nativeMarkupRotationSourceHash = 'forged';
     mocks.load.mockResolvedValue([stored]); mocks.read.mockResolvedValue({ annotations: [] });
     const { unmount } = renderHook(() => useAnnotationPersistence({ documentKey: 'narrow-doc', workingBytes: bytes,
-      annotations: useAnnotationStore.getState().annotations, setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn() }));
+      annotations: useAnnotationStore.getState().annotations, setAnnotations: useAnnotationStore.getState().setAnnotations, confirmRecovery: async () => true, setRestoredCount: vi.fn() }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('narrow-doc'));
     expect(useAnnotationStore.getState().annotations[0].data.nativeMarkupGeneratedAppearance).toBeUndefined();
     expect(useAnnotationStore.getState().annotations[0].data.nativeMarkupRotationSourceHash).toBeUndefined();
