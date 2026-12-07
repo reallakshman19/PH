@@ -92,7 +92,12 @@ describe('TakeoffInspectorTab', () => {
   });
 
   it('keeps MTO Takeoff separate from PDF acquisition and branch tools', () => {
-    const {rerender} = render(<TakeoffInspectorTab mode="takeoff" />);
+    const onAddGeometry=vi.fn();
+    const {rerender} = render(<TakeoffInspectorTab mode="takeoff" onAddGeometry={onAddGeometry} />);
+    expect(screen.queryByText('Rest Axial Stop')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox',{name:/^Select /})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Select drawing geometry'}));
+    expect(onAddGeometry).toHaveBeenCalledOnce();
     expect(screen.getByRole('heading', {name:'MTO Takeoff'})).toBeVisible();
     expect(screen.queryByTestId('pdf-vector-port-panel')).not.toBeInTheDocument();
     expect(screen.queryByText('5-Table Model')).not.toBeInTheDocument();

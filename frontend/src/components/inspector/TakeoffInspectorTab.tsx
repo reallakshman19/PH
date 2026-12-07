@@ -65,9 +65,10 @@ type EngineeringToolPanel = 'all' | 'takeoff' | 'branches' | 'port';
 
 export const TakeoffInspectorTab: React.FC<{
   mode?: EngineeringToolPanel;
+  onAddGeometry?:()=>void;
   onPortRegion?: (options: VectorRegionPortOptions) => void;
   onCanvasOpened?: () => void;
-}> = ({ mode = 'all', onPortRegion, onCanvasOpened }) => {
+}> = ({ mode = 'all', onPortRegion, onCanvasOpened,onAddGeometry }) => {
   const showTakeoff = mode === 'all' || mode === 'takeoff';
   const showPort = mode === 'all' || mode === 'port';
   const showBranches = mode === 'all' || mode === 'branches';
@@ -208,11 +209,23 @@ export const TakeoffInspectorTab: React.FC<{
   );
 
   const filteredAnnotations = useMemo(() => {
+    if (mode === 'takeoff') {
+      // Keep intentionally marked legacy takeoff data readable until it is copied.
+      // A normal PDF line, text frame or callout is not an MTO object.
+      const objects = engineeringData.objects.length ? engineeringData.objects : annotations.filter(annotation => {
+        const { data, type } = annotation;
+        if (data.nativeSourceRef || data.nativeAppearanceImported || data.nativeOriginalName || data.nativeInterop) return false;
+        if (type === 'area-takeoff' || type === 'perimeter-takeoff') return getCanvasGeometryKind(annotation) !== null;
+        return getCanvasGeometryKind(annotation) === 'piping' &&
+          (data.isPipeRun === true || (typeof data.branchName === 'string' && data.branchName.trim().length > 0));
+      });
+      return objects.filter(item=>scope==='all'||item.pageNumber===currentPage);
+    }
     if (scope === 'page') {
       return annotations.filter((a) => a.pageNumber === currentPage);
     }
     return annotations;
-  }, [annotations, scope, currentPage]);
+  }, [annotations, engineeringData.objects, mode, scope, currentPage]);
 
   const summary = useMemo(() => {
     return computeTakeoffSummary(filteredAnnotations, getPageCalibration);
@@ -453,6 +466,7 @@ export const TakeoffInspectorTab: React.FC<{
     <div className="flex flex-col h-full overflow-y-auto p-4 space-y-4" data-testid="takeoff-inspector-tab">
       <div className="space-y-1 rounded border p-2 text-xs dark:border-slate-700">
         <div data-testid="engineering-object-count">{engineeringData.objects.length} Canvas/MTO objects</div>
+        {showTakeoff&&onAddGeometry&&<button type="button" className="mb-1 rounded border px-2 py-1 font-semibold" onClick={onAddGeometry}>Select drawing geometry</button>}
         <p>{engineeringData.objects.length ? 'Totals use Canvas/MTO geometry. Normal PDF markup is not included.'
           : 'Existing PDF markup is shown for reference only until you port or trace Canvas geometry.'}</p>
         {staleEngineering && <p role="alert">Canvas/MTO data belongs to an earlier PDF revision and will not be applied here.</p>}
@@ -944,7 +958,7 @@ export const TakeoffInspectorTab: React.FC<{
         {checkedAnnotations.length > checkedGeometry.length && <p className="text-xs">Non-geometry items are available in CSV and are not sent to Canvas.</p>}
         {summary.groups.length === 0 ? (
           <div className="py-4 text-center text-xs text-slate-400">
-            No annotations found on this {scope === 'page' ? 'page' : 'document'}.
+            {mode==='takeoff'?'No Canvas/MTO geometry found on this ':'No annotations found on this '}{scope === 'page' ? 'page' : 'document'}.
           </div>
         ) : (
           <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-950">
