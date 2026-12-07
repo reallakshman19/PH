@@ -1,6 +1,6 @@
 import { WorkflowPagePicker } from './WorkflowPagePicker';
 import { useWorkflowPreviewSource } from './WorkflowPreviewSource';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { assetKey, loadWorkflowAsset, persistWorkflowAsset, workflowResourceLabel } from '@/core/macro/resources/workflowAssets';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
