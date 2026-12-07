@@ -15,6 +15,6 @@ export function commitMacroStepEffects(
   const before=state.pageLineage;
   advanceMacroPageLineage(state, step, result);
   if(state.writerState&&before&&state.pageLineage)state.writerState=remapWorkflowWriterState(state.writerState,before,state.pageLineage);
-  for(const effect of result.sideEffects)if(effect.type==='writer_table_staged')appendWorkflowWriter(state,effect.elements,effect.fallbackBytes);
+  for(const effect of result.sideEffects)if(effect.type==='writer_table_staged')appendWorkflowWriter(state,effect.elements,effect.fallbackBytes,effect.assets);
   applyMacroSideEffects(result.sideEffects, state);
 }

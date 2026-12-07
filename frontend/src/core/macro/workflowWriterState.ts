@@ -1,11 +1,13 @@
 import {v4 as uuidv4} from 'uuid';
 import type {WriterElementV2} from '@/core/writer-v2/types';
+import type {WriterAssetRecordV2} from '@/core/writer-v2/persistence/indexedDbWriterStore';
 import type {MacroPageLineageEntry} from './pageLineage';
 import type {MacroStep} from './types';
 import type {MacroMutableState} from './registry';
 
 export interface WorkflowWriterState {
   elements:WriterElementV2[];
+  assets?:WriterAssetRecordV2[];
   fallback?:{sourceBytes:Uint8Array;bytes:Uint8Array};
 }
 /** Native additive operations retain the normal Writer-over-PDF layer order.
@@ -41,33 +43,40 @@ export function remapWorkflowWriterState(
     const copies=existing??(page.copiedFromInstanceId?byOwner.get(page.copiedFromInstanceId):undefined);
     for(const element of copies??[])elements.push({...element,id:existing?element.id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}});
   }
-  return {elements};
+  return {elements,assets:workflowWriterAssetsForElements(writer.assets,elements)};
 }
-export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElementV2[],fallbackBytes?:Uint8Array):void{
+/** Keep only assets referenced by the resulting page occurrences. */
+export function workflowWriterAssetsForElements(assets:readonly WriterAssetRecordV2[]|undefined,elements:readonly WriterElementV2[]):WriterAssetRecordV2[]|undefined{
+  if(!assets?.length)return undefined;
+  const ids=new Set(elements.flatMap(element=>[...(element.assetIds??[]),...(element.imageAssetId?[element.imageAssetId]:[])]));
+  return assets.filter(asset=>ids.has(asset.id));
+}
+export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElementV2[],fallbackBytes?:Uint8Array,assets?:WriterAssetRecordV2[]):void{
   for(const element of elements)if(!state.pageLineage?.[element.pageIndex])throw Error('Writer object target page is missing.');
   const previous=state.writerState?.elements??[];
   const offset=previous.reduce((max,element)=>Math.max(max,element.style.zIndex),0);
   const additions=elements.map((element,index)=>({...element,pageId:undefined,style:{...element.style,zIndex:offset+index+1}}));
-  state.writerState={elements:[...previous,...additions],fallback:previous.length||!fallbackBytes?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
+  const ownedAssets=[...(state.writerState?.assets??[]),...(assets??[])];
+  state.writerState={elements:[...previous,...additions],assets:ownedAssets.length?ownedAssets:undefined,fallback:previous.length||!fallbackBytes?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
 }
 /** Rebase objects onto the extracted page order, independent of the source state. */
 export function selectWorkflowWriterPages(writer:WorkflowWriterState|undefined,zeroBasedPages:readonly number[]):WorkflowWriterState|undefined {
   if(!writer?.elements.length)return undefined;
   const elements=zeroBasedPages.flatMap((pageIndex,index)=>writer.elements.filter(element=>element.pageIndex===pageIndex).map(element=>({...element,id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}})));
-  return elements.length?{elements}:undefined;
+  return elements.length?{elements,assets:workflowWriterAssetsForElements(writer.assets,elements)}:undefined;
 }
 export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:WorkflowWriterState,fallbackPolicy:import('./types').MacroRecipe['editableFallback']='visible'):Promise<{bytes:Uint8Array;warnings:string[]}>{
   if(!writer?.elements.length)return {bytes,warnings:[]};
   try{
     const {exportRoundTripWriterPdf}=await import('@/core/writer-v2/export/roundTripPdfExport');
-    const result=await exportRoundTripWriterPdf({pdfBytes:bytes,elements:writer.elements,documentFingerprint:writer.elements[0].documentFingerprint});
+    const result=await exportRoundTripWriterPdf({pdfBytes:bytes,elements:writer.elements,assets:writer.assets,documentFingerprint:writer.elements[0].documentFingerprint});
     return {bytes:result.bytes,warnings:[]};
   }catch(error){
     const warnings=['Editable Writer recovery export unavailable: '+String(error)];
     if(fallbackPolicy==='skip')throw Error(warnings.join(' ')+' Visible fallback disabled by workflow configuration.');
     try{
       const {exportFlattenedWriterPdf}=await import('@/core/writer-v2/export/flattenedPdfExport');
-      const result=await exportFlattenedWriterPdf({pdfBytes:bytes,elements:writer.elements});
+      const result=await exportFlattenedWriterPdf({pdfBytes:bytes,elements:writer.elements,assets:writer.assets});
       return {bytes:result.bytes,warnings:[...warnings,...(result.warnings??[]),'Recovered visible PDF content without editable overlay.']};
     }catch(fallbackError){
       if(writer.fallback?.sourceBytes===bytes)return {bytes:writer.fallback.bytes,warnings:[...warnings,'Recovered original vector table fallback.']};
@@ -81,6 +90,6 @@ export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:Work
 export async function prepareWorkflowWriterVisibleTransition(bytes:Uint8Array,writer:WorkflowWriterState){
   const editable=await materializeWorkflowWriterPdf(bytes,writer,'skip');
   const {exportFlattenedWriterPdf}=await import('@/core/writer-v2/export/flattenedPdfExport');
-  const visible=await exportFlattenedWriterPdf({pdfBytes:bytes,elements:writer.elements});
+  const visible=await exportFlattenedWriterPdf({pdfBytes:bytes,elements:writer.elements,assets:writer.assets});
   return {editableBytes:editable.bytes,visibleBytes:visible.bytes,warnings:visible.warnings??[]};
 }

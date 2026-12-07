@@ -82,8 +82,8 @@ async function runMacroRecipeAgainstSessionNow(
     return { ...result, status: 'failed', success: false, outcome: 'not_completed', recoveryOutcome: 'recovered', rolledBack: true, outputFiles: outputs, logs: [...result.logs, '[recovered-copy] ' + message,...recoveryWarnings,...(custody.warning?[custody.warning]:[])] };
   };
   if (!dryRun && result.recoveryOutcome === 'recovered' && result.outputFiles.length) {
-    await useMacroOutputQueueStore.getState().enqueueDurableOutputs(result.outputFiles, {sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
-    return result;
+    const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(result.outputFiles, {sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
+    return custody.warning?{...result,logs:[...result.logs,'[output warning] '+custody.warning]}:result;
   }
   const executionSucceeded = result.status === undefined
     ? result.success !== false

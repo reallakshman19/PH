@@ -443,17 +443,22 @@ export class MacroExecutionBudget {
 
     let workingPdfBytes = state.workingBytes.byteLength;
     let outputFiles = state.outputFiles.length;
+    let writerAssetBytes=(state.writerState?.assets??[]).reduce((total,asset)=>total+asset.dataUrl.length,0);
     let outputBytes = state.outputFiles.reduce((total, output) => total + output.bytes.byteLength, 0);
 
     for (const effect of pendingSideEffects) {
       if (effect.type === 'bytes_updated') workingPdfBytes = effect.bytes.byteLength;
-      if(effect.type==='writer_table_staged'&&effect.fallbackBytes)workingPdfBytes=Math.max(workingPdfBytes,effect.fallbackBytes.byteLength);
+      if(effect.type==='writer_table_staged'){
+        if(effect.fallbackBytes)workingPdfBytes=Math.max(workingPdfBytes,effect.fallbackBytes.byteLength);
+        writerAssetBytes+=(effect.assets??[]).reduce((total,asset)=>total+asset.dataUrl.length,0);
+      }
       if (effect.type === 'output_file') {
         outputFiles += 1;
         outputBytes += effect.bytes.byteLength;
       }
     }
 
+    workingPdfBytes+=writerAssetBytes;
     if (workingPdfBytes > this.limits.maxWorkingPdfBytes) {
       throw new MacroResourceLimitError(
         'MACRO_WORKING_PDF_BYTES_EXCEEDED',

@@ -99,7 +99,8 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
       }
     }
   } catch (error) {
-    if (isOperationCancelledError(error) || error instanceof MacroResourceLimitError) throw error;
+    if (isOperationCancelledError(error)) throw error;
+    if (error instanceof MacroResourceLimitError && (!progressive || !['MACRO_WORKING_PDF_BYTES_EXCEEDED','MACRO_OUTPUT_FILES_EXCEEDED','MACRO_OUTPUT_BYTES_EXCEEDED'].includes(error.code))) throw error;
     if (!progressive) throw error;
     result = errorResult(error instanceof Error ? error.message : String(error));
   }
