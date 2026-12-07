@@ -5,9 +5,6 @@ is no backend. PDFs are opened, rendered, annotated, and exported all on the
 client, using `pdfjs-dist` for rendering and `pdf-lib` for byte-level PDF
 manipulation.
 
-**Live**: https://reallakshman19.github.io/Pdf-Hub/ (deployed from `main` via
-`.github/workflows/deploy.yml`, GitHub Pages).
-
 The DocPlane name does not change existing project and CAD file compatibility or the deployed URL.
 
 ## What it does today
@@ -64,25 +61,6 @@ State is managed with Zustand stores under `core/*/store.ts`, one per
 domain (session, annotations, OCR, writer, review, ...). Guard scripts in
 `scripts/` (`guard-scope.mjs`, `guard-forbidden.mjs`, `guard-ratchet.mjs`)
 enforce a handful of structural rules — see `AGENT_PROTOCOL.md`.
-
-## Where the docs live
-
-- `AGENT_PROTOCOL.md` — the loop this codebase's upgrade work follows:
-  scoped task cards in `tasks/*.json`, verified exit criteria, one commit
-  per task. Read this before making a multi-file change.
-- `tasks/DRIFT-REPORT.md` — a running log of dependency/CI drift and other
-  findings discovered while executing that plan, including several the
-  original audit's file:line citations no longer matched (the codebase had
-  moved on since it was written).
-- `tasks/STATE.json` — which task is active and what's blocked.
-- `Docs/` — design and execution documentation from earlier phases of this
-  project (architecture notes, UI specs, phase-by-phase execution records).
-  Some of it (e.g. `ARCHITECTURE.md` at the repo root) describes an earlier,
-  larger planned architecture — a server-mode FastAPI backend, Celery,
-  PyMuPDF — that was not built; the app that exists today is the frontend
-  described above.
-- `knownissues.md`, `knowncodeoptimisation.md` — informal running notes on
-  known bugs and possible optimizations, predating the structured audit.
 
 ## License
 
