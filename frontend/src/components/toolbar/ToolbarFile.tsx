@@ -98,7 +98,6 @@ export const ToolbarFile: React.FC = () => {
   } | null>(null);
   const [pdfADialogOpen, setPdfADialogOpen] = React.useState(false);
   const savePreflightSequence = React.useRef(0);
-  const recoveryInput = React.useRef<HTMLInputElement>(null);
   const recoveryId = React.useId();
   const moreId = React.useId();
   const [popup, setPopup] = React.useState<{ kind: 'recovery' | 'more'; anchor: HTMLButtonElement } | null>(null);
@@ -429,20 +428,10 @@ export const ToolbarFile: React.FC = () => {
       </Tooltip>
       </div>
 
-      {workingBytes && <input ref={recoveryInput} type="file" accept=".json,application/json" hidden aria-label="Recovery data file"
-        onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importCurrentAnnotationRecovery(file, addToast); }} />}
       {popup?.kind === 'more' && <FileToolbarPopup anchor={popup.anchor} id={moreId} label="File More" dismiss={dismissPopup}>
         <Button variant="ghost" size="sm" className={filePopupRow} onClick={() => {
           finishPopupAction();
-          void (async () => {
-            try {
-              const { cleanUnusedNativeClipboardResources } = await import('@/core/pdf-annotations/nativeClipboardGc');
-              const result = await cleanUnusedNativeClipboardResources();
-              addToast({ type: 'info', title: 'Native resource cleanup', message: result.removed.length + ' unused resource(s) removed; ' + result.reclaimedBytes + ' bytes reclaimed. ' + result.warnings.join(' '), duration: 10000 });
-            } catch (cause) {
-              addToast({ type: 'info', title: 'Native resources retained', message: String(cause) });
-            }
-          })();
+          void cleanupNativeAssets(addToast);
         }}>Clean unused assets</Button>
       </FileToolbarPopup>}
       {popup?.kind === 'recovery' && <FileToolbarPopup anchor={popup.anchor} id={recoveryId} label="File Recovery" dismiss={dismissPopup}>
@@ -457,7 +446,7 @@ export const ToolbarFile: React.FC = () => {
           }}>Download recovery data</Button>
           <Button variant="ghost" size="sm" className={filePopupRow} onClick={() => {
             finishPopupAction();
-            recoveryInput.current?.click();
+            requestRecoveryImport();
           }}>Import recovery data</Button>
           {historyJournalId && <Button variant="ghost" size="sm" className={filePopupRow}
             onClick={() => void browseHistoryArchives()}>History recovery</Button>}
