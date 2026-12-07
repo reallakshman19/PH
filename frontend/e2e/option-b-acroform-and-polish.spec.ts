@@ -1,4 +1,4 @@
-import { engineeringTools, openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { engineeringTools, openCanvasCadSheet } from './fixtures/enggTools';
 import { test, expect, type Download } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument } from 'pdf-lib';
@@ -25,7 +25,7 @@ test.describe('Option B AcroForm, CAD Gating & Built-in Customization E2E', () =
     await page.goto('/');
     await page.getByRole('button', { name: 'Browse Files' }).waitFor({ state: 'visible' });
 
-    // 1. Open standard non-CAD PDF -> CAD chrome hidden by default, toggle pill reveals & closes it
+    // 1. Open standard non-CAD PDF -> CAD chrome hidden by default, only the explicit Canvas sheet shows it
     const plainBytes = await buildTestPdf({
       bodyLines: ['Standard General PDF Document'],
     });
@@ -48,23 +48,17 @@ test.describe('Option B AcroForm, CAD Gating & Built-in Customization E2E', () =
     await expect(page.getByTestId('drawing-scale-bar')).toBeHidden();
     await expect(page.getByTestId('cad-drafting-toolbar')).toBeHidden();
     await expect(page.getByTestId('cad-tools-toggle-btn')).toHaveCount(0);
-    const draftingToggle = (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'CAD & Scale', exact: true });
-    await expect(draftingToggle).toBeVisible();
-    await draftingToggle.click();
-    await expect(page.getByTestId('drawing-scale-bar')).toBeVisible();
-    await expect(page.getByTestId('cad-drafting-toolbar')).toBeVisible();
-    await expect(launcher).toBeVisible();
+    const sheet = await openCanvasCadSheet(page);
+    await expect(sheet.getByTestId('drawing-scale-bar')).toBeVisible();
+    await expect(sheet.getByTestId('cad-drafting-toolbar')).toBeVisible();
     await expect(viewer).toHaveCount(0);
-
-    await launcher.click();
+    await sheet.getByRole('button', { name: 'Back to Canvas' }).click();
     await expect(viewer).toBeVisible();
+    await expect(page.getByTestId('cad-drafting-toolbar')).toHaveCount(0);
     await page.getByRole('button', { name: 'Back to PDF' }).click();
     await expect(viewer).toHaveCount(0);
-    await expect(page.getByTestId('cad-drafting-toolbar')).toBeVisible();
-
-    await page.getByTestId('cad-tools-close-btn').click();
-    await expect(page.getByTestId('drawing-scale-bar')).toBeHidden();
-
+    await expect(page.getByTestId('drawing-scale-bar')).toHaveCount(0);
+    await expect(launcher).toBeFocused();
     // 2. Automate -> Workflows -> Customize Built-ins -> Batch Text Stamp dialog opens
     await page.getByRole('tab', { name: 'Automate' }).click();
     await page.getByTestId('automate-workflows-dropdown').click();

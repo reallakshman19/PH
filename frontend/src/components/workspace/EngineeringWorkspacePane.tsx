@@ -38,7 +38,7 @@ export function EngineeringTakeoffPane({onShowPdf, onClose,onAddGeometry}: {onSh
 }
 
 export function EngineeringWorkspacePane({
-  visible,pageNumber,pdf,sourceRevision,sourceRegionRequest,sourceRegionMode,sampleTour=false,convertedDrawing,onClose,onLocateSourcePath,onOpenSaveProject,onOpenTakeoff,onOcrSidebar,
+  visible,pageNumber,pdf,sourceRevision,sourceRegionRequest,sourceRegionMode,sampleTour=false,convertedDrawing,onClose,onOpenSheetDrafting,onLocateSourcePath,onOpenSaveProject,onOpenTakeoff,onOcrSidebar,
 }: {
   visible:boolean;
   pageNumber:number;
@@ -49,6 +49,7 @@ export function EngineeringWorkspacePane({
   sampleTour?:boolean;
   convertedDrawing?:React.ReactNode;
   onClose:()=>void;
+  onOpenSheetDrafting:()=>void;
   onLocateSourcePath:(preview:SourceScenePreview,pathId:string)=>void;
   onOpenSaveProject:()=>void;
   onOpenTakeoff:(pageNumber?:number)=>void;
@@ -115,6 +116,7 @@ export function EngineeringWorkspacePane({
       {convertedDrawing && <button type="button" className={button} aria-pressed={tab==='converted'} onClick={()=>setTab('converted')}>Converted drawing</button>}
       <button type="button" className={button} title="2D view of existing PDF drawing geometry" aria-pressed={tab==='canvas'&&view==='shapes'} onClick={()=>showCanvas('shapes')}>2D</button>
       <button type="button" className={button} aria-pressed={tab==='canvas'&&view!=='shapes'} onClick={()=>showCanvas('piping')}>3D</button>
+      {tab==='canvas' && pdf && !convertedDrawing && !sourceRegionMode && <button type="button" className={button} onClick={onOpenSheetDrafting}>CAD &amp; Scale</button>}
       <button type="button" className={button} aria-pressed={tab==='sources'} onClick={()=>openRegions()}>PDF sources</button>
       <button type="button" className={button} aria-pressed={tab==='tools'} onClick={()=>{setToolsVisited(true);setTab('tools');}}>PDF tools</button>
     </header>
