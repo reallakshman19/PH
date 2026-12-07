@@ -41,6 +41,7 @@ import {
   reanchorOcrPageStateAfterPageGraphChange,
   rekeyOcrPageAnchoredState,
   type OcrPageAnchoredState,
+  remapOcrCropState,
 } from '@/core/ocr/ocrPageAnchor';
 import { recomputeOcrDerivedState, useOcrStore } from '@/core/ocr/ocrStore';
 import type {
@@ -91,6 +92,7 @@ export interface CommitDocumentMutationInput {
   nextPageGraph?: PageGraph<PageNode> | null;
   nextOcrState?: OcrPageAnchoredState | null;
   ocrPagePolicy?: OcrPageMutationPolicy;
+  ocrCropChanges?: ReadonlyMap<number, import('@/core/pdf-mutation/pdfMarginCropping').PageCropChange>;
   revisionMetadata?: DocumentMutationRevisionMetadata;
   executionMode?: CommandExecutionMode;
   recoveryRevision?: {
@@ -431,7 +433,7 @@ export async function commitDocumentMutation(
               )
             : normalizeOcrPageAnchoredState(ocrBefore, pageGraphForCommit);
   const ocrForCommit = rekeyOcrPageAnchoredState(
-    ocrForTargetGraph,
+    input.ocrCropChanges ? remapOcrCropState(ocrForTargetGraph, input.ocrCropChanges) : ocrForTargetGraph,
     nextDocumentKey,
   );
 
@@ -585,7 +587,8 @@ export async function commitDocumentMutation(
       const selectedIds = currentWriter.selectedIds.filter((id) =>
         allowedIds.has(id)
       );
-      const revision = rekeyPdfFlowWriterRevision(currentWriter, sessionSnapshot.documentKey, nextDocumentKey, afterPageCount, writerElementsToCommit);
+      const revision = rekeyPdfFlowWriterRevision(currentWriter, sessionSnapshot.documentKey, nextDocumentKey, afterPageCount,
+        writerElementsToCommit, Boolean(input.ocrCropChanges));
       useWriterV2Store.setState({
         elements: writerElementsToCommit,
         ...revision,

@@ -52,6 +52,8 @@ import type {
   PdfMutationSession,
 } from '@/core/pdf-mutation/types';
 
+import { applyPdfCrop, type CropMarginOptions } from '@/core/pdf-mutation/pdfMarginCropping';
+
 type PdfLibDocument = import('pdf-lib').PDFDocument;
 type PdfLibNamespace = Awaited<ReturnType<typeof pdfLib>>;
 
@@ -59,6 +61,7 @@ type SessionState = 'open' | 'committed' | 'disposed';
 
 class PdfLibMutationSession implements PdfMutationSession {
   private state: SessionState = 'open';
+  private preserveFieldAppearances = false;
   private document: PdfLibDocument;
   private readonly lib: PdfLibNamespace;
   private readonly signal?: AbortSignal;
@@ -93,6 +96,13 @@ class PdfLibMutationSession implements PdfMutationSession {
       displayWidth: sideways ? crop.height : crop.width,
       displayHeight: sideways ? crop.width : crop.height,
     };
+  }
+
+  cropPages(options: CropMarginOptions) {
+    this.assertOpen('crop pages');
+    const changes = applyPdfCrop(this.document, this.lib, { ...options, signal: this.signal });
+    if (changes.length) this.preserveFieldAppearances = true;
+    return changes;
   }
 
   rotatePages(
@@ -775,7 +785,7 @@ class PdfLibMutationSession implements PdfMutationSession {
     throwIfAborted(this.signal, 'commit mutation session');
 
     const bytes = await raceWithAbort(
-      this.document.save(),
+      this.document.save(this.preserveFieldAppearances ? { updateFieldAppearances: false } : undefined),
       this.signal,
       'commit PDF mutation session',
     );

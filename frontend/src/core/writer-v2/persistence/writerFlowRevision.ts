@@ -18,12 +18,13 @@ export function hasPublishedPdfFlowRevision(key: string) {
 export function rekeyPdfFlowWriterRevision(
   current: WriterV2StoreState, previousKey: string | null, nextKey: string, pageCount: number,
   elements: WriterElementV2[],
+  preserveGeometryRevision = false,
 ): Partial<WriterV2StoreState> | null {
   if (!previousKey || current.currentDocumentFingerprint !== previousKey
       || current.documentMeta?.mode !== 'pdfOverlay' || current.documentMeta.documentFingerprint !== previousKey
       || current.elements.some(element => element.documentFingerprint !== previousKey)
       || current.assetRecords.some(asset => asset.documentFingerprint !== previousKey)
-      || ![...current.elements, ...elements].some(element => element.pdfFlowSlots !== undefined)) return null;
+      || (!preserveGeometryRevision && ![...current.elements, ...elements].some(element => element.pdfFlowSlots !== undefined))) return null;
   return {
     currentDocumentFingerprint: nextKey,
     documentMeta: { ...current.documentMeta, documentFingerprint: nextKey, pageCount },

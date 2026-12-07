@@ -130,6 +130,7 @@ export interface PdfMutationSession {
   readonly pageCount: number;
 
   getPageMetrics(pageIndex: number): PdfMutationPageMetrics;
+  cropPages(options: import('./pdfMarginCropping').CropMarginOptions): import('./pdfMarginCropping').PageCropChange[];
 
   rotatePages(
     pageIndices: readonly number[],

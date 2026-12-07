@@ -750,7 +750,8 @@ for (const width of [1024, 1440]) {
     await trigger.click();
     const group = page.getByRole('group', { name: 'Page actions' });
     const rows = group.getByRole('button');
-    await expect(rows).toHaveCount(11);
+    await expect(rows).toHaveCount(12);
+    await expect(group.getByRole('button', { name: 'Crop pages', exact: true })).toBeVisible();
     await expect.poll(() => rows.evaluateAll((buttons) => {
       const menu = buttons[0].closest('[role=group]')!;
       const first = buttons[0].getBoundingClientRect();
