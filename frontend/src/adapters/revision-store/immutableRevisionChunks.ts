@@ -49,7 +49,9 @@ export async function captureRevisionChunks(source:DocumentSource,previous?:Immu
 export class ChunkedRevisionSource implements DocumentSource{
   readonly kind='memory' as const;
   readonly capabilities=capabilities;
-  constructor(readonly id:string,private readonly revision:ImmutableRevisionChunks){}
+  readonly id:string;
+  private readonly revision:ImmutableRevisionChunks;
+  constructor(id:string,revision:ImmutableRevisionChunks){this.id=id;this.revision=revision;}
   async size(){return this.revision.size;}
   async read(offset:number,length:number):Promise<Uint8Array>{
     const {size,chunks,chunkBytes}=this.revision;
