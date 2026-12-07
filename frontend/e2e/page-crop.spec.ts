@@ -63,3 +63,39 @@ test('native crop from Page actions survives undo, redo, save, fresh reopen and 
     await fresh.close();
   }
 });
+
+test('crop keeps Writer box anchored to original PDF marks', async ({ page }) => {
+  const source = await PDFDocument.create();
+  source.addPage([612, 792]).drawText('PDF source mark', { x: 40, y: 730 });
+  await open(page, await source.save(), 'writer-crop.pdf');
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  const writer = page.getByRole('group', { name: 'Writer Box', exact: true });
+  await writer.getByRole('button', { name: 'New Writer Box' }).click();
+  const editor = page.getByLabel('Writer rich text inline editor');
+  await editor.pressSequentially('Writer stays aligned');
+  await writer.getByRole('button', { name: 'Finish Editing' }).click();
+  const box = page.locator('[data-writer-v2-element-id]').filter({ hasText: 'Writer stays aligned' });
+  await expect(box).toHaveCount(1);
+  const position = () => box.evaluate(node => {
+    const surface = node.closest('[data-page]')!.querySelector('canvas')!.getBoundingClientRect();
+    const overlay = node.getBoundingClientRect();
+    return { x: overlay.x - surface.x, y: overlay.y - surface.y, width: surface.width };
+  });
+  const before = await position();
+  const tool = await panel(page);
+  await tool.getByLabel('Top', { exact: true }).fill('18');
+  await tool.getByLabel('Bottom', { exact: true }).fill('5');
+  await tool.getByLabel('Left', { exact: true }).fill('12');
+  await tool.getByRole('button', { name: 'Apply crop' }).click();
+  await expect(page.getByText('Crop Margins Complete', { exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const after = await position();
+    return Math.round((before.y * 612 / before.width) - (after.y * 600 / after.width));
+  }).toBe(18);
+  const after = await position();
+  expect(Math.round((before.x * 612 / before.width) - (after.x * 600 / after.width))).toBe(12);
+  await page.getByTitle('Undo', { exact: true }).click();
+  await expect(box).toBeVisible();
+  await page.getByTitle('Redo', { exact: true }).click();
+  await expect(box).toBeVisible();
+});

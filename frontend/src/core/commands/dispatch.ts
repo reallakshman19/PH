@@ -593,7 +593,7 @@ async function executeCropPagesCommand(input: OwnedCommandInput, context: Resolv
     const annotations = normalizeAnnotationPageAnchors(prepared.annotations, source)
       .map(annotation => remapCropAnnotation(annotation, changes.get(annotation.pageNumber - 1)));
     const liveWriter = useWriterV2Store.getState().elements;
-    const writer = activePdfOverlayWriterElements()?.map(element => remapCropWriter(element, changes.get(element.pageIndex)));
+    const writer = activePdfOverlayWriterElements()?.map(element => remapCropWriter(element, changes));
     const committed = await session.commit();
     if (writer && liveWriter !== useWriterV2Store.getState().elements) {
       return structuralRecoveryCopy(input, context, committed, 'Newer Writer edits remain open.');

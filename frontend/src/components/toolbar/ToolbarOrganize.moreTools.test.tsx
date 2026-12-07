@@ -41,8 +41,8 @@ describe('ToolbarOrganize More organize tools', () => {
 
     fireEvent.click(screen.getByTestId('toolbar-organize-more-btn'));
     fireEvent.click(screen.getByTestId('organize-menu-crop'));
-    expect(screen.getByText('Crop Page Margins / Trim Border Whitespace')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('dialog', { name: 'Crop pages' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close crop panel' }));
 
     fireEvent.click(screen.getByTestId('toolbar-organize-more-btn'));
     fireEvent.click(screen.getByTestId('organize-menu-normalize'));
@@ -55,6 +55,6 @@ describe('ToolbarOrganize More organize tools', () => {
     act(() => {
       document.dispatchEvent(new CustomEvent('pdf-hub:organize-action', { detail: 'crop' }));
     });
-    expect(screen.getByText('Crop Page Margins / Trim Border Whitespace')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Crop pages' })).toBeInTheDocument();
   });
 });

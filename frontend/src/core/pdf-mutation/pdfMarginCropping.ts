@@ -148,6 +148,7 @@ export interface PageCropChange {
   /** Top-left coordinates in the new viewport relative to the old. */
   shift: { x: number; y: number };
   userUnit: number;
+  rotation: 0 | 90 | 180 | 270;
   displayWidth: number;
   displayHeight: number;
 }
@@ -225,7 +226,7 @@ export function applyPdfCrop(
     const shift = pdfPointToView(reference.x, reference.y, after);
     return [{
       page, original, change: {
-        pageIndex, previous, next, userUnit,
+        pageIndex, previous, next, userUnit, rotation: after.rotation,
         shift: { x: shift.x * userUnit, y: shift.y * userUnit },
         displayWidth: (after.rotation % 180 ? next.height : next.width) * userUnit,
         displayHeight: (after.rotation % 180 ? next.width : next.height) * userUnit,

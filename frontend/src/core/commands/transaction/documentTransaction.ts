@@ -587,7 +587,8 @@ export async function commitDocumentMutation(
       const selectedIds = currentWriter.selectedIds.filter((id) =>
         allowedIds.has(id)
       );
-      const revision = rekeyPdfFlowWriterRevision(currentWriter, sessionSnapshot.documentKey, nextDocumentKey, afterPageCount, writerElementsToCommit);
+      const revision = rekeyPdfFlowWriterRevision(currentWriter, sessionSnapshot.documentKey, nextDocumentKey, afterPageCount,
+        writerElementsToCommit, Boolean(input.ocrCropChanges));
       useWriterV2Store.setState({
         elements: writerElementsToCommit,
         ...revision,

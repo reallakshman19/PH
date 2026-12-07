@@ -75,10 +75,9 @@ test.describe('Option A Core Workflows E2E', () => {
     await page.keyboard.press('Control+k');
     await expect(palette).toBeVisible();
     await command(/^Crop margins\s*, Organize$/i).click();
-    await expect(page.getByText('Crop Page Margins / Trim Border Whitespace')).toBeVisible({
-      timeout: 10_000,
-    });
-    await page.getByRole('button', { name: 'Cancel' }).click();
+    const cropPanel = page.getByRole('dialog', { name: 'Crop pages' });
+    await expect(cropPanel).toBeVisible({ timeout: 10_000 });
+    await cropPanel.getByRole('button', { name: 'Close crop panel' }).click();
 
     // 4. Add a custom bookmark, switch to File mode, export flattened PDF -> verify native /Outlines persisted
     await page.getByRole('button', { name: 'Bookmarks' }).click();
