@@ -1,7 +1,7 @@
 import {PdfEditAdapter,type PdfEditOperationOptions} from '@/adapters/pdf-edit/PdfEditAdapter';
 import {raceWithAbort,throwIfAborted,isOperationCancelledError} from '@/core/cancellation/operationCancellation';
 import {WorkflowCalloutWriter,WorkflowPdfOperationError} from './calloutWriteClient';
-import {exactPrefix,type WorkflowPdfOperation,type CalloutOps} from './calloutWriteProtocol';
+import {exactPrefix,requestsIncrementalCheckpoint,type WorkflowPdfOperation,type CalloutOps} from './calloutWriteProtocol';
 import type {RetainedWorkflowPdfSession} from './retainedPdfSession';
 import type {MacroExecutionContext,MacroRecipe} from '../types';
 import type {PdfMutationCommitResult} from '@/core/pdf-mutation/types';
@@ -71,7 +71,7 @@ export class WorkflowPdfExecution{
     }
     throwIfAborted(signal,'workflow PDF result');
     if(this.closed)throw Error('PDF workflow execution closed.');
-    const eligible=operation.kind==='callouts'?operation.serialization==='incremental':operation.checkpointMode==='incremental'&&!['remove','replace','duplicate','extract','annotations'].includes(operation.kind);
+    const eligible=requestsIncrementalCheckpoint(operation);
     if(eligible&&!this.incrementalWarning&&!(appended??result.incremental??exactPrefix(source,result.bytes))){this.incrementalWarning=true;this.warnings.push('Incremental checkpoint unavailable for this revision; retained full native PDF output.');}
     this.warnings.push(...(result.warnings??[]));
     if(result.rotationBases)this.rotationBases.set(result.bytes,result.rotationBases);

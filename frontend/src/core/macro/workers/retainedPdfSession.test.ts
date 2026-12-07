@@ -10,6 +10,15 @@ import {capturePageLabels} from '@/adapters/pdf-mutation/nativePageDependencies'
 import {pdfLib} from '@/core/pdf/lazyPdfLib';
 
 describe('retained native PDF session',()=>{
+  it('does not report an intentional full structural checkpoint as incremental fallback',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);const source=await doc.save();
+    const recipe:MacroRecipe={id:'structural',name:'Structural group',pdfMutationMode:'main',pdfCheckpointMode:'incremental',steps:[{op:'select_pages',selector:{mode:'list',pages:[1]}},{op:'duplicate_pages',selector:{mode:'selected'}}]};
+    const result=await executeMacroRecipe(recipe,{workingBytes:source,pageCount:2,selectedPages:[],currentPage:1,fileName:'source.pdf'});
+    expect(result.success).toBe(true);
+    expect(result.outcome).toBe('completed');
+    expect(result.logs.join(' ')).not.toContain('Incremental checkpoint unavailable');
+    expect((await PDFDocument.load(result.finalBytes)).getPageCount()).toBe(3);
+  });
   it('reuses accepted checkpoint signatures without overlooking later native mutations',async()=>{
     const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);const source=await doc.save();
     const session=new RetainedWorkflowPdfSession();

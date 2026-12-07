@@ -23,6 +23,13 @@ export type WorkerPdfOperation = WorkflowPdfOperation | (
 );
 export type CalloutWriteRequest={id:number;source?:Uint8Array;sourceId:number;operation:WorkerPdfOperation;donorResources?:DonorResource[]};
 export type CalloutWriteResponse={id:number;bytes:Uint8Array;append:boolean;incremental?:boolean;rotationBases?:import('../workflowProjectRotation').WorkflowRotation[];pageCount:number;detached:boolean;warnings?:string[];retainedDonorIds?:number[]}|{id:number;error:string;errorName?:string};
+/** One checkpoint policy shared by native execution, transport and reporting.
+ * A full checkpoint is intentional when deleting or duplicating page objects. */
+export function requestsIncrementalCheckpoint(operation:WorkflowPdfOperation):boolean{
+  if(operation.kind==='callouts')return operation.serialization==='incremental';
+  return operation.checkpointMode==='incremental'&&!['remove','replace','duplicate','extract','annotations'].includes(operation.kind)
+    &&!(operation.kind==='deferred'&&operation.edits.some(edit=>edit.kind==='remove'||edit.kind==='duplicate'));
+}
 export function exactPrefix(source:Uint8Array,result:Uint8Array):boolean{
   if(result.length<source.length)return false;
   for(let i=0;i<source.length;i++)if(source[i]!==result[i])return false;

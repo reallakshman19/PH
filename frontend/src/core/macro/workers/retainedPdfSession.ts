@@ -1,6 +1,6 @@
 import {PdfLibMutationEngine,type PdfLibMutationSession} from '@/adapters/pdf-mutation/PdfLibMutationEngine';
 import type {PdfMutationCommitResult} from '@/core/pdf-mutation/types';
-import type {WorkflowPdfOperation} from './calloutWriteProtocol';
+import {requestsIncrementalCheckpoint,type WorkflowPdfOperation} from './calloutWriteProtocol';
 
 /** The same session runs in the worker and in configured main-thread recovery.
  * Only bytes accepted by the caller are eligible for parsed-session reuse. */
@@ -37,7 +37,7 @@ export class RetainedWorkflowPdfSession{
       else{
         // Deletions and context-rebuilding operations use full checkpoints.
         // The existing incremental writer is used only for in-place edits.
-        const incremental=operation.checkpointMode==='incremental'&&!['remove','replace','duplicate'].includes(operation.kind)&&!(operation.kind==='deferred'&&operation.edits.some(edit=>edit.kind==='remove'||edit.kind==='duplicate'));
+        const incremental=requestsIncrementalCheckpoint(operation);
         const baseline=incremental?session.beginIncrementalCheckpoint(source):null;
         switch(operation.kind){
           case 'rotate':session.rotatePages(operation.pages,operation.degrees);break;

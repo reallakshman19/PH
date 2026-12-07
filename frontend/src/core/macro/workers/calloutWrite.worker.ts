@@ -1,5 +1,5 @@
 import {RetainedWorkflowPdfSession} from './retainedPdfSession';
-import {exactPrefix,type CalloutWriteRequest,type CalloutWriteResponse} from './calloutWriteProtocol';
+import {exactPrefix,requestsIncrementalCheckpoint,type CalloutWriteRequest,type CalloutWriteResponse} from './calloutWriteProtocol';
 const scope=self as unknown as {onmessage:(event:MessageEvent<CalloutWriteRequest>)=>void;postMessage:(message:CalloutWriteResponse,transfer:Transferable[])=>void};
 import {DonorResourceReceiver} from './donorResourceTransport';
 const session=new RetainedWorkflowPdfSession();
@@ -13,7 +13,7 @@ scope.onmessage=async ({data:request})=>{
     const operation=donors.decode(request.operation,request.donorResources);
     const result=await session.execute(source,operation);
     const detached=operation.kind==='extract';
-    const incremental=operation.kind==='callouts'?operation.serialization==='incremental':operation.checkpointMode==='incremental';
+    const incremental=requestsIncrementalCheckpoint(operation);
     const isIncremental=!detached&&incremental&&(result.incremental??exactPrefix(source,result.bytes));
     // The legacy consumer needs a contiguous Uint8Array. For large revisions
     // transfer a worker-side snapshot rather than synchronously concatenating
