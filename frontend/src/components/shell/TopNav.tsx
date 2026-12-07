@@ -366,7 +366,7 @@ export const TopNav: React.FC = () => {
         <div className="order-last flex min-w-0 basis-full items-center justify-center gap-2 lg:order-none lg:max-w-[450px] lg:flex-1">
           {/* File chip */}
           {displayName && (
-            <div className="items-center gap-1 px-2 py-0.5 bg-slate-100 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700 rounded-md cursor-default hidden min-[1440px]:flex min-w-0 shrink overflow-hidden max-w-[112px]">
+            <div className="items-center gap-1 px-2 py-0.5 bg-slate-100 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700 rounded-md cursor-default hidden xl:flex min-w-0 shrink overflow-hidden max-w-[112px]">
               {isDirty && (
                 <span className="w-1 h-1 rounded-full bg-blue-500 shrink-0" />
               )}
