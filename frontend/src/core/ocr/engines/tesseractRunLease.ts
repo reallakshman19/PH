@@ -11,7 +11,8 @@ export class TesseractRunLease {
   private tail:Promise<unknown>=Promise.resolve();
   private generation=0;
   private readonly recognizer=createDefaultTesseractRecognizer();
-  constructor(private readonly factory:TesseractWorkerFactory=createDefaultTesseractWorker){}
+  private readonly factory:TesseractWorkerFactory;
+  constructor(factory:TesseractWorkerFactory=createDefaultTesseractWorker){this.factory=factory;}
   readonly registry=createOcrEngineRegistry([createTesseractJsEngine({recognizer:{
     recognize:input=>{
       const task=this.tail.then(async()=>{

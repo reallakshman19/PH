@@ -752,9 +752,20 @@ export class PdfEditAdapter {
     serialization:'full'|'incremental'='full',
   ): Promise<Uint8Array> {
     const lib = await pdfLib();
-    const { PDFDocument, StandardFonts } = lib;
+    const { PDFDocument } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes,{updateMetadata:serialization==='full'}), signal, 'draw professional callouts: load');
     const baseline=serialization==='incremental'?captureIncrementalPdfBaseline(pdfDoc,lib,baseBytes):null;
+    await PdfEditAdapter.drawProfessionalCalloutsIntoDocument(pdfDoc,lib,calloutOps,signal);
+    if(baseline){
+      try{return (await awaitPdfOperation(serializeIncrementalPdfUpdate(pdfDoc,lib,baseline),signal,'draw professional callouts: incremental save')).bytes;}
+      catch(error){pdfCheckpoint(signal,'draw professional callouts: recover full save');}
+    }
+    return await awaitPdfOperation(pdfDoc.save(), signal, 'draw professional callouts: save');
+  }
+
+  /** Shared native drawing implementation for one-shot and retained sessions. */
+  static async drawProfessionalCalloutsIntoDocument(pdfDoc:import('pdf-lib').PDFDocument,lib:PdfLibNs,calloutOps:Parameters<typeof PdfEditAdapter.drawProfessionalCallouts>[1],signal?:AbortSignal):Promise<void>{
+    const {StandardFonts}=lib;
     const helvetica = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.Helvetica), signal, 'draw professional callouts: embed regular font');
     const helveticaBold = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.HelveticaBold), signal, 'draw professional callouts: embed bold font');
 
@@ -904,11 +915,7 @@ export class PdfEditAdapter {
       }
     }
 
-    if(baseline){
-      try{return (await awaitPdfOperation(serializeIncrementalPdfUpdate(pdfDoc,lib,baseline),signal,'draw professional callouts: incremental save')).bytes;}
-      catch(error){pdfCheckpoint(signal,'draw professional callouts: recover full save');}
-    }
-    return await awaitPdfOperation(pdfDoc.save(), signal, 'draw professional callouts: save');
+
   }
 
 

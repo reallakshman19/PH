@@ -1,7 +1,17 @@
 import type {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 export type CalloutOps=Parameters<typeof PdfEditAdapter.drawProfessionalCallouts>[1];
-export type CalloutWriteRequest={id:number;source?:Uint8Array;sourceId:number;ops:CalloutOps;serialization:'full'|'incremental'};
-export type CalloutWriteResponse={id:number;bytes:Uint8Array;append:boolean}|{id:number;error:string};
+export type WorkflowPdfOperation=
+ | {kind:'callouts';ops:CalloutOps;serialization:'full'|'incremental'}
+ | {kind:'rotate';pages:number[];degrees:90|180|270}
+ | {kind:'reorder';order:number[]}
+ | {kind:'remove'|'duplicate';pages:number[]}
+ | {kind:'insert-blank';indices:number[];size:{width:number;height:number}}
+ | {kind:'insert';at:number;donor:Uint8Array}
+ | {kind:'append';donors:Uint8Array[]}
+ | {kind:'replace';at:number;donor:Uint8Array;donorPage:number}
+ | {kind:'extract';pages:number[];rebindOwners?:boolean};
+export type CalloutWriteRequest={id:number;source?:Uint8Array;sourceId:number;operation:WorkflowPdfOperation};
+export type CalloutWriteResponse={id:number;bytes:Uint8Array;append:boolean;pageCount:number;detached:boolean}|{id:number;error:string};
 export function exactPrefix(source:Uint8Array,result:Uint8Array):boolean{
   if(result.length<source.length)return false;
   for(let i=0;i<source.length;i++)if(source[i]!==result[i])return false;

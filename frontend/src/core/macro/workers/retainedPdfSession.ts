@@ -1,0 +1,43 @@
+import {PdfLibMutationEngine,type PdfLibMutationSession} from '@/adapters/pdf-mutation/PdfLibMutationEngine';
+import type {PdfMutationCommitResult} from '@/core/pdf-mutation/types';
+import type {WorkflowPdfOperation} from './calloutWriteProtocol';
+
+/** The same session runs in the worker and in configured main-thread recovery.
+ * Only bytes accepted by the caller are eligible for parsed-session reuse. */
+export class RetainedWorkflowPdfSession{
+  private session?:PdfLibMutationSession;
+  private revision?:Uint8Array;
+  private closed=false;
+  async execute(source:Uint8Array,operation:WorkflowPdfOperation):Promise<PdfMutationCommitResult>{
+    if(this.closed)throw Error('PDF workflow session closed.');
+    try{
+      if(!this.session||this.revision!==source){
+        this.reset();
+        const session=await new PdfLibMutationEngine().open({bytes:source});
+        if(this.closed){session.dispose();throw Error('PDF workflow session closed during open.');}
+        this.session=session;this.revision=source;
+      }
+      const session=this.session;
+      if(operation.kind==='extract')return await session.extractPages(operation.pages,operation.rebindOwners);
+      let result:PdfMutationCommitResult;
+      if(operation.kind==='callouts')result=await session.drawProfessionalCallouts(operation.ops,source,operation.serialization);
+      else{
+        switch(operation.kind){
+          case 'rotate':session.rotatePages(operation.pages,operation.degrees);break;
+          case 'reorder':await session.reorderPages(operation.order);break;
+          case 'remove':await session.removePages(operation.pages);break;
+          case 'duplicate':await session.duplicatePages(operation.pages);break;
+          case 'insert-blank':for(const index of operation.indices)session.insertBlankPage(index,operation.size);break;
+          case 'insert':await session.insertPdf(operation.at,operation.donor);break;
+          case 'append':await session.appendPdfs(operation.donors);break;
+          case 'replace':await session.replacePage(operation.at,operation.donor,operation.donorPage);break;
+        }
+        result=await session.checkpoint();
+      }
+      if(this.closed)throw Error('PDF workflow session closed during mutation.');
+      this.revision=result.bytes;return result;
+    }catch(error){this.reset();throw error;}
+  }
+  reset(){this.session?.dispose();this.session=undefined;this.revision=undefined;}
+  dispose(){this.closed=true;this.reset();}
+}

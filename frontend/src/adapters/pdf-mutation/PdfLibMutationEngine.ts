@@ -5,6 +5,9 @@ import {
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
+import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
+import {captureIncrementalPdfBaseline,serializeIncrementalPdfUpdate} from '@/core/pdf/incrementalPdfUpdate';
+import {rebindCopiedPageAnnotationOwners} from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
 import { applyPdfLibPageLabels } from './pdfLibPageLabels';
 import { applyPdfLibHeaderFooterPlan } from './pdfLibHeaderFooter';
 import {
@@ -60,7 +63,7 @@ type PdfLibNamespace = Awaited<ReturnType<typeof pdfLib>>;
 
 type SessionState = 'open' | 'committed' | 'disposed';
 
-class PdfLibMutationSession implements PdfMutationSession {
+export class PdfLibMutationSession implements PdfMutationSession {
   private state: SessionState = 'open';
   private preserveFieldAppearances = false;
   private document: PdfLibDocument;
@@ -788,9 +791,9 @@ class PdfLibMutationSession implements PdfMutationSession {
     );
   }
 
-  async commit(): Promise<PdfMutationCommitResult> {
-    this.assertOpen('commit mutation session');
-    throwIfAborted(this.signal, 'commit mutation session');
+  /** Serialize a usable checkpoint without closing the parsed document. */
+  async checkpoint(): Promise<PdfMutationCommitResult> {
+    this.assertOpen('checkpoint mutation session');
 
     const bytes = await raceWithAbort(
       this.document.save(this.preserveFieldAppearances ? { updateFieldAppearances: false } : undefined),
@@ -798,12 +801,28 @@ class PdfLibMutationSession implements PdfMutationSession {
       'commit PDF mutation session',
     );
 
-    this.state = 'committed';
+    return {bytes,pageCount:this.document.getPageCount()};
+  }
 
-    return {
-      bytes: new Uint8Array(bytes),
-      pageCount: this.document.getPageCount(),
-    };
+  async commit():Promise<PdfMutationCommitResult>{
+    const result=await this.checkpoint();
+    this.state='committed';return result;
+  }
+
+  async extractPages(indices:readonly number[],rebindOwners=false):Promise<PdfMutationCommitResult>{
+    this.assertOpen('extract pages');
+    for(const index of indices)this.assertPageIndex(index);
+    const output=await this.rebuildFromOrder(indices,'extract pages');
+    if(rebindOwners)for(const page of output.getPages())rebindCopiedPageAnnotationOwners(page,this.lib);
+    return {bytes:await raceWithAbort(output.save(),this.signal,'extract pages: save'),pageCount:output.getPageCount()};
+  }
+
+  async drawProfessionalCallouts(ops:Parameters<typeof PdfEditAdapter.drawProfessionalCallouts>[1],source:Uint8Array,serialization:'full'|'incremental'):Promise<PdfMutationCommitResult>{
+    this.assertOpen('draw workflow callouts');
+    const baseline=serialization==='incremental'?captureIncrementalPdfBaseline(this.document,this.lib,source):null;
+    await PdfEditAdapter.drawProfessionalCalloutsIntoDocument(this.document,this.lib,ops,this.signal);
+    if(baseline){try{return {bytes:(await raceWithAbort(serializeIncrementalPdfUpdate(this.document,this.lib,baseline),this.signal,'checkpoint callouts')).bytes,pageCount:this.pageCount};}catch(error){throwIfAborted(this.signal,'checkpoint callouts');}}
+    return this.checkpoint();
   }
 
   dispose(): void {
@@ -839,7 +858,7 @@ class PdfLibMutationSession implements PdfMutationSession {
 export class PdfLibMutationEngine implements PdfMutationEngine {
   async open(
     input: PdfMutationEngineOpenInput,
-  ): Promise<PdfMutationSession> {
+  ): Promise<PdfLibMutationSession> {
     throwIfAborted(input.signal, 'open PDF mutation session');
 
     const lib = await pdfLib();

@@ -1,5 +1,5 @@
 import {raceWithAbort,throwIfAborted} from '@/core/cancellation/operationCancellation';
-import type {CalloutOps,CalloutWriteRequest,CalloutWriteResponse} from './calloutWriteProtocol';
+import type {CalloutOps,CalloutWriteRequest,CalloutWriteResponse,WorkflowPdfOperation} from './calloutWriteProtocol';
 /** A serial worker owned by a single macro execution. Never transfer the
  * caller's authoritative PDF buffer. Candidate ownership is reference-based. */
 export class WorkflowCalloutWriter{
@@ -9,14 +9,15 @@ export class WorkflowCalloutWriter{
   private nextId=0;
   private pendingReject?:(error:Error)=>void;
   private closed=false;
-  async write(source:Uint8Array,ops:CalloutOps,serialization:'full'|'incremental',signal?:AbortSignal){
+  async write(source:Uint8Array,ops:CalloutOps,serialization:'full'|'incremental',signal?:AbortSignal){return this.mutate(source,{kind:'callouts',ops,serialization},signal);}
+  async mutate(source:Uint8Array,operation:WorkflowPdfOperation,signal?:AbortSignal){
     throwIfAborted(signal,'PDF mutation worker');
     if(this.closed)throw Error('PDF mutation worker closed.');
     if(this.pendingReject)throw Error('PDF mutation worker already busy.');
     const worker=this.worker??=new Worker(new URL('./calloutWrite.worker.ts',import.meta.url),{type:'module'});
     const id=++this.nextId;
     const copy=this.last===source?undefined:source.slice();
-    const request:CalloutWriteRequest={id,source:copy,sourceId:this.lastId,ops,serialization};
+    const request:CalloutWriteRequest={id,source:copy,sourceId:this.lastId,operation};
     const pending=new Promise<CalloutWriteResponse>((resolve,reject)=>{
       this.pendingReject=reject;
       worker.onmessage=(event:MessageEvent<CalloutWriteResponse>)=>{if(event.data.id===id)resolve(event.data);};
@@ -29,8 +30,9 @@ export class WorkflowCalloutWriter{
       if('error' in response)throw Error(response.error);
       let bytes=response.bytes;
       if(response.append){bytes=new Uint8Array(source.length+response.bytes.length);bytes.set(source);bytes.set(response.bytes,source.length);}
-      this.last=bytes;this.lastId=id;
-      return {bytes,incremental:response.append};
+      if(!response.detached){this.last=bytes;this.lastId=id;}
+      else if(copy){this.last=source;this.lastId=id;}
+      return {bytes,incremental:response.append,pageCount:response.pageCount};
     }catch(error){this.reset();throw error;}
     finally{this.pendingReject=undefined;}
   }
