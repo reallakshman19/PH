@@ -81,7 +81,7 @@ export function validateCommand(command: PdfCommand): CommandValidationResult {
   switch (command.type) {
     case 'RESIZE_PAGES':
       if (command.payload.pageIndices !== undefined) validatePageIndices([...command.payload.pageIndices], 'payload.pageIndices', errors);
-      if (!['center', 'expand'].includes(command.payload.strategy)) errors.push('Unknown original-scale resize alignment.');
+      if (!['center', 'expand', 'fit'].includes(command.payload.strategy)) errors.push('Unknown page resize strategy.');
       break;
 
     case 'CROP_PAGES':

@@ -25,10 +25,7 @@ import {
   type CropMarginOptions,
   type DetectedBoundingBox,
 } from './pdfMarginCropping';
-import {
-  normalizePdfPageDimensions,
-  type NormalizeOptions,
-} from './pdfNormalization';
+import type { NormalizeOptions } from './pdfNormalization';
 
 export type AddOrganizeToastFn = (toast: Omit<Toast, 'id'>) => void;
 
@@ -94,8 +91,7 @@ export async function executeNormalizePageDimensions(input: {
   sourceTag?: PdfCommandSource;
 }): Promise<boolean> {
   try {
-    if (input.options.strategy !== 'fit') {
-      const { signal, ...options } = input.options;
+    const { signal, ...options } = input.options;
       const result = await commandBus.execute({
         workingBytes: input.workingBytes,
         command: materializePdfCommand({ type: 'RESIZE_PAGES', payload: { ...options, strategy: input.options.strategy } }, input.sourceTag ?? 'toolbar', input.documentKey),
@@ -105,35 +101,6 @@ export async function executeNormalizePageDimensions(input: {
       input.addToast({ type: result.success ? (result.mutated ? 'success' : 'info') : 'error',
         title: result.success ? (result.mutated ? 'Page Size Updated' : 'No page size changes') : 'Resize Failed', message: result.error?.message ?? result.message });
       return result.success;
-    }
-    const result = await normalizePdfPageDimensions(input.workingBytes, input.options);
-    const cmdResult = await commitWorkingCopyBytes({
-      workingBytes: input.workingBytes,
-      documentKey: input.documentKey,
-      binaryResourceId: 'binary:normalized',
-      nextBytes: result.normalizedBytes,
-      nextPageCount: input.pageCount,
-      pageLineage: initialMacroPageLineage(input.pageCount),
-      reason: `Normalize page dimensions (${input.options.preset})`,
-      sourceTag: input.sourceTag ?? 'toolbar',
-    });
-
-    if (!cmdResult.success) {
-      if (cmdResult.error?.code === 'CANCELLED') return false;
-      input.addToast({
-        type: 'error',
-        title: 'Normalization Failed',
-        message: cmdResult.error?.message ?? cmdResult.message,
-      });
-      return false;
-    }
-
-    input.addToast({
-      type: 'success',
-      title: 'Normalization Complete',
-      message: `Normalized ${result.modifiedPageCount} page(s) to ${input.options.preset}.`,
-    });
-    return true;
   } catch (err) {
     input.addToast({
       type: 'error',

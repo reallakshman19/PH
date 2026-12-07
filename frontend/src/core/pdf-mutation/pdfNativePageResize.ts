@@ -1,9 +1,11 @@
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import type { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { PRESET_DIMENSIONS, type NormalizeOptions } from './pdfNormalization';
+import { planResizeFit } from './pageFitGeometry';
+import { applyNativeFitPlans } from '@/adapters/pdf-mutation/pdfLibFitPages';
 import { planResizeAtOriginalScale, type ResizeAtOriginalScalePlan, type ResizeBox } from './pageResizeGeometry';
 
-export type NativeResizeOptions = Omit<NormalizeOptions, 'strategy'> & { strategy: 'center' | 'expand' };
+export type NativeResizeOptions = NormalizeOptions;
 type Lib = Awaited<ReturnType<typeof pdfLib>>;
 type PdfPage = import('pdf-lib').PDFPage;
 
@@ -50,15 +52,17 @@ export function applyPdfResizeAtOriginalScale(
     ? { width: (rotated ? firstView.height : firstView.width) * firstUnit,
         height: (rotated ? firstView.width : firstView.height) * firstUnit }
     : options.preset === 'Custom' ? options.customDimensions : PRESET_DIMENSIONS[options.preset];
-  if (!target) throw new Error('Choose the target page width and height.');
-  const indices = options.pageIndices === undefined ? pages.map((_, i) => i) : [...new Set(options.pageIndices)];
-  if (!indices.length || indices.some(i => !Number.isInteger(i) || !pages[i])) {
-    throw new Error('Select one or more valid pages to resize.');
+  if (!target || ![target.width, target.height].every(value => Number.isFinite(value) && value > 0)) {
+    throw new Error('Custom preset requires valid positive width and height dimensions.');
   }
+  const indices = options.pageIndices === undefined ? pages.map((_, i) => i) : [...new Set(options.pageIndices)];
+  if (!indices.length) throw new Error('Select one or more pages to resize.');
+  if (indices.some(i => !Number.isInteger(i) || !pages[i])) throw new Error('A selected resize page index is out of bounds.');
   const plans = indices.map(pageIndex => {
     const page = pages[pageIndex];
     throwIfAborted(options.signal, 'plan paper resize');
-    return planResizeAtOriginalScale({
+    const plan = options.strategy === 'fit' ? planResizeFit : planResizeAtOriginalScale;
+    return plan({
       pageIndex, visible: visible(page), rotation: page.getRotation().angle,
       userUnit: unit(page, lib), target, orientation: options.orientation ?? 'preset',
       alignment: options.strategy === 'center' ? 'center' : 'top-left',
@@ -69,6 +73,18 @@ export function applyPdfResizeAtOriginalScale(
     return [plan.previous, media].some(box =>
       box.x !== plan.next.x || box.y !== plan.next.y || box.width !== plan.next.width || box.height !== plan.next.height);
   });
+  if (options.strategy === 'fit') {
+    applyNativeFitPlans(doc, lib, effective.map(plan => ({ ...plan, contentScale: plan.contentScale ?? 1 })));
+    return effective.map(plan => {
+      const page = pages[plan.pageIndex];
+      const annots = page.node.Annots();
+      const nativeMeasurements = annots?.asArray().some(ref => {
+        const object = doc.context.lookup(ref);
+        return object instanceof lib.PDFDict && object.has(lib.PDFName.of('Measure'));
+      }) ?? false;
+      return { ...plan, nativeMeasurements };
+    });
+  }
   for (const plan of effective) {
     throwIfAborted(options.signal, 'apply paper resize');
     const page = pages[plan.pageIndex];

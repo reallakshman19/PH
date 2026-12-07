@@ -82,7 +82,7 @@ test('resize the sheet at 100% from Pages and preserve source form coordinates',
   await tool.getByTestId('preset-Custom').click();
   await tool.getByTestId('custom-width-input').fill('400');
   await tool.getByTestId('custom-height-input').fill('180');
-  await expect(tool.getByText(/400.0 × 180.0 pt · 100% scale/)).toBeVisible();
+  await expect(tool.getByText(/400.0 × 180.0 pt · 100.0% scale/)).toBeVisible();
   await expect(tool.getByText('A smaller sheet may hide content at the edges.')).toBeVisible();
   await tool.getByRole('button', { name: 'Apply resize', exact: true }).click();
   await expect(page.getByText('Page Size Updated', { exact: true })).toBeVisible();
@@ -130,4 +130,36 @@ test('crop keeps Writer box anchored to original PDF marks', async ({ page }) =>
   await expect(box).toBeVisible();
   await page.getByTitle('Redo', { exact: true }).click();
   await expect(box).toBeVisible();
+});
+
+test('fit a rotated sheet proportionally and save exact native paper and widget geometry', async ({ page }) => {
+  const source = await PDFDocument.create();
+  const sheet = source.addPage([340, 440]);
+  sheet.setCropBox(20, 30, 220, 320);
+  sheet.setRotation(degrees(90));
+  sheet.drawText('Native fit source', { x: 50, y: 180 });
+  const field = source.getForm().createTextField('Fit Ref');
+  field.addToPage(sheet, { x: 70, y: 150, width: 65, height: 18 });
+  field.setText('Fit-09');
+  const originalWidget = field.acroField.getWidgets()[0].getRectangle();
+  source.addPage([270, 370]);
+  await open(page, await source.save(), 'fit.pdf');
+  await page.getByRole('button', { name: 'Page actions', exact: true }).click();
+  await page.getByRole('group', { name: 'Page actions' }).getByRole('button', { name: 'Resize pages', exact: true }).click();
+  const tool = page.getByRole('dialog', { name: 'Resize pages' });
+  await tool.getByTestId('preset-Custom').click();
+  await tool.getByTestId('custom-width-input').fill('200');
+  await tool.getByTestId('custom-height-input').fill('110');
+  await tool.getByTestId('strategy-fit').click();
+  await expect(tool.getByText(/200.0 × 110.0 pt · 50.0% scale/)).toBeVisible();
+  await tool.getByRole('button', { name: 'Apply resize', exact: true }).click();
+  await expect(page.getByText('Page Size Updated', { exact: true })).toBeVisible();
+  const fitted = await PDFDocument.load(await save(page));
+  expect(fitted.getPage(0).getMediaBox()).toEqual({ x: 10, y: -5, width: 110, height: 200 });
+  expect(fitted.getPage(0).getCropBox()).toEqual(fitted.getPage(0).getMediaBox());
+  expect(fitted.getPage(1).getCropBox()).toEqual(source.getPage(1).getCropBox());
+  const outputField = fitted.getForm().getTextField('Fit Ref');
+  expect(outputField.getText()).toBe('Fit-09');
+  const reduced = outputField.acroField.getWidgets()[0].getRectangle();
+  expect(reduced).toEqual({ x: originalWidget.x / 2, y: originalWidget.y / 2, width: originalWidget.width / 2, height: originalWidget.height / 2 });
 });
