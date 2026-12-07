@@ -262,9 +262,14 @@ test('PDF Open and drop protect an unsaved standalone drawing until explicit dis
   pdf.addPage([500,400]);
   const valid=Buffer.from(await pdf.save());
   await openPdf('broken.pdf',Buffer.from('not a PDF'));
-  await expect(page.getByText(/does not contain a PDF header signature/)).toBeVisible();
+  const invalidToast=page.getByRole('alert').filter({hasText:/does not contain a PDF header signature/});
+  await expect(invalidToast).toBeVisible();
+  await expect(workspace).toBeVisible();
   await expect(count).toContainText('1 CAD edit');
   expect(confirmations).toEqual([]);
+  // A sticky admission alert overlaps the top-right save control until dismissed.
+  await invalidToast.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(invalidToast).toHaveCount(0);
 
   // One blank synthetic PDF encrypted with the test-only password
   // pdfhub-test-password. Cancel is exercised without submitting it.

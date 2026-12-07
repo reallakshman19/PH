@@ -89,6 +89,14 @@
   max-height: 32%;
 }
 
+@media (max-width: 767px) {
+  /* Keep an actual drawing surface even when wrapped recognition controls
+     exceed the room above it. The V3 workspace can scroll to those controls. */
+  .dedicated-canvas-workspace .v3-native-cad {
+    min-height: clamp(14rem, 32dvh, 20rem);
+  }
+}
+
 @media (min-width: 768px) {
   .dedicated-canvas-workspace [data-testid="source-cad-preview"] {
     flex-direction: row;

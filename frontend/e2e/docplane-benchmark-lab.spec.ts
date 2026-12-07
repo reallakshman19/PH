@@ -93,7 +93,8 @@ test('the mixed benchmark routes Canvas, real OCR, and an editable table without
   await canvasReview.getByRole('button', { name: 'Open editable Canvas' }).click();
   const editable = page.getByRole('region', { name: 'Editable Canvas', exact: true });
   await expect(editable.getByTestId('v3-engine-used')).toContainText('schematic-v3');
-  await editable.getByRole('button', { name: 'Back to PDF', exact: true }).click();
+  await page.getByRole('region', { name: 'Canvas V3 workspace', exact: true })
+    .getByRole('button', { name: 'Back to PDF', exact: true }).click();
 
   const ocrButton = tools.getByRole('button', { name: 'Region based OCR', exact: true });
   await ocrButton.click();

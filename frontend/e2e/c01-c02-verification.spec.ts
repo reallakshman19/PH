@@ -138,6 +138,7 @@ test('C01 V3 is the standalone editor and reopens legacy native JSON without an 
   await expect(workspace.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
 
   // Export legacy standalone CAD JSON
+  await workspace.getByText('Branches & exports', { exact: true }).click();
   const [dl] = await Promise.all([
     page.waitForEvent('download'),
     workspace.getByRole('button', { name: 'Export native CAD JSON' }).click(),

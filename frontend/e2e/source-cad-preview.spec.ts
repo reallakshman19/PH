@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { degrees, PDFDocument, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
-async function open(page: Page, onSource?: (bytes:Buffer)=>void, croppedAndRotated = false) {
+async function open(page: Page, onSource?: (bytes:Buffer)=>void, croppedAndRotated = false, onPdf?: (page:Page)=>Promise<void>) {
   await stubNativeFilePickers(page);
   const pdf = await PDFDocument.create();
   const p = pdf.addPage([500, 400]);
@@ -19,6 +19,7 @@ async function open(page: Page, onSource?: (bytes:Buffer)=>void, croppedAndRotat
   onSource?.(source);
   await chooser.setFiles({ name: 'source-scene.pdf', mimeType: 'application/pdf', buffer: source });
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
+  if(onPdf) await onPdf(page);
   await openCanvasPdfTools(page);
   const port = page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
@@ -26,13 +27,27 @@ async function open(page: Page, onSource?: (bytes:Buffer)=>void, croppedAndRotat
 }
 
 test('reference and editable paths are separate and preview edits can be undone', async ({ page }) => {
-  const port = await open(page);
+  const pdfCanvas = page.locator('[data-page="1"] canvas').first();
+  const pdfPixels = () => pdfCanvas.evaluate((node: HTMLCanvasElement) => node.toDataURL());
+  let originalPdfPixels = '';
+  const port = await open(page, undefined, false, async () => {
+    await expect.poll(() => pdfCanvas.evaluate((node: HTMLCanvasElement) => {
+      const image = node.getContext('2d')!.getImageData(0, 0, node.width, node.height).data;
+      return image.some((v,i) => i%4===0 && v<128 && image[i+3]>128);
+    })).toBe(true);
+    originalPdfPixels = await pdfPixels();
+  });
+  // Pixel equality requires a single render basis. The live engineering pane
+  // otherwise refits when edit/recovery status adds or removes a wrapped row.
+  await page.addStyleTag({ content: '[data-testid="source-cad-viewport"] { flex: 0 0 400px !important; height: 400px !important; }' });
   await port.getByTestId('port-page-vectors-btn').click();
   const preview = page.getByTestId('source-cad-preview');
   await expect(preview.getByTestId('source-cad-count')).toHaveText('Page 1: 2 source paths');
   await expect(preview.getByRole('button', { name: 'PDF reference' })).toHaveAttribute('aria-pressed', 'true');
   const canvas = preview.getByTestId('source-cad-canvas');
   const pixels = () => canvas.evaluate((n: HTMLCanvasElement) => n.toDataURL());
+  const settled = () => canvas.evaluate(() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await settled();
   const source = await pixels();
   await preview.getByRole('button', { name: 'Paths only' }).click();
   await canvas.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -52,6 +67,7 @@ test('reference and editable paths are separate and preview edits can be undone'
   await expect.poll(pixels).toBe(source);
   await expect(port.getByTestId('vector-port-status')).toHaveText('CAD preview ready. No annotations were added.');
   await page.getByRole('button', { name: 'Back to PDF' }).click();
+  await expect.poll(pdfPixels).toBe(originalPdfPixels);
   await expect(page.locator('[data-annotation-type="line"]')).toHaveCount(0);
 });
 
@@ -126,9 +142,10 @@ test('Pipe Runs ports to V3 by default; only explicit conversion places PDF anno
 });
 test('Canvas V3 restores region display, zoom and pan across tools and Back', async ({page})=>{
   await page.setViewportSize({width:1440,height:1050});
-  const port=await open(page);
   const pdfViewport=page.getByRole('region',{name:'PDF viewport'});
-  const pdfScroll=await pdfViewport.evaluate(el=>[el.scrollLeft,el.scrollTop]);
+  const pdfOffsets=()=>pdfViewport.evaluate(el=>[el.scrollLeft,el.scrollTop]);
+  let pdfScroll: number[] = [];
+  const port=await open(page,undefined,false,async()=>{pdfScroll=await pdfOffsets();});
   await selectCadRegion(page,port);
   const workspace=page.getByRole('region',{name:'Engineering V3 workspace'});
   const preview=workspace.getByTestId('source-cad-preview'),canvas=preview.getByTestId('source-cad-canvas');
@@ -170,12 +187,13 @@ test('Canvas V3 restores region display, zoom and pan across tools and Back', as
 
   await workspace.getByRole('button',{name:'Back to Source Regions',exact:true}).click();
   await expect(workspace).toHaveCount(0);
-  await expect.poll(()=>pdfViewport.evaluate(el=>[el.scrollLeft,el.scrollTop])).toEqual(pdfScroll);
   await expandRegionTools(page.getByRole('region', { name: 'Source Regions', exact: true }), 'More canvas tools');
   await page.getByRole('button',{name:'Port selection/region',exact:true}).click();
   await expect(preview.getByRole('button',{name:'Paths only',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(zoom).toHaveValue('4');
   await expect.poll(scroll).toEqual(panned);
+  await page.getByRole('button',{name:'Back to PDF',exact:true}).click();
+  await expect.poll(pdfOffsets).toEqual(pdfScroll);
 });
 
 test('matching legacy PDF CAD edits migrate and V3 changes survive normal Save Project',async({page,browser})=>{
@@ -265,6 +283,7 @@ test.describe('touch navigation',()=>{
     const port=await open(page);
     await port.getByTestId('port-page-vectors-btn').click();
     const preview=page.getByTestId('source-cad-preview');
+    await expect(preview).toBeAttached();
     await expect(preview).toBeVisible();
     await preview.getByRole('button',{name:'Paths only',exact:true}).click();
     const nav=preview.getByRole('toolbar',{name:'2D Canvas navigation'});
@@ -282,6 +301,7 @@ test.describe('touch navigation',()=>{
     });
     expect(width).toBeGreaterThan(120);
     expect(height).toBeGreaterThan(20);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(430);
     expect(await canvas.evaluate((element,p)=>[p.x-55,p.x+55].every(x=>document.elementFromPoint(x,p.y)===element),{x,y})).toBe(true);
     const cdp=await context.newCDPSession(page);
     const points=(d:number)=>[{x:x-d,y,id:1},{x:x+d,y,id:2}];
@@ -624,12 +644,13 @@ test('Fit Selection frames moved ink; Locate on PDF marks only its original posi
 
 test('Locate on PDF uses the crop and rotation basis and reveals the area inside the PDF viewport', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 900 });
-  const port = await open(page, undefined, true);
-  const zoomIn = page.getByRole('button', { name: 'Zoom in', exact: true });
-  for (let i=0; i<10 && await zoomIn.isEnabled(); i++) await zoomIn.click();
   const pdfViewport = page.getByRole('region', { name: 'PDF viewport' });
-  await expect.poll(() => pdfViewport.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
-  await pdfViewport.evaluate(el => el.scrollTo(0, 0));
+  const port = await open(page, undefined, true, async () => {
+    const zoomIn = page.getByRole('button', { name: 'Zoom in', exact: true });
+    for (let i=0; i<10 && await zoomIn.isEnabled(); i++) await zoomIn.click();
+    await expect.poll(() => pdfViewport.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    await pdfViewport.evaluate(el => el.scrollTo(0, 0));
+  });
   await port.getByTestId('port-page-vectors-btn').click();
   const preview = page.getByTestId('source-cad-preview'), canvas = preview.getByTestId('source-cad-canvas');
   await preview.getByRole('button', { name: 'Edit paths', exact: true }).click();
