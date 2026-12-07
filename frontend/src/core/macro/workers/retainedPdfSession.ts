@@ -18,6 +18,7 @@ export class RetainedWorkflowPdfSession{
         this.session=session;this.revision=source;
       }
       const session=this.session;
+      session.setOperationSignal(signal);
       if(operation.kind==='annotations'){
         // The specialized annotation writer relies on exact serialized native
         // resource identity. Materialize at this boundary and discard the

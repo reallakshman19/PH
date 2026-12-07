@@ -1278,6 +1278,7 @@ test('Find and Tag workflow annotates both native and raster tags on a mixed she
   const builder=page.locator('[data-macro-builder="true"]');
   await builder.getByTestId('macro-builder-run').click();
   await expect(builder.getByRole('status').filter({hasText:/Workflow completed with warnings|Workflow complete/})).toBeVisible({timeout:120_000});
+  process.stdout.write('WORKFLOW_MIXED_OCR_RESULT '+JSON.stringify(await builder.innerText())+'\n');
   await builder.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('tab',{name:'File'}).click();
   const [download]=await Promise.all([page.waitForEvent('download'),page.locator('button:has(svg.lucide-save.w-4)').click()]);

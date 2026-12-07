@@ -74,7 +74,8 @@ export class PdfLibMutationSession implements PdfMutationSession {
   takeDependencyWarnings(){return this.dependencyWarnings.splice(0);}
   private document: PdfLibDocument;
   private readonly lib: PdfLibNamespace;
-  private readonly signal?: AbortSignal;
+  private signal?: AbortSignal;
+  setOperationSignal(signal?:AbortSignal){this.signal=signal;this.assertOpen('begin retained PDF operation');}
   private readonly retained?:{publish:(bytes:Uint8Array,document:PdfLibDocument,preserveFieldAppearances:boolean)=>void};
 
   constructor(
@@ -452,7 +453,8 @@ export class PdfLibMutationSession implements PdfMutationSession {
     operation: string,
   ): Promise<PdfLibDocument> {
     throwIfAborted(this.signal, operation);
-    const cached=this.donorDocuments.get(bytes);if(cached)return cached;
+    const cached=this.donorDocuments.get(bytes);
+    if(cached){this.donorDocuments.delete(bytes);this.donorDocuments.set(bytes,cached);return cached;}
     const donor=await raceWithAbort(this.lib.PDFDocument.load(bytes),this.signal,`${operation}: load donor`);
     if(bytes.byteLength<=32*1024*1024){
       while(this.donorDocuments.size>=4||[...this.donorDocuments.keys()].reduce((sum,item)=>sum+item.byteLength,0)+bytes.byteLength>32*1024*1024){const oldest=this.donorDocuments.keys().next().value;if(!oldest)break;this.donorDocuments.delete(oldest);}
