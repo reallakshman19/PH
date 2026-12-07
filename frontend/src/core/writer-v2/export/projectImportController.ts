@@ -285,7 +285,7 @@ export async function stageStandaloneWriterProject(
 }
 
 async function decodeStandaloneWriterProject(
-  file: File,
+  file: Pick<File,'size'|'arrayBuffer'>,
   operation: StandaloneWriterProjectOperation,
   dependencies: StandaloneWriterProjectStageDependencies,
 ): Promise<StandaloneWriterProjectDecodeResult> {
@@ -372,6 +372,19 @@ async function decodeStandaloneWriterProject(
     extracted = null;
     projectBytes = null;
   }
+}
+
+/** Read a donor's existing editable project without opening it or touching
+ * the live Writer store. Reuse the bounded decoder and ownership reconciliation. */
+export async function readDetachedEmbeddedWriterProject(bytes:Uint8Array,signal?:AbortSignal){
+  const operation:StandaloneWriterProjectOperation={operationId:crypto.randomUUID(),generation:0,signal,isCurrent:()=>!signal?.aborted,isMounted:()=>true};
+  const zip=await extractWriterProjectZipFromPdf(bytes,{requireIntactPrefix:true,signal,isCurrent:operation.isCurrent});
+  if(!zip)return null;
+  const decoded=await decodeStandaloneWriterProject({size:zip.byteLength,arrayBuffer:async()=>Uint8Array.from(zip).buffer},operation,{});
+  const diagnostics:WriterProjectImportDiagnostic[]=[];
+  const project=await reconcileImportedProject(decoded.imported,operation,diagnostics);
+  if(!project.originalPdfBytes.length)return null;
+  return {...project,warnings:diagnostics.map(d=>d.message)};
 }
 
 export function revokeStagedWriterProjectImport(stage: StagedWriterProjectImport): void {

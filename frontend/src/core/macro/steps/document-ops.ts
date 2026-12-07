@@ -1,5 +1,5 @@
 import { workflowResourceLabel } from '../resources/workflowAssets';
-import { selectWorkflowDonorPages } from '../resources/donorPages';
+import {prepareWorkflowDonor,donorWriterEffect,type PreparedWorkflowDonor} from '../resources/editableDonor';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import type { PdfEditOperationOptions } from '../../../adapters/pdf-edit/PdfEditAdapter';
@@ -134,15 +134,17 @@ async function executeMergeFiles(
   try {
     let updatedBytes = state.workingBytes;
     let merged = 0;
-    const selectedDonors: { id: string; bytes: Uint8Array }[] = [];
+    const selectedDonors: (PreparedWorkflowDonor&{id:string})[] = [];
+    const writerEffects:SideEffect[]=[];
     const warnings: string[] = [];
     for (const id of step.donorFileIds) {
       throwIfAborted(ctx.options?.abortSignal, 'merge donor');
       try {
         const donor = ctx.donorFiles?.[id];
         if (!donor) throw new Error('Select the source PDF');
-        const selected = await selectWorkflowDonorPages(donor, step.donorPageRanges?.[id], ctx.options?.abortSignal);
-        selectedDonors.push({ id, bytes: selected });
+        const selected = await prepareWorkflowDonor(donor,step.donorPageRanges?.[id],ctx);
+        warnings.push(...selected.warnings.map(message=>workflowResourceLabel(id)+': '+message));
+        selectedDonors.push({id,...selected});
       } catch (error) {
         throwIfAborted(ctx.options?.abortSignal, 'merge donor');
         warnings.push(workflowResourceLabel(id) + ': ' + (error instanceof Error ? error.message : String(error)));
@@ -152,13 +154,23 @@ async function executeMergeFiles(
       try {
         updatedBytes = await PdfEditAdapter.merge(state.workingBytes, selectedDonors.map(item => item.bytes), ...operationArgs(ctx.options?.abortSignal));
         merged = selectedDonors.length;
+        if(selectedDonors.some(d=>d.elements.length)){
+          let offset=state.pageCount;
+          for(const donor of selectedDonors){writerEffects.push(...donorWriterEffect(donor,offset));offset+=donor.pageCount??await PdfEditAdapter.countPages(donor.bytes,...operationArgs(ctx.options?.abortSignal));}
+        }
       } catch {
         throwIfAborted(ctx.options?.abortSignal, 'merge donors');
+        updatedBytes=state.workingBytes;merged=0;writerEffects.length=0;
+        let offset=state.pageCount;
         // Isolate a malformed donor only when the efficient bulk path fails.
         for (const donor of selectedDonors) {
           try {
-            updatedBytes = await PdfEditAdapter.merge(updatedBytes, [donor.bytes], ...operationArgs(ctx.options?.abortSignal));
-            merged++;
+            const next=await PdfEditAdapter.merge(updatedBytes,[donor.bytes],...operationArgs(ctx.options?.abortSignal));
+            if(selectedDonors.some(item=>item.elements.length)){
+              const count=await PdfEditAdapter.countPages(next,...operationArgs(ctx.options?.abortSignal));
+              writerEffects.push(...donorWriterEffect(donor,offset));offset=count;
+            }
+            updatedBytes=next;merged++;
           } catch (error) {
             throwIfAborted(ctx.options?.abortSignal, 'merge donor');
             warnings.push(workflowResourceLabel(donor.id) + ': ' + (error instanceof Error ? error.message : String(error)));
@@ -169,7 +181,7 @@ async function executeMergeFiles(
     if (!merged) return skipped('Skipped merge_files: no donor PDFs merged. ' + warnings.join('; '));
     const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
     const result = success('Merged ' + merged + ' donor PDF(s).' + (warnings.length ? ' Warnings: ' + warnings.join('; ') : ''), [
-      bytesEffect(updatedBytes), pageCountEffect(newPageCount),
+      bytesEffect(updatedBytes), pageCountEffect(newPageCount),...writerEffects,
     ]);
     return warnings.length ? { ...result, status: 'warning' } : result;
   } catch (err) {
@@ -193,27 +205,28 @@ async function executeInsertPdf(
       return skipped('Insert PDF skipped: select source PDF ' + workflowResourceLabel(step.donorFileId));
     }
 
-    let selected: Uint8Array;
+    let selected: PreparedWorkflowDonor;
     try {
-      selected = await selectWorkflowDonorPages(donorBytes, step.donorPageRange, ctx.options?.abortSignal);
+      selected = await prepareWorkflowDonor(donorBytes,step.donorPageRange,ctx);
     } catch (error) {
       throwIfAborted(ctx.options?.abortSignal, 'insert donor');
       return skipped('Insert PDF skipped: ' + (error instanceof Error ? error.message : String(error)));
     }
     const updatedBytes = await PdfEditAdapter.insertAt(
       state.workingBytes,
-      selected,
+      selected.bytes,
       step.atIndex,
       ...operationArgs(ctx.options?.abortSignal),
     );
 
     const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
 
-    return success(
-      `Inserted PDF at index ${step.atIndex} from donor file "${step.donorFileId}".`,
+    const result=success(
+      `Inserted PDF at index ${step.atIndex} from donor file "${step.donorFileId}".`+(selected.warnings.length?' '+selected.warnings.join(' '):''),
       [
         bytesEffect(updatedBytes),
         pageCountEffect(newPageCount),
+        ...donorWriterEffect(selected,Math.max(0,Math.min(step.atIndex,state.pageCount))),
         ...insertionNavigationEffects(
           state,
           Math.max(0, Math.min(step.atIndex, state.pageCount)),
@@ -222,6 +235,7 @@ async function executeInsertPdf(
         ),
       ],
     );
+    return selected.warnings.length?{...result,status:'warning'}:result;
   } catch (err) {
     return failure(err);
   }

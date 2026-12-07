@@ -1,3 +1,4 @@
+import {prepareWorkflowDonor,donorWriterEffect} from '../resources/editableDonor';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import type { PdfEditOperationOptions } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { macroRegistry } from '../registry';
@@ -672,20 +673,22 @@ async function executeReplacePage(
       };
     }
 
+    const donor=ctx.options?.__terminalWriterTable&&ctx.options.__writerFingerprint?await prepareWorkflowDonor(donorBytes,String(step.donorPage),ctx):undefined;
     const updatedBytes = await PdfEditAdapter.replacePage(
       state.workingBytes,
       step.targetPage - 1,
-      donorBytes,
-      step.donorPage - 1,
+      donor?.bytes??donorBytes,
+      donor?0:step.donorPage - 1,
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    return success(
-      `Replaced page ${step.targetPage} with donor page ${step.donorPage}`,
+    const result=success(
+      `Replaced page ${step.targetPage} with donor page ${step.donorPage}`+(donor?.warnings.length?' '+donor.warnings.join(' '):''),
       [
-        bytesEffect(updatedBytes),
+        bytesEffect(updatedBytes),...(donor?donorWriterEffect(donor,step.targetPage-1):[]),
       ],
     );
+    return donor?.warnings.length?{...result,status:'warning'}:result;
   } catch (err) {
     return failure(err);
   }
