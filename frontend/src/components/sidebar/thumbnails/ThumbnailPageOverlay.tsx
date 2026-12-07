@@ -1,5 +1,13 @@
 import React from 'react';
-import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { NativeAppearanceNode } from '@/components/annotations/NativeAppearanceNode';
+import { primaryCalloutLeader, resolveCalloutLeaderKnee } from '@/core/annotations/callout-geometry';
+import { annotationRegistry } from '@/core/annotations/registry';
+import type { PdfAnnotation } from '@/core/annotations/types';
+import {
+  isNativeAppearancePreviewCandidate,
+  useNativeAppearancePreviews,
+} from '@/core/renderer/useNativeStampAppearances';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 
 interface ThumbnailPageOverlayProps {
@@ -8,273 +16,110 @@ interface ThumbnailPageOverlayProps {
   pageHeight: number;
   annotations: PdfAnnotation[];
   writerElements: WriterElementV2[];
+  doc?: PDFDocumentProxy | null;
+  rotation?: number;
+  previewWidth?: number;
+  previewHeight?: number;
 }
 
-/** Returns preview stroke/fill color for an annotation type */
-function annotationPreviewColor(type: string): string {
-  switch (type) {
-    case 'highlight':
-      return 'rgba(250, 204, 21, 0.55)';
-    case 'underline':
-    case 'strikeout':
-    case 'squiggly':
-      return 'rgba(239, 68, 68, 0.75)';
-    case 'comment':
-    case 'sticky-note':
-    case 'callout':
-      return 'rgba(59, 130, 246, 0.65)';
-    case 'shape-rect':
-    case 'shape-ellipse':
-    case 'shape-cloud':
-    case 'shape-polygon':
-      return 'rgba(34, 197, 94, 0.55)';
-    case 'redaction':
-      return 'rgba(15, 23, 42, 0.85)';
-    case 'line':
-    case 'arrow':
-      return 'rgba(100, 116, 139, 0.75)';
-    case 'ink':
-      return 'rgba(139, 92, 246, 0.85)';
-    case 'stamp':
-      return 'rgba(239, 68, 68, 0.65)';
-    case 'textbox':
-      return 'rgba(51, 65, 85, 0.75)';
-    default:
-      return 'rgba(100, 116, 139, 0.55)';
-  }
+const noop = () => undefined;
+type NativePreviews = ReturnType<typeof useNativeAppearancePreviews>;
+
+function PageAnnotations({ annotations, rotation, previews }: {
+  annotations: PdfAnnotation[];
+  rotation: number;
+  previews?: NativePreviews;
+}) {
+  return annotations.map((annotation) => {
+    if (!annotationRegistry.has(annotation.type)) return null;
+    const edited = previews?.editedImages?.[annotation.id];
+    const ref = annotation.data.nativeAppearanceRef;
+    const appearance = edited ?? (ref && !annotation.data.nativeCopySource?.assetId
+      ? previews?.images[ref] : undefined);
+    const Component = isNativeAppearancePreviewCandidate(annotation)
+      && (annotation.data.nativeAppearanceDirty !== true || Boolean(edited))
+      ? NativeAppearanceNode : annotationRegistry.get(annotation.type);
+    const leader = annotation.type === 'callout' ? primaryCalloutLeader(annotation.data) : undefined;
+    const calloutProps = annotation.type === 'callout' ? {
+      anchorPoint: leader?.anchor ?? null,
+      kneePoint: resolveCalloutLeaderKnee(leader, annotation.rect),
+    } : {};
+    return (
+      <div key={annotation.id} className="absolute inset-0" data-thumbnail-annotation={annotation.type}
+        style={{ zIndex: annotation.data.zIndex ?? 0 }}>
+        <Component
+          annotation={edited ? { ...annotation, data: { ...annotation.data, opacity: 1 } } : annotation}
+          rect={annotation.rect}
+          scale={1}
+          pageRotation={rotation}
+          isSelected={false}
+          previewOnly
+          nativeAppearanceUrl={appearance}
+          nativeAppearanceState={ref && !appearance ? (previews?.state === 'loading' ? 'loading' : 'unavailable') : undefined}
+          onSelect={noop}
+          onTransformStart={noop}
+          {...calloutProps}
+        />
+      </div>
+    );
+  });
 }
 
-function pointsToSvgPath(points: number[]): string {
-  if (!points || points.length < 2) return '';
-  let d = `M ${points[0]} ${points[1]}`;
-  for (let i = 2; i < points.length; i += 2) {
-    d += ` L ${points[i]} ${points[i + 1]}`;
-  }
-  return d;
+function NativePageAnnotations({ doc, annotations, rotation }: {
+  doc: PDFDocumentProxy;
+  annotations: PdfAnnotation[];
+  rotation: number;
+}) {
+  const previews = useNativeAppearancePreviews(doc, annotations);
+  return <PageAnnotations annotations={annotations} rotation={rotation} previews={previews} />;
 }
 
+/** The PDF bitmap is annotation-free. Use the real annotation nodes over it,
+ *  in the same displayed page coordinates, without any editor interactions.
+ */
 export const ThumbnailPageOverlay: React.FC<ThumbnailPageOverlayProps> = ({
-  pageNumber,
-  pageWidth,
-  pageHeight,
-  annotations,
-  writerElements,
+  pageNumber, pageWidth, pageHeight, annotations, writerElements, doc, rotation = 0,
+  previewWidth = pageWidth, previewHeight = pageHeight,
 }) => {
-  if (pageWidth <= 0 || pageHeight <= 0) return null;
+  const pageAnnotations = React.useMemo(() => annotations.filter((a) => a.pageNumber === pageNumber),
+    [annotations, pageNumber]);
+  const pageWriterElements = writerElements.filter((el) => el.pageIndex === pageNumber - 1 && !el.hidden);
+  const hasAnnotations = pageAnnotations.length > 0;
 
-  const pageAnnotations = annotations.filter((a) => a.pageNumber === pageNumber);
-  const pageWriterElements = writerElements.filter(
-    (el) => el.pageIndex === pageNumber - 1,
-  );
-
-  if (pageAnnotations.length === 0 && pageWriterElements.length === 0) {
-    return null;
-  }
-
+  if (pageWidth <= 0 || pageHeight <= 0 || (!hasAnnotations && pageWriterElements.length === 0)) return null;
+  const scale = Math.min(previewWidth / pageWidth, previewHeight / pageHeight);
   return (
-    <svg
-      data-testid={`thumbnail-overlay-page-${pageNumber}`}
-      className="absolute inset-0 w-full h-full pointer-events-none"
-      viewBox={`0 0 ${pageWidth} ${pageHeight}`}
-      preserveAspectRatio="xMidYMin meet"
-    >
-      {/* 1. PDF Annotations */}
-      {pageAnnotations.map((a) => {
-        const color =
-          (a.data.borderColor as string) ||
-          (a.data.textColor as string) ||
-          annotationPreviewColor(a.type);
-        const fill =
-          (a.data.backgroundColor as string) ||
-          (a.type === 'highlight' ? 'rgba(250, 204, 21, 0.45)' : 'none');
-        const strokeWidth = Math.max(
-          1,
-          typeof a.data.borderWidth === 'number' ? a.data.borderWidth : 2,
-        );
-
-        if (a.type === 'ink') {
-          // Freehand ink: render actual path curves
-          const paths = a.data.paths as Array<number[]> | undefined;
-          const points = a.data.points as number[] | undefined;
-
-          if (paths && paths.length > 0) {
+    <div data-testid={`thumbnail-overlay-page-${pageNumber}`}
+      className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true" inert>
+      {hasAnnotations && scale > 0 && (
+        <div className="absolute top-0" style={{
+          width: pageWidth, height: pageHeight,
+          left: (previewWidth - pageWidth * scale) / 2,
+          transform: `scale(${scale})`, transformOrigin: 'top left',
+        }}>
+          {doc ? <NativePageAnnotations doc={doc} annotations={pageAnnotations} rotation={rotation} />
+            : <PageAnnotations annotations={pageAnnotations} rotation={rotation} />}
+        </div>
+      )}
+      {pageWriterElements.length > 0 && (
+        <svg className="absolute inset-0 w-full h-full" viewBox={`0 0 ${pageWidth} ${pageHeight}`}
+          preserveAspectRatio="xMidYMin meet">
+          {pageWriterElements.map((el) => {
+            const isTable = el.type === 'tableBox';
+            const stroke = isTable ? 'rgba(168, 85, 247, 0.8)' : 'rgba(59, 130, 246, 0.8)';
+            const fill = isTable ? 'rgba(168, 85, 247, 0.15)' : 'rgba(59, 130, 246, 0.15)';
             return (
-              <g key={a.id}>
-                {paths.map((pts, idx) => (
-                  <path
-                    key={`${a.id}-p-${idx}`}
-                    d={pointsToSvgPath(pts)}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth={strokeWidth}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                ))}
+              <g key={el.id}>
+                <rect {...el.rect} fill={fill} stroke={stroke} strokeWidth={1} rx={1.5} />
+                {el.callout?.anchorPoint && (
+                  <line x1={el.callout.anchorPoint.x} y1={el.callout.anchorPoint.y}
+                    x2={el.rect.x} y2={el.rect.y + el.rect.height / 2} stroke={stroke} strokeWidth={1} />
+                )}
               </g>
             );
-          }
-
-          if (points && points.length >= 2) {
-            return (
-              <path
-                key={a.id}
-                d={pointsToSvgPath(points)}
-                fill="none"
-                stroke={color}
-                strokeWidth={strokeWidth}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            );
-          }
-        }
-
-        if (a.type === 'line' || a.type === 'arrow') {
-          const start = a.data.startPoint as Point2D | undefined;
-          const end = a.data.endPoint as Point2D | undefined;
-          const x1 = start ? start.x : a.rect.x;
-          const y1 = start ? start.y : a.rect.y;
-          const x2 = end ? end.x : a.rect.x + a.rect.width;
-          const y2 = end ? end.y : a.rect.y + a.rect.height;
-
-          return (
-            <line
-              key={a.id}
-              x1={x1}
-              y1={y1}
-              x2={x2}
-              y2={y2}
-              stroke={color}
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-            />
-          );
-        }
-
-        if (a.type === 'shape-ellipse') {
-          const cx = a.rect.x + a.rect.width / 2;
-          const cy = a.rect.y + a.rect.height / 2;
-          const rx = Math.max(a.rect.width / 2, 2);
-          const ry = Math.max(a.rect.height / 2, 2);
-
-          return (
-            <ellipse
-              key={a.id}
-              cx={cx}
-              cy={cy}
-              rx={rx}
-              ry={ry}
-              fill={fill}
-              stroke={color}
-              strokeWidth={strokeWidth}
-            />
-          );
-        }
-
-        if (a.type === 'shape-polygon') {
-          const polyPoints = a.data.polygonPoints as Point2D[] | undefined;
-          if (polyPoints && polyPoints.length >= 3) {
-            const ptsStr = polyPoints.map((p) => `${p.x},${p.y}`).join(' ');
-            return (
-              <polygon
-                key={a.id}
-                points={ptsStr}
-                fill={fill}
-                stroke={color}
-                strokeWidth={strokeWidth}
-              />
-            );
-          }
-        }
-
-        if (a.type === 'callout') {
-          const anchor = a.data.anchor as Point2D | undefined;
-          const knee = a.data.knee as Point2D | undefined;
-
-          return (
-            <g key={a.id}>
-              {anchor && knee && (
-                <>
-                  <line
-                    x1={anchor.x}
-                    y1={anchor.y}
-                    x2={knee.x}
-                    y2={knee.y}
-                    stroke={color}
-                    strokeWidth={strokeWidth}
-                  />
-                  <line
-                    x1={knee.x}
-                    y1={knee.y}
-                    x2={a.rect.x}
-                    y2={a.rect.y + a.rect.height / 2}
-                    stroke={color}
-                    strokeWidth={strokeWidth}
-                  />
-                </>
-              )}
-              <rect
-                x={a.rect.x}
-                y={a.rect.y}
-                width={Math.max(a.rect.width, 6)}
-                height={Math.max(a.rect.height, 4)}
-                fill="rgba(255, 255, 255, 0.85)"
-                stroke={color}
-                strokeWidth={strokeWidth}
-                rx={2}
-              />
-            </g>
-          );
-        }
-
-        // Default / Rect-based annotations (textbox, highlight, redaction, stamp, rect)
-        return (
-          <rect
-            key={a.id}
-            x={a.rect.x}
-            y={a.rect.y}
-            width={Math.max(a.rect.width, 6)}
-            height={Math.max(a.rect.height, 4)}
-            fill={a.type === 'redaction' ? '#0f172a' : fill !== 'none' ? fill : annotationPreviewColor(a.type)}
-            stroke={a.type === 'highlight' ? 'none' : color}
-            strokeWidth={strokeWidth}
-            rx={2}
-          />
-        );
-      })}
-
-      {/* 2. Writer V2 Elements */}
-      {pageWriterElements.map((el) => {
-        const isTable = el.type === 'tableBox';
-        const color = isTable ? 'rgba(168, 85, 247, 0.8)' : 'rgba(59, 130, 246, 0.8)';
-        const fill = isTable ? 'rgba(168, 85, 247, 0.15)' : 'rgba(59, 130, 246, 0.15)';
-
-        return (
-          <g key={`writer-${el.id}`}>
-            <rect
-              x={el.rect.x}
-              y={el.rect.y}
-              width={Math.max(el.rect.width, 8)}
-              height={Math.max(el.rect.height, 6)}
-              fill={fill}
-              stroke={color}
-              strokeWidth={1}
-              rx={1.5}
-            />
-            {el.callout?.anchorPoint && (
-              <line
-                x1={el.callout.anchorPoint.x}
-                y1={el.callout.anchorPoint.y}
-                x2={el.rect.x}
-                y2={el.rect.y + el.rect.height / 2}
-                stroke={color}
-                strokeWidth={1}
-              />
-            )}
-          </g>
-        );
-      })}
-    </svg>
+          })}
+        </svg>
+      )}
+    </div>
   );
 };

@@ -30,6 +30,7 @@ function generatedSquigglyPath(width: number, height: number, scale: number, bud
 }
 
 export const SquigglyNode: React.FC<AnnotationNodeProps<'squiggly'>> = ({
+  previewOnly,
   annotation, rect, scale, isSelected, pageRotation, onSelect, onTransformStart,
 }) => {
   const knownGenerated = hasKnownMarkupOrientation(annotation.data);
@@ -45,7 +46,7 @@ export const SquigglyNode: React.FC<AnnotationNodeProps<'squiggly'>> = ({
 
   return (
     <div
-      data-annotation-type="squiggly"
+      data-annotation-type={previewOnly ? undefined : 'squiggly'}
       style={{
         position: 'absolute',
         left: rect.x, top: rect.y,

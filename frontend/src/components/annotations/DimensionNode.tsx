@@ -9,6 +9,7 @@ import {
 import { SelectionHandles } from './shared/SelectionHandles';
 
 export const DimensionNode: React.FC<AnnotationNodeProps<'line'>> = ({
+  previewOnly,
   annotation,
   rect,
   scale,
@@ -58,7 +59,7 @@ export const DimensionNode: React.FC<AnnotationNodeProps<'line'>> = ({
 
   return (
     <div
-      data-annotation-type="dimension"
+      data-annotation-type={previewOnly ? undefined : 'dimension'}
       className="absolute inset-0 w-full h-full pointer-events-none"
       style={{ opacity: annotation.data?.opacity ?? 1 }}
     >
@@ -133,7 +134,7 @@ export const DimensionNode: React.FC<AnnotationNodeProps<'line'>> = ({
 
       {/* Measurement Readout Badge */}
       <div
-        data-testid="dimension-readout"
+        data-testid={previewOnly ? undefined : 'dimension-readout'}
         style={{
           position: 'absolute',
           left: midX,

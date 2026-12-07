@@ -4,6 +4,7 @@ import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { SelectionHandles } from './shared/SelectionHandles';
 
 export const ShapeEllipseNode: React.FC<AnnotationNodeProps<'shape-ellipse'>> = ({
+  previewOnly,
   annotation, rect, scale, isSelected, onSelect, onTransformStart,
 }) => {
   const bg = readFillColor(annotation);
@@ -17,7 +18,7 @@ export const ShapeEllipseNode: React.FC<AnnotationNodeProps<'shape-ellipse'>> = 
 
   return (
     <div
-      data-annotation-type="shape-ellipse"
+      data-annotation-type={previewOnly ? undefined : 'shape-ellipse'}
       style={{
         position: 'absolute',
         left: rect.x, top: rect.y, width: rect.width, height: rect.height,

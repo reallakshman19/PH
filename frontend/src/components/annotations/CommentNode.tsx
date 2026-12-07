@@ -6,6 +6,7 @@ import { InlineTextEditor } from './shared/InlineTextEditor';
 import { PdfNoteIcon } from './shared/PdfNoteIcon';
 
 export const CommentNode: React.FC<AnnotationNodeProps<'comment'>> = ({
+  previewOnly,
   annotation, rect, scale, isSelected, isEditing, editingValue,
   onSelect, onTransformStart, onDoubleClick, onCommitEdit, pageRotation = 0,
 }) => {
@@ -23,10 +24,10 @@ export const CommentNode: React.FC<AnnotationNodeProps<'comment'>> = ({
     const text = annotation.data.text ?? '';
     return (
       <div
-        data-annotation-type="comment"
-        data-native-annotation-id={annotation.data.nativeSourceRef ? annotation.id : undefined}
-        data-native-source-ref={annotation.data.nativeSourceRef}
-        data-native-selected={isSelected ? 'true' : 'false'}
+        data-annotation-type={previewOnly ? undefined : 'comment'}
+        data-native-annotation-id={previewOnly ? undefined : annotation.data.nativeSourceRef ? annotation.id : undefined}
+        data-native-source-ref={previewOnly ? undefined : annotation.data.nativeSourceRef}
+        data-native-selected={previewOnly ? undefined : isSelected ? 'true' : 'false'}
         title={text ? `${author}: ${text}` : author}
         style={{
           position: 'absolute',
@@ -50,10 +51,10 @@ export const CommentNode: React.FC<AnnotationNodeProps<'comment'>> = ({
 
   return (
     <div
-      data-annotation-type="comment"
-      data-native-annotation-id={annotation.data.nativeSourceRef ? annotation.id : undefined}
-      data-native-source-ref={annotation.data.nativeSourceRef}
-      data-native-selected={isSelected ? 'true' : 'false'}
+      data-annotation-type={previewOnly ? undefined : 'comment'}
+      data-native-annotation-id={previewOnly ? undefined : annotation.data.nativeSourceRef ? annotation.id : undefined}
+      data-native-source-ref={previewOnly ? undefined : annotation.data.nativeSourceRef}
+      data-native-selected={previewOnly ? undefined : isSelected ? 'true' : 'false'}
       style={{
         position: 'absolute',
         left: displayRect.x, top: displayRect.y, width: displayRect.width, height: displayRect.height,

@@ -76,6 +76,18 @@ async function sourcePageAppearances(
   return request;
 }
 
+const nativeAppearanceTypes: ReadonlySet<PdfAnnotation['type']> = new Set([
+  'textbox', 'callout', 'line', 'arrow', 'shape-rect', 'shape-ellipse', 'shape-cloud',
+]);
+
+export function isNativeAppearancePreviewCandidate(annotation: PdfAnnotation): boolean {
+  return nativeAppearanceTypes.has(annotation.type)
+    && annotation.data.nativeAppearanceImported === true
+    && typeof annotation.data.nativeAppearanceRef === 'string'
+    && Boolean(annotation.data.nativeAppearanceRect)
+    && Boolean(annotation.data.nativeAppearanceBodyRect);
+}
+
 export type NativeAppearancePreviewState = 'loading' | 'ready' | 'unavailable';
 
 /** Keep loading distinct from failure, and bind images to the actual PDF.js

@@ -51,7 +51,7 @@ import {
 import { useReviewStore } from '@/core/review/store';
 import { annotationRegistry } from '../../core/annotations/registry';
 import {
-  findNearestEdge, primaryCalloutLeader, snapKneeToOrtho,
+  computeDefaultCalloutKnee, findNearestEdge, primaryCalloutLeader, resolveCalloutLeaderKnee, snapKneeToOrtho,
 } from '@/core/annotations/callout-geometry';
 import { useAnnotationPersistence } from './useAnnotationPersistence';
 import { useWriterPersistence } from './useWriterPersistence';
@@ -60,7 +60,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { usePageRenderer } from '@/core/renderer/usePageRenderer';
 import { useIsRapidScrolling } from '@/core/renderer/scrollVelocityStore';
 import { PageThumbnailPlaceholder } from './PageThumbnailPlaceholder';
-import { useNativeAppearancePreviews } from '@/core/renderer/useNativeStampAppearances';
+import { isNativeAppearancePreviewCandidate, useNativeAppearancePreviews } from '@/core/renderer/useNativeStampAppearances';
 import { NativeAppearanceNode } from '@/components/annotations/NativeAppearanceNode';
 
 import { useSearchStore, type SearchNavigationRequest } from '@/core/search/store';
@@ -4138,14 +4138,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
           const calloutDraft = annotation.type === 'callout' && (rawRect !== annotation.rect
             || annotation.id in draftAnchors || annotation.id in draftKnees);
           const PreviewComponent: React.FC<AnnotationRendererProps> =
-            ['textbox', 'callout', 'line', 'arrow', 'shape-rect', 'shape-ellipse', 'shape-cloud'].includes(annotation.type)
-            && annotation.type !== 'stamp'
-            && annotation.data.nativeAppearanceImported === true
+            isNativeAppearancePreviewCandidate(annotation)
             && (annotation.data.nativeAppearanceDirty !== true || Boolean(editedAppearance))
             && !calloutDraft
-            && typeof annotation.data.nativeAppearanceRef === 'string'
-            && Boolean(annotation.data.nativeAppearanceRect)
-            && Boolean(annotation.data.nativeAppearanceBodyRect)
               ? NativeAppearanceNode
               : NodeComponent;
 
@@ -4771,8 +4766,7 @@ function readKnee(
   }
   if (annotation.type !== 'callout' || !anchor) return null;
   const leader = primaryCalloutLeader(annotation.data);
-  if (leader?.leaderStyle === 'straight') return null;
-  return leader?.knee ?? computeDefaultCalloutKnee(rect, anchor);
+  return resolveCalloutLeaderKnee({ ...leader, id: leader?.id ?? 'primary', anchor }, rect);
 }
 
 function calloutPointUpdate(
@@ -4786,13 +4780,6 @@ function calloutPointUpdate(
     data.leaders = [{ ...data.leaders[0], ...points }, ...data.leaders.slice(1)];
   }
   return data;
-}
-
-function computeDefaultCalloutKnee(rect: Rect, anchor: Point2D): Point2D {
-  const { side, point } = findNearestEdge(anchor, rect);
-  return side === 'left' || side === 'right'
-    ? { x: (point.x + anchor.x) / 2, y: point.y }
-    : { x: point.x, y: (point.y + anchor.y) / 2 };
 }
 
 function readZIndex(annotation: PdfAnnotation): number {

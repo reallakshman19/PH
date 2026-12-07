@@ -21,8 +21,9 @@ export const ArrowNode: React.FC<AnnotationNodeProps<'arrow'>> = ({
   const points = (localPoints.length >= 4 ? localPoints : [0, rect.height / (2 * scale), rect.width / scale, rect.height / (2 * scale)]).map((value) => value * scale);
   const startCap = readLineCap(annotation.data?.lineStartCap, 'none');
   const endCap = readLineCap(annotation.data?.lineEndCap, 'arrow');
-  const markerStartId = `arrow-start-${annotation.id}`;
-  const markerEndId = `arrow-end-${annotation.id}`;
+  const markerScope = React.useId();
+  const markerStartId = `arrow-start-${markerScope}`;
+  const markerEndId = `arrow-end-${markerScope}`;
 
   return (
     <div

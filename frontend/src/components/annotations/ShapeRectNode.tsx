@@ -4,6 +4,7 @@ import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { SelectionHandles } from './shared/SelectionHandles';
 
 export const ShapeRectNode: React.FC<AnnotationNodeProps<'shape-rect'>> = ({
+  previewOnly,
   annotation, rect, scale, isSelected, onSelect, onTransformStart,
 }) => {
   const bg = readFillColor(annotation);
@@ -17,7 +18,7 @@ export const ShapeRectNode: React.FC<AnnotationNodeProps<'shape-rect'>> = ({
 
   return (
     <div
-      data-annotation-type="shape-rect"
+      data-annotation-type={previewOnly ? undefined : 'shape-rect'}
       style={{
         position: 'absolute',
         left: rect.x, top: rect.y, width: rect.width, height: rect.height,
