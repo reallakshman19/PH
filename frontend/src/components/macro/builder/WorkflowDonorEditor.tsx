@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { assetKey, loadWorkflowAsset, persistWorkflowAsset, workflowResourceLabel } from '@/core/macro/resources/workflowAssets';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
 import { parsePageRangeString } from '@/core/pages/pageRangeParser';
@@ -17,7 +18,21 @@ interface Props {
 export function WorkflowDonorEditor({ step, donors, onBind, onChange }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [remember, setRemember] = useState(false);
   const ids = step.op === 'merge_files' ? step.donorFileIds : [step.donorFileId];
+  const [savedMetadata, setSavedMetadata] = useState<Record<string, { pageCount?: number }>>({});
+  const signature = JSON.stringify(ids);
+  useEffect(() => {
+    let live = true;
+    const refs = JSON.parse(signature) as string[];
+    void Promise.all(refs.filter(id => assetKey(id)).map(async id => {
+      try {
+        const asset = await loadWorkflowAsset(id);
+        if (asset && live) setSavedMetadata(previous => ({ ...previous, [id]: { pageCount: asset.pageCount } }));
+      } catch { /* Run reports unavailable assets; rebinding remains available. */ }
+    }));
+    return () => { live = false; };
+  }, [signature]);
   async function choose(existingId?: string) {
     setBusy(true);
     setMessage('');
@@ -30,8 +45,14 @@ export function WorkflowDonorEditor({ step, donors, onBind, onChange }: Props) {
         try {
           const bytes = new Uint8Array(await file.arrayBuffer());
           const pageCount = await PdfEditAdapter.countPages(bytes);
-          let id = existingId || file.name;
-          if (!existingId && (donors[id] || next[id])) id = file.name + ' (' + crypto.randomUUID().slice(0, 8) + ')';
+          let id = existingId && !assetKey(existingId) ? existingId : file.name;
+          if (!existingId || assetKey(existingId)) {
+            if (donors[id] || next[id] || ids.includes(id)) id = file.name + ' (' + crypto.randomUUID().slice(0, 8) + ')';
+          }
+          if (remember) {
+            try { id = await persistWorkflowAsset({ name: file.name, kind: 'pdf', bytes, pageCount }); }
+            catch (error) { warnings.push(file.name + ': could not retain in browser storage; usable for this session. ' + String(error)); }
+          }
           next[id] = { name: file.name, bytes, pageCount };
           added.push(id);
         } catch (error) {
@@ -40,10 +61,16 @@ export function WorkflowDonorEditor({ step, donors, onBind, onChange }: Props) {
       }
       if (added.length) {
         onBind(next);
-        if (!existingId) {
-          if (step.op === 'merge_files') onChange({ donorFileIds: [...ids.filter(id => id !== 'donor' || donors[id]), ...added] });
-          else onChange({ donorFileId: added[0] });
-        }
+        if (step.op === 'merge_files') {
+          if (existingId) {
+            const ranges = { ...step.donorPageRanges };
+            if (existingId !== added[0]) {
+              if (ranges[existingId] !== undefined) ranges[added[0]] = ranges[existingId];
+              delete ranges[existingId];
+            }
+            onChange({ donorFileIds: ids.map(id => id === existingId ? added[0] : id), donorPageRanges: ranges });
+          } else onChange({ donorFileIds: [...ids.filter(id => id !== 'donor' || donors[id]), ...added] });
+        } else onChange({ donorFileId: added[0] });
       }
       setMessage(warnings.join('; '));
     } catch (error) {
@@ -59,16 +86,18 @@ export function WorkflowDonorEditor({ step, donors, onBind, onChange }: Props) {
     <button type="button" className="macro-builder-btn" disabled={busy} onClick={() => void choose()}>
       {step.op === 'merge_files' ? 'Add PDFs' : 'Choose PDF'}
     </button>
-    <p className="text-xs">Sources are held for this builder session. Rebind named sources after reopening a saved workflow. Unavailable sources are reported when Run is selected.</p>
+    <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={remember} onChange={e => setRemember(e.currentTarget.checked)}/> Keep selected PDFs in browser storage for saved workflows</label>
+    <p className="text-xs">Session sources can be rebound after reopening. Saved sources are loaded automatically for Run, Batch and Generate Document on this browser. Exported JSON references do not embed files.</p>
     <table className="w-full text-xs">
       <thead><tr><th>Source PDF</th><th>Pages</th><th>Actions</th></tr></thead>
       <tbody>{ids.map((id, index) => {
         const donor = donors[id];
         const range = step.op === 'merge_files' ? step.donorPageRanges?.[id] ?? 'all' : step.op === 'insert_pdf' ? step.donorPageRange ?? 'all' : String(step.donorPage);
-        const invalid = donor && !parsePageRangeString(range, donor.pageCount).valid;
+        const count = donor?.pageCount ?? savedMetadata[id]?.pageCount;
+        const invalid = count !== undefined && !parsePageRangeString(range, count).valid;
         return <tr key={id + ':' + index}>
-          <td>{donor?.name ?? (id === 'donor' ? 'Choose source PDF' : id)}<div>{donor ? donor.pageCount + ' pages' : 'Not bound'}</div></td>
-          <td><input aria-label={'Source pages ' + (index + 1)} className="w-full border rounded px-1" type={step.op === 'replace_page' ? 'number' : 'text'} min={1} max={donor?.pageCount} value={range} onChange={e => {
+          <td>{donor?.name ?? (id === 'donor' ? 'Choose source PDF' : workflowResourceLabel(id))}<div>{count !== undefined ? count + ' pages' : 'Not bound'}{assetKey(id) && (donor || savedMetadata[id]) ? ' · Saved' : ''}</div></td>
+          <td><input aria-label={'Source pages ' + (index + 1)} className="w-full border rounded px-1" type={step.op === 'replace_page' ? 'number' : 'text'} min={1} max={count} value={range} onChange={e => {
             const value = e.currentTarget.value;
             if (step.op === 'merge_files') onChange({ donorPageRanges: { ...step.donorPageRanges, [id]: value } });
             else if (step.op === 'insert_pdf') onChange({ donorPageRange: value });

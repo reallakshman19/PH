@@ -1,3 +1,4 @@
+import { resolveWorkflowResources } from '../resources/workflowAssets';
 import type { MacroDryRunDiff, MacroRecipe, MacroExecutionContext } from '../types';
 import { simulateMacroDryRun } from '../dry-run';
 
@@ -14,7 +15,9 @@ export async function validateRecipeBeforeRun(
   ctx: Omit<MacroExecutionContext, 'workingBytes'>
 ): Promise<PreflightReport> {
   const errors: string[] = [];
-  const warnings: string[] = [];
+  const resolved = await resolveWorkflowResources(recipe, ctx.donorFiles);
+  ctx = { ...ctx, donorFiles: resolved.files };
+  const warnings: string[] = [...resolved.warnings];
   const dryRunLogs: string[] = [];
 
   for (let i = 0; i < recipe.steps.length; i++) {

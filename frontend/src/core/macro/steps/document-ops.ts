@@ -1,3 +1,4 @@
+import { workflowResourceLabel } from '../resources/workflowAssets';
 import { selectWorkflowDonorPages } from '../resources/donorPages';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
@@ -144,7 +145,7 @@ async function executeMergeFiles(
         selectedDonors.push({ id, bytes: selected });
       } catch (error) {
         throwIfAborted(ctx.options?.abortSignal, 'merge donor');
-        warnings.push(id + ': ' + (error instanceof Error ? error.message : String(error)));
+        warnings.push(workflowResourceLabel(id) + ': ' + (error instanceof Error ? error.message : String(error)));
       }
     }
     if (selectedDonors.length) {
@@ -160,7 +161,7 @@ async function executeMergeFiles(
             merged++;
           } catch (error) {
             throwIfAborted(ctx.options?.abortSignal, 'merge donor');
-            warnings.push(donor.id + ': ' + (error instanceof Error ? error.message : String(error)));
+            warnings.push(workflowResourceLabel(donor.id) + ': ' + (error instanceof Error ? error.message : String(error)));
           }
         }
       }
@@ -189,7 +190,7 @@ async function executeInsertPdf(
     const donorBytes = ctx.donorFiles?.[step.donorFileId];
 
     if (!donorBytes) {
-      return skipped('Insert PDF skipped: select source PDF ' + step.donorFileId);
+      return skipped('Insert PDF skipped: select source PDF ' + workflowResourceLabel(step.donorFileId));
     }
 
     let selected: Uint8Array;

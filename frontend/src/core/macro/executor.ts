@@ -1,3 +1,4 @@
+import { resolveWorkflowResources } from './resources/workflowAssets';
 import './register-all';
 import { advanceMacroPageLineage, initialMacroPageLineage } from './pageLineage';
 import type { MacroPageLineageEntry } from './pageLineage';
@@ -99,9 +100,13 @@ export async function executeMacroRecipe(
 ): Promise<MacroExecutionResult> {
   const resourceLimits = ctx.options?.resourceLimits;
   let budget: MacroExecutionBudget;
+  let resourceWarnings: string[] = [];
 
   try {
     inspectMacroRecipeBudget(recipe, resourceLimits);
+    const resolved = await resolveWorkflowResources(recipe, ctx.donorFiles);
+    ctx = { ...ctx, donorFiles: resolved.files };
+    resourceWarnings = resolved.warnings;
     assertMacroInputResources(ctx.workingBytes, ctx.donorFiles ?? {}, resourceLimits);
     budget = new MacroExecutionBudget(resourceLimits, ctx.options?.abortSignal);
     budget.checkpoint('macro start');
@@ -158,7 +163,7 @@ export async function executeMacroRecipe(
         outputFiles: [],
         stepResults: [],
         finalBytes: ctx.workingBytes,
-        logs: dryRunReport.diff.logs,
+        logs: [...resourceWarnings, ...dryRunReport.diff.logs],
         selectedPages: ctx.selectedPages,
         dryRunDiff: dryRunReport.diff,
       };
@@ -183,7 +188,7 @@ export async function executeMacroRecipe(
     pageLineage: initialMacroPageLineage(ctx.pageCount),
     lineageOrdinal: 0,
     templateVars: defaultVars,
-    logs: [],
+    logs: resourceWarnings.map(warning => '[resource warning] ' + warning),
     outputFiles: [],
   };
 
