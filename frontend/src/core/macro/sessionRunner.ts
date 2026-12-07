@@ -22,20 +22,6 @@ export interface SessionMacroRunOptions {
 
 let runPromise: Promise<unknown> = Promise.resolve();
 
-function failedBeforeCommit(
-  result: MacroExecutionResult,
-  message: string,
-): MacroExecutionResult {
-  return {
-    ...result,
-    status: 'failed',
-    success: false,
-    rolledBack: true,
-    outputFiles: [],
-    logs: [...result.logs, `[commit-failed] ${message}`],
-  };
-}
-
 async function runMacroRecipeAgainstSessionNow(
   recipe: MacroRecipe,
   options?: SessionMacroRunOptions,
@@ -96,6 +82,14 @@ async function runMacroRecipeAgainstSessionNow(
     ? result.success !== false
     : result.status === 'success';
 
+  // A compound Split can run completely, but its extracted pages must not
+  // be lost if session-only output storage is cleared. Keep the original open
+  // and publish both the remainder and every auxiliary PDF together.
+  if(!dryRun && executionSucceeded && analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')) {
+    const outputs=[{name:'Workflow-'+(session.fileName??'document.pdf'),bytes:result.finalBytes},...result.outputFiles];
+    useMacroOutputQueueStore.getState().enqueueOutputs(outputs,{sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
+    return {...result,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,'[output] Compound Split finished on a separate PDF; original unchanged. Save all queued PDFs before reloading.']};
+  }
   if (!dryRun && executionSucceeded) {
     // A queued run may outlive the document or selection it originally read.
     // The command bus guards commit ownership; reject the stale source earlier.
@@ -116,10 +110,7 @@ async function runMacroRecipeAgainstSessionNow(
 
     const documentKey = session.documentKey;
     if (!documentKey) {
-      return failedBeforeCommit(
-        result,
-        'The active document has no command identity.',
-      );
+      return recoverCopy('The active document has no command identity; computed PDF retained separately.');
     }
 
     const binaryResourceId = 'macro:final-bytes';
@@ -176,10 +167,7 @@ async function runMacroRecipeAgainstSessionNow(
       if (commitResult.error?.code === 'CANCELLED') {
         return recoverCopy('Cancelled before commit; completed PDF retained separately.');
       }
-      return failedBeforeCommit(
-        result,
-        commitResult.error?.message ?? commitResult.message,
-      );
+      return recoverCopy(commitResult.error?.message ?? commitResult.message);
     }
   }
 
@@ -201,11 +189,6 @@ export async function runMacroRecipeAgainstSession(
   recipe: MacroRecipe,
   options?: SessionMacroRunOptions,
 ) {
-  // Never permit the legacy executor to mutate a live document containing any
-  // Split, even when called outside the built-in UI or with saveOutputs off.
-  if (!options?.dryRun && !recipe.dryRun && analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')) {
-    throw new Error('Run Split as a standalone workflow with a verified save. No pages were removed.');
-  }
   const run = runPromise.then(() => runMacroRecipeAgainstSessionNow(recipe, options));
   runPromise = run.catch(() => undefined);
   return run;

@@ -64,6 +64,10 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
             }
           }
           Object.assign(state, local);
+          // Child steps in a conditional are individually committed to their
+          // detached state. Capture their latest usable checkpoint before the
+          // outer branch promise can be interrupted by timeout or cancellation.
+          ctx.options?.__onCommittedStep?.(state);
         }
       }
     }

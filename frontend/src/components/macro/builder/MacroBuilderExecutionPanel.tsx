@@ -135,11 +135,12 @@ export function MacroBuilderExecutionPanel({
           signal: controller.signal,
           expectedPreview: snapshotMacroPreview(recipeSignature, useSessionStore.getState()),
         });
-        if (!split) throw new Error('Split could not start.');
+        if (split) {
         setStatus(split.status === 'saved' ? 'success' : split.status === 'cancelled' ? 'idle' : 'error');
         setMessage(split.message);
         setCompletedRunIdentity(snapshotMacroPreview(recipeSignature, useSessionStore.getState()));
         return;
+        }
       }
       const live = snapshotMacroPreview(recipeSignature, useSessionStore.getState());
 
@@ -191,7 +192,7 @@ export function MacroBuilderExecutionPanel({
       setStatus('success');
       const hasWarnings = result.outcome === 'partially_completed' || result.outcome === 'completed_with_warnings' || result.stepResults?.some(step => step.status !== 'success');
       setMessage(
-        hasWarnings ? 'Workflow completed with warnings. Review Run details for skipped or partially completed operations.' : result.outputFiles.length > 0
+        result.publicationMode==='separate_outputs' ? 'Workflow ran on a separate copy. Original unchanged; save the queued remainder and extracted PDFs in Automate.' : hasWarnings ? 'Workflow completed with warnings. Review Run details for skipped or partially completed operations.' : result.outputFiles.length > 0
           ? `Workflow complete. ${result.outputFiles.length} output PDF(s) queued in Automate for saving. Save before reloading.`
           : 'Workflow complete. The active document was updated.',
       );

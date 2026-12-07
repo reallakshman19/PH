@@ -50,6 +50,7 @@ export interface MacroExecutionResult {
   pageLineage?: MacroPageLineageEntry[];
   rolledBack?: boolean;
   recoveryOutcome?: 'recovered';
+  publicationMode?: 'separate_outputs';
   cancelled?: boolean;
   timedOut?: boolean;
   dryRunDiff?: MacroDryRunDiff;
@@ -136,11 +137,18 @@ export async function executeMacroRecipe(
     };
   }
 
+  let latestCheckpoint: {bytes:Uint8Array; outputs:MacroExecutionResult['outputFiles']} | undefined;
   const runtimeContext: MacroExecutionContext = {
     ...ctx,
     options: {
       ...ctx.options,
       __runtimeBudget: budget,
+      __onCommittedStep: state => {
+        // Adapters publish new immutable byte arrays; retain references, not
+        // full copies at every nested step. Bookkeeping arrays are copied.
+        budget.checkpoint('completed step checkpoint');
+        latestCheckpoint={bytes:state.workingBytes,outputs:[...state.outputFiles]};
+      },
     },
   };
 
@@ -229,9 +237,10 @@ export async function executeMacroRecipe(
     }
   } catch (unexpectedError) {
     if (progressive && (isOperationCancelledError(unexpectedError) || unexpectedError instanceof MacroResourceLimitError)) {
-      recoveryFiles = [...state.outputFiles];
-      if (stepResults.some(step=>step.sideEffects.some(effect=>effect.type==='bytes_updated'))) {
-        recoveryFiles.push({name:'Recovered-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_'),bytes:state.workingBytes});
+      const checkpoint=latestCheckpoint??{bytes:state.workingBytes,outputs:state.outputFiles};
+      recoveryFiles = [...checkpoint.outputs];
+      if (checkpoint.bytes !== ctx.workingBytes) {
+        recoveryFiles.push({name:'Recovered-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_'),bytes:checkpoint.bytes});
       }
     }
     rollbackMacroTransaction(state, snapshot);

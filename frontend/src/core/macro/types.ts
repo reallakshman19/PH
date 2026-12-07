@@ -221,6 +221,8 @@ export interface MacroExecutionContext {
     abortSignal?: AbortSignal;
     /** Internal shared counter/deadline used by nested conditional steps. */
     __runtimeBudget?: MacroExecutionBudget;
+    /** Internal observer of completed atomic steps, including nested branches. */
+    __onCommittedStep?: (state: import('./registry').MacroMutableState) => void;
   };
 }
 

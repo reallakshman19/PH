@@ -156,6 +156,11 @@ export async function simulateMacroDryRun(
           const pages = resolvePages(step.selector, selection);
           if (pages.length > 0) {
             const resultingCount = finalPageCount - pages.length;
+            if (resultingCount < 1 && op==='split_pages') {
+              publishOutput(step,pages.length);
+              outputFiles.push({name:step.outputName?.trim()||`split-${fileName}`,reason:op,pageCount:pages.length});
+              warnings.push('All pages extracted; working PDF retained.');continue;
+            }
             if (resultingCount < 1) {
               // PdfEditAdapter.removePages fails closed if no pages remain.
               // Reject both remove_pages and split_pages before execution.
