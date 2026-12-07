@@ -47,6 +47,10 @@ async function runMacroRecipeAgainstSessionNow(
 
   const dryRun = options?.dryRun === true || recipe.dryRun === true;
   const donorFiles = options?.donorFiles ?? {};
+  const writerAtStart=useWriterV2Store.getState();
+  const splitRun=!dryRun&&analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages');
+  const liveOverlay=writerAtStart.documentMeta?.mode==='pdfOverlay'&&writerAtStart.currentDocumentFingerprint===session.documentKey;
+  const supportedSplitOverlay=splitRun&&liveOverlay&&writerAtStart.elements.length>0&&!writerAtStart.elements.some(element=>element.flowToPages||element.pdfFlowSlots?.length||element.pdfFlowBasis);
   const runtimeRecipe: MacroRecipe = dryRun
     ? {
         ...recipe,
@@ -67,8 +71,9 @@ async function runMacroRecipeAgainstSessionNow(
       options: {
         abortSignal: options?.abortSignal,
         resourceLimits: options?.resourceLimits,
-        __detachedWriterPublication: !dryRun&&analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages'),
-        __writerFingerprint: !dryRun&&!analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')&&useWriterV2Store.getState().documentMeta?.mode!=='blankDocument'?session.documentKey??undefined:undefined,
+        __detachedWriterPublication:splitRun,
+        __detachedSourceWriter:supportedSplitOverlay?{elements:writerAtStart.elements.map(element=>({...element,pageId:undefined})),assets:writerAtStart.assetRecords}:undefined,
+        __writerFingerprint: !dryRun&&(!splitRun||supportedSplitOverlay)&&writerAtStart.documentMeta?.mode!=='blankDocument'?session.documentKey??undefined:undefined,
       },
     },
   );
@@ -90,10 +95,10 @@ async function runMacroRecipeAgainstSessionNow(
   // A compound Split can run completely, but its extracted pages must not
   // be lost if session-only output storage is cleared. Keep the original open
   // and publish both the remainder and every auxiliary PDF together.
-  if(!dryRun && executionSucceeded && analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')) {
+  if(!dryRun && executionSucceeded && splitRun) {
     const outputs=[{name:'Workflow-'+(session.fileName??'document.pdf'),bytes:result.finalBytes},...result.outputFiles];
     const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs,{sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
-    return {...result,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,'[output] Compound Split finished on a separate PDF; original unchanged. Save all queued PDFs.',...(custody.warning?[custody.warning]:[])]};
+    return {...result,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,'[output] Compound Split finished on a separate PDF; original unchanged. Save all queued PDFs.',...(liveOverlay&&writerAtStart.elements.length&&!supportedSplitOverlay?['[warning] Existing flowing Writer objects remain in the open source; detached outputs do not include that live flow model.']:[]),...(custody.warning?[custody.warning]:[])]};
   }
   if (!dryRun && executionSucceeded && result.stepResults.length > 0 && result.stepResults.every(step=>step.skipped||step.status==='warning') && result.finalBytes===session.workingBytes && !result.outputFiles.length && result.stepResults.every(step=>!step.sideEffects.some(effect=>effect.type!=='log'))) {
     return {...result,outcome:'no_changes_applied' as const,logs:result.logs.some(message=>message.includes('No document changes were applied'))?result.logs:[...result.logs,'[warning] No document changes were applied.']};
@@ -101,7 +106,7 @@ async function runMacroRecipeAgainstSessionNow(
   if (!dryRun && executionSucceeded) {
     // A queued run may outlive the document or selection it originally read.
     // The command bus guards commit ownership; reject the stale source earlier.
-    if (previewChanged || !sameMacroPreview(
+    if (previewChanged || (liveOverlay&&(useWriterV2Store.getState().elements!==writerAtStart.elements||useWriterV2Store.getState().assetRecords!==writerAtStart.assetRecords)) || !sameMacroPreview(
       executionIdentity,
       snapshotMacroPreview(executionIdentity.recipeSignature, useSessionStore.getState()),
     )) {

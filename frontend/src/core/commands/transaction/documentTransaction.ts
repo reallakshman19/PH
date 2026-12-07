@@ -495,6 +495,7 @@ export async function commitDocumentMutation(
   // existing asset store is revision-scoped, so retain both ownership keys.
   const stagedWriterAssets=input.nextWriterAssets??[];
   let mergedWriterAssets:WriterAssetRecordV2[]|undefined;
+  if(stagedWriterAssets.length&&(!writerElementsToCommit||writerSnapshot.documentMeta?.mode!=='pdfOverlay'||writerSnapshot.currentDocumentFingerprint!==sessionSnapshot.documentKey||writerSnapshot.documentMeta.documentFingerprint!==sessionSnapshot.documentKey||writerSnapshot.elements.some(element=>element.documentFingerprint!==sessionSnapshot.documentKey)||writerSnapshot.assetRecords.some(asset=>asset.documentFingerprint!==sessionSnapshot.documentKey)))throw new DocumentMutationTransactionError('prepare','Live Writer ownership changed; the editable workflow result is available as a separate copy.');
   if(writerElementsToCommit&&writerSnapshot.documentMeta?.mode==='pdfOverlay'&&(stagedWriterAssets.length||writerSnapshot.assetRecords.length)){
     const assetsById=new Map(writerSnapshot.assetRecords.map(asset=>[asset.id,asset]));
     for(const asset of stagedWriterAssets){

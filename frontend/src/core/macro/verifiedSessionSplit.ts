@@ -7,6 +7,7 @@ import { resolvePageSelector } from './steps/page-ops';
 import { templateVarEngine } from './template-vars';
 import type { MacroRecipe } from './types';
 import { macroValidator } from './validator';
+import {useWriterV2Store} from '@/core/writer-v2/writerV2Store';
 
 /** Call directly from the Run click, before awaits can consume picker activation. */
 export function tryVerifiedSessionSplit(
@@ -23,6 +24,8 @@ export function tryVerifiedSessionSplit(
   if (!validation.valid) return null; // Shared progressive executor reports operation diagnostics.
 
   const session = useSessionStore.getState();
+  const writer=useWriterV2Store.getState();
+  if(writer.documentMeta?.mode==='pdfOverlay'&&writer.currentDocumentFingerprint===session.documentKey&&writer.elements.length)return null; // Shared detached runner owns editable page outputs.
   const identity = snapshotMacroPreview(JSON.stringify(recipe), session);
   if (options.expectedPreview && !sameMacroPreview(options.expectedPreview, identity)) {
     return null; // Shared runner applies the configured source-identity recovery.

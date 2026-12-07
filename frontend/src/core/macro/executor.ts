@@ -210,9 +210,9 @@ export async function executeMacroRecipe(
   // Adopt supported pre-existing editable source objects for detached runs.
   // The immutable host remains the recovery authority until a usable result is published.
   let sourceBytes=ctx.workingBytes;
-  let sourceWriter:WorkflowWriterState|undefined;
+  let sourceWriter:WorkflowWriterState|undefined=ctx.options?.__detachedWriterPublication?ctx.options.__detachedSourceWriter:undefined;
   const sourceRecovery:MacroExecutionResult['outputFiles']=[];
-  if(ctx.options?.__detachedWriterPublication&&runtimeContext.options?.__writerFingerprint){
+  if(ctx.options?.__detachedWriterPublication&&runtimeContext.options?.__writerFingerprint&&!sourceWriter){
     try{
       const prepared=await budget.run(prepareDetachedWorkflowSource(ctx.workingBytes,ctx.pageCount,runtimeContext.options.__writerFingerprint,ctx.options?.abortSignal),'detached source adoption');
       resourceWarnings.push(...prepared.warnings);
@@ -324,7 +324,7 @@ export async function executeMacroRecipe(
   }
 
   // A run with an adopted source but no mutation need not rewrite its host.
-  if(status==='success'&&sourceWriter&&state.workingBytes===sourceBytes&&state.writerState===sourceWriter){
+  if(status==='success'&&sourceWriter&&!ctx.options?.__detachedSourceWriter&&state.workingBytes===sourceBytes&&state.writerState===sourceWriter){
     state.workingBytes=ctx.workingBytes;state.writerState=undefined;
   }
   // Detached consumers share the real Writer PDF exporter; the live session

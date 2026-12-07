@@ -24,6 +24,11 @@ import {
   registerWorkingRevisionStore,
 } from '@/core/revision-store/registry';
 import { useOcrStore } from '@/core/ocr/ocrStore';
+import {useWriterV2Store} from '@/core/writer-v2/writerV2Store';
+import {createPdfOverlayWriterDocumentMeta} from '@/core/writer-v2/writerDocumentMode';
+import {createImageBoxElement} from '@/core/writer-v2/writerElementFactory';
+import {createMemoryWriterPersistence} from '@/core/writer-v2/persistence/indexedDbWriterStore';
+import {setWriterPersistenceAdapterForTests,resetWriterPersistenceAdapterForTests} from '@/core/writer-v2/persistence/writerPersistenceRuntime';
 import {
   commitDocumentMutation,
   type DocumentMutationTransactionError,
@@ -168,6 +173,22 @@ describe('document transaction history memory', () => {
       },
       selectedPageIndexes: [0],
     });
+  });
+
+  it('retains staged image asset ownership through structural undo and redo',async()=>{
+    const persistence=createMemoryWriterPersistence();setWriterPersistenceAdapterForTests(persistence);
+    const now=new Date().toISOString();const asset={id:'macro-image',documentFingerprint:'hash-1',kind:'image' as const,mimeType:'image/png',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=',createdAt:now,updatedAt:now};
+    const image=createImageBoxElement({documentFingerprint:'hash-1',pageIndex:0,rect:{x:20,y:30,width:100,height:100},imageAssetId:asset.id});
+    useWriterV2Store.getState().hydrateWriterSession({documentFingerprint:'hash-1',elements:[],assetRecords:[],documentMeta:createPdfOverlayWriterDocumentMeta({documentFingerprint:'hash-1',pageCount:1})});
+    try{
+      await commitDocumentMutation({command:command('hash-1','macro-image-commit'),label:'Insert editable image',beforeBytes:Uint8Array.from([1]),afterBytes:Uint8Array.from([2]),nextWriterElements:[image],nextWriterAssets:[asset],revisionMetadata:{beforePageCount:1,afterPageCount:1}});
+      expect(useWriterV2Store.getState().elements[0].imageAssetId).toBe(asset.id);
+      expect(useWriterV2Store.getState().assetRecords[0].documentFingerprint).toBe('hash-2');
+      expect((await persistence.loadAsset(asset.id,'hash-2'))?.dataUrl).toBe(asset.dataUrl);
+      expect(await applyUndo()).toBe(true);expect(useWriterV2Store.getState().elements).toHaveLength(0);
+      expect(await applyRedo()).toBe(true);expect(useWriterV2Store.getState().elements[0].imageAssetId).toBe(asset.id);
+      expect(useWriterV2Store.getState().assetRecords[0]).toMatchObject({id:asset.id,documentFingerprint:'hash-2',dataUrl:asset.dataUrl});
+    }finally{useWriterV2Store.getState().clearWriterV2();resetWriterPersistenceAdapterForTests();}
   });
 
   it('seamlessly re-indexes pending native deletion tombstones across page rewrites to the new revision', async () => {
