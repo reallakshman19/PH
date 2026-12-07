@@ -131,6 +131,13 @@ test('downloads a separate warned copy and keeps an unsupported native text edit
   expect((await recoveredCallout(page))?.text).toBe('Pending rich edit');
 });
 
+async function restoreUnsavedAnnotations(page: Page) {
+  const choice = page.getByRole('dialog', { name: 'Restore unsaved annotations?' });
+  await expect(choice).toBeVisible();
+  await choice.getByRole('button', { name: 'Restore annotations', exact: true }).click();
+  await expect(choice).toHaveCount(0);
+}
+
 test('drags the imported arrow and elbow independently and saves their non-orthogonal coordinates', async ({ page, browser }) => {
   test.setTimeout(90_000);
   const bytes = await source(true);
@@ -172,6 +179,7 @@ test('drags the imported arrow and elbow independently and saves their non-ortho
 
   await expect.poll(async () => (await recoveredCallout(page))?.knee?.x ?? 0, { timeout: 15_000 }).toBeCloseTo(194, 0);
   await open(page, bytes);
+  await restoreUnsavedAnnotations(page);
   await expect(callout.locator('img[data-native-annotation-appearance]')).toHaveCount(0);
   const output = await save(page);
   const saved = await PDFDocument.load(output);
@@ -317,6 +325,7 @@ test('editing imported rich FreeText survives refresh, drops stale preview and s
   // Reopen the *same source bytes*. Hydration must respect the user's
   // revision-bound edit provenance rather than replacing text from /Contents.
   await open(page, bytes);
+  await restoreUnsavedAnnotations(page);
   const recovered = page.locator('[data-native-annotation-id="imported-rich-callout"]');
   await expect(recovered.locator('img[data-native-annotation-appearance]')).toHaveCount(0);
   const recoveredBody = recovered.locator('[data-native-annotation-hit-target]');
@@ -396,6 +405,7 @@ test('native deletion survives a new admission of the original PDF only with a d
   // A new Open creates a fresh journal, so the event must be recovered from
   // the preceding durable journal, not the new in-memory Undo stack.
   await open(page, bytes);
+  await restoreUnsavedAnnotations(page);
   await expect(page.locator('[data-native-annotation-id="imported-line"]')).toHaveCount(0);
   const output = await PDFDocument.load(await save(page));
   const annots = output.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
