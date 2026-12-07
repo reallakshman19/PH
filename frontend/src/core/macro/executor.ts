@@ -313,6 +313,7 @@ export async function executeMacroRecipe(
 
   if (status === 'failed' && ctx.options?.rollbackOnError !== false && !rolledBack) {
     rollbackMacroTransaction(state, snapshot);
+    state.workingBytes=ctx.workingBytes;
     rolledBack = true;
     state.logs.push('[rollback] Macro failed — document restored to pre-run state');
   }
@@ -334,7 +335,10 @@ export async function executeMacroRecipe(
     try{
       const published=await materializeWorkflowWriterPdf(state.workingBytes,state.writerState,runtimeContext.options?.editableFallback);
       state.workingBytes=published.bytes;state.logs.push(...published.warnings);publicationWarning=published.warnings.length>0;detachedPublished=true;
-    }catch(error){publicationWarning=true;state.logs.push('[publication warning] '+String(error)+' Native PDF retained; editable objects remain in the execution result.');}
+    }catch(error){
+      publicationWarning=true;state.logs.push('[publication warning] '+String(error)+' Native PDF retained; editable objects remain in the execution result.');
+      if(sourceWriter){state.outputFiles.push({name:'Original-editable-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_'),bytes:ctx.workingBytes});state.logs.push('[recovery] Original editable source retained separately.');}
+    }
   }
   const hasErrors = stepResults.some(step => step.status === 'error');
   const hasWarnings = publicationWarning || resourceWarnings.length > 0 || stepResults.some(step => step.status === 'warning');

@@ -167,9 +167,12 @@ async function hydrateCustody(): Promise<void> {
   if (!hydration) {
     hydration = (async () => {
       useMacroOutputQueueStore.setState({ batchCustodyStatus: 'loading', batchCustodyError: null });
-      const [stored, report, receipts] = await Promise.all([
-        batchCustody.loadOutputs(), batchCustody.loadLatestReport(), batchCustody.loadReceipts(),
-      ]);
+      const adapter=batchCustody;
+      const [stored, report, receipts] = adapter.loadCustodySnapshot
+        ? await adapter.loadCustodySnapshot().then(snapshot=>[snapshot.outputs,snapshot.report,snapshot.receipts] as const)
+        : await Promise.all([adapter.loadOutputs(), adapter.loadLatestReport(), adapter.loadReceipts()]);
+      if(adapter!==batchCustody)return;
+      const recoveryWarnings:string[]=[];
       // IndexedDB getAll follows UUID primary keys, NOT execution order.
       // Restore stable batch-group FIFO with the saved staging time and
       // exact per-input/per-output ordinals; never infer order from filenames.
@@ -180,18 +183,23 @@ async function hydrateCustody(): Promise<void> {
         || (left.sourceOutputIndex ?? 0) - (right.sourceOutputIndex ?? 0),
       );
       const occurrences = new Set<string>();
+      const recoverable:MacroOutputQueueItem[]=[];
       for (const row of stored) {
-        validateRecoveredBatch(row);
-        const occurrence = `${row.batchRunId}:${row.sourceInputIndex}:${row.sourceOutputIndex}`;
-        if (occurrences.has(occurrence)) {
-          throw new Error('RECOVERY_OCCURRENCE_DUPLICATED: two outputs have one custody identity.');
-        }
-        occurrences.add(occurrence);
-        if (await FileAdapter.hashBytes(row.bytes) !== row.outputSha256) {
-          throw new Error(`RECOVERY_OUTPUT_HASH_MISMATCH: ${row.name}`);
+        try{
+          validateRecoveredBatch(row);
+          const occurrence = `${row.batchRunId}:${row.sourceInputIndex}:${row.sourceOutputIndex}`;
+          if(occurrences.has(occurrence))throw Error('RECOVERY_OCCURRENCE_DUPLICATED: two outputs have one custody identity.');
+          occurrences.add(occurrence);
+          if(await FileAdapter.hashBytes(row.bytes)!==row.outputSha256)throw Error('RECOVERY_OUTPUT_HASH_MISMATCH: '+row.name);
+          recoverable.push(row);
+        }catch(error){
+          const warning=String(error)+' — original retained; save a separate recovery copy if needed.';
+          recoveryWarnings.push(warning);
+          if(row.id&&row.bytes instanceof Uint8Array)recoverable.push({...row,name:row.name||'Recovery-'+row.id+'.pdf',custodyWarning:warning});
         }
       }
       const savedReceiptIds = new Set<string>();
+      const validReceipts:BatchOutputReceipt[]=[];
       for (const receipt of receipts) {
         if (!receipt.id || !receipt.batchRunId || !/^sha256:[a-f0-9]{64}$/.test(receipt.outputSha256)
           || !/^sha256:[a-f0-9]{64}$/.test(receipt.sourceSha256)
@@ -201,22 +209,28 @@ async function hydrateCustody(): Promise<void> {
           || !['native-readback-verified', 'browser-user-confirmed', 'discarded-without-receipt'].includes(receipt.method)
           || savedReceiptIds.has(receipt.id)
           || stored.some((row) => row.id === receipt.id)) {
-          throw new Error('RECOVERY_RECEIPT_IDENTITY_INVALID: receipt ledger conflicts with queued PDFs.');
+          recoveryWarnings.push('RECOVERY_RECEIPT_IDENTITY_INVALID: receipt ledger conflicts with queued PDFs; original entries retained.');
+          continue;
         }
         savedReceiptIds.add(receipt.id);
+        validReceipts.push(receipt);
       }
-      receipts.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
+      validReceipts.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
+      if(adapter!==batchCustody)return;
       useMacroOutputQueueStore.setState((state) => {
         const currentIds = new Set(state.outputs.map((item) => item.id));
         return {
           outputs: [
-            ...stored.filter((item) => !currentIds.has(item.id)),
-            ...state.outputs.filter(item=>!savedReceiptIds.has(item.id)),
+            ...recoverable.filter((item) => !currentIds.has(item.id)),
+            ...state.outputs.filter(item=>!savedReceiptIds.has(item.id)).map(item=>{
+              const storedRow=recoverable.find(row=>row.id===item.id);
+              return storedRow?.custodyWarning?{...item,custodyWarning:storedRow.custodyWarning}:item;
+            }),
           ],
           lastBatchReport: state.lastBatchReport ?? report,
-          batchReceipts: receipts,
+          batchReceipts: validReceipts,
           batchCustodyStatus: batchCustody.persistent ? 'persistent' : 'volatile',
-          batchCustodyError: null,
+          batchCustodyError: recoveryWarnings.length?recoveryWarnings.join('\n'):null,
         };
       });
     })().catch(failCustody);
@@ -329,7 +343,11 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
     });
     await hydrateCustody();
     const batchRows = get().outputs.filter((row) => row.sourceKind === 'batch');
-    const discarded = batchRows.map((row) => receiptFor(row, 'discarded-without-receipt'));
+    const discarded:BatchOutputReceipt[]=[];
+    for(const row of batchRows){
+      try{discarded.push(receiptFor(row,'discarded-without-receipt'));}
+      catch(error){set({batchCustodyError:'An output with invalid receipt identity was retained: '+String(error)});}
+    }
     try {
       // Journal every intentional destruction in the same transaction that
       // removes the last recoverable browser-local copy.

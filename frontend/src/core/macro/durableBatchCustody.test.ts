@@ -136,7 +136,7 @@ describe('WP07 R4 durable batch output custody contract', () => {
     });
   });
 
-  it('blocks recovery on changed persisted bytes without silently deleting corrupt originals', async () => {
+  it('recovers healthy PDFs alongside changed persisted bytes and marks the damaged record', async () => {
     const files = await outputGroup();
     const ids = await useMacroOutputQueueStore.getState().enqueueBatchOutputs(files);
     const stored = await adapter.loadOutputs();
@@ -150,10 +150,13 @@ describe('WP07 R4 durable batch output custody contract', () => {
           : row);
       },
     });
-    await expect(useMacroOutputQueueStore.getState().hydrateBatchCustody())
-      .rejects.toThrow(/RECOVERY_OUTPUT_HASH_MISMATCH/);
-    expect(useMacroOutputQueueStore.getState().outputs).toHaveLength(0);
-    expect(useMacroOutputQueueStore.getState().batchCustodyStatus).toBe('blocked');
+    await useMacroOutputQueueStore.getState().hydrateBatchCustody();
+    const recovered=useMacroOutputQueueStore.getState();
+    expect(recovered.outputs).toHaveLength(2);
+    expect(recovered.outputs.find(row=>row.id===ids[0])?.custodyWarning).toBeUndefined();
+    expect(recovered.outputs.find(row=>row.id===ids[1])?.custodyWarning).toContain('RECOVERY_OUTPUT_HASH_MISMATCH');
+    expect(recovered.batchCustodyError).toContain('RECOVERY_OUTPUT_HASH_MISMATCH');
+    expect(recovered.batchCustodyStatus).toBe('volatile');
     expect(await adapter.loadOutputs()).toHaveLength(2);
     configureBatchCustodyAdapter(adapter);
     await useMacroOutputQueueStore.getState().hydrateBatchCustody();

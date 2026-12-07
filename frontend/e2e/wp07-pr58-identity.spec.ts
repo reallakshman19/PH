@@ -1289,3 +1289,35 @@ test('Find and Tag workflow annotates both native and raster tags on a mixed she
     expect(text).toContain('Inspect native valve');expect(text).toContain('Inspect scanned actuator');
   }finally{await out.destroy();}
 });
+
+// Two actual pages in one browser context share IndexedDB and BroadcastChannel.
+test('A22-R: ordinary extracted PDF publication and receipt reconcile across two tabs',async({page,context})=>{
+  const other=await context.newPage();
+  try{
+    await openDocumentAndBuilder(other,await createR5RotatedAnnotatedSource());
+    await other.locator('[data-macro-builder="true"]').getByRole('button',{name:'Close',exact:true}).click();
+    await openDocumentAndBuilder(page);
+    await importRecipe(page,[{op:'extract_pages',selector:{mode:'list',pages:[2]},outputName:'cross-tab-page-b.pdf'}]);
+    const builder=page.locator('[data-macro-builder="true"]');
+    await builder.getByTestId('macro-builder-run').click();
+    await expect(builder.getByText('Workflow complete.',{exact:false})).toContainText('queued');
+    await builder.getByRole('button',{name:'Close',exact:true}).click();
+    const firstQueue=page.getByTestId('macro-output-queue');
+    await expect(firstQueue).toContainText('cross-tab-page-b.pdf');
+    await other.bringToFront();
+    const secondQueue=other.getByTestId('macro-output-queue');
+    await expect(secondQueue).toContainText('cross-tab-page-b.pdf',{timeout:15_000});
+    const [download]=await Promise.all([other.waitForEvent('download'),secondQueue.getByRole('button',{name:'Save',exact:true}).click()]);
+    expect(download.suggestedFilename()).toBe('cross-tab-page-b.pdf');
+    const native=await getDocument({data:new Uint8Array(await readFile(await download.path() as string))}).promise;
+    try{
+      expect(native.numPages).toBe(1);
+      const content=await (await native.getPage(1)).getTextContent();
+      expect(content.items.map(item=>'str' in item?item.str:'').join(' ')).toContain('WP07 NATIVE SOURCE PAGE B');
+    }finally{await native.destroy();}
+    await secondQueue.getByRole('button',{name:'Confirm received'}).click();
+    await expect(secondQueue).toHaveCount(0);
+    await page.bringToFront();
+    await expect(firstQueue).toHaveCount(0,{timeout:15_000});
+  }finally{await other.close();}
+});

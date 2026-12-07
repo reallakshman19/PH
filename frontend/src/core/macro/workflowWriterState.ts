@@ -106,7 +106,7 @@ export async function prepareDetachedWorkflowSource(bytes:Uint8Array,pageCount:n
   if(bytes.byteLength<5||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')return {bytes,warnings:[]};
   const {readDetachedEmbeddedWriterProject}=await import('@/core/writer-v2/export/projectImportController');
   const project=await readDetachedEmbeddedWriterProject(bytes,signal);
-  if(!project)return {bytes,warnings:[]};
+  if(!project||!project.elements.length)return {bytes,warnings:[]};
   if(project.originalPdfPageCount!==pageCount||project.documentMeta?.mode==='blankDocument'||project.ocrProject||project.engineeringProject||project.engineeringV3||project.elements.some(element=>element.flowToPages||element.pdfFlowSlots?.length||element.pdfFlowBasis)){
     return {bytes,warnings:[...project.warnings,'Source contains flow or project-level dependencies not yet transferable as a detached overlay.'],unsupported:true};
   }

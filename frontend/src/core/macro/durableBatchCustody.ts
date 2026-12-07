@@ -48,6 +48,8 @@ interface BatchCustodyDb extends DBSchema {
 export interface BatchCustodyAdapter {
   readonly persistent: boolean;
   loadOutputs(): Promise<MacroOutputQueueItem[]>;
+  /** Read one consistent revision of pending PDFs, receipts and report. */
+  loadCustodySnapshot?():Promise<{outputs:MacroOutputQueueItem[];receipts:BatchOutputReceipt[];report:BatchRunResult|null}>;
   loadWorkflowOutputs?():Promise<MacroOutputQueueItem[]>;
   stageWorkflowOutputs?(rows:readonly MacroOutputQueueItem[]):Promise<void>;
   deleteWorkflowOutputs?(ids:readonly string[]):Promise<void>;
@@ -137,6 +139,14 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
     return this.dbPromise;
   }
 
+  async loadCustodySnapshot(){
+    const db=await this.db();
+    const tx=db.transaction(['outputs','receipts','reports'],'readonly');
+    const [outputs,receipts,report]=await Promise.all([tx.objectStore('outputs').getAll(),tx.objectStore('receipts').getAll(),tx.objectStore('reports').get('latest')]);
+    await tx.done;
+    return {outputs:outputs.map(cloneRow),receipts,report:report?cloneReport(report.report):null};
+  }
+
   async loadOutputs() {
     const db = await this.db();
     return (await db.getAll('outputs')).map(cloneRow);
@@ -160,10 +170,12 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
   async stageGroup(rows: readonly MacroOutputQueueItem[]) {
     assertBatchRows(rows);
     const db = await this.db();
-    const tx = db.transaction('outputs', 'readwrite');
+    const tx = db.transaction(['outputs','receipts'], 'readwrite');
     try {
+      const retired=await tx.objectStore('receipts').getAll();
+      if(retired.some(receipt=>receipt.batchRunId===rows[0].batchRunId&&receipt.sourceInputIndex===rows[0].sourceInputIndex))throw Error('Batch occurrence has already been acknowledged or discarded.');
       for (const row of rows) {
-        await tx.store.add(cloneRow(row));
+        await tx.objectStore('outputs').add(cloneRow(row));
       }
       await tx.done;
     } catch (error) {
