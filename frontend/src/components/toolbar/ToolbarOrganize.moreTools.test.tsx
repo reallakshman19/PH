@@ -46,7 +46,7 @@ describe('ToolbarOrganize More organize tools', () => {
 
     fireEvent.click(screen.getByTestId('toolbar-organize-more-btn'));
     fireEvent.click(screen.getByTestId('organize-menu-normalize'));
-    expect(screen.getByText(/Normalize Page Dimensions/i)).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Resize pages' })).toBeInTheDocument();
   });
 
   it('responds to pdf-hub:organize-action custom events for Command Palette shortcuts', () => {

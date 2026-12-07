@@ -220,7 +220,7 @@ describe('ThumbnailActionStrip header/footer migration', () => {
     expect(screen.getByText('Logical Page Labels')).toBeInTheDocument();
   });
 
-  it('renders Collate and Normalize buttons and opens NormalizePageSizeDialog when clicked', async () => {
+  it('opens Resize pages and submits the selected sheet IDs through the resize command', async () => {
     render(
       <ThumbnailActionStrip
         selectedPages={[1, 2]}
@@ -229,7 +229,7 @@ describe('ThumbnailActionStrip header/footer migration', () => {
     );
 
     const collateBtn = screen.getByRole('button', { name: 'Collate with PDF' });
-    const normalizeBtn = screen.getByRole('button', { name: 'Normalize page dimensions' });
+    const normalizeBtn = screen.getByRole('button', { name: 'Resize pages' });
 
     expect(collateBtn).toBeInTheDocument();
     expect(normalizeBtn).toBeInTheDocument();
@@ -237,7 +237,7 @@ describe('ThumbnailActionStrip header/footer migration', () => {
     fireEvent.click(normalizeBtn);
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('Normalize Page Dimensions')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Resize pages' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('normalize-submit-button'));
 
@@ -245,10 +245,9 @@ describe('ThumbnailActionStrip header/footer migration', () => {
       expect(mocks.execute).toHaveBeenCalledWith(
         expect.objectContaining({
           command: expect.objectContaining({
-            type: 'APPLY_WORKING_COPY',
+            type: 'RESIZE_PAGES',
             payload: expect.objectContaining({
-              binaryResourceId: 'binary:normalized',
-              reason: expect.stringContaining('Normalize page dimensions'),
+              preset: 'A4', strategy: 'center', pageIndices: [0, 1],
             }),
           }),
         }),

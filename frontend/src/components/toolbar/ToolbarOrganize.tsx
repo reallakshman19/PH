@@ -647,15 +647,14 @@ export const ToolbarOrganize: React.FC = () => {
   };
 
   const confirmNormalizeDimensions = async (options: NormalizeOptions) => {
-    if (!workingBytes || !documentKey) return;
-    await executeNormalizePageDimensions({
+    if (!workingBytes || !documentKey) return false;
+    return executeNormalizePageDimensions({
       workingBytes,
       documentKey,
       pageCount,
       options,
       addToast,
     });
-    setIsNormalizeDialogOpen(false);
   };
 
   useEffect(() => {

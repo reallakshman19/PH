@@ -629,16 +629,11 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
   };
 
   const confirmNormalizeDimensions = async (options: NormalizeOptions) => {
-    if (!workingBytes || !documentKey) return;
-    try {
-      await executeNormalizePageDimensions({
+    if (!workingBytes || !documentKey) return false;
+    return executeNormalizePageDimensions({
         workingBytes, documentKey, pageCount: useSessionStore.getState().pageCount,
         options, addToast, sourceTag: 'thumbnail-menu',
       });
-    } finally {
-      setIsNormalizeOpen(false);
-      onClose();
-    }
   };
 
   const confirmBatesNumbering = async (options: BatesNumberingOptions) => {
@@ -1109,7 +1104,7 @@ export const ThumbnailContextMenu: React.FC<ThumbnailContextMenuProps> = ({
           setIsNormalizeOpen(false);
           onClose();
         }}
-        onConfirm={(options) => void confirmNormalizeDimensions(options)}
+        onConfirm={confirmNormalizeDimensions}
       />
     );
   }

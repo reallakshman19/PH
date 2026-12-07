@@ -1,7 +1,7 @@
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 
-export type PageDimensionPreset = 'A4' | 'Letter' | 'Legal' | 'A3' | 'MatchFirstPage' | 'Custom';
+export type PageDimensionPreset = 'A0' | 'A1' | 'A2' | 'A3' | 'A4' | 'A5' | 'Letter' | 'Legal' | 'MatchFirstPage' | 'Custom';
 
 export interface PageDimension {
   width: number;
@@ -9,7 +9,11 @@ export interface PageDimension {
 }
 
 export const PRESET_DIMENSIONS: Record<Exclude<PageDimensionPreset, 'MatchFirstPage' | 'Custom'>, PageDimension> = {
+  A0: { width: 2383.94, height: 3370.39 },
+  A1: { width: 1683.78, height: 2383.94 },
+  A2: { width: 1190.55, height: 1683.78 },
   A4: { width: 595.28, height: 841.89 },
+  A5: { width: 419.53, height: 595.28 },
   Letter: { width: 612, height: 792 },
   Legal: { width: 612, height: 1008 },
   A3: { width: 841.89, height: 1190.55 },

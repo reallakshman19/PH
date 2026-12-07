@@ -350,8 +350,8 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
   };
 
   const confirmNormalizeDimensions = async (options: NormalizeOptions) => {
-    if (!workingBytes || !documentKey) return;
-    await executeNormalizePageDimensions({
+    if (!workingBytes || !documentKey) return false;
+    return executeNormalizePageDimensions({
       workingBytes, documentKey, pageCount, options, addToast, sourceTag: 'thumbnail-menu',
     });
   };
@@ -413,9 +413,9 @@ export const ThumbnailActionStrip: React.FC<ThumbnailActionStripProps> = ({
         icon={<Crop className="h-3.5 w-3.5 shrink-0" />} disabled={!workingBytes} onClick={() => setIsCropOpen(true)} />
       <PageActionButton
         compact={compact}
-        label="Normalize page dimensions"
-        tooltip="Normalize page dimensions"
-        caption="Normalize page size"
+        label="Resize pages"
+        tooltip="Resize pages"
+        caption="Resize pages"
         icon={<Maximize2 className="h-3.5 w-3.5 shrink-0" />}
         onClick={() => setIsNormalizeOpen(true)}
         disabled={!workingBytes}

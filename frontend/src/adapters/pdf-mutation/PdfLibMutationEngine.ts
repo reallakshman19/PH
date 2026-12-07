@@ -52,6 +52,7 @@ import type {
   PdfMutationSession,
 } from '@/core/pdf-mutation/types';
 
+import { applyPdfResizeAtOriginalScale, type NativeResizeOptions } from '@/core/pdf-mutation/pdfNativePageResize';
 import { applyPdfCrop, type CropMarginOptions } from '@/core/pdf-mutation/pdfMarginCropping';
 
 type PdfLibDocument = import('pdf-lib').PDFDocument;
@@ -96,6 +97,13 @@ class PdfLibMutationSession implements PdfMutationSession {
       displayWidth: sideways ? crop.height : crop.width,
       displayHeight: sideways ? crop.width : crop.height,
     };
+  }
+
+  resizePagesAtOriginalScale(options: NativeResizeOptions) {
+    this.assertOpen('resize pages at original scale');
+    const changes = applyPdfResizeAtOriginalScale(this.document, this.lib, { ...options, signal: this.signal });
+    if (changes.length) this.preserveFieldAppearances = true;
+    return changes;
   }
 
   cropPages(options: CropMarginOptions) {
