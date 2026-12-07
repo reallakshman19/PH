@@ -30,7 +30,7 @@ import { useMockPdf } from '@/hooks/useMockPdf';
 const SearchResults = React.lazy(() => import('@/components/sidebar/SearchPanel')
   .then(({ SearchPanel }) => ({ default: SearchPanel })));
 
-const brandIconUrl = `${import.meta.env.BASE_URL}docplane-icon.png`;
+const brandIconUrl = `${import.meta.env.BASE_URL}docspace-icon.png`;
 
 function BrandIcon() {
   return <img data-testid="docspace-brand-icon" src={brandIconUrl} width={34} height={34}

@@ -3,7 +3,7 @@
  *
  * Integrates all 5 tables (Coordinates, Branches, Restraints, Weights, Displacements)
  * into a single unified piping stress model, ready for CAESAR II XML generation or
- * 1-click cross-app launching into https://reallakshman19.github.io/XML_Compare_Utilities/.
+ * an optional cross-app launch to XML Builder.
  *
  * Invariant INV-4: Pure TypeScript domain types without library dependencies.
  */
@@ -36,8 +36,18 @@ import type {
   PipelineCoordinateExportOptions,
 } from './types';
 
-export const XML_COMPARE_UTILITIES_BASE_URL =
-  'https://reallakshman19.github.io/XML_Compare_Utilities/';
+/** Optional deploy-time integration. Reject arbitrary schemes and credential-bearing URLs. */
+export function parseXmlBuilderBaseUrl(value: string | undefined): URL | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
+      ? url
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Extracts all 5 XML Builder tables from the current document annotations.
@@ -88,7 +98,7 @@ export function serializeXmlBuilderTablesToTsv(model: FullXmlBuilderModel): {
  */
 export function createXmlBuilderLaunchUrl(
   model: FullXmlBuilderModel,
-  baseUrl: string = XML_COMPARE_UTILITIES_BASE_URL,
+  baseUrl: URL,
 ): string {
   const tables = serializeXmlBuilderTablesToTsv(model);
   const payload = JSON.stringify({
@@ -99,6 +109,6 @@ export function createXmlBuilderLaunchUrl(
   });
 
   const encoded = encodeURIComponent(payload);
-  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const cleanBase = baseUrl.href.replace(/\/+$/, '');
   return `${cleanBase}/?tab=utilities&tool=xml-builder#customInput=${encoded}`;
 }

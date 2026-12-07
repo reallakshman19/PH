@@ -39,6 +39,7 @@ import type { BranchDraftSpec, TableKind } from '@/core/pipeline-geometry/table-
 import {
   serializeXmlBuilderTablesToTsv,
   createXmlBuilderLaunchUrl,
+  parseXmlBuilderBaseUrl,
 } from '@/core/pipeline-geometry/pipelineModelAggregator';
 import { buildDirectCaesarXmlFromTables } from '@/core/pipeline-geometry/caesar-engine/customInputXmlWriter';
 import { Button } from '@/components/ui/Button';
@@ -335,8 +336,10 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
     URL.revokeObjectURL(url);
   };
 
+  const xmlBuilderBase = parseXmlBuilderBaseUrl(import.meta.env.VITE_XML_BUILDER_URL);
   const handleLaunchXmlBuilder = () => {
-    const launchUrl = createXmlBuilderLaunchUrl(fullModel);
+    if (!xmlBuilderBase) return;
+    const launchUrl = createXmlBuilderLaunchUrl(fullModel, xmlBuilderBase);
     window.open(launchUrl, '_blank', 'noopener,noreferrer');
   };
 
@@ -1205,8 +1208,8 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
           </Button>
         </div>
 
-        {/* Primary Cross-App Bridge Button */}
-        <Button
+        {/* The local exports above remain available without a configured remote. */}
+        {xmlBuilderBase && <Button
           type="button"
           variant="primary"
           onClick={handleLaunchXmlBuilder}
@@ -1215,7 +1218,7 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
         >
           <ExternalLink className="w-3.5 h-3.5" />
           <span>Open in XML Builder (Web App)</span>
-        </Button>
+        </Button>}
       </div>
 
       {showCalibrationDialog && (

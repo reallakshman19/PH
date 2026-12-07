@@ -277,7 +277,7 @@ export const ToolbarFile: React.FC = () => {
         }catch(cause){addToast({type:'info',title:'Native resources retained',message:String(cause)});}
       })()}>Clean unused assets</Button>
       {isBlankWriterDocument ? (<>
-        <Tooltip content="Download an editable DocPlane project (ZIP)">
+        <Tooltip content="Download an editable DocSpace project (ZIP)">
           <Button aria-label="Save Writer Project" variant="ghost" size="sm" className="h-8 gap-1.5"
             onClick={() => void handleWriterProjectSave()}>
             <Save className="w-4 h-4" />

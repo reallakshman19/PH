@@ -16,18 +16,18 @@ try {
   const response = await page.goto(url.href, { waitUntil: 'load', timeout: 60_000 });
   if (!response?.ok()) throw new Error('Production entry point did not return HTTP 200');
   await page.getByTestId('theme-toggle').waitFor({ state: 'visible', timeout: 30_000 });
-  await page.waitForFunction(() => document.title === 'DocPlane');
+  await page.waitForFunction(() => document.title === 'DocSpace');
   await page.waitForFunction(() => {
     const icon = document.querySelector('[data-testid="docspace-brand-icon"]');
     return icon instanceof HTMLImageElement && icon.complete && icon.naturalWidth > 0;
   });
   const icon = await page.getByTestId('docspace-brand-icon').evaluate(img => ({ src: img.currentSrc, width: img.naturalWidth }));
   const favicon = await page.locator('link[rel="icon"]').evaluate(link => link.href);
-  if (icon.width !== 128 || icon.src !== favicon || new URL(favicon).pathname !== new URL('docplane-icon.png', url).pathname) {
-    throw new Error('DocPlane header and favicon did not load the shared icon');
+  if (icon.width !== 128 || icon.src !== favicon || new URL(favicon).pathname !== new URL('docspace-icon.png', url).pathname) {
+    throw new Error('DocSpace header and favicon did not load the shared icon');
   }
   if (failures.length) throw new Error('Production page errors: ' + failures.join('; '));
-  console.log('Production DocPlane shell loaded at ' + url.pathname);
+  console.log('Production DocSpace shell loaded at ' + url.pathname);
 } finally {
   await browser.close();
 }

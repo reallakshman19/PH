@@ -54,6 +54,8 @@ jobs:
         run: python3 -B frontend/scripts/test-retain-pages-release-assets.py
       - name: Verify production artifact
         run: node frontend/scripts/verify-pages-artifact.mjs frontend/dist /Pdf-Hub/
+      - name: Verify fresh public surface
+        run: node frontend/scripts/verify-public-surface.mjs frontend/dist /Pdf-Hub/
       - name: Install Chromium for production smoke
         run: pnpm -C frontend exec playwright install --with-deps chromium
       - name: Smoke-test compiled application
