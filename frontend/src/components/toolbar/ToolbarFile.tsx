@@ -1,3 +1,5 @@
+import { cleanupNativeAssets } from '@/core/document/cleanupNativeAssets';
+import { requestRecoveryImport } from '@/core/document/recoveryImportRequest';
 import React from 'react';
 import { Button } from '@/components/ui/Button';
 import { FolderOpen, Save, Download, FileOutput, ShieldCheck, Printer, FilePlus2 } from 'lucide-react';
@@ -12,7 +14,6 @@ import { openWithPasswordRetry } from '@/core/pdf/passwordPromptBridge';
 import {
   buildCurrentFlattenedPdf,
   downloadCurrentAnnotationRecovery,
-  importCurrentAnnotationRecovery,
   performEditablePdfSave,
 } from '@/core/document/fileSaveWorkflow';
 import { useSessionStore } from '@/core/session/store';
@@ -37,7 +38,6 @@ export const ToolbarFile: React.FC = () => {
   } | null>(null);
   const [pdfADialogOpen, setPdfADialogOpen] = React.useState(false);
   const savePreflightSequence = React.useRef(0);
-  const recoveryInput = React.useRef<HTMLInputElement>(null);
   const historyJournalId=useSessionStore(state=>state.historyJournalId);
   const [historyArchives,setHistoryArchives]=React.useState<import('@/core/document-history/journal/recoveryExecutor').ArchivedHistoryVersion[]>([]);
   const [historyArchiveName,setHistoryArchiveName]=React.useState('');
@@ -269,13 +269,7 @@ export const ToolbarFile: React.FC = () => {
         </Button>
       </Tooltip>
 
-      <Button variant="ghost" size="sm" onClick={()=>void (async()=>{
-        try{
-          const {cleanUnusedNativeClipboardResources}=await import('@/core/pdf-annotations/nativeClipboardGc');
-          const result=await cleanUnusedNativeClipboardResources();
-          addToast({type:'info',title:'Native resource cleanup',message:result.removed.length+' unused resource(s) removed; '+result.reclaimedBytes+' bytes reclaimed. '+result.warnings.join(' '),duration:10000});
-        }catch(cause){addToast({type:'info',title:'Native resources retained',message:String(cause)});}
-      })()}>Clean unused assets</Button>
+      <Button variant="ghost" size="sm" onClick={() => void cleanupNativeAssets(addToast)}>Clean unused assets</Button>
       {isBlankWriterDocument ? (<>
         <Tooltip content="Download an editable DocPlane project (ZIP)">
           <Button aria-label="Save Writer Project" variant="ghost" size="sm" className="h-8 gap-1.5"
@@ -310,9 +304,7 @@ export const ToolbarFile: React.FC = () => {
 
       {workingBytes && (recoveryIncomplete || isDirty) && <Button variant="ghost" size="sm" onClick={() => void downloadCurrentAnnotationRecovery(addToast)}>Download recovery data</Button>}
       {workingBytes && <>
-        <input ref={recoveryInput} type="file" accept=".json,application/json" hidden aria-label="Recovery data file"
-          onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importCurrentAnnotationRecovery(file, addToast); }} />
-        <Button variant="ghost" size="sm" onClick={() => recoveryInput.current?.click()}>Import recovery data</Button>
+        <Button variant="ghost" size="sm" onClick={requestRecoveryImport}>Import recovery data</Button>
         {historyJournalId&&<Button variant="ghost" size="sm" onClick={()=>void browseHistoryArchives()}>History recovery</Button>}
         {historyArchiveJournal===historyJournalId&&historyArchives.length>0&&<>
           <select aria-label="Archived history version" className="max-w-48 bg-transparent text-xs border rounded p-1" value={historyArchiveName}

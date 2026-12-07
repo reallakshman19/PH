@@ -45,15 +45,13 @@ export const AutomateRibbonControls: React.FC = () => {
   const capabilities = useCapabilities();
   const addToast = useToastStore((state) => state.addToast);
   const {
-    leftPanelWidth,
-    setLeftPanelWidth,
+    setLeftPanelVisible,
     setSidebarTab,
     setMacroBuilderOpen,
     setMacroBuilderSource,
   } = useEditorStore(
     useShallow((state) => ({
-      leftPanelWidth: state.leftPanelWidth,
-      setLeftPanelWidth: state.setLeftPanelWidth,
+      setLeftPanelVisible: state.setLeftPanelVisible,
       setSidebarTab: state.setSidebarTab,
       setMacroBuilderOpen: state.setMacroBuilderOpen,
       setMacroBuilderSource: state.setMacroBuilderSource,
@@ -129,9 +127,7 @@ export const AutomateRibbonControls: React.FC = () => {
 
   const openAutomatePanel = () => {
     setSidebarTab('macros');
-    if (leftPanelWidth < 1) {
-      setLeftPanelWidth(20);
-    }
+    setLeftPanelVisible(true);
     setMenuOpen(false);
   };
 

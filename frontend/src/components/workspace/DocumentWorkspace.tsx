@@ -241,7 +241,7 @@ export const DocumentWorkspace: React.FC = () => {
     existingTextSelection,
     setExistingTextSelection,
     setInspectorTab,
-    setRightPanelWidth,
+    setRightPanelVisible,
     setMobileSheetOpen,
     cadGridMode,
     cadIsoplane,
@@ -258,8 +258,8 @@ export const DocumentWorkspace: React.FC = () => {
       state.setExistingTextSelection,
     setInspectorTab:
       state.setInspectorTab,
-    setRightPanelWidth:
-      state.setRightPanelWidth,
+    setRightPanelVisible:
+      state.setRightPanelVisible,
     setMobileSheetOpen:
       state.setMobileSheetOpen,
     cadGridMode:
@@ -1287,13 +1287,8 @@ export const DocumentWorkspace: React.FC = () => {
 
         if (isMobile) {
           setMobileSheetOpen(true);
-        } else if (
-          useEditorStore
-            .getState()
-            .rightPanelWidth
-          <= 0.1
-        ) {
-          setRightPanelWidth(18);
+        } else {
+          setRightPanelVisible(true);
         }
       },
       [
@@ -1303,7 +1298,7 @@ export const DocumentWorkspace: React.FC = () => {
         setInspectorTab,
         setMobileSheetOpen,
         setPage,
-        setRightPanelWidth,
+        setRightPanelVisible,
       ],
     );
 

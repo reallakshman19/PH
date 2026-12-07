@@ -14,6 +14,7 @@ describe('ToolbarMacro', () => {
     useEditorStore.setState({
       sidebarTab: 'thumbnails',
       leftPanelWidth: 0,
+      lastLeftPanelWidth: 30,
     });
   });
 
@@ -29,6 +30,6 @@ describe('ToolbarMacro', () => {
     fireEvent.click(screen.getByTestId('open-automate'));
 
     expect(useEditorStore.getState().sidebarTab).toBe('macros');
-    expect(useEditorStore.getState().leftPanelWidth).toBe(20);
+    expect(useEditorStore.getState().leftPanelWidth).toBe(30);
   });
 });
