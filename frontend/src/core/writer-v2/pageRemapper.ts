@@ -134,10 +134,17 @@ export function remapWriterAfterRotate(
 
   return elements.map((element) => {
     const rotation = rotationMap.get(element.pageIndex);
-    if (!rotation) return element;
+    // Continuation regions have their own approved display-space basis; a
+    // page can be rotated even when the source story lives on another page.
+    const slots=element.pdfFlowSlots?.map(slot=>{
+      const change=rotationMap.get(slot.pageIndex);if(!change)return slot;
+      const delta=((change.angle%360)+360)%360;if(!delta)return slot;
+      return {...slot,rect:rotateRect(slot.rect,delta,slot.basis.width,slot.basis.height),basis:rotateBasis(slot.basis,delta)};
+    });
+    if (!rotation) return slots?.some((slot,i)=>slot!==element.pdfFlowSlots?.[i])?cloneElement(element,{pdfFlowSlots:slots}):element;
 
     const angle = ((rotation.angle % 360) + 360) % 360;
-    if (angle === 0) return element;
+    if (angle === 0) return slots?.some((slot,i)=>slot!==element.pdfFlowSlots?.[i])?cloneElement(element,{pdfFlowSlots:slots}):element;
 
     const anchor=element.callout?.anchorPoint;
     const rotatedAnchor=anchor?rotateRect({x:anchor.x,y:anchor.y,width:0,height:0},angle,rotation.width,rotation.height):undefined;
@@ -146,12 +153,18 @@ export function remapWriterAfterRotate(
       rect: rotateRect(
         element.rect,
         angle,
-        rotation.width,
-        rotation.height,
+        element.pdfFlowBasis?.width??rotation.width,
+        element.pdfFlowBasis?.height??rotation.height,
       ),
+      ...(element.pdfFlowBasis?{pdfFlowBasis:rotateBasis(element.pdfFlowBasis,angle)}:{}),
+      ...(slots?{pdfFlowSlots:slots}:{}),
       updatedAt: new Date().toISOString(),
     });
   });
+}
+
+function rotateBasis(basis:NonNullable<WriterElementV2['pdfFlowBasis']>,angle:number):NonNullable<WriterElementV2['pdfFlowBasis']>{
+  return {...basis,rotation:(basis.rotation+angle)%360,width:angle%180?basis.height:basis.width,height:angle%180?basis.width:basis.height};
 }
 
 function rotateRect(

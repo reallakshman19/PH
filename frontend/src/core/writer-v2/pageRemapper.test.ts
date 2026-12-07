@@ -99,6 +99,17 @@ describe('Writer V2 page remapper', () => {
     );
   });
 
+  it('rotates a callout leader and box together',()=>{
+    const item:WriterElementV2={...element('callout',0),type:'textCallout',callout:{anchorPoint:{x:40,y:80},leaderStyle:'arrow',leaderColor:'#000000',leaderWidth:1}};
+    const [next]=remapWriterAfterRotate([item],[{pageIndex:0,angle:90,width:400,height:600}]);
+    expect(next.callout?.anchorPoint).toEqual({x:520,y:40});expect(next.rect).toEqual({x:540,y:10,width:40,height:30});
+  });
+  it('updates the basis and rectangle of a linked continuation when its page rotates independently',()=>{
+    const basis={x:0,y:0,width:400,height:600,rotation:0,userUnit:1};
+    const story={...element('story',0),pdfFlowBasis:basis,pdfFlowSlots:[{pageId:'next',pageIndex:1,rect:{x:10,y:20,width:30,height:40},basis}]};
+    const [next]=remapWriterAfterRotate([story],[{pageIndex:1,angle:90,width:400,height:600}]);
+    expect(next.rect).toEqual(story.rect);expect(next.pdfFlowSlots?.[0]).toMatchObject({pageId:'next',rect:{x:540,y:10,width:40,height:30},basis:{width:600,height:400,rotation:90}});
+  });
   it('rotates overlay rectangles with their page', () => {
     const next = remapWriterAfterRotate(
       [element('a', 0, { x: 10, y: 20, width: 30, height: 40 })],

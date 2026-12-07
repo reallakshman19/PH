@@ -14,15 +14,13 @@ export interface WorkflowWriterState {
 /** Native additive operations retain the normal Writer-over-PDF layer order.
  * Conditional children choose their own transition; geometry/content-reading
  * operations use the configured recovery policy only when an overlay exists. */
-export function canCarryWorkflowWriter(step:MacroStep,detached=false):boolean{
+export function canCarryWorkflowWriter(step:MacroStep,_detached=false):boolean{
   if(step.enabled===false)return true;
   switch(step.op){
     case 'conditional':return true;
-    // Detached Writer rects and anchors are authored in PDF user space.
-    // The native rotate operation changes /Rotate, not the content coordinates.
-    // Keeping those coordinates makes the overlay rotate with the page content.
-    // Live overlay publication has its own display-space ownership contract.
-    case 'rotate_pages':return detached;
+    // Detached non-flow overlays retain PDF-space coordinates; live staged
+    // objects follow the same display remapping as the canonical page command.
+    case 'rotate_pages':return true;
     case 'place_table':case 'place_rich_textbox':return true;
     case 'draw_text_on_pages':case 'inject_rich_text':case 'header_footer_text':case 'insert_image':case 'adjust_image':case 'place_professional_callout':case 'replace_annotation_properties':return true;
     case 'select_pages':case 'apply_template_vars':case 'merge_files':case 'insert_pdf':

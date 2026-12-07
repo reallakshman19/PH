@@ -1,4 +1,7 @@
 import {selectWorkflowWriterPages,materializeWorkflowWriterPdf} from '../workflowWriterState';
+import {remapWriterAfterRotate} from '@/core/writer-v2/pageRemapper';
+import {readPdfFlowPageBasis} from '@/core/writer-v2/export/pdfFlowPageBasis';
+import {pdfLib} from '@/core/pdf/lazyPdfLib';
 import {prepareWorkflowDonor,donorWriterEffect} from '../resources/editableDonor';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import type { PdfEditOperationOptions } from '../../../adapters/pdf-edit/PdfEditAdapter';
@@ -391,6 +394,18 @@ async function executeRotatePages(
       return warning('No pages matched rotate_pages selector.');
     }
 
+    // Only staged objects require per-step live remapping here. Existing live
+    // objects are remapped once by the final canonical PageId transaction.
+    let nextWriter=state.writerState;
+    if(nextWriter?.elements.length&&!ctx.options?.__detachedWriterPublication){
+      const lib=await pdfLib();const source=await lib.PDFDocument.load(state.workingBytes,{updateMetadata:false});
+      const targets=new Set(pages.map(page=>page-1));
+      const rotations=await Promise.all([...targets].map(async pageIndex=>{
+        const basis=await readPdfFlowPageBasis(source.getPage(pageIndex));
+        return {pageIndex,angle:step.degrees,width:basis.width,height:basis.height};
+      }));
+      nextWriter={...nextWriter,elements:remapWriterAfterRotate(nextWriter.elements,rotations),fallback:undefined};
+    }
     const updatedBytes = await PdfEditAdapter.rotatePages(
       state.workingBytes,
       toZeroBasedPageIndices(pages),
@@ -398,6 +413,7 @@ async function executeRotatePages(
       ...operationArgs(ctx.options?.abortSignal),
     );
 
+    state.writerState=nextWriter;
     return success(
       `Rotated ${pages.length} page(s) by ${step.degrees}°`,
       [

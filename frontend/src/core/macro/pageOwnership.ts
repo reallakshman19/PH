@@ -125,6 +125,12 @@ export function resolveMacroPageOwnership(
   const nextWriter: WriterElementV2[] = [];
   let annotationCopyOrdinal = 0;
   let writerCopyOrdinal = 0;
+  // A linked story follows surviving original continuation pages, not copies.
+  const continuationRotations=lineage.flatMap((entry,index)=>{
+    if(entry.sourceIndex===null||entry.instanceId!==`source-${entry.sourceIndex}`)return [];
+    const source=before.pages[entry.sourceIndex],target=graph.pages[index];const angle=(target.rotation-source.rotation+360)%360;
+    return angle?[{pageIndex:entry.sourceIndex,angle,width:source.rotation%180?source.height:source.width,height:source.rotation%180?source.width:source.height}]:[];
+  });
   lineage.forEach((entry, index) => {
     if (entry.sourceIndex === null) return;
     const source = before.pages[entry.sourceIndex];
@@ -153,14 +159,9 @@ export function resolveMacroPageOwnership(
       });
     }
     for (const originalElement of writerBySource.get(source.pageId) ?? []) {
-      const element = deltaRotation
-        ? remapWriterAfterRotate([originalElement], [{
-            pageIndex: entry.sourceIndex,
-            angle: deltaRotation,
-            width: source.width,
-            height: source.height,
-          }])[0]
-        : originalElement;
+      const rotations=continuationRotations.filter(change=>change.pageIndex!==entry.sourceIndex);
+      if(deltaRotation)rotations.push({pageIndex:entry.sourceIndex,angle:deltaRotation,width:source.rotation%180?source.height:source.width,height:source.rotation%180?source.width:source.height});
+      const element=rotations.length?remapWriterAfterRotate([originalElement],rotations)[0]:originalElement;
       nextWriter.push({
         ...element,
         ...(original ? {} : {

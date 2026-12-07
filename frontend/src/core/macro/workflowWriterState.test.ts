@@ -18,6 +18,17 @@ describe('workflow Writer ownership',()=>{
     const project=await readDetachedEmbeddedWriterProject(result.finalBytes);
     expect(project?.elements).toHaveLength(1);expect(result.outputFiles).toHaveLength(0);
   });
+  it('retains a live staged editable table through rotation without creating a flattened checkpoint',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([400,600]);const source=await doc.save();
+    const table={op:'place_table' as const,representation:'editable' as const,selector:{mode:'all' as const},x:36,y:36,width:220,tableData:{style:{fontSize:10},columns:[{id:'c1'}],rows:[{id:'r1',cells:[{id:'a',text:'Valve'}]}]}};
+    const ctx={workingBytes:source,pageCount:1,selectedPages:[],fileName:'live.pdf',options:{__writerFingerprint:'live'}};
+    const initial=await executeMacroRecipe({id:'before',name:'Before',steps:[table]},ctx);
+    const result=await executeMacroRecipe({id:'rotate-live',name:'Rotate live',steps:[table,{op:'rotate_pages',selector:{mode:'all'},degrees:90}]},ctx);
+    expect(result.success,result.logs.join(' ')).toBe(true);expect(result.outputFiles).toHaveLength(0);
+    const before=initial.stagedWriterState!.elements[0].rect;
+    expect(result.stagedWriterState?.elements[0].rect).toEqual({x:600-before.y-before.height,y:before.x,width:before.height,height:before.width});
+    expect((await PDFDocument.load(result.finalBytes)).getPage(0).getRotation().angle).toBe(90);
+  });
   it('rotates a detached editable table with its page without flattening its model',async()=>{
     const doc=await PDFDocument.create();doc.addPage([400,600]);
     const result=await runGenerationRecipeOnSnapshot({id:'rotate',name:'Rotate',editableFallback:'visible',steps:[
