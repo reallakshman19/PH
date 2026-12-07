@@ -4,7 +4,7 @@ import { removeWriterElementsAnchoredToPageIds, normalizeWriterPageAnchors, rebi
 import type { PageGraph } from '@/core/pages/types';
 import type { WriterElementV2, WriterPdfFlowSlot } from '../types';
 import { allocateApprovedWriterFlowFrames, type FlowMeasuredBlock } from './writerFlowAllocator';
-import { exportFlattenedWriterPdf, planExistingPdfWriterFlow } from './flattenedPdfExport';
+import { exportFlattenedWriterPdf, planExistingPdfWriterFlow,planExistingPdfWriterFlows } from './flattenedPdfExport';
 import { flowDisplayMatrix, readPdfFlowPageBasis, transformFlowRect } from './pdfFlowPageBasis';
 
 const basis = { x: 0, y: 0, width: 300, height: 250, rotation: 0, userUnit: 1 };
@@ -63,6 +63,25 @@ describe('existing PDF flow and page authority', () => {
     await expect(planExistingPdfWriterFlow(doc, [story, { ...story, id: 'other', pageIndex: 1, pdfFlowSlots: undefined }])).rejects.toThrow(/overlaps another Writer element/);
     doc.getPage(1).setRotation(degrees(180));
     await expect(planExistingPdfWriterFlow(doc, [story])).rejects.toThrow(/geometry changed/);
+  });
+  it('lays out independent editable stories and exports both actual text runs',async()=>{
+    const doc=await source();
+    const first={...story,id:'first-story',plainText:'FIRST SOURCE STORY',pdfFlowSlots:[],rect:{x:10,y:20,width:130,height:100},style:{...story.style,fontSize:12,padding:0}};
+    const second={...first,id:'second-story',pageIndex:1,pageId:'second',plainText:'SECOND SOURCE STORY',style:{...first.style,zIndex:2}};
+    const elements=[first,second],before=JSON.stringify(elements);
+    const plans=await planExistingPdfWriterFlows(doc,elements);
+    expect(plans.map(plan=>[plan.story.id,plan.fragments[0].pageIndex])).toEqual([['first-story',0],['second-story',1]]);
+    const bytes=await doc.save();
+    const output=await exportFlattenedWriterPdf({pdfBytes:bytes,elements});
+    const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const pdf=await getDocument({data:Uint8Array.from(output.bytes),useSystemFonts:true}).promise;
+    try{
+      const read=async(index:number)=>(await (await pdf.getPage(index)).getTextContent()).items.flatMap(item=>'str' in item?[item.str]:[]).join(' ');
+      expect(await read(1)).toContain('FIRST SOURCE STORY');
+      expect(await read(2)).toContain('SECOND SOURCE STORY');
+      expect(pdf.numPages).toBe(2);
+      expect(JSON.stringify(elements)).toBe(before);
+    }finally{await pdf.destroy();}
   });
   it('does not emit any partial file when finite slots run out', async () => {
     const doc = await source();

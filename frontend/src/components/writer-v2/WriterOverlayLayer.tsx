@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { WriterPageViewport } from '@/core/writer-v2/types';
+import type { WriterElementV2,WriterPageViewport } from '@/core/writer-v2/types';
 import {
   getViewportSize,
   viewportToPdfPoint,
@@ -54,13 +54,11 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
   const fileName = useSessionStore((state) => state.fileName);
 
   const editingId = useWriterV2Store(state => state.editingId);
-  const story = allElements.find(element => element.pdfFlowSlots !== undefined && !element.hidden);
+  const stories=React.useMemo(()=>allElements.filter(element=>element.pdfFlowSlots!==undefined&&!element.hidden),[allElements]);
   const candidate = allElements.find(element => element.pageIndex === pageIndex && selectedIds.includes(element.id)
     && ['richNote', 'richTextBox', 'tableBox'].includes(element.type) && !element.hidden && !element.locked);
-  const draft = useWriterTableCellDraft(state => state.draft?.elementId === story?.id ? state.draft : null);
-  const projectedElements = withWriterFlowCellDraft(allElements, story, draft);
-  const pdfFlow = usePdfWriterFlowPreview(story, projectedElements, projectedElements !== allElements ? draft?.owner : undefined);
-  const replaceSource = Boolean(pdfFlow?.flow && story && editingId !== story.id);
+  const selectedStory=stories.find(element=>selectedIds.includes(element.id));
+  const activeStory=selectedStory??(!candidate&&stories.length===1?stories[0]:undefined);
   const elements = React.useMemo(
     () => getVisibleWriterElements({ elements: allElements, selectedIds: [], activeId: null, undoStack: [], redoStack: [], dirty: false }, pageIndex),
     [allElements, pageIndex],
@@ -213,7 +211,7 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
         pageNumber={pageNumber}
         viewport={viewport}
       />
-      {elements.filter(element => !replaceSource || element.id !== story?.id).map((element) => (
+      {elements.filter(element => element.pdfFlowSlots===undefined).map((element) => (
         <WriterElementBox
           key={element.id}
           element={element}
@@ -221,11 +219,37 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
           selected={selectedIds.includes(element.id)}
         />
       ))}
-      {(story || (candidate && activeMode === 'write')) && (
-        <WriterPdfFlowControls pageNumber={pageNumber} viewport={viewport} story={story} candidate={candidate}
-          preview={pdfFlow?.flow} previewError={pdfFlow?.error} previewPending={pdfFlow?.pending} editEnabled={activeMode === 'write'}
-          controlsVisible={activeMode === 'write' && !editingId} previewDraft={Boolean(pdfFlow?.draftOwner)} />
-      )}
+      {stories.filter(story=>story===activeStory||story.pageIndex===pageIndex||story.pdfFlowSlots?.some(slot=>slot.pageIndex===pageIndex)).map(story=>
+        <WriterFlowStoryLayer key={story.id} story={story} allElements={allElements} pageNumber={pageNumber} viewport={viewport}
+          selected={selectedIds.includes(story.id)} editing={editingId===story.id} editEnabled={activeMode==='write'}
+          controlsVisible={activeMode==='write'&&!editingId&&story===activeStory}/>)}
+      {candidate?.pdfFlowSlots===undefined&&candidate&&activeMode==='write'&&!activeStory&&
+        <WriterPdfFlowControls pageNumber={pageNumber} viewport={viewport} candidate={candidate} editEnabled controlsVisible={!editingId}/>}
+      {activeMode==='write'&&stories.length>1&&!editingId&&!candidate&&
+        <div className="pointer-events-auto absolute right-2 top-2 z-40 bg-white text-slate-900 rounded border p-1 text-xs">
+          <label>Auto-flow source <select value={activeStory?.id??''} onChange={event=>{
+            if(event.target.value)dispatchWriterCommand({type:'SET_ACTIVE_WRITER_ELEMENT',id:event.target.value});
+          }}><option value="">Select source</option>{stories.map(story=><option key={story.id} value={story.id}>{'Page '+(story.pageIndex+1)+' · '+(story.plainText?.trim().slice(0,45)||story.type+' · '+story.id)}</option>)}</select></label>
+        </div>}
     </div>
   );
 };
+
+/** Each story has its own preview/selection owner. The common source PDF
+ * parse is shared by existingPdfWriterFlowPreview; hidden or unrelated
+ * page stories do not start preview work. */
+function WriterFlowStoryLayer({story,allElements,pageNumber,viewport,selected,editing,editEnabled,controlsVisible}:{
+  story:WriterElementV2;allElements:WriterElementV2[];pageNumber:number;viewport:WriterPageViewport;
+  selected:boolean;editing:boolean;editEnabled:boolean;controlsVisible:boolean;
+}){
+  const draft=useWriterTableCellDraft(state=>state.draft?.elementId===story.id?state.draft:null);
+  const projectedElements=withWriterFlowCellDraft(allElements,story,draft);
+  const preview=usePdfWriterFlowPreview(story,projectedElements,projectedElements!==allElements?draft?.owner:undefined);
+  const sourceOnPage=story.pageIndex===pageNumber-1;
+  return <>
+    {sourceOnPage&&(!preview?.flow||editing)&&<WriterElementBox element={story} viewport={viewport} selected={selected}/>}
+    <WriterPdfFlowControls pageNumber={pageNumber} viewport={viewport} story={story}
+      preview={editing?undefined:preview?.flow} previewError={preview?.error} previewPending={preview?.pending}
+      editEnabled={editEnabled} controlsVisible={controlsVisible} previewDraft={Boolean(preview?.draftOwner)}/>
+  </>;
+}

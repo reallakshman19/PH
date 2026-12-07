@@ -21,9 +21,9 @@ export async function readWriterSlotBasis(bytes: Uint8Array, pageIndex: number) 
   return readPdfFlowPageBasis(page);
 }
 
-async function buildPreview(bytes: Uint8Array, elements: WriterElementV2[], graph: PageGraph) {
+async function buildPreview(bytes: Uint8Array, elements: WriterElementV2[], graph: PageGraph,storyId?:string) {
   const source = await getSource(bytes);
-  const plan = await planExistingPdfWriterFlow(source, normalizeWriterPageAnchors(elements, graph));
+  const plan = await planExistingPdfWriterFlow(source, normalizeWriterPageAnchors(elements, graph),undefined,storyId);
   if (!plan) return null;
   const { PDFDocument } = await pdfLib();
   const doc = await PDFDocument.create();
@@ -40,16 +40,19 @@ export type ExistingWriterFlowPreview = NonNullable<Awaited<ReturnType<typeof bu
 // Share one committed preview and one draft per source. A cell edit must
 // not evict the exact original preview needed by Esc or by another page.
 type PreviewSlot = { graph: PageGraph; elements: WriterElementV2[]; result: ReturnType<typeof buildPreview> };
-const previews = new WeakMap<Uint8Array, { committed?: PreviewSlot; draft?: PreviewSlot }>();
-export function previewExistingPdfWriterFlow(bytes: Uint8Array, elements: WriterElementV2[], graph: PageGraph, isDraft = false) {
+const previews = new WeakMap<Uint8Array, Map<string|undefined,{ committed?: PreviewSlot; draft?: PreviewSlot }>>();
+export function previewExistingPdfWriterFlow(bytes: Uint8Array, elements: WriterElementV2[], graph: PageGraph, isDraft = false,storyId?:string) {
   const slot = isDraft ? 'draft' : 'committed';
-  const slots = previews.get(bytes) ?? {};
+  const byStory=previews.get(bytes)??new Map<string|undefined,{committed?:PreviewSlot;draft?:PreviewSlot}>();
+  // Remove previews belonging to deleted stories, retaining other active stories.
+  for(const id of byStory.keys())if(id!==undefined&&!elements.some(element=>element.id===id&&element.pdfFlowSlots!==undefined))byStory.delete(id);
+  const slots = byStory.get(storyId) ?? {};
   const known = slots[slot];
   if (known?.graph === graph && known.elements === elements) return known.result;
-  const result = buildPreview(bytes, elements, graph);
+  const result = buildPreview(bytes, elements, graph,storyId);
   const entry = { graph, elements, result };
   slots[slot] = entry;
-  previews.set(bytes, slots);
+  byStory.set(storyId,slots);previews.set(bytes, byStory);
   // Temporary failures must not permanently poison a preview basis.
   void result.catch(() => { if (slots[slot] === entry) delete slots[slot]; });
   return result;

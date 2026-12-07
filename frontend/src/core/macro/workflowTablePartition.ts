@@ -27,17 +27,16 @@ export function sliceFlowTableRows(table:WriterTableData,ranges:readonly {start:
   return next;
 }
 type FlowPlan=NonNullable<Awaited<ReturnType<typeof import('@/core/writer-v2/export/flattenedPdfExport').planExistingPdfWriterFlow>>>;
-async function measureWorkflowTable(bytes:Uint8Array,writer:WorkflowWriterState,signal?:AbortSignal):Promise<FlowPlan|undefined>{
-  throwIfAborted(signal,'partition Writer table');
+async function measureWorkflowStories(bytes:Uint8Array,writer:WorkflowWriterState,signal?:AbortSignal):Promise<FlowPlan[]|undefined>{
+  throwIfAborted(signal,'partition Writer stories');
   const stories=writer.elements.filter(e=>e.pdfFlowSlots!==undefined&&!e.hidden);
-  const story=stories[0];
-  if(stories.length!==1||!['tableBox','richTextBox','richNote'].includes(story.type)||(story.type==='tableBox'&&!story.tableData))return undefined;
-  const [{PDFDocument},{planExistingPdfWriterFlow}]=await Promise.all([pdfLib(),import('@/core/writer-v2/export/flattenedPdfExport')]);
+  if(!stories.length||stories.some(story=>!['tableBox','richTextBox','richNote'].includes(story.type)||(story.type==='tableBox'&&!story.tableData)))return undefined;
+  const [{PDFDocument},{planExistingPdfWriterFlows}]=await Promise.all([pdfLib(),import('@/core/writer-v2/export/flattenedPdfExport')]);
   const source=await PDFDocument.load(bytes,{updateMetadata:false});
-  const plan=await planExistingPdfWriterFlow(source,writer.elements);
-  throwIfAborted(signal,'partition Writer table');
-  if(!plan||plan.story.id!==story.id||plan.fragments.some(f=>f.table?.data.recoveredTopology))return undefined;
-  return plan;
+  const plans=await planExistingPdfWriterFlows(source,writer.elements);
+  throwIfAborted(signal,'partition Writer stories');
+  if(plans.length!==stories.length||plans.some(plan=>plan.remainingLines||plan.unplacedRows||plan.fragments.some(f=>f.appended||f.table?.data.recoveredTopology)))return undefined;
+  return plans;
 }
 /** The production PDF layout plan owns the row ranges and approved boxes.
  * Reconstruct a smaller editable story on the selected source pages before
@@ -85,10 +84,14 @@ function richFlowBlockIndices(plan:FlowPlan,pages:readonly number[]):number[]|un
   return result;
 }
 export async function partitionWorkflowTable(bytes:Uint8Array,writer:WorkflowWriterState,pages:readonly number[],signal?:AbortSignal):Promise<WorkflowWriterState|undefined>{
-  const plan=await measureWorkflowTable(bytes,writer,signal);
-  if(!plan)return undefined;
-  if(plan.story.type!=='tableBox'&&!richFlowBlockIndices(plan,pages))return undefined;
-  return selectPartition(plan,writer,pages);
+  const plans=await measureWorkflowStories(bytes,writer,signal);
+  if(!plans)return undefined;
+  let result=writer;
+  for(const plan of plans){
+    if(plan.story.type!=='tableBox'&&!richFlowBlockIndices(plan,pages))return undefined;
+    result=selectPartition(plan,result,pages);
+  }
+  return result;
 }
 /** Measure once, partition both sides, and prove every source row has exactly
  * one owner. Generated overflow pages require the existing full-source
@@ -96,19 +99,23 @@ export async function partitionWorkflowTable(bytes:Uint8Array,writer:WorkflowWri
 export async function partitionWorkflowTablePair(bytes:Uint8Array,writer:WorkflowWriterState,pages:readonly number[],count:number,signal?:AbortSignal):Promise<{selected:WorkflowWriterState;remaining:WorkflowWriterState}|undefined>{
   const selected=new Set(pages);
   if(!selected.size||selected.size>=count||selected.size!==pages.length)return undefined;
-  const plan=await measureWorkflowTable(bytes,writer,signal);
-  if(!plan||plan.remainingLines||plan.unplacedRows||plan.fragments.some(f=>f.appended&&f.table))return undefined;
+  const plans=await measureWorkflowStories(bytes,writer,signal);
+  if(!plans)return undefined;
   const remaining=Array.from({length:count},(_,index)=>index).filter(index=>!selected.has(index));
-  if(plan.story.type!=='tableBox'){
-    const aIds=richFlowBlockIndices(plan,pages),bIds=richFlowBlockIndices(plan,remaining);
-    if(!aIds||!bIds)return undefined;
-    const source=sliceRichFlowSource(plan.story.editorStateJson,[]);
-    if(!source||aIds.length+bIds.length!==source.blockCount)return undefined;
-    return {selected:selectPartition(plan,writer,pages),remaining:selectPartition(plan,writer,remaining)};
+  let a=writer,b=writer;
+  for(const plan of plans){
+    if(plan.story.type!=='tableBox'){
+      const aIds=richFlowBlockIndices(plan,pages),bIds=richFlowBlockIndices(plan,remaining);
+      if(!aIds||!bIds)return undefined;
+      const source=sliceRichFlowSource(plan.story.editorStateJson,[]);
+      if(!source||aIds.length+bIds.length!==source.blockCount)return undefined;
+      a=selectPartition(plan,a,pages);b=selectPartition(plan,b,remaining);
+    }else{
+      a=selectPartition(plan,a,pages);b=selectPartition(plan,b,remaining);
+      const rowIds=(value:WorkflowWriterState)=>value.elements.find(e=>e.id===plan.story.id)?.tableData?.rows.map(row=>row.id)??[];
+      const actual=[...rowIds(a),...rowIds(b)].sort(),expected=plan.story.tableData!.rows.map(row=>row.id).sort();
+      if(actual.length!==expected.length||actual.some((id,index)=>id!==expected[index]))return undefined;
+    }
   }
-  const a=selectPartition(plan,writer,pages),b=selectPartition(plan,writer,remaining);
-  const rowIds=(value:WorkflowWriterState)=>value.elements.find(e=>e.id===plan.story.id)?.tableData?.rows.map(row=>row.id)??[];
-  const actual=[...rowIds(a),...rowIds(b)].sort(),expected=plan.story.tableData!.rows.map(row=>row.id).sort();
-  if(actual.length!==expected.length||actual.some((id,index)=>id!==expected[index]))return undefined;
   return {selected:a,remaining:b};
 }
