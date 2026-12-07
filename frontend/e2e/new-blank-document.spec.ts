@@ -1,4 +1,4 @@
-import { engineeringTools, openEnggTools, openMtoTakeoff } from './fixtures/enggTools';
+import { engineeringTools, openCanvasCadSheet, openEnggTools, openMtoTakeoff } from './fixtures/enggTools';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
@@ -123,8 +123,8 @@ test('blank Canvas calibrates a 72 pt run and loads 3D only from the toolbar', a
   await dialog.getByRole('button', { name: 'Create Canvas' }).click();
   const canvas = page.locator('[data-page="1"] canvas').first();
   await expect(canvas).toBeVisible();
-  const toolbar = page.getByRole('toolbar', { name: 'Drawing controls' });
-  await expect(toolbar.getByText('ortho', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('cad-drafting-toolbar')).toHaveCount(0);
+  await expect(page.getByTestId('cad-grid-overlay')).toHaveCount(0);
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
   expect(requests).toHaveLength(0);
 
@@ -153,6 +153,10 @@ test('blank Canvas calibrates a 72 pt run and loads 3D only from the toolbar', a
   await open3d.click();
   await expect(page.getByTestId('piping-3d-viewer')).toBeVisible();
   await expect.poll(() => requests.length).toBe(1);
+  const cadSheet = await openCanvasCadSheet(page);
+  await expect(cadSheet.getByTestId('cad-grid-mode-btn')).toHaveText(/ortho/i);
+  await expect(cadSheet.getByTestId('cad-grid-overlay')).toBeVisible();
+  await cadSheet.getByRole('button', { name: 'Back to Canvas' }).click();
   await page.getByRole('button', { name: 'Back to PDF' }).click();
   await expect(open3d).toBeFocused();
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
