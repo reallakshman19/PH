@@ -32,7 +32,7 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
   await expect(page.getByRole('region',{name:'Normal PDF'}).locator('[data-annotation-type]')).toHaveCount(0);
   await (await engineeringTools(page)).getByRole('button', { name: 'Canvas', exact: true }).click();
   const workspace=page.getByRole('region',{name:'Canvas V3 workspace',exact:true});
-  await workspace.locator('summary').filter({hasText:/^Branches \& exports$/}).click();
+  await workspace.locator('summary').filter({hasText:/^Branches & exports$/}).click();
   const branches=workspace.getByTestId('takeoff-inspector-tab').filter({visible:true});
   await branches.getByTestId('tab-branches').click();
   for (let i=0;i<2;i++) {
@@ -49,7 +49,7 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
     await bore.press('Enter');
     await expect(row.getByRole('cell').nth(2)).toHaveText('80 mm');
   }
-  await workspace.locator('summary').filter({hasText:/^Branches \& exports$/}).click();
+  await workspace.locator('summary').filter({hasText:/^Branches & exports$/}).click();
   await canvas(page).getByRole('button', { name: 'Auto Join', exact: true }).click();
   const feature = panel(page), tolerance = feature.getByLabel('Sheet tolerance in millimetres');
   await expect(tolerance).toHaveValue('6');
