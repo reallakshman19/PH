@@ -880,7 +880,7 @@ describe('runMacroBatch', () => {
       RECIPE,
       expect.objectContaining({
         donorFiles,
-        options: { abortSignal: controller.signal },
+        options: { abortSignal: controller.signal, __detachedWriterPublication: true },
       }),
     );
   });

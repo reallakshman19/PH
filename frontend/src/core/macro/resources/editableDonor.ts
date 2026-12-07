@@ -11,11 +11,12 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
   const signal=ctx.options?.abortSignal;
   const fingerprint=ctx.options?.__terminalWriterTable?ctx.options.__writerFingerprint:undefined;
   const warnings:string[]=[];
-  if(fingerprint&&bytes.byteLength>=5&&new TextDecoder().decode(bytes.subarray(0,5))==='%PDF-'){
+  if((fingerprint||ctx.options?.__writerFingerprint)&&bytes.byteLength>=5&&new TextDecoder().decode(bytes.subarray(0,5))==='%PDF-'){
     try{
       const {readDetachedEmbeddedWriterProject}=await import('@/core/writer-v2/export/projectImportController');
       const project=await readDetachedEmbeddedWriterProject(bytes,signal);
       if(project?.elements.length){
+        if(!fingerprint)throw Error('This workflow sequence cannot yet carry donor editable objects.');
         if(project.assets.length||project.elements.some(e=>e.assetIds?.length||e.imageAssetId||e.flowToPages||e.pdfFlowSlots?.length||e.pdfFlowBasis)||project.ocrProject||project.engineeringProject||project.engineeringV3)throw Error('Donor contains assets, flow or project-level dependencies that are not yet transferable.');
         const count=project.originalPdfPageCount;
         const indices=range===undefined||range.trim().toLowerCase()==='all'?Array.from({length:count},(_,i)=>i):parsePageRangeString(range,count).pageIndices;
@@ -24,7 +25,7 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
         const elements:WriterElementV2[]=indices.flatMap((pageIndex,index)=>project.elements.filter(e=>e.pageIndex===pageIndex).map(e=>({...e,id:uuidv4(),documentFingerprint:fingerprint,pageIndex:index,pageId:undefined})));
         return {bytes:selected,elements,warnings:project.warnings,pageCount:indices.length};
       }
-    }catch(error){throwIfAborted(signal,'editable donor');warnings.push('Editable donor transfer unavailable; retained visible PDF. '+String(error));}
+    }catch(error){throwIfAborted(signal,'editable donor');if(ctx.options?.editableFallback==='skip')throw Error('Editable donor transfer unavailable; visible fallback disabled. '+String(error));warnings.push('Editable donor transfer unavailable; retained visible PDF. '+String(error));}
   }
   const selected=await selectWorkflowDonorPages(bytes,range,signal);
   return {bytes:selected,elements:[],warnings,...(fingerprint&&bytes.byteLength>=5?{pageCount:await PdfEditAdapter.countPages(selected,{signal})}:{})};

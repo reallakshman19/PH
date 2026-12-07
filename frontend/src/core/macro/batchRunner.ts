@@ -376,6 +376,7 @@ async function executeValidatedBatchPdf(
         now: new Date(),
         options: {
           abortSignal: options.abortSignal,
+          __detachedWriterPublication: true,
         },
       },
     );

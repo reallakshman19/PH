@@ -4,8 +4,29 @@ import {PDFDocument} from 'pdf-lib';
 import {createTableBoxElement} from '@/core/writer-v2/writerElementFactory';
 import {remapWorkflowWriterState,materializeWorkflowWriterPdf} from './workflowWriterState';
 import {executeMacroRecipe} from './executor';
+import {readDetachedEmbeddedWriterProject} from '@/core/writer-v2/export/projectImportController';
+import {runGenerationRecipeOnSnapshot} from './generateDocument/runIsolatedGeneration';
 import type {MacroRecipe} from './types';
 describe('workflow Writer ownership',()=>{
+  it('publishes detached editable tables in primary, extracted and split PDFs',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([400,600]);doc.addPage([400,600]);
+    const original=await doc.save();
+    const recipe:MacroRecipe={id:'detached',name:'Detached tables',steps:[
+      {op:'place_table',representation:'editable',selector:{mode:'all'},x:36,y:36,width:220,tableData:{style:{fontSize:10},columns:[{id:'c1'}],rows:[{id:'r1',cells:[{id:'a',text:'Valve'}]}]}},
+      {op:'extract_pages',selector:{mode:'list',pages:[2]},outputName:'extracted.pdf'},
+      {op:'split_pages',selector:{mode:'list',pages:[1]},outputName:'split.pdf'},
+    ]};
+    const result=await runGenerationRecipeOnSnapshot(recipe,{workingBytes:original,pageCount:2,selectedPages:[],fileName:'input.pdf',now:new Date()});
+    expect(result.success,result.logs.join(' ')).toBe(true);
+    expect(result.outputFiles.map(f=>f.name)).toEqual(['extracted.pdf','split.pdf']);
+    for(const bytes of [result.finalBytes,...result.outputFiles.map(f=>f.bytes)]){
+      expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
+      const project=await readDetachedEmbeddedWriterProject(bytes);
+      expect(project?.elements).toHaveLength(1);
+      expect(project?.elements[0].pageIndex).toBe(0);
+    }
+    expect((await PDFDocument.load(original)).getPageCount()).toBe(2);
+  });
   it('copies the exact occurrence rather than the original page',()=>{
     const first=createTableBoxElement({documentFingerprint:'doc',pageIndex:0,rect:{x:10,y:10,width:100,height:80}});
     const second={...first,id:'on-copy',pageIndex:1};

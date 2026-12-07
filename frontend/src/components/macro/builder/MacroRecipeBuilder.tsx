@@ -251,6 +251,12 @@ export function MacroRecipeBuilder({
           </select>
         </label>
 
+        <label className="block text-xs">Editable object recovery
+          <select className="block w-full" value={state.recipe.editableFallback ?? 'visible'} onChange={event=>commit({...state,recipe:{...state.recipe,editableFallback:event.currentTarget.value as MacroRecipe['editableFallback']}})}>
+            <option value="visible">Use visible PDF representation with warning</option>
+            <option value="skip">Skip affected editable operation; preserve source</option>
+          </select>
+        </label>
         <WorkflowRuntimeInputs recipe={state.recipe} files={Object.fromEntries(Object.entries(donors).map(([id,item])=>[id,item.bytes]))} onBind={(id,item)=>setDonors(previous=>{const next={...previous};if(item)next[id]=item;else delete next[id];return next;})}/>
         <details className="text-xs border rounded p-2"><summary>Configure runtime variable defaults</summary><MacroFieldEditor field={{name:'runtimeVariables',label:'Variable defaults',kind:'variable-table'}} value={state.recipe.runtimeVariables??{}} onChange={value=>{setRuntimeValues({});commit({...state,recipe:{...state.recipe,runtimeVariables:value as Record<string,string>}});}}/><p>Use variable names in double curly braces in text fields or in conditional comparisons.</p></details>
         <WorkflowRuntimeVariables recipe={state.recipe} values={runtimeValues} onChange={(key,value)=>setRuntimeValues(previous=>({...previous,[key]:value}))}/>

@@ -1,3 +1,4 @@
+import {selectWorkflowWriterPages,materializeWorkflowWriterPdf} from '../workflowWriterState';
 import {prepareWorkflowDonor,donorWriterEffect} from '../resources/editableDonor';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import type { PdfEditOperationOptions } from '../../../adapters/pdf-edit/PdfEditAdapter';
@@ -431,12 +432,12 @@ async function executeExtractPages(
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    return success(
-      `Extracted ${pages.length} page(s) to ${outputName}`,
-      [
-        outputFileEffect(outputName, outputBytes),
-      ],
-    );
+    const writer=selectWorkflowWriterPages(state.writerState,toZeroBasedPageIndices(pages));
+    try{
+      const output=await materializeWorkflowWriterPdf(outputBytes,writer,ctx.options?.editableFallback);
+      const result=success(`Extracted ${pages.length} page(s) to ${outputName}. `+output.warnings.join(' '),[outputFileEffect(outputName,output.bytes)]);
+      return output.warnings.length?{...result,status:'warning'}:result;
+    }catch(error){return {status:'warning',message:'Editable extraction unavailable; source objects retained. '+String(error),sideEffects:[outputFileEffect(outputName,outputBytes)]};}
   } catch (err) {
     return failure(err);
   }
@@ -467,8 +468,12 @@ async function executeSplitPages(
       ...operationArgs(ctx.options?.abortSignal),
     );
 
+    const writer=selectWorkflowWriterPages(state.writerState,zeroBasedPages);
+    let published:Awaited<ReturnType<typeof materializeWorkflowWriterPdf>>;
+    try{published=await materializeWorkflowWriterPdf(extractedBytes,writer,ctx.options?.editableFallback);}
+    catch(error){return {status:'warning',message:'Editable split output unavailable; source pages and objects retained. '+String(error),sideEffects:[outputFileEffect(outputName,extractedBytes)]};}
     if(pages.length===state.pageCount) {
-      return {status:'warning',message:'All pages extracted; working PDF retained because a PDF cannot have zero pages.',sideEffects:[outputFileEffect(outputName,extractedBytes)]};
+      return {status:'warning',message:'All pages extracted; working PDF retained because a PDF cannot have zero pages. '+published.warnings.join(' '),sideEffects:[outputFileEffect(outputName,published.bytes)]};
     }
     const updatedBytes = await PdfEditAdapter.removePages(
       state.workingBytes,
@@ -478,10 +483,10 @@ async function executeSplitPages(
 
     const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
 
-    return success(
-      `Split ${pages.length} page(s) to ${outputName}`,
+    const splitResult=success(
+      `Split ${pages.length} page(s) to ${outputName}. `+published.warnings.join(' '),
       [
-        outputFileEffect(outputName, extractedBytes),
+        outputFileEffect(outputName, published.bytes),
         bytesEffect(updatedBytes),
         pageCountEffect(newPageCount),
         selectionEffect([]),
@@ -492,6 +497,7 @@ async function executeSplitPages(
         )),
       ],
     );
+    return published.warnings.length?{...splitResult,status:'warning'}:splitResult;
   } catch (err) {
     return failure(err);
   }

@@ -577,6 +577,7 @@ async function executePlaceRichTextbox(
         return success('Staged '+elements.length+' editable Writer textbox(es).',[{type:'writer_table_staged',elements}]);
       }catch(error){if(isOperationCancelledError(error)||ctx.options?.abortSignal?.aborted)throw error;diagnostics.push('Editable textbox unavailable; retained visual output. '+String(error));}
     }else if(step.representation==='editable')diagnostics.push('Editable textbox requires a compatible live workflow; retained visual output.');
+    if(step.representation==='editable'&&ctx.options?.editableFallback==='skip')return warning('Editable textbox not applied; visual fallback disabled. '+diagnostics.join(' '));
     const imageBytes = await captureHtmlToPng(
       step.content,
       step.width,
@@ -632,6 +633,7 @@ async function executePlaceTable(
         if(step.representation==='editable'&&result.applied>0&&result.writerElements.length===result.applied){
           return {status:result.warnings.length?'warning':'success',message:'Staged '+result.applied+' editable Writer table(s). '+result.warnings.join(' '),sideEffects:[{type:'writer_table_staged',elements:result.writerElements,fallbackBytes:result.bytes}]};
         }
+        if(step.representation==='editable'&&ctx.options?.editableFallback==='skip')return warning('Editable table not applied; vector fallback disabled. '+result.warnings.join(' '));
         if(step.representation==='editable')result.warnings.push('Editable publication unavailable in this execution position or page geometry; retained native vector table.');
         const message = 'Placed native Table Pro table on '+result.applied+' page(s). '+result.warnings.join(' ');
         return {status:result.warnings.length||!result.applied?'warning':'success',message,sideEffects:result.applied?[bytesEffect(result.bytes)]:[]};

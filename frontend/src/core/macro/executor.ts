@@ -1,3 +1,4 @@
+import {v4 as uuidv4} from 'uuid';
 import {canCarryWorkflowWriter,materializeWorkflowWriterPdf,type WorkflowWriterState} from './workflowWriterState';
 import {workflowVariableEntries} from './runtimeVariables';
 import { executeMacroStep, progressiveExecution } from './executeStep';
@@ -148,6 +149,8 @@ export async function executeMacroRecipe(
     options: {
       ...ctx.options,
       pageTargetRecovery: recipe.pageTargetRecovery ?? ctx.options?.pageTargetRecovery,
+      editableFallback: recipe.editableFallback ?? ctx.options?.editableFallback ?? 'visible',
+      __writerFingerprint: ctx.options?.__writerFingerprint ?? (ctx.options?.__detachedWriterPublication ? uuidv4() : undefined),
       __runtimeBudget: budget,
       __onCommittedStep: state => {
         // Adapters publish new immutable byte arrays; retain references, not
@@ -225,7 +228,7 @@ export async function executeMacroRecipe(
         currentOp: step.op,
       });
 
-      const terminalWriter=!!ctx.options?.__writerFingerprint&&canCarryWorkflowWriter(step)&&recipe.steps.slice(index+1).every(canCarryWorkflowWriter);
+      const terminalWriter=!!runtimeContext.options?.__writerFingerprint&&canCarryWorkflowWriter(step)&&recipe.steps.slice(index+1).every(canCarryWorkflowWriter);
       const result = await executeMacroStep(step, {...runtimeContext,options:{...runtimeContext.options,__terminalWriterTable:terminalWriter}}, state);
       stepResults.push(result);
 
@@ -248,7 +251,7 @@ export async function executeMacroRecipe(
       recoveryFiles = [...checkpoint.outputs];
       if (checkpoint.bytes !== ctx.workingBytes||checkpoint.writer?.elements.length) {
         let bytes=checkpoint.bytes;
-        try{const materialized=await materializeWorkflowWriterPdf(bytes,checkpoint.writer);bytes=materialized.bytes;state.logs.push(...materialized.warnings);}
+        try{const materialized=await materializeWorkflowWriterPdf(bytes,checkpoint.writer,runtimeContext.options?.editableFallback);bytes=materialized.bytes;state.logs.push(...materialized.warnings);}
         catch(error){state.logs.push('[recovery warning] '+String(error)+'; recovered native PDF only.');}
         recoveryFiles.push({name:'Recovered-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_'),bytes});
       }
@@ -281,8 +284,18 @@ export async function executeMacroRecipe(
     rolledBack = true;
   }
 
+  // Detached consumers share the real Writer PDF exporter; the live session
+  // still commits staged objects to its editable store instead of flattening.
+  let publicationWarning=false;
+  let detachedPublished=false;
+  if(status==='success'&&ctx.options?.__detachedWriterPublication&&state.writerState?.elements.length){
+    try{
+      const published=await materializeWorkflowWriterPdf(state.workingBytes,state.writerState,runtimeContext.options?.editableFallback);
+      state.workingBytes=published.bytes;state.logs.push(...published.warnings);publicationWarning=published.warnings.length>0;detachedPublished=true;
+    }catch(error){publicationWarning=true;state.logs.push('[publication warning] '+String(error)+' Native PDF retained; editable objects remain in the execution result.');}
+  }
   const hasErrors = stepResults.some(step => step.status === 'error');
-  const hasWarnings = resourceWarnings.length > 0 || stepResults.some(step => step.status === 'warning');
+  const hasWarnings = publicationWarning || resourceWarnings.length > 0 || stepResults.some(step => step.status === 'warning');
   const hasUsableWork = stepResults.some(step => (step.status === 'success' && !step.skipped) || step.sideEffects.some(effect => effect.type !== 'log'));
   const noChanges = state.workingBytes === ctx.workingBytes && !state.outputFiles.length && !state.writerState?.elements.length;
   if (progressive && status === 'success' && noChanges && (hasWarnings || hasErrors)) state.logs.push('[warning] No document changes were applied; original PDF remains available.');
@@ -294,7 +307,7 @@ export async function executeMacroRecipe(
     ...(recoveryFiles.length?{recoveryOutcome:'recovered' as const}:{}),
     outcome: status !== 'success' ? 'not_completed' : noChanges && (hasErrors || hasWarnings) ? 'no_changes_applied' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
     outputFiles: recoveryFiles.length?recoveryFiles:state.outputFiles,
-    stagedWriterState:status==='success'&&state.writerState?.elements.length?state.writerState:undefined,
+    stagedWriterState:status==='success'&&!detachedPublished&&state.writerState?.elements.length?state.writerState:undefined,
     stepResults,
     finalBytes: state.workingBytes,
     logs: state.logs,

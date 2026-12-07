@@ -18,7 +18,7 @@ export function canCarryWorkflowWriter(step:MacroStep):boolean{
     case 'place_table':case 'place_rich_textbox':return step.representation==='editable';
     case 'select_pages':case 'apply_template_vars':case 'merge_files':case 'insert_pdf':
     case 'replace_page':case 'insert_blank_page':case 'add_content_page':case 'add_image_header_page':
-    case 'remove_pages':case 'duplicate_pages':case 'reorder_pages':return true;
+    case 'remove_pages':case 'duplicate_pages':case 'reorder_pages':case 'extract_pages':case 'split_pages':return true;
     default:return false;
   }
 }
@@ -49,7 +49,13 @@ export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElem
   const additions=elements.map((element,index)=>({...element,pageId:undefined,style:{...element.style,zIndex:offset+index+1}}));
   state.writerState={elements:[...previous,...additions],fallback:previous.length||!fallbackBytes?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
 }
-export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:WorkflowWriterState):Promise<{bytes:Uint8Array;warnings:string[]}>{
+/** Rebase objects onto the extracted page order, independent of the source state. */
+export function selectWorkflowWriterPages(writer:WorkflowWriterState|undefined,zeroBasedPages:readonly number[]):WorkflowWriterState|undefined {
+  if(!writer?.elements.length)return undefined;
+  const elements=zeroBasedPages.flatMap((pageIndex,index)=>writer.elements.filter(element=>element.pageIndex===pageIndex).map(element=>({...element,id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}})));
+  return elements.length?{elements}:undefined;
+}
+export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:WorkflowWriterState,fallbackPolicy:import('./types').MacroRecipe['editableFallback']='visible'):Promise<{bytes:Uint8Array;warnings:string[]}>{
   if(!writer?.elements.length)return {bytes,warnings:[]};
   try{
     const {exportRoundTripWriterPdf}=await import('@/core/writer-v2/export/roundTripPdfExport');
@@ -57,6 +63,7 @@ export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:Work
     return {bytes:result.bytes,warnings:[]};
   }catch(error){
     const warnings=['Editable Writer recovery export unavailable: '+String(error)];
+    if(fallbackPolicy==='skip')throw Error(warnings.join(' ')+' Visible fallback disabled by workflow configuration.');
     try{
       const {exportFlattenedWriterPdf}=await import('@/core/writer-v2/export/flattenedPdfExport');
       const result=await exportFlattenedWriterPdf({pdfBytes:bytes,elements:writer.elements});

@@ -25,6 +25,6 @@ export function runGenerationRecipeOnSnapshot(
     fileName: source.fileName,
     donorFiles,
     now: source.now,
-    options: { abortSignal },
+    options: { abortSignal, __detachedWriterPublication: true },
   });
 }

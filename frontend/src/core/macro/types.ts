@@ -203,6 +203,8 @@ export interface MacroRecipe {
   runtimeVariables?: Record<string,string>;
   /** Explicit policy for numeric targets after a structural step is incomplete. */
   pageTargetRecovery?: 'skip-uncertain' | 'use-current-document';
+  /** Editable placement/donor recovery; legacy workflows default to visible output. */
+  editableFallback?: 'visible' | 'skip';
   steps: MacroStep[];
 }
 
@@ -219,6 +221,9 @@ export interface MacroExecutionContext {
     /** Continue independent operations and retain successful mutations. */
     progressive?: boolean;
     pageTargetRecovery?: MacroRecipe['pageTargetRecovery'];
+    editableFallback?: MacroRecipe['editableFallback'];
+    /** Detached runs publish staged objects using the production round-trip PDF exporter. */
+    __detachedWriterPublication?: boolean;
     abortOnError?: boolean;
     rollbackOnError?: boolean;
     resourceLimits?: Partial<MacroResourceLimits>;

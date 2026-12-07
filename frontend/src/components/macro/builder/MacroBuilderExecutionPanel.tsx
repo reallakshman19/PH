@@ -184,15 +184,15 @@ export function MacroBuilderExecutionPanel({
       }
       if (result.status === 'failed' || result.success === false) {
         setStatus('error');
-        setMessage(result.logs.at(-1) ?? 'Workflow failed.');
+        setMessage(result.stepResults?.find(step=>step.status==='error'&&step.message)?.message ?? result.logs.at(-1) ?? 'Workflow failed.');
         return;
       }
 
       setCompletedRunIdentity(snapshotMacroPreview(recipeSignature, useSessionStore.getState()));
       setStatus('success');
-      const hasWarnings = result.outcome === 'partially_completed' || result.outcome === 'completed_with_warnings' || result.stepResults?.some(step => step.status !== 'success');
+      const hasWarnings = result.outcome === 'no_changes_applied' || result.outcome === 'partially_completed' || result.outcome === 'completed_with_warnings' || result.stepResults?.some(step => step.status !== 'success');
       setMessage(
-        result.publicationMode==='separate_outputs' ? 'Workflow ran on a separate copy. Original unchanged; save the queued remainder and extracted PDFs in Automate.' : hasWarnings ? 'Workflow completed with warnings. Review Run details for skipped or partially completed operations.' : result.outputFiles.length > 0
+        result.publicationMode==='separate_outputs' ? 'Workflow ran on a separate copy. Original unchanged; save the queued remainder and extracted PDFs in Automate.' : result.outcome==='no_changes_applied' ? 'No document changes applied; original retained. '+(result.stepResults?.find(step=>step.status!=='success')?.message??'') : hasWarnings ? 'Workflow completed with warnings. Review Run details for skipped or partially completed operations.' : result.outputFiles.length > 0
           ? `Workflow complete. ${result.outputFiles.length} output PDF(s) queued in Automate for saving. Save before reloading.`
           : 'Workflow complete. The active document was updated.',
       );

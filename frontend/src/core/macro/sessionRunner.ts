@@ -67,6 +67,7 @@ async function runMacroRecipeAgainstSessionNow(
       options: {
         abortSignal: options?.abortSignal,
         resourceLimits: options?.resourceLimits,
+        __detachedWriterPublication: !dryRun&&analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages'),
         __writerFingerprint: !dryRun&&!analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')&&useWriterV2Store.getState().documentMeta?.mode!=='blankDocument'?session.documentKey??undefined:undefined,
       },
     },
@@ -74,7 +75,7 @@ async function runMacroRecipeAgainstSessionNow(
 
   const recoverCopy = async (message: string): Promise<MacroExecutionResult> => {
     let recoveredBytes=result.finalBytes;const recoveryWarnings:string[]=[];
-    try{const materialized=await materializeWorkflowWriterPdf(recoveredBytes,result.stagedWriterState);recoveredBytes=materialized.bytes;recoveryWarnings.push(...materialized.warnings);}
+    try{const materialized=await materializeWorkflowWriterPdf(recoveredBytes,result.stagedWriterState,recipe.editableFallback);recoveredBytes=materialized.bytes;recoveryWarnings.push(...materialized.warnings);}
     catch(error){recoveryWarnings.push('Editable recovery export failed; native PDF retained. '+String(error));}
     const outputs = [...result.outputFiles, { name: 'Recovered-' + (session.fileName ?? 'workflow.pdf'), bytes: recoveredBytes }];
     const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs, { sourceKind: 'macro', sourceDocumentKey: session.documentKey ?? undefined, sourceRecipeId: recipe.id });
