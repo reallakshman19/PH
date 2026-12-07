@@ -1,3 +1,4 @@
+import {describeWorkflowInputs} from '@/core/macro/resources/resourceInputs';
 import React from 'react';
 import {
   Copy,
@@ -33,7 +34,6 @@ import { tryVerifiedSessionSplit } from '@/core/macro/verifiedSessionSplit';
 import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
 import type { PageLabelRange } from '@/core/pages/types';
-import { validateRecipeBeforeRun } from '@/core/macro/validation/validator';
 import { analyzeMacroWorkflowRisk } from '@/core/macro/risk';
 import type { MacroOutputFile, MacroRecipe } from '@/core/macro/types';
 import { downloadBlob } from '@/core/document/download';
@@ -189,30 +189,6 @@ export const AutomateSidebar: React.FC = () => {
         return;
       }
 
-      const preflight = await validateRecipeBeforeRun(
-        {
-          ...recipe,
-          dryRun: true,
-        },
-        {
-          pageCount: Math.max(1, pageCount),
-          selectedPages,
-          currentPage,
-          fileName,
-          donorFiles: {},
-          now: new Date(),
-        },
-      );
-
-      if (!preflight.isValid) {
-        addToast({
-          type: 'error',
-          title: 'Workflow Needs Attention',
-          message: preflight.errors[0] ?? 'Fix the workflow before running it.',
-        });
-        return;
-      }
-
       const result = await runMacroRecipeAgainstSession(
         {
           ...recipe,
@@ -228,7 +204,7 @@ export const AutomateSidebar: React.FC = () => {
         addToast({
           type: 'info',
           title: 'Workflow Cancelled',
-          message: `${recipe.name} was cancelled before commit.`,
+          message: result.recoveryOutcome==='recovered'?'Cancelled; completed PDFs retained in Automate.':`${recipe.name} was cancelled before commit.`,
         });
         return;
       }
@@ -239,8 +215,8 @@ export const AutomateSidebar: React.FC = () => {
 
       addToast({
         type: 'success',
-        title: 'Workflow Complete',
-        message: result.outputFiles.length > 0
+        title: result.outcome==='partially_completed'?'Workflow Partially Completed':result.outcome==='completed_with_warnings'?'Workflow Completed With Warnings':'Workflow Complete',
+        message: result.publicationMode==='separate_outputs'?'Original retained; remainder and extracted PDFs queued for saving.':result.outputFiles.length > 0
           ? `${recipe.name} completed. ${result.outputFiles.length} PDF(s) are queued for saving.`
           : `${recipe.name} completed successfully.`,
       });
@@ -795,7 +771,7 @@ function WorkflowLibrary({
       <div className="space-y-2">
         {recipes.map((recipe) => {
           const requiresPreview =
-            analyzeMacroWorkflowRisk(recipe).risk === 'preview-required';
+            analyzeMacroWorkflowRisk(recipe).risk === 'preview-required' || describeWorkflowInputs(recipe).length>0 || Object.keys(recipe.runtimeVariables??{}).length>0;
 
           return (
           <article

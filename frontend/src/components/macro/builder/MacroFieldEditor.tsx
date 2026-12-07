@@ -1,5 +1,5 @@
 import { WorkflowPagePicker } from './WorkflowPagePicker';
-import { useSessionStore } from '@/core/session/store';
+import { useWorkflowPreviewSource } from './WorkflowPreviewSource';
 import { resolvePageSelector } from '@/core/macro/steps/page-ops';
 import React, { useMemo, useState } from 'react';
 import { structuredFieldEditor } from './WorkflowStructuredFields';
@@ -309,10 +309,7 @@ function PageSelectorEditor({
   value: PageSelector;
   onChange: (value: PageSelector) => void;
 }): React.ReactElement {
-  const bytes = useSessionStore(state => state.workingBytes);
-  const count = useSessionStore(state => state.pageCount);
-  const selectedPages = useSessionStore(state => state.selectedPages);
-  const currentPage = useSessionStore(state => state.viewState.currentPage);
+  const {bytes,pageCount:count,selectedPages,currentPage}=useWorkflowPreviewSource();
   function changeMode(mode: PageSelector['mode']): void {
     if (mode === 'range') {
       onChange({ mode: 'range', from: 1, to: 1 });

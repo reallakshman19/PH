@@ -24,7 +24,7 @@ export async function exportWorkflowPackage(recipe:MacroRecipe,explicit:Record<s
   const recipeText=JSON.stringify(recipe);
   parseMacroRecipeJson(recipeText);
   entries['workflow.json']=new TextEncoder().encode(recipeText);
-  for(const input of describeWorkflowInputs(recipe)){
+  for(const input of describeWorkflowInputs(recipe,true)){
     const bytes=resolved.files[input.id];
     if(!bytes){warnings.push(input.name+': not included; bind at runtime.');continue;}
     if(members.length>=limits.maxDonorFiles){warnings.push(input.name+': archive resource limit reached; bind at runtime.');continue;}
@@ -59,7 +59,7 @@ export async function importWorkflowPackage(bytes:Uint8Array){
   if(typeof recipe.id!=='string'||typeof recipe.name!=='string'||!Array.isArray(recipe.steps)||!recipe.steps.every(step=>step&&typeof step.op==='string'))throw Error('Invalid workflow recipe structure.');
   const manifest=JSON.parse(decode(entries['manifest.json'])) as Manifest;
   if(manifest.version!==1||!Array.isArray(manifest.members)||manifest.members.length>limits.maxDonorFiles)throw Error('Unsupported workflow package manifest.');
-  const inputMap=new Map(describeWorkflowInputs(recipe).map(input=>[input.id,input]));
+  const inputMap=new Map(describeWorkflowInputs(recipe,true).map(input=>[input.id,input]));
   const files:Record<string,WorkflowPackageInput>=Object.create(null),warnings:string[]=[];
   for(const member of manifest.members){
     if(!member||typeof member.ref!=='string'||typeof member.name!=='string'||typeof member.sha256!=='string'||!/^sha256:[a-f0-9]{64}$/i.test(member.sha256))continue;

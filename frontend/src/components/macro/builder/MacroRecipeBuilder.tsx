@@ -1,3 +1,4 @@
+import { WorkflowPreviewSource } from './WorkflowPreviewSource';
 import { MacroFieldEditor } from './MacroFieldEditor';
 import { WorkflowRuntimeVariables } from './WorkflowRuntimeVariables';
 import { withRuntimeVariables } from '@/core/macro/runtimeVariables';
@@ -220,6 +221,7 @@ export function MacroRecipeBuilder({
           color: 'var(--writer-text, #0f172a)',
         }}
       >
+        <WorkflowPreviewSource recipe={withRuntimeVariables(state.recipe,runtimeValues)} path={state.selectedPath} donors={donors}>
         <MacroStepEditor
           recipe={state.recipe}
           selectedPath={state.selectedPath}
@@ -235,6 +237,7 @@ export function MacroRecipeBuilder({
           onMoveUp={handleMoveUp}
           onMoveDown={handleMoveDown}
         />
+        </WorkflowPreviewSource>
 
         <hr style={{ margin: '12px 0', border: 0, borderTop: '1px solid var(--writer-border, #e2e8f0)' }} />
 

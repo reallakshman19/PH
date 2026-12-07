@@ -19,7 +19,7 @@ export function replaceWorkflowResourceReferences(recipe:MacroRecipe,replacement
 export async function persistBoundWorkflowResources(recipe:MacroRecipe,bindings:Record<string,BoundWorkflowResource>,repo?:WorkflowAssetRepository){
   const replacements=new Map<string,string>();
   const warnings:string[]=[];
-  for(const input of describeWorkflowInputs(recipe)){
+  for(const input of describeWorkflowInputs(recipe,true)){
     const file=Object.prototype.hasOwnProperty.call(bindings,input.id)?bindings[input.id]:undefined;
     if(!file)continue;
     if(input.conflictingKinds){warnings.push(input.name+': resource type conflict; session binding retained.');continue;}

@@ -2,16 +2,14 @@ import { rebuildWorkflowCallout } from '@/core/macro/psIsonote/professional/work
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { PdfRendererAdapter, type ThumbnailRenderResource, type PdfDocumentLease } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
-import { useSessionStore } from '@/core/session/store';
+import { useWorkflowPreviewSource } from './WorkflowPreviewSource';
 import { capturePlacement, placementPreview, type PlacementViewport, type PdfPlacement, type ViewPoint } from '@/core/macro/placementCoordinates';
 import type { MacroStep } from '@/core/macro/types';
 
 type PlacementStep=Extract<MacroStep,{op:'draw_text_on_pages'|'insert_image'|'adjust_image'|'draw_redaction_box'|'place_rich_textbox'|'place_table'|'place_professional_callout'}>;
 interface Preview { url:string; viewport:PlacementViewport; pageHeight:number }
 export function WorkflowPlacementEditor({step,onChange}:{step:PlacementStep;onChange:(patch:Partial<MacroStep>)=>void}) {
-  const bytes=useSessionStore(s=>s.workingBytes);
-  const count=useSessionStore(s=>s.pageCount);
-  const currentPage=useSessionStore(s=>s.viewState.currentPage);
+  const {bytes,pageCount:count,currentPage,intermediate}=useWorkflowPreviewSource();
   const [open,setOpen]=useState(false);
   const [page,setPage]=useState(currentPage);
   const [preview,setPreview]=useState<Preview>();
@@ -72,7 +70,7 @@ export function WorkflowPlacementEditor({step,onChange}:{step:PlacementStep;onCh
   return <section className="space-y-2" aria-label="Visual placement">
     <button type="button" className="macro-builder-btn" onClick={()=>setOpen(v=>!v)}>{open?'Hide placement preview':'Choose placement on PDF'}</button>
     {open&&<div className="border rounded p-2 space-y-2">
-      <p className="text-xs">Preview uses the currently open PDF, not the result of earlier workflow steps. Coordinates are PDF points. {pointOnly?'Click the text baseline (left alignment).':step.op==='place_table'?'Drag to set table position and width; height follows the table layout.':'Drag the unrotated content rectangle; rotation is applied separately.'}</p>
+      <p className="text-xs">{intermediate?'Preview uses the PDF produced by completed earlier steps.':'Preview uses the currently open PDF.'} Coordinates are PDF points. {pointOnly?'Click the text baseline (left alignment).':step.op==='place_table'?'Drag to set table position and width; height follows the table layout.':'Drag the unrotated content rectangle; rotation is applied separately.'}</p>
       {step.op==='place_professional_callout'&&<label className="text-xs">Place <select value={calloutPart} onChange={e=>setCalloutPart(e.currentTarget.value as 'target'|'box')}><option value="target">Arrow target (click)</option><option value="box">Callout box (drag)</option></select></label>}
       {count>0?<label className="text-xs">Reference page <input type="number" min={1} max={count} value={pageNumber} onChange={e=>setPage(Number(e.currentTarget.value)||1)}/></label>:<p className="text-xs">Open a PDF for visual placement or use the numeric fields.</p>}
       {preview&&<div className="relative touch-none select-none cursor-crosshair mx-auto" style={{maxWidth:500,width:'100%',aspectRatio:preview.viewport.width/preview.viewport.height}}

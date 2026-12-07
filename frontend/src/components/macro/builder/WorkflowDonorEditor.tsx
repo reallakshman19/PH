@@ -1,5 +1,5 @@
 import { WorkflowPagePicker } from './WorkflowPagePicker';
-import { useSessionStore } from '@/core/session/store';
+import { useWorkflowPreviewSource } from './WorkflowPreviewSource';
 import React, { useEffect, useState } from 'react';
 import { assetKey, loadWorkflowAsset, persistWorkflowAsset, workflowResourceLabel } from '@/core/macro/resources/workflowAssets';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
@@ -18,8 +18,7 @@ interface Props {
 
 /** Configuration only: file selection never mutates the active PDF. */
 export function WorkflowDonorEditor({ step, donors, onBind, onChange }: Props) {
-  const activeBytes = useSessionStore(state=>state.workingBytes);
-  const activeCount = useSessionStore(state=>state.pageCount);
+  const {bytes:activeBytes,pageCount:activeCount}=useWorkflowPreviewSource();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [remember, setRemember] = useState(false);
