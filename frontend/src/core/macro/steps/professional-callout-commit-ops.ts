@@ -1,3 +1,6 @@
+import { scanPsIsonoteReferences, planPsIsonoteCallouts } from '../psIsonote/psIsonoteRecipe';
+import { resolveFindTagMappings } from '../psIsonote/workflowFindTag';
+import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { verifyProfessionalCalloutOutput } from '../../annotation-verification/output-verifier';
 import { verifyPsIsonoteOutput } from '../psIsonote/psIsonoteVerification';
@@ -152,36 +155,60 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
   if (step.op !== 'place_isonote_batch') throw new Error('Expected an ISO Note batch.');
   const signal = ctx.options?.abortSignal;
   try {
-    if (step.placements.some(({ pageNumber }) => pageNumber > state.pageCount)) {
-      throw new Error('An ISO Note target page is no longer in the PDF. Preview again.');
+    const warnings: string[] = [];
+    let placements = step.placements;
+    if (step.findTag) {
+      const config=step.findTag;
+      const {mappings,warnings:mappingWarnings}=resolveFindTagMappings(config,ctx.donorFiles,signal);
+      warnings.push(...mappingWarnings);
+      if(!mappings.length)return {status:'warning',message:'No usable Find and Tag mappings. '+warnings.join('; '),sideEffects:[]};
+      const scan=await scanPsIsonoteReferences(state.workingBytes,mappings,{
+        selector:config.selector,currentPage:state.currentPage??ctx.currentPage,selectedPages:state.selectedPages,
+        skipExisting:config.skipExisting,recognition:config.recognition,signal,continueOnPageError:true,
+      });
+      warnings.push(...(scan.warnings??[]));
+      if(scan.missingPsNumbers.length)warnings.push('Not found: '+scan.missingPsNumbers.join(', '));
+      if(scan.staleExisting.length)warnings.push(scan.staleExisting.length+' existing callouts have changed mappings; retained.');
+      const planned=planPsIsonoteCallouts(scan,config.layout);
+      placements=planned.flatMap(item=>{
+        if(item.layoutStatus!=='placed'||!item.professionalModel){
+          warnings.push('Page '+item.pageNumber+': '+item.psNo+' has no clear placement; mapping retained.');
+          return [];
+        }
+        return [{pageNumber:item.pageNumber,callout:item.professionalModel,mappingHash:item.mappingHash}];
+      });
+      if(!placements.length)return {status:'warning',message:'No new callouts placed. '+scan.skippedExisting.length+' already present. '+warnings.join('; '),sideEffects:[]};
     }
-    const expectedMarkers = step.placements.map(({ callout, pageNumber, mappingHash }) => ({
-      psNo: callout.psNo,
-      occurrenceId: callout.id,
-      mappingHash,
-      professionalModel: callout,
-      visibleNoteText: callout.note,
-      pageNumber,
-    }));
-    const candidate = await PdfEditAdapter.drawProfessionalCallouts(state.workingBytes,
-      expectedMarkers.map((marker) => ({
-        callout: marker.professionalModel,
-        pages: [marker.pageNumber - 1],
-        marker: versionedMarkerForOccurrence(marker),
-        markerEnd: ISO_NOTE_CONTENT_END,
-      })), signal);
-    const verification = await verifyPsIsonoteOutput({
-      outputBytes: candidate,
-      outputDocumentKey: null,
-      expectedPageCount: state.pageCount,
-      expectedMarkers,
-      requirePairedNote: true,
-      signal,
+    const expectedMarkers=placements.flatMap(({callout,pageNumber,mappingHash})=>{
+      if(!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>state.pageCount){
+        warnings.push('Page '+pageNumber+': callout target unavailable.');return [];
+      }
+      return [{psNo:callout.psNo,occurrenceId:callout.id,mappingHash,professionalModel:callout,visibleNoteText:callout.note,pageNumber}];
     });
-    if (!verification.verified) {
-      throw new Error(`ISO Note candidate rejected: ${verification.diagnostics[0]?.message ?? 'Verification failed.'}`);
+    let candidate=state.workingBytes;
+    const applied:typeof expectedMarkers=[];
+    async function writeGroup(group:typeof expectedMarkers):Promise<void>{
+      if(!group.length)return;
+      throwIfAborted(signal,'Find and Tag write');
+      try{
+        candidate=await PdfEditAdapter.drawProfessionalCallouts(candidate,group.map(marker=>({
+          callout:marker.professionalModel,pages:[marker.pageNumber-1],marker:versionedMarkerForOccurrence(marker),markerEnd:ISO_NOTE_CONTENT_END,
+        })),signal);
+        applied.push(...group);
+      }catch(error){
+        throwIfAborted(signal,'Find and Tag write');
+        if(group.length===1){warnings.push('Page '+group[0].pageNumber+': '+group[0].psNo+' not written: '+String(error));return;}
+        const middle=Math.floor(group.length/2);
+        await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));
+      }
     }
-    return resultWithBytes('success', `Placed and verified ${expectedMarkers.length} ISO Note callout(s).`, candidate);
+    await writeGroup(expectedMarkers);
+    if(!applied.length)return {status:'warning',message:'No callouts written. '+warnings.join('; '),sideEffects:[]};
+    try{
+      const verification=await verifyPsIsonoteOutput({outputBytes:candidate,outputDocumentKey:null,expectedPageCount:state.pageCount,expectedMarkers:applied,requirePairedNote:true,signal});
+      if(!verification.verified)warnings.push('Post-write check: '+verification.diagnostics.map(d=>d.message).join('; '));
+    }catch(error){throwIfAborted(signal,'Find and Tag verification');warnings.push('Post-write check unavailable: '+String(error));}
+    return resultWithBytes(warnings.length?'warning':'success','Placed '+applied.length+' callout(s). '+warnings.join('; '),candidate);
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : String(error), sideEffects: [] };
   }
