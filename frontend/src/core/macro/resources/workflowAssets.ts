@@ -4,6 +4,7 @@ import {isOutputReference} from './outputBindings';
 import { openDB, type DBSchema } from 'idb';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import type { MacroRecipe, MacroStep } from '../types';
+import type { MacroResourceLimits } from '../resourceBudget';
 
 export interface WorkflowAsset {
   id: string;
@@ -121,4 +122,69 @@ export async function loadWorkflowAsset(ref: string, repo: WorkflowAssetReposito
   return withWorkflowAssetLease(async()=>{const asset = await repo.get(key);
     if (!asset || await FileAdapter.hashBytes(asset.bytes) !== key) return undefined;
     return asset;});
+}
+
+/** Bounded run-local cache. Branches never fetch resources until a child is
+ * actually executed; explicit bindings retain priority over persistent assets.
+ * Limits apply to the active step, not to unrelated resources in the recipe. */
+export function createWorkflowStepResourceResolver(
+  explicit:Record<string,Uint8Array>,
+  limits:Pick<MacroResourceLimits,'maxDonorFiles'|'maxDonorBytes'>,
+  signal?:AbortSignal,
+  repo:WorkflowAssetRepository=repository,
+){
+  const cache=new Map<string,Uint8Array>();
+  let cachedBytes=0;
+  return async(step:MacroStep):Promise<{files:Record<string,Uint8Array>;warnings:string[]}>=>{
+    const files=Object.create(null) as Record<string,Uint8Array>;
+    const warnings:string[]=[];
+    if(step.enabled===false||step.op==='conditional')return {files,warnings};
+    const ids=workflowResourceIds({id:'step',name:'Step',steps:[step]},false).filter(id=>!isOutputReference(id));
+    if(!ids.length)return {files,warnings};
+    return withWorkflowAssetLease(async()=>{
+      const active=new Set<Uint8Array>();
+      let activeBytes=0;
+      for(const ref of ids){
+        throwIfAborted(signal,'workflow step resource');
+        const key=assetKey(ref);
+        const label=workflowResourceLabel(ref);
+        if(Object.keys(files).length>=limits.maxDonorFiles){
+          warnings.push('Resource '+label+' exceeds the configured per-step file limit; not bound.');
+          continue;
+        }
+        try{
+          let bytes:Uint8Array|undefined=Object.prototype.hasOwnProperty.call(explicit,ref)?explicit[ref]:undefined;
+          if(!bytes&&key){
+            bytes=cache.get(key);
+            if(bytes){cache.delete(key);cache.set(key,bytes);}
+            else{
+              const asset=await repo.get(key);
+              throwIfAborted(signal,'workflow step asset read');
+              if(!asset){warnings.push('Saved resource unavailable: '+label);continue;}
+              if(asset.bytes.byteLength>limits.maxDonorBytes){warnings.push('Saved resource '+label+' exceeds the configured per-step byte limit; not bound.');continue;}
+              const digest=await FileAdapter.hashBytes(asset.bytes);
+              throwIfAborted(signal,'workflow step asset digest');
+              if(digest!==key){warnings.push('Saved resource changed: '+label);continue;}
+              bytes=asset.bytes;
+              while(cache.size&&(cachedBytes+bytes.byteLength>limits.maxDonorBytes||cache.size>=limits.maxDonorFiles)){
+                const oldest=cache.keys().next().value;
+                if(oldest===undefined)break;
+                cachedBytes-=cache.get(oldest)!.byteLength;cache.delete(oldest);
+              }
+              cache.set(key,bytes);cachedBytes+=bytes.byteLength;
+            }
+          }
+          if(!bytes)continue;
+          const addition=active.has(bytes)?0:bytes.byteLength;
+          if(activeBytes+addition>limits.maxDonorBytes){warnings.push('Resource '+label+' exceeds the configured per-step byte limit; not bound.');continue;}
+          files[ref]=bytes;active.add(bytes);activeBytes+=addition;
+        }catch(error){
+          if(isOperationCancelledError(error))throw error;
+          throwIfAborted(signal,'workflow step resource');
+          warnings.push('Cannot load resource '+label+': '+String(error));
+        }
+      }
+      return {files,warnings};
+    });
+  };
 }

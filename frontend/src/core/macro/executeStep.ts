@@ -5,6 +5,7 @@ import { macroValidator } from './validator';
 import { getMacroExecutionBudget, MacroResourceLimitError } from './resourceBudget';
 import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
 import { commitMacroStepEffects } from './stepEffects';
+import { canCarryWorkflowWriter, prepareWorkflowWriterVisibleTransition } from './workflowWriterState';
 
 export function progressiveExecution(ctx: MacroExecutionContext): boolean {
   return ctx.options?.progressive ?? (ctx.options?.abortOnError === undefined && ctx.options?.rollbackOnError === undefined);
@@ -47,11 +48,35 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
       const validation = progressive ? macroValidator.validate({ id: 'step', name: 'Step', steps: [shell] }) : undefined;
       if (validation && !validation.valid && !(step.op === 'replace_annotation_properties' && validation.errors.every(error => error.field.endsWith('.rules')))) result = errorResult(validation.errors.map(error => error.message).join('; '));
       else {
-        const files=Object.assign(Object.create(null) as Record<string,Uint8Array>,ctx.donorFiles);
+        const load=ctx.options?.__resolveStepResources?.(step);
+        const resolved=load?(budget?await budget.run(load,step.op+' resources'):await load):undefined;
+        const files=Object.assign(Object.create(null) as Record<string,Uint8Array>,resolved?.files??ctx.donorFiles);
         for(const id of Object.keys(files))if(isOutputReference(id))delete files[id];
         for(const [id,bytes] of Object.entries(local.namedOutputs??{}))if(bytes)files[id]=bytes;
-        const operation = macroRegistry.execute(step, {...ctx,donorFiles:files}, local);
+        const carry=canCarryWorkflowWriter(step);
+        const incompatible=!!local.writerState?.elements.length&&!carry;
+        if(incompatible&&ctx.options?.editableFallback==='skip'){
+          return {status:'warning',message:'Not applied: '+step.op+' requires a visible PDF representation. Configured recovery preserves editable objects and continues.',sideEffects:[],skipped:true};
+        }
+        // A geometry/content-reading operation may need visible overlay bytes.
+        // Transition only inside this step's isolated copy; preserve an editable
+        // checkpoint when the operation actually succeeds.
+        const transitionTask=incompatible?prepareWorkflowWriterVisibleTransition(local.workingBytes,local.writerState!):undefined;
+        const transition=transitionTask?(budget?await budget.run(transitionTask,step.op+' editable recovery'):await transitionTask):undefined;
+        if(transition){local.workingBytes=transition.visibleBytes;local.writerState=undefined;}
+        const operation = macroRegistry.execute(step, {...ctx,donorFiles:files,options:{...ctx.options,__terminalWriterTable:!!ctx.options?.__writerFingerprint&&carry}}, local);
         result = budget ? await budget.run(operation, step.op) : await operation;
+        if(transition){
+          if(result.status==='error'||!result.sideEffects.some(effect=>effect.type==='bytes_updated'||effect.type==='output_file')){
+            return {...result,status:result.status==='error'?'error':'warning',message:(result.message??'')+' Editable state retained; no visible transition committed.',sideEffects:[],skipped:result.status!=='error'};
+          }
+          const name='Editable-before-'+step.op+'-'+(local.outputFiles.length+1)+'-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_');
+          result={...result,status:'warning',message:(result.message??'')+' Configured visible recovery applied; editable checkpoint saved separately. '+transition.warnings.join(' '),sideEffects:[{type:'output_file',name,bytes:transition.editableBytes},{type:'bytes_updated',bytes:transition.visibleBytes},...result.sideEffects]};
+        }
+        if(resolved?.warnings.length){
+          local.logs.push(...resolved.warnings.map(message=>'[resource warning] '+message));
+          if(result.status!=='error')result={...result,status:'warning',message:[result.message,...resolved.warnings].filter(Boolean).join(' ')};
+        }
         budget?.checkpoint(step.op + ' result');
         if (dependency && useCurrent && result.status !== 'error') {
           result = {...result, status:'warning', message: (result.message ?? '') + ' Configured recovery: used current document targets. ' + dependency};
@@ -61,11 +86,9 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
           const alias=outputAlias(step);
           if(alias){
             const outputs=result.sideEffects.filter(effect=>effect.type==='output_file');
-            if(outputs.length===1){
-              local.namedOutputs??={};
-              if(Object.prototype.hasOwnProperty.call(local.namedOutputs,alias)){local.namedOutputs[alias]=null;result={...result,status:'warning',message:(result.message??'')+' Duplicate output binding; downstream reference is ambiguous.'};}
-              else local.namedOutputs[alias]=outputs[0].bytes;
-            }
+            local.namedOutputs??={};
+            if(Object.prototype.hasOwnProperty.call(local.namedOutputs,alias)){local.namedOutputs[alias]=null;result={...result,status:'warning',message:(result.message??'')+' Duplicate output binding; downstream reference is ambiguous.'};}
+            else local.namedOutputs[alias]=outputs.length===1?outputs[0].bytes:null;
           }
           Object.assign(state, local);
           // Child steps in a conditional are individually committed to their
@@ -80,6 +103,8 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
     if (!progressive) throw error;
     result = errorResult(error instanceof Error ? error.message : String(error));
   }
+  const failedAlias=outputAlias(step);
+  if(failedAlias&&result.status==='error'){state.namedOutputs??={};state.namedOutputs[failedAlias]=null;}
   if (result.status !== 'success' && structural.has(step.op) && !(step.op==='remove_pages'&&result.message?.startsWith('Cannot remove all pages.'))) state.pageTargetsUncertain = true;
   if (step.op === 'select_pages') {
     if (result.status !== 'success') state.selectionUncertain = true;

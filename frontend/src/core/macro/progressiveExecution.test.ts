@@ -8,6 +8,13 @@ async function context(): Promise<MacroExecutionContext> {
   return { workingBytes: await doc.save(), pageCount: 2, currentPage: 1, selectedPages: [1], fileName: 'base.pdf' };
 }
 describe('progressive production workflow', () => {
+  it('continues independent native work when one donor exceeds its configured limit',async()=>{
+    const ctx=await context();
+    const result=await executeMacroRecipe({id:'budget',name:'Budget',steps:[{op:'merge_files',donorFileIds:['large']},{op:'rotate_pages',selector:{mode:'all'},degrees:90}]},{...ctx,donorFiles:{large:ctx.workingBytes},options:{resourceLimits:{maxDonorBytes:1}}});
+    expect(result.success,result.logs.join(' ')).toBe(true);
+    expect(result.logs.join(' ')).toContain('configured per-step byte limit');
+    expect((await PDFDocument.load(result.finalBytes)).getPage(0).getRotation().angle).toBe(90);
+  });
   it('retains the source and reports unchanged output when every donor is missing', async () => {
     const ctx = await context();
     const result = await executeMacroRecipe({id:'missing',name:'Missing',steps:[{op:'merge_files',donorFileIds:['missing']}]},ctx);

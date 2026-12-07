@@ -8,6 +8,27 @@ import {readDetachedEmbeddedWriterProject} from '@/core/writer-v2/export/project
 import {runGenerationRecipeOnSnapshot} from './generateDocument/runIsolatedGeneration';
 import type {MacroRecipe} from './types';
 describe('workflow Writer ownership',()=>{
+  it('retains editable tables across additive native content and nested operations',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([400,600]);
+    const result=await runGenerationRecipeOnSnapshot({id:'mixed',name:'Mixed',steps:[
+      {op:'place_table',representation:'editable',selector:{mode:'all'},x:36,y:36,width:220,tableData:{style:{fontSize:10},columns:[{id:'c1'}],rows:[{id:'r1',cells:[{id:'a',text:'Valve'}]}]}},
+      {op:'conditional',condition:{type:'page_count_gt',value:0},then:[{op:'draw_text_on_pages',selector:{mode:'all'},text:'Native note',x:36,y:300,fontSize:12}]},
+    ]},{workingBytes:await doc.save(),pageCount:1,selectedPages:[],fileName:'mixed.pdf',now:new Date()});
+    expect(result.success,result.logs.join(' ')).toBe(true);
+    const project=await readDetachedEmbeddedWriterProject(result.finalBytes);
+    expect(project?.elements).toHaveLength(1);expect(result.outputFiles).toHaveLength(0);
+  });
+  it('retains an editable checkpoint when configured visible recovery is needed for rotation',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([400,600]);
+    const result=await runGenerationRecipeOnSnapshot({id:'rotate',name:'Rotate',editableFallback:'visible',steps:[
+      {op:'place_table',representation:'editable',selector:{mode:'all'},x:36,y:36,width:220,tableData:{style:{fontSize:10},columns:[{id:'c1'}],rows:[{id:'r1',cells:[{id:'a',text:'Valve'}]}]}},
+      {op:'rotate_pages',selector:{mode:'all'},degrees:90},
+    ]},{workingBytes:await doc.save(),pageCount:1,selectedPages:[],fileName:'rotate.pdf',now:new Date()});
+    expect(result.success,result.logs.join(' ')).toBe(true);
+    expect(result.outcome).toBe('completed_with_warnings');expect(result.outputFiles).toHaveLength(1);
+    expect((await readDetachedEmbeddedWriterProject(result.outputFiles[0].bytes))?.elements).toHaveLength(1);
+    expect((await PDFDocument.load(result.finalBytes)).getPage(0).getRotation().angle).toBe(90);
+  });
   it('publishes detached editable tables in primary, extracted and split PDFs',async()=>{
     const doc=await PDFDocument.create();doc.addPage([400,600]);doc.addPage([400,600]);
     const original=await doc.save();

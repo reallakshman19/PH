@@ -1,8 +1,8 @@
 import {v4 as uuidv4} from 'uuid';
-import {canCarryWorkflowWriter,materializeWorkflowWriterPdf,type WorkflowWriterState} from './workflowWriterState';
+import {materializeWorkflowWriterPdf,type WorkflowWriterState} from './workflowWriterState';
 import {workflowVariableEntries} from './runtimeVariables';
 import { executeMacroStep, progressiveExecution } from './executeStep';
-import { resolveWorkflowResources } from './resources/workflowAssets';
+import { createWorkflowStepResourceResolver, resolveWorkflowResources } from './resources/workflowAssets';
 import './register-all';
 import { initialMacroPageLineage } from './pageLineage';
 import type { MacroPageLineageEntry } from './pageLineage';
@@ -109,15 +109,20 @@ export async function executeMacroRecipe(
   const resourceLimits = ctx.options?.resourceLimits;
   let budget: MacroExecutionBudget;
   let resourceWarnings: string[] = [];
+  const progressive = progressiveExecution(ctx);
 
   try {
     budget = new MacroExecutionBudget(resourceLimits, ctx.options?.abortSignal);
     budget.checkpoint('macro start');
     inspectMacroRecipeBudget(recipe, resourceLimits);
-    const resolved = await budget.run(resolveWorkflowResources(recipe, ctx.donorFiles, undefined, false, ctx.options?.abortSignal), 'workflow resource resolution');
-    ctx = { ...ctx, donorFiles: resolved.files };
-    resourceWarnings = resolved.warnings;
-    assertMacroInputResources(ctx.workingBytes, ctx.donorFiles ?? {}, resourceLimits);
+    assertMacroInputResources(ctx.workingBytes, {}, resourceLimits);
+    // Preview and explicitly requested legacy atomic runs retain their existing
+    // eager contract. Progressive production runs resolve only active steps.
+    if(recipe.dryRun||!progressive){
+      const resolved=await budget.run(resolveWorkflowResources(recipe,ctx.donorFiles,undefined,false,ctx.options?.abortSignal),'workflow resource resolution');
+      ctx={...ctx,donorFiles:resolved.files};resourceWarnings=resolved.warnings;
+      assertMacroInputResources(ctx.workingBytes,ctx.donorFiles,resourceLimits);
+    }
     budget.checkpoint('workflow resources resolved');
   } catch (error) {
     if (isOperationCancelledError(error)) return cancelledBeforeExecution(ctx, error);
@@ -127,7 +132,6 @@ export async function executeMacroRecipe(
 
   const validation = macroValidator.validate(recipe);
 
-  const progressive = progressiveExecution(ctx);
   if (!validation.valid && (!progressive || recipe.dryRun || validation.errors.some(error => error.stepIndex < 0))) {
     return {
       status: 'failed',
@@ -152,6 +156,7 @@ export async function executeMacroRecipe(
       editableFallback: recipe.editableFallback ?? ctx.options?.editableFallback ?? 'visible',
       __writerFingerprint: ctx.options?.__writerFingerprint ?? (ctx.options?.__detachedWriterPublication ? uuidv4() : undefined),
       __runtimeBudget: budget,
+      __resolveStepResources: progressive?createWorkflowStepResourceResolver(ctx.donorFiles??{},budget.limits,ctx.options?.abortSignal):undefined,
       __onCommittedStep: state => {
         // Adapters publish new immutable byte arrays; retain references, not
         // full copies at every nested step. Bookkeeping arrays are copied.
@@ -228,8 +233,7 @@ export async function executeMacroRecipe(
         currentOp: step.op,
       });
 
-      const terminalWriter=!!runtimeContext.options?.__writerFingerprint&&canCarryWorkflowWriter(step)&&recipe.steps.slice(index+1).every(canCarryWorkflowWriter);
-      const result = await executeMacroStep(step, {...runtimeContext,options:{...runtimeContext.options,__terminalWriterTable:terminalWriter}}, state);
+      const result = await executeMacroStep(step, runtimeContext, state);
       stepResults.push(result);
 
       if (result.message) {

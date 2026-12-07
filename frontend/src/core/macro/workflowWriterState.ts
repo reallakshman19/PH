@@ -8,14 +8,15 @@ export interface WorkflowWriterState {
   elements:WriterElementV2[];
   fallback?:{sourceBytes:Uint8Array;bytes:Uint8Array};
 }
-/** Only operations that do not need to read overlay appearance or change its
- * geometry may carry an unflattened live overlay. The rest retain existing PDF
- * rendering until the detached publication path supports both representations. */
+/** Native additive operations retain the normal Writer-over-PDF layer order.
+ * Conditional children choose their own transition; geometry/content-reading
+ * operations use the configured recovery policy only when an overlay exists. */
 export function canCarryWorkflowWriter(step:MacroStep):boolean{
   if(step.enabled===false)return true;
   switch(step.op){
-    case 'conditional':return [...step.then,...(step.else??[])].every(canCarryWorkflowWriter);
-    case 'place_table':case 'place_rich_textbox':return step.representation==='editable';
+    case 'conditional':return true;
+    case 'place_table':case 'place_rich_textbox':return true;
+    case 'draw_text_on_pages':case 'inject_rich_text':case 'header_footer_text':case 'insert_image':case 'adjust_image':case 'place_professional_callout':case 'replace_annotation_properties':return true;
     case 'select_pages':case 'apply_template_vars':case 'merge_files':case 'insert_pdf':
     case 'replace_page':case 'insert_blank_page':case 'add_content_page':case 'add_image_header_page':
     case 'remove_pages':case 'duplicate_pages':case 'reorder_pages':case 'extract_pages':case 'split_pages':return true;
@@ -73,4 +74,13 @@ export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:Work
       throw Error(warnings.join(' ')+' Visible recovery export also failed: '+String(fallbackError));
     }
   }
+}
+
+/** Preserve an editable PDF before an operation requiring visible content.
+ * The flattened copy deliberately has no embedded stale Writer attachment. */
+export async function prepareWorkflowWriterVisibleTransition(bytes:Uint8Array,writer:WorkflowWriterState){
+  const editable=await materializeWorkflowWriterPdf(bytes,writer,'skip');
+  const {exportFlattenedWriterPdf}=await import('@/core/writer-v2/export/flattenedPdfExport');
+  const visible=await exportFlattenedWriterPdf({pdfBytes:bytes,elements:writer.elements});
+  return {editableBytes:editable.bytes,visibleBytes:visible.bytes,warnings:visible.warnings??[]};
 }

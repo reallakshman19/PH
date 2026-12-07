@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { executeMacroRecipe } from '../executor';
-import { persistWorkflowAsset, resolveWorkflowResources, workflowResourceIds, workflowResourceLabel, type WorkflowAsset, type WorkflowAssetRepository } from './workflowAssets';
+import { createWorkflowStepResourceResolver, persistWorkflowAsset, resolveWorkflowResources, workflowResourceIds, workflowResourceLabel, type WorkflowAsset, type WorkflowAssetRepository } from './workflowAssets';
 import type { MacroRecipe } from '../types';
 
 function memoryRepo(): WorkflowAssetRepository {
@@ -9,6 +9,17 @@ function memoryRepo(): WorkflowAssetRepository {
   return { async put(asset) { rows.set(asset.id, asset); }, async get(id) { return rows.get(id); } };
 }
 describe('shared workflow asset resolution', () => {
+  it('loads only active step resources and retains shared bytes within configured limits',async()=>{
+    const repo=memoryRepo();const bytes=new Uint8Array([4,5,6]);
+    const a=await persistWorkflowAsset({name:'active.pdf',kind:'pdf',bytes},repo);
+    const b=await persistWorkflowAsset({name:'duplicate.pdf',kind:'pdf',bytes},repo);
+    const huge=await persistWorkflowAsset({name:'large.pdf',kind:'pdf',bytes:new Uint8Array(8)},repo);
+    const resolve=createWorkflowStepResourceResolver({}, {maxDonorFiles:2,maxDonorBytes:3},undefined,repo);
+    const branch=await resolve({op:'conditional',condition:{type:'page_count_gt',value:0},then:[{op:'merge_files',donorFileIds:[huge]}]});
+    expect(branch.warnings).toEqual([]);expect(Object.keys(branch.files)).toEqual([]);
+    const loaded=await resolve({op:'merge_files',donorFileIds:[huge,a,b]});
+    expect(loaded.files[a]).toBe(loaded.files[b]);expect(loaded.files[huge]).toBeUndefined();expect(loaded.warnings).toHaveLength(1);
+  });
   it('uses content-addressed assets through nested operations without embedding bytes', async () => {
     const repo = memoryRepo();
     const bytes = new Uint8Array([1, 2, 3]);
