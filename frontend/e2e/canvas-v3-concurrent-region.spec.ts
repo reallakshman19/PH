@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import type {EditSession} from '../src/core/engineering-v3/editing';
+type CanvasTestState={p:typeof import('../src/core/engineering-v3/projectPersistence');key:string;session:EditSession;docId:string};
 
 test('Canvas region writes retain concurrent same-key alternatives across tabs',async({context,page,baseURL})=>{
   const second=await context.newPage();
@@ -15,7 +17,7 @@ test('Canvas region writes retain concurrent same-key alternatives across tabs',
     (window as unknown as {irCanvas:unknown}).irCanvas={p,key,session,docId};
   };
   const save=async()=>{
-    const {p,key,session,docId}=(window as unknown as {irCanvas:any}).irCanvas;
+    const {p,key,session,docId}=(window as unknown as {irCanvas:CanvasTestState}).irCanvas;
     const result=await p.persistProject(docId,new Map([[key,session]]));return result.alternatives?'alternate retained':'saved';
   };
   await page.evaluate(make,{docId,label:'original',load:false});
@@ -24,11 +26,11 @@ test('Canvas region writes retain concurrent same-key alternatives across tabs',
   expect(await page.evaluate(save)).toBe('saved');
   expect(await second.evaluate(save)).toBe('alternate retained');
   const outcome=await page.evaluate(async()=>{
-    const {p,docId}=(window as unknown as {irCanvas:any}).irCanvas;
+    const {p,docId}=(window as unknown as {irCanvas:CanvasTestState}).irCanvas;
     const canonical=await p.loadProject(docId);
     const count=await p.countEngineeringRegionConflicts(docId);
     const zip=await p.exportEngineeringRegionConflicts(docId);
-    return {notes:canonical.regions[0].document.base.notes,count,zipBytes:zip.size};
+    return {notes:canonical?.regions[0]?.document.base.notes,count,zipBytes:zip.size};
   });
   expect(outcome.notes).toEqual(['first tab']);
   expect(outcome.count).toBe(1);

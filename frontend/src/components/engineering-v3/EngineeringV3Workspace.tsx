@@ -108,7 +108,8 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   const [chainTotal,setChainTotal]=useState(''),[slopeRatio,setSlopeRatio]=useState(''),[slopeDirection,setSlopeDirection]=useState<1|-1>(1),[slopeBasis,setSlopeBasis]=useState<'horizontal'|'centerline'>('horizontal');
   const [anchorX,setAnchorX]=useState(''),[anchorY,setAnchorY]=useState(''),[anchorZ,setAnchorZ]=useState('');
   const [storageNotice,setStorageNotice]=useState(''),[allRegions,setAllRegions]=useState(false),[projectTick,setProjectTick]=useState(0);
-  const [conflictCount,setConflictCount]=useState(0);
+  const [conflicts,setConflicts]=useState<{documentId:string;count:number}>({documentId:'',count:0});
+  const conflictCount=conflicts.documentId===docId?conflicts.count:0;
   const importInput=useRef<HTMLInputElement>(null);
   const publishedRoutes=useRef<Record<string,string>>({});
   const job=useRef<AbortController|null>(null);
@@ -135,8 +136,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
   useEffect(()=>()=>{job.current?.abort();tableJob.current?.abort();cadMigration.current?.abort();},[]);
   useEffect(()=>{
     let live=true;
-    setConflictCount(0);
-    void countEngineeringRegionConflicts(docId).then(count=>{if(live)setConflictCount(count);}).catch(()=>{});
+    void countEngineeringRegionConflicts(docId).then(count=>{if(live)setConflicts({documentId:docId,count});}).catch(()=>{});
     void loadProject(docId).then(project=>{
       if(!live||!project)return;
       restoreSessions(project,engineeringSessions(docId));
@@ -159,7 +159,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       if(!live)return;
       if(result.alternatives){
         setStorageNotice('Concurrent Canvas edits retained separately. Export alternate edits to recover them.');
-        void countEngineeringRegionConflicts(docId).then(count=>{if(live)setConflictCount(count);}).catch(()=>{if(live)setConflictCount(result.alternatives);});
+        void countEngineeringRegionConflicts(docId).then(count=>{if(live)setConflicts({documentId:docId,count});}).catch(()=>{if(live)setConflicts({documentId:docId,count:result.alternatives});});
       }else setStorageNotice('Saved locally');
     }).catch(()=>{if(live)setStorageNotice('Local save unavailable. Export a project ZIP to retain changes.');});
     return()=>{live=false;};
@@ -194,7 +194,7 @@ export default function EngineeringV3Workspace({document:pdf,page,owner,region,r
       if(restored){setSession(restored);setProfile(restored.present.base.profile);setSelected([]);}
       setProjectTick(t=>t+1);
       void persistProject(docId,engineeringSessions(docId)).then(result=>{
-        if(result.alternatives){setStorageNotice('Concurrent edits retained separately. Export alternate edits.');void countEngineeringRegionConflicts(docId).then(setConflictCount).catch(()=>setConflictCount(result.alternatives));}
+        if(result.alternatives){setStorageNotice('Concurrent edits retained separately. Export alternate edits.');void countEngineeringRegionConflicts(docId).then(count=>setConflicts({documentId:docId,count})).catch(()=>setConflicts({documentId:docId,count:result.alternatives}));}
       }).catch(()=>setStorageNotice('Local save unavailable. Export a project ZIP.'));
       setNotice('Restored '+archive.regions.length+' regions. '+notes.join(' '));
     }catch(e){setNotice(String(e));}
