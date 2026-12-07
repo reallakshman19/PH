@@ -1,6 +1,7 @@
 import { scanPsIsonoteReferences, planPsIsonoteCallouts } from '../psIsonote/psIsonoteRecipe';
 import { resolveFindTagMappings } from '../psIsonote/workflowFindTag';
-import { throwIfAborted } from '@/core/cancellation/operationCancellation';
+import { throwIfAborted, isOperationCancelledError } from '@/core/cancellation/operationCancellation';
+import {getMacroExecutionBudget,MacroResourceLimitError} from '../resourceBudget';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { verifyProfessionalCalloutOutput } from '../../annotation-verification/output-verifier';
 import { verifyPsIsonoteOutput } from '../psIsonote/psIsonoteVerification';
@@ -156,6 +157,7 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
   const signal = ctx.options?.abortSignal;
   try {
     const warnings: string[] = [];
+    const budget=getMacroExecutionBudget(ctx);
     let placements = step.placements;
     if (step.findTag) {
       const config=step.findTag;
@@ -210,9 +212,14 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
         }
         if(verification?.verified)verifiedCount+=group.length;
         else if(verification)warnings.push('Post-write check: '+verification.diagnostics.map(d=>d.message).join('; '));
+        // Observe the completed group before starting the next one. Do not
+        // mutate the parent state here; the normal step commit still owns it.
+        budget?.afterStep(state,[{type:'bytes_updated',bytes:next}]);
         candidate=next;applied.push(...group);
+        ctx.options?.__onCommittedStep?.({...state,workingBytes:candidate});
       }catch(error){
         throwIfAborted(signal,'Find and Tag write');
+        if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError)throw error;
         if(group.length===1){warnings.push('Page '+group[0].pageNumber+': '+group[0].psNo+' not written: '+String(error));return;}
         const middle=Math.floor(group.length/2);
         await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));
@@ -224,11 +231,24 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
       if(marker.professionalModel.primitives.some(p=>p.type==='text'&&p.text.trim()))return true;
       malformedCount++;warnings.push('Find and Tag output did not verify for '+marker.psNo+': no visible text primitives.');return false;
     });
-    await writeGroup(usable);
+    const requested=step.findTag?.writeBatchSize;
+    const batchSize=typeof requested==='number'&&Number.isFinite(requested)&&requested>=0?Math.floor(requested):100;
+    if(batchSize===0)await writeGroup(usable);
+    else for(let start=0;start<usable.length;start+=batchSize){
+      try{await writeGroup(usable.slice(start,start+batchSize));}
+      catch(error){
+        if(error instanceof MacroResourceLimitError&&error.code==='MACRO_WORKING_PDF_BYTES_EXCEEDED'){
+          warnings.push('Remaining group not written: '+error.message+'; completed groups retained.');continue;
+        }
+        throw error;
+      }
+    }
     if(!applied.length)return {status:malformedCount?'error':'warning',message:'No callouts written. '+warnings.join('; '),sideEffects:[]};
     const message=verifiedCount===applied.length?'Placed and verified '+applied.length+' callout(s).':'Placed '+applied.length+' callout(s); '+verifiedCount+' verified.';
     return resultWithBytes(warnings.length?'warning':'success',message+(warnings.length?' '+warnings.join('; '):''),candidate);
   } catch (error) {
+    throwIfAborted(signal,'Find and Tag');
+    if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError)throw error;
     return { status: 'error', message: error instanceof Error ? error.message : String(error), sideEffects: [] };
   }
 });

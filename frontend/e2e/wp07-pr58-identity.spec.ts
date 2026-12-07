@@ -57,12 +57,12 @@ async function createR5RotatedAnnotatedSource(): Promise<Uint8Array> {
   return new Uint8Array(await document.save());
 }
 
-async function openDocumentAndBuilder(page: Page): Promise<void> {
+async function openDocumentAndBuilder(page: Page, suppliedBytes?:Uint8Array): Promise<void> {
   await stubNativeFilePickers(page);
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Browse Files' })).toBeVisible();
 
-  const bytes = await createThreePageSource();
+  const bytes = suppliedBytes??await createThreePageSource();
   const sourceFile = Buffer.from(bytes);
   const sourceSha256 = createHash('sha256').update(sourceFile).digest('hex');
   await persistPublicSyntheticEvidence(`source-${sourceSha256}.pdf`, sourceFile);
@@ -1256,4 +1256,37 @@ test('WP07 R5: native rotated annotations survive batch extraction in both prima
     Buffer.from(JSON.stringify({ report, sourceSha256, before, nativeOutputs }, null, 2)),
   );
   process.stdout.write(('WP07_R5_ROTATED_NATIVE source=ABC output=ABC,A rotation=90 note_identity=true native_annotation=1 each_output=true') + '\n');
+});
+
+// Real browser OCR, native extraction, macro commit and independent PDF readback.
+test('Find and Tag workflow annotates both native and raster tags on a mixed sheet', async ({page})=>{
+  test.setTimeout(150_000);
+  const encoded=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=1000;canvas.height=260;
+    const ctx=canvas.getContext('2d')!;ctx.fillStyle='white';ctx.fillRect(0,0,1000,260);
+    ctx.font='bold 100px Arial';ctx.fillStyle='black';ctx.fillText('ACTUATOR',35,165);return canvas.toDataURL().split(',')[1];
+  });
+  const pdf=await PDFDocument.create();const font=await pdf.embedFont(StandardFonts.HelveticaBold);
+  const sheet=pdf.addPage([792,612]);sheet.drawText('VALVE-12',{x:90,y:475,font,size:22});
+  const scan=await pdf.embedPng(Buffer.from(encoded,'base64'));sheet.drawImage(scan,{x:90,y:245,width:400,height:104});
+  await openDocumentAndBuilder(page,await pdf.save());
+  await importRecipe(page,[{op:'place_isonote_batch',placements:[],findTag:{
+    selector:{mode:'all'},source:'inline',rows:[{find:'VALVE-12',label:'',note:'Inspect native valve'},{find:'ACTUATOR',label:'',note:'Inspect scanned actuator'}],
+    delimiter:',',hasHeader:false,findColumn:0,noteColumn:2,skipExisting:true,recognition:'mixed',
+    ocr:{profile:'clean-scan',scale:3,retry:'none'},writeBatchSize:1,layout:{placement:'auto',noteWidth:200,fontSize:12}
+  }}]);
+  const builder=page.locator('[data-macro-builder="true"]');
+  await builder.getByTestId('macro-builder-run').click();
+  await expect(builder.getByRole('status').filter({hasText:/Workflow completed with warnings|Workflow complete/})).toBeVisible({timeout:120_000});
+  await builder.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('tab',{name:'File'}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.locator('button:has(svg.lucide-save.w-4)').click()]);
+  const path=await download.path();expect(path).toBeTruthy();
+  const out=await getDocument({data:new Uint8Array(await readFile(path!))}).promise;
+  try{
+    expect(out.numPages).toBe(1);
+    const items=(await (await out.getPage(1)).getTextContent()).items;
+    const text=items.map(item=>'str' in item?item.str:'').join(' ').replace(/\s+/g,' ');
+    expect(text).toContain('Inspect native valve');expect(text).toContain('Inspect scanned actuator');
+  }finally{await out.destroy();}
 });

@@ -65,6 +65,7 @@ export function WorkflowFindTagEditor({step,onChange,onBind}:{step:Step;onChange
       <label>Cached pages (0 = off)<input className={input} type="number" min={0} value={ocr.cachePages} onChange={e=>patchOcr({cachePages:Number(e.currentTarget.value)})}/></label>
       <p className="col-span-2">Production engine: Tesseract.js. Native text remains available if OCR fails; incomplete pages produce warnings.</p>
     </div></details>}
+    <label className="block text-xs">Callouts per write group (0 = one bulk write)<input className={input} type="number" min={0} value={config.writeBatchSize??100} onChange={e=>patch({writeBatchSize:Number(e.currentTarget.value)})}/></label>
     <p className="text-xs">Find is literal, case-insensitive and does not require a PS prefix. Unmatched rows and unsafe placements are reported; other matches continue.</p>
     {message&&<p role="status" className="text-xs text-amber-700">{message}</p>}
   </section>;

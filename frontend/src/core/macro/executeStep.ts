@@ -64,7 +64,13 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
         const transitionTask=incompatible?prepareWorkflowWriterVisibleTransition(local.workingBytes,local.writerState!):undefined;
         const transition=transitionTask?(budget?await budget.run(transitionTask,step.op+' editable recovery'):await transitionTask):undefined;
         if(transition){local.workingBytes=transition.visibleBytes;local.writerState=undefined;}
-        const operation = macroRegistry.execute(step, {...ctx,donorFiles:files,options:{...ctx.options,__terminalWriterTable:!!ctx.options?.__writerFingerprint&&carry}}, local);
+        const operation = macroRegistry.execute(step, {...ctx,donorFiles:files,options:{...ctx.options,__terminalWriterTable:!!ctx.options?.__writerFingerprint&&carry,
+          // In-step recovery must also carry the separate editable checkpoint
+          // when the step runs against a configured visible transition.
+          __onCommittedStep:transition&&ctx.options?.__onCommittedStep?partial=>{
+            const name='Editable-before-'+step.op+'-'+(partial.outputFiles.length+1)+'-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_');
+            ctx.options?.__onCommittedStep?.({...partial,outputFiles:[...partial.outputFiles,{name,bytes:transition.editableBytes}]});
+          }:ctx.options?.__onCommittedStep}}, local);
         result = budget ? await budget.run(operation, step.op) : await operation;
         if(transition){
           if(result.status==='error'||!result.sideEffects.some(effect=>effect.type==='bytes_updated'||effect.type==='output_file')){

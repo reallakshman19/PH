@@ -420,18 +420,25 @@ function findLiteralReferences(
     for (let k = 0; k < 2; k += 1) {
       const tailBottom = tail.item.y + tail.item.height;
       const tailCenterX = tail.item.x + tail.item.width / 2;
-      const next = singleHorizRuns.find((candidate, candidateIdx) => {
-        if (candidateIdx <= i || stackedChain.includes(candidate)) return false;
-        if (Math.abs(candidate.fontSize - tail.fontSize) > 1.5) return false;
+      // Sorted by Y: binary-search the first plausible following row, then
+      // stop once vertical separation exceeds the existing matching rule.
+      const lowerY=tail.item.y+tail.fontSize*0.5;
+      const upperY=tailBottom+tail.fontSize*0.9;
+      let lo=i+1,hi=singleHorizRuns.length;
+      while(lo<hi){const mid=(lo+hi)>>>1;if(singleHorizRuns[mid].item.y<=lowerY)lo=mid+1;else hi=mid;}
+      let next:ProjectedItem|undefined;
+      for(let candidateIdx=lo;candidateIdx<singleHorizRuns.length;candidateIdx++){
+        const candidate=singleHorizRuns[candidateIdx];
+        if(candidate.item.y>upperY)break;
+        if(stackedChain.includes(candidate))continue;
+        if (Math.abs(candidate.fontSize - tail.fontSize) > 1.5) continue;
         const dyTop = candidate.item.y - tail.item.y;
         const gapY = candidate.item.y - tailBottom;
-        if (dyTop <= tail.fontSize * 0.5 || gapY > tail.fontSize * 0.9) return false;
+        if (dyTop <= tail.fontSize * 0.5 || gapY > tail.fontSize * 0.9) continue;
         const candCenterX = candidate.item.x + candidate.item.width / 2;
-        return (
-          Math.abs(candCenterX - tailCenterX) <= Math.max(12, tail.fontSize * 1.2)
-          || Math.abs(candidate.item.x - tail.item.x) <= Math.max(8, tail.fontSize)
-        );
-      });
+        if (Math.abs(candCenterX - tailCenterX) <= Math.max(12, tail.fontSize * 1.2)
+          || Math.abs(candidate.item.x - tail.item.x) <= Math.max(8, tail.fontSize)){next=candidate;break;}
+      }
       if (!next) break;
       stackedChain.push(next);
       tail = next;

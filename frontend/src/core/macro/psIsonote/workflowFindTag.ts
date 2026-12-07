@@ -34,6 +34,8 @@ export interface FindTagConfig {
   skipExisting:boolean;
   recognition:FindTagRecognitionMode;
   ocr?:FindTagOcrOptions;
+  /** Maximum callouts per write group. Zero uses a single bulk write. */
+  writeBatchSize?:number;
   layout:PsIsonoteRecipeOptions;
 }
 export const defaultFindTagConfig=():FindTagConfig=>({
