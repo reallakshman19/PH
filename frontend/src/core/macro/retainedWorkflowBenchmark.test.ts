@@ -29,11 +29,13 @@ describe('A22 retained PDF workflow regression and timing',()=>{
       ]};
       const steps:{op:string;ms:number}[]=[];
       const start=performance.now();let prior=start;
+      const cpuBefore=process.cpuUsage(),memoryBefore=process.memoryUsage();
       const result=await executeMacroRecipe(recipe,{workingBytes:source,pageCount:count,selectedPages:[],fileName:fixture.name,options:{resourceLimits:{maxExecutionMs:180_000}}},progress=>{
         const now=performance.now();if(steps.length)steps[steps.length-1].ms=now-prior;
         steps.push({op:progress.currentOp,ms:0});prior=now;
       });
       const end=performance.now();if(steps.length)steps[steps.length-1].ms=end-prior;
+      const cpu=process.cpuUsage(cpuBefore),memoryAfter=process.memoryUsage();
       expect(result.success,result.logs.join(' ')).toBe(true);
       expect(result.stepResults.every(step=>step.status==='success'),result.logs.join(' ')).toBe(true);
       expect(result.outputFiles).toHaveLength(1);
@@ -46,7 +48,7 @@ describe('A22 retained PDF workflow regression and timing',()=>{
         expect((page.getRotation().angle+360)%360).toBe((base.getRotation().angle+90+360)%360);
       }
       expect((await PDFDocument.load(source)).getPageCount()).toBe(count);
-      process.stdout.write('A22_WORKFLOW_TIMING '+JSON.stringify({fixture:fixture.name,pages:count,sourceBytes:source.byteLength,outputBytes:result.finalBytes.byteLength,totalMs:Math.round(end-start),steps:steps.map(step=>({...step,ms:Math.round(step.ms)}))})+'\n');
+      process.stdout.write('A22_WORKFLOW_TIMING '+JSON.stringify({fixture:fixture.name,pages:count,sourceBytes:source.byteLength,outputBytes:result.finalBytes.byteLength,totalMs:Math.round(end-start),cpuUserMs:cpu.user/1000,cpuSystemMs:cpu.system/1000,rssBefore:memoryBefore.rss,rssAfter:memoryAfter.rss,heapUsedBefore:memoryBefore.heapUsed,heapUsedAfter:memoryAfter.heapUsed,arrayBuffersBefore:memoryBefore.arrayBuffers,arrayBuffersAfter:memoryAfter.arrayBuffers,steps:steps.map(step=>({...step,ms:Math.round(step.ms)}))})+'\n');
     },210_000);
   }
 });

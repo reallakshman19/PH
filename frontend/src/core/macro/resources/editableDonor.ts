@@ -31,7 +31,7 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
         let sourceElements=project.elements;
         const crosses=workflowFlowCrossesSelection(sourceElements,indices);
         if(crosses){
-          const partition=await partitionWorkflowTable(project.originalPdfBytes,{elements:sourceElements,assets:project.assets},indices,signal);
+          const partition=await partitionWorkflowTable(project.originalPdfBytes,{elements:[...sourceElements],assets:[...project.assets]},indices,signal);
           if(!partition)throw Error('Selected donor range separates a source block or merged table group that cannot be represented independently; original editable donor retained.');
           sourceElements=partition.elements;
         }

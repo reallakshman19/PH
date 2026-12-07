@@ -123,6 +123,21 @@ describe('retained native PDF session',()=>{
       expect(result.selectedPages).toEqual([1]);
     }finally{checkpoint.mockRestore();}
   });
+  it('uses the current operation cancellation token on a retained revision',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([300,400]);const source=await doc.save();
+    const session=new RetainedWorkflowPdfSession();
+    const firstSignal=new AbortController(),secondSignal=new AbortController();
+    try{
+      const first=await session.execute(source,{kind:'rotate',pages:[0],degrees:90},firstSignal.signal);
+      firstSignal.abort();
+      const second=await session.execute(first.bytes,{kind:'rotate',pages:[0],degrees:90},secondSignal.signal);
+      expect((await PDFDocument.load(second.bytes)).getPage(0).getRotation().angle).toBe(180);
+      secondSignal.abort();
+      await expect(session.execute(second.bytes,{kind:'rotate',pages:[0],degrees:90},secondSignal.signal)).rejects.toThrow();
+      const recovered=await session.execute(second.bytes,{kind:'extract',pages:[0]});
+      expect((await PDFDocument.load(recovered.bytes)).getPage(0).getRotation().angle).toBe(180);
+    }finally{session.dispose();}
+  });
   it('keeps one parsed document across edits and detached extraction, then reopens the accepted source after failure',async()=>{
     const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);doc.setTitle('Retained source');
     const source=await doc.save();

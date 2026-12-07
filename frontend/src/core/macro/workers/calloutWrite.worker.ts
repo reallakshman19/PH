@@ -21,7 +21,12 @@ scope.onmessage=async ({data:request})=>{
     const append=isIncremental&&result.bytes.byteLength<=4*1024*1024;
     if(!detached){retained=result.bytes;retainedId=request.id;}
     else if(request.source){retained=source;retainedId=request.id;}
-    const bytes=append?result.bytes.slice(source.length):result.bytes.slice();
+    // A detached extraction is not the retained source. Its independent
+    // exact backing buffer may be transferred directly, avoiding a redundant
+    // full output allocation. A partial view or aliased source still copies.
+    const output=result.bytes;
+    const transferableDetached=detached&&output.buffer!==source.buffer&&output.byteOffset===0&&output.byteLength===output.buffer.byteLength&&output.buffer instanceof ArrayBuffer;
+    const bytes=append?output.slice(source.length):transferableDetached?output:output.slice();
     scope.postMessage({id:request.id,bytes,append,incremental:isIncremental,pageCount:result.pageCount,rotationBases:result.rotationBases,detached,warnings:result.warnings,retainedDonorIds:donors.retainedIds()},[bytes.buffer as ArrayBuffer]);
   }catch(error){session.reset();donors.reset();retained=undefined;retainedId=0;scope.postMessage({id:request.id,error:error instanceof Error?error.message:String(error),errorName:error instanceof Error?error.name:undefined},[]);}
 };
