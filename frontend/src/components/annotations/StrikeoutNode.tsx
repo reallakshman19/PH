@@ -4,6 +4,7 @@ import type { AnnotationNodeProps } from '../../core/annotations/types';
 import { hasKnownMarkupOrientation, orientedTextMarkupQuads, pointOnTextMarkupQuad, textMarkupPreviewRotation } from './shared/textMarkupQuads';
 
 export const StrikeoutNode: React.FC<AnnotationNodeProps<'strikeout'>> = ({
+  previewOnly,
   annotation, rect, isSelected, pageRotation, onSelect, onTransformStart,
 }) => {
   const color = readStrokeColor(annotation);
@@ -14,7 +15,7 @@ export const StrikeoutNode: React.FC<AnnotationNodeProps<'strikeout'>> = ({
 
   return (
     <div
-      data-annotation-type="strikeout"
+      data-annotation-type={previewOnly ? undefined : 'strikeout'}
       style={{
         position: 'absolute',
         left: rect.x, top: rect.y,

@@ -9,6 +9,7 @@ import { PerimeterTakeoffNode } from './PerimeterTakeoffNode';
 type LineCap = 'none' | 'arrow' | 'circle' | 'square';
 
 export const LineNode: React.FC<AnnotationNodeProps<'line'>> = ({
+  previewOnly,
   annotation,
   rect,
   scale,
@@ -20,6 +21,7 @@ export const LineNode: React.FC<AnnotationNodeProps<'line'>> = ({
   onInsertMidpointVertex,
   onDeleteVertex,
 }) => {
+  const markerScope = React.useId();
   const localPoints = getAnnotationLocalPoints(annotation);
   if (annotation.data?.isPipeRun || localPoints.length > 4) {
     return (
@@ -55,15 +57,15 @@ export const LineNode: React.FC<AnnotationNodeProps<'line'>> = ({
   const points = (localPoints.length >= 4 ? localPoints : [0, rect.height / (2 * scale), rect.width / scale, rect.height / (2 * scale)]).map((value) => value * scale);
   const startCap = readLineCap(annotation.data?.lineStartCap, 'none');
   const endCap = readLineCap(annotation.data?.lineEndCap, 'none');
-  const markerStartId = `line-start-${annotation.id}`;
-  const markerEndId = `line-end-${annotation.id}`;
+  const markerStartId = `line-start-${markerScope}`;
+  const markerEndId = `line-end-${markerScope}`;
 
   return (
     <div
-      data-annotation-type="line"
-      data-native-annotation-id={annotation.data.nativeSourceRef ? annotation.id : undefined}
-      data-native-source-ref={annotation.data.nativeSourceRef}
-      data-native-selected={isSelected ? 'true' : 'false'}
+      data-annotation-type={previewOnly ? undefined : 'line'}
+      data-native-annotation-id={previewOnly ? undefined : annotation.data.nativeSourceRef ? annotation.id : undefined}
+      data-native-source-ref={previewOnly ? undefined : annotation.data.nativeSourceRef}
+      data-native-selected={previewOnly ? undefined : isSelected ? 'true' : 'false'}
       style={{
         position: 'absolute',
         left: rect.x,

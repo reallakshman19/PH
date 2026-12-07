@@ -4,6 +4,7 @@ import { SelectionHandles } from './shared/SelectionHandles';
 import type { ComponentType } from '../../core/pipeline-geometry/types';
 
 export const PipingValveNode: React.FC<AnnotationNodeProps> = ({
+  previewOnly,
   annotation,
   rect,
   scale,
@@ -28,8 +29,8 @@ export const PipingValveNode: React.FC<AnnotationNodeProps> = ({
 
   return (
     <div
-      data-testid="piping-valve-node"
-      data-annotation-type="piping-valve"
+      data-testid={previewOnly ? undefined : 'piping-valve-node'}
+      data-annotation-type={previewOnly ? undefined : 'piping-valve'}
       data-component-type={componentType}
       onClick={(e) => {
         e.stopPropagation();
@@ -54,7 +55,7 @@ export const PipingValveNode: React.FC<AnnotationNodeProps> = ({
         height="100%"
         viewBox="0 0 50 36"
         className="overflow-visible"
-        data-testid={`valve-svg-${componentType.toLowerCase()}`}
+        data-testid={previewOnly ? undefined : `valve-svg-${componentType.toLowerCase()}`}
       >
         {/* Flanged Connections (Left & Right bars) */}
         <line x1="4" y1="8" x2="4" y2="24" stroke="#0f172a" strokeWidth="2.5" />

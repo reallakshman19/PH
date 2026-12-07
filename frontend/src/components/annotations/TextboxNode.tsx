@@ -7,6 +7,7 @@ import { FreeTextPreview } from './shared/FreeTextPreview';
 import { InlineTextEditor } from './shared/InlineTextEditor';
 
 export const TextboxNode: React.FC<AnnotationNodeProps<'textbox'>> = ({
+  previewOnly,
   annotation, rect, scale, isSelected, isEditing, editingValue,
   onSelect, onTransformStart, onDoubleClick, onCommitEdit, pageRotation = 0,
 }) => {
@@ -23,10 +24,10 @@ export const TextboxNode: React.FC<AnnotationNodeProps<'textbox'>> = ({
   const isTransparentBg = annotation.data?.backgroundColor === 'transparent';
   return (
     <div
-      data-annotation-type="textbox"
-      data-native-annotation-id={annotation.data.nativeSourceRef ? annotation.id : undefined}
-      data-native-source-ref={annotation.data.nativeSourceRef}
-      data-native-selected={isSelected ? 'true' : 'false'}
+      data-annotation-type={previewOnly ? undefined : 'textbox'}
+      data-native-annotation-id={previewOnly ? undefined : annotation.data.nativeSourceRef ? annotation.id : undefined}
+      data-native-source-ref={previewOnly ? undefined : annotation.data.nativeSourceRef}
+      data-native-selected={previewOnly ? undefined : isSelected ? 'true' : 'false'}
       style={{
         position: 'absolute',
         left: rect.x + (rect.width - bodyWidth) / 2,
