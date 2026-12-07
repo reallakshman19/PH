@@ -1,5 +1,3 @@
-import {remapWorkflowProject} from './workflowProjectDependencies';
-import {resolvePageSelector} from './steps/page-ops';
 import {remapWorkflowWriterState,appendWorkflowWriter} from './workflowWriterState';
 import type {MacroExecutionContext} from './types';
 import type { MacroStep } from './types';
@@ -15,14 +13,6 @@ export async function commitMacroStepEffects(
 ): Promise<void> {
   if (result.effectsApplied) return;
   budget?.afterStep(state, result.sideEffects);
-  // Rotation changes display-space engineering geometry and OCR viewport
-  // transforms. Retain affected page dependencies in the original snapshot;
-  // never stamp old geometry as belonging to the new view.
-  if(step.op==='rotate_pages'&&state.writerState?.project&&result.sideEffects.some(effect=>effect.type==='bytes_updated')){
-    const rotated=new Set(resolvePageSelector(step.selector,state).map(page=>page-1));
-    state.writerState={...state.writerState,project:remapWorkflowProject(state.writerState.project,index=>rotated.has(index)?undefined:index)};
-    state.logs.push('[warning] Rotated-page OCR/engineering data retained in full source project; reacquire geometry for rotated pages.');
-  }
   const before=state.pageLineage;
   advanceMacroPageLineage(state, step, result);
   const runtime=ctx?.options?.__dependencies,signal=ctx?.options?.abortSignal;

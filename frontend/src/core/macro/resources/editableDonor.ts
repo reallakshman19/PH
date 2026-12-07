@@ -47,6 +47,14 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
   const selected=await selectWorkflowDonorPages(bytes,range,signal);
   return {bytes:selected,elements:[],warnings,recoveryBytes,...(fingerprint&&bytes.byteLength>=5?{pageCount:await PdfEditAdapter.countPages(selected,{signal})}:{})};
 }
+export async function donorWriterEffectAsync(donor:PreparedWorkflowDonor,offset:number,ctx:MacroExecutionContext):Promise<import('../registry').SideEffect[]>{
+  if(!donor.project||!ctx.options?.__dependencies)return donorWriterEffect(donor,offset);
+  const count=donor.pageCount??await PdfEditAdapter.countPages(donor.bytes,{signal:ctx.options.abortSignal});
+  const project=await ctx.options.__dependencies.remap(donor.project,Array.from({length:count},(_,index)=>[index,index+offset]),ctx.options.abortSignal,offset===0);
+  const effects=donorWriterEffect({...donor,project:undefined},offset);
+  if(project){const staged=effects.find(effect=>effect.type==='writer_table_staged');if(staged)staged.project=project;else effects.unshift({type:'writer_table_staged',elements:[],project});}
+  return effects;
+}
 export function donorWriterEffect(donor:PreparedWorkflowDonor,offset:number):import('../registry').SideEffect[]{
   const effects:import('../registry').SideEffect[]=[];
   if(donor.elements.length||donor.project)effects.push({type:'writer_table_staged',elements:donor.elements.map(element=>({...element,...rebaseWorkflowFlow(element,index=>index>=0?index+offset:undefined),pageIndex:element.pageIndex+offset})),assets:donor.assets,project:remapWorkflowProject(donor.project,index=>index+offset)});

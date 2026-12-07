@@ -1,6 +1,6 @@
 import {workflowPdfEdit} from '../workers/workflowPdfExecution';
 import { workflowResourceLabel } from '../resources/workflowAssets';
-import {prepareWorkflowDonor,donorWriterEffect,type PreparedWorkflowDonor} from '../resources/editableDonor';
+import {prepareWorkflowDonor,donorWriterEffectAsync,type PreparedWorkflowDonor} from '../resources/editableDonor';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import type { PdfEditOperationOptions } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { macroRegistry } from '../registry';
@@ -156,7 +156,7 @@ async function executeMergeFiles(
         merged = selectedDonors.length;
         if(selectedDonors.some(d=>d.elements.length||d.project||d.recoveryBytes)){
           let offset=state.pageCount;
-          for(const donor of selectedDonors){writerEffects.push(...donorWriterEffect(donor,offset));offset+=donor.pageCount??await workflowPdfEdit(ctx).countPages(donor.bytes,...operationArgs(ctx.options?.abortSignal));}
+          for(const donor of selectedDonors){writerEffects.push(...await donorWriterEffectAsync(donor,offset,ctx));offset+=donor.pageCount??await workflowPdfEdit(ctx).countPages(donor.bytes,...operationArgs(ctx.options?.abortSignal));}
         }
       } catch {
         throwIfAborted(ctx.options?.abortSignal, 'merge donors');
@@ -168,7 +168,7 @@ async function executeMergeFiles(
             const next=await workflowPdfEdit(ctx).merge(updatedBytes,[donor.bytes],...operationArgs(ctx.options?.abortSignal));
             if(selectedDonors.some(item=>item.elements.length||item.project||item.recoveryBytes)){
               const count=await workflowPdfEdit(ctx).countPages(next,...operationArgs(ctx.options?.abortSignal));
-              writerEffects.push(...donorWriterEffect(donor,offset));offset=count;
+              writerEffects.push(...await donorWriterEffectAsync(donor,offset,ctx));offset=count;
             }
             updatedBytes=next;merged++;
           } catch (error) {
@@ -226,7 +226,7 @@ async function executeInsertPdf(
       [
         bytesEffect(updatedBytes),
         pageCountEffect(newPageCount),
-        ...donorWriterEffect(selected,Math.max(0,Math.min(step.atIndex,state.pageCount))),
+        ...await donorWriterEffectAsync(selected,Math.max(0,Math.min(step.atIndex,state.pageCount)),ctx),
         ...insertionNavigationEffects(
           state,
           Math.max(0, Math.min(step.atIndex, state.pageCount)),

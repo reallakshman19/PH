@@ -1,9 +1,10 @@
 import {workflowPdfEdit} from '../workers/workflowPdfExecution';
 import {selectWorkflowWriterPagesAsync,materializeWorkflowWriterPdf,workflowFlowCrossesSelection,prepareWorkflowWriterVisibleTransition} from '../workflowWriterState';
 import {remapWriterAfterRotate} from '@/core/writer-v2/pageRemapper';
+import {rotateWorkflowProject,type WorkflowRotation} from '../workflowProjectRotation';
 import {readPdfFlowPageBasis} from '@/core/writer-v2/export/pdfFlowPageBasis';
 import {pdfLib} from '@/core/pdf/lazyPdfLib';
-import {prepareWorkflowDonor,donorWriterEffect} from '../resources/editableDonor';
+import {prepareWorkflowDonor,donorWriterEffectAsync} from '../resources/editableDonor';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import type { PdfEditOperationOptions } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { macroRegistry } from '../registry';
@@ -395,25 +396,27 @@ async function executeRotatePages(
       return warning('No pages matched rotate_pages selector.');
     }
 
-    // Only staged objects require per-step live remapping here. Existing live
-    // objects are remapped once by the final canonical PageId transaction.
     let nextWriter=state.writerState;
-    if(nextWriter?.elements.length&&(!ctx.options?.__detachedWriterPublication||nextWriter.elements.some(element=>element.pdfFlowBasis||element.pdfFlowSlots?.length))){
-      const lib=await pdfLib();const source=await lib.PDFDocument.load(state.workingBytes,{updateMetadata:false});
-      const targets=new Set(pages.map(page=>page-1));
-      const rotations=await Promise.all([...targets].map(async pageIndex=>{
-        const basis=await readPdfFlowPageBasis(source.getPage(pageIndex));
-        return {pageIndex,angle:step.degrees,width:basis.width,height:basis.height};
-      }));
-      nextWriter={...nextWriter,elements:ctx.options?.__detachedWriterPublication?nextWriter.elements.map(element=>element.pdfFlowBasis||element.pdfFlowSlots?.length?remapWriterAfterRotate([element],rotations)[0]:element):remapWriterAfterRotate(nextWriter.elements,rotations),fallback:undefined};
-    }
+    const rotateWriter=!!nextWriter?.elements.length&&(!ctx.options?.__detachedWriterPublication||nextWriter.elements.some(element=>element.pdfFlowBasis||element.pdfFlowSlots?.length));
+    const captureBasis=rotateWriter||!!nextWriter?.project;
     const updatedBytes = await workflowPdfEdit(ctx).rotatePages(
-      state.workingBytes,
-      toZeroBasedPageIndices(pages),
-      step.degrees,
-      ...operationArgs(ctx.options?.abortSignal),
+      state.workingBytes,toZeroBasedPageIndices(pages),step.degrees,ctx.options?.abortSignal?{signal:ctx.options.abortSignal}:undefined,captureBasis,
     );
-
+    if(nextWriter&&captureBasis){
+      let rotations:WorkflowRotation[]|undefined=ctx.options?.__pdfMutation?.readRotationBases(updatedBytes);
+      if(!rotations){
+        // Legacy compatibility only; worker mode obtains the same metrics from
+        // the already parsed source revision without a second PDF load.
+        const lib=await pdfLib(),source=await lib.PDFDocument.load(state.workingBytes,{updateMetadata:false});
+        rotations=await Promise.all(toZeroBasedPageIndices(pages).map(async pageIndex=>{
+          const basis=await readPdfFlowPageBasis(source.getPage(pageIndex));
+          return {pageIndex,angle:step.degrees,width:basis.width,height:basis.height};
+        }));
+      }
+      const elements=rotateWriter?(ctx.options?.__detachedWriterPublication?nextWriter.elements.map(element=>element.pdfFlowBasis||element.pdfFlowSlots?.length?remapWriterAfterRotate([element],rotations!)[0]:element):remapWriterAfterRotate(nextWriter.elements,rotations)):nextWriter.elements;
+      const project=nextWriter.project?(ctx.options?.__dependencies?await ctx.options.__dependencies.rotate(nextWriter.project,rotations,ctx.options.abortSignal):rotateWorkflowProject(nextWriter.project,rotations)):undefined;
+      nextWriter={...nextWriter,elements,project,fallback:undefined};
+    }
     state.writerState=nextWriter;
     return success(
       `Rotated ${pages.length} page(s) by ${step.degrees}°`,
@@ -713,7 +716,7 @@ async function executeReplacePage(
     const result=success(
       `Replaced page ${step.targetPage} with donor page ${step.donorPage}`+(donor?.warnings.length?' '+donor.warnings.join(' '):''),
       [
-        bytesEffect(updatedBytes),...(donor?donorWriterEffect(donor,step.targetPage-1):[]),
+        bytesEffect(updatedBytes),...(donor?await donorWriterEffectAsync(donor,step.targetPage-1,ctx):[]),
       ],
     );
     return donor?.warnings.length?{...result,status:'warning'}:result;

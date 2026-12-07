@@ -14,7 +14,7 @@ scope.onmessage=async ({data:request})=>{
     const result=await session.execute(source,operation);
     const detached=operation.kind==='extract';
     const incremental=operation.kind==='callouts'?operation.serialization==='incremental':operation.checkpointMode==='incremental';
-    const isIncremental=!detached&&incremental&&exactPrefix(source,result.bytes);
+    const isIncremental=!detached&&incremental&&(result.incremental??exactPrefix(source,result.bytes));
     // The legacy consumer needs a contiguous Uint8Array. For large revisions
     // transfer a worker-side snapshot rather than synchronously concatenating
     // the entire PDF on the UI thread. Small deltas retain their compact path.
@@ -22,6 +22,6 @@ scope.onmessage=async ({data:request})=>{
     if(!detached){retained=result.bytes;retainedId=request.id;}
     else if(request.source){retained=source;retainedId=request.id;}
     const bytes=append?result.bytes.slice(source.length):result.bytes.slice();
-    scope.postMessage({id:request.id,bytes,append,incremental:isIncremental,pageCount:result.pageCount,detached,warnings:result.warnings,retainedDonorIds:donors.retainedIds()},[bytes.buffer as ArrayBuffer]);
+    scope.postMessage({id:request.id,bytes,append,incremental:isIncremental,pageCount:result.pageCount,rotationBases:result.rotationBases,detached,warnings:result.warnings,retainedDonorIds:donors.retainedIds()},[bytes.buffer as ArrayBuffer]);
   }catch(error){session.reset();donors.reset();retained=undefined;retainedId=0;scope.postMessage({id:request.id,error:error instanceof Error?error.message:String(error),errorName:error instanceof Error?error.name:undefined},[]);}
 };

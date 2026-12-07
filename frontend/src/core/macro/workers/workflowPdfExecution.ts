@@ -19,6 +19,8 @@ export class WorkflowPdfExecution{
   private readonly checkpointMode:NonNullable<MacroRecipe['pdfCheckpointMode']>;
   private incrementalWarning=false;
   private readonly counts=new WeakMap<Uint8Array,number>();
+  private readonly rotationBases=new WeakMap<Uint8Array,NonNullable<PdfMutationCommitResult['rotationBases']>>();
+  readRotationBases(bytes:Uint8Array){return this.rotationBases.get(bytes);}
   private readonly warnings:string[]=[];
   private worker?:WorkflowCalloutWriter;
   private main?:RetainedWorkflowPdfSession;
@@ -70,8 +72,9 @@ export class WorkflowPdfExecution{
     throwIfAborted(signal,'workflow PDF result');
     if(this.closed)throw Error('PDF workflow execution closed.');
     const eligible=operation.kind==='callouts'?operation.serialization==='incremental':operation.checkpointMode==='incremental'&&!['remove','replace','duplicate','extract','annotations'].includes(operation.kind);
-    if(eligible&&!this.incrementalWarning&&!(appended??exactPrefix(source,result.bytes))){this.incrementalWarning=true;this.warnings.push('Incremental checkpoint unavailable for this revision; retained full native PDF output.');}
+    if(eligible&&!this.incrementalWarning&&!(appended??result.incremental??exactPrefix(source,result.bytes))){this.incrementalWarning=true;this.warnings.push('Incremental checkpoint unavailable for this revision; retained full native PDF output.');}
     this.warnings.push(...(result.warnings??[]));
+    if(result.rotationBases)this.rotationBases.set(result.bytes,result.rotationBases);
     this.remember(result.bytes,result.pageCount);return result.bytes;
   }
   count(bytes:Uint8Array,options?:PdfEditOperationOptions){const known=this.counts.get(bytes);return known===undefined?PdfEditAdapter.countPages(bytes,...optionalArgs(options)):Promise.resolve(known);}
@@ -85,7 +88,7 @@ export function workflowPdfEdit(ctx:MacroExecutionContext){
   const run=(source:Uint8Array,op:WorkflowPdfOperation,legacy:()=>Promise<Uint8Array>)=>runtime?runtime.execute(source,op,ctx,legacy):legacy();
   return {
     countPages:(bytes:Uint8Array,opts?:PdfEditOperationOptions)=>runtime?runtime.count(bytes,opts):PdfEditAdapter.countPages(bytes,...optionalArgs(opts)),
-    rotatePages:(bytes:Uint8Array,pages:number[],degrees:number,opts?:PdfEditOperationOptions)=>[90,180,270].includes(degrees)?run(bytes,{kind:'rotate',pages,degrees:degrees as 90|180|270},()=>PdfEditAdapter.rotatePages(bytes,pages,degrees,...optionalArgs(opts))):PdfEditAdapter.rotatePages(bytes,pages,degrees,...optionalArgs(opts)),
+    rotatePages:(bytes:Uint8Array,pages:number[],degrees:number,opts?:PdfEditOperationOptions,captureBasis=false)=>[90,180,270].includes(degrees)?run(bytes,{kind:'rotate',pages,degrees:degrees as 90|180|270,captureBasis},()=>PdfEditAdapter.rotatePages(bytes,pages,degrees,...optionalArgs(opts))):PdfEditAdapter.rotatePages(bytes,pages,degrees,...optionalArgs(opts)),
     reorderPages:(bytes:Uint8Array,order:number[],opts?:PdfEditOperationOptions)=>run(bytes,{kind:'reorder',order},()=>PdfEditAdapter.reorderPages(bytes,order,...optionalArgs(opts))),
     removePages:(bytes:Uint8Array,pages:number[],opts?:PdfEditOperationOptions)=>run(bytes,{kind:'remove',pages},()=>PdfEditAdapter.removePages(bytes,pages,...optionalArgs(opts))),
     duplicatePages:(bytes:Uint8Array,pages:number[],opts?:PdfEditOperationOptions)=>run(bytes,{kind:'duplicate',pages},()=>PdfEditAdapter.duplicatePages(bytes,pages,...optionalArgs(opts))),

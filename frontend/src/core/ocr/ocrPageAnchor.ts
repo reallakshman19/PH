@@ -426,9 +426,9 @@ export function remapOcrCropState(
   };
 }
 
-function transformOcrPageResult(
+export function transformOcrPageResult(
   page: OcrPageResult,
-  pageId: PageId,
+  pageId: PageId | undefined,
   pageIndex: number,
   rotationDelta: number,
   fallbackWidth = 0,
