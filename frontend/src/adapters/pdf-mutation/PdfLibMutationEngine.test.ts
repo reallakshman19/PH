@@ -419,6 +419,52 @@ describe('PdfLibMutationEngine', () => {
     expect(originallyParsed.getPageCount()).toBe(3);
   });
 
+  it('preserves actual selected link destinations and page labels in extracted native output',async()=>{
+    const doc=await PDFDocument.create(),a=doc.addPage([200,300]),b=doc.addPage([210,310]),c=doc.addPage([220,320]);
+    const n=PDFName.of,ctx=doc.context;
+    const link=(fields:Record<string,PDFArray|PDFDict>)=>ctx.register(ctx.obj({Type:'Annot',Subtype:'Link',P:a.ref,Rect:[10,20,40,50],...fields}));
+    const refs=[
+      link({Dest:ctx.obj([b.ref,'Fit'])}),
+      link({A:ctx.obj({S:'GoTo',D:PDFString.of('target')})}),
+      link({Dest:ctx.obj([c.ref,'Fit'])}),
+      link({A:ctx.obj({S:'URI',URI:PDFString.of('https://example.com')})}),
+    ];
+    a.node.set(n('Annots'),ctx.obj(refs));
+    doc.catalog.set(n('Names'),ctx.obj({Dests:{Names:[PDFString.of('target'),ctx.obj([b.ref,'XYZ',12,34,1])]}}));
+    doc.catalog.set(n('PageLabels'),ctx.obj({Nums:[0,{S:'D',P:PDFString.of('ENG-'),St:11}]}));
+    const session=await new PdfLibMutationEngine().open({bytes:await doc.save()});
+    const extracted=await session.extractPages([0,1],true);
+    const result=await PDFDocument.load(extracted.bytes);
+    const pages=result.getPages(),annots=pages[0].node.Annots()!;
+    expect(result.getPageCount()).toBe(2);
+    expect(String(annots.lookup(0,PDFDict).lookup(n('Dest'),PDFArray).get(0))).toBe(String(pages[1].ref));
+    const named=annots.lookup(1,PDFDict).lookup(n('A'),PDFDict).lookup(n('D'),PDFArray);
+    expect(String(named.get(0))).toBe(String(pages[1].ref));
+    expect(named.lookup(2,PDFNumber).asNumber()).toBe(12);
+    expect(annots.lookup(2,PDFDict).has(n('Dest'))).toBe(false);
+    expect(annots.lookup(3,PDFDict).lookup(n('A'),PDFDict).get(n('S'))).toBe(n('URI'));
+    const labels=result.catalog.lookup(n('PageLabels'),PDFDict).lookup(n('Nums'),PDFArray);
+    expect(labels.lookup(1,PDFDict).lookup(n('St'),PDFNumber).asNumber()).toBe(11);
+    expect(session.takeDependencyWarnings().join(' ')).toContain('Copied local link target');
+    expect(session.pageCount).toBe(3);
+    session.dispose();
+  });
+
+  it('rebinds donor and duplicated links to actual destination-document pages',async()=>{
+    const doc=await PDFDocument.create(),a=doc.addPage([200,300]),b=doc.addPage([210,310]),n=PDFName.of,ctx=doc.context;
+    a.node.set(n('Annots'),ctx.obj([ctx.register(ctx.obj({Type:'Annot',Subtype:'Link',P:a.ref,Rect:[10,20,40,50],Dest:[b.ref,'Fit']}))]));
+    const destination=await PDFDocument.create();destination.addPage([100,100]);
+    const session=await new PdfLibMutationEngine().open({bytes:await destination.save()});
+    await session.insertPdf(1,await doc.save());
+    await session.duplicatePages([1]);
+    const result=await PDFDocument.load((await session.commit()).bytes),pages=result.getPages();
+    expect(pages).toHaveLength(4);
+    for(const page of [pages[1],pages[2]]){
+      const dest=page.node.Annots()!.lookup(0,PDFDict).lookup(n('Dest'),PDFArray);
+      expect(String(dest.get(0))).toBe(String(pages[3].ref));
+    }
+  });
+
   it('validates structural mutations before committing', async () => {
     const engine = new PdfLibMutationEngine();
     const session = await engine.open({
