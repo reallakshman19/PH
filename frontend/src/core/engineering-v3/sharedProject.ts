@@ -19,6 +19,12 @@ export function sameEngineeringRevision(snapshot:EngineeringProjectArchive,revis
  * revisions retain their complete graphs; a pre-existing target edit wins. */
 export async function publishEngineeringRevision(archive:EngineeringProjectArchive,documentId:string,revision:string):Promise<string[]>{
   const target=engineeringSessions(documentId),warnings:string[]=[];
+  // Only a V3 publication reads the target archive, never an ordinary PDF
+  // operation. Preserve already persisted target edits before adopting data.
+  if(typeof indexedDB!=='undefined'){
+    try{const existing=await loadProject(documentId);if(existing)restoreSessions(existing,target);}
+    catch(error){warnings.push('Existing local Canvas V3 target could not be read: '+String(error));}
+  }
   for(const row of archive.regions){
     const doc=row.document,input=doc.base.acquired.input;
     if(input.documentId!==archive.documentId){warnings.push('An unrelated Canvas V3 region was not rebound.');continue;}
