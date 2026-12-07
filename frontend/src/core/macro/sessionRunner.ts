@@ -1,4 +1,5 @@
 import {publishWorkflowOutputs,recoverWorkflowPrimary} from './workflowRecovery';
+import {hasWorkflowProject,type WorkflowProjectDependencies} from './workflowProjectDependencies';
 import {useWriterV2Store} from '@/core/writer-v2/writerV2Store';
 import type { MacroRecipe } from './types';
 import type { MacroResourceLimits } from './resourceBudget';
@@ -51,9 +52,18 @@ async function runMacroRecipeAgainstSessionNow(
   const splitRun=!dryRun&&analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages');
   const liveOverlay=writerAtStart.documentMeta?.mode==='pdfOverlay'&&writerAtStart.currentDocumentFingerprint===session.documentKey;
   const containsExtract=(steps:MacroRecipe['steps']):boolean=>steps.some(step=>step.enabled!==false&&(step.op==='extract_pages'||(step.op==='conditional'&&(containsExtract(step.then)||containsExtract(step.else??[])))));
-  const detachedLiveExtract=!dryRun&&liveOverlay&&writerAtStart.elements.length>0&&containsExtract(recipe.steps);
+  let project:WorkflowProjectDependencies|undefined;
+  const captureWarnings:string[]=[];
+  if(!dryRun&&session.documentKey&&(splitRun||containsExtract(recipe.steps))){
+    const fingerprint=session.documentKey;
+    const [{useOcrStore},{createOcrProjectPayloadFromStore},{captureEngineeringData},v3]=await Promise.all([import('@/core/ocr/ocrStore'),import('@/core/ocr/ocrHydrationBridge'),import('@/core/engineering-workspace/store'),import('@/core/engineering-v3/sharedProject')]);
+    const ocr=useOcrStore.getState();
+    project={fingerprint,ocrProject:ocr.documentFingerprint===fingerprint&&(ocr.result||ocr.regions.length||ocr.corrections.length)?createOcrProjectPayloadFromStore({store:ocr,documentFingerprint:fingerprint}):undefined,engineering:captureEngineeringData(session.workingBytes)};
+    try{project.engineeringV3=await v3.captureEngineeringProject(fingerprint,session.activeRevisionId??fingerprint);}catch(error){captureWarnings.push('Canvas V3 snapshot unavailable; live project retained: '+String(error));}
+  }
+  const detachedLiveExtract=!dryRun&&(liveOverlay&&writerAtStart.elements.length>0||hasWorkflowProject(project))&&containsExtract(recipe.steps);
   const detachedRun=splitRun||detachedLiveExtract;
-  const supportedSplitOverlay=detachedRun&&liveOverlay&&writerAtStart.elements.length>0&&!writerAtStart.elements.some(element=>element.flowToPages);
+  const supportedSplitOverlay=detachedRun&&(liveOverlay&&writerAtStart.elements.length>0||hasWorkflowProject(project))&&!writerAtStart.elements.some(element=>element.flowToPages);
   const runtimeRecipe: MacroRecipe = dryRun
     ? {
         ...recipe,
@@ -75,7 +85,7 @@ async function runMacroRecipeAgainstSessionNow(
         abortSignal: options?.abortSignal,
         resourceLimits: options?.resourceLimits,
         __detachedWriterPublication:detachedRun,
-        __detachedSourceWriter:supportedSplitOverlay?{elements:writerAtStart.elements.map(element=>({...element,pageId:undefined})),assets:writerAtStart.assetRecords}:undefined,
+        __detachedSourceWriter:supportedSplitOverlay?{elements:liveOverlay?writerAtStart.elements.map(element=>({...element,pageId:undefined})):[],assets:liveOverlay?writerAtStart.assetRecords:[],project}:undefined,
         __writerFingerprint: !dryRun&&(!detachedRun||supportedSplitOverlay)&&writerAtStart.documentMeta?.mode!=='blankDocument'?session.documentKey??undefined:undefined,
       },
     },
@@ -102,7 +112,7 @@ async function runMacroRecipeAgainstSessionNow(
     const extractionOnly=!splitRun&&recipe.steps.every(step=>step.enabled===false||['extract_pages','select_pages','apply_template_vars'].includes(step.op));
     const outputs=[...(extractionOnly?[]:[{name:'Workflow-'+(session.fileName??'document.pdf'),bytes:result.finalBytes}]),...result.outputFiles];
     const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs,{sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
-    return {...result,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,'[output] Editable extraction/Split completed as separate outputs; original unchanged. Save queued PDFs.',...(liveOverlay&&writerAtStart.elements.length&&!supportedSplitOverlay?['[warning] Existing flowing Writer objects remain in the open source; detached outputs do not include that live flow model.']:[]),...(custody.warning?[custody.warning]:[])]};
+    return {...result,outputFiles:outputs,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',publicationMode:'separate_outputs' as const,logs:[...result.logs,...captureWarnings,'[output] Editable extraction/Split completed as separate outputs; original unchanged. Save queued PDFs.',...(liveOverlay&&writerAtStart.elements.length&&!supportedSplitOverlay?['[warning] Existing flowing Writer objects remain in the open source; detached outputs do not include that live flow model.']:[]),...(custody.warning?[custody.warning]:[])]};
   }
   if (!dryRun && executionSucceeded && result.stepResults.length > 0 && result.stepResults.every(step=>step.skipped||step.status==='warning') && result.finalBytes===session.workingBytes && !result.outputFiles.length && result.stepResults.every(step=>!step.sideEffects.some(effect=>effect.type!=='log'))) {
     return {...result,outcome:'no_changes_applied' as const,logs:result.logs.some(message=>message.includes('No document changes were applied'))?result.logs:[...result.logs,'[warning] No document changes were applied.']};

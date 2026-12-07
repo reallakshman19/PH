@@ -1,6 +1,6 @@
 import { drawWorkflowTable } from '../nativeTable';
 import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
-import { detectWorkflowImageMime as detectImageMime } from '../resources/imageSource';
+import { parseDataImageSource,detectWorkflowImageMime as detectImageMime } from '../resources/imageSource';
 import {nativeTextOptions} from '../deferredPdfEdits';
 import {workflowPdfEdit} from '../workers/workflowPdfExecution';
 import { FileAdapter } from '../../../adapters/file/FileAdapter';
@@ -111,77 +111,6 @@ function resolvePagesForOptionalSelector(
     selector ?? { mode: 'selected' },
     getSelectionState(ctx, state),
   );
-}
-
-function decodeBase64ToBytes(base64: string): Uint8Array {
-  const clean = base64.replace(/\s+/g, '');
-
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
-    throw new Error('Invalid base64 image data.');
-  }
-
-  const decoder = globalThis.atob;
-
-  if (typeof decoder !== 'function') {
-    throw new Error('Base64 decoder is unavailable in this runtime.');
-  }
-
-  const binary = decoder(clean);
-
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
-}
-
-function parseDataImageSource(source: string): ParsedImageSource {
-  const value = source.trim();
-
-  if (/^\s*javascript:/i.test(value)) {
-    throw new Error('Unsafe image source blocked: javascript URL.');
-  }
-
-  if (/^\s*data:text\/html/i.test(value)) {
-    throw new Error('Unsafe image source blocked: data:text/html is not allowed.');
-  }
-
-  if (/^\s*data:/i.test(value)) {
-    const match = /^data:(image\/png|image\/jpeg|image\/jpg);base64,(.+)$/i.exec(value);
-
-    if (!match) {
-      throw new Error('Unsafe image source blocked: only data:image/png and data:image/jpeg are allowed.');
-    }
-
-    const declaredMime: SupportedImageMime =
-      match[1].toLowerCase() === 'image/jpg'
-        ? 'image/jpeg'
-        : match[1].toLowerCase() as SupportedImageMime;
-
-    const bytes = decodeBase64ToBytes(match[2]);
-    const detectedMime = detectImageMime(bytes);
-
-    if (!detectedMime) {
-      throw new Error('Unsafe image source blocked: image bytes are not PNG or JPEG.');
-    }
-
-    if (declaredMime !== detectedMime) {
-      throw new Error(`Unsafe image source blocked: declared ${declaredMime} but detected ${detectedMime}.`);
-    }
-
-    return {
-      bytes,
-      mimeType: detectedMime,
-    };
-  }
-
-  const bytes = decodeBase64ToBytes(value);
-  const detectedMime = detectImageMime(bytes);
-
-  if (!detectedMime) {
-    throw new Error('Unsafe image source blocked: raw base64 image is not PNG or JPEG.');
-  }
-
-  return {
-    bytes,
-    mimeType: detectedMime,
-  };
 }
 
 function parseImageFromStepSource(

@@ -4,10 +4,12 @@ import type {WriterAssetRecordV2} from '@/core/writer-v2/persistence/indexedDbWr
 import type {MacroPageLineageEntry} from './pageLineage';
 import type {MacroStep} from './types';
 import type {MacroMutableState} from './registry';
+import {hasWorkflowProject,remapWorkflowProject,type WorkflowProjectDependencies} from './workflowProjectDependencies';
 import {workflowElementAssetIds} from './resources/writerAssetReferences';
 
 export interface WorkflowWriterState {
   elements:WriterElementV2[];
+  project?:WorkflowProjectDependencies;
   assets?:WriterAssetRecordV2[];
   fallback?:{sourceBytes:Uint8Array;bytes:Uint8Array};
 }
@@ -64,7 +66,8 @@ export function remapWorkflowWriterState(
     const copies=existing??(page.copiedFromInstanceId?byOwner.get(page.copiedFromInstanceId):undefined);
     for(const element of copies??[])elements.push({...element,...rebaseWorkflowFlow(element,old=>{const owner=before[old];return owner?indexByInstance.get(owner.instanceId):undefined;},!existing),id:existing?element.id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}});
   }
-  return {elements,assets:workflowWriterAssetsForElements(writer.assets,elements)};
+  const project=remapWorkflowProject(writer.project,old=>{const owner=before[old];return owner?indexByInstance.get(owner.instanceId):undefined;});
+  return {elements,project,assets:workflowWriterAssetsForElements(writer.assets,elements)};
 }
 /** Keep only assets referenced by the resulting page occurrences. */
 export function workflowWriterAssetsForElements(assets:readonly WriterAssetRecordV2[]|undefined,elements:readonly WriterElementV2[]):WriterAssetRecordV2[]|undefined{
@@ -78,21 +81,22 @@ export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElem
   const offset=previous.reduce((max,element)=>Math.max(max,element.style.zIndex),0);
   const additions=elements.map((element,index)=>({...element,pageId:undefined,style:{...element.style,zIndex:offset+index+1}}));
   const ownedAssets=[...(state.writerState?.assets??[]),...(assets??[])];
-  state.writerState={elements:[...previous,...additions],assets:ownedAssets.length?ownedAssets:undefined,fallback:previous.length||!fallbackBytes?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
+  state.writerState={elements:[...previous,...additions],project:state.writerState?.project,assets:ownedAssets.length?ownedAssets:undefined,fallback:previous.length||!fallbackBytes?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
 }
 /** Rebase objects onto the extracted page order, independent of the source state. */
 export function selectWorkflowWriterPages(writer:WorkflowWriterState|undefined,zeroBasedPages:readonly number[]):WorkflowWriterState|undefined {
-  if(!writer?.elements.length)return undefined;
+  if(!writer||(!writer.elements.length&&!hasWorkflowProject(writer.project)))return undefined;
   const indexByPage=new Map(zeroBasedPages.map((page,index)=>[page,index]));
   const elements=zeroBasedPages.flatMap((pageIndex,index)=>writer.elements.filter(element=>element.pageIndex===pageIndex).map(element=>({...element,...rebaseWorkflowFlow(element,old=>indexByPage.get(old)),id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}})));
-  return elements.length?{elements,assets:workflowWriterAssetsForElements(writer.assets,elements)}:undefined;
+  const project=remapWorkflowProject(writer.project,old=>indexByPage.get(old));
+  return elements.length||hasWorkflowProject(project)?{elements,project,assets:workflowWriterAssetsForElements(writer.assets,elements)}:undefined;
 }
 export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:WorkflowWriterState,fallbackPolicy:import('./types').MacroRecipe['editableFallback']='visible'):Promise<{bytes:Uint8Array;warnings:string[]}>{
-  if(!writer?.elements.length)return {bytes,warnings:[]};
+  if(!writer||(!writer.elements.length&&!hasWorkflowProject(writer.project)))return {bytes,warnings:writer?.project?.warnings??[]};
   try{
     const {exportRoundTripWriterPdf}=await import('@/core/writer-v2/export/roundTripPdfExport');
-    const result=await exportRoundTripWriterPdf({pdfBytes:bytes,elements:writer.elements,assets:writer.assets,documentFingerprint:writer.elements[0].documentFingerprint});
-    return {bytes:result.bytes,warnings:[]};
+    const result=await exportRoundTripWriterPdf({pdfBytes:bytes,elements:writer.elements,assets:writer.assets,documentFingerprint:writer.project?.fingerprint??writer.elements[0].documentFingerprint,ocrProject:writer.project?.ocrProject,engineering:writer.project?.engineering,engineeringV3:writer.project?.engineeringV3});
+    return {bytes:result.bytes,warnings:[...(writer.project?.warnings??[]),...(result.warnings??[])]};
   }catch(error){
     const warnings=['Editable Writer recovery export unavailable: '+String(error)];
     if(fallbackPolicy==='skip')throw Error(warnings.join(' ')+' Visible fallback disabled by workflow configuration.');
@@ -123,11 +127,15 @@ export async function prepareDetachedWorkflowSource(bytes:Uint8Array,pageCount:n
   if(bytes.byteLength<5||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')return {bytes,warnings:[]};
   const {readDetachedEmbeddedWriterProject}=await import('@/core/writer-v2/export/projectImportController');
   const project=await readDetachedEmbeddedWriterProject(bytes,signal);
-  if(!project||!project.elements.length)return {bytes,warnings:[]};
-  if(project.originalPdfPageCount!==pageCount||project.documentMeta?.mode==='blankDocument'||project.ocrProject||project.engineeringProject||project.engineeringV3||project.elements.some(element=>element.flowToPages)){
+  if(!project||(!project.elements.length&&!project.ocrProject&&!project.engineeringProject&&!project.engineeringV3))return {bytes,warnings:[]};
+  if(project.originalPdfPageCount!==pageCount||project.documentMeta?.mode==='blankDocument'||project.elements.some(element=>element.flowToPages)){
     return {bytes,warnings:[...project.warnings,'Source contains blank-document flow or project-level dependencies not yet transferable as a detached overlay.'],unsupported:true};
   }
   const elements=project.elements.map(element=>({...element,...rebaseWorkflowFlow(element,index=>index>=0&&index<pageCount?index:undefined),documentFingerprint:fingerprint,pageId:undefined}));
   const assets=project.assets.map(asset=>({...asset,documentFingerprint:fingerprint}));
-  return {bytes:project.originalPdfBytes,writer:elements.length?{elements,assets}:undefined,warnings:project.warnings};
+  const dependencies:WorkflowProjectDependencies={fingerprint,ocrProject:project.ocrProject,engineering:project.engineeringProject,engineeringV3:project.engineeringV3};
+  // Keep the imported project identity until publication; the normal project
+  // importer rebinds it to the reopened document identity.
+  if(project.ocrProject||project.engineeringV3){const identity=project.ocrProject?.manifest.documentFingerprint??project.engineeringV3?.documentId??fingerprint;dependencies.fingerprint=identity;for(const element of elements)element.documentFingerprint=identity;for(const asset of assets)asset.documentFingerprint=identity;}
+  return {bytes:project.originalPdfBytes,writer:{elements,assets,project:dependencies},warnings:project.warnings};
 }

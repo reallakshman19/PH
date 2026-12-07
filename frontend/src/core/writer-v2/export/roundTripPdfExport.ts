@@ -25,12 +25,16 @@ export interface ExportRoundTripWriterPdfInput {
   documentFingerprint: string;
   documentMeta?: WriterDocumentMetaV2 | null;
   requireIncremental?: boolean;
+  ocrProject?:import('./projectZip').ExportPdfHubProjectInput['ocrProject'];
+  engineering?:import('./projectZip').ExportPdfHubProjectInput['engineering'];
+  engineeringV3?:import('./projectZip').ExportPdfHubProjectInput['engineeringV3'];
 }
 
 export interface ExportRoundTripWriterPdfResult {
   bytes: Uint8Array;
   elementCount: number;
   assetCount: number;
+  warnings?:string[];
 }
 
 /**
@@ -51,7 +55,8 @@ export async function exportRoundTripWriterPdf(
 ): Promise<ExportRoundTripWriterPdfResult> {
   const lib = await pdfLib();
   const doc = await lib.PDFDocument.load(input.pdfBytes, { updateMetadata: false });
-  const baseline = captureIncrementalPdfBaseline(doc, lib, input.pdfBytes);
+  // Engineering archive codecs require a self-contained original.pdf member.
+  const baseline = input.engineering||input.engineeringV3?null:captureIncrementalPdfBaseline(doc, lib, input.pdfBytes);
   if (input.requireIncremental && !baseline) {
     throw new Error('Cannot safely save: the PDF cannot carry a verified editable Writer revision. Save the Writer project separately.');
   }
@@ -71,7 +76,9 @@ export async function exportRoundTripWriterPdf(
     documentMeta: input.documentMeta,
     elements: input.elements,
     assets: input.assets,
+    ocrProject:input.ocrProject,engineering:input.engineering,engineeringV3:input.engineeringV3,
   });
+  if(project.v3RecoveryCompanion)await doc.attach(project.v3RecoveryCompanion.bytes,project.v3RecoveryCompanion.fileName,{mimeType:project.v3RecoveryCompanion.mimeType,description:'Full Canvas V3 recovery companion'});
 
   // 3. Attach the editable project inside the flattened PDF.
   const now = new Date();
@@ -90,5 +97,6 @@ export async function exportRoundTripWriterPdf(
     bytes,
     elementCount: input.elements.length,
     assetCount: input.assets?.length ?? 0,
+    warnings:[...(project.compatibilityWarnings??[])],
   };
 }

@@ -1,4 +1,5 @@
 import {v4 as uuidv4} from 'uuid';
+import {hasWorkflowProject} from './workflowProjectDependencies';
 import {WorkflowPdfExecution} from './workers/workflowPdfExecution';
 import {WorkflowFindOcrCache} from './psIsonote/workflowOcrText';
 import {materializeWorkflowWriterPdf,prepareDetachedWorkflowSource,type WorkflowWriterState} from './workflowWriterState';
@@ -252,6 +253,12 @@ async function executeMacroRecipeWithResources(
       runtimeContext.options.__writerFingerprint=undefined;
     }
   }
+  if(hasWorkflowProject(sourceWriter?.project)){
+    // The complete source is retained once before any page-local remapping.
+    // No claim is made that linked engineering data can be reconstructed.
+    try{const original=ctx.options?.__detachedSourceWriter?await materializeWorkflowWriterPdf(sourceBytes,sourceWriter,'skip'):{bytes:ctx.workingBytes,warnings:[]};sourceRecovery.push({name:'Original-project-'+ctx.fileName,bytes:original.bytes});resourceWarnings.push(...original.warnings);}
+    catch(error){resourceWarnings.push('Full project recovery export unavailable; original source retained open: '+String(error));}
+  }
   const state: MacroMutableState = {
     workingBytes: sourceBytes,
     writerState:sourceWriter,
@@ -387,7 +394,7 @@ async function executeMacroRecipeWithResources(
   // still commits staged objects to its editable store instead of flattening.
   let publicationWarning=false;
   let detachedPublished=false;
-  if(status==='success'&&ctx.options?.__detachedWriterPublication&&state.writerState?.elements.length){
+  if(status==='success'&&ctx.options?.__detachedWriterPublication&&(state.writerState?.elements.length||hasWorkflowProject(state.writerState?.project))){
     try{
       const published=await materializeWorkflowWriterPdf(state.workingBytes,state.writerState,runtimeContext.options?.editableFallback);
       state.workingBytes=published.bytes;state.logs.push(...published.warnings);publicationWarning=published.warnings.length>0;detachedPublished=true;
