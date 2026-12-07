@@ -26,6 +26,7 @@ export const LineNode: React.FC<AnnotationNodeProps<'line'>> = ({
   if (annotation.data?.isPipeRun || localPoints.length > 4) {
     return (
       <PerimeterTakeoffNode
+        previewOnly={previewOnly}
         annotation={annotation}
         rect={rect}
         scale={scale}
@@ -43,6 +44,7 @@ export const LineNode: React.FC<AnnotationNodeProps<'line'>> = ({
   if (annotation.data?.dimensionScale !== undefined || annotation.data?.isDimension) {
     return (
       <DimensionNode
+        previewOnly={previewOnly}
         annotation={annotation}
         rect={rect}
         scale={scale}
