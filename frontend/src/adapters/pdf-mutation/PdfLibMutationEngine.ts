@@ -8,6 +8,7 @@ import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 import {captureIncrementalPdfBaseline,serializeIncrementalPdfUpdate,type IncrementalPdfBaseline} from '@/core/pdf/incrementalPdfUpdate';
 import {rebindCopiedPageAnnotationOwners} from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
+import {capturePageLabels,restorePageLabels,hasPageWidgets,reconcileLocalPageDestinations} from './nativePageDependencies';
 import { applyPdfLibPageLabels } from './pdfLibPageLabels';
 import { applyPdfLibHeaderFooterPlan } from './pdfLibHeaderFooter';
 import {
@@ -66,6 +67,9 @@ type SessionState = 'open' | 'committed' | 'disposed';
 export class PdfLibMutationSession implements PdfMutationSession {
   private state: SessionState = 'open';
   private preserveFieldAppearances = false;
+  private readonly dependencyWarnings:string[]=[];
+  private readonly donorDocuments=new Map<Uint8Array,PdfLibDocument>();
+  takeDependencyWarnings(){return this.dependencyWarnings.splice(0);}
   private document: PdfLibDocument;
   private readonly lib: PdfLibNamespace;
   private readonly signal?: AbortSignal;
@@ -166,6 +170,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
     // This is a permutation, not an import. Retain the original document
     // context and page leaves so /Annots, /P, reply/popup links and catalog
     // destinations still point to the same native objects after the move.
+    const labels=capturePageLabels(this.document,this.lib);
     const pages = this.document.getPages().slice();
     for (const page of pages) {
       throwIfAborted(this.signal, 'reorder pages: resolve inherited page settings');
@@ -184,6 +189,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
       throwIfAborted(this.signal, 'reorder pages: reinsert page');
       this.document.addPage(pages[index]!);
     }
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   async removePages(
@@ -199,6 +205,9 @@ export class PdfLibMutationSession implements PdfMutationSession {
       throw new Error('Cannot remove all pages from the document');
     }
 
+    const labels=capturePageLabels(this.document,this.lib);
+    const pages=this.document.getPages();
+    for(const index of ordered){const page=pages[index];if(!page)continue;const affected=reconcileLocalPageDestinations(this.document,this.lib,page.ref);if(affected)this.dependencyWarnings.push(affected+' local destination(s) reference removed pages; not redirected to unrelated pages.');if(hasPageWidgets(page,this.lib))this.dependencyWarnings.push('Removed page contained AcroForm widgets; field-tree reconciliation requires review.');}
     // Rebuilding into PDFDocument.create() copies *only* selected pages and
     // discards the original catalog, including unrelated native metadata.
     // pdf-lib's in-place removePage preserves the catalog and all surviving
@@ -207,6 +216,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
       throwIfAborted(this.signal, 'remove pages');
       this.document.removePage(ordered[position]!);
     }
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   insertBlankPage(
@@ -220,10 +230,9 @@ export class PdfLibMutationSession implements PdfMutationSession {
       0,
       Math.min(atIndex, this.document.getPageCount()),
     );
-    this.document.insertPage(
-      targetIndex,
-      [size.width, size.height],
-    );
+    const labels=capturePageLabels(this.document,this.lib);
+    this.document.insertPage(targetIndex,[size.width,size.height]);
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   async duplicatePages(
@@ -235,15 +244,20 @@ export class PdfLibMutationSession implements PdfMutationSession {
     );
     // Keep original page leaves and the catalog. Copy each selected page in
     // its own copier invocation so independent copies never share /Annots.
+    const labels=capturePageLabels(this.document,this.lib);
     const count=this.document.getPageCount();
     for(const index of selected)this.assertPageIndex(index);
     for(let index=count-1;index>=0;index--){
       if(!selected.has(index))continue;
       throwIfAborted(this.signal,'duplicate page');
       const [copy]=await raceWithAbort(this.document.copyPages(this.document,[index]),this.signal,'duplicate page: copy');
+      const original=this.document.getPage(index);
       this.document.insertPage(index+1,copy);
       rebindCopiedPageAnnotationOwners(copy,this.lib);
+      const label=labels?.get(original.ref.toString());if(label)labels?.set(copy.ref.toString(),label);
+      if(hasPageWidgets(copy,this.lib))this.dependencyWarnings.push('Duplicated page contains widgets; interactive field ownership requires review.');
     }
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   private async rebuildFromOrder(
@@ -301,6 +315,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
       }
     }
 
+    const labels=capturePageLabels(this.document,this.lib);
     const copied = await raceWithAbort(
       this.document.copyPages(
         donor,
@@ -321,8 +336,10 @@ export class PdfLibMutationSession implements PdfMutationSession {
       );
       this.document.insertPage(targetIndex, page);
       rebindCopiedPageAnnotationOwners(page,this.lib);
+      if(hasPageWidgets(page,this.lib))this.dependencyWarnings.push('Inserted donor page contains widgets; interactive field ownership requires review.');
       targetIndex += 1;
     }
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   async replacePage(
@@ -350,11 +367,17 @@ export class PdfLibMutationSession implements PdfMutationSession {
       );
     }
 
+    const labels=capturePageLabels(this.document,this.lib);
+    const prior=this.document.getPage(targetIndex);
     const [replacement]=await raceWithAbort(this.document.copyPages(donor,[donorPageIndex]),this.signal,'replace page: copy donor');
     throwIfAborted(this.signal,'replace page');
     this.document.insertPage(targetIndex,replacement);
     rebindCopiedPageAnnotationOwners(replacement,this.lib);
+    reconcileLocalPageDestinations(this.document,this.lib,prior.ref,replacement.ref);
+    const label=labels?.get(prior.ref.toString());if(label)labels?.set(replacement.ref.toString(),label);
+    if(hasPageWidgets(prior,this.lib)||hasPageWidgets(replacement,this.lib))this.dependencyWarnings.push('Replacement involves AcroForm widgets; field-tree ownership requires review.');
     this.document.removePage(targetIndex+1);
+    restorePageLabels(this.document,this.lib,labels);
   }
 
   async appendPdfs(
@@ -386,6 +409,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
         );
         this.document.addPage(page);
         rebindCopiedPageAnnotationOwners(page,this.lib);
+        if(hasPageWidgets(page,this.lib))this.dependencyWarnings.push('Appended donor page contains widgets; interactive field ownership requires review.');
       }
     }
   }
@@ -395,11 +419,13 @@ export class PdfLibMutationSession implements PdfMutationSession {
     operation: string,
   ): Promise<PdfLibDocument> {
     throwIfAborted(this.signal, operation);
-    return raceWithAbort(
-      this.lib.PDFDocument.load(bytes),
-      this.signal,
-      `${operation}: load donor`,
-    );
+    const cached=this.donorDocuments.get(bytes);if(cached)return cached;
+    const donor=await raceWithAbort(this.lib.PDFDocument.load(bytes),this.signal,`${operation}: load donor`);
+    if(bytes.byteLength<=32*1024*1024){
+      while(this.donorDocuments.size>=4||[...this.donorDocuments.keys()].reduce((sum,item)=>sum+item.byteLength,0)+bytes.byteLength>32*1024*1024){const oldest=this.donorDocuments.keys().next().value;if(!oldest)break;this.donorDocuments.delete(oldest);}
+      this.donorDocuments.set(bytes,donor);
+    }
+    return donor;
   }
 
 
@@ -816,6 +842,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
   dispose(): void {
     if (this.state === 'disposed') return;
     this.state = 'disposed';
+    this.donorDocuments.clear();
   }
 
   private assertOpen(operation: string): void {

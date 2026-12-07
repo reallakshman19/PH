@@ -133,7 +133,7 @@ export async function prepareDetachedWorkflowSource(bytes:Uint8Array,pageCount:n
   }
   const elements=project.elements.map(element=>({...element,...rebaseWorkflowFlow(element,index=>index>=0&&index<pageCount?index:undefined),documentFingerprint:fingerprint,pageId:undefined}));
   const assets=project.assets.map(asset=>({...asset,documentFingerprint:fingerprint}));
-  const dependencies:WorkflowProjectDependencies={fingerprint,ocrProject:project.ocrProject,engineering:project.engineeringProject,engineeringV3:project.engineeringV3};
+  const dependencies:WorkflowProjectDependencies={fingerprint,ocrProject:project.ocrProject,engineering:project.engineeringProject?{objects:project.engineeringProject.objects,calibrations:project.engineeringProject.calibrations,regions:project.engineeringProject.regions,recognitionGroups:project.engineeringProject.recognitionGroups}:undefined,engineeringV3:project.engineeringV3};
   // Keep the imported project identity until publication; the normal project
   // importer rebinds it to the reopened document identity.
   if(project.ocrProject||project.engineeringV3){const identity=project.ocrProject?.manifest.documentFingerprint??project.engineeringV3?.documentId??fingerprint;dependencies.fingerprint=identity;for(const element of elements)element.documentFingerprint=identity;for(const asset of assets)asset.documentFingerprint=identity;}

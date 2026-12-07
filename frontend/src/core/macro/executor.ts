@@ -11,7 +11,7 @@ import { createWorkflowStepResourceResolver, resolveWorkflowResources } from './
 import './register-all';
 import { initialMacroPageLineage } from './pageLineage';
 import type { MacroPageLineageEntry } from './pageLineage';
-import type { MacroMutableState, StepResult } from './registry';
+import {compactMacroStepResult,type MacroMutableState,type StepResult} from './registry';
 import { macroValidator } from './validator';
 import { templateVarEngine } from './template-vars';
 import type {
@@ -240,7 +240,7 @@ async function executeMacroRecipeWithResources(
         resourceWarnings.push('Configured visible recovery: original editable source retained separately.');
         runtimeContext.options.__writerFingerprint=undefined;
       }else{
-        sourceBytes=prepared.bytes;sourceWriter=prepared.writer;
+        sourceBytes=prepared.bytes;sourceWriter=prepared.writer;if(sourceWriter?.project)runtimeContext.options.__writerFingerprint=sourceWriter.project.fingerprint;
       }
     }catch(error){
       if(isOperationCancelledError(error))return cancelledBeforeExecution(ctx,error);
@@ -309,7 +309,7 @@ async function executeMacroRecipeWithResources(
             runtimeContext.options?.__onCommittedStep?.(state);
             for(const [offset,item] of planned.entries()){
               const record=offset===planned.length-1?{...result,effectsApplied:true}:{status:'success' as const,message:item.edit.message+'; committed in shared checkpoint.',sideEffects:[],effectsApplied:true};
-              stepResults.push(record);state.logs.push('[step '+(index+offset+1)+'/'+recipe.steps.length+'] '+item.step.op+': '+record.message);
+              stepResults.push(ctx.options?.compactStepResults?compactMacroStepResult(record):record);state.logs.push('[step '+(index+offset+1)+'/'+recipe.steps.length+'] '+item.step.op+': '+record.message);
             }
             index=reservedThrough;continue;
           }catch(error){
@@ -326,7 +326,7 @@ async function executeMacroRecipeWithResources(
       });
 
       const result = await executeMacroStep(step, runtimeContext, state,index<=reservedThrough);
-      stepResults.push(result);
+      stepResults.push(ctx.options?.compactStepResults?compactMacroStepResult(result):result);
 
       if (result.message) {
         state.logs.push(`[step ${index + 1}/${recipe.steps.length}] ${step.op}: ${result.message}`);

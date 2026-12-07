@@ -29,7 +29,7 @@ export class RetainedWorkflowPdfSession{
         if(this.closed)throw Error('PDF workflow session closed during annotation mutation.');
         return {bytes:result.bytes,pageCount};
       }
-      if(operation.kind==='extract')return await session.extractPages(operation.pages,operation.rebindOwners);
+      if(operation.kind==='extract')return await session.extractPages(operation.pages,operation.rebindOwners??true);
       let result:PdfMutationCommitResult;
       let warnings:string[]|undefined;
       if(operation.kind==='callouts')result=await session.drawProfessionalCallouts(operation.ops,source,operation.serialization);
@@ -56,7 +56,7 @@ export class RetainedWorkflowPdfSession{
         result=await session.checkpoint(baseline);
       }
       if(this.closed)throw Error('PDF workflow session closed during mutation.');
-      this.revision=result.bytes;return {...result,warnings};
+      this.revision=result.bytes;return {...result,warnings:[...(warnings??[]),...session.takeDependencyWarnings()]};
     }catch(error){this.reset();throw error;}
   }
   reset(){this.session?.dispose();this.session=undefined;this.revision=undefined;}

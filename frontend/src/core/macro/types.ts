@@ -239,6 +239,8 @@ export interface MacroExecutionContext {
     /** Internal shared counter/deadline used by nested conditional steps. */
     __runtimeBudget?: MacroExecutionBudget;
     __pdfMutation?:import('./workers/workflowPdfExecution').WorkflowPdfExecution;
+    /** Interactive and batch consumers need final bytes, not each intermediate revision. */
+    compactStepResults?:boolean;
     __findOcrCache?: import('./psIsonote/workflowOcrText').WorkflowFindOcrCache;
     /** Resolve only resources referenced by the executing, expanded step. */
     __resolveStepResources?: (step: MacroStep) => Promise<{files:Record<string,Uint8Array>;warnings:string[]}>;

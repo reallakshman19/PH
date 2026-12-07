@@ -1,5 +1,5 @@
 import { templateVarEngine } from '../template-vars';
-import { macroRegistry } from '../registry';
+import { macroRegistry,compactMacroStepResult } from '../registry';
 import type { MacroMutableState, StepResult } from '../registry';
 import type { MacroExecutionContext, MacroCondition, MacroStep } from '../types';
 import { executeMacroStep, progressiveExecution } from '../executeStep';
@@ -19,8 +19,9 @@ async function executeConditional(
 
   for (const subStep of branch) {
     const result = await executeMacroStep(templateVarEngine.expandRuntimeStep(subStep,state.templateVars), ctx, state);
-    subResults.push(result);
-    mergedSideEffects.push(...result.sideEffects);
+    const record=ctx.options?.compactStepResults?compactMacroStepResult(result):result;
+    subResults.push(record);
+    mergedSideEffects.push(...record.sideEffects);
 
     if (result.message) state.logs.push('[conditional] ' + subStep.op + ': ' + result.message);
     if (result.status === 'error' && !progressiveExecution(ctx)) break;

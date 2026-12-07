@@ -5,6 +5,8 @@ import { MacroResourceLimitError } from './resourceBudget';
 
 export type SideEffect =
   | { type: 'bytes_updated'; bytes: Uint8Array }
+  /** Audit-only description of an already applied byte mutation. */
+  | { type: 'mutation_committed'; byteLength:number }
   | { type: 'output_file'; name: string; bytes: Uint8Array; recoveryCopy?:boolean }
   | { type: 'page_count_changed'; newCount: number }
   | { type: 'selection_changed'; selectedPages: number[] }
@@ -21,6 +23,10 @@ export interface StepResult {
   skipped?: boolean;
   /** Structural intent was only partially applied (distinct from ancillary warnings). */
   structuralIncomplete?: boolean;
+}
+
+export function compactMacroStepResult(result:StepResult):StepResult{
+  return {...result,sideEffects:result.sideEffects.map(effect=>effect.type==='bytes_updated'?{type:'mutation_committed' as const,byteLength:effect.bytes.byteLength}:effect)};
 }
 
 export interface MacroMutableState {

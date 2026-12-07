@@ -83,6 +83,7 @@ async function runMacroRecipeAgainstSessionNow(
       now: options?.now ?? new Date(),
       options: {
         abortSignal: options?.abortSignal,
+        compactStepResults:true,
         resourceLimits: options?.resourceLimits,
         __detachedWriterPublication:detachedRun,
         __detachedSourceWriter:supportedSplitOverlay?{elements:liveOverlay?writerAtStart.elements.map(element=>({...element,pageId:undefined})):[],assets:liveOverlay?writerAtStart.assetRecords:[],project}:undefined,
