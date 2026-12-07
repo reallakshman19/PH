@@ -40,6 +40,9 @@ export interface FindTagConfig {
   writeBatchSize?:number;
   /** Pages per scan/plan/write window. Zero scans the whole selection first. */
   scanBatchPages?:number;
+  mutationMode?:'worker'|'main';
+  workerRecovery?:'main'|'skip';
+  serialization?:'incremental'|'full';
   layout:PsIsonoteRecipeOptions;
 }
 export const defaultFindTagConfig=():FindTagConfig=>({

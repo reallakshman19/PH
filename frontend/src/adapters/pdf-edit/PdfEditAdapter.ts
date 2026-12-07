@@ -1,5 +1,6 @@
 import { rebindCopiedPageAnnotationOwners } from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
+import {captureIncrementalPdfBaseline,serializeIncrementalPdfUpdate} from '@/core/pdf/incrementalPdfUpdate';
 import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
 import { readFillColor, readStrokeColor, readStrokeWidth } from '@/core/annotations/readers';
 import { computeCalloutPath } from '@/core/annotations/callout-geometry';
@@ -748,10 +749,12 @@ export class PdfEditAdapter {
       markerEnd?: string;
     }>,
     signal?: AbortSignal,
+    serialization:'full'|'incremental'='full',
   ): Promise<Uint8Array> {
     const lib = await pdfLib();
     const { PDFDocument, StandardFonts } = lib;
-    const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), signal, 'draw professional callouts: load');
+    const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes,{updateMetadata:serialization==='full'}), signal, 'draw professional callouts: load');
+    const baseline=serialization==='incremental'?captureIncrementalPdfBaseline(pdfDoc,lib,baseBytes):null;
     const helvetica = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.Helvetica), signal, 'draw professional callouts: embed regular font');
     const helveticaBold = await awaitPdfOperation(pdfDoc.embedFont(StandardFonts.HelveticaBold), signal, 'draw professional callouts: embed bold font');
 
@@ -901,6 +904,10 @@ export class PdfEditAdapter {
       }
     }
 
+    if(baseline){
+      try{return (await awaitPdfOperation(serializeIncrementalPdfUpdate(pdfDoc,lib,baseline),signal,'draw professional callouts: incremental save')).bytes;}
+      catch(error){pdfCheckpoint(signal,'draw professional callouts: recover full save');}
+    }
     return await awaitPdfOperation(pdfDoc.save(), signal, 'draw professional callouts: save');
   }
 
