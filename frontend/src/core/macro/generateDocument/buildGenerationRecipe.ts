@@ -21,6 +21,7 @@ function applyBrandImage(recipe: MacroRecipe, brandImageDataUrl?: string | null)
       return {
         ...step,
         imageSrc: brandImageDataUrl,
+        donorFileId: undefined,
       };
     }),
   };

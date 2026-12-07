@@ -49,7 +49,7 @@ export const MacroBatchRunPanel: React.FC<MacroBatchRunPanelProps> = ({
     );
   };
 
-  const runBatch = async (recipe: MacroRecipe) => {
+  const runBatch = async (recipe: MacroRecipe, donorFiles:Record<string,Uint8Array>={},selectAll=false) => {
     if (disabled || isRunning) return;
 
     const controller = new AbortController();
@@ -66,6 +66,8 @@ export const MacroBatchRunPanel: React.FC<MacroBatchRunPanelProps> = ({
       const report = await runMacroBatch({
         sources,
         recipe,
+        donorFiles,
+        selectAllPages:selectAll,
         continueOnError: true,
         abortSignal: controller.signal,
         onOutputs: async (outputs) => {
@@ -212,7 +214,7 @@ export const MacroBatchRunPanel: React.FC<MacroBatchRunPanelProps> = ({
         onClose={() => {
           if (!isRunning) setDialogOpen(false);
         }}
-        onConfirm={(recipe) => void runBatch(recipe)}
+        onConfirm={(recipe,files,selectAll) => void runBatch(recipe,files,selectAll)}
       />
     </section>
   );

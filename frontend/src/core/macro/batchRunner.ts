@@ -59,6 +59,7 @@ export interface BatchRunOptions {
   readonly recipe: MacroRecipe;
   readonly continueOnError: boolean;
   readonly donorFiles?: Record<string, Uint8Array>;
+  readonly selectAllPages?: boolean;
   readonly abortSignal?: AbortSignal;
   /** Legacy one-output handoff. Multi-output runs require onOutputs. */
   readonly onOutput?: (
@@ -362,7 +363,7 @@ async function executeValidatedBatchPdf(
       {
         workingBytes: input.bytes,
         pageCount: input.pageCount,
-        selectedPages: [],
+        selectedPages: options.selectAllPages ? Array.from({length:input.pageCount},(_,i)=>i+1) : [],
         currentPage: 1,
         fileName: input.fileName,
         donorFiles: options.donorFiles ?? {},

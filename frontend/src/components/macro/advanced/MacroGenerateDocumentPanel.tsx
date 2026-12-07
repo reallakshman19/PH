@@ -1,3 +1,6 @@
+import { loadCustomMacroRecipes } from '@/core/macro/recipes/recipeStorage';
+import { WorkflowRuntimeInputs } from '@/components/macro/builder/WorkflowRuntimeInputs';
+import type { GenerationTemplate } from '@/core/macro/generateDocument/generationTypes';
 import React from 'react';
 import { ImageIcon, Sparkles } from 'lucide-react';
 
@@ -28,6 +31,9 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
 }) => {
   const workingBytes = useSessionStore((state) => state.workingBytes);
 
+  const [bindings,setBindings]=React.useState<Record<string,Uint8Array>>({});
+  const [savedTemplates,setSavedTemplates]=React.useState<GenerationTemplate[]>(()=>loadCustomMacroRecipes().map(recipe=>({id:'saved:'+recipe.id,name:recipe.name+' (saved workflow)',description:'Generate a separate PDF using your saved workflow.',fields:[],recipe})));
+  React.useEffect(()=>{const refresh=()=>setSavedTemplates(loadCustomMacroRecipes().map(recipe=>({id:'saved:'+recipe.id,name:recipe.name+' (saved workflow)',description:'Generate a separate PDF using your saved workflow.',fields:[],recipe})));window.addEventListener('pdfhub:macro-custom-recipes-changed',refresh);window.addEventListener('storage',refresh);return()=>{window.removeEventListener('pdfhub:macro-custom-recipes-changed',refresh);window.removeEventListener('storage',refresh);};},[]);
   const [brandImageDataUrl, setBrandImageDataUrl] = React.useState('');
   const [selectedGenerationId, setSelectedGenerationId] = React.useState(
     GENERATION_TEMPLATES[0]?.id ?? '',
@@ -50,8 +56,8 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
   }, []);
 
   const selectedTemplate = React.useMemo(
-    () => getGenerationTemplateById(selectedGenerationId),
-    [selectedGenerationId],
+    () => getGenerationTemplateById(selectedGenerationId)??savedTemplates.find(template=>template.id===selectedGenerationId),
+    [selectedGenerationId,savedTemplates],
   );
   const busy = disabled || isRunning;
   const canGenerate = Boolean(workingBytes && selectedTemplate) && !busy;
@@ -65,7 +71,8 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
 
   const handleTemplateChange = (newId: string) => {
     setSelectedGenerationId(newId);
-    const template = getGenerationTemplateById(newId);
+    setBindings({});
+    const template = getGenerationTemplateById(newId)??savedTemplates.find(item=>item.id===newId);
     if (!template) {
       setGenerationValues({});
       return;
@@ -168,6 +175,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
           now,
         },
         controller.signal,
+        bindings,
       );
 
       if (result.status === 'cancelled' || controller.signal.aborted) {
@@ -185,12 +193,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
         return;
       }
 
-      if (sourceChanged) {
-        setRunError('Source PDF changed during generation; output was discarded.');
-        return;
-      }
-
-      setLogs(result.logs ?? []);
+      setLogs([...(result.logs??[]),...(sourceChanged?['Source changed during generation; separate output retains the captured source snapshot.']:[])]);
 
       const outputs: MacroOutputFile[] = result.outputFiles.length > 0
         ? result.outputFiles
@@ -247,7 +250,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
         onChange={(event) => handleTemplateChange(event.target.value)}
         disabled={busy}
       >
-        {GENERATION_TEMPLATES.map((template) => (
+        {[...GENERATION_TEMPLATES,...savedTemplates].map((template) => (
           <option key={template.id} value={template.id}>
             {template.name}
           </option>
@@ -261,9 +264,10 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
       ) : null}
 
       <p className="text-[11px] text-slate-400 dark:text-slate-500">
-        {GENERATION_TEMPLATES.length} templates available. Fields update when the template changes.
+        {GENERATION_TEMPLATES.length+savedTemplates.length} templates available. Fields update when the template changes.
       </p>
 
+      {selectedTemplate&&<WorkflowRuntimeInputs key={selectedTemplate.id} recipe={selectedTemplate.recipe} files={bindings} disabled={busy} onBind={(id,file)=>setBindings(previous=>{const next={...previous};if(file)next[id]=file.bytes;else delete next[id];return next;})}/>}
       <fieldset
         disabled={busy}
         className="m-0 space-y-3 border-0 p-0 disabled:opacity-60"
