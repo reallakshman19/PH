@@ -1,11 +1,13 @@
 import {decodeArchive,encodeArchive,makeArchive,sessionDocument,type EngineeringProjectArchive} from './projectArchive';
 import type {EditDocument,EditSession} from './editing';
-const DB='pdf-hub-engineering-v3',LEGACY='projects',REGIONS='revision-regions',BY_DOCUMENT='by-document';
-type RegionRow={documentId:string;key:string;encoded:string};
+import {v4 as uuid} from 'uuid';
+const DB='pdf-hub-engineering-v3',LEGACY='projects',REGIONS='revision-regions',CONFLICTS='region-conflicts',BY_DOCUMENT='by-document';
+type RegionRow={documentId:string;key:string;encoded:string;version?:string};
+type ConflictRow=RegionRow & {version:string;createdAt:number};
 type Region=EngineeringProjectArchive['regions'][number];
 function open():Promise<IDBDatabase>{
   return new Promise((resolve,reject)=>{
-    const req=indexedDB.open(DB,2);
+    const req=indexedDB.open(DB,3);
     req.onupgradeneeded=()=>{
       const db=req.result;
       if(!db.objectStoreNames.contains(LEGACY))db.createObjectStore(LEGACY);
@@ -13,26 +15,73 @@ function open():Promise<IDBDatabase>{
         const rows=db.createObjectStore(REGIONS,{keyPath:['documentId','key']});
         rows.createIndex(BY_DOCUMENT,'documentId');
       }
+      if(!db.objectStoreNames.contains(CONFLICTS)){
+        const conflicts=db.createObjectStore(CONFLICTS,{keyPath:['documentId','key','version']});
+        conflicts.createIndex(BY_DOCUMENT,'documentId');
+      }
     };
     req.onsuccess=()=>{const db=req.result;db.onversionchange=()=>db.close();resolve(db);};
     req.onerror=()=>reject(req.error);
     req.onblocked=()=>reject(Error('Canvas V3 storage upgrade is waiting for another open tab.'));
   });
 }
-/** Object identity is only used to avoid rewriting an unchanged immutable
- * snapshot. Weak keys do not retain inactive engineering models. */
-const persisted=new WeakMap<EditDocument,Set<string>>();
+/** Retain the last durably observed row version per edit chain, not per tab.
+ * Previously persisted immutable objects may become dirty again after undo. */
+type RowVersion=string|null;
+type EditLineage={expected:RowVersion};
+type Ownership={lineage:EditLineage;saved?:RowVersion;conflictId?:string};
+const ownership=new WeakMap<EditDocument,Map<string,Ownership>>();
 const scope=(docId:string,key:string)=>JSON.stringify([docId,key]);
-function markPersisted(docId:string,row:Region){
-  let keys=persisted.get(row.document);
-  if(!keys){keys=new Set();persisted.set(row.document,keys);}
-  keys.add(scope(docId,row.key));
+const token=(row:RegionRow|undefined):RowVersion=>row?(row.version?'v:'+row.version:'legacy:'+row.encoded):null;
+function owner(docId:string,key:string,doc:EditDocument):Ownership{
+  let entries=ownership.get(doc);
+  if(!entries){entries=new Map();ownership.set(doc,entries);}
+  const id=scope(docId,key);
+  let state=entries.get(id);
+  if(!state){state={lineage:{expected:null}};entries.set(id,state);}
+  return state;
+}
+export function inheritEngineeringRegionPersistence(docId:string,key:string,before:EditDocument|undefined,next:EditDocument){
+  if(!before||before===next)return;
+  const previous=owner(docId,key,before),current=owner(docId,key,next);
+  if(current.lineage===previous.lineage)return;
+  current.lineage=previous.lineage;current.saved=undefined;current.conflictId=undefined;
+}
+function markPersisted(docId:string,row:Region,version:RowVersion){
+  const state=owner(docId,row.key,row.document);
+  state.lineage.expected=version;state.saved=version;state.conflictId=undefined;
 }
 export function isEngineeringRegionPersisted(docId:string,key:string,doc:EditDocument):boolean{
-  return persisted.get(doc)?.has(scope(docId,key))??false;
+  const state=owner(docId,key,doc);
+  return state.saved!==undefined&&state.saved===state.lineage.expected;
 }
 export function changedEngineeringRegions(archive:EngineeringProjectArchive):Region[]{
   return archive.regions.filter(row=>!isEngineeringRegionPersisted(archive.documentId,row.key,row.document));
+}
+export class EngineeringRegionConflict extends Error{
+  constructor(readonly count:number){super(count+' Canvas region edit(s) retained as alternate local recovery copies.');this.name='EngineeringRegionConflict';}
+}
+export async function countEngineeringRegionConflicts(documentId:string):Promise<number>{
+  const db=await open();
+  try{return await new Promise<number>((resolve,reject)=>{
+    const tx=db.transaction(CONFLICTS,'readonly'),request=tx.objectStore(CONFLICTS).index(BY_DOCUMENT).count(documentId);
+    tx.oncomplete=()=>resolve(request.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??Error('Recovery read interrupted.'));
+  });}finally{db.close();}
+}
+/** Export alternatives as ordinary importable V3 archives, without replacing
+ * the current canonical region or acknowledging unrelated unsaved edits. */
+export async function exportEngineeringRegionConflicts(documentId:string):Promise<Blob>{
+  const db=await open();
+  try{
+    const rows=await new Promise<ConflictRow[]>((resolve,reject)=>{
+      const tx=db.transaction(CONFLICTS,'readonly'),request=tx.objectStore(CONFLICTS).index(BY_DOCUMENT).getAll(documentId);
+      tx.oncomplete=()=>resolve(request.result as ConflictRow[]);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??Error('Recovery read interrupted.'));
+    });
+    const {default:JSZip}=await import('jszip'),zip=new JSZip();
+    for(const [index,row] of rows.entries())zip.file('alternate-'+(index+1)+'-'+row.version+'.json',row.encoded);
+    zip.file('README.txt','Each JSON file is a separately retained Canvas V3 edit. Unzip, open the matching source PDF and import one JSON through V3 project import. Export the current project first if you want to preserve it.');
+    return zip.generateAsync({type:'blob'});
+  }finally{db.close();}
 }
 /** A consistent read of legacy and new storage. Never delete the old archive
  * during upgrade; new revision rows overlay its exact region keys. */
@@ -47,7 +96,7 @@ export async function loadProject(documentId:string):Promise<EngineeringProjectA
       tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??Error('V3 storage read aborted.'));
     });
     if(typeof legacy!=='string'&&!rows.length)return undefined;
-    const map=new Map<string,Region>();
+    const map=new Map<string,Region>(),versions=new Map<string,RowVersion>();
     if(typeof legacy==='string'){
       try{for(const row of decodeArchive(legacy).archive.regions)map.set(row.key,row);}
       catch(error){if(!rows.length)throw error;}
@@ -56,11 +105,11 @@ export async function loadProject(documentId:string):Promise<EngineeringProjectA
       try{
         const archive=decodeArchive(stored.encoded).archive;
         const row=archive.regions.find(r=>r.key===stored.key);
-        if(archive.documentId===documentId&&row&&row.document.base.acquired.input.documentId===documentId)map.set(row.key,row);
+        if(archive.documentId===documentId&&row&&row.document.base.acquired.input.documentId===documentId){map.set(row.key,row);versions.set(row.key,token(stored));}
       }catch{/* A damaged replacement must not hide a readable legacy region. */}
     }
     const regions=[...map.values()];
-    for(const row of regions)markPersisted(documentId,row);
+    for(const row of regions)markPersisted(documentId,row,versions.get(row.key)??null);
     return {version:1,documentId,regions};
   }finally{db.close();}
 }
@@ -75,22 +124,37 @@ export function persistProject(documentId:string,regions:ReadonlyMap<string,Edit
   const task=prior.catch(()=>{}).then(async()=>{
     const changed=changedEngineeringRegions(snapshot);
     if(!changed.length)return;
-    const rows:RegionRow[]=[];
+    const rows:{region:Region;record:ConflictRow;state:Ownership}[]=[];
     for(const row of changed){
-      rows.push({documentId,key:row.key,encoded:encodeArchive({version:1,documentId,regions:[row]})});
+      const state=owner(documentId,row.key,row.document);
+      rows.push({region:row,state,record:{documentId,key:row.key,encoded:encodeArchive({version:1,documentId,regions:[row]}),version:state.conflictId??uuid(),createdAt:Date.now()}});
       // Give interaction a turn between independent large regions, before
       // acquiring the short-lived storage transaction.
       if(typeof window!=='undefined'&&changed.length>1)await new Promise<void>(resolve=>setTimeout(resolve,0));
     }
     const db=await open();
     try{
+      const accepted:typeof rows=[],conflicted:typeof rows=[];
       await new Promise<void>((resolve,reject)=>{
-        const tx=db.transaction(REGIONS,'readwrite'),store=tx.objectStore(REGIONS);
-        try{for(const row of rows)store.put(row);}
+        const tx=db.transaction([REGIONS,CONFLICTS],'readwrite'),store=tx.objectStore(REGIONS),alternates=tx.objectStore(CONFLICTS);
+        try{for(const entry of rows){
+          const {record,state}=entry,read=store.get([documentId,record.key]);
+          read.onsuccess=()=>{
+            try{
+              if(token(read.result as RegionRow|undefined)!==state.lineage.expected){
+                alternates.put(record);conflicted.push(entry);
+              }else{
+                store.put(record);accepted.push(entry);
+              }
+            }catch(error){tx.abort();reject(error);}
+          };
+        }}
         catch(error){tx.abort();reject(error);return;}
         tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??Error('Local save interrupted.'));
       });
-      for(const row of changed)markPersisted(documentId,row);
+      for(const {region,record} of accepted)markPersisted(documentId,region,token(record));
+      for(const {state,record} of conflicted)state.conflictId=record.version;
+      if(conflicted.length)throw new EngineeringRegionConflict(conflicted.length);
     }finally{db.close();}
   });
   pending.set(documentId,task);
@@ -102,7 +166,7 @@ export function persistProject(documentId:string,regions:ReadonlyMap<string,Edit
  * Native PDF content-addressed revisions can be revisited after undo. */
 export async function stageEngineeringRevision(archive:EngineeringProjectArchive):Promise<{stored:Region[];existingKeys:string[]}>{
   if(!archive.regions.length)return {stored:[],existingKeys:[]};
-  const rows=archive.regions.map(row=>({row,encoded:encodeArchive({version:1,documentId:archive.documentId,regions:[row]})}));
+  const rows=archive.regions.map(row=>({row,encoded:encodeArchive({version:1,documentId:archive.documentId,regions:[row]}),version:uuid()}));
   const db=await open();
   try{
     const result=await new Promise<{stored:Region[];existingKeys:string[]}>((resolve,reject)=>{
@@ -115,11 +179,11 @@ export async function stageEngineeringRevision(archive:EngineeringProjectArchive
           try{keys=new Set(decodeArchive(legacy.result).archive.regions.map(row=>row.key));}
           catch{/* Preserve an unreadable legacy record; new rows are independent. */}
         }
-        for(const {row,encoded} of rows){
+        for(const {row,encoded,version} of rows){
           const read=store.getKey([archive.documentId,row.key]);
           read.onsuccess=()=>{
             if(read.result!==undefined||keys.has(row.key)){existingKeys.push(row.key);return;}
-            store.add({documentId:archive.documentId,key:row.key,encoded});stored.push(row);
+            store.add({documentId:archive.documentId,key:row.key,encoded,version});stored.push(row);
           };
         }
       };
@@ -127,7 +191,8 @@ export async function stageEngineeringRevision(archive:EngineeringProjectArchive
       tx.onerror=()=>reject(tx.error);
       tx.onabort=()=>reject(tx.error??Error('Canvas V3 revision staging interrupted.'));
     });
-    for(const row of result.stored)markPersisted(archive.documentId,row);
+    const versions=new Map(rows.map(entry=>[entry.row.key,entry.version]));
+    for(const row of result.stored)markPersisted(archive.documentId,row,'v:'+versions.get(row.key)!);
     return result;
   }finally{db.close();}
 }
