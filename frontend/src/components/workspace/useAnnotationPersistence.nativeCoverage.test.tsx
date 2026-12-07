@@ -88,6 +88,24 @@ describe('native PDF annotation source coverage', () => {
     useSessionStore.getState().clearDocument();
   });
 
+  it.each([false, true])('compares imported review content, not generated timestamps (edited reply: %s)', async (edited) => {
+    const review = (time: number, content: string) => ({
+      author: 'Reviewer', status: 'open' as const, createdAt: time, updatedAt: time,
+      replies: [{ id: 'reply-1', author: 'Reviewer', content, createdAt: time }],
+    });
+    const saved = native('imported-note', '10 0 R');
+    saved.data.review = review(200, 'Original reply');
+    const cached = { ...saved, data: { ...saved.data, review: review(100, edited ? 'Edited reply' : 'Original reply') } };
+    mocks.load.mockResolvedValue({ annotations: [cached], nativeSourceKeys: [key(saved)] });
+    mocks.read.mockResolvedValue({ annotations: [saved] });
+    const confirm = vi.fn(async () => false);
+    openHook(confirm);
+    await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe(documentKey));
+    expect(confirm).toHaveBeenCalledTimes(edited ? 1 : 0);
+    expect(useAnnotationStore.getState().annotations[0].data.review?.replies[0].content).toBe('Original reply');
+  });
+
+
   it('requires consent even for a verified deletion and keeps the source on decline', async () => {
     const saved = native('saved-note', '10 0 R');
     const deletion = {
