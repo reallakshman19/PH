@@ -81,6 +81,7 @@ import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
 import { useToastStore } from '@/core/toast/store';
 import { InsertPdfDialog } from '@/components/dialogs/InsertPdfDialog';
+import { Modal } from '@/components/ui/Modal';
 import { CalloutOverlay } from '@/components/callout/CalloutOverlay';
 import { WriterOverlayLayer } from '@/components/writer-v2/WriterOverlayLayer';
 import { useCalloutStore } from '@/core/callout/store';
@@ -427,6 +428,24 @@ export const DocumentWorkspace: React.FC = () => {
   React.useEffect(()=>()=>sampleOpen.current?.abort(),[]);
 
   const [restoredCount, setRestoredCount] = React.useState(0);
+  const [annotationRecovery, setAnnotationRecovery] = React.useState<{
+    count: number;
+    settle: (restore: boolean) => void;
+  } | null>(null);
+  const confirmAnnotationRecovery = React.useCallback((count: number, signal: AbortSignal) => {
+    return new Promise<boolean>((resolve) => {
+      if (signal.aborted) { resolve(false); return; }
+      const settle = (restore: boolean) => {
+        signal.removeEventListener('abort', abort);
+        setAnnotationRecovery(current => current?.settle === settle ? null : current);
+        resolve(restore && !signal.aborted);
+      };
+      const abort = () => settle(false);
+      signal.addEventListener('abort', abort, { once: true });
+      setAnnotationRecovery({ count, settle });
+    });
+  }, []);
+  const declineAnnotationRecovery = React.useCallback(() => annotationRecovery?.settle(false), [annotationRecovery]);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const vlistRef = React.useRef<VirtualizerHandle>(null);
   const pdfScrollRef = React.useRef<HTMLDivElement>(null);
@@ -1207,6 +1226,7 @@ export const DocumentWorkspace: React.FC = () => {
     annotations,
     setAnnotations,
     setRestoredCount,
+    confirmRecovery: confirmAnnotationRecovery,
   });
 
   useWriterPersistence({
@@ -1756,23 +1776,36 @@ export const DocumentWorkspace: React.FC = () => {
           </div>
         </div>
       )}
-      {loadingOriginalAnnotations && (
+      {annotationRecovery && (
+        <Modal isOpen title="Restore unsaved annotations?" onClose={declineAnnotationRecovery}>
+          <p className="text-slate-700 dark:text-slate-200">
+            This PDF has {annotationRecovery.count} unsaved annotation {annotationRecovery.count === 1 ? 'change' : 'changes'} from a previous session.
+            Open as saved to leave those changes in recovery.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={declineAnnotationRecovery}
+              className="rounded-md border border-slate-300 px-3 py-2 font-medium text-slate-700 dark:border-slate-700 dark:text-slate-200">
+              Open as saved
+            </button>
+            <button type="button" onClick={() => annotationRecovery.settle(true)}
+              className="rounded-md bg-blue-700 px-3 py-2 font-semibold text-white hover:bg-blue-800">
+              Restore annotations
+            </button>
+          </div>
+        </Modal>
+      )}
+      {loadingOriginalAnnotations && !annotationRecovery && (
         <div role="status" className="pointer-events-none absolute right-3 top-3 z-40 max-w-[calc(100%-1.5rem)] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
           Loading original PDF annotations… Markup and Save are temporarily paused.
         </div>
       )}
       {restoredCount > 0 && !loadingOriginalAnnotations && (
         <div className="sticky top-0 z-50 flex items-center gap-3 bg-amber-50 border-b border-amber-200 px-4 py-2 text-sm text-amber-800 shadow-sm">
-          <span>📋 {restoredCount} annotation{restoredCount !== 1 ? 's' : ''} restored from previous session.</span>
+          <span>📋 {restoredCount} annotation {restoredCount === 1 ? 'change' : 'changes'} restored from the previous session.</span>
           <button
             className="ml-auto text-xs underline hover:text-amber-900 shrink-0"
-            onClick={() => { setAnnotations([]); setRestoredCount(0); }}
-          >
-            Clear all
-          </button>
-          <button
-            className="text-xs text-amber-500 hover:text-amber-700 shrink-0"
             onClick={() => setRestoredCount(0)}
+            aria-label="Dismiss recovery notice"
             title="Dismiss"
           >
             ✕

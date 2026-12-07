@@ -41,7 +41,7 @@ describe('native stamp sidecar hydration', () => {
     const { unmount } = renderHook(() => useAnnotationPersistence({
       documentKey: 'stamp-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations,
-      setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount,
+      setAnnotations: useAnnotationStore.getState().setAnnotations, confirmRecovery: async () => true, setRestoredCount,
     }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('stamp-doc'));
     const restored = useAnnotationStore.getState().annotations[0];
@@ -63,7 +63,7 @@ describe('native stamp sidecar hydration', () => {
     const { unmount } = renderHook(() => useAnnotationPersistence({
       documentKey: 'stamp-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations,
-      setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn(),
+      setAnnotations: useAnnotationStore.getState().setAnnotations, confirmRecovery: async () => true, setRestoredCount: vi.fn(),
     }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('stamp-doc'));
     expect(useAnnotationStore.getState().annotations[0].data.nativeStampAppearanceKind).toBe('generated');
@@ -79,7 +79,7 @@ describe('native stamp sidecar hydration', () => {
     const { unmount } = renderHook(() => useAnnotationPersistence({
       documentKey: 'stamp-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations,
-      setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn(),
+      setAnnotations: useAnnotationStore.getState().setAnnotations, confirmRecovery: async () => true, setRestoredCount: vi.fn(),
     }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('stamp-doc'));
     expect(useAnnotationStore.getState().annotations[0].data.nativeStampRotationReadOnly).toBe(true);
@@ -101,7 +101,7 @@ describe('native stamp sidecar hydration', () => {
     const { unmount } = renderHook(() => useAnnotationPersistence({
       documentKey: 'stamp-doc', workingBytes: bytes,
       annotations: useAnnotationStore.getState().annotations,
-      setAnnotations: useAnnotationStore.getState().setAnnotations, setRestoredCount: vi.fn(),
+      setAnnotations: useAnnotationStore.getState().setAnnotations, confirmRecovery: async () => true, setRestoredCount: vi.fn(),
     }));
     await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('stamp-doc'));
     const restored = useAnnotationStore.getState().annotations[0];
