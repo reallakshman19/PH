@@ -446,6 +446,7 @@ export class MacroExecutionBudget {
 
     for (const effect of pendingSideEffects) {
       if (effect.type === 'bytes_updated') workingPdfBytes = effect.bytes.byteLength;
+      if(effect.type==='writer_table_staged')workingPdfBytes=Math.max(workingPdfBytes,effect.fallbackBytes.byteLength);
       if (effect.type === 'output_file') {
         outputFiles += 1;
         outputBytes += effect.bytes.byteLength;

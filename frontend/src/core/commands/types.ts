@@ -278,6 +278,8 @@ export type ApplyWorkingCopyCommand = PdfCommandBase<
     nextCurrentPage?: number;
     /** Verified source-page ownership after structural macro execution. */
     pageLineage?: import('@/core/macro/pageLineage').MacroPageLineageEntry[];
+    /** New detached Writer objects use final output page positions; command binds stable PageIds. */
+    macroWriterElements?: import('@/core/writer-v2/types').WriterElementV2[];
   }
 >;
 

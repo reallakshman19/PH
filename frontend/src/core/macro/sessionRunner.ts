@@ -1,3 +1,4 @@
+import {useWriterV2Store} from '@/core/writer-v2/writerV2Store';
 import type { MacroRecipe } from './types';
 import type { MacroResourceLimits } from './resourceBudget';
 import { executeMacroRecipe, type MacroExecutionResult } from './executor';
@@ -65,12 +66,13 @@ async function runMacroRecipeAgainstSessionNow(
       options: {
         abortSignal: options?.abortSignal,
         resourceLimits: options?.resourceLimits,
+        __writerFingerprint: !dryRun&&!analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages')&&useWriterV2Store.getState().documentMeta?.mode!=='blankDocument'?session.documentKey??undefined:undefined,
       },
     },
   );
 
   const recoverCopy = async (message: string): Promise<MacroExecutionResult> => {
-    const outputs = [...result.outputFiles, { name: 'Recovered-' + (session.fileName ?? 'workflow.pdf'), bytes: result.finalBytes }];
+    const outputs = [...result.outputFiles, { name: 'Recovered-' + (session.fileName ?? 'workflow.pdf'), bytes: result.stagedWriterTable?.fallbackBytes??result.finalBytes }];
     const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs, { sourceKind: 'macro', sourceDocumentKey: session.documentKey ?? undefined, sourceRecipeId: recipe.id });
     return { ...result, status: 'failed', success: false, outcome: 'not_completed', recoveryOutcome: 'recovered', rolledBack: true, outputFiles: outputs, logs: [...result.logs, '[recovered-copy] ' + message,...(custody.warning?[custody.warning]:[])] };
   };
@@ -138,6 +140,7 @@ async function runMacroRecipeAgainstSessionNow(
             selectedPages: result.selectedPages,
             nextCurrentPage: result.currentPage,
             pageLineage: result.pageLineage,
+            macroWriterElements:result.stagedWriterTable?.elements,
           },
         },
         'macro-runner',
@@ -151,6 +154,7 @@ async function runMacroRecipeAgainstSessionNow(
       signal: options?.abortSignal,
     });
 
+    if (commitResult.outcome === 'recovered' && result.stagedWriterTable) return recoverCopy('Editable table commit recovered as vector PDF. '+commitResult.message);
     if (commitResult.outcome === 'recovered' && commitResult.artifacts?.length) {
       const recovered = commitResult.artifacts.filter(item => item.kind === 'pdf')
         .map(item => ({ name: item.name, bytes: item.bytes }));

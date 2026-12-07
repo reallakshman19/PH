@@ -9,7 +9,8 @@ export type SideEffect =
   | { type: 'page_count_changed'; newCount: number }
   | { type: 'selection_changed'; selectedPages: number[] }
   | { type: 'current_page_changed'; currentPage: number }
-  | { type: 'log'; message: string };
+  | { type: 'log'; message: string }
+  | {type:'writer_table_staged';elements:import('@/core/writer-v2/types').WriterElementV2[];fallbackBytes:Uint8Array};
 
 export interface StepResult {
   status: 'success' | 'warning' | 'error';

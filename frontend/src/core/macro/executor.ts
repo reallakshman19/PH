@@ -51,6 +51,7 @@ export interface MacroExecutionResult {
   rolledBack?: boolean;
   recoveryOutcome?: 'recovered';
   publicationMode?: 'separate_outputs';
+  stagedWriterTable?:Extract<import('./registry').SideEffect,{type:'writer_table_staged'}>;
   cancelled?: boolean;
   timedOut?: boolean;
   dryRunDiff?: MacroDryRunDiff;
@@ -219,7 +220,8 @@ export async function executeMacroRecipe(
         currentOp: step.op,
       });
 
-      const result = await executeMacroStep(step, runtimeContext, state);
+      const terminalWriter=step.op==='place_table'&&step.representation==='editable'&&!!ctx.options?.__writerFingerprint&&!recipe.steps.slice(index+1).some(later=>later.enabled!==false);
+      const result = await executeMacroStep(step, {...runtimeContext,options:{...runtimeContext.options,__terminalWriterTable:terminalWriter}}, state);
       stepResults.push(result);
 
       if (result.message) {
@@ -282,6 +284,7 @@ export async function executeMacroRecipe(
     ...(recoveryFiles.length?{recoveryOutcome:'recovered' as const}:{}),
     outcome: status !== 'success' ? 'not_completed' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
     outputFiles: recoveryFiles.length?recoveryFiles:state.outputFiles,
+    stagedWriterTable:status==='success'?stepResults.flatMap(step=>step.sideEffects).find((effect):effect is Extract<import('./registry').SideEffect,{type:'writer_table_staged'}>=>effect.type==='writer_table_staged'):undefined,
     stepResults,
     finalBytes: state.workingBytes,
     logs: state.logs,

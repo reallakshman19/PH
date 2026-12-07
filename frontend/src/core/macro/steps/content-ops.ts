@@ -617,9 +617,13 @@ async function executePlaceTable(
       return warning('No pages matched place_table selector.');
     }
 
-    if (step.representation === 'native') {
+    if (step.representation === 'native'||step.representation==='editable') {
       try {
-        const result = await drawWorkflowTable(state.workingBytes, step.tableData, toZeroBasedPageIndices(pages), step.x, step.y, step.width, ctx.options?.abortSignal);
+        const result = await drawWorkflowTable(state.workingBytes, step.tableData, toZeroBasedPageIndices(pages), step.x, step.y, step.width, ctx.options?.abortSignal,step.representation==='editable'&&ctx.options?.__terminalWriterTable?ctx.options.__writerFingerprint:undefined);
+        if(step.representation==='editable'&&result.applied>0&&result.writerElements.length===result.applied){
+          return {status:result.warnings.length?'warning':'success',message:'Staged '+result.applied+' editable Writer table(s). '+result.warnings.join(' '),sideEffects:[{type:'writer_table_staged',elements:result.writerElements,fallbackBytes:result.bytes}]};
+        }
+        if(step.representation==='editable')result.warnings.push('Editable publication unavailable in this execution position or page geometry; retained native vector table.');
         const message = 'Placed native Table Pro table on '+result.applied+' page(s). '+result.warnings.join(' ');
         return {status:result.warnings.length||!result.applied?'warning':'success',message,sideEffects:result.applied?[bytesEffect(result.bytes)]:[]};
       } catch(error) {

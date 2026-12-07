@@ -159,7 +159,7 @@ export type MacroStep = { enabled?: boolean } & (
       y: number;
       width: number;
       tableData: import('../callout/types').CalloutTableData;
-      representation?: 'native' | 'image';
+      representation?: 'native' | 'image' | 'editable';
     }
   | {
       op: 'adjust_image';
@@ -221,6 +221,9 @@ export interface MacroExecutionContext {
     abortSignal?: AbortSignal;
     /** Internal shared counter/deadline used by nested conditional steps. */
     __runtimeBudget?: MacroExecutionBudget;
+    /** Session-only Writer publication on a terminal table operation. */
+    __writerFingerprint?:string;
+    __terminalWriterTable?:boolean;
     /** Internal observer of completed atomic steps, including nested branches. */
     __onCommittedStep?: (state: import('./registry').MacroMutableState) => void;
   };
