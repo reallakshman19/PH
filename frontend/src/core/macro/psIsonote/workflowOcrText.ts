@@ -63,7 +63,7 @@ export async function recognizeWorkflowFindPage(doc:PDFDocumentProxy,page:PDFPag
   throwIfAborted(signal,'Find and Tag OCR');
   const cached=settings.cachePages?cache?.get(key):undefined;if(cached)return cached;
   const [{rasterizePdfPageForOcr},{runOcrJob}]=await Promise.all([import('@/core/ocr/pdfPageRasterizer'),import('@/core/ocr/ocrJobRunner')]);
-  const raster=await rasterizePdfPageForOcr({document:doc as unknown as PdfRasterizerDocumentLike,pageIndex:page.pageNumber-1,scale:settings.scale,maxCanvasPixels:settings.maxCanvasPixels,forceOcr:mode==='ocr'||mode==='auto',skipNativePageRaster:mode==='mixed',suppressAnnotations:true,preprocessing:{mode:settings.cleanup},signal});
+  let raster=await rasterizePdfPageForOcr({document:doc as unknown as PdfRasterizerDocumentLike,pageIndex:page.pageNumber-1,scale:settings.scale,maxCanvasPixels:settings.maxCanvasPixels,forceOcr:mode==='ocr'||mode==='auto',skipNativePageRaster:mode==='mixed',suppressAnnotations:true,preprocessing:{mode:settings.cleanup},signal});
   const warnings=raster.diagnostics.filter(d=>d.level==='warning'||d.level==='error').map(d=>d.message);
   if(!raster.imageBytes.length&&raster.nativePageResult?.pageType==='bornDigital'){
     const result={items:[],warnings,complete:true,usedOcr:false};cache?.set(key,result,settings.cachePages,settings.cacheBytes);return result;
@@ -84,9 +84,26 @@ export async function recognizeWorkflowFindPage(doc:PDFDocumentProxy,page:PDFPag
       return word.text.trim()&&rect?[{id:word.id,text:word.text,...rect,fontSize:rect.height}]:[];
     });
     if(rejected)warnings.push(rejected+' OCR word(s) below the configured confidence threshold.');
-    return {items,complete:recognized?.status==='complete'||recognized?.status==='skipped'};
+    return {items,complete:recognized?.status==='success'||recognized?.status==='complete'||recognized?.status==='skipped'};
   }
   let result=await recognize(settings.profile);
+  // A verified image mask can still be empty or lose useful pixels because
+  // of renderer/image placement differences. Recover from original pixels
+  // only for an empty mixed supplement; do not rescan native-only pages.
+  // This is not the configurable low-quality profile retry.
+  if(mode==='mixed'&&!result.items.length&&raster.nativePageResult?.pageType==='mixed'
+    &&raster.nativePageResult.diagnostics?.some(d=>d.code==='OCR_MIXED_IMAGE_REGIONS')){
+    try{
+      throwIfAborted(signal,'recover mixed OCR pixels');
+      const native=raster.nativePageResult;
+      const whole=await rasterizePdfPageForOcr({document:doc as unknown as PdfRasterizerDocumentLike,pageIndex:page.pageNumber-1,scale:settings.scale,maxCanvasPixels:settings.maxCanvasPixels,forceOcr:true,suppressAnnotations:true,preprocessing:{mode:settings.cleanup},signal});
+      // Retain native provenance so the production OCR merger still suppresses
+      // only overlapping duplicates. Never invent tags from the mapping.
+      raster={...whole,nativePageResult:native,embeddedTextLength:raster.embeddedTextLength};
+      warnings.push('Empty image-region recognition; recovered using original page pixels.');
+      result=await recognize(settings.profile);
+    }catch(error){throwIfAborted(signal,'recover mixed OCR pixels');warnings.push('Mixed image recovery unavailable: '+String(error));}
+  }
   if(settings.retry==='low-quality-scan'&&settings.profile!=='low-quality-scan'&&(!result.complete||!result.items.length)){
     warnings.push('Configured retry using low-quality scan profile.');
     try{const retry=await recognize('low-quality-scan');if((retry.complete&&!result.complete)||(retry.complete===result.complete&&retry.items.length>=result.items.length))result=retry;}

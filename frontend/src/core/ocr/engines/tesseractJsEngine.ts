@@ -491,6 +491,7 @@ export function createDefaultTesseractRecognizer(input: {
         const isRegionCrop = Boolean(page.region);
         const primaryPsm = determinePrimaryPsm({
           isRegionCrop,
+          mixedImageSupplement:page.nativePageResult?.pageType==='mixed',
           width: page.width,
           height: page.height,
           profileId,

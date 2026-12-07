@@ -25,6 +25,8 @@ export type TesseractPsmMode = (typeof TESSERACT_PSM)[keyof typeof TESSERACT_PSM
 
 export interface DeterminePsmInput {
   isRegionCrop?: boolean;
+  /** Verified image supplement on a mixed native/raster page. */
+  mixedImageSupplement?:boolean;
   width: number;
   height: number;
   profileId?: string;
@@ -38,6 +40,8 @@ export function determinePrimaryPsm(input: DeterminePsmInput): string {
   if (input.userPreferredPsm) {
     return input.userPreferredPsm;
   }
+
+  if (input.mixedImageSupplement&&!input.isRegionCrop) return TESSERACT_PSM.SPARSE_TEXT;
 
   if (input.isRegionCrop) {
     const aspectRatio = input.height > 0 ? input.width / input.height : 1;
