@@ -73,6 +73,18 @@ export function primaryCalloutLeader(data: AnnotationData): CalloutLeaderBranch 
   };
 }
 
+export function computeDefaultCalloutKnee(rect: Rect, anchor: Point2D): Point2D {
+  const { side, point } = findNearestEdge(anchor, rect);
+  return side === 'left' || side === 'right'
+    ? { x: (point.x + anchor.x) / 2, y: point.y }
+    : { x: point.x, y: (point.y + anchor.y) / 2 };
+}
+
+export function resolveCalloutLeaderKnee(leader: CalloutLeaderBranch | undefined, rect: Rect): Point2D | null {
+  if (!leader || leader.leaderStyle === 'straight') return null;
+  return leader.knee ?? computeDefaultCalloutKnee(rect, leader.anchor);
+}
+
 export function calloutAttachmentForBody(data: AnnotationData, body: Rect): Point2D | undefined {
   const original = data.nativeAppearanceBodyRect;
   const point = data.nativeCalloutAttachment;

@@ -19,6 +19,7 @@ const EMPTY_ANNOTATIONS: ReturnType<typeof useAnnotationStore.getState>['annotat
 const EMPTY_ROWS: ReturnType<typeof usePipingTableStore.getState>['coordinateRows'] = [];
 
 export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perimeter-takeoff'>> = ({
+  previewOnly,
   annotation,
   rect,
   scale,
@@ -159,7 +160,7 @@ export const PerimeterTakeoffNode: React.FC<AnnotationNodeProps<'line' | 'perime
 
   return (
     <div
-      data-annotation-type="perimeter-takeoff"
+      data-annotation-type={previewOnly ? undefined : 'perimeter-takeoff'}
       className="absolute inset-0 w-full h-full pointer-events-none"
       style={{ opacity: annotation.data?.opacity ?? 1 }}
     >

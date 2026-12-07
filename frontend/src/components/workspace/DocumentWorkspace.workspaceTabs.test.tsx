@@ -188,7 +188,7 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
       render(<EnggToolsProvider><EnggTools mobile={false} /><DocumentWorkspace /></EnggToolsProvider>);
     });
 
-    expect(screen.getByTestId('cad-continuous-modeling-hud')).toBeInTheDocument();
+    expect(screen.queryByTestId('cad-continuous-modeling-hud')).toBeNull();
     expect(useCadModelingStore.getState().harvestedLoops).toEqual([]);
 
     fireEvent.click(screen.getByRole('button', { name: /^Canvas$/ }));

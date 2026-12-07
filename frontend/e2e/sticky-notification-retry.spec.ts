@@ -54,7 +54,7 @@ for (const width of [1440, 390]) {
     await expect(error).toBeVisible();
 
     const tools=await openEnggTools(page);
-    const lowerTool=tools.getByRole('button',{name:'Workspace tools',exact:true});
+    const lowerTool=tools.getByRole('button',{name:'Chart to Table',exact:true});
     await clickableCenter(lowerTool);
     const retry=await saveButton(page,mobile);
     await clickableCenter(retry);

@@ -14,6 +14,7 @@ import { usePdfStore } from '@/core/session/pdfStore';
 import { useEditorStore } from '@/core/editor/store';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { getAnnotationReviewStatus } from '@/core/review/annotationReview';
+import { useReviewStore } from '@/core/review/store';
 import { useSearchStore } from '@/core/search/store';
 import { commandBus } from '@/core/commands/bus';
 import {
@@ -225,6 +226,10 @@ const ThumbnailSidebar: React.FC<{ onCollapse?: () => void }> = ({ onCollapse })
   const { annotations } = useAnnotationStore(useShallow((state) => ({
     annotations: state.annotations,
   })));
+  const hideResolved = useReviewStore((state) => state.hideResolved);
+  const previewAnnotations = React.useMemo(() => hideResolved
+    ? annotations.filter((item) => item.data.review?.status !== 'resolved') : annotations,
+  [annotations, hideResolved]);
   const { hits } = useSearchStore(useShallow((state) => ({
     hits: state.hits,
   })));
@@ -1469,7 +1474,7 @@ const ThumbnailSidebar: React.FC<{ onCollapse?: () => void }> = ({ onCollapse })
 
                 {/* Thumbnail image + annotation overlay */}
                 <div
-                  className={`relative bg-white dark:bg-slate-950 overflow-hidden mx-auto transition-all ${
+                  className={`relative bg-white dark:bg-slate-950 overflow-hidden mx-auto transition-shadow ${
                     selected
                       ? 'border-2 border-blue-600 dark:border-blue-500 ring-4 ring-blue-500/20 shadow-md rounded-md'
                       : active
@@ -1490,7 +1495,11 @@ const ThumbnailSidebar: React.FC<{ onCollapse?: () => void }> = ({ onCollapse })
                     pageNumber={thumb.pageNumber}
                     pageWidth={thumb.pageWidth}
                     pageHeight={thumb.pageHeight}
-                    annotations={annotations}
+                    doc={pdfDoc}
+                    rotation={rotation}
+                    previewWidth={calculatedWidth - (selected || active ? 4 : 2)}
+                    previewHeight={thumbHeight - (selected || active ? 4 : 2)}
+                    annotations={previewAnnotations}
                     writerElements={writerElements}
                   />
                 </div>

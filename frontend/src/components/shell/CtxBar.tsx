@@ -8,14 +8,13 @@ import {
   MousePointer2, Hand, Expand, Maximize, AlignJustify, FileIcon, Columns2,
   Highlighter, UnderlineIcon, Strikethrough, Activity, MessageSquare, MessageCircle,
   MessageSquareDot, Stamp, Square, ScanText, Eye, EyeOff,
-  PenTool, Type, Circle, Hexagon, Cloud, Minus, MoveRight, Ruler,
+  PenTool, Type, Circle, Hexagon, Cloud, Minus, MoveRight,
   MoreHorizontal, Copy, ClipboardPaste,
-  Waypoints, Box, Pin,
+  Waypoints, Pin,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditorStore } from '@/core/editor/store';
-import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
-import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
+import { useSessionStore } from '@/core/session/store';
 import { useReviewStore } from '@/core/review/store';
 import { useCalloutStore } from '@/core/callout/store';
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
@@ -32,12 +31,6 @@ import { WriterV2ToolbarControls } from '@/components/writer-v2/WriterV2ToolbarC
 import { AutomateRibbonControls } from '@/components/shell/AutomateRibbonControls';
 import type { ActiveTool } from '@/core/editor/types';
 import { useIsMobile } from '@/hooks/useIsMobile';
-import { ScaleCalibrationDialog } from '@/components/dialogs/ScaleCalibrationDialog';
-import {
-  applyPageScaleCalibration,
-  detectDefaultRescaleGeometry,
-} from '@/core/annotations/scaleController';
-import { resolvePageDisplayCalibration } from '@/core/annotations/calibration';
 
 // Primitive building blocks
 const CtxLabel: React.FC<{ children: React.ReactNode; first?: boolean }> = ({ children, first }) => {
@@ -217,47 +210,6 @@ const ANNOTATE_MORE_TOOLS: Array<{
   { id: 'redaction', label: 'Visual Mask', icon: Square, description: 'Cover content visually; not secure redaction' },
   { id: 'ocr-region', label: 'OCR Area', icon: ScanText, description: 'Recognize a selected page region' },
 ];
-
-const ScaleCalibrationButton: React.FC = () => {
-  const [open, setOpen] = React.useState(false);
-  const currentPage = useSessionStore((state) => state.viewState.currentPage);
-  const totalPages = useSessionStore((state) => state.pageCount);
-  const { annotations, pageCalibrations } = useAnnotationStore(
-    useShallow((s) => ({
-      annotations: s.annotations,
-      pageCalibrations: s.pageCalibrations,
-    })),
-  );
-
-  const currentCal = resolvePageDisplayCalibration(
-    pageCalibrations[currentPage],
-    annotations,
-    currentPage,
-  );
-
-  return (
-    <>
-      <CtxBtn
-        icon={Ruler}
-        label="Scale"
-        title="Calibrate CAD drawing scale ratio"
-        disabled={!totalPages}
-        onClick={() => setOpen(true)}
-      />
-      {open && (
-        <ScaleCalibrationDialog
-          isOpen={open}
-          currentPage={currentPage}
-          totalDocumentPages={totalPages}
-          currentCalibration={currentCal}
-          defaultRescaleGeometry={detectDefaultRescaleGeometry(currentPage)}
-          onClose={() => setOpen(false)}
-          onApplyWithMode={(cal, scope, opts) => applyPageScaleCalibration(currentPage, cal, scope, opts)}
-        />
-      )}
-    </>
-  );
-};
 
 const AnnotateSection: React.FC = () => {
   const { activeTool, setActiveTool } = useEditorStore(useShallow((state) => ({
@@ -513,9 +465,6 @@ const AnnotateSection: React.FC = () => {
 };
 
 const DrawSection: React.FC = () => {
-  const generation = useSessionStore(getDocumentSessionGeneration);
-  const hasPdf = useSessionStore((state) => (state.pageCount ?? 0) > 0);
-  const canvasVisible = useCanvasPresentation((state) => state.visible && state.generation === generation);
 
   const { activeTool, setActiveTool } = useEditorStore(useShallow((state) => ({
     activeTool: state.activeTool,
@@ -534,23 +483,6 @@ const DrawSection: React.FC = () => {
 
   return (
     <>
-      <button
-        type="button"
-        className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-40 aria-pressed:bg-blue-100 dark:text-slate-200 dark:hover:bg-slate-800 dark:aria-pressed:bg-blue-950"
-        title={canvasVisible ? 'Hide 3D Canvas' : 'Show 3D Canvas'}
-        aria-label={canvasVisible ? 'Hide 3D Canvas' : 'Show 3D Canvas'}
-        aria-pressed={canvasVisible}
-        disabled={!hasPdf}
-        onClick={() => {
-          const canvas = useCanvasPresentation.getState();
-          if (canvasVisible) canvas.close();
-          else canvas.open();
-        }}
-      >
-        <Box className="h-4 w-4 shrink-0" aria-hidden="true" />
-        Canvas
-      </button>
-      <CtxSep />
       <CtxLabel>Ink</CtxLabel>
       <CtxBtn icon={PenTool} label="Ink" active={activeTool === 'ink'} onClick={() => handleToolClick('ink')} />
       <CtxBtn icon={Type} label="Text Box" active={activeTool === 'textbox'} disabled={isToolDisabled('textbox')} title={getToolDisabledReason('textbox') ?? 'Text Box'} onClick={() => handleToolClick('textbox')} />
@@ -641,7 +573,7 @@ export const CtxBar: React.FC = () => {
       {activeMode === 'draw' && <><KeepAnnotationTool /><MatchPropertiesControls /><CtxSep /><DrawSection /></>}
       {activeMode === 'write' && <WriteSection />}
       {activeMode === 'organize' && <OrganizeSection />}
-      {activeMode === 'engg' && <EnggTools mobile={isMobile} scaleTool={<ScaleCalibrationButton />} />}
+      {activeMode === 'engg' && <EnggTools mobile={isMobile} />}
       {activeMode === 'generate' && <GenerateSection />}
     </div>
   );

@@ -14,17 +14,6 @@ export async function openEnggTools(page: Page) {
   return page.getByRole('group', { name: 'Engineering tools' });
 }
 
-export async function openEngineeringWorkspaceTools(page: Page) {
-  const group = page.getByRole('group', { name: 'Engineering tools' });
-  if (!(await group.isVisible())) await openEnggTools(page);
-  const toggle = group.getByRole('button', { name: 'Workspace tools', exact: true });
-  await expect(toggle).toBeEnabled();
-  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-  const toolbar = page.getByRole('toolbar', { name: 'Engineering workspace tools' });
-  await expect(toolbar).toBeVisible();
-  return toolbar;
-}
-
 export async function engineeringTools(page: Page) {
   const group = page.getByRole('group', { name: 'Engineering tools' });
   if (!(await group.isVisible())) await openEnggTools(page);
@@ -61,4 +50,12 @@ export async function openMtoTakeoff(page: Page) {
   await (await engineeringTools(page)).getByRole('button', { name: 'MTO Takeoff', exact: true }).click();
   await expect(takeoff).toBeVisible();
   return takeoff;
+}
+
+export async function openCanvasCadSheet(page: Page) {
+  const canvas = await openCanvasWorkspace(page);
+  await canvas.getByRole('button', { name: 'CAD & Scale', exact: true }).click();
+  const sheet = page.getByRole('region', { name: 'Canvas CAD sheet', exact: true });
+  await expect(sheet).toBeVisible();
+  return sheet;
 }

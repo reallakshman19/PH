@@ -5,6 +5,7 @@ import { PipingSupportNode } from './PipingSupportNode';
 import { PipingValveNode } from './PipingValveNode';
 
 export const StampNode: React.FC<AnnotationNodeProps<'stamp'>> = ({
+  previewOnly,
   annotation, rect, scale, isSelected, onSelect, onTransformStart, pageRotation = 0, nativeAppearanceUrl, nativeAppearanceState,
 }) => {
   if (annotation.data?.restraintType) {
@@ -73,10 +74,10 @@ export const StampNode: React.FC<AnnotationNodeProps<'stamp'>> = ({
 
   return (
     <div
-      data-annotation-type="stamp"
-      data-native-annotation-id={annotation.data.nativeSourceRef ? annotation.id : undefined}
-      data-native-source-ref={annotation.data.nativeSourceRef}
-      data-native-selected={isSelected ? 'true' : 'false'}
+      data-annotation-type={previewOnly ? undefined : 'stamp'}
+      data-native-annotation-id={previewOnly ? undefined : annotation.data.nativeSourceRef ? annotation.id : undefined}
+      data-native-source-ref={previewOnly ? undefined : annotation.data.nativeSourceRef}
+      data-native-selected={previewOnly ? undefined : isSelected ? 'true' : 'false'}
       style={{
         position: 'absolute',
         left: rect.x + (rect.width - baseWidth) / 2,
@@ -98,13 +99,13 @@ export const StampNode: React.FC<AnnotationNodeProps<'stamp'>> = ({
         textAlign: 'center',
         userSelect: 'none',
       }}
-      data-native-preview-state={awaitingOriginal ? nativeAppearanceState : undefined}
+      data-native-preview-state={previewOnly ? undefined : awaitingOriginal ? nativeAppearanceState : undefined}
       title={awaitingOriginal ? nativeAppearanceState === 'loading' ? 'Loading original stamp artwork…' : 'Original stamp artwork preview unavailable'
         : isCustom ? `Native Stamp: ${stampName ?? 'Custom appearance preserved on save'}` : label}
       onPointerDown={e => { onSelect(e); onTransformStart(e, 'move'); }}
     >
       {displayedAppearance
-        ? <img data-native-stamp-appearance src={displayedAppearance} alt="" draggable={false} style={{ position: 'absolute', left: '50%', top: '50%', width: appearanceWidth, height: appearanceHeight, transform: `translate(-50%, -50%) rotate(${-sourceAngle}deg)`, pointerEvents: 'none' }} />
+        ? <img data-native-stamp-appearance={previewOnly ? undefined : true} src={displayedAppearance} alt="" draggable={false} style={{ position: 'absolute', left: '50%', top: '50%', width: appearanceWidth, height: appearanceHeight, transform: `translate(-50%, -50%) rotate(${-sourceAngle}deg)`, pointerEvents: 'none' }} />
         : !awaitingOriginal && <span className="truncate max-w-full">{label}</span>}
       {isSelected && <SelectionHandles rect={rect} onTransformStart={onTransformStart} />}
     </div>

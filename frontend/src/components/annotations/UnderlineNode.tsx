@@ -8,6 +8,7 @@ import { hasKnownMarkupOrientation, orientedTextMarkupQuads, pointOnTextMarkupQu
  * The div is the event target (invisible); the visible element is the SVG line.
  */
 export const UnderlineNode: React.FC<AnnotationNodeProps<'underline'>> = ({
+  previewOnly,
   annotation, rect, isSelected, pageRotation, onSelect, onTransformStart,
 }) => {
   const color = readStrokeColor(annotation);
@@ -18,7 +19,7 @@ export const UnderlineNode: React.FC<AnnotationNodeProps<'underline'>> = ({
 
   return (
     <div
-      data-annotation-type="underline"
+      data-annotation-type={previewOnly ? undefined : 'underline'}
       style={{
         position: 'absolute',
         left: rect.x, top: rect.y,

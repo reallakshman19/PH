@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AnnotationNodeProps, Point2D } from '../../core/annotations/types';
+import { getAnnotationPagePoints } from '../../core/annotations/pointsSpace';
 import { useAnnotationStore } from '../../core/annotations/store';
 import {
   formatDimensionLabel,
@@ -9,6 +10,7 @@ import {
 import { SelectionHandles } from './shared/SelectionHandles';
 
 export const DimensionNode: React.FC<AnnotationNodeProps<'line'>> = ({
+  previewOnly,
   annotation,
   rect,
   scale,
@@ -16,8 +18,12 @@ export const DimensionNode: React.FC<AnnotationNodeProps<'line'>> = ({
   onSelect,
   onTransformStart,
 }) => {
-  const p1: Point2D = (annotation.data?.p1 as Point2D) ?? { x: rect.x, y: rect.y + rect.height / 2 };
-  const p2: Point2D = (annotation.data?.p2 as Point2D) ?? { x: rect.x + rect.width, y: rect.y + rect.height / 2 };
+  const [x1, y1, x2, y2] = getAnnotationPagePoints(annotation);
+  const sheetRect = annotation.rect;
+  const p1: Point2D = annotation.data.p1 ?? (x1 === undefined
+    ? { x: sheetRect.x, y: sheetRect.y + sheetRect.height / 2 } : { x: x1, y: y1 });
+  const p2: Point2D = annotation.data.p2 ?? (x2 === undefined
+    ? { x: sheetRect.x + sheetRect.width, y: sheetRect.y + sheetRect.height / 2 } : { x: x2, y: y2 });
 
   const strokeColor = annotation.data?.borderColor ?? '#dc2626'; // Red engineering caliper default
   const strokeWidth = (typeof annotation.data?.borderWidth === 'number' ? annotation.data.borderWidth : 1.5) * scale;
@@ -58,7 +64,7 @@ export const DimensionNode: React.FC<AnnotationNodeProps<'line'>> = ({
 
   return (
     <div
-      data-annotation-type="dimension"
+      data-annotation-type={previewOnly ? undefined : 'dimension'}
       className="absolute inset-0 w-full h-full pointer-events-none"
       style={{ opacity: annotation.data?.opacity ?? 1 }}
     >
@@ -133,7 +139,7 @@ export const DimensionNode: React.FC<AnnotationNodeProps<'line'>> = ({
 
       {/* Measurement Readout Badge */}
       <div
-        data-testid="dimension-readout"
+        data-testid={previewOnly ? undefined : 'dimension-readout'}
         style={{
           position: 'absolute',
           left: midX,

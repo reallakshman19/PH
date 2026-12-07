@@ -4,6 +4,7 @@ import { SelectionHandles } from './shared/SelectionHandles';
 import type { RestraintType } from '../../core/pipeline-geometry/types';
 
 export const PipingSupportNode: React.FC<AnnotationNodeProps> = ({
+  previewOnly,
   annotation,
   rect,
   scale,
@@ -24,8 +25,8 @@ export const PipingSupportNode: React.FC<AnnotationNodeProps> = ({
 
   return (
     <div
-      data-testid="piping-support-node"
-      data-annotation-type="piping-support"
+      data-testid={previewOnly ? undefined : 'piping-support-node'}
+      data-annotation-type={previewOnly ? undefined : 'piping-support'}
       data-restraint-type={restraintType}
       onClick={(e) => {
         e.stopPropagation();
@@ -50,7 +51,7 @@ export const PipingSupportNode: React.FC<AnnotationNodeProps> = ({
         height="100%"
         viewBox="0 0 40 40"
         className="overflow-visible"
-        data-testid={`support-svg-${restraintType.toLowerCase()}`}
+        data-testid={previewOnly ? undefined : `support-svg-${restraintType.toLowerCase()}`}
       >
         <defs>
           <pattern id="hatch-45" width="4" height="4" patternUnits="userSpaceOnUse">

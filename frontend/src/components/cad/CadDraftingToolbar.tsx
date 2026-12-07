@@ -12,9 +12,10 @@ import type { CadGridMode } from '@/core/cad-grid/types';
 
 export interface CadDraftingToolbarProps {
   className?: string;
+  enableShortcuts?: boolean;
 }
 
-export const CadDraftingToolbar: React.FC<CadDraftingToolbarProps> = ({ className = '' }) => {
+export const CadDraftingToolbar: React.FC<CadDraftingToolbarProps> = ({ className = '', enableShortcuts = true }) => {
   const {
     cadGridMode,
     cadIsoplane,
@@ -56,8 +57,9 @@ export const CadDraftingToolbar: React.FC<CadDraftingToolbarProps> = ({ classNam
   );
   const formattedGridStep = `${Number(realWorldGridStep.toFixed(pageCalibration.precision)).toLocaleString()}${pageCalibration.unit}`;
 
-  // Keyboard shortcut listener: F5 cycles isoplane, Ctrl+G toggles grid
+  // Embedded CAD surfaces can handle this shortcut within their own focus scope.
   useEffect(() => {
+    if (!enableShortcuts) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       // Ignore if user is typing in an input or textarea
       if (
@@ -76,7 +78,7 @@ export const CadDraftingToolbar: React.FC<CadDraftingToolbarProps> = ({ classNam
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cadGridMode, cycleCadIsoplane]);
+  }, [cadGridMode, cycleCadIsoplane, enableShortcuts]);
 
   const handleCycleGridMode = () => {
     const modes: CadGridMode[] = ['none', 'ortho', 'isometric'];

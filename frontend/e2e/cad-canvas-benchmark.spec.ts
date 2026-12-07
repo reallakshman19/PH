@@ -1,4 +1,4 @@
-import { engineeringTools, openCanvasPdfTools, openMtoTakeoff } from './fixtures/enggTools';
+import { engineeringTools, openCanvasPdfTools, openCanvasWorkspace, openMtoTakeoff } from './fixtures/enggTools';
 import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -349,12 +349,13 @@ test('R01 mobile 3D load can be closed while pending and resets on same-file reo
   await record(testInfo, 'mobile 3D views after same-file reopen', 0, await page.getByTestId('workspace-3d-canvas-container').count(), 'views');
 });
 
-test('Draw toggles canvas, and checked takeoff geometry excludes unchecked rows and copied text', async ({ page }) => {
+test('Engg opens Canvas, and checked takeoff geometry excludes unchecked rows and copied text', async ({ page }) => {
   await openFixture(page, await fixtureBytes());
   await page.getByRole('tab', { name: 'Draw', exact: true }).click();
-  await page.getByRole('button', { name: 'Show 3D Canvas' }).click();
+  await expect(page.getByRole('button', { name: 'Show 3D Canvas' })).toHaveCount(0);
+  await openCanvasWorkspace(page);
   await expect(page.getByTestId('workspace-3d-canvas-container')).toBeVisible();
-  await page.getByRole('button', { name: 'Hide 3D Canvas' }).click();
+  await page.getByRole('button', { name: 'Back to PDF', exact: true }).click();
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
 
   const port = await openPdfPort(page);
@@ -391,7 +392,7 @@ test('Draw toggles canvas, and checked takeoff geometry excludes unchecked rows 
   await expect(shapePreview.locator('polyline')).toHaveCount(1);
   await expect(shapePreview.locator('polyline[data-geometry-kind="cad-outline"]')).toHaveCount(1);
   await expect(shapePreview.locator('polyline[data-geometry-kind="pipe-run"]')).toHaveCount(0);
-  await expect(canvas.getByText('Page 1 · 1 CAD outlines · 0 pipe runs',{exact:true})).toHaveText('Page 1 · 1 CAD outlines · 0 pipe runs');
+  await expect(canvas.getByText('Page 1 · 1 CAD outline · 0 pipe runs', { exact: true })).toBeVisible();
 });
 
 test('text-only Port Page does not switch to Canvas or create a takeoff item', async ({ page }) => {

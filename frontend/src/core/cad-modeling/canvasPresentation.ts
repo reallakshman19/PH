@@ -39,6 +39,9 @@ export function getCanvasShapePoints(annotation: PdfAnnotation) {
 interface CanvasPresentation {
   generation: number | null;
   visible: boolean;
+  draftingOnSheet: boolean;
+  openSheetDrafting: () => void;
+  closeSheetDrafting: () => void;
   sourceIds: string[] | null;
   scopePage: number | undefined;
   view: CanvasView;
@@ -55,6 +58,7 @@ interface CanvasPresentation {
 export const useCanvasPresentation = create<CanvasPresentation>((set,get) => ({
   generation: null,
   visible: false,
+  draftingOnSheet: false,
   sourceIds: null,
   scopePage: undefined,
   view: 'piping',
@@ -62,13 +66,17 @@ export const useCanvasPresentation = create<CanvasPresentation>((set,get) => ({
   open: () => set((state) => {
     const generation = getDocumentSessionGeneration();
     return state.generation === generation
-      ? { visible: true }
-      : { generation, visible: true, sourceIds: null, scopePage:undefined, view: 'piping', history: [] };
+      ? { visible: true, draftingOnSheet: false }
+      : { generation, visible: true, draftingOnSheet: false, sourceIds: null, scopePage:undefined, view: 'piping', history: [] };
   }),
-  close: () => set({ visible: false }),
-  openSourceScene: () => set({ generation: getDocumentSessionGeneration(), visible: true, sourceIds: null, scopePage:undefined, view: 'shapes', history: [] }),
+  close: () => set({ visible: false, draftingOnSheet: false }),
+  openSheetDrafting: () => {
+    if (get().visible && get().generation === getDocumentSessionGeneration()) set({ draftingOnSheet: true });
+  },
+  closeSheetDrafting: () => set({ draftingOnSheet: false }),
+  openSourceScene: () => set({ generation: getDocumentSessionGeneration(), visible: true, draftingOnSheet: false, sourceIds: null, scopePage:undefined, view: 'shapes', history: [] }),
   showGeometry: (sourceIds, view, scopePage) => set({
-    generation: getDocumentSessionGeneration(), visible: true, sourceIds, scopePage, view, history: [],
+    generation: getDocumentSessionGeneration(), visible: true, draftingOnSheet: false, sourceIds, scopePage, view, history: [],
   }),
   setView: (view) => set(state=>state.view===view?state:{view,history:[...state.history.slice(-15),state.view]}),
   goBack: () => {

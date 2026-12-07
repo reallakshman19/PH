@@ -13,6 +13,7 @@ import {
 import { SelectionHandles } from './shared/SelectionHandles';
 
 export const AreaTakeoffNode: React.FC<AnnotationNodeProps<'shape-polygon' | 'area-takeoff'>> = ({
+  previewOnly,
   annotation,
   rect,
   scale,
@@ -54,7 +55,7 @@ export const AreaTakeoffNode: React.FC<AnnotationNodeProps<'shape-polygon' | 'ar
 
   return (
     <div
-      data-annotation-type="area-takeoff"
+      data-annotation-type={previewOnly ? undefined : 'area-takeoff'}
       style={{
         position: 'absolute',
         left: rect.x,
@@ -84,7 +85,7 @@ export const AreaTakeoffNode: React.FC<AnnotationNodeProps<'shape-polygon' | 'ar
 
       {vertices.length >= 3 && (showEngineeringLabels || !!annotation.data.dimensionText) && (
         <div
-          data-testid="area-takeoff-badge"
+          data-testid={previewOnly ? undefined : 'area-takeoff-badge'}
           style={{
             position: 'absolute',
             left: localCentroid.x * scale,

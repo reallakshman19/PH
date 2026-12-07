@@ -18,6 +18,7 @@ function darken(hex: string, amount = 0.18): string {
 }
 
 export const StickyNoteNode: React.FC<AnnotationNodeProps<'sticky-note'>> = ({
+  previewOnly,
   annotation, rect, isSelected, onSelect, onTransformStart, onDoubleClick, pageRotation = 0,
 }) => {
   const bg = annotation.data?.backgroundColor ?? '#fde047';
@@ -32,10 +33,10 @@ export const StickyNoteNode: React.FC<AnnotationNodeProps<'sticky-note'>> = ({
     const size = Math.max(12, Math.min(displayRect.width, displayRect.height));
     return (
       <div
-        data-annotation-type="sticky-note"
-        data-native-annotation-id={annotation.data.nativeSourceRef ? annotation.id : undefined}
-        data-native-source-ref={annotation.data.nativeSourceRef}
-        data-native-selected={isSelected ? 'true' : 'false'}
+        data-annotation-type={previewOnly ? undefined : 'sticky-note'}
+        data-native-annotation-id={previewOnly ? undefined : annotation.data.nativeSourceRef ? annotation.id : undefined}
+        data-native-source-ref={previewOnly ? undefined : annotation.data.nativeSourceRef}
+        data-native-selected={previewOnly ? undefined : isSelected ? 'true' : 'false'}
         className="absolute pointer-events-auto cursor-pointer select-none"
         title={text ? `${author}: ${text}` : author}
         style={{
@@ -67,10 +68,10 @@ export const StickyNoteNode: React.FC<AnnotationNodeProps<'sticky-note'>> = ({
 
     return (
       <div
-        data-annotation-type="sticky-note"
-        data-native-annotation-id={annotation.data.nativeSourceRef ? annotation.id : undefined}
-        data-native-source-ref={annotation.data.nativeSourceRef}
-        data-native-selected={isSelected ? 'true' : 'false'}
+        data-annotation-type={previewOnly ? undefined : 'sticky-note'}
+        data-native-annotation-id={previewOnly ? undefined : annotation.data.nativeSourceRef ? annotation.id : undefined}
+        data-native-source-ref={previewOnly ? undefined : annotation.data.nativeSourceRef}
+        data-native-selected={previewOnly ? undefined : isSelected ? 'true' : 'false'}
         className="absolute pointer-events-auto cursor-pointer select-none"
         style={{ left: displayRect.x, top: displayRect.y, zIndex: 10, opacity: annotation.data?.opacity ?? 1 }}
         onPointerDown={e => { onSelect(e); if (!isLocked) onTransformStart(e, 'move'); }}
@@ -156,10 +157,10 @@ export const StickyNoteNode: React.FC<AnnotationNodeProps<'sticky-note'>> = ({
   /* ── Expanded: full sticky note card ── */
   return (
     <div
-      data-annotation-type="sticky-note"
-      data-native-annotation-id={annotation.data.nativeSourceRef ? annotation.id : undefined}
-      data-native-source-ref={annotation.data.nativeSourceRef}
-      data-native-selected={isSelected ? 'true' : 'false'}
+      data-annotation-type={previewOnly ? undefined : 'sticky-note'}
+      data-native-annotation-id={previewOnly ? undefined : annotation.data.nativeSourceRef ? annotation.id : undefined}
+      data-native-source-ref={previewOnly ? undefined : annotation.data.nativeSourceRef}
+      data-native-selected={previewOnly ? undefined : isSelected ? 'true' : 'false'}
       className="absolute pointer-events-auto flex flex-col"
       style={{
         left: displayRect.x,

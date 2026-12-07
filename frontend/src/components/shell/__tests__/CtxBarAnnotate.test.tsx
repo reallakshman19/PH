@@ -126,18 +126,17 @@ describe('CtxBar annotate mode', () => {
     expect(annot?.data.backgroundColor).toBe('transparent');
   });
 
-  it('keeps Scale off Annotate and Draw, and opens calibration in Engg', () => {
+  it('keeps Canvas-only calibration out of the ordinary PDF ribbon', () => {
+    useSessionStore.getState().openDocument({
+      documentKey: 'scale-tool', fileName: 'scale.pdf', bytes: new Uint8Array([1]), pageCount: 1,
+    });
     const { rerender } = render(<CtxBar />);
-    expect(screen.queryByRole('button', { name: 'Scale' })).toBeNull();
-    useEditorStore.setState({ activeMode: 'draw' });
-    rerender(<CtxBar />);
-    expect(screen.queryByRole('button', { name: 'Scale' })).toBeNull();
-    useSessionStore.getState().openDocument({documentKey:'scale-tool',fileName:'scale.pdf',bytes:new Uint8Array([1]),pageCount:1});
-    useEditorStore.setState({ activeMode: 'engg' });
-    rerender(<CtxBar />);
-    const scaleBtn = screen.getByRole('button', { name: 'Scale' });
-    expect(scaleBtn).toBeTruthy();
-    fireEvent.click(scaleBtn);
-    expect(screen.getByText('Drawing Scale Calibration')).toBeTruthy();
+    for (const activeMode of ['annotate', 'draw', 'engg'] as const) {
+      useEditorStore.setState({ activeMode });
+      rerender(<CtxBar />);
+      expect(screen.queryByRole('button', { name: 'Scale', exact: true })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'CAD & Scale', exact: true })).toBeNull();
+      expect(screen.queryByText('Drawing Scale Calibration')).toBeNull();
+    }
   });
 });

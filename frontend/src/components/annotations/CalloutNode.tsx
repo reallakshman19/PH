@@ -18,6 +18,7 @@ interface CalloutExtras {
 }
 
 export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtras> = ({
+  previewOnly,
   annotation,
   rect,
   scale,
@@ -100,10 +101,10 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
 
   return (
     <div
-      data-annotation-container="callout"
-      data-native-annotation-id={annotation.data.nativeSourceRef ? annotation.id : undefined}
-      data-native-source-ref={annotation.data.nativeSourceRef}
-      data-native-selected={isSelected ? 'true' : 'false'}
+      data-annotation-container={previewOnly ? undefined : 'callout'}
+      data-native-annotation-id={previewOnly ? undefined : annotation.data.nativeSourceRef ? annotation.id : undefined}
+      data-native-source-ref={previewOnly ? undefined : annotation.data.nativeSourceRef}
+      data-native-selected={previewOnly ? undefined : isSelected ? 'true' : 'false'}
       className="absolute inset-0 w-full h-full pointer-events-none"
       style={{ opacity: readAppearanceOpacity(annotation) }}
     >
@@ -121,7 +122,7 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
         >
           {cadGeom && cadGeom.shelf.length > 0 && (
             <line
-              data-testid="callout-landing-shelf"
+              data-testid={previewOnly ? undefined : 'callout-landing-shelf'}
               x1={cadGeom.shelf.start.x}
               y1={cadGeom.shelf.start.y}
               x2={cadGeom.shelf.end.x}
@@ -193,7 +194,7 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
                     r={Math.max(5 * scale, 3)}
                     fill={borderColor}
                     cursor="crosshair"
-                    data-testid="callout-anchor-handle"
+                    data-testid={previewOnly ? undefined : 'callout-anchor-handle'}
                     data-leader-id={p.id}
                     style={{ pointerEvents: 'all', touchAction: 'none' }}
                     onPointerDown={(e) => {
@@ -214,7 +215,7 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
                     stroke="#ffffff"
                     strokeWidth={Math.max(1.5 * scale, 1)}
                     cursor="move"
-                    data-testid="callout-knee-handle"
+                    data-testid={previewOnly ? undefined : 'callout-knee-handle'}
                     data-leader-id={p.id}
                     style={{ pointerEvents: 'all', touchAction: 'none' }}
                     onPointerDown={(e) => {
@@ -261,8 +262,8 @@ export const CalloutNode: React.FC<AnnotationNodeProps<'callout'> & CalloutExtra
           userSelect: 'none',
           transform: `rotate(${contentRotation + (annotation.data.rotation ?? 0)}deg)`,
         }}
-        data-annotation-type="callout"
-        data-native-annotation-hit-target={annotation.data.nativeSourceRef ? '' : undefined}
+        data-annotation-type={previewOnly ? undefined : 'callout'}
+        data-native-annotation-hit-target={previewOnly ? undefined : annotation.data.nativeSourceRef ? '' : undefined}
         onPointerDown={(e) => {
           onSelect(e);
           onTransformStart(e, 'move');

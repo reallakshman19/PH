@@ -271,6 +271,8 @@ export interface AnnotationNodeProps<T extends AnnotationType = AnnotationType> 
   rect: Rect;
   scale: number;
   isSelected: boolean;
+  /** Mirrors appearance without exposing editor hit targets or controls. */
+  previewOnly?: boolean;
   /** Live engineering decorations, never part of the PDF annotation appearance. */
   showEngineeringLabels?: boolean;
   isEditing?: boolean;

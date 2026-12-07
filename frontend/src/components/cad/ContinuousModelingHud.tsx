@@ -11,11 +11,13 @@ import { useCadModelingStore } from '../../core/cad-modeling/store';
 export interface ContinuousModelingHudProps {
   className?: string;
   enableShortcuts?: boolean;
+  sheetGrid?: { visible: boolean; snap: boolean; toggleVisible: () => void; toggleSnap: () => void };
 }
 
 export const ContinuousModelingHud: React.FC<ContinuousModelingHudProps> = ({
   className = '',
   enableShortcuts = true,
+  sheetGrid,
 }) => {
   const {
     drafting,
@@ -132,10 +134,11 @@ export const ContinuousModelingHud: React.FC<ContinuousModelingHudProps> = ({
         <button
           type="button"
           data-testid="hud-toggle-grid"
+          aria-pressed={sheetGrid?.visible ?? drafting.gridVisible}
           title="Grid Display (F7)"
-          onClick={toggleGridVisible}
+          onClick={sheetGrid?.toggleVisible ?? toggleGridVisible}
           className={`flex items-center gap-1 px-2 py-1 rounded transition-colors ${
-            drafting.gridVisible
+            (sheetGrid?.visible ?? drafting.gridVisible)
               ? 'bg-blue-600/30 text-blue-300 border border-blue-500/40'
               : 'text-slate-500 hover:text-slate-300'
           }`}
@@ -148,10 +151,11 @@ export const ContinuousModelingHud: React.FC<ContinuousModelingHudProps> = ({
         <button
           type="button"
           data-testid="hud-toggle-grid-snap"
+          aria-pressed={sheetGrid?.snap ?? drafting.gridSnapEnabled}
           title="Grid Snap (F9)"
-          onClick={toggleGridSnap}
+          onClick={sheetGrid?.toggleSnap ?? toggleGridSnap}
           className={`flex items-center gap-1 px-2 py-1 rounded transition-colors ${
-            drafting.gridSnapEnabled
+            (sheetGrid?.snap ?? drafting.gridSnapEnabled)
               ? 'bg-blue-600/30 text-blue-300 border border-blue-500/40'
               : 'text-slate-500 hover:text-slate-300'
           }`}
@@ -164,6 +168,7 @@ export const ContinuousModelingHud: React.FC<ContinuousModelingHudProps> = ({
         <button
           type="button"
           data-testid="hud-toggle-ortho"
+          aria-pressed={drafting.orthoEnabled}
           title="Ortho Mode (F8)"
           onClick={toggleOrtho}
           className={`flex items-center gap-1 px-2 py-1 rounded transition-colors ${
@@ -180,6 +185,7 @@ export const ContinuousModelingHud: React.FC<ContinuousModelingHudProps> = ({
         <button
           type="button"
           data-testid="hud-toggle-polar"
+          aria-pressed={drafting.polarTrackingEnabled}
           title={`Polar Tracking ${drafting.polarAngleStepDeg}° (F10)`}
           onClick={togglePolarTracking}
           className={`flex items-center gap-1 px-2 py-1 rounded transition-colors ${
@@ -196,6 +202,7 @@ export const ContinuousModelingHud: React.FC<ContinuousModelingHudProps> = ({
         <button
           type="button"
           data-testid="hud-toggle-osnap"
+          aria-pressed={drafting.objectSnapEnabled}
           title="Object Snap (F3)"
           onClick={toggleObjectSnap}
           className={`flex items-center gap-1 px-2 py-1 rounded transition-colors ${

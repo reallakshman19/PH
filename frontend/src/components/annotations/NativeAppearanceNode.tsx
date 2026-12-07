@@ -21,6 +21,7 @@ type Props = AnnotationNodeProps & {
  * into that body: doing so shrinks/warps the leader line.
  */
 export const NativeAppearanceNode: React.FC<Props> = ({
+  previewOnly,
   annotation,
   rect,
   scale,
@@ -114,9 +115,9 @@ export const NativeAppearanceNode: React.FC<Props> = ({
 
   return (
     <div
-      data-native-annotation-id={annotation.id}
-      data-native-source-ref={annotation.data.nativeSourceRef}
-      data-native-selected={isSelected ? 'true' : 'false'}
+      data-native-annotation-id={previewOnly ? undefined : annotation.id}
+      data-native-source-ref={previewOnly ? undefined : annotation.data.nativeSourceRef}
+      data-native-selected={previewOnly ? undefined : isSelected ? 'true' : 'false'}
       style={{
         position: 'absolute',
         left: rect.x,
@@ -131,7 +132,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
     >
       {!isEditing && nativeAppearanceUrl && (
         <img
-          data-native-annotation-appearance
+          data-native-annotation-appearance={previewOnly ? undefined : true}
           src={nativeAppearanceUrl}
           alt=""
           draggable={false}
@@ -175,7 +176,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
         >
           {shelf && shelf.length > 0 && (
             <line
-              data-testid="native-callout-landing-shelf"
+              data-testid={previewOnly ? undefined : 'native-callout-landing-shelf'}
               x1={shelf.start.x - appearance.x}
               y1={shelf.start.y - appearance.y}
               x2={shelf.end.x - appearance.x}
@@ -204,7 +205,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
               cy={line.anchorPoint.y - appearance.y}
               r={Math.max(5, 3 * scale)}
               fill="#2563eb"
-              data-testid="callout-anchor-handle"
+              data-testid={previewOnly ? undefined : 'callout-anchor-handle'}
               style={{ pointerEvents: 'all', cursor: 'crosshair', touchAction: 'none' }}
               onPointerDown={onAnchorDragStart}
             />
@@ -217,7 +218,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
               fill="#3b82f6"
               stroke="#ffffff"
               strokeWidth={Math.max(1.5 * scale, 1)}
-              data-testid="callout-knee-handle"
+              data-testid={previewOnly ? undefined : 'callout-knee-handle'}
               style={{ pointerEvents: 'all', cursor: 'move', touchAction: 'none' }}
               onPointerDown={(event) => onKneeDragStart(event, { x: kneeHandle.x / scale, y: kneeHandle.y / scale })}
             />
@@ -225,9 +226,9 @@ export const NativeAppearanceNode: React.FC<Props> = ({
         </svg>
       )}
       <div
-        data-annotation-type={annotation.type}
-        data-native-annotation-hit-target
-        data-native-preview-state={nativeAppearanceState}
+        data-annotation-type={previewOnly ? undefined : annotation.type}
+        data-native-annotation-hit-target={previewOnly ? undefined : true}
+        data-native-preview-state={previewOnly ? undefined : nativeAppearanceState}
         title={nativeAppearanceState === 'loading' ? 'Loading original annotation artwork…'
           : nativeAppearanceState === 'unavailable' ? 'Original annotation artwork preview unavailable' : undefined}
         style={{
@@ -267,7 +268,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
           // and existing FreeText editor entry points. Its glyphs must not
           // visually compete with the original PDF /AP artwork.
           <span
-            data-native-annotation-text
+            data-native-annotation-text={previewOnly ? undefined : true}
             style={{
               position: 'absolute',
               display: 'block',
