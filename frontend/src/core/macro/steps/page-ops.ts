@@ -454,7 +454,7 @@ async function executeExtractPages(
       if(partition)sourceWriter=partition;
       else {
       if(ctx.options?.editableFallback==='skip')return warning('Partial extraction separates a flowing story; configured recovery retains the editable original.');
-      const transition=await prepareWorkflowWriterVisibleTransition(state.workingBytes,state.writerState);
+      const transition=await prepareWorkflowWriterVisibleTransition(state.workingBytes,sourceWriter);
       const visible=await workflowPdfEdit(ctx).extractPages(transition.visibleBytes,toZeroBasedPageIndices(pages),...operationArgs(ctx.options?.abortSignal));
       return {status:'warning',message:'Partial flow extraction: selected visible pages retained; full editable source retained separately.',sideEffects:[outputFileEffect(outputName,visible),{type:'output_file',name:'Editable-before-extract-'+ctx.fileName,bytes:transition.editableBytes,recoveryCopy:true}]};
       }

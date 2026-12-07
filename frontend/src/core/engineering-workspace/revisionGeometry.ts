@@ -1,3 +1,4 @@
+import {mapRecognitionRect,pageRotationMatrix,rotateRecognitionTransform} from './recognitionFrameTransform';
 import {remapAfterRotate} from '@/core/annotations/pageRemapper';
 import type {EngineeringData,EngineeringObject} from './projectCodec';
 import type {SourceRegion,RegionPoint2D,SourceRegionCalibration} from './sourceRegions';
@@ -28,8 +29,24 @@ export function rotateEngineeringData(data:EngineeringData,rotations:readonly Wo
     return {...region,rect:rectangle(region.rect,r),calibration,
       recognition:rec?{...rec,advanced:advanced?{...advanced,isoAxes:axes?{x:direction(axes.x,r),y:direction(axes.y,r),z:direction(axes.z,r)}:undefined}:undefined}:undefined};
   });
-  const groups=data.recognitionGroups?.filter(g=>!(g.primaryRegionIds.some(id=>affected.has(id))||g.relatedRegions.some(rel=>affected.has(rel.regionId))));
-  if(groups?.length!==data.recognitionGroups?.length)warnings.push('Recognition groups touching rotated regions remain in the previous revision; review cross-region transforms.');
+  const originalRegions=new Map(data.regions?.map(region=>[region.id,region]));
+  const rotationFor=(id:string)=>{const region=originalRegions.get(id);return region?byPage.get(region.pageNumber-1):undefined;};
+  const groups=data.recognitionGroups?.flatMap(group=>{
+    if(!group.primaryRegionIds.some(id=>affected.has(id))&&!group.relatedRegions.some(rel=>affected.has(rel.regionId)))return [group];
+    const primaries=group.primaryRegionIds.map(rotationFor);
+    // One stored relationship is shared by all primaries. If the new frames
+    // differ, do not pretend a single offset represents all of them.
+    const equivalent=primaries.every(r=>JSON.stringify(r?{...r,pageIndex:0}:null)===JSON.stringify(primaries[0]?{...primaries[0],pageIndex:0}:null));
+    if(!equivalent&&group.relatedRegions.some(rel=>rel.transform||rel.scopeRect)){
+      warnings.push('Recognition group '+group.name+' has different primary page rotations; original relationship geometry retained in the previous revision.');return [];
+    }
+    return [{...group,relatedRegions:group.relatedRegions.map(rel=>{
+      const source=originalRegions.get(rel.regionId),primary=primaries[0],related=rotationFor(rel.regionId);
+      return {...rel,
+        scopeRect:rel.scopeRect&&primary?mapRecognitionRect(rel.scopeRect,pageRotationMatrix(primary)):rel.scopeRect,
+        transform:rel.transform&&source&&(primary||related)?rotateRecognitionTransform(source.rect,rel.transform,related,primary):rel.transform};
+    })}];
+  });
   const keptGroups=new Set(groups?.map(g=>g.id));
   return {...data,objects,regions:regions?.map(region=>{
     const rec=region.recognition;if(!rec?.groupId||keptGroups.has(rec.groupId))return region;
