@@ -42,7 +42,7 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
       // be valid before a usable workflow can run. Branch children validate independently.
       const shell = step.op === 'conditional' ? { ...step, then: [{ op: 'select_pages' as const, selector: { mode: 'all' as const } }], else: undefined } : step;
       const validation = progressive ? macroValidator.validate({ id: 'step', name: 'Step', steps: [shell] }) : undefined;
-      if (validation && !validation.valid) result = errorResult(validation.errors.map(error => error.message).join('; '));
+      if (validation && !validation.valid && !(step.op === 'replace_annotation_properties' && validation.errors.every(error => error.field.endsWith('.rules')))) result = errorResult(validation.errors.map(error => error.message).join('; '));
       else {
         const operation = macroRegistry.execute(step, ctx, local);
         result = budget ? await budget.run(operation, step.op) : await operation;

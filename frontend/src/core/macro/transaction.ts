@@ -8,6 +8,8 @@ export interface MacroTransactionSnapshot {
   currentPage?: number;
   pageLineage?: MacroPageLineageEntry[];
   lineageOrdinal?: number;
+  pageTargetsUncertain?: boolean;
+  selectionUncertain?: boolean;
   outputFiles: { name: string; bytes: Uint8Array }[];
   templateVars: Record<string, string>;
 }
@@ -22,6 +24,8 @@ export function beginMacroTransaction(
     currentPage: state.currentPage,
     pageLineage: state.pageLineage?.map((entry) => ({ ...entry })),
     lineageOrdinal: state.lineageOrdinal,
+    pageTargetsUncertain: state.pageTargetsUncertain,
+    selectionUncertain: state.selectionUncertain,
     outputFiles: state.outputFiles.map((file) => ({
       name: file.name,
       bytes: new Uint8Array(file.bytes),
@@ -40,6 +44,8 @@ export function rollbackMacroTransaction(
   state.currentPage = snapshot.currentPage;
   state.pageLineage = snapshot.pageLineage?.map((entry) => ({ ...entry }));
   state.lineageOrdinal = snapshot.lineageOrdinal;
+  state.pageTargetsUncertain = snapshot.pageTargetsUncertain;
+  state.selectionUncertain = snapshot.selectionUncertain;
   state.outputFiles = snapshot.outputFiles.map((file) => ({
     name: file.name,
     bytes: new Uint8Array(file.bytes),

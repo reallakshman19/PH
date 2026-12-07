@@ -17,6 +17,8 @@ export type MacroFieldKind =
   | 'string-list'
   | 'number-list'
   | 'json'
+  | 'appearance-rules'
+  | 'variable-table'
   | 'macro-steps'
   | 'condition';
 
@@ -97,7 +99,7 @@ const HEIGHT_FIELD: MacroFieldSchema = {
 };
 
 const OP_SCHEMAS: MacroOpSchema[] = [
-  { op: 'replace_annotation_properties', label: 'Replace Annotation Properties', category: 'content', description: 'Replace matching annotation appearance values on selected pages, without copying text or geometry.', fields: [PAGE_SELECTOR_FIELD, { name: 'rules', label: 'Replacement rules', kind: 'json', required: true, help: 'Array of {field, find, replace, type?}; values are strings. Rules match original properties.' }] },
+  { op: 'replace_annotation_properties', label: 'Replace Annotation Properties', category: 'content', description: 'Replace matching annotation appearance values on selected pages, without copying text or geometry.', fields: [PAGE_SELECTOR_FIELD, { name: 'rules', label: 'Replacement rules', kind: 'appearance-rules', required: true, help: 'Rules match original object properties. First matching rule for a property wins.' }] },
   {
     op: 'select_pages',
     label: 'Select Pages',
@@ -646,7 +648,7 @@ const OP_SCHEMAS: MacroOpSchema[] = [
       {
         name: 'vars',
         label: 'Variables',
-        kind: 'json',
+        kind: 'variable-table',
         required: true,
       },
     ],
