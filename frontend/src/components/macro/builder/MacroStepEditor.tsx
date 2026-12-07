@@ -85,8 +85,8 @@ export function MacroStepEditor({
   );
 
   const donorOperation = step.op === 'merge_files' || step.op === 'insert_pdf' || step.op === 'replace_page';
-  const imageOperation = step.op === 'insert_image' || step.op === 'adjust_image';
-  const editableFields = schema.fields.filter((field) => field.kind !== 'macro-steps' && (!imageOperation || !['base64Image','donorFileId'].includes(field.name)) && (!donorOperation || !['donorFileIds', 'donorFileId', 'donorPage', 'targetPage', 'atIndex'].includes(field.name)));
+  const imageOperation = step.op === 'insert_image' || step.op === 'adjust_image' || step.op === 'add_image_header_page';
+  const editableFields = schema.fields.filter((field) => field.kind !== 'macro-steps' && (!imageOperation || !['base64Image','donorFileId','imageSrc'].includes(field.name)) && (!donorOperation || !['donorFileIds', 'donorFileId', 'donorPage', 'targetPage', 'atIndex'].includes(field.name)));
   const presentation = getMacroOpPresentation(schema);
 
   return (

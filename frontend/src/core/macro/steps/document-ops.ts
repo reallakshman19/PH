@@ -282,9 +282,12 @@ async function executeAddImageHeaderPage(
   state: MacroMutableState,
 ): Promise<StepResult> {
   try {
+    const imageBytes = step.donorFileId ? ctx.donorFiles?.[step.donorFileId] : undefined;
+    if (step.donorFileId && !imageBytes) return skipped('Image header page skipped: select the header image.');
     const pagePdf = await buildImageHeaderPagePdf({
       size: step.size,
       imageSrc: step.imageSrc,
+      imageBytes,
       headerHeight: step.headerHeight,
       title: step.title,
       subtitle: step.subtitle,

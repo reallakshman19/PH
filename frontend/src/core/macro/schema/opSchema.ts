@@ -777,7 +777,7 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         op,
         position: { mode: 'end' },
         title: 'Image Header Page',
-        imageSrc: sampleTransparentPngDataUrl(),
+        donorFileId: 'header-image',
       };
 
     case 'draw_text_on_pages':
@@ -953,12 +953,7 @@ export function validateMacroSchemaCoverage(): {
   };
 }
 
-function sampleTransparentPngDataUrl(): string {
-  return (
-    'data:image/png;base64,' +
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='
-  );
-}
+
 
 export type {
   InsertPosition,

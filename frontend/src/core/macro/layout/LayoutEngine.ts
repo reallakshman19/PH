@@ -1,3 +1,4 @@
+import { detectWorkflowImageMime } from '../resources/imageSource';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 
 type PDFPageT = import('pdf-lib').PDFPage;
@@ -64,7 +65,8 @@ export interface ContentPageOptions {
 
 export interface ImageHeaderPageOptions {
   size?: PageSizeName;
-  imageSrc: string;
+  imageSrc?: string;
+  imageBytes?: Uint8Array;
   headerHeight?: number;
   title: string;
   subtitle?: string;
@@ -237,7 +239,9 @@ export async function buildImageHeaderPagePdf(
   const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
 
   const headerHeight = Math.max(80, Math.min(options.headerHeight ?? 180, pageSize.height * 0.45));
-  const image = parseDataImage(options.imageSrc);
+  const mime = options.imageBytes && detectWorkflowImageMime(options.imageBytes);
+  const image = options.imageBytes && mime ? { bytes: options.imageBytes, mimeType: mime } : options.imageSrc ? parseDataImage(options.imageSrc) : undefined;
+  if (!image) throw new Error('Choose a valid PNG or JPEG header image.');
 
   const embeddedImage =
     image.mimeType === 'image/jpeg'

@@ -375,7 +375,7 @@ export class MacroValidator {
       case 'add_image_header_page':
         validateInsertPosition(step.position, stepIndex, step.op, `${path}.position`, errors);
         validateText(step.title, stepIndex, step.op, `${path}.title`, errors);
-        validateText(step.imageSrc, stepIndex, step.op, `${path}.imageSrc`, errors);
+        if (!step.donorFileId) validateText(step.imageSrc, stepIndex, step.op, `${path}.imageSrc`, errors);
         if (step.headerHeight !== undefined) {
           validatePositiveNumber(step.headerHeight, stepIndex, step.op, `${path}.headerHeight`, errors);
         }

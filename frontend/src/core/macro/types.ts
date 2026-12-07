@@ -32,7 +32,8 @@ export type MacroStep =
   | {
       op: 'add_image_header_page';
       position: InsertPosition;
-      imageSrc: string;
+      imageSrc?: string;
+      donorFileId?: string;
       headerHeight?: number;
       title: string;
       subtitle?: string;
