@@ -1,4 +1,4 @@
-import {selectWorkflowWriterPages,materializeWorkflowWriterPdf} from '../workflowWriterState';
+import {selectWorkflowWriterPages,materializeWorkflowWriterPdf,workflowFlowCrossesSelection,prepareWorkflowWriterVisibleTransition} from '../workflowWriterState';
 import {remapWriterAfterRotate} from '@/core/writer-v2/pageRemapper';
 import {readPdfFlowPageBasis} from '@/core/writer-v2/export/pdfFlowPageBasis';
 import {pdfLib} from '@/core/pdf/lazyPdfLib';
@@ -397,14 +397,14 @@ async function executeRotatePages(
     // Only staged objects require per-step live remapping here. Existing live
     // objects are remapped once by the final canonical PageId transaction.
     let nextWriter=state.writerState;
-    if(nextWriter?.elements.length&&!ctx.options?.__detachedWriterPublication){
+    if(nextWriter?.elements.length&&(!ctx.options?.__detachedWriterPublication||nextWriter.elements.some(element=>element.pdfFlowBasis||element.pdfFlowSlots?.length))){
       const lib=await pdfLib();const source=await lib.PDFDocument.load(state.workingBytes,{updateMetadata:false});
       const targets=new Set(pages.map(page=>page-1));
       const rotations=await Promise.all([...targets].map(async pageIndex=>{
         const basis=await readPdfFlowPageBasis(source.getPage(pageIndex));
         return {pageIndex,angle:step.degrees,width:basis.width,height:basis.height};
       }));
-      nextWriter={...nextWriter,elements:remapWriterAfterRotate(nextWriter.elements,rotations),fallback:undefined};
+      nextWriter={...nextWriter,elements:ctx.options?.__detachedWriterPublication?nextWriter.elements.map(element=>element.pdfFlowBasis||element.pdfFlowSlots?.length?remapWriterAfterRotate([element],rotations)[0]:element):remapWriterAfterRotate(nextWriter.elements,rotations),fallback:undefined};
     }
     const updatedBytes = await PdfEditAdapter.rotatePages(
       state.workingBytes,
@@ -442,6 +442,12 @@ async function executeExtractPages(
     }
 
     const outputName = step.outputName?.trim() || `extracted-${ctx.fileName}`;
+    if(state.writerState&&workflowFlowCrossesSelection(state.writerState.elements,toZeroBasedPageIndices(pages))){
+      if(ctx.options?.editableFallback==='skip')return warning('Partial extraction separates a flowing story; configured recovery retains the editable original.');
+      const transition=await prepareWorkflowWriterVisibleTransition(state.workingBytes,state.writerState);
+      const visible=await PdfEditAdapter.extractPages(transition.visibleBytes,toZeroBasedPageIndices(pages),...operationArgs(ctx.options?.abortSignal));
+      return {status:'warning',message:'Partial flow extraction: selected visible pages retained; full editable source retained separately.',sideEffects:[outputFileEffect(outputName,visible),outputFileEffect('Editable-before-extract-'+ctx.fileName,transition.editableBytes)]};
+    }
     const outputBytes = await PdfEditAdapter.extractPages(
       state.workingBytes,
       toZeroBasedPageIndices(pages),

@@ -29,6 +29,22 @@ export function canCarryWorkflowWriter(step:MacroStep,_detached=false):boolean{
     default:return false;
   }
 }
+/** Detect a selection that separates a source story from its continuation regions. */
+export function workflowFlowCrossesSelection(elements:readonly WriterElementV2[],indices:readonly number[]):boolean{
+  const selected=new Set(indices);
+  return elements.some(element=>{
+    const pages=[element.pageIndex,...(element.pdfFlowSlots??[]).map(slot=>slot.pageIndex).filter(index=>index>=0)];
+    return pages.some(index=>selected.has(index))&&pages.some(index=>!selected.has(index));
+  });
+}
+/** Preserve positional bindings only within an explicitly mapped page occurrence. */
+export function rebaseWorkflowFlow(element:WriterElementV2,indexFor:(index:number)=>number|undefined,copy=false):Partial<WriterElementV2>{
+  if(copy)return {pdfFlowSlots:undefined,pdfFlowBasis:undefined};
+  return {pdfFlowSlots:element.pdfFlowSlots?.map(slot=>{
+    const index=indexFor(slot.pageIndex);
+    return {...slot,pageIndex:index??-1,pageId:index===undefined?'':`workflow-page-${index}`,rect:{...slot.rect},basis:{...slot.basis}};
+  })};
+}
 /** Remap newly created objects by the exact page occurrence that owns them.
  * A copy of a copy must inherit objects added to that copy, not the original. */
 export function remapWorkflowWriterState(
@@ -42,10 +58,11 @@ export function remapWorkflowWriterState(
     const group=byOwner.get(owner)??[];group.push(element);byOwner.set(owner,group);
   }
   const elements:WriterElementV2[]=[];
+  const indexByInstance=new Map(after.map((page,index)=>[page.instanceId,index]));
   for(const [index,page] of after.entries()){
     const existing=byOwner.get(page.instanceId);
     const copies=existing??(page.copiedFromInstanceId?byOwner.get(page.copiedFromInstanceId):undefined);
-    for(const element of copies??[])elements.push({...element,id:existing?element.id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}});
+    for(const element of copies??[])elements.push({...element,...rebaseWorkflowFlow(element,old=>{const owner=before[old];return owner?indexByInstance.get(owner.instanceId):undefined;},!existing),id:existing?element.id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}});
   }
   return {elements,assets:workflowWriterAssetsForElements(writer.assets,elements)};
 }
@@ -66,7 +83,8 @@ export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElem
 /** Rebase objects onto the extracted page order, independent of the source state. */
 export function selectWorkflowWriterPages(writer:WorkflowWriterState|undefined,zeroBasedPages:readonly number[]):WorkflowWriterState|undefined {
   if(!writer?.elements.length)return undefined;
-  const elements=zeroBasedPages.flatMap((pageIndex,index)=>writer.elements.filter(element=>element.pageIndex===pageIndex).map(element=>({...element,id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}})));
+  const indexByPage=new Map(zeroBasedPages.map((page,index)=>[page,index]));
+  const elements=zeroBasedPages.flatMap((pageIndex,index)=>writer.elements.filter(element=>element.pageIndex===pageIndex).map(element=>({...element,...rebaseWorkflowFlow(element,old=>indexByPage.get(old)),id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}})));
   return elements.length?{elements,assets:workflowWriterAssetsForElements(writer.assets,elements)}:undefined;
 }
 export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:WorkflowWriterState,fallbackPolicy:import('./types').MacroRecipe['editableFallback']='visible'):Promise<{bytes:Uint8Array;warnings:string[]}>{
@@ -106,10 +124,10 @@ export async function prepareDetachedWorkflowSource(bytes:Uint8Array,pageCount:n
   const {readDetachedEmbeddedWriterProject}=await import('@/core/writer-v2/export/projectImportController');
   const project=await readDetachedEmbeddedWriterProject(bytes,signal);
   if(!project||!project.elements.length)return {bytes,warnings:[]};
-  if(project.originalPdfPageCount!==pageCount||project.documentMeta?.mode==='blankDocument'||project.ocrProject||project.engineeringProject||project.engineeringV3||project.elements.some(element=>element.flowToPages||element.pdfFlowSlots?.length||element.pdfFlowBasis)){
-    return {bytes,warnings:[...project.warnings,'Source contains flow or project-level dependencies not yet transferable as a detached overlay.'],unsupported:true};
+  if(project.originalPdfPageCount!==pageCount||project.documentMeta?.mode==='blankDocument'||project.ocrProject||project.engineeringProject||project.engineeringV3||project.elements.some(element=>element.flowToPages)){
+    return {bytes,warnings:[...project.warnings,'Source contains blank-document flow or project-level dependencies not yet transferable as a detached overlay.'],unsupported:true};
   }
-  const elements=project.elements.map(element=>({...element,documentFingerprint:fingerprint,pageId:undefined}));
+  const elements=project.elements.map(element=>({...element,...rebaseWorkflowFlow(element,index=>index>=0&&index<pageCount?index:undefined),documentFingerprint:fingerprint,pageId:undefined}));
   const assets=project.assets.map(asset=>({...asset,documentFingerprint:fingerprint}));
   return {bytes:project.originalPdfBytes,writer:elements.length?{elements,assets}:undefined,warnings:project.warnings};
 }

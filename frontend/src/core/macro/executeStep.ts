@@ -5,7 +5,8 @@ import { macroValidator } from './validator';
 import { getMacroExecutionBudget, MacroResourceLimitError } from './resourceBudget';
 import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
 import { commitMacroStepEffects } from './stepEffects';
-import { canCarryWorkflowWriter, prepareWorkflowWriterVisibleTransition } from './workflowWriterState';
+import { canCarryWorkflowWriter, prepareWorkflowWriterVisibleTransition,workflowFlowCrossesSelection } from './workflowWriterState';
+import {resolvePageSelector} from './steps/page-ops';
 
 export function progressiveExecution(ctx: MacroExecutionContext): boolean {
   return ctx.options?.progressive ?? (ctx.options?.abortOnError === undefined && ctx.options?.rollbackOnError === undefined);
@@ -54,7 +55,8 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
         for(const id of Object.keys(files))if(isOutputReference(id))delete files[id];
         for(const [id,bytes] of Object.entries(local.namedOutputs??{}))if(bytes)files[id]=bytes;
         const carry=canCarryWorkflowWriter(step,!!ctx.options?.__detachedWriterPublication);
-        const incompatible=!!local.writerState?.elements.length&&!carry;
+        const partialFlow=!!local.writerState?.elements.length&&(step.op==='split_pages'||step.op==='remove_pages')&&workflowFlowCrossesSelection(local.writerState.elements,resolvePageSelector(step.selector,local).map(page=>page-1));
+        const incompatible=!!local.writerState?.elements.length&&(!carry||partialFlow);
         if(incompatible&&ctx.options?.editableFallback==='skip'){
           return {status:'warning',message:'Not applied: '+step.op+' requires a visible PDF representation. Configured recovery preserves editable objects and continues.',sideEffects:[],skipped:true};
         }

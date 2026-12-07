@@ -50,7 +50,7 @@ async function runMacroRecipeAgainstSessionNow(
   const writerAtStart=useWriterV2Store.getState();
   const splitRun=!dryRun&&analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages');
   const liveOverlay=writerAtStart.documentMeta?.mode==='pdfOverlay'&&writerAtStart.currentDocumentFingerprint===session.documentKey;
-  const supportedSplitOverlay=splitRun&&liveOverlay&&writerAtStart.elements.length>0&&!writerAtStart.elements.some(element=>element.flowToPages||element.pdfFlowSlots?.length||element.pdfFlowBasis);
+  const supportedSplitOverlay=splitRun&&liveOverlay&&writerAtStart.elements.length>0&&!writerAtStart.elements.some(element=>element.flowToPages);
   const runtimeRecipe: MacroRecipe = dryRun
     ? {
         ...recipe,

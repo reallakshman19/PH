@@ -2348,7 +2348,7 @@ export async function dispatchPdfCommand(
           const additions=command.payload.macroWriterElements.map(element=>{
             const page=nextPageGraph.pages[element.pageIndex];
             if(!page)throw Error('Detached Writer element target page is missing.');
-            return {...element,pageId:page.pageId,documentFingerprint:context.documentKey};
+            return {...element,pageId:page.pageId,documentFingerprint:context.documentKey,pdfFlowSlots:element.pdfFlowSlots?.map(slot=>({...slot,pageId:nextPageGraph.pages[slot.pageIndex]?.pageId??'',pageIndex:nextPageGraph.pages[slot.pageIndex]?slot.pageIndex:-1}))};
           });
           nextWriterElements=[...(nextWriterElements??[]),...additions];
         }

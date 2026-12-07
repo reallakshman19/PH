@@ -7,6 +7,7 @@ import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 import {throwIfAborted} from '@/core/cancellation/operationCancellation';
 import type {MacroExecutionContext} from '../types';
 import {workflowElementAssetIds,rebindWorkflowElementAssets} from './writerAssetReferences';
+import {rebaseWorkflowFlow,workflowFlowCrossesSelection} from '../workflowWriterState';
 
 export interface PreparedWorkflowDonor {bytes:Uint8Array;elements:WriterElementV2[];assets?:WriterAssetRecordV2[];warnings:string[];pageCount?:number}
 export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefined,ctx:MacroExecutionContext):Promise<PreparedWorkflowDonor>{
@@ -19,12 +20,14 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
       const project=await readDetachedEmbeddedWriterProject(bytes,signal);
       if(project?.elements.length){
         if(!fingerprint)throw Error('This workflow sequence cannot yet carry donor editable objects.');
-        if(project.elements.some(e=>e.flowToPages||e.pdfFlowSlots?.length||e.pdfFlowBasis)||project.ocrProject||project.engineeringProject||project.engineeringV3)throw Error('Donor contains flow or project-level dependencies that are not yet transferable.');
+        if(project.elements.some(e=>e.flowToPages)||project.ocrProject||project.engineeringProject||project.engineeringV3)throw Error('Donor contains flow or project-level dependencies that are not yet transferable.');
         const count=project.originalPdfPageCount;
         const indices=range===undefined||range.trim().toLowerCase()==='all'?Array.from({length:count},(_,i)=>i):parsePageRangeString(range,count).pageIndices;
         if(!indices?.length)throw Error('Donor page range is unavailable.');
+        if(workflowFlowCrossesSelection(project.elements,indices))throw Error('Selected donor range separates a flowing story from its continuation pages; original editable donor retained.');
+        const indexByPage=new Map(indices.map((page,index)=>[page,index]));
         const selected=await selectWorkflowDonorPages(project.originalPdfBytes,range,signal);
-        const elements:WriterElementV2[]=indices.flatMap((pageIndex,index)=>project.elements.filter(e=>e.pageIndex===pageIndex).map(e=>({...e,id:uuidv4(),documentFingerprint:fingerprint,pageIndex:index,pageId:undefined})));
+        const elements:WriterElementV2[]=indices.flatMap((pageIndex,index)=>project.elements.filter(e=>e.pageIndex===pageIndex).map(e=>({...e,...rebaseWorkflowFlow(e,old=>indexByPage.get(old)),id:uuidv4(),documentFingerprint:fingerprint,pageIndex:index,pageId:undefined})));
         const assetIds=new Set(elements.flatMap(element=>workflowElementAssetIds(element,project.assets)));
         const ids=new Map<string,string>();
         const assets=project.assets.filter(a=>assetIds.has(a.id)).map(a=>{const id=uuidv4();ids.set(a.id,id);return {...a,id,documentFingerprint:fingerprint};});
@@ -38,5 +41,5 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
   return {bytes:selected,elements:[],warnings,...(fingerprint&&bytes.byteLength>=5?{pageCount:await PdfEditAdapter.countPages(selected,{signal})}:{})};
 }
 export function donorWriterEffect(donor:PreparedWorkflowDonor,offset:number):import('../registry').SideEffect[]{
-  return donor.elements.length?[{type:'writer_table_staged',elements:donor.elements.map(element=>({...element,pageIndex:element.pageIndex+offset})),assets:donor.assets}]:[];
+  return donor.elements.length?[{type:'writer_table_staged',elements:donor.elements.map(element=>({...element,...rebaseWorkflowFlow(element,index=>index>=0?index+offset:undefined),pageIndex:element.pageIndex+offset})),assets:donor.assets}]:[];
 }

@@ -2,12 +2,20 @@
 import {describe,it,expect} from 'vitest';
 import {PDFDocument} from 'pdf-lib';
 import {createTableBoxElement,createRichTextBoxElement} from '@/core/writer-v2/writerElementFactory';
-import {remapWorkflowWriterState,materializeWorkflowWriterPdf} from './workflowWriterState';
+import {remapWorkflowWriterState,materializeWorkflowWriterPdf,selectWorkflowWriterPages,workflowFlowCrossesSelection} from './workflowWriterState';
 import {executeMacroRecipe} from './executor';
 import {readDetachedEmbeddedWriterProject} from '@/core/writer-v2/export/projectImportController';
 import {runGenerationRecipeOnSnapshot} from './generateDocument/runIsolatedGeneration';
 import type {MacroRecipe} from './types';
 describe('workflow Writer ownership',()=>{
+  it('retains the whole story across reordered extraction and detects partial selection',()=>{
+    const basis={x:0,y:0,width:400,height:600,rotation:0,userUnit:1};
+    const element={...createRichTextBoxElement({documentFingerprint:'flow',pageIndex:0,rect:{x:20,y:30,width:300,height:200},text:'Long engineering story'}),pdfFlowBasis:basis,pdfFlowSlots:[{pageId:'next',pageIndex:2,rect:{x:20,y:30,width:300,height:200},basis}]};
+    expect(workflowFlowCrossesSelection([element],[2])).toBe(true);expect(workflowFlowCrossesSelection([element],[2,0])).toBe(false);
+    const selected=selectWorkflowWriterPages({elements:[element]},[2,0]);
+    expect(selected?.elements[0]).toMatchObject({pageIndex:1,pdfFlowSlots:[{pageIndex:0,pageId:'workflow-page-0'}]});
+    expect(element.pdfFlowSlots[0].pageIndex).toBe(2);
+  });
   it('retains editable tables across additive native content and nested operations',async()=>{
     const doc=await PDFDocument.create();doc.addPage([400,600]);
     const result=await runGenerationRecipeOnSnapshot({id:'mixed',name:'Mixed',steps:[
