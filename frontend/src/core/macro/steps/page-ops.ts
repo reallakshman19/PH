@@ -446,7 +446,7 @@ async function executeExtractPages(
       if(ctx.options?.editableFallback==='skip')return warning('Partial extraction separates a flowing story; configured recovery retains the editable original.');
       const transition=await prepareWorkflowWriterVisibleTransition(state.workingBytes,state.writerState);
       const visible=await PdfEditAdapter.extractPages(transition.visibleBytes,toZeroBasedPageIndices(pages),...operationArgs(ctx.options?.abortSignal));
-      return {status:'warning',message:'Partial flow extraction: selected visible pages retained; full editable source retained separately.',sideEffects:[outputFileEffect(outputName,visible),outputFileEffect('Editable-before-extract-'+ctx.fileName,transition.editableBytes)]};
+      return {status:'warning',message:'Partial flow extraction: selected visible pages retained; full editable source retained separately.',sideEffects:[outputFileEffect(outputName,visible),{type:'output_file',name:'Editable-before-extract-'+ctx.fileName,bytes:transition.editableBytes,recoveryCopy:true}]};
     }
     const outputBytes = await PdfEditAdapter.extractPages(
       state.workingBytes,
@@ -459,7 +459,7 @@ async function executeExtractPages(
       const output=await materializeWorkflowWriterPdf(outputBytes,writer,ctx.options?.editableFallback);
       const result=success(`Extracted ${pages.length} page(s) to ${outputName}`+(output.warnings.length?' '+output.warnings.join(' '):''),[outputFileEffect(outputName,output.bytes)]);
       return output.warnings.length?{...result,status:'warning'}:result;
-    }catch(error){return {status:'warning',message:'Editable extraction unavailable; source objects retained. '+String(error),sideEffects:[outputFileEffect(outputName,outputBytes)]};}
+    }catch(error){return {status:'warning',message:'Editable extraction unavailable; source objects retained. '+String(error),sideEffects:ctx.options?.editableFallback==='skip'?[]:[outputFileEffect(outputName,outputBytes)]};}
   } catch (err) {
     return failure(err);
   }

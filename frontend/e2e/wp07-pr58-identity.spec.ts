@@ -1268,11 +1268,12 @@ test('Find and Tag workflow annotates both native and raster tags on a mixed she
   const pdf=await PDFDocument.create();const font=await pdf.embedFont(StandardFonts.HelveticaBold);
   const sheet=pdf.addPage([792,612]);sheet.drawText('VALVE-12',{x:90,y:475,font,size:22});
   const scan=await pdf.embedPng(Buffer.from(encoded,'base64'));sheet.drawImage(scan,{x:90,y:245,width:400,height:104});
+  const second=pdf.addPage([792,612]);second.drawText('VALVE-12',{x:90,y:475,font,size:22});
   await openDocumentAndBuilder(page,await pdf.save());
   await importRecipe(page,[{op:'place_isonote_batch',placements:[],findTag:{
     selector:{mode:'all'},source:'inline',rows:[{find:'VALVE-12',label:'',note:'Inspect native valve'},{find:'ACTUATOR',label:'',note:'Inspect scanned actuator'}],
     delimiter:',',hasHeader:false,findColumn:0,noteColumn:2,skipExisting:true,recognition:'mixed',
-    ocr:{profile:'clean-scan',scale:3,retry:'none'},writeBatchSize:1,layout:{placement:'auto',noteWidth:200,fontSize:12}
+    ocr:{profile:'clean-scan',scale:3,retry:'none',cachePages:2,cacheBytes:2_000_000},scanBatchPages:1,writeBatchSize:1,layout:{placement:'auto',noteWidth:200,fontSize:12}
   }}]);
   const builder=page.locator('[data-macro-builder="true"]');
   await builder.getByTestId('macro-builder-run').click();
@@ -1283,10 +1284,12 @@ test('Find and Tag workflow annotates both native and raster tags on a mixed she
   const path=await download.path();expect(path).toBeTruthy();
   const out=await getDocument({data:new Uint8Array(await readFile(path!))}).promise;
   try{
-    expect(out.numPages).toBe(1);
+    expect(out.numPages).toBe(2);
     const items=(await (await out.getPage(1)).getTextContent()).items;
     const text=items.map(item=>'str' in item?item.str:'').join(' ').replace(/\s+/g,' ');
     expect(text).toContain('Inspect native valve');expect(text).toContain('Inspect scanned actuator');
+    const secondText=(await (await out.getPage(2)).getTextContent()).items.map(item=>'str' in item?item.str:'').join(' ').replace(/\s+/g,' ');
+    expect(secondText).toContain('Inspect native valve');expect(secondText).not.toContain('Inspect scanned actuator');
   }finally{await out.destroy();}
 });
 

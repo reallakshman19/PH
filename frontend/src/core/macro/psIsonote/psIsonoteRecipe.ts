@@ -675,7 +675,8 @@ export async function scanPsIsonoteReferences(
     const warnings: string[] = [];
 
     const batchPages:number[]=[];
-    const size=options.scanBatchPages&&options.scanBatchPages>0?Math.max(1,Math.floor(options.scanBatchPages)):Math.max(1,scannedPages.length);
+    const requested=options.scanBatchPages;
+    const size=typeof requested==='number'&&Number.isFinite(requested)&&requested>0?Math.max(1,Math.floor(requested)):Math.max(1,scannedPages.length);
     async function flushBatch(){
       if(!options.onScanBatch||!batchPages.length)return;
       throwIfAborted(options.signal,'Find and Tag scan batch');

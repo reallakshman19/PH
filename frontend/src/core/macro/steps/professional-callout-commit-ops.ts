@@ -236,7 +236,8 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
       warnings.push(...mappingWarnings);
       if(!mappings.length)return {status:'warning',message:'No usable Find and Tag mappings. '+warnings.join('; '),sideEffects:[]};
       let skipped=0;
-      const scan=await scanPsIsonoteReferences(state.workingBytes,mappings,{
+      let scan:Awaited<ReturnType<typeof scanPsIsonoteReferences>>;
+      try{scan=await scanPsIsonoteReferences(state.workingBytes,mappings,{
         selector:config.selector,currentPage:state.currentPage??ctx.currentPage,selectedPages:state.selectedPages,
         skipExisting:config.skipExisting,recognition:config.recognition,ocr:config.ocr,ocrCache:ctx.options?.__findOcrCache,signal,continueOnPageError:true,
         scanBatchPages:config.scanBatchPages??16,
@@ -251,6 +252,11 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
           await writePlacements(placements);
         },
       });
+      }catch(error){
+        throwIfAborted(signal,'Find and Tag scan');
+        if(isOperationCancelledError(error)||error instanceof MacroResourceLimitError||!appliedCount)throw error;
+        return resultWithBytes('warning','Retained '+appliedCount+' completed callout(s); later scan was interrupted: '+String(error)+' '+warnings.join('; '),candidate);
+      }
       if(scan.missingPsNumbers.length)warnings.push('Not found: '+scan.missingPsNumbers.join(', '));
       if(!appliedCount&&skipped)warnings.push(skipped+' callout(s) already present.');
     }else await writePlacements(step.placements??[]);

@@ -5,7 +5,7 @@ import { MacroResourceLimitError } from './resourceBudget';
 
 export type SideEffect =
   | { type: 'bytes_updated'; bytes: Uint8Array }
-  | { type: 'output_file'; name: string; bytes: Uint8Array }
+  | { type: 'output_file'; name: string; bytes: Uint8Array; recoveryCopy?:boolean }
   | { type: 'page_count_changed'; newCount: number }
   | { type: 'selection_changed'; selectedPages: number[] }
   | { type: 'current_page_changed'; currentPage: number }
