@@ -1,3 +1,4 @@
+import {workflowVariableEntries} from './runtimeVariables';
 import { executeMacroStep, progressiveExecution } from './executeStep';
 import { resolveWorkflowResources } from './resources/workflowAssets';
 import './register-all';
@@ -189,7 +190,7 @@ export async function executeMacroRecipe(
     currentPage: ctx.currentPage ?? 1,
     pageLineage: initialMacroPageLineage(ctx.pageCount),
     lineageOrdinal: 0,
-    templateVars: defaultVars,
+    templateVars: Object.assign(Object.create(null) as Record<string,string>,defaultVars,Object.fromEntries(workflowVariableEntries(recipe))),
     logs: resourceWarnings.map(warning => '[resource warning] ' + warning),
     outputFiles: [],
   };
@@ -203,7 +204,7 @@ export async function executeMacroRecipe(
   try {
     for (let index = 0; index < recipe.steps.length; index += 1) {
       const rawStep = recipe.steps[index];
-      const step = templateVarEngine.expandStep(rawStep, state.templateVars);
+      const step = templateVarEngine.expandRuntimeStep(rawStep, state.templateVars);
       onProgress?.({
         current: index + 1,
         total: recipe.steps.length,

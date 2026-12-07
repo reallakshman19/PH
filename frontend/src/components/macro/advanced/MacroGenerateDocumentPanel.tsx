@@ -1,3 +1,5 @@
+import { WorkflowRuntimeVariables } from '@/components/macro/builder/WorkflowRuntimeVariables';
+import { withRuntimeVariables } from '@/core/macro/runtimeVariables';
 import { loadCustomMacroRecipes } from '@/core/macro/recipes/recipeStorage';
 import { WorkflowRuntimeInputs } from '@/components/macro/builder/WorkflowRuntimeInputs';
 import type { GenerationTemplate } from '@/core/macro/generateDocument/generationTypes';
@@ -31,6 +33,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
 }) => {
   const workingBytes = useSessionStore((state) => state.workingBytes);
 
+  const [runtimeValues,setRuntimeValues]=React.useState<Record<string,string>>({});
   const [bindings,setBindings]=React.useState<Record<string,Uint8Array>>({});
   const [savedTemplates,setSavedTemplates]=React.useState<GenerationTemplate[]>(()=>loadCustomMacroRecipes().map(recipe=>({id:'saved:'+recipe.id,name:recipe.name+' (saved workflow)',description:'Generate a separate PDF using your saved workflow.',fields:[],recipe})));
   React.useEffect(()=>{const refresh=()=>setSavedTemplates(loadCustomMacroRecipes().map(recipe=>({id:'saved:'+recipe.id,name:recipe.name+' (saved workflow)',description:'Generate a separate PDF using your saved workflow.',fields:[],recipe})));window.addEventListener('pdfhub:macro-custom-recipes-changed',refresh);window.addEventListener('storage',refresh);return()=>{window.removeEventListener('pdfhub:macro-custom-recipes-changed',refresh);window.removeEventListener('storage',refresh);};},[]);
@@ -71,7 +74,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
 
   const handleTemplateChange = (newId: string) => {
     setSelectedGenerationId(newId);
-    setBindings({});
+    setBindings({});setRuntimeValues({});
     const template = getGenerationTemplateById(newId)??savedTemplates.find(item=>item.id===newId);
     if (!template) {
       setGenerationValues({});
@@ -154,7 +157,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
     try {
       const now = new Date();
       const finalRecipe = buildGenerationRecipe({
-        template: selectedTemplate,
+        template: {...selectedTemplate,recipe:withRuntimeVariables(selectedTemplate.recipe,runtimeValues)},
         values: generationValues,
         fileName: sourceIdentity.fileName,
         pageCount: Math.max(1, sourceIdentity.pageCount),
@@ -270,6 +273,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
         {GENERATION_TEMPLATES.length+savedTemplates.length} templates available. Fields update when the template changes.
       </p>
 
+      {selectedTemplate&&<WorkflowRuntimeVariables recipe={selectedTemplate.recipe} values={runtimeValues} disabled={busy} onChange={(key,value)=>setRuntimeValues(previous=>({...previous,[key]:value}))}/>}
       {selectedTemplate&&<WorkflowRuntimeInputs key={selectedTemplate.id} recipe={selectedTemplate.recipe} files={bindings} disabled={busy} onBind={(id,file)=>setBindings(previous=>{const next={...previous};if(file)next[id]=file.bytes;else delete next[id];return next;})}/>}
       <fieldset
         disabled={busy}

@@ -1,3 +1,5 @@
+import {workflowVariableEntries} from './runtimeVariables';
+import {isOutputReference} from './resources/outputBindings';
 import { outputAlias } from './resources/outputBindings';
 import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
 import { parsePageRangeString } from '@/core/pages/pageRangeParser';
@@ -46,6 +48,7 @@ export async function simulateMacroDryRun(
     now: ctx.now,
   });
 
+  Object.assign(templateVars,Object.fromEntries(workflowVariableEntries(recipe)));
   const errors: string[] = [];
   const warnings: string[] = [];
   const logs: string[] = [];
@@ -53,6 +56,7 @@ export async function simulateMacroDryRun(
   const producedAliases=new Set<string>();
   function publishOutput(step:MacroStep,count:number){const alias=outputAlias(step);if(!alias)return;if(producedAliases.has(alias)){donorCounts.delete(alias);warnings.push('Ambiguous output binding: '+alias);}else{producedAliases.add(alias);donorCounts.set(alias,count);}}
   for (const [id, bytes] of Object.entries(ctx.donorFiles ?? {})) {
+    if(isOutputReference(id))continue;
     try { donorCounts.set(id, await PdfEditAdapter.countPages(bytes)); }
     catch (error) { warnings.push('Cannot inspect source ' + id + ': ' + String(error)); }
   }
@@ -111,7 +115,7 @@ export async function simulateMacroDryRun(
 
     for (let i = 0; i < rawSteps.length; i += 1) {
       if(rawSteps[i].enabled===false){logs.push('Disabled step skipped');continue;}
-      const step = templateVarEngine.expandStep(rawSteps[i], templateVars);
+      const step = templateVarEngine.expandRuntimeStep(rawSteps[i], templateVars);
       const op = step.op;
       const selection = branchSelection ?? finalSelectedPages;
       logs.push(`${depth > 0 ? '  '.repeat(depth) : ''}Step ${i + 1}: ${op}`);

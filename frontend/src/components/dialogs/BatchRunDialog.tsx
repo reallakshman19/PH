@@ -1,3 +1,5 @@
+import { WorkflowRuntimeVariables } from '@/components/macro/builder/WorkflowRuntimeVariables';
+import { withRuntimeVariables } from '@/core/macro/runtimeVariables';
 import React, { useMemo, useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
@@ -26,6 +28,7 @@ export const BatchRunDialog: React.FC<Props> = ({
     const builtin=getBuiltInMacroRecipes().filter(isRunnerSafeBuiltInRecipe).map(item=>item.recipe);
     return [...new Map([...builtin,...loadCustomMacroRecipes()].map(recipe=>[recipe.id,recipe])).values()];
   },[isOpen]);
+  const [runtimeValues,setRuntimeValues]=useState<Record<string,string>>({});
   const [bindings,setBindings]=useState<Record<string,Uint8Array>>({});
   const [selectAll,setSelectAll]=useState(false);
   const [recipeId, setRecipeId] = useState(recipes[0]?.id ?? '');
@@ -38,7 +41,7 @@ export const BatchRunDialog: React.FC<Props> = ({
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!selectedRecipe || disabled) return;
-    onConfirm(selectedRecipe,bindings,selectAll);
+    onConfirm(withRuntimeVariables(selectedRecipe,runtimeValues),bindings,selectAll);
     onClose();
   };
 
@@ -52,7 +55,7 @@ export const BatchRunDialog: React.FC<Props> = ({
           <select
             aria-label="Batch workflow"
             value={selectedRecipe?.id ?? ''}
-            onChange={(event) => {setRecipeId(event.target.value);setBindings({});}}
+            onChange={(event) => {setRecipeId(event.target.value);setBindings({});setRuntimeValues({});}}
             disabled={disabled || recipes.length === 0}
             className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
           >
@@ -70,6 +73,7 @@ export const BatchRunDialog: React.FC<Props> = ({
         </p>
 
         <label className="text-xs flex gap-2"><input type="checkbox" checked={selectAll} onChange={e=>setSelectAll(e.currentTarget.checked)}/> Treat all pages of each input as selected</label>
+        {selectedRecipe&&<WorkflowRuntimeVariables recipe={selectedRecipe} values={runtimeValues} disabled={disabled} onChange={(key,value)=>setRuntimeValues(previous=>({...previous,[key]:value}))}/>}
         {selectedRecipe&&<WorkflowRuntimeInputs key={selectedRecipe.id} recipe={selectedRecipe} files={bindings} disabled={disabled} onBind={(id,file)=>setBindings(previous=>{const next={...previous};if(file)next[id]=file.bytes;else delete next[id];return next;})}/>}
         <div className="mt-4 flex justify-end space-x-2">
           <Button variant="ghost" type="button" onClick={onClose} disabled={disabled}>

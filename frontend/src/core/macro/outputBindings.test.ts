@@ -32,6 +32,10 @@ describe('workflow dataflow and interruption recovery',()=>{
     expect(result.finalBytes).toEqual(ctx.workingBytes);
     expect((await PDFDocument.load(result.outputFiles[0].bytes)).getPage(0).getRotation().angle).toBe(90);
   });
+  it('uses run variables and later branch assignments in the same execution',async()=>{
+    const result=await executeMacroRecipe({id:'vars',name:'Vars',runtimeVariables:{mode:'review'},steps:[{op:'conditional',condition:{type:'custom_var_equals',key:'mode',value:'review'},then:[{op:'apply_template_vars',vars:{output:'reviewed.pdf'}},{op:'extract_pages',selector:{mode:'all'},outputName:'{{output}}'}]}]},await context());
+    expect(result.outputFiles.map(file=>file.name)).toEqual(['reviewed.pdf']);
+  });
   it('rewrites donor range keys without changing ordinary text',()=>{
     const recipe:MacroRecipe={id:'persist',name:'Persist',steps:[
       {op:'merge_files',donorFileIds:['cover'],donorPageRanges:{cover:'2,1'}},

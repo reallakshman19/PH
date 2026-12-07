@@ -1,3 +1,4 @@
+import {isOutputReference} from '../resources/outputBindings';
 import { resolveWorkflowResources } from '../resources/workflowAssets';
 import type { MacroDryRunDiff, MacroRecipe, MacroExecutionContext } from '../types';
 import { simulateMacroDryRun } from '../dry-run';
@@ -22,16 +23,17 @@ export async function validateRecipeBeforeRun(
 
   for (let i = 0; i < recipe.steps.length; i++) {
     const step = recipe.steps[i];
+    if(step.enabled===false)continue;
     const prefix = `Step ${i + 1} (${step.op}):`;
 
     switch (step.op) {
       case 'insert_pdf':
-        if (!(ctx.donorFiles && ctx.donorFiles[step.donorFileId])) {
+        if (!isOutputReference(step.donorFileId) && !(ctx.donorFiles && ctx.donorFiles[step.donorFileId])) {
           warnings.push(`${prefix} Missing donor file ID '${step.donorFileId}'`);
         }
         break;
       case 'replace_page':
-        if (!(ctx.donorFiles && ctx.donorFiles[step.donorFileId])) {
+        if (!isOutputReference(step.donorFileId) && !(ctx.donorFiles && ctx.donorFiles[step.donorFileId])) {
           warnings.push(`${prefix} Missing donor file ID '${step.donorFileId}'`);
         }
         break;
@@ -40,7 +42,7 @@ export async function validateRecipeBeforeRun(
           warnings.push(`${prefix} No donor files provided to merge`);
         }
         step.donorFileIds.forEach(id => {
-          if (!(ctx.donorFiles && ctx.donorFiles[id])) {
+          if (!isOutputReference(id) && !(ctx.donorFiles && ctx.donorFiles[id])) {
             warnings.push(`${prefix} Missing donor file ID '${id}'`);
           }
         });

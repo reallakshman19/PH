@@ -1,3 +1,6 @@
+import { MacroFieldEditor } from './MacroFieldEditor';
+import { WorkflowRuntimeVariables } from './WorkflowRuntimeVariables';
+import { withRuntimeVariables } from '@/core/macro/runtimeVariables';
 import { persistBoundWorkflowResources } from '@/core/macro/resources/persistBindings';
 import { exportWorkflowPackage, importWorkflowPackage } from '@/core/macro/resources/workflowPackage';
 import { downloadBlob } from '@/core/document/download';
@@ -53,6 +56,7 @@ export function MacroRecipeBuilder({
   );
 
   const [exportText, setExportText] = useState('');
+  const [runtimeValues,setRuntimeValues]=useState<Record<string,string>>({});
   const [storageMessage,setStorageMessage]=useState('');
   const [packageBusy,setPackageBusy]=useState(false);
   const [donors, setDonors] = useState<Record<string, WorkflowDonor>>({});
@@ -136,7 +140,7 @@ export function MacroRecipeBuilder({
 
     setExportText(jsonText);
     if(imported.lastError){setStorageMessage('Import not applied; current workflow retained. '+imported.lastError);return;}
-    setDonors({});commit(imported);
+    setDonors({});setRuntimeValues({});commit(imported);
   }
 
   function handleSave(): void {
@@ -237,8 +241,10 @@ export function MacroRecipeBuilder({
         <MacroValidationPanel validation={state.validation} />
 
         <WorkflowRuntimeInputs recipe={state.recipe} files={Object.fromEntries(Object.entries(donors).map(([id,item])=>[id,item.bytes]))} onBind={(id,item)=>setDonors(previous=>{const next={...previous};if(item)next[id]=item;else delete next[id];return next;})}/>
+        <details className="text-xs border rounded p-2"><summary>Configure runtime variable defaults</summary><MacroFieldEditor field={{name:'runtimeVariables',label:'Variable defaults',kind:'variable-table'}} value={state.recipe.runtimeVariables??{}} onChange={value=>{setRuntimeValues({});commit({...state,recipe:{...state.recipe,runtimeVariables:value as Record<string,string>}});}}/><p>Use variable names in double curly braces in text fields or in conditional comparisons.</p></details>
+        <WorkflowRuntimeVariables recipe={state.recipe} values={runtimeValues} onChange={(key,value)=>setRuntimeValues(previous=>({...previous,[key]:value}))}/>
         <MacroBuilderExecutionPanel
-          recipe={state.recipe}
+          recipe={withRuntimeVariables(state.recipe,runtimeValues)}
           validationValid={state.validation.valid}
           donorFiles={Object.fromEntries(Object.entries(donors).map(([id, item]) => [id, item.bytes]))}
         />
@@ -261,7 +267,7 @@ export function MacroRecipeBuilder({
         <div className="space-y-2 text-xs">
           <button type="button" className="macro-builder-btn" disabled={packageBusy||Object.keys(donors).length===0} onClick={async()=>{setPackageBusy(true);try{const result=await persistBoundWorkflowResources(state.recipe,donors);setDonors(result.bindings);commit(createMacroRecipeBuilderState(result.recipe));setStorageMessage([result.saved+' bound resource(s) retained in browser storage. Save the workflow to retain the updated references.',...result.warnings].join(' '));}catch(error){setStorageMessage(String(error));}finally{setPackageBusy(false);}}}>Keep bound files in browser storage</button>
           <button type="button" className="macro-builder-btn" disabled={packageBusy} onClick={async()=>{setPackageBusy(true);try{const result=await exportWorkflowPackage({...state.recipe,draft:!state.validation.valid},Object.fromEntries(Object.entries(donors).map(([id,item])=>[id,item.bytes])));downloadBlob(new Blob([Uint8Array.from(result.bytes).buffer],{type:'application/zip'}),(state.recipe.name.replace(/[^a-z0-9_-]+/gi,'-')||'workflow')+'.workflow.zip');setStorageMessage(['Workflow ZIP download initiated.',...result.warnings].join(' '));}catch(error){setStorageMessage(String(error));}finally{setPackageBusy(false);}}}>Export workflow ZIP</button>
-          <label className="block">Import workflow ZIP <input type="file" accept=".zip" disabled={packageBusy} onChange={async e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(!file)return;setPackageBusy(true);try{const result=await importWorkflowPackage(new Uint8Array(await file.arrayBuffer()));setDonors(result.files);commit(createMacroRecipeBuilderState(result.recipe));setStorageMessage(['Workflow imported; bundled files available for this session.',...result.warnings].join(' '));}catch(error){setStorageMessage('Import not applied. '+String(error));}finally{setPackageBusy(false);}}}/></label>
+          <label className="block">Import workflow ZIP <input type="file" accept=".zip" disabled={packageBusy} onChange={async e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(!file)return;setPackageBusy(true);try{const result=await importWorkflowPackage(new Uint8Array(await file.arrayBuffer()));setDonors(result.files);setRuntimeValues({});commit(createMacroRecipeBuilderState(result.recipe));setStorageMessage(['Workflow imported; bundled files available for this session.',...result.warnings].join(' '));}catch(error){setStorageMessage('Import not applied. '+String(error));}finally{setPackageBusy(false);}}}/></label>
           {storageMessage&&<p role="status">{storageMessage}</p>}
         </div>
         <details
