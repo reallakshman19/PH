@@ -155,6 +155,8 @@ import { remapCropAnnotation, remapCropWriter } from '@/core/pages/cropOverlayGe
 
 function commandLabel(command: PdfCommand): string {
   switch (command.type) {
+    case 'RESIZE_PAGES':
+      return 'Resize paper at original scale';
     case 'CROP_PAGES':
       return command.payload.mode === 'reset' ? 'Reset page crop' : 'Crop pages';
     case 'ROTATE_PAGES':
@@ -575,16 +577,17 @@ async function finishStructuralPageMutation(input: OwnedCommandInput, context: R
   }
 }
 
-async function executeCropPagesCommand(input: OwnedCommandInput, context: ResolvedCommandContext): Promise<CommandResult> {
+async function executePageBoundsCommand(input: OwnedCommandInput, context: ResolvedCommandContext): Promise<CommandResult> {
   const { command } = input;
-  if (command.type !== 'CROP_PAGES') throw new Error('Unexpected crop command.');
+  if (command.type !== 'CROP_PAGES' && command.type !== 'RESIZE_PAGES') throw new Error('Unexpected page bounds command.');
   const prepared = await prepareStructuralAnnotationState(input, context);
   const session = await pdfLibMutationEngine.open({ bytes: prepared.bytes, signal: input.signal });
   try {
     assertDocumentMutationOwner(input.owner);
     const pageCount = session.pageCount;
     const source = await resolveStructuralPageGraph(context, input, pageCount);
-    const changes = new Map(session.cropPages(command.payload).map(change => [change.pageIndex, change]));
+    const resized = command.type === 'RESIZE_PAGES' ? session.resizePagesAtOriginalScale(command.payload) : null;
+    const changes = new Map((resized ?? (command.type === 'CROP_PAGES' ? session.cropPages(command.payload) : [])).map(change => [change.pageIndex, change]));
     if (!changes.size) return commandSuccess(command, false, 'No page boundaries changed.');
     const nextGraph = { ...source, pages: source.pages.map((node, index) => {
       const change = changes.get(index);
@@ -598,8 +601,11 @@ async function executeCropPagesCommand(input: OwnedCommandInput, context: Resolv
     if (writer && liveWriter !== useWriterV2Store.getState().elements) {
       return structuralRecoveryCopy(input, context, committed, 'Newer Writer edits remain open.');
     }
+    const resizeMessage = resized ? `Resized ${resized.length} page(s) at original scale.` +
+      (resized.some(plan => plan.clipsVisibleArea) ? ' A smaller sheet may hide content at its edges.' : '') +
+      (resized.some(plan => plan.exposesOutsidePreviousBoundary) ? ' Previously clipped annotations can become visible on expanded paper.' : '') : '';
     return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
-      command.payload.mode === 'reset' ? `Restored the original visible boundary on ${changes.size} page(s).`
+      command.type === 'RESIZE_PAGES' ? resizeMessage : command.payload.mode === 'reset' ? `Restored the original visible boundary on ${changes.size} page(s).`
         : `Cropped ${changes.size} page(s) without deleting or scaling content.`, annotations, writer, nextGraph, { ocrCropChanges: changes });
   } finally {
     session.dispose();
@@ -816,7 +822,7 @@ export async function dispatchPdfCommand(
     const sessionPageGraph =
       useSessionStore.getState().pageGraph;
 
-    if (command.type === 'CROP_PAGES') return await executeCropPagesCommand(input, context);
+    if (command.type === 'CROP_PAGES' || command.type === 'RESIZE_PAGES') return await executePageBoundsCommand(input, context);
 
     if (command.type === 'ROTATE_PAGES') {
       return await executeRotatePagesCommand(

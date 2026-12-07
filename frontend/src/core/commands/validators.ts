@@ -79,6 +79,11 @@ export function validateCommand(command: PdfCommand): CommandValidationResult {
   }
 
   switch (command.type) {
+    case 'RESIZE_PAGES':
+      if (command.payload.pageIndices !== undefined) validatePageIndices([...command.payload.pageIndices], 'payload.pageIndices', errors);
+      if (!['center', 'expand'].includes(command.payload.strategy)) errors.push('Unknown original-scale resize alignment.');
+      break;
+
     case 'CROP_PAGES':
       if (command.payload.pageIndices !== undefined) validatePageIndices([...command.payload.pageIndices], 'payload.pageIndices', errors);
       if (!['auto', 'uniform', 'reset'].includes(command.payload.mode)) errors.push('Unknown crop mode.');

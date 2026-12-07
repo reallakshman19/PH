@@ -64,6 +64,38 @@ test('native crop from Page actions survives undo, redo, save, fresh reopen and 
   }
 });
 
+test('resize the sheet at 100% from Pages and preserve source form coordinates', async ({ page }) => {
+  const source = await PDFDocument.create();
+  const sheet = source.addPage([340, 430]);
+  sheet.setMediaBox(-20, -25, 340, 430);
+  sheet.setCropBox(20, 30, 220, 320);
+  sheet.setRotation(degrees(90));
+  const field = source.getForm().createTextField('Ref');
+  field.addToPage(sheet, { x: 70, y: 150, width: 65, height: 18 });
+  field.setText('R-41');
+  const originalWidget = field.acroField.getWidgets()[0].getRectangle();
+  source.addPage([270, 370]);
+  await open(page, await source.save(), 'resize.pdf');
+  await page.getByRole('button', { name: 'Page actions', exact: true }).click();
+  await page.getByRole('group', { name: 'Page actions' }).getByRole('button', { name: 'Resize pages', exact: true }).click();
+  const tool = page.getByRole('dialog', { name: 'Resize pages' });
+  await tool.getByTestId('preset-Custom').click();
+  await tool.getByTestId('custom-width-input').fill('400');
+  await tool.getByTestId('custom-height-input').fill('180');
+  await expect(tool.getByText(/400.0 × 180.0 pt · 100% scale/)).toBeVisible();
+  await expect(tool.getByText('A smaller sheet may hide content at the edges.')).toBeVisible();
+  await tool.getByRole('button', { name: 'Apply resize', exact: true }).click();
+  await expect(page.getByText('Page Size Updated', { exact: true })).toBeVisible();
+  const resized = await PDFDocument.load(await save(page));
+  expect(resized.getPage(0).getMediaBox()).toEqual({ x: 40, y: -10, width: 180, height: 400 });
+  expect(resized.getPage(0).getCropBox()).toEqual(resized.getPage(0).getMediaBox());
+  expect(resized.getPage(0).getRotation()).toEqual(sheet.getRotation());
+  expect(resized.getPage(1).getMediaBox()).toEqual(source.getPage(1).getMediaBox());
+  const restoredField = resized.getForm().getTextField('Ref');
+  expect(restoredField.getText()).toBe('R-41');
+  expect(restoredField.acroField.getWidgets()[0].getRectangle()).toEqual(originalWidget);
+});
+
 test('crop keeps Writer box anchored to original PDF marks', async ({ page }) => {
   const source = await PDFDocument.create();
   source.addPage([612, 792]).drawText('PDF source mark', { x: 40, y: 730 });

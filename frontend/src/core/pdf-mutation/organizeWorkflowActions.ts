@@ -94,6 +94,18 @@ export async function executeNormalizePageDimensions(input: {
   sourceTag?: PdfCommandSource;
 }): Promise<boolean> {
   try {
+    if (input.options.strategy !== 'fit') {
+      const { signal, ...options } = input.options;
+      const result = await commandBus.execute({
+        workingBytes: input.workingBytes,
+        command: materializePdfCommand({ type: 'RESIZE_PAGES', payload: { ...options, strategy: input.options.strategy } }, input.sourceTag ?? 'toolbar', input.documentKey),
+        ...(signal ? { signal } : {}),
+      });
+      if (result.outcome === 'recovered' || result.error?.code === 'CANCELLED') return false;
+      input.addToast({ type: result.success ? (result.mutated ? 'success' : 'info') : 'error',
+        title: result.success ? (result.mutated ? 'Page Size Updated' : 'No page size changes') : 'Resize Failed', message: result.error?.message ?? result.message });
+      return result.success;
+    }
     const result = await normalizePdfPageDimensions(input.workingBytes, input.options);
     const cmdResult = await commitWorkingCopyBytes({
       workingBytes: input.workingBytes,

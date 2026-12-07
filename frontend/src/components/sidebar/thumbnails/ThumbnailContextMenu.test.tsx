@@ -165,7 +165,7 @@ describe('ThumbnailContextMenu PDF Insertion and Page Replacement', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
-      expect(screen.getByText('Normalize Page Dimensions')).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'Resize pages' })).toBeInTheDocument();
     });
   });
 
@@ -541,7 +541,7 @@ describe('ThumbnailContextMenu PDF Insertion and Page Replacement', () => {
     fireEvent.click(screen.getByText('Normalize Page Dimensions...'));
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('Normalize Page Dimensions')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Resize pages' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('normalize-submit-button'));
 
@@ -549,10 +549,9 @@ describe('ThumbnailContextMenu PDF Insertion and Page Replacement', () => {
       expect(mocks.execute).toHaveBeenCalledWith(
         expect.objectContaining({
           command: expect.objectContaining({
-            type: 'APPLY_WORKING_COPY',
+            type: 'RESIZE_PAGES',
             payload: expect.objectContaining({
-              binaryResourceId: 'binary:normalized',
-              reason: expect.stringContaining('Normalize page dimensions'),
+              preset: 'A4', strategy: 'center', pageIndices: [0],
             }),
           }),
         }),
