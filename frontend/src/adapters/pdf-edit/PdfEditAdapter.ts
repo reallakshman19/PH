@@ -360,7 +360,7 @@ export class PdfEditAdapter {
   static async extractPages(
     baseBytes: Uint8Array,
     pageIndices: number[],
-    operationOptions: PdfEditOperationOptions & { rebindAnnotationOwners?: boolean } = {},
+    operationOptions: PdfEditOperationOptions & { rebindAnnotationOwners?: boolean; preservePageOrder?: boolean } = {},
   ): Promise<Uint8Array> {
     const lib = await pdfLib();
     const { PDFDocument } = lib;
@@ -374,7 +374,7 @@ export class PdfEditAdapter {
       operationOptions.signal,
       'extract pages: create output',
     );
-    const normalized = normalizePageIndices(pageIndices);
+    const normalized = operationOptions.preservePageOrder ? Array.from(new Set(pageIndices)) : normalizePageIndices(pageIndices);
     const copied = await awaitPdfOperation(
       outDoc.copyPages(srcDoc, normalized),
       operationOptions.signal,

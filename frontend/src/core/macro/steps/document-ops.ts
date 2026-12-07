@@ -1,3 +1,5 @@
+import { selectWorkflowDonorPages } from '../resources/donorPages';
+import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { PdfEditAdapter } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import type { PdfEditOperationOptions } from '../../../adapters/pdf-edit/PdfEditAdapter';
 import { macroRegistry } from '../registry';
@@ -129,30 +131,28 @@ async function executeMergeFiles(
   state: MacroMutableState,
 ): Promise<StepResult> {
   try {
-    const missingDonorIds = step.donorFileIds.filter((donorFileId) => {
-      return !ctx.donorFiles?.[donorFileId];
-    });
-
-    if (missingDonorIds.length > 0) {
-      return skipped(
-        `Skipped merge_files: missing donor file(s): ${missingDonorIds.join(', ')}.`,
-      );
+    let updatedBytes = state.workingBytes;
+    let merged = 0;
+    const warnings: string[] = [];
+    for (const id of step.donorFileIds) {
+      throwIfAborted(ctx.options?.abortSignal, 'merge donor');
+      try {
+        const donor = ctx.donorFiles?.[id];
+        if (!donor) throw new Error('Select the source PDF');
+        const selected = await selectWorkflowDonorPages(donor, step.donorPageRanges?.[id], ctx.options?.abortSignal);
+        updatedBytes = await PdfEditAdapter.merge(updatedBytes, [selected], ...operationArgs(ctx.options?.abortSignal));
+        merged++;
+      } catch (error) {
+        throwIfAborted(ctx.options?.abortSignal, 'merge donor');
+        warnings.push(id + ': ' + (error instanceof Error ? error.message : String(error)));
+      }
     }
-
-    const donorBytes = step.donorFileIds.map((donorFileId) => {
-      return ctx.donorFiles?.[donorFileId] as Uint8Array;
-    });
-
-    const updatedBytes = await PdfEditAdapter.merge(state.workingBytes, donorBytes, ...operationArgs(ctx.options?.abortSignal));
+    if (!merged) return skipped('No donor PDFs merged. ' + warnings.join('; '));
     const newPageCount = await PdfEditAdapter.countPages(updatedBytes, ...operationArgs(ctx.options?.abortSignal));
-
-    return success(
-      `Merged ${donorBytes.length} donor file(s).`,
-      [
-        bytesEffect(updatedBytes),
-        pageCountEffect(newPageCount),
-      ],
-    );
+    const result = success('Merged ' + merged + ' donor PDF(s).' + (warnings.length ? ' Warnings: ' + warnings.join('; ') : ''), [
+      bytesEffect(updatedBytes), pageCountEffect(newPageCount),
+    ]);
+    return warnings.length ? { ...result, status: 'warning' } : result;
   } catch (err) {
     return failure(err);
   }
@@ -171,16 +171,19 @@ async function executeInsertPdf(
     const donorBytes = ctx.donorFiles?.[step.donorFileId];
 
     if (!donorBytes) {
-      return {
-        status: 'error',
-        message: `insert_pdf failed: donor file "${step.donorFileId}" was not provided.`,
-        sideEffects: [],
-      };
+      return skipped('Insert PDF skipped: select source PDF ' + step.donorFileId);
     }
 
+    let selected: Uint8Array;
+    try {
+      selected = await selectWorkflowDonorPages(donorBytes, step.donorPageRange, ctx.options?.abortSignal);
+    } catch (error) {
+      throwIfAborted(ctx.options?.abortSignal, 'insert donor');
+      return skipped('Insert PDF skipped: ' + (error instanceof Error ? error.message : String(error)));
+    }
     const updatedBytes = await PdfEditAdapter.insertAt(
       state.workingBytes,
-      donorBytes,
+      selected,
       step.atIndex,
       ...operationArgs(ctx.options?.abortSignal),
     );

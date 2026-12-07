@@ -10,10 +10,13 @@ import {
   type MacroStepPath,
 } from '../../../core/macro/builder/recipeBuilderState';
 import { MacroFieldEditor } from './MacroFieldEditor';
+import { WorkflowDonorEditor, type WorkflowDonor } from './WorkflowDonorEditor';
 import { MacroNestedBranchEditor } from './MacroNestedBranchEditor';
 
 export interface MacroStepEditorProps {
   recipe: MacroRecipe;
+  donors?: Record<string, WorkflowDonor>;
+  onBindDonors?: (items: Record<string, WorkflowDonor>) => void;
   selectedPath: MacroStepPath | null;
   validation: ValidationResult;
   groupedSchemas: Record<MacroOpCategory, MacroOpSchema[]>;
@@ -32,6 +35,8 @@ export interface MacroStepEditorProps {
 
 export function MacroStepEditor({
   recipe,
+  donors = {},
+  onBindDonors = () => undefined,
   selectedPath,
   validation,
   groupedSchemas,
@@ -77,7 +82,8 @@ export function MacroStepEditor({
     selectedPath,
   );
 
-  const editableFields = schema.fields.filter((field) => field.kind !== 'macro-steps');
+  const donorOperation = step.op === 'merge_files' || step.op === 'insert_pdf' || step.op === 'replace_page';
+  const editableFields = schema.fields.filter((field) => field.kind !== 'macro-steps' && (!donorOperation || !['donorFileIds', 'donorFileId', 'donorPage', 'targetPage', 'atIndex'].includes(field.name)));
   const presentation = getMacroOpPresentation(schema);
 
   return (
@@ -98,6 +104,7 @@ export function MacroStepEditor({
         <p style={{ fontSize: 12, color: 'var(--writer-text-secondary, #334155)' }}>{presentation.description}</p>
       </div>
 
+      {donorOperation && <WorkflowDonorEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch => onPatchStep(selectedPath, patch)} />}
       {editableFields.map((field) => (
         <MacroFieldEditor
           key={field.name}

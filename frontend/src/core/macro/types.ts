@@ -40,8 +40,8 @@ export type MacroStep =
       size?: 'a4' | 'letter';
     }
   | { op: 'select_pages'; selector: PageSelector }
-  | { op: 'merge_files'; donorFileIds: string[] }
-  | { op: 'insert_pdf'; donorFileId: string; atIndex: number }
+  | { op: 'merge_files'; donorFileIds: string[]; donorPageRanges?: Record<string, string> }
+  | { op: 'insert_pdf'; donorFileId: string; atIndex: number; donorPageRange?: string }
   | { op: 'extract_pages'; selector: PageSelector; outputName?: string }
   | { op: 'split_pages'; selector: PageSelector; outputName?: string }
   | { op: 'duplicate_pages'; selector: PageSelector }

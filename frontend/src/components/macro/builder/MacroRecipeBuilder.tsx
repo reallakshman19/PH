@@ -26,6 +26,7 @@ import { MacroRecipeImportExport } from './MacroRecipeImportExport';
 import { MacroStepEditor } from './MacroStepEditor';
 import { getChildParentPath } from './macroPathUtils';
 import { MacroBuilderExecutionPanel } from './MacroBuilderExecutionPanel';
+import type { WorkflowDonor } from './WorkflowDonorEditor';
 import './MacroRecipeBuilder.css';
 
 export interface MacroRecipeBuilderProps {
@@ -46,6 +47,7 @@ export function MacroRecipeBuilder({
   );
 
   const [exportText, setExportText] = useState('');
+  const [donors, setDonors] = useState<Record<string, WorkflowDonor>>({});
   const groupedSchemas = useGroupedSchemas();
 
   function commit(next: MacroRecipeBuilderState): void {
@@ -206,6 +208,8 @@ export function MacroRecipeBuilder({
           selectedPath={state.selectedPath}
           validation={state.validation}
           groupedSchemas={groupedSchemas}
+          donors={donors}
+          onBindDonors={(items) => setDonors(previous => ({ ...previous, ...items }))}
           onPatchStep={handlePatchStep}
           onAddNestedStep={handleAddNestedStep}
           onSelect={handleSelect}
@@ -222,6 +226,7 @@ export function MacroRecipeBuilder({
         <MacroBuilderExecutionPanel
           recipe={state.recipe}
           validationValid={state.validation.valid}
+          donorFiles={Object.fromEntries(Object.entries(donors).map(([id, item]) => [id, item.bytes]))}
         />
 
         <div style={{ display: 'flex', gap: 8, margin: '12px 0', flexWrap: 'wrap' }}>

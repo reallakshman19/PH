@@ -16,11 +16,13 @@ import { sameMacroPreview, snapshotMacroPreview, type MacroPreviewIdentity } fro
 export interface MacroBuilderExecutionPanelProps {
   recipe: MacroRecipe;
   validationValid: boolean;
+  donorFiles?: Record<string, Uint8Array>;
 }
 
 export function MacroBuilderExecutionPanel({
   recipe,
   validationValid,
+  donorFiles = {},
 }: MacroBuilderExecutionPanelProps): React.ReactElement {
   // Observe the full session so every revision, PageId or selection change
   // invalidates previews created for a different editing context.
@@ -47,10 +49,7 @@ export function MacroBuilderExecutionPanel({
   const hasDocument = Boolean(workingBytes && fileName);
   const busy = status === 'testing' || status === 'running';
   const canTest = validationValid && hasDocument && !busy;
-  const previewSatisfied =
-    riskAnalysis.risk === 'safe'
-    || sameMacroPreview(lastTestedIdentity, currentIdentity);
-  const canRun = validationValid && hasDocument && !busy && previewSatisfied;
+  const canRun = validationValid && hasDocument && !busy;
   const assessmentCurrent = sameMacroPreview(preflightIdentity, currentIdentity);
   // A successful Run changes the revision and invalidates its preceding
   // preflight; do not suppress the actual completion outcome.
@@ -70,7 +69,7 @@ export function MacroBuilderExecutionPanel({
         selectedPages: before.selectedPages,
         currentPage: before.viewState.currentPage,
         fileName: before.fileName,
-        donorFiles: {},
+        donorFiles,
         now: new Date(),
       },
     );
@@ -106,13 +105,13 @@ export function MacroBuilderExecutionPanel({
         setStatus('idle');
         setMessage(
           riskAnalysis.risk === 'preview-required'
-            ? 'Test Run complete. Destructive page changes are previewed and Run is now enabled.'
+            ? 'Test Run complete. Review the proposed page changes.'
             : 'Test Run complete. Review the impact summary before running.',
         );
       } else {
         setLastTestedIdentity(null);
         setStatus('error');
-        setMessage('Test Run found blocking issues.');
+        setMessage('Test Run found issues. Review the details; applicable operations may still run.');
       }
     } catch (error) {
       setStatus('error');
@@ -121,11 +120,6 @@ export function MacroBuilderExecutionPanel({
   };
 
   const handleRun = async () => {
-    if (riskAnalysis.risk === 'preview-required' && !previewSatisfied) {
-      setStatus('error');
-      setMessage('Test Run this workflow before running destructive page changes.');
-      return;
-    }
     if (!canRun) return;
 
     setStatus('testing');
@@ -151,22 +145,7 @@ export function MacroBuilderExecutionPanel({
         setCompletedRunIdentity(snapshotMacroPreview(recipeSignature, useSessionStore.getState()));
         return;
       }
-      const checked = await buildPreflight();
-      if (!checked?.report.isValid) {
-        setStatus('error');
-        setMessage('Fix the preflight issues before running this workflow.');
-        return;
-      }
       const live = snapshotMacroPreview(recipeSignature, useSessionStore.getState());
-      if (
-        !sameMacroPreview(checked.identity, live)
-        || (riskAnalysis.risk === 'preview-required' && !sameMacroPreview(lastTestedIdentity, live))
-      ) {
-        setLastTestedIdentity(null);
-        setStatus('error');
-        setMessage('Document, selection or recipe changed since Test Run; preview again.');
-        return;
-      }
 
       const controller = new AbortController();
       controllerRef.current?.abort('Superseded by a new workflow run');
@@ -180,6 +159,7 @@ export function MacroBuilderExecutionPanel({
         },
         {
           saveOutputs: true,
+          donorFiles,
           abortSignal: controller.signal,
           expectedPreview: live,
         },
@@ -207,8 +187,9 @@ export function MacroBuilderExecutionPanel({
 
       setCompletedRunIdentity(snapshotMacroPreview(recipeSignature, useSessionStore.getState()));
       setStatus('success');
+      const hasWarnings = result.stepResults?.some(step => step.status === 'warning');
       setMessage(
-        result.outputFiles.length > 0
+        hasWarnings ? 'Workflow completed with warnings. Review Run details for skipped or partially completed operations.' : result.outputFiles.length > 0
           ? `Workflow complete. ${result.outputFiles.length} output PDF(s) queued in Automate for saving. Save before reloading.`
           : 'Workflow complete. The active document was updated.',
       );
@@ -257,8 +238,8 @@ export function MacroBuilderExecutionPanel({
           className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-2 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
           data-testid="macro-builder-preview-required"
         >
-          <strong>Preview required.</strong>{' '}
-          This workflow removes, replaces, splits, or reorders pages. Run is enabled only after a successful Test Run of the current workflow.
+          <strong>Document structure changes.</strong>{' '}
+          Review the optional Test Run if desired. Existing save and recovery safeguards remain active.
         </div>
       ) : null}
 

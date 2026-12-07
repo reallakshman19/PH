@@ -662,8 +662,8 @@ async function executeReplacePage(
 
     if (!donorBytes) {
       return {
-        status: 'error',
-        message: `replace_page failed: donor file "${step.donorFileId}" was not provided.`,
+        status: 'warning',
+        message: `Replace page skipped: source PDF "${step.donorFileId}" was not selected.`,
         sideEffects: [],
       };
     }
