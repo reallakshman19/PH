@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument, PDFName, StandardFonts } from 'pdf-lib';
@@ -44,7 +45,7 @@ T* (UNCHANGED THIRD) Tj ET\n`,
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   const [saved] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+    (await editableCopyAction(page)).click(),
   ]);
   const reopened = await page.context().newPage();
   const reopenedSelect = await openPdf(reopened, await readFile((await saved.path())!));

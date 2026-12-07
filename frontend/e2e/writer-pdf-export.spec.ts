@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -40,9 +41,10 @@ async function removeRetiredExportStubs(page: Page) {
 
 async function download(page: Page, name: string) {
   await page.getByRole('tab', { name: 'File', exact: true }).click();
+  const action = name === 'Download editable copy' ? await editableCopyAction(page) : page.getByRole('button', { name, exact: true });
   const [result] = await Promise.all([
     page.waitForEvent('download', { timeout: 10_000 }),
-    page.getByRole('button', { name, exact: true }).click(),
+    action.click(),
   ]);
   return readFile(await result.path());
 }

@@ -32,12 +32,31 @@ export const WriterRecoveryBanner: React.FC = () => {
   const [selectedArchive,setSelectedArchive]=React.useState('');
   const [notice,setNotice]=React.useState('');
   const [archiveKey,setArchiveKey]=React.useState<string|null>(null);
+  const [manualRequest, setManualRequest] = React.useState({ sequence: 0, generation: -1 });
+  const lastHandledManual = React.useRef(0);
+
+  React.useEffect(() => {
+    const request = () => {
+      setDismissedForKey(null);
+      setManualRequest(current => ({ sequence: current.sequence + 1, generation: getDocumentSessionGeneration() }));
+    };
+    document.addEventListener('docplane:writer-recovery', request);
+    return () => document.removeEventListener('docplane:writer-recovery', request);
+  }, []);
 
   React.useEffect(() => {
     let cancelled = false;
 
+    const manual = manualRequest.generation === generation && manualRequest.sequence > lastHandledManual.current;
+    const unavailable = (message: string) => {
+      if (!manual || cancelled) return;
+      lastHandledManual.current = manualRequest.sequence;
+      useToastStore.getState().addToast({ type: 'info', title: 'Writer recovery', message });
+    };
+
     async function checkDraft() {
       if (!documentKey || hasPublishedWriterProjectForSession(documentKey)) {
+        unavailable('No separate Writer draft is available for this document.');
         setDraft(null);
         setArchives([]);setArchiveKey(null);
         return;
@@ -52,6 +71,11 @@ export const WriterRecoveryBanner: React.FC = () => {
         listWriterArchivedDraftsForCurrentDocument().catch(()=>[]),
       ]);
       if (cancelled) return;
+      if (manual && versions.length === 0 && !result?.document?.elements.length) {
+        unavailable('No saved Writer draft was found for this document in this browser.');
+      } else if (manual) {
+        lastHandledManual.current = manualRequest.sequence;
+      }
       setArchives(versions);setArchiveKey(documentKey);setSelectedArchive('');setNotice('');
 
       if (!result?.document || result.document.elements.length === 0) {
@@ -72,7 +96,7 @@ export const WriterRecoveryBanner: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [documentKey, generation, dismissedForKey]);
+  }, [documentKey, generation, dismissedForKey, manualRequest]);
 
   if (!documentKey || dismissedForKey===documentKey || hasPublishedWriterProjectForSession(documentKey)
     ||(!draft||draft.documentFingerprint!==documentKey)&&!(archiveKey===documentKey&&archives.length)) {

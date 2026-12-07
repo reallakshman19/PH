@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -163,7 +164,7 @@ test('Insert PDF After uses the chosen non-first donor sheet through Save and re
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+    (await editableCopyAction(page)).click(),
   ]);
   expect(await download.failure()).toBeNull();
   await expect(current).toHaveValue('2');
@@ -250,7 +251,7 @@ async function saveEditableCopy(page: Page) {
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+    (await editableCopyAction(page)).click(),
   ]);
   expect(await download.failure()).toBeNull();
   return readFile(await download.path());
@@ -358,14 +359,13 @@ test('moving the first annotated page keeps native notes attached and editable t
   await openBytes(page, Buffer.from(await doc.save()), 'annotated-first-page.pdf');
   await expectThumbnail(page, 1, red);
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  const editable = page.getByRole('button', { name: 'Download editable copy', exact: true });
-  await expect(editable).toBeEnabled();
+  await expect(await editableCopyAction(page)).toBeEnabled();
   await page.getByRole('tab', { name: 'Organize', exact: true }).click();
   await hoverDropEdge(page, 1, 2, 'after');
   await page.mouse.up();
   await expectThumbnail(page, 2, red);
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  await expect(editable).toBeEnabled();
+  await expect(await editableCopyAction(page)).toBeEnabled();
   await expect(page.getByText('Native annotation recovery incomplete', { exact: true })).toHaveCount(0);
   const bytes = await saveEditableCopy(page);
   const output = await PDFDocument.load(bytes);
@@ -382,7 +382,7 @@ test('moving the first annotated page keeps native notes attached and editable t
     await openBytes(reopened, bytes, 'reordered-annotated.pdf');
     await expectThumbnail(reopened, 2, red);
     await reopened.getByRole('tab', { name: 'File', exact: true }).click();
-    await expect(reopened.getByRole('button', { name: 'Download editable copy', exact: true })).toBeEnabled();
+    await expect((await editableCopyAction(reopened))).toBeEnabled();
   } finally { await fresh.close(); }
 });
 

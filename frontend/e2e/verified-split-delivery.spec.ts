@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import { expect, test, type Page } from '@playwright/test';
 import { degrees, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFString } from 'pdf-lib';
 import JSZip from 'jszip';
@@ -238,7 +239,7 @@ async function save(page: Page) {
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+    (await editableCopyAction(page)).click(),
   ]);
   const stream = await download.createReadStream();
   if (!stream) throw new Error('No saved PDF stream');
