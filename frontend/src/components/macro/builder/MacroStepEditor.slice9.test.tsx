@@ -123,7 +123,7 @@ describe('MacroStepEditor slice 9', () => {
     });
 
     expect(screen.getAllByText(/fontSize/).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Save Workflow' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save Draft' })).toBeEnabled();
 
     fireEvent.change(screen.getByLabelText('Font Size'), {
       target: { value: '14' },

@@ -73,7 +73,7 @@ describe('MacroGenerateDocumentPanel', () => {
         pageCount: 3,
         workingBytes: new Uint8Array([1, 2, 3]),
       }),
-      expect.any(AbortSignal),
+      expect.any(AbortSignal),{},
     );
 
     await waitFor(() => {
@@ -215,7 +215,7 @@ describe('MacroGenerateDocumentPanel', () => {
       .toBe('professional-report-beta-pump.pdf');
   });
 
-  it.each([false, true])('discards output after a document switch (restored=%s)', async (restoreSource) => {
+  it.each([false, true])('retains detached output after a document switch (restored=%s)', async (restoreSource) => {
     const source = useSessionStore.getState();
     const onOutputsProduced = vi.fn();
     let finish!: (value: Awaited<ReturnType<typeof runGenerationRecipeOnSnapshot>>) => void;
@@ -236,8 +236,9 @@ describe('MacroGenerateDocumentPanel', () => {
       success: true, status: 'success', outputFiles: [], stepResults: [],
       finalBytes: new Uint8Array([9, 8]), logs: [], selectedPages: [],
     });
-    expect(await screen.findByRole('alert')).toHaveTextContent('Source PDF changed during generation');
-    expect(onOutputsProduced).not.toHaveBeenCalled();
+    await waitFor(()=>expect(onOutputsProduced).toHaveBeenCalledWith([expect.objectContaining({bytes:new Uint8Array([9,8])})]));
+    expect(screen.getByText(/Source changed during generation; separate output retains the captured source snapshot/)).toBeInTheDocument();
+    expect(useSessionStore.getState().workingBytes).toEqual(restoreSource?source.workingBytes:new Uint8Array([4,5,6]));
   });
 
 });

@@ -3,10 +3,7 @@ import { withRuntimeVariables } from '@/core/macro/runtimeVariables';
 import React, { useMemo, useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
-import {
-  getBuiltInMacroRecipes,
-  isRunnerSafeBuiltInRecipe,
-} from '@/core/macro/recipes/builtInRecipes';
+import { getBuiltInMacroRecipes } from '@/core/macro/recipes/builtInRecipes';
 import { loadCustomMacroRecipes } from '@/core/macro/recipes/recipeStorage';
 import { WorkflowRuntimeInputs } from '@/components/macro/builder/WorkflowRuntimeInputs';
 import type { MacroRecipe } from '@/core/macro/types';
@@ -25,7 +22,7 @@ export const BatchRunDialog: React.FC<Props> = ({
   onConfirm,
 }) => {
   const recipes = useMemo(() => {
-    const builtin=getBuiltInMacroRecipes().filter(isRunnerSafeBuiltInRecipe).map(item=>item.recipe);
+    const builtin=getBuiltInMacroRecipes().map(item=>item.recipe);
     return [...new Map([...builtin,...loadCustomMacroRecipes()].map(recipe=>[recipe.id,recipe])).values()];
   },[isOpen]);
   const [runtimeValues,setRuntimeValues]=useState<Record<string,string>>({});

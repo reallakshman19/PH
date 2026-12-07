@@ -439,7 +439,7 @@ describe('macro executor', () => {
     expect(preview.dryRunDiff?.selectedPagesAfter).toEqual([1]);
   });
 
-  it('preflight blocks removing or splitting all pages before mutation', async () => {
+  it('previews removal of all pages as invalid but retains the source when splitting all pages', async () => {
     for (const op of ['remove_pages', 'split_pages'] as const) {
       const recipe: MacroRecipe = {
         id: 'reject-empty-' + op,
@@ -451,8 +451,15 @@ describe('macro executor', () => {
         ...baseContext,
         pageCount: 3,
       });
-      expect(report.isValid).toBe(false);
-      expect(report.errors.join(' ')).toContain('Cannot remove all pages');
+      if(op==='remove_pages'){
+        expect(report.isValid).toBe(false);
+        expect(report.errors.join(' ')).toContain('Cannot remove all pages');
+      }else{
+        expect(report.isValid).toBe(true);
+        expect(report.warnings.join(' ')).toContain('All pages extracted');
+        expect(report.dryRunDiff?.finalPageCount).toBe(3);
+        expect(report.dryRunDiff?.outputFiles[0]?.pageCount).toBe(3);
+      }
     }
   });
 
