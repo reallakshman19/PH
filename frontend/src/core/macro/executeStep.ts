@@ -1,5 +1,5 @@
 import { outputAlias,isOutputReference } from './resources/outputBindings';
-import { macroRegistry, type MacroMutableState, type StepResult } from './registry';
+import { macroRegistry, type MacroMutableState, type StepResult, type SideEffect } from './registry';
 import type { MacroExecutionContext, MacroStep } from './types';
 import { macroValidator } from './validator';
 import { getMacroExecutionBudget, MacroResourceLimitError } from './resourceBudget';
@@ -75,7 +75,7 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
           }:ctx.options?.__onCommittedStep}}, local);
         result = budget ? await budget.run(operation, step.op) : await operation;
         // Bind only operation-owned outputs, not separately published recovery copies.
-        const operationOutputs=result.sideEffects.filter(effect=>effect.type==='output_file'&&!effect.recoveryCopy);
+        const operationOutputs=result.sideEffects.filter((effect):effect is Extract<SideEffect,{type:'output_file'}>=>effect.type==='output_file'&&!effect.recoveryCopy);
         if(transition){
           if(result.status==='error'||!result.sideEffects.some(effect=>effect.type==='bytes_updated'||effect.type==='output_file')){
             return {...result,status:result.status==='error'?'error':'warning',message:(result.message??'')+' Editable state retained; no visible transition committed.',sideEffects:[],skipped:result.status!=='error'};

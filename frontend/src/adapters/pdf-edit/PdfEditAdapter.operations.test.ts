@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { PdfEditAdapter } from './PdfEditAdapter';
 import type { PdfAnnotation } from '@/core/annotations/types';
+import {buildVectorCalloutPlan} from '@/core/macro/psIsonote/professional/vectorCalloutPlan';
+import {exactPrefix} from '@/core/macro/workers/calloutWriteProtocol';
 
 // Minimal valid 1x1 transparent PNG (67 bytes)
 const TINY_PNG = new Uint8Array([
@@ -37,6 +39,16 @@ function makeAnn(id: string, type: PdfAnnotation['type'], data: Record<string, u
 }
 
 describe('PdfEditAdapter page operations and export', () => {
+  it('appends repeated callout writes to the original PDF instead of rewriting its source',async()=>{
+    const source=await createPdf([[400,600],[400,600]]);
+    const first=buildVectorCalloutPlan('first','VALVE-1','Valve','First inspection','',{x:30,y:40},{x:100,y:80,width:160});
+    const second=buildVectorCalloutPlan('second','VALVE-2','Valve','Second inspection','',{x:30,y:40},{x:100,y:80,width:160});
+    const one=await PdfEditAdapter.drawProfessionalCallouts(source,[{pages:[0],callout:first}],undefined,'incremental');
+    const two=await PdfEditAdapter.drawProfessionalCallouts(one,[{pages:[1],callout:second}],undefined,'incremental');
+    expect(exactPrefix(source,one)).toBe(true);expect(exactPrefix(one,two)).toBe(true);
+    expect(two.length).toBeGreaterThan(one.length);const doc=await PDFDocument.load(two);expect(doc.getPageCount()).toBe(2);
+    for(const page of doc.getPages())expect(page.node.Contents()).toBeDefined();
+  });
   it('performs page geometry, insert, replace, extract, remove, duplicate, move, and reorder operations', async () => {
     const base = await createPdf([[300, 400], [500, 600]]);
     expect(await PdfEditAdapter.countPages(base)).toBe(2);

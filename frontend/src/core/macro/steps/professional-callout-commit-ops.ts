@@ -230,7 +230,7 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
       if(marker.professionalModel.primitives.some(p=>p.type==='text'&&p.text.trim()))return true;
       malformedCount++;warnings.push('Find and Tag output did not verify for '+marker.psNo+': no visible text primitives.');return false;
     });
-    const requested=step.findTag?.writeBatchSize;
+    const requested=config?.writeBatchSize;
     const batchSize=typeof requested==='number'&&Number.isFinite(requested)&&requested>=0?Math.floor(requested):100;
     if(batchSize===0)await writeGroup(usable);
     else for(let start=0;start<usable.length;start+=batchSize){

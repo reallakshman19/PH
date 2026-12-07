@@ -27,6 +27,7 @@ export class TesseractRunLease {
             this.worker=worker;this.language=input.language;
           }
           const worker=this.worker;
+          if(!worker)throw Error('OCR worker unavailable after startup.');
           const data=await raceWithAbort(this.recognizer.recognize({...input,worker}),input.signal,'workflow OCR recognition',()=>{void this.retire();});
           throwIfAborted(input.signal,'workflow OCR result');
           return data;
