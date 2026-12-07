@@ -15,7 +15,7 @@ export function canCarryWorkflowWriter(step:MacroStep):boolean{
   if(step.enabled===false)return true;
   switch(step.op){
     case 'conditional':return [...step.then,...(step.else??[])].every(canCarryWorkflowWriter);
-    case 'place_table':return step.representation==='editable';
+    case 'place_table':case 'place_rich_textbox':return step.representation==='editable';
     case 'select_pages':case 'apply_template_vars':case 'merge_files':case 'insert_pdf':
     case 'replace_page':case 'insert_blank_page':case 'add_content_page':case 'add_image_header_page':
     case 'remove_pages':case 'duplicate_pages':case 'reorder_pages':return true;
@@ -42,12 +42,12 @@ export function remapWorkflowWriterState(
   }
   return {elements};
 }
-export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElementV2[],fallbackBytes:Uint8Array):void{
+export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElementV2[],fallbackBytes?:Uint8Array):void{
   for(const element of elements)if(!state.pageLineage?.[element.pageIndex])throw Error('Writer object target page is missing.');
   const previous=state.writerState?.elements??[];
   const offset=previous.reduce((max,element)=>Math.max(max,element.style.zIndex),0);
   const additions=elements.map((element,index)=>({...element,pageId:undefined,style:{...element.style,zIndex:offset+index+1}}));
-  state.writerState={elements:[...previous,...additions],fallback:previous.length?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
+  state.writerState={elements:[...previous,...additions],fallback:previous.length||!fallbackBytes?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
 }
 export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:WorkflowWriterState):Promise<{bytes:Uint8Array;warnings:string[]}>{
   if(!writer?.elements.length)return {bytes,warnings:[]};

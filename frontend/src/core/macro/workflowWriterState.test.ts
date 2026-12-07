@@ -17,7 +17,7 @@ describe('workflow Writer ownership',()=>{
   it('preserves an editable table through duplication and reordering of actual PDF pages',async()=>{
     const doc=await PDFDocument.create();doc.addPage([400,600]);doc.addPage([400,600]);
     const recipe:MacroRecipe={id:'carry',name:'Carry table',steps:[
-      {op:'place_table',representation:'editable',selector:{mode:'list',pages:[1]},x:36,y:36,width:220,tableData:{columns:[{id:'c1'}],rows:[{id:'r1',cells:[{id:'a',text:'Valve'}]}]}},
+      {op:'place_table',representation:'editable',selector:{mode:'list',pages:[1]},x:36,y:36,width:220,tableData:{style:{fontSize:10},columns:[{id:'c1'}],rows:[{id:'r1',cells:[{id:'a',text:'Valve'}]}]}},
       {op:'duplicate_pages',selector:{mode:'list',pages:[1]}},
       {op:'reorder_pages',order:[3,2,1]},
     ]};

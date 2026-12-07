@@ -135,6 +135,7 @@ export type MacroStep = { enabled?: boolean } & (
       width: number;
       height?: number;
       content: string;
+      representation?:'editable'|'image';
       styles: import('../callout/types').CalloutStyles;
     }
   | {

@@ -111,7 +111,6 @@ export async function simulateMacroDryRun(
     depth = 0,
     branchSelection?: number[],
     pendingSelections?: number[][],
-    _alreadyExpanded = false,
   ): Promise<void> => {
     if (depth > 16) {
       errors.push('Conditional nesting exceeds dry-run safety depth.');
@@ -251,7 +250,7 @@ export async function simulateMacroDryRun(
           logs.push(`  → conditional: ${matched ? 'then' : 'else'} branch (${selectedBranch.length} step(s))`);
           // Nested execution now commits selector/current-page effects between
           // substeps; apply the same semantics during preflight.
-          await simulateSteps(selectedBranch, depth + 1, undefined, undefined, true);
+          await simulateSteps(selectedBranch, depth + 1, undefined, undefined);
         } else if (op === 'apply_template_vars') {
           Object.assign(templateVars, step.vars);
         } else if (op === 'replace_page') {

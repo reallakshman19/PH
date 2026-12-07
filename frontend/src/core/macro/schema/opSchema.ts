@@ -531,13 +531,14 @@ const OP_SCHEMAS: MacroOpSchema[] = [
     op: 'place_rich_textbox',
     label: 'Place Rich Textbox',
     category: 'content',
-    description: 'Rasterize sanitized HTML and place it into selected pages.',
+    description: 'Place formatted rich text using Writer V2 or the existing image representation.',
     fields: [
       OPTIONAL_PAGE_SELECTOR_FIELD,
       X_FIELD,
       Y_FIELD,
       WIDTH_FIELD,
       HEIGHT_FIELD,
+      {name:'representation',label:'PDF output',kind:'select',options:['editable','image'],help:'Editable retains Writer objects through compatible live workflows; Image preserves the legacy visual output.'},
       {
         name: 'content',
         label: 'HTML Content',
@@ -843,6 +844,7 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         width: 180,
         height: 60,
         content: '<strong>Reviewed</strong>',
+        representation:'editable',
         styles: {
           fontSize: 12,
           color: '#111827',

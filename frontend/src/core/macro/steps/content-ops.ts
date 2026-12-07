@@ -48,7 +48,7 @@ function getSelectionState(
   return {
     pageCount: state.pageCount,
     selectedPages: state.selectedPages,
-    currentPage: ctx.currentPage,
+    currentPage: state.currentPage??ctx.currentPage,
   };
 }
 
@@ -569,6 +569,14 @@ async function executePlaceRichTextbox(
       return warning('No pages matched place_rich_textbox selector.');
     }
 
+    const diagnostics:string[]=[];
+    if(step.representation==='editable'&&ctx.options?.__terminalWriterTable&&ctx.options.__writerFingerprint){
+      try{
+        const {prepareWorkflowRichText}=await import('../workflowRichText');
+        const elements=await prepareWorkflowRichText(state.workingBytes,step,toZeroBasedPageIndices(pages),ctx.options.__writerFingerprint,ctx.options.abortSignal);
+        return success('Staged '+elements.length+' editable Writer textbox(es).',[{type:'writer_table_staged',elements}]);
+      }catch(error){if(isOperationCancelledError(error)||ctx.options?.abortSignal?.aborted)throw error;diagnostics.push('Editable textbox unavailable; retained visual output. '+String(error));}
+    }else if(step.representation==='editable')diagnostics.push('Editable textbox requires a compatible live workflow; retained visual output.');
     const imageBytes = await captureHtmlToPng(
       step.content,
       step.width,
@@ -588,12 +596,13 @@ async function executePlaceRichTextbox(
       signal: ctx.options?.abortSignal,
     });
 
-    return success(
-      `Placed rich text on ${pages.length} page(s)`,
+    const result=success(
+      `Placed rich text on ${pages.length} page(s)`+(diagnostics.length?' '+diagnostics.join(' '):''),
       [
         bytesEffect(updatedBytes),
       ],
     );
+    return diagnostics.length?{...result,status:'warning'}:result;
   } catch (err) {
     return failure(err);
   }
