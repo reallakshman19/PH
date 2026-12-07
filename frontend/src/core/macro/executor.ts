@@ -16,6 +16,7 @@ import { templateVarEngine } from './template-vars';
 import type {
   MacroDryRunDiff,
   MacroRecipe,
+  MacroStep,
   MacroExecutionContext,
 } from './types';
 import { simulateMacroDryRun } from './dry-run';

@@ -134,8 +134,8 @@ describe('CtxBar annotate mode', () => {
     for (const activeMode of ['annotate', 'draw', 'engg'] as const) {
       useEditorStore.setState({ activeMode });
       rerender(<CtxBar />);
-      expect(screen.queryByRole('button', { name: 'Scale', exact: true })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'CAD & Scale', exact: true })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Scale$/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^CAD & Scale$/ })).toBeNull();
       expect(screen.queryByText('Drawing Scale Calibration')).toBeNull();
     }
   });
