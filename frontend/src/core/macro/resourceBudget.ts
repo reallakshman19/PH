@@ -198,8 +198,10 @@ export function inspectMacroRecipeBudget(
   overrides: Partial<MacroResourceLimits> | MacroResourceLimits = {},
 ): MacroRecipeBudgetReport {
   const limits = resolveMacroResourceLimits(overrides);
-  const seen = new Set<object>();
-  const stack: Array<{ value: unknown; depth: number; key: string | null }> = [
+  // Only ancestors form a cycle. Shared objects are valid recipe values and
+  // must still be charged on every occurrence in the serialized recipe.
+  const ancestors = new Set<object>();
+  const stack: Array<{ value: unknown; depth: number; key: string | null; leave?: boolean }> = [
     { value: recipe, depth: 0, key: null },
   ];
   let nodes = 0;
@@ -209,6 +211,7 @@ export function inspectMacroRecipeBudget(
   while (stack.length > 0) {
     const current = stack.pop();
     if (!current) break;
+    if (current.leave) { ancestors.delete(current.value as object); continue; }
 
     nodes += 1;
     if (nodes > limits.maxRecipeNodes) {
@@ -253,13 +256,14 @@ export function inspectMacroRecipeBudget(
 
     if (!current.value || typeof current.value !== 'object') continue;
 
-    if (seen.has(current.value)) {
+    if (ancestors.has(current.value)) {
       throw new MacroResourceLimitError(
         'MACRO_CYCLIC_VALUE',
         'Macro recipe contains a cyclic object graph.',
       );
     }
-    seen.add(current.value);
+    ancestors.add(current.value);
+    stack.push({ ...current, leave: true });
 
     if (Array.isArray(current.value)) {
       for (let index = current.value.length - 1; index >= 0; index -= 1) {

@@ -6,6 +6,7 @@ import type {RetainedWorkflowPdfSession} from './retainedPdfSession';
 import type {MacroExecutionContext,MacroRecipe} from '../types';
 import type {PdfMutationCommitResult} from '@/core/pdf-mutation/types';
 import {getMacroExecutionBudget,MacroResourceLimitError} from '../resourceBudget';
+import {workflowWorkerScheduler} from './workflowWorkerScheduler';
 
 type Mode=NonNullable<MacroRecipe['pdfMutationMode']>;
 type Recovery=NonNullable<MacroRecipe['pdfWorkerRecovery']>;
@@ -43,7 +44,7 @@ export class WorkflowPdfExecution{
     if(mode==='worker'&&!this.workerUnavailable){
       try{
         const worker=this.worker??=new WorkflowCalloutWriter();
-        const task=worker.mutate(source,operation,signal);
+        const task=workflowWorkerScheduler.run('workflow PDF worker',signal,()=>worker.mutate(source,operation,signal));
         const response=await (budget?budget.run(task,'workflow PDF worker',()=>worker.dispose()):task);
         result=response;appended=response.incremental;
       }catch(error){

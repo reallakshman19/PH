@@ -1,6 +1,7 @@
 import {createDefaultTesseractRecognizer,createDefaultTesseractWorker,createTesseractJsEngine,type TesseractWorkerFactory,type TesseractWorkerLike} from './tesseractJsEngine';
 import {raceWithAbort,throwIfAborted} from '@/core/cancellation/operationCancellation';
 import {createOcrEngineRegistry} from './ocrEngineRegistry';
+import {workflowWorkerScheduler} from '@/core/macro/workers/workflowWorkerScheduler';
 
 /** One serial worker per workflow. Language changes, failures and cancellation
  * retire the worker; independent jobs never share mutable Tesseract parameters. */
@@ -15,7 +16,7 @@ export class TesseractRunLease {
   constructor(factory:TesseractWorkerFactory=createDefaultTesseractWorker){this.factory=factory;}
   readonly registry=createOcrEngineRegistry([createTesseractJsEngine({recognizer:{
     recognize:input=>{
-      const task=this.tail.then(async()=>{
+      const task=this.tail.then(()=>workflowWorkerScheduler.run('workflow OCR worker',input.signal,async()=>{
         throwIfAborted(input.signal,'workflow OCR');
         if(this.closed)throw Error('Workflow OCR lease closed.');
         if(this.worker&&this.language!==input.language)await this.retire();
@@ -33,7 +34,7 @@ export class TesseractRunLease {
           throwIfAborted(input.signal,'workflow OCR result');
           return data;
         }catch(error){await this.retire();throw error;}
-      });
+      }));
       this.tail=task.catch(()=>undefined);
       return task;
     },

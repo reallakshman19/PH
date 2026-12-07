@@ -216,6 +216,10 @@ export class PdfLibMutationSession implements PdfMutationSession {
       throwIfAborted(this.signal, 'remove pages');
       this.document.removePage(ordered[position]!);
     }
+    // pdf-lib 1.17.1 removePage updates the catalog and pageCount, but
+    // does not invalidate its page cache. Retained sessions subsequently
+    // resolving by index would otherwise mutate the deleted page.
+    (this.document as unknown as { pageCache: { invalidate(): void } }).pageCache.invalidate();
     restorePageLabels(this.document,this.lib,labels);
   }
 
