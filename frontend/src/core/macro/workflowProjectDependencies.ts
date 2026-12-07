@@ -64,10 +64,12 @@ export function remapWorkflowProject(project:WorkflowProjectDependencies|undefin
   if(engineering){
     const regions=engineering.regions?.flatMap(region=>{const index=indexFor(region.pageNumber-1);return index===undefined?[]:[{...region,pageNumber:index+1,pageId:undefined}];});
     const regionIds=new Set(regions?.map(region=>region.id));
+    const groups=engineering.recognitionGroups?.filter(group=>group.primaryRegionIds.every(id=>regionIds.has(id))&&group.relatedRegions.every(relation=>regionIds.has(relation.regionId)));
+    const groupIds=new Set(groups?.map(group=>group.id));
     mappedEngineering={
       objects:engineering.objects.flatMap(item=>{const index=indexFor(item.pageNumber-1);return index===undefined?[]:[{...item,pageNumber:index+1,pageId:undefined}];}),
       calibrations:Object.fromEntries(Object.entries(engineering.calibrations).flatMap(([page,calibration])=>{const index=indexFor(Number(page)-1);return index===undefined?[]:[[index+1,calibration]];})),
-      regions,recognitionGroups:engineering.recognitionGroups?.filter(group=>group.primaryRegionIds.every(id=>regionIds.has(id))&&group.relatedRegions.every(relation=>regionIds.has(relation.regionId))),
+      regions:regions?.map(region=>{const recognition=region.recognition;if(!recognition)return region;return {...region,recognition:{...recognition,groupId:recognition.groupId&&groupIds.has(recognition.groupId)?recognition.groupId:undefined,relatedRegionIds:recognition.relatedRegionIds?.filter(id=>regionIds.has(id)),parentRegionId:recognition.parentRegionId&&regionIds.has(recognition.parentRegionId)?recognition.parentRegionId:undefined}};}),recognitionGroups:groups,
     };
     if((engineering.recognitionGroups?.length??0)!==(mappedEngineering.recognitionGroups?.length??0))warnings.push('Cross-page engineering groups remain in the full source project.');
   }

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {bindEngineeringRevision,captureEngineeringData} from '@/core/engineering-workspace/store';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { MemorySource } from '@/adapters/document-source/MemorySource';
 import { MemoryRevisionStore } from '@/adapters/revision-store/MemoryRevisionStore';
@@ -175,6 +176,21 @@ describe('document transaction history memory', () => {
     });
   });
 
+  it('rotates engineering geometry and restores revision ownership through undo and redo',async()=>{
+    const session=useSessionStore.getState(),before=session.workingBytes!;
+    const object={...beforeAnnotation,id:'eng-test',type:'shape-rect' as const,pageId:'stable-page',origin:'vector' as const,rect:{x:10,y:20,width:30,height:40}};
+    const engineering={objects:[object],calibrations:{1:{scaleRatio:2,unit:'mm' as const,precision:2}}};
+    bindEngineeringRevision(engineering,before);
+    try{
+      const graph=session.pageGraph!;
+      await commitDocumentMutation({command:command('hash-1','rotate-engineering'),label:'Rotate engineering',beforeBytes:before,afterBytes:Uint8Array.from([2]),nextPageGraph:{...graph,pages:graph.pages.map(page=>({...page,rotation:90 as const}))},revisionMetadata:{beforePageCount:1,afterPageCount:1}});
+      const current=()=>captureEngineeringData(useSessionStore.getState().workingBytes);
+      expect(current()?.objects[0].rect).toEqual({x:782,y:10,width:40,height:30});
+      expect(current()?.calibrations[1].scaleRatio).toBe(2);
+      expect(await applyUndo()).toBe(true);expect(current()?.objects[0].rect).toEqual(object.rect);
+      expect(await applyRedo()).toBe(true);expect(current()?.objects[0].rect).toEqual({x:782,y:10,width:40,height:30});
+    }finally{bindEngineeringRevision(null,useSessionStore.getState().workingBytes);}
+  });
   it('retains staged image asset ownership through structural undo and redo',async()=>{
     const persistence=createMemoryWriterPersistence();setWriterPersistenceAdapterForTests(persistence);
     const now=new Date().toISOString();const asset={id:'macro-image',documentFingerprint:'hash-1',kind:'image' as const,mimeType:'image/png',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=',createdAt:now,updatedAt:now};

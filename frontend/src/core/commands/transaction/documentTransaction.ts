@@ -723,7 +723,7 @@ export async function commitDocumentMutation(
 
     if (!isDocumentSessionOwnerCurrent(owner)) throw new StaleDocumentMutationError();
     afterSnapshot=captureSnapshot();
-    if(engineeringWarnings.length)warn('history','Engineering dependency transfer advisory',{warnings:engineeringWarnings});
+
     if (preparedJournal) {
       const committedTransaction =
         useHistoryStore.getState().peekUndo();
@@ -834,6 +834,10 @@ export async function commitDocumentMutation(
     throw new DocumentMutationTransactionError('commit','Structural rollback incomplete; working model retained without claiming a restored cursor',error);
   }
 
+  if(engineeringWarnings.length){
+    warn('history','Engineering dependency transfer advisory',{warnings:engineeringWarnings});
+    useToastStore.getState().addToast({type:'info',title:'Engineering transfer advisory',message:engineeringWarnings.join(' '),duration:10000});
+  }
   return {
     nextBytes: effectiveAfterBytes,
     nextPageCount: afterPageCount,

@@ -22,7 +22,8 @@ export async function captureLiveSplitGuard(session:Session,writer:Writer,identi
   ]);
   const key=session.documentKey;
   const annotation=useAnnotationStore.getState(),callouts=useCalloutStore.getState(),form=useAcroFormStore.getState(),ocr=useOcrStore.getState(),engineering=useEngineeringStore.getState();
-  if(annotation.nativeDeletionTombstones.length||callouts.elements.length||form.dirtyFieldNames.length||ocr.result||ocr.regions.length||ocr.corrections.length||captureEngineeringData(session.workingBytes)||engineeringDataStale(session.workingBytes)||engineeringSessions(key).size)return undefined;
+  if(annotation.nativeDeletionTombstones.length||callouts.elements.length||form.dirtyFieldNames.length||((ocr.result||ocr.regions.length||ocr.corrections.length)&&ocr.documentFingerprint!==key)||engineeringDataStale(session.workingBytes)||engineeringSessions(key).size)return undefined;
+  const engineeringData=captureEngineeringData(session.workingBytes);
   const assertCurrent=()=>{
     const live=useWriterV2Store.getState(),a=useAnnotationStore.getState(),o=useOcrStore.getState();
     if(!sameMacroSource(identity,snapshotMacroPreview(identity.recipeSignature,useSessionStore.getState()))
@@ -34,7 +35,17 @@ export async function captureLiveSplitGuard(session:Session,writer:Writer,identi
       throw Error('Live document or editable dependencies changed during Split.');
   };
   try{assertCurrent();}catch{return undefined;}
-  return {assertCurrent,canRemove:indices=>!workflowFlowCrossesSelection(writer.elements,indices)&&!annotation.annotations.some(item=>indices.includes(item.pageNumber-1))};
+  return {assertCurrent,canRemove:indices=>{
+    const selected=new Set(indices);
+    if(workflowFlowCrossesSelection(writer.elements,indices)||annotation.annotations.some(item=>selected.has(item.pageNumber-1)))return false;
+    const regions=new Map(engineeringData?.regions?.map(region=>[region.id,region.pageNumber-1]));
+    // A recognition group spanning both outputs cannot be separated without
+    // losing its cross-region coordinate transform. Keep both editable files.
+    return !(engineeringData?.recognitionGroups??[]).some(group=>{
+      const members=[...group.primaryRegionIds,...group.relatedRegions.map(item=>item.regionId)].map(id=>regions.get(id));
+      return members.some(index=>index===undefined)||members.some(index=>selected.has(index!))&&members.some(index=>!selected.has(index!));
+    });
+  }};
 }
 
 /** Durable custody precedes deletion; on a conflict the already computed

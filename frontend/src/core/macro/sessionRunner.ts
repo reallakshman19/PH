@@ -60,6 +60,8 @@ async function runMacroRecipeAgainstSessionNow(
   const splitRun=!dryRun&&analyzeMacroWorkflowRisk(recipe).destructiveOps.includes('split_pages');
   const liveOverlay=writerAtStart.documentMeta?.mode==='pdfOverlay'&&writerAtStart.currentDocumentFingerprint===session.documentKey;
   const containsExtract=(steps:MacroRecipe['steps']):boolean=>steps.some(step=>step.enabled!==false&&(step.op==='extract_pages'||(step.op==='conditional'&&(containsExtract(step.then)||containsExtract(step.else??[])))));
+  const directSplit=recipe.steps.length===1&&recipe.steps[0].op==='split_pages'&&recipe.steps[0].enabled!==false;
+  const capturedSplitGuard=directSplit&&splitRun&&!detachedSource&&!previewChanged?await (await import('./liveSplitPublication')).captureLiveSplitGuard(session,writerAtStart,executionIdentity):undefined;
   let project:WorkflowProjectDependencies|undefined;
   const captureWarnings:string[]=[];
   if(!dryRun&&session.documentKey&&(splitRun||containsExtract(recipe.steps))&&!detachedSource){
@@ -79,9 +81,7 @@ async function runMacroRecipeAgainstSessionNow(
   const supportedSplitOverlay=detachedRun&&(liveOverlay&&writerAtStart.elements.length>0||hasWorkflowProject(project))&&!writerAtStart.elements.some(element=>element.flowToPages);
   // Capture only the compatible live Split ownership set; all other cases
   // retain the existing detached-output recovery path.
-  const directSplit=recipe.steps.length===1&&recipe.steps[0].op==='split_pages'&&recipe.steps[0].enabled!==false;
-  const liveSplitGuard=directSplit&&splitRun&&liveOverlay&&supportedSplitOverlay&&!detachedSource&&!previewChanged&&!hasWorkflowProject(project)&&!captureWarnings.length
-    ?await (await import('./liveSplitPublication')).captureLiveSplitGuard(session,writerAtStart,executionIdentity):undefined;
+  const liveSplitGuard=capturedSplitGuard&&supportedSplitOverlay&&!project?.engineeringV3&&!project?.ocrProject?.writerInsertionQueue.candidates.length&&!captureWarnings.length?capturedSplitGuard:undefined;
   const runtimeRecipe: MacroRecipe = dryRun
     ? {
         ...recipe,
