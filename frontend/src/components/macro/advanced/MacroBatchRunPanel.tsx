@@ -70,6 +70,10 @@ export const MacroBatchRunPanel: React.FC<MacroBatchRunPanelProps> = ({
         selectAllPages:selectAll,
         continueOnError: true,
         abortSignal: controller.signal,
+        onRecoveryOutputs:async (files,identity)=>{
+          const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(files,{sourceKind:'macro',sourceRecipeId:identity.recipeId,sourceRecipeSha256:identity.recipeSha256,sourceInputIndex:identity.inputIndex,sourceFileName:identity.fileName,sourceSha256:identity.sourceSha256,batchRunId:identity.batchRunId});
+          if(custody.warning)addToast({type:'info',title:'Recovery storage warning',message:custody.warning});
+        },
         onOutputs: async (outputs) => {
           throwIfAborted(controller.signal, 'batch PDF custody');
           // All PDFs from one input are verified and added in ONE queue change.

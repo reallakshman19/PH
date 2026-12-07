@@ -66,6 +66,23 @@ describe('WP07 R4 durable batch output custody contract', () => {
     configureBatchCustodyAdapter(adapter);
   });
 
+  it('retains ordinary workflow outputs across rehydration and retires only acknowledged copies',async()=>{
+    const rows=new Map<string,import('./outputQueueStore').MacroOutputQueueItem>();
+    const persistent:BatchCustodyAdapter={...adapter,persistent:true,async loadWorkflowOutputs(){return [...rows.values()];},async stageWorkflowOutputs(items){for(const row of items)rows.set(row.id,row);},async deleteWorkflowOutputs(ids){for(const id of ids)rows.delete(id);}};
+    configureBatchCustodyAdapter(persistent);
+    const original=await outputGroup();const result=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(original.map(item=>({name:item.outputName,bytes:item.bytes})),{sourceKind:'macro'});
+    expect(result.warning).toBeUndefined();expect(rows.size).toBe(2);
+    configureBatchCustodyAdapter(persistent);await useMacroOutputQueueStore.getState().hydrateWorkflowOutputs();
+    expect(useMacroOutputQueueStore.getState().outputs.map(row=>row.id)).toEqual(result.ids);
+    useMacroOutputQueueStore.getState().clearOutputs();expect(useMacroOutputQueueStore.getState().outputs).toHaveLength(2);
+    await useMacroOutputQueueStore.getState().acknowledgeWorkflowOutput(result.ids[0]);expect(rows.size).toBe(1);
+  });
+  it('falls back to session custody when persistent output storage rejects a write',async()=>{
+    configureBatchCustodyAdapter({...adapter,persistent:true,async stageWorkflowOutputs(){throw Error('Storage quota');}});
+    const result=await useMacroOutputQueueStore.getState().enqueueDurableOutputs([{name:'recovered.pdf',bytes:new Uint8Array([1,2,3])}]);
+    expect(result.warning).toContain('Storage quota');expect(useMacroOutputQueueStore.getState().outputs[0].workflowCustody).toBe('volatile');
+  });
+
   it('restores all per-input PDFs and the report after a simulated browser-context restart', async () => {
     const files = await outputGroup();
     const ids = await useMacroOutputQueueStore.getState().enqueueBatchOutputs(files);
