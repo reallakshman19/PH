@@ -18,6 +18,9 @@ export interface EditorActions {
   setInspectorTab: (tab: InspectorTab) => void;
   setLeftPanelWidth: (width: number) => void;
   setRightPanelWidth: (width: number) => void;
+  setLeftPanelVisible: (visible: boolean) => void;
+  setRightPanelVisible: (visible: boolean) => void;
+  resetPanelLayout: () => void;
   setMacroBuilderOpen: (open: boolean) => void;
   setMacroBuilderSource: (source: string | null) => void;
   setMobileDrawerOpen: (open: boolean) => void;
@@ -34,14 +37,24 @@ export interface EditorActions {
   toggleCadToolsOpen: () => void;
 }
 
-export const useEditorStore = create<EditorState & EditorActions>((set) => ({
-  activeTool: 'select',
-  annotationPlacementVersion: 0,
-  activeMode: 'annotate',
+const DEFAULT_PANEL_LAYOUT = {
   sidebarTab: 'thumbnails',
   inspectorTab: 'properties',
   leftPanelWidth: 16,
   rightPanelWidth: 18,
+  lastLeftPanelWidth: 16,
+  lastRightPanelWidth: 18,
+} as const;
+
+export function isPanelVisible(width: number): boolean {
+  return width > 0.1;
+}
+
+export const useEditorStore = create<EditorState & EditorActions>((set) => ({
+  activeTool: 'select',
+  annotationPlacementVersion: 0,
+  activeMode: 'annotate',
+  ...DEFAULT_PANEL_LAYOUT,
   macroBuilderOpen: false,
   macroBuilderSource: null,
   mobileDrawerOpen: false,
@@ -68,8 +81,25 @@ export const useEditorStore = create<EditorState & EditorActions>((set) => ({
   )),
   setSidebarTab: (sidebarTab) => set({ sidebarTab }),
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
-  setLeftPanelWidth: (leftPanelWidth) => set({ leftPanelWidth }),
-  setRightPanelWidth: (rightPanelWidth) => set({ rightPanelWidth }),
+  setLeftPanelWidth: (width) => set((state) => isPanelVisible(width)
+    ? { leftPanelWidth: width, lastLeftPanelWidth: width }
+    : { leftPanelWidth: 0, lastLeftPanelWidth: isPanelVisible(state.leftPanelWidth) ? state.leftPanelWidth : state.lastLeftPanelWidth }),
+  setRightPanelWidth: (width) => set((state) => isPanelVisible(width)
+    ? { rightPanelWidth: width, lastRightPanelWidth: width }
+    : { rightPanelWidth: 0, lastRightPanelWidth: isPanelVisible(state.rightPanelWidth) ? state.rightPanelWidth : state.lastRightPanelWidth }),
+  setLeftPanelVisible: (visible) => set((state) => {
+    if (visible === isPanelVisible(state.leftPanelWidth)) return state;
+    return visible
+      ? { leftPanelWidth: state.lastLeftPanelWidth }
+      : { leftPanelWidth: 0, lastLeftPanelWidth: state.leftPanelWidth };
+  }),
+  setRightPanelVisible: (visible) => set((state) => {
+    if (visible === isPanelVisible(state.rightPanelWidth)) return state;
+    return visible
+      ? { rightPanelWidth: state.lastRightPanelWidth }
+      : { rightPanelWidth: 0, lastRightPanelWidth: state.rightPanelWidth };
+  }),
+  resetPanelLayout: () => set(DEFAULT_PANEL_LAYOUT),
   setMacroBuilderOpen: (macroBuilderOpen) => set({ macroBuilderOpen }),
   setMacroBuilderSource: (macroBuilderSource) => set({ macroBuilderSource }),
   setMobileDrawerOpen: (mobileDrawerOpen) => set({ mobileDrawerOpen }),

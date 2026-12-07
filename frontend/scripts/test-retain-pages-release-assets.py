@@ -54,6 +54,14 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.assertEqual(release.retain(self.dest, self.old), 1)
         self.assertFalse((self.dest / C).exists())
 
+    def test_reads_legacy_manifest_without_republishing_its_name_or_older_assets(self):
+        self.archive([(A, b'last current'), (C, b'previously retained'), (release.LEGACY_MANIFEST,
+                      json.dumps({'schemaVersion': 1, 'assets': [A]}).encode())])
+        self.assertEqual(release.retain(self.dest, self.old), 1)
+        self.assertTrue((self.dest / A).exists())
+        self.assertFalse((self.dest / C).exists())
+        self.assertFalse((self.dest / release.LEGACY_MANIFEST).exists())
+
     def test_rejects_collision_and_missing_manifest_asset(self):
         for entries in [
             [(B, b'different bytes under same hash name')],

@@ -17,7 +17,7 @@ import { useOcrStore } from '@/core/ocr/ocrStore';
 import { createOcrProjectPayloadFromStore, hydrateOcrStoreFromProjectPayload } from '@/core/ocr/ocrHydrationBridge';
 import { recoverStoreOcrViewportsFromMatchingPdf } from '@/core/ocr/ocrViewportRecovery';
 import { admitAndOpenPdfFile, firstAdmissionErrorMessage } from '@/core/admission/openPdf';
-import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
+import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { buildCurrentFlattenedPdf, performEditablePdfSave } from '@/core/document/fileSaveWorkflow';
 import { inspectPdfSignatureRisk } from '@/core/pdf-signatures/signatureRisk';
 import { useToastStore } from '@/core/toast/store';
@@ -64,6 +64,26 @@ import {
   downloadCurrentWriterCommentSummary,
   type WriterCommentSummaryFormat,
 } from '@/core/writer-v2/export/writerCommentSummary';
+
+// Tie the warning to the document and the exact committed Writer model it read.
+function captureWriterReviewBasis(owner: DocumentMutationOwner) {
+  const { currentDocumentFingerprint, documentMeta, elements, assetRecords, editingId } = useWriterV2Store.getState();
+  return { owner, currentDocumentFingerprint, documentMeta, elements, assetRecords, editingId };
+}
+
+type WriterReviewBasis = ReturnType<typeof captureWriterReviewBasis>;
+
+function writerReviewIsCurrent(basis: WriterReviewBasis) {
+  const current = captureWriterReviewBasis(basis.owner);
+  return isDocumentMutationOwnerCurrent(basis.owner)
+    && current.currentDocumentFingerprint === basis.currentDocumentFingerprint
+    && current.documentMeta === basis.documentMeta
+    && current.elements === basis.elements
+    && current.assetRecords === basis.assetRecords
+    && current.editingId === basis.editingId;
+}
+
+const writerReviewStale = 'The document or Writer contents changed. Start the export again to review the current version.';
 
 interface ResponsiveBtnProps {
   icon: React.ComponentType<{ className?: string }>;
@@ -133,8 +153,10 @@ export const WriterV2ToolbarControls: React.FC = () => {
   const [pendingPreflight, setPendingPreflight] = React.useState<{
     label: string;
     result: WriterExportPreflightResult;
-    action: () => Promise<void>;
+    action: (basis: WriterReviewBasis) => Promise<void>;
+    basis: WriterReviewBasis;
   } | null>(null);
+  const preflightRunning = React.useRef(false);
 
   const activeWriterTool = useWriterV2Store((state) => state.activeWriterTool);
   const setActiveWriterTool = useWriterV2Store((state) => state.setActiveWriterTool);
@@ -178,7 +200,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
     void runRichToolbarAction(actionId, label);
   };
 
-  const exportFlattenedPdf = async () => {
+  const exportFlattenedPdf = async (basis: WriterReviewBasis) => {
     if (!sourceBytes && !isBlankDocument) {
       failSaveOperation('No PDF or blank Writer document is open for Writer PDF export.');
       return;
@@ -188,6 +210,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
       beginExportOperation('Exporting Writer PDF…');
 
       const { bytes } = await buildCurrentFlattenedPdf();
+      if (!writerReviewIsCurrent(basis)) throw new Error(writerReviewStale);
 
       downloadWriterBytes(
         bytes,
@@ -203,16 +226,16 @@ export const WriterV2ToolbarControls: React.FC = () => {
     }
   };
 
-  const exportEditablePdf = async () => {
-    const owner = captureDocumentMutationOwner();
+  const exportEditablePdf = async (basis: WriterReviewBasis) => {
+    const { owner } = basis;
     if (!owner.session.workingBytes) {
       failSaveOperation('No PDF is open for editable Writer PDF export.');
       return;
     }
     const risk = await inspectPdfSignatureRisk(owner.session.workingBytes);
-    if (!isDocumentMutationOwnerCurrent(owner)) return;
+    if (!writerReviewIsCurrent(basis)) throw new Error(writerReviewStale);
     if (risk.status !== 'UNSIGNED') {
-      const message = 'Use File → Download editable copy to review the signature warning before exporting.';
+      const message = 'Use File → Recovery → Download editable copy to review the signature warning before exporting.';
       failSaveOperation(message);
       useToastStore.getState().addToast({ type: 'error', title: 'Editable PDF not exported', message });
       return;
@@ -312,7 +335,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
       if(!isDocumentMutationOwnerCurrent(owner))throw new Error('The open PDF changed before project export.');
       await flushWriterEditorForSave();
       if(!isDocumentMutationOwnerCurrent(owner))throw new Error('The open PDF changed during Writer edit capture.');
-      beginExportOperation('Exporting editable DocPlane project…');
+      beginExportOperation('Exporting editable DocSpace project…');
       await autosaveCurrentWriterDraft(undefined, { force: true });
 
       const liveSession = useSessionStore.getState();
@@ -378,8 +401,8 @@ export const WriterV2ToolbarControls: React.FC = () => {
       });
       const included = [cadPathEdits?.length ? 'CAD path edits' : '', schematicPages?.length ? 'schematic review' : '', engineering ? 'Canvas/MTO data' : '', ntsJoins?.length ? 'NTS joins' : ''].filter(Boolean).join(' and ');
       completeSaveOperation(omitted
-        ? `Editable DocPlane project exported with warning: not included from an earlier PDF or Canvas revision: ${omitted}.`
-        : included ? `Editable DocPlane project exported with ${included}.` : 'Editable DocPlane project exported.');
+        ? `Editable DocSpace project exported with warning: not included from an earlier PDF or Canvas revision: ${omitted}.`
+        : included ? `Editable DocSpace project exported with ${included}.` : 'Editable DocSpace project exported.');
     } catch (error) {
       failSaveOperation(error instanceof Error ? error.message : String(error));
     }
@@ -568,45 +591,93 @@ export const WriterV2ToolbarControls: React.FC = () => {
     }
   };
 
+  const notifyWriterExportFailure = (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    failSaveOperation(message);
+    useToastStore.getState().addToast({ type: 'error', title: 'Writer export not completed', message });
+  };
+
   const runWithWriterPreflight = async (
     label: string,
-    action: () => Promise<void>,
+    action: (basis: WriterReviewBasis) => Promise<void>,
   ) => {
-    const result = await runCurrentWriterExportPreflight();
+    if (preflightRunning.current) return;
+    preflightRunning.current = true;
+    setPendingPreflight(null);
+    try {
+      const owner = captureDocumentMutationOwner();
+      // A pending creation may mount a live editor. Never hold the operation
+      // queue while flushing, because the editor publishes into this queue.
+      await enqueueDocumentOperation(() => undefined);
+      if (!isDocumentMutationOwnerCurrent(owner)) throw new Error(writerReviewStale);
+      await flushWriterEditorForSave();
+      await enqueueDocumentOperation(() => undefined);
+      if (!isDocumentMutationOwnerCurrent(owner)) throw new Error(writerReviewStale);
 
-    if (result.hasErrors || result.hasWarnings) {
-      setPendingPreflight({
-        label,
-        result,
-        action,
-      });
-      return;
+      const basis = captureWriterReviewBasis(owner);
+      const result = await runCurrentWriterExportPreflight();
+      if (!writerReviewIsCurrent(basis)) throw new Error(writerReviewStale);
+      if (result.hasErrors || result.hasWarnings) {
+        setPendingPreflight({ label, result, action, basis });
+      } else {
+        await action(basis);
+      }
+    } catch (error) {
+      notifyWriterExportFailure(error);
+    } finally {
+      preflightRunning.current = false;
     }
+  };
 
-    await action();
+  const continuePendingExport = async () => {
+    if (!pendingPreflight || preflightRunning.current) return;
+    const { basis, action } = pendingPreflight;
+    preflightRunning.current = true;
+    setPendingPreflight(null);
+    try {
+      await enqueueDocumentOperation(() => undefined);
+      if (!writerReviewIsCurrent(basis)) throw new Error(writerReviewStale);
+      await action(basis);
+    } catch (error) {
+      notifyWriterExportFailure(error);
+    } finally {
+      preflightRunning.current = false;
+    }
   };
 
   const fixPendingRichContentClipping = async () => {
-    if (!pendingPreflight) return;
-
+    if (!pendingPreflight || preflightRunning.current) return;
+    const { basis } = pendingPreflight;
+    preflightRunning.current = true;
     try {
+      await enqueueDocumentOperation(() => undefined);
+      if (!writerReviewIsCurrent(basis)) {
+        setPendingPreflight(null);
+        throw new Error(writerReviewStale);
+      }
       beginExportOperation('Fitting clipped Writer rich boxes...');
-
       const fix = await fixRichContentClipIssues(pendingPreflight.result);
+      if (!isDocumentMutationOwnerCurrent(basis.owner)) {
+        setPendingPreflight(null);
+        throw new Error(writerReviewStale);
+      }
+      const updated = captureWriterReviewBasis(basis.owner);
       const refreshed = await runCurrentWriterExportPreflight();
-
-      setPendingPreflight({
-        ...pendingPreflight,
-        result: refreshed,
-      });
-
+      if (!writerReviewIsCurrent(updated)) {
+        setPendingPreflight(null);
+        throw new Error(writerReviewStale);
+      }
+      // If the user dismissed the dialog while the fix ran, do not reopen it.
+      setPendingPreflight(current => current === pendingPreflight ? { ...current, result: refreshed, basis: updated } : current);
       if (fix.changed) {
         completeSaveOperation(fix.message);
       } else {
         failSaveOperation(fix.message);
       }
     } catch (error) {
-      failSaveOperation(error instanceof Error ? error.message : String(error));
+      notifyWriterExportFailure(error);
+    } finally {
+      preflightRunning.current = false;
     }
   };
 
@@ -728,7 +799,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
           // Visual export preflight belongs to rendered output, not project backup.
           void exportProjectZip();
         }}
-        title="Export editable DocPlane project (ZIP)"
+        title="Export editable DocSpace project (ZIP)"
       />
       <ResponsiveBtn
         icon={SlidersHorizontal}
@@ -765,7 +836,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
                 void runWithWriterPreflight('Editable PDF', exportEditablePdf);
               }}
               className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-              title="Save as editable .pdf - flattened for viewing, re-openable for editing in DocPlane"
+              title="Save as editable .pdf - flattened for viewing, re-openable for editing in DocSpace"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Editable PDF</span>
@@ -846,11 +917,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
           exportLabel={pendingPreflight.label}
           onCancel={() => setPendingPreflight(null)}
           onFixRichContentClipping={fixPendingRichContentClipping}
-          onContinue={() => {
-            const action = pendingPreflight.action;
-            setPendingPreflight(null);
-            void action();
-          }}
+          onContinue={() => void continuePendingExport()}
         />
       ) : null}
       <WriterTablePropertiesDock />

@@ -275,7 +275,7 @@ test('unsafe native Move offers an editable copy and does not remove the origina
   await expect(page.getByText(/Original PDF text remains visible and searchable/)).toBeVisible();
   await expect(page.getByTitle('Undo', { exact: true })).toBeEnabled();
   await page.getByRole('alert').filter({ hasText: 'Move text frame failed' })
-    .getByRole('button', { name: 'Close', exact: true }).click();
+    .getByRole('button', { name: 'Dismiss notification', exact: true }).click();
 
   await page.getByRole('tab', { name: 'Write', exact: true }).click();
   const [saved] = await Promise.all([

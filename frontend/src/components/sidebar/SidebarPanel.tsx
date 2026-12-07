@@ -1,4 +1,4 @@
-import React, { useEffect, useState, Suspense } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditorStore } from '@/core/editor/store';
 import { AutomateSidebar } from '@/components/sidebar/AutomateSidebar';
@@ -43,26 +43,18 @@ const SearchPanel = React.lazy(() =>
 );
 
 export const SidebarPanel: React.FC = () => {
-  const { sidebarTab, leftPanelWidth, setLeftPanelWidth } = useEditorStore(useShallow((state) => ({
+  const { sidebarTab, leftPanelWidth, setLeftPanelVisible } = useEditorStore(useShallow((state) => ({
     sidebarTab: state.sidebarTab,
     leftPanelWidth: state.leftPanelWidth,
-    setLeftPanelWidth: state.setLeftPanelWidth,
+    setLeftPanelVisible: state.setLeftPanelVisible,
   })));
-  const [previousWidth, setPreviousWidth] = useState(16);
   const hasPdf = useSessionStore((state) => Boolean(state.workingBytes));
   const isMobile = useIsMobile();
   const compactPagesHeader = sidebarTab === 'thumbnails' && hasPdf;
 
   const isCollapsed = leftPanelWidth <= 0.1;
 
-  const toggleCollapse = () => {
-    if (isCollapsed) {
-      setLeftPanelWidth(previousWidth < 10 ? 20 : previousWidth);
-    } else {
-      setPreviousWidth(leftPanelWidth);
-      setLeftPanelWidth(0);
-    }
-  };
+  const toggleCollapse = () => setLeftPanelVisible(isCollapsed);
 
   const getPanelTitle = () => {
     switch (sidebarTab) {

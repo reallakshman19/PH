@@ -45,7 +45,7 @@ test('PS→ISONOTE: paste table, annotate PDF, export evidence package', async (
   await page.getByText('Specialized workflows', { exact: true }).click();
 
   const recipeBuilder = page.getByTestId('ps-isonote-recipe-builder');
-  await expect(recipeBuilder).toBeVisible({ timeout: 15_000 });
+  await expect(recipeBuilder.getByRole('heading', { name: 'Find and Tag', exact: true })).toBeVisible({ timeout: 15_000 });
 
   await page.getByLabel('Find / Label / Callout table').fill(PS_ISONOTE_CSV);
 
@@ -59,7 +59,7 @@ test('PS→ISONOTE: paste table, annotate PDF, export evidence package', async (
   // Export only after the real reopened-PDF verification has finished;
   // otherwise Evidence ZIP correctly contains input.pdf, not annotated.pdf.
   await expect(recipeBuilder).toContainText(
-    /Verified 1 of 1 marker\(s\) and expected ISONOTE text/i,
+    /Verified 1 of 1 marker\(s\) and expected callout text/i,
     { timeout: 30_000 },
   );
   await expect(recipeBuilder).toContainText(/verified · 0 warning\(s\) · 0 error\(s\)/i);

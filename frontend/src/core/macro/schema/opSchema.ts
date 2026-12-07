@@ -1,3 +1,4 @@
+import { FIND_AND_TAG_BATCH_LABEL } from '../psIsonote/labels';
 import { buildVectorCalloutPlan } from '../psIsonote/professional/vectorCalloutPlan';
 import type {
   InsertPosition,
@@ -541,9 +542,9 @@ const OP_SCHEMAS: MacroOpSchema[] = [
   },
   {
     op: 'place_isonote_batch',
-    label: 'Place ISO Note Batch',
+    label: FIND_AND_TAG_BATCH_LABEL,
     category: 'content',
-    description: 'Place and verify the planned ISO Note callouts in one PDF write.',
+    description: 'Place and verify the planned matching callouts in one PDF write.',
     fields: [{ name: 'placements', label: 'Planned placements', kind: 'json', required: true }],
   },
   {

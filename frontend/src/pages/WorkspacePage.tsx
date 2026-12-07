@@ -58,7 +58,7 @@ export const WorkspacePage: React.FC = () => {
             <CtxBar />
             {/* Keep ribbon always mounted so its height never causes a layout shift. */}
             <div style={{ display: activeMode === 'write' ? undefined : 'none' }}>
-              <WriterRibbon />
+              <WriterRibbon visible={activeMode === 'write'} />
             </div>
           </>
         }

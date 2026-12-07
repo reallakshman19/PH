@@ -487,3 +487,60 @@ test('forged cached native geometry cannot gain Save authority by fabricating pr
   for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
   expect(Buffer.concat(chunks)).toEqual(Buffer.from(bytes));
 });
+test('selects imported FreeText at the painted ends after a 90° or 270° turn and after PDF reopen', async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  const pdf = await PDFDocument.create();
+  const sheet = pdf.addPage([612,792]);
+  const form = pdf.context.register(pdf.context.flateStream('q 0 .6 .2 rg 0 0 144 40 re f Q', {
+    Type:'XObject', Subtype:'Form', BBox:[0,0,144,40], Resources:{},
+  }));
+  const annot = pdf.context.register(pdf.context.obj({
+    Type:'Annot', Subtype:'FreeText', NM:PDFString.of('rotation-box'), P:sheet.ref,
+    Rect:[150,460,294,500], Contents:PDFString.of('Turned native textbox'), DA:PDFString.of('/Helv 10 Tf 0 g'), AP:{N:form},
+  }));
+  sheet.node.set(PDFName.of('Annots'),pdf.context.obj([annot]));
+  await open(page,await pdf.save());
+  const root = (current:Page) => current.locator('[data-native-annotation-id="rotation-box"]');
+  const hit = (current:Page) => root(current).locator('[data-native-annotation-hit-target]');
+  const image = (current:Page) => root(current).locator('[data-native-annotation-appearance]');
+  const assertPaintedHit = async (current:Page) => {
+    await expect(image(current)).toBeVisible();
+    const painted = await image(current).boundingBox();
+    const target = await hit(current).boundingBox();
+    expect(painted).not.toBeNull();
+    expect(target).not.toBeNull();
+    expect(painted!.height).toBeGreaterThan(painted!.width * 3);
+    for (const axis of ['x','y','width','height'] as const) expect(target![axis]).toBeCloseTo(painted![axis],0);
+    const edge = { x:painted!.x+painted!.width/2, y:painted!.y+painted!.height*.18 };
+    expect(await current.evaluate(({x,y})=>Boolean(document.elementFromPoint(x,y)?.closest('[data-native-annotation-hit-target]')), edge)).toBe(true);
+    await current.mouse.click(edge.x,edge.y);
+    await expect(root(current)).toHaveAttribute('data-native-selected','true');
+    await current.mouse.dblclick(edge.x,edge.y);
+    const inline = current.getByTestId('inline-text-editor-container');
+    await expect(inline).toBeVisible();
+    const editBounds = await inline.boundingBox();
+    expect(editBounds!.height).toBeGreaterThan(editBounds!.width * 3);
+    await current.keyboard.press('Escape');
+    await expect(inline).toHaveCount(0);
+  };
+  await hit(page).click();
+  const rotate = page.getByRole('combobox',{name:'Rotation',exact:true});
+  await rotate.selectOption('90');
+  await assertPaintedHit(page);
+  await rotate.selectOption('270');
+  await assertPaintedHit(page);
+  const output = await save(page);
+  const saved = await PDFDocument.load(output);
+  const native = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).lookup(0, PDFDict);
+  const savedRect = native.lookup(PDFName.of('Rect'), PDFArray);
+  expect([0,1,2,3].map(i=>savedRect.lookup(i,PDFNumber).asNumber())).toEqual([202,408,242,552]);
+  expect(native.lookup(PDFName.of('Contents'), PDFString).decodeText()).toBe('Turned native textbox');
+  const fresh = await browser.newContext();
+  try {
+    const reopened = await fresh.newPage();
+    await open(reopened,output);
+    await assertPaintedHit(reopened);
+    // /AP pixels already carry the exported turn on a fresh open; no CSS delta.
+    expect(await image(reopened).evaluate(el=>el.style.transform)).toBe('rotate(0deg)');
+  } finally { await fresh.close(); }
+});

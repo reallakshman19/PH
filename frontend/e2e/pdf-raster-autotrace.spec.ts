@@ -1,4 +1,4 @@
-import { openCanvasAndMto } from './fixtures/enggTools';
+import { openCanvasPdfTools, openMtoTakeoff } from './fixtures/enggTools';
 import { test, expect } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -53,7 +53,7 @@ test('Layer 5-6 Scanned/Raster PDF Auto-Trace Worker, Tuning Controls, and Snap 
   await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 15_000 });
 
   // 3. Port the raster-only page from Takeoff.
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   await expect(page.getByTestId('pdf-vector-port-panel')).toBeVisible({ timeout: 10_000 });
 
   await page.getByTestId('port-page-vectors-btn').click();
@@ -72,9 +72,9 @@ test('Layer 5-6 Scanned/Raster PDF Auto-Trace Worker, Tuning Controls, and Snap 
   });
   const pipeLocator = page.locator('[data-annotation-type="perimeter-takeoff"]');
   await expect(pipeLocator).toHaveCount(0);
-  const mto=page.getByTestId('takeoff-inspector-tab');
+  const mto=(await openMtoTakeoff(page)).getByTestId('takeoff-inspector-tab');
   await expect(mto.getByTestId('engineering-object-count')).toHaveText(/^[1-9]\d* Canvas/);
-  await mto.getByRole('checkbox',{name:/^Load /}).first().check();
+  await mto.getByRole('checkbox',{name:/^Select /}).first().check();
   await mto.getByRole('button',{name:'Publish checked geometry…'}).click();
   await mto.getByRole('button',{name:'Confirm Publish to PDF'}).click();
   await expect(pipeLocator.first()).toBeVisible();

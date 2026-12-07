@@ -51,9 +51,15 @@ describe('TopNav — mobile variant', () => {
     expect(screen.queryByPlaceholderText(/search or run a command/i)).not.toBeInTheDocument();
   });
 
-  it('does not render avatar or settings button in mobile variant', () => {
+  it('opens touch Settings without desktop panel resize controls', () => {
     render(<TopNav />);
     expect(screen.queryByTestId('theme-toggle')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Settings$/ }));
+    expect(screen.getByRole('dialog', { name: /^Settings$/ })).toBeVisible();
+    expect(screen.getByRole('radio', { name: /^System$/ })).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: /^Show sidebar$/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Close settings$/ }));
+    expect(screen.queryByRole('dialog', { name: /^Settings$/ })).not.toBeInTheDocument();
   });
 });
 
@@ -84,14 +90,16 @@ describe('TopNav — desktop variant', () => {
     });
   });
 
-  it('opens the unified Automate sidebar from the desktop mode tab', () => {
+  it('opens the unified Automate sidebar at its last width from the desktop mode tab', () => {
+    useEditorStore.getState().setLeftPanelWidth(23);
+    useEditorStore.getState().setLeftPanelVisible(false);
     render(<TopNav />);
 
     fireEvent.click(screen.getByRole('tab', { name: /Automate/i }));
 
     expect(useEditorStore.getState().activeMode).toBe('generate');
     expect(useEditorStore.getState().sidebarTab).toBe('macros');
-    expect(useEditorStore.getState().leftPanelWidth).toBe(20);
+    expect(useEditorStore.getState().leftPanelWidth).toBe(23);
   });
 
   it('renders unified desktop single-row header layout', () => {

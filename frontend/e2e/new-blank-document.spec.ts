@@ -1,4 +1,4 @@
-import { openCanvasAndMto, openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
+import { engineeringTools, openEnggTools, openMtoTakeoff } from './fixtures/enggTools';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
@@ -138,7 +138,7 @@ test('blank Canvas calibrates a 72 pt run and loads 3D only from the toolbar', a
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-annotation-type="perimeter-takeoff"]')).toHaveCount(1);
 
-  await openCanvasAndMto(page);
+  await openMtoTakeoff(page);
   const [csv] = await Promise.all([
     page.waitForEvent('download'),
     page.getByTestId('takeoff-inspector-tab').getByRole('button', { name: 'Export CSV' }).click(),
@@ -149,11 +149,11 @@ test('blank Canvas calibrates a 72 pt run and loads 3D only from the toolbar', a
   expect(requests).toHaveLength(0);
   expect(await page.evaluate(() => (window as Window & { blankCanvasContexts: { webgl: number } }).blankCanvasContexts.webgl)).toBe(0);
 
-  const open3d = (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: '3D Canvas' });
+  const open3d = (await engineeringTools(page)).getByRole('button', { name: 'Canvas', exact: true });
   await open3d.click();
   await expect(page.getByTestId('piping-3d-viewer')).toBeVisible();
   await expect.poll(() => requests.length).toBe(1);
-  await page.getByRole('button', { name: 'Return to 2D' }).click();
+  await page.getByRole('button', { name: 'Back to PDF' }).click();
   await expect(open3d).toBeFocused();
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
   const saved = await downloadPdfBytes(page);
@@ -262,9 +262,14 @@ test('PDF Open and drop protect an unsaved standalone drawing until explicit dis
   pdf.addPage([500,400]);
   const valid=Buffer.from(await pdf.save());
   await openPdf('broken.pdf',Buffer.from('not a PDF'));
-  await expect(page.getByText(/does not contain a PDF header signature/)).toBeVisible();
+  const invalidToast=page.getByRole('alert').filter({hasText:/does not contain a PDF header signature/});
+  await expect(invalidToast).toBeVisible();
+  await expect(workspace).toBeVisible();
   await expect(count).toContainText('1 CAD edit');
   expect(confirmations).toEqual([]);
+  // A sticky admission alert overlaps the top-right save control until dismissed.
+  await invalidToast.getByRole('button',{name:'Dismiss notification',exact:true}).click();
+  await expect(invalidToast).toHaveCount(0);
 
   // One blank synthetic PDF encrypted with the test-only password
   // pdfhub-test-password. Cancel is exercised without submitting it.

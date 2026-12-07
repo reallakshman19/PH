@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -135,7 +136,7 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
   await expect(tableBox).toHaveCount(1);
   await page.getByRole('tab',{name:'File',exact:true}).click();
   const [saved]=await Promise.all([page.waitForEvent('download'),
-    page.getByRole('button',{name:'Download editable copy',exact:true}).click()]);
+    (await editableCopyAction(page)).click()]);
   const bytes=await readFile(await saved.path());
   const output=await getDocument({data:Uint8Array.from(bytes)}).promise;
   try{
@@ -199,7 +200,7 @@ test('reviews a ruled PDF table and confirms a source formula on a rotated CropB
     await cell.blur();
     await fresh.getByRole('tab',{name:'File',exact:true}).click();
     const [second]=await Promise.all([fresh.waitForEvent('download'),
-      fresh.getByRole('button',{name:'Download editable copy',exact:true}).click()]);
+      (await editableCopyAction(fresh)).click()]);
     const again=await readFile(await second.path());
     const secondPdf=await getDocument({data:Uint8Array.from(again)}).promise;
     try{

@@ -177,11 +177,8 @@ export function GuidedCanvasResult({pdf,owner,output,onBack,onLocateSourcePath}:
   pdf:PDFDocumentProxy;owner:DocumentMutationOwner;output:Output;onBack:()=>void;
   onLocateSourcePath:(preview:SourceScenePreview,pathId:string)=>void;
 }) {
-  const back=useRef<HTMLButtonElement>(null);
-  useEffect(()=>back.current?.focus({preventScroll:true}),[]);
   return <section aria-label="Editable Canvas" className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-slate-950">
     <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 dark:border-slate-700">
-      <button type="button" ref={back} className={button} onClick={onBack}>Back to PDF</button>
       <h2 className="text-sm font-semibold">Editable Canvas · Page {output.region.pageNumber}</h2>
       <span className="text-xs text-slate-600 dark:text-slate-300">V3 project ZIP saves Canvas edits. Use Write → Save Project to include the original PDF.</span>
     </header>

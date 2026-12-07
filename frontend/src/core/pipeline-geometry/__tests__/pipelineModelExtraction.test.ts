@@ -20,6 +20,7 @@ import {
   extractFullXmlBuilderModel,
   serializeXmlBuilderTablesToTsv,
   createXmlBuilderLaunchUrl,
+  parseXmlBuilderBaseUrl,
 } from '../pipelineModelAggregator';
 
 describe('Pipeline Multi-Table Extraction Engine (Component 1)', () => {
@@ -178,8 +179,14 @@ describe('Pipeline Multi-Table Extraction Engine (Component 1)', () => {
     expect(tables.branchRows).toContain('branchName\tnodeNumber\tboreMm\twallThickness');
     expect(tables.restraintRows).toContain('branchName\tnodeNumber\tnodeName\trestraintType');
 
-    const launchUrl = createXmlBuilderLaunchUrl(model);
-    expect(launchUrl).toContain('https://reallakshman19.github.io/XML_Compare_Utilities');
+    const endpoint = parseXmlBuilderBaseUrl('https://engineering.example/xml-builder/');
+    expect(endpoint).not.toBeNull();
+    const launchUrl = createXmlBuilderLaunchUrl(model, endpoint!);
+    expect(launchUrl).toContain('https://engineering.example/xml-builder/');
+    expect(parseXmlBuilderBaseUrl(undefined)).toBeNull();
+    expect(parseXmlBuilderBaseUrl('javascript:alert(1)')).toBeNull();
+    expect(parseXmlBuilderBaseUrl('https://secret:password@engineering.example/')).toBeNull();
+    expect(parseXmlBuilderBaseUrl('https://engineering.example/?redirect=elsewhere')).toBeNull();
     expect(launchUrl).toContain('tool=xml-builder#customInput=');
   });
 });

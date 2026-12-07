@@ -14,9 +14,11 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { useCalloutStore } from '@/core/callout/store';
 import { cancelMatchProperties } from '@/core/annotations/matchPropertiesController';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { WriterBoxControl } from '@/components/writer-v2/WriterBoxControl';
 import { ModeBar } from '@/components/shell/ModeBar';
 import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { CtxBar } from '@/components/shell/CtxBar';
+import { ToastProvider } from '@/components/ui/Toast';
 import {
   ArrowLeft,
   FolderOpen,
@@ -47,6 +49,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   const capabilities = useCapabilities();
   const documentKey = useSessionStore((state) => state.documentKey);
   const enggActive = useEditorStore((state) => state.activeMode === 'engg');
+  const writeActive = useEditorStore((state) => state.activeMode === 'write');
   const fileName = useSessionStore((state) => state.fileName);
   const boundaryResetKey = documentKey ?? fileName ?? '';
 
@@ -165,10 +168,17 @@ export const MobileShell: React.FC<MobileShellProps> = ({
           annotations.setSelection(annotations.annotations.filter(a=>a.pageNumber===page).map(a=>a.id));
         }}>Select page</button>}
       </div>}
+      <div className="shrink-0"><ToastProvider docked /></div>
+
       {/* Context Toolbar */}
       {(fileName || isBlankDocument || enggActive) && (
         <div className="border-t border-slate-200 dark:border-slate-800 shrink-0">
           <CtxBar />
+          {writeActive && (documentKey || isBlankDocument) && (
+            <div className="flex px-2 pb-1">
+              <WriterBoxControl />
+            </div>
+          )}
         </div>
       )}
 
@@ -297,7 +307,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                   className="flex items-center gap-2 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 active:bg-slate-200 dark:active:bg-slate-700 select-none border-none text-left cursor-pointer"
                 >
                   <Ruler className="w-4 h-4 text-slate-500 shrink-0" />
-                  CAD Takeoff
+                  MTO Takeoff
                 </button>
               </div>
             </div>

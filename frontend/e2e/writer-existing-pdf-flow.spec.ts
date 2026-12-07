@@ -134,8 +134,8 @@ test('existing PDFs flow only into approved space, preserve rotated geometry, an
     expect((await PDFDocument.load(await readFile(await pdf.path()))).getPageCount()).toBe(3);
     await expect(page.getByText(/Editable Writer layer not applied.*No pages were added/).first()).toBeVisible();
   } finally { page.off('download', collect); }
-  while (await page.getByRole('alert').getByRole('button', { name: 'Close', exact: true }).count()) {
-    await page.getByRole('alert').getByRole('button', { name: 'Close', exact: true }).first().click();
+  while (await page.getByRole('alert').getByRole('button', { name: 'Dismiss notification', exact: true }).count()) {
+    await page.getByRole('alert').getByRole('button', { name: 'Dismiss notification', exact: true }).first().click();
   }
 
   await page.getByRole('tab', { name: 'Write', exact: true }).click();
@@ -150,7 +150,7 @@ test('existing PDFs flow only into approved space, preserve rotated geometry, an
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 30 / 570, box.y + box.height * 54 / 380, { steps: 8 });
   await page.mouse.up();
-  await expect(page.getByText(/Approval allows DocPlane to paint/)).toBeVisible();
+  await expect(page.getByText(/Approval allows DocSpace to paint/)).toBeVisible();
   const approvedBox = (await pageOverlay(page, 2).getByTestId('writer-pdf-flow-slot').boundingBox())!;
   expect(approvedBox.width / box.width).toBeCloseTo(500 / 570, 2);
   expect(approvedBox.height / box.height).toBeCloseTo(288 / 380, 2);

@@ -1,7 +1,7 @@
 import { EnggTools, EnggToolsProvider } from '@/components/shell/EnggTools';
 import type { ReactNode } from 'react';
 import { render, screen, act, fireEvent, waitFor, within } from '@testing-library/react';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { DocumentWorkspace } from './DocumentWorkspace';
 import '@/core/annotations/register-all';
 import { useSessionStore } from '@/core/session/store';
@@ -54,6 +54,13 @@ vi.mock('virtua', () => ({
 }));
 
 describe('DocumentWorkspace - opt-in 3D Canvas', () => {
+  beforeAll(async () => {
+    // Load the real lazy modules before the interaction clock starts. The
+    // assertions below still require the actual viewer and extrusion to stay
+    // unmounted until their respective controls are used.
+    await Promise.all([import('../cad/Cad3DWorkspace'), import('../inspector/TakeoffInspectorTab')]);
+  }, 30_000);
+
   beforeEach(() => {
     vi.clearAllMocks();
     closeTakeoffWorkspace();
@@ -116,13 +123,12 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
       render(<EnggToolsProvider><EnggTools mobile={false} /><DocumentWorkspace /></EnggToolsProvider>);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
-    const toolbar = screen.getByRole('toolbar', { name: 'Engineering workspace tools' });
-    expect(within(toolbar).getByRole('button', { name: '3D Canvas' })).toBeVisible();
+    const toolbar = screen.getByRole('group', { name: 'Engineering tools' });
+    expect(within(toolbar).getByRole('button', { name: /^Canvas$/ })).toBeVisible();
     const pdf = screen.getByRole('region', { name: 'Normal PDF' });
     const annotations = useAnnotationStore.getState().annotations;
     const source = useSessionStore.getState().workingBytes;
-    fireEvent.click(screen.getByRole('button', { name: 'Open Canvas & MTO' }));
+    fireEvent.click(within(toolbar).getByRole('button', { name: /^MTO Takeoff$/ }));
     const mto = await screen.findByTestId('takeoff-inspector-tab', {}, { timeout: 10_000 });
     expect(within(pdf).queryByTestId('takeoff-inspector-tab')).not.toBeInTheDocument();
     expect(mto.closest('#engineering-workspace-pane')).not.toBeNull();
@@ -141,15 +147,18 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
     });
 
     const pdfViewport = screen.getByTestId('vlist');
-    fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
-    const trigger = screen.getByRole('button', { name: '3D Canvas' });
+    const pdf = screen.getByRole('region', { name: /^Normal PDF$/ });
+    const trigger = screen.getByRole('button', { name: /^Canvas$/ });
     fireEvent.click(trigger);
     expect(await screen.findByTestId('piping-3d-viewer', {}, { timeout: 10_000 })).toBeVisible();
     expect(screen.getByTestId('vlist')).toBe(pdfViewport);
-    expect(pdfViewport).toBeVisible();
+    expect(pdf).toContainElement(pdfViewport);
+    expect(pdf).toHaveAttribute('inert');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Return to 2D' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Back to PDF$/ }));
+    expect(screen.getByTestId('vlist')).toBe(pdfViewport);
     expect(pdfViewport).toBeVisible();
+    expect(pdf).not.toHaveAttribute('inert');
     expect(screen.queryByTestId('workspace-3d-canvas-container')).not.toBeInTheDocument();
     expect(useEditorStore.getState()).toMatchObject({
       activeMode: 'annotate',
@@ -182,14 +191,13 @@ describe('DocumentWorkspace - opt-in 3D Canvas', () => {
     expect(screen.getByTestId('cad-continuous-modeling-hud')).toBeInTheDocument();
     expect(useCadModelingStore.getState().harvestedLoops).toEqual([]);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
-    fireEvent.click(screen.getByRole('button', { name: '3D Canvas' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Canvas$/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Extrusion & Embedded 3D' }, { timeout: 10_000 }));
     expect(useCadModelingStore.getState().harvestedLoops).toHaveLength(1);
     fireEvent.click(screen.getByTestId('inspector-btn-toggle-viewport'));
     expect(screen.getByTestId('cad-3d-viewport-dock')).toBeVisible();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Return to 2D' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Back to PDF$/ }));
     expect(screen.queryByTestId('cad-3d-viewport-dock')).not.toBeInTheDocument();
     expect(useCadModelingStore.getState().harvestedLoops).toEqual([]);
   });

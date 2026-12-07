@@ -35,7 +35,12 @@ export function isNativeFreeTextRigidTransform(source:PdfAnnotation,rect:Rect,da
   if(![dx,dy,sx,sy].every(Number.isFinite))return false;
   const scaled=!near(sx,1)||!near(sy,1);
   if(scaled&&!data.nativeFreeTextGroupAffine)return false;
-  if(scaled&&!near(sx,sy)&&((data.rotation??0)%180!==0||(original.rotation??0)%180!==0))return false;
+  // A quarter-turned body with the same orientation was scaled in its
+  // conjugate basis by the planner. A combined reorientation + anisotropic
+  // scale is not inferred here; preserve the previous 0/180 allowance.
+  const oldAngle=original.rotation??0,newAngle=data.rotation??0;
+  if(scaled&&!near(sx,sy)&&(newAngle-oldAngle)%360!==0
+    &&(oldAngle%180!==0||newAngle%180!==0))return false;
   if(!dx&&!dy&&!scaled&&(data.rotation??0)===(original.rotation??0))return false;
   const point=(before:Point2D|null|undefined,after:Point2D|null|undefined)=>before==null?after==null:
     Boolean(after&&near(rect.x+(before.x-source.rect.x)*sx,after.x)&&near(rect.y+(before.y-source.rect.y)*sy,after.y));

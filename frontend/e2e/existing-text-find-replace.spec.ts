@@ -53,9 +53,9 @@ test('PDF Find & Replace saves grouped selected edits and preserves a shared For
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 
   await page.getByRole('tab', { name: 'Write', exact: true }).click();
-  // Dismiss the retry notice so the user can reach the upper-right toolbar.
+  // Dismiss the retained-draft notice before continuing the save/reopen checks.
   await page.getByRole('alert').filter({ hasText: 'Replacement draft retained' })
-    .getByRole('button', { name: 'Close', exact: true }).click();
+    .getByRole('button', { name: 'Dismiss notification', exact: true }).click();
   const [saved] = await Promise.all([
     page.waitForEvent('download'), page.getByRole('button', { name: 'Save Project', exact: true }).click(),
   ]);

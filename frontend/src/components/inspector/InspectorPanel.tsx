@@ -45,10 +45,10 @@ import { ComplianceInspectorTab } from './ComplianceInspectorTab';
 
 
 export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFindReplace }) => {
-  const { inspectorTab, setInspectorTab, setRightPanelWidth, activeMode } = useEditorStore(useShallow((state) => ({
+  const { inspectorTab, setInspectorTab, setRightPanelVisible, activeMode } = useEditorStore(useShallow((state) => ({
     inspectorTab: state.inspectorTab,
     setInspectorTab: state.setInspectorTab,
-    setRightPanelWidth: state.setRightPanelWidth,
+    setRightPanelVisible: state.setRightPanelVisible,
     activeMode: state.activeMode,
   })));
   const {
@@ -127,7 +127,7 @@ export const InspectorPanel: React.FC<{ onFindReplace?: () => void }> = ({ onFin
             size="icon"
             aria-label="Collapse inspector"
             className="hidden h-6 w-6 -mr-2 md:inline-flex"
-            onClick={() => setRightPanelWidth(0)}
+            onClick={() => setRightPanelVisible(false)}
           >
             <ChevronRight className="w-4 h-4" />
           </Button>
@@ -1041,7 +1041,10 @@ const GroupGeometryControls: React.FC = () => {
   const apply=async (transform: import('@/core/annotations/geometryTransform').AnnotationGroupTransform)=>{
     const result=await useAnnotationStore.getState().transformSelection(transform);
     const changed=result.items.filter(item=>item.status==='changed').length;
-    setNotice(`${changed}/${result.items.length} changed; other objects retained.`);
+    const nativeRetained=result.items.filter(item=>item.reason==='Original native appearance was kept unchanged.').length;
+    setNotice(`${changed}/${result.items.length} changed; other objects retained.${nativeRetained
+      ? ` ${nativeRetained} original native text item(s) could not be resized without changing their appearance.`
+      : ''}`);
   };
   return <Section title="Group geometry">
     <p className="text-xs text-slate-500">Transforms use a common pivot per page. Fixed-size or unsupported artwork is preserved.</p>

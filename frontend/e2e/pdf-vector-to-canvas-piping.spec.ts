@@ -1,6 +1,7 @@
-import { openCanvasAndMto } from './fixtures/enggTools';
+import { openCanvasPdfTools, openMtoTakeoff } from './fixtures/enggTools';
 import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
@@ -11,7 +12,7 @@ test('Layer 1-4 PDF Vector-to-Canvas Porting, Region Capture, Polyline Split/Edi
   page.on('pageerror', (err) => consoleErrors.push(err.message));
 
   await stubNativeFilePickers(page);
-  await page.goto('/');
+  await page.goto('./');
   await page.getByRole('button', { name: 'Browse Files' }).waitFor({ state: 'visible' });
 
   // 1. Construct a real vector piping PDF with an L-shaped run, branch tag, and an outside distractor
@@ -62,7 +63,7 @@ test('Layer 1-4 PDF Vector-to-Canvas Porting, Region Capture, Polyline Split/Edi
   await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 15_000 });
 
   // 3. Open Takeoff and capture the region around the L-pipe.
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   await expect(page.getByTestId('pdf-vector-port-panel')).toBeVisible({ timeout: 10_000 });
 
   const takeoff = page.getByTestId('pdf-vector-port-panel');
@@ -87,10 +88,27 @@ test('Layer 1-4 PDF Vector-to-Canvas Porting, Region Capture, Polyline Split/Edi
   await expect(viewer.getByTestId('piping-btn-export-3dpdf')).toBeEnabled();
 
   // Return to 2D and test Layer 4 CAD Properties + Split Run
-  await page.getByRole('button', { name: /return to 2d/i }).click();
+  await page.getByRole('button', { name: /back to pdf/i }).click();
   await expect(page.locator('[data-annotation-type="perimeter-takeoff"]')).toHaveCount(0);
-  const mto=page.getByTestId('takeoff-inspector-tab');
-  await mto.getByRole('checkbox',{name:/^Load /}).first().check();
+  const mto=(await openMtoTakeoff(page)).getByTestId('takeoff-inspector-tab');
+  const row=mto.getByRole('checkbox',{name:/^Select .*P-202-CS/});
+  const checkedCsv=mto.getByRole('button',{name:'Export checked rows as CSV',exact:true});
+  await expect(checkedCsv).toBeDisabled();
+  await row.check();
+  const [csvDownload]=await Promise.all([page.waitForEvent('download'),checkedCsv.click()]);
+  const csv=(await readFile((await csvDownload.path())!,'utf8')).trim().split(/\r?\n/);
+  expect(csv).toEqual([
+    'Type,Label / Description,Count,Total Length,Total Area,Unit,Pages',
+    'perimeter-takeoff,"4""-P-202-CS",1,9172.22,-,mm,1',
+    '',
+    'TOTAL,All Annotations,1,9172.22,-,mm,',
+  ]);
+  await mto.getByRole('button',{name:'Load checked to 3D Canvas',exact:true}).click();
+  await expect(viewer.getByText('(3 nodes)',{exact:true})).toBeVisible();
+  await expect(canvas.getByRole('button',{name:'Pipe Runs · Loaded Geometry',exact:true})).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:'Back to PDF',exact:true}).click();
+  await openMtoTakeoff(page);
+  await row.check();
   await mto.getByRole('button',{name:'Publish checked geometry…'}).click();
   await mto.getByRole('button',{name:'Confirm Publish to PDF'}).click();
   await expect(page.locator('[data-annotation-type="perimeter-takeoff"]')).toHaveCount(1);

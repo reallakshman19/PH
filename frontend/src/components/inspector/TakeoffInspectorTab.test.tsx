@@ -8,6 +8,8 @@ import { useSessionStore } from '@/core/session/store';
 import { useEditorStore } from '@/core/editor/store';
 import { usePdfStore } from '@/core/session/pdfStore';
 import { useCadModelingStore } from '@/core/cad-modeling/store';
+import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
+import type { PdfAnnotation } from '@/core/annotations/types';
 import { useCalloutStore } from '@/core/callout/store';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 
@@ -87,6 +89,71 @@ describe('TakeoffInspectorTab', () => {
     // Across all pages, there are 3 items (2 Rest Axial Stop + 1 Guide Support)
     expect(screen.getByText('3')).toBeInTheDocument();
     expect(screen.getByText('Guide Support')).toBeInTheDocument();
+  });
+
+  it('keeps MTO Takeoff separate from PDF acquisition and branch tools', () => {
+    const {rerender} = render(<TakeoffInspectorTab mode="takeoff" />);
+    expect(screen.getByRole('heading', {name:'MTO Takeoff'})).toBeVisible();
+    expect(screen.queryByTestId('pdf-vector-port-panel')).not.toBeInTheDocument();
+    expect(screen.queryByText('5-Table Model')).not.toBeInTheDocument();
+
+    rerender(<TakeoffInspectorTab mode="branches" />);
+    expect(screen.getByRole('heading', {name:'Branches & exports'})).toBeVisible();
+    expect(screen.getByRole('button', {name:'Download CII XML'})).toBeVisible();
+    expect(screen.queryByText(/Aggregated Takeoff Items/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pdf-vector-port-panel')).not.toBeInTheDocument();
+
+    rerender(<TakeoffInspectorTab mode="port" />);
+    expect(screen.getByTestId('pdf-vector-port-panel')).toBeVisible();
+    expect(screen.queryByText('5-Table Model')).not.toBeInTheDocument();
+  });
+
+  it('exports and transfers only stable checked members when the same group expands across pages', async () => {
+    const pipe = (id: string, pageNumber: number, branchName: string): PdfAnnotation => ({
+      id, type:'line', pageNumber, rect:{x:72,y:72,width:36,height:0},
+      createdAt:1, updatedAt:1, data:{branchName, text:branchName},
+    });
+    useAnnotationStore.setState({annotations:[
+      pipe('checked-pipe',1,'PIPE-SELECTED'),
+      pipe('same-group-on-next-page',2,'PIPE-SELECTED'),
+      pipe('never-checked',2,'PIPE-EXCLUDED'),
+    ]});
+    const createObjectURL = vi.fn().mockReturnValue('blob:checked-export');
+    window.URL.createObjectURL = createObjectURL;
+    window.URL.revokeObjectURL = vi.fn();
+    const clickDownload = vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(() => {});
+    try {
+      const onCanvasOpened = vi.fn();
+      render(<TakeoffInspectorTab mode="takeoff" onCanvasOpened={onCanvasOpened} />);
+      fireEvent.click(screen.getByRole('button',{name:'Page 1'}));
+      const check = screen.getByRole('checkbox',{name:/select pipe-selected/i}) as HTMLInputElement;
+      fireEvent.click(check);
+      expect(check.checked).toBe(true);
+      fireEvent.click(screen.getByRole('button',{name:'All Pages'}));
+      expect(check.indeterminate).toBe(true);
+
+      fireEvent.click(screen.getByRole('button',{name:'Export checked rows as CSV'}));
+      const data = createObjectURL.mock.calls[0][0] as Blob;
+      const csv = await new Promise<string>((resolve,reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = reject;
+        reader.readAsText(data);
+      });
+      expect(csv).toContain('PIPE-SELECTED');
+      expect(csv).not.toContain('PIPE-EXCLUDED');
+      expect(csv).toMatch(/PIPE-SELECTED[^\n]*,1,/);
+
+      expect(onCanvasOpened).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button',{name:'Load checked to 3D Canvas'}));
+      expect(onCanvasOpened).toHaveBeenCalledTimes(1);
+      expect(useCanvasPresentation.getState()).toMatchObject({
+        visible: true, sourceIds:['checked-pipe'], view:'piping',
+      });
+    } finally {
+      clickDownload.mockRestore();
+      useCanvasPresentation.getState().close();
+    }
   });
 
   it('triggers CSV download when Export button is clicked', () => {
@@ -213,20 +280,36 @@ describe('TakeoffInspectorTab', () => {
     expect(createObjectURL).toHaveBeenCalled();
   });
 
-  it('opens XML Builder web app when Open in XML Builder is clicked', () => {
-    const openMock = vi.fn();
-    window.open = openMock;
+  it('keeps local exports available without exposing an unconfigured remote', () => {
+    vi.stubEnv('VITE_XML_BUILDER_URL', undefined);
+    try {
+      render(<TakeoffInspectorTab />);
+      expect(screen.queryByRole('button', { name: /open in xml builder/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /download cii xml/i })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
-    render(<TakeoffInspectorTab />);
+  it('opens XML Builder web app only at a configured endpoint', () => {
+    vi.stubEnv('VITE_XML_BUILDER_URL', 'https://engineering.example/xml-builder/');
+    try {
+      const openMock = vi.fn();
+      window.open = openMock;
 
-    const launchBtn = screen.getByRole('button', { name: /open in xml builder/i });
-    expect(launchBtn).toBeInTheDocument();
-    fireEvent.click(launchBtn);
+      render(<TakeoffInspectorTab />);
 
-    expect(openMock).toHaveBeenCalled();
-    const url = openMock.mock.calls[0][0];
-    expect(url).toContain('https://reallakshman19.github.io/XML_Compare_Utilities');
-    expect(url).toContain('tool=xml-builder#customInput=');
+      const launchBtn = screen.getByRole('button', { name: /open in xml builder/i });
+      expect(launchBtn).toBeInTheDocument();
+      fireEvent.click(launchBtn);
+
+      expect(openMock).toHaveBeenCalled();
+      const url = openMock.mock.calls[0][0];
+      expect(url).toContain('https://engineering.example/xml-builder/');
+      expect(url).toContain('tool=xml-builder#customInput=');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('publishes the takeoff schedule as a PDF textbox only after confirmation', async () => {
@@ -295,7 +378,8 @@ describe('TakeoffInspectorTab', () => {
     useCadModelingStore.getState().reset();
 
     const onPortRegion=vi.fn();
-    render(<TakeoffInspectorTab onPortRegion={onPortRegion} />);
+    const onCanvasOpened=vi.fn();
+    render(<TakeoffInspectorTab mode="port" onPortRegion={onPortRegion} onCanvasOpened={onCanvasOpened} />);
 
     const portBtn = screen.getByTestId('port-page-vectors-btn');
     await act(async () => {
@@ -310,9 +394,11 @@ describe('TakeoffInspectorTab', () => {
     expect(portedAnn?.data.coordinateSpace).toBe('page');
     expect(portedAnn?.data.importedFromPdfVector).toBe(true);
     expect(screen.getByTestId('vector-port-status')).toHaveTextContent(/Ported 1 polylines/i);
+    expect(onCanvasOpened).toHaveBeenCalledTimes(1);
 
     const regionBtn = screen.getByTestId('port-region-vectors-btn');
     fireEvent.click(regionBtn);
+    expect(onCanvasOpened).toHaveBeenCalledTimes(1); // selecting a region has not opened Canvas yet
     expect(onPortRegion).toHaveBeenCalledWith(expect.objectContaining({
       mode: 'pipe',
       includeTextLabels: false,

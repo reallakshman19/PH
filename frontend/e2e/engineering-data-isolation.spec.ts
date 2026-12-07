@@ -1,4 +1,4 @@
-import { openCanvasAndMto, openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasPdfTools, openCanvasWorkspace, openMtoTakeoff } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -19,26 +19,31 @@ test('isolated Pipe Runs, table undo, project reopen and explicit publish', asyn
   await chooser.setFiles({name:'isolated.pdf',mimeType:'application/pdf',buffer:source});
   const pdf=page.getByRole('region',{name:'Normal PDF'});
   await expect(pdf.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await openCanvasAndMto(page);
-  const mto=page.getByTestId('takeoff-inspector-tab');
-  const port=mto.getByTestId('pdf-vector-port-panel');
+  await openCanvasPdfTools(page);
+  const port=page.getByTestId('pdf-vector-port-panel');
   await port.getByTestId('port-page-vectors-btn').click();
   const canvas=page.getByTestId('workspace-3d-canvas-container');
   await expect(canvas.getByTestId('piping-3d-viewer').getByText('(2 nodes)',{exact:true})).toBeVisible();
   await expect(pdf.locator('[data-annotation-type]')).toHaveCount(0);
-  await canvas.getByRole('button',{name:'Return to 2D'}).click();
+  await page.getByRole('button',{name:'Back to PDF',exact:true}).click();
+  const mto=(await openMtoTakeoff(page)).getByTestId('takeoff-inspector-tab');
   await expect(mto.getByTestId('engineering-object-count')).toHaveText('1 Canvas/MTO objects');
 
-  const first=mto.getByRole('row').filter({has:page.getByRole('cell',{name:'100',exact:true})});
+  await page.getByRole('button',{name:'Close MTO Takeoff',exact:true}).click();
+  const openCanvas=await openCanvasWorkspace(page);
+  await openCanvas.getByText('Branches & exports',{exact:true}).click();
+  const branches=openCanvas.getByTestId('takeoff-inspector-tab').filter({has:page.getByText('XML Builder & CAESAR II',{exact:true})});
+  const first=branches.getByRole('row').filter({has:page.getByRole('cell',{name:'100',exact:true})});
   const z=first.getByRole('cell').nth(3);
   const oldZ=(await z.innerText()).trim();
   await z.dblclick();
   await z.getByRole('spinbutton').fill('12345');
   await z.getByRole('spinbutton').press('Enter');
-  await expect(mto).toContainText('Table edits applied to Canvas/MTO only.');
+  await expect(branches).toContainText('Table edits applied to Canvas/MTO only.');
   await expect(z).toHaveText('12,345');
-  await mto.getByRole('button',{name:'Undo Canvas batch'}).click();
+  await branches.getByRole('button',{name:'Undo Canvas batch'}).click();
   await expect(z).toHaveText(oldZ);
+  await openCanvas.getByRole('button',{name:'Back to PDF',exact:true}).click();
   await expect(pdf.locator('[data-annotation-type]')).toHaveCount(0);
 
   await page.getByRole('tab',{name:'Write'}).click();
@@ -62,11 +67,11 @@ test('isolated Pipe Runs, table undo, project reopen and explicit publish', asyn
     });
     const freshPdf=restored.getByRole('region',{name:'Normal PDF'});
     await expect(freshPdf.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
-    await (await openEngineeringWorkspaceTools(restored)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
+    await openMtoTakeoff(restored);
     const m=restored.getByTestId('takeoff-inspector-tab');
     await expect(m.getByTestId('engineering-object-count')).toHaveText('1 Canvas/MTO objects');
     await expect(freshPdf.locator('[data-annotation-type]')).toHaveCount(0);
-    await m.getByRole('checkbox',{name:/^Load /}).first().check();
+    await m.getByRole('checkbox',{name:/^Select /}).first().check();
     await m.getByRole('button',{name:'Publish checked geometry…'}).click();
     const review=m.getByRole('region',{name:'Publish preview'});
     await expect(review).toContainText('Publish 1 reviewed item');

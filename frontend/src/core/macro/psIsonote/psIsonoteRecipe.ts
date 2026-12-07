@@ -1,3 +1,4 @@
+import { FIND_AND_TAG_NAME } from './labels';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { PdfRendererAdapter, type TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import type { MacroRecipe, PageSelector } from '@/core/macro/types';
@@ -973,7 +974,7 @@ export function buildPsIsonoteAnnotationRecipe(
   return {
     recipe: {
       id: `ps_isonote_annotation_${Date.now()}`,
-      name: 'Annotate ISO Notes',
+      name: FIND_AND_TAG_NAME,
       steps: placements.length ? [{ op: 'place_isonote_batch', placements }] : [],
     },
     callouts,

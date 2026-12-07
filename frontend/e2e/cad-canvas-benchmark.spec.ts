@@ -1,4 +1,4 @@
-import { openCanvasAndMto, openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { engineeringTools, openCanvasPdfTools, openMtoTakeoff } from './fixtures/enggTools';
 import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -44,15 +44,15 @@ async function openFixture(page: Page, bytes: Buffer, name = 'cad-canvas-basis-r
   await expect(page.locator('[data-page="1"]')).toBeVisible();
 }
 
-async function openTakeoff(page: Page) {
-  await openCanvasAndMto(page);
+async function openPdfPort(page: Page) {
+  await openCanvasPdfTools(page);
   const takeoff = page.getByTestId('takeoff-inspector-tab');
   await takeoff.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)', exact: true }).uncheck();
   return takeoff;
 }
 
 const canvasButton = (page: Page) =>
-  page.getByRole('toolbar', { name: 'Engineering workspace tools' }).getByRole('button', { name: '3D Canvas' });
+  page.getByRole('group', { name: 'Engineering tools' }).getByRole('button', { name: 'Canvas', exact: true });
 
 async function watch3DModule(page: Page) {
   const source = 'src/components/cad/Cad3DWorkspace.tsx';
@@ -97,12 +97,12 @@ async function watchCanvasContexts(page: Page) {
 
 async function portRegion(
   page: Page,
-  takeoff: Locator,
   mode: 'Pipe Runs' | 'CAD Shapes',
   [x1, y1, x2, y2]: [number, number, number, number],
   status: RegExp,
   [width, height] = [500, 400],
 ) {
+  const takeoff = await openPdfPort(page);
   await takeoff.getByRole('button', { name: mode, exact: true }).click();
   if (mode === 'CAD Shapes') await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
   const regions=await openPortRegion(page,takeoff);
@@ -119,7 +119,7 @@ async function portRegion(
     await expect(canvas.getByRole('button', { name: 'CAD Shapes' })).toHaveAttribute('aria-pressed', 'true');
     await expect(canvas.getByRole('img', { name: 'CAD outlines from page 1' })).toBeVisible();
   }
-  await canvas.getByRole('button', { name: 'Return to 2D' }).click();
+  await page.getByRole('button', { name: 'Back to PDF', exact: true }).click();
 }
 
 async function downloadBytes(page: Page, trigger: () => Promise<void>) {
@@ -172,17 +172,17 @@ test('R01 porting selects the correct 3D Canvas view and preserves editable CAD 
   const pdfStarted = performance.now();
   await openFixture(page, await fixtureBytes());
   const pdfOpenMs = performance.now() - pdfStarted;
-  const takeoff = await openTakeoff(page);
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
-  await record(testInfo, 'module requests before explicit port', 0, cadModule.requests.length, 'requests');
-  await record(testInfo, 'WebGL attempts before explicit port', 0, (await contexts()).webgl, 'contexts');
+  await record(testInfo, 'module requests before opening Canvas', 0, cadModule.requests.length, 'requests');
+  await record(testInfo, 'WebGL attempts before opening Canvas', 0, (await contexts()).webgl, 'contexts');
   const portStarted = performance.now();
-  await portRegion(page, takeoff, 'Pipe Runs', [46, 122, 179, 199], /^Ported region: 1 polylines, 0 lines, 0 rects/);
-  await portRegion(page, takeoff, 'CAD Shapes', [280, 122, 414, 199], /^Ported region: 0 polylines, 0 lines, 1 rects/);
+  await portRegion(page, 'Pipe Runs', [46, 122, 179, 199], /^Ported region: 1 polylines, 0 lines, 0 rects/);
+  await portRegion(page, 'CAD Shapes', [280, 122, 414, 199], /^Ported region: 0 polylines, 0 lines, 1 rects/);
   const regionPortMs = performance.now() - portStarted;
 
   expect(await nativeAnnotations(page)).toHaveLength(0);
-  for (const check of await takeoff.getByRole('checkbox',{name:/^Load /}).all()) {
+  const takeoff = (await openMtoTakeoff(page)).getByTestId('takeoff-inspector-tab');
+  for (const check of await takeoff.getByRole('checkbox',{name:/^Select /}).all()) {
     if (await check.isEnabled()) await check.check();
   }
   await takeoff.getByRole('button',{name:'Publish checked geometry…'}).click();
@@ -210,7 +210,7 @@ test('R01 porting selects the correct 3D Canvas view and preserves editable CAD 
   await expect.poll(scrollTop).toBeGreaterThan(0);
   const scrollBefore3d = await scrollTop();
   const started = performance.now();
-  await openEngineeringWorkspaceTools(page);
+  await engineeringTools(page);
   await canvasButton(page).click();
   await page.getByRole('button', { name: 'Show all geometry' }).click();
   await page.getByRole('button', { name: 'Piping · All Pages' }).click();
@@ -238,9 +238,9 @@ test('R01 porting selects the correct 3D Canvas view and preserves editable CAD 
   await expect(labels).toHaveCount(0);
   await toggle.click();
   await expect(wireframe.locator('[data-pipe-label="node"]')).toHaveCount(3);
-  await page.getByRole('button', { name: 'Return to 2D' }).click();
+  await page.getByRole('button', { name: 'Back to PDF' }).click();
   await expect(canvasButton(page)).toBeFocused();
-  await expect(takeoff.getByRole('button', { name: 'Page 2', exact: true })).toBeVisible();
+  await expect(page.getByRole('region',{name:'Normal PDF'})).toBeVisible();
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
   // Give any frame callbacks queued during teardown a chance to run.
   await page.evaluate(() => new Promise<void>((resolve) => {
@@ -265,14 +265,17 @@ test('R01 porting selects the correct 3D Canvas view and preserves editable CAD 
 
 test('R01 takeoff combines millimetres and inches with current page calibration', async ({ page }, testInfo) => {
   await openFixture(page, await fixtureBytes());
-  const takeoff = await openTakeoff(page);
   for (const sheet of [2, 3]) {
-    await viewSheet(page, takeoff, sheet);
-    await takeoff.getByTestId('port-page-vectors-btn').click();
-    await expect(takeoff.getByTestId('vector-port-status')).toHaveText(/^Ported 0 polylines, 1 lines/);
+    const input = page.locator('input[inputmode="numeric"][aria-label^="Page "]');
+    await input.first().fill(String(sheet));
+    await input.first().press('Enter');
+    const port = await openPdfPort(page);
+    await port.getByTestId('port-page-vectors-btn').click();
+    await expect(port.getByTestId('vector-port-status')).toHaveText(/^Ported 0 polylines, 1 lines/);
     await expect(page.getByTestId('piping-3d-viewer').getByText('(2 nodes)', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Return to 2D' }).click();
+    await page.getByRole('button', { name: 'Back to PDF' }).click();
   }
+  const takeoff = (await openMtoTakeoff(page)).getByTestId('takeoff-inspector-tab');
   await takeoff.getByRole('button', { name: 'Change', exact: true }).click();
   await page.getByLabel('Display Unit').selectOption('in');
   await page.getByRole('button', { name: 'Apply Calibration', exact: true }).click();
@@ -293,10 +296,10 @@ test('R01 rotated CropBox uses the transformed region and preserves physical len
   doc.getPage(0).setCropBox(40, 200, 400, 170);
   doc.getPage(0).setRotation(degrees(90));
   await openFixture(page, Buffer.from(await doc.save()), 'cad-canvas-basis-r01-cropped-rotated.pdf');
-  const takeoff = await openTakeoff(page);
-  await portRegion(page, takeoff, 'Pipe Runs', [10, 12, 56, 100], /^Ported region: 1 polylines, 0 lines, 0 rects/, [170, 400]);
+  await portRegion(page, 'Pipe Runs', [10, 12, 56, 100], /^Ported region: 1 polylines, 0 lines, 0 rects/, [170, 400]);
   await expect(page.locator('[data-annotation-type="perimeter-takeoff"]')).toHaveCount(0);
-  await takeoff.getByRole('checkbox',{name:/^Load /}).first().check();
+  const takeoff = (await openMtoTakeoff(page)).getByTestId('takeoff-inspector-tab');
+  await takeoff.getByRole('checkbox',{name:/^Select /}).first().check();
   await takeoff.getByRole('button',{name:'Publish checked geometry…'}).click();
   await takeoff.getByRole('button',{name:'Confirm Publish to PDF'}).click();
   await expect(takeoff).toContainText('Selected items published to PDF.');
@@ -320,11 +323,11 @@ test('R01 mobile 3D load can be closed while pending and resets on same-file reo
     await route.continue();
   });
   try {
-    await openEngineeringWorkspaceTools(page);
+    await engineeringTools(page);
     await canvasButton(page).click();
-    await expect(page.getByText('Loading 3D Canvas…', { exact: true })).toBeVisible();
+    await expect(page.getByText('Loading Canvas…', { exact: true })).toBeVisible();
     await expect.poll(() => cadModule.requests.length).toBe(1);
-    await page.getByRole('button', { name: 'Return to 2D' }).click();
+    await page.getByRole('button', { name: 'Back to PDF' }).click();
     await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
     const response = page.waitForResponse((candidate) => cadModule.matches(new URL(candidate.url())));
     release();
@@ -333,7 +336,7 @@ test('R01 mobile 3D load can be closed while pending and resets on same-file reo
   } finally {
     release();
   }
-  await openEngineeringWorkspaceTools(page);
+  await engineeringTools(page);
   await canvasButton(page).click();
   await expect(page.getByTestId('piping-3d-viewer')).toBeVisible();
   await page.evaluate((source) => {
@@ -341,7 +344,7 @@ test('R01 mobile 3D load can be closed while pending and resets on same-file reo
     window.showOpenFilePicker = async () => [{ kind: 'file', name: file.name, getFile: async () => file } as FileSystemFileHandle];
   }, Array.from(bytes));
   await page.keyboard.press('Control+o');
-  await expect(page).toHaveTitle('r01-reopened.pdf - DocPlane');
+  await expect(page).toHaveTitle('r01-reopened.pdf - DocSpace');
   await expect(page.locator('[data-page="1"]')).toBeVisible();
   await record(testInfo, 'mobile 3D views after same-file reopen', 0, await page.getByTestId('workspace-3d-canvas-container').count(), 'views');
 });
@@ -354,30 +357,34 @@ test('Draw toggles canvas, and checked takeoff geometry excludes unchecked rows 
   await page.getByRole('button', { name: 'Hide 3D Canvas' }).click();
   await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
 
-  const takeoff = await openTakeoff(page);
-  await takeoff.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
-  await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
-  await expect(takeoff.getByRole('checkbox', { name: 'Auto Branch Tags' })).toHaveCount(0);
-  const regions=await openPortRegion(page,takeoff);
+  const port = await openPdfPort(page);
+  await port.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
+  await port.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
+  await expect(port.getByRole('checkbox', { name: 'Auto Branch Tags' })).toHaveCount(0);
+  const regions=await openPortRegion(page,port);
   await regions.getByRole('button',{name:'Draw new region',exact:true}).click();
   await regions.getByRole('button',{name:'Cancel rectangle',exact:true}).click();
   await expandRegionTools(regions, 'More canvas tools');
   await expect(regions.getByRole('button',{name:'Port selection/region'})).toBeDisabled();
-  await page.getByRole('button',{name:'MTO tools',exact:true}).click();
-  await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
-  await takeoff.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)' }).check();
-  await takeoff.getByTestId('port-page-vectors-btn').click();
+  await openCanvasPdfTools(page);
+  await expect(page.getByTestId('piping-3d-viewer')).toHaveCount(0);
+  await port.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)' }).check();
+  await port.getByTestId('port-page-vectors-btn').click();
   const canvas = page.getByTestId('workspace-3d-canvas-container');
   const shapePreview = canvas.getByRole('img', { name: 'CAD outlines from page 1' });
   await expect(shapePreview.locator('polyline').first()).toBeVisible();
   const initialShapeCount = await shapePreview.locator('polyline').count();
   expect(initialShapeCount).toBeGreaterThan(1);
-  await canvas.getByRole('button', { name: 'Return to 2D' }).click();
+  await page.getByRole('button', { name: 'Back to PDF', exact: true }).click();
 
+  const takeoff = (await openMtoTakeoff(page)).getByTestId('takeoff-inspector-tab');
   const loadChecked = takeoff.getByRole('button', { name: 'Load checked to 3D Canvas' });
   await expect(loadChecked).toBeDisabled();
-  await expect(takeoff.getByRole('checkbox', { name: /textbox/ }).first()).toBeDisabled();
-  await takeoff.getByRole('checkbox', { name: /Load .*shape-rect/ }).first().check();
+  const copiedText = takeoff.getByRole('checkbox', { name: /Select .*textbox/ }).first();
+  await copiedText.check();
+  await expect(loadChecked).toBeDisabled();
+  await copiedText.uncheck();
+  await takeoff.getByRole('checkbox', { name: /Select .*shape-rect/ }).first().check();
   await expect(canvas).toHaveCount(0);
   await loadChecked.click();
   await expect(canvas.getByRole('button', { name: 'CAD Shapes' })).toHaveAttribute('aria-pressed', 'true');
@@ -389,12 +396,12 @@ test('text-only Port Page does not switch to Canvas or create a takeoff item', a
   const input = await PDFDocument.create();
   input.addPage([500, 400]).drawText('MTO description with no geometry', { x: 60, y: 200 });
   await openFixture(page, Buffer.from(await input.save()), 'text-only-mto.pdf');
-  const takeoff = await openTakeoff(page);
-  await takeoff.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
-  await takeoff.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
-  await takeoff.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)' }).check();
-  await takeoff.getByTestId('port-page-vectors-btn').click();
-  await expect(takeoff.getByTestId('vector-port-status')).toHaveText('No geometry for the selected Canvas mode was found.');
-  await expect(page.getByTestId('workspace-3d-canvas-container')).toHaveCount(0);
-  await expect(takeoff.getByText('Aggregated Takeoff Items (0)')).toBeVisible();
+  const port = await openPdfPort(page);
+  await port.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
+  await port.getByRole('checkbox', { name: 'Convert to editable Canvas objects' }).check();
+  await port.getByRole('checkbox', { name: 'Copy PDF text labels (2D only)' }).check();
+  await port.getByTestId('port-page-vectors-btn').click();
+  await expect(port.getByTestId('vector-port-status')).toHaveText('No geometry for the selected Canvas mode was found.');
+  await expect(page.getByTestId('piping-3d-viewer')).toHaveCount(0);
+  await expect((await openMtoTakeoff(page)).getByText('Aggregated Takeoff Items (0)')).toBeVisible();
 });

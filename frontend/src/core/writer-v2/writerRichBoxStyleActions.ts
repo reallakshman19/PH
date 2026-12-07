@@ -100,6 +100,7 @@ export interface WriterRichBoxStyleResult {
 
 export async function patchActiveRichBoxStyle(
   stylePatch: Partial<WriterElementV2['style']>,
+  target?: WriterElementV2,
 ): Promise<WriterRichBoxStyleResult> {
   const owner = captureDocumentMutationOwner();
   const initial = useWriterV2Store.getState();
@@ -107,7 +108,7 @@ export async function patchActiveRichBoxStyle(
     : !owner.session.documentKey || initial.currentDocumentFingerprint !== owner.session.documentKey) {
     return { changed: false, id: null, message: 'Writer style target is not owned by the active document.' };
   }
-  const id = await ensureRichBoxStyleTarget();
+  const id = target?.id ?? await ensureRichBoxStyleTarget();
 
   if (!id || !isDocumentMutationOwnerCurrent(owner)) {
     return {
@@ -131,6 +132,8 @@ export async function patchActiveRichBoxStyle(
   const result =
     await store.dispatchWriterCommandDurableLatest(state => {
       const current = state.elements.find(item => item.id === id);
+      if (target && (current?.createdAt !== target.createdAt
+        || current.documentFingerprint !== target.documentFingerprint)) return null;
       if (!isDocumentMutationOwnerCurrent(owner) || state.currentDocumentFingerprint !== element.documentFingerprint
         || !current || current.createdAt !== element.createdAt || current.locked || current.hidden) return null;
       return { type: 'UPDATE_WRITER_ELEMENT', id, patch: { style: { ...current.style, ...stylePatch } } };
@@ -147,6 +150,7 @@ export async function patchActiveRichBoxStyle(
 
 export async function applyRichBoxStylePreset(
   presetId: WriterRichBoxStylePresetId,
+  target?: WriterElementV2,
 ): Promise<WriterRichBoxStyleResult> {
   const preset = WRITER_RICH_BOX_STYLE_PRESETS.find((item) => item.id === presetId);
 
@@ -158,11 +162,12 @@ export async function applyRichBoxStylePreset(
     };
   }
 
-  return patchActiveRichBoxStyle(preset.style);
+  return patchActiveRichBoxStyle(preset.style, target);
 }
 
-export function getActiveRichBoxStyleTarget(): WriterElementV2 | null {
-  const store = useWriterV2Store.getState();
+export function getActiveRichBoxStyleTarget(
+  store = useWriterV2Store.getState(),
+): WriterElementV2 | null {
   const ids = [
     store.activeId,
     ...store.selectedIds,
@@ -174,6 +179,7 @@ export function getActiveRichBoxStyleTarget(): WriterElementV2 | null {
 
     if (
       element &&
+      element.documentFingerprint === store.currentDocumentFingerprint &&
       RICH_STYLE_TARGET_TYPES.has(element.type) &&
       !element.locked &&
       !element.hidden

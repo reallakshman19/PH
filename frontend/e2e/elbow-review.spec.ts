@@ -1,4 +1,4 @@
-import { openCanvasAndMto } from './fixtures/enggTools';
+import { openCanvasPdfTools } from './fixtures/enggTools';
 import {expect,test} from '@playwright/test';
 import {PDFDocument,appendBezierCurve,lineTo,moveTo,setLineWidth,stroke} from 'pdf-lib';
 import {stubNativeFilePickers} from './fixtures/stubNativeFilePickers';
@@ -35,7 +35,7 @@ test('requires four tangents for an elbow and confirms only a drawn flange', asy
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'elbow-proofs.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())});
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   const inspector=page.getByTestId('pdf-vector-port-panel');
   await inspector.getByRole('button',{name:'CAD Shapes',exact:true}).click();
   await inspector.getByTestId('port-page-vectors-btn').click();
@@ -96,6 +96,6 @@ test('requires four tangents for an elbow and confirms only a drawn flange', asy
   await expect(keep).toBeDisabled();
   await controls.getByRole('button',{name:'Redraw plan area'}).click();
   await expect(flangeReceipt).toHaveCount(0);
-  await page.getByRole('button',{name:'Return to 2D'}).click();
+  await page.getByRole('button',{name:'Back to PDF'}).click();
   await expect(page.locator('[data-annotation-type="line"]')).toHaveCount(0);
 });

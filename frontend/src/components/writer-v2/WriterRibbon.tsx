@@ -49,8 +49,7 @@ import {
   Check, X as XIcon,
 } from 'lucide-react';
 import { WriterFindReplacePanel } from './WriterFindReplacePanel';
-import { WriterRichAuthoringStatus } from './WriterRichAuthoringStatus';
-import { WriterRichBoxStyleControl } from './WriterRichBoxStyleControl';
+import { WriterBoxControl } from './WriterBoxControl';
 import { useSessionStore } from '@/core/session/store';
 import { error as logError } from '@/core/logger/service';
 import { currentRichEditorBinding, insertRichEditorImageFiles } from '@/core/writer-v2/editor/richEditorImageInsertion';
@@ -100,7 +99,7 @@ const TEXT_TRANSFORMS: Array<{ label: string; value: string }> = [
   { label: 'Title', value: 'capitalize' },
 ];
 
-export const WriterRibbon: React.FC = () => {
+export const WriterRibbon: React.FC<{ visible?: boolean }> = ({ visible = true }) => {
   const activeEditor = useActiveEditorStore((state) => state.activeEditor);
   const [activeFormats, setActiveFormats] = React.useState<Set<string>>(new Set());
   const [textColor, setTextColor] = React.useState('#111827');
@@ -590,8 +589,7 @@ export const WriterRibbon: React.FC = () => {
       }}
       className="dark:bg-slate-900 dark:border-slate-800"
     >
-      <WriterRichAuthoringStatus />
-      <WriterRichBoxStyleControl />
+      {visible && <WriterBoxControl />}
 
       {/* Group 1: Undo / Redo */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>

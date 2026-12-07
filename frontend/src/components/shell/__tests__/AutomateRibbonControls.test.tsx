@@ -32,6 +32,7 @@ describe('AutomateRibbonControls', () => {
     useEditorStore.setState({
       sidebarTab: 'thumbnails',
       leftPanelWidth: 0,
+      lastLeftPanelWidth: 27,
       macroBuilderOpen: false,
       macroBuilderSource: null,
     });
@@ -75,13 +76,13 @@ describe('AutomateRibbonControls', () => {
 
     fireEvent.click(screen.getByTestId('automate-open-panel'));
     expect(useEditorStore.getState().sidebarTab).toBe('macros');
-    expect(useEditorStore.getState().leftPanelWidth).toBe(20);
+    expect(useEditorStore.getState().leftPanelWidth).toBe(27);
 
     useEditorStore.setState({ sidebarTab: 'thumbnails', leftPanelWidth: 0 });
     fireEvent.click(screen.getByTestId('automate-workflows-dropdown'));
     fireEvent.click(screen.getByTestId('automate-dropdown-open-panel'));
     expect(useEditorStore.getState().sidebarTab).toBe('macros');
-    expect(useEditorStore.getState().leftPanelWidth).toBe(20);
+    expect(useEditorStore.getState().leftPanelWidth).toBe(27);
 
     fireEvent.click(screen.getByTestId('automate-workflows-dropdown'));
     fireEvent.click(screen.getByTestId('automate-dropdown-open-builder'));

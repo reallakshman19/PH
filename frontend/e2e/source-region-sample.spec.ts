@@ -19,11 +19,12 @@ test('the practice project opens without upload and guides CAD and scanned-table
   page.on('filechooser',()=>{pickers+=1;});
   await page.getByRole('button',{name:'Try Source Regions sample'}).click();
   const pdf=page.getByRole('region',{name:'Normal PDF'});
-  await expect(pdf.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:20000});
+  await expect(page.getByRole('region',{name:'Canvas V3 workspace',exact:true})).toBeVisible({timeout:20000});
+  await expect(pdf).toBeHidden();
   expect(pickers).toBe(0);
   await expect(page.getByRole('button',{name:'Try Source Regions sample'})).toHaveCount(0);
   const guide=page.getByRole('region',{name:'Practice project guide'});
-  const engineering=page.getByRole('region',{name:'Canvas and MTO'});
+  const engineering=page.getByRole('region',{name:'Canvas V3 workspace'});
   await guide.getByRole('button',{name:'1. Select drawing region'}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
   await expect(regions.getByLabel('Name',{exact:true})).toHaveValue('Practice pipe centerline');
@@ -50,6 +51,8 @@ test('the practice project opens without upload and guides CAD and scanned-table
   await expect(pdf.locator('[data-annotation-type]')).toHaveCount(0);
   // The guided sample changes its own source-page selection only.
   await expect(page.locator('input[inputmode="numeric"][aria-label^="Page "]').first()).toHaveValue('1');
+  await engineering.getByRole('button',{name:'Back to PDF',exact:true}).click();
+  await expect(pdf.locator('[data-page="1"] canvas').first()).toBeVisible();
   await page.getByRole('tab',{name:'Write'}).click();
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
   const zip=await JSZip.loadAsync(await readFile((await download.path())!));

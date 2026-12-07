@@ -403,3 +403,79 @@ test('File and Write flatten the full recovered PDF without losing Writer text o
     }
   } finally { await fresh.close(); }
 });
+
+test('File Recovery backs up annotations and imports only into the matching unchanged PDF', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const original = await buildTestPdf({ bodyLines: ['RECOVERY-SOURCE-MARKER'] });
+  await open(page, original);
+  await addNote(page, 125);
+  await expect(sheet(page).locator('[data-annotation-type="comment"]')).toHaveCount(1);
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
+  await button(page, 'Recovery').click();
+  const [backup] = await Promise.all([
+    page.waitForEvent('download'),
+    button(page, 'Download recovery data').click(),
+  ]);
+  expect(backup.suggestedFilename()).toBe('unified-save-annotation-recovery.json');
+  const bytes = await readFile(await backup.path());
+  const bytesFile = { name: backup.suggestedFilename(), mimeType: 'application/json', buffer: bytes };
+  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  try {
+    const recipient = await context.newPage();
+    const importBackup = async () => {
+      await recipient.getByRole('tab', { name: 'File', exact: true }).click();
+      await button(recipient, 'Recovery').click();
+      const [picker] = await Promise.all([
+        recipient.waitForEvent('filechooser'),
+        button(recipient, 'Import recovery data').click(),
+      ]);
+      await picker.setFiles(bytesFile);
+    };
+    await open(recipient, await buildTestPdf({ bodyLines: ['UNRELATED-DOCUMENT'] }));
+    await importBackup();
+    await expect(recipient.getByText(/Open the matching original PDF/)).toBeVisible();
+    await expect(sheet(recipient).locator('[data-annotation-type="comment"]')).toHaveCount(0);
+    await open(recipient, original);
+    await importBackup();
+    await expect(sheet(recipient).locator('[data-annotation-type="comment"]')).toHaveCount(1);
+    await importBackup();
+    await expect(recipient.getByText(/1 existing or duplicate records skipped/).last()).toBeVisible();
+    await expect(sheet(recipient).locator('[data-annotation-type="comment"]')).toHaveCount(1);
+  } finally { await context.close(); }
+});
+
+test('File Recovery can reopen a dismissed Writer draft and restore it to the exact PDF', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const original = await buildTestPdf({ bodyLines: ['WRITER-RECOVERY-SOURCE'] });
+  await open(page, original);
+  await page.clock.install();
+  await page.getByRole('tab', { name: 'Write', exact: true }).click();
+  await button(page, 'Writer Box').click();
+  const draftEditor = editor(page);
+  await expect(draftEditor).toBeVisible();
+  await draftEditor.press('Control+A');
+  await page.keyboard.insertText('SAVED-WRITER-DRAFT');
+  await draftEditor.press('Control+Enter');
+  await expect(draftEditor).toHaveCount(0);
+  await page.clock.runFor(6000);
+  const reopened = await context.newPage();
+  await reopened.setViewportSize({ width: 1440, height: 960 });
+  try {
+    await open(reopened, original);
+    await expect(reopened.getByText('SAVED-WRITER-DRAFT', { exact: true }).first()).toBeVisible();
+    await reopened.getByRole('tab', { name: 'File', exact: true }).click();
+    const openDraft = async () => {
+      await button(reopened, 'Recovery').click();
+      await button(reopened, 'Recover Writer draft').click();
+    };
+    const banner = reopened.getByRole('status', { name: 'Recover Writer V2 draft' });
+    await openDraft();
+    await expect(banner.getByText('Recover Writer draft?')).toBeVisible();
+    await banner.getByRole('button', { name: 'Dismiss Writer draft recovery' }).click();
+    await expect(banner).toHaveCount(0);
+    await openDraft();
+    await expect(banner.getByText('Recover Writer draft?')).toBeVisible();
+    await banner.getByRole('button', { name: 'Restore', exact: true }).click();
+    await expect(reopened.getByText('SAVED-WRITER-DRAFT', { exact: true }).first()).toBeVisible();
+  } finally { await reopened.close(); }
+});

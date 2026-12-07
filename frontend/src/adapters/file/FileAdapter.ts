@@ -175,7 +175,7 @@ export class FileAdapter {
     }
     const type = kind === 'pdf'
       ? { description: 'PDF Document', accept: { 'application/pdf': ['.pdf'] } }
-      : { description: kind === 'zip' ? 'ZIP archive' : 'DocPlane Writer project', accept: { 'application/zip': ['.zip'] } };
+      : { description: kind === 'zip' ? 'ZIP archive' : 'DocSpace Writer project', accept: { 'application/zip': ['.zip'] } };
     return window.showSaveFilePicker({ suggestedName, types: [type], excludeAcceptAllOption: false });
   }
 

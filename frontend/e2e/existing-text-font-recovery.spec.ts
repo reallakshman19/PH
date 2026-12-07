@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDict, PDFDocument, PDFName, StandardFonts } from 'pdf-lib';
@@ -37,7 +38,7 @@ test('uses a shipped PDF font only for missing Greek, Cyrillic and engineering g
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   const [saved] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+    (await editableCopyAction(page)).click(),
   ]);
   const bytes = new Uint8Array(await readFile((await saved.path())!));
   const savedDoc = await PDFDocument.load(bytes);

@@ -14,7 +14,7 @@ import { captureDocumentMutationOwner, isDocumentSessionOwnerCurrent, isDocument
 import { useToastStore } from '../toast/store';
 import type { PageGraph, PageNode } from '../pages/types';
 import { remapAfterRotate } from './pageRemapper';
-import { remapAnnotationGeometry, translateCalloutLeaderData, planAnnotationGroupTransform, planAnnotationGroupLayout, type GroupLayoutOperation, type AnnotationGroupTransform } from './geometryTransform';
+import { remapAnnotationGeometry, translateCalloutLeaderData, planAnnotationGroupTransform, retainNativeFreeTextDuringGroupResize, planAnnotationGroupLayout, type GroupLayoutOperation, type AnnotationGroupTransform } from './geometryTransform';
 import { useWriterV2Store } from '../writer-v2/writerV2Store';
 import { useThumbnailRevisionStore } from '../thumbnails/thumbnailRevisionStore';
 import { error as logError } from '../logger/service';
@@ -973,7 +973,8 @@ export const useAnnotationStore =
     const removed=new Set(removable.map(a=>a.id));
     for(const id of removed)outcomes.set(id,{id,status:'changed'});
     const remainingSelected=state.selectedAnnotationIds.filter(id=>!removed.has(id));
-    return {...annotationSnapshot(state,state.annotations.filter(a=>!removed.has(a.id)),remainingSelected,remainingSelected[0]??null),
+    // Let the snapshot retain the active member unless it was actually removed.
+    return {...annotationSnapshot(state,state.annotations.filter(a=>!removed.has(a.id)),remainingSelected),
       nativeDeletionTombstones:tombstones??state.nativeDeletionTombstones};
   }),
   setActiveAnnotationId: (id) =>
@@ -992,7 +993,8 @@ export const useAnnotationStore =
       const normalized = normalizeIds(ids, state.annotations);
       return {
         selectedAnnotationIds: normalized,
-        activeAnnotationId: normalized[0] ?? null,
+        activeAnnotationId: state.activeAnnotationId && normalized.includes(state.activeAnnotationId)
+          ? state.activeAnnotationId : normalized[0] ?? null,
       };
     }),
 
@@ -1404,7 +1406,14 @@ export const useAnnotationStore =
     });
   },
   transformSelection: transform=>runBatch(get().selectedAnnotationIds,transform.kind==='resize'?'Resize annotation group':'Rotate annotation group',
-    (state,members,outcomes)=>patchAnnotations(state,planAnnotationGroupTransform(members,transform),outcomes)),
+    (state,members,outcomes)=>{
+      if(transform.kind==='resize'&&(transform.scaleX!==1||transform.scaleY!==1)){
+        for(const item of members)if(retainNativeFreeTextDuringGroupResize(item)){
+          outcomes.set(item.id,{id:item.id,status:'unchanged-or-unsupported',reason:'Original native appearance was kept unchanged.'});
+        }
+      }
+      return patchAnnotations(state,planAnnotationGroupTransform(members,transform),outcomes);
+    }),
 
   setPageCalibration: (pageNumber, calibration) => {
     set((state) => ({

@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, StandardFonts, decodePDFRawStream } from 'pdf-lib';
@@ -61,7 +62,7 @@ test('explicit reflow preview becomes a single native edit and reopens without t
   await expect(page.getByTitle('Undo', { exact: true })).toBeEnabled();
 
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download editable copy', exact: true }).click()]);
+  const [download] = await Promise.all([page.waitForEvent('download'), (await editableCopyAction(page)).click()]);
   const outputPath = info.outputPath('reflowed.pdf');
   await download.saveAs(outputPath);
   const bytes = await readFile(outputPath);
@@ -86,7 +87,7 @@ test('explicit reflow preview becomes a single native edit and reopens without t
 
   // Wait until the downloaded save has finished loading its native model
   // before asking for history navigation.
-  await expect(page.getByRole('button', { name: 'Download editable copy', exact: true })).toBeEnabled();
+  await expect((await editableCopyAction(page))).toBeEnabled();
   await page.getByTitle('Undo', { exact: true }).click();
   await expect(page.getByTestId('existing-text-span-select').locator('option').filter({ hasText: 'OLD HEADER' })).toHaveCount(1);
   await expect(page.getByTitle('Undo', { exact: true })).toBeDisabled();
@@ -102,7 +103,7 @@ test('reflow warns about overlapping paint without blocking Apply or removing th
   await expect(page.getByTitle('Undo', { exact: true })).toBeEnabled();
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   const [download] = await Promise.all([
-    page.waitForEvent('download'), page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+    page.waitForEvent('download'), (await editableCopyAction(page)).click(),
   ]);
   const output = await readFile((await download.path())!);
   const saved = await PDFDocument.load(output);

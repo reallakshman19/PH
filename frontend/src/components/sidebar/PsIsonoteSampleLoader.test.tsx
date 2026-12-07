@@ -12,14 +12,14 @@ describe('PsIsonoteSampleLoader', () => {
     for (const sample of PS_ISONOTE_SAMPLES) {
       fireEvent.click(
         screen.getByRole('button', {
-          name: `Load ${sample.label} PS ISONOTE sample`,
+          name: `Load ${sample.label} Find and Tag sample`,
         }),
       );
       expect(onLoad).toHaveBeenLastCalledWith(sample);
 
       fireEvent.click(
         screen.getByRole('button', {
-          name: `Download ${sample.label} PS ISONOTE sample`,
+          name: `Download ${sample.label} Find and Tag sample`,
         }),
       );
       expect(onDownload).toHaveBeenLastCalledWith(sample);
@@ -42,10 +42,10 @@ describe('PsIsonoteSampleLoader', () => {
 
     for (const sample of PS_ISONOTE_SAMPLES) {
       const loadButton = screen.getByRole('button', {
-        name: `Load ${sample.label} PS ISONOTE sample`,
+        name: `Load ${sample.label} Find and Tag sample`,
       }) as HTMLButtonElement;
       const downloadButton = screen.getByRole('button', {
-        name: `Download ${sample.label} PS ISONOTE sample`,
+        name: `Download ${sample.label} Find and Tag sample`,
       }) as HTMLButtonElement;
 
       expect(loadButton.disabled).toBe(true);
