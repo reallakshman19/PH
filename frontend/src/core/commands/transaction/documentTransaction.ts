@@ -843,6 +843,7 @@ export async function commitDocumentMutation(
 
   // Keep V3 publication revision-scoped and after successful PDF/history
   // publication. No project state is written on a rolled-back transaction.
+  revisionLease?.release();
   if(v3&&v3Source&&v3Next&&sourceRevision){
     if(v3.sameEngineeringRevision(v3Source,sourceRevision)){
       try{engineeringWarnings.push(...await v3.publishEngineeringRevision(v3Next,nextDocumentKey,publishedRevisionId??nextDocumentKey));}

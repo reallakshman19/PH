@@ -30,7 +30,7 @@ export async function createHistoryCheckpointAsync(
   options:{signal?:AbortSignal;minObjects?:number;createWorker?:()=>Worker}={},
 ):Promise<HistoryStateCheckpointPayloadV2>{
   const input=projectHistoryCheckpointInput(state);
-  const count=input.annotations.length+(input.writer?.elements.length??0)+(input.ocr?.corrections.length??0)+(input.ocr?.regions.length??0);
+  const count=input.annotations.length+(input.writer?.elements.length??0)+(input.ocr?.corrections.length??0)+(input.ocr?.regions.length??0)+(input.engineering?.objects.length??0)+(input.engineering?.regions?.length??0);
   const signal=options.signal;
   signal?.throwIfAborted();
   const fallback=()=>{signal?.throwIfAborted();return createHistoryStateCheckpointPayload(input);};
