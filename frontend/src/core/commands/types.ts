@@ -355,6 +355,8 @@ export interface CreatePdfCommandInput<TType extends PdfCommandType> {
 export interface CommandResources {
   donors?: Readonly<Record<string, AdmittedDonorPdf>>;
   binaries?: Readonly<Record<string, Uint8Array>>;
+  /** Transient asset records; the journal keeps model references, not image payloads. */
+  macroWriterAssets?: readonly import('@/core/writer-v2/persistence/indexedDbWriterStore').WriterAssetRecordV2[];
 }
 
 export interface CommandContext {

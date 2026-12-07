@@ -145,6 +145,7 @@ async function runMacroRecipeAgainstSessionNow(
         documentKey,
       ),
       resources: {
+        ...(result.stagedWriterState?.assets?.length?{macroWriterAssets:result.stagedWriterState.assets}:{}),
         binaries: {
           [binaryResourceId]: result.finalBytes,
         },

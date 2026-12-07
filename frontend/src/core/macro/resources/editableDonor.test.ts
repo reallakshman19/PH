@@ -25,6 +25,17 @@ describe('editable donor pages',()=>{
     expect(extracted?.elements).toHaveLength(1);expect(extracted?.assets).toHaveLength(1);
     expect(extracted?.elements[0].imageAssetId).toBe(extracted?.assets[0].id);
   });
+  it('stages standalone image assets for a live Writer destination',async()=>{
+    const pdf=await PDFDocument.create();pdf.addPage([400,600]);const bytes=await pdf.save();
+    const now=new Date().toISOString();
+    const asset={id:'live-donor-image',documentFingerprint:'donor',kind:'image' as const,mimeType:'image/png',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=',createdAt:now,updatedAt:now};
+    const element=createImageBoxElement({documentFingerprint:'donor',pageIndex:0,rect:{x:20,y:30,width:100,height:100},imageAssetId:asset.id});
+    const host=await exportRoundTripWriterPdf({pdfBytes:bytes,elements:[element],assets:[asset],documentFingerprint:'donor'});
+    const prepared=await prepareWorkflowDonor(host.bytes,'1',{workingBytes:bytes,pageCount:1,selectedPages:[],fileName:'target.pdf',options:{__writerFingerprint:'target',__terminalWriterTable:true}});
+    expect(prepared.warnings).toEqual([]);expect(prepared.assets).toHaveLength(1);expect(prepared.elements).toHaveLength(1);
+    expect(prepared.assets![0].documentFingerprint).toBe('target');expect(prepared.assets![0].id).not.toBe(asset.id);expect(prepared.elements[0].imageAssetId).toBe(prepared.assets![0].id);
+    expect(prepared.assets![0].dataUrl).toBe(asset.dataUrl);
+  });
   it('selects original pages and remaps a donor editable textbox without flattening twice',async()=>{
     const pdf=await PDFDocument.create();pdf.addPage([400,600]);pdf.addPage([400,600]);
     const original=await pdf.save();

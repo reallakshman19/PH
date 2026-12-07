@@ -162,7 +162,7 @@ function restoreHistoryState(
 
     const key = useSessionStore.getState().documentKey;
     const flowRevision = key && state.writer.documentMode !== 'blankDocument'
-      ? rekeyPdfFlowWriterRevision(useWriterV2Store.getState(), session.documentKey, key, state.pageCount, writerElements, preserveWriterGeometryRevision) : null;
+      ? rekeyPdfFlowWriterRevision(useWriterV2Store.getState(), session.documentKey, key, state.pageCount, writerElements, preserveWriterGeometryRevision||useWriterV2Store.getState().assetRecords.length>0) : null;
     useWriterV2Store.setState({
       elements: writerElements,
       ...flowRevision,

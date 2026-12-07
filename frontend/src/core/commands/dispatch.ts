@@ -449,6 +449,7 @@ async function buildImportedDonorNodes(
 }
 
 interface ApplyMutationOptions {
+  nextWriterAssets?: import('./transaction/documentTransaction').CommitDocumentMutationInput['nextWriterAssets'];
   nativeChangesMaterialized?: import('./transaction/documentTransaction').CommitDocumentMutationInput['nativeChangesMaterialized'];
   ocrPagePolicy?: OcrPageMutationPolicy;
   ocrCropChanges?: ReadonlyMap<number, import('@/core/pdf-mutation/pdfMarginCropping').PageCropChange>;
@@ -476,6 +477,7 @@ async function applyMutation(
     afterBytes,
     nextAnnotations,
     nextWriterElements,
+    nextWriterAssets:options?.nextWriterAssets,
     nextSelectedPages,
     nextCurrentPage,
     nextPageGraph,
@@ -2339,6 +2341,8 @@ export async function dispatchPdfCommand(
           : writerElements
             ? rebindWriterElementsByPageIndex(writerElements, rebuiltPageGraph)
             : undefined;
+        const stagedAssets=input.resources?.macroWriterAssets;
+        if(stagedAssets?.length&&(command.source!=='macro-runner'||!command.payload.macroWriterElements?.length||writerElements===null))throw Error('Writer assets require a corresponding macro overlay.');
         if(command.payload.macroWriterElements?.length){
           if(command.source!=='macro-runner'||writerElements===null)throw Error('No active PDF Writer overlay for detached elements.');
           const additions=command.payload.macroWriterElements.map(element=>{
@@ -2360,6 +2364,7 @@ export async function dispatchPdfCommand(
           command.payload.nextCurrentPage,
           nextPageGraph,
           {
+            nextWriterAssets:stagedAssets,
             // With authoritative PageIds, OCR and review anchors follow source
             // pages rather than being rebound to unrelated physical indices.
             ocrPagePolicy: ownership

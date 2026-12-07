@@ -33,6 +33,8 @@ import {
 import { resolveWorkingRevisionStore } from '@/core/revision-store/registry';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
+import type {WriterAssetRecordV2} from '@/core/writer-v2/persistence/indexedDbWriterStore';
+import {persistWriterAssetReferences} from '@/core/writer-v2/persistence/writerAssetDurability';
 import { normalizeWriterPageAnchors } from '@/core/writer-v2/writerPageAnchor';
 import { publishPdfFlowRevision, rekeyPdfFlowWriterRevision } from '@/core/writer-v2/persistence/writerFlowRevision';
 import {
@@ -87,6 +89,7 @@ export interface CommitDocumentMutationInput {
     tombstones: readonly import('@/core/annotations/nativeIntegrity').NativeDeletionTombstone[];
   };
   nextWriterElements?: WriterElementV2[];
+  nextWriterAssets?:readonly WriterAssetRecordV2[];
   nextSelectedPages?: number[];
   nextCurrentPage?: number;
   nextPageGraph?: PageGraph<PageNode> | null;
@@ -488,6 +491,28 @@ export async function commitDocumentMutation(
   const writerSnapshot = useWriterV2Store.getState();
   const ocrStoreSnapshot = useOcrStore.getState();
   const writerBefore = writerHistorySnapshot();
+  // Preserve immutable asset identities used by either history direction. The
+  // existing asset store is revision-scoped, so retain both ownership keys.
+  const stagedWriterAssets=input.nextWriterAssets??[];
+  let mergedWriterAssets:WriterAssetRecordV2[]|undefined;
+  if(writerElementsToCommit&&writerSnapshot.documentMeta?.mode==='pdfOverlay'&&(stagedWriterAssets.length||writerSnapshot.assetRecords.length)){
+    const assetsById=new Map(writerSnapshot.assetRecords.map(asset=>[asset.id,asset]));
+    for(const asset of stagedWriterAssets){
+      if(asset.documentFingerprint!==sessionSnapshot.documentKey||assetsById.has(asset.id))throw new DocumentMutationTransactionError('prepare','Macro Writer asset ownership is ambiguous; preserve the separate editable result.');
+      assetsById.set(asset.id,asset);
+    }
+    const required=new Set([...writerSnapshot.elements,...writerElementsToCommit].flatMap(element=>[...(element.assetIds??[]),...(element.imageAssetId?[element.imageAssetId]:[])]));
+    mergedWriterAssets=[...assetsById.values()];
+    try{
+      if(sessionSnapshot.documentKey)await persistWriterAssetReferences(sessionSnapshot.documentKey,[...required].filter(id=>writerSnapshot.assetRecords.some(asset=>asset.id===id)),writerSnapshot.assetRecords.map(asset=>({...asset,documentFingerprint:sessionSnapshot.documentKey!})));
+      await persistWriterAssetReferences(nextDocumentKey,[...required],mergedWriterAssets.map(asset=>({...asset,documentFingerprint:nextDocumentKey})));
+    }catch(error){
+      warn('history','Writer assets retained in live memory; durable asset persistence incomplete',{reason:String(error)});
+      useToastStore.getState().addToast({type:'info',title:'Writer asset storage warning',message:'The editable images remain available in this session. Save an editable PDF before closing. '+String(error),duration:15000});
+    }
+    assertDocumentMutationOwner(owner);
+    if(useWriterV2Store.getState().elements!==writerSnapshot.elements||useWriterV2Store.getState().assetRecords!==writerSnapshot.assetRecords)throw new DocumentMutationTransactionError('prepare','Writer changed during asset preparation; retain the computed output separately.');
+  }
   const historyState = useHistoryStore.getState();
   const historySnapshot = historyState;
   type StructuralSnapshot={session:typeof sessionSnapshot;annotations:typeof annotationSnapshot;writer:typeof writerSnapshot;ocr:typeof ocrStoreSnapshot;history:typeof historySnapshot};
@@ -588,10 +613,11 @@ export async function commitDocumentMutation(
         allowedIds.has(id)
       );
       const revision = rekeyPdfFlowWriterRevision(currentWriter, sessionSnapshot.documentKey, nextDocumentKey, afterPageCount,
-        writerElementsToCommit, Boolean(input.ocrCropChanges));
+        writerElementsToCommit, Boolean(input.ocrCropChanges)||!!mergedWriterAssets);
       useWriterV2Store.setState({
         elements: writerElementsToCommit,
         ...revision,
+        ...(mergedWriterAssets?{assetRecords:mergedWriterAssets.map(asset=>({...asset,documentFingerprint:revision?nextDocumentKey:(sessionSnapshot.documentKey??asset.documentFingerprint)}))}:{}),
         selectedIds,
         activeId:
           currentWriter.activeId && allowedIds.has(currentWriter.activeId)

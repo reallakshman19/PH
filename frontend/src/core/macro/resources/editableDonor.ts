@@ -25,10 +25,10 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
         const selected=await selectWorkflowDonorPages(project.originalPdfBytes,range,signal);
         const elements:WriterElementV2[]=indices.flatMap((pageIndex,index)=>project.elements.filter(e=>e.pageIndex===pageIndex).map(e=>({...e,id:uuidv4(),documentFingerprint:fingerprint,pageIndex:index,pageId:undefined})));
         const referenced=elements.filter(e=>e.assetIds?.length||e.imageAssetId);
-        // The detached exporter owns its assets directly. Live command-store
-        // asset publication and rich inline-image reference rebinding are separate
-        // integrations: do not pretend they have been transferred.
-        if(referenced.length&&(!ctx.options?.__detachedWriterPublication||referenced.some(e=>e.type!=='imageBox'||!!e.editorStateJson)))throw Error('Selected donor contains asset dependencies not transferable in this execution mode.');
+        // Standalone images use the same staged asset ownership in detached
+        // outputs and the live command transaction. Inline rich-editor asset
+        // references still require a schema-aware rebind, not string replacement.
+        if(referenced.some(e=>e.type!=='imageBox'||!!e.editorStateJson))throw Error('Selected donor contains rich inline asset dependencies not yet transferable.');
         const assetIds=new Set(referenced.flatMap(e=>[...(e.assetIds??[]),...(e.imageAssetId?[e.imageAssetId]:[])]));
         const ids=new Map<string,string>();
         const assets=project.assets.filter(a=>assetIds.has(a.id)).map(a=>{const id=uuidv4();ids.set(a.id,id);return {...a,id,documentFingerprint:fingerprint};});
