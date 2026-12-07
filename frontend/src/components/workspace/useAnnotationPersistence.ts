@@ -53,7 +53,29 @@ function addUniqueSourceMatch(
   matches.set(key, item);
 }
 
+// Some PDF notes and replies have no PDF dates. The reader supplies a
+// timestamp when it opens them. Those timestamps can change without edits.
+function reviewRecoveryContent(review: PdfAnnotation['data']['review']) {
+  if (!review) return;
+  return {
+    author: review.author, status: review.status, statusAuthor: review.statusAuthor,
+    title: review.title, category: review.category,
+    replies: review.replies.map(reply => ({
+      id: reply.id, author: reply.author, content: reply.content, parentReplyId: reply.parentReplyId,
+    })),
+  };
+}
+
+
+const recoveryDataFields = [
+  'reviewStatus', 'nativeDeletedReplyIds', 'nativeBoxShapeTurn', 'nativeMarkupTurn',
+  'nativeInkQuarterTurns', 'nativeLineQuarterTurns', 'nativePolygonQuarterTurns',
+  'points', 'paths', 'textMarkupQuads', 'locked', 'zIndex', 'title', 'content', 'style', 'isCollapsed',
+  'cloudArcRadius', 'cloudInverted', 'cloudArcStyle',
+] as const;
+
 interface UseAnnotationPersistenceArgs {
+  confirmRecovery: (count: number, signal: AbortSignal) => Promise<boolean>;
   documentKey: string | null;
   workingBytes: Uint8Array | null;
   annotations: PdfAnnotation[];
@@ -67,6 +89,7 @@ export function useAnnotationPersistence({
   annotations,
   setAnnotations,
   setRestoredCount,
+  confirmRecovery,
 }: UseAnnotationPersistenceArgs): void {
   const generation = useSessionStore(getDocumentSessionGeneration);
   const hydratedDocumentKey = useAnnotationStore((state) => state.hydratedDocumentKey);
@@ -78,13 +101,18 @@ export function useAnnotationPersistence({
   }>({ documentKey: null, annotations: null, tombstones: null });
   // A parent may supply a freshly allocated callback on every render. Only
   // the PDF revision, not that callback identity, may restart source hydration.
+  const lastHydratedGeneration = React.useRef<number | null>(null);
+  const declinedDraft = React.useRef<{ generation: number; key: string; updatedAt: number | undefined } | null>(null);
+  const confirmRecoveryCallback = React.useRef(confirmRecovery);
   const restoredCountCallback = React.useRef(setRestoredCount);
   React.useLayoutEffect(() => {
     restoredCountCallback.current = setRestoredCount;
-  }, [setRestoredCount]);
+    confirmRecoveryCallback.current = confirmRecovery;
+  }, [setRestoredCount, confirmRecovery]);
   // Publish the gate before the browser can interact with the new page.
   // Cache and PDF reads below still run asynchronously.
   React.useLayoutEffect(() => {
+    const recoveryRequest = new AbortController();
     let cancelled = false;
     const ownsSource = () => !cancelled
       && getDocumentSessionGeneration() === generation
@@ -127,6 +155,10 @@ export function useAnnotationPersistence({
         logWarn('annotation', 'Recovered separate annotation draft; native source reconciliation still applies', { documentKey });
       }
       if (!ownsSource()) return;
+      const priorDecline = declinedDraft.current;
+      const skipDeclinedSnapshot = Boolean(snapshot && priorDecline?.generation === generation
+        && priorDecline.key === documentKey && priorDecline.updatedAt === snapshot.updatedAt);
+      if (skipDeclinedSnapshot) snapshot = null;
       const stored = snapshot?.annotations ?? null;
       let imported: Awaited<ReturnType<typeof readNativePdfAnnotations>>;
       try {
@@ -472,7 +504,7 @@ export function useAnnotationPersistence({
       // publishing COMPLETE so a late annotation-array replacement cannot
       // invalidate a print/export that just obtained the ready snapshot.
       const graph = useSessionStore.getState().pageGraph;
-      const model = [...restored, ...missingSource].map((annotation) => {
+      const normalize = (annotation: PdfAnnotation) => {
         const page = graph?.pages[annotation.pageNumber - 1];
         if (!page || page.width <= 0 || page.height <= 0) return annotation;
         const rotated = page.rotation === 90 || page.rotation === 270;
@@ -480,9 +512,47 @@ export function useAnnotationPersistence({
           width: rotated ? page.height : page.width,
           height: rotated ? page.width : page.height,
         });
-      });
+      };
+      let model = [...restored, ...missingSource].map(normalize);
+      const changedCount = stored === null ? 0 : validTombstones.length + restored.filter((item) => {
+        if (item.data.nativeCopySource) return true;
+        const source = item.data.nativeSourceRef
+          ? sourceByRef.get(`${item.pageNumber}\u0000${item.data.nativeSourceRef}`)
+          : sourceByKey.get(`${item.pageNumber}\u0000${item.id}`);
+        return !source
+          || nativeEditableFields.some(field => !sameNativeValue(nativeFieldValue(item, field), nativeFieldValue(source, field)))
+          || !sameNativeValue(reviewRecoveryContent(item.data.review), reviewRecoveryContent(source.data.review))
+          || recoveryDataFields.some(field => !sameNativeValue(item.data[field], source.data[field]));
+      }).length;
+      let openedAsSaved = skipDeclinedSnapshot;
+      let confirmedCount = 0;
+      if (snapshot && changedCount > 0 && lastHydratedGeneration.current !== generation) {
+        const decision = await confirmRecoveryCallback.current(changedCount, recoveryRequest.signal);
+        if (!ownsSource()) return;
+        assertModelUnchanged();
+        if (decision === true) {
+          confirmedCount = changedCount;
+        } else {
+          openedAsSaved = true;
+          declinedDraft.current = { generation, key: documentKey, updatedAt: snapshot.updatedAt };
+          // Keep the original cache untouched. Archive the skipped draft too,
+          // so future editing of the as-saved PDF cannot supersede the only copy.
+          void writeAnnotationRecoveryDraft(documentKey, snapshot, false, 'disputed').catch(err => {
+            if (!ownsSource()) return;
+            logWarn('annotation', 'Could not archive the skipped annotation draft', { documentKey, error: String(err) });
+            useToastStore.getState().addToast({
+              type: 'info',
+              title: 'Separate recovery copy unavailable',
+              message: 'The skipped draft remains in the current cache. Reopen the original PDF to restore it before making new edits.',
+            });
+          });
+          model = imported.annotations.map(normalize);
+          validTombstones.length = 0;
+        }
+      }
       if (!ownsSource()) return;
       assertModelUnchanged();
+      lastHydratedGeneration.current = generation;
       setAnnotations(model);
       const hydrated = useAnnotationStore.getState().annotations;
       const coverage = summarizeNativeAnnotationCoverage(
@@ -505,9 +575,9 @@ export function useAnnotationPersistence({
           duplicateInModel: coverage.duplicateInModel,
         });
       }
-      const incomplete = cacheUnavailable || journalUnverified
+      const incomplete = (!openedAsSaved && (cacheUnavailable || journalUnverified
         || invalidTombstones.length > 0 || unmatchedCachedNative.length > 0
-        || unresolvedCachedEdits.length > 0
+        || unresolvedCachedEdits.length > 0))
         || coverage.missingFromParser.length > 0
         || coverage.missingFromModel.length > 0
         || coverage.duplicateInModel.length > 0;
@@ -524,7 +594,12 @@ export function useAnnotationPersistence({
         nativeIntegrity,
         nativeDeletionTombstones: validTombstones,
       });
-      restoredCountCallback.current(hydrated.length);
+      restoredCountCallback.current(confirmedCount);
+      if (confirmedCount > 0) useSessionStore.getState().setDirty(true);
+      if (openedAsSaved) {
+        lastPersistedSnapshotRef.current = { documentKey, annotations: hydrated, tombstones: validTombstones };
+        return;
+      }
       if(missingExternal.length)useToastStore.getState().addToast({type:'info',title:'Native resource recovery',message:missingExternal.length+' copied annotation(s) have missing source artwork. Editable models remain open; restore the matching resource recovery data.',duration:12000});
       if (incomplete) {
         lastPersistedSnapshotRef.current = { documentKey, annotations: hydrated, tombstones: validTombstones };
@@ -583,7 +658,7 @@ export function useAnnotationPersistence({
         error: String(err), documentKey,
       });
     });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; recoveryRequest.abort(); };
   }, [documentKey, workingBytes, generation, setAnnotations]);
 
   React.useEffect(() => {

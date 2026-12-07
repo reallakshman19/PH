@@ -60,13 +60,13 @@ const earlyNote = (): PdfAnnotation => ({
   data: { text: 'Do not lose this note' }, createdAt: 1, updatedAt: 1,
 });
 
-function openHook() {
+function openHook(confirmRecovery: (count: number, signal: AbortSignal) => Promise<boolean> = async () => true) {
   return renderHook(() => useAnnotationPersistence({
     documentKey,
     workingBytes: bytes,
     annotations: useAnnotationStore.getState().annotations,
     setAnnotations: useAnnotationStore.getState().setAnnotations,
-    setRestoredCount: vi.fn(),
+    confirmRecovery, setRestoredCount: vi.fn(),
   }));
 }
 
@@ -87,6 +87,79 @@ describe('native PDF annotation source coverage', () => {
   afterEach(() => {
     useSessionStore.getState().clearDocument();
   });
+
+  it.each([false, true])('compares imported review content, not generated timestamps (edited reply: %s)', async (edited) => {
+    const review = (time: number, content: string) => ({
+      author: 'Reviewer', status: 'open' as const, createdAt: time, updatedAt: time,
+      replies: [{ id: 'reply-1', author: 'Reviewer', content, createdAt: time }],
+    });
+    const saved = native('imported-note', '10 0 R');
+    saved.data.review = review(200, 'Original reply');
+    const cached = { ...saved, data: { ...saved.data, review: review(100, edited ? 'Edited reply' : 'Original reply') } };
+    mocks.load.mockResolvedValue({ annotations: [cached], nativeSourceKeys: [key(saved)] });
+    mocks.read.mockResolvedValue({ annotations: [saved] });
+    const confirm = vi.fn(async () => false);
+    openHook(confirm);
+    await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe(documentKey));
+    expect(confirm).toHaveBeenCalledTimes(edited ? 1 : 0);
+    expect(useAnnotationStore.getState().annotations[0].data.review?.replies[0].content).toBe('Original reply');
+  });
+
+
+  it('requires consent even for a verified deletion and keeps the source on decline', async () => {
+    const saved = native('saved-note', '10 0 R');
+    const deletion = {
+      sourceRevision: documentKey, sourceRef: '10 0 R', sourceName: saved.id,
+      pageNumber: 1, pageId: 'page-original', commandId: 'explicit-delete',
+    };
+    useSessionStore.setState({ pageGraph: { pages: [
+      { pageId: deletion.pageId, documentKey, originalPageNumber: 1, currentIndex: 0,
+        width: 300, height: 400, rotation: 0 },
+    ] } });
+    mocks.load.mockResolvedValue({ annotations: [], nativeSourceKeys: [key(saved)],
+      nativeDeletionTombstones: [deletion], updatedAt: 100 });
+    mocks.read.mockResolvedValue({ annotations: [saved] });
+    mocks.verified.mockResolvedValue({ verifiedCommandIds: [deletion.commandId], verifiedEditFields: [] });
+    const decision = deferred<boolean>();
+    const confirm = vi.fn(() => decision.pending);
+    openHook(confirm);
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(1, expect.any(AbortSignal)));
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(useAnnotationStore.getState().hydratedDocumentKey).toBeNull();
+    await act(async () => { decision.resolve(false); });
+    await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe(documentKey));
+    expect(useAnnotationStore.getState().annotations.map(item => item.id)).toEqual([saved.id]);
+    expect(useAnnotationStore.getState().nativeDeletionTombstones).toEqual([]);
+    expect(useSessionStore.getState().isDirty).toBe(false);
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  it('aborts the decision on a document switch and ignores a late confirmation', async () => {
+    mocks.load.mockResolvedValueOnce({ annotations: [earlyNote()], nativeSourceKeys: null }).mockResolvedValue(null);
+    mocks.read.mockResolvedValueOnce({ annotations: [] })
+      .mockResolvedValue({ annotations: [native('different-pdf', '30 0 R')] });
+    const oldDecision = deferred<boolean>();
+    const confirm = vi.fn<(count: number, signal: AbortSignal) => Promise<boolean>>(() => oldDecision.pending);
+    renderHook(() => {
+      const activeKey = useSessionStore(state => state.documentKey);
+      const activeBytes = useSessionStore(state => state.workingBytes);
+      useAnnotationPersistence({
+        documentKey: activeKey, workingBytes: activeBytes, confirmRecovery: confirm,
+        annotations: useAnnotationStore.getState().annotations,
+        setAnnotations: useAnnotationStore.getState().setAnnotations,
+        setRestoredCount: vi.fn(),
+      });
+    });
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    const signal = confirm.mock.calls[0][1];
+    act(() => useSessionStore.setState({ documentKey: 'sha256:different', workingBytes: new Uint8Array([20, 10]) }));
+    await waitFor(() => expect(useAnnotationStore.getState().hydratedDocumentKey).toBe('sha256:different'));
+    expect(signal.aborted).toBe(true);
+    await act(async () => { oldDecision.resolve(true); });
+    expect(useAnnotationStore.getState().annotations.map(item => item.id)).toEqual(['different-pdf']);
+    expect(useSessionStore.getState().isDirty).toBe(false);
+  });
+
 
   it('rejects early placement without poisoning the native import or dirtying the PDF', async () => {
     const source = native('source-note', '10 0 R');
