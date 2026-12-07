@@ -41,6 +41,9 @@ async function runMacroRecipeAgainstSessionNow(
     session,
   );
   const previewChanged=!!options?.expectedPreview&&!sameMacroPreview(options.expectedPreview,executionIdentity);
+  if(previewChanged&&recipe.pageTargetRecovery!=='use-current-document'){
+    return {status:'success',success:true,outcome:'no_changes_applied',stepResults:[{status:'warning',message:'Source or selection changed before capture. Original retained; select the intended source or configure current-document recovery.',sideEffects:[]}],outputFiles:[],finalBytes:session.workingBytes,logs:['[warning] Source changed before capture. No document changes were applied.'],selectedPages:session.selectedPages} satisfies MacroExecutionResult;
+  }
 
   const dryRun = options?.dryRun === true || recipe.dryRun === true;
   const donorFiles = options?.donorFiles ?? {};

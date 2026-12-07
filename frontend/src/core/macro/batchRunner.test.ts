@@ -163,6 +163,14 @@ describe('runMacroBatch', () => {
     expect(report.evidence.diagnostics[0]?.code).toBe('PDF_METADATA_TYPE_MISMATCH');
   });
 
+  it('continues valid picker entries when another source fails metadata checks',async()=>{
+    const invalid=createSource('notes.txt',pdfBytes(),{type:'text/plain'});
+    const valid=createSource('valid.pdf');
+    const report=await runMacroBatch({sources:[invalid,valid],recipe:RECIPE,continueOnError:true});
+    expect(report.records.map(record=>record.status)).toEqual(['failed','success']);
+    expect(macroMocks.executeMacroRecipe).toHaveBeenCalledTimes(1);
+  });
+
   it('measures selected-file count and aggregate source bytes without an aggregate limit', async () => {
     const sources = [createSource('a.pdf'), createSource('b.pdf', pdfBytes(20))];
 

@@ -218,14 +218,13 @@ test('WP07 M03: remove-all preflight is advisory and native source remains intac
   expect(actual).toEqual(['A', 'B', 'C']);
 });
 
-test('WP07 M03: undo and redo recover the original and transformed native PDF', async ({ page }) => {
+test('WP07 M03: undo and redo recover the original and transformed native PDF without mandatory preview', async ({ page }) => {
   await openDocumentAndBuilder(page);
   await importRecipe(page, [
     { op: 'select_pages', selector: { mode: 'list', pages: [1, 3] } },
     { op: 'duplicate_pages', selector: { mode: 'selected' } },
   ]);
   const builder = page.locator('[data-macro-builder="true"]');
-  await builder.getByTestId('macro-builder-test-run').click();
   await expect(builder.getByTestId('macro-builder-run')).toBeEnabled();
   await builder.getByTestId('macro-builder-run').click();
   await expect(builder.getByText('Workflow complete.', { exact: false })).toBeVisible();

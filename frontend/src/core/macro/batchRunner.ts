@@ -174,7 +174,10 @@ export async function runMacroBatch(options: BatchRunOptions): Promise<BatchRunR
   const diagnostics: AdmissionDiagnostic[] = [...preflight.diagnostics];
   const records: BatchFileResultRecord[] = [];
 
-  if (preflightResult.outcome !== 'ACCEPTED') {
+  // Metadata failures belong to the affected picker entries, not the
+  // remaining valid sources. Preserve explicit stop-on-error semantics.
+  const rejectedInputs=new Set(preflight.diagnostics.filter(d=>d.severity==='error'&&d.inputIndex!==undefined).map(d=>d.inputIndex));
+  if (preflightResult.outcome !== 'ACCEPTED' && (preflightResult.outcome==='CANCELLED'||!options.continueOnError||rejectedInputs.size===preflight.inputs.length)) {
     const cancelled = preflightResult.outcome === 'CANCELLED';
     appendPreflightRejectionRecords(records, diagnostics, preflight, cancelled);
     return finishBatchRun({
@@ -199,6 +202,11 @@ export async function runMacroBatch(options: BatchRunOptions): Promise<BatchRunR
     const source = preflight.sources[nextInputIndex];
     try {
       throwIfAborted(options.abortSignal, `batch input ${nextInputIndex}: before processing`);
+      if(rejectedInputs.has(nextInputIndex)){
+        const errors=preflight.diagnostics.filter(d=>d.inputIndex===nextInputIndex&&d.severity==='error');
+        records.push(freezeRecord({inputIndex:nextInputIndex,fileName:source.file.name,inputBytes:source.file.size,status:'failed',error:firstDiagnosticMessage(errors,'Source metadata is not supported.'),logs:[]}));
+        continue;
+      }
       const validation = await readAndValidateBatchPdfSource(
         source,
         nextInputIndex,
@@ -385,9 +393,9 @@ async function executeValidatedBatchPdf(
   const execution=await executionPromise;
   const runLogs=[...execution.logs];
   let recoveryPublished=false;
-  async function recoverInterrupted(){
+  async function recoverInterrupted(available?:readonly MacroOutputFile[]){
     if(recoveryPublished)return;
-    const files=interruptedWorkflowOutputs(execution,input.fileName);
+    const files=(available??interruptedWorkflowOutputs(execution,input.fileName)).filter(file=>file&&file.bytes instanceof Uint8Array&&file.bytes.byteLength>0);
     if(!files.length)return;
     const identity={inputIndex:input.inputIndex,fileName:input.fileName,sourceSha256,recipeId:options.recipe.id,recipeSha256,batchRunId:runId};
     const custody=await publishWorkflowOutputs(files,{sourceKind:'macro',sourceInputIndex:input.inputIndex,sourceFileName:input.fileName,sourceSha256,sourceRecipeId:options.recipe.id,sourceRecipeSha256:recipeSha256,batchRunId:runId},options.onRecoveryOutputs?items=>options.onRecoveryOutputs!(items,identity):undefined);
@@ -469,6 +477,7 @@ async function executeValidatedBatchPdf(
     throwIfAborted(options.abortSignal, `batch input ${input.inputIndex}: before auxiliary ${index + 1}`);
     const sourceOutput = execution.outputFiles[index];
     if (!sourceOutput || !(sourceOutput.bytes instanceof Uint8Array)) {
+      await recoverInterrupted(artifacts.map(item=>({name:item.outputName,bytes:item.bytes})));
       return freezeRecord({
         inputIndex: input.inputIndex,
         fileName: input.fileName,
@@ -476,8 +485,8 @@ async function executeValidatedBatchPdf(
         pageCount: input.pageCount,
         sourceSha256,
         status: 'failed',
-        error: `BATCH_AUXILIARY_PDF_INVALID: output ${index + 1} has no PDF bytes; no files were handed off.`,
-        logs,
+        error: `BATCH_AUXILIARY_PDF_INVALID: output ${index + 1} has no PDF bytes; completed PDFs retained separately.`,
+        logs:Object.freeze([...runLogs]),
       });
     }
     const bytes = new Uint8Array(sourceOutput.bytes);
@@ -485,6 +494,7 @@ async function executeValidatedBatchPdf(
       bytes, index + 1, options.abortSignal,
     );
     if (!auxiliaryValidation.valid) {
+      await recoverInterrupted(artifacts.map(item=>({name:item.outputName,bytes:item.bytes})));
       return freezeRecord({
         inputIndex: input.inputIndex,
         fileName: input.fileName,
@@ -493,7 +503,7 @@ async function executeValidatedBatchPdf(
         sourceSha256,
         status: 'failed',
         error: auxiliaryValidation.error,
-        logs,
+        logs:Object.freeze([...runLogs]),
       });
     }
     artifacts.push({
@@ -527,6 +537,7 @@ async function executeValidatedBatchPdf(
   ));
 
   if (options.onOutputs && options.onOutput) {
+    await recoverInterrupted(artifacts.map(item=>({name:item.outputName,bytes:item.bytes})));
     return freezeRecord({
       inputIndex: input.inputIndex,
       fileName: input.fileName,
@@ -538,11 +549,12 @@ async function executeValidatedBatchPdf(
       outputs: manifest('handoff-failed-unverified'),
       outputDisposition: 'handoff-failed-unverified',
       status: 'failed',
-      error: 'BATCH_OUTPUT_CONTRACT_AMBIGUOUS: choose one batch handoff callback.',
-      logs,
+      error: 'BATCH_OUTPUT_CONTRACT_AMBIGUOUS: choose one batch handoff callback. Completed PDFs retained separately.',
+      logs:Object.freeze([...runLogs]),
     });
   }
   if (artifacts.length > 1 && !options.onOutputs) {
+    await recoverInterrupted(artifacts.map(item=>({name:item.outputName,bytes:item.bytes})));
     return freezeRecord({
       inputIndex: input.inputIndex,
       fileName: input.fileName,
@@ -554,8 +566,8 @@ async function executeValidatedBatchPdf(
       outputs: manifest('handoff-failed-unverified'),
       outputDisposition: 'handoff-failed-unverified',
       status: 'failed',
-      error: `BATCH_MULTI_OUTPUT_HANDOFF_REQUIRED: ${artifacts.length} PDFs need one atomic onOutputs callback; no files were handed off.`,
-      logs,
+      error: `BATCH_MULTI_OUTPUT_HANDOFF_REQUIRED: ${artifacts.length} PDFs need one atomic onOutputs callback; completed PDFs retained separately.`,
+      logs:Object.freeze([...runLogs]),
     });
   }
 
