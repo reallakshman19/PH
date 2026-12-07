@@ -14,7 +14,7 @@ async function executeLegacyVisualMask(
   const pages = resolvePageSelector(step.selector, {
     pageCount: state.pageCount,
     selectedPages: state.selectedPages,
-    currentPage: ctx.currentPage,
+    currentPage: state.currentPage ?? ctx.currentPage,
   });
 
   if (pages.length === 0) {
@@ -34,6 +34,7 @@ async function executeLegacyVisualMask(
     width: step.width,
     height: step.height,
     fillColor: step.fillColor ?? '#ffffff',
+    signal: ctx.options?.abortSignal,
   });
   const message =
     `Applied a visual mask on ${pages.length} page(s). ` +

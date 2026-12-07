@@ -603,6 +603,8 @@ const OP_SCHEMAS: MacroOpSchema[] = [
         min: 0,
         max: 1,
       },
+      { name: 'borderWidth', label: 'Border width (pt)', kind: 'number', min: 0 },
+      { name: 'borderColor', label: 'Border color', kind: 'string' },
       {
         name: 'rotation',
         label: 'Rotation',
@@ -808,7 +810,7 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         y: 36,
         width: 80,
         height: 80,
-        base64Image: sampleTransparentPngDataUrl(),
+        donorFileId: 'image',
       };
 
     case 'inject_rich_text':
@@ -882,7 +884,7 @@ export function buildDefaultStep(op: MacroStep['op']): MacroStep {
         width: 80,
         height: 80,
         opacity: 1,
-        base64Image: sampleTransparentPngDataUrl(),
+        donorFileId: 'image',
       };
 
     case 'apply_template_vars':

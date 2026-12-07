@@ -1,3 +1,4 @@
+import { WorkflowImageEditor } from './WorkflowImageEditor';
 import React from 'react';
 import type { MacroRecipe, MacroStep } from '../../../core/macro/types';
 import type { ValidationResult } from '../../../core/macro/validator';
@@ -83,7 +84,8 @@ export function MacroStepEditor({
   );
 
   const donorOperation = step.op === 'merge_files' || step.op === 'insert_pdf' || step.op === 'replace_page';
-  const editableFields = schema.fields.filter((field) => field.kind !== 'macro-steps' && (!donorOperation || !['donorFileIds', 'donorFileId', 'donorPage', 'targetPage', 'atIndex'].includes(field.name)));
+  const imageOperation = step.op === 'insert_image' || step.op === 'adjust_image';
+  const editableFields = schema.fields.filter((field) => field.kind !== 'macro-steps' && (!imageOperation || !['base64Image','donorFileId'].includes(field.name)) && (!donorOperation || !['donorFileIds', 'donorFileId', 'donorPage', 'targetPage', 'atIndex'].includes(field.name)));
   const presentation = getMacroOpPresentation(schema);
 
   return (
@@ -105,6 +107,7 @@ export function MacroStepEditor({
       </div>
 
       {donorOperation && <WorkflowDonorEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch => onPatchStep(selectedPath, patch)} />}
+      {imageOperation && <WorkflowImageEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
       {editableFields.map((field) => (
         <MacroFieldEditor
           key={field.name}

@@ -632,7 +632,8 @@ export class PdfEditAdapter {
       signal?: AbortSignal;
     }
   ): Promise<Uint8Array> {
-    const { PDFDocument } = await pdfLib();
+    const lib = await pdfLib();
+    const { PDFDocument, degrees } = lib;
     const pdfDoc = await awaitPdfOperation(PDFDocument.load(baseBytes), options.signal, 'insert image: load');
     const image = options.mimeType === 'image/jpeg'
       ? await awaitPdfOperation(pdfDoc.embedJpg(options.imageBytes), options.signal, 'insert image: embed JPEG')
@@ -644,6 +645,10 @@ export class PdfEditAdapter {
     if (options.width && options.height) {
       drawWidth = options.width;
       drawHeight = options.height;
+    } else if (options.width) {
+      drawWidth = options.width; drawHeight = image.height * options.width / image.width;
+    } else if (options.height) {
+      drawHeight = options.height; drawWidth = image.width * options.height / image.height;
     } else if (options.scale) {
       drawWidth = image.width * options.scale;
       drawHeight = image.height * options.scale;
@@ -654,7 +659,11 @@ export class PdfEditAdapter {
       const page = pdfDoc.getPage(pageIndex);
       const pageHeight = page.getHeight();
       const drawY = pageHeight - options.y - drawHeight;
-      page.drawImage(image, { x: options.x, y: drawY, width: drawWidth, height: drawHeight });
+      const rotate = degrees(options.rotation ?? 0);
+      page.drawImage(image, { x: options.x, y: drawY, width: drawWidth, height: drawHeight, rotate, opacity: options.opacity });
+      if ((options.borderWidth ?? 0) > 0) {
+        page.drawRectangle({ x: options.x, y: drawY, width: drawWidth, height: drawHeight, rotate, borderWidth: options.borderWidth, borderColor: hexToRgb(options.borderColor ?? '#000000', lib), borderOpacity: options.opacity });
+      }
     }
 
     return await awaitPdfOperation(pdfDoc.save(), options.signal, 'insert image: save');
