@@ -5,7 +5,9 @@ import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 const writer = (page: Page) => page.getByRole('group', { name: 'Writer Box', exact: true });
 const options = (page: Page) => writer(page).getByRole('button', { name: 'Writer Box options' });
-const panel = (page: Page) => page.getByRole('dialog', { name: 'Writer Box options' });
+const panel = (page: Page) => page.getByRole('dialog', { name: 'Style & Fit', exact: true });
+const style = (page: Page) => page.getByRole('button', { name: 'Style & Fit', exact: true });
+const starter = (page: Page) => page.getByRole('dialog', { name: 'Writer Box options' });
 const activeEditor = (page: Page) => page.getByLabel('Writer rich text inline editor');
 const boxes = (page: Page) => page.locator('[data-writer-v2-element-id]');
 
@@ -22,17 +24,18 @@ test('PDF Writer Box creates, edits and finishes without injecting a table; the 
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
   await page.getByRole('tab', { name: 'Write', exact: true }).click();
   await expect(writer(page)).toHaveCount(1);
-  await options(page).click();
+  await expect(writer(page).getByRole('button', { name: 'Style & Fit', exact: true })).toHaveCount(0);
+  await style(page).click();
   await expect(panel(page).getByText(/Select a Writer box/)).toBeVisible();
   await expect(boxes(page)).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await expect(options(page)).toBeFocused();
+  await expect(style(page)).toBeFocused();
 
   await writer(page).getByRole('button', { name: 'New Writer Box' }).click();
   const editor = activeEditor(page);
   await expect(editor).toBeVisible();
   await editor.pressSequentially('Original writer text');
-  await options(page).click();
+  await style(page).click();
   await expect(panel(page).getByLabel('Writer box style preset')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panel(page)).toBeHidden();
@@ -48,7 +51,7 @@ test('PDF Writer Box creates, edits and finishes without injecting a table; the 
   await writer(page).getByRole('button', { name: 'Finish Editing' }).click();
   await expect(editor).toBeHidden();
 
-  await options(page).click();
+  await style(page).click();
   await panel(page).getByLabel('Writer box style preset').selectOption('warningBox');
   await expect(panel(page).getByLabel('Writer box border width')).toHaveValue('2');
   await expect(editor).toBeHidden();
@@ -60,7 +63,8 @@ test('PDF Writer Box creates, edits and finishes without injecting a table; the 
   await editor.press('End');
   await editor.pressSequentially(' updated');
   await options(page).click();
-  await panel(page).getByRole('button', { name: 'New starter box with table' }).click();
+  await expect(starter(page).getByLabel('Writer box style preset')).toHaveCount(0);
+  await starter(page).getByRole('button', { name: 'New starter box with table' }).click();
   await expect(editor.getByRole('heading', { name: 'Document Heading' })).toBeVisible();
   await expect(editor.locator('table tr')).toHaveCount(3);
   await expect(editor.locator('table tr').first().locator('th,td')).toHaveCount(3);
@@ -84,7 +88,7 @@ test('blank Writer retains text and box styling through a saved project', async 
   await writer(page).getByRole('button', { name: 'Finish Editing' }).click();
   await expect(activeEditor(page)).toBeHidden();
   const initialHeight = (await boxes(page).first().boundingBox())!.height;
-  await options(page).click();
+  await style(page).click();
   await panel(page).getByLabel('Writer box style preset').selectOption('warningBox');
   await expect(panel(page).getByLabel('Writer box border width')).toHaveValue('2');
   await panel(page).getByRole('button', { name: 'Fit content height' }).click();
@@ -102,7 +106,7 @@ test('blank Writer retains text and box styling through a saved project', async 
   await expect(boxes(page)).toHaveCount(1);
   await expect(boxes(page).first()).toContainText('Persist this text');
   await boxes(page).first().click({ position: { x: 20, y: 15 } });
-  await options(page).click();
+  await style(page).click();
   await expect(panel(page).getByLabel('Writer box border width')).toHaveValue('2');
 });
 
@@ -115,9 +119,12 @@ test.describe('narrow touch layout', () => {
     await chooser.getByRole('tab', { name: 'Writer', exact: true }).tap();
     await chooser.getByRole('button', { name: 'Create Writer document' }).tap();
     await options(page).tap();
+    await expect(starter(page).getByRole('button', { name: 'New starter box with table' })).toBeInViewport();
+    await style(page).tap();
+    await expect(starter(page)).toBeHidden();
     await expect(panel(page)).toBeVisible();
     await expect(panel(page)).toBeInViewport({ ratio: 1 });
-    await expect(panel(page).getByRole('button', { name: 'New starter box with table' })).toBeInViewport();
+    await expect(panel(page).getByText(/Select a Writer box/)).toBeInViewport();
     await panel(page).getByRole('button', { name: 'Close', exact: true }).tap();
     await expect(panel(page)).toBeHidden();
   });

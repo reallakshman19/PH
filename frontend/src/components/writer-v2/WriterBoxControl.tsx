@@ -1,6 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, PanelTop } from 'lucide-react';
+import { ChevronDown, PanelTop, SlidersHorizontal } from 'lucide-react';
 import { ColorPickerPopover } from '@/components/ui/ColorPickerPopover';
 import { useSessionStore } from '@/core/session/store';
 import { useToastStore } from '@/core/toast/store';
@@ -26,6 +26,8 @@ const control = 'border border-[var(--writer-border)] bg-[var(--writer-surface)]
 const action = control + ' w-full rounded-md px-2 py-1.5 text-left';
 const field = 'rounded border border-[var(--writer-border)] bg-[var(--writer-surface)] px-1.5 py-1 text-[var(--writer-text)]';
 
+type WriterBoxPopup = 'options' | 'style';
+
 export function WriterBoxControl() {
   const editor = useActiveEditorStore(state => state.activeEditor);
   const editingId = useWriterV2Store(state => state.editingId);
@@ -37,24 +39,33 @@ export function WriterBoxControl() {
   const hasPdf = useSessionStore(state => Boolean((state.workingBytes ?? state.originalBytes) && state.pageCount && state.documentKey));
   const available = blankPage ? !documentKey : hasPdf && (!fingerprint || fingerprint === documentKey);
   const [busy, setBusy] = React.useState(false);
-  const [openFor, setOpenFor] = React.useState<string | null>(null);
+  const [popup, setPopup] = React.useState<{ owner: string; kind: WriterBoxPopup } | null>(null);
   const opening = React.useRef(false);
   const owner = documentKey ?? fingerprint ?? '';
-  const open = available && openFor === owner && openFor !== null;
-  const trigger = React.useRef<HTMLButtonElement>(null);
+  const openKind = available && popup?.owner === owner ? popup.kind : null;
+  const optionsTrigger = React.useRef<HTMLButtonElement>(null);
+  const styleTrigger = React.useRef<HTMLButtonElement>(null);
+  const activeTrigger = openKind === 'style' ? styleTrigger : optionsTrigger;
   const panel = React.useRef<HTMLDivElement>(null);
   const id = React.useId();
+  const panelLabel = openKind === 'style' ? 'Style & Fit' : 'Writer Box options';
+  const panelId = id + '-' + openKind;
 
   const close = React.useCallback((restoreFocus: boolean) => {
-    setOpenFor(null);
-    if (restoreFocus) trigger.current?.focus({ preventScroll: true });
-  }, []);
+    setPopup(null);
+    if (restoreFocus) activeTrigger.current?.focus({ preventScroll: true });
+  }, [activeTrigger]);
+
+  const togglePopup = (kind: WriterBoxPopup) => {
+    if (openKind === kind) close(true);
+    else setPopup({ owner, kind });
+  };
 
   React.useLayoutEffect(() => {
-    if (!open) return;
+    if (!openKind) return;
     const position = () => {
-      if (!trigger.current || !panel.current) return;
-      const rect = trigger.current.getBoundingClientRect();
+      if (!activeTrigger.current || !panel.current) return;
+      const rect = activeTrigger.current.getBoundingClientRect();
       const width = Math.min(280, window.innerWidth - 16);
       const below = window.innerHeight - rect.bottom - 12;
       const above = rect.top - 12;
@@ -69,7 +80,8 @@ export function WriterBoxControl() {
     };
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && !panel.current?.contains(event.target)
-        && !trigger.current?.contains(event.target)) close(false);
+        && !optionsTrigger.current?.contains(event.target)
+        && !styleTrigger.current?.contains(event.target)) close(false);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -89,14 +101,14 @@ export function WriterBoxControl() {
       window.removeEventListener('resize', position);
       window.removeEventListener('scroll', position, true);
     };
-  }, [open, close]);
+  }, [openKind, activeTrigger, close]);
 
   const startBox = async (starter: boolean) => {
     if (!available || opening.current) return;
     const startOwner = captureDocumentMutationOwner();
     opening.current = true;
     setBusy(true);
-    setOpenFor(null);
+    setPopup(null);
     try {
       if (starter && editingId) await flushWriterEditorForSave();
       const writer = useWriterV2Store.getState();
@@ -145,32 +157,38 @@ export function WriterBoxControl() {
     : selectedTarget ? 'Edit selected box' : 'New Writer Box';
 
   return (
-    <div role="group" aria-label="Writer Box" data-writer-box-control className="inline-flex shrink-0 items-stretch whitespace-nowrap text-xs font-semibold">
-      <button type="button" className={control + ' inline-flex min-h-8 max-md:min-h-11 items-center gap-1.5 rounded-l-md px-2'} disabled={!available || busy || Boolean(editingId && !editor)} onClick={() => {
-        if (active) void finish();
-        else void startBox(false);
-      }}>
-        <PanelTop size={15} aria-hidden="true" />{label}
+    <>
+      <div role="group" aria-label="Writer Box" data-writer-box-control className="inline-flex shrink-0 items-stretch whitespace-nowrap text-xs font-semibold">
+        <button type="button" className={control + ' inline-flex min-h-8 max-md:min-h-11 items-center gap-1.5 rounded-l-md px-2'} disabled={!available || busy || Boolean(editingId && !editor)} onClick={() => {
+          if (active) void finish();
+          else void startBox(false);
+        }}>
+          <PanelTop size={15} aria-hidden="true" />{label}
+        </button>
+        <button ref={optionsTrigger} type="button" className={control + ' -ml-px inline-grid min-w-9 max-md:min-w-11 place-items-center rounded-r-md'}
+          aria-label="Writer Box options" aria-haspopup="dialog" aria-controls={openKind === 'options' ? panelId : undefined} aria-expanded={openKind === 'options'}
+          disabled={!available || busy} onClick={() => togglePopup('options')}>
+          <ChevronDown size={15} aria-hidden="true" />
+        </button>
+      </div>
+      <button ref={styleTrigger} type="button"
+        className={control + ' ml-1 inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-semibold max-md:min-h-11'}
+        aria-haspopup="dialog" aria-controls={openKind === 'style' ? panelId : undefined} aria-expanded={openKind === 'style'}
+        disabled={!available || busy} onClick={() => togglePopup('style')}>
+        <SlidersHorizontal size={15} aria-hidden="true" />Style &amp; Fit<ChevronDown size={13} aria-hidden="true" />
       </button>
-      <button ref={trigger} type="button" className={control + ' -ml-px inline-grid min-w-9 max-md:min-w-11 place-items-center rounded-r-md'}
-        aria-label="Writer Box options" aria-haspopup="dialog" aria-controls={open ? id : undefined} aria-expanded={open}
-        disabled={!available || busy} onClick={() => { if (open) close(true); else setOpenFor(owner); }}>
-        <ChevronDown size={15} aria-hidden="true" />
-      </button>
-      {open && createPortal(
-        <div ref={panel} id={id} tabIndex={-1} role="dialog" aria-label="Writer Box options"
+      {openKind && createPortal(
+        <div key={openKind} ref={panel} id={panelId} tabIndex={-1} role="dialog" aria-label={panelLabel}
           className="fixed z-[260] grid content-start gap-2 overflow-y-auto rounded-lg border border-[var(--writer-border)] bg-[var(--writer-surface)] p-3 text-xs text-[var(--writer-text)] shadow-xl">
-          <button type="button" className={action} onClick={() => { void startBox(true); }}>
-            New starter box with table
-          </button>
-          <h3 className="border-t border-[var(--writer-border)] pt-2 font-semibold">Style &amp; Fit</h3>
-          {target
-            ? <WriterBoxStyle key={target.id} target={target} blankPage={blankPage} />
-            : <p className="text-[var(--writer-text-muted)]">Select a Writer box to change its style or size.</p>}
+          {openKind === 'options'
+            ? <button type="button" className={action} onClick={() => { void startBox(true); }}>New starter box with table</button>
+            : target
+              ? <WriterBoxStyle key={target.id} target={target} blankPage={blankPage} />
+              : <p className="text-[var(--writer-text-muted)]">Select a Writer box to change its style or size.</p>}
           <button type="button" className={action} onClick={() => close(true)}>Close</button>
         </div>, document.body,
       )}
-    </div>
+    </>
   );
 }
 

@@ -1,3 +1,4 @@
+import { drawSourceRectangle } from './fixtures/sourceRegionSelection';
 import { openCanvasPdfTools, openCanvasWorkspace, openMtoTakeoff } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -23,6 +24,12 @@ test('isolated Pipe Runs, table undo, project reopen and explicit publish', asyn
   const port=page.getByTestId('pdf-vector-port-panel');
   await port.getByTestId('port-page-vectors-btn').click();
   const canvas=page.getByTestId('workspace-3d-canvas-container');
+  await expect(canvas.getByTestId('piping-3d-viewer').getByText('(2 nodes)',{exact:true})).toBeVisible();
+  const workspace=page.getByRole('region',{name:'Canvas V3 workspace',exact:true});
+  await workspace.getByRole('button',{name:'2D',exact:true}).click();
+  const plan=workspace.getByRole('img',{name:'2D geometry from page 1'});
+  await expect(plan.locator('[data-geometry-kind="pipe-run"]')).toHaveAttribute('points','40,140 160,140');
+  await workspace.getByRole('button',{name:'3D',exact:true}).click();
   await expect(canvas.getByTestId('piping-3d-viewer').getByText('(2 nodes)',{exact:true})).toBeVisible();
   await expect(pdf.locator('[data-annotation-type]')).toHaveCount(0);
   await page.getByRole('button',{name:'Back to PDF',exact:true}).click();
@@ -94,4 +101,41 @@ test('isolated Pipe Runs, table undo, project reopen and explicit publish', asyn
     const [x1,y1,x2,y2] = written.lookup(PDFName.of('L'),PDFArray).asArray().map(v=>(v as PDFNumber).asNumber());
     expect([Math.min(x1,x2), y1, Math.max(x1,x2), y2]).toEqual([40,260,160,260]);
   } finally { await fresh.close(); }
+});
+
+
+test('MTO Takeoff acquires only selected vector geometry on Benchmark Lab page 3',async ({page})=>{
+  await page.setViewportSize({width:1600,height:1050});
+  await page.goto('./');
+  await page.getByRole('button',{name:'Open benchmark PDF',exact:true}).click();
+  const index=page.getByRole('textbox',{name:/Page \d+ of 8/});
+  await index.fill('3');
+  await index.press('Enter');
+  await expect(index).toHaveAccessibleName('Page 3 of 8');
+  const takeoff=await openMtoTakeoff(page);
+  await expect(takeoff.getByTestId('engineering-object-count')).toHaveText('0 Canvas/MTO objects');
+  await expect(takeoff.getByRole('checkbox',{name:/^Select /})).toHaveCount(0);
+  await takeoff.getByRole('button',{name:'Select drawing geometry',exact:true}).click();
+  const sources=page.getByRole('region',{name:'Source Regions',exact:true});
+  await expect(sources.getByTestId('source-region-page')).toBeVisible();
+  await page.getByRole('button',{name:'Back to MTO Takeoff',exact:true}).click();
+  await expect(takeoff.getByTestId('engineering-object-count')).toHaveText('0 Canvas/MTO objects');
+  await takeoff.getByRole('button',{name:'Select drawing geometry',exact:true}).click();
+  await expect(sources.getByTestId('source-region-page')).toBeVisible();
+  await drawSourceRectangle(page,sources,[80,273,366,365],[842,595]);
+  await sources.getByRole('button',{name:'Add selected geometry to MTO',exact:true}).click();
+  await expect(takeoff).toBeVisible();
+  await expect(takeoff.getByTestId('engineering-object-count')).not.toHaveText('0 Canvas/MTO objects');
+  await takeoff.getByRole('checkbox',{name:/^Select /}).first().check();
+  const exportChecked=takeoff.getByRole('button',{name:'Export checked rows as CSV',exact:true});
+  await expect(exportChecked).toBeEnabled();
+  const pendingDownload=page.waitForEvent('download');
+  await exportChecked.click();
+  const download=await pendingDownload;
+  expect(download.suggestedFilename()).toMatch(/\.csv$/);
+  const csv=(await readFile((await download.path())!,'utf8')).split(/\r?\n/);
+  expect(csv[0]).toBe('Type,Label / Description,Count,Total Length,Total Area,Unit,Pages');
+  expect(csv.filter(line=>line && !line.startsWith('TOTAL,')).slice(1)).toHaveLength(1);
+  expect(csv[1]).toMatch(/,3$/);
+  await expect(page.getByRole('region',{name:'Normal PDF'}).locator('[data-annotation-type]')).toHaveCount(0);
 });
