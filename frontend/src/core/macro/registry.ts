@@ -27,6 +27,8 @@ export interface MacroMutableState {
   currentPage?: number;
   pageLineage?: MacroPageLineageEntry[];
   lineageOrdinal?: number;
+  pageTargetsUncertain?: boolean;
+  selectionUncertain?: boolean;
   templateVars: Record<string, string>;
   logs: string[];
   outputFiles: { name: string; bytes: Uint8Array }[];

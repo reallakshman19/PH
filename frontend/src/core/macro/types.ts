@@ -207,6 +207,8 @@ export interface MacroExecutionContext {
   donorFiles?: Record<string, Uint8Array>;
   now?: Date;
   options?: {
+    /** Continue independent operations and retain successful mutations. */
+    progressive?: boolean;
     abortOnError?: boolean;
     rollbackOnError?: boolean;
     resourceLimits?: Partial<MacroResourceLimits>;

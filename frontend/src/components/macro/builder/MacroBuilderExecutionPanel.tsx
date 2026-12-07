@@ -48,7 +48,7 @@ export function MacroBuilderExecutionPanel({
   const hasDocument = Boolean(workingBytes && fileName);
   const busy = status === 'testing' || status === 'running';
   const canTest = validationValid && hasDocument && !busy;
-  const canRun = validationValid && hasDocument && !busy;
+  const canRun = recipe.steps.length > 0 && hasDocument && !busy;
   const assessmentCurrent = sameMacroPreview(preflightIdentity, currentIdentity);
   // A successful Run changes the revision and invalidates its preceding
   // preflight; do not suppress the actual completion outcome.
@@ -175,6 +175,12 @@ export function MacroBuilderExecutionPanel({
         return;
       }
 
+      if (result.recoveryOutcome === 'recovered') {
+        setCompletedRunIdentity(snapshotMacroPreview(recipeSignature, useSessionStore.getState()));
+        setStatus('error');
+        setMessage('Original document retained. Recovered workflow PDFs are available in Automate for saving.');
+        return;
+      }
       if (result.status === 'failed' || result.success === false) {
         setStatus('error');
         setMessage(result.logs.at(-1) ?? 'Workflow failed.');
@@ -183,7 +189,7 @@ export function MacroBuilderExecutionPanel({
 
       setCompletedRunIdentity(snapshotMacroPreview(recipeSignature, useSessionStore.getState()));
       setStatus('success');
-      const hasWarnings = result.stepResults?.some(step => step.status === 'warning');
+      const hasWarnings = result.outcome === 'partially_completed' || result.outcome === 'completed_with_warnings' || result.stepResults?.some(step => step.status !== 'success');
       setMessage(
         hasWarnings ? 'Workflow completed with warnings. Review Run details for skipped or partially completed operations.' : result.outputFiles.length > 0
           ? `Workflow complete. ${result.outputFiles.length} output PDF(s) queued in Automate for saving. Save before reloading.`

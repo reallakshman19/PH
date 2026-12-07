@@ -95,6 +95,11 @@ async function runMacroRecipeAgainstSessionNow(
     },
   );
 
+  const recoverCopy = (message: string): MacroExecutionResult => {
+    const outputs = [...result.outputFiles, { name: 'Recovered-' + (session.fileName ?? 'workflow.pdf'), bytes: result.finalBytes }];
+    useMacroOutputQueueStore.getState().enqueueOutputs(outputs, { sourceKind: 'macro', sourceDocumentKey: session.documentKey ?? undefined, sourceRecipeId: recipe.id });
+    return { ...result, status: 'failed', success: false, outcome: 'not_completed', recoveryOutcome: 'recovered', rolledBack: true, outputFiles: outputs, logs: [...result.logs, '[recovered-copy] ' + message] };
+  };
   const executionSucceeded = result.status === undefined
     ? result.success !== false
     : result.status === 'success';
@@ -106,7 +111,7 @@ async function runMacroRecipeAgainstSessionNow(
       executionIdentity,
       snapshotMacroPreview(executionIdentity.recipeSignature, useSessionStore.getState()),
     )) {
-      return failedBeforeCommit(result, 'Document or selection changed during macro execution.');
+      return recoverCopy('Document or selection changed; completed workflow retained as a separate copy.');
     }
     if (options?.abortSignal?.aborted) {
       return cancelledBeforeCommit(result);

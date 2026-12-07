@@ -1,9 +1,8 @@
-import { commitMacroStepEffects } from './stepEffects';
+import { executeMacroStep, progressiveExecution } from './executeStep';
 import { resolveWorkflowResources } from './resources/workflowAssets';
 import './register-all';
 import { initialMacroPageLineage } from './pageLineage';
 import type { MacroPageLineageEntry } from './pageLineage';
-import { macroRegistry } from './registry';
 import type { MacroMutableState, StepResult } from './registry';
 import { macroValidator } from './validator';
 import { templateVarEngine } from './template-vars';
@@ -38,6 +37,8 @@ export interface MacroExecutionResult {
    */
   status?: MacroExecutionStatus;
   success: boolean;
+  /** Success means a usable result exists; outcome distinguishes incomplete work. */
+  outcome?: 'completed' | 'completed_with_warnings' | 'partially_completed' | 'not_completed';
   outputFiles: { name: string; bytes: Uint8Array }[];
   stepResults: StepResult[];
   validationErrors?: import('./validator').ValidationError[];
@@ -118,7 +119,8 @@ export async function executeMacroRecipe(
 
   const validation = macroValidator.validate(recipe);
 
-  if (!validation.valid) {
+  const progressive = progressiveExecution(ctx);
+  if (!validation.valid && (!progressive || recipe.dryRun || validation.errors.some(error => error.stepIndex < 0))) {
     return {
       status: 'failed',
       success: false,
@@ -201,28 +203,21 @@ export async function executeMacroRecipe(
     for (let index = 0; index < recipe.steps.length; index += 1) {
       const rawStep = recipe.steps[index];
       const step = templateVarEngine.expandStep(rawStep, state.templateVars);
-      budget.beforeStep(step);
-
       onProgress?.({
         current: index + 1,
         total: recipe.steps.length,
         currentOp: step.op,
       });
 
-      const result = await budget.run(
-        macroRegistry.execute(step, runtimeContext, state),
-        step.op,
-      );
-      budget.checkpoint(`${step.op} result`);
+      const result = await executeMacroStep(step, runtimeContext, state);
       stepResults.push(result);
-
-      commitMacroStepEffects(state, step, result, budget);
 
       if (result.message) {
         state.logs.push(`[step ${index + 1}/${recipe.steps.length}] ${step.op}: ${result.message}`);
       }
 
       if (result.status === 'error') {
+        if (progressive) continue;
         status = 'failed';
         if (ctx.options?.abortOnError !== false) {
           state.logs.push(buildMacroRollbackMessage(ctx, index, step.op, result.message));
@@ -259,9 +254,14 @@ export async function executeMacroRecipe(
     rolledBack = true;
   }
 
+  const hasErrors = stepResults.some(step => step.status === 'error');
+  const hasWarnings = resourceWarnings.length > 0 || stepResults.some(step => step.status === 'warning');
+  const hasUsableWork = stepResults.some(step => step.status === 'success' || step.sideEffects.some(effect => effect.type !== 'log'));
+  if (progressive && status === 'success' && hasErrors && !hasUsableWork) status = 'failed';
   return {
     status,
     success: status === 'success',
+    outcome: status !== 'success' ? 'not_completed' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
     outputFiles: state.outputFiles,
     stepResults,
     finalBytes: state.workingBytes,

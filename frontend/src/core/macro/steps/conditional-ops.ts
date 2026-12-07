@@ -1,8 +1,7 @@
 import { macroRegistry } from '../registry';
 import type { MacroMutableState, StepResult } from '../registry';
 import type { MacroExecutionContext, MacroCondition, MacroStep } from '../types';
-import { getMacroExecutionBudget } from '../resourceBudget';
-import { commitMacroStepEffects } from '../stepEffects';
+import { executeMacroStep, progressiveExecution } from '../executeStep';
 
 type ConditionalStep = Extract<MacroStep, { op: 'conditional' }>;
 type ApplyTemplateVarsStep = Extract<MacroStep, { op: 'apply_template_vars' }>;
@@ -16,20 +15,14 @@ async function executeConditional(
   const branch = conditionMet ? step.then : (step.else ?? []);
   const mergedSideEffects: StepResult['sideEffects'] = [];
   const subResults: StepResult[] = [];
-  const budget = getMacroExecutionBudget(ctx);
 
   for (const subStep of branch) {
-    budget?.beforeStep(subStep);
-    const operation = macroRegistry.execute(subStep, ctx, state);
-    const result = budget
-      ? await budget.run(operation, subStep.op)
-      : await operation;
-    budget?.checkpoint(`${subStep.op} result`);
-    commitMacroStepEffects(state, subStep, result, budget);
+    const result = await executeMacroStep(subStep, ctx, state);
     subResults.push(result);
     mergedSideEffects.push(...result.sideEffects);
 
-    if (result.status === 'error') break;
+    if (result.message) state.logs.push('[conditional] ' + subStep.op + ': ' + result.message);
+    if (result.status === 'error' && !progressiveExecution(ctx)) break;
   }
 
   return {

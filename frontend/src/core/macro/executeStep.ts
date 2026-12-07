@@ -1,0 +1,68 @@
+import { macroRegistry, type MacroMutableState, type StepResult } from './registry';
+import type { MacroExecutionContext, MacroStep } from './types';
+import { macroValidator } from './validator';
+import { getMacroExecutionBudget, MacroResourceLimitError } from './resourceBudget';
+import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
+import { commitMacroStepEffects } from './stepEffects';
+
+export function progressiveExecution(ctx: MacroExecutionContext): boolean {
+  return ctx.options?.progressive ?? (ctx.options?.abortOnError === undefined && ctx.options?.rollbackOnError === undefined);
+}
+const structural = new Set<MacroStep['op']>(['merge_files','insert_pdf','replace_page','insert_blank_page','add_content_page','add_image_header_page','remove_pages','split_pages','duplicate_pages','reorder_pages']);
+function errorResult(message: string): StepResult { return { status: 'error', message, sideEffects: [] }; }
+function dependentTarget(step: MacroStep, state: MacroMutableState): string | undefined {
+  const selector = 'selector' in step ? step.selector : undefined;
+  if (state.selectionUncertain && (selector?.mode === 'selected' || (!selector && ['place_rich_textbox','place_professional_callout','place_table','adjust_image'].includes(step.op)))) {
+    return 'The earlier page selection was not applied; select pages again before targeting them.';
+  }
+  if (!state.pageTargetsUncertain) return;
+  if (selector?.mode === 'list' || selector?.mode === 'range' || selector?.mode === 'odd' || selector?.mode === 'even'
+    || step.op === 'replace_page' || step.op === 'reorder_pages' || step.op === 'insert_pdf' || step.op === 'place_isonote_batch'
+    || ('position' in step && (step.position.mode === 'before' || step.position.mode === 'after'))) {
+    return 'An earlier structural operation was incomplete. Positional targets may now refer to different pages.';
+  }
+}
+function fork(state: MacroMutableState): MacroMutableState {
+  // Production PDF adapters return new byte arrays; do not copy every large PDF
+  // per step. Mutable bookkeeping is always isolated from an abandoned task.
+  return { ...state, selectedPages: [...state.selectedPages], pageLineage: state.pageLineage?.map(page => ({ ...page })),
+    templateVars: { ...state.templateVars }, outputFiles: [...state.outputFiles], logs: [...state.logs] };
+}
+export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionContext, state: MacroMutableState): Promise<StepResult> {
+  const budget = getMacroExecutionBudget(ctx);
+  budget?.beforeStep(step);
+  const progressive = progressiveExecution(ctx);
+  const local = fork(state);
+  let result: StepResult;
+  try {
+    const dependency = progressive ? dependentTarget(step, state) : undefined;
+    if (dependency) result = errorResult('Not applied: ' + dependency);
+    else {
+      // Validate each operation rather than requiring every unrelated step to
+      // be valid before a usable workflow can run. Branch children validate independently.
+      const shell = step.op === 'conditional' ? { ...step, then: [{ op: 'select_pages' as const, selector: { mode: 'all' as const } }], else: undefined } : step;
+      const validation = progressive ? macroValidator.validate({ id: 'step', name: 'Step', steps: [shell] }) : undefined;
+      if (validation && !validation.valid) result = errorResult(validation.errors.map(error => error.message).join('; '));
+      else {
+        const operation = macroRegistry.execute(step, ctx, local);
+        result = budget ? await budget.run(operation, step.op) : await operation;
+        budget?.checkpoint(step.op + ' result');
+        if (result.status !== 'error' || result.effectsApplied) {
+          commitMacroStepEffects(local, step, result, budget);
+          Object.assign(state, local);
+        }
+      }
+    }
+  } catch (error) {
+    if (isOperationCancelledError(error) || error instanceof MacroResourceLimitError) throw error;
+    if (!progressive) throw error;
+    result = errorResult(error instanceof Error ? error.message : String(error));
+  }
+  if (result.status !== 'success' && structural.has(step.op)) state.pageTargetsUncertain = true;
+  if (step.op === 'select_pages') {
+    if (result.status !== 'success') state.selectionUncertain = true;
+    else state.selectionUncertain = false;
+  }
+  // Error results never expose rolled-back child effects as committed mutations.
+  return { ...result, sideEffects: result.status === 'error' && !result.effectsApplied ? [] : result.sideEffects, effectsApplied: true };
+}
