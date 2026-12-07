@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import { PDFDocument } from 'pdf-lib';
 
 const mocks = vi.hoisted(() => ({
   inspectPdfSignatureRisk: vi.fn(),
@@ -469,6 +470,26 @@ describe('ToolbarFile signed PDF Save preflight', () => {
       title: 'Saved with warning', message: expect.stringContaining('Local annotation recovery storage unavailable'),
     }));
     expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+  });
+
+  it('recovers the last reopenable PDF instead of reporting a durable save when composition fails', async () => {
+    const pdf = await PDFDocument.create();
+    pdf.addPage([400, 600]);
+    const source = new Uint8Array(await pdf.save());
+    mocks.session.workingBytes = source;
+    mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
+    mocks.composeEditablePdf.mockRejectedValueOnce(new Error('Composition unavailable'));
+    render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledExactlyOnceWith(source, 'signed-editable-recovery.pdf'));
+    const recovered = await PDFDocument.load(mocks.downloadBytes.mock.calls[0][0]);
+    expect(recovered.getPage(0).getSize()).toEqual({ width: 400, height: 600 });
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Save recovered as download', message: expect.stringContaining('pending overlay edits may not be included'),
+    }));
+    expect(mocks.savePdfBytes).not.toHaveBeenCalled();
+    expect(mocks.completeSaveOperation).not.toHaveBeenCalled();
+    expect(mocks.setSessionState).toHaveBeenCalledWith(expect.objectContaining({ isDirty: true }));
   });
 
   it('reports an unrecoverable composition failure when no bytes can be prepared', async () => {
