@@ -164,7 +164,7 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
       if(!mappings.length)return {status:'warning',message:'No usable Find and Tag mappings. '+warnings.join('; '),sideEffects:[]};
       const scan=await scanPsIsonoteReferences(state.workingBytes,mappings,{
         selector:config.selector,currentPage:state.currentPage??ctx.currentPage,selectedPages:state.selectedPages,
-        skipExisting:config.skipExisting,recognition:config.recognition,signal,continueOnPageError:true,
+        skipExisting:config.skipExisting,recognition:config.recognition,ocr:config.ocr,ocrCache:ctx.options?.__findOcrCache,signal,continueOnPageError:true,
       });
       warnings.push(...(scan.warnings??[]));
       if(scan.missingPsNumbers.length)warnings.push('Not found: '+scan.missingPsNumbers.join(', '));

@@ -230,6 +230,7 @@ export interface MacroExecutionContext {
     abortSignal?: AbortSignal;
     /** Internal shared counter/deadline used by nested conditional steps. */
     __runtimeBudget?: MacroExecutionBudget;
+    __findOcrCache?: import('./psIsonote/workflowOcrText').WorkflowFindOcrCache;
     /** Resolve only resources referenced by the executing, expanded step. */
     __resolveStepResources?: (step: MacroStep) => Promise<{files:Record<string,Uint8Array>;warnings:string[]}>;
     /** Session-only Writer publication on a terminal table operation. */

@@ -1,20 +1,86 @@
 import type { PdfRasterizerDocumentLike } from '@/core/ocr/pdfPageRasterizer';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
-/** Reuse the production OCR rasterizer and engine on the detached source PDF.
- * Convert fixed PDF-space word boxes to the same display basis as native Find. */
-export async function recognizeWorkflowFindPage(doc:PDFDocumentProxy,page:PDFPageProxy,documentFingerprint:string,signal?:AbortSignal):Promise<TextLayerItem[]> {
+import {throwIfAborted} from '@/core/cancellation/operationCancellation';
+import {resolveFindTagOcrOptions,type FindTagOcrOptions,type FindTagRecognitionMode} from './workflowFindTag';
+
+export interface WorkflowFindOcrResult {items:TextLayerItem[];warnings:string[];complete:boolean;usedOcr:boolean}
+/** Run-local, exact document revision and settings scoped cache. Never retain
+ * rendered images or reuse partial/failed recognition across runs. */
+export class WorkflowFindOcrCache {
+  private readonly entries=new Map<string,WorkflowFindOcrResult>();
+  get(key:string){const value=this.entries.get(key);if(value){this.entries.delete(key);this.entries.set(key,value);}return value;}
+  set(key:string,value:WorkflowFindOcrResult,maxPages:number){
+    if(!value.complete||!maxPages)return;
+    this.entries.delete(key);this.entries.set(key,value);
+    while(this.entries.size>maxPages){const oldest=this.entries.keys().next().value;if(oldest===undefined)break;this.entries.delete(oldest);}
+  }
+}
+/** Convert the four corners rather than assuming an unrotated display basis. */
+export function workflowOcrWordRect(rect:{x:number;y:number;width:number;height:number},project:(x:number,y:number)=>number[]){
+  const points=[project(rect.x,rect.y),project(rect.x+rect.width,rect.y),project(rect.x,rect.y+rect.height),project(rect.x+rect.width,rect.y+rect.height)];
+  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+  const x=Math.min(...xs),y=Math.min(...ys),width=Math.max(...xs)-x,height=Math.max(...ys)-y;
+  return [x,y,width,height].every(Number.isFinite)&&width>0&&height>0?{x,y,width,height}:undefined;
+}
+/** Native PDF positions are authoritative; suppress overlapping OCR duplicates
+ * only, not repeated tags at distinct positions. Use spatial buckets for dense sheets. */
+export function mergeWorkflowFindText(native:TextLayerItem[],ocr:TextLayerItem[]):TextLayerItem[]{
+  const buckets=new Map<string,TextLayerItem[]>(),large:TextLayerItem[]=[];
+  const keys=(r:TextLayerItem)=>{
+    const x0=Math.floor(r.x/48),x1=Math.floor((r.x+r.width)/48),y0=Math.floor(r.y/48),y1=Math.floor((r.y+r.height)/48);
+    if(![x0,x1,y0,y1].every(Number.isSafeInteger)||(x1-x0+1)*(y1-y0+1)>256)return [];
+    const out:string[]=[];for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)out.push(x+':'+y);return out;
+  };
+  for(const item of native){const cells=keys(item);if(!cells.length)large.push(item);for(const key of cells){const bucket=buckets.get(key)??[];bucket.push(item);buckets.set(key,bucket);}}
+  const normalize=(text:string)=>text.trim().toUpperCase().replace(/[‐‑‒–—−]/g,'-').replace(/\s+/g,'');
+  return [...native,...ocr.filter(item=>{
+    const cells=keys(item);
+    const candidates=cells.length?new Set([...large,...cells.flatMap(key=>buckets.get(key)??[])]):native;
+    return ![...candidates].some(n=>{
+      const area=Math.max(0,Math.min(n.x+n.width,item.x+item.width)-Math.max(n.x,item.x))*Math.max(0,Math.min(n.y+n.height,item.y+item.height)-Math.max(n.y,item.y));
+      const ratio=area/Math.max(0.001,item.width*item.height);
+      return ratio>=0.8||(ratio>=0.45&&normalize(n.text).includes(normalize(item.text)));
+    });
+  })];
+}
+/** Use the production native/mixed rasterizer and OCR job runner. Native words
+ * are excluded from the supplement, since Find already has native text items. */
+export async function recognizeWorkflowFindPage(doc:PDFDocumentProxy,page:PDFPageProxy,documentFingerprint:string,signal?:AbortSignal,mode:FindTagRecognitionMode='auto',input:FindTagOcrOptions={},cache?:WorkflowFindOcrCache):Promise<WorkflowFindOcrResult>{
+  const settings=resolveFindTagOcrOptions(input);
+  const key=JSON.stringify([documentFingerprint,page.pageNumber,mode,settings]);
+  throwIfAborted(signal,'Find and Tag OCR');
+  const cached=settings.cachePages?cache?.get(key):undefined;if(cached)return cached;
   const [{rasterizePdfPageForOcr},{runOcrJob}]=await Promise.all([import('@/core/ocr/pdfPageRasterizer'),import('@/core/ocr/ocrJobRunner')]);
-  const raster=await rasterizePdfPageForOcr({document:doc as unknown as PdfRasterizerDocumentLike,pageIndex:page.pageNumber-1,scale:2,forceOcr:true,signal});
-  const result=await runOcrJob({id:'workflow-find:'+page.pageNumber,documentFingerprint,engineId:'tesseract-js',forceOcr:true,pages:[raster],signal});
-  const recognized=result.result.pages.find(p=>p.pageNumber===page.pageNumber);
-  if(!recognized||!recognized.words?.length)return [];
+  const raster=await rasterizePdfPageForOcr({document:doc as unknown as PdfRasterizerDocumentLike,pageIndex:page.pageNumber-1,scale:settings.scale,maxCanvasPixels:settings.maxCanvasPixels,forceOcr:mode==='ocr'||mode==='auto',skipNativePageRaster:mode==='mixed',suppressAnnotations:true,preprocessing:{mode:settings.cleanup},signal});
+  const warnings=raster.diagnostics.filter(d=>d.level==='warning'||d.level==='error').map(d=>d.message);
+  if(!raster.imageBytes.length&&raster.nativePageResult?.pageType==='bornDigital'){
+    const result={items:[],warnings,complete:true,usedOcr:false};cache?.set(key,result,settings.cachePages);return result;
+  }
   const viewport=page.getViewport({scale:1});
-  return recognized.words.flatMap(word=>{
-    const {x,y,width,height}=word.bbox;
-    const a=viewport.convertToViewportPoint(x,y),b=viewport.convertToViewportPoint(x+width,y+height);
-    const w=Math.abs(b[0]-a[0]),h=Math.abs(b[1]-a[1]);
-    if(!word.text.trim()||w<=0||h<=0)return [];
-    return [{id:word.id,text:word.text,x:Math.min(a[0],b[0]),y:Math.min(a[1],b[1]),width:w,height:h,fontSize:h}];
-  });
+  async function recognize(profile:NonNullable<FindTagOcrOptions['profile']>){
+    throwIfAborted(signal,'Find OCR recognition');
+    const result=await runOcrJob({id:'workflow-find:'+page.pageNumber+':'+profile,documentFingerprint,engineId:'tesseract-js',fallbackEngineIds:[],requestedProfileId:profile,languageHints:settings.languages,forceOcr:mode!=='mixed',pages:[raster],signal});
+    throwIfAborted(signal,'Find OCR result');
+    const recognized=result.result.pages.find(p=>p.pageIndex===page.pageNumber-1);
+    warnings.push(...result.result.diagnostics.filter(d=>d.level==='warning'||d.level==='error').map(d=>d.message));
+    warnings.push(...(recognized?.diagnostics??[]).filter(d=>d.level==='warning'||d.level==='error').map(d=>d.message));
+    let rejected=0;
+    const items=(recognized?.words??[]).flatMap(word=>{
+      if(word.source==='native-pdf')return [];
+      if(word.confidence<settings.minimumConfidence){rejected++;return [];}
+      const rect=workflowOcrWordRect(word.bbox,(x,y)=>viewport.convertToViewportPoint(x,y));
+      return word.text.trim()&&rect?[{id:word.id,text:word.text,...rect,fontSize:rect.height}]:[];
+    });
+    if(rejected)warnings.push(rejected+' OCR word(s) below the configured confidence threshold.');
+    return {items,complete:recognized?.status==='complete'||recognized?.status==='skipped'};
+  }
+  let result=await recognize(settings.profile);
+  if(settings.retry==='low-quality-scan'&&settings.profile!=='low-quality-scan'&&(!result.complete||!result.items.length)){
+    warnings.push('Configured retry using low-quality scan profile.');
+    try{const retry=await recognize('low-quality-scan');if(retry.items.length>=result.items.length)result=retry;}
+    catch(error){throwIfAborted(signal,'Find OCR retry');warnings.push('OCR retry unavailable: '+String(error));}
+  }
+  const output={...result,warnings,usedOcr:true};
+  cache?.set(key,output,settings.cachePages);return output;
 }

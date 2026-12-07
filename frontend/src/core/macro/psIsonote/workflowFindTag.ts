@@ -1,10 +1,26 @@
 import { parseDelimited } from '../../../../packages/table-pro/src/formats.js';
 import type { PageSelector } from '../types';
+import type { OcrProfileId } from '@/core/ocr/ocrProfiles';
 import type { PsIsonoteMapping } from './psIsonoteTable';
 import type { PsIsonoteRecipeOptions } from './psIsonoteRecipe';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 
 export interface FindTagRow { find:string; label:string; note:string }
+export type FindTagRecognitionMode='native'|'auto'|'mixed'|'ocr';
+export interface FindTagOcrOptions {
+  profile?:OcrProfileId;
+  scale?:number;
+  maxCanvasPixels?:number;
+  minimumConfidence?:number;
+  retry?:'none'|'low-quality-scan';
+  languages?:string[];
+  cachePages?:number;
+  cleanup?:'none'|'contrast'|'sauvola';
+}
+export function resolveFindTagOcrOptions(input:FindTagOcrOptions={}):Required<FindTagOcrOptions>{
+  const positive=(value:number|undefined,fallback:number)=>typeof value==='number'&&Number.isFinite(value)&&value>0?value:fallback;
+  return {profile:input.profile??'engineering-drawing',scale:positive(input.scale,2),maxCanvasPixels:Math.floor(positive(input.maxCanvasPixels,16_000_000)),minimumConfidence:Math.max(0,Math.min(1,Number.isFinite(input.minimumConfidence)?input.minimumConfidence!:0)),retry:input.retry??'none',languages:input.languages?.filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim())??['eng'],cachePages:Math.max(0,Math.floor(Number.isFinite(input.cachePages)?input.cachePages!:16)),cleanup:input.cleanup??'none'};
+}
 export interface FindTagConfig {
   selector:PageSelector;
   rows:FindTagRow[];
@@ -16,7 +32,8 @@ export interface FindTagConfig {
   labelColumn?:number;
   noteColumn:number;
   skipExisting:boolean;
-  recognition:'native'|'auto';
+  recognition:FindTagRecognitionMode;
+  ocr?:FindTagOcrOptions;
   layout:PsIsonoteRecipeOptions;
 }
 export const defaultFindTagConfig=():FindTagConfig=>({

@@ -17,6 +17,8 @@ import { solvePageLayout, buildVectorCalloutPlan, type ProfessionalCalloutModel,
 import type { PageScene } from '../../annotation-core/page-scene';
 import { buildPageSceneFromTextLayer } from '../../pdf-analysis/page-scene-builder';
 import { PIPING_ISO_PLACEMENT_POLICY } from '../../annotation-core/placement-policy';
+import type {FindTagRecognitionMode,FindTagOcrOptions} from './workflowFindTag';
+import type {WorkflowFindOcrCache} from './workflowOcrText';
 
 function pageSceneToObstacles(scene: PageScene): Obstacle[] {
   return scene.obstacles
@@ -82,7 +84,9 @@ export interface PsIsonoteScanOptions {
   selectedPages?: number[];
   skipExisting?: boolean;
   signal?: AbortSignal;
-  recognition?: 'native' | 'auto';
+  recognition?: FindTagRecognitionMode;
+  ocr?:FindTagOcrOptions;
+  ocrCache?:WorkflowFindOcrCache;
   continueOnPageError?: boolean;
   tolerance?: 'stem' | 'exact' | boolean;
   pipeLineStemLength?: [number, number];
@@ -665,23 +669,29 @@ export async function scanPsIsonoteReferences(
       let page: PDFPageProxy | undefined;
       try {
         page = await doc.getPage(pageNumber);
-        let items = await PdfRendererAdapter.getPageTextItems(page, 1);
-        if (!items.some(item=>item.text.trim())) {
-          if (options.recognition === 'auto') {
-            try {
-              const {recognizeWorkflowFindPage}=await import('./workflowOcrText');
-              items=await recognizeWorkflowFindPage(doc,page,inputSha256,options.signal);
-              warnings.push('Page '+pageNumber+': OCR text used; review recognition accuracy.');
-            } catch(error) {throwIfAborted(options.signal,'Find OCR');warnings.push('Page '+pageNumber+': OCR unavailable: '+String(error));}
-          } else if(options.continueOnPageError) warnings.push('Page '+pageNumber+': no native text; enable OCR fallback if needed.');
-        }
-        const pageText = items.map((item) => item.text).join(' ');
+        let nativeItems:TextLayerItem[]=[];
+        try{nativeItems=await PdfRendererAdapter.getPageTextItems(page,1);}
+        catch(error){throwIfAborted(options.signal,'Find native text');if(!options.continueOnPageError)throw error;warnings.push('Page '+pageNumber+': native text unavailable: '+String(error));}
+        const hasNative=nativeItems.some(item=>item.text.trim());
+        const mode=options.recognition??'native';
+        let items=nativeItems;
+        if(mode==='ocr'||mode==='mixed'||(mode==='auto'&&!hasNative)){
+          try{
+            const {recognizeWorkflowFindPage,mergeWorkflowFindText}=await import('./workflowOcrText');
+            const result=await recognizeWorkflowFindPage(doc,page,inputSha256,options.signal,mode,options.ocr,options.ocrCache);
+            warnings.push(...result.warnings.map(w=>'Page '+pageNumber+': '+w));
+            if(result.usedOcr){
+              if(result.items.length){items=mergeWorkflowFindText(nativeItems,result.items);warnings.push('Page '+pageNumber+': OCR supplemented native text; review recognition accuracy.');}
+              else if(!hasNative)warnings.push('Page '+pageNumber+': no usable OCR words.');
+              if(!result.complete)warnings.push('Page '+pageNumber+': OCR incomplete; retained available text.');
+            }
+          }catch(error){throwIfAborted(options.signal,'Find OCR');warnings.push('Page '+pageNumber+': OCR unavailable; retained native text. '+String(error));}
+        }else if(!hasNative&&options.continueOnPageError)warnings.push('Page '+pageNumber+': no native text; enable OCR if needed.');
+        // Hidden generated markers must be read from native text, not OCR.
+        const pageText = nativeItems.map((item) => item.text).join(' ');
         const pageMarkers = parseVersionedPsIsonoteMarkers(pageText);
         const dims = PdfRendererAdapter.getPageDimensions(page);
         pageDimensions[pageNumber] = dims;
-        const scene = buildPageSceneFromTextLayer(pageNumber, dims.width, dims.height, items);
-        pageScenes[pageNumber] = scene;
-        pageObstacles[pageNumber] = pageSceneToObstacles(scene);
         const unresolvedReferences = findPsIsonoteReferencesInTextItems(
           omitGeneratedCalloutText(items),
           mappings,
@@ -690,6 +700,8 @@ export async function scanPsIsonoteReferences(
           options,
           literalIndex,
         );
+        // Pages without matches do not need retained dense layout scenes.
+        if(unresolvedReferences.length){const scene=buildPageSceneFromTextLayer(pageNumber,dims.width,dims.height,items);pageScenes[pageNumber]=scene;pageObstacles[pageNumber]=pageSceneToObstacles(scene);}
         const pageReferences = await Promise.all(
           unresolvedReferences.map(async (reference) => ({
             ...reference,
@@ -947,10 +959,11 @@ export function planPsIsonoteCallouts(
       policy: PIPING_ISO_PLACEMENT_POLICY,
     });
 
+    const resultsByOccurrence=new Map(solution.results.map(result=>[result.occurrenceId,result]));
     for (let i = 0; i < pageCallouts.length; i++) {
       const callout = pageCallouts[i];
       const input = occurrenceInputs[i];
-      const result = solution.results.find((r) => r.occurrenceId === input.id);
+      const result = resultsByOccurrence.get(input.id);
 
       if (result?.status === 'placed' && result.callout) {
         callout.box = result.callout.box;

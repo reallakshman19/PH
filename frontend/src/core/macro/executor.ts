@@ -1,4 +1,5 @@
 import {v4 as uuidv4} from 'uuid';
+import {WorkflowFindOcrCache} from './psIsonote/workflowOcrText';
 import {materializeWorkflowWriterPdf,type WorkflowWriterState} from './workflowWriterState';
 import {workflowVariableEntries} from './runtimeVariables';
 import { executeMacroStep, progressiveExecution } from './executeStep';
@@ -156,6 +157,7 @@ export async function executeMacroRecipe(
       editableFallback: recipe.editableFallback ?? ctx.options?.editableFallback ?? 'visible',
       __writerFingerprint: ctx.options?.__writerFingerprint ?? (ctx.options?.__detachedWriterPublication ? uuidv4() : undefined),
       __runtimeBudget: budget,
+      __findOcrCache: new WorkflowFindOcrCache(),
       __resolveStepResources: progressive?createWorkflowStepResourceResolver(ctx.donorFiles??{},budget.limits,ctx.options?.abortSignal):undefined,
       __onCommittedStep: state => {
         // Adapters publish new immutable byte arrays; retain references, not
