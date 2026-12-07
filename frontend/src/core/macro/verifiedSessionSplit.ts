@@ -39,6 +39,8 @@ export function tryVerifiedSessionSplit(
     return refuse('The Split selector references pages outside this document.');
   }
   const pages = resolvePageSelector(selector, { pageCount, selectedPages, currentPage });
+  // The detached runner can export all pages without attempting an empty PDF.
+  if(pages.length===pageCount)return null;
   const vars = templateVarEngine.buildDefaultVars({ pageCount, fileName: fileName ?? undefined });
   const proposedName = (typeof step.outputName === 'string' ? templateVarEngine.expand(step.outputName, vars).trim() : '')
     || `split-${fileName ?? 'document.pdf'}`;

@@ -558,6 +558,7 @@ async function executeRemovePages(
     if (pages.length === 0) {
       return warning('No pages matched remove_pages selector.');
     }
+    if(pages.length===state.pageCount)return {status:'error',message:'Cannot remove all pages. Original PDF retained; unrelated workflow steps may continue.',sideEffects:[]};
 
     const updatedBytes = await PdfEditAdapter.removePages(
       state.workingBytes,

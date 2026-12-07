@@ -76,7 +76,7 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
     if (!progressive) throw error;
     result = errorResult(error instanceof Error ? error.message : String(error));
   }
-  if (result.status !== 'success' && structural.has(step.op)) state.pageTargetsUncertain = true;
+  if (result.status !== 'success' && structural.has(step.op) && !(step.op==='remove_pages'&&result.message?.startsWith('Cannot remove all pages.'))) state.pageTargetsUncertain = true;
   if (step.op === 'select_pages') {
     if (result.status !== 'success') state.selectionUncertain = true;
     else state.selectionUncertain = false;

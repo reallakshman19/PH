@@ -207,12 +207,10 @@ async function openSplitBuilder(page: Page, mixed = false) {
   return builder;
 }
 
-test('Macro Builder Split requires a fresh preview and commits only after verified delivery', async ({ page }) => {
+test('Macro Builder Split runs directly and commits only after verified delivery', async ({ page }) => {
   await setup(page, 'saved', 'macro');
   const builder = await openSplitBuilder(page);
   const run = builder.getByTestId('macro-builder-run');
-  await expect(run).toBeDisabled();
-  await builder.getByTestId('macro-builder-test-run').click();
   await expect(run).toBeEnabled();
   await expect(activePage(page)).toHaveAttribute('aria-label', 'Page 2 of 3');
   await run.click();
@@ -222,15 +220,18 @@ test('Macro Builder Split requires a fresh preview and commits only after verifi
   await expect(activePage(page)).toHaveAttribute('aria-label', /of 2$/);
 });
 
-test('Compound Macro Split blocks rather than running even its first step', async ({ page }) => {
+test('Compound Macro Split produces separate outputs and preserves the original', async ({ page }) => {
   await setup(page, 'saved', 'macro');
   const builder = await openSplitBuilder(page, true);
   await builder.getByTestId('macro-builder-test-run').click();
   await builder.getByTestId('macro-builder-run').click();
-  await expect(builder.getByText(/This workflow combines Split with other steps/)).toBeVisible();
+  await expect(builder.getByText(/Workflow ran on a separate copy. Original unchanged/)).toBeVisible({timeout:30_000});
   await expect(page.locator('html')).not.toHaveAttribute('data-split-picker-calls', /.+/);
   await expect(activePage(page)).toHaveAttribute('aria-label', 'Page 2 of 3');
   await builder.getByRole('button', { name: 'Close', exact: true }).click();
+  const queue=page.getByTestId('macro-output-queue');
+  await expect(queue.getByText('selected-split.pdf',{exact:true})).toBeVisible();
+  await expect(queue.getByText(/^Workflow-.*\.pdf$/)).toBeVisible();
   await page.getByRole('tab', { name: 'Organize', exact: true }).click();
   await expect(undo(page)).toBeDisabled();
 });

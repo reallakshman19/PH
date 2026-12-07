@@ -199,7 +199,7 @@ test('WP07 M03: original B survives removal and is duplicated after selection re
   expect(sourceOrder).toEqual(['B', 'B', 'C']);
 });
 
-test('WP07 M03: remove-all preflight blocks Run and preserves native source', async ({ page }) => {
+test('WP07 M03: remove-all preflight is advisory and native source remains intact', async ({ page }) => {
   await openDocumentAndBuilder(page);
   await importRecipe(page, [
     { op: 'remove_pages', selector: { mode: 'all' } },
@@ -209,8 +209,10 @@ test('WP07 M03: remove-all preflight blocks Run and preserves native source', as
   await builder.getByTestId('macro-builder-test-run').click();
   const preflight = builder.getByTestId('macro-builder-preflight');
   await expect(preflight).toContainText('Cannot remove all pages');
-  await expect(builder.getByTestId('macro-builder-run')).toBeDisabled();
-  await expect(builder.getByText('Test Run found blocking issues.')).toBeVisible();
+  await expect(builder.getByTestId('macro-builder-run')).toBeEnabled();
+  await expect(builder.getByText(/Test Run found issues/)).toBeVisible();
+  await builder.getByTestId('macro-builder-run').click();
+  await expect(builder.getByRole('status').filter({hasText:/Cannot remove all pages/i})).toBeVisible({timeout:20_000});
 
   const actual = await saveAndInspect(page);
   expect(actual).toEqual(['A', 'B', 'C']);
