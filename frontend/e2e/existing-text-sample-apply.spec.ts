@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import JSZip from 'jszip';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -47,7 +48,7 @@ for (const scenario of scenarios) {
     await page.getByRole('tab', { name: 'File', exact: true }).click();
     const [saved] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+      (await editableCopyAction(page)).click(),
     ]);
     const output = await readFile((await saved.path())!);
     const reopened = await page.context().newPage();

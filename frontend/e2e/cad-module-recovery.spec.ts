@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import { engineeringTools } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
@@ -19,7 +20,7 @@ test('a missing Canvas module does not reload the workspace or discard pending m
   ]);
   await chooser.setFiles({ name: 'canvas-recovery.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await doc.save()) });
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Download editable copy' })).toBeEnabled();
+  await expect((await editableCopyAction(page))).toBeEnabled();
   await page.getByRole('tab', { name: 'Annotate', exact: true }).click();
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
   const surface = page.locator('[data-page="1"]').first();

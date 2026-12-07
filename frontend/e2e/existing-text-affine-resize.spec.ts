@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument, PDFName, StandardFonts } from 'pdf-lib';
@@ -42,7 +43,7 @@ test('Resize wraps rotated text on its own baseline and saves unchanged neighbor
 
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   const [download] = await Promise.all([
-    page.waitForEvent('download'), page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+    page.waitForEvent('download'), (await editableCopyAction(page)).click(),
   ]);
   const reopened = await getDocument({ data: new Uint8Array(await readFile((await download.path())!)), useSystemFonts: true }).promise;
   try {

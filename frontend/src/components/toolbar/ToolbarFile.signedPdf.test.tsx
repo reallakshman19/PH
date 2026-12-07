@@ -488,6 +488,7 @@ describe('ToolbarFile signed PDF Save preflight', () => {
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'UNSIGNED', signatureCount: 0 });
     mocks.composeEditablePdf.mockRejectedValueOnce(new Error('NATIVE_RICH_TEXT_EDIT_UNSUPPORTED: imported-note: text.'));
     render(<ToolbarFile />);
+    if (button === 'Download editable copy') fireEvent.click(screen.getByRole('button', { name: 'Recovery' }));
     fireEvent.click(screen.getByRole('button', { name: button }));
 
     await waitFor(() => expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith({
@@ -511,6 +512,7 @@ describe('ToolbarFile signed PDF Save preflight', () => {
       ],
     });
     render(<ToolbarFile />);
+    if (button === 'Download editable copy') fireEvent.click(screen.getByRole('button', { name: 'Recovery' }));
     fireEvent.click(screen.getByRole('button', { name: button }));
 
     await waitFor(() => expect(mocks.downloadBytes).toHaveBeenCalledWith(bytes, 'signed-editable-with-warnings.pdf'));
@@ -527,6 +529,7 @@ describe('ToolbarFile signed PDF Save preflight', () => {
   it('requires confirmation before downloading a rewritten copy of a signed PDF', async () => {
     mocks.inspectPdfSignatureRisk.mockResolvedValue({ status: 'SIGNED', signatureCount: 1 });
     render(<ToolbarFile />);
+    fireEvent.click(screen.getByRole('button', { name: 'Recovery' }));
     fireEvent.click(screen.getByRole('button', { name: 'Download editable copy' }));
     const confirm = await screen.findByRole('button', { name: 'Save Anyway' });
     expect(mocks.downloadBytes).not.toHaveBeenCalled();

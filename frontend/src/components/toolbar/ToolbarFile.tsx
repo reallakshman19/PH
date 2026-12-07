@@ -1,6 +1,7 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
-import { FolderOpen, Save, Download, FileOutput, ShieldCheck, Printer, FilePlus2 } from 'lucide-react';
+import { FolderOpen, Save, Download, FileOutput, ShieldCheck, Printer, FilePlus2, LifeBuoy } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { pdfSaveWriteAccessMessage, requestPdfSaveWriteAccess } from '@/adapters/file/pdfSavePermission';
@@ -28,6 +29,65 @@ import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { safeDownloadBaseName } from '@/core/writer-v2/export/downloadWriterFile';
 
+/** Portaled so the scrollable File ribbon never clips its last two controls. */
+const FileToolbarPopup: React.FC<{
+  anchor: HTMLButtonElement;
+  id: string;
+  label: string;
+  dismiss: () => void;
+  children: React.ReactNode;
+}> = ({ anchor, id, label, dismiss, children }) => {
+  const popup = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const place = () => {
+      const node = popup.current;
+      if (!node) return;
+      const bounds = anchor.getBoundingClientRect();
+      const maxWidth = Math.min(288, window.innerWidth - 16);
+      const below = window.innerHeight - bounds.bottom - 12;
+      const above = bounds.top - 12;
+      const useBelow = below >= 180 || below >= above;
+      node.style.width = `${maxWidth}px`;
+      node.style.maxHeight = `${Math.max(48, useBelow ? below : above)}px`;
+      node.style.left = `${Math.max(8, Math.min(bounds.right - maxWidth, window.innerWidth - maxWidth - 8))}px`;
+      node.style.top = useBelow ? `${bounds.bottom + 4}px` : 'auto';
+      node.style.bottom = useBelow ? 'auto' : `${window.innerHeight - bounds.top + 4}px`;
+    };
+    place();
+    const node = popup.current;
+    node?.querySelector<HTMLElement>('button:not(:disabled), select:not(:disabled)')?.focus({ preventScroll: true });
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !anchor.contains(event.target) && !node?.contains(event.target)) dismiss();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss();
+      anchor.focus();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape, true);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape, true);
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [anchor, dismiss]);
+  return createPortal(
+    <div ref={popup} id={id} role="dialog" aria-label={label}
+      className="fixed z-[80] grid gap-1 overflow-auto rounded-md border border-slate-200 bg-white p-1.5 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+      {children}
+    </div>,
+    document.body,
+  );
+};
+
+const filePopupRow = 'h-auto min-h-8 w-full justify-start whitespace-normal py-1.5 text-left';
+
 export const ToolbarFile: React.FC = () => {
   const [signatureWarning, setSignatureWarning] = React.useState<{
     status: Extract<PdfSignatureRiskStatus, 'SIGNED' | 'UNKNOWN'>;
@@ -38,6 +98,17 @@ export const ToolbarFile: React.FC = () => {
   const [pdfADialogOpen, setPdfADialogOpen] = React.useState(false);
   const savePreflightSequence = React.useRef(0);
   const recoveryInput = React.useRef<HTMLInputElement>(null);
+  const recoveryId = React.useId();
+  const moreId = React.useId();
+  const [popup, setPopup] = React.useState<{ kind: 'recovery' | 'more'; anchor: HTMLButtonElement } | null>(null);
+  const dismissPopup = React.useCallback(() => setPopup(null), []);
+  const finishPopupAction = () => {
+    dismissPopup();
+    popup?.anchor.focus();
+  };
+  const togglePopup = (kind: 'recovery' | 'more', anchor: HTMLButtonElement) => {
+    setPopup(current => current?.kind === kind ? null : { kind, anchor });
+  };
   const historyJournalId=useSessionStore(state=>state.historyJournalId);
   const [historyArchives,setHistoryArchives]=React.useState<import('@/core/document-history/journal/recoveryExecutor').ArchivedHistoryVersion[]>([]);
   const [historyArchiveName,setHistoryArchiveName]=React.useState('');
@@ -63,6 +134,7 @@ export const ToolbarFile: React.FC = () => {
   };
   const {
     workingBytes,
+    documentKey,
     fileName,
     isDirty,
     recordSaveExportAction,
@@ -71,6 +143,7 @@ export const ToolbarFile: React.FC = () => {
     failSaveOperation,
   } = useSessionStore(useShallow((state) => ({
     workingBytes: state.workingBytes,
+    documentKey: state.documentKey,
     fileName: state.fileName,
     isDirty: state.isDirty,
     recordSaveExportAction: state.recordSaveExportAction,
@@ -256,7 +329,7 @@ export const ToolbarFile: React.FC = () => {
 
   return (
     <>
-      <div className="flex items-center space-x-1">
+      <div role="group" aria-label="File controls" className="flex items-center space-x-1">
       <Tooltip content="New Blank Document">
         <Button variant="ghost" size="icon" aria-label="New Blank Document" className="h-8 w-8"
           onClick={(event) => openBlankDocumentDialog('pdf', event.currentTarget)}>
@@ -269,13 +342,6 @@ export const ToolbarFile: React.FC = () => {
         </Button>
       </Tooltip>
 
-      <Button variant="ghost" size="sm" onClick={()=>void (async()=>{
-        try{
-          const {cleanUnusedNativeClipboardResources}=await import('@/core/pdf-annotations/nativeClipboardGc');
-          const result=await cleanUnusedNativeClipboardResources();
-          addToast({type:'info',title:'Native resource cleanup',message:result.removed.length+' unused resource(s) removed; '+result.reclaimedBytes+' bytes reclaimed. '+result.warnings.join(' '),duration:10000});
-        }catch(cause){addToast({type:'info',title:'Native resources retained',message:String(cause)});}
-      })()}>Clean unused assets</Button>
       {isBlankWriterDocument ? (<>
         <Tooltip content="Download an editable DocSpace project (ZIP)">
           <Button aria-label="Save Writer Project" variant="ghost" size="sm" className="h-8 gap-1.5"
@@ -300,29 +366,6 @@ export const ToolbarFile: React.FC = () => {
           )}
         </Button>
       </Tooltip>
-
-      <Tooltip content="Download editable copy">
-        <Button variant="ghost" size="icon" aria-label="Download editable copy" className="h-8 w-8"
-          onClick={() => void handleSave('download-editable')} disabled={!workingBytes}>
-          <Download className="w-4 h-4" />
-        </Button>
-      </Tooltip>
-
-      {workingBytes && (recoveryIncomplete || isDirty) && <Button variant="ghost" size="sm" onClick={() => void downloadCurrentAnnotationRecovery(addToast)}>Download recovery data</Button>}
-      {workingBytes && <>
-        <input ref={recoveryInput} type="file" accept=".json,application/json" hidden aria-label="Recovery data file"
-          onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importCurrentAnnotationRecovery(file, addToast); }} />
-        <Button variant="ghost" size="sm" onClick={() => recoveryInput.current?.click()}>Import recovery data</Button>
-        {historyJournalId&&<Button variant="ghost" size="sm" onClick={()=>void browseHistoryArchives()}>History recovery</Button>}
-        {historyArchiveJournal===historyJournalId&&historyArchives.length>0&&<>
-          <select aria-label="Archived history version" className="max-w-48 bg-transparent text-xs border rounded p-1" value={historyArchiveName}
-            onChange={event=>setHistoryArchiveName(event.target.value)}>
-            {historyArchives.map(version=><option key={version.name} value={version.name}>{new Date(version.updatedAt).toLocaleString()} · {version.transactionCount} edits</option>)}
-          </select>
-          <Button variant="ghost" size="sm" onClick={()=>void restoreHistoryArchive()}>Restore version</Button>
-          <Button variant="ghost" size="sm" onClick={()=>{setHistoryArchives([]);setHistoryArchiveName('');}}>Cancel</Button>
-        </>}
-      </>}
 
       <Tooltip content="Export flattened PDF">
         <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={() => void handleFlattenedExport('annotated')} disabled={!workingBytes}>
@@ -370,7 +413,73 @@ export const ToolbarFile: React.FC = () => {
           <Printer className="w-4 h-4" />
         </Button>
       </Tooltip>
+      <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1 px-1.5"
+        aria-label="… More" aria-haspopup="dialog" aria-expanded={popup?.kind === 'more'} aria-controls={moreId}
+        onClick={event => togglePopup('more', event.currentTarget)}>
+        <span aria-hidden="true">…</span><span>More</span>
+      </Button>
+      <Tooltip content="Recovery">
+        <Button variant="ghost" size="sm" aria-label="Recovery" className="h-8 shrink-0 gap-1 px-1.5"
+          aria-haspopup="dialog" aria-expanded={popup?.kind === 'recovery'} aria-controls={recoveryId}
+          disabled={!workingBytes && !documentKey} onClick={event => togglePopup('recovery', event.currentTarget)}>
+          <LifeBuoy aria-hidden="true" className="size-4" />
+          <span className="hidden sm:inline">Recovery</span>
+        </Button>
+      </Tooltip>
       </div>
+
+      {workingBytes && <input ref={recoveryInput} type="file" accept=".json,application/json" hidden aria-label="Recovery data file"
+        onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importCurrentAnnotationRecovery(file, addToast); }} />}
+      {popup?.kind === 'more' && <FileToolbarPopup anchor={popup.anchor} id={moreId} label="File More" dismiss={dismissPopup}>
+        <Button variant="ghost" size="sm" className={filePopupRow} onClick={() => {
+          finishPopupAction();
+          void (async () => {
+            try {
+              const { cleanUnusedNativeClipboardResources } = await import('@/core/pdf-annotations/nativeClipboardGc');
+              const result = await cleanUnusedNativeClipboardResources();
+              addToast({ type: 'info', title: 'Native resource cleanup', message: result.removed.length + ' unused resource(s) removed; ' + result.reclaimedBytes + ' bytes reclaimed. ' + result.warnings.join(' '), duration: 10000 });
+            } catch (cause) {
+              addToast({ type: 'info', title: 'Native resources retained', message: String(cause) });
+            }
+          })();
+        }}>Clean unused assets</Button>
+      </FileToolbarPopup>}
+      {popup?.kind === 'recovery' && <FileToolbarPopup anchor={popup.anchor} id={recoveryId} label="File Recovery" dismiss={dismissPopup}>
+        {workingBytes && <>
+          <Button variant="ghost" size="sm" className={filePopupRow} onClick={() => {
+            finishPopupAction();
+            void handleSave('download-editable');
+          }}>Download editable copy</Button>
+          <Button variant="ghost" size="sm" className={filePopupRow} disabled={!recoveryIncomplete && !isDirty} onClick={() => {
+            finishPopupAction();
+            void downloadCurrentAnnotationRecovery(addToast);
+          }}>Download recovery data</Button>
+          <Button variant="ghost" size="sm" className={filePopupRow} onClick={() => {
+            finishPopupAction();
+            recoveryInput.current?.click();
+          }}>Import recovery data</Button>
+          {historyJournalId && <Button variant="ghost" size="sm" className={filePopupRow}
+            onClick={() => void browseHistoryArchives()}>History recovery</Button>}
+          {!!historyJournalId && historyArchiveJournal === historyJournalId && historyArchives.length > 0 && <>
+            <select aria-label="Archived history version" className="w-full rounded border border-slate-300 bg-white p-1.5 text-xs dark:border-slate-700 dark:bg-slate-900" value={historyArchiveName}
+              onChange={event => setHistoryArchiveName(event.target.value)}>
+              {historyArchives.map(version => <option key={version.name} value={version.name}>{new Date(version.updatedAt).toLocaleString()} · {version.transactionCount} edits</option>)}
+            </select>
+            <Button variant="ghost" size="sm" className={filePopupRow} onClick={() => {
+              finishPopupAction();
+              void restoreHistoryArchive();
+            }}>Restore version</Button>
+            <Button variant="ghost" size="sm" className={filePopupRow} onClick={() => {
+              setHistoryArchives([]);
+              setHistoryArchiveName('');
+            }}>Cancel</Button>
+          </>}
+        </>}
+        {documentKey && <Button variant="ghost" size="sm" className={filePopupRow} onClick={() => {
+          finishPopupAction();
+          document.dispatchEvent(new Event('docplane:writer-recovery'));
+        }}>Recover Writer draft</Button>}
+      </FileToolbarPopup>}
 
       {signatureWarning ? (
         <SignedPdfRewriteWarningDialog

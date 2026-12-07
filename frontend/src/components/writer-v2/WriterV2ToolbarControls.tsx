@@ -235,7 +235,7 @@ export const WriterV2ToolbarControls: React.FC = () => {
     const risk = await inspectPdfSignatureRisk(owner.session.workingBytes);
     if (!writerReviewIsCurrent(basis)) throw new Error(writerReviewStale);
     if (risk.status !== 'UNSIGNED') {
-      const message = 'Use File → Download editable copy to review the signature warning before exporting.';
+      const message = 'Use File → Recovery → Download editable copy to review the signature warning before exporting.';
       failSaveOperation(message);
       useToastStore.getState().addToast({ type: 'error', title: 'Editable PDF not exported', message });
       return;

@@ -1,3 +1,4 @@
+import { editableCopyAction } from './fixtures/fileRecovery';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument, PDFName, StandardFonts } from 'pdf-lib';
@@ -49,7 +50,7 @@ test('editing one nested shared PDF object leaves the other occurrence and page 
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download editable copy', exact: true }).click(),
+    (await editableCopyAction(page)).click(),
   ]);
   const saved = new Uint8Array(await readFile((await download.path())!));
   const inspect = async (data: Uint8Array, pageNumber: number) => {
