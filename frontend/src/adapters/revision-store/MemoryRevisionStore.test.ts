@@ -5,6 +5,22 @@ import type { DocumentSource } from '@/core/document-source/types';
 import { MemoryRevisionStore } from './MemoryRevisionStore';
 
 describe('MemoryRevisionStore', () => {
+  it('shares exact unchanged chunks across revisions without retaining an ancestor chain',async()=>{
+    const store=new MemoryRevisionStore({id:'chunked-memory',chunkBytes:4});
+    const first=Uint8Array.from([1,2,3,4,5,6,7,8]),second=Uint8Array.from([1,2,3,4,9,6,7,8,10,11]);
+    await store.commit({revisionId:'a',source:new MemorySource({id:'a',bytes:first})});
+    await store.commit({revisionId:'b',source:new MemorySource({id:'b',bytes:second})});
+    expect(store.retainedChunkBytes()).toBe(14);
+    const before=await store.open('a'),after=await store.open('b');
+    expect(await after.read(2,7)).toEqual(second.slice(2,9));
+    const view=await after.read(0,4);view[0]=99;
+    expect(await before.read(0,8)).toEqual(first);
+    await store.remove('a');
+    expect(store.retainedChunkBytes()).toBe(10);
+    expect(await after.read(0,10)).toEqual(second);
+    expect(await before.read(0,8)).toEqual(first);
+    expect(await after.read(10,0)).toEqual(new Uint8Array());
+  });
   it('commits immutable revisions and reopens caller-owned ranges', async () => {
     const store = new MemoryRevisionStore({ id: 'working-memory' });
     const source = new MemorySource({

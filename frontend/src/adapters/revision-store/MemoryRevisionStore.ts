@@ -1,11 +1,8 @@
-import {
-  materializeDocumentSource,
-} from '@/core/document-source/materialize';
+import {captureRevisionChunks,ChunkedRevisionSource,type ImmutableRevisionChunks} from './immutableRevisionChunks';
 import {
   isOperationCancelledError,
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
-import { MemorySource } from '@/adapters/document-source/MemorySource';
 import { RevisionStoreError } from '@/core/revision-store/errors';
 import type {
   CommitRevisionInput,
@@ -28,6 +25,8 @@ const MEMORY_REVISION_CAPABILITIES: Readonly<RevisionStoreCapabilities> =
 
 export interface MemoryRevisionStoreInput {
   id: string;
+  /** Optional test/host tuning of immutable sharing granularity. */
+  chunkBytes?:number;
 }
 
 /**
@@ -41,11 +40,15 @@ export class MemoryRevisionStore implements WorkingRevisionStore {
   readonly kind = 'memory' as const;
   readonly capabilities = MEMORY_REVISION_CAPABILITIES;
 
-  private readonly revisions = new Map<string, Uint8Array>();
+  private readonly revisions = new Map<string, ImmutableRevisionChunks>();
+  private latest?:string;
+  private readonly chunkBytes?:number;
 
   constructor(input: MemoryRevisionStoreInput) {
     assertRevisionStoreId(input.id);
     this.id = input.id;
+    if(input.chunkBytes!==undefined&&(!Number.isSafeInteger(input.chunkBytes)||input.chunkBytes<=0))throw new RangeError('Invalid revision chunk size.');
+    this.chunkBytes=input.chunkBytes;
   }
 
   async commit(
@@ -57,10 +60,8 @@ export class MemoryRevisionStore implements WorkingRevisionStore {
     }
 
     try {
-      const bytes = await materializeDocumentSource(
-        input.source,
-        { signal: input.signal },
-      );
+      const previous=this.latest?this.revisions.get(this.latest):undefined;
+      const revision=await captureRevisionChunks(input.source,previous,input.signal,this.chunkBytes);
       throwIfAborted(
         input.signal,
         'commit in-memory working revision',
@@ -70,14 +71,9 @@ export class MemoryRevisionStore implements WorkingRevisionStore {
         throw this.existsError(input.revisionId);
       }
 
-      this.revisions.set(
-        input.revisionId,
-        Uint8Array.from(bytes),
-      );
-      return this.descriptor(
-        input.revisionId,
-        bytes.byteLength,
-      );
+      this.revisions.set(input.revisionId,revision);
+      this.latest=input.revisionId;
+      return this.descriptor(input.revisionId,revision.size);
     } catch (error) {
       if (
         error instanceof RevisionStoreError
@@ -94,17 +90,14 @@ export class MemoryRevisionStore implements WorkingRevisionStore {
     }
   }
 
-  async open(revisionId: string): Promise<MemorySource> {
+  async open(revisionId: string): Promise<ChunkedRevisionSource> {
     assertRevisionId(this.id, revisionId);
     const bytes = this.revisions.get(revisionId);
     if (!bytes) {
       throw this.notFoundError(revisionId);
     }
 
-    return new MemorySource({
-      id: revisionSourceId(this.id, revisionId),
-      bytes,
-    });
+    return new ChunkedRevisionSource(revisionSourceId(this.id,revisionId),bytes);
   }
 
   async has(revisionId: string): Promise<boolean> {
@@ -119,10 +112,18 @@ export class MemoryRevisionStore implements WorkingRevisionStore {
   async remove(revisionId: string): Promise<void> {
     assertRevisionId(this.id, revisionId);
     this.revisions.delete(revisionId);
+    if(this.latest===revisionId)this.latest=Array.from(this.revisions.keys()).at(-1);
   }
 
   async clear(): Promise<void> {
-    this.revisions.clear();
+    this.revisions.clear();this.latest=undefined;
+  }
+
+  /** Advisory unique payload bytes; does not include open source handles. */
+  retainedChunkBytes():number{
+    const chunks=new Set<Uint8Array>();let size=0;
+    for(const revision of this.revisions.values())for(const chunk of revision.chunks)if(!chunks.has(chunk)){chunks.add(chunk);size+=chunk.byteLength;}
+    return size;
   }
 
   private descriptor(
