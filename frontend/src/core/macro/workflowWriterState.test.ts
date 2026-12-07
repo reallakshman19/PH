@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {describe,it,expect} from 'vitest';
 import {PDFDocument} from 'pdf-lib';
-import {createTableBoxElement} from '@/core/writer-v2/writerElementFactory';
+import {createTableBoxElement,createRichTextBoxElement} from '@/core/writer-v2/writerElementFactory';
 import {remapWorkflowWriterState,materializeWorkflowWriterPdf} from './workflowWriterState';
 import {executeMacroRecipe} from './executor';
 import {readDetachedEmbeddedWriterProject} from '@/core/writer-v2/export/projectImportController';
@@ -18,16 +18,39 @@ describe('workflow Writer ownership',()=>{
     const project=await readDetachedEmbeddedWriterProject(result.finalBytes);
     expect(project?.elements).toHaveLength(1);expect(result.outputFiles).toHaveLength(0);
   });
-  it('retains an editable checkpoint when configured visible recovery is needed for rotation',async()=>{
+  it('rotates a detached editable table with its page without flattening its model',async()=>{
     const doc=await PDFDocument.create();doc.addPage([400,600]);
     const result=await runGenerationRecipeOnSnapshot({id:'rotate',name:'Rotate',editableFallback:'visible',steps:[
       {op:'place_table',representation:'editable',selector:{mode:'all'},x:36,y:36,width:220,tableData:{style:{fontSize:10},columns:[{id:'c1'}],rows:[{id:'r1',cells:[{id:'a',text:'Valve'}]}]}},
       {op:'rotate_pages',selector:{mode:'all'},degrees:90},
     ]},{workingBytes:await doc.save(),pageCount:1,selectedPages:[],fileName:'rotate.pdf',now:new Date()});
     expect(result.success,result.logs.join(' ')).toBe(true);
-    expect(result.outcome).toBe('completed_with_warnings');expect(result.outputFiles).toHaveLength(1);
-    expect((await readDetachedEmbeddedWriterProject(result.outputFiles[0].bytes))?.elements).toHaveLength(1);
+    expect(result.outputFiles).toHaveLength(0);
+    const project=await readDetachedEmbeddedWriterProject(result.finalBytes);
+    expect(project?.elements).toHaveLength(1);
+    expect(project?.elements[0].tableData?.rows[0].cells[0].text).toBe('Valve');
     expect((await PDFDocument.load(result.finalBytes)).getPage(0).getRotation().angle).toBe(90);
+    expect((await PDFDocument.load(project!.originalPdfBytes)).getPage(0).getRotation().angle).toBe(90);
+  });
+  it('adopts an existing editable source instead of painting its content twice, preserving page ownership through reorder and extraction',async()=>{
+    const pdf=await PDFDocument.create();pdf.addPage([400,600]);pdf.addPage([500,700]);
+    const original=await pdf.save();
+    const element=createRichTextBoxElement({documentFingerprint:'source',pageIndex:1,rect:{x:30,y:40,width:120,height:65},text:'Existing engineering note'});
+    const host=await materializeWorkflowWriterPdf(original,{elements:[element]});
+    const result=await runGenerationRecipeOnSnapshot({id:'existing',name:'Existing',steps:[
+      {op:'reorder_pages',order:[2,1]},
+      {op:'rotate_pages',selector:{mode:'list',pages:[1]},degrees:90},
+      {op:'extract_pages',selector:{mode:'list',pages:[1]},outputName:'note.pdf'},
+    ]},{workingBytes:host.bytes,pageCount:2,selectedPages:[],fileName:'existing.pdf',now:new Date()});
+    expect(result.success,result.logs.join(' ')).toBe(true);
+    expect(result.outputFiles).toHaveLength(1);
+    for(const bytes of [result.finalBytes,result.outputFiles[0].bytes]){
+      const restored=await readDetachedEmbeddedWriterProject(bytes);
+      expect(restored?.elements).toHaveLength(1);
+      expect(restored?.elements[0]).toMatchObject({pageIndex:0,plainText:'Existing engineering note',rect:element.rect});
+      expect((await PDFDocument.load(restored!.originalPdfBytes)).getPage(0).getRotation().angle).toBe(90);
+    }
+    expect((await readDetachedEmbeddedWriterProject(host.bytes))?.elements[0].pageIndex).toBe(1);
   });
   it('publishes detached editable tables in primary, extracted and split PDFs',async()=>{
     const doc=await PDFDocument.create();doc.addPage([400,600]);doc.addPage([400,600]);

@@ -389,7 +389,9 @@ test('Draw toggles canvas, and checked takeoff geometry excludes unchecked rows 
   await loadChecked.click();
   await expect(canvas.getByRole('button', { name: 'CAD Shapes' })).toHaveAttribute('aria-pressed', 'true');
   await expect(shapePreview.locator('polyline')).toHaveCount(1);
-  await expect(canvas.getByText('Page 1 · 1 CAD outline', { exact: true })).toBeVisible();
+  await expect(shapePreview.locator('polyline[data-geometry-kind="cad-outline"]')).toHaveCount(1);
+  await expect(shapePreview.locator('polyline[data-geometry-kind="pipe-run"]')).toHaveCount(0);
+  await expect(shapePreview.locator('figcaption')).toHaveText('Page 1 · 1 CAD outlines · 0 pipe runs');
 });
 
 test('text-only Port Page does not switch to Canvas or create a takeoff item', async ({ page }) => {

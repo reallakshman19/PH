@@ -13,10 +13,15 @@ export interface WorkflowWriterState {
 /** Native additive operations retain the normal Writer-over-PDF layer order.
  * Conditional children choose their own transition; geometry/content-reading
  * operations use the configured recovery policy only when an overlay exists. */
-export function canCarryWorkflowWriter(step:MacroStep):boolean{
+export function canCarryWorkflowWriter(step:MacroStep,detached=false):boolean{
   if(step.enabled===false)return true;
   switch(step.op){
     case 'conditional':return true;
+    // Detached Writer rects and anchors are authored in PDF user space.
+    // The native rotate operation changes /Rotate, not the content coordinates.
+    // Keeping those coordinates makes the overlay rotate with the page content.
+    // Live overlay publication has its own display-space ownership contract.
+    case 'rotate_pages':return detached;
     case 'place_table':case 'place_rich_textbox':return true;
     case 'draw_text_on_pages':case 'inject_rich_text':case 'header_footer_text':case 'insert_image':case 'adjust_image':case 'place_professional_callout':case 'replace_annotation_properties':return true;
     case 'select_pages':case 'apply_template_vars':case 'merge_files':case 'insert_pdf':
@@ -92,4 +97,20 @@ export async function prepareWorkflowWriterVisibleTransition(bytes:Uint8Array,wr
   const {exportFlattenedWriterPdf}=await import('@/core/writer-v2/export/flattenedPdfExport');
   const visible=await exportFlattenedWriterPdf({pdfBytes:bytes,elements:writer.elements,assets:writer.assets});
   return {editableBytes:editable.bytes,visibleBytes:visible.bytes,warnings:visible.warnings??[]};
+}
+
+/** Open a previously exported editable PDF as its original backing document,
+ * not as the already painted host. Preserve asset IDs (including IDs referenced
+ * inside rich editor state) when adopting a single source project. */
+export async function prepareDetachedWorkflowSource(bytes:Uint8Array,pageCount:number,fingerprint:string,signal?:AbortSignal):Promise<{bytes:Uint8Array;writer?:WorkflowWriterState;warnings:string[];unsupported?:boolean}>{
+  if(bytes.byteLength<5||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')return {bytes,warnings:[]};
+  const {readDetachedEmbeddedWriterProject}=await import('@/core/writer-v2/export/projectImportController');
+  const project=await readDetachedEmbeddedWriterProject(bytes,signal);
+  if(!project)return {bytes,warnings:[]};
+  if(project.originalPdfPageCount!==pageCount||project.documentMeta?.mode==='blankDocument'||project.ocrProject||project.engineeringProject||project.engineeringV3||project.elements.some(element=>element.flowToPages||element.pdfFlowSlots?.length||element.pdfFlowBasis)){
+    return {bytes,warnings:[...project.warnings,'Source contains flow or project-level dependencies not yet transferable as a detached overlay.'],unsupported:true};
+  }
+  const elements=project.elements.map(element=>({...element,documentFingerprint:fingerprint,pageId:undefined}));
+  const assets=project.assets.map(asset=>({...asset,documentFingerprint:fingerprint}));
+  return {bytes:project.originalPdfBytes,writer:elements.length?{elements,assets}:undefined,warnings:project.warnings};
 }

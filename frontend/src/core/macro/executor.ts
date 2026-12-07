@@ -1,6 +1,6 @@
 import {v4 as uuidv4} from 'uuid';
 import {WorkflowFindOcrCache} from './psIsonote/workflowOcrText';
-import {materializeWorkflowWriterPdf,type WorkflowWriterState} from './workflowWriterState';
+import {materializeWorkflowWriterPdf,prepareDetachedWorkflowSource,type WorkflowWriterState} from './workflowWriterState';
 import {workflowVariableEntries} from './runtimeVariables';
 import { executeMacroStep, progressiveExecution } from './executeStep';
 import { createWorkflowStepResourceResolver, resolveWorkflowResources } from './resources/workflowAssets';
@@ -207,8 +207,37 @@ export async function executeMacroRecipe(
     now: ctx.now,
   });
 
+  // Adopt supported pre-existing editable source objects for detached runs.
+  // The immutable host remains the recovery authority until a usable result is published.
+  let sourceBytes=ctx.workingBytes;
+  let sourceWriter:WorkflowWriterState|undefined;
+  const sourceRecovery:MacroExecutionResult['outputFiles']=[];
+  if(ctx.options?.__detachedWriterPublication&&runtimeContext.options?.__writerFingerprint){
+    try{
+      const prepared=await budget.run(prepareDetachedWorkflowSource(ctx.workingBytes,ctx.pageCount,runtimeContext.options.__writerFingerprint,ctx.options?.abortSignal),'detached source adoption');
+      resourceWarnings.push(...prepared.warnings);
+      if(prepared.unsupported){
+        if(runtimeContext.options.editableFallback==='skip')return {status:'success',success:true,outcome:'no_changes_applied',outputFiles:[],stepResults:[],finalBytes:ctx.workingBytes,selectedPages:ctx.selectedPages,logs:[...resourceWarnings,'Configured recovery: source retained unchanged because its project dependencies cannot be transferred.']};
+        sourceRecovery.push({name:'Original-editable-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_'),bytes:ctx.workingBytes});
+        resourceWarnings.push('Configured visible recovery: original editable source retained separately.');
+        runtimeContext.options.__writerFingerprint=undefined;
+      }else{
+        sourceBytes=prepared.bytes;sourceWriter=prepared.writer;
+      }
+    }catch(error){
+      if(isOperationCancelledError(error))return cancelledBeforeExecution(ctx,error);
+      if(error instanceof MacroResourceLimitError)return failedBeforeExecution(ctx,error);
+      // Inspection failure is advisory. Do not silently replace the original or
+      // add another editable project to an uninspected host.
+      resourceWarnings.push('Editable source inspection unavailable: '+String(error));
+      if(runtimeContext.options.editableFallback==='skip')return {status:'success',success:true,outcome:'no_changes_applied',outputFiles:[],stepResults:[],finalBytes:ctx.workingBytes,selectedPages:ctx.selectedPages,logs:resourceWarnings};
+      sourceRecovery.push({name:'Original-editable-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_'),bytes:ctx.workingBytes});
+      runtimeContext.options.__writerFingerprint=undefined;
+    }
+  }
   const state: MacroMutableState = {
-    workingBytes: ctx.workingBytes,
+    workingBytes: sourceBytes,
+    writerState:sourceWriter,
     pageCount: ctx.pageCount,
     selectedPages: ctx.selectedPages ?? [],
     currentPage: ctx.currentPage ?? 1,
@@ -216,7 +245,7 @@ export async function executeMacroRecipe(
     lineageOrdinal: 0,
     templateVars: Object.assign(Object.create(null) as Record<string,string>,defaultVars,Object.fromEntries(workflowVariableEntries(recipe))),
     logs: resourceWarnings.map(warning => '[resource warning] ' + warning),
-    outputFiles: [],
+    outputFiles: sourceRecovery,
   };
 
   const stepResults: StepResult[] = [];
@@ -255,7 +284,7 @@ export async function executeMacroRecipe(
     if (progressive) {
       const checkpoint=latestCheckpoint??{bytes:state.workingBytes,outputs:state.outputFiles,writer:state.writerState};
       recoveryFiles = [...checkpoint.outputs];
-      if (checkpoint.bytes !== ctx.workingBytes||checkpoint.writer?.elements.length) {
+      if (checkpoint.bytes !== sourceBytes||checkpoint.writer!==sourceWriter) {
         let bytes=checkpoint.bytes;
         try{const materialized=await materializeWorkflowWriterPdf(bytes,checkpoint.writer,runtimeContext.options?.editableFallback);bytes=materialized.bytes;state.logs.push(...materialized.warnings);}
         catch(error){state.logs.push('[recovery warning] '+String(error)+'; recovered native PDF only.');}
@@ -263,6 +292,7 @@ export async function executeMacroRecipe(
       }
     }
     rollbackMacroTransaction(state, snapshot);
+    state.workingBytes=ctx.workingBytes;
     rolledBack = true;
 
     if (isOperationCancelledError(unexpectedError)) {
@@ -292,6 +322,10 @@ export async function executeMacroRecipe(
     rolledBack = true;
   }
 
+  // A run with an adopted source but no mutation need not rewrite its host.
+  if(status==='success'&&sourceWriter&&state.workingBytes===sourceBytes&&state.writerState===sourceWriter){
+    state.workingBytes=ctx.workingBytes;state.writerState=undefined;
+  }
   // Detached consumers share the real Writer PDF exporter; the live session
   // still commits staged objects to its editable store instead of flattening.
   let publicationWarning=false;

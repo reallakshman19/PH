@@ -53,7 +53,7 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
         const files=Object.assign(Object.create(null) as Record<string,Uint8Array>,resolved?.files??ctx.donorFiles);
         for(const id of Object.keys(files))if(isOutputReference(id))delete files[id];
         for(const [id,bytes] of Object.entries(local.namedOutputs??{}))if(bytes)files[id]=bytes;
-        const carry=canCarryWorkflowWriter(step);
+        const carry=canCarryWorkflowWriter(step,!!ctx.options?.__detachedWriterPublication);
         const incompatible=!!local.writerState?.elements.length&&!carry;
         if(incompatible&&ctx.options?.editableFallback==='skip'){
           return {status:'warning',message:'Not applied: '+step.op+' requires a visible PDF representation. Configured recovery preserves editable objects and continues.',sideEffects:[],skipped:true};
