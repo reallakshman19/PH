@@ -101,3 +101,24 @@ test('hiding the ribbon leaves the Canvas Back to PDF action usable', async ({ p
   await restore(page).click();
   await expect(page.getByTestId('toolbar-band')).toBeVisible();
 });
+test('Find results remain clickable at compact desktop widths with the toolbar shown or hidden', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 880 });
+  await openPdf(page);
+  await page.keyboard.press('Control+f');
+  const find = page.getByRole('searchbox', { name: 'Find in document' });
+  await find.fill('Toolbar');
+  const resultsButton = page.getByRole('button', { name: 'Show search results' });
+  const resultsQuery = page.getByRole('textbox', { name: 'Search results query' });
+  await expect(page.getByTestId('topnav-search-match-badge')).toHaveText('1/1');
+  await resultsButton.click();
+  await expect(resultsQuery).toHaveValue('Toolbar');
+
+  await page.getByRole('button', { name: 'Toolbar options' }).click();
+  await toolbarMenu(page).getByRole('menuitem', { name: 'Hide toolbar' }).click();
+  await expect(restore(page)).toBeVisible();
+  await page.setViewportSize({ width: 768, height: 880 });
+  await resultsButton.click({ trial: true });
+  expect((await find.boundingBox())!.width).toBeGreaterThan(100);
+  await restore(page).click();
+  await resultsButton.click({ trial: true });
+});
