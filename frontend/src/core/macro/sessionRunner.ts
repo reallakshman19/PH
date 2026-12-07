@@ -1,11 +1,11 @@
-import {materializeWorkflowWriterPdf} from './workflowWriterState';
+import {publishWorkflowOutputs,recoverWorkflowPrimary} from './workflowRecovery';
 import {useWriterV2Store} from '@/core/writer-v2/writerV2Store';
 import type { MacroRecipe } from './types';
 import type { MacroResourceLimits } from './resourceBudget';
 import { executeMacroRecipe, type MacroExecutionResult } from './executor';
 import { useSessionStore } from '@/core/session/store';
 import { useMacroOutputQueueStore } from './outputQueueStore';
-import { throwIfAborted } from '@/core/cancellation/operationCancellation';
+import { isOperationCancelledError } from '@/core/cancellation/operationCancellation';
 import { commandBus } from '@/core/commands/bus';
 import { materializePdfCommand } from '@/core/commands/types';
 import { sameMacroPreview, snapshotMacroPreview, type MacroPreviewIdentity } from './previewIdentity';
@@ -27,23 +27,20 @@ let runPromise: Promise<unknown> = Promise.resolve();
 async function runMacroRecipeAgainstSessionNow(
   recipe: MacroRecipe,
   options?: SessionMacroRunOptions,
+  captured?: ReturnType<typeof useSessionStore.getState>,
+  capturedIdentity?: MacroPreviewIdentity,
 ) {
-  const session = useSessionStore.getState();
+  const session = captured??useSessionStore.getState();
 
   if (!session.workingBytes || !session.fileName) {
     throw new Error('No active document in session');
   }
 
-  const executionIdentity = snapshotMacroPreview(
+  const executionIdentity = capturedIdentity??snapshotMacroPreview(
     options?.expectedPreview?.recipeSignature ?? JSON.stringify(recipe),
     session,
   );
-  if (
-    options?.expectedPreview
-    && !sameMacroPreview(options.expectedPreview, executionIdentity)
-  ) {
-    throw new Error('Document or selection changed after workflow Test Run; preview again.');
-  }
+  const previewChanged=!!options?.expectedPreview&&!sameMacroPreview(options.expectedPreview,executionIdentity);
 
   const dryRun = options?.dryRun === true || recipe.dryRun === true;
   const donorFiles = options?.donorFiles ?? {};
@@ -73,13 +70,11 @@ async function runMacroRecipeAgainstSessionNow(
     },
   );
 
-  const recoverCopy = async (message: string): Promise<MacroExecutionResult> => {
-    let recoveredBytes=result.finalBytes;const recoveryWarnings:string[]=[];
-    try{const materialized=await materializeWorkflowWriterPdf(recoveredBytes,result.stagedWriterState,recipe.editableFallback);recoveredBytes=materialized.bytes;recoveryWarnings.push(...materialized.warnings);}
-    catch(error){recoveryWarnings.push('Editable recovery export failed; native PDF retained. '+String(error));}
-    const outputs = [...result.outputFiles, { name: 'Recovered-' + (session.fileName ?? 'workflow.pdf'), bytes: recoveredBytes }];
-    const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs, { sourceKind: 'macro', sourceDocumentKey: session.documentKey ?? undefined, sourceRecipeId: recipe.id });
-    return { ...result, status: 'failed', success: false, outcome: 'not_completed', recoveryOutcome: 'recovered', rolledBack: true, outputFiles: outputs, logs: [...result.logs, '[recovered-copy] ' + message,...recoveryWarnings,...(custody.warning?[custody.warning]:[])] };
+  const provenance={sourceKind:'macro' as const,sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id};
+  const recoverCopy = async (message: string, cancelled=false): Promise<MacroExecutionResult> => {
+    const recovery=await recoverWorkflowPrimary(result,session.fileName??'workflow.pdf',recipe.editableFallback);
+    const custody=await publishWorkflowOutputs(recovery.files,provenance);
+    return {...result,status:cancelled?'cancelled':'failed',cancelled,success:false,outcome:'not_completed',recoveryOutcome:'recovered',rolledBack:true,outputFiles:recovery.files,logs:[...result.logs,'[recovered-copy] '+message,...recovery.warnings,...custody.warnings]};
   };
   if (!dryRun && result.recoveryOutcome === 'recovered' && result.outputFiles.length) {
     const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(result.outputFiles, {sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
@@ -103,19 +98,14 @@ async function runMacroRecipeAgainstSessionNow(
   if (!dryRun && executionSucceeded) {
     // A queued run may outlive the document or selection it originally read.
     // The command bus guards commit ownership; reject the stale source earlier.
-    if (!sameMacroPreview(
+    if (previewChanged || !sameMacroPreview(
       executionIdentity,
       snapshotMacroPreview(executionIdentity.recipeSignature, useSessionStore.getState()),
     )) {
       return recoverCopy('Document or selection changed; completed workflow retained as a separate copy.');
     }
     if (options?.abortSignal?.aborted) {
-      return recoverCopy('Cancelled before commit; completed PDF retained separately.');
-    }
-    throwIfAborted(options?.abortSignal, 'macro session commit');
-
-    if (options?.abortSignal?.aborted) {
-      return recoverCopy('Cancelled before commit; completed PDF retained separately.');
+      return recoverCopy('Cancelled before commit; completed PDF retained separately.',true);
     }
 
     const documentKey = session.documentKey;
@@ -157,7 +147,8 @@ async function runMacroRecipeAgainstSessionNow(
         },
       },
       signal: options?.abortSignal,
-    });
+    }).catch((error:unknown)=>({exception:error} as const));
+    if('exception' in commitResult)return recoverCopy('Command publication interrupted: '+String(commitResult.exception),!!options?.abortSignal?.aborted||isOperationCancelledError(commitResult.exception));
 
     if (commitResult.outcome === 'recovered' && result.stagedWriterState) return recoverCopy('Editable object commit recovered separately. '+commitResult.message);
     if (commitResult.outcome === 'recovered' && commitResult.artifacts?.length) {
@@ -166,18 +157,13 @@ async function runMacroRecipeAgainstSessionNow(
       const outputFiles = [...result.outputFiles, ...recovered];
       // Recovery artifacts are explicitly queued, never automatically downloaded.
       // Even when saveOutputs is false, do not discard a completed recovery copy.
-      await useMacroOutputQueueStore.getState().enqueueDurableOutputs(recovered, {
-        sourceKind: 'macro', sourceDocumentKey: documentKey, sourceRecipeId: recipe.id,
-      });
-      if (options?.saveOutputs && result.outputFiles.length) await useMacroOutputQueueStore.getState().enqueueDurableOutputs(result.outputFiles, {
-        sourceKind: 'macro', sourceDocumentKey: documentKey, sourceRecipeId: recipe.id,
-      });
+      const custody=await publishWorkflowOutputs(outputFiles,provenance);
       return { ...result, status: 'failed', success: false, rolledBack: true, recoveryOutcome: 'recovered',
-        outputFiles, logs: [...result.logs, '[recovered-copy] ' + commitResult.message] } satisfies MacroExecutionResult;
+        outputFiles, logs: [...result.logs, '[recovered-copy] ' + commitResult.message,...custody.warnings] } satisfies MacroExecutionResult;
     }
     if (!commitResult.success) {
       if (commitResult.error?.code === 'CANCELLED') {
-        return recoverCopy('Cancelled before commit; completed PDF retained separately.');
+        return recoverCopy('Cancelled before commit; completed PDF retained separately.',true);
       }
       return recoverCopy(commitResult.error?.message ?? commitResult.message);
     }
@@ -187,11 +173,8 @@ async function runMacroRecipeAgainstSessionNow(
     // External filesystem/download writes are not transactional with the
     // document commit. Keep every output recoverable in the shared UI queue
     // instead of starting silent downloads that can fail after commit.
-    await useMacroOutputQueueStore.getState().enqueueDurableOutputs(result.outputFiles, {
-      sourceKind: 'macro',
-      sourceDocumentKey: session.documentKey ?? undefined,
-      sourceRecipeId: recipe.id,
-    });
+    const custody=await publishWorkflowOutputs(result.outputFiles,provenance);
+    if(custody.warnings.length)return {...result,outcome:result.outcome==='partially_completed'?'partially_completed':'completed_with_warnings',logs:[...result.logs,...custody.warnings]} satisfies MacroExecutionResult;
   }
 
   return result;
@@ -201,7 +184,10 @@ export async function runMacroRecipeAgainstSession(
   recipe: MacroRecipe,
   options?: SessionMacroRunOptions,
 ) {
-  const run = runPromise.then(() => runMacroRecipeAgainstSessionNow(recipe, options));
+  const captured=options?.expectedPreview?useSessionStore.getState():undefined;
+  const identity=captured?snapshotMacroPreview(options!.expectedPreview!.recipeSignature,captured):undefined;
+  const recipeSnapshot=JSON.parse(JSON.stringify(recipe)) as MacroRecipe;
+  const run = runPromise.then(() => runMacroRecipeAgainstSessionNow(recipeSnapshot, options,captured,identity));
   runPromise = run.catch(() => undefined);
   return run;
 }

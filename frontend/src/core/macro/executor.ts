@@ -220,7 +220,7 @@ export async function executeMacroRecipe(
   };
 
   const stepResults: StepResult[] = [];
-  const snapshot = beginMacroTransaction(state);
+  const snapshot = beginMacroTransaction(state,progressive);
   let status: MacroExecutionStatus = 'success';
   let rolledBack = false;
   let recoveryFiles: MacroExecutionResult['outputFiles'] = [];
@@ -252,7 +252,7 @@ export async function executeMacroRecipe(
       }
     }
   } catch (unexpectedError) {
-    if (progressive && (isOperationCancelledError(unexpectedError) || unexpectedError instanceof MacroResourceLimitError)) {
+    if (progressive) {
       const checkpoint=latestCheckpoint??{bytes:state.workingBytes,outputs:state.outputFiles,writer:state.writerState};
       recoveryFiles = [...checkpoint.outputs];
       if (checkpoint.bytes !== ctx.workingBytes||checkpoint.writer?.elements.length) {
@@ -274,8 +274,10 @@ export async function executeMacroRecipe(
       stepResults.push({ status: 'error', message: unexpectedError.message, sideEffects: [] });
       state.logs.push(`[resource-limit:${unexpectedError.code}] ${unexpectedError.message}`);
     } else {
-      state.logs.push('[fatal] Unexpected error — document rolled back to pre-macro state');
-      throw unexpectedError;
+      state.logs.push('[warning] Unexpected execution interruption: '+String(unexpectedError));
+      if(!progressive)throw unexpectedError;
+      status='failed';
+      stepResults.push({status:'error',message:String(unexpectedError),sideEffects:[]});
     }
   }
 

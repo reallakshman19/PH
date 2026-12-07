@@ -23,6 +23,13 @@ describe('detached workflow transactions', () => {
     expect(useAnnotationStore.getState()).toBe(beforeAnnotations);
     expect(useCalloutStore.getState()).toBe(beforeCallouts);
   });
+  it('uses immutable production snapshots without copying large PDF buffers',()=>{
+    const bytes=new Uint8Array([1,2,3]);
+    const state:MacroMutableState={workingBytes:bytes,pageCount:1,selectedPages:[],templateVars:{},logs:[],outputFiles:[{name:'a.pdf',bytes}]};
+    const snapshot=beginMacroTransaction(state,true);
+    expect(snapshot.workingBytes).toBe(bytes);expect(snapshot.outputFiles[0].bytes).toBe(bytes);
+    state.workingBytes=new Uint8Array([4]);rollbackMacroTransaction(state,snapshot);expect(state.workingBytes).toEqual(bytes);
+  });
   it('publishes nested output exactly once', async () => {
     const doc = await PDFDocument.create(); doc.addPage(); doc.addPage();
     const result = await executeMacroRecipe({ id: 'nested', name: 'Nested', steps: [

@@ -14,12 +14,12 @@ import {
 import type { AdmissionDiagnostic, AdmissionMeasuredValue } from '@/core/admission/types';
 import {
   isOperationCancelledError,
-  raceWithAbort,
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
 import { log } from '@/core/logger/service';
 import { executeMacroRecipe, type MacroExecutionOutcome } from './executor';
 import type { MacroRecipe, MacroOutputFile } from './types';
+import {interruptedWorkflowOutputs,publishWorkflowOutputs} from './workflowRecovery';
 
 export type BatchOutputKind = 'working-copy' | 'auxiliary';
 
@@ -382,13 +382,17 @@ async function executeValidatedBatchPdf(
     );
   // The production executor already bounds and isolates operations. Let it
   // return its recovery checkpoint instead of losing it in an outer abort race.
-  const execution=options.onRecoveryOutputs?await executionPromise:await raceWithAbort(executionPromise,options.abortSignal,`batch input ${input.inputIndex}: macro execution`);
+  const execution=await executionPromise;
   const runLogs=[...execution.logs];
+  let recoveryPublished=false;
   async function recoverInterrupted(){
-    const files=execution.recoveryOutcome==='recovered'?[...execution.outputFiles]:execution.success?[{name:'Recovered-'+input.fileName,bytes:execution.finalBytes},...execution.outputFiles]:[];
-    if(!files.length||!options.onRecoveryOutputs)return;
-    try{await options.onRecoveryOutputs(files,{inputIndex:input.inputIndex,fileName:input.fileName,sourceSha256,recipeId:options.recipe.id,recipeSha256,batchRunId:runId});runLogs.push('[recovered] '+files.length+' completed PDF(s) handed to recovery queue; batch input not marked successful.');}
-    catch(error){runLogs.push('[recovery warning] '+String(error));}
+    if(recoveryPublished)return;
+    const files=interruptedWorkflowOutputs(execution,input.fileName);
+    if(!files.length)return;
+    const identity={inputIndex:input.inputIndex,fileName:input.fileName,sourceSha256,recipeId:options.recipe.id,recipeSha256,batchRunId:runId};
+    const custody=await publishWorkflowOutputs(files,{sourceKind:'macro',sourceInputIndex:input.inputIndex,sourceFileName:input.fileName,sourceSha256,sourceRecipeId:options.recipe.id,sourceRecipeSha256:recipeSha256,batchRunId:runId},options.onRecoveryOutputs?items=>options.onRecoveryOutputs!(items,identity):undefined);
+    recoveryPublished=true;
+    runLogs.push('[recovered] '+custody.retained+' completed PDF(s) retained separately; batch input not marked successful.',...custody.warnings);
   }
   if(execution.recoveryOutcome==='recovered'||options.abortSignal?.aborted){await recoverInterrupted();}
   const logs = Object.freeze([...runLogs]);
@@ -564,6 +568,7 @@ async function executeValidatedBatchPdf(
       await options.onOutput(artifacts[0]);
     }
   } catch (error) {
+    await recoverInterrupted();
     const reason = error instanceof Error ? error.message : String(error);
     const details = {
       inputIndex: input.inputIndex,
@@ -572,7 +577,7 @@ async function executeValidatedBatchPdf(
       pageCount: input.pageCount,
       sourceSha256,
       error: reason,
-      logs,
+      logs:Object.freeze([...runLogs]),
     };
     if (isOperationCancelledError(error)) {
       return freezeRecord({ ...details, status: 'cancelled' as const });

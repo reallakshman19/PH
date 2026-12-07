@@ -18,9 +18,10 @@ export interface MacroTransactionSnapshot {
 
 export function beginMacroTransaction(
   state: MacroMutableState,
+  immutableBytes=false,
 ): MacroTransactionSnapshot {
   return {
-    workingBytes: new Uint8Array(state.workingBytes),
+    workingBytes: immutableBytes?state.workingBytes:new Uint8Array(state.workingBytes),
     pageCount: state.pageCount,
     selectedPages: [...state.selectedPages],
     currentPage: state.currentPage,
@@ -30,7 +31,7 @@ export function beginMacroTransaction(
     selectionUncertain: state.selectionUncertain,
     outputFiles: state.outputFiles.map((file) => ({
       name: file.name,
-      bytes: new Uint8Array(file.bytes),
+      bytes: immutableBytes?file.bytes:new Uint8Array(file.bytes),
     })),
     templateVars: { ...state.templateVars },
     namedOutputs: {...state.namedOutputs},

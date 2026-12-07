@@ -198,6 +198,14 @@ describe('sessionRunner slice 12', () => {
     expect(FileAdapter.savePdfBytes).not.toHaveBeenCalled();
   });
 
+  it('retains completed work when the command bus rejects unexpectedly',async()=>{
+    commandExecute.mockRejectedValueOnce(new Error('Command journal unavailable'));
+    const result=await runMacroRecipeAgainstSession(recipe);
+    expect(result.recoveryOutcome).toBe('recovered');
+    expect(result.logs.join(' ')).toContain('Command journal unavailable');
+    expect(useMacroOutputQueueStore.getState().outputs).toHaveLength(1);
+  });
+
   it('does not dispatch a warning-only unbound donor result', async () => {
     const failedRecipe: MacroRecipe = {
       id: 'bad',

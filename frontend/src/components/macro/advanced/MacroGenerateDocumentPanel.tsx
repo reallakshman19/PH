@@ -9,6 +9,7 @@ import { ImageIcon, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { error as logError } from '@/core/logger/service';
 import { buildGenerationRecipe } from '@/core/macro/generateDocument/buildGenerationRecipe';
+import {interruptedWorkflowOutputs,publishWorkflowOutputs} from '@/core/macro/workflowRecovery';
 import { missingRequiredGenerationFields } from '@/core/macro/generateDocument/generationFieldValidation';
 import { buildGeneratedDocumentOutputName } from '@/core/macro/generateDocument/generateDocumentOutputName';
 import {
@@ -178,8 +179,11 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
         bindings,
       );
 
-      if(result.recoveryOutcome==='recovered'&&result.outputFiles.length){
-        await onOutputsProduced?.(result.outputFiles);setLogs([...fieldWarnings,...result.logs]);setRunError('Generation interrupted; completed PDFs retained in the output queue.');return;
+      const provenance={sourceKind:'generated' as const,sourceDocumentKey:sourceIdentity.documentKey,sourceRecipeId:finalRecipe.id};
+      if(result.recoveryOutcome==='recovered'||(controller.signal.aborted&&result.success)){
+        const files=interruptedWorkflowOutputs(result,buildGeneratedDocumentOutputName(selectedTemplate,generationValues));
+        const custody=await publishWorkflowOutputs(files,provenance,onOutputsProduced);
+        setLogs([...fieldWarnings,...result.logs,...custody.warnings]);setRunError(custody.retained?'Generation interrupted; completed PDFs retained in the output queue.':'Generation interrupted before any PDF was produced.');return;
       }
       if (result.status === 'cancelled' || controller.signal.aborted) {
         setRunError('Generate Document was cancelled.');
@@ -205,7 +209,8 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
         ...result.outputFiles,
       ];
 
-      await onOutputsProduced?.(outputs);
+      const custody=await publishWorkflowOutputs(outputs,provenance,onOutputsProduced);
+      if(custody.warnings.length)setLogs(current=>[...current,...custody.warnings]);
     } catch (error) {
       if (controller.signal.aborted) {
         setRunError('Generate Document was cancelled.');
