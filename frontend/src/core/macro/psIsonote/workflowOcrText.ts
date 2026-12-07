@@ -1,10 +1,11 @@
+import type { PdfRasterizerDocumentLike } from '@/core/ocr/pdfPageRasterizer';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 /** Reuse the production OCR rasterizer and engine on the detached source PDF.
  * Convert fixed PDF-space word boxes to the same display basis as native Find. */
 export async function recognizeWorkflowFindPage(doc:PDFDocumentProxy,page:PDFPageProxy,documentFingerprint:string,signal?:AbortSignal):Promise<TextLayerItem[]> {
   const [{rasterizePdfPageForOcr},{runOcrJob}]=await Promise.all([import('@/core/ocr/pdfPageRasterizer'),import('@/core/ocr/ocrJobRunner')]);
-  const raster=await rasterizePdfPageForOcr({document:doc,pageIndex:page.pageNumber-1,scale:2,forceOcr:true,signal});
+  const raster=await rasterizePdfPageForOcr({document:doc as unknown as PdfRasterizerDocumentLike,pageIndex:page.pageNumber-1,scale:2,forceOcr:true,signal});
   const result=await runOcrJob({id:'workflow-find:'+page.pageNumber,documentFingerprint,engineId:'tesseract-js',forceOcr:true,pages:[raster],signal});
   const recognized=result.result.pages.find(p=>p.pageNumber===page.pageNumber);
   if(!recognized||!recognized.words?.length)return [];

@@ -1,3 +1,4 @@
+import { WorkflowProfessionalCalloutEditor } from './WorkflowProfessionalCalloutEditor';
 import { WorkflowFindTagEditor } from './WorkflowFindTagEditor';
 import { WorkflowRichTextEditor } from './WorkflowRichTextEditor';
 import { WorkflowPlacementEditor } from './WorkflowPlacementEditor';
@@ -88,7 +89,7 @@ export function MacroStepEditor({
 
   const donorOperation = step.op === 'merge_files' || step.op === 'insert_pdf' || step.op === 'replace_page';
   const imageOperation = step.op === 'insert_image' || step.op === 'adjust_image' || step.op === 'add_image_header_page';
-  const editableFields = schema.fields.filter((field) => field.kind !== 'macro-steps' && step.op !== 'place_isonote_batch' && !(step.op==='place_rich_textbox'&&field.name==='content') && (!imageOperation || !['base64Image','donorFileId','imageSrc'].includes(field.name)) && (!donorOperation || !['donorFileIds', 'donorFileId', 'donorPage', 'targetPage', 'atIndex'].includes(field.name)));
+  const editableFields = schema.fields.filter((field) => field.kind !== 'macro-steps' && step.op !== 'place_isonote_batch' && !(step.op==='place_professional_callout'&&['callout','width'].includes(field.name)) && !(step.op==='place_rich_textbox'&&field.name==='content') && (!imageOperation || !['base64Image','donorFileId','imageSrc'].includes(field.name)) && (!donorOperation || !['donorFileIds', 'donorFileId', 'donorPage', 'targetPage', 'atIndex'].includes(field.name)));
   const presentation = getMacroOpPresentation(schema);
 
   return (
@@ -111,9 +112,10 @@ export function MacroStepEditor({
 
       {donorOperation && <WorkflowDonorEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch => onPatchStep(selectedPath, patch)} />}
       {imageOperation && <WorkflowImageEditor step={step} donors={donors} onBind={onBindDonors} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
-      {(step.op==='draw_text_on_pages'||step.op==='insert_image'||step.op==='adjust_image'||step.op==='draw_redaction_box'||step.op==='place_rich_textbox'||step.op==='place_table')&&<WorkflowPlacementEditor step={step} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
+      {(step.op==='draw_text_on_pages'||step.op==='insert_image'||step.op==='adjust_image'||step.op==='draw_redaction_box'||step.op==='place_rich_textbox'||step.op==='place_table'||step.op==='place_professional_callout')&&<WorkflowPlacementEditor step={step} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
       {step.op==='place_rich_textbox'&&<WorkflowRichTextEditor key={JSON.stringify(selectedPath)} step={step} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
       {step.op==='place_isonote_batch'&&<WorkflowFindTagEditor key={JSON.stringify(selectedPath)} step={step} onBind={onBindDonors} onChange={patch=>onPatchStep(selectedPath,patch)}/>}
+      {step.op==='place_professional_callout'&&<WorkflowProfessionalCalloutEditor model={step.callout} onChange={callout=>onPatchStep(selectedPath,{callout,width:callout.box.width})}/>}
       {editableFields.map((field) => (
         <MacroFieldEditor
           key={field.name}

@@ -1,3 +1,4 @@
+import type { PDFPageProxy } from 'pdfjs-dist';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { PdfRendererAdapter, type TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
@@ -660,8 +661,9 @@ export async function scanPsIsonoteReferences(
 
     for (const pageNumber of scannedPages) {
       throwIfAborted(options.signal,'scan Find and Tag page');
-      const page = await doc.getPage(pageNumber);
+      let page: PDFPageProxy | undefined;
       try {
+        page = await doc.getPage(pageNumber);
         let items = await PdfRendererAdapter.getPageTextItems(page, 1);
         if (!items.some(item=>item.text.trim())) {
           if (options.recognition === 'auto') {
@@ -745,7 +747,7 @@ export async function scanPsIsonoteReferences(
         if(!options.continueOnPageError)throw error;
         warnings.push('Page '+pageNumber+': scan incomplete: '+String(error));
       } finally {
-        page.cleanup();
+        page?.cleanup();
       }
     }
 

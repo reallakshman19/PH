@@ -831,7 +831,10 @@ export class PdfEditAdapter {
               thickness: primitive.width,
               color,
             });
-            drawArrowHead(
+            if (primitive.headStyle === 'dot') {
+              const radius = Math.max(1, (primitive.headSize ?? 6) / 3);
+              page.drawEllipse({x:end.x,y:end.y,xScale:radius,yScale:radius,color});
+            } else if (primitive.headStyle !== 'none') drawArrowHead(
               page,
               start.x,
               start.y,
