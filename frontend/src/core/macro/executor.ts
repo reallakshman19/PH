@@ -107,6 +107,14 @@ export async function executeMacroRecipe(
   ctx: MacroExecutionContext,
   onProgress?: (progress: ExecutionProgress) => void,
 ): Promise<MacroExecutionResult> {
+  const cache=new WorkflowFindOcrCache();
+  try{return await executeMacroRecipeWithResources(recipe,ctx,cache,onProgress);}
+  finally{await cache.dispose();}
+}
+
+async function executeMacroRecipeWithResources(
+  recipe:MacroRecipe,ctx:MacroExecutionContext,cache:WorkflowFindOcrCache,onProgress?: (progress: ExecutionProgress) => void,
+):Promise<MacroExecutionResult>{
   const resourceLimits = ctx.options?.resourceLimits;
   let budget: MacroExecutionBudget;
   let resourceWarnings: string[] = [];
@@ -158,7 +166,7 @@ export async function executeMacroRecipe(
       editableFallback: recipe.editableFallback ?? ctx.options?.editableFallback ?? 'visible',
       __writerFingerprint: ctx.options?.__writerFingerprint ?? (ctx.options?.__detachedWriterPublication ? uuidv4() : undefined),
       __runtimeBudget: budget,
-      __findOcrCache: new WorkflowFindOcrCache(),
+      __findOcrCache: cache,
       __resolveStepResources: progressive?createWorkflowStepResourceResolver(ctx.donorFiles??{},budget.limits,ctx.options?.abortSignal):undefined,
       __onCommittedStep: state => {
         // Adapters publish new immutable byte arrays; retain references, not

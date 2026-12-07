@@ -16,11 +16,12 @@ export interface FindTagOcrOptions {
   languages?:string[];
   cachePages?:number;
   cacheBytes?:number;
+  reuseWorker?:boolean;
   cleanup?:'none'|'contrast'|'sauvola';
 }
 export function resolveFindTagOcrOptions(input:FindTagOcrOptions={}):Required<FindTagOcrOptions>{
   const positive=(value:number|undefined,fallback:number)=>typeof value==='number'&&Number.isFinite(value)&&value>0?value:fallback;
-  return {profile:input.profile??'engineering-drawing',scale:positive(input.scale,2),maxCanvasPixels:Math.floor(positive(input.maxCanvasPixels,16_000_000)),minimumConfidence:Math.max(0,Math.min(1,Number.isFinite(input.minimumConfidence)?input.minimumConfidence!:0)),retry:input.retry??'none',languages:input.languages?.filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim())??['eng'],cachePages:Math.max(0,Math.floor(Number.isFinite(input.cachePages)?input.cachePages!:16)),cacheBytes:Math.max(0,Math.floor(Number.isFinite(input.cacheBytes)?input.cacheBytes!:8_000_000)),cleanup:input.cleanup??'none'};
+  return {profile:input.profile??'engineering-drawing',scale:positive(input.scale,2),maxCanvasPixels:Math.floor(positive(input.maxCanvasPixels,16_000_000)),minimumConfidence:Math.max(0,Math.min(1,Number.isFinite(input.minimumConfidence)?input.minimumConfidence!:0)),retry:input.retry??'none',languages:input.languages?.filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim())??['eng'],cachePages:Math.max(0,Math.floor(Number.isFinite(input.cachePages)?input.cachePages!:16)),cacheBytes:Math.max(0,Math.floor(Number.isFinite(input.cacheBytes)?input.cacheBytes!:8_000_000)),reuseWorker:input.reuseWorker??true,cleanup:input.cleanup??'none'};
 }
 export interface FindTagConfig {
   selector:PageSelector;

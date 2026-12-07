@@ -11,10 +11,18 @@ export class WorkflowFindOcrCache {
   private readonly entries=new Map<string,WorkflowFindOcrResult>();
   private readonly sizes=new Map<string,number>();
   private bytes=0;
+  private lease?:import('@/core/ocr/engines/tesseractRunLease').TesseractRunLease;
+  private disposed=false;
+  async registry(){
+    if(this.disposed)throw Error('Workflow OCR cache disposed.');
+    if(!this.lease){const {TesseractRunLease}=await import('@/core/ocr/engines/tesseractRunLease');if(this.disposed)throw Error('Workflow OCR cache disposed.');this.lease??=new TesseractRunLease();}
+    return this.lease.registry;
+  }
+  async dispose(){this.disposed=true;this.entries.clear();this.sizes.clear();this.bytes=0;await this.lease?.dispose();}
   get(key:string){const value=this.entries.get(key);if(value){this.entries.delete(key);this.entries.set(key,value);}return value;}
   set(key:string,value:WorkflowFindOcrResult,maxPages:number,maxBytes=8_000_000){
     const size=2*key.length+value.items.reduce((sum,item)=>sum+128+2*(item.id.length+item.text.length),0)+value.warnings.reduce((sum,warning)=>sum+2*warning.length,0);
-    if(!value.complete||!maxPages||!maxBytes||size>maxBytes)return;
+    if(this.disposed||!value.complete||!maxPages||!maxBytes||size>maxBytes)return;
     this.bytes-=this.sizes.get(key)??0;this.entries.delete(key);this.entries.set(key,value);this.sizes.set(key,size);this.bytes+=size;
     while(this.entries.size>maxPages||this.bytes>maxBytes){const oldest=this.entries.keys().next().value;if(oldest===undefined)break;this.bytes-=this.sizes.get(oldest)??0;this.sizes.delete(oldest);this.entries.delete(oldest);}
   }
@@ -63,7 +71,7 @@ export async function recognizeWorkflowFindPage(doc:PDFDocumentProxy,page:PDFPag
   const viewport=page.getViewport({scale:1});
   async function recognize(profile:NonNullable<FindTagOcrOptions['profile']>){
     throwIfAborted(signal,'Find OCR recognition');
-    const result=await runOcrJob({id:'workflow-find:'+page.pageNumber+':'+profile,documentFingerprint,engineId:'tesseract-js',fallbackEngineIds:[],requestedProfileId:profile,languageHints:settings.languages,forceOcr:mode!=='mixed',pages:[raster],signal});
+    const result=await runOcrJob({id:'workflow-find:'+page.pageNumber+':'+profile,documentFingerprint,engineId:'tesseract-js',registry:settings.reuseWorker&&cache?await cache.registry():undefined,fallbackEngineIds:[],requestedProfileId:profile,languageHints:settings.languages,forceOcr:mode!=='mixed',pages:[raster],signal});
     throwIfAborted(signal,'Find OCR result');
     const recognized=result.result.pages.find(p=>p.pageIndex===page.pageNumber-1);
     warnings.push(...result.result.diagnostics.filter(d=>d.level==='warning'||d.level==='error').map(d=>d.message));

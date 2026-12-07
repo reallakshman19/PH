@@ -62,6 +62,7 @@ export function WorkflowFindTagEditor({step,onChange,onBind}:{step:Step;onChange
       <label>Maximum raster pixels<input className={input} type="number" min={1} step={1000000} value={ocr.maxCanvasPixels} onChange={e=>patchOcr({maxCanvasPixels:Number(e.currentTarget.value)})}/></label>
       <label>Minimum word confidence (%)<input className={input} type="number" min={0} max={100} value={ocr.minimumConfidence*100} onChange={e=>patchOcr({minimumConfidence:Number(e.currentTarget.value)/100})}/></label>
       <label>Image cleanup<select className={input} value={ocr.cleanup} onChange={e=>patchOcr({cleanup:e.currentTarget.value as FindTagOcrOptions['cleanup']})}><option value="none">Original pixels</option><option value="contrast">Contrast</option><option value="sauvola">Adaptive threshold</option></select></label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={ocr.reuseWorker} onChange={e=>patchOcr({reuseWorker:e.currentTarget.checked})}/> Reuse OCR worker during workflow</label>
       <label>OCR cache limit (MB, 0 = off)<input className={input} type="number" min={0} step={1} value={ocr.cacheBytes/1_000_000} onChange={e=>patchOcr({cacheBytes:Number(e.currentTarget.value)*1_000_000})}/></label>
       <label>Cached pages (0 = off)<input className={input} type="number" min={0} value={ocr.cachePages} onChange={e=>patchOcr({cachePages:Number(e.currentTarget.value)})}/></label>
       <p className="col-span-2">Production engine: Tesseract.js. Native text remains available if OCR fails; incomplete pages produce warnings.</p>
