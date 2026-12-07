@@ -1,0 +1,69 @@
+import {v4 as uuidv4} from 'uuid';
+import type {WriterElementV2} from '@/core/writer-v2/types';
+import type {MacroPageLineageEntry} from './pageLineage';
+import type {MacroStep} from './types';
+import type {MacroMutableState} from './registry';
+
+export interface WorkflowWriterState {
+  elements:WriterElementV2[];
+  fallback?:{sourceBytes:Uint8Array;bytes:Uint8Array};
+}
+/** Only operations that do not need to read overlay appearance or change its
+ * geometry may carry an unflattened live overlay. The rest retain existing PDF
+ * rendering until the detached publication path supports both representations. */
+export function canCarryWorkflowWriter(step:MacroStep):boolean{
+  if(step.enabled===false)return true;
+  switch(step.op){
+    case 'conditional':return [...step.then,...(step.else??[])].every(canCarryWorkflowWriter);
+    case 'place_table':return step.representation==='editable';
+    case 'select_pages':case 'apply_template_vars':case 'merge_files':case 'insert_pdf':
+    case 'replace_page':case 'insert_blank_page':case 'add_content_page':case 'add_image_header_page':
+    case 'remove_pages':case 'duplicate_pages':case 'reorder_pages':return true;
+    default:return false;
+  }
+}
+/** Remap newly created objects by the exact page occurrence that owns them.
+ * A copy of a copy must inherit objects added to that copy, not the original. */
+export function remapWorkflowWriterState(
+  writer:WorkflowWriterState,before:readonly MacroPageLineageEntry[],after:readonly MacroPageLineageEntry[],
+):WorkflowWriterState{
+  if(before.length===after.length&&before.every((entry,i)=>entry.instanceId===after[i].instanceId))return writer;
+  const byOwner=new Map<string,WriterElementV2[]>();
+  for(const element of writer.elements){
+    const owner=before[element.pageIndex]?.instanceId;
+    if(!owner)throw Error('Staged Writer object lost its page occurrence.');
+    const group=byOwner.get(owner)??[];group.push(element);byOwner.set(owner,group);
+  }
+  const elements:WriterElementV2[]=[];
+  for(const [index,page] of after.entries()){
+    const existing=byOwner.get(page.instanceId);
+    const copies=existing??(page.copiedFromInstanceId?byOwner.get(page.copiedFromInstanceId):undefined);
+    for(const element of copies??[])elements.push({...element,id:existing?element.id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}});
+  }
+  return {elements};
+}
+export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElementV2[],fallbackBytes:Uint8Array):void{
+  for(const element of elements)if(!state.pageLineage?.[element.pageIndex])throw Error('Writer object target page is missing.');
+  const previous=state.writerState?.elements??[];
+  const offset=previous.reduce((max,element)=>Math.max(max,element.style.zIndex),0);
+  const additions=elements.map((element,index)=>({...element,pageId:undefined,style:{...element.style,zIndex:offset+index+1}}));
+  state.writerState={elements:[...previous,...additions],fallback:previous.length?undefined:{sourceBytes:state.workingBytes,bytes:fallbackBytes}};
+}
+export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:WorkflowWriterState):Promise<{bytes:Uint8Array;warnings:string[]}>{
+  if(!writer?.elements.length)return {bytes,warnings:[]};
+  try{
+    const {exportRoundTripWriterPdf}=await import('@/core/writer-v2/export/roundTripPdfExport');
+    const result=await exportRoundTripWriterPdf({pdfBytes:bytes,elements:writer.elements,documentFingerprint:writer.elements[0].documentFingerprint});
+    return {bytes:result.bytes,warnings:[]};
+  }catch(error){
+    const warnings=['Editable Writer recovery export unavailable: '+String(error)];
+    try{
+      const {exportFlattenedWriterPdf}=await import('@/core/writer-v2/export/flattenedPdfExport');
+      const result=await exportFlattenedWriterPdf({pdfBytes:bytes,elements:writer.elements});
+      return {bytes:result.bytes,warnings:[...warnings,...(result.warnings??[]),'Recovered visible PDF content without editable overlay.']};
+    }catch(fallbackError){
+      if(writer.fallback?.sourceBytes===bytes)return {bytes:writer.fallback.bytes,warnings:[...warnings,'Recovered original vector table fallback.']};
+      throw Error(warnings.join(' ')+' Visible recovery export also failed: '+String(fallbackError));
+    }
+  }
+}

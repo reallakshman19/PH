@@ -1,0 +1,31 @@
+// @vitest-environment node
+import {describe,it,expect} from 'vitest';
+import {PDFDocument} from 'pdf-lib';
+import {createTableBoxElement} from '@/core/writer-v2/writerElementFactory';
+import {remapWorkflowWriterState,materializeWorkflowWriterPdf} from './workflowWriterState';
+import {executeMacroRecipe} from './executor';
+import type {MacroRecipe} from './types';
+describe('workflow Writer ownership',()=>{
+  it('copies the exact occurrence rather than the original page',()=>{
+    const first=createTableBoxElement({documentFingerprint:'doc',pageIndex:0,rect:{x:10,y:10,width:100,height:80}});
+    const second={...first,id:'on-copy',pageIndex:1};
+    const before=[{sourceIndex:0,instanceId:'source-0'},{sourceIndex:0,instanceId:'new-1',copiedFromInstanceId:'source-0'}];
+    const result=remapWorkflowWriterState({elements:[first,second]},before,[before[0],before[1],{sourceIndex:0,instanceId:'new-2',copiedFromInstanceId:'new-1'}]);
+    expect(result.elements.map(e=>e.pageIndex)).toEqual([0,1,2]);expect(result.elements[2].id).not.toBe(second.id);
+    expect(result.elements[2].tableData).toEqual(second.tableData);
+  });
+  it('preserves an editable table through duplication and reordering of actual PDF pages',async()=>{
+    const doc=await PDFDocument.create();doc.addPage([400,600]);doc.addPage([400,600]);
+    const recipe:MacroRecipe={id:'carry',name:'Carry table',steps:[
+      {op:'place_table',representation:'editable',selector:{mode:'list',pages:[1]},x:36,y:36,width:220,tableData:{columns:[{id:'c1'}],rows:[{id:'r1',cells:[{id:'a',text:'Valve'}]}]}},
+      {op:'duplicate_pages',selector:{mode:'list',pages:[1]}},
+      {op:'reorder_pages',order:[3,2,1]},
+    ]};
+    const result=await executeMacroRecipe(recipe,{workingBytes:await doc.save(),pageCount:2,selectedPages:[],fileName:'input.pdf',options:{__writerFingerprint:'doc'}});
+    expect(result.success,result.logs.join(' ')).toBe(true);
+    expect(result.stagedWriterState?.elements.map(e=>e.pageIndex)).toEqual([1,2]);
+    expect(new Set(result.stagedWriterState?.elements.map(e=>e.id)).size).toBe(2);
+    const output=await materializeWorkflowWriterPdf(result.finalBytes,result.stagedWriterState);
+    expect((await PDFDocument.load(output.bytes)).getPageCount()).toBe(3);
+  });
+});

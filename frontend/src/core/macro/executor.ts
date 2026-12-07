@@ -1,3 +1,4 @@
+import {canCarryWorkflowWriter,materializeWorkflowWriterPdf,type WorkflowWriterState} from './workflowWriterState';
 import {workflowVariableEntries} from './runtimeVariables';
 import { executeMacroStep, progressiveExecution } from './executeStep';
 import { resolveWorkflowResources } from './resources/workflowAssets';
@@ -51,7 +52,7 @@ export interface MacroExecutionResult {
   rolledBack?: boolean;
   recoveryOutcome?: 'recovered';
   publicationMode?: 'separate_outputs';
-  stagedWriterTable?:Extract<import('./registry').SideEffect,{type:'writer_table_staged'}>;
+  stagedWriterState?:WorkflowWriterState;
   cancelled?: boolean;
   timedOut?: boolean;
   dryRunDiff?: MacroDryRunDiff;
@@ -138,7 +139,7 @@ export async function executeMacroRecipe(
     };
   }
 
-  let latestCheckpoint: {bytes:Uint8Array; outputs:MacroExecutionResult['outputFiles']} | undefined;
+  let latestCheckpoint: {bytes:Uint8Array; outputs:MacroExecutionResult['outputFiles'];writer?:WorkflowWriterState} | undefined;
   const runtimeContext: MacroExecutionContext = {
     ...ctx,
     options: {
@@ -148,7 +149,7 @@ export async function executeMacroRecipe(
         // Adapters publish new immutable byte arrays; retain references, not
         // full copies at every nested step. Bookkeeping arrays are copied.
         budget.checkpoint('completed step checkpoint');
-        latestCheckpoint={bytes:state.workingBytes,outputs:[...state.outputFiles]};
+        latestCheckpoint={bytes:state.workingBytes,outputs:[...state.outputFiles],writer:state.writerState};
       },
     },
   };
@@ -220,7 +221,7 @@ export async function executeMacroRecipe(
         currentOp: step.op,
       });
 
-      const terminalWriter=step.op==='place_table'&&step.representation==='editable'&&!!ctx.options?.__writerFingerprint&&!recipe.steps.slice(index+1).some(later=>later.enabled!==false);
+      const terminalWriter=!!ctx.options?.__writerFingerprint&&canCarryWorkflowWriter(step)&&recipe.steps.slice(index+1).every(canCarryWorkflowWriter);
       const result = await executeMacroStep(step, {...runtimeContext,options:{...runtimeContext.options,__terminalWriterTable:terminalWriter}}, state);
       stepResults.push(result);
 
@@ -239,10 +240,13 @@ export async function executeMacroRecipe(
     }
   } catch (unexpectedError) {
     if (progressive && (isOperationCancelledError(unexpectedError) || unexpectedError instanceof MacroResourceLimitError)) {
-      const checkpoint=latestCheckpoint??{bytes:state.workingBytes,outputs:state.outputFiles};
+      const checkpoint=latestCheckpoint??{bytes:state.workingBytes,outputs:state.outputFiles,writer:state.writerState};
       recoveryFiles = [...checkpoint.outputs];
-      if (checkpoint.bytes !== ctx.workingBytes) {
-        recoveryFiles.push({name:'Recovered-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_'),bytes:checkpoint.bytes});
+      if (checkpoint.bytes !== ctx.workingBytes||checkpoint.writer?.elements.length) {
+        let bytes=checkpoint.bytes;
+        try{const materialized=await materializeWorkflowWriterPdf(bytes,checkpoint.writer);bytes=materialized.bytes;state.logs.push(...materialized.warnings);}
+        catch(error){state.logs.push('[recovery warning] '+String(error)+'; recovered native PDF only.');}
+        recoveryFiles.push({name:'Recovered-'+ctx.fileName.replace(/[^a-z0-9_.-]/gi,'_'),bytes});
       }
     }
     rollbackMacroTransaction(state, snapshot);
@@ -284,7 +288,7 @@ export async function executeMacroRecipe(
     ...(recoveryFiles.length?{recoveryOutcome:'recovered' as const}:{}),
     outcome: status !== 'success' ? 'not_completed' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
     outputFiles: recoveryFiles.length?recoveryFiles:state.outputFiles,
-    stagedWriterTable:status==='success'?stepResults.flatMap(step=>step.sideEffects).find((effect):effect is Extract<import('./registry').SideEffect,{type:'writer_table_staged'}>=>effect.type==='writer_table_staged'):undefined,
+    stagedWriterState:status==='success'&&state.writerState?.elements.length?state.writerState:undefined,
     stepResults,
     finalBytes: state.workingBytes,
     logs: state.logs,

@@ -13,6 +13,7 @@ export interface MacroTransactionSnapshot {
   outputFiles: { name: string; bytes: Uint8Array }[];
   templateVars: Record<string, string>;
   namedOutputs?: Record<string,Uint8Array|null>;
+  writerState?:MacroMutableState['writerState'];
 }
 
 export function beginMacroTransaction(
@@ -33,6 +34,7 @@ export function beginMacroTransaction(
     })),
     templateVars: { ...state.templateVars },
     namedOutputs: {...state.namedOutputs},
+    writerState:state.writerState,
   };
 }
 
@@ -55,6 +57,7 @@ export function rollbackMacroTransaction(
 
   state.templateVars = { ...snapshot.templateVars };
   state.namedOutputs = {...snapshot.namedOutputs};
+  state.writerState=snapshot.writerState;
 }
 
 export function applyMacroSideEffects(

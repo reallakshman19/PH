@@ -1,3 +1,4 @@
+import {materializeWorkflowWriterPdf} from './workflowWriterState';
 import {useWriterV2Store} from '@/core/writer-v2/writerV2Store';
 import type { MacroRecipe } from './types';
 import type { MacroResourceLimits } from './resourceBudget';
@@ -72,9 +73,12 @@ async function runMacroRecipeAgainstSessionNow(
   );
 
   const recoverCopy = async (message: string): Promise<MacroExecutionResult> => {
-    const outputs = [...result.outputFiles, { name: 'Recovered-' + (session.fileName ?? 'workflow.pdf'), bytes: result.stagedWriterTable?.fallbackBytes??result.finalBytes }];
+    let recoveredBytes=result.finalBytes;const recoveryWarnings:string[]=[];
+    try{const materialized=await materializeWorkflowWriterPdf(recoveredBytes,result.stagedWriterState);recoveredBytes=materialized.bytes;recoveryWarnings.push(...materialized.warnings);}
+    catch(error){recoveryWarnings.push('Editable recovery export failed; native PDF retained. '+String(error));}
+    const outputs = [...result.outputFiles, { name: 'Recovered-' + (session.fileName ?? 'workflow.pdf'), bytes: recoveredBytes }];
     const custody=await useMacroOutputQueueStore.getState().enqueueDurableOutputs(outputs, { sourceKind: 'macro', sourceDocumentKey: session.documentKey ?? undefined, sourceRecipeId: recipe.id });
-    return { ...result, status: 'failed', success: false, outcome: 'not_completed', recoveryOutcome: 'recovered', rolledBack: true, outputFiles: outputs, logs: [...result.logs, '[recovered-copy] ' + message,...(custody.warning?[custody.warning]:[])] };
+    return { ...result, status: 'failed', success: false, outcome: 'not_completed', recoveryOutcome: 'recovered', rolledBack: true, outputFiles: outputs, logs: [...result.logs, '[recovered-copy] ' + message,...recoveryWarnings,...(custody.warning?[custody.warning]:[])] };
   };
   if (!dryRun && result.recoveryOutcome === 'recovered' && result.outputFiles.length) {
     await useMacroOutputQueueStore.getState().enqueueDurableOutputs(result.outputFiles, {sourceKind:'macro',sourceDocumentKey:session.documentKey??undefined,sourceRecipeId:recipe.id});
@@ -140,7 +144,7 @@ async function runMacroRecipeAgainstSessionNow(
             selectedPages: result.selectedPages,
             nextCurrentPage: result.currentPage,
             pageLineage: result.pageLineage,
-            macroWriterElements:result.stagedWriterTable?.elements,
+            macroWriterElements:result.stagedWriterState?.elements,
           },
         },
         'macro-runner',
@@ -154,7 +158,7 @@ async function runMacroRecipeAgainstSessionNow(
       signal: options?.abortSignal,
     });
 
-    if (commitResult.outcome === 'recovered' && result.stagedWriterTable) return recoverCopy('Editable table commit recovered as vector PDF. '+commitResult.message);
+    if (commitResult.outcome === 'recovered' && result.stagedWriterState) return recoverCopy('Editable object commit recovered separately. '+commitResult.message);
     if (commitResult.outcome === 'recovered' && commitResult.artifacts?.length) {
       const recovered = commitResult.artifacts.filter(item => item.kind === 'pdf')
         .map(item => ({ name: item.name, bytes: item.bytes }));

@@ -27,7 +27,7 @@ function fork(state: MacroMutableState): MacroMutableState {
   // Production PDF adapters return new byte arrays; do not copy every large PDF
   // per step. Mutable bookkeeping is always isolated from an abandoned task.
   return { ...state, selectedPages: [...state.selectedPages], pageLineage: state.pageLineage?.map(page => ({ ...page })),
-    templateVars: { ...state.templateVars }, namedOutputs:{...state.namedOutputs}, outputFiles: [...state.outputFiles], logs: [...state.logs] };
+    templateVars: Object.assign(Object.create(null),state.templateVars), namedOutputs:{...state.namedOutputs}, outputFiles: [...state.outputFiles], logs: [...state.logs] };
 }
 export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionContext, state: MacroMutableState): Promise<StepResult> {
   const budget = getMacroExecutionBudget(ctx);

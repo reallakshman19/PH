@@ -585,7 +585,7 @@ const OP_SCHEMAS: MacroOpSchema[] = [
       X_FIELD,
       Y_FIELD,
       WIDTH_FIELD,
-      { name: 'representation', label: 'PDF output', kind: 'select', options: ['native','editable','image'], help: 'Native: searchable vector. Editable: terminal table in a live PDF workflow uses Writer V2; other contexts retain vector output. Image: legacy raster.' },
+      { name: 'representation', label: 'PDF output', kind: 'select', options: ['native','editable','image'], help: 'Native: searchable vector. Editable: live workflows retain Writer V2 tables through supported page operations; PDF-dependent steps and detached contexts use vector output. Image: legacy raster.' },
       {
         name: 'tableData',
         label: 'Table data',

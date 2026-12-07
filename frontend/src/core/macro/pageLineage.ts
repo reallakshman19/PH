@@ -11,6 +11,8 @@ import { resolvePageSelector } from './steps/page-ops';
 export interface MacroPageLineageEntry {
   sourceIndex: number | null;
   instanceId: string;
+  /** Immediate parent occurrence when a page is duplicated. */
+  copiedFromInstanceId?:string;
 }
 
 export function initialMacroPageLineage(count: number): MacroPageLineageEntry[] {
@@ -93,7 +95,7 @@ export function advanceMacroPageLineage(
       const duplicated = new Set(selected(state, step.selector));
       next = before.flatMap((origin, index) => (
         duplicated.has(index + 1)
-          ? [origin, inserted(state, origin.sourceIndex)]
+          ? [origin, {...inserted(state, origin.sourceIndex),copiedFromInstanceId:origin.instanceId}]
           : [origin]
       ));
       break;

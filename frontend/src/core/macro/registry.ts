@@ -35,6 +35,7 @@ export interface MacroMutableState {
   logs: string[];
   outputFiles: { name: string; bytes: Uint8Array }[];
   namedOutputs?: Record<string,Uint8Array|null>;
+  writerState?:import('./workflowWriterState').WorkflowWriterState;
 }
 
 export type StepExecutor<T extends MacroStep = MacroStep> = (

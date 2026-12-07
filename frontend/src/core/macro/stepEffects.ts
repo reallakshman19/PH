@@ -1,3 +1,4 @@
+import {remapWorkflowWriterState,appendWorkflowWriter} from './workflowWriterState';
 import type { MacroStep } from './types';
 import type { MacroMutableState, StepResult } from './registry';
 import type { MacroExecutionBudget } from './resourceBudget';
@@ -11,6 +12,9 @@ export function commitMacroStepEffects(
 ): void {
   if (result.effectsApplied) return;
   budget?.afterStep(state, result.sideEffects);
+  const before=state.pageLineage;
   advanceMacroPageLineage(state, step, result);
+  if(state.writerState&&before&&state.pageLineage)state.writerState=remapWorkflowWriterState(state.writerState,before,state.pageLineage);
+  for(const effect of result.sideEffects)if(effect.type==='writer_table_staged')appendWorkflowWriter(state,effect.elements,effect.fallbackBytes);
   applyMacroSideEffects(result.sideEffects, state);
 }
