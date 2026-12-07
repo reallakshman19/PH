@@ -9,11 +9,14 @@ export interface WorkflowFindOcrResult {items:TextLayerItem[];warnings:string[];
  * rendered images or reuse partial/failed recognition across runs. */
 export class WorkflowFindOcrCache {
   private readonly entries=new Map<string,WorkflowFindOcrResult>();
+  private readonly sizes=new Map<string,number>();
+  private bytes=0;
   get(key:string){const value=this.entries.get(key);if(value){this.entries.delete(key);this.entries.set(key,value);}return value;}
-  set(key:string,value:WorkflowFindOcrResult,maxPages:number){
-    if(!value.complete||!maxPages)return;
-    this.entries.delete(key);this.entries.set(key,value);
-    while(this.entries.size>maxPages){const oldest=this.entries.keys().next().value;if(oldest===undefined)break;this.entries.delete(oldest);}
+  set(key:string,value:WorkflowFindOcrResult,maxPages:number,maxBytes=8_000_000){
+    const size=2*key.length+value.items.reduce((sum,item)=>sum+128+2*(item.id.length+item.text.length),0)+value.warnings.reduce((sum,warning)=>sum+2*warning.length,0);
+    if(!value.complete||!maxPages||!maxBytes||size>maxBytes)return;
+    this.bytes-=this.sizes.get(key)??0;this.entries.delete(key);this.entries.set(key,value);this.sizes.set(key,size);this.bytes+=size;
+    while(this.entries.size>maxPages||this.bytes>maxBytes){const oldest=this.entries.keys().next().value;if(oldest===undefined)break;this.bytes-=this.sizes.get(oldest)??0;this.sizes.delete(oldest);this.entries.delete(oldest);}
   }
 }
 /** Convert the four corners rather than assuming an unrotated display basis. */
@@ -55,7 +58,7 @@ export async function recognizeWorkflowFindPage(doc:PDFDocumentProxy,page:PDFPag
   const raster=await rasterizePdfPageForOcr({document:doc as unknown as PdfRasterizerDocumentLike,pageIndex:page.pageNumber-1,scale:settings.scale,maxCanvasPixels:settings.maxCanvasPixels,forceOcr:mode==='ocr'||mode==='auto',skipNativePageRaster:mode==='mixed',suppressAnnotations:true,preprocessing:{mode:settings.cleanup},signal});
   const warnings=raster.diagnostics.filter(d=>d.level==='warning'||d.level==='error').map(d=>d.message);
   if(!raster.imageBytes.length&&raster.nativePageResult?.pageType==='bornDigital'){
-    const result={items:[],warnings,complete:true,usedOcr:false};cache?.set(key,result,settings.cachePages);return result;
+    const result={items:[],warnings,complete:true,usedOcr:false};cache?.set(key,result,settings.cachePages,settings.cacheBytes);return result;
   }
   const viewport=page.getViewport({scale:1});
   async function recognize(profile:NonNullable<FindTagOcrOptions['profile']>){
@@ -78,9 +81,9 @@ export async function recognizeWorkflowFindPage(doc:PDFDocumentProxy,page:PDFPag
   let result=await recognize(settings.profile);
   if(settings.retry==='low-quality-scan'&&settings.profile!=='low-quality-scan'&&(!result.complete||!result.items.length)){
     warnings.push('Configured retry using low-quality scan profile.');
-    try{const retry=await recognize('low-quality-scan');if(retry.items.length>=result.items.length)result=retry;}
+    try{const retry=await recognize('low-quality-scan');if((retry.complete&&!result.complete)||(retry.complete===result.complete&&retry.items.length>=result.items.length))result=retry;}
     catch(error){throwIfAborted(signal,'Find OCR retry');warnings.push('OCR retry unavailable: '+String(error));}
   }
   const output={...result,warnings,usedOcr:true};
-  cache?.set(key,output,settings.cachePages);return output;
+  cache?.set(key,output,settings.cachePages,settings.cacheBytes);return output;
 }

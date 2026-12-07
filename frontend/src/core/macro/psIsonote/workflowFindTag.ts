@@ -15,11 +15,12 @@ export interface FindTagOcrOptions {
   retry?:'none'|'low-quality-scan';
   languages?:string[];
   cachePages?:number;
+  cacheBytes?:number;
   cleanup?:'none'|'contrast'|'sauvola';
 }
 export function resolveFindTagOcrOptions(input:FindTagOcrOptions={}):Required<FindTagOcrOptions>{
   const positive=(value:number|undefined,fallback:number)=>typeof value==='number'&&Number.isFinite(value)&&value>0?value:fallback;
-  return {profile:input.profile??'engineering-drawing',scale:positive(input.scale,2),maxCanvasPixels:Math.floor(positive(input.maxCanvasPixels,16_000_000)),minimumConfidence:Math.max(0,Math.min(1,Number.isFinite(input.minimumConfidence)?input.minimumConfidence!:0)),retry:input.retry??'none',languages:input.languages?.filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim())??['eng'],cachePages:Math.max(0,Math.floor(Number.isFinite(input.cachePages)?input.cachePages!:16)),cleanup:input.cleanup??'none'};
+  return {profile:input.profile??'engineering-drawing',scale:positive(input.scale,2),maxCanvasPixels:Math.floor(positive(input.maxCanvasPixels,16_000_000)),minimumConfidence:Math.max(0,Math.min(1,Number.isFinite(input.minimumConfidence)?input.minimumConfidence!:0)),retry:input.retry??'none',languages:input.languages?.filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim())??['eng'],cachePages:Math.max(0,Math.floor(Number.isFinite(input.cachePages)?input.cachePages!:16)),cacheBytes:Math.max(0,Math.floor(Number.isFinite(input.cacheBytes)?input.cacheBytes!:8_000_000)),cleanup:input.cleanup??'none'};
 }
 export interface FindTagConfig {
   selector:PageSelector;
@@ -36,6 +37,8 @@ export interface FindTagConfig {
   ocr?:FindTagOcrOptions;
   /** Maximum callouts per write group. Zero uses a single bulk write. */
   writeBatchSize?:number;
+  /** Pages per scan/plan/write window. Zero scans the whole selection first. */
+  scanBatchPages?:number;
   layout:PsIsonoteRecipeOptions;
 }
 export const defaultFindTagConfig=():FindTagConfig=>({

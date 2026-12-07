@@ -22,6 +22,11 @@ describe('runtime Find and Tag',()=>{
     cache.set('failed',{...complete,complete:false},1);expect(cache.get('failed')).toBeUndefined();
     cache.set('a',complete,1);cache.set('b',complete,1);expect(cache.get('a')).toBeUndefined();expect(cache.get('b')).toBe(complete);
   });
+  it('limits retained OCR text by estimated bytes, independently of page count',()=>{
+    const cache=new WorkflowFindOcrCache();const result={items:[{id:'word',text:'A'.repeat(200),x:0,y:0,width:10,height:10,fontSize:10}],warnings:[],complete:true,usedOcr:true};
+    cache.set('oversize',result,100,100);expect(cache.get('oversize')).toBeUndefined();
+    cache.set('a',result,100,800);cache.set('b',result,100,800);expect(cache.get('a')).toBeUndefined();expect(cache.get('b')).toBe(result);
+  });
   it('maps arbitrary columns and retains valid rows when another row is incomplete',()=>{
     const config={...defaultFindTagConfig(),findColumn:2,labelColumn:undefined,noteColumn:0};
     const rows=readFindTagRows('Callout,Other,Find\n"Check, verify",x,VALVE-12\n,x,BAD',config);

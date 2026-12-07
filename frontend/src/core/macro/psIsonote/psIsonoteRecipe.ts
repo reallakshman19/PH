@@ -88,6 +88,9 @@ export interface PsIsonoteScanOptions {
   ocr?:FindTagOcrOptions;
   ocrCache?:WorkflowFindOcrCache;
   continueOnPageError?: boolean;
+  /** Deliver bounded page-local layout data before scanning subsequent pages. */
+  scanBatchPages?:number;
+  onScanBatch?:(batch:PsIsonoteScanResult)=>Promise<void>;
   tolerance?: 'stem' | 'exact' | boolean;
   pipeLineStemLength?: [number, number];
 }
@@ -671,6 +674,17 @@ export async function scanPsIsonoteReferences(
     const foundPsNumbers = new Set<string>();
     const warnings: string[] = [];
 
+    const batchPages:number[]=[];
+    const size=options.scanBatchPages&&options.scanBatchPages>0?Math.max(1,Math.floor(options.scanBatchPages)):Math.max(1,scannedPages.length);
+    async function flushBatch(){
+      if(!options.onScanBatch||!batchPages.length)return;
+      throwIfAborted(options.signal,'Find and Tag scan batch');
+      await options.onScanBatch({inputSha256,references:[...references],detectedReferences:[...detectedReferences],missingPsNumbers:[],skippedExisting:[...skippedExisting],staleExisting:[...staleExisting],legacyExisting:[...legacyExisting],scannedPages:[...batchPages],warnings:[...warnings],pageDimensions:{...pageDimensions},pageObstacles:{...pageObstacles},pageScenes:{...pageScenes}});
+      references.length=detectedReferences.length=skippedExisting.length=staleExisting.length=legacyExisting.length=warnings.length=batchPages.length=0;
+      for(const key of Object.keys(pageDimensions))delete pageDimensions[Number(key)];
+      for(const key of Object.keys(pageObstacles))delete pageObstacles[Number(key)];
+      for(const key of Object.keys(pageScenes))delete pageScenes[Number(key)];
+    }
     for (const pageNumber of scannedPages) {
       throwIfAborted(options.signal,'scan Find and Tag page');
       let page: PDFPageProxy | undefined;
@@ -769,7 +783,9 @@ export async function scanPsIsonoteReferences(
       } finally {
         page?.cleanup();
       }
+      if(options.onScanBatch){batchPages.push(pageNumber);if(batchPages.length>=size)await flushBatch();}
     }
+    await flushBatch();
 
     const missingPsNumbers = mappings
       .map((mapping) => mapping.psNo)

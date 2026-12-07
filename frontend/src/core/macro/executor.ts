@@ -148,6 +148,7 @@ export async function executeMacroRecipe(
     };
   }
 
+  let acceptCheckpoints=true;
   let latestCheckpoint: {bytes:Uint8Array; outputs:MacroExecutionResult['outputFiles'];writer?:WorkflowWriterState} | undefined;
   const runtimeContext: MacroExecutionContext = {
     ...ctx,
@@ -162,8 +163,9 @@ export async function executeMacroRecipe(
       __onCommittedStep: state => {
         // Adapters publish new immutable byte arrays; retain references, not
         // full copies at every nested step. Bookkeeping arrays are copied.
-        latestCheckpoint={bytes:state.workingBytes,outputs:[...state.outputFiles],writer:state.writerState};
+        if(!acceptCheckpoints)return;
         budget.checkpoint('completed step checkpoint');
+        latestCheckpoint={bytes:state.workingBytes,outputs:[...state.outputFiles],writer:state.writerState};
       },
     },
   };
@@ -281,6 +283,7 @@ export async function executeMacroRecipe(
       }
     }
   } catch (unexpectedError) {
+    acceptCheckpoints=false;
     if (progressive) {
       const checkpoint=latestCheckpoint??{bytes:state.workingBytes,outputs:state.outputFiles,writer:state.writerState};
       recoveryFiles = [...checkpoint.outputs];
@@ -311,6 +314,7 @@ export async function executeMacroRecipe(
     }
   }
 
+  acceptCheckpoints=false;
   if (status === 'failed' && ctx.options?.rollbackOnError !== false && !rolledBack) {
     rollbackMacroTransaction(state, snapshot);
     state.workingBytes=ctx.workingBytes;

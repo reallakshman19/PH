@@ -62,9 +62,11 @@ export function WorkflowFindTagEditor({step,onChange,onBind}:{step:Step;onChange
       <label>Maximum raster pixels<input className={input} type="number" min={1} step={1000000} value={ocr.maxCanvasPixels} onChange={e=>patchOcr({maxCanvasPixels:Number(e.currentTarget.value)})}/></label>
       <label>Minimum word confidence (%)<input className={input} type="number" min={0} max={100} value={ocr.minimumConfidence*100} onChange={e=>patchOcr({minimumConfidence:Number(e.currentTarget.value)/100})}/></label>
       <label>Image cleanup<select className={input} value={ocr.cleanup} onChange={e=>patchOcr({cleanup:e.currentTarget.value as FindTagOcrOptions['cleanup']})}><option value="none">Original pixels</option><option value="contrast">Contrast</option><option value="sauvola">Adaptive threshold</option></select></label>
+      <label>OCR cache limit (MB, 0 = off)<input className={input} type="number" min={0} step={1} value={ocr.cacheBytes/1_000_000} onChange={e=>patchOcr({cacheBytes:Number(e.currentTarget.value)*1_000_000})}/></label>
       <label>Cached pages (0 = off)<input className={input} type="number" min={0} value={ocr.cachePages} onChange={e=>patchOcr({cachePages:Number(e.currentTarget.value)})}/></label>
       <p className="col-span-2">Production engine: Tesseract.js. Native text remains available if OCR fails; incomplete pages produce warnings.</p>
     </div></details>}
+    <label className="block text-xs">Pages per scan/write group (0 = bulk)<input className={input} type="number" min={0} value={config.scanBatchPages??16} onChange={e=>patch({scanBatchPages:Number(e.currentTarget.value)})}/></label>
     <label className="block text-xs">Callouts per write group (0 = one bulk write)<input className={input} type="number" min={0} value={config.writeBatchSize??100} onChange={e=>patch({writeBatchSize:Number(e.currentTarget.value)})}/></label>
     <p className="text-xs">Find is literal, case-insensitive and does not require a PS prefix. Unmatched rows and unsafe placements are reported; other matches continue.</p>
     {message&&<p role="status" className="text-xs text-amber-700">{message}</p>}

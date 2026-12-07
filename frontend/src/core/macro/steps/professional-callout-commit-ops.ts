@@ -158,40 +158,22 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
   try {
     const warnings: string[] = [];
     const budget=getMacroExecutionBudget(ctx);
-    let placements = step.placements;
-    if (step.findTag) {
-      const config=step.findTag;
-      const {mappings,warnings:mappingWarnings}=resolveFindTagMappings(config,ctx.donorFiles,signal);
-      warnings.push(...mappingWarnings);
-      if(!mappings.length)return {status:'warning',message:'No usable Find and Tag mappings. '+warnings.join('; '),sideEffects:[]};
-      const scan=await scanPsIsonoteReferences(state.workingBytes,mappings,{
-        selector:config.selector,currentPage:state.currentPage??ctx.currentPage,selectedPages:state.selectedPages,
-        skipExisting:config.skipExisting,recognition:config.recognition,ocr:config.ocr,ocrCache:ctx.options?.__findOcrCache,signal,continueOnPageError:true,
-      });
-      warnings.push(...(scan.warnings??[]));
-      if(scan.missingPsNumbers.length)warnings.push('Not found: '+scan.missingPsNumbers.join(', '));
-      if(scan.staleExisting.length)warnings.push(scan.staleExisting.length+' existing callouts have changed mappings; retained.');
-      const planned=planPsIsonoteCallouts(scan,config.layout);
-      placements=planned.flatMap(item=>{
-        if(!item.professionalModel){
-          warnings.push('Page '+item.pageNumber+': '+item.psNo+' has no usable placement; mapping retained.');return [];
-        }
-        if(item.layoutStatus!=='placed')warnings.push('Page '+item.pageNumber+': '+item.psNo+' used fallback placement; inspect possible overlap.');
-        return [{pageNumber:item.pageNumber,callout:item.professionalModel,mappingHash:item.mappingHash}];
-      });
-      if(!placements.length)return {status:'warning',message:'No new callouts placed. '+scan.skippedExisting.length+' already present. '+warnings.join('; '),sideEffects:[]};
-    }
+    type Placement=NonNullable<typeof step.placements>[number];
+    function markersFor(placements:readonly Placement[]){
     const expectedMarkers=placements.flatMap(({callout,pageNumber,mappingHash})=>{
       if(!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>state.pageCount){
         warnings.push('Page '+pageNumber+': callout target unavailable.');return [];
       }
       return [{psNo:callout.psNo,occurrenceId:callout.id,mappingHash,professionalModel:callout,visibleNoteText:callout.note,pageNumber}];
     });
+      return expectedMarkers;
+    }
+    type ExpectedMarker=ReturnType<typeof markersFor>[number];
     let candidate=state.workingBytes;
-    const applied:typeof expectedMarkers=[];
+    let appliedCount=0;
     let verifiedCount=0;
     let malformedCount=0;
-    async function writeGroup(group:typeof expectedMarkers):Promise<void>{
+    async function writeGroup(group:ExpectedMarker[]):Promise<void>{
       if(!group.length)return;
       throwIfAborted(signal,'Find and Tag write');
       const before=candidate;
@@ -214,7 +196,7 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
         // Observe the completed group before starting the next one. Do not
         // mutate the parent state here; the normal step commit still owns it.
         budget?.afterStep(state,[{type:'bytes_updated',bytes:next}]);
-        candidate=next;applied.push(...group);
+        candidate=next;appliedCount+=group.length;
         if(verification?.verified)verifiedCount+=group.length;
         ctx.options?.__onCommittedStep?.({...state,workingBytes:candidate});
       }catch(error){
@@ -225,6 +207,9 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
         await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));
       }
     }
+
+    async function writePlacements(placements:readonly Placement[]){
+      const expectedMarkers=markersFor(placements);
     // Empty visible primitives are a definite malformed operation, not a
     // verification availability issue. Never write its hidden marker.
     const usable=expectedMarkers.filter(marker=>{
@@ -243,8 +228,34 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
         throw error;
       }
     }
-    if(!applied.length)return {status:malformedCount?'error':'warning',message:'No callouts written. '+warnings.join('; '),sideEffects:[]};
-    const message=verifiedCount===applied.length?'Placed and verified '+applied.length+' callout(s).':'Placed '+applied.length+' callout(s); '+verifiedCount+' verified.';
+
+    }
+    if(step.findTag){
+      const config=step.findTag;
+      const {mappings,warnings:mappingWarnings}=resolveFindTagMappings(config,ctx.donorFiles,signal);
+      warnings.push(...mappingWarnings);
+      if(!mappings.length)return {status:'warning',message:'No usable Find and Tag mappings. '+warnings.join('; '),sideEffects:[]};
+      let skipped=0;
+      const scan=await scanPsIsonoteReferences(state.workingBytes,mappings,{
+        selector:config.selector,currentPage:state.currentPage??ctx.currentPage,selectedPages:state.selectedPages,
+        skipExisting:config.skipExisting,recognition:config.recognition,ocr:config.ocr,ocrCache:ctx.options?.__findOcrCache,signal,continueOnPageError:true,
+        scanBatchPages:config.scanBatchPages??16,
+        onScanBatch:async batch=>{
+          warnings.push(...(batch.warnings??[]));skipped+=batch.skippedExisting.length;
+          if(batch.staleExisting.length)warnings.push(batch.staleExisting.length+' existing callouts have changed mappings; retained.');
+          const placements=planPsIsonoteCallouts(batch,config.layout).flatMap(item=>{
+            if(!item.professionalModel){warnings.push('Page '+item.pageNumber+': '+item.psNo+' has no usable placement; mapping retained.');return [];}
+            if(item.layoutStatus!=='placed')warnings.push('Page '+item.pageNumber+': '+item.psNo+' used fallback placement; inspect possible overlap.');
+            return [{pageNumber:item.pageNumber,callout:item.professionalModel,mappingHash:item.mappingHash}];
+          });
+          await writePlacements(placements);
+        },
+      });
+      if(scan.missingPsNumbers.length)warnings.push('Not found: '+scan.missingPsNumbers.join(', '));
+      if(!appliedCount&&skipped)warnings.push(skipped+' callout(s) already present.');
+    }else await writePlacements(step.placements??[]);
+    if(!appliedCount)return {status:malformedCount?'error':'warning',message:'No callouts written. '+warnings.join('; '),sideEffects:[]};
+    const message=verifiedCount===appliedCount?'Placed and verified '+appliedCount+' callout(s).':'Placed '+appliedCount+' callout(s); '+verifiedCount+' verified.';
     return resultWithBytes(warnings.length?'warning':'success',message+(warnings.length?' '+warnings.join('; '):''),candidate);
   } catch (error) {
     throwIfAborted(signal,'Find and Tag');
