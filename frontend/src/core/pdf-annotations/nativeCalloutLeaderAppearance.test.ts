@@ -112,7 +112,8 @@ describe('native callout leader geometry', () => {
       expect(reopened.data.rotation).toBe(90);
       const {dictionary,form}=await nativeRoot(output);
       expect(dictionary.lookup(name('RC'),lib.PDFString).decodeText()).toBe('<body><p>Original words</p></body>');
-      const originalForm=form.dict.lookup(name('Resources'),lib.PDFDict).lookup(name('XObject'),lib.PDFDict).lookup(name('OriginalAppearance'),lib.PDFRawStream);
+      const originalForm=form.dict.lookup(name('Resources'),lib.PDFDict).lookup(name('XObject'),lib.PDFDict).lookup(name('OriginalAppearance'),lib.PDFStream);
+      if(!(originalForm instanceof lib.PDFRawStream))throw new Error('Expected the original vector Form stream.');
       expect(lib.decodePDFRawStream(originalForm).decode()).toEqual(lib.decodePDFRawStream((await nativeRoot(before)).form).decode());
     }
   });

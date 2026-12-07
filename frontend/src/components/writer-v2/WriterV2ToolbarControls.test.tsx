@@ -310,7 +310,7 @@ describe('WriterV2ToolbarControls', () => {
     const release = registerWriterEditorFlush('recent-box', liveFlush);
     try {
       render(<WriterV2ToolbarControls />);
-      fireEvent.click(screen.getByRole('button', { name: 'Flatten', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: /^Flatten$/ }));
       expect(runCurrentWriterExportPreflight).not.toHaveBeenCalled();
       await act(async () => { resume(); await creation; });
       await waitFor(() => expect(buildCurrentFlattenedPdf).toHaveBeenCalledTimes(1));
@@ -322,15 +322,15 @@ describe('WriterV2ToolbarControls', () => {
   it('does not continue a warning for a replacement document using the same file name', async () => {
     vi.mocked(runCurrentWriterExportPreflight).mockResolvedValueOnce(reviewWarning);
     render(<WriterV2ToolbarControls />);
-    fireEvent.click(screen.getByRole('button', { name: 'Flatten', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Flatten$/ }));
     await screen.findByRole('dialog', { name: 'Writer export preflight' });
     act(() => useSessionStore.getState().openDocument({
       documentKey: 'replacement', fileName: 'sample.pdf', bytes: new Uint8Array([37,80,68,70,1]), pageCount: 1,
     }));
-    fireEvent.click(screen.getByRole('button', { name: 'Continue', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Continue$/ }));
     await waitFor(() => expect(useToastStore.getState().toasts.at(-1)?.message).toMatch(/Start the export again/));
     expect(buildCurrentFlattenedPdf).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Flatten', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Flatten$/ }));
     await waitFor(() => expect(buildCurrentFlattenedPdf).toHaveBeenCalledOnce());
   });
 
@@ -339,7 +339,7 @@ describe('WriterV2ToolbarControls', () => {
     try {
       act(() => useWriterV2Store.setState({ editingId: 'retry-box' }));
       render(<WriterV2ToolbarControls />);
-      const flatten = screen.getByRole('button', { name: 'Flatten', exact: true });
+      const flatten = screen.getByRole('button', { name: /^Flatten$/ });
       fireEvent.click(flatten);
       await waitFor(() => expect(useToastStore.getState().toasts.at(-1)?.message).toMatch(/finish the open Writer edit.*retry/));
       expect(runCurrentWriterExportPreflight).not.toHaveBeenCalled();
