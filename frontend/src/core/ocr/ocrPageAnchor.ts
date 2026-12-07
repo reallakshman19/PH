@@ -407,7 +407,9 @@ export function remapOcrCropState(
     .map(page => page.pageIndex ?? page.pageNumber - 1));
   const move = (rect: PdfRect, index: number, native: boolean) => {
     const change = changes.get(index);
-    return change && !native ? { ...rect, x: rect.x + change.shift.x, y: rect.y + change.shift.y } : rect;
+    if (!change) return rect;
+    const s = change.contentScale ?? 1;
+    return { x: rect.x * s + (native ? 0 : change.shift.x), y: rect.y * s + (native ? 0 : change.shift.y), width: rect.width * s, height: rect.height * s };
   };
   const focus = state.reviewFocus;
   return {
@@ -444,11 +446,12 @@ function transformOcrPageResult(
       ? page.height
       : fallbackHeight;
   const nativePdfSpace = page.geometryProvenance === 'pdf-user-space-v2';
-  const rotateRect = (rect: PdfRect) =>
-    nativePdfSpace
-      ? { ...rect }
-      : crop ? { ...rect, x: rect.x + crop.shift.x, y: rect.y + crop.shift.y }
-        : transformRectForRotation(rect, width, height, rotationDelta);
+  const factor = crop?.contentScale ?? 1;
+  const rotateRect = (rect: PdfRect) => {
+    if (crop) return { x: rect.x * factor + (nativePdfSpace ? 0 : crop.shift.x),
+      y: rect.y * factor + (nativePdfSpace ? 0 : crop.shift.y), width: rect.width * factor, height: rect.height * factor };
+    return nativePdfSpace ? { ...rect } : transformRectForRotation(rect, width, height, rotationDelta);
+  };
   const swapsDimensions =
     !nativePdfSpace && (rotationDelta === 90 || rotationDelta === 270);
   const existingViewport = cloneOcrAffineTransform(page.viewportTransform);
@@ -464,7 +467,7 @@ function transformOcrPageResult(
               rotationDelta,
             )
           : crop ? [existingViewport[0], existingViewport[1], existingViewport[2], existingViewport[3],
-              existingViewport[4] + crop.shift.x, existingViewport[5] + crop.shift.y] as const
+              existingViewport[4] * factor + crop.shift.x, existingViewport[5] * factor + crop.shift.y] as const
             : existingViewport)
       : undefined;
 
@@ -516,8 +519,8 @@ function transformOcrPageResult(
     pageId,
     pageIndex,
     pageNumber: pageIndex + 1,
-    width: crop && !nativePdfSpace ? crop.displayWidth : swapsDimensions ? height : width,
-    height: crop && !nativePdfSpace ? crop.displayHeight : swapsDimensions ? width : height,
+    width: crop && !nativePdfSpace ? crop.displayWidth : swapsDimensions ? height : width * factor,
+    height: crop && !nativePdfSpace ? crop.displayHeight : swapsDimensions ? width : height * factor,
     ...(viewportTransform ? { viewportTransform } : {}),
     orientationDeg: page.orientationDeg,
     words,

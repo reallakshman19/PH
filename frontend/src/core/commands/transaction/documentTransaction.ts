@@ -6,6 +6,7 @@ import { saveAnnotations } from '@/core/annotations/persistence';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { normalizeAnnotationPageAnchors } from '@/core/annotations/pageAnchor';
 import type { PdfAnnotation } from '@/core/annotations/types';
+import { DEFAULT_SCALE_CALIBRATION } from '@/core/annotations/calibration';
 import { useHistoryStore } from '@/core/document-history/store';
 import { publishHistoryJournalManifest, HistoryPublicationConflict, retainVolatileHistoryManifest, persistVolatileHistoryManifest } from '@/core/document-history/journal/registry';
 import { useToastStore } from '@/core/toast/store';
@@ -569,7 +570,14 @@ export async function commitDocumentMutation(
     });
 
     if (input.nextAnnotations) {
-      useAnnotationStore.getState().setAnnotations(annotationsToPersist);
+      let calibrations = annotationSnapshot.pageCalibrations;
+      for (const [index, geometry] of input.ocrCropChanges ?? []) {
+        const factor = geometry.contentScale ?? 1;
+        if (factor === 1) continue;
+        const current = calibrations[index + 1] ?? DEFAULT_SCALE_CALIBRATION;
+        calibrations = { ...calibrations, [index + 1]: { ...current, scaleRatio: current.scaleRatio / factor } };
+      }
+      useAnnotationStore.getState().setAnnotations(annotationsToPersist, calibrations);
     }
     if (nextDocumentKey !== sessionSnapshot.documentKey) {
       useAnnotationStore.setState({

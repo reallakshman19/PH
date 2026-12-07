@@ -80,7 +80,7 @@ describe('organizeWorkflowActions', () => {
     }));
   });
 
-  it('commits page dimension normalization via APPLY_WORKING_COPY', async () => {
+  it('submits proportional fit through the native resize command', async () => {
     const bytes = await makePdfBytes(2);
     const addToast = vi.fn();
 
@@ -94,9 +94,10 @@ describe('organizeWorkflowActions', () => {
 
     expect(ok).toBe(true);
     expect(mocks.execute).toHaveBeenCalledTimes(1);
+    expect(mocks.execute.mock.calls[0]?.[0]).toMatchObject({ command: { type: 'RESIZE_PAGES', payload: { strategy: 'fit', preset: 'A4' } } });
     expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
       type: 'success',
-      title: 'Normalization Complete',
+      title: 'Page Size Updated',
     }));
   });
 });

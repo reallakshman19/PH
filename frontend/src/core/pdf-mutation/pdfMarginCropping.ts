@@ -149,6 +149,8 @@ export interface PageCropChange {
   shift: { x: number; y: number };
   userUnit: number;
   rotation: 0 | 90 | 180 | 270;
+  /** Uniform fit factor; crop and original-scale resize omit it. */
+  contentScale?: number;
   displayWidth: number;
   displayHeight: number;
 }

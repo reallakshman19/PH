@@ -151,12 +151,14 @@ function resolveContext(input: CommandExecutionInput): ResolvedCommandContext | 
   };
 }
 
+import { captureEngineeringData } from '@/core/engineering-workspace/store';
+import { DEFAULT_SCALE_CALIBRATION } from '@/core/annotations/calibration';
 import { remapCropAnnotation, remapCropWriter } from '@/core/pages/cropOverlayGeometry';
 
 function commandLabel(command: PdfCommand): string {
   switch (command.type) {
     case 'RESIZE_PAGES':
-      return 'Resize paper at original scale';
+      return command.payload.strategy === 'fit' ? 'Fit content to paper' : 'Resize paper at original scale';
     case 'CROP_PAGES':
       return command.payload.mode === 'reset' ? 'Reset page crop' : 'Crop pages';
     case 'ROTATE_PAGES':
@@ -593,20 +595,33 @@ async function executePageBoundsCommand(input: OwnedCommandInput, context: Resol
       const change = changes.get(index);
       return change ? { ...node, width: change.next.width * change.userUnit, height: change.next.height * change.userUnit } : node;
     }) };
-    const annotations = normalizeAnnotationPageAnchors(prepared.annotations, source)
-      .map(annotation => remapCropAnnotation(annotation, changes.get(annotation.pageNumber - 1)));
+    const calibrations = useAnnotationStore.getState().pageCalibrations;
+    const annotations = normalizeAnnotationPageAnchors(prepared.annotations, source).map(annotation => {
+      const change = changes.get(annotation.pageNumber - 1);
+      const transformed = remapCropAnnotation(annotation, change);
+      const factor = change?.contentScale ?? 1;
+      if (factor === 1 || typeof transformed.data.dimensionScale === 'number' || !(transformed.data.isDimension || transformed.data.isPipeRun || transformed.type === 'area-takeoff' || transformed.type === 'perimeter-takeoff')) return transformed;
+      const calibration = calibrations[annotation.pageNumber] ?? DEFAULT_SCALE_CALIBRATION;
+      return { ...transformed, data: { ...transformed.data, dimensionScale: calibration.scaleRatio / factor,
+        dimensionUnit: calibration.unit, dimensionPrecision: calibration.precision } };
+    });
     const liveWriter = useWriterV2Store.getState().elements;
     const writer = activePdfOverlayWriterElements()?.map(element => remapCropWriter(element, changes));
     const committed = await session.commit();
     if (writer && liveWriter !== useWriterV2Store.getState().elements) {
       return structuralRecoveryCopy(input, context, committed, 'Newer Writer edits remain open.');
     }
-    const resizeMessage = resized ? `Resized ${resized.length} page(s) at original scale.` +
+    const engineeringWarning = captureEngineeringData(context.workingBytes)
+      ? ' Existing Canvas/MTO work is tied to the earlier PDF revision. Undo restores that revision.' : '';
+    const fit = command.type === 'RESIZE_PAGES' && command.payload.strategy === 'fit';
+    const measurementPages = resized?.filter(plan => plan.nativeMeasurements).map(plan => plan.pageIndex + 1) ?? [];
+    const resizeMessage = resized ? (fit ? `Fit content proportionally on ${resized.length} page(s).` : `Resized ${resized.length} page(s) at original scale.`) +
       (resized.some(plan => plan.clipsVisibleArea) ? ' A smaller sheet may hide content at its edges.' : '') +
-      (resized.some(plan => plan.exposesOutsidePreviousBoundary) ? ' Previously clipped annotations can become visible on expanded paper.' : '') : '';
+      (resized.some(plan => plan.exposesOutsidePreviousBoundary) ? ' Previously clipped annotations can become visible on expanded paper.' : '') +
+      (measurementPages.length ? ' Recheck embedded PDF measurement calibration on page(s) ' + measurementPages.join(', ') + ' in the originating viewer.' : '') : '';
     return await finishStructuralPageMutation(input, context, pageCount, committed, prepared,
-      command.type === 'RESIZE_PAGES' ? resizeMessage : command.payload.mode === 'reset' ? `Restored the original visible boundary on ${changes.size} page(s).`
-        : `Cropped ${changes.size} page(s) without deleting or scaling content.`, annotations, writer, nextGraph, { ocrCropChanges: changes });
+      (command.type === 'RESIZE_PAGES' ? resizeMessage : command.payload.mode === 'reset' ? `Restored the original visible boundary on ${changes.size} page(s).`
+        : `Cropped ${changes.size} page(s) without deleting or scaling content.`) + engineeringWarning, annotations, writer, nextGraph, { ocrCropChanges: changes });
   } finally {
     session.dispose();
   }

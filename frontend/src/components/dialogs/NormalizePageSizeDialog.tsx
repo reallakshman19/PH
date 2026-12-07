@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useEngineeringData } from '@/core/engineering-workspace/store';
 import { useSessionStore } from '@/core/session/store';
+import { planResizeFit } from '@/core/pdf-mutation/pageFitGeometry';
 import { planResizeAtOriginalScale } from '@/core/pdf-mutation/pageResizeGeometry';
 import { Button } from '@/components/ui/Button';
 import { parsePageRangeString } from '@/core/pages/pageRangeParser';
@@ -36,6 +38,7 @@ const ResizePanel: React.FC<NormalizePageSizeDialogProps> = ({
   const [previewBytes] = useState(bytes);
   const stale = bytes !== previewBytes;
   const graph = useSessionStore(state => state.pageGraph);
+  const engineering = useEngineeringData();
   const [orientation, setOrientation] = useState<'preserve' | 'portrait' | 'landscape'>('preserve');
   const [pageScope, setPageScope] = useState<'all' | 'current' | 'selected' | 'custom'>(
     selectedPages.length > 1 ? 'selected' : 'current',
@@ -95,7 +98,8 @@ const ResizePanel: React.FC<NormalizePageSizeDialogProps> = ({
     : preset === 'MatchFirstPage'
       ? first && (first.rotation % 180 ? { width: first.height, height: first.width } : { width: first.width, height: first.height })
       : PRESET_DIMENSIONS[preset];
-  const preview = node && target && node.width > 0 && node.height > 0 && target.width > 0 && target.height > 0 && customDimensionsValid ? planResizeAtOriginalScale({
+  const planner = strategy === 'fit' ? planResizeFit : planResizeAtOriginalScale;
+  const preview = node && target && node.width > 0 && node.height > 0 && target.width > 0 && target.height > 0 && customDimensionsValid ? planner({
     pageIndex: previewIndex,
     visible: { x: 0, y: 0, width: node.width, height: node.height },
     userUnit: 1, rotation: node.rotation, target, orientation,
@@ -111,13 +115,14 @@ const ResizePanel: React.FC<NormalizePageSizeDialogProps> = ({
         <Button type="button" variant="ghost" aria-label="Close resize panel" disabled={busy} onClick={onClose}>×</Button>
       </header>
       {!collapsed && <form onSubmit={handleSubmit} className="space-y-4 p-3">
-        {preview && strategy !== 'fit' && <div className="rounded border border-slate-300 p-2 text-xs dark:border-slate-700" aria-live="polite">
-          <p>Page {previewIndex + 1}: {preview.displayWidth.toFixed(1)} × {preview.displayHeight.toFixed(1)} pt · 100% scale.</p>
+        {preview && <div className="rounded border border-slate-300 p-2 text-xs dark:border-slate-700" aria-live="polite">
+          <p>Page {previewIndex + 1}: {preview.displayWidth.toFixed(1)} × {preview.displayHeight.toFixed(1)} pt · {((preview.contentScale ?? 1) * 100).toFixed(1)}% scale.</p>
           {preview.clipsVisibleArea && <p>A smaller sheet may hide content at the edges.</p>}
           {preview.exposesOutsidePreviousBoundary && <p>Annotations outside the old boundary can become visible.</p>}
         </div>}
+        {(engineering.objects.length > 0 || (engineering.regions?.length ?? 0) > 0) &&
+          <p className="text-xs">Save a project ZIP first if you need this PDF revision’s existing Canvas/MTO work.</p>}
         {stale && !busy && <p role="alert">The document changed. Reopen Resize pages to review the new geometry.</p>}
-        {strategy === 'fit' && <p className="text-xs">Uses the existing proportional fit. Review annotation alignment on a saved copy when working with marked-up drawings.</p>}
         {/* Preset Selector */}
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">

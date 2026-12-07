@@ -8,6 +8,8 @@ export type ResizeAlignment = 'center' | 'top-left';
 export interface ResizeAtOriginalScalePlan extends PageCropChange {
   /** The source viewport exceeds the new paper on at least one axis. */
   clipsVisibleArea: boolean;
+  /** Source viewer may own its own PDF measurement scale. */
+  nativeMeasurements?: boolean;
   /** Previous clipping remains important when the replacement extends beyond it. */
   exposesOutsidePreviousBoundary: boolean;
 }
