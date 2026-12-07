@@ -9,7 +9,7 @@ import { bytesToLatin1 } from '@/core/pdf-content-stream/lexer';
 import { readNativePdfAnnotations } from './nativeAnnotationReader';
 import { writeNativePdfAnnotations } from './nativeAnnotationWriter';
 import { originalCalloutBody } from './nativeCalloutLeaderAppearance';
-import {planAnnotationGroupTransform} from '@/core/annotations/geometryTransform';
+import {planAnnotationGroupResizeDetailed,planAnnotationGroupTransform} from '@/core/annotations/geometryTransform';
 
 const name = lib.PDFName.of;
 
@@ -96,6 +96,49 @@ describe('native callout leader geometry', () => {
     const turned=(await nativeRoot(rotatedBytes)).dictionary.lookup(name('AP'),lib.PDFDict);
     expect(turned.keys().map(k=>k.decodeText()).sort()).toEqual(['D','N','R']);
     expect(turned.lookup(name('R'),lib.PDFDict).lookup(name('On'),lib.PDFStream)).toBeInstanceOf(lib.PDFStream);
+  });
+  it('round-trips exact uniform and page-axis scaling of a source-backed quarter-turn rich callout',async()=>{
+    const before=await richCallout({clipLeader:true});
+    const [original]=(await readNativePdfAnnotations(before)).annotations;
+    const turn=planAnnotationGroupTransform([original],{kind:'rotate-clockwise'})[0].data;
+    const rotated=await write(before,original,{...original,...turn} as PdfAnnotation,['rotation']);
+    for(const [sx,sy] of [[1.227,1.227],[1.31,1.63]]){
+      const [source]=(await readNativePdfAnnotations(rotated)).annotations;
+      const patch=planAnnotationGroupTransform([source],{kind:'resize',scaleX:sx,scaleY:sy})[0].data;
+      const output=await write(rotated,source,{...source,...patch} as PdfAnnotation,['rect','anchor','knee','leaders','nativeFreeTextGroupAffine']);
+      const [reopened]=(await readNativePdfAnnotations(output)).annotations;
+      expect(reopened.rect.width/source.rect.width).toBeCloseTo(sy,10);
+      expect(reopened.rect.height/source.rect.height).toBeCloseTo(sx,10);
+      expect(reopened.data.rotation).toBe(90);
+      const {dictionary,form}=await nativeRoot(output);
+      expect(dictionary.lookup(name('RC'),lib.PDFString).decodeText()).toBe('<body><p>Original words</p></body>');
+      const originalForm=form.dict.lookup(name('Resources'),lib.PDFDict).lookup(name('XObject'),lib.PDFDict).lookup(name('OriginalAppearance'),lib.PDFStream);
+      if(!(originalForm instanceof lib.PDFRawStream))throw new Error('Expected the original vector Form stream.');
+      expect(lib.decodePDFRawStream(originalForm).decode()).toEqual(lib.decodePDFRawStream((await nativeRoot(before)).form).decode());
+    }
+  });
+  it('retains a genuinely imported /Rotate 45 FreeText Form while an independent rectangle scales', async()=>{
+    const donor=await lib.PDFDocument.load(await richCallout());
+    const dictionary=donor.getPage(0).node.lookup(name('Annots'),lib.PDFArray).lookup(0,lib.PDFDict);
+    dictionary.set(name('Rotate'),lib.PDFNumber.of(45));
+    const bytes=await donor.save();
+    const [native]=(await readNativePdfAnnotations(bytes)).annotations;
+    expect(native.data.nativeAppearanceImported).toBe(true);
+    expect(native.data.nativeFreeTextSourceRotation).toBeUndefined();
+    const box:PdfAnnotation={id:'sibling-square',type:'shape-rect',pageNumber:1,rect:{x:300,y:300,width:57,height:25},data:{},createdAt:1,updatedAt:1};
+    const {updates,retainedNativeFreeText}=planAnnotationGroupResizeDetailed([native,box],1.35,1.6);
+    expect(retainedNativeFreeText).toEqual([native.id]);
+    expect(updates.map(update=>update.id)).toEqual([box.id]);
+    const changed={...box,...updates[0].data} as PdfAnnotation;
+    const output=await write(bytes,native,native,[],[native,changed]);
+    const kept=await nativeRoot(output);
+    expect(kept.dictionary.lookup(name('Rotate'),lib.PDFNumber).asNumber()).toBe(45);
+    expect(values(kept.dictionary,'Rect')).toEqual(values(dictionary,'Rect'));
+    expect(values(kept.dictionary,'CL')).toEqual(values(dictionary,'CL'));
+    expect(lib.decodePDFRawStream(kept.form).decode()).toEqual(lib.decodePDFRawStream((await nativeRoot(bytes)).form).decode());
+    const reopened=(await readNativePdfAnnotations(output)).annotations.find(item=>item.type==='shape-rect')!;
+    expect(reopened.rect.width).toBeCloseTo(changed.rect.width,2);
+    expect(reopened.rect.height).toBeCloseTo(changed.rect.height,2);
   });
   it('turns an imported rich callout as one rigid AP, even when individual leader editing is unavailable',async()=>{
     const bytes=await richCallout({clipLeader:true});

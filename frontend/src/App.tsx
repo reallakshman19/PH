@@ -1,4 +1,4 @@
-import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { WorkspacePage } from '@/pages/WorkspacePage';
 import { MacroBuilderPage } from '@/pages/MacroBuilderPage';
 
@@ -11,12 +11,14 @@ import { isDebugRouteEnabled } from '@/core/debug/availability';
 import { useCapabilities } from '@/hooks/useCapabilities';
 
 const AppContent = () => {
+  const { pathname } = useLocation();
   useKeyboardShortcuts();
   useUnsavedChangesGuard();
   const debugEnabled = isDebugRouteEnabled(window.location.hostname);
   const capabilities = useCapabilities();
 
   return (
+    <>
     <Routes>
       <Route path="/" element={<WorkspacePage />} />
       <Route path="/workspace" element={<Navigate to="/" replace />} />
@@ -24,6 +26,8 @@ const AppContent = () => {
       <Route path="/debug" element={debugEnabled ? <DebugPage /> : <Navigate to="/" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    {(pathname === '/macro-builder' || pathname === '/debug') && <ToastProvider />}
+    </>
   );
 };
 
@@ -32,7 +36,6 @@ function App() {
     <HashRouter>
       <AppContent />
       <PasswordPromptDialog />
-      <ToastProvider />
     </HashRouter>
   );
 }

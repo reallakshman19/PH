@@ -53,6 +53,8 @@ export const NativeAppearanceNode: React.FC<Props> = ({
   // Callout visual edits invalidate the source preview, so an unedited callout
   // must always render its /AP at its actual page scale.
   const isNativeCallout = annotation.type === 'callout';
+  const applicationTurn = annotation.data.rotation ?? 0;
+  const hitTurn = annotation.type === 'textbox' || (isNativeCallout && !isEditing) ? applicationTurn : 0;
   const editorRotation = (annotation.data.rotation ?? 0)
     + (isNativeCallout && annotation.data.nativeAppearanceRotation !== undefined
       ? pageRotation - annotation.data.nativeAppearanceRotation : 0);
@@ -248,10 +250,11 @@ export const NativeAppearanceNode: React.FC<Props> = ({
           touchAction: 'none',
           overflow: isEditing ? 'visible' : 'hidden',
           zIndex: isEditing ? 50 : undefined,
-          // The original /AP image already contains its rotation. Only rotate
-          // the logical body hit target; the editor handles its own rotation.
-          transform: isNativeCallout && !isEditing && annotation.data.rotation
-            ? `rotate(${annotation.data.rotation}deg)` : undefined,
+          // The original /AP already contains its source turn. Rotate the logical
+          // textbox independently about its unchanged body center. Keep its editor
+          // in that same coordinate frame so the nested editor does not turn again.
+          transform: hitTurn ? `rotate(${hitTurn}deg)` : undefined,
+          transformOrigin: hitTurn ? `${rect.width / 2}px ${rect.height / 2}px` : undefined,
         }}
         onPointerDown={(event) => {
           onSelect(event);
@@ -295,7 +298,7 @@ export const NativeAppearanceNode: React.FC<Props> = ({
             }}
             bounds={{ width: rect.width, height: rect.height, y: rect.y }}
             scale={scale}
-            rotation={editorRotation}
+            rotation={annotation.type === 'textbox' ? 0 : editorRotation}
             onCommit={(val, stylePatch) => (stylePatch !== undefined ? onCommitEdit?.(val, stylePatch) : onCommitEdit?.(val))}
             onCancel={() => onCommitEdit?.(editingValue ?? '')}
           />

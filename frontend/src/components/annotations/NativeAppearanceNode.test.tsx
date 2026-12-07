@@ -110,6 +110,25 @@ describe('native appearance visual with interactive overlay', () => {
     expect((container.querySelector('[data-native-annotation-appearance]') as HTMLImageElement).style.transform).toBe('');
   });
 
+  it.each([90, 270, 45])('positions a %s-degree native textbox hit body and editor without rotating the source twice', (rotation) => {
+    const rect = { x: 150, y: 70, width: 144, height: 40 };
+    const annotation: PdfAnnotation = {
+      id: 'turned-native-box', type: 'textbox', pageNumber: 1, rect, createdAt: 1, updatedAt: 1,
+      data: { text: 'Native source', rotation, nativeFreeTextSourceRotation: rotation,
+        nativeAppearanceImported: true, nativeAppearanceBodyRect: rect,
+        nativeAppearanceRect: { x: 202, y: 18, width: 40, height: 144 } },
+    };
+    const props = { annotation, rect, scale: 1, isSelected: true,
+      nativeAppearanceUrl: 'data:image/png;base64,ZmFrZQ==', ...callbacks() };
+    const { container, rerender } = render(<NativeAppearanceNode {...props} />);
+    const target = container.querySelector('[data-native-annotation-hit-target]');
+    expect(target).toHaveStyle({ transform: `rotate(${rotation}deg)`, transformOrigin: '72px 20px' });
+    expect(container.querySelector('[data-native-annotation-appearance]')).toHaveStyle({ transform: 'rotate(0deg)' });
+    rerender(<NativeAppearanceNode {...props} isEditing editingValue="Native source" />);
+    expect(target).toHaveStyle({ transform: `rotate(${rotation}deg)`, transformOrigin: '72px 20px' });
+    expect(screen.getByTestId('inline-text-editor-container').style.transform).toBe('');
+  });
+
   it('keeps imported horizontal labels horizontal in both editing renderers on rotated pages', () => {
     const annotation = {
       ...callout, type: 'callout' as const,

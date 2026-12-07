@@ -17,7 +17,7 @@ import { useSourceSceneStore, type SourceScenePreview } from '@/core/cad-modelin
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { isNativeAnnotationLoadPending } from '@/core/annotations/nativeIntegrity';
 import { useAnnotationStore } from '@/core/annotations/store';
-import { annotationGroupBounds, boundGroupTranslation, initializeMarkupDraft, planAnnotationGroupResize, remapAnnotationGeometry, translateCalloutLeaderData } from '@/core/annotations/geometryTransform';
+import { annotationGroupBounds, boundGroupTranslation, initializeMarkupDraft, planAnnotationGroupResize, planAnnotationGroupResizeDetailed, remapAnnotationGeometry, translateCalloutLeaderData } from '@/core/annotations/geometryTransform';
 import {supportsNativeFreeTextGroupScale} from '@/core/annotations/freeTextRigidGeometry';
 import { newAnnotationToolData, supportsAnnotationRepeat, useAnnotationToolPreferences } from '@/core/annotations/toolPreferences';
 import { DEFAULT_STAMP_SIZE } from '@/core/pdf-annotations/stampTextLayout';
@@ -2626,7 +2626,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       } else if (current.ids.length > 1) {
         const members=gestureMembers;
         const group=annotationGroupBounds(members);
-        const updates=planAnnotationGroupResize(members,Math.max(16,group.width+dx)/group.width,Math.max(16,group.height+dy)/group.height);
+        const updates=planAnnotationGroupResize(members,Math.max(0.0001,(group.width+dx)/group.width),Math.max(0.0001,(group.height+dy)/group.height));
         const rects:Record<string,Rect>={...current.startRects};
         const data:Record<string,AnnotationData>={};
         for(const update of updates){
@@ -2709,7 +2709,13 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         let dx=(upEvent.clientX-current.startClientX)/scale;
         let dy=(upEvent.clientY-current.startClientY)/scale;
         if(upEvent.shiftKey){if(Math.abs(dx)>Math.abs(dy))dy=0;else dx=0;}
-        onCommitManyAnnotations(planAnnotationGroupResize(members,Math.max(16,group.width+dx)/group.width,Math.max(16,group.height+dy)/group.height));
+        const {updates,retainedNativeFreeText}=planAnnotationGroupResizeDetailed(
+          members,Math.max(0.0001,(group.width+dx)/group.width),Math.max(0.0001,(group.height+dy)/group.height));
+        if(updates.length)onCommitManyAnnotations(updates);
+        if(retainedNativeFreeText.length)useToastStore.getState().addToast({
+          type:'info',title:'Some native text was kept unchanged',
+          message:`${retainedNativeFreeText.length} original text item(s) could not be resized without altering their appearance.`,
+        });
       } else if (moved) {
         const item = pageAnnotations.find((value) => value.id === current.targetId);
         if (item) {

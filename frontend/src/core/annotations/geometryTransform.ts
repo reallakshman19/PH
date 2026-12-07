@@ -292,44 +292,90 @@ function groupRotationPatch(item:PdfAnnotation, group:Rect): Partial<PdfAnnotati
   return {rect:nextRect,data:remapAnnotationGeometry(rotated,nextRect)};
 }
 
-/** Resize uses the existing interaction matrix. App-owned lines and ink also
- * scale their vertices; imported artwork and fixed-size symbols retain their
- * existing dimensions. Protected callouts are left untouched. */
-export function planAnnotationGroupResize(items: readonly PdfAnnotation[], scaleX:number, scaleY:number): AnnotationGroupPatch[] {
-  if(!items.length||![scaleX,scaleY].every(v=>Number.isFinite(v)&&v>0)||(scaleX===1&&scaleY===1))return [];
+const nativeGroupMember = (a:PdfAnnotation)=>Boolean(a.data.nativeSourceRef||a.data.nativeOriginalName
+  ||a.data.nativeCopySource?.requiresSource||a.data.nativeAppearanceImported);
+
+export function retainNativeFreeTextDuringGroupResize(item:PdfAnnotation):boolean {
+  return !item.data.locked && (item.type==='textbox'||item.type==='callout')
+    && item.data.nativeAppearanceImported===true
+    && (!supportsNativeFreeTextGroupScale(item)||!Number.isInteger((item.data.rotation??0)/90));
+}
+
+function rotateAbout(point:Point2D,center:Point2D,angle:number):Point2D {
+  const radians=angle*Math.PI/180;
+  const x=point.x-center.x,y=point.y-center.y;
+  const cos=Math.cos(radians),sin=Math.sin(radians);
+  return {x:center.x+x*cos-y*sin,y:center.y+x*sin+y*cos};
+}
+
+export interface AnnotationGroupResizePlan {
+  updates:AnnotationGroupPatch[];
+  retainedNativeFreeText:string[];
+}
+
+/** Group scaling is defined in view space. The native FreeText Form and its
+ * leaders are stored in the unrotated body frame; use a single exact factor
+ * for uniform scale and conjugate the axis factors at genuine quarter turns.
+ * A foreign appearance without a verified body frame must remain untouched. */
+export function planAnnotationGroupResizeDetailed(items:readonly PdfAnnotation[],scaleX:number,scaleY:number):AnnotationGroupResizePlan {
+  const empty={updates:[],retainedNativeFreeText:[]};
+  if(!items.length||![scaleX,scaleY].every(v=>Number.isFinite(v)&&v>0)||(scaleX===1&&scaleY===1))return empty;
   const group=annotationGroupBounds(items);
-  if(![group.x,group.y,group.width,group.height].every(Number.isFinite)||group.width<=0||group.height<=0)return [];
-  const native=(a:PdfAnnotation)=>Boolean(a.data.nativeSourceRef||a.data.nativeOriginalName||a.data.nativeCopySource?.requiresSource||a.data.nativeAppearanceImported);
-  const eligible=items.filter(a=>!a.data.locked&&(supportsNativeFreeTextGroupScale(a)||(!a.data.nativeCalloutResizeReadOnly&&!a.data.nativeCalloutLeaderReadOnly)));
+  if(![group.x,group.y,group.width,group.height].every(Number.isFinite)||group.width<=0||group.height<=0)return empty;
+  const retained=items.filter(retainNativeFreeTextDuringGroupResize).map(item=>item.id);
+  const withheld=new Set(retained);
+  const uniform=Math.abs(scaleX-scaleY)<=1e-10*Math.max(scaleX,scaleY);
+  const shared=Math.max(scaleX,16/group.width,16/group.height);
+  const sx=uniform?shared:Math.max(16/group.width,scaleX);
+  const sy=uniform?shared:Math.max(16/group.height,scaleY);
+  const eligible=items.filter(a=>!withheld.has(a.id)&&!a.data.locked
+    &&(supportsNativeFreeTextGroupScale(a)||(!a.data.nativeCalloutResizeReadOnly&&!a.data.nativeCalloutLeaderReadOnly)));
   const types=eligible.map(a=>{
-    const geometry=!native(a)&&['line','arrow','ink'].includes(a.type)&&!a.data.isDimension&&!a.data.isPipeRun;
-    const freeText=supportsNativeFreeTextGroupScale(a);
-    const fixedNative=native(a)&&!a.data.nativeBoxShapeGenerated&&!freeText;
-    return {id:a.id,rect:a.rect,type:geometry||freeText?'shape-rect':fixedNative?'fixed-native':a.type};
+    const geometry=!nativeGroupMember(a)&&['line','arrow','ink'].includes(a.type)&&!a.data.isDimension&&!a.data.isPipeRun;
+    const fixedNative=nativeGroupMember(a)&&!a.data.nativeBoxShapeGenerated;
+    return {id:a.id,rect:a.rect,type:geometry?'shape-rect':fixedNative?'fixed-native':a.type};
   });
-  const rects=calculateGroupResize(group,types,group.width*(scaleX-1),group.height*(scaleY-1));
-  const sx=Math.max(16,group.width*scaleX)/group.width,sy=Math.max(16,group.height*scaleY)/group.height;
+  const rects=calculateGroupResize(group,types,group.width*(sx-1),group.height*(sy-1));
   const map=(p:Point2D):Point2D=>({x:group.x+(p.x-group.x)*sx,y:group.y+(p.y-group.y)*sy});
-  return eligible.flatMap(item=>{
-    const rect=rects[item.id];
-    if(!rect||Object.values(rect).some(v=>!Number.isFinite(v)))return [];
-    if(JSON.stringify(rect)===JSON.stringify(item.rect))return [];
-    let data=remapAnnotationGeometry(item,rect);
-    if(item.data.points&&resolveAnnotationPointsSpace(item)==='rect-local'&&(rect.width!==item.rect.width||rect.height!==item.rect.height)){
-      data={...data,points:item.data.points.map((v,i)=>v*(i%2?(item.rect.height?rect.height/item.rect.height:1):(item.rect.width?rect.width/item.rect.width:1)))};
-    }
+  const updates=eligible.flatMap(item=>{
+    let rect=rects[item.id];
+    const before=item.rect;
+    const angle=item.data.rotation??0;
+    const center={x:before.x+before.width/2,y:before.y+before.height/2};
+    const newCenter=map(center);
     if(supportsNativeFreeTextGroupScale(item)){
-      const ax=rect.width/item.rect.width,ay=rect.height/item.rect.height;
-      if(Math.abs(ax-ay)>1e-5&&(item.data.rotation??0)%180!==0)return [];
-      // Respect rounded/minimum body dimensions when mapping the complete
-      // imported appearance; do not reflow or regenerate its rich text.
-      data={...mapFreeTextBaseGeometry(data,p=>({x:rect.x+(p.x-item.rect.x)*ax,y:rect.y+(p.y-item.rect.y)*ay})),
-        nativeFreeTextGroupAffine:true};
-    }else if(item.type==='callout'&&!native(item)){
-      data=mapFreeTextBaseGeometry(data,map);
+      const swap=!uniform&&Math.abs(angle%180)===90;
+      const ax=swap?sy:sx,ay=swap?sx:sy;
+      const width=before.width*ax,height=before.height*ay;
+      // Do not round these axes independently: the writer rechecks the Form
+      // affine and its unrounded leader geometry rather than changing its AP.
+      rect={x:newCenter.x-width/2,y:newCenter.y-height/2,width,height};
+      if(!Object.values(rect).every(Number.isFinite)||width<=0||height<=0||JSON.stringify(rect)===JSON.stringify(before))return [];
+      const data={...mapFreeTextBaseGeometry(remapAnnotationGeometry(item,rect),p=>({
+        x:rect.x+(p.x-before.x)*ax,y:rect.y+(p.y-before.y)*ay,
+      })),nativeFreeTextGroupAffine:true};
+      return [{id:item.id,data:{rect,data}}];
+    }
+    if(!rect||Object.values(rect).some(v=>!Number.isFinite(v))||JSON.stringify(rect)===JSON.stringify(before))return [];
+    let data=remapAnnotationGeometry(item,rect);
+    if(item.data.points&&resolveAnnotationPointsSpace(item)==='rect-local'&&(rect.width!==before.width||rect.height!==before.height)){
+      data={...data,points:item.data.points.map((v,i)=>v*(i%2?(before.height?rect.height/before.height:1):(before.width?rect.width/before.width:1)))};
+    }
+    if(item.type==='callout'&&!nativeGroupMember(item)){
+      const bodyCenter={x:rect.x+rect.width/2,y:rect.y+rect.height/2};
+      // Leaders are rendered with the body's rotation; map their displayed
+      // point once and store it back in that body's unrotated coordinate frame.
+      data=mapFreeTextBaseGeometry(data,p=>angle
+        ? rotateAbout(map(rotateAbout(p,center,angle)),bodyCenter,-angle)
+        : map(p));
     }
     return [{id:item.id,data:{rect,data}}];
   });
+  return {updates,retainedNativeFreeText:retained};
+}
+
+export function planAnnotationGroupResize(items:readonly PdfAnnotation[],scaleX:number,scaleY:number):AnnotationGroupPatch[] {
+  return planAnnotationGroupResizeDetailed(items,scaleX,scaleY).updates;
 }
 
 export function planAnnotationGroupTransform(items:readonly PdfAnnotation[], transform:AnnotationGroupTransform):AnnotationGroupPatch[]{

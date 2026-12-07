@@ -134,8 +134,8 @@ test('existing PDFs flow only into approved space, preserve rotated geometry, an
     expect((await PDFDocument.load(await readFile(await pdf.path()))).getPageCount()).toBe(3);
     await expect(page.getByText(/Editable Writer layer not applied.*No pages were added/).first()).toBeVisible();
   } finally { page.off('download', collect); }
-  while (await page.getByRole('alert').getByRole('button', { name: 'Close', exact: true }).count()) {
-    await page.getByRole('alert').getByRole('button', { name: 'Close', exact: true }).first().click();
+  while (await page.getByRole('alert').getByRole('button', { name: 'Dismiss notification', exact: true }).count()) {
+    await page.getByRole('alert').getByRole('button', { name: 'Dismiss notification', exact: true }).first().click();
   }
 
   await page.getByRole('tab', { name: 'Write', exact: true }).click();

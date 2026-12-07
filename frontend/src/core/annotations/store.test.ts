@@ -1,7 +1,9 @@
+import * as annotationPersistence from './persistence';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAnnotationStore } from './store';
 import { useSessionStore } from '../session/store';
 import { useHistoryStore } from '../document-history/store';
+import { applyUndo, applyRedo } from '../document-history/transactions';
 import type { PdfAnnotation } from './types';
 import { MemoryRevisionStore } from '@/adapters/revision-store/MemoryRevisionStore';
 import {
@@ -417,6 +419,28 @@ describe('annotation store', () => {
     expect(state.activeAnnotationId).toBe('a2');
   });
 
+  it('keeps the active member when rebuilding a selection, until explicitly changed or excluded', async () => {
+    const store = useAnnotationStore.getState();
+    store.setAnnotations([baseAnnotation('first', 1, 10, 10), baseAnnotation('active', 1, 30, 10)]);
+    store.setActiveAnnotationId('active');
+    store.setSelection(['first', 'missing', 'active', 'first']);
+
+    const state = useAnnotationStore.getState();
+    expect(state.selectedAnnotationIds).toEqual(['first', 'active']);
+    expect(state.activeAnnotationId).toBe('active');
+    await state.updateAnnotation(state.activeAnnotationId!, { data: { text: 'editing the active box' } });
+    expect(useAnnotationStore.getState().annotations.map(annotation => annotation.data.text)).toEqual([
+      undefined, 'editing the active box',
+    ]);
+
+    store.setActiveAnnotationId('first');
+    expect(useAnnotationStore.getState().activeAnnotationId).toBe('first');
+    store.setSelection(['active']);
+    expect(useAnnotationStore.getState().activeAnnotationId).toBe('active');
+    store.setSelection(['missing']);
+    expect(useAnnotationStore.getState()).toMatchObject({ selectedAnnotationIds: [], activeAnnotationId: null });
+  });
+
   it('updateManyAnnotations only patches targeted records', () => {
     const store = useAnnotationStore.getState();
     store.setAnnotations([
@@ -699,7 +723,43 @@ describe('annotation store', () => {
     expect(result.committed).toBe(true);
     expect(result.items.map(item=>item.status)).toEqual(['changed','unresolved','locked']);
     expect(useAnnotationStore.getState().annotations.map(item=>item.id)).toEqual(['native','locked']);
+    expect(useAnnotationStore.getState()).toMatchObject({ selectedAnnotationIds: ['native', 'locked'], activeAnnotationId: 'native' });
     expect(useAnnotationStore.getState().nativeDeletionTombstones).toEqual([]);
+  });
+
+  it('keeps a non-first active survivor after partial delete and restores the records on Undo/Redo', async () => {
+    const store = useAnnotationStore.getState();
+    useSessionStore.getState().openDocument({ documentKey: 'selection-partial-delete',
+      fileName: 'selection.pdf', bytes: Uint8Array.of(1), pageCount: 1 });
+    useAnnotationStore.setState({ nativeIntegrity: { status: 'COMPLETE', documentKey: 'selection-partial-delete' } });
+    store.setAnnotations([
+      { ...baseAnnotation('first-survivor', 1, 10, 10), data: { locked: true } },
+      baseAnnotation('removed', 1, 30, 10),
+      { ...baseAnnotation('active-survivor', 1, 50, 10), data: { locked: true } },
+    ]);
+    store.setSelection(['first-survivor', 'removed', 'active-survivor']);
+    store.setActiveAnnotationId('active-survivor');
+    const result = await store.deleteSelection();
+    expect(result.items.map(item => item.status)).toEqual(['locked', 'changed', 'locked']);
+    const current = () => useAnnotationStore.getState();
+    expect(current()).toMatchObject({
+      selectedAnnotationIds: ['first-survivor', 'active-survivor'],
+      activeAnnotationId: 'active-survivor',
+    });
+    const persist = vi.spyOn(annotationPersistence, 'saveAnnotations').mockResolvedValue(undefined);
+    try {
+      expect(await applyUndo()).toBe(true);
+      expect(current().annotations.map(annotation => annotation.id)).toEqual([
+        'first-survivor', 'removed', 'active-survivor',
+      ]);
+      // History replacement deliberately resets annotation selection.
+      expect(current()).toMatchObject({ selectedAnnotationIds: [], activeAnnotationId: null });
+      expect(await applyRedo()).toBe(true);
+      expect(current().annotations.map(annotation => annotation.id)).toEqual(['first-survivor', 'active-survivor']);
+      expect(current()).toMatchObject({ selectedAnnotationIds: [], activeAnnotationId: null });
+    } finally {
+      persist.mockRestore();
+    }
   });
 
   it('aligns separately per page and returns confirmed per-object outcomes',async()=>{
