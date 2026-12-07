@@ -1,3 +1,4 @@
+import { WorkflowRuntimeInputs } from './WorkflowRuntimeInputs';
 import React, { useMemo, useState } from 'react';
 import type { MacroRecipe, MacroStep } from '../../../core/macro/types';
 import {
@@ -8,6 +9,7 @@ import {
   importBuilderRecipeJson,
   moveMacroStep,
   removeMacroStep,
+  replaceMacroStep,
   setRecipeIdentity,
   updateMacroStep,
   type MacroRecipeBuilderState,
@@ -15,6 +17,7 @@ import {
 } from '../../../core/macro/builder/recipeBuilderState';
 import {
   getCreatableMacroOpSchemas,
+  buildDefaultStep,
   type MacroOpCategory,
   type MacroOpSchema,
 } from '../../../core/macro/schema/opSchema';
@@ -187,6 +190,8 @@ export function MacroRecipeBuilder({
           validation={state.validation}
           onSelect={handleSelect}
           onDuplicate={handleDuplicate}
+          onReplaceOperation={(path,op)=>commit(replaceMacroStep(state,path,buildDefaultStep(op)))}
+          onPatchStep={handlePatchStep}
           onRemove={handleRemove}
           onMoveUp={handleMoveUp}
           onMoveDown={handleMoveDown}
@@ -223,6 +228,7 @@ export function MacroRecipeBuilder({
 
         <MacroValidationPanel validation={state.validation} />
 
+        <WorkflowRuntimeInputs recipe={state.recipe} files={Object.fromEntries(Object.entries(donors).map(([id,item])=>[id,item.bytes]))} onBind={(id,item)=>setDonors(previous=>{const next={...previous};if(item)next[id]=item;else delete next[id];return next;})}/>
         <MacroBuilderExecutionPanel
           recipe={state.recipe}
           validationValid={state.validation.valid}

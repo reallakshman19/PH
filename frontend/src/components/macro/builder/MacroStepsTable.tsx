@@ -1,3 +1,6 @@
+import { getCreatableMacroOpSchemas } from '@/core/macro/schema/opSchema';
+import { MacroFieldEditor } from './MacroFieldEditor';
+import { workflowResourceLabel } from '@/core/macro/resources/workflowAssets';
 import React from 'react';
 import type { MacroRecipe, MacroStep } from '../../../core/macro/types';
 import type { ValidationResult } from '../../../core/macro/validator';
@@ -9,12 +12,18 @@ interface MacroStepsTableProps {
   selectedPath: MacroStepPath | null;
   validation: ValidationResult;
   onSelect: (path: MacroStepPath) => void;
+  onReplaceOperation?: (path:MacroStepPath,op:MacroStep['op'])=>void;
+  onPatchStep?: (path:MacroStepPath,patch:Partial<MacroStep>)=>void;
+  onDuplicate?: (path:MacroStepPath)=>void;
   onRemove: (path: MacroStepPath) => void;
   onMoveUp: (path: MacroStepPath) => void;
   onMoveDown: (path: MacroStepPath) => void;
 }
 
 function summarizeStep(step: MacroStep): string {
+  if(step.op==='place_isonote_batch')return step.findTag?step.findTag.source==='resource'?'Runtime CSV: '+workflowResourceLabel(step.findTag.resourceId??'Unbound'):step.findTag.rows.length+' mapping rows':step.placements.length+' planned callouts';
+  if(step.op==='merge_files')return step.donorFileIds.map(workflowResourceLabel).join(', ');
+  if(step.op==='insert_pdf'||step.op==='replace_page')return workflowResourceLabel(step.donorFileId);
   if ('selector' in step && step.selector) {
     const s = step.selector;
     if (s.mode === 'range') return `pages ${s.from}–${s.to}`;
@@ -22,7 +31,7 @@ function summarizeStep(step: MacroStep): string {
     return s.mode;
   }
   if (step.op === 'rotate_pages') return `${step.degrees}°`;
-  if (step.op === 'merge_files') return `${step.donorFileIds.length} donor(s)`;
+
   if (step.op === 'draw_text_on_pages') return `"${step.text}" at ${step.x},${step.y}`;
   if (step.op === 'header_footer_text') return `${step.zone} · ${step.align} · "${step.text}"`;
   if (step.op === 'insert_blank_page') {
@@ -37,7 +46,7 @@ function summarizeStep(step: MacroStep): string {
             : pos.mode;
     return `${posStr} · ${typeof step.size === 'string' ? step.size : 'custom'}`;
   }
-  if (step.op === 'replace_page') return `page ${step.targetPage} ← donor p${step.donorPage}`;
+
   if (step.op === 'reorder_pages') return `[${step.order.join(', ')}]`;
   if (step.op === 'conditional') return `then: ${step.then.length} step(s)${step.else ? `, else: ${step.else.length}` : ''}`;
   if (step.op === 'apply_template_vars') return Object.keys(step.vars).join(', ');
@@ -49,6 +58,9 @@ export function MacroStepsTable({
   selectedPath,
   validation,
   onSelect,
+  onReplaceOperation,
+  onPatchStep,
+  onDuplicate,
   onRemove,
   onMoveUp,
   onMoveDown,
@@ -98,19 +110,19 @@ export function MacroStepsTable({
               >
                 <td className="py-2 px-2 text-slate-400 dark:text-slate-500 font-mono">{index + 1}</td>
                 <td className="py-2 px-2">
-                  <div className="font-medium text-slate-800 dark:text-slate-200">{presentation?.label ?? 'Workflow step'}</div>
+                  {onReplaceOperation?<select aria-label={'Operation '+(index+1)} value={step.op} onClick={e=>e.stopPropagation()} onChange={e=>onReplaceOperation(path,e.currentTarget.value as MacroStep['op'])}>{!getCreatableMacroOpSchemas().some(s=>s.op===step.op)&&<option value={step.op}>{presentation?.label??step.op}</option>}{getCreatableMacroOpSchemas().map(s=><option key={s.op} value={s.op}>{getMacroOpPresentation(s).label}</option>)}</select>:<div>{presentation?.label??'Workflow step'}</div>}
                 </td>
-                <td className="py-2 px-2 text-slate-600 dark:text-slate-300 font-mono">{summarizeStep(step)}</td>
+                <td className="py-2 px-2 text-slate-600 dark:text-slate-300"><button type="button" className="text-left" onClick={()=>onSelect(path)}>{summarizeStep(step)} · Configure</button>{isSelected&&onPatchStep&&schema&&<div onClick={e=>e.stopPropagation()}>{schema.fields.filter(f=>['number','boolean','select'].includes(f.kind)).slice(0,3).map(field=><MacroFieldEditor key={field.name} field={field} value={(step as unknown as Record<string,unknown>)[field.name]} onChange={value=>onPatchStep(path,{[field.name]:value} as Partial<MacroStep>)}/>)}</div>}</td>
                 <td className="py-2 px-2">
                   {errors.length > 0 ? (
                     <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400">
                       <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                      Error
+                      Check
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                      OK
+                      Configured
                     </span>
                   )}
                 </td>
@@ -130,6 +142,7 @@ export function MacroStepsTable({
                       className="w-5 h-5 flex items-center justify-center rounded text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-30 disabled:pointer-events-none text-[10px] border-none bg-transparent cursor-pointer"
                       title="Move down"
                     >↓</button>
+                    {onDuplicate&&<button type="button" title="Duplicate step" onClick={()=>onDuplicate(path)}>⧉</button>}
                     <button
                       type="button"
                       onClick={() => onRemove(path)}
